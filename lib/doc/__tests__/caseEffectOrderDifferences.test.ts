@@ -29,7 +29,11 @@ import {
 	placementFixture,
 	read,
 } from "@/lib/commcare/__tests__/placementFixture";
-import { caseEffectOrderDifferences } from "@/lib/doc/caseOperationOrder";
+import {
+	caseEffectOrderDifferences,
+	closeCommutesWithKeyedRepeat,
+	fieldsOutsideRepeats,
+} from "@/lib/doc/caseOperationOrder";
 import { caseChangeOrderNotes } from "@/lib/doc/casePlacements";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { eq, formField, literal, term } from "@/lib/domain/expression";
@@ -179,6 +183,41 @@ describe("the device's order and HQ's order of one form's case blocks", () => {
 				FORM,
 			).size,
 		).toBe(0);
+	});
+
+	it("keeps the sync warning when a wildcard write on a close can miss a later answer", () => {
+		const compare = (wildcard: boolean) => {
+			const value = term({
+				...formField(ROOT_NAME),
+				spelling: "absolute",
+				...(wildcard && { rootWildcard: true as const }),
+			});
+			const writes = [{ property: "note", value }];
+			const close = rootUpdate({ action: "close", writes });
+			const create = keyedRepeatCreate({ writes });
+			const doc = survey([close, create]);
+			return {
+				commutes: closeCommutesWithKeyedRepeat(
+					close,
+					create,
+					fieldsOutsideRepeats(doc, FORM),
+				),
+				differences: kinds(doc),
+			};
+		};
+		expect(compare(false)).toEqual({ commutes: true, differences: [] });
+		expect(compare(true)).toEqual({
+			commutes: false,
+			differences: [
+				{
+					kind: "after-sync",
+					earlier: UPDATE,
+					later: CREATE,
+					facets: ["note"],
+					acrossRows: false,
+				},
+			],
+		});
 	});
 
 	it("finds a later row's create of the case an earlier row's update changed", () => {

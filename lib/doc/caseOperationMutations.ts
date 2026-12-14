@@ -7,6 +7,7 @@ import {
 	caseOperationSchema,
 	caseWriteKeyOf,
 	type Form,
+	linkKeepsNativeIndex,
 	linkKeepsSavedTargetId,
 	type OwnerAfterCreate,
 	operationCaseType,
@@ -469,6 +470,8 @@ export function caseOperationChangesForUpdate(
 			(linkPatch.target !== undefined && link.keepTargetId === true)
 		)
 			linkPatch.keepTargetId = link.keepTargetId ?? null;
+		if (prior.nativeIndex !== link.nativeIndex)
+			linkPatch.nativeIndex = link.nativeIndex ?? null;
 		if (Object.keys(linkPatch).length > 0) {
 			mutations.push(
 				operationMutation(formUuid, {
@@ -712,6 +715,8 @@ function rebaseCaseOperationEdit(
 		}
 		if (!linkKeepsSavedTargetId(was, currentLink.target))
 			delete currentLink.keepTargetId;
+		if (!linkKeepsNativeIndex(currentLink.nativeIndex, currentLink.target))
+			delete currentLink.nativeIndex;
 	}
 	applyDesiredOrder(
 		rebasedLinks,
@@ -811,6 +816,22 @@ export function planCaseOperationUpdate(
 	);
 	if (!rebased.ok) {
 		return { ok: false, reason: CASE_OPERATION_STALE_EDIT_REASON };
+	}
+	for (const link of rebased.operation.links ?? []) {
+		if (
+			link.targetType === "" &&
+			(link.target !== null ||
+				!current.links?.some(
+					(saved) =>
+						saved.identifier === link.identifier &&
+						saved.targetType === "" &&
+						saved.target === null,
+				))
+		)
+			return {
+				ok: false,
+				reason: "You can choose a case type for this connection.",
+			};
 	}
 	return {
 		ok: true,

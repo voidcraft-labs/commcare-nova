@@ -6,10 +6,12 @@ import {
 import {
 	basicWorkerAction,
 	caseSlotFacts,
+	isWorkerRecordUpdate,
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
 } from "./basicCaseSlots";
 import type { BlueprintDoc } from "./blueprint";
+import { generatedCreate } from "./caseTargetOrder";
 import type { FormStructure } from "./expression/formStructure";
 import { type DatumRef, datumRefKey } from "./expression/types";
 import {
@@ -34,7 +36,7 @@ import {
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 } from "./modules";
-import { isSettled } from "./settled";
+import { isDeeplySettled, isSettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /** A physical entry. A browse entry includes its own selection; a case-list
@@ -86,6 +88,12 @@ export interface EntryDatumSupplies {
 		readonly ref: DatumRef;
 		readonly module: Uuid;
 	}[];
+}
+
+/** A destination can use the same tag as an ID allocated in another
+ * form. An automatic match consumes the destination's tag. */
+export function allocatedCaseKey(caseType: string, index: number): string {
+	return JSON.stringify(["tag", `new_${caseType}_${index}`]);
 }
 
 /** The slice of a document the selection projections read: the menus,
@@ -247,7 +255,9 @@ export function rootSelectionAlignment(
 		boundMismatches,
 		parentSelectionConflict,
 	};
-	if (prepared !== undefined) return result;
+	// Case changes can ask for the same entry twice during one edit.
+	// An unfinished edit keeps its identity while its selections change.
+	if (prepared !== undefined || !isDeeplySettled(doc)) return result;
 	let byEntry = alignments.get(doc);
 	if (byEntry === undefined) {
 		byEntry = new Map();
@@ -349,9 +359,15 @@ function suppliedAtEntry(
 		)
 			add({ kind: "new-case" });
 		if (saved !== undefined) {
+			// Every answer checks its entry. On an unfinished edit the slot
+			// plan walks the whole form each time, so only ask for it when
+			// an operation can supply the corresponding ID.
+			const operations = saved.caseOperations ?? [];
 			// HQ adds this datum when its Basic action has an update map.
 			// Save to Case writes address the worker in the restore directly.
-			const workerAction = basicWorkerAction(caseSlotFacts(doc, entry.form));
+			const workerAction = operations.some(isWorkerRecordUpdate)
+				? basicWorkerAction(caseSlotFacts(doc, entry.form))
+				: undefined;
 			if (
 				workerAction !== undefined &&
 				((workerAction.writes?.length ?? 0) > 0 ||
@@ -362,7 +378,10 @@ function suppliedAtEntry(
 			if (
 				mod.caseType !== undefined &&
 				(form.type === "registration" ||
-					caseSelectionCardinality(mod) === "single")
+					caseSelectionCardinality(mod) === "single") &&
+				operations.some(
+					(op) => op.action === "create" && !op.forEach && generatedCreate(op),
+				)
 			)
 				addNewChildCaseSupplies(rootBasicSubcaseCreates(doc, entry.form), add);
 		}
@@ -582,6 +601,9 @@ export interface EntrySelection {
 export function entrySelections(
 	doc: EntrySelectionSource,
 	entry: DatumEntry,
+	// Automatic links compare allocated tags. Projections that help decide
+	// whether a menu needs Advanced loads still use the ordinary list keys.
+	implicitTags?: (form: Uuid, module: Uuid) => readonly string[] | undefined,
 	visiting: ReadonlySet<Uuid> = new Set(),
 ): readonly EntrySelection[] {
 	if (visiting.has(entry.module)) return [];
@@ -596,6 +618,7 @@ export function entrySelections(
 			: entrySelections(
 					doc,
 					alignment.parentEntry,
+					implicitTags,
 					new Set([...visiting, entry.module]),
 				);
 	const parentKeys = new Set(parent.map((row) => row.key));
@@ -625,22 +648,47 @@ export function entrySelections(
 		);
 	const inheritedKeys = new Map<Uuid, string>();
 	if (content && !content.shadowOf && !content.caseSelections && contentOwner) {
-		const original = [...parentSelectionChain(doc, contentOwner), contentOwner];
+		// A survey or registration can load the worker without asking for
+		// any case from its menu. The worker then has the first tag.
+		const original = selectionModules(doc, {
+			kind: "form",
+			module: contentOwner,
+			form: content.uuid,
+		});
+		const tags = implicitTags?.(content.uuid, contentOwner);
 		for (const [index, module] of original.entries()) {
-			const key = JSON.stringify([
-				"chain",
-				original.length - index - 1,
-				caseSelectionCardinality(doc.modules[module]) === "single",
-			]);
+			const tag = tags?.[index];
+			const key = JSON.stringify(
+				tag !== undefined
+					? ["tag", tag]
+					: [
+							"chain",
+							original.length - index - 1,
+							caseSelectionCardinality(doc.modules[module]) === "single",
+						],
+			);
 			inheritedKeys.set(implicitFormSelectionId(content.uuid, module), key);
 		}
+		const worker = tags?.[original.length];
+		if (worker !== undefined)
+			inheritedKeys.set(
+				implicitFormSelectionId(content.uuid, "worker-record"),
+				JSON.stringify(["tag", worker]),
+			);
 	}
 
-	return selections.map((module, index) => {
+	const tags =
+		form && !authored && selections.length
+			? implicitTags?.(form.uuid, entry.module)
+			: undefined;
+	return selections.flatMap((module, index) => {
 		const choice = authored?.[index];
 		const source = path.find((row) => row.detail === module)?.source ?? module;
 		const mod =
 			menuWithInheritedCaseSettings(doc, source) ?? doc.modules[source];
+		// A batch can remove a list before retargeting its choice. It supplies
+		// no selection in between. Keep each later choice's original index.
+		if (!mod || !doc.modules[module]) return [];
 		const scalar = caseSelectionCardinality(mod) === "single";
 		const match = alignment.matches.find(
 			(pair) =>
@@ -669,9 +717,10 @@ export function entrySelections(
 								)),
 					);
 		const place = chain.length - 1 - chain.indexOf(module);
+		const tag = choice?.tag ?? tags?.[index];
 		const own =
-			choice?.tag !== undefined
-				? JSON.stringify(["tag", choice.tag])
+			tag !== undefined
+				? JSON.stringify(["tag", tag])
 				: choice
 					? (inheritedKeys.get(choice.uuid) ??
 						JSON.stringify(["selection", choice.uuid]))
@@ -682,7 +731,7 @@ export function entrySelections(
 				: parentKeys.has(own)
 					? JSON.stringify(["renamed", place, scalar, mod?.caseType ?? ""])
 					: own;
-		return { module, refs, scalar, key };
+		return [{ module, refs, scalar, key }];
 	});
 }
 
@@ -891,7 +940,7 @@ export function entryDatumSupplies(
 			};
 		}
 	} else result = caseListStepSupplies(doc, point.module);
-	if (prepared !== undefined) return result;
+	if (prepared !== undefined || !isDeeplySettled(doc)) return result;
 	let byPoint = supplies.get(doc);
 	if (byPoint === undefined) {
 		byPoint = new Map();

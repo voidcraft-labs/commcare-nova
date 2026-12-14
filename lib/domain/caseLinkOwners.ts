@@ -1,0 +1,1902 @@
+import {
+	advancedEntryActions,
+	advancedKindTriggers,
+	advancedLoadTags,
+	isUnplacedSessionGuard,
+	unplacedSessionGuardBlocks,
+} from "./advancedEntryDatums";
+import {
+	registrationMintsOwnCaseId,
+	rootBasicSubcaseCreates,
+} from "./basicCaseSlots";
+import type { BlueprintDoc, PersistableDoc } from "./blueprint";
+import {
+	type CaseTypeFlow,
+	caseEffectLayout,
+	type DirectCaseTypes,
+	formSelectsSeveralCases,
+	joinCaseTypes,
+	type RelevantCaseGroup,
+	walkCaseTypeFlow,
+} from "./caseEffectLayout";
+import {
+	orderCaseSelections,
+	orderSelectionIndex,
+} from "./caseSelectionIdentity";
+import {
+	analyzeCaseOperationTargetOrder,
+	caseConditionByAnswer,
+	caseOperationTargetsProvablyDistinct,
+	disjointCaseOperationConditions,
+	fieldsOutsideRepeats,
+	generatedCreate,
+	type KnownTarget,
+	scalarTextFields,
+	targetsOpeningChoice,
+} from "./caseTargetOrder";
+import { caseOperationLinkTypes } from "./caseTypeFormula";
+import {
+	copiedIdExpression,
+	copiedIdOperand,
+	idParts,
+	substringBounds,
+	wrappedId,
+} from "./copiedIdExpression";
+import { allocatedCaseKey, entrySelections } from "./entryDatumSupplies";
+import { visitAssignmentOutputs } from "./expression/typeChecker";
+import { type Expression, isConditionArm } from "./expression/types";
+import { expressionChildren } from "./expression/walk";
+import { FUNCTION_REGISTRY } from "./expressionFunctions";
+import { formContentUuid, implicitFormSelectionId } from "./formEntryCases";
+import { firstModuleListingForm } from "./formMembership";
+import {
+	type CaseOperation,
+	caseOperationProtectsAuthoredKey,
+	caseOperationRunsPerSelectedCase,
+	type Form,
+	formLinkEntries,
+	orderedCaseOperations,
+} from "./forms";
+import {
+	menuWithInheritedCaseSettings,
+	routeContainsForm,
+} from "./listedForms";
+import { asWalkableDoc } from "./mediaRefs";
+import {
+	effectiveCaseSearchConfig,
+	isOwnerOnlyCaseSearchConfig,
+	moduleShowsFormsInMenuAbove,
+} from "./modules";
+import { declaresAndroid } from "./platforms";
+import { generatedCaseTypes } from "./saveToCaseActions";
+import { searchConditionOf } from "./searchConditions";
+import { isDeeplySettled } from "./settled";
+import { submissionLayout } from "./submissionLayout";
+import type { Uuid } from "./uuid";
+import { USERCASE_CASE_TYPE } from "./workerRecordTarget";
+
+function directChoice(op: CaseOperation): boolean {
+	return (
+		targetsOpeningChoice(op) ||
+		(op.placement?.kind === "save-to-case" &&
+			op.placement.keepTargetId === true &&
+			op.target?.kind === "expression")
+	);
+}
+
+/** A link can address a case created here or one the worker selected.
+ * Earlier changes to the same ID determine which type receives the link. */
+export function linkTypesDependOnLayout(
+	operations: readonly CaseOperation[],
+): boolean {
+	return operations.some(
+		(op) =>
+			op.links?.length &&
+			(op.action === "own" ||
+				op.target?.kind === "op" ||
+				op.target?.kind === "session" ||
+				directChoice(op)),
+	);
+}
+
+/** Manual assignments have their own held-case type test. A menu command
+ * alone does not supply that menu's form with a selected case. */
+function automaticDestinations(form: Form) {
+	return formLinkEntries(form).flatMap(({ link }) =>
+		link.datums ||
+		link.target.type === "module" ||
+		("condition" in link && link.condition?.kind === "match-none")
+			? []
+			: [link.target],
+	);
+}
+
+export function hasAutomaticCarry(form: Form): boolean {
+	return (
+		(form.formLinks !== undefined || form.otherwise?.kind === "link") &&
+		automaticDestinations(form).length > 0
+	);
+}
+
+interface Routes {
+	shared: Map<Uuid, Uuid[]>;
+	incoming: Map<Uuid, Uuid[]>;
+}
+const routesByForms = new WeakMap<PersistableDoc["forms"], Routes>();
+
+/** Group both kinds of entry once. The reader can ask before the reference
+ * index exists, and an in-progress edit can still have its previous index. */
+function entryRoutes(doc: PersistableDoc): Routes {
+	const cached = routesByForms.get(doc.forms);
+	if (cached) return cached;
+	const routes: Routes = { shared: new Map(), incoming: new Map() };
+	function add(groups: Map<Uuid, Uuid[]>, key: Uuid, entry: Uuid) {
+		const group = groups.get(key);
+		if (group) group.push(entry);
+		else groups.set(key, [entry]);
+	}
+	for (const entry of Object.values(doc.forms)) {
+		if (entry.shadowOf) add(routes.shared, entry.shadowOf.form, entry.uuid);
+		if (!entry.formLinks && entry.otherwise?.kind !== "link") continue;
+		for (const target of automaticDestinations(entry))
+			add(
+				routes.incoming,
+				target.type === "form" ? target.formUuid : entry.uuid,
+				entry.uuid,
+			);
+	}
+	if (isDeeplySettled(doc.forms)) routesByForms.set(doc.forms, routes);
+	return routes;
+}
+
+/** Basic browse includes the other types on both platforms. An Advanced
+ * manual datum lists just its own type. After standalone Search Android
+ * keeps the result. Formplayer replays it against that narrower list. */
+function additionalTypes(doc: BlueprintDoc | PersistableDoc, entry: Uuid) {
+	let advanced: boolean | undefined;
+	return (menu: Uuid) => {
+		const source = menuWithInheritedCaseSettings(doc, menu);
+		const others = source?.caseListConfig?.additionalCaseTypes;
+		if (!source || !others?.length) return [];
+		if (advanced === undefined) {
+			const owner = firstModuleListingForm(doc.formOrder, entry);
+			const module = owner === undefined ? undefined : doc.modules[owner];
+			advanced =
+				module !== undefined &&
+				advancedKindTriggers(
+					"fieldParent" in doc ? doc : asWalkableDoc(doc),
+					module.uuid,
+				).length > 0;
+		}
+		if (!advanced) return others;
+		if (
+			!declaresAndroid(doc) ||
+			moduleShowsFormsInMenuAbove(source) ||
+			isOwnerOnlyCaseSearchConfig(source.caseSearchConfig)
+		)
+			return [];
+		const search = effectiveCaseSearchConfig(source);
+		return search &&
+			!search.formsReadSearch &&
+			search.resultRecordTypes !== "primary-only" &&
+			search.searchButtonDisplayCondition?.kind !== "match-none" &&
+			searchConditionOf(source.caseListConfig)?.kind !== "match-none"
+			? others
+			: [];
+	};
+}
+
+type SelectionId = "session" | `selection:${Uuid}`;
+type FrameId = SelectionId | Uuid;
+
+/** The original form and each entry that shares its case changes. */
+export function caseLinkEntriesOf(doc: PersistableDoc, form: Uuid) {
+	return [form, ...(entryRoutes(doc).shared.get(form) ?? [])];
+}
+
+export function hasCarryingEntry(doc: PersistableDoc, form: Uuid) {
+	return (
+		declaresAndroid(doc) &&
+		caseLinkEntriesOf(doc, form).some((id) => hasAutomaticCarry(doc.forms[id]))
+	);
+}
+
+type AliasOrigin = { identity: string; operation: Uuid };
+
+/** If an ID might name the selected case, keep both paths. A later
+ * change on that ID replaces an earlier type only on the matching path,
+ * and only if its conditions allow it. Mark the assigning operation so a
+ * later change can recognize both the ID and its prerequisites. The
+ * separator NUL cannot occur in a case type. */
+function possibleChange(
+	before: ReadonlySet<string>,
+	after: ReadonlySet<string>,
+	operation: Uuid,
+	origins: ReadonlyMap<string, AliasOrigin>,
+	maySkip: (prior: Uuid) => boolean,
+) {
+	const origin = origins.get(operation);
+	if (!origin) return joinCaseTypes(before, after);
+	const result = new Set<string>();
+	for (const type of before) {
+		const separator = type.indexOf("\0");
+		const prior =
+			separator < 0 ? undefined : origins.get(type.slice(0, separator));
+		if (
+			!prior ||
+			prior.identity !== origin.identity ||
+			maySkip(prior.operation)
+		)
+			result.add(type);
+	}
+	for (const type of after)
+		result.add(type.includes("\0") ? type : `${operation}\0${type}`);
+	return result;
+}
+
+function observedTypes(
+	types: ReadonlySet<string>,
+	forget?: ReadonlySet<string>,
+) {
+	const result = new Set<string>();
+	for (const type of types) {
+		const separator = type.indexOf("\0");
+		result.add(
+			separator > 0 && (!forget || forget.has(type.slice(0, separator)))
+				? type.slice(separator + 1)
+				: type,
+		);
+	}
+	return result;
+}
+
+function frameDoc(doc: BlueprintDoc | PersistableDoc): BlueprintDoc {
+	return "fieldParent" in doc ? doc : asWalkableDoc(doc);
+}
+
+interface Allocation {
+	readonly operationUuid: Uuid;
+	readonly caseType: string;
+	readonly own: boolean;
+	readonly index: number;
+}
+
+/** Only root opens get an ID in the entry. A Basic child gets one even
+ * when its creation is disabled. Another block can use that same ID. */
+function frameAllocations(
+	doc: PersistableDoc,
+	entry: Uuid,
+	operations: readonly CaseOperation[],
+): readonly Allocation[] {
+	if (
+		!operations.some(
+			(op) =>
+				generatedCreate(op) &&
+				!op.forEach &&
+				(op.action !== "own" ||
+					doc.forms[formContentUuid(doc, entry)]?.type === "registration"),
+		)
+	)
+		return [];
+	const owner = firstModuleListingForm(doc.formOrder, entry);
+	const menu = owner === undefined ? undefined : doc.modules[owner];
+	if (!menu) return [];
+	const source = frameDoc(doc);
+	// A parent selector's final eligibility itself depends on these
+	// connections. Read only the triggers, as for the entry's choices.
+	if (advancedKindTriggers(source, menu.uuid).length)
+		return advancedEntryActions(source, entry).opens.flatMap((open, index) =>
+			open.repeat ? [] : [{ ...open, index }],
+		);
+	const own = operations.find((op) => op.action === "own");
+	const registration =
+		own && menu.caseType && registrationMintsOwnCaseId(source, entry)
+			? [
+					{
+						operationUuid: own.uuid,
+						caseType: menu.caseType,
+						own: true,
+						index: 0,
+					},
+				]
+			: [];
+	return [
+		...registration,
+		...rootBasicSubcaseCreates(source, entry).map((child) => ({
+			...child,
+			index: child.index + registration.length,
+			own: false,
+		})),
+	];
+}
+
+interface FrameChoice {
+	readonly uuid: Uuid;
+	readonly key: string;
+	readonly caseType: string;
+	readonly list?: Uuid;
+}
+
+function frameId(choice: FrameChoice): FrameId {
+	return choice.list === undefined ? choice.uuid : `selection:${choice.uuid}`;
+}
+
+function frameChoices(doc: PersistableDoc, entry: Uuid): FrameChoice[] {
+	const owner = firstModuleListingForm(doc.formOrder, entry);
+	const menu = owner === undefined ? undefined : doc.modules[owner];
+	if (!menu) return [];
+	const source = frameDoc(doc);
+	const selections = entrySelections(
+		source,
+		{
+			kind: "form",
+			module: menu.uuid,
+			form: entry,
+		},
+		(form, owner) =>
+			advancedKindTriggers(source, owner).length > 0
+				? advancedLoadTags(source, form)
+				: undefined,
+	);
+	// The list for an earlier choice can be missing during an edit.
+	// Match authored choices by identity and implicit ones by their menu.
+	const keys = new Map<Uuid, string>();
+	for (const { module, refs, key } of selections) {
+		const choice = refs.find((ref) => ref.kind === "form-selection");
+		keys.set(choice?.selection ?? module, key);
+	}
+	return orderCaseSelections(doc, entry).flatMap((choice) => {
+		// A calculated load has a declared type in the form but supplies
+		// no type to the link matcher, on either side of a link.
+		if (choice.source.kind !== "choose") return [];
+		const key = keys.get(choice.uuid) ?? keys.get(choice.source.module);
+		if (key === undefined) return [];
+		return [
+			{
+				uuid: choice.uuid,
+				caseType: choice.caseType,
+				key,
+				list: choice.source.module,
+			},
+		];
+	});
+}
+
+type Carried = ReadonlyMap<Uuid, ReadonlySet<string>>;
+
+/** Conditions in the source whose expressions need the very links they
+ * govern. Until they bind, allow both outcomes. Operation IDs are local
+ * to a form. No such assumptions are made about a completed document. */
+export interface UnboundCaseConditions {
+	readonly groups: ReadonlySet<Uuid>;
+	readonly changes?: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
+	readonly retypes?: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
+}
+
+/** A form can open directly or receive an ID from a previous form. Use
+ * the possible opening types of each choice when applying its changes. */
+function automaticSource(
+	doc: PersistableDoc,
+	entry: Uuid,
+	unbound?: UnboundCaseConditions,
+) {
+	const form = doc.forms[entry];
+	if (!form || !declaresAndroid(doc)) return;
+	const targets = automaticDestinations(form).flatMap((link) =>
+		link.type === "this-form"
+			? [entry]
+			: routeContainsForm(doc, link.moduleUuid, link.formUuid)
+				? [link.formUuid]
+				: [],
+	);
+	if (!targets.length) return;
+	const content = formContentUuid(doc, entry);
+	const parent = doc.forms[content];
+	if (!parent || parent.shadowOf) return;
+	const operations = orderedCaseOperations(parent);
+	const allocations = frameAllocations(doc, entry, operations);
+	// Automatic matching consumes selections before newly allocated IDs,
+	// in entry order and under their original declared types.
+	const choices = frameChoices(doc, entry);
+	for (const { operationUuid, caseType, index } of allocations)
+		choices.push({
+			uuid: operationUuid,
+			caseType,
+			key: allocatedCaseKey(caseType, index),
+		});
+	if (!choices.length) return;
+	const owner = firstModuleListingForm(doc.formOrder, content);
+	const additional = additionalTypes(doc, entry);
+	let order: Order | undefined;
+	const after = (incoming: Carried) => {
+		const final = new Map<FrameId, ReadonlySet<string>>();
+		for (const choice of choices)
+			final.set(
+				frameId(choice),
+				choice.list === undefined
+					? new Set<string>()
+					: new Set([
+							choice.caseType,
+							...additional(choice.list),
+							...(incoming.get(choice.uuid) ?? []),
+						]),
+			);
+		if (!operations.length) return final;
+		order ??= analyzeCaseOperationTargetOrder(doc, content, operations);
+		linkedCaseTypes(
+			doc,
+			content,
+			operations,
+			owner === undefined ? undefined : doc.modules[owner]?.caseType,
+			order,
+			{ final, incoming, entryUuid: entry, allocations },
+			unbound,
+		);
+		return final;
+	};
+	return { targets, choices, after };
+}
+
+/** Evidence for the reference index includes the changes that become
+ * possible only when another form supplies one of this form's cases. */
+export function automaticCarryInputs(doc: PersistableDoc, entry: Uuid) {
+	const source = automaticSource(doc, entry);
+	if (!source) return;
+	const final = source.after(automaticCarriedTypes(doc, entry) ?? new Map());
+	return {
+		targets: source.targets,
+		choices: source.choices.map((choice) => ({
+			...choice,
+			types: [...(final.get(frameId(choice)) ?? [])],
+		})),
+	};
+}
+
+type Carry = NonNullable<ReturnType<typeof automaticSource>>;
+const carriedByDoc = new WeakMap<PersistableDoc, Map<Uuid, Carried>>();
+
+/** The types that earlier forms can supply before any change in this
+ * form runs. A later guard can restore the same final type even when
+ * an edit changes which types receive a property write. */
+export function automaticCarriedTypes(
+	doc: PersistableDoc,
+	entry: Uuid,
+	unbound?: UnboundCaseConditions,
+): Carried | undefined {
+	if (!declaresAndroid(doc)) return;
+	const routes = entryRoutes(doc);
+	if (routes.incoming.has(entry))
+		return carriedTypes(doc, entry, routes, unbound);
+}
+
+/** HQ matches the first remaining source of the declared type and consumes
+ * the destination's key, which can differ from the source's. Android keeps
+ * that ID on the new frame. Find the incoming routes first, then pass each
+ * choice's submitted types forward. Even in a cycle, a source only needs
+ * another pass when one of its choices gains a new opening type. */
+function carriedTypes(
+	doc: PersistableDoc,
+	entry: Uuid,
+	routes: Routes,
+	unbound?: UnboundCaseConditions,
+) {
+	// An unresolved group in the source can change which type Android
+	// passes on. Only a settled walk is a function of the document alone.
+	const cached = unbound ? undefined : carriedByDoc.get(doc)?.get(entry);
+	if (cached) return cached;
+	const sources = new Map<Uuid, Carry>();
+	const outgoing = new Map<
+		Uuid,
+		{ from: FrameId; target: Uuid; choice: Uuid }[]
+	>();
+	const entries = new Set([entry]);
+	for (const target of entries) {
+		const choices = frameChoices(doc, target);
+		for (const source of new Set(routes.incoming.get(target))) {
+			const carry =
+				sources.get(source) ?? automaticSource(doc, source, unbound);
+			if (!carry?.targets.includes(target)) continue;
+			let unused = carry.choices;
+			for (const choice of choices) {
+				const match = unused.find(
+					(other) => other.caseType === choice.caseType,
+				);
+				if (!match) continue;
+				unused = unused.filter((other) => other.key !== choice.key);
+				entries.add(source);
+				sources.set(source, carry);
+				const links = outgoing.get(source) ?? [];
+				links.push({
+					from: frameId(match),
+					target,
+					choice: choice.uuid,
+				});
+				outgoing.set(source, links);
+			}
+		}
+	}
+	const incoming = new Map<Uuid, Map<Uuid, Set<string>>>();
+	const pending = new Set([...sources.keys()].reverse());
+	for (const source of pending) {
+		pending.delete(source);
+		const carry = sources.get(source);
+		if (!carry) continue;
+		const final = carry.after(incoming.get(source) ?? new Map());
+		for (const { from, target, choice } of outgoing.get(source) ?? []) {
+			const inputs = incoming.get(target) ?? new Map<Uuid, Set<string>>();
+			const types = inputs.get(choice) ?? new Set<string>();
+			const before = types.size;
+			for (const type of final.get(from) ?? []) types.add(type);
+			if (types.size === before) continue;
+			inputs.set(choice, types);
+			incoming.set(target, inputs);
+			if (sources.has(target)) pending.add(target);
+		}
+	}
+	if (!unbound && isDeeplySettled(doc)) {
+		const cache = carriedByDoc.get(doc) ?? new Map();
+		for (const [target, inputs] of incoming) cache.set(target, inputs);
+		carriedByDoc.set(doc, cache);
+	}
+	return incoming.get(entry) ?? new Map<Uuid, Set<string>>();
+}
+
+/** The one XForm always reads its original selection IDs. An entry can
+ * replace any one of them with a calculation that reads an earlier ID.
+ * A calculation with several outputs can address any of those records.
+ * null means an arbitrary restored ID, checked for existence alone. */
+type Origins = ReadonlySet<SelectionId> | null;
+
+/** A bare answer names the same case wherever its supplying row is in
+ * scope. A wildcard can miss an answer change, and a filter or a formula
+ * can return a different value at each use. */
+function caseAddresses(doc: PersistableDoc, formUuid: Uuid) {
+	let parents: ReadonlyMap<Uuid, Uuid> | undefined;
+	const answerScope = (answer: Uuid) => {
+		parents ??= submissionLayout(formUuid, doc.fields, doc.fieldOrder).parents;
+		let row = parents.get(answer);
+		while (row && row !== formUuid && doc.fields[row]?.kind !== "repeat")
+			row = parents.get(row);
+		return row;
+	};
+	const address = (value: Expression, repeat?: Uuid) => {
+		if (value.kind !== "term") return;
+		const term = value.term;
+		if (term.kind === "literal" && typeof term.value === "string" && term.value)
+			return { identity: `literal:${term.value}`, scope: formUuid };
+		if (term.kind !== "field" || term.role || term.filters || term.rootWildcard)
+			return;
+		const scope = answerScope(term.uuid);
+		if (!scope) return;
+		if (scope !== formUuid) {
+			let row = repeat;
+			while (row && row !== scope) row = parents?.get(row);
+			if (!row) return;
+		}
+		return { identity: `field:${term.uuid}`, scope };
+	};
+	return { address, answerScope };
+}
+
+/** Match an unwrapped ID to the operation that allocated it. */
+function allocatedId(
+	value: Expression,
+	allocations: readonly Allocation[],
+): Uuid | undefined {
+	if (value.kind === "id-of") return value.opUuid;
+	if (value.kind !== "term" || value.term.kind !== "session-datum") return;
+	const ref = value.term.datum;
+	if (ref.kind === "new-case")
+		return allocations.find((open) => open.own)?.operationUuid;
+	if (ref.kind !== "new-child-case") return;
+	return allocations.find(
+		(open) =>
+			!open.own &&
+			open.caseType === ref.caseType &&
+			(!ref.operation || open.operationUuid === ref.operation),
+	)?.operationUuid;
+}
+
+function copiedCreateId(
+	value: Expression,
+	allocations: readonly Allocation[],
+): Uuid | undefined {
+	const copy = copiedIdExpression(value);
+	return copy && allocatedId(copy, allocations);
+}
+
+// Nested entries can read one choice through their own menu or the
+// containing menu. Match the entry's references before following any
+// calculated choice. A shared form body uses its original menu aliases.
+function menuAliases(doc: PersistableDoc, form: Uuid) {
+	const owner = firstModuleListingForm(doc.formOrder, form);
+	const menu = owner === undefined ? undefined : doc.modules[owner];
+	if (!menu?.parentModuleUuid) return;
+	const aliases = new Map<Uuid, Uuid[]>();
+	for (const row of entrySelections(frameDoc(doc), {
+		kind: "form",
+		module: menu.uuid,
+		form,
+	})) {
+		const choice = row.refs.find((ref) => ref.kind === "form-selection");
+		const names = row.refs.flatMap((ref) =>
+			ref.kind === "selected-case" && ref.module !== row.module
+				? [ref.module]
+				: [],
+		);
+		if (names.length)
+			aliases.set(
+				choice?.selection ?? implicitFormSelectionId(form, row.module),
+				names,
+			);
+	}
+	return aliases;
+}
+
+function openingChoices(
+	doc: PersistableDoc,
+	formUuid: Uuid,
+	moduleType: string | undefined,
+	operations: readonly CaseOperation[],
+	entry: Uuid,
+	incoming?: Carried,
+	unbound?: UnboundCaseConditions,
+	allocations: readonly Allocation[] = frameAllocations(doc, entry, operations),
+	carriedChoices?: readonly Uuid[],
+) {
+	const targets = new Map<Uuid, SelectionId>();
+	const types = new Map<SelectionId, ReadonlySet<string>>();
+	const identities = new Map<SelectionId, KnownTarget>();
+	const keyed = new Map<Uuid, CaseOperation>();
+	const selected = new Map<Uuid, SelectionId>();
+	const menus = new Map<Uuid, SelectionId>();
+	const { address, answerScope } = caseAddresses(doc, formUuid);
+	const directIds = new Map<string, SelectionId>();
+	const carried = incoming ?? automaticCarriedTypes(doc, entry, unbound);
+	const carriedIds = carriedChoices?.length
+		? new Set(carriedChoices.map<SelectionId>((uuid) => `selection:${uuid}`))
+		: undefined;
+	const otherTypes = additionalTypes(doc, entry);
+	let worker: SelectionId | undefined;
+	let session: SelectionId | undefined;
+	let anyType: Set<string> | undefined;
+	const choiceText = new Map<SelectionId, IdText>();
+	const workerId = (uuid: Uuid) => {
+		if (!worker) {
+			worker = `selection:${uuid}`;
+			types.set(worker, new Set([USERCASE_CASE_TYPE]));
+			choiceText.set(worker, wholeIdText(uuid));
+		}
+		return worker;
+	};
+	const choiceId = (value: Expression, inForm: boolean) => {
+		if (value.kind !== "term") return;
+		const term = value.term;
+		let id: SelectionId | undefined;
+		if (term.kind === "session-datum") {
+			const ref = term.datum;
+			if (ref.kind === "form-selection") id = selected.get(ref.selection);
+			if (ref.kind === "selected-case") id = menus.get(ref.module);
+			// The implicit menu chain omits its generated worker load.
+			if (
+				ref.kind === "worker-record" ||
+				(ref.kind === "form-selection" && !id)
+			) {
+				const uuid = implicitFormSelectionId(formUuid, "worker-record");
+				if (ref.kind === "worker-record" || ref.selection === uuid)
+					id = workerId(uuid);
+			}
+		} else if (
+			inForm &&
+			(term.kind === "selected-case-row-id" ||
+				(term.kind === "form-case" &&
+					term.property === "case_id" &&
+					term.caseType === moduleType) ||
+				(term.kind === "prop" &&
+					term.property === "case_id" &&
+					!term.listedCase &&
+					(term.caseType ?? moduleType) === moduleType &&
+					(!term.via || term.via.kind === "self")))
+		)
+			id = session;
+		return id;
+	};
+	const wrappedChoices = new Map<
+		SelectionId,
+		{ prefix: number; suffix: number; source: SelectionId }
+	>();
+	for (const uuid of carriedChoices ?? [])
+		choiceText.set(`selection:${uuid}`, wholeIdText(uuid));
+	const calculate = (value: Expression, inForm: boolean) => {
+		const ids = new Set<SelectionId>();
+		let open = false;
+		const collect = (expression: Expression): void =>
+			visitAssignmentOutputs(
+				expression,
+				[],
+				(output) => {
+					const copy = copiedIdOperand(output);
+					if (copy) return collect(copy);
+					const bounds = substringBounds(output);
+					if (bounds) {
+						const id = choiceId(bounds.text, inForm);
+						const previous = id && wrappedChoices.get(id);
+						if (
+							previous &&
+							previous.prefix === bounds.prefix &&
+							previous.suffix === bounds.suffix
+						) {
+							ids.add(previous.source);
+							return;
+						}
+					}
+					if (output.kind === "concat") {
+						const parts = idParts(output);
+						if (!parts.length) return;
+						if (parts.length === 1) return collect(parts[0]);
+					}
+					// A blank ID fails entry or submission, so this branch
+					// cannot give the connection another owner.
+					if (
+						output.kind === "term" &&
+						output.term.kind === "literal" &&
+						(output.term.value === "" || output.term.value === null)
+					)
+						return;
+					const id = choiceId(output, inForm);
+					if (id === undefined) open = true;
+					else ids.add(id);
+				},
+				true,
+			);
+		collect(value);
+		// A calculation can recover an ID that another choice embedded
+		// in longer text. Apply the same rules as for a generated ID.
+		const text =
+			open || choiceText.size
+				? calculatedIdText(value, (node) => {
+						const origin = choiceId(node, inForm);
+						return origin && (choiceText.get(origin) ?? independentChoice);
+					})
+				: undefined;
+		return { ids, open, text };
+	};
+	const bind = (
+		id: SelectionId,
+		calculation: ReturnType<typeof calculate> | null,
+		identity?: KnownTarget,
+		repeat?: Uuid,
+	) => {
+		const ids = calculation?.ids;
+		const open = calculation?.open ?? true;
+		if (!open && ids?.size === 1) return [...ids][0];
+		if (identity?.kind === "expression") {
+			const key = address(identity.expr, repeat);
+			if (key) {
+				const earlier = directIds.get(key.identity);
+				if (earlier) return earlier;
+				directIds.set(key.identity, id);
+			}
+		}
+		if (calculation?.text) {
+			choiceText.set(id, calculation.text);
+			// A transform may return an earlier ID without always doing so.
+			// Add its possible types only after checking for an exact copy.
+			for (const uuid of calculation.text.matches) {
+				const source: SelectionId = `selection:${uuid}`;
+				calculation.ids.add(source);
+				if (carriedIds?.has(source)) carriedIds.add(id);
+			}
+		}
+		if (identity) identities.set(id, identity);
+		if (open) {
+			anyType ??= new Set([
+				...(doc.caseTypes ?? []).map((type) => type.name),
+				...Object.values(doc.modules).flatMap((menu) =>
+					menu.caseType ? [menu.caseType] : [],
+				),
+			]);
+			if (!ids?.size) {
+				types.set(id, anyType);
+				return id;
+			}
+		}
+		// A fallback ID can reach the catalog, while another branch can
+		// supply a worker record even when no menu lists workers.
+		const possible = new Set(open ? anyType : undefined);
+		for (const source of ids ?? [])
+			for (const type of types.get(source) ?? []) possible.add(type);
+		types.set(id, possible);
+		return id;
+	};
+	const aliases = menuAliases(doc, entry);
+	for (const row of orderCaseSelections(doc, entry)) {
+		const source = row.source;
+		let id: SelectionId = `selection:${row.uuid}`;
+		if (source.kind === "choose") {
+			menus.set(source.module, id);
+			for (const alias of aliases?.get(row.uuid) ?? []) menus.set(alias, id);
+			types.set(
+				id,
+				new Set([
+					row.caseType,
+					...otherTypes(source.module),
+					...(carried?.get(row.uuid) ?? []),
+				]),
+			);
+		} else if (source.kind === "worker-record") {
+			id = workerId(row.uuid);
+		} else if (source.kind === "expression") {
+			id = bind(id, calculate(source.value, false), {
+				kind: "expression",
+				expr: source.value,
+			});
+			if (source.value.kind === "concat") {
+				const inner = wrappedId(source.value);
+				const original = inner && choiceId(inner.middle, false);
+				if (inner && original && (inner.prefix || inner.suffix))
+					wrappedChoices.set(id, {
+						prefix: inner.prefix,
+						suffix: inner.suffix,
+						source: original,
+					});
+			}
+		} else id = bind(id, null);
+		selected.set(row.uuid, id);
+	}
+	// A menu reference in the shared questions names the parent's choice,
+	// even when the entry used another list to supply it.
+	const original = orderCaseSelections(doc, formUuid);
+	const originalAliases =
+		entry === formUuid ? aliases : menuAliases(doc, formUuid);
+	menus.clear();
+	for (const row of original) {
+		const id = selected.get(row.uuid);
+		if (!id || row.source.kind !== "choose") continue;
+		menus.set(row.source.module, id);
+		for (const alias of originalAliases?.get(row.uuid) ?? [])
+			menus.set(alias, id);
+	}
+	const own = orderSelectionIndex(doc, formUuid, { kind: "session" });
+	if (own !== undefined) session = selected.get(original[own].uuid);
+	else if (entry === formUuid && moduleType !== undefined) {
+		const owner = firstModuleListingForm(doc.formOrder, formUuid);
+		const menu = owner === undefined ? undefined : doc.modules[owner];
+		session = "session";
+		types.set(
+			session,
+			new Set([moduleType, ...(menu ? otherTypes(menu.uuid) : [])]),
+		);
+	}
+	const lookups = new Map<Uuid, Origins>();
+	const lookupKeys = new Map<Uuid, string>();
+	const lookupIds = new Map<Uuid, SelectionId>();
+	const supplied = new Map<Uuid, SelectionId>();
+	const created = new Map<SelectionId, CaseOperation>();
+	const captured = new Map<Uuid, SelectionId>();
+	const createId = (op: CaseOperation, value: Expression | undefined) => {
+		const id: SelectionId = `selection:${op.uuid}`;
+		if (!value) {
+			keyed.set(op.uuid, op);
+			return bind(id, null, { kind: "op", opUuid: op.uuid });
+		}
+		const copied = copiedCreateId(value, allocations);
+		if (copied) return supplied.get(copied);
+		// A root create captures the answer when the form opens. Later
+		// changes through that create use its captured ID, but reading the
+		// question again can give a different ID. Both kinds of repeat
+		// calculate the create's ID from the live answer instead.
+		if (
+			value.kind === "term" &&
+			value.term.kind === "field" &&
+			!op.forEach &&
+			!(
+				caseOperationRunsPerSelectedCase(op) &&
+				formSelectsSeveralCases(doc, formUuid)
+			)
+		) {
+			// A Text default runs once. Case Management assignments follow
+			// every authored create, so all successful captures of this
+			// answer agree. A Hidden Value can recalculate between them.
+			const field = value.term.uuid;
+			if (doc.fields[field]?.kind === "text" && address(value)) {
+				const earlier = captured.get(field);
+				if (earlier) return earlier;
+				captured.set(field, id);
+			}
+			return bind(id, null);
+		}
+		return bind(
+			id,
+			calculate(value, true),
+			{ kind: "expression", expr: value },
+			op.forEach?.repeat,
+		);
+	};
+	for (const op of operations) {
+		if (op.action === "own" || op.target?.kind === "session") {
+			if (session && doc.forms[formUuid].type !== "registration")
+				targets.set(op.uuid, session);
+		} else if (op.target?.kind === "new" && !generatedCreate(op)) {
+			// A supplied ID or a retry with the same authored key can
+			// overwrite an existing case. Later changes through the create
+			// retain the ID that the create supplied.
+			const id = createId(op, op.target.expr);
+			if (id !== undefined) {
+				supplied.set(op.uuid, id);
+				if (id === `selection:${op.uuid}`) created.set(id, op);
+			}
+		} else if (op.target?.kind === "expression") {
+			const calculation = calculate(op.target.expr, true);
+			if (directChoice(op)) {
+				const copied = copiedCreateId(op.target.expr, allocations);
+				if (copied) {
+					const captured = supplied.get(copied);
+					if (captured) targets.set(op.uuid, captured);
+					continue;
+				}
+				targets.set(
+					op.uuid,
+					bind(
+						`selection:${op.uuid}`,
+						calculation,
+						op.target,
+						op.forEach?.repeat,
+					),
+				);
+			} else {
+				const from = calculation.open ? null : calculation.ids;
+				lookups.set(op.uuid, from);
+				if (from?.size === 1) lookupIds.set(op.uuid, [...from][0]);
+				else {
+					const key = address(op.target.expr, op.forEach?.repeat);
+					if (key) lookupKeys.set(op.uuid, key.identity);
+				}
+			}
+		}
+	}
+	// A lookup can precede the first direct use of its ID. Its guard can
+	// change the type even when its own update has no type assignment.
+	// Keep filtered lookups separate from the unfiltered entry choices.
+	for (const [uuid, key] of lookupKeys) {
+		const id = directIds.get(key);
+		if (id) lookupIds.set(uuid, id);
+	}
+	const choice = (op: CaseOperation) =>
+		op.target?.kind === "op"
+			? supplied.get(op.target.opUuid)
+			: (supplied.get(op.uuid) ??
+				targets.get(op.uuid) ??
+				lookupIds.get(op.uuid));
+	return {
+		targets,
+		carriedIds,
+		types,
+		choice,
+		lookups,
+		lookupIds,
+		selected,
+		identities,
+		keyed,
+		created,
+		allocations,
+		address,
+		answerScope,
+	};
+}
+
+/** Opening choices for a directly addressed case, before any change
+ * executes. Even a single calculated choice can differ from its label.
+ * Check one entry for a finding, or all entries for the app's links. */
+export function caseEntryTypes(
+	doc: PersistableDoc,
+	formUuid: Uuid,
+	entryUuid?: Uuid,
+): ReadonlyMap<Uuid, ReadonlySet<string>> {
+	const menu = firstModuleListingForm(doc.formOrder, formUuid);
+	const moduleType =
+		menu === undefined ? undefined : doc.modules[menu]?.caseType;
+	const operations = orderedCaseOperations(doc.forms[formUuid]);
+	const result = new Map<Uuid, Set<string>>();
+	const entries =
+		entryUuid === undefined ? caseLinkEntriesOf(doc, formUuid) : [entryUuid];
+	for (const entry of entries) {
+		const { targets, types } = openingChoices(
+			doc,
+			formUuid,
+			moduleType,
+			operations,
+			entry,
+		);
+		for (const [uuid, target] of targets) {
+			const choices = result.get(uuid) ?? new Set<string>();
+			for (const type of types.get(target) ?? []) choices.add(type);
+			result.set(uuid, choices);
+		}
+	}
+	return result;
+}
+
+type Order = Pick<
+	ReturnType<typeof analyzeCaseOperationTargetOrder>,
+	"directTargetTypes" | "typeChangesMet" | "guards" | "expressionSnapshotTypes"
+>;
+
+/** A calculation can copy an ID, keep only part of it, or embed it in
+ * a longer string. A later calculation can recover any of those sources.
+ * Concatenation alone cannot shorten a complete ID. */
+interface IdText {
+	readonly sources: ReadonlySet<Uuid>;
+	readonly matches: ReadonlySet<Uuid>;
+	readonly fragments: ReadonlySet<Uuid>;
+	readonly nonempty: boolean;
+	readonly containsWhole: boolean;
+}
+
+const independentChoice: IdText = {
+	sources: new Set(),
+	matches: new Set(),
+	fragments: new Set(),
+	nonempty: true,
+	containsWhole: false,
+};
+
+function wholeIdText(id: Uuid): IdText {
+	const source = new Set([id]);
+	return {
+		sources: source,
+		matches: source,
+		fragments: new Set(),
+		nonempty: true,
+		containsWhole: true,
+	};
+}
+
+function calculatedIdText(
+	value: Expression,
+	sourceOf: (node: Expression) => IdText | undefined,
+): IdText {
+	const sources = new Set<Uuid>();
+	const matches = new Set<Uuid>();
+	const fragments = new Set<Uuid>();
+	let nonempty = true;
+	let containsWhole = true;
+	visitAssignmentOutputs(
+		value,
+		[],
+		(output) => {
+			if (output.kind === "concat") {
+				const parts = idParts(output).map((part) =>
+					calculatedIdText(part, sourceOf),
+				);
+				const required = parts.filter((part) => part.nonempty).length;
+				const whole = parts.some((part) => part.containsWhole);
+				if (!required) nonempty = false;
+				if (!whole) containsWhole = false;
+				for (const part of parts) {
+					for (const id of part.sources) sources.add(id);
+					// A whole ID matches only if all other parts can be empty.
+					if (required === (part.nonempty ? 1 : 0))
+						for (const id of part.matches) matches.add(id);
+					// A fragment could reconstruct the ID together with other
+					// text, unless a whole ID already takes up all the space.
+					if (!whole)
+						for (const id of part.fragments) {
+							fragments.add(id);
+							matches.add(id);
+						}
+				}
+				return;
+			}
+			const operand = copiedIdOperand(output);
+			const copy = operand
+				? calculatedIdText(operand, sourceOf)
+				: sourceOf(output);
+			if (copy) {
+				for (const id of copy.sources) sources.add(id);
+				for (const id of copy.matches) matches.add(id);
+				for (const id of copy.fragments) fragments.add(id);
+				if (!copy.nonempty) nonempty = false;
+				if (!copy.containsWhole) containsWhole = false;
+				return;
+			}
+			containsWhole = false;
+			if (
+				output.kind === "term" &&
+				output.term.kind === "literal" &&
+				output.term.value !== "" &&
+				output.term.value !== null
+			)
+				return;
+			nonempty = false;
+			// A scalar transform such as substr can return a partial ID or
+			// remove the prefix an earlier create added to it.
+			const transformed = (text: IdText | undefined) => {
+				for (const id of text?.sources ?? []) {
+					sources.add(id);
+					fragments.add(id);
+					matches.add(id);
+				}
+			};
+			// Recurse through returned values. A condition, an unreachable
+			// fallback or a character position supplies no ID text.
+			if (isConditionArm(output)) return;
+			if (output.kind === "call") {
+				const result = FUNCTION_REGISTRY.get(output.fn)?.returnType;
+				// An existing case can be called "42". Even a numeric
+				// conversion can yield its original ID when read as text.
+				if (result === "boolean") return;
+				if (
+					output.fn === "substr" ||
+					output.fn === "selected-at" ||
+					output.fn === "substring-before" ||
+					output.fn === "substring-after"
+				) {
+					const text = output.args[0];
+					if (text) transformed(calculatedIdText(text, sourceOf));
+					return;
+				}
+			}
+			for (const child of expressionChildren(output))
+				if (
+					child.kind === "expression" &&
+					child.role.kind !== "form-step-filter" &&
+					child.role.slot !== "where"
+				)
+					transformed(calculatedIdText(child.value, sourceOf));
+		},
+		true,
+	);
+	return { sources, matches, fragments, nonempty, containsWhole };
+}
+
+/** A create or another raw ID can choose an earlier generated ID on just one branch.
+ * Only a returned ID can identify that fresh case. A test of the ID
+ * in a condition, for example, gives no other create access to it. */
+function generatedIdAlternatives(
+	operations: readonly CaseOperation[],
+	choice: ReturnType<typeof openingChoices>["choice"],
+	freshIds: ReadonlyMap<Uuid, Uuid>,
+	allocations: readonly Allocation[],
+) {
+	const created = new Map<Uuid, IdText>();
+	for (const [op, id] of freshIds) created.set(op, wholeIdText(id));
+	const alternatives = new Map<Uuid | SelectionId, Set<Uuid | SelectionId>>();
+	if (!freshIds.size) return alternatives;
+	const add = (id: Uuid | SelectionId, other: Uuid | SelectionId) => {
+		const ids = alternatives.get(id) ?? new Set<Uuid | SelectionId>();
+		ids.add(other);
+		alternatives.set(id, ids);
+	};
+	for (const op of operations) {
+		if (
+			(op.target?.kind !== "new" &&
+				!(op.target?.kind === "expression" && directChoice(op))) ||
+			!op.target.expr
+		)
+			continue;
+		const id = choice(op);
+		if (id === undefined) continue;
+		const text = calculatedIdText(op.target.expr, (node) => {
+			const supplied = allocatedId(node, allocations);
+			return supplied === undefined ? undefined : created.get(supplied);
+		});
+		created.set(op.uuid, text);
+		for (const source of text.matches) {
+			add(id, source);
+			add(source, id);
+		}
+	}
+	return alternatives;
+}
+
+/** An ID from one choice can equal an independent choice whenever their
+ * opening types overlap. Only a typed lookup filters on the snapshot the
+ * form reads. */
+function openingAliases(
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+	opening: ReturnType<typeof openingChoices>,
+	consumers: ReadonlyMap<Uuid | SelectionId, unknown>,
+	order: Order,
+	generated: {
+		freshIds: ReadonlyMap<Uuid, Uuid>;
+		freshId: (op: CaseOperation) => Uuid | undefined;
+		freshRow: (op: CaseOperation) => Uuid | undefined;
+	},
+) {
+	const possible = new Map<Uuid, (Uuid | SelectionId)[]>();
+	const origins = new Map<string, AliasOrigin>();
+	const local = new Map<Uuid, Set<string>>();
+	const remember = (operation: Uuid, identity: string, repeat?: Uuid) => {
+		origins.set(operation, { identity, operation });
+		if (!repeat) return;
+		const changes = local.get(repeat) ?? new Set<string>();
+		changes.add(operation);
+		local.set(repeat, changes);
+	};
+	const keyRow = (create: CaseOperation) => {
+		const target = create.target;
+		if (target?.kind !== "new" || !target.shareKeyAcrossRows || !target.idFrom)
+			return create.forEach?.repeat;
+		// A shared key belongs to its outer answer's row, or to the
+		// whole form when that answer stands outside every repeat.
+		const row = opening.answerScope(target.idFrom);
+		return row === formUuid ? undefined : row;
+	};
+	const { types, choice, lookups, selected, identities, keyed } = opening;
+	const stable = new Set(selected.values());
+	const alternatives = generatedIdAlternatives(
+		operations,
+		choice,
+		generated.freshIds,
+		opening.allocations,
+	);
+	const related = (id: Uuid | SelectionId) =>
+		[...(alternatives.get(id) ?? [])].filter((other) => consumers.has(other));
+	for (const operation of operations) {
+		const fresh = generated.freshId(operation);
+		if (fresh) {
+			const aliases = related(fresh);
+			if (aliases.length) {
+				possible.set(operation.uuid, aliases);
+				remember(operation.uuid, fresh, generated.freshRow(operation));
+			}
+			continue;
+		}
+		const id = choice(operation);
+		const from = id === undefined ? lookups.get(operation.uuid) : [id];
+		if (from === undefined) continue;
+		const identity =
+			id !== undefined
+				? identities.get(id)
+				: operation.target?.kind === "expression"
+					? operation.target
+					: undefined;
+		const snapshot =
+			operation.target?.kind === "expression" && !directChoice(operation)
+				? (order.expressionSnapshotTypes.get(operation.uuid)?.target ??
+					operation.caseType)
+				: undefined;
+		const aliases = id === undefined ? [] : related(id);
+		for (const [other, initial] of types) {
+			if (other === id || !consumers.has(other)) continue;
+			if (snapshot && !initial.has(snapshot)) continue;
+			const candidate = identities.get(other);
+			if (
+				identity &&
+				candidate &&
+				caseOperationTargetsProvablyDistinct(identity, candidate, keyed)
+			)
+				continue;
+			if (
+				!from ||
+				[...from].some((source) => {
+					const opening = types.get(source);
+					if (!opening) return true;
+					return snapshot
+						? opening.has(snapshot)
+						: !opening.isDisjointFrom(initial);
+				})
+			)
+				aliases.push(other);
+		}
+		// An empty list also records a decision. The general order proof
+		// cannot reintroduce an alias this entry's opening types ruled out.
+		possible.set(operation.uuid, aliases);
+		if (!aliases.length) continue;
+		const key =
+			identity?.kind === "expression"
+				? opening.address(identity.expr, operation.forEach?.repeat)
+				: undefined;
+		if (key) {
+			remember(
+				operation.uuid,
+				key.identity,
+				key.scope === formUuid ? undefined : key.scope,
+			);
+		} else if (id) {
+			const create = opening.created.get(id);
+			if (!create && !stable.has(id)) continue;
+			remember(operation.uuid, id, create && keyRow(create));
+		}
+	}
+	const leaveRow = (repeat: Uuid, current: DirectCaseTypes) => {
+		const forget = local.get(repeat);
+		if (!forget) return;
+		for (const [key, values] of current)
+			if (values) current.set(key, observedTypes(values, forget));
+	};
+	return { possible, origins, leaveRow: local.size ? leaveRow : undefined };
+}
+
+type DirectLinkEffect = {
+	readonly incoming: ReadonlySet<string>;
+};
+
+/** A direct write can use the case Android passed in. An unplaced
+ * change still needs its placement plan to decide if it uses Save to Case. */
+function canWriteOpeningCase(op: CaseOperation): boolean {
+	return (
+		!!op.writes?.length &&
+		(!op.placement || op.placement.kind === "save-to-case") &&
+		(op.action === "own" || op.target?.kind === "session" || directChoice(op))
+	);
+}
+
+/** A form link can supply another type even if the receiving form
+ * writes no index. Avoid tracing a form that has no incoming route. */
+export function savedWriteTypesDependOnLayout(
+	doc: PersistableDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+): boolean {
+	if (linkTypesDependOnLayout(operations)) return true;
+	if (!declaresAndroid(doc) || !operations.some(canWriteOpeningCase))
+		return false;
+	const { incoming, shared } = entryRoutes(doc);
+	return (
+		incoming.has(formUuid) ||
+		(shared.get(formUuid)?.some((entry) => incoming.has(entry)) ?? false)
+	);
+}
+
+/** A direct link can still run after a conditional change was skipped.
+ * Keep the types that can actually reach the change separate from the
+ * types that determined the shape of its generated update. */
+export function directLinkEffects(
+	doc: PersistableDoc,
+	formUuid: Uuid,
+	moduleType: string | undefined,
+	order: Order,
+	entryUuid = formUuid,
+): ReadonlyMap<Uuid, DirectLinkEffect> {
+	const effects = new Map<Uuid, DirectLinkEffect>();
+	const operations = orderedCaseOperations(doc.forms[formUuid]);
+	const incoming = operations.some(canWriteOpeningCase)
+		? automaticCarriedTypes(doc, entryUuid)
+		: undefined;
+	// An ordinary handoff of the declared type adds no destination.
+	const carriedChoices = incoming?.size
+		? orderCaseSelections(doc, entryUuid).flatMap((row) => {
+				const types = incoming.get(row.uuid);
+				return types && (types.size > 1 || !types.has(row.caseType))
+					? [row.uuid]
+					: [];
+			})
+		: [];
+	if (carriedChoices.length || linkTypesDependOnLayout(operations))
+		linkedCaseTypes(doc, formUuid, operations, moduleType, order, {
+			effects,
+			incoming,
+			carriedChoices,
+			entryUuid,
+		});
+	return effects;
+}
+
+/** Until a type condition binds, its provisional value always runs the
+ * change. The skipped branch can have a distinct generated guard. */
+function linkOutcomes(
+	change: CaseOperation,
+	before: string | ReadonlySet<string>,
+	unresolved?: ReadonlySet<Uuid>,
+	guards?: ReadonlySet<Uuid>,
+): ReadonlySet<string> {
+	const after = caseOperationLinkTypes(change, before, guards);
+	if (
+		!unresolved?.has(change.uuid) ||
+		(change.action !== "create" && change.action !== "update")
+	)
+		return after;
+	const skipped = caseOperationLinkTypes(
+		{ ...change, retypeCondition: { kind: "match-none" as const } },
+		before,
+		guards,
+	);
+	return new Set([...after, ...skipped]);
+}
+
+/** The type at a link depends on which earlier changes have to run for
+ * the link to run. Follow each ID once per distinct set of prerequisites
+ * on its links. The first link's UUID identifies that set in the walk. */
+function linkedCaseTypes(
+	doc: PersistableDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+	moduleType: string | undefined,
+	order: Order,
+	submission:
+		| {
+				effects?: Map<Uuid, DirectLinkEffect>;
+				incoming?: Carried;
+				carriedChoices?: readonly Uuid[];
+				entryUuid: Uuid;
+		  }
+		| {
+				final: Map<FrameId, ReadonlySet<string>>;
+				incoming: Carried;
+				allocations: readonly Allocation[];
+				entryUuid: Uuid;
+		  },
+	unbound?: UnboundCaseConditions,
+): ReadonlyMap<Uuid, CaseTypeFlow> {
+	const observed = new Map<Uuid, CaseTypeFlow>();
+	const carry = "final" in submission ? submission : undefined;
+	const allocations =
+		carry?.allocations ??
+		frameAllocations(doc, submission.entryUuid, operations);
+	// Case Management appends its root opens after the authored blocks.
+	// The session allocates their IDs before either kind of block runs.
+	const opens = new Set(
+		allocations.map((allocation) => allocation.operationUuid),
+	);
+	const layout = caseEffectLayout(
+		doc,
+		formUuid,
+		operations,
+		[...opens],
+		true,
+		undefined,
+		unbound?.groups,
+	);
+	if (!layout) return observed;
+	const sessionGuardBlocks = unplacedSessionGuardBlocks(
+		doc,
+		formUuid,
+		operations,
+	);
+	const form = doc.forms[formUuid];
+	// Only Save to Case can generate a type assignment. An Advanced
+	// close attached to a load closes the selected ID without an update.
+	const blockType = (operation: CaseOperation) => {
+		if (operation.placement && operation.placement.kind !== "save-to-case")
+			return;
+		const placed =
+			operation.placement !== undefined ||
+			sessionGuardBlocks.has(operation.uuid);
+		if (operation.action === "own")
+			return placed || operation.links?.length ? moduleType : undefined;
+		if (!placed && isUnplacedSessionGuard(operation)) return;
+		return operation.caseType;
+	};
+	const own =
+		form.type === "registration"
+			? operations.find((op) => op.action === "own")?.uuid
+			: undefined;
+	type Id = Uuid | SelectionId;
+	const producers = new Map<Id, CaseOperation>();
+	// An exact id-of can create again under a generated ID. Keep that
+	// identity local to its original row, distinct from all opening IDs.
+	const freshIds = new Map<Uuid, Uuid>();
+	const conditional = new Map<Uuid, Expression>();
+	const pendingChanges = unbound?.changes?.get(formUuid);
+	const pendingRetypes = unbound?.retypes?.get(formUuid);
+	for (const id of opens) freshIds.set(id, id);
+	for (const op of operations) {
+		producers.set(op.uuid, op);
+		if (op.uuid === own || (op.action === "create" && generatedCreate(op)))
+			freshIds.set(op.uuid, op.uuid);
+		else if (
+			(op.target?.kind === "new" ||
+				(op.target?.kind === "expression" && directChoice(op))) &&
+			op.target.expr
+		) {
+			const copied = copiedCreateId(op.target.expr, allocations);
+			const source = copied && freshIds.get(copied);
+			if (source) freshIds.set(op.uuid, source);
+		}
+		const condition =
+			op.uuid === own && opens.has(op.uuid) ? form.openCondition : op.condition;
+		if (condition && condition.kind !== "match-all")
+			conditional.set(op.uuid, condition);
+	}
+	const freshId = (op: CaseOperation) =>
+		freshIds.get(op.target?.kind === "op" ? op.target.opUuid : op.uuid);
+	// Selected cases and authored IDs can recur in other rows. Only a
+	// generated ID is confined to the row in which it was allocated.
+	const freshRow = (operation: CaseOperation | undefined) => {
+		if (!operation?.forEach) return;
+		const id = freshId(operation);
+		return id === undefined ? undefined : producers.get(id)?.forEach?.repeat;
+	};
+	// Only generated blocks can inherit a wrapper. Both kinds of block
+	// can sit inside groups. Test a group's skipped path at its exit,
+	// never between siblings that ran together in that group.
+	const wrappers = new Map<Uuid, ReadonlySet<string>>();
+	const prerequisites = new Map<Id, ReadonlySet<string>>();
+	const byAnswer = caseConditionByAnswer(doc, formUuid);
+	walkCaseTypeFlow(layout, new Map(), (_, operation, position, ancestors) => {
+		if (!ancestors.length && !conditional.size && !pendingChanges) return;
+		const required = new Set<string>();
+		const row = freshRow(operation);
+		if (position === "generated" && (conditional.size > 0 || pendingChanges)) {
+			const inherited = order.guards.get(operation.uuid) ?? [];
+			for (const id of [...inherited, operation.uuid]) {
+				const condition = conditional.get(id);
+				if (pendingChanges?.has(id)) required.add(id);
+				else if (condition)
+					required.add(
+						byAnswer(condition, operation.forEach?.repeat, row) ?? id,
+					);
+			}
+			if (required.size) wrappers.set(operation.uuid, new Set(required));
+		}
+		for (const ancestor of ancestors) {
+			if (!ancestor.condition) continue;
+			const key = byAnswer(ancestor.condition, ancestor.fieldUuid, row);
+			if (key !== undefined) required.add(key);
+		}
+		if (required.size) prerequisites.set(operation.uuid, required);
+	});
+	const requiresGroup = (id: Id, group: RelevantCaseGroup) => {
+		if (!group.condition) return false;
+		const key = byAnswer(
+			group.condition,
+			group.fieldUuid,
+			freshRow(producers.get(id)),
+		);
+		return key !== undefined && prerequisites.get(id)?.has(key) === true;
+	};
+	const effects = "effects" in submission ? submission.effects : undefined;
+	const opening = openingChoices(
+		doc,
+		formUuid,
+		moduleType,
+		operations,
+		submission.entryUuid,
+		submission.incoming,
+		unbound,
+		allocations,
+		"carriedChoices" in submission ? submission.carriedChoices : undefined,
+	);
+	const several = formSelectsSeveralCases(doc, formUuid);
+	const { choice, types, carriedIds } = opening;
+	const lookupType = (op: CaseOperation) =>
+		opening.lookups.has(op.uuid)
+			? (order.expressionSnapshotTypes.get(op.uuid)?.target ?? op.caseType)
+			: undefined;
+	// A mandatory typed lookup of a raw ID must find a case or submission
+	// fails. It constrains the opening snapshot before any changes run.
+	// A group, repeat or condition can skip that lookup.
+	if (opening.lookupIds.size && !several) {
+		for (const node of layout) {
+			if (node.kind !== "generated") continue;
+			for (const op of node.operations) {
+				const id = opening.lookupIds.get(op.uuid);
+				if (
+					!id ||
+					opening.lookups.get(op.uuid) !== null ||
+					wrappers.has(op.uuid) ||
+					op.forEach
+				)
+					continue;
+				const snapshot = lookupType(op);
+				if (snapshot) types.set(id, new Set([snapshot]));
+			}
+		}
+	}
+	const address = (op: CaseOperation): Id | undefined =>
+		choice(op) ??
+		freshId(op) ??
+		(op.target?.kind === "op" ? op.target.opUuid : undefined);
+	const consumers = new Map<Id, Map<string, Id>>();
+	if (carry)
+		for (const id of carry.final.keys())
+			consumers.set(id, new Map([["[]", id]]));
+	const representative = new Map<Uuid, Id>();
+	const snapshots = new Map<Id, string>();
+	const observedIds = new Set(
+		operations.filter((op) => op.links?.length).map(address),
+	);
+	for (const op of operations) {
+		const target = address(op);
+		if (carry || target === undefined) continue;
+		// A saved calculation can return a carried choice directly or via
+		// another calculation. A typed lookup still filters the opening ID.
+		const direct = opening.targets.get(op.uuid);
+		if (!observedIds.has(target) && !(direct && carriedIds?.has(direct)))
+			continue;
+		if (!effects && !op.links?.length) continue;
+		const groups = consumers.get(target) ?? new Map<string, Id>();
+		// A typed lookup and a direct write can use the same ID and
+		// condition. Only the lookup requires its type at form opening.
+		const snapshot = lookupType(op);
+		const key = JSON.stringify([
+			snapshot,
+			[...(prerequisites.get(op.uuid) ?? [])].sort(),
+		]);
+		const first = groups.get(key) ?? op.uuid;
+		if (snapshot) snapshots.set(first, snapshot);
+		groups.set(key, first);
+		consumers.set(target, groups);
+		representative.set(op.uuid, first);
+	}
+	// Follow possible aliases when a type changes, including a last change
+	// before a form link and one in a previous row of a repeat. A typed
+	// lookup reads the opening snapshot. A raw ID has no such filter.
+	const { possible, origins, leaveRow } = openingAliases(
+		formUuid,
+		operations,
+		opening,
+		consumers,
+		order,
+		{ freshIds, freshId, freshRow },
+	);
+	// Root answers are fixed across repeat rows. A row-local answer can
+	// change between one use of the selected ID and the next.
+	let answers: ReturnType<typeof scalarTextFields> | undefined;
+	const canReach = (operation: CaseOperation, first: Id) => {
+		const required = snapshots.get(first);
+		if (required) {
+			const snapshot = lookupType(operation);
+			if (snapshot && snapshot !== required) return false;
+			const id = choice(operation);
+			if (id && types.get(id)?.has(required) === false) return false;
+		}
+		const when = conditional.get(operation.uuid);
+		if (!when || when.kind === "match-all") return true;
+		if (when.kind === "match-none") return false;
+		answers ??= scalarTextFields(doc, fieldsOutsideRepeats(doc, formUuid));
+		return !disjointCaseOperationConditions(
+			when,
+			(carry ? undefined : producers.get(first)?.condition) ?? {
+				kind: "match-all",
+			},
+			answers,
+		);
+	};
+	const flow: DirectCaseTypes = new Map();
+	const start = (
+		current: DirectCaseTypes,
+		id: Id,
+		types: ReadonlySet<string>,
+	) => {
+		for (const first of consumers.get(id)?.values() ?? []) {
+			// Apply the lookup before the walk. Earlier changes in this form
+			// can still retype the case before the saved property reaches it.
+			const snapshot = snapshots.get(first);
+			if (!snapshot) current.set(first, types);
+			else if (types.has(snapshot)) current.set(first, new Set([snapshot]));
+		}
+	};
+	for (const [id, initial] of carry?.final ?? types) start(flow, id, initial);
+	if (!carry) for (const id of opens) start(flow, id, new Set());
+	if (own && !opens.has(own) && moduleType !== undefined)
+		start(flow, own, new Set([moduleType]));
+	walkCaseTypeFlow(
+		layout,
+		flow,
+		(current, operation) => {
+			if (
+				operation.action === "create" &&
+				consumers.has(operation.uuid) &&
+				!opens.has(operation.uuid)
+			) {
+				const types = linkOutcomes(
+					operation,
+					operation.caseType,
+					pendingRetypes,
+				);
+				start(current, operation.uuid, types);
+				observed.set(operation.uuid, types);
+				return;
+			}
+			const id = address(operation);
+			const groups = id === undefined ? undefined : consumers.get(id);
+			const otherIds = possible.get(operation.uuid);
+			if (!groups && !otherIds?.length) return;
+			const ownGroup = representative.get(operation.uuid);
+			// A calculation can reach the very same ID by a different path.
+			// Keep those possible types even when a named target has one origin.
+			const met = order.typeChangesMet.get(operation.uuid);
+			const aliases =
+				met &&
+				new Set(
+					met.changes.flatMap((uuid) => {
+						const change = producers.get(uuid);
+						// Only explicit reuse can reach a fresh ID. The walk
+						// already applied those changes in submission order.
+						if (
+							change?.caseType === undefined ||
+							freshId(change) !== undefined ||
+							freshId(operation) !== undefined ||
+							address(change) === id ||
+							(choice(operation) !== undefined && possible.has(uuid))
+						)
+							return [];
+						return [
+							...linkOutcomes(
+								change,
+								change.caseType,
+								pendingRetypes,
+								sessionGuardBlocks,
+							),
+						].filter((type) => type !== "");
+					}),
+				);
+			const includeAliases = (types: ReadonlySet<string>) =>
+				aliases?.size ? new Set([...types, ...aliases]) : types;
+			const { implicitType, guardCaseType } = generatedCaseTypes(
+				operation,
+				form.type,
+				blockType(operation),
+				{
+					severalOwn: several,
+					sharesClose:
+						!several && form.type === "close" && !form.ownClosePlacement,
+					producer:
+						operation.target?.kind === "op"
+							? producers.get(operation.target.opUuid)
+							: undefined,
+					severalTypes: order.directTargetTypes.has(operation.uuid),
+				},
+			);
+			const entered = ownGroup && current.get(ownGroup);
+			const incoming = entered && observedTypes(includeAliases(entered));
+			if (effects && incoming && operation.action !== "create") {
+				const prior = effects.get(operation.uuid);
+				effects.set(operation.uuid, {
+					incoming: prior
+						? new Set([...prior.incoming, ...incoming])
+						: incoming,
+				});
+			}
+			// A link alone observes the type of this ID for just its own
+			// condition. Only a type change needs to advance the other groups.
+			const guarded = guardCaseType !== undefined;
+			const created =
+				operation.action === "create"
+					? linkOutcomes(operation, operation.caseType, pendingRetypes)
+					: operation.uuid === own && opens.has(operation.uuid) && moduleType
+						? new Set([moduleType])
+						: undefined;
+			if (
+				!created &&
+				operation.retype === undefined &&
+				operation.retypeExpression === undefined &&
+				!guarded &&
+				implicitType === undefined
+			) {
+				if (incoming)
+					observed.set(
+						operation.uuid,
+						joinCaseTypes(observed.get(operation.uuid), incoming),
+					);
+				return;
+			}
+			const required = wrappers.get(operation.uuid);
+			// A change that inherits only its create's condition always
+			// follows that create. A different operation, possibly in a
+			// previous row, proves nothing about this row's condition.
+			const producer =
+				operation.target?.kind === "op" ? operation.target.opUuid : undefined;
+			const maySkip = (first: Id, prior?: Uuid) =>
+				required !== undefined &&
+				[...required].some(
+					(id) =>
+						(carry || !prerequisites.get(first)?.has(id)) &&
+						(!prior ||
+							prior !== producer ||
+							!prerequisites.get(prior)?.has(id)),
+				);
+			// A saved close or own change always guards with the original
+			// form's type. Only an update or create can specify another
+			// guard result, including a calculation.
+			const fixed =
+				guarded && operation.action === "update"
+					? undefined
+					: (guardCaseType ?? implicitType);
+			// A key guard refuses a retype of a known authored ID. Only the
+			// skipped branch can submit, including any type its guard writes.
+			const selected = choice(operation);
+			const protectedKey =
+				selected !== undefined &&
+				opening.identities.get(selected)?.kind === "op" &&
+				caseOperationProtectsAuthoredKey(operation);
+			const pendingRetype = pendingRetypes?.has(operation.uuid);
+			if (
+				protectedKey &&
+				!pendingRetype &&
+				(!operation.retypeCondition ||
+					operation.retypeCondition.kind === "match-all")
+			)
+				return;
+			const skipped =
+				protectedKey && operation.action === "update"
+					? { ...operation, retypeCondition: { kind: "match-none" as const } }
+					: undefined;
+			const outcome = (before: ReadonlySet<string>) => {
+				if (created) return created;
+				if (fixed !== undefined) return new Set([fixed]);
+				return skipped
+					? caseOperationLinkTypes(skipped, before, sessionGuardBlocks)
+					: linkOutcomes(operation, before, pendingRetypes, sessionGuardBlocks);
+			};
+			for (const other of otherIds ?? [])
+				for (const first of consumers.get(other)?.values() ?? []) {
+					const before = current.get(first);
+					if (before && canReach(operation, first))
+						current.set(
+							first,
+							possibleChange(
+								before,
+								outcome(before),
+								operation.uuid,
+								origins,
+								(prior) => maySkip(first, prior),
+							),
+						);
+				}
+			for (const first of groups?.values() ?? []) {
+				const before = current.get(first);
+				if (!before) continue;
+				const after = outcome(includeAliases(before));
+				if (ownGroup === first)
+					observed.set(
+						operation.uuid,
+						joinCaseTypes(observed.get(operation.uuid), observedTypes(after)),
+					);
+				if (!canReach(operation, first)) continue;
+				// A conversion can be skipped if it depends on another create
+				// or condition the later link does not require.
+				current.set(
+					first,
+					maySkip(first) ? joinCaseTypes(before, after) : after,
+				);
+			}
+		},
+		requiresGroup,
+		leaveRow,
+	);
+	if (carry)
+		for (const id of carry.final.keys()) {
+			const after = flow.get(id);
+			if (after) carry.final.set(id, observedTypes(after));
+		}
+	return observed;
+}
+
+/** A direct link can inherit conditions that narrow the types reaching it.
+ * The live catalog and the reader follow the same submission order. */
+export function* caseOperationsWithLinkTypes(
+	doc: PersistableDoc,
+	formUuid: Uuid,
+	moduleType: string | undefined,
+	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
+	unbound?: UnboundCaseConditions,
+) {
+	const form = doc.forms[formUuid];
+	const operations = orderedCaseOperations(form);
+	const observed = new Map<Uuid, CaseTypeFlow>();
+	if (linkTypesDependOnLayout(operations)) {
+		const order = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
+		for (const entryUuid of caseLinkEntriesOf(doc, formUuid)) {
+			const route = linkedCaseTypes(
+				doc,
+				formUuid,
+				operations,
+				moduleType,
+				order,
+				{ entryUuid },
+				unbound,
+			);
+			for (const [uuid, types] of route)
+				observed.set(uuid, joinCaseTypes(observed.get(uuid), types));
+		}
+	}
+
+	for (const operation of operations) {
+		const declared =
+			operation.action === "own" ? moduleType : operation.caseType;
+		const initial = directTargetTypes?.get(operation.uuid) ?? declared;
+		if (initial === undefined) continue;
+		const types =
+			observed.get(operation.uuid) ??
+			linkOutcomes(operation, initial, unbound?.retypes?.get(formUuid));
+		const creating =
+			operation.action === "create" ||
+			(operation.action === "own" && form.type === "registration");
+		yield { operation, declared, creating, types };
+	}
+}

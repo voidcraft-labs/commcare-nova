@@ -372,6 +372,20 @@ function updateBesideBareOwn(update: Partial<CaseOperation>): BlueprintDoc {
 const UPDATES_BESIDE_A_BARE_OWN: Record<string, () => BlueprintDoc> = {
 	"writing a computed value": () =>
 		updateBesideBareOwn({ writes: [computedScore] }),
+	"checking only the second of two identical lookups": () => {
+		const link = {
+			relationship: "child",
+			targetType: "patient",
+			target: { kind: "expression", expr: answer("note") },
+		} as const;
+		return updateBesideBareOwn({
+			writes: [computedScore],
+			links: [
+				{ ...link, identifier: "home", nativeIndex: "lookup" },
+				{ ...link, identifier: "alternate" },
+			],
+		});
+	},
 	"writing a computed value under a condition of its own row": () =>
 		updateBesideBareOwn({
 			writes: [{ ...computedScore, condition: conditionalNote.condition }],
@@ -574,6 +588,28 @@ describe("every place Nova keeps a case operation in", () => {
 	// member of the row, so the canonical document keeps it whole, and a
 	// reading of its export gives that document back.
 	const KEEPING_UPDATES: Record<string, () => BlueprintDoc> = {
+		"a type change in the check on a connection": () =>
+			produce(
+				updateBesideBareOwn({
+					writes: [computedScore],
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "patient"],
+						fixedRetypeGuardType: "archive",
+					},
+					links: [
+						{
+							identifier: "contact",
+							relationship: "child",
+							targetType: "patient",
+							target: { kind: "expression", expr: answer("note") },
+						},
+					],
+				}),
+				(draft) => {
+					draft.caseTypes?.push({ name: "archive", properties: [] });
+				},
+			),
 		"a rename under a condition, beside a fixed text write": () =>
 			updateBesideBareOwn({
 				rename: answer("name"),

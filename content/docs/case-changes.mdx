@@ -692,10 +692,15 @@ brings that case's current type along in the same edit, including a type changed
 by an earlier operation, so the target and type cannot get temporarily out of
 sync.
 
-In Preview, a calculation that produces no case id or names a case that is no
-longer available is refused beside the running form. The whole submission is
-atomic: no case is created, changed, linked, or unlinked until every target can
-be resolved.
+When a connection requires a matching case, an empty or unavailable case ID
+stops the whole submission. Preview shows the reason beside the form.
+
+Some saved connections use **A case lookup**. You can see this on a change
+brought in from CommCare HQ and on an older form that updates several
+selected cases. The lookup checks the cases available when the form opened.
+If no case matches the ID and type, a successful submission removes that
+connection. A form that removes a connection by name can also keep a blank
+case type on that removal.
 
 To calculate a second type within the same create, use **Choose the type after
 creating the case**. For either a create or an update, use **When the type
@@ -749,6 +754,16 @@ underscores, dots and hyphens. A case list column reads only through a link
 whose name starts with a letter and holds no dots, so a column offers only
 those. Nova and an MCP agent add or remove one such link
 with `set_case_type_parent` and its `link` setting.
+
+When forms use several link names for the same parent type, a formula that
+reads that parent needs one name it can follow on every linked case. For
+example, if a visit uses both `home` and `guardian` to link to a household,
+another form can replace `home` with a link to a clinic. The formula can
+still use `guardian` if every linked visit keeps it and the worker’s
+selection agrees. A form with its own case choices uses those choices
+instead of the menu’s defaults. If one form uses `home` and another uses
+`guardian`, they could reach different households. Nova shows which
+formula needs attention.
 
 ## When a form's link opens the case it creates
 

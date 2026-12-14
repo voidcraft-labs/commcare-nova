@@ -1198,6 +1198,11 @@ export function basicCaseSlots(
 	if (known !== undefined) return known;
 	const f = caseSlotFacts(doc, formUuid);
 	const exclude = new Set(extra);
+	// Entry projections ask directly for the slots, before a caller can
+	// supply the writer's exclusions. A block never takes an opening slot.
+	for (const operation of f.operations)
+		if (needsCaseBlock(operation) || f.positionedOperations.has(operation.uuid))
+			exclude.add(operation.uuid);
 	const excluded = (uuid: Uuid) =>
 		options.forceBasic !== uuid && exclude.has(uuid);
 
@@ -1409,7 +1414,11 @@ export function registrationMintsOwnCaseId(
 export function rootBasicSubcaseCreates(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-): readonly { readonly operationUuid: Uuid; readonly caseType: string }[] {
+): readonly {
+	readonly operationUuid: Uuid;
+	readonly caseType: string;
+	readonly index: number;
+}[] {
 	const f = caseSlotFacts(doc, formUuid);
 	const byUuid = new Map(f.operations.map((op) => [op.uuid, op]));
 	return basicCaseSlots(doc, formUuid).subcases.flatMap((subcase) => {
@@ -1418,7 +1427,13 @@ export function rootBasicSubcaseCreates(
 			op.action !== "create" ||
 			op.forEach !== undefined
 			? []
-			: [{ operationUuid: op.uuid, caseType: op.caseType }];
+			: [
+					{
+						operationUuid: op.uuid,
+						caseType: op.caseType,
+						index: subcase.index,
+					},
+				];
 	});
 }
 

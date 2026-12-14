@@ -36,7 +36,6 @@ import {
 	coreNumericOrdering,
 } from "@/lib/domain/expression/typeChecker";
 import {
-	CASE_TYPE_PATTERN,
 	datumRefKey,
 	type Expression,
 	type ItextUnit,
@@ -52,6 +51,7 @@ import {
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
+import { isContainerKindName } from "@/lib/domain/fields";
 import {
 	effectiveCaseSearchConfig,
 	moduleFormsReadSearch,
@@ -66,10 +66,7 @@ import {
 	MODULE_REFERENCE_SLOTS,
 } from "@/lib/domain/referenceSlots";
 import { isDeeplySettled } from "@/lib/domain/settled";
-import {
-	USERCASE_BUILT_IN_KEYS,
-	USERCASE_CASE_TYPE,
-} from "@/lib/domain/usercase";
+import { USERCASE_BUILT_IN_KEYS } from "@/lib/domain/usercase";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { FindingDetail, HqPlace } from "@/lib/publish/hqFindings";
 import { checkCsqlRepresentability } from "../../csql/representability";
@@ -92,7 +89,7 @@ import {
 import { rethrowWorkStop } from "../../workMeter";
 import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
 import { instanceSourcesAfterScan } from "../../xpath/instanceSources";
-import { noteProperty } from "../caseManagement/catalog";
+import { declareScannedParent, noteProperty } from "../caseManagement/catalog";
 import { type HandOffKind, sameJson } from "../jsonCursor";
 import {
 	type PendingExpression,
@@ -102,6 +99,7 @@ import { guessKey } from "../search/dateRangeGuesses";
 import { readFormSyntax, sharedFormSyntax } from "../syntaxRead";
 import type { ReaderKnownCaseTypes } from "../types";
 import type { ReadSourceNames } from "../xform";
+import { relativeContextPathSteps, resolveContextPath } from "../xform/model";
 import {
 	agreedComparedTypes,
 	type ComparedEvidence,
@@ -142,7 +140,7 @@ import {
 	slotForm,
 	sourceNodeProjection,
 } from "./readExpression";
-import { queryBindingLayers, scanReads } from "./scanReads";
+import { queryBindingLayers, type ScannedReads, scanReads } from "./scanReads";
 import {
 	expressionSurfaceUses,
 	instanceIdsRead,
@@ -266,6 +264,8 @@ export interface ExpressionReading {
 	/** By registration, the level each tree held other than exact was held at
 	 *  (`printLevel.ts`), which a stage that prints the slot again prints it at. */
 	readonly levels: ReadonlyMap<number, PrintLevel>;
+	/** Typed parent walks, including those already supplied by a provisional writer. */
+	readonly parentLinks?: ScannedReads["parentLinks"];
 	/** Case properties the app reads and nothing in it writes, which step 1 declared. */
 	readonly declaredProperties: readonly {
 		readonly caseType: string;
@@ -680,6 +680,37 @@ function slotDefault(
 	return refused === "form-default" ? form() : refused;
 }
 
+/** Core can contextualize an unfiltered current() path back to the same
+ * repeat row after it climbs out. Vellum keeps the full path, and inside
+ * a selector predicate the shorter print is no approved spelling of it.
+ * Refuse only where the extra climb accounts for the entire difference. */
+function selectorHasExtraClimb(
+	{ ref, place }: PendingExpression,
+	source: FormSyntax,
+	print: FormSyntax,
+): boolean {
+	if (
+		place.kind !== "question" ||
+		ref.entity !== "form" ||
+		(ref.slot !== "case_operation_link_target_expression" &&
+			ref.slot !== "case_operation_target_expression")
+	)
+		return false;
+	const before = relativeContextPathSteps(source);
+	const after = relativeContextPathSteps(print);
+	if (!before || !after || before.length <= after.length) return false;
+	const bind = [...place.path.split("/"), "case"];
+	if (ref.slot === "case_operation_link_target_expression")
+		bind.push("index", ref.member.identifier);
+	else bind.push("@case_id");
+	// Neither path is absolute. Require current() on both, since bare
+	// parents start at the candidate case instead of the generated bind.
+	const resolve = (node: FormSyntax) =>
+		resolveContextPath(node, bind, "data", { leadingParentsOnly: true });
+	const path = resolve(source);
+	return path !== undefined && sameJson(path, resolve(print));
+}
+
 /** What the slot's form declares beside its expressions. */
 function declarationsOf(
 	doc: BlueprintDoc,
@@ -1054,6 +1085,7 @@ export function* readExpressionsSteps(
 	pending: readonly PendingExpression[],
 	env: ExpressionReadEnv,
 	scanOnly: readonly PendingExpression[] = [],
+	previousLayout?: ExpressionReading["bound"],
 ): Generator<void, ExpressionReading, void> {
 	const types = lookupTypes(env);
 	const contextOf = slotContexts(types);
@@ -1064,6 +1096,26 @@ export function* readExpressionsSteps(
 			contextOf(doc, registration.ref) !== undefined,
 	);
 	const sites = sitesOf(doc, pending);
+	// The effective catalog also derives edges from the live operations. Use
+	// the calculated selections, case changes and group conditions that gave
+	// us these owners while looking up names. No prior tree supplies a site
+	// (in particular an output in a label) or survives a failed rebind.
+	let layout = doc;
+	if (previousLayout) {
+		const inputs = new Map<number, Expression>();
+		previousLayout.forEach((tree, index) => {
+			if (!tree) return;
+			const ref = pending[index].ref;
+			if (
+				ref.entity === "form" ||
+				(ref.entity === "field" &&
+					ref.slot === "relevant" &&
+					isContainerKindName(doc.fields[ref.uuid]?.kind))
+			)
+				inputs.set(index, tree);
+		});
+		layout = written(doc, pending, sites, inputs);
+	}
 
 	// 1. Scan, and declare the case properties binding will find.
 	const scanned = scanReads(
@@ -1071,11 +1123,11 @@ export function* readExpressionsSteps(
 			...pending.filter((registration) => registration.usesOnly !== true),
 			...scanOnly,
 		],
-		doc,
+		layout,
 		env,
 	);
 	const known = new Set(
-		effectiveCaseTypes(doc).flatMap((type) =>
+		effectiveCaseTypes(layout).flatMap((type) =>
 			type.properties.map((property) =>
 				JSON.stringify([type.name, property.name]),
 			),
@@ -1084,33 +1136,17 @@ export function* readExpressionsSteps(
 	const missing = scanned.caseProperties.filter(
 		(read) => !known.has(JSON.stringify([read.caseType, read.property])),
 	);
-	const scannedBase = cloned(doc, (draft) => {
+	const scannedBase = cloned(layout, (draft) => {
 		const catalog = draft.caseTypes;
 		if (catalog === undefined || catalog === null) return;
-		// A walk up `index/parent` to a type it tests names that type and
-		// the parent of the type it leaves, where the catalog says neither.
-		const named = (name: string) =>
-			CASE_TYPE_PATTERN.test(name) && name !== USERCASE_CASE_TYPE;
-		for (const link of scanned.parentLinks) {
-			if (!named(link.child) || !named(link.parent)) continue;
-			const known = catalog.find((type) => type.name === link.child);
-			if (known?.parent_type !== undefined) continue;
-			if (known === undefined)
-				catalog.push({ name: link.child, properties: [] });
-			if (!catalog.some((type) => type.name === link.parent))
-				catalog.push({ name: link.parent, properties: [] });
-			const child = catalog.find((type) => type.name === link.child);
-			if (child === undefined) continue;
-			child.parent_type = link.parent;
-			child.relationship = "child";
-		}
+		for (const link of scanned.parentLinks) declareScannedParent(catalog, link);
 		for (const read of missing)
 			noteProperty(catalog, read.caseType, read.property, env.knownCaseTypes);
 	});
 	yield;
 	// 1b. Type: a property the catalog holds untyped that a record slot
 	// compares with a value of a known type is of that type.
-	const base = withComparedTypes(
+	const forBinding = withComparedTypes(
 		scannedBase,
 		pending,
 		live,
@@ -1118,6 +1154,10 @@ export function* readExpressionsSteps(
 		env,
 		contextOf,
 	);
+	const base =
+		layout === doc
+			? forBinding
+			: freeze({ ...doc, caseTypes: forBinding.caseTypes }, true);
 	yield;
 	const declaredProperties = missing.filter((read) =>
 		(base.caseTypes ?? []).some(
@@ -1236,9 +1276,9 @@ export function* readExpressionsSteps(
 	for (;;) {
 		const start =
 			settled.size === 0
-				? base
+				? forBinding
 				: written(
-						base,
+						forBinding,
 						pending,
 						sites,
 						new Map([...settled].filter(([, tree]) => !refusedTrees.has(tree))),
@@ -1492,6 +1532,20 @@ export function* readExpressionsSteps(
 						kind: "entry",
 						entryId: slotDefault(current, registration.ref, () => M3),
 						reason: `rewrites:${[...reached].sort().join(",")}`,
+					},
+				});
+				continue;
+			}
+			if (
+				slotContextNow?.inRecordPredicate &&
+				selectorHasExtraClimb(registration, judgment.source, judgment.print)
+			) {
+				outcomes.set(index, {
+					kind: "refused",
+					resolution: {
+						kind: "entry",
+						entryId: slotDefault(current, registration.ref, () => M3),
+						reason: "case-id-extra-climb",
 					},
 				});
 				continue;
@@ -1919,7 +1973,7 @@ export function* readExpressionsSteps(
 			if (term.kind !== "prop" && term.kind !== "form-case") return;
 			const caseType =
 				term.kind === "prop" && term.via !== undefined
-					? relationDestination(base, term.caseType, term.via)
+					? relationDestination(checked, term.caseType, term.via)
 					: term.caseType;
 			if (caseType !== undefined)
 				reads.add(JSON.stringify([caseType, term.property]));
@@ -1946,6 +2000,7 @@ export function* readExpressionsSteps(
 		circumstances,
 		rewrites,
 		levels,
+		...(scanned.parentLinks.length > 0 && { parentLinks: scanned.parentLinks }),
 		declaredProperties: kept,
 		worldReads: {
 			userFields: [...userFields].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),

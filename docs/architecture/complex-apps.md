@@ -933,10 +933,12 @@ and a create of a case that exists gives it the create's type on a device
 directly (the selected case, a case a create of the form makes, a case an
 opening step chooses) submits only that case's ID, and both runtimes write its
 properties to the case whatever type it then holds. The order analysis
-(`lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`) therefore
+(`lib/domain/caseTargetOrder.ts::analyzeCaseOperationTargetOrder`) therefore
 adds every type an earlier create or type change of a case it cannot prove is
 another one may leave to that change's `directTargetTypes`, and names the
-earlier changes in `typeChangesMet`, rather than refusing the alias. The gate
+earlier changes in `typeChangesMet`. The link catalog uses those same
+changes to identify the types on which a later connection can be made
+or cleared. The gate
 requires each written property to mean the same on every such type, a type
 that declares it nowhere taking the write's own declaration, except that text
 on one type and a number on another is admitted: a text answer is saved as
@@ -1632,6 +1634,12 @@ blocks, and keeps physical order within each rank. The database saves the HQ
 result. A signed receipt keeps the device’s values until the next restore,
 including when the physical case ID stays the same and its type changes.
 Save to Case guards and writes through a link keep their own block ranks.
+A Save to Case link can submit an empty ID with an explicit empty calculation
+or without one. Each removes the named index. A saved selector without a
+matching guard removes that index on a lookup miss. A guarded selector stops
+the submission on a miss. The reader accounts for each selector and its
+guard and compares the entire block, including the distinction between an
+empty type on a removal and a missing type attribute.
 A saved guard can calculate a type independently of the case change it checks.
 Its expression retains the identities of the questions it reads and runs at
 the guard’s position. The guard changes the final type used by later case
@@ -4965,6 +4973,9 @@ Even a close can carry an update of the declared type, and a check on
 an external ID can write that type in a second block. A shared entry
 changes the selected ID. Its list type cannot replace the type in
 either update. A saved close with no update leaves the type alone.
+An update that writes only a connection can also assign a case type.
+Preview follows the selected ID and applies these changes in submission
+order. The resulting type determines which case can hold the connection.
 
 ### Automatic location on submitted forms
 

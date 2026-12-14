@@ -7,8 +7,10 @@ import {
 	caseOperationProtectsAuthoredKey,
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
+	operationGuardKinds,
 	skippedRetypeGuardType,
 } from "./forms";
+import type { Uuid } from "./uuid";
 
 /** An overestimate of the type names a formula can emit. An open answer or
  * calculation can reach an undeclared type, so only identity-independent
@@ -29,6 +31,21 @@ export function caseTypeFormulaOutputs(expression: Expression): {
 	const names = new Set<string>();
 	let open = false;
 	visitAssignmentOutputs(expression, [], (output) => {
+		// As in the source calculation, a concatenation names a single type
+		// when every part has one result, even across conditional branches.
+		if (output.kind === "concat") {
+			const text: string[] = [];
+			for (const part of output.parts) {
+				const values = possibleCaseTypeFormulaOutputs(part);
+				if (values?.size !== 1) {
+					open = true;
+					return;
+				}
+				text.push(...values);
+			}
+			names.add(text.join(""));
+			return;
+		}
 		const name = fixedChoiceText(output);
 		if (name === undefined) open = true;
 		else names.add(name);
@@ -50,16 +67,122 @@ export function possibleCaseOperationWriteTypes(
 export function possibleCaseOperationResultTypes(
 	operation: CaseOperation,
 	startingType: string | ReadonlySet<string> | undefined,
+	sessionGuardBlocks?: ReadonlySet<Uuid>,
+): ReadonlySet<string> | undefined {
+	return resultTypes(
+		operation,
+		startingType,
+		possibleCaseTypeFormulaOutputs,
+		sessionGuardBlocks,
+	);
+}
+
+/** A link is visible on every type its change can leave behind. When an
+ * answer can supply another type, keep the declared type as a fallback
+ * alongside every literal outcome. This is an index of known connections,
+ * never a proof that the set of possible types is finite. */
+export function caseOperationLinkTypes(
+	operation: CaseOperation,
+	startingType: string | ReadonlySet<string>,
+	sessionGuardBlocks?: ReadonlySet<Uuid>,
+): ReadonlySet<string> {
+	const initial =
+		typeof startingType === "string" ? [startingType] : startingType;
+	return (
+		resultTypes(
+			operation,
+			startingType,
+			(expression) => {
+				const { names, open } = caseTypeFormulaOutputs(expression);
+				return open || names.size === 0
+					? new Set([...initial, ...names])
+					: names;
+			},
+			sessionGuardBlocks,
+		) ?? new Set(initial)
+	);
+}
+
+/** The assignment that can supply a type assertion on a later change.
+ * An empty string denotes a calculation without a single known result.
+ * A disabled change without a saved fallback assigns nothing. */
+export function assignedCaseType(operation: CaseOperation): string | undefined {
+	const results =
+		operation.retypeExpression === undefined
+			? undefined
+			: possibleCaseTypeFormulaOutputs(operation.retypeExpression);
+	const calculated =
+		operation.retypeExpression === undefined
+			? operation.retype
+			: results?.size === 1
+				? [...results][0]
+				: "";
+	const skippedGuardType = skippedRetypeGuardType(operation);
+	const guardExpression = guardTypeExpressionOf(operation);
+	const guardTypes =
+		guardExpression === undefined
+			? undefined
+			: possibleCaseTypeFormulaOutputs(guardExpression);
+	return (
+		(guardExpression === undefined
+			? fixedRetypeGuardType(operation)
+			: guardTypes?.size === 1
+				? [...guardTypes][0]
+				: "") ??
+		(operation.retypeCondition?.kind === "match-none"
+			? skippedGuardType
+			: operation.retypeCondition !== undefined &&
+					operation.retypeCondition.kind !== "match-all" &&
+					(calculated !== operation.caseType ||
+						(skippedGuardType !== undefined &&
+							skippedGuardType !== operation.caseType))
+				? ""
+				: calculated)
+	);
+}
+
+/** The last saved guard writes a type even when the update has no type
+ * calculation. Its default is the declared type, which can differ from
+ * the type a directly addressed case has on entry to the block. */
+export function finalGuardLiteral(
+	operation: CaseOperation,
+	sessionGuardBlocks?: ReadonlySet<Uuid>,
+): string | undefined {
+	const fixed = fixedRetypeGuardType(operation);
+	if (fixed !== undefined) return fixed;
+	if (
+		operation.action === "update" &&
+		// A new ID or an index always needs a block. A prior update to
+		// the selected case can also need one before its first publish.
+		(operation.placement?.kind === "save-to-case" ||
+			(operation.placement === undefined &&
+				(operation.target.kind === "op" ||
+					!!operation.links?.length ||
+					sessionGuardBlocks?.has(operation.uuid)))) &&
+		operation.retype === undefined &&
+		operation.retypeExpression === undefined &&
+		operationGuardKinds(operation).length > 0 &&
+		guardTypeExpressionOf(operation) === undefined
+	)
+		return operation.caseType;
+	return undefined;
+}
+
+function resultTypes(
+	operation: CaseOperation,
+	startingType: string | ReadonlySet<string> | undefined,
+	formulaTypes: typeof possibleCaseTypeFormulaOutputs,
+	sessionGuardBlocks?: ReadonlySet<Uuid>,
 ): ReadonlySet<string> | undefined {
 	const guardExpression = guardTypeExpressionOf(operation);
-	if (guardExpression !== undefined)
-		return possibleCaseTypeFormulaOutputs(guardExpression);
-	const fixedGuardType = fixedRetypeGuardType(operation);
+	if (guardExpression !== undefined) return formulaTypes(guardExpression);
+	const fixedGuardType = finalGuardLiteral(operation, sessionGuardBlocks);
 	if (fixedGuardType !== undefined) return new Set([fixedGuardType]);
 	return resolveCaseOperationTypes(
 		operation,
 		startingType,
 		skippedRetypeGuardType(operation),
+		formulaTypes,
 	);
 }
 
@@ -67,10 +190,11 @@ function resolveCaseOperationTypes(
 	operation: CaseOperation,
 	startingType: string | ReadonlySet<string> | undefined,
 	guardType?: string,
+	formulaTypes = possibleCaseTypeFormulaOutputs,
 ): ReadonlySet<string> | undefined {
 	const initial =
 		operation.action === "create" && operation.typeExpression !== undefined
-			? possibleCaseTypeFormulaOutputs(operation.typeExpression)
+			? formulaTypes(operation.typeExpression)
 			: typeof startingType !== "string"
 				? startingType
 				: new Set(
@@ -84,7 +208,7 @@ function resolveCaseOperationTypes(
 	if (operation.retypeCondition?.kind === "match-none") return whenSkipped;
 	const changed =
 		operation.retypeExpression !== undefined
-			? possibleCaseTypeFormulaOutputs(operation.retypeExpression)
+			? formulaTypes(operation.retypeExpression)
 			: operation.retype !== undefined
 				? new Set([operation.retype])
 				: undefined;

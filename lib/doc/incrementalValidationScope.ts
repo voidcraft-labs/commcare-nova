@@ -11,11 +11,13 @@
  * Expression inference is document-wide: a Hidden Value's type, a case
  * operation's write opinion and every effective case-property type are one
  * fixpoint over all forms, so an edit in one form can move a verdict in any
- * other form or module through it. A form outside the footprint was not
- * edited, and its verdicts read only its own content, its module, and those
- * inferred facts. A batch therefore keeps its footprint only while
- * `inferenceFingerprint` is the same before and after it; any change to an
- * inferred fact takes the absolute gate.
+ * other form or module through it. A batch keeps its footprint only while
+ * `inferenceFingerprint` is the same before and after it. Any change to an
+ * inferred type takes the absolute gate.
+ *
+ * The fingerprint also tracks the parent link each case read follows.
+ * A question edit can let a case change clear a link another form reads
+ * even when every inferred type stays the same.
  *
  * A menu's kind, ordinary or advanced, is document-wide in the same way: it
  * decides where every form of the menu keeps its case changes and the
@@ -58,10 +60,16 @@ import {
 	menuScreenOf,
 	orderedCaseOperations,
 } from "@/lib/domain";
+import {
+	automaticCarriedTypes,
+	caseLinkEntriesOf,
+	savedWriteTypesDependOnLayout,
+} from "@/lib/domain/caseLinkOwners";
 import { caseListLookupCountSource } from "@/lib/domain/caseListLookupCount";
 import { modulesSelectingThrough } from "@/lib/domain/entryDatumSupplies";
 import { inferenceFingerprint } from "@/lib/domain/expression/inference";
 import { childModuleUuids, moduleParent } from "@/lib/domain/moduleHierarchy";
+import { declaresAndroid } from "@/lib/domain/platforms";
 
 /** Structural twin of the validator scope kept on the domain side of the
  * CommCare boundary. `commitVerdicts` is the allowlisted adapter that passes
@@ -232,6 +240,27 @@ function changesCarriedCreates(
 	}
 }
 
+/** A saved answer can land on the type Android carried into a form before
+ * a later guard restores its declared type. The final links in the inference
+ * fingerprint can stay identical. Compare each choice separately, including
+ * a shared entry's replacements and cases passed through several forms. */
+function carriedTypesChanged(
+	doc: BlueprintDoc,
+	nextDoc: BlueprintDoc,
+	entry: Uuid,
+): boolean {
+	const before = automaticCarriedTypes(doc, entry);
+	const after = automaticCarriedTypes(nextDoc, entry);
+	if (before === after) return false;
+	if (!before || !after || before.size !== after.size) return true;
+	for (const [choice, types] of before) {
+		const current = after.get(choice);
+		if (!current || current.size !== types.size) return true;
+		for (const type of types) if (!current.has(type)) return true;
+	}
+	return false;
+}
+
 /** Return the exact validator footprint for a conservatively safe batch.
  * `doc` is the valid snapshot the batch applies to and `nextDoc` the
  * candidate it produces. */
@@ -250,18 +279,38 @@ export function incrementalValidationScope(
 		return undefined;
 	addScreenContributors(doc, nextDoc, scope);
 	addSearchInstanceConsumers(nextDoc, scope);
-	if (
+	const entriesChanged =
 		doc.modules !== nextDoc.modules ||
 		doc.moduleOrder !== nextDoc.moduleOrder ||
 		doc.forms !== nextDoc.forms ||
-		doc.formOrder !== nextDoc.formOrder
-	) {
-		// A menu mirror or an incoming form link can withdraw a lookup count
-		// from a form elsewhere in the document.
+		doc.formOrder !== nextDoc.formOrder;
+	const checkCarry =
+		declaresAndroid(nextDoc) &&
+		(entriesChanged ||
+			doc.fields !== nextDoc.fields ||
+			doc.fieldOrder !== nextDoc.fieldOrder);
+	if (entriesChanged || checkCarry) {
 		for (const form of Object.values(nextDoc.forms)) {
+			if (scope.formUuids.has(form.uuid)) continue;
+			// A menu mirror or an incoming form link can withdraw a lookup count
+			// from a form elsewhere in the document.
 			if (
+				entriesChanged &&
 				caseListLookupCountSource(doc, form.uuid) !==
-				caseListLookupCountSource(nextDoc, form.uuid)
+					caseListLookupCountSource(nextDoc, form.uuid)
+			) {
+				scope.formUuids.add(form.uuid);
+				continue;
+			}
+			// A carried case can receive an answer even without an index.
+			const operations = form.caseOperations;
+			if (
+				checkCarry &&
+				operations?.some((op) => op.writes?.length) &&
+				savedWriteTypesDependOnLayout(nextDoc, form.uuid, operations) &&
+				caseLinkEntriesOf(nextDoc, form.uuid).some((entry) =>
+					carriedTypesChanged(doc, nextDoc, entry),
+				)
 			)
 				scope.formUuids.add(form.uuid);
 		}

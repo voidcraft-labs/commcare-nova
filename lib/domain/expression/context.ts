@@ -105,6 +105,7 @@ import {
 	FORM_REFERENCE_SLOTS,
 	type FormReferenceSlot,
 } from "../referenceSlots";
+import { isDeeplySettled } from "../settled";
 import {
 	CASE_DEVICE_NAME_PROPERTY,
 	CASE_OPENED_DAY_PROPERTY,
@@ -422,6 +423,7 @@ export interface AncestorHopUnresolved {
 	readonly parentType: string;
 	readonly identifiers: readonly string[];
 	readonly why:
+		| { readonly kind: "different-choices" }
 		| { readonly kind: "no-name" }
 		| { readonly kind: "child-name"; readonly identifier: string };
 }
@@ -1436,23 +1438,46 @@ export function slotContext(
 	return resolveSlotContext(doc, slot, lookupTables, options);
 }
 
+/** Answer types change during inference, but each form's entry stays
+ * fixed. Share its projection for one run, even on an unfinished edit. */
+export function inferenceFieldContext(doc: BlueprintDoc) {
+	const inferenceEntries = new Map<Uuid, EntryDatumSupplies>();
+	const lookupTables: LookupTypeIndex = new Map();
+	return (slot: FieldExpressionSlotRef, facts: ExpressionFacts) =>
+		resolveSlotContext(doc, slot, lookupTables, { facts, inferenceEntries });
+}
+
 function resolveSlotContext(
 	doc: BlueprintDoc,
 	slot: SlotContextRef,
 	lookupTables: LookupTypeIndex,
-	options: { readonly form?: FormStructure; readonly facts?: ExpressionFacts },
+	options: {
+		readonly form?: FormStructure;
+		readonly facts?: ExpressionFacts;
+		readonly inferenceEntries?: Map<Uuid, EntryDatumSupplies>;
+	},
 	producerForm?: FormExpressionFacts,
 ): ExpressionContext | undefined {
 	const facts = options.facts ?? expressionFacts(doc);
 	const formUuid = options.form?.formUuid ?? ownerForm(doc, slot);
+	// The emitter passes the saved structure to every printed slot. A
+	// pending structure needs its own facts and entry. The identical saved
+	// structure on a frozen document can share both across all slots.
+	const prepared =
+		options.form &&
+		!options.facts &&
+		isDeeplySettled(doc) &&
+		options.form === formStructure(doc, options.form.formUuid)
+			? undefined
+			: options.form;
 	let form =
-		options.form === undefined
+		prepared === undefined
 			? formUuid === undefined
 				? undefined
 				: options.facts === undefined
 					? formExpressionFacts(doc, formUuid)
 					: provisionalFormExpressionFacts(doc, formUuid, options.facts)
-			: (producerForm ?? buildFormFacts(doc, options.form, facts));
+			: (producerForm ?? buildFormFacts(doc, prepared, facts));
 	const moduleUuid = slot.entity === "module" ? slot.uuid : form?.moduleUuid;
 	const module =
 		moduleUuid === undefined
@@ -1622,15 +1647,15 @@ function resolveSlotContext(
 							},
 						];
 		}
-		supplies = sharedFormDatumSupplies(
-			doc,
-			{
-				kind: "form",
-				module: moduleUuid,
-				form: form.formUuid,
-			},
-			options.form,
-		);
+		const entries = options.inferenceEntries;
+		supplies =
+			entries?.get(form.formUuid) ??
+			sharedFormDatumSupplies(
+				doc,
+				{ kind: "form", module: moduleUuid, form: form.formUuid },
+				prepared,
+			);
+		entries?.set(form.formUuid, supplies);
 	} else if (slot.entity === "form") {
 		const saved = doc.forms[slot.uuid];
 		const declaration: FormReferenceSlot | undefined =
@@ -1648,7 +1673,7 @@ function resolveSlotContext(
 				module: moduleUuid,
 				form: slot.uuid,
 			},
-			options.form,
+			prepared,
 		);
 		if (
 			slot.slot === "form_selection_source" ||
@@ -1696,8 +1721,7 @@ function resolveSlotContext(
 		) {
 			if (saved === undefined) return undefined;
 			const caseFirst =
-				formRouteBeforeCase(doc, moduleUuid, slot.uuid, options.form) ===
-				undefined;
+				formRouteBeforeCase(doc, moduleUuid, slot.uuid, prepared) === undefined;
 			profile = slotProfile(
 				"record",
 				"session",
@@ -1714,7 +1738,7 @@ function resolveSlotContext(
 					module: moduleUuid,
 					form: slot.uuid,
 				},
-				options.form,
+				prepared,
 			);
 		} else if (
 			slot.slot === "form_open_condition" ||

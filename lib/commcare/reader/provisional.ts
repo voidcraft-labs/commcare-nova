@@ -39,12 +39,18 @@ import {
 	type HqPlace,
 } from "@/lib/publish/hqFindings";
 import { inventoryIndex } from "../surface/inventory";
+import { currentWorkMeter, WorkLimitReached } from "../workMeter";
 import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
+import {
+	rememberReadParents,
+	settleLinkOwners,
+} from "./caseManagement/catalog";
 import type { ReadContext } from "./context";
 import { type ReaderDefectWhy, readerDefect } from "./defects";
 import {
+	EXPRESSION_ROUND_LIMIT,
 	type ExpressionClaim,
 	type ExpressionReading,
 	readExpressionsSteps,
@@ -60,7 +66,7 @@ import {
 	unreadDeclarationUse,
 } from "./expressions/surfaceUses";
 import { externalKey } from "./identity";
-import { pointerToken } from "./jsonCursor";
+import { pointerToken, sameJson } from "./jsonCursor";
 import { manifestFindingOf } from "./languages";
 import {
 	type PendingExpression,
@@ -1065,6 +1071,7 @@ export function applyExpressionReading(
 	searchRows: readonly PendingExpression[] = [],
 ): void {
 	ctx.doc = freeze(reading.doc, true);
+	if (reading.parentLinks) rememberReadParents(ctx, reading.parentLinks);
 	ctx.pending.answer(reading.bound, reading.claims, reading.levels);
 	const pending = ctx.pending.list();
 	const covered = new Map(readsOfRefusedInlineInstances(ctx, reading));
@@ -1349,13 +1356,9 @@ function* resolveFilteredChoices(
 /**
  * Stage 7: every pending expression bound against the provisional document, each attribute a
  * form reader claimed that Core parses as XPath and no slot holds whole registered first for its
- * uses (`xform/attributeUses.ts::registerAttributeUses`). The first run of
- * the expression reader is kept only for what it learns the app reads of the worker and of
- * places, which the drafts then hold, together with the worker properties the searches' filter
- * rows read, which the search stage names (`searchRowUserFields`), and the worker properties
- * only the worker profile fields supported by session reads or retained identity,
- * which the gate holds to a declared one; the second, over the
- * document that holds them, is the reading, and the one applied.
+ * uses (`xform/attributeUses.ts::registerAttributeUses`). Discover worker and place names
+ * together with the cases each connection can reach. Only the reading in which these
+ * declarations agree with all their readers and writers supplies identities and claims.
  */
 export function bindExpressions(ctx: ReadContext): void {
 	const steps = bindExpressionsSteps(ctx);
@@ -1384,44 +1387,117 @@ export function* bindExpressionsSteps(
 	}
 	yield;
 	const searchRows = [...searchRowDependencySlots(ctx)];
-	const first = yield* readExpressionsSteps(firstDoc, pending, env, searchRows);
-	yield;
 	const rows = searchRowUserFields(ctx);
-	const world = worldEntitiesFromReads(
-		{
-			...first.worldReads,
-			userFields: [...first.worldReads.userFields, ...rows.userFields],
-			sessionUserFields: [
-				...first.worldReads.sessionUserFields,
-				...rows.sessionUserFields,
-				...searchRows.flatMap(({ text }) =>
-					searchRowSessionUserDataNames(text),
+	const users = new Set(rows.userFields);
+	const session = new Set([
+		...rows.sessionUserFields,
+		...searchRows.flatMap(({ text }) => searchRowSessionUserDataNames(text)),
+	]);
+	const locations = new Set<string>();
+	const world = (claims: ReadContext["identities"]) =>
+		worldEntitiesFromReads(
+			{
+				userFields: [...users],
+				sessionUserFields: [...session],
+				locationDataSlugs: [...locations],
+				knownWorkerFields: [...users].filter(
+					(slug) =>
+						ctx.input.resolver.knownUuidOf?.(externalKey.userProperty(slug)) !==
+						undefined,
 				),
-			],
-			knownWorkerFields: [
-				...first.worldReads.userFields,
-				...rows.userFields,
-			].filter(
-				(slug) =>
-					ctx.input.resolver.knownUuidOf?.(externalKey.userProperty(slug)) !==
-					undefined,
-			),
-		},
-		ctx.identities,
-	);
-	if (world.userProperties.length > 0 || world.locationProperties.length > 0)
-		ctx.writeDraft(() => {
-			ctx.draft.userProperties = world.userProperties;
-			ctx.draft.locationProperties = world.locationProperties;
-		});
-	/* `readExpressions` is a function of its arguments: where the world's
-	 * entities wrote nothing, the drafts give the same document, and its
-	 * reading is the first. */
-	const doc = provisionalDocument(ctx);
-	const reading =
-		doc === firstDoc
-			? first
-			: yield* readExpressionsSteps(doc, pending, env, searchRows);
-	yield;
-	applyExpressionReading(ctx, reading, searchRows);
+			},
+			claims,
+		);
+	let catalog = firstDoc;
+	let layout: ExpressionReading["bound"] | undefined;
+	let knownNames = 0;
+	for (let round = 0; ; round++) {
+		const reading = yield* readExpressionsSteps(
+			catalog,
+			pending,
+			env,
+			searchRows,
+			layout,
+		);
+		yield;
+		// A group can read the worker's role and a case link in one condition.
+		// Resolve the role before treating that group as unconditional. A newly
+		// reachable case can reveal more names. Remember earlier evidence too:
+		// once a name binds by UUID it no longer appears as a read by name.
+		for (const slug of reading.worldReads.userFields) users.add(slug);
+		for (const slug of reading.worldReads.sessionUserFields) session.add(slug);
+		for (const slug of reading.worldReads.locationDataSlugs)
+			locations.add(slug);
+		const names = users.size + session.size + locations.size;
+		let next = catalog;
+		if (names !== knownNames) {
+			knownNames = names;
+			const trial = world(ctx.identities.fork());
+			if (
+				!sameJson(trial.userProperties, ctx.draft.userProperties) ||
+				!sameJson(trial.locationProperties, ctx.draft.locationProperties)
+			) {
+				ctx.writeDraft(() => {
+					ctx.draft.userProperties = trial.userProperties;
+					ctx.draft.locationProperties = trial.locationProperties;
+				});
+				next = freeze(
+					{ ...provisionalDocument(ctx), caseTypes: catalog.caseTypes },
+					true,
+				);
+			}
+		}
+		// Only carry the original property declarations and the revised
+		// connections into the next scan, never a previous inference.
+		if (next === catalog) {
+			// A condition can read two links, only one of which binds on
+			// this pass. A missing tree is no evidence the group always runs.
+			const groups = new Set<Uuid>();
+			const changes = new Map<Uuid, Set<Uuid>>();
+			const retypes = new Map<Uuid, Set<Uuid>>();
+			pending.forEach(({ ref, usesOnly }, index) => {
+				if (usesOnly || reading.bound[index]) return;
+				if (
+					ref.entity === "field" &&
+					ref.slot === "relevant" &&
+					isContainerKindName(catalog.fields[ref.uuid]?.kind)
+				)
+					groups.add(ref.uuid);
+				if (
+					ref.entity !== "form" ||
+					(ref.slot !== "case_operation_condition" &&
+						ref.slot !== "case_operation_retype_condition")
+				)
+					return;
+				const target =
+					ref.slot === "case_operation_condition" ? changes : retypes;
+				const operations = target.get(ref.uuid) ?? new Set<Uuid>();
+				operations.add(ref.member.operationUuid);
+				target.set(ref.uuid, operations);
+			});
+			next = settleLinkOwners(
+				ctx,
+				catalog,
+				reading.doc,
+				groups.size || changes.size || retypes.size
+					? { groups, changes, retypes }
+					: undefined,
+			);
+			if (next !== catalog) layout = reading.bound;
+		}
+		if (next === catalog) {
+			if (knownNames) world(ctx.identities);
+			applyExpressionReading(ctx, reading, searchRows);
+			return;
+		}
+		if (round + 1 >= EXPRESSION_ROUND_LIMIT) {
+			// Never choose a side of a cycle. The ordinary work stop discards
+			// every provisional result for this app.
+			const meter = currentWorkMeter();
+			if (meter) throw new WorkLimitReached(meter);
+			ctx.accounting.circumstance("too-intricate", appPlace(), {});
+			return;
+		}
+		catalog = next;
+	}
 }

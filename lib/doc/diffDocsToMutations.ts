@@ -8,8 +8,10 @@ import { snapshotTranslationUnits } from "@/lib/domain/translationUnits";
 import { wordingSourceUnit } from "./localizationWorkspace";
 /**
  * Diff two `BlueprintDoc`s into the minimal-enough `Mutation[]` whose
- * replay on the FIRST doc reproduces the SECOND. It supports endpoint-only
- * transforms such as synthetic repair and non-semantic inverse construction.
+ * replay on the FIRST doc reproduces the SECOND. A recorded inverse also
+ * states the lookup behavior of a shared connection it restores, where
+ * the second document predates that marker. Endpoint-only transforms
+ * such as synthetic repair keep the exact stored spelling.
  * Interactive persistence does not use this function: it preserves and sends
  * the exact admitted command batches. In particular, this function never
  * invents an app-wide case-property rename from two snapshots because only
@@ -155,6 +157,7 @@ import type {
 	SelectOption,
 } from "@/lib/domain";
 import {
+	caseLinkUsesLookup,
 	caseOperationSchema,
 	caseSearchConfigAfterFinalInputRemoval,
 	caseSearchConfigHasAuthoredSettings,
@@ -163,12 +166,14 @@ import {
 	effectiveAppLocalization,
 	emptyCaseListConfig,
 	fieldKindDeclaresKey,
+	formSelectsSeveralCases,
 	HELD_FIELD_KEYS,
 	hasOwnRecordKey,
 	isContainer,
 	isOwnerOnlyCaseSearchConfig,
 	isRepresentableConversion,
 	languageEntries,
+	linkRequiresTypeGuard,
 	moduleParent,
 	moduleSiblingGroups,
 	moduleSiblingUuids,
@@ -311,6 +316,52 @@ function proveRecordedNonRenameForward(
 	if (!deepEqual(toPersistableDoc(replayed), toPersistableDoc(prev))) {
 		throw new CasePropertySemanticProvenanceRequiredError();
 	}
+}
+
+/** A shared update can predate the explicit lookup marker. Once its
+ * connection is gone a replay has no earlier lookup to distinguish its
+ * return from a request for a new guard. Carry the lookup on that inverse,
+ * whether it restores a link, its operation, or the whole form. Leave
+ * other links alone so Undo cannot overwrite a peer's changes to them. */
+function withRestoredSharedLookups(
+	from: BlueprintDoc,
+	to: BlueprintDoc,
+): BlueprintDoc {
+	if (from.forms === to.forms) return to;
+	let forms: BlueprintDoc["forms"] | undefined;
+	for (const form of Object.values(to.forms)) {
+		const current = from.forms[form.uuid];
+		if (current?.caseOperations === form.caseOperations) continue;
+		const own = form.caseOperations?.find(
+			(operation) => operation.action === "own",
+		);
+		if (
+			!own?.links?.some(linkRequiresTypeGuard) ||
+			!formSelectsSeveralCases(to, form.uuid)
+		)
+			continue;
+		const prior = current?.caseOperations?.find(
+			(operation) => operation.uuid === own.uuid,
+		);
+		const links = own.links.map((link) => {
+			if (!linkRequiresTypeGuard(link)) return link;
+			const held = prior?.links?.find(
+				({ identifier }) => identifier === link.identifier,
+			);
+			if (prior && held && caseLinkUsesLookup(from, form.uuid, prior, held))
+				return link;
+			return { ...link, nativeIndex: "lookup" as const };
+		});
+		if (links.every((link, index) => link === own.links?.[index])) continue;
+		forms ??= { ...to.forms };
+		forms[form.uuid] = {
+			...form,
+			caseOperations: form.caseOperations?.map((operation) =>
+				operation === own ? { ...own, links } : operation,
+			),
+		};
+	}
+	return forms === undefined ? to : { ...to, forms };
 }
 
 function deepEqual(a: unknown, b: unknown): boolean {
@@ -739,6 +790,10 @@ export function* diffDocsToMutationsSteps(
 	if (provenance !== undefined) {
 		if (isRecordedNonRenameProvenance(provenance)) {
 			proveRecordedNonRenameForward(prev, next, provenance);
+			return yield* diffGranularSteps(
+				prev,
+				withRestoredSharedLookups(prev, next),
+			);
 		} else {
 			return renameFromProvenance(prev, next, provenance);
 		}

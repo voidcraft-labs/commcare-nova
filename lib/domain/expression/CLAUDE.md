@@ -410,9 +410,13 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   normalization materializes that proven direction. Remaining paths expand to
   `(<ancestor-form> or <subcase-form>)` in CSQL; Postgres compiles their two
   single-hop variants as a `unionAll`.
-- `parent` is the only relation identifier the `CaseType.parent_type` graph can
-  infer. Every custom saved index name needs an explicit `throughCaseType` /
-  `ofCaseType`; never pretend a custom index follows the `parent_type` graph.
+- A named link can supply its destination when the effective catalog has one
+  matching case type in the requested direction. A custom link with no known
+  destination or several possible destinations needs an explicit
+  `throughCaseType` or `ofCaseType`. The Builder compares every effective link
+  in `inferenceFingerprint`. A group condition can change which case receives
+  a link and invalidate a different menu's filter even when every property
+  keeps its type.
 - A repeat count's expectation is a whole number: `int`, or a read of a single
   select whose inline choices are whole numbers (ASCII digits with an optional
   sign, inside Java's `int` range, the part of `Integer.parseInt` Nova admits).

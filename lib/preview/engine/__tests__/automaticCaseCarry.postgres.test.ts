@@ -700,6 +700,18 @@ function linkedVisits(route: Route, visitFilter?: Expression) {
 					writes: [{ property: "visit_note", value: term(formField(note)) }],
 				},
 			];
+			if (route === "linked") {
+				doc.caseTypes?.push({ name: "pet", properties: [] });
+				household.caseOperations[0].links = [
+					{
+						identifier: "companion",
+						relationship: "child",
+						targetType: "pet",
+						target: { kind: "expression", expr: term(literal("pet-1")) },
+						nativeIndex: "lookup",
+					},
+				];
+			}
 			const closeOnly =
 				route === "close only" || calculated || closesVisit(route);
 			if (externalIdGuard || route === "close with update" || closeOnly) {
@@ -902,6 +914,12 @@ async function seedVisits(
 			route === "basic registration with Search" ? "other-worker" : member.id,
 		],
 	);
+	if (route === "linked")
+		await fixture.pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'pet-1','pet','Companion','open',$3,'{}')`,
+			[app, project, member.id],
+		);
 	if (route === "survey on its own list" || route === "ordinary previous")
 		await fixture.pool.query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
@@ -1716,6 +1734,15 @@ it.each(devices)(
 			opened,
 			result,
 		} = await recordVisit(device, saved, "linked");
+		expect(result.caseDatabasePatch?.indices).toContainEqual(
+			expect.objectContaining({
+				case_id: saved,
+				identifier: "companion",
+				ancestor_id: "pet-1",
+				target_case_type: "pet",
+				relationship: "child",
+			}),
+		);
 		const next = {
 			...request,
 			module: reviews,
@@ -1779,19 +1806,23 @@ it.each(devices)(
 			evidence: finishing.evidence,
 		});
 		const rows = await pool.query(
-			`SELECT case_id, case_type, properties FROM cases
-		WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
+			`SELECT c.case_id, c.case_type, c.properties, i.ancestor_id
+		FROM cases c LEFT JOIN case_indices i ON i.case_id=c.case_id AND i.identifier='companion'
+		WHERE c.app_id=$1 AND c.project_id=$2 ORDER BY c.case_id`,
 			[app, project],
 		);
 		expect(
 			rows.rows.filter((row) => row.case_type === "commcare-user"),
-		).toMatchObject([{ properties: { hq_user_id: member.id } }]);
+		).toMatchObject([
+			{ properties: { hq_user_id: member.id }, ancestor_id: null },
+		]);
 		expect(
 			rows.rows.filter((row) => row.case_type !== "commcare-user"),
 		).toEqual(
-			["clinic-1", "clinic-2", "visit-1", "visit-2"].map((id) => ({
+			["clinic-1", "clinic-2", "pet-1", "visit-1", "visit-2"].map((id) => ({
 				case_id: id,
-				case_type: id.startsWith("visit") ? "visit" : "clinic",
+				case_type: id.split("-")[0],
+				ancestor_id: id === saved ? "pet-1" : null,
 				properties: {
 					...(id === "clinic-1" && { opening_note: "Ready" }),
 					...(id === saved && {

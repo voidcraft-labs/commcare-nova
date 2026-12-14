@@ -124,6 +124,7 @@ import {
 	retainedSourceBody,
 	sourceFromBody,
 } from "./readerInput";
+import { legacySharedLookup } from "./sharedLookup";
 
 /** A reading of `body` run through every stage before the assembly. */
 async function beforeAssembly(
@@ -1995,6 +1996,48 @@ describe("the reader's canonical choices", () => {
 			0,
 			READER_CANONICAL_CHOICES.indexOf(choice(id)),
 		).reduce((current, one) => one.apply(current), doc);
+
+	it("marks only the shared lookup, preserving direct IDs, removals and guarded links", () => {
+		// canon.test.ts compares the whole read back with the canonical document.
+		const row = choice("shared-case-lookups-are-explicit");
+		const saved = legacySharedLookup();
+		const [form] = Object.values(saved.forms);
+		const link = form.caseOperations?.[0]?.links?.[0];
+		if (!link) throw new Error("Missing the saved connection.");
+		const mixed = produce(saved, (draft) => {
+			const operations = draft.forms[form.uuid].caseOperations;
+			if (!operations) throw new Error("Missing the shared update.");
+			operations[0].links = [
+				link,
+				{ ...link, identifier: "direct", keepTargetId: true },
+				{ ...link, identifier: "former", target: null, nativeIndex: "empty" },
+			];
+			operations.push({
+				uuid: testUuid("guarded-update"),
+				id: "guarded",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				links: [{ ...link, identifier: "backup" }],
+			});
+		});
+		const explicit = produce(mixed, (draft) => {
+			const home = draft.forms[form.uuid].caseOperations?.[0]?.links?.[0];
+			if (!home) throw new Error("Missing the saved connection.");
+			home.nativeIndex = "lookup";
+		});
+		expect(runValidation(mixed, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		expect(row.apply(mixed)).toEqual(explicit);
+		expect(row.apply(explicit)).toBe(explicit);
+		sameExport(mixed, explicit);
+		expect(link).not.toHaveProperty("nativeIndex");
+
+		const single = produce(saved, (draft) => {
+			const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
+			if (list) delete list.selection;
+		});
+		expect(row.apply(single)).toBe(single);
+	});
 
 	it("holds the selected-case row layout the emitter prints, at the form root and inside a repeat", () => {
 		const row = choice("selected-case-row-layouts-are-held");

@@ -853,6 +853,18 @@ The original form supplies each Save to Case type assignment. Read
 the placement and update leaves before a shared entry supplies another
 case or an answer becomes irrelevant. A saved close without an update
 keeps the opened type. A close with an update can replace it.
+A link can reach an earlier create whose type change was skipped.
+Include that case type when resolving the target, after determining
+the original block's type assignments. A hidden answer cannot turn a
+property update into an implicit type change.
+
+Preview and App Tests share `operationNeedsOpeningRecords`. Its
+`linkReadsOpeningCases` check keeps the signed opening for typed
+connections even when a Text answer supplies the entire ID. A case
+added later cannot turn a miss into a match. The shared update of a
+several-case form uses an unguarded lookup even when the saved change
+predates the explicit lookup marker. A shared update with only links
+also writes the original form's case type.
 
 An Advanced form's local list follows the parent named on its choice.
 That list can open its only match automatically. Standalone Search has

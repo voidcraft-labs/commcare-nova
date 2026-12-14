@@ -2,6 +2,7 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
+	addFixtureField,
 	buildDoc as buildFixtureDoc,
 	caseListConfig,
 	f,
@@ -161,6 +162,91 @@ describe("incrementalValidationScope", () => {
 			},
 		]);
 		expect(scope).toEqual({ formUuids: new Set([formUuid]) });
+	});
+
+	it("rechecks a child's form when a required case choice can stop supplying its parent link", () => {
+		// Registration links each child through parent. A patient visit
+		// can replace that ID and also link the child to a guardian.
+		const doc = moveFixture();
+		const choice = MOVE_U("parent_id");
+		const group = MOVE_U("extra");
+		addFixtureField(doc, group, {
+			kind: "single_select",
+			uuid: choice,
+			id: "parent_id",
+			label: proseText("Parent"),
+			required: { kind: "match-all" },
+			optionsSource: {
+				kind: "cases",
+				caseType: "patient",
+				labelProperty: "case_name",
+			},
+		});
+		doc.forms[FOLLOWUP].caseOperations?.push({
+			action: "update",
+			uuid: testUuid("scope-update-child"),
+			id: "update_child",
+			caseType: "kid",
+			target: { kind: "expression", expr: answer(MOVE_U("remark")) },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "update_child"],
+			},
+			links: [
+				{
+					identifier: "parent",
+					targetType: "patient",
+					relationship: "child",
+					target: { kind: "expression", expr: answer(choice) },
+					keepTargetId: true,
+				},
+				{
+					identifier: "guardian",
+					targetType: "patient",
+					relationship: "child",
+					target: { kind: "session" },
+				},
+			],
+		});
+		const note = doc.fields[MOVE_U("kid_note")];
+		if (note.kind !== "text") throw new Error("Missing the child's note.");
+		note.relevant = isBlank({
+			kind: "form-case",
+			caseType: "patient",
+			property: "remark",
+		});
+
+		for (const edit of [
+			{
+				kind: "updateField",
+				targetKind: "single_select",
+				uuid: choice,
+				patch: { required: null },
+			},
+			{
+				kind: "updateField",
+				targetKind: "group",
+				uuid: group,
+				patch: { relevant: not(isBlank(formField(MOVE_U("remark")))) },
+			},
+		] satisfies Mutation[]) {
+			const verdict = expectCommitParity(doc, [edit]);
+			expect(verdict.ok ? [] : verdict.findings).toContainEqual(
+				expect.objectContaining({
+					code: "FORM_CASE_READ_ACROSS_SEVERAL_LINKS",
+					location: expect.objectContaining({ fieldUuid: note.uuid }),
+				}),
+			);
+		}
+		const label: Mutation = {
+			kind: "updateField",
+			targetKind: "single_select",
+			uuid: choice,
+			patch: { label: proseText("New parent") },
+		};
+		expect(incrementalValidationScope(doc, [label])?.formUuids).toEqual(
+			new Set(doc.formOrder[PATIENTS]),
+		);
 	});
 
 	it("rechecks the whole module, every module rule and every form with case changes when a write changes and every inferred fact stays", () => {

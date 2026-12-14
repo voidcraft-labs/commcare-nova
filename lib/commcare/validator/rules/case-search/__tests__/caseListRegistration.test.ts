@@ -799,7 +799,7 @@ describe("caseListRegistrationApp: the always arm", () => {
 		const doc = alwaysDoc();
 		addCreate(doc, REG, "patient");
 		expect(rootBasicSubcaseCreates(doc, REG)).toEqual([
-			{ operationUuid: SECOND, caseType: "patient" },
+			{ operationUuid: SECOND, caseType: "patient", index: 0 },
 		]);
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(error) => error.code === "CASE_LIST_REGISTRATION_NOT_REGISTRATION",

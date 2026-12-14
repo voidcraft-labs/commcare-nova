@@ -148,7 +148,6 @@ import {
 	generatedNodePaths,
 	planGeneratedNodes,
 } from "@/lib/commcare/xform/generatedNodes";
-import { generatedCaseTypes } from "@/lib/commcare/xform/saveToCaseActions";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
@@ -195,6 +194,7 @@ import {
 	isParentUserWritePath,
 	type LanguageTag,
 	type Module,
+	operationWithSharedLookups,
 	orderedCaseOperations,
 	orderedColumns,
 	organizationLevelsOf,
@@ -213,6 +213,7 @@ import {
 	captureContentType,
 	committedCapturePath,
 } from "@/lib/domain/captureFormats";
+import { directLinkEffects } from "@/lib/domain/caseLinkOwners";
 import {
 	captureLinkSavedBy,
 	caseWriteCalendarDayRead,
@@ -253,6 +254,7 @@ import {
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { asWalkableDoc } from "@/lib/domain/mediaRefs";
 import { rewriteExpressionSlotValues } from "@/lib/domain/referenceSlots";
+import { generatedCaseTypes } from "@/lib/domain/saveToCaseActions";
 import { log } from "@/lib/logger";
 import type { CaseListSortChoice } from "../caseListSortMenu";
 import { previewPlatformRules } from "../platform";
@@ -3243,7 +3245,9 @@ function committedProgramForm(
 			return bindProgramChoices(value, options);
 		},
 	);
-	const operations = orderedCaseOperations(form);
+	const operations = orderedCaseOperations(form).map((operation) =>
+		operationWithSharedLookups(doc, formUuid, operation),
+	);
 	return {
 		operations,
 		...(form?.openCondition === undefined
@@ -3473,16 +3477,17 @@ function* deriveCaseOperationProgram(
 	 * property. */
 
 	const plannedPlacements = planPlacements(doc, formUuid).placements;
-	const {
-		guards,
-		expressionSnapshotTypes: snapshotTypes,
-		directTargetTypes,
-	} = analyzeCaseOperationTargetOrder(
+	const order = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
 		operations,
 		plannedPlacements,
 	);
+	const {
+		guards,
+		expressionSnapshotTypes: snapshotTypes,
+		directTargetTypes,
+	} = order;
 	const operationsByUuid = new Map(operations.map((op) => [op.uuid, op]));
 	const own = operations.find((operation) => operation.action === "own");
 	const sharedLeaves =
@@ -3528,6 +3533,13 @@ function* deriveCaseOperationProgram(
 		caseWire.saveToCase.flatMap(({ subject }) =>
 			subject.kind === "operation" ? [subject.operationUuid] : [],
 		),
+	);
+	const linkEffects = directLinkEffects(
+		doc,
+		formUuid,
+		record.contentCaseType,
+		order,
+		entryUuid,
 	);
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
 	const severalOwn = ownSaveToCase && caseSlotFacts(doc, formUuid).severalCases;
@@ -3848,7 +3860,7 @@ function* deriveCaseOperationProgram(
 					: loadKeys.length > 0 || load.close_condition.type !== "never"
 						? "childless"
 						: "omitted";
-		const targetTypes = directTargetTypes.get(operation.uuid);
+		const directTypes = directTargetTypes.get(operation.uuid);
 		// Only a physical Save to Case block makes these assignments. Its
 		// declared type and leaves are fixed before a shared entry supplies
 		// another case or an answer becomes irrelevant.
@@ -3865,12 +3877,21 @@ function* deriveCaseOperationProgram(
 				: undefined,
 			{
 				producer,
-				severalTypes: targetTypes !== undefined,
+				severalTypes: directTypes !== undefined,
 				severalOwn,
 				sharesClose:
 					plannedPlacements.get("own-close")?.sharesWith === operation.uuid,
 			},
 		);
+		// Skipping an earlier change can leave the linked case at its
+		// original type. This affects which records can receive the write
+		// without changing the type assignments printed in the block.
+		const incoming = savedBlock
+			? linkEffects.get(operation.uuid)?.incoming
+			: undefined;
+		const targetTypes = incoming
+			? new Set([...(directTypes ?? []), ...incoming])
+			: directTypes;
 		const usesSavedNameRules = (value: Expression | undefined) => {
 			if (value === undefined || savedBlock) return false;
 			const fieldUuid = bareRead(value);

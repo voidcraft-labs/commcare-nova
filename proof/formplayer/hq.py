@@ -522,6 +522,16 @@ def create_worker(unit, database):
         return worker
 
 
+def live_indices(case):
+    """The links HQ kept, keyed by identifier as Android's Cases.java records them on the device."""
+    return {
+        index.identifier: {
+            "type": index.referenced_type, "target": index.referenced_id, "relationship": index.relationship,
+        }
+        for index in case.live_indices
+    }
+
+
 def case_block(case, database):
     """One case of the case database as the case block that makes it."""
     from xml.etree import ElementTree

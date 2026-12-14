@@ -39,6 +39,7 @@ import {
 } from "@/lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { readAppTestSteps } from "@/lib/db/appTests";
+import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -69,6 +70,7 @@ import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { createEvaluationApp } from "../../engine/__tests__/evaluationFixture";
 import { sectionEntryDoc } from "../../engine/__tests__/fixtures/sectionEntry";
 import * as evaluation from "../../engine/evaluateForm";
+import { formNeedsOpeningEvidence } from "../../engine/formOpeningSnapshot";
 import { continueAppTest, startAppTest } from "../service";
 import type { AppTestAction } from "../types";
 import { allocatedChildDoc, nestedChildId } from "./allocatedChild";
@@ -494,6 +496,115 @@ it.each([false, true])(
 		await step({ kind: "finish" });
 	},
 );
+
+it("a saved lookup sees an empty opening even when a matching parent arrives before submission", async () => {
+	const key = testUuid("candidate-parent");
+	const doc = buildDoc({
+		caseTypes: [
+			{ name: "person", properties: [] },
+			{ name: "visit", properties: [] },
+		],
+		modules: [
+			{
+				name: "Tasks",
+				forms: [
+					{
+						name: "Log visit",
+						type: "survey",
+						fields: [f({ uuid: key, kind: "text", id: "candidate" })],
+					},
+				],
+			},
+		],
+	});
+	const moduleUuid = doc.moduleOrder[0];
+	const formUuid = doc.formOrder[moduleUuid][0];
+	doc.forms[formUuid].caseOperations = [
+		{
+			uuid: testUuid("log-visit"),
+			id: "log_visit",
+			action: "create",
+			caseType: "visit",
+			target: { kind: "new" },
+			name: term(literal("Recorded visit")),
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "log_visit"],
+			},
+			links: [
+				{
+					identifier: "parent",
+					relationship: "child",
+					targetType: "person",
+					target: { kind: "expression", expr: term(formField(key)) },
+					nativeIndex: "lookup",
+				},
+			],
+		},
+	];
+	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "editor");
+	await h.seedAppWithBlueprint(verdict.nextDoc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	const searchTarget = { kind: "local" } as const;
+	const settings = await setPreviewSearchSettings(
+		scope,
+		scope.actorUserId,
+		searchTarget,
+		"0",
+		{ workerRecords: false },
+	);
+	expect(settings.kind).toBe("saved");
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	let current = await startAppTest(scope, {
+		requestId: "start",
+		expectedBlueprintSeq: 0,
+		input: {
+			purpose: "Keep a missing parent missing until the next entry",
+			searchTarget,
+		},
+	});
+	const step = async (action: AppTestAction) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			requestId: `step-${current.step}`,
+			expectedStep: current.step,
+			action,
+		});
+		expect(current.observation.error).toBeUndefined();
+		return current.observation;
+	};
+	await step({ kind: "menu", moduleUuid });
+	await step({ kind: "form", formUuid });
+	const namespace = appTestNamespace(current.testId);
+	const cases = sql.id(namespace, "cases");
+	const opening = await sql`SELECT case_id FROM ${cases}`.execute(h.db());
+	expect(opening.rows).toEqual([]);
+	await step({
+		kind: "answer",
+		answers: [{ path: "candidate", value: "late" }],
+	});
+	const edges = sql.id(namespace, "case_indices");
+	await sql`INSERT INTO ${cases}(app_id, project_id, case_id, case_type, case_name, status, opened_on, modified_on, owner_id, properties)
+		VALUES (${scope.appId}, ${scope.projectId}, 'late', 'person', 'Late arrival', 'open', now(), now(), ${scope.actorUserId}, '{}')`.execute(
+		h.db(),
+	);
+	expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
+	const saved = await sql<{ case_name: string; ancestor_id: string | null }>`
+		SELECT c.case_name, i.ancestor_id FROM ${cases} c
+		LEFT JOIN ${edges} i ON i.case_id = c.case_id
+		WHERE c.case_type = 'visit'
+	`.execute(h.db());
+	expect(saved.rows).toEqual([
+		{ case_name: "Recorded visit", ancestor_id: null },
+	]);
+	await step({ kind: "finish" });
+});
 
 it("keeps written case identities in App Test lists and Details until sync", {
 	timeout: 20_000,
