@@ -44,6 +44,7 @@ import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
 import {
+	initialWriterDeclarations,
 	rememberReadParents,
 	settleLinkOwners,
 } from "./caseManagement/catalog";
@@ -85,6 +86,7 @@ import {
 	inDocumentOrder,
 	type ReadXForm,
 } from "./xform";
+import { clockBindingTrial } from "./xform/afterBinding";
 import { registerAttributeUses } from "./xform/attributeUses";
 
 // ── The provisional document ─────────────────────────────────────────────
@@ -1372,9 +1374,15 @@ export function* bindExpressionsSteps(
 ): Generator<void, void, void> {
 	yield* resolveFilteredChoices(ctx);
 	registerAttributeUses(ctx);
-	const env = expressionEnvOf(ctx);
-	const pending = ctx.pending.list();
 	const firstDoc = provisionalDocument(ctx);
+	// Only the full reading can test provisional types against all writers.
+	// Partial readings such as filtered choices still hold placeholder values.
+	const env = {
+		...expressionEnvOf(ctx),
+		initialWriterDeclarations: initialWriterDeclarations(ctx),
+		withSourceClocks: clockBindingTrial(ctx, firstDoc),
+	};
+	const pending = ctx.pending.list();
 	// Validate the source suite slot once. Reprinted candidate expressions
 	// below do not run in the working HQ app.
 	for (const slot of pending) {

@@ -335,7 +335,7 @@ function declareSelectTypes(
 function contradictedDeclarations(
 	told: ReaderKnownCaseTypes | undefined,
 	writes: readonly CatalogWrite[],
-	convertedDays: ReadonlySet<CatalogWrite>,
+	convertedDays: ReadonlySet<CalendarDayWriter>,
 ): ReadonlySet<string> {
 	const conflicts = new Set<string>();
 	if (told === undefined) return conflicts;
@@ -359,8 +359,7 @@ function contradictedDeclarations(
 		// which only a `datetime` property holds, or its day straight. An
 		// explicit day conversion also fits a text annotation, as it does
 		// in fieldKindMatchesPropertyType.
-		if (declared === "text" && (one.explicitDay || convertedDays.has(one)))
-			continue;
+		if (declared === "text" && projectsDay(one, convertedDays)) continue;
 		if (
 			one.day
 				? declared !== "date"
@@ -560,28 +559,38 @@ function declareDays(
 	}
 }
 
+/** A projection belongs to the physical write. A later shared entry can
+ * require one even if the parent's other writers all give days. */
+function projectsDay(
+	write: CatalogWrite,
+	converted: ReadonlySet<CalendarDayWriter>,
+): boolean {
+	return (
+		write.explicitDay === true ||
+		(write.retainedDay !== undefined && converted.has(write.retainedDay))
+	);
+}
+
 /** A direct Date and Time write contributes the device's calendar day.
  * Make that conversion explicit when any other writer is not itself a date
  * and time saved straight (a date question among them: a date question gives
  * a day, while the bare date-and-time answer the gate would compare with it
- * gives a moment), then let the ordinary property inference settle all the
- * writers. Where every writer is a date and time saved straight, the property
- * is `date` (`declareDays`) and each answer is held as it came. */
+ * gives a moment). A prior text declaration needs the same conversion
+ * even when only the day writer remains. */
 function retainMixedDays(
 	ctx: ReadContext,
 	writes: readonly CatalogWrite[],
-): ReadonlySet<CatalogWrite> {
-	const converted = new Set<CatalogWrite>();
+): ReadonlySet<CalendarDayWriter> {
 	const projected = new Set<CalendarDayWriter>();
+	const told = ctx.input.held?.caseTypes;
 	for (const write of writes) {
 		const day = write.retainedDay;
-		if (day === undefined) continue;
-		if (projected.has(day)) {
-			converted.add(write);
+		if (day === undefined || projectsDay(write, projected)) continue;
+		if (
+			told?.declaredTypeOf(write.caseType, write.property) !== "text" &&
+			writersOf(writes, write).every((other) => other.day === true)
+		)
 			continue;
-		}
-		const others = writersOf(writes, write);
-		if (others.every((other) => other.day === true)) continue;
 		const operation = day.form.form.caseOperations?.find(
 			({ uuid }) => uuid === day.operation,
 		);
@@ -602,23 +611,21 @@ function retainMixedDays(
 			row.value = dateCoerce(term(formField(day.field)));
 		});
 		projected.add(day);
-		converted.add(write);
 	}
-	return converted;
+	return projected;
 }
 
 /** A direct answer in a mixed property must have been converted to its
  * submitted day. Failing to locate the source row loses that projection. */
 function mixedDays(
 	writes: readonly CatalogWrite[],
-	converted: ReadonlySet<CatalogWrite>,
+	converted: ReadonlySet<CalendarDayWriter>,
 ): { readonly caseType: string; readonly property: string }[] {
 	const mixed = new Map<string, { caseType: string; property: string }>();
 	for (const one of writes) {
 		if (
 			one.day !== true ||
-			converted.has(one) ||
-			one.explicitDay === true ||
+			projectsDay(one, converted) ||
 			writersOf(writes, one).every(writesDay)
 		)
 			continue;
@@ -634,38 +641,34 @@ function mixedDays(
  * declarations made for binding expressions. The authored catalog omits
  * some real writers, including updates through a link alone. Resolve the
  * complete set of destinations from the bound operations instead. */
+export interface InitialWriterDeclarations {
+	readonly fixed: ReadonlySet<string>;
+	readonly contradicted: ReadonlySet<string>;
+	readonly clocks: ReadonlySet<string>;
+}
+
 const INITIAL_DECLARATIONS = new WeakMap<
 	ReadContext,
-	{
-		readonly fixed: ReadonlySet<string>;
-		readonly contradicted: ReadonlySet<string>;
-		readonly clocks: ReadonlySet<string>;
-	}
+	InitialWriterDeclarations
 >();
 
-/**
- * Declares `datetime` on each property a Hidden Value bound `xsd:dateTime` writes where no
- * question types it: every writer is a Hidden Value or an expression, whose type is known only
- * once the expressions bind. Nova binds a Hidden Value that saves to a case `xsd:dateTime` only
- * where the property is a date and time (`xform/bindType.ts::fieldBindType`), so the bind is the
- * evidence the export carries of a type the catalog declared and no writer gives. Declared before
- * the expression stage, so every slot that reads the property binds against it; the settle takes
- * back each one a writer of the bound document types (`withoutWriterTypedHints`).
- */
+export function initialWriterDeclarations(
+	ctx: ReadContext,
+): InitialWriterDeclarations | undefined {
+	return INITIAL_DECLARATIONS.get(ctx);
+}
+
+/** A Hidden Value's date-and-time bind can come from its destination or
+ * from the question itself. Where no visible question types the property,
+ * use that bind until the calculations can supply a type of their own. */
 function declareHiddenDateTimes(
 	draft: Draft<Catalog>,
 	writes: readonly CatalogWrite[],
 ): void {
 	for (const one of writes) {
 		if (one.dateTime !== true || one.day === true) continue;
-		const writers = writes.filter(
-			(other) =>
-				other.read !== true &&
-				other.caseType === one.caseType &&
-				other.property === one.property,
-		);
 		if (
-			writers.some(
+			writersOf(writes, one).some(
 				(other) => other.field !== undefined && other.field.kind !== "hidden",
 			)
 		)
@@ -749,15 +752,14 @@ function withoutWriterTypedHints(
 	return without(doc);
 }
 
-/** Retyping can supply missing inputs of a calculation. Reconsider the
- * remaining hints with those inputs, then propagate newly discovered
- * writer types along the same type changes. Every retry removes a hint. */
-export function settleWriterDeclarations(
-	ctx: ReadContext,
+/** A calculated destination may be unknown when a Search field, sort
+ * or clock bind first types its property. Judge assignments and settle
+ * the final catalog with the same evidence from the bound writers. */
+function writerDeclarationTrial(
 	doc: BlueprintDoc,
-): BlueprintDoc {
-	const initial = INITIAL_DECLARATIONS.get(ctx);
-	const held = ctx.input.held?.caseTypes;
+	held: ReaderKnownCaseTypes | undefined,
+	initial: InitialWriterDeclarations | undefined,
+) {
 	const temporary: DeclarationPredicate = (caseType, property, type) => {
 		const key = JSON.stringify([caseType, property]);
 		return (
@@ -776,6 +778,25 @@ export function settleWriterDeclarations(
 		]),
 		withdrawn: new Set(),
 	};
+	const eligible: DeclarationPredicate = (caseType, property, type) =>
+		held?.declaredTypeOf(caseType, property) === type ||
+		temporary(caseType, property, type);
+	return { temporary, eligible, settlement };
+}
+
+/** Retyping can supply missing inputs of a calculation. Reconsider the
+ * remaining hints with those inputs, then propagate newly discovered
+ * writer types along the same type changes. Every retry removes a hint. */
+export function settleWriterDeclarations(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+): BlueprintDoc {
+	const initial = initialWriterDeclarations(ctx);
+	const { temporary, eligible, settlement } = writerDeclarationTrial(
+		doc,
+		ctx.input.held?.caseTypes,
+		initial,
+	);
 	// Only an independently typed writer can supersede the clock bind.
 	// Keep it in place while projecting the earlier case's properties.
 	const provisional: DeclarationPredicate = (caseType, property, type) =>
@@ -796,9 +817,7 @@ export function settleWriterDeclarations(
 		const next = reconcileKnownWriterTypes(
 			source,
 			carried,
-			(caseType, property, type) =>
-				held?.declaredTypeOf(caseType, property) === type ||
-				temporary(caseType, property, type),
+			eligible,
 			settlement,
 		);
 		if (next === source) return carried;
@@ -806,26 +825,22 @@ export function settleWriterDeclarations(
 	}
 }
 
-/** A previous publish can supply a property type while binding a changed
- * calculation. Check all its results before rejecting the assignment against
- * that hint. This trial is only for judging expressions. The final catalog
- * also has to settle type changes, clock binds and temporary declarations. */
+/** Before rejecting an assignment against a provisional type or a previous
+ * publish, try the bound writers together. Only conflicting destinations
+ * change here. The final catalog also settles type changes and copies. */
 export function withKnownWriterTypes(
 	doc: BlueprintDoc,
 	known: ReaderKnownCaseTypes | undefined,
+	initial: InitialWriterDeclarations | undefined,
 ): BlueprintDoc {
-	if (!known) return doc;
-	const settlement: WriterSettlement = {
-		protectedTypes: new Set(),
-		withdrawn: new Set(),
-	};
+	if (!known && !initial) return doc;
+	const { eligible, settlement } = writerDeclarationTrial(doc, known, initial);
 	let source = doc;
 	for (;;) {
 		const next = reconcileKnownWriterTypes(
 			source,
 			source,
-			(caseType, property, type) =>
-				known.declaredTypeOf(caseType, property) === type,
+			eligible,
 			settlement,
 		);
 		if (next === source) return source;
@@ -1462,7 +1477,10 @@ function collectCatalogFacts(
 							property: write.property,
 							...(severalTypes !== undefined && { severalTypes }),
 							...(field !== undefined && { field }),
-							...(boundDateTime(form, field) && { dateTime: true }),
+							...(!(
+								write.value.kind === "answer" && write.value.untypedAnswer
+							) &&
+								boundDateTime(form, field) && { dateTime: true }),
 							...(write.value.kind === "answer" &&
 								write.value.calendarDay && { day: true, explicitDay: true }),
 						});
@@ -1880,7 +1898,12 @@ function claimMixedOpeningWriters(
 				if (!row?.reservedName || row.condition !== undefined) continue;
 				const source = caseWriteValueField(row.value);
 				if (!source || source.link) continue;
-				const kind = doc.fields[source.field]?.kind;
+				const field = doc.fields[source.field];
+				// The callout itself has an intent bind. Only its other
+				// questions can supply a string or integer bind here.
+				if (field?.kind === "text" && field.androidApp?.kind === "open-app")
+					continue;
+				const kind = field?.kind;
 				if (kind !== "int" && kind !== "text") continue;
 				const { element } = proposal.block;
 				const attribute = attributeNameIn(

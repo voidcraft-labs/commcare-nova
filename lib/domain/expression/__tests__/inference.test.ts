@@ -16,9 +16,12 @@ import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutation } from "@/lib/doc/mutations";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import { caseWriteMarkFlips } from "../../caseWriteMark";
 import { fieldCaseWriteViews } from "../../caseWriteViews";
 import { effectiveCaseTypes } from "../../effectiveCaseTypes";
 import { fieldValueType } from "../../fieldValueType";
+import { simpleSearchInputDef } from "../../modules";
+import { eq, ifExpr } from "../builders";
 import {
 	hiddenWriterVerdicts,
 	inferExpressionTypes,
@@ -123,6 +126,26 @@ const literalValue = (value: string | number) =>
 	({ kind: "term", term: { kind: "literal", value } }) as const;
 const fieldValue = (name: string) =>
 	({ kind: "term", term: { kind: "field", uuid: uuid(name) } }) as const;
+function saveCountPerRow(register: FieldSpec[], name: string) {
+	const built = doc({
+		register,
+		properties: [{ name: "count", label: "Count", data_type: "int" }],
+	});
+	built.forms[REGISTER].caseOperations = [
+		...(built.forms[REGISTER].caseOperations ?? []),
+		{
+			uuid: uuid("create"),
+			id: "open_child",
+			action: "create",
+			caseType: "patient",
+			target: { kind: "new" },
+			forEach: { repeat: uuid("rows") },
+			name: literalValue("Child"),
+			writes: [{ property: "count", value: fieldValue(name) }],
+		},
+	];
+	return built;
+}
 const validate = (built: BlueprintDoc) =>
 	runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE);
 function propertyType(built: BlueprintDoc, property: string) {
@@ -296,6 +319,146 @@ describe("Hidden Value data types", () => {
 });
 
 describe("Hidden Value writer opinions", () => {
+	it("keeps text search on an untyped property when only yes or no answers write it", () => {
+		const built = withFollowUpWrites(
+			doc({
+				properties: [
+					{ name: "confirmed", label: "Confirmed" },
+					{ name: "chosen", label: "Chosen" },
+					{ name: "bound", label: "Bound copy" },
+					{ name: "numeric", label: "Numeric", data_type: "int" },
+				],
+				register: [
+					hidden(
+						"confirmation",
+						{ calculate: "#form/flag = 'yes'" },
+						"confirmed",
+					),
+				],
+				followUp: [
+					f({ kind: "text", id: "source", uuid: uuid("source") }),
+					hidden("answer", { calculate: "#form/note = 'ok'" }),
+					hidden("other", { calculate: "#form/note = 'seen'" }),
+					hidden("copy", { calculate: "#form/answer" }, "copied"),
+					{
+						...hidden("bound_copy", { calculate: "#form/answer" }, "bound"),
+						answerType: "int",
+					},
+					hidden("initial", { default_value: "#form/copy" }, "initialized"),
+				],
+			}),
+			[
+				{
+					property: "chosen",
+					value: ifExpr(
+						eq(fieldValue("source"), literalValue("check")),
+						fieldValue("answer"),
+						fieldValue("other"),
+					),
+				},
+				{ property: "numeric", value: fieldValue("copy") },
+			],
+		);
+		const config = built.modules[built.moduleOrder[0]].caseListConfig;
+		if (!config) throw new Error("Missing case list");
+		config.searchInputs = [
+			simpleSearchInputDef(
+				uuid("prefix"),
+				"prefix",
+				"Confirmed",
+				"text",
+				"confirmed",
+				{
+					mode: { kind: "starts-with" },
+				},
+			),
+			simpleSearchInputDef(
+				uuid("bound_prefix"),
+				"bound_prefix",
+				"Bound copy",
+				"text",
+				"bound",
+				{
+					mode: { kind: "starts-with" },
+				},
+			),
+		];
+		const facts = inferExpressionTypes(built);
+		for (const property of [
+			"confirmed",
+			"copied",
+			"initialized",
+			"chosen",
+			"bound",
+		]) {
+			expect(facts.propertyTypes.get("patient")?.get(property)).toEqual({
+				type: undefined,
+				origin: undefined,
+			});
+			expect(facts.writerOpinions.get("patient")?.get(property)).toEqual(
+				new Set(),
+			);
+		}
+		expect(facts.hiddenHeld.get(uuid("copy"))).toBe("boolean");
+		expect(facts.hiddenHeld.get(uuid("bound_copy"))).toBe("boolean");
+		expect(propertyType(built, "numeric")).toBe("int");
+		expect(validate(built)).toEqual([]);
+	});
+
+	it("keeps text search for a yes or no starting answer copied under an integer bind", () => {
+		const built = doc({
+			properties: [{ name: "confirmed", label: "Confirmed" }],
+			register: [
+				hidden("started", { default_value: "true()" }),
+				{
+					...hidden("copy", { calculate: "#form/started" }, "confirmed"),
+					answerType: "int",
+				},
+				{
+					...hidden("as_choice", { calculate: "#form/started" }, "choice"),
+					answerType: "single_select",
+				},
+			],
+		});
+		const config = built.modules[built.moduleOrder[0]].caseListConfig;
+		if (!config) throw new Error("Missing case list");
+		config.searchInputs = [
+			simpleSearchInputDef(
+				uuid("prefix"),
+				"prefix",
+				"Confirmed",
+				"text",
+				"confirmed",
+				{
+					mode: { kind: "starts-with" },
+				},
+			),
+		];
+		expect(inferExpressionTypes(built).hiddenHeld.get(uuid("copy"))).toBe(
+			"string",
+		);
+		expect(propertyType(built, "confirmed")).toBeUndefined();
+		expect(propertyType(built, "choice")).toBe("single_select");
+		expect(validate(built)).toEqual([]);
+	});
+
+	it.each(["today()", "format-date(today(), '%Y-%m-%d')"])(
+		"keeps an unmarked opening day from %s while reading the case's opening instant",
+		(calculate) => {
+			const built = withFollowUpWrites(
+				doc({
+					properties: [{ name: "date_opened", label: "Opened" }],
+					followUp: [hidden("day", { calculate })],
+				}),
+				[{ property: "date_opened", value: fieldValue("day") }],
+			);
+			expect(propertyType(built, "date_opened")).toBe("datetime");
+			expect(hiddenWriterVerdicts(built)).toEqual([]);
+			expect(caseWriteMarkFlips(built, FOLLOW_UP, () => true)).toEqual([]);
+			expect(validate(built)).toEqual([]);
+		},
+	);
+
 	it.each([
 		[
 			"a yes or no answer",
@@ -618,6 +781,113 @@ describe("Hidden Value writer opinions", () => {
 });
 
 describe("writer opinions beside a case operation's write", () => {
+	it.each(["direct", "operation"] as const)(
+		"keeps a copied list answer through a %s write while its aliases settle",
+		(writer) => {
+			const build = (declared: boolean, textWriter = false) => {
+				const property = "picked_codes";
+				const built = doc({
+					properties: [
+						{
+							name: property,
+							label: "Picked codes",
+							...(declared && { data_type: "multi_select" as const }),
+						},
+					],
+					register: textWriter
+						? [
+								f({
+									kind: "text",
+									id: "description",
+									label: "Description",
+									caseWrite: { caseType: "patient", property },
+								}),
+							]
+						: [],
+					followUp: [
+						f({ kind: "text", id: "mode", uuid: uuid("mode") }),
+						f({
+							kind: "multi_select",
+							id: "codes",
+							uuid: uuid("codes"),
+							label: "Codes",
+							options: [
+								{ value: "one", label: "One" },
+								{ value: "two", label: "Two" },
+							],
+						}),
+						hidden("padded", {
+							calculate: "if(#form/note = 'pad', ' one ', #form/codes)",
+						}),
+						// The choice arm is itself a copy. Its type arrives after
+						// the first pass has already seen text beside the list.
+						hidden("original", { calculate: "#form/codes" }),
+						hidden("mixed", {
+							calculate:
+								"if(#form/note = 'keep', #form/original, #form/padded)",
+						}),
+						hidden("copy", { calculate: "#form/mixed" }),
+						hidden(
+							"result",
+							{ calculate: "#form/copy" },
+							writer === "direct" ? property : undefined,
+						),
+					],
+				});
+				return writer === "direct"
+					? built
+					: withFollowUpWrites(built, [
+							{
+								property,
+								value: ifExpr(
+									eq(fieldValue("mode"), literalValue("save")),
+									fieldValue("result"),
+									fieldValue("codes"),
+								),
+							},
+						]);
+			};
+			for (const declared of [false, true]) {
+				const built = build(declared);
+				const facts = inferExpressionTypes(built);
+				expect(facts.hiddenTypes.get(uuid("result"))).toBe("multi_select");
+				expect(propertyType(built, "picked_codes")).toBe("multi_select");
+				expect(
+					facts.writerOpinions.get("patient")?.get("picked_codes"),
+				).toEqual(new Set(["multi_select"]));
+				expect(
+					facts.submittedOutputs.get(uuid("result"))?.map(({ type }) => type),
+				).toContain("text");
+				expect(validate(built)).toEqual([]);
+			}
+			const mixed = build(false, true);
+			expect(propertyType(mixed, "picked_codes")).toBe("text");
+			expect(validate(mixed)).toEqual([]);
+			expect(validate(build(true, true))).toContainEqual(
+				expect.objectContaining({ code: "FIELD_KIND_PROPERTY_TYPE_MISMATCH" }),
+			);
+		},
+	);
+
+	it("keeps a copied text answer out of a list when only its destination gives it a choice type", () => {
+		const built = doc({
+			properties: [
+				{ name: "stage", label: "Stage", data_type: "single_select" },
+				{ name: "codes", label: "Codes", data_type: "multi_select" },
+			],
+			followUp: [
+				hidden("source", { calculate: "'blue sky'" }, "stage"),
+				hidden("copy", { calculate: "#form/source" }, "codes"),
+			],
+		});
+		expect(inferExpressionTypes(built).hiddenTypes.get(uuid("source"))).toBe(
+			"single_select",
+		);
+		expect(hiddenWriterVerdicts(built)[0]?.findings).toEqual([
+			{ reason: "type", path: [], type: "text" },
+		]);
+	});
+
 	const status = f({
 		kind: "single_select",
 		id: "stage",
@@ -875,6 +1145,333 @@ describe("what Core holds for a Hidden Value", () => {
 });
 
 describe("clock loss", () => {
+	it.each(["date", "time"] as const)(
+		"preserves the automatic starting clock bind through a %s copy",
+		(kind) => {
+			const built = doc({
+				properties: [
+					{ name: "seen_at", label: "Seen", data_type: "datetime" },
+					{ name: "part", label: "Part", data_type: kind },
+				],
+				followUp: [
+					hidden("carried", { default_value: "#patient/seen_at" }, "seen_at"),
+					f({
+						uuid: uuid("part"),
+						kind: "hidden",
+						id: "part",
+						answerType: kind,
+						calculate: "#form/carried",
+						caseWrite: { caseType: "patient", property: "part" },
+					}),
+				],
+			});
+			const facts = inferExpressionTypes(built);
+			expect(facts.hiddenHeld.get(uuid("carried"))).toBe("date");
+			expect(hiddenWriterVerdicts(built)).toEqual([]);
+		},
+	);
+
+	it.each(["direct", "relay", "earlier default"] as const)(
+		"checks the starting answer captured before a calculation clears it (%s)",
+		(route) => {
+			const stage = f({
+				uuid: uuid("stage"),
+				kind: "hidden",
+				id: "stage",
+				default_value: "'blue'",
+				calculate: "''",
+			});
+			const relay = hidden(
+				"relay",
+				{ calculate: "#form/stage" },
+				"final_count",
+			);
+			const captured = hidden(
+				"captured",
+				{
+					default_value: route === "direct" ? "#form/stage" : "#form/relay",
+				},
+				"count",
+			);
+			const built = doc({
+				register:
+					route === "earlier default"
+						? [captured, stage, relay]
+						: [stage, relay, captured],
+				properties: [
+					{ name: "count", label: "Count", data_type: "int" },
+					{ name: "final_count", label: "Final count", data_type: "int" },
+				],
+			});
+			// The relay carries blue during the cascade, then submits blank.
+			expect(
+				inferExpressionTypes(built).submittedOutputs.get(uuid("relay")),
+			).toMatchObject([{ blank: true }]);
+			expect(hiddenWriterVerdicts(built)).toMatchObject(
+				route === "earlier default"
+					? []
+					: [
+							{
+								writer: { field: uuid("captured") },
+								findings: [{ reason: "type", path: [], type: "text" }],
+							},
+						],
+			);
+		},
+	);
+
+	it.each(["before", "after"] as const)(
+		"checks a default captured %s a second starting assignment",
+		(order) => {
+			const captured = hidden(
+				"captured",
+				{ default_value: "#form/latched" },
+				"count",
+			);
+			const latched = hidden(
+				"latched",
+				{ default_value: "#form/relay" },
+				"saved",
+			);
+			const built = doc({
+				register: [
+					f({
+						kind: "hidden",
+						id: "stage",
+						default_value: "'blue'",
+						calculate: "7",
+					}),
+					hidden("relay", { calculate: "#form/stage" }),
+					...(order === "before" ? [captured, latched] : [latched, captured]),
+				],
+				properties: [
+					{ name: "count", label: "Count", data_type: "int" },
+					{ name: "saved", label: "Saved", data_type: "text" },
+				],
+			});
+			const { submittedOutputs } = inferExpressionTypes(built);
+			// The second setvalue retains the temporary text for its own
+			// case write. Only a subsequent default can read it.
+			expect(
+				submittedOutputs.get(uuid("latched"))?.map(({ type }) => type),
+			).toContain("text");
+			if (order === "before") {
+				expect(
+					submittedOutputs.get(uuid("captured"))?.every(({ blank }) => blank),
+				).toBe(true);
+				expect(hiddenWriterVerdicts(built)).toEqual([]);
+			} else {
+				expect(hiddenWriterVerdicts(built)).toMatchObject([
+					{
+						writer: { field: uuid("captured") },
+						findings: [{ reason: "type", path: [], type: "text" }],
+					},
+				]);
+			}
+		},
+	);
+
+	it.each(["before", "after", "triggered again"] as const)(
+		"checks a relay captured between starting assignments (%s)",
+		(order) => {
+			const stage = f({
+				kind: "hidden",
+				id: "stage",
+				default_value: order === "triggered again" ? "7" : "'blue'",
+				calculate: "7",
+			});
+			const relay = f({
+				kind: "hidden",
+				id: "relay",
+				uuid: uuid("relay"),
+				default_value: order === "triggered again" ? "'blue'" : "7",
+				calculate: "#form/stage",
+			});
+			const captured = hidden(
+				"captured",
+				{ default_value: "#form/relay" },
+				"count",
+			);
+			const built = doc({
+				register:
+					order === "before"
+						? [stage, captured, relay]
+						: order === "after"
+							? [stage, relay, captured]
+							: [relay, stage, captured],
+				properties: [{ name: "count", label: "Count", data_type: "int" }],
+			});
+			// A relay's own default can overwrite a triggered calculation,
+			// and a subsequent trigger can overwrite its default.
+			expect(
+				inferExpressionTypes(built).submittedOutputs.get(uuid("relay")),
+			).toMatchObject([{ type: "int" }]);
+			expect(hiddenWriterVerdicts(built)).toMatchObject(
+				order === "before"
+					? [
+							{
+								writer: { field: uuid("captured") },
+								findings: [{ reason: "type", path: [], type: "text" }],
+							},
+						]
+					: [],
+			);
+		},
+	);
+
+	it.each(["hidden", "visible", "indirect", "later"] as const)(
+		"uses a condition to trigger a replacement before capture (%s)",
+		(mode) => {
+			const stage =
+				mode === "visible"
+					? f({
+							kind: "text",
+							id: "stage",
+							label: "Stage",
+							default_value: "'yes'",
+						})
+					: hidden("stage", { default_value: "'yes'" });
+			const captured = hidden(
+				"captured",
+				{ default_value: "#form/relay" },
+				"count",
+			);
+			const built = doc({
+				register: [
+					f({
+						kind: "hidden",
+						id: "relay",
+						default_value: "'blue'",
+						calculate:
+							mode === "indirect"
+								? "if(#form/operand = 'yes', 1, 2)"
+								: "if(#form/stage = 'yes', 1, 2)",
+					}),
+					...(mode === "indirect"
+						? [hidden("operand", { calculate: "#form/stage" })]
+						: []),
+					...(mode === "later" ? [captured, stage] : [stage, captured]),
+				],
+				properties: [{ name: "count", label: "Count", data_type: "int" }],
+			});
+			expect(hiddenWriterVerdicts(built)).toMatchObject(
+				mode === "later"
+					? [
+							{
+								writer: { field: uuid("captured") },
+								findings: [{ reason: "type", path: [], type: "text" }],
+							},
+						]
+					: [],
+			);
+		},
+	);
+
+	it.each(["blank", "number", "indirect", "later"] as const)(
+		"checks the row answer after insert actions (%s)",
+		(mode) => {
+			const stage = hidden("stage", {
+				default_value: mode === "blank" ? "#form/rows/later" : "7",
+			});
+			const relay = f({
+				kind: "hidden",
+				uuid: uuid("relay"),
+				id: "relay",
+				default_value: "'blue'",
+				calculate:
+					mode === "indirect" ? "#form/rows/operand" : "#form/rows/stage",
+			});
+			const built = saveCountPerRow(
+				[
+					f({
+						kind: "repeat",
+						id: "rows",
+						uuid: uuid("rows"),
+						repeat_mode: "user_controlled",
+						children: [
+							...(mode === "indirect"
+								? [hidden("operand", { calculate: "#form/rows/stage" })]
+								: []),
+							...(mode === "later" ? [relay, stage] : [stage, relay]),
+							...(mode === "blank"
+								? [hidden("later", { default_value: "'blue'" })]
+								: []),
+						],
+					}),
+				],
+				"relay",
+			);
+			// Stage triggers a direct reader even with a blank assignment.
+			// A subsequent default on that reader survives the rooted pass.
+			// A later trigger or a reader reached only indirectly reruns it.
+			expect(hiddenWriterVerdicts(built)).toMatchObject(
+				mode === "blank" || mode === "number"
+					? [
+							{
+								writer: { field: uuid("relay") },
+								findings: [{ reason: "type", path: [], type: "text" }],
+							},
+						]
+					: [],
+			);
+		},
+	);
+
+	it.each(["root", "outer row", "settled relay"] as const)(
+		"checks a row default against the settled %s answer",
+		(mode) => {
+			const stage = f({
+				kind: "hidden",
+				id: "stage",
+				default_value: "'blue'",
+				...(mode === "settled relay" && { calculate: "7" }),
+			});
+			const rows = f({
+				kind: "repeat",
+				id: "rows",
+				uuid: uuid("rows"),
+				repeat_mode: "user_controlled",
+				children: [
+					hidden("captured", {
+						default_value:
+							mode === "outer row"
+								? "#form/visits/stage"
+								: mode === "root"
+									? "#form/stage"
+									: "#form/relay",
+					}),
+				],
+			});
+			const built = saveCountPerRow(
+				mode === "outer row"
+					? [
+							f({
+								kind: "repeat",
+								id: "visits",
+								repeat_mode: "user_controlled",
+								children: [rows, stage],
+							}),
+						]
+					: mode === "root"
+						? [rows, stage]
+						: [stage, hidden("relay", { calculate: "#form/stage" }), rows],
+				"captured",
+			);
+			// A worker inserts a row after the enclosing form or row has
+			// finished opening, regardless of the order of the fields.
+			expect(hiddenWriterVerdicts(built)).toMatchObject(
+				mode === "settled relay"
+					? []
+					: [
+							{
+								writer: { field: uuid("captured") },
+								findings: [{ reason: "type", path: [], type: "text" }],
+							},
+						],
+			);
+		},
+	);
+
 	it("follows now() through two Hidden Values into a date-and-time write", () => {
 		const built = doc({
 			register: [

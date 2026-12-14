@@ -1192,45 +1192,113 @@ describe("selected case opening date claims", () => {
 		},
 	);
 
-	it("binds a relative opening day beside an absolute text answer to the selected case", async () => {
-		const doc = app([
-			own,
-			opening("by_note", NOTE),
-			opening("by_count", COUNT),
-		]);
-		const body = exportedBody(doc, {
-			xml: (xml) => {
-				expect(xml).toContain('calculate="/data/count"');
-				return xml.replace(
-					'calculate="/data/count"',
-					'calculate="../../../../../count"',
-				);
+	it.each(["relative", "current"] as const)(
+		"binds a %s opening day beside an absolute text answer to the selected case",
+		async (spelling) => {
+			const doc = app([
+				own,
+				opening("by_note", NOTE),
+				opening("by_count", COUNT),
+			]);
+			const start = spelling === "current" ? "current()/" : "";
+			const calculate = `calculate="${start}../../../../../count"`;
+			const body = exportedBody(doc, {
+				xml: (xml) => {
+					expect(xml).toContain('calculate="/data/count"');
+					return xml.replace('calculate="/data/count"', calculate);
+				},
+			});
+			const outcome = await expectOpeningClaims(doc, true, body);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const read = outcome.draft.doc;
+			const changes = Object.values(read.forms).flatMap(
+				(form) => form.caseOperations ?? [],
+			);
+			for (const id of ["count", "note"]) {
+				const field = Object.values(read.fields).find((item) => item.id === id);
+				if (!field) throw new Error(`Missing ${id} answer`);
+				const change = changes.find((item) => item.id === `by_${id}`);
+				expect(change).toMatchObject({
+					action: "update",
+					target: { kind: "session" },
+				});
+				expect(change?.writes).toEqual([
+					{
+						property: "date_opened",
+						reservedName: true,
+						value:
+							id === "count"
+								? term({ kind: "field", uuid: field.uuid, spelling })
+								: term(formField(field.uuid)),
+					},
+				]);
+			}
+			const published = exportedBody(read);
+			const [xml] = Object.values(
+				published._attachments as Record<string, string>,
+			);
+			expect(xml).toContain(calculate);
+			const back = await expectOpeningClaims(read, true, published);
+			expect(back.kind).toBe("read");
+		},
+	);
+
+	it("keeps an Android app answer without claiming a free text opening date", async () => {
+		const doc = produce(
+			app([own, opening("by_note", NOTE), opening("by_count", COUNT)]),
+			(draft) => {
+				draft.appSettings.runsOnlyOn = "android";
+				const note = draft.fields[NOTE];
+				if (note.kind !== "text") throw new Error("Expected a text question");
+				note.androidApp = {
+					kind: "open-app",
+					action: "org.example.SCAN",
+					send: [],
+					receive: [],
+				};
 			},
-		});
-		const outcome = await expectOpeningClaims(doc, true, body);
+		);
+		const outcome = await expectOpeningClaims(doc, false);
 		if (outcome.kind !== "read")
 			throw new Error(JSON.stringify(outcome.findings));
-		const read = outcome.draft.doc;
-		const changes = Object.values(read.forms).flatMap(
-			(form) => form.caseOperations ?? [],
-		);
-		for (const id of ["count", "note"]) {
-			const field = Object.values(read.fields).find((item) => item.id === id);
-			if (!field) throw new Error(`Missing ${id} answer`);
-			const change = changes.find((item) => item.id === `by_${id}`);
-			expect(change).toMatchObject({
-				action: "update",
-				target: { kind: "session" },
-			});
-			expect(change?.writes).toEqual([
-				{
-					property: "date_opened",
-					reservedName: true,
-					value: term(formField(field.uuid)),
-				},
-			]);
+		expect(
+			Object.values(outcome.draft.doc.fields).find(
+				(field) => field.id === "note",
+			),
+		).toMatchObject({
+			kind: "text",
+			androidApp: { kind: "open-app", action: "org.example.SCAN" },
+		});
+	});
+
+	it("refuses current() on an unplaced answer or a separate write condition", () => {
+		const current = term({ kind: "field", uuid: NOTE, spelling: "current" });
+		for (const update of [
+			later({ writes: [{ property: "outcome", value: current }] }),
+			later({
+				placement: { kind: "save-to-case", path: ["nova_operations", "later"] },
+				writes: [
+					{
+						property: "outcome",
+						value: answer,
+						condition: eq(current, literal("yes")),
+					},
+				],
+			}),
+		]) {
+			const doc = app([own, update]);
+			expect(validateCaseOperations(doc, FORM, MODULE)).toContainEqual(
+				expect.objectContaining({
+					code: "CASE_OPERATION_EXPRESSION_TYPE",
+					details: expect.objectContaining({
+						operationUuid: LATER,
+						checkCode: "arm-unavailable",
+						checkReason: "field",
+					}),
+				}),
+			);
 		}
-		await expectOpeningClaims(read, true);
 	});
 
 	async function expectOpeningClaims(

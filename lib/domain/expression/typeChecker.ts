@@ -93,6 +93,7 @@ import { formNodeGraph } from "./formNodes";
 import {
 	FITTED_PROPERTY_TYPES,
 	isBlankLiteral,
+	storageOutput,
 	submitsBoolean,
 } from "./inference";
 import {
@@ -2525,7 +2526,7 @@ function termAdmission(
 					(term.spelling === "current" &&
 						!(
 							profile.scope === "submission" &&
-							ctx.contextNode !== ctx.sourceNode
+							(ctx.contextNode !== ctx.sourceNode || ctx.savedCaseWrite)
 						)))))
 	)
 		return refusal(
@@ -6019,7 +6020,8 @@ function assignmentValues(
 				// For a partial list keep checking both the known branches and
 				// the original read, as for a wholly unresolved answer.
 				let complete = true;
-				for (const result of results) {
+				for (const submitted of results) {
+					const result = storageOutput(submitted, destination);
 					if (result.blank) continue;
 					if (result.type === undefined) complete = false;
 					else
@@ -6075,6 +6077,9 @@ function assignmentErrors(
 						ctx,
 						identifierText,
 						isoDateText,
+						output === expression &&
+							ctx.profile.expectation.kind === "assignment" &&
+							ctx.profile.expectation.integerAnswer === true,
 					)
 				)
 					errors.push({
@@ -6108,8 +6113,8 @@ function assignmentOutputFits(
 	ctx: ExpressionContext,
 	identifierText: boolean,
 	isoDateText = isIsoDateText(output),
+	integerAnswer = false,
 ): boolean {
-	if (identifierText) return isValueStorageAssignable(type, destination);
 	// A question's answer saved as it is (`ruleSets.ts::isAnswerWriteAssignable`):
 	// a date-and-time question saved to a day.
 	const answerKind =
@@ -6119,6 +6124,14 @@ function assignmentOutputFits(
 		output.term.role === undefined
 			? ctx.form?.fields.get(output.term.uuid)?.kind
 			: undefined;
+	if (identifierText)
+		return (
+			isValueStorageAssignable(type, destination) ||
+			(integerAnswer &&
+				destination === "text" &&
+				answerKind === "int" &&
+				type === "int")
+		);
 	const answerType =
 		answerKind === undefined || answerKind === "hidden"
 			? undefined

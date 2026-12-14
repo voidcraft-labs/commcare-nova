@@ -1013,12 +1013,13 @@ const formRead: Fold = {
 		if (placed !== undefined)
 			return api.term({ kind: "field", uuid: placed }, node);
 		const path = flat(node);
-		// A record rule holds no read spelled from `current()`, so another
-		// `current()` read is held with no spelling too, and the comparison
-		// decides whether Nova's print is the source's.
+		// A saved property's own bind can read a root answer from current()
+		// even though its default path is absolute. Keep the plain binding.
+		// Other record slots can only propose their default path here.
 		const climbing = flat(node, true);
 		if (
 			context.ruleSet === "record" &&
+			!context.savedCaseWrite &&
 			isCurrent(climbing) &&
 			climbing !== undefined &&
 			climbing.steps.length > 0

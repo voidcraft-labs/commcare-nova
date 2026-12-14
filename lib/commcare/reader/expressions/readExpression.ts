@@ -1057,9 +1057,16 @@ export function slotPrintUnder(
 		// The emitter builds no block for this form.
 		return {};
 	}
-	return bindings?.formFields === undefined
-		? {}
-		: { boundFields: new Set(bindings.formFields.keys()) };
+	if (bindings?.formFields === undefined) return {};
+	// A saved property's explicit current() collapses to the default only
+	// for answers the block already reads from its enclosing repeat rows.
+	if (ref.slot === "case_operation_write_value") {
+		const boundFields = new Set<Uuid>();
+		for (const [uuid, wire] of bindings.formFields)
+			if (wire.k === "path" && wire.root.k === "current") boundFields.add(uuid);
+		return { boundFields };
+	}
+	return { boundFields: new Set(bindings.formFields.keys()) };
 }
 
 /** The syntax key of each text a block's place prints, or undefined where the

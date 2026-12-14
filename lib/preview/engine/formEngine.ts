@@ -104,7 +104,6 @@ import type {
 import {
 	type ContainerField,
 	caseScalarTextGuardIsChecked,
-	caseWriteValueField,
 	effectiveAppLocalization,
 	fieldPreload,
 	fieldProseTemplate,
@@ -4526,11 +4525,6 @@ export class FormEngine {
 				this.printDoc.fields[operation.target.idFrom]?.kind === "hidden"
 			)
 				untypedFields.add(operation.target.idFrom);
-			for (const write of operation.writes ?? []) {
-				if (!write.untypedAnswer) continue;
-				const answer = caseWriteValueField(write.value);
-				if (answer?.link === false) untypedFields.add(answer.field);
-			}
 		}
 		const repeatScopes = new Map<string, SubmissionAnswerEntry[][]>();
 		const parentIterations = new Map<string, number[]>();

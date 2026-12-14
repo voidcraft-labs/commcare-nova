@@ -1327,6 +1327,17 @@ export function menuEntriesAreAdvanced(
 	);
 }
 
+/** A newly authored or duplicated mapping has no hold yet. Check the
+ * physical action before accepting a value only Basic can carry. */
+export function usesBasicOwnSlot(doc: BlueprintDoc, formUuid: Uuid): boolean {
+	const { moduleUuid } = caseSlotFacts(doc, formUuid);
+	return (
+		moduleUuid !== undefined &&
+		!menuEntriesAreAdvanced(doc, moduleUuid) &&
+		basicCaseSlots(doc, formUuid).ownBasic
+	);
+}
+
 // ── The advanced form's actions ─────────────────────────────────────────
 
 /** One open action of an advanced form, in `open_cases` order. */

@@ -14840,12 +14840,12 @@ def selected_case_opening_writer(use):
     if leaf is None or {"type", "constraint", "relevant"}.intersection(leaf.attrib):
         return None
     answer = expression_tree(leaf.get("calculate") or "")
-    if (not answer or answer[0] != "path" or answer[1] not in ("absolute", "relative")
+    if (not answer or answer[0] != "path" or answer[1] not in ("absolute", "relative", "call:current")
             or answer[3] or _parent_after_name(answer)):
         return None
     # Core's Triggerable.apply evaluates the calculate from the bound leaf.
     # A direct answer can climb to the data root, then descend by name.
-    context = leaf_path if answer[1] == "relative" else "/"
+    context = "/" if answer[1] == "absolute" else leaf_path
     steps = answer[4]
     if (any(axis not in ("parent", "child") for axis, _, _ in steps)
             or sum(axis == "parent" for axis, _, _ in steps) >= context.count("/")):

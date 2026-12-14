@@ -78,6 +78,7 @@ import {
 import { formOfField } from "../fieldForm";
 import type { Field, HiddenField } from "../fields";
 import { fieldValueType, keepsHiddenClock } from "../fieldValueType";
+import { descendantFieldUuids } from "../fieldWalk";
 import { firstModulesListingForms } from "../formMembership";
 import { openingAssignmentPropertyType } from "../formOpeningAssignments";
 import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
@@ -125,9 +126,10 @@ import {
 	visitAssignmentOutputs,
 } from "./typeChecker";
 import { type Expression, isExpression } from "./types";
+import { walkExpressionTerms } from "./walk";
 
-/** Which slot a Hidden Value's value comes from; it has at most one
- * (the calculation supplies the eventual answer when both are present). */
+/** The primary slot for typing. When both exist, also account for a
+ * starting answer a setvalue can capture or a row insertion can keep. */
 export type HiddenValueSource = "calculate" | "default_value";
 
 /** One value a Hidden Value can end with: a branch of `if`, `switch` or
@@ -151,9 +153,26 @@ export interface HiddenWriterOutput {
  * its native truth in the form and submits the digits 1 or 0. */
 interface SubmittedOutput extends HiddenWriterOutput {
 	readonly held: ScalarHeld | undefined;
+	/** A submitted truth digit fits a number but cannot declare one. */
+	readonly truthDigit?: true;
+	/** A choice calculation can supply an answer even when this branch
+	 * has no read type. Keep the actual submitted alternative too. */
+	readonly choice?: "single_select" | "multi_select";
 }
 
 type SubmittedOutputs = ReadonlyMap<Uuid, readonly SubmittedOutput[]>;
+
+/** A list stores a returned choice answer as its tokens. Other casts
+ * still have to accept the value the worker actually submitted. */
+export function storageOutput(
+	output: SubmittedOutput,
+	destination?: CasePropertyDataType,
+): SubmittedOutput {
+	return output.choice &&
+		(destination === undefined || destination === "multi_select")
+		? { ...output, type: output.choice, isoDateText: false }
+		: output;
+}
 
 /** A calculated truth value has no case type of its own. For a write of
  * the whole answer, use the digit Core submits even if the first property
@@ -551,9 +570,15 @@ export function hiddenWriterVerdicts(
 	const inference = inferExpressionTypes(doc);
 	const verdicts: HiddenWriterVerdict[] = [];
 	for (const writer of inference.hiddenOpinions.values()) {
-		const property = inference.propertyTypes
+		const agreement = inference.propertyTypes
 			.get(writer.caseType)
 			?.get(writer.property) ?? { type: undefined, origin: undefined };
+		// A case's opening instant is read as datetime, while its write
+		// takes a day. Use the same contract as the operation slot.
+		const property =
+			writer.property === CASE_OPENED_DAY_PROPERTY
+				? { ...agreement, type: "date" as const }
+				: agreement;
 		const findings: HiddenWriterFinding[] = [];
 		if (property.type !== undefined) {
 			const fitted = FITTED_PROPERTY_TYPES.has(property.type);
@@ -721,7 +746,19 @@ function calculatedAssignmentType(
 	return value;
 }
 
-type StorageOutput = Pick<HiddenWriterOutput, "type" | "blank" | "isoDateText">;
+type StorageOutput = Pick<
+	SubmittedOutput,
+	"type" | "blank" | "isoDateText" | "truthDigit"
+>;
+
+/** BooleanData serializes to a digit without choosing numeric storage.
+ * A real number, or any other typed writer, still needs the digit to fit. */
+function onlyTruthDigits(outputs: readonly StorageOutput[]): boolean {
+	return (
+		outputs.some((output) => output.truthDigit) &&
+		outputs.every((output) => output.truthDigit || output.type === undefined)
+	);
+}
 
 /** A writer contributes its agreed storage type, or all its concrete types
  * when there is no agreement. Unknown and empty results contribute none. */
@@ -783,62 +820,225 @@ interface OperationWrite {
 	readonly operationIds: ReadonlySet<Uuid>;
 	readonly textBesideNumber?: true;
 }
+/** Setvalues run in order within one form opening or one inserted row. */
+interface OpeningPosition {
+	readonly scope: Uuid;
+	readonly at: number;
+	readonly until?: number;
+	readonly survivesInsert?: true;
+}
+
+/** Timing depends on every field a calculation reads, including a visible
+ * answer in an if condition. Its result branches alone cannot tell us
+ * which setvalues trigger it (Core XPathConditional and FormDef). */
+function openingPositions(doc: BlueprintDoc, form: Uuid) {
+	const positions = new Map<Uuid, OpeningPosition>();
+	const defaults = new Set<Uuid>();
+	const dual = new Set<Uuid>();
+	for (const child of descendantFieldUuids(doc, form)) {
+		const parent = doc.fieldParent[child];
+		const scope =
+			doc.fields[parent]?.kind === "repeat"
+				? parent
+				: (positions.get(parent)?.scope ?? form);
+		positions.set(child, { at: positions.size, scope });
+		const field = doc.fields[child];
+		if ("default_value" in field && isExpression(field.default_value)) {
+			defaults.add(child);
+			if (field.kind === "hidden" && isExpression(field.calculate))
+				dual.add(child);
+		}
+	}
+	// Index each calculation once, outside the typing passes. Follow only
+	// dependencies in this opening event. An enclosing row has settled.
+	const reads = new Map<Uuid, ReadonlySet<Uuid>>();
+	for (const target of dual) {
+		const start = positions.get(target);
+		if (!start) continue;
+		let until: number | undefined;
+		let survivesInsert = start.scope !== form;
+		// Growing the set visits each upstream calculation at most once
+		// for this default, even through diamonds and cycles.
+		const upstream = new Set([target]);
+		for (const current of upstream) {
+			let sources = reads.get(current);
+			if (!sources) {
+				const field = doc.fields[current];
+				if (field.kind !== "hidden" || !isExpression(field.calculate)) continue;
+				const found = new Set<Uuid>();
+				walkExpressionTerms(field.calculate, (term) => {
+					if (term.kind === "field" && term.role === undefined)
+						found.add(term.uuid);
+				});
+				sources = found;
+				reads.set(current, sources);
+			}
+			let direct = false;
+			for (const source of sources) {
+				if (source === start.scope) survivesInsert = false;
+				const position = positions.get(source);
+				if (position?.scope !== start.scope) continue;
+				if (defaults.has(source)) {
+					direct = true;
+					if (position.at > start.at && position.at < (until ?? Infinity))
+						until = position.at;
+				}
+				const field = doc.fields[source];
+				if (field.kind === "hidden" && isExpression(field.calculate))
+					upstream.add(source);
+			}
+			// Even a blank jr-insert assignment fires its direct readers.
+			// Core skips them in the final rooted pass, but rerunning any
+			// upstream calculation still cascades to this one.
+			if (!direct) survivesInsert = false;
+			if (until === start.at + 1) break;
+		}
+		positions.set(target, {
+			...start,
+			until,
+			...(survivesInsert &&
+				until === undefined && { survivesInsert: true as const }),
+		});
+	}
+	return positions;
+}
+
 /** One Hidden Value typed over one set of provisional facts. */
 interface HiddenAnalysis {
 	readonly bind?: HiddenField["answerType"];
 	readonly source?: HiddenValueSource;
+	/** A starting answer seen by a later setvalue or retained on insert. */
+	readonly opening?: HiddenAnalysis;
+	readonly position?: OpeningPosition;
+	readonly startingHeld?: ScalarHeld;
 	readonly expressionType: CasePropertyDataType | undefined;
 	readonly whole: NodeType | undefined;
 	readonly outputs: readonly (HiddenWriterOutput & {
 		readonly node: NodeType | undefined;
 		readonly copy?: Uuid;
 		readonly held: ScalarHeld | undefined;
+		readonly truthDigit?: true;
 	})[];
 	readonly opinion: CasePropertyDataType | undefined;
 	readonly outputsDisagree: boolean;
 }
 
 /** A direct copy can hide several concrete results behind one unknown or
- * widened field type. Carry each distinct storage result over each copy
- * once. This also bounds diamonds and cycles without following the stack.
+ * widened field type. Carry each distinct settled result over each copy
+ * once, and each starting result only as its earliest event moves back.
+ * This bounds diamonds and cycles without following the stack.
  * Keep each local path so a field finding names the branch the author sees. */
 function submittedOutputs(
 	analyses: ReadonlyMap<Uuid, HiddenAnalysis>,
 ): SubmittedOutputs {
+	// A start and a calculation of the same field are distinct nodes.
+	// A start that survives row initialization can also reach a case write.
+	type Source = Uuid | HiddenAnalysis;
+	const nodes = new Map<Source, HiddenAnalysis>(analyses);
+	const retained = new Map<HiddenAnalysis, Uuid>();
+	for (const [field, { opening }] of analyses) {
+		if (!opening) continue;
+		nodes.set(opening, opening);
+		if (opening.position?.survivesInsert) retained.set(opening, field);
+	}
 	const results = new Map<Uuid, SubmittedOutput[]>();
 	const copies = new Map<
-		Uuid,
-		{ field: Uuid; path: CheckPath; clockLost: boolean }[]
+		Source,
+		{ field: Source; path: CheckPath; clockLost: boolean; unknown: boolean }[]
 	>();
-	const pending: [Uuid, SubmittedOutput][] = [];
-	const seen = new Map<Uuid, Set<string>>();
-	const add = (field: Uuid, result: SubmittedOutput) => {
-		const values = results.get(field) ?? [];
-		values.push(result);
-		results.set(field, values);
+	const choices = new Map<Source, "single_select" | "multi_select">();
+	// A setvalue can be seen by later defaults in its own event, until
+	// another assignment replaces the same answer. A dependent calculation
+	// is triggered immediately and can itself be overwritten.
+	type Assignment = OpeningPosition & {
+		readonly temporary: boolean;
+	};
+	const pending: [Source, SubmittedOutput, Assignment | undefined][] = [];
+	const seen = new Map<Source, Map<string, number>>();
+	const add = (
+		field: Source,
+		result: SubmittedOutput,
+		trigger?: Assignment,
+	) => {
+		// Every setvalue starts a new cascade, even when it captures an
+		// earlier cascade's temporary result.
+		const node = nodes.get(field);
+		const submitted = typeof field === "string" ? field : retained.get(field);
+		let event = trigger;
+		if (node?.source === "default_value" && node.position) {
+			event = {
+				...node.position,
+				temporary: submitted === undefined,
+			};
+		} else if (typeof field !== "string") return;
+		else if (
+			event &&
+			node?.opening?.position &&
+			node.position?.scope === event.scope &&
+			event.at < node.position.at &&
+			node.position.at < (event.until ?? Infinity)
+		) {
+			event = { ...event, until: node.position.at };
+		}
+		if (submitted !== undefined && !event?.temporary) {
+			const values = results.get(submitted) ?? [];
+			values.push(result);
+			results.set(submitted, values);
+		}
 		if (!copies.has(field)) return;
-		const known = seen.get(field) ?? new Set<string>();
+		const known = seen.get(field) ?? new Map<string, number>();
 		const key = JSON.stringify([
 			result.type,
 			result.blank,
 			result.isoDateText,
 			result.clockLost,
 			result.held,
+			result.truthDigit,
+			result.choice,
+			event?.temporary === true,
+			event?.scope,
+			event?.until,
 		]);
-		if (known.has(key)) return;
-		known.add(key);
+		// With the same scope and expiry, the earliest occurrence reaches
+		// every default a later copy could reach. Cycles add nothing.
+		const prior = known.get(key);
+		if (prior !== undefined && prior <= (event?.at ?? -1)) return;
+		known.set(key, event?.at ?? -1);
 		seen.set(field, known);
-		pending.push([field, result]);
+		pending.push([field, result, event]);
 	};
-	for (const [field, analysis] of analyses) {
-		for (const { copy, path, clockLost } of analysis.outputs) {
-			if (copy === undefined) continue;
-			const uses = copies.get(copy) ?? [];
-			uses.push({ field, path, clockLost });
-			copies.set(copy, uses);
+	for (const [field, analysis] of nodes) {
+		for (const { copy, path, clockLost, type } of analysis.outputs) {
+			if (copy === undefined) {
+				// Only an independently typed choice can supply a list
+				// answer. A type borrowed from a case destination cannot.
+				if (
+					(type === "single_select" || type === "multi_select") &&
+					analysis.expressionType === type &&
+					analysis.opinion === type
+				)
+					choices.set(field, type);
+				continue;
+			}
+			const opening = analyses.get(copy)?.opening;
+			for (const source of opening ? [copy, opening] : [copy]) {
+				const uses = copies.get(source) ?? [];
+				uses.push({ field, path, clockLost, unknown: type === undefined });
+				copies.set(source, uses);
+			}
 		}
 	}
-	for (const [field, analysis] of analyses) {
+	// A copy can be the choice branch of a later calculation. Visit
+	// each independently typed answer once, including newly added ones.
+	for (const [source, type] of choices) {
+		if (typeof source !== "string") continue;
+		for (const { field } of copies.get(source) ?? []) {
+			const target = nodes.get(field);
+			if (target?.expressionType === type && target.opinion === type)
+				choices.set(field, type);
+		}
+	}
+	for (const [field, analysis] of nodes) {
 		for (const { node: _node, copy, ...output } of analysis.outputs) {
 			if (copy !== undefined) continue;
 			// Recalculate.wrapData keeps BooleanData even on a string bind.
@@ -846,7 +1046,7 @@ function submittedOutputs(
 			add(
 				field,
 				!output.blank && output.held === "boolean"
-					? { ...output, type: "int", isoDateText: false }
+					? { ...output, type: "int", isoDateText: false, truthDigit: true }
 					: output,
 			);
 		}
@@ -854,25 +1054,78 @@ function submittedOutputs(
 	let cursor = 0;
 	function propagate() {
 		while (cursor < pending.length) {
-			const [source, result] = pending[cursor++];
-			for (const { field, path, clockLost } of copies.get(source) ?? []) {
-				const target = analyses.get(field);
+			const [source, result, event] = pending[cursor++];
+			for (const { field, path, clockLost, unknown } of copies.get(source) ??
+				[]) {
+				const target = nodes.get(field);
 				const bind = target?.bind;
 				const starting = target?.source === "default_value";
-				const startingType = bind === "text" ? "text" : result.type;
-				add(field, {
-					...result,
-					path,
-					// SetValueAction casts the submitted text through the target's
-					// bind. Only string and untyped starting answers copy results.
-					held: starting ? "string" : calculatedHeld(bind, result.held),
-					type: result.blank
-						? undefined
-						: starting
-							? startingType
-							: calculatedAssignmentType(bind, result.type, result.held, true),
-					clockLost: result.clockLost || clockLost,
-				});
+				// A row inserted after the parent event reads the parent's
+				// settled answers. Its local field order starts afresh.
+				const sameScope = event?.scope === target?.position?.scope;
+				if (event?.temporary && !sameScope) continue;
+				const active = sameScope ? event : undefined;
+				if (
+					starting &&
+					active &&
+					target.position &&
+					target.position.at > (active.until ?? Infinity)
+				)
+					continue;
+				if (
+					starting &&
+					active &&
+					target.position &&
+					target.position.at <= active.at
+				) {
+					// An answer first assigned later is still blank here.
+					if (!active.temporary)
+						add(field, {
+							path,
+							type: undefined,
+							held: target.startingHeld,
+							blank: true,
+							isoDateText: false,
+							clockLost: false,
+						});
+					continue;
+				}
+				const type = result.blank
+					? undefined
+					: starting
+						? bind === "text"
+							? "text"
+							: result.type
+						: calculatedAssignmentType(bind, result.type, result.held, true);
+				const transparent =
+					bind === undefined ||
+					bind === "untyped" ||
+					(!starting && bind === "text");
+				add(
+					field,
+					{
+						...result,
+						path,
+						// Both BooleanData and its uncast digit in StringData
+						// survive a numeric calculation bind. A choice cast changes it.
+						truthDigit: type === "int" ? result.truthDigit : undefined,
+						choice:
+							transparent &&
+							!result.blank &&
+							result.type !== undefined &&
+							!result.truthDigit
+								? ((unknown ? choices.get(field) : undefined) ?? result.choice)
+								: undefined,
+						// SetValueAction casts through the receiving bind, including
+						// an automatic date and time selected by a case write.
+						held: starting
+							? target.startingHeld
+							: calculatedHeld(bind, result.held),
+						type,
+						clockLost: result.clockLost || clockLost,
+					},
+					active,
+				);
 			}
 		}
 	}
@@ -880,7 +1133,8 @@ function submittedOutputs(
 	// A chain ending in a copy cycle with no result supplies no evidence.
 	// Keep that branch present even when another branch supplies a day.
 	for (const source of copies.keys()) {
-		if (results.has(source)) continue;
+		if (typeof source === "string" ? results.has(source) : seen.has(source))
+			continue;
 		add(source, {
 			path: [],
 			type: undefined,
@@ -954,6 +1208,10 @@ class Inference {
 	/** The Hidden Values whose value may read the case catalog: every one
 	 * except those built only from answers, literals and pure operations. */
 	private readonly readsCatalog: ReadonlySet<Uuid>;
+	private readonly startingOrder = new Map<
+		Uuid,
+		ReadonlyMap<Uuid, OpeningPosition>
+	>();
 	/** The analyses of the latest pass, each with the facts it read, so a
 	 * pass analyses again only a Hidden Value whose facts moved. */
 	private readonly passAnalyses = new Map<
@@ -1180,19 +1438,29 @@ class Inference {
 		this.hiddenSites = hiddenSites;
 		const hiddenUuids = new Set(hiddenSites.map((site) => site.field.uuid));
 		this.siteReads = new Map(
-			hiddenSites.map((site) => [
-				site.field.uuid,
+			hiddenSites.map((site) => {
+				const expressions =
+					site.source === "calculate" && isExpression(site.field.default_value)
+						? [site.expression, site.field.default_value]
+						: [site.expression];
 				// A generated node (a repeat's count, a Connect value) is typed
 				// through another slot's expression, which can read any Hidden
 				// Value, so such an analysis is never reused.
-				readsGeneratedNode(site.expression)
+				const reads = expressions.some(readsGeneratedNode)
 					? [...hiddenUuids].sort()
-					: namedUuids(site.expression, hiddenUuids),
-			]),
+					: expressions.flatMap((expression) =>
+							namedUuids(expression, hiddenUuids),
+						);
+				return [site.field.uuid, reads] as const;
+			}),
 		);
 		this.readsCatalog = new Set(
 			hiddenSites.flatMap((site) =>
-				mayReadCatalog(site.expression) ? [site.field.uuid] : [],
+				// The automatic starting bind can change with its destination.
+				site.field.default_value !== undefined ||
+				mayReadCatalog(site.expression)
+					? [site.field.uuid]
+					: [],
 			),
 		);
 		this.operationWrites = operationWrites;
@@ -1385,17 +1653,28 @@ class Inference {
 		for (const site of this.hiddenSites) {
 			if (site.write === undefined) continue;
 			const analysis = analyses.get(site.field.uuid);
-			const outputs = submitted.get(site.field.uuid) ?? [];
+			const destination = state.properties.get(
+				propertyKey(site.write.caseType, site.write.property),
+			)?.type;
+			const outputs = (submitted.get(site.field.uuid) ?? []).map((output) =>
+				storageOutput(output, destination),
+			);
 			const { opinion, outputsDisagree } = storageOpinion(outputs);
 			hiddenOpinions.set(site.field.uuid, {
 				field: site.field.uuid,
 				form: site.form,
 				...site.write,
 				source: site.source,
-				outputs: outputs.map(({ held: _held, ...output }) => output),
+				outputs: outputs.map(
+					({ held: _held, choice: _choice, truthDigit: _digit, ...output }) =>
+						output,
+				),
 				holdsCalendarValues:
 					analysis !== undefined && holdsCalendarValues(analysis),
-				opinion,
+				opinion:
+					destination === undefined && onlyTruthDigits(outputs)
+						? undefined
+						: opinion,
 				outputsDisagree,
 				wholeType: submitsBoolean(outputs) ? "int" : analysis?.expressionType,
 			});
@@ -1500,6 +1779,18 @@ class Inference {
 		);
 	}
 
+	private openingPosition(
+		form: Uuid,
+		field: Uuid,
+	): OpeningPosition | undefined {
+		let order = this.startingOrder.get(form);
+		if (!order) {
+			order = openingPositions(this.doc, form);
+			this.startingOrder.set(form, order);
+		}
+		return order.get(field);
+	}
+
 	private blankClockOutput(output: Expression): boolean {
 		if (fixedChoiceText(output) === "") return true;
 		const field = writerOfValue(this.doc, output);
@@ -1565,6 +1856,18 @@ class Inference {
 				: undefined;
 		const calculatedClock =
 			site.source === "calculate" && site.field.answerType === "datetime";
+		const startingHeld =
+			site.source === "default_value"
+				? heldOf(
+						site,
+						undefined,
+						fieldValueType(
+							site.field,
+							facts.caseTypes,
+							fieldCaseWriteViews(this.doc, site.field.uuid),
+						) === "datetime",
+					)
+				: undefined;
 		const outputs: HiddenAnalysis["outputs"][number][] = [];
 		const recordOutput = (output: Expression, path: CheckPath) => {
 			const node = typeOf(output, ctx);
@@ -1610,10 +1913,11 @@ class Inference {
 			outputs.push({
 				path,
 				node,
+				...(startingDigit && { truthDigit: true as const }),
 				held:
 					site.source === "calculate"
 						? calculatedHeld(site.field.answerType, scalarHeldOf(node))
-						: heldOf(site, undefined, false),
+						: startingHeld,
 				...(copy !== undefined && { copy }),
 				blank,
 				isoDateText: isIsoDateText(output),
@@ -1659,6 +1963,22 @@ class Inference {
 		return {
 			bind: site.field.answerType,
 			source: site.source,
+			startingHeld,
+			...(site.form !== undefined && {
+				position: this.openingPosition(site.form, site.field.uuid),
+			}),
+			...(site.source === "calculate" &&
+				isExpression(site.field.default_value) && {
+					opening: this.analyse(
+						{
+							...site,
+							source: "default_value",
+							expression: site.field.default_value,
+							write: undefined,
+						},
+						facts,
+					),
+				}),
 			expressionType: clockType
 				? "datetime"
 				: hiddenAssignmentType(site, whole, false),
@@ -1791,6 +2111,13 @@ class Inference {
 		const outputs: StorageOutput[] = [];
 		const fitted =
 			destination !== undefined && FITTED_PROPERTY_TYPES.has(destination);
+		// A copy may acquire its choice type a pass after a mixed branch
+		// provisionally inferred text. Let the real writers settle it anew.
+		const inferredText =
+			destination === "text" &&
+			!isWritableStandardCaseProperty(write.property) &&
+			this.declared(write.caseType, write.property)?.data_type === undefined;
+		let reconsiderText = false;
 		let usesSubmitted = false;
 		let everyIsoDateText = true;
 		visitAssignmentOutputs(write.value, [], (output) => {
@@ -1803,6 +2130,7 @@ class Inference {
 				output.term.role === undefined
 					? submitted.get(output.term.uuid)
 					: undefined;
+			const choice = inferredText && results?.some((result) => result.choice);
 			if (
 				results?.length &&
 				// A single choice receives a returned Hidden Value as a
@@ -1811,6 +2139,7 @@ class Inference {
 				// to discover storage when none has been chosen yet.
 				((type === undefined && destination !== "single_select") ||
 					destination === undefined ||
+					choice ||
 					fitted ||
 					submitsBoolean(results)) &&
 				// A copied case value already has its numeric destination's
@@ -1818,12 +2147,15 @@ class Inference {
 				!(copiedInto && copiedNumericOutput(output, context, copiedInto))
 			) {
 				usesSubmitted = true;
-				for (const result of results) outputs.push(result);
+				if (choice) reconsiderText = true;
+				for (const result of results)
+					outputs.push(storageOutput(result, choice ? undefined : destination));
 				return;
 			}
 			outputs.push({ type, blank: false, isoDateText });
 		});
 		let resolved = concreteType(outcome.type);
+		if (destination === undefined && onlyTruthDigits(outputs)) return undefined;
 		// Record comparisons may keep the first comparable type. Storage
 		// has to fit every result, including a fraction beside an integer
 		// and free text beside a choice.
@@ -1849,6 +2181,11 @@ class Inference {
 				resolved = opinion;
 			}
 		}
+		if (
+			reconsiderText &&
+			(resolved === "single_select" || resolved === "multi_select")
+		)
+			return resolved;
 		return resolved === undefined
 			? undefined
 			: assignedType(resolved, everyIsoDateText);
@@ -1940,8 +2277,9 @@ class Inference {
 			}
 		>();
 		for (const site of this.hiddenSites) {
-			const outputs = submitted.get(site.field.uuid);
-			if (site.write === undefined || outputs === undefined) continue;
+			const submittedValues = submitted.get(site.field.uuid);
+			if (site.write === undefined || submittedValues === undefined) continue;
+			const outputs = submittedValues.map((output) => storageOutput(output));
 			const { types } = storageOpinion(outputs);
 			if (types.length === 0) continue;
 			const key = propertyKey(site.write.caseType, site.write.property);
@@ -2049,7 +2387,7 @@ class Inference {
 				return;
 			}
 			const agreed =
-				hiddenEntry === undefined
+				hiddenEntry === undefined || onlyTruthDigits(hiddenEntry.outputs)
 					? undefined
 					: agreedStorageType(hiddenEntry.types);
 			if (agreed !== undefined && hiddenEntry !== undefined) {
@@ -2248,9 +2586,11 @@ class Inference {
 			// of their types, so the disagreement is the property's.
 			const hiddenWriter = hiddenOpinions.get(writer.field.uuid);
 			const opinion = hiddenWriter?.opinion;
-			const destination = state.properties.get(
-				propertyKey(writer.caseType, writer.property),
-			)?.type;
+			const destination =
+				writer.property === CASE_OPENED_DAY_PROPERTY
+					? "date"
+					: state.properties.get(propertyKey(writer.caseType, writer.property))
+							?.type;
 			if (destination === undefined) {
 				if (hiddenWriter?.outputsDisagree === true)
 					for (const output of hiddenWriter.outputs)
@@ -2279,7 +2619,14 @@ class Inference {
 			else add(writer.caseType, writer.property, undefined);
 		}
 		this.operationWrites.forEach((write, index) => {
-			add(write.caseType, write.property, state.operations[index]);
+			const type = state.operations[index];
+			// Where an independent writer really does require text, a
+			// choice contributes the text the device submits.
+			const asText =
+				(type === "multi_select" || type === "single_select") &&
+				state.properties.get(propertyKey(write.caseType, write.property))
+					?.type === "text";
+			add(write.caseType, write.property, asText ? "text" : type);
 		});
 		return result;
 	}

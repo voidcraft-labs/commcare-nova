@@ -70,7 +70,10 @@ import {
 	isWritableStandardCaseProperty,
 	type Uuid,
 } from "@/lib/domain";
-import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
+import {
+	entryOperationCaseType,
+	usesBasicOwnSlot,
+} from "@/lib/domain/advancedEntryDatums";
 import {
 	declaredTypeHolds,
 	NUMERIC_DATA_TYPES,
@@ -163,11 +166,16 @@ export function fieldKindMatchesPropertyType(
 						kind: field.kind,
 						...(view.calendarDay && { calendarDay: true }),
 						...(severalTypes !== undefined && { severalTypes }),
-						dataType: view.calendarDay
-							? isWritableStandardCaseProperty(view.property)
+						dataType:
+							view.integerText &&
+							(operation?.placement !== undefined ||
+								usesBasicOwnSlot(doc, view.formUuid))
 								? "text"
-								: "date"
-							: expectedDataType(field.kind),
+								: view.calendarDay
+									? isWritableStandardCaseProperty(view.property)
+										? "text"
+										: "date"
+									: expectedDataType(field.kind),
 					});
 					writersByTuple.set(key, bucket);
 				}

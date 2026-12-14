@@ -118,6 +118,12 @@ A hidden value set to the current date and time can save the local date to a
 Date property on the case a basic follow-up opens. The form keeps the date
 and time in the hidden value for its other calculations.
 
+A Hidden Value can also save either the current time or a note to the same
+case property. When a form from HQ saves the answer directly, a clock
+reading saves the worker's local date. A note keeps its text on the device,
+even if it looks like a timestamp. When the device syncs, HQ can convert a
+complete timestamp to UTC.
+
 Two follow-ups can save different kinds of answers to the same property. For
 example, an arrival can be recorded as selected shifts or entered as a note.
 The record keeps the selected values in their submitted order or keeps the
@@ -128,6 +134,14 @@ can save. For example, one form might record a visit count and another might
 save either a count or “Not applicable.” Nova can keep both as text under
 the same property label. If the storage type changes, the review shows the
 change before you apply it.
+
+A follow-up using Basic Case Management can use a Whole Number answer for the case name,
+external ID, location ID or owner ID. A number drops leading zeroes.
+When the form saves only edited answers, it compares the number with
+the previous name, external ID or location ID. For example, entering
+`7` leaves `007` in place. For an owner, the digits are the actual
+worker or group ID. Changing the owner can change who sees the case
+after syncing.
 
 If a create uses an existing case ID and skips its owner field, the device
 shows the submitting worker as owner until it syncs. HQ keeps the case’s

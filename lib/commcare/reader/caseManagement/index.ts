@@ -92,6 +92,7 @@ import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { sameXPathText } from "../syntaxCompare";
 import type { DraftField, ReadXForm } from "../xform";
+import { settleWriterClocks } from "../xform/afterBinding";
 import { absolutePath } from "../xform/generated";
 import {
 	advancedCaseNameReads,
@@ -1427,10 +1428,12 @@ function* settleCaseManagementForms(
 				everyWriterGivesADay(ctx, caseType, property),
 			);
 		}
-	if (ctx.doc !== undefined)
+	if (ctx.doc !== undefined) {
 		ctx.doc = effectiveBooleanConditions(
 			settleWriterDeclarations(ctx, ctx.doc),
 		);
+		settleWriterClocks(ctx);
+	}
 	yield;
 	const doc = ctx.doc;
 	if (doc === undefined) {

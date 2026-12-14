@@ -143,7 +143,10 @@ import {
 } from "@/lib/commcare/lookup/naming";
 import { planPlacements } from "@/lib/commcare/placement";
 import { advancedLoadDatumId } from "@/lib/commcare/session";
-import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
+import {
+	collectFieldLocations,
+	sharedCaseUpdateLeaves,
+} from "@/lib/commcare/xform/caseOps";
 import {
 	generatedNodePaths,
 	planGeneratedNodes,
@@ -215,8 +218,10 @@ import {
 } from "@/lib/domain/captureFormats";
 import { directLinkEffects } from "@/lib/domain/caseLinkOwners";
 import {
+	basicOwnUpdate,
 	captureLinkSavedBy,
 	caseWriteCalendarDayRead,
+	formCaseWriteViews,
 } from "@/lib/domain/caseWriteViews";
 import { entryNewCaseKeyNumbering } from "@/lib/domain/entryCaseIdentity";
 import type { Expression, Term } from "@/lib/domain/expression";
@@ -2786,8 +2791,17 @@ function caseOperationAnswerScopes(
 				}
 				const children = rows.get(repeat)?.get(parent) ?? [];
 				if (children.length > 1) throw invalid();
+				// An empty scalar path supplies Core's blank string. No row
+				// exists to carry a replayed answer class for an untyped write.
 				if (children.length === 0)
-					return { fieldUuid: field, value: "", absent: true as const };
+					return {
+						fieldUuid: field,
+						value: "",
+						absent: true as const,
+						...(calculationRoots.has(field) && {
+							untypedAnswerClass: "string" as const,
+						}),
+					};
 				parent = children[0];
 			}
 			const last = path.at(-1) as Uuid;
@@ -3542,6 +3556,23 @@ function* deriveCaseOperationProgram(
 		entryUuid,
 	);
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
+	// The same question can also supply a trimmed sibling. Inspect the
+	// path chosen by this particular update before comparing as a number.
+	const basicIntegerAnswers = new Set<string>();
+	if (caseWire.kind === "basic" && own && basicOwnUpdate(form.type, own)) {
+		const updates = caseWire.actions.update_case.update;
+		let locations: ReturnType<typeof collectFieldLocations> | undefined;
+		for (const [field, views] of formCaseWriteViews(doc, formUuid)) {
+			for (const view of views) {
+				if (!view.integerText || view.operationUuid !== own.uuid) continue;
+				const key = view.property === "case_name" ? "name" : view.property;
+				const path = updates[key]?.question_path;
+				locations ??= collectFieldLocations(doc, formUuid);
+				if (path && path === locations.get(field)?.path.toXPath())
+					basicIntegerAnswers.add(view.property);
+			}
+		}
+	}
 	const severalOwn = ownSaveToCase && caseSlotFacts(doc, formUuid).severalCases;
 	const ownCase =
 		own === undefined || record.caseType === undefined || form.type === "survey"
@@ -3976,6 +4007,8 @@ function* deriveCaseOperationProgram(
 					savedOperation: committedOperation,
 				}),
 			...(operation.action === "own" && sharedLeaves),
+			...(operation.action === "own" &&
+				basicIntegerAnswers.size > 0 && { basicIntegerAnswers }),
 			...(boundOperation.action === "own" &&
 				(ownSaveToCase ||
 					boundOperation.name !== undefined ||

@@ -68,6 +68,7 @@ import {
 	coercesToDay,
 	instantOperand,
 	literalInstantText,
+	literalStoredInstantText,
 } from "@/lib/domain/expression/instantOperand";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
@@ -216,15 +217,15 @@ export interface ExpressionCompileContext extends TermCompileContext {
 	numericBranchCondition?: Expression<SqlBool>;
 	/** Lexical depth keeps nested private SQL projections from shadowing guards. */
 	numericBranchDepth?: number;
-	/** A case block's Date Modified attribute binds xsd:dateTime. Core keeps
-	 * the clock when wrapping an evaluated Date in this binding. */
-	submissionDateTimeBinding?: true;
+	/** Date Modified binds xsd:dateTime. A formatted property writes the
+	 * stored moment as text. Both retain the clock of a typed Date. */
+	submissionDateTimeBinding?: "modified-at" | "property";
 	/** The output leaf receives the submitted text of a quoted temporal
 	 * literal, including its clock and any written offset. */
 	submissionLiteralText?: true;
-	/** The submitted scalar of a replayed calculation at a marked output.
+	/** The submitted scalar of a question or calculation at a marked output.
 	 * Reads in a guard or inside another calculation retain their own type. */
-	submittedCalculation?: (field: Uuid) => string | undefined;
+	submittedUpdateAnswer?: (field: Uuid) => string | undefined;
 }
 
 // ---------------------------------------------------------------
@@ -2308,7 +2309,7 @@ export function compileSubmissionValue(
 	const outputContext = savedAsText
 		? { ...ctx, submissionLiteralText: true as const }
 		: ctx;
-	const text = submittedTextOutput(expr, outputContext);
+	const text = submittedTextOutput(expr, outputContext, "direct");
 	if (text !== undefined) return text;
 	if (keepsCaseLeaf) {
 		let mayCopyVerifiedAnswer = false;
@@ -2361,37 +2362,60 @@ export function compileSubmissionValue(
 	const type = submittedOutputType(expr, ctx);
 	if (type === "int" || type === "decimal")
 		return eb.cast(compileBranchValue(expr, ctx, false), "float8");
-	const compiled = compileExpression(expr, ctx);
+	// A generated leaf and its final write see the same DateData. Project
+	// the SQL day here, before the driver turns it into a local-midnight
+	// Date indistinguishable from an instant. Date Modified keeps its clock.
 	if (
 		type === "datetime" &&
 		!ctx.submissionDateTimeBinding &&
 		!(expr.kind === "term" && expr.term.kind === "field") &&
 		submittedDateIsTyped(expr, ctx)
 	)
-		return compileDeviceDay(expr, ctx);
-	return compiled;
+		return eb.cast(compileDeviceDay(expr, ctx), "text");
+	const compiled = compileExpression(expr, ctx);
+	return type === "date" && !ctx.submissionDateTimeBinding
+		? eb.cast(compiled, "text")
+		: compiled;
 }
 
-/** A quoted temporal literal or a verified calculation can supply its
+/** A quoted temporal literal or a marked answer can supply its
  * own text in an output position. Keep the typed SQL cast everywhere
  * that consumes the value, including predicates. */
 function submittedTextOutput(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
+	source: "direct" | "branch" = "branch",
 ) {
-	if (!ctx.submissionLiteralText || value.kind !== "term") return;
-	if (ctx.submittedCalculation) {
+	if (value.kind !== "term") return;
+	const term = value.term;
+	if (ctx.submissionDateTimeBinding === "property") {
+		// The wire folds this literal before Core sees it. Preserve all
+		// six fractional digits without passing through a JS Date.
+		if (
+			term.kind === "literal" &&
+			term.data_type === "datetime" &&
+			typeof term.value === "string"
+		) {
+			const stored = literalStoredInstantText(term.value);
+			if (stored !== undefined) return eb.cast(eb.val(stored), "text");
+		}
+		return;
+	}
+	if (!ctx.submissionLiteralText) return;
+	if (ctx.submittedUpdateAnswer) {
 		const read = caseWriteValueField(value);
 		if (read?.link === false) {
 			// A selected number must keep its class for a later read of the
 			// update. Only a direct field can recover that class after SQL.
-			if (ctx.bindings.calculatedFieldClasses?.get(read.field) === "number")
+			if (
+				source === "branch" &&
+				ctx.bindings.calculatedFieldClasses?.get(read.field) === "number"
+			)
 				return;
-			const text = ctx.submittedCalculation(read.field);
+			const text = ctx.submittedUpdateAnswer(read.field);
 			if (text !== undefined) return eb.cast(eb.val(text), "text");
 		}
 	}
-	const term = value.term;
 	if (
 		term.kind === "literal" &&
 		typeof term.value === "string" &&

@@ -92,6 +92,7 @@ import {
 	prepareCaseScalarTextValue,
 	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
+	savesFormattedInstant,
 	sharedCaseIdOriginPrefix,
 	skippedRetypeGuardType,
 	type TargetedCaseOperation,
@@ -1130,6 +1131,13 @@ function sharedReadsTrimmedText(
 }
 
 function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
+	if (
+		!step.blankSavesNothing &&
+		!write.via &&
+		!write.fromLinkedRecord &&
+		step.basicIntegerAnswers?.has(write.property)
+	)
+		return false;
 	return (
 		writesFixedTextColumn(write) &&
 		(step.blankSavesNothing
@@ -1163,6 +1171,11 @@ function guardedFacet(
 		);
 	if (facet === "rename" && step.nativeRenameSource !== undefined)
 		return step.nativeRenameSource === "trimmed";
+	if (
+		(facet === "rename" && step.basicIntegerAnswers?.has("case_name")) ||
+		(facet === "owner" && step.basicIntegerAnswers?.has("owner_id"))
+	)
+		return false;
 	if (writesFromBasicUserProperties(step) || step.advancedWorkerLoad)
 		return false;
 	const physical = step.physicalPlacement ?? operation.placement;
@@ -1215,6 +1228,8 @@ interface EvalRequest {
 	/** Physical instance index the projection belongs to. */
 	readonly instance: number;
 	readonly expression?: DomainExpression;
+	/** A property calculation starts current() on its own update row. */
+	readonly writeValue?: boolean;
 	readonly predicate?: DomainExpression;
 	readonly bracket?: {
 		readonly position: number;
@@ -1230,9 +1245,9 @@ interface EvalRequest {
 	readonly generatedReading?: "binding" | "xpathString" | "shared";
 	/** A form looks up the ID and type in a single case predicate. */
 	readonly lookupType?: string;
-	readonly submittedCalculation?: (field: Uuid) => string | undefined;
+	readonly submittedUpdateAnswer?: (field: Uuid) => string | undefined;
 	readonly keepsCaseLeaf?: boolean;
-	readonly dateTimeBinding?: true;
+	readonly dateTimeBinding?: "modified-at" | "property";
 }
 
 type SubmissionBindings = ((instance: number) => TermBindings) & {
@@ -1448,6 +1463,9 @@ async function evaluateBatch(
 				...(lookup && { workerLookupRowsSource: lookup.source }),
 				bindings: {
 					...bindings,
+					// Outside a bracket, current() on a property value uses
+					// this same row and its verified answer classes.
+					...(request.writeValue && { originFormFields: bindings.formFields }),
 					...(candidate && {
 						formFields: candidate.answers.formFields,
 						calculatedFieldClasses: runtimeClasses,
@@ -1529,7 +1547,7 @@ async function evaluateBatch(
 												request.lookupType !== undefined
 													? true
 													: undefined,
-											submittedCalculation: request.submittedCalculation,
+											submittedUpdateAnswer: request.submittedUpdateAnswer,
 										},
 										request.savedAsText === true,
 										request.keepsCaseLeaf,
@@ -1660,6 +1678,19 @@ async function evaluateBatch(
 			const reading =
 				request.lookupType === undefined ? request.generatedReading : "binding";
 			let result = record[`e${offset}`];
+			// A later calculation reads the formatted property text before
+			// the write reaches storage. A copied case leaf keeps its text.
+			if (
+				reading === "binding" &&
+				request.dateTimeBinding === "property" &&
+				(result instanceof Date || typeof result === "string")
+			)
+				result =
+					storageValueFromEvaluation(
+						result,
+						"datetime",
+						resolveViewerTimeZone(program.viewerTimeZone),
+					) ?? "";
 			// A direct Hidden Value saved to text supplies its submitted
 			// spelling. Only its verified class can make it a number again.
 			if (
@@ -1883,6 +1914,30 @@ function writeDataType(
 		schema?.properties?.find((property) => property.name === write?.property)
 			?.data_type ?? "text"
 	);
+}
+
+/** The generated update and its own write use the same formatter as
+ * caseOps.ts. An explicit calendar-day projection never sends a clock. */
+function propertyDateTimeBinding(
+	program: CaseOperationProgram | undefined,
+	envelope: EnvelopeCaseOperation,
+	index: number | undefined,
+): EvalRequest["dateTimeBinding"] {
+	if (!program || index === undefined) return;
+	const write = envelope.operation.writes?.[index];
+	if (!write) return;
+	const source = caseWriteValueField(write.value);
+	if (
+		savesFormattedInstant(
+			write,
+			write.value.kind === "date-coerce" ? write.value : undefined,
+			writeDataType(program, envelope, index),
+			source?.link === false
+				? program.formFieldTypes?.get(source.field)
+				: undefined,
+		)
+	)
+		return "property";
 }
 
 /** Coerce an evaluated scalar to the text the wire's calculate would
@@ -3720,25 +3775,26 @@ function isGeneratedScalar(value: unknown): value is GeneratedScalar {
 /** A later bind reads the very same untyped update the form submits. A
  * timestamp held as a Date becomes the viewer's day, while the identical
  * spelling held as a String stays intact. */
-function savedCalculationReader(
+function savedUpdateReader(
 	program: CaseOperationProgram | undefined,
 	instance: PhysicalInstance,
-): EvalRequest["submittedCalculation"] {
-	const classes = instance.untypedAnswerClasses;
-	if (!classes || !program?.formFieldCalculations) return;
-	const calculations = program.formFieldCalculations;
+	write: CaseOperationWrite | undefined,
+): EvalRequest["submittedUpdateAnswer"] {
+	if (!program || !write) return;
+	const metadata = isSavedCaseMetadataWrite(write);
+	if (!metadata && !write.untypedAnswer) return;
 	return (field) => {
-		const held = classes.get(field);
 		const answer = instance.formFields.get(field);
-		if (
-			held === undefined ||
-			typeof answer !== "string" ||
-			!calculations.has(field)
-		)
-			return;
-		return held === "date"
-			? dayText(answer, resolveViewerTimeZone(program.viewerTimeZone))
-			: answer;
+		if (typeof answer !== "string") return;
+		const replayed = program.formFieldCalculations?.has(field)
+			? instance.untypedAnswerClasses?.get(field)
+			: undefined;
+		// Only metadata may use an ordinary question's declared class.
+		// A marked property needs the actual calculated answer below.
+		if (!metadata && replayed === undefined) return;
+		if ((replayed ?? program.formFieldHeld?.get(field)) === "date")
+			return dayText(answer, resolveViewerTimeZone(program.viewerTimeZone));
+		if (replayed !== undefined) return answer;
 	};
 }
 
@@ -3953,19 +4009,29 @@ function generatedCaseLeaf(
 		value: {
 			...request,
 			expression,
+			writeValue: write !== undefined && expression === write.value,
 			generatedReading: trimmed ? "xpathString" : "binding",
 			lookupType,
 			numberCalculation:
 				write && expression === write.value
 					? propertyNumberCalculation(args.operations, producer.envelope, write)
 					: undefined,
-			submittedCalculation:
-				write && isSavedCaseMetadataWrite(write)
-					? savedCalculationReader(args.operations, producer)
-					: undefined,
+			submittedUpdateAnswer: savedUpdateReader(
+				args.operations,
+				producer,
+				write,
+			),
 			...(facet.role === "modified-at"
-				? { dateTimeBinding: true as const }
-				: { savedAsText: true as const, keepsCaseLeaf: true }),
+				? { dateTimeBinding: "modified-at" as const }
+				: {
+						savedAsText: true as const,
+						keepsCaseLeaf: true,
+						dateTimeBinding: propertyDateTimeBinding(
+							args.operations,
+							producer.envelope,
+							writeIndex,
+						),
+					}),
 		},
 		trimmed,
 	};
@@ -4578,15 +4644,16 @@ async function resolveOperationProgram(
 			numberCalculation?: EvalRequest["numberCalculation"];
 			generatedReading?: EvalRequest["generatedReading"];
 			lookupType?: string;
-			submittedCalculation?: EvalRequest["submittedCalculation"];
+			submittedUpdateAnswer?: EvalRequest["submittedUpdateAnswer"];
 			keepsCaseLeaf?: boolean;
-			dateTimeBinding?: true;
+			dateTimeBinding?: EvalRequest["dateTimeBinding"];
 		},
 	) => {
 		valueSlots.push({ instance, kind });
 		const operation = instances[instance].envelope.operation;
 		valueRequests.push({
 			instance,
+			writeValue: typeof kind === "object" && "write" in kind,
 			...((kind === "name" ||
 				kind === "rename" ||
 				kind === "owner" ||
@@ -4616,7 +4683,7 @@ async function resolveOperationProgram(
 		if (operation.modifiedAt !== undefined)
 			request(index, "modifiedAt", {
 				expression: operation.modifiedAt,
-				dateTimeBinding: true,
+				dateTimeBinding: "modified-at",
 			});
 		if (operation.modifiedBy !== undefined)
 			request(index, "modifiedBy", {
@@ -4690,9 +4757,12 @@ async function resolveOperationProgram(
 						captureLink === undefined
 							? write.value
 							: submittedCaptureLink(args, instance, captureLink),
-					submittedCalculation: metadata
-						? savedCalculationReader(program, instance)
-						: undefined,
+					submittedUpdateAnswer: savedUpdateReader(program, instance, write),
+					dateTimeBinding: propertyDateTimeBinding(
+						program,
+						instance.envelope,
+						writeIndex,
+					),
 					keepsCaseLeaf:
 						metadata ||
 						(!isScalarColumnWrite(write.property) &&
@@ -6287,8 +6357,7 @@ async function resolveOperationProgram(
 					: undefined;
 			const metadata = isSavedCaseMetadataWrite(write);
 			const untypedClass =
-				(write.untypedAnswer || (metadata && calculatedAnswer)) &&
-				answerField?.link === false
+				write.untypedAnswer && answerField?.link === false
 					? instance.untypedAnswerClasses?.get(answerField.field)
 					: undefined;
 			// A question's answer the form holds as text is never read as a
@@ -6310,28 +6379,11 @@ async function resolveOperationProgram(
 			let preserveCaseLeaf = leaf !== undefined;
 			let value: JsonValue | undefined;
 			let deviceOpenedDate: string | null | undefined;
-			// A direct date question contributes the viewer's day. Calculated
-			// answers already used their verified class in the output branch.
-			const sendsDay =
-				metadata &&
-				(!calculatedAnswer || untypedClass === undefined) &&
-				answerField?.link === false &&
-				(untypedClass ?? program.formFieldHeld?.get(answerField.field)) ===
-					"date";
-			const submittedScalar =
-				sendsDay && numericAnswer instanceof Date && sourceType === "datetime"
-					? instantDatetimeValue(numericAnswer.getTime(), viewerZone()).slice(
-							0,
-							10,
-						)
-					: sendsDay && typeof numericAnswer === "string"
-						? dayText(numericAnswer, viewerZone())
-						: numericAnswer;
 			if (write.property === CASE_OPENED_DAY_PROPERTY) {
 				const text =
-					submittedScalar instanceof Date && sourceType !== "datetime"
-						? localDayText(submittedScalar)
-						: calculatedCaseLeafText(submittedScalar);
+					numericAnswer instanceof Date && sourceType !== "datetime"
+						? localDayText(numericAnswer)
+						: calculatedCaseLeafText(numericAnswer);
 				const date = caseOpenedDateWrite(text);
 				if (date === undefined)
 					throw new CaptureSubmissionRejectedError(
@@ -6356,7 +6408,7 @@ async function resolveOperationProgram(
 			) {
 				value = storedText(
 					storageValueFromEvaluation(
-						submittedScalar,
+						numericAnswer,
 						copiedCaseDay
 							? "date"
 							: sourceType === "datetime" && !metadata && !write.untypedAnswer
@@ -6424,10 +6476,8 @@ async function resolveOperationProgram(
 						throw new CaptureSubmissionRejectedError(
 							"The submitted form is missing the value of a calculated question. Reopen the form and try again.",
 						);
-					value =
-						untypedClass === "date"
-							? dayText(evaluated, viewerZone())
-							: evaluated;
+					// The same output projection supplies the generated leaf.
+					value = evaluated;
 				} else {
 					// A question's answer the form holds as text submits its text
 					// into the untyped update leaf, a number property's included:

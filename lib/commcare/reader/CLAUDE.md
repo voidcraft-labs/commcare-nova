@@ -515,6 +515,10 @@ Questions can also read a Save to Case create's physical ID path directly, by an
 relative path or from `current()`. Such a read binds to the operation's `form-case-effect`
 node with facet `case-id` and keeps its original spelling. The checker types that node as text.
 
+In a saved Save to Case property calculation, a path from `current()` to
+a question keeps its origin at the update bind. Answers in the same or
+an enclosing repeat still use the default path for that row.
+
 Within a Save to Case bind, an expression can also reach another generated value or
 an answer by climbing from the bind's own node. `readExpression.ts::operationPlaceReads`
 supplies that node's path. The XPath binder keeps the relative spelling and resolves
@@ -1220,7 +1224,12 @@ A change that holds one removes its line.
   the bound writers disagree and infer a shared text representation, a prior Nova declaration
   is removed from the incoming document. Check the bound calculations together before
   judging each assignment against that earlier type. The reviewed schema change follows the existing
-  case-data conversion path. Individual answer bindings and wire writes stay with their forms.
+  case-data conversion path. A clock bind on a Hidden Value can also provide a
+  provisional type on first import. Check the other forms' calculations before
+  treating the property as a timestamp. All entries using one physical update
+  share its conversion to a calendar day. An existing text declaration can
+  require that conversion even without another writer.
+  Individual answer bindings and wire writes stay with their forms.
   A block that can create several case types and save text beside a declared number keeps the
   declaration even when another block saves a number there. The existing refusals for changes
   across unlike declarations still apply. Marked saves to `date_opened`, `last_modified`,
@@ -1233,6 +1242,14 @@ A change that holds one removes its line.
   mixed-writer relation alongside their individual updates. A missing day
   projection or unresolved storage disagreement after binding is a reader
   defect (`unsettled-case-writers`). It stops the read.
+- **A calculated Hidden Value can supply a clock or text.** A bare path
+  into an ordinary case property in Save to Case uses the same
+  `hiddenClockAnswer` check as a direct Case Management update. Keep
+  the typed source, the question identity and any relative path. A
+  calendar answer saves its day. Where the calculation can return a
+  scalar instead, the write carries `untypedAnswer` and contributes text
+  to the catalog. An explicit instant formatter, fixed column or saved
+  metadata write retains its own conversion.
 - **A Basic close or child update that names a hidden clock directly saves its day.**
   `caseManagement/basicActions.ts` records that projection on each write. Only the plain
   follow-up can rely on the implicit day of a calculated Hidden Value. Where HQ also

@@ -217,7 +217,7 @@ export interface TermBindings {
 
 	/** Form-local values keyed by stable field UUID (submission contexts only). */
 	formFields?: ReadonlyMap<string, FormFieldBindingValue>;
-	/** The containing expression’s answer rows inside a form path bracket. */
+	/** The original operation's answers for a write value or path filter. */
 	originFormFields?: ReadonlyMap<string, FormFieldBindingValue>;
 	/** Physical primary-instance case leaves evaluated by this submission. */
 	formNodes?: ReadonlyMap<string, readonly (string | GeneratedScalar)[]>;
@@ -409,8 +409,8 @@ export function operandRow(ctx: TermCompileContext): readonly unknown[] {
 	];
 }
 
-/** The operation has already bound its own iteration's answers. Only
- * current() asks for the enclosing iteration inside a path filter. */
+/** Only a property calculation or a path filter supplies an origin for
+ * current(). Inside a filter it can differ from the active iteration. */
 function canBindFormFieldPath(field: FormFieldRef, bindings: TermBindings) {
 	return (
 		field.role === undefined &&
@@ -654,7 +654,7 @@ export function compileTerm(
 						invariant:
 							"a form path outside the answer binding scope reached a server query",
 						detail:
-							"Only unfiltered question reads have answer bindings. A current() path requires a form bracket.",
+							"Only unfiltered question reads have answer bindings. A current() path requires a property calculation or a form bracket.",
 					}),
 				);
 			const answers = formAnswersFor(term, ctx.bindings);

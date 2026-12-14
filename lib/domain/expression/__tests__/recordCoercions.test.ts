@@ -16,6 +16,8 @@ import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { parseQueryPredicate } from "@/lib/agent/authoring/queryExpressions";
 import { recordSlotScope } from "@/lib/agent/authoring/recordRoundTrip";
 import {
+	childCreate,
+	OWN,
 	placementFixture,
 	own as placementOwn,
 	U,
@@ -838,6 +840,119 @@ it("checks the generated Save to Case name and owner on a create", () => {
 	expect(rawOwner(name)).toEqual([]);
 	expect(rawOwner(owner)).toMatchObject([{ code: "incompatible-values" }]);
 });
+
+it.each([
+	["age", "placed"],
+	["age", "unplaced"],
+	["age", "with child"],
+	["name", "placed"],
+] as const)(
+	"checks both selection operands against the Basic update's %s answer (%s)",
+	(question, mode) => {
+		const answer = read(U(question));
+		const numeric = question === "age";
+		const child = mode === "with child";
+		const { doc, formUuid } = placementFixture("followup", {
+			operations: (type) => [
+				placementOwn({
+					...(mode !== "unplaced" && {
+						placement: { kind: "basic" as const, slot: "own" as const },
+					}),
+					name: answer,
+					owner: answer,
+					writes: ["external_id", "location_id"].map((property) => ({
+						property,
+						value: answer,
+					})),
+				}),
+				...(child
+					? [
+							childCreate("child", type, {
+								writes: [{ property: "hq_user_id", value: answer }],
+							}),
+						]
+					: []),
+				{
+					uuid: OPERATION,
+					action: "create",
+					id: "make_household",
+					caseType: "household",
+					target: { kind: "new" },
+					name: term(literal("Household")),
+				},
+			],
+		});
+		if (child) {
+			// HQ also copies this ordinary property into the child's external
+			// ID. Only the child update should read a trimmed copy of age.
+			const kid = doc.caseTypes?.find((type) => type.name === "kid");
+			if (!kid) throw new Error("Missing kid case type.");
+			kid.properties.push({
+				name: "hq_user_id",
+				label: proseText("User ID"),
+				data_type: "int",
+			});
+			expectAdmittedDoc({ ...doc });
+		}
+		const plan = planFormCaseWire(doc, formUuid);
+		if (plan.kind !== "basic") throw new Error("Expected a Basic update.");
+		if (child)
+			expect(
+				plan.actions.subcases[0]?.case_properties.hq_user_id?.question_path,
+			).toBe("/data/nova_trimmed_age");
+		const context = slotContext(
+			doc,
+			{ ...CONDITION_SLOT, uuid: formUuid },
+			new Map(),
+		);
+		if (!context) throw new Error("Missing Save to Case condition.");
+		const check = selectionCondition(doc, formUuid);
+		for (const name of [
+			"case_name",
+			"owner_id",
+			"external_id",
+			"location_id",
+		]) {
+			const key = name === "case_name" ? "name" : name;
+			expect(plan.actions.update_case.update[key]?.question_path).toBe(
+				numeric || name === "owner_id"
+					? `/data/${question}`
+					: "/data/nova_trimmed_name",
+			);
+			const first = checkExpression(
+				{
+					kind: "multi-select-contains",
+					property: term({
+						kind: "form-node",
+						spelling: "absolute",
+						node: {
+							kind: "form-case-effect",
+							operation: OWN,
+							facet: { role: "property", name },
+						},
+					}),
+					quantifier: "any",
+					values: [literal("7")],
+				},
+				context,
+			).errors;
+			const second = check(
+				`selected-any(#form/tags, if(#form/name = 'x', #form/status, case-change-property('patient', '${name}', 'absolute')))`,
+			);
+			if (numeric) {
+				expect(first, name).toMatchObject([
+					{ code: "incompatible-values", path: ["property"] },
+				]);
+				expect(second, name).toMatchObject([
+					{ code: "incompatible-values", path: ["values", 0, "if", "else"] },
+				]);
+			} else {
+				expect(first, name).toEqual([]);
+				expect(second, name).toEqual([]);
+			}
+		}
+	},
+);
 
 it.each([
 	["registration", "basic"],

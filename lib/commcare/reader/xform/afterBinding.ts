@@ -1198,14 +1198,54 @@ function emittedHiddenBind(
  * facets have fixed storage. Only a property writer can depend on a
  * catalog type that case management still has to settle. */
 export function settleIntermediateClocks(ctx: ReadContext): void {
+	settleClocks(ctx, "intermediate");
+}
+
+/** Once the writers agree on storage, a Hidden Value saving an instant
+ * to a text property needs its own clock bind. Restore it before comparing
+ * the action's question path or the block's calculation with the source. */
+export function settleWriterClocks(ctx: ReadContext): void {
+	settleClocks(ctx, "writer");
+}
+
+function settleClocks(
+	ctx: ReadContext,
+	stage: "intermediate" | "writer",
+): void {
 	const doc = ctx.doc;
 	if (doc === undefined) return;
+	ctx.doc = withHiddenAnswerTypes(doc, sourceClocks(ctx, doc), stage);
+}
+
+/** A calculation may read a clock whose own destination is still being
+ * typed. Test each candidate against the original binds, without carrying
+ * any of these choices into the next candidate or the final document. */
+export function clockBindingTrial(ctx: ReadContext, doc: BlueprintDoc) {
+	const clocks = sourceClocks(ctx, doc);
+	return (candidate: BlueprintDoc) =>
+		withHiddenAnswerTypes(candidate, clocks, "all");
+}
+
+function sourceClocks(ctx: ReadContext, doc: BlueprintDoc) {
 	const xforms: ReadXForm[] = [];
 	for (const module of ctx.draft.modules)
 		for (const form of module.forms)
 			if (form.xform !== null && doc.forms[form.uuid] !== undefined)
 				xforms.push(form.xform);
-	settleHiddenAnswerTypes(ctx, xforms, doc, "intermediate-clocks");
+	return hiddenBindings(xforms, true);
+}
+
+function hiddenBindings(xforms: readonly ReadXForm[], clocksOnly = false) {
+	const binds = new Map<Uuid, "text" | "datetime">();
+	for (const xform of xforms)
+		for (const field of fieldsOf(xform)) {
+			if (field.kind !== "hidden" || field.standIn || field.uuid === undefined)
+				continue;
+			const source = hiddenAnswerTypeOf(xform.binds.get(field.node)?.type);
+			if (source === "datetime" || (!clocksOnly && source === "text"))
+				binds.set(field.uuid, source);
+		}
+	return binds;
 }
 
 /** A Hidden Value whose source binds the text or date-and-time class, which
@@ -1214,39 +1254,30 @@ export function settleIntermediateClocks(ctx: ReadContext): void {
  * becomes the chosen answer type, so the export binds what the source binds.
  * Where it writes the same class the value stays automatic, which is how
  * Nova's own export of an automatic Hidden Value reads back. */
-function settleHiddenAnswerTypes(
-	ctx: ReadContext,
-	xforms: readonly ReadXForm[],
+function withHiddenAnswerTypes(
 	doc: BlueprintDoc,
-	stage: "intermediate-clocks" | "all",
-): void {
+	binds: ReadonlyMap<Uuid, "text" | "datetime">,
+	stage: "intermediate" | "writer" | "all",
+): BlueprintDoc {
 	const chosen = new Map<Uuid, "text" | "datetime">();
-	for (const xform of xforms)
-		for (const field of fieldsOf(xform)) {
-			if (field.kind !== "hidden" || field.standIn || field.uuid === undefined)
-				continue;
-			const source = hiddenAnswerTypeOf(xform.binds.get(field.node)?.type);
-			if (source !== "text" && source !== "datetime") continue;
-			if (stage === "intermediate-clocks" && source !== "datetime") continue;
-			const stored = doc.fields[field.uuid];
-			if (stored?.kind !== "hidden" || stored.answerType !== undefined)
-				continue;
-			const writes = fieldCaseWriteViews(doc, field.uuid);
-			if (
-				stage === "intermediate-clocks" &&
-				writes.some(
-					(write) =>
-						write.slot === "write" &&
-						!write.fromLinkedRecord &&
-						!write.savedMetadata,
-				)
-			)
-				continue;
-			if (hiddenAnswerTypeOf(emittedHiddenBind(doc, stored, writes)) !== source)
-				chosen.set(field.uuid, source);
+	for (const [uuid, source] of binds) {
+		const stored = doc.fields[uuid];
+		if (stored?.kind !== "hidden" || stored.answerType !== undefined) continue;
+		const writes = fieldCaseWriteViews(doc, uuid);
+		if (stage !== "all") {
+			const writesProperty = writes.some(
+				(write) =>
+					write.slot === "write" &&
+					!write.fromLinkedRecord &&
+					!write.savedMetadata,
+			);
+			if (writesProperty !== (stage === "writer")) continue;
 		}
-	if (chosen.size === 0) return;
-	ctx.doc = withCandidate(doc, (draft) => {
+		if (hiddenAnswerTypeOf(emittedHiddenBind(doc, stored, writes)) !== source)
+			chosen.set(uuid, source);
+	}
+	if (chosen.size === 0) return doc;
+	return withCandidate(doc, (draft) => {
 		for (const [uuid, answerType] of chosen) {
 			const held = draft.fields[uuid];
 			if (held?.kind === "hidden") held.answerType = answerType;
@@ -1446,8 +1477,8 @@ export function finishForms(ctx: ReadContext): void {
 			const doc = ctx.doc;
 			if (doc === undefined || xform === null) continue;
 			if (doc.forms[form.uuid] === undefined) continue;
-			settleHiddenAnswerTypes(ctx, [xform], doc, "all");
-			const bound = retainCountCarriers(ctx.doc ?? doc, form.uuid, xform);
+			const typed = withHiddenAnswerTypes(doc, hiddenBindings([xform]), "all");
+			const bound = retainCountCarriers(typed, form.uuid, xform);
 			ctx.doc = bound;
 			recordHiddenAnswerSpellings(ctx, form, xform, bound);
 			settleChoices(ctx, bound, xform, types);

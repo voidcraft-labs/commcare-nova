@@ -42,6 +42,7 @@ import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	arith,
 	coalesce,
+	dateCoerce,
 	type Expression,
 	eq,
 	formatDate,
@@ -561,8 +562,11 @@ it.each<[string, boolean]>([
 	},
 );
 
-it("keeps an untyped last_modified leaf reading a Hidden Value that returns a clock or text", async () => {
-	const doc = produce(app(WRITTEN, "datetime"), (draft) => {
+function mixedClockSave(
+	key: "last_modified" | "visit_mark",
+	spelling?: "relative" | "current",
+) {
+	return produce(app(WRITTEN, "datetime"), (draft) => {
 		draft.fields[NOTE] = {
 			kind: "hidden",
 			uuid: NOTE,
@@ -583,35 +587,146 @@ it("keeps an untyped last_modified leaf reading a Hidden Value that returns a cl
 			kind: "save-to-case",
 			path: ["nova_operations", "photo"],
 		};
-		write.property = "last_modified";
-		write.reservedName = true;
+		write.property = key;
+		if (key === "last_modified") write.reservedName = true;
+		else write.untypedAnswer = true;
+		if (spelling) write.value = term({ kind: "field", uuid: NOTE, spelling });
 	});
-	let body = exportedBody(doc);
-	for (let pass = 0; pass < 2; pass++) {
-		const result = readHqApp(await inputFor(body));
-		if (result.kind !== "read")
-			throw new Error(JSON.stringify(result.findings));
-		const held = result.draft.doc;
-		const field = Object.values(held.fields).find(({ id }) => id === "note");
-		if (!field) throw new Error("Missing hidden answer.");
-		expect(field).toMatchObject({
-			kind: "hidden",
-			answerType: "datetime",
-			calculate: { kind: "if" },
-		});
-		expect(
-			Object.values(held.forms).flatMap((form) =>
-				(form.caseOperations ?? []).flatMap(
-					(operation) => operation.writes ?? [],
+}
+
+it.each([
+	["last_modified", undefined],
+	["last_modified", "current"],
+	["visit_mark", undefined],
+	["visit_mark", "relative"],
+	["visit_mark", "current"],
+] as const)(
+	"keeps a bare clock or literal in Save to Case for %s (spelling %s)",
+	async (property, spelling) => {
+		const source = mixedClockSave(property, spelling);
+		let input = await inputFor(exportedBody(source));
+		for (let pass = 0; pass < 2; pass++) {
+			const result = readHqApp(input);
+			expect(result.defects).toEqual([]);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const held = result.draft.doc;
+			const field = Object.values(held.fields).find(({ id }) => id === "note");
+			if (!field) throw new Error("Missing hidden answer.");
+			expect(field).toMatchObject({
+				kind: "hidden",
+				answerType: "datetime",
+				calculate: { kind: "if" },
+			});
+			expect(
+				Object.values(held.forms).flatMap((form) =>
+					(form.caseOperations ?? []).flatMap(
+						(operation) => operation.writes ?? [],
+					),
 				),
+			).toContainEqual({
+				property,
+				...(property === "last_modified"
+					? { reservedName: true }
+					: { untypedAnswer: true }),
+				value: spelling
+					? term({ kind: "field", uuid: field.uuid, spelling })
+					: term(formField(field.uuid)),
+			});
+			const photo = effectiveCaseTypes(held).find(
+				({ name }) => name === "photo",
+			);
+			expect(
+				photo?.properties.find(({ name }) => name === property)?.data_type,
+			).toBe(property === "last_modified" ? "datetime" : "text");
+			const published = servedExport(held);
+			const [xml] = Object.values(
+				published.body._attachments as Record<string, string>,
+			);
+			expect(xml).not.toContain("nova_datetime_note");
+			if (spelling === "current")
+				expect(xml).toContain('calculate="current()/../../../../../note"');
+			if (pass === 0) input = await readBackInput(held, published);
+		}
+	},
+);
+
+it("keeps a current() day from a calculated Hidden Value", async () => {
+	const answer = term({ kind: "field", uuid: NOTE, spelling: "current" });
+	const source = produce(mixedClockSave("visit_mark", "current"), (draft) => {
+		const clock = draft.fields[NOTE];
+		if (clock.kind !== "hidden") throw new Error("Missing hidden clock.");
+		const write = draft.forms[FORM].caseOperations
+			?.find((operation) => operation.action === "create")
+			?.writes?.find((row) => row.property === "visit_mark");
+		if (!write) throw new Error("Missing visit_mark write on the new case.");
+		clock.calculate = now();
+		delete write.untypedAnswer;
+		write.value = dateCoerce(answer);
+	});
+	const published = servedExport(source);
+	const [xml] = Object.values(
+		published.body._attachments as Record<string, string>,
+	);
+	expect(xml).toContain('calculate="current()/../../../../../note"');
+	const result = readHqApp(await readBackInput(source, published));
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const read = result.draft.doc;
+	expect(read.fields[NOTE]).toMatchObject({
+		kind: "hidden",
+		answerType: "datetime",
+		calculate: now(),
+	});
+	expect(
+		read.forms[FORM].caseOperations?.flatMap(
+			(operation) => operation.writes ?? [],
+		),
+	).toContainEqual({ property: "visit_mark", value: dateCoerce(answer) });
+});
+
+it("keeps a current() Date answer as an ordinary opening day", async () => {
+	const calculate = 'calculate="current()/../../../../../note"';
+	const result = await readWith(
+		"date_opened",
+		WRITTEN,
+		(xml) => xml.replace('calculate="/data/note"', calculate),
+		"date",
+	);
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const read = result.draft.doc;
+	expect(
+		read.forms[FORM].caseOperations?.flatMap(
+			(operation) => operation.writes ?? [],
+		),
+	).toContainEqual({
+		property: "date_opened",
+		value: term({ kind: "field", uuid: NOTE, spelling: "current" }),
+	});
+	const [xml] = Object.values(
+		exportedBody(read)._attachments as Record<string, string>,
+	);
+	expect(xml).toContain(calculate);
+});
+
+it("refuses a bare Save to Case clock whose conversion cannot succeed", async () => {
+	const body = exportedBody(mixedClockSave("visit_mark"), {
+		xml: (xml) =>
+			xml.replace(
+				/(<bind [^>]*nodeset="\/data\/note"[^>]*calculate=")[^"]+"/,
+				"$1date('soon')\"",
 			),
-		).toContainEqual({
-			property: "last_modified",
-			reservedName: true,
-			value: term(formField(field.uuid)),
-		});
-		body = exportedBody(held);
-	}
+	});
+	const result = readHqApp(await inputFor(body));
+	expect(result).toMatchObject({
+		kind: "account",
+		findings: expect.arrayContaining([
+			expect.objectContaining({
+				code: "forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare",
+			}),
+		]),
+	});
 });
 
 it.each(["date_opened", "last_modified", "status", "case_id"])(

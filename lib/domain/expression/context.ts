@@ -4,6 +4,7 @@ import {
 	entryOperationCaseType,
 	formCaseSelections,
 	menuEntriesAreAdvanced,
+	usesBasicOwnSlot,
 } from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
 import {
@@ -32,9 +33,11 @@ import {
 	toReachableIndex,
 } from "../caseTypes";
 import {
+	basicOwnUpdate,
 	caseNameCalendarDayRead,
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
+	type FieldCaseWriteView,
 	formCaseWriteViews,
 	isViewAt,
 	rawCaseFacetSlot,
@@ -499,6 +502,8 @@ export interface ExpressionContext {
 	) => readonly (readonly FormChild[])[];
 	readonly sourceNode?: FormNodeRef;
 	readonly contextNode?: FormNodeRef;
+	/** A property calculation with a saved Save to Case bind of its own. */
+	readonly savedCaseWrite?: true;
 	readonly inFormStepTest?: true;
 	/** A relative path starts at a candidate record here. A predicate can
 	 * be explicit or generated for a case ID or related property test. */
@@ -1023,12 +1028,26 @@ function caseCalculationSlot(
 		CASE_LOADING_FORM_TYPES.has(form.type) &&
 		module !== undefined &&
 		caseSelectionCardinality(module) === "multiple";
+	// A Basic update saves the digits as text, but the calculation on
+	// the case node still holds the question's number. Before first
+	// publish the planner decides whether the update gets that slot.
+	const readsInteger = (view: FieldCaseWriteView | undefined) =>
+		view?.integerText &&
+		(source.placement !== undefined || usesBasicOwnSlot(doc, uuid));
 	if (via.length === 0) {
 		if (
 			facet.name === "case_name" &&
 			(source.rename || source.action === "own")
 		) {
-			if (shared && caseWriteValueField(source.name) === undefined)
+			const name = caseWriteValueField(source.name);
+			const view =
+				name &&
+				formCaseWriteViews(doc, uuid)
+					.get(name.field)
+					?.find((one) =>
+						isViewAt(one, { ...base.member, slot: "name" }, facet.name),
+					);
+			if ((shared && !name) || readsInteger(view))
 				return { slot: { ...base, slot: "case_operation_name" } };
 			if (source.rename && managedCaseAction(doc, form, source)) {
 				const answer = caseWriteValueField(source.rename);
@@ -1086,6 +1105,17 @@ function caseCalculationSlot(
 	if (day && managed) return { slot, answer: day };
 	const answer = caseWriteValueField(write.value);
 	if (answer?.link) return;
+	const field = answer && doc.fields[answer.field];
+	const views = field
+		? (formCaseWriteViews(doc, uuid).get(field.uuid) ?? [])
+		: [];
+	const view = views.find((one) =>
+		isViewAt(
+			one,
+			{ operationUuid: operation, slot: "write", via: write.via },
+			write.property,
+		),
+	);
 	if (
 		writesFixedTextColumn(write) ||
 		(isFacetWriteThroughIndex(write) && write.property === "case_name")
@@ -1093,23 +1123,15 @@ function caseCalculationSlot(
 		if (shared) {
 			if (answer) return;
 		} else if (managed) {
-			if (answer && hasTrimmedSibling(answer.field)) return;
+			// A different action can trim this answer while this update
+			// still names the Whole Number question itself.
+			if (answer && !readsInteger(view) && hasTrimmedSibling(answer.field))
+				return;
 		} else if (write.nativeScalar !== "raw") return;
 	}
-	const field = answer && doc.fields[answer.field];
-	const views = field
-		? (formCaseWriteViews(doc, uuid).get(field.uuid) ?? [])
-		: [];
 	if (managed || shared || via.length) {
 		// A managed update reads the sibling of a date and time answer,
 		// including when the update belongs to the selected case's parent.
-		const view = views.find((one) =>
-			isViewAt(
-				one,
-				{ operationUuid: operation, slot: "write", via: write.via },
-				write.property,
-			),
-		);
 		return {
 			slot,
 			formatsInstant: !!(
@@ -1516,6 +1538,7 @@ function resolveSlotContext(
 	let projectedLookupColumn: ExpressionContext["projectedLookupColumn"];
 	let sourceNode: FormNodeRef | undefined;
 	let inCaseSelector = false;
+	let savedCaseWrite = false;
 	let supplies: EntryDatumSupplies = { refs: [] };
 	let targetSupplies: EntryDatumSupplies | undefined;
 	if (slot.entity === "field") {
@@ -1831,6 +1854,9 @@ function resolveSlotContext(
 						)
 					: undefined;
 			if ("property" in member && write === undefined) return undefined;
+			savedCaseWrite =
+				slot.slot === "case_operation_write_value" &&
+				operation.placement?.kind === "save-to-case";
 			if (
 				"identifier" in member &&
 				!operation.links?.some((link) => link.identifier === member.identifier)
@@ -1976,6 +2002,13 @@ function resolveSlotContext(
 										...(savedMetadata && { submittedText: true as const }),
 										...(facetText && {
 											identifierText: true as const,
+											...((slot.slot === "case_operation_name" ||
+												slot.slot === "case_operation_owner") &&
+												basicOwnUpdate(saved.type, operation) &&
+												(operation.placement !== undefined ||
+													usesBasicOwnSlot(doc, slot.uuid)) && {
+													integerAnswer: true as const,
+												}),
 										}),
 										...(textBesideNumber && {
 											textBesideNumber: true as const,
@@ -2514,6 +2547,7 @@ function resolveSlotContext(
 			? {}
 			: { sourceNode, contextNode: sourceNode }),
 		...(inCaseSelector && { inRecordPredicate: true as const }),
+		...(savedCaseWrite && { savedCaseWrite: true as const }),
 		rows,
 		lookupTables,
 		supplies,

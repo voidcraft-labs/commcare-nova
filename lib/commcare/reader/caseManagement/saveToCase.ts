@@ -40,8 +40,10 @@ import {
 	isCaseOperationProperty,
 	isCaseScalarTextProperty,
 	isHeldOnlyCaseWriteName,
+	isSavedCaseMetadataWrite,
 	isSavedCasePropertySharingMetadata,
 	isSavedFormReservedCaseUpdateProperty,
+	isWritableStandardCaseOperationProperty,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
 	operationWithSharedLookups,
 	ownCaseOperationId,
@@ -175,12 +177,14 @@ import {
 	sourceAdvancedLoadIds,
 } from "./advancedActions";
 import {
+	BASIC_CLAIMS,
 	basicCaseReading,
 	boundDateTime,
 	dropCreateNameRequired,
-	hiddenClockCalculation,
+	hiddenClockAnswer,
 	nameBasicOperationsPast,
 	refusedCaseManagement,
+	repeatOfField,
 } from "./basicActions";
 import { conditionQuestionPath } from "./conditions";
 import {
@@ -993,14 +997,15 @@ interface ProposedRow {
 				readonly readsField?: DraftField;
 		  }
 		| { readonly kind: "capture"; readonly field: DraftField }
-		/** A child's direct answer or a date and time saved as a day. No
+		/** A child's direct answer or a bare read of a date and time. No
 		 *  expression reading binds these, so keep the path spelling here. */
 		| {
 				readonly kind: "answer";
 				readonly field: DraftField;
 				readonly site: ClaimSite;
-				readonly spelling?: "relative";
+				readonly spelling?: "relative" | "current";
 				readonly calendarDay?: true;
+				readonly untypedAnswer?: true;
 		  };
 	readonly condition?: { readonly text: string; readonly site: ClaimSite };
 	/**
@@ -1422,6 +1427,22 @@ function rowAnswer(
 		allowRelative: true,
 	});
 	return path === undefined ? undefined : fieldAt(xform, path);
+}
+
+/** A direct answer bypasses the expression reader. As in bindFieldPaths,
+ * only a question in this row or an enclosing row already uses current().
+ * The final block comparison still checks the full climb from the bind. */
+function directAnswerSpelling(
+	node: FormSyntax | undefined,
+	rowPath: readonly string[],
+	root: string,
+	field: DraftField,
+): "relative" | "current" | undefined {
+	if (!node || relativeContextPathSteps(node) === undefined) return;
+	if (resolveContextPath(node, rowPath, root) === undefined) return "relative";
+	const repeat = repeatOfField(field);
+	if (repeat?.node.path.every((step, index) => rowPath[index] === step)) return;
+	return "current";
 }
 
 /**
@@ -3094,41 +3115,45 @@ function readBlock(
 			);
 			const requiresPresentAnswer =
 				hasEntryTarget && condition !== bind.attribs.relevant;
-			// A date-and-time answer read bare into the row's untyped leaf keeps
-			// its day: Core wraps the `Date` there as `DateData`
-			// (`Recalculate.java::wrapData`). So does a Hidden Value bound
-			// `xsd:dateTime` whose calculation holds a date (the date-and-time
-			// split's join among them), read as HQ's basic update reads it
-			// (`basicActions.ts::hiddenClockCalculation`).
-			const hiddenDay =
-				readsField?.kind === "hidden" &&
-				boundDateTime(form, readsField) &&
-				hiddenClockCalculation(form, readsField) === "day";
-			const rawDay =
+			// At a bare update leaf Core wraps a Date as DateData but keeps
+			// a calculated string intact, even under an xsd:dateTime bind.
+			// An explicit format or a fixed column has its own conversion.
+			const bare =
 				!fixedText &&
 				readsField !== undefined &&
-				(readsField.kind === "datetime" || hiddenDay) &&
 				sameXPathText(text, value.text, { ruleSet: "form" });
-			// The source bind holds the instant though the leaf saves its day,
-			// so the Hidden Value keeps its chosen date-and-time type, as the
-			// split writes it and HQ's basic update reads it.
-			if (rawDay && hiddenDay && readsField !== undefined) {
+			const clockAnswer =
+				bare && boundDateTime(form, readsField)
+					? hiddenClockAnswer(form, readsField)
+					: undefined;
+			const ordinaryClock =
+				bare &&
+				clockAnswer !== undefined &&
+				!isWritableStandardCaseOperationProperty(property) &&
+				!isSavedCaseMetadataWrite({ property, reservedName: true }) &&
+				xform.binds.get(readsField.node)?.logic.calculate !== undefined;
+			if (ordinaryClock && clockAnswer.result === "invalid")
+				return fail(BASIC_CLAIMS.invalidClockConversion);
+			if (ordinaryClock && clockAnswer.result === "unknown")
+				return fail(BASIC_CLAIMS.datetimeStraight);
+			const rawUntyped = ordinaryClock && !clockAnswer.calendar;
+			const rawDay =
+				bare &&
+				(readsField.kind === "datetime" ||
+					(clockAnswer?.result === "day" && !rawUntyped));
+			if ((rawDay || rawUntyped) && clockAnswer !== undefined) {
 				const clock = readsField;
 				ctx.writeDraft(() => {
 					clock.field.answerType = "datetime";
 				});
 			}
-			// bindFieldPaths supplies current() for an answer in the same or
-			// an enclosing repeat. Only a bare path needs an explicit spelling.
 			const directAnswer = (field: DraftField): ProposedRow["value"] => ({
 				kind: "answer",
 				field,
 				site: { element: bind, attribute: "calculate" },
-				...(valueNode !== undefined &&
-					resolveContextPath(valueNode, rowPath, root) === undefined && {
-						spelling: "relative" as const,
-					}),
+				spelling: directAnswerSpelling(valueNode, rowPath, root, field),
 				...(rawDay && { calendarDay: true as const }),
+				...(rawUntyped && { untypedAnswer: true as const }),
 			});
 			let answerAsIs: ProposedRow["answerAsIs"];
 			if (
@@ -3173,7 +3198,7 @@ function readBlock(
 				property,
 				...(requiresPresentAnswer && { requiresPresentAnswer: true as const }),
 				value: value.value ??
-					(rawDay ? directAnswer(readsField) : undefined) ?? {
+					(rawDay || rawUntyped ? directAnswer(readsField) : undefined) ?? {
 						kind: "text",
 						text: earlierId ?? value.text,
 						site: { element: bind, attribute: "calculate" },
@@ -6838,7 +6863,7 @@ function placeholder(expectation: "condition" | "value"): Expression {
 /** A question's answer as it is: the question's own term. */
 function answerOf(
 	field: DraftField,
-	spelling?: "relative",
+	spelling?: "relative" | "current",
 ): Expression | undefined {
 	return field.uuid === undefined
 		? undefined
@@ -6983,6 +7008,8 @@ function operationOf(
 			...(write.nativeScalar !== undefined && {
 				nativeScalar: write.nativeScalar,
 			}),
+			...(write.value.kind === "answer" &&
+				write.value.untypedAnswer && { untypedAnswer: true as const }),
 			// A leaf of a name CommCare keeps for a case's own information is
 			// held as this block saves it, and only here: no editor can mark a
 			// write (`CaseOperationWrite.reservedName`). The recorded opening

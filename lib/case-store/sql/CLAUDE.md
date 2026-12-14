@@ -113,11 +113,23 @@ For a case change saving submitted text, `compileSubmissionValue` preserves
 a quoted date, time or timestamp at each output branch. The ordinary typed
 cast still applies inside a calculation or comparison. A final read of a
 custom case property keeps its stored text, including a copied timestamp.
+When the case change formats a moment, both the write and a calculation
+reading that update use the stored instant. Fold a timestamp literal with
+`literalStoredInstantText` at its output branch to retain microseconds.
 When another branch reads Date opened or Last modified from the restored
 case, that branch keeps its calendar day.
-A marked Save to Case output that selects a calculated Hidden Value uses
-its replayed answer class even alongside a case property. A date contributes
-the worker's day and text keeps its original spelling.
+A saved metadata output can use a question's answer class or, for a
+Hidden Value, its replayed class even alongside a case property. A property
+marked `untypedAnswer` requires a direct calculated answer with its replayed
+class. A date contributes the worker's day and text keeps its original
+spelling. A later calculation reading the generated update can recover a
+direct number's class from the field. A selection must keep that class
+in the chosen SQL branch. A Boolean keeps its truth value in both paths.
+Both a direct calculation such as `today()` or `date()` and a selected branch
+return a calendar day as text before the Postgres driver can turn it into a
+midnight instant. This keeps a read of the generated update consistent with
+`DateData.uncast` and `FunctionUtils.toString`. The transaction's Date Modified
+attribute keeps its clock.
 
 A comparison of two datetimes authored in Nova compiles by instant, equality
 included. A custom `datetime` property is the strict stored-instant read, and a
@@ -691,6 +703,9 @@ do not use an alternate valid path that reaches the same destination.
 An absolute question path, a relative path to the same question and its
 `#form` spelling all read the answer from the operation's active iteration
 (`TreeReference.java::contextualize`).
+In a Save to Case property calculation, `current()` starts at that same
+iteration for the write and any later read of its generated update. A path
+filter keeps this original row while visiting its candidates.
 Comparisons and membership checks use the original answer, including
 repeated spaces in a text branch.
 
