@@ -1,6 +1,7 @@
 name: Targeted mixed-case-writers-control-checks tests
 on:
-  workflow_dispatch:
+  push:
+    branches: [step7/mixed-case-writers-control-checks]
 permissions:
   contents: read
 jobs:
@@ -24,16 +25,40 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Compare each sibling write with all of its record types
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{sharedWriters,typeChangeMet}.test.ts lib/commcare/validator/__tests__/{sharedSearchWrites,formCaseReadLinkNames}.test.ts lib/domain/__tests__/caseLinkOwners.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
-      - name: Check the old writer against the new controls
-        if: ${{ !cancelled() }}
+      - name: Measure the same targeted publish and export check on both sides
         run: |
-          git restore --source=b1de09157be7ef1dc6da19b68b657b4505c06446 --worktree -- lib ':!**/__tests__/**'
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{sharedWriters,typeChangeMet}.test.ts lib/commcare/validator/__tests__/{sharedSearchWrites,formCaseReadLinkNames}.test.ts lib/domain/__tests__/caseLinkOwners.test.ts -t "checks a photo link separately|keeps a literal beside the shared answer" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
-          grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-320 | head -85
-          grep -q ' FAIL ' "$RUNNER_TEMP/controls"
+          set -euo pipefail
+          base=a53a919e921630472368ea4c16ed69fcba545778
+          candidate=a106102ac71e71711e0b37afa8cf3c9f60f9bc46
+          git fetch --no-tags --depth=1 origin "$base" "$candidate"
+          git diff --exit-code "$candidate" HEAD -- . ':!.github/workflows/mixed-case-writers-control-checks.yml'
+          for ref in "$base" "$candidate"; do
+            echo "Revision $ref"
+            git restore --source="$ref" --worktree -- lib proof
+            git diff --exit-code "$ref" -- lib proof
+            mkdir "$RUNNER_TEMP/$ref"
+            if node -e "process.exit(process.allowedNodeEnvironmentFlags.has('--cpu-prof') ? 0 : 1)"; then
+              export NODE_OPTIONS="--cpu-prof --cpu-prof-dir=$RUNNER_TEMP/$ref"
+            fi
+            npm test -- --maxWorkers=1 proof/targeted/__tests__/publishable.test.ts --reporter=verbose
+            unset NODE_OPTIONS
+            python - "$RUNNER_TEMP/$ref" <<'PY'
+          import sys,json,collections,pathlib
+          totals=collections.Counter()
+          for f in pathlib.Path(sys.argv[1]).glob("*.cpuprofile"):
+              profile=json.loads(f.read_text())
+              nodes={n["id"]:n["callFrame"] for n in profile["nodes"]}
+              for item in profile.get("samples",[]):
+                  cf=nodes[item]
+                  path=cf["url"].split("/commcare-nova/")[-1]
+                  if path.startswith(("lib/", "proof/")) or cf["functionName"]=="(garbage collector)":
+                      totals[(path,cf["lineNumber"]+1,cf["functionName"])]+=1
+          print("Profiled samples",sum(totals.values()))
+          for frame,n in totals.most_common(22):
+              print("Frame",n,*frame)
+          PY
+          done
+      - if: ${{ !cancelled() }}
+        run: |
+          git restore --source=HEAD --worktree -- lib proof
+          npm run typecheck
