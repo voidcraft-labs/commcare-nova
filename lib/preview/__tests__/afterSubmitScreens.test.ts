@@ -43,6 +43,7 @@ import type { CaseRow } from "../engine/caseDataBindingTypes";
 import {
 	previousTaskDestination,
 	resolvePreviousTask,
+	shortcutOpeningChoice,
 } from "../engine/previousTask";
 import { previewCaseFirstModuleUuids } from "../menuProjection";
 
@@ -202,12 +203,13 @@ it.each(["Basic", "Advanced"] as const)(
 			carriedCase: () => ({ kind: "carried", caseId: "patient-1" }),
 		});
 		if (target.kind !== "form") throw new Error("Expected a link to Visit");
-		expect(
-			linkedCaseReplay(doc, target, ["patient-1"], WEB_APPS_RULES),
-		).toEqual(
+		const replay = linkedCaseReplay(doc, target, ["patient-1"], WEB_APPS_RULES);
+		expect({ cases: [{ caseId: "patient-1" }], ...replay }).toMatchObject({
+			cases: [{ caseId: "patient-1" }],
+		});
+		expect(replay).toEqual(
 			kind === "Advanced"
 				? {
-						cases: [],
 						entryChoices: [
 							{
 								selectionUuid: implicitFormSelectionId(VISIT, SOURCE),
@@ -217,6 +219,40 @@ it.each(["Basic", "Advanced"] as const)(
 					}
 				: { entryChoices: [] },
 		);
+		if (kind === "Advanced") {
+			const opening = (id: string) =>
+				shortcutOpeningChoice(
+					doc,
+					ROUTE,
+					VISIT,
+					id,
+					replay?.entryChoices,
+					undefined,
+					"web-apps",
+				);
+			expect(opening("patient-1")?.moduleUuid).toBe(SOURCE);
+			expect(opening("patient-2")).toBeUndefined();
+			// A worker who chose another case on Previous can clear the
+			// answers. The next opening still uses the same physical list.
+			for (const platform of ["web-apps", "android"] as const)
+				expect(
+					shortcutOpeningChoice(
+						doc,
+						ROUTE,
+						VISIT,
+						"patient-2",
+						[],
+						{
+							moduleUuid: ROUTE,
+							formUuid: VISIT,
+							previousFormUuid: VISIT,
+							selectingModuleUuids: [SOURCE],
+							caseDatabase: { rows: [], indices: [] },
+						},
+						platform,
+					)?.moduleUuid,
+				).toBe(SOURCE);
+		}
 		expect(
 			linkedCaseReplay(doc, target, ["patient-2"], WEB_APPS_RULES),
 		).toBeUndefined();

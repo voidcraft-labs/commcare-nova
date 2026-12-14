@@ -45,6 +45,7 @@ import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import {
 	openingEntryChoices,
 	previousTaskShortcutPicker,
+	shortcutOpeningChoice,
 } from "@/lib/preview/engine/previousTask";
 import { readSharedMenuCase } from "@/lib/preview/engine/sharedMenuCase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
@@ -524,22 +525,20 @@ function ConfiguredFormEntry({
 	// A retained command may just have asked for the case on its
 	// original menu. Replay that exact picker. A fresh shortcut launch
 	// binds its own list's choice, as does Android's retained receipt.
-	const shortcutPicker =
-		task?.moduleUuid === screen.moduleUuid &&
-		task.formUuid === screen.formUuid &&
+	const walkedPicker =
+		!endpointOpenedForm &&
 		!recordSelection &&
 		!firstMenuSupplier &&
-		!linkedChoices &&
 		held?.length === 1
-			? previousTaskShortcutPicker(doc, screen.moduleUuid, screen.formUuid)
-			: undefined;
-	const walkedPicker =
-		shortcutPicker &&
-		(task?.selectingModuleUuids.includes(shortcutPicker.moduleUuid) ||
-			(task?.previousFormUuid &&
-				previewPlatformRules(device.platform).automaticChoiceRewind !==
-					"keep-result"))
-			? shortcutPicker
+			? shortcutOpeningChoice(
+					doc,
+					screen.moduleUuid,
+					screen.formUuid,
+					held[0].caseId,
+					linkedChoices,
+					task,
+					device.platform,
+				)
 			: undefined;
 	const carried =
 		walkedPicker && held
@@ -931,6 +930,7 @@ function ConfiguredFormEntry({
 		screen.formUuid,
 		screen.moduleUuid,
 	]);
+	const resetSelection = walkedPicker?.selectionUuid;
 	const restart = useCallback(() => {
 		setFailedChoice(undefined);
 		setEntry(uuidv4());
@@ -938,10 +938,18 @@ function ConfiguredFormEntry({
 			...target,
 			formUuid: screen.formUuid,
 			opening: undefined,
-			entryChoices: [],
+			entryChoices:
+				resetSelection && bound
+					? [
+							{
+								selectionUuid: resetSelection,
+								caseId: bound[0].caseId,
+							},
+						]
+					: [],
 			cases: bound,
 		});
-	}, [target, screen.formUuid, setTarget, bound]);
+	}, [target, screen.formUuid, setTarget, bound, resetSelection]);
 	// Back can restore an earlier choice at this same form address. Forward
 	// can revisit the same signed opening, with its Search still standing.
 	const choiceFailure =

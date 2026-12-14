@@ -37,9 +37,9 @@ jobs:
       - name: Check the same behavior on earlier sources
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=65a96100 --worktree -- lib ':!**/__tests__/**' components ':!components/**/__tests__/**'
+          git restore --source=b19e6549 --worktree -- lib ':!**/__tests__/**' components ':!components/**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/__tests__/afterSubmitScreens.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t "implicit visit link.*shortcut|verifies the Android lookup on the original|replays.*shortcut" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/preview/__tests__/afterSubmitScreens.test.ts -t "replays a verified link" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|❯ lib/' "$RUNNER_TEMP/controls" |cut -c1-360| head -80
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"

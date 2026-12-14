@@ -651,9 +651,7 @@ export function linkedCaseReplay(
 	target: Extract<AfterSubmitRoute, { kind: "form" }>,
 	verifiedIds: readonly string[],
 	rules: Pick<PreviewPlatformRules, "automaticChoiceRewind">,
-):
-	| { entryChoices: readonly PreviewEntryChoice[]; cases?: readonly [] }
-	| undefined {
+): { entryChoices: readonly PreviewEntryChoice[] } | undefined {
 	if (
 		rules.automaticChoiceRewind !== "recheck-list" ||
 		target.carried.kind !== "carried" ||
@@ -688,10 +686,10 @@ export function linkedCaseReplay(
 	// Advanced menu can retain the inline setting without using it.
 	if (moduleOwnFormsReadSearch(doc.modules[list])) return;
 	// A Basic link binds a case to the shortcut's own list. An Advanced
-	// link walks the owner's physical picker and must not also bind the ID.
+	// link walks the owner's physical picker. Keep the case on the target
+	// for the breadcrumb and Clear form. Only the request omits the binding.
 	return picker
 		? {
-				cases: [],
 				entryChoices: [{ selectionUuid: picker.selectionUuid, caseId }],
 			}
 		: { entryChoices: [] };

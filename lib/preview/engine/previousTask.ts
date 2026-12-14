@@ -37,6 +37,7 @@ import { effectivePostSubmit } from "@/lib/domain/postSubmit";
 import type {
 	PreviewEntryChoice,
 	PreviewMenuCaseSelection,
+	PreviewTaskContinuation,
 } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
@@ -523,6 +524,35 @@ export function previousTaskShortcutPicker(
 	const own = ownFormChoice(doc, formUuid);
 	if (own?.source.kind === "choose" && own.source.module === list)
 		return { moduleUuid: list, selectionUuid: own.uuid };
+}
+
+/** The displayed case stays on the form through Clear form. On a fresh
+ * opening a shortcut binds that ID directly. A link or Previous that
+ * used the owner's picker must keep using it on every new opening. */
+export function shortcutOpeningChoice(
+	doc: BlueprintDoc,
+	menu: Uuid,
+	form: Uuid,
+	caseId: string,
+	choices: readonly PreviewEntryChoice[] | undefined,
+	task: PreviewTaskContinuation | undefined,
+	platform: Platform,
+) {
+	const picker = previousTaskShortcutPicker(doc, menu, form);
+	if (!picker) return;
+	if (choices?.length)
+		return choices.length === 1 &&
+			choices[0].selectionUuid === picker.selectionUuid &&
+			choices[0].caseId === caseId
+			? picker
+			: undefined;
+	if (task?.moduleUuid !== menu || task.formUuid !== form) return;
+	if (
+		task.selectingModuleUuids.includes(picker.moduleUuid) ||
+		(task.previousFormUuid &&
+			previewPlatformRules(platform).automaticChoiceRewind === "recheck-list")
+	)
+		return picker;
 }
 
 /** An Advanced shortcut can use the owning menu's list for its final
