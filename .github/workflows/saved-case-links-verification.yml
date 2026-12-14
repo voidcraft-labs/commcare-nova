@@ -26,9 +26,9 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check case types received by forms
+      - name: Check returned cases and saved answers
         run: |
-          npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts
+          npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/domain/expression/__tests__/inference.test.ts lib/commcare/validator/__tests__/nestedMenus.test.ts lib/doc/__tests__/caseOperationWriteTypes.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the same behavior on earlier sources
@@ -37,6 +37,6 @@ jobs:
           git restore --source=5ad5ba71 --worktree -- lib/domain/caseLinkOwners.ts lib/doc/referenceIndex.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts -t "the case Android keeps on Previous|checks Finish against|Android Search can supply a clinic|Hidden Value|episode ID|reorder|queued" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts -t "the case Android keeps on Previous|checks Finish against|tracks the IDs a survey|Android Search can supply a clinic|Hidden Value|episode ID|case retained|queued|retained on Home" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -60
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"

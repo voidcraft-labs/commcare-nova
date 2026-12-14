@@ -81,6 +81,9 @@ import {
 	locationTargetKey,
 	MODULE_REFERENCE_SLOTS,
 	type Module,
+	menuScreenEntries,
+	menuScreenKey,
+	menuScreenOf,
 	type OrganizationLevel,
 	organizationLevelsOf,
 	ownRecordValue,
@@ -109,6 +112,7 @@ import {
 } from "@/lib/domain/appCaseRelations";
 import { subcaseBlockName } from "@/lib/domain/basicCaseSlots";
 import {
+	automaticCarriedTypes,
 	automaticCarryInputs,
 	hasAndroidCarry,
 	hasAutomaticCarry,
@@ -1736,6 +1740,39 @@ function layoutAffectsRelations(doc: BlueprintDoc, form: Form): boolean {
 	);
 }
 
+/** A queued ID can have a narrower set of types than the intervening
+ * form normally accepts. Compare what reaches the waiting choice even if
+ * the intervening form's overall set of submitted types stays the same. */
+function queuedReceivers(doc: BlueprintDoc, entry: Uuid) {
+	if (!doc.refIndex) return;
+	const targets = new Set<Uuid>();
+	const inspect = (source: Form | undefined) => {
+		if (
+			!source?.formLinks ||
+			(source.formLinks.length < 2 && source.otherwise?.kind !== "link")
+		)
+			return;
+		const inputs = automaticCarryInputs(doc, source.uuid);
+		for (const { target, earlier } of inputs?.targets ?? [])
+			if (earlier?.some((step) => step.entry === entry)) targets.add(target);
+	};
+	// A link to this same form has no inbound entity edge.
+	const form = doc.forms[entry];
+	if (form?.formLinks?.some((link) => link.target.type === "this-form"))
+		inspect(form);
+	const inbound = ownRecordValue(doc.refIndex.in, entityTargetKey(entry));
+	for (const [uuid, slots] of Object.entries(inbound ?? {}))
+		if (slots.form_link_target) inspect(ownRecordValue(doc.forms, uuid));
+	if (!targets.size) return;
+	return [...targets].map((target) => {
+		const received = automaticCarriedTypes(doc, target);
+		return [
+			target,
+			Array.from(received ?? [], ([id, types]) => [id, ...types]),
+		];
+	});
+}
+
 function relationEvidence(
 	doc: BlueprintDoc,
 	carrier: string,
@@ -1754,7 +1791,11 @@ function relationEvidence(
 	// browsing again. Compare the sources even when they write no links.
 	if (form) {
 		const supplies = carryingEntries(doc, form)
-			.map((entry) => automaticCarryInputs(doc, entry))
+			.map((entry) => {
+				const source = automaticCarryInputs(doc, entry);
+				const queued = queuedReceivers(doc, entry);
+				return queued ? [source, queued] : source;
+			})
 			.filter((source) => source !== undefined);
 		if (supplies.length) return JSON.stringify([relations, supplies]);
 	}
@@ -2436,6 +2477,19 @@ export function planReferenceIndexMaintenance(
 			before.set(uuid, relationEvidence(doc, uuid, batch));
 		else watchLayout(uuid);
 	};
+	// Previous keeps the choices common to the forms on this screen.
+	// An entry that writes nothing can shorten that prefix or restore it
+	// when removed or given the same first choice.
+	const screens = new Set<string>();
+	const watchScreen = (menu: Uuid) => {
+		if (!declaresAndroid(doc)) return;
+		const screen = menuScreenOf(doc, menu);
+		const key = menuScreenKey(screen);
+		if (screens.has(key)) return;
+		screens.add(key);
+		for (const row of menuScreenEntries(doc, screen))
+			if (row.kind === "form") watchEntry(row.formUuid);
+	};
 	// A condition comparing an answer with a choice uses that choice's
 	// current value. A reorder keeps it, as does editing another choice.
 	const watchChoice = (fieldUuid: Uuid, target = fieldUuid) => {
@@ -2463,15 +2517,11 @@ export function planReferenceIndexMaintenance(
 			}
 		};
 		if (entryChanged) {
-			// Previous keeps the choices common to every form on the menu.
-			// Even an entry that writes nothing can shorten that prefix, or
-			// restore it when removed or given the same first choice.
-			if (declaresAndroid(doc))
-				for (const uuid of ownRecordValue(doc.formOrder, menu) ?? [])
-					if (hasAndroidCarry(doc, uuid)) watchEntry(uuid);
+			watchScreen(menu);
 			watchChildren(menu);
 		} else pending.add(menu);
 		for (const source of pending) {
+			if (doc.modules[source]?.formsInMenuAbove) watchScreen(source);
 			for (const uuid of ownRecordValue(doc.formOrder, source) ?? [])
 				watchEntry(uuid);
 			watchChildren(source);
@@ -2599,11 +2649,14 @@ export function planReferenceIndexMaintenance(
 		case "addModule":
 			watchSelections(mut.module.uuid);
 			break;
-		case "setCaseListMenuItem":
-			if (declaresAndroid(doc)) watchSelections(mut.uuid);
-			break;
 		case "removeModule":
 		case "moveModule":
+			if (
+				mut.kind === "moveModule" &&
+				mut.parentModuleUuid &&
+				doc.modules[mut.uuid]?.formsInMenuAbove
+			)
+				watchScreen(mut.parentModuleUuid);
 			watchSelections(mut.uuid);
 			break;
 		case "addSearchInput":
@@ -2612,7 +2665,9 @@ export function planReferenceIndexMaintenance(
 		case "removeSearchInput":
 			watchSearch(mut.moduleUuid, "remove");
 			break;
-		case "updateModule":
+		case "updateModule": {
+			const parent = doc.modules[mut.uuid]?.parentModuleUuid;
+			if (parent && mut.patch.formsInMenuAbove) watchScreen(parent);
 			if (
 				mut.listedForm ||
 				"caseListRegistrationForm" in mut.patch ||
@@ -2620,18 +2675,16 @@ export function planReferenceIndexMaintenance(
 				"parentCaseModuleUuid" in mut.patch ||
 				"hiddenFromMenu" in mut.patch ||
 				"formsInMenuAbove" in mut.patch ||
+				"caseSearchConfig" in mut.patch ||
 				mut.caseSearchConfigPatch?.formsReadSearch !== undefined ||
 				"formsFromMenu" in mut.patch ||
 				"caseListConfig" in mut.patch
 			)
 				watchSelections(mut.uuid);
-			else if (
-				"caseSearchConfig" in mut.patch ||
-				mut.caseSearchConfigOperation ||
-				mut.caseSearchConfigPatch
-			)
+			else if (mut.caseSearchConfigOperation || mut.caseSearchConfigPatch)
 				watchSearch(mut.uuid, "settings");
 			break;
+		}
 		case "setCaseListMeta":
 			if ("additionalCaseTypes" in mut.patch || "selection" in mut.patch)
 				watchSelections(mut.uuid);

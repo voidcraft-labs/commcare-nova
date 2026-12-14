@@ -1,7 +1,6 @@
 import {
 	advancedEntryActions,
 	advancedKindTriggers,
-	advancedLoadTags,
 	isUnplacedSessionGuard,
 	unplacedSessionGuardBlocks,
 } from "./advancedEntryDatums";
@@ -63,14 +62,13 @@ import {
 	routeContainsForm,
 } from "./listedForms";
 import { asWalkableDoc } from "./mediaRefs";
-import { menuScreenEntries, menuScreenOf } from "./menuScreens";
 import {
 	effectiveCaseSearchConfig,
 	isOwnerOnlyCaseSearchConfig,
 	moduleShowsFormsInMenuAbove,
 } from "./modules";
 import { declaresAndroid } from "./platforms";
-import { effectivePostSubmit } from "./postSubmit";
+import { caseFrames, type FrameChoice } from "./retainedCaseChoices";
 import { generatedCaseTypes } from "./saveToCaseActions";
 import { searchConditionOf } from "./searchConditions";
 import { isDeeplySettled } from "./settled";
@@ -130,7 +128,7 @@ interface Routes {
 	shared: Map<Uuid, Uuid[]>;
 	incoming: Map<Uuid, Uuid[]>;
 	waiting: Set<Uuid>;
-	previous: Map<Uuid, Uuid[]>;
+	frames: ReturnType<typeof caseFrames>;
 	additional: boolean;
 }
 const routesByDoc = new WeakMap<PersistableDoc, Routes>();
@@ -144,7 +142,7 @@ function entryRoutes(doc: PersistableDoc): Routes {
 		shared: new Map(),
 		incoming: new Map(),
 		waiting: new Set(),
-		previous: new Map(),
+		frames: caseFrames(doc),
 		additional: Object.values(doc.modules).some(
 			(m) => m.caseListConfig?.additionalCaseTypes?.length,
 		),
@@ -169,29 +167,11 @@ function entryRoutes(doc: PersistableDoc): Routes {
 			if (index + 1 < links.length) routes.waiting.add(id);
 		}
 	}
-	// Previous can retain the submitted case, even for a sibling with
-	// a different selection UUID. The frame keys below decide how much
-	// of the choice sequence survives the return.
-	if (android && (canChange || routes.incoming.size)) {
-		for (const entry of Object.values(doc.forms)) {
-			if (
-				!(
-					entry.otherwise?.kind === "destination" &&
-					entry.otherwise.destination === "previous"
-				) &&
-				effectivePostSubmit(doc, entry.uuid) !== "previous"
-			)
-				continue;
-			const menu = firstModuleListingForm(doc.formOrder, entry.uuid);
-			if (!menu || !doc.modules[menu]) continue;
-			const siblings = menuScreenEntries(
-				doc,
-				menuScreenOf(doc, doc.modules[menu].uuid),
-			).flatMap((row) => (row.kind === "form" ? [row.formUuid] : []));
-			routes.previous.set(entry.uuid, siblings);
-			for (const id of siblings) add(routes.incoming, id, entry.uuid);
-		}
-	}
+	if (android)
+		routes.frames.indexReturns(
+			canChange || routes.incoming.size > 0,
+			(target, source) => add(routes.incoming, target, source),
+		);
 	if (isDeeplySettled(doc)) routesByDoc.set(doc, routes);
 	return routes;
 }
@@ -202,7 +182,7 @@ export function hasAndroidCarry(doc: PersistableDoc, entry: Uuid) {
 	const routes = entryRoutes(doc);
 	return (
 		routes.waiting.has(entry) ||
-		routes.previous.has(entry) ||
+		routes.frames.canReturn(entry) ||
 		hasAutomaticCarry(form) ||
 		(form.formLinks !== undefined && destinations(form).length > 1)
 	);
@@ -256,7 +236,14 @@ export function caseLinkEntriesOf(doc: PersistableDoc, form: Uuid) {
 export function hasCarryingEntry(doc: PersistableDoc, form: Uuid) {
 	return (
 		declaresAndroid(doc) &&
-		caseLinkEntriesOf(doc, form).some((id) => hasAndroidCarry(doc, id))
+		caseLinkEntriesOf(doc, form).some(
+			(id) =>
+				hasAutomaticCarry(doc.forms[id]) ||
+				(hasAndroidCarry(doc, id) &&
+					doc.forms[form].caseOperations?.some(
+						(op) => op.action !== "own" || op.placement || op.links?.length,
+					)),
+		)
 	);
 }
 
@@ -369,56 +356,8 @@ function frameAllocations(
 	];
 }
 
-interface FrameChoice {
-	readonly uuid: Uuid;
-	readonly key: string;
-	readonly caseType: string;
-	readonly list?: Uuid;
-}
-
 function frameId(choice: FrameChoice): FrameId {
 	return choice.list === undefined ? choice.uuid : `selection:${choice.uuid}`;
-}
-
-function frameChoices(doc: PersistableDoc, entry: Uuid): FrameChoice[] {
-	const owner = firstModuleListingForm(doc.formOrder, entry);
-	const menu = owner === undefined ? undefined : doc.modules[owner];
-	if (!menu) return [];
-	const source = frameDoc(doc);
-	const selections = entrySelections(
-		source,
-		{
-			kind: "form",
-			module: menu.uuid,
-			form: entry,
-		},
-		(form, owner) =>
-			advancedKindTriggers(source, owner).length > 0
-				? advancedLoadTags(source, form)
-				: undefined,
-	);
-	// The list for an earlier choice can be missing during an edit.
-	// Match authored choices by identity and implicit ones by their menu.
-	const keys = new Map<Uuid, string>();
-	for (const { module, refs, key } of selections) {
-		const choice = refs.find((ref) => ref.kind === "form-selection");
-		keys.set(choice?.selection ?? module, key);
-	}
-	return orderCaseSelections(doc, entry).flatMap((choice) => {
-		// A calculated load has a declared type in the form but supplies
-		// no type to the link matcher, on either side of a link.
-		if (choice.source.kind !== "choose") return [];
-		const key = keys.get(choice.uuid) ?? keys.get(choice.source.module);
-		if (key === undefined) return [];
-		return [
-			{
-				uuid: choice.uuid,
-				caseType: choice.caseType,
-				key,
-				list: choice.source.module,
-			},
-		];
-	});
 }
 
 type Carried = ReadonlyMap<Uuid, ReadonlySet<string>>;
@@ -433,7 +372,9 @@ export interface UnboundCaseConditions {
 }
 
 interface Handoff {
+	opening?: boolean;
 	from?: FrameId;
+	literal?: string;
 	guard?: string;
 	target: Uuid;
 	choice: Uuid;
@@ -454,6 +395,7 @@ function handoffs(
 	entry: Uuid,
 	choices: FrameChoice[],
 	allocations: readonly Allocation[],
+	frames: Routes["frames"],
 ) {
 	const links: Handoff[] = [];
 	const earlier: { binding: Handoff; conditional: boolean }[] = [];
@@ -467,12 +409,19 @@ function handoffs(
 		const target = dest.type === "form" ? dest.formUuid : entry;
 		let unused = choices;
 		const supplied: Handoff[] = [];
-		for (const choice of frameChoices(doc, target)) {
+		for (const choice of frames.choices(target)) {
 			let from: FrameId | undefined;
+			let literal: string | undefined;
 			if (link.datums) {
 				const assignment = link.datums.find((d) => namesChoice(d.name, choice));
 				if (!assignment) continue;
 				const value = copiedIdExpression(assignment.xpath);
+				if (
+					value?.kind === "term" &&
+					value.term.kind === "literal" &&
+					typeof value.term.value === "string"
+				)
+					literal = value.term.value;
 				if (value?.kind === "term" && value.term.kind === "session-datum") {
 					const ref = value.term.datum;
 					if (ref.kind === "form-selection" || ref.kind === "selected-case") {
@@ -491,6 +440,12 @@ function handoffs(
 			const via = earlier.flatMap(({ binding, conditional }) => {
 				if (link.otherwise && conditional) return [];
 				if (
+					literal !== undefined &&
+					binding.literal !== undefined &&
+					literal !== binding.literal
+				)
+					return [];
+				if (
 					from !== undefined &&
 					binding.from !== undefined &&
 					from !== binding.from
@@ -502,6 +457,7 @@ function handoffs(
 			});
 			const binding = {
 				from,
+				literal,
 				target,
 				choice: choice.uuid,
 				guard: link.datums ? choice.caseType : undefined,
@@ -514,33 +470,8 @@ function handoffs(
 			earlier.push({ binding, conditional: link.conditional });
 	}
 
-	// Previous drops the last step. When that step is the form command,
-	// all the forms on the screen share the preceding cases. Otherwise
-	// the worker is still in this form, choosing its last case again.
-	const siblings = entryRoutes(doc).previous.get(entry);
-	const selected = choices.filter((choice) => choice.list !== undefined);
-	if (siblings?.length && selected.length) {
-		const rows = siblings.map((target) => ({
-			target,
-			other: frameChoices(doc, target),
-		}));
-		if (
-			rows.every(({ other }) =>
-				selected.every((choice, i) => other[i]?.key === choice.key),
-			)
-		) {
-			for (const { target, other } of rows)
-				for (const [i, choice] of selected.entries())
-					links.push({ from: frameId(choice), target, choice: other[i].uuid });
-		} else {
-			for (const choice of selected.slice(0, -1))
-				links.push({
-					from: frameId(choice),
-					target: entry,
-					choice: choice.uuid,
-				});
-		}
-	}
+	for (const { source, target, choice, opening } of frames.kept(entry))
+		links.push({ from: frameId(source), target, choice, opening });
 	return links;
 }
 
@@ -550,6 +481,7 @@ function automaticSource(
 	doc: PersistableDoc,
 	entry: Uuid,
 	unbound?: UnboundCaseConditions,
+	routes = entryRoutes(doc),
 ) {
 	const form = doc.forms[entry];
 	if (!form || !declaresAndroid(doc)) return;
@@ -560,14 +492,14 @@ function automaticSource(
 	const allocations = frameAllocations(doc, entry, operations);
 	// Automatic matching consumes selections before newly allocated IDs,
 	// in entry order and under their original declared types.
-	const choices = frameChoices(doc, entry);
+	const choices = [...routes.frames.choices(entry)];
 	for (const { operationUuid, caseType, index } of allocations)
 		choices.push({
 			uuid: operationUuid,
 			caseType,
 			key: allocatedCaseKey(caseType, index),
 		});
-	if (!choices.length) return;
+	if (!choices.length && !form.formLinks?.length) return;
 	const owner = firstModuleListingForm(doc.formOrder, content);
 	const additional = additionalTypes(doc, entry);
 	let order: Order | undefined;
@@ -600,7 +532,7 @@ function automaticSource(
 		return final;
 	};
 	return {
-		targets: handoffs(doc, entry, choices, allocations),
+		targets: handoffs(doc, entry, choices, allocations, routes.frames),
 		choices,
 		after,
 	};
@@ -679,7 +611,7 @@ function carriedTypes(
 	for (const target of entries) {
 		for (const source of new Set(routes.incoming.get(target))) {
 			const carry =
-				sources.get(source) ?? automaticSource(doc, source, unbound);
+				sources.get(source) ?? automaticSource(doc, source, unbound, routes);
 			if (!carry) continue;
 			sources.set(source, carry);
 			const bindings = carry.targets.filter((link) => link.target === target);
@@ -697,15 +629,30 @@ function carriedTypes(
 		const carry = sources.get(source);
 		if (!carry) continue;
 		const final = carry.after(incoming.get(source) ?? new Map());
-		for (const { from, target, choice, guard, earlier } of outgoing.get(
-			source,
-		) ?? []) {
+		for (const {
+			from,
+			target,
+			choice,
+			guard,
+			earlier,
+			opening,
+		} of outgoing.get(source) ?? []) {
+			const root = opening
+				? carry.choices.find((row) => frameId(row) === from)
+				: undefined;
 			const delivered = new Set(
-				guard ? [guard] : from === undefined ? [] : final.get(from),
+				root?.list
+					? [root.caseType, ...additionalTypes(doc, source)(root.list)]
+					: guard
+						? [guard]
+						: from === undefined
+							? []
+							: final.get(from),
 			);
 			for (const step of earlier ?? []) {
 				const via =
-					sources.get(step.entry) ?? automaticSource(doc, step.entry, unbound);
+					sources.get(step.entry) ??
+					automaticSource(doc, step.entry, unbound, routes);
 				if (!via) continue;
 				sources.set(step.entry, via);
 				// A queued form may be skipped. If it runs, its other

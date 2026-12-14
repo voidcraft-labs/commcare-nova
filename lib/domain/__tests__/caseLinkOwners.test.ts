@@ -351,6 +351,36 @@ it.each(["automatic", "explicit"] as const)(
 	},
 );
 
+it.each([
+	{ finishId: "visit-1", reviewed: [referral] },
+	{ finishId: "visit-2", reviewed: [] },
+])(
+	"tracks the IDs a survey queues explicitly for Review (visit-1) and Finish ($finishId)",
+	({ finishId, reviewed }) => {
+		const { doc, start, review, finish } = queuedVisit("explicit", "text");
+		const menu = doc.modules[doc.moduleOrder[0]];
+		delete menu.caseType;
+		delete menu.caseListConfig;
+		start.type = "survey";
+		delete start.caseOperations;
+		for (const [destination, id] of [
+			[review, "visit-1"],
+			[finish, finishId],
+		] as const) {
+			destination.link.datums = [
+				{
+					name: { kind: "selected-case", module: destination.moduleUuid },
+					xpath: term(literal(id)),
+				},
+			];
+		}
+		assertAdmittedDoc(doc);
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("visit", "referral")).toEqual([referral]);
+		expect(graph.edges("reviewed", "referral")).toEqual(reviewed);
+	},
+);
+
 it.each(["Web Apps", "Finish first", "Review disabled", "direct link"])(
 	"keeps the referral off reviewed cases when Review cannot change the queued visit (%s)",
 	(route) => {
@@ -1638,6 +1668,9 @@ it("follows a raw opening ID across a type change and between repeat rows", () =
 	};
 	connect.target = { kind: "session" };
 	form.caseOperations = [connect, convert];
+	// Previous can open this same form again with the converted ID.
+	check(true, true);
+	form.postSubmit = "app_home";
 	check(true, false);
 	repeatReviews(doc, last.formUuid);
 	check(true, true);

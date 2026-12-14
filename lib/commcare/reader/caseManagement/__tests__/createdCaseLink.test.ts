@@ -447,6 +447,36 @@ it("ignores an overwritten starting ID and an ID used only in a test", () => {
 	expect(appCaseRelationCatalog(doc).edges("reviewed", "referral")).toEqual([]);
 });
 
+it("keeps the starting ID that a root create captures before the Hidden Value recalculates", () => {
+	const doc = episodeDoc(0);
+	addFixtureField(doc, SOURCE, {
+		...copiedId,
+		default_value: allocated,
+		calculate: term(formField(NAME)),
+	});
+	const form = doc.forms[SOURCE];
+	const create = form.caseOperations?.find((op) => op.uuid === REVIEW);
+	if (create?.target?.kind !== "new") throw new Error("Expected Review.");
+	create.target.expr = term(formField(COPIED));
+	// Core runs the Hidden Value's starting answer before Review captures
+	// the ID. The worker then enters the name and the calculation changes.
+	form.caseChangeGroups = [
+		{
+			group: "nova_operations",
+			defaultPosition: "first",
+			beforeDataField: "end",
+		},
+	];
+	expect(projectedDatums(doc)).toContainEqual({
+		type: "datum",
+		id: "case_id",
+		value: sessionDataRef("case_id_new_episode_0"),
+	});
+	expect(appCaseRelationCatalog(doc).edges("reviewed", "referral")).toEqual([
+		referral,
+	]);
+});
+
 it("leaves the referral off the reviewed case when the link carries its earlier sibling", () => {
 	const graph = appCaseRelationCatalog(linkedEpisodes(1));
 	expect(graph.edges("episode", "referral")).toEqual([referral]);

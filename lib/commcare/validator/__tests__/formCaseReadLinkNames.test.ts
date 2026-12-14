@@ -968,6 +968,112 @@ describe("the case Android keeps on Previous", () => {
 		expectDateConflict(changed, inspect, "inspect");
 	});
 
+	it.each(["a parent survey", "a calculated load before Inspect's visit"])(
+		"reopens Finish's picker when %s breaks the shared prefix",
+		(reason) => {
+			const doc = visits("shared tag", "date");
+			const [start] = doc.moduleOrder;
+			const nested = reason === "a parent survey";
+			if (nested) {
+				// Previous compares Completion's forms with Start's forms too.
+				doc.modules[completion].parentModuleUuid = start;
+				const survey = testUuid("survey");
+				doc.forms[survey] = {
+					uuid: survey,
+					name: "Survey",
+					id: "survey",
+					type: "survey",
+				};
+				doc.formOrder[start].unshift(survey);
+				addFixtureField(doc, survey, {
+					uuid: U("memo"),
+					id: "memo",
+					kind: "text",
+					label: proseText("Memo"),
+				});
+			} else {
+				doc.forms[inspect].caseSelections?.unshift({
+					uuid: testUuid("district-choice"),
+					name: "District",
+					tag: "district",
+					caseType: "district",
+					source: { kind: "expression", value: term(literal("district-1")) },
+				});
+			}
+			expect(codes(doc)).toEqual([]);
+			const ctx = formLinkProjectionContext(doc);
+			for (const form of [finish, inspect])
+				expect(selectedCaseDatumId(doc, ctx, completion, form)).toBe(
+					"case_id_visit",
+				);
+			expect(previousFrameChildren(doc, ctx, completion, finish)).toEqual([
+				...(nested ? [{ type: "command", id: "m0" }] : []),
+				{ type: "command", id: "m1" },
+				{ type: "command", id: "m1-f0" },
+			]);
+			const graph = appCaseRelationCatalog(doc);
+			expect(graph.edges("visit", "district")).toEqual([district]);
+			expect(graph.edges("clinic", "district")).toEqual([]);
+		},
+	);
+
+	function firstMenuVisits(route: "Previous" | "Back", note: "text" | "date") {
+		const doc = visits("home", note);
+		// Begin opens a clinic on Home. Inspect stays inside a separate
+		// visit menu. Both request the same scalar on their Basic lists.
+		const start = doc.modules[doc.moduleOrder[0]];
+		start.caseType = "clinic";
+		start.formsInMenuAbove = true;
+		delete start.caseListConfig?.additionalCaseTypes;
+		delete doc.modules[completion].autoSelectSingle;
+		for (const uuid of [finish, inspect]) delete doc.forms[uuid].caseSelections;
+		if (route === "Previous") {
+			delete doc.forms[begin].formLinks;
+			doc.forms[begin].postSubmit = "previous";
+		} else {
+			// No form returns to Previous. Back out of the linked form
+			// and the clinic selected before its command is still on Home.
+			doc.forms[begin].formLinks = [
+				{ uuid: testUuid("again"), target: { type: "this-form" } },
+			];
+		}
+		return doc;
+	}
+
+	it.each(["Previous", "Back"] as const)(
+		"checks a clinic retained on Home by %s when Inspect opens in another menu",
+		(route) => {
+			const doc = firstMenuVisits(route, "text");
+			expect(codes(doc)).toEqual([]);
+			const ctx = formLinkProjectionContext(doc);
+			const frame =
+				route === "Previous"
+					? previousFrameChildren(doc, ctx, doc.moduleOrder[0], begin)
+					: projectAfterSubmit(doc, ctx, begin)?.links[0].children;
+			expect(frame).toEqual([
+				{ type: "datum", id: "case_id", value: sessionDataRef("case_id") },
+				...(route === "Back" ? [{ type: "command", id: "m0-f0" }] : []),
+			]);
+			expect(selectedCaseDatumId(doc, ctx, completion, inspect)).toBe(
+				"case_id",
+			);
+			for (const catalog of [
+				appCaseRelationCatalog(doc),
+				new CaseRelationCatalog(catalogAsRead(doc)),
+			]) {
+				expect(catalog.edges("visit", "district")).toEqual([district]);
+				expect(catalog.edges("clinic", "district")).toEqual([district]);
+			}
+			expectDateConflict(firstMenuVisits(route, "date"), inspect, "inspect");
+			const web = firstMenuVisits(route, "date");
+			web.appSettings.runsOnlyOn = "web-apps";
+			expect(codes(web)).toEqual([]);
+			expect(appCaseRelationCatalog(web).edges("clinic", "district")).toEqual(
+				[],
+			);
+		},
+	);
+
 	it("checks Finish's first write when Previous can reopen Finish after its own type change", () => {
 		for (const destination of ["app_home", "previous"] as const) {
 			const doc = visits("retyped");

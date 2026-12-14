@@ -2253,18 +2253,17 @@ describe("incremental maintenance", () => {
 		return form;
 	}
 
-	// Start queues both forms with the same member ID. Review has no
-	// outgoing link and can turn the member into a village before Finish.
+	// Review already offers members and villages. The explicit assignment
+	// queues Finish only for a member ID. Review can change that member to
+	// a village while the range of types Review submits stays the same.
 	function queueMember(doc: BlueprintDoc) {
 		const start = addMemberVisit(doc, chosen.households, "Start");
 		const review = doc.forms[chosen.householdForm];
 		const finish = doc.forms[chosen.memberForm];
-		const list = doc.modules[chosen.households].caseListConfig;
 		const convert = review.caseOperations?.find((op) => op.id === "convert");
 		const link = review.formLinks?.[0];
-		if (!list || convert?.action !== "update" || !link)
-			throw new Error("Expected the member list, type change and destination.");
-		delete list.additionalCaseTypes;
+		if (convert?.action !== "update" || !link)
+			throw new Error("Expected the member type change and destination.");
 		convert.retype = "village";
 		delete review.formLinks;
 		review.postSubmit = "app_home";
