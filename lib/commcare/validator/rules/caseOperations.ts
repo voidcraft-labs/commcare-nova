@@ -617,7 +617,12 @@ export function validateCaseOperations(
 		operations,
 		placements,
 	);
-	const writeTargets = savedWriteTargets(ctx, placed, placements, targetOrder);
+	const { targets, comparisons } = savedWriteTargets(
+		ctx,
+		placed,
+		placements,
+		targetOrder,
+	);
 	for (const violation of targetOrder.violations) {
 		const operation = operations.find(
 			(candidate) => candidate.uuid === violation.operationUuid,
@@ -720,14 +725,17 @@ export function validateCaseOperations(
 		}
 		seenIds.add(operation.id);
 		validateOperation(ctx, operation, priorCreates, errors);
-		const writtenTypes = typesWrittenBy(
-			operation,
-			writeTargets.get(operation.uuid),
-		);
+		const writtenTypes = typesWrittenBy(operation, targets.get(operation.uuid));
 		if (
 			writtenTypes !== undefined &&
 			writtenTypes.size > 1 &&
-			!writesFitCaseTypes(ctx, operation, writtenTypes, undefined, true)
+			!writesFitCaseTypes(
+				ctx,
+				comparisons.get(operation.uuid) ?? operation,
+				writtenTypes,
+				undefined,
+				true,
+			)
 		)
 			errors.push(
 				opError(
@@ -2965,15 +2973,19 @@ function savedWriteTargets(
 	operations: readonly CaseOperation[],
 	placements: ReturnType<typeof planPlacements>["placements"],
 	order: ReturnType<typeof analyzeCaseOperationTargetOrder>,
-): ReadonlyMap<Uuid, ReadonlySet<string>> {
+): {
+	targets: ReadonlyMap<Uuid, ReadonlySet<string>>;
+	comparisons: ReadonlyMap<Uuid, CaseOperation>;
+} {
+	const comparisons = new Map<Uuid, CaseOperation>();
 	if (!savedWriteTypesDependOnLayout(ctx.doc, ctx.formUuid, operations))
-		return order.directTargetTypes;
+		return { targets: order.directTargetTypes, comparisons };
 	// A plain answer can use a Case Management load before or after
 	// publish. It writes the same carried ID as a Save to Case block.
 	const saved = operations.filter(
 		(op) => op.writes?.length && placements.has(op.uuid),
 	);
-	if (!saved.length) return order.directTargetTypes;
+	if (!saved.length) return { targets: order.directTargetTypes, comparisons };
 	const targets = new Map<Uuid, ReadonlySet<string>>(order.directTargetTypes);
 	const entries = caseLinkEntriesOf(ctx.doc, ctx.formUuid);
 	for (const entry of entries) {
@@ -3054,10 +3066,10 @@ function savedWriteTargets(
 			);
 		}
 	}
-	// Previous can hand back a record from a shared entry. For a direct
-	// answer, each entry already checks the same question against its own
-	// destination. Only discount the whole set when it adds no destination.
-	// A typed lookup, unlike a direct ID, still names the original type.
+	// Previous can hand back a record from a shared entry. Each entry
+	// already checks the direct answers against its own destination.
+	// Unless a new type can arrive, only the other writes still need
+	// agreement across entries. Keep all targets for the ordering checks.
 	if (entries.length > 1) {
 		for (const operation of saved) {
 			const reached = targets.get(operation.uuid);
@@ -3068,25 +3080,27 @@ function savedWriteTargets(
 				operation.action === "create" ||
 				operation.retype ||
 				operation.retypeExpression ||
-				operation.writes?.some(
-					({ value, via }) =>
-						via ||
-						caseWriteValueField(
-							caseWriteCalendarDayRead(ctx.doc, value) ?? value,
-						)?.link !== false,
-				)
+				!operation.writes
 			)
 				continue;
+			// A typed lookup, unlike a direct ID, still names the original type.
 			const destinations = new Set(
 				entries.map((entry) =>
 					entryOperationCaseType(ctx.doc, entry, operation),
 				),
 			);
-			if ([...reached].every((type) => destinations.has(type)))
-				targets.delete(operation.uuid);
+			if (![...reached].every((type) => destinations.has(type))) continue;
+			const writes = operation.writes.filter(
+				({ value, via }) =>
+					via ||
+					caseWriteValueField(caseWriteCalendarDayRead(ctx.doc, value) ?? value)
+						?.link !== false,
+			);
+			if (writes.length !== operation.writes.length)
+				comparisons.set(operation.uuid, { ...operation, writes });
 		}
 	}
-	return targets;
+	return { targets, comparisons };
 }
 
 /** The types `operation`'s writes may reach, given the types its case may
@@ -3211,7 +3225,12 @@ export function changesHeldAcrossUnlikeDeclarations(
 		operations,
 		placements,
 	);
-	const writeTargets = savedWriteTargets(ctx, placed, placements, order);
+	const { targets, comparisons } = savedWriteTargets(
+		ctx,
+		placed,
+		placements,
+		order,
+	);
 	// Android can pass a case whose type no block in this form names.
 	// If only this write uses the property there, the export gives the
 	// reader no declaration. Consult the previous one only for that type.
@@ -3278,7 +3297,7 @@ export function changesHeldAcrossUnlikeDeclarations(
 		});
 	for (const operation of operations) {
 		const direct = order.directTargetTypes.get(operation.uuid);
-		const saved = writeTargets.get(operation.uuid);
+		const saved = targets.get(operation.uuid);
 		// A skipped conversion can add a destination. Keep the write's own
 		// declaration where that type has none, and leave incompatible
 		// destinations to the ordinary target-type finding.
@@ -3289,10 +3308,11 @@ export function changesHeldAcrossUnlikeDeclarations(
 				direct ?? new Set(declared ? [declared] : []),
 			);
 			const reached = typesWrittenBy(operation, saved);
+			const compare = comparisons.get(operation.uuid) ?? operation;
 			if (
 				reached &&
-				declaredUnlike(operation.writes, reached, prior) &&
-				writesFitCaseTypes(ctx, operation, reached, undefined, true)
+				declaredUnlike(compare.writes, reached, prior) &&
+				writesFitCaseTypes(ctx, compare, reached, undefined, true)
 			)
 				found.add(operation.uuid);
 		}
