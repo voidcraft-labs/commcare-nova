@@ -23,6 +23,7 @@ import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
 	type CaseListConfig,
+	caseListRegistrationReturnOf,
 	caseSelectionCanFlowBetweenModules,
 	caseSelectionMaximum,
 	creationLaunchSchema,
@@ -87,6 +88,7 @@ import type {
 	ParentCaseSelection,
 } from "./caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
+import { previewRegisterAction } from "./caseListRegisterAction";
 import { deviceReceiptRangeSchema } from "./deviceJournal";
 import { readRetainedEndpointCaseFixture } from "./endpointCaseFixture";
 import {
@@ -199,6 +201,7 @@ const requestSchema = z.strictObject({
 	bound: z.array(z.string().min(1)).optional(),
 	recordSelection: sealedPreviewSelectionSchema.optional(),
 	firstMenuSupplier: uuidSchema.optional(),
+	registrationHost: uuidSchema.optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
 	androidLookup: z.array(lookupChoiceSchema).optional(),
@@ -398,6 +401,29 @@ async function readOpening(
 			canonicalJsonDigest(toPersistableDoc(doc)) !== args.blueprintDigest
 		)
 			return reopen;
+		if (args.registrationHost) {
+			const launch = previewRegisterAction(
+				doc,
+				args.registrationHost,
+				context.device.platform,
+			);
+			const destination = caseListRegistrationReturnOf(
+				doc,
+				args.registrationHost,
+			);
+			if (
+				args.previous ||
+				args.androidEntryPoint ||
+				args.entrySupplies ||
+				platformRules.automaticChoiceRewind !== "keep-result" ||
+				launch?.arm !== "always" ||
+				launch.formUuid !== args.form ||
+				launch.formModuleUuid !== args.module ||
+				!destination ||
+				destination.kind === "own"
+			)
+				return reopen;
+		}
 		const audience: FormOpeningAudience = {
 			app: args.app,
 			project: context.scope.projectId,
@@ -1907,6 +1933,7 @@ async function readOpening(
 				startedAt: prior.startedAt ?? new Date().toISOString(),
 			}),
 			...(args.recordSelection && { recordSelection: args.recordSelection }),
+			...(args.registrationHost && { registrationHost: args.registrationHost }),
 			...(args.firstMenuSupplier && {
 				firstMenuSupplier: args.firstMenuSupplier,
 			}),

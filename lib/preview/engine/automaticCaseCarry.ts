@@ -40,8 +40,13 @@ import {
 import { formRouteUuids } from "@/lib/domain/listedForms";
 import { moduleParent } from "@/lib/domain/moduleHierarchy";
 import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
+import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import { previewPlatformRules } from "../platform";
+import {
+	caseListActionReturns,
+	selectionsAfterRegistrationReturn,
+} from "./caseListRegisterAction";
 import type { DeviceReceiptRange } from "./deviceJournal";
 import {
 	builtInFrame,
@@ -276,6 +281,89 @@ function retainedMenuCase(
 	if (visible) return { bound, parents: held, choices: visible.choices };
 }
 
+/** A list button can open an ordinary registration. Only that launch
+ * installs a return to the new case. Project it from the signed host
+ * and the creation IDs this entry actually submitted. */
+function registeredMenuCase(
+	doc: BlueprintDoc,
+	ctx: FormLinkProjectionContext,
+	audience: FormOpeningAudience,
+	data: PreviousTaskMenuData,
+	source: Uuid,
+	menu: Uuid,
+	host: Uuid,
+	ids: SubmittedIds,
+) {
+	const created = (id: string, type: string) => {
+		const value = ids.get(id)?.value;
+		const row =
+			value &&
+			data.caseDatabase.rows.find(
+				(item) => item.case_id === value && item.case_type === type,
+			);
+		return row ? { caseId: row.case_id, caseName: row.case_name } : undefined;
+	};
+	const result = caseListActionReturns(
+		doc,
+		source,
+		{ hostModuleUuid: host },
+		(id, type) => created(id, type)?.caseId,
+	).at(-1);
+	if (!result?.registeredDatumId) return;
+	const { landing, hostModuleUuid, caseType, registeredDatumId } = result;
+	const registered = created(registeredDatumId, caseType);
+	if (!registered || landing.endsOnSearchOf) return;
+	const rows = entryDatumIds(doc, ctx, menu, source);
+	const selections: Record<string, PreviewMenuCaseSelection> = {};
+	for (const step of entrySelectionDatumSources(doc, ctx, menu, source)) {
+		const caseId = ids.get(step.id)?.value;
+		if (caseId)
+			selections[step.moduleUuid] = {
+				caseType: step.caseType,
+				cases: [{ caseId }],
+			};
+	}
+	const held = selectionsAfterRegistrationReturn(
+		selections,
+		landing,
+		hostModuleUuid,
+		caseType,
+		registered,
+		selections[menu],
+		(operation, type) => {
+			const datum = rows.find(
+				(row) => row.caseCreationOperationUuid === operation,
+			);
+			return datum && created(datum.id, type);
+		},
+	);
+	const own = ownFormChoice(doc, audience.form);
+	const kept = held[audience.module];
+	if (
+		own?.source.kind !== "choose" ||
+		!kept ||
+		kept.cases.length !== 1 ||
+		kept.firstMenuSupplier !== data.firstMenuSupplier
+	)
+		return;
+	const bound = kept.cases[0].caseId;
+	const visible = menuChoiceCarry(
+		doc,
+		audience.module,
+		audience.form,
+		own.uuid,
+		bound,
+		data,
+		true,
+	);
+	if (!visible) return;
+	const parents = new Map<Uuid, string>();
+	for (const [module, row] of Object.entries(held))
+		if (row.cases.length === 1)
+			parents.set(module as Uuid, row.cases[0].caseId);
+	return { bound, parents, choices: visible.choices };
+}
+
 /** A device patch can include many records. Check the tip of this worker's
  * journal before interpreting its submitted IDs through the committed link. */
 export async function verifiedAutomaticCaseCarry(
@@ -322,6 +410,7 @@ export async function verifiedAutomaticCaseCarry(
 			),
 			sql<boolean>`result->'recordSelection' is null`.as("scalar"),
 			sql<Uuid | null>`result->>'openingModuleUuid'`.as("openingMenu"),
+			sql<Uuid | null>`result->>'registrationHost'`.as("registrationHost"),
 			sql<[Uuid, string][] | null>`result->'suppliedCaseIds'`.as(
 				"suppliedCaseIds",
 			),
@@ -423,7 +512,12 @@ export async function verifiedAutomaticCaseCarry(
 		canQueueLinks(doc) &&
 		range.first !== range.last
 			? await pendingFormLink(doc, backwards(tip), (row) => {
-					if (!current(row) || row.entry_key === audience.entry) return;
+					if (
+						!current(row) ||
+						row.entry_key === audience.entry ||
+						row.registrationHost
+					)
+						return;
 					const source = doc.forms[row.form_uuid];
 					const routeMenuUuid = ownerOf(row);
 					if (!source || !routeMenuUuid) return;
@@ -589,6 +683,17 @@ export async function verifiedAutomaticCaseCarry(
 			return restart;
 	}
 	const { primary, ids, allocated } = supplied(receipt, menu);
+	if (receipt.registrationHost && previousMenu && implicit)
+		return registeredMenuCase(
+			doc,
+			ctx,
+			audience,
+			previousMenu,
+			source.uuid,
+			menu,
+			receipt.registrationHost,
+			ids,
+		);
 	const menuCarry = (destination: Parameters<typeof builtInFrame>[1]) => {
 		if (!keepsResult || !implicit || !previousMenu) return;
 		const children = builtInFrame(

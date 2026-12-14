@@ -2763,7 +2763,6 @@ function ReadyFormScreen({
 					doc,
 					route,
 					linkedChild ? [linkedCase.caseId] : resultCaseIds,
-					submitted.entrySession?.reachedCaseIds,
 					platformRules,
 				);
 			// Only the first arrival replays the frame. A signed opening keeps

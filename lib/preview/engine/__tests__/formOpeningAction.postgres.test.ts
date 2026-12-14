@@ -136,6 +136,10 @@ import {
 } from "../caseDataBindingClient";
 import type { SubmissionAnswerEntry } from "../caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
+import {
+	caseListActionReturns,
+	registeredCaseOnDevice,
+} from "../caseListRegisterAction";
 import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import {
@@ -9489,6 +9493,16 @@ it.each(["android", "web-apps"] as const)(
 		const [supplier, visits] = doc.moduleOrder;
 		doc.modules[supplier].formsInMenuAbove = true;
 		doc.modules[visits].formsInMenuAbove = true;
+		const listing = testUuid("visits-shortcut");
+		doc.modules[listing] = {
+			uuid: listing,
+			id: "visit_shortcut",
+			name: "Visit shortcut",
+			formsFromMenu: { menuUuid: visits },
+			caseListConfig: caseListConfig([{ field: "case_name", header: "Name" }]),
+		};
+		doc.moduleOrder.push(listing);
+		doc.formOrder[listing] = [];
 		const [close] = doc.formOrder[supplier];
 		const [followup] = doc.formOrder[visits];
 		const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
@@ -9505,7 +9519,7 @@ it.each(["android", "web-apps"] as const)(
 					moduleUuid: supplier,
 					cardinality: "one",
 					source: "form-records",
-					alsoSupplies: [visits],
+					alsoSupplies: [visits, listing],
 				},
 			],
 		});
@@ -9599,14 +9613,34 @@ it.each(["android", "web-apps"] as const)(
 		expect(await resume(bound, { generation: v7(), last })).toMatchObject({
 			kind: "reopen",
 		});
-		expect(await resume(bound)).toMatchObject({
+		const expected = {
 			kind: "opening",
 			projection: {
 				complete: true,
 				firstMenuSupplier: supplier,
 				primaryCaseIds: ["selected"],
 			},
-		});
+		};
+		expect(await resume(bound)).toMatchObject(expected);
+		// The shortcut lists the same form using its own case list.
+		const listed = previewMenuCaseContext(
+			{ ...committed, caseTypes: committed.caseTypes ?? [] },
+			listing,
+			task.selections,
+		).selectedCase;
+		if (!listed) throw new Error("The shortcut lost the Home selection.");
+		expect(
+			await readFormOpeningAction(
+				{
+					...next,
+					module: listing,
+					entry: v7(),
+					firstMenuSupplier: listed.firstMenuSupplier,
+					bound: listed.cases.map(({ caseId }) => caseId),
+				},
+				device,
+			),
+		).toMatchObject(expected);
 	},
 );
 
@@ -9813,6 +9847,165 @@ it.each([
 		);
 	},
 );
+
+it("keeps the Android Register return after closing a patient only on the list that opened the form", async () => {
+	const app = "signed-register-return";
+	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+	const doc = buildDoc({
+		appId: app,
+		caseTypes: [{ name: "patient", properties: [] }],
+		modules: [
+			{
+				name: "Intake",
+				caseType: "patient",
+				caseListConfig: list(),
+				forms: [
+					{
+						name: "Register patient",
+						type: "registration",
+						closeCondition: matchAll(),
+						postSubmit: "app_home",
+						fields: [
+							{
+								kind: "text",
+								id: "patient_name",
+								label: "Name",
+								caseWrite: { caseType: "patient", property: "case_name" },
+							},
+						],
+					},
+				],
+			},
+			...["Visits", "Reviews"].map((name) => ({
+				name,
+				caseType: "patient",
+				caseListConfig: list(),
+				forms: [
+					{
+						name: "Follow up",
+						type: "followup" as const,
+						fields: [
+							{
+								kind: "text" as const,
+								id: "patient_name",
+								label: "Patient",
+								default_value: "#patient/case_name",
+							},
+						],
+					},
+				],
+			})),
+		],
+	});
+	const [intake, visits, reviews] = doc.moduleOrder;
+	const [form] = doc.formOrder[intake];
+	const [fieldUuid] = doc.fieldOrder[form];
+	for (const host of [visits, reviews])
+		doc.modules[host].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: form,
+			afterSubmit: "new-case",
+		};
+	const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
+	const { device, committed } = await seedSignedApp(app, doc, androidDevice());
+	const run = v7();
+	const generation = v7();
+	const blueprintDigest = await blueprintRevisionDigest(committed);
+	const request = { app, run, blueprintDigest };
+	const register = async (registrationHost?: Uuid, previous?: string) => {
+		const entry = v7();
+		const opened = await readFormOpeningAction(
+			{
+				...request,
+				module: intake,
+				form,
+				entry,
+				registrationHost,
+				...(previous && { receiptRange: { generation, last: previous } }),
+			},
+			device,
+		);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		expect(opened.projection.registrationHost).toBe(registrationHost);
+		const saved = await submitFormAction(
+			{
+				kind: "registration",
+				formUuid: form,
+				entryKey: entry,
+				formOpening: { module: intake, run, evidence: opened.evidence },
+				attachmentRefs: [],
+				operationAnswers: {
+					root: [{ fieldUuid, value: registrationHost ? "Ada" : "Ben" }],
+					repeats: [],
+				},
+			},
+			app,
+			blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+			undefined,
+			generation,
+		);
+		if (saved.kind !== "registration") throw new Error(JSON.stringify(saved));
+		expect(saved.caseDatabasePatch?.rows).toContainEqual(
+			expect.objectContaining({ case_id: saved.caseId, status: "closed" }),
+		);
+		const frames = caseListActionReturns(
+			committed,
+			form,
+			registrationHost ? { hostModuleUuid: registrationHost } : undefined,
+			(id, type) =>
+				registeredCaseOnDevice(
+					saved.caseDatabasePatch,
+					opened.projection.sessionData[id],
+					type,
+				)?.caseId,
+		);
+		return { entry, caseId: saved.caseId, frames };
+	};
+	const followUp = (module: Uuid, last: string, caseId: string) =>
+		readFormOpeningAction(
+			{
+				...request,
+				module,
+				form: committed.formOrder[module][0],
+				entry: v7(),
+				bound: [caseId],
+				receiptRange: { generation, last },
+			},
+			device,
+		);
+	// The same form is available from Intake and from two Register buttons.
+	// Only the button pressed supplies a return with the newly created ID.
+	const direct = await register();
+	expect(direct.frames).toEqual([]);
+	const unavailable = { kind: "record-unavailable" };
+	expect(await followUp(visits, direct.entry, direct.caseId)).toMatchObject(
+		unavailable,
+	);
+	const { entry, caseId, frames } = await register(visits, direct.entry);
+	expect(frames).toMatchObject([
+		{
+			landing: {
+				screen: { kind: "menu", moduleUuid: visits },
+				registeredSelectionModules: [visits],
+			},
+		},
+	]);
+	expect(await followUp(reviews, entry, caseId)).toMatchObject(unavailable);
+	expect(await followUp(visits, entry, direct.caseId)).toMatchObject(
+		unavailable,
+	);
+	expect(await followUp(visits, entry, caseId)).toMatchObject({
+		kind: "opening",
+		projection: { complete: true, primaryCaseIds: [caseId] },
+	});
+});
 
 it("submits the case retained before the first command after Back on Android", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic first menu case secret");

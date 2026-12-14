@@ -860,9 +860,15 @@ function targetSelectionPlan(
 				row.refs.find((ref) => ref.kind === "form-selection")?.selection,
 			]),
 	);
-	const sourceChoice = (id: string) => {
+	const sourceChoice = (
+		id: string,
+		held: SessionDatumValue,
+		submitted: FormLinkEvaluationInput["sessionDatums"],
+	) => {
 		const from = sourceOf(id);
-		const choice = from && sourceChoices.get(from);
+		if (!from || !held.value || submitted.get(from)?.value !== held.value)
+			return {};
+		const choice = sourceChoices.get(from);
 		const primary =
 			CASE_LOADING_FORM_TYPES.has(doc.forms[formUuid].type) &&
 			ownFormChoice(doc, formUuid)?.uuid;
@@ -1007,7 +1013,7 @@ export function projectTargetCaseSelections(
 		return [
 			{
 				datumId: datum.id,
-				...sourceChoice(datum.id),
+				...sourceChoice(datum.id, held, input.sessionDatums),
 				...firstMenuRecipients(home.get(datum)),
 				...(choices.get(datum.id) && { selectionUuid: choices.get(datum.id) }),
 				moduleUuid,
@@ -1070,7 +1076,7 @@ export async function projectTargetCaseFrameAsync(
 		}
 		projected.push({
 			datumId: datum.id,
-			...plan.sourceChoice(datum.id),
+			...plan.sourceChoice(datum.id, held, input.sessionDatums),
 			...firstMenuRecipients(home.get(datum)),
 			...(choices.get(datum.id) && { selectionUuid: choices.get(datum.id) }),
 			moduleUuid,

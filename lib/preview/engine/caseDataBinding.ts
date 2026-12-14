@@ -4543,6 +4543,7 @@ async function submitFormWithinRequest(
 			run &&
 			(source.formLinks?.length ||
 				stacked ||
+				opening.registrationHost ||
 				mayReturnToPrevious(committed, source))
 				? entrySelectionDatumSources(
 						committed,
@@ -4590,6 +4591,9 @@ async function submitFormWithinRequest(
 						openingModuleUuid: binding.module,
 					}),
 				openingSelections: selections,
+				...(opening?.registrationHost && {
+					registrationHost: opening.registrationHost,
+				}),
 				...(guardIds && {
 					linkGuardTypes: (opening?.cases.rows ?? []).flatMap((row) =>
 						guardIds.has(row.case_id)

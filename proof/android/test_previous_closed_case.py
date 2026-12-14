@@ -16,10 +16,12 @@ from proof.observe.record import Blobs
 pytestmark = pytest.mark.reader("android")
 
 
-def _walk_tickets(paths, evidence, *, link_reports=False):
+def _walk_tickets(paths, evidence, *, link_reports=False, on_home=False):
     blobs, sent = Blobs(), []
     label = "pending-ticket-link" if link_reports else "previous-closed-ticket"
-    with tickets.tickets(link_reports=link_reports) as release:
+    if on_home:
+        label = "previous-closed-ticket-on-home"
+    with tickets.tickets(link_reports=link_reports, on_home=on_home) as release:
         record = nav(release, blobs, label=label, archive=observe.release_archive(release), paths=paths, sent=sent)
     worker = blobs.get_json(record["answer"])
     evidence({
@@ -35,15 +37,35 @@ def _walk_tickets(paths, evidence, *, link_reports=False):
 def test_previous_keeps_the_closed_ticket_for_inspection(hq, android_walk_evidence):
     path = ["m0", f"@case:{tickets.FIRST}", "m0-f0", "m0-f1"]
     [steps], sent = _walk_tickets([path], android_walk_evidence)
+    _check_inspection(steps, sent, menu="m0", inspect="m0-f1")
+
+
+def test_previous_on_home_keeps_the_closed_ticket_across_menus(hq, android_walk_evidence):
+    """MenuActivity.onCreateSessionSafe shows Home for a frame with no command.
+
+    A fresh launch of the second menu's form must ask for a ticket. Resetting the session when
+    Previous shows Home would repeat that choice and leave only the other ticket available.
+    """
+    fresh = ["m1-f0"]
+    through_home = ["m0-f0", f"@case:{tickets.FIRST}", "m1-f0"]
+    [direct, steps], sent = _walk_tickets([fresh, through_home], android_walk_evidence, on_home=True)
+    assert set(direct[-1]["list"]["order"]) == {tickets.FIRST, tickets.OTHER}, direct
+    assert steps[0]["chose"] == "m0-f0" and steps[0]["session"]["command"] is None, steps
+    _check_inspection(steps, sent, menu=None, inspect="m1-f0")
+
+
+def _check_inspection(steps, sent, *, menu, inspect):
     first, second = [index for index, step in enumerate(steps) if "form" in step]
     [choice] = [step["list"] for step in steps[:first] if "list" in step]
     assert choice["chose"] == tickets.FIRST, choice
     [returned] = steps[first + 1:second]
-    assert returned["screen"] == "MenuActivity" and returned["chose"] == "m0-f1", returned
+    assert returned["screen"] == "MenuActivity" and returned["chose"] == inspect, returned
+    assert returned["session"]["command"] == menu, returned
     assert returned["session"]["selectedCase"] == tickets.FIRST, returned
-    for index, command, xml in zip((first, second), ("m0-f0", "m0-f1"), sent, strict=True):
+    for index, command, xml in zip((first, second), ("m0-f0", inspect), sent, strict=True):
         opened = steps[index]
         assert opened["session"]["command"] == command and opened["form"]["loaded"], opened
+        assert opened["session"]["selectedCase"] == tickets.FIRST, opened
         saved = opened["form"]["saved"]
         assert saved["finishing"] and saved["resultCode"] == -1, saved
         note = tickets.written_note(xml, tickets.FIRST, closed=index == first)

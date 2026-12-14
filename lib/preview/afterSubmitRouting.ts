@@ -625,7 +625,6 @@ export function rechecksLinkedCase(
 	doc: BlueprintDoc,
 	target: Extract<AfterSubmitRoute, { kind: "form" }>,
 	verifiedIds: readonly string[],
-	reachedCaseIds: ReadonlyMap<Uuid, string> | undefined,
 	rules: Pick<PreviewPlatformRules, "automaticChoiceRewind">,
 ): boolean {
 	if (
@@ -645,8 +644,7 @@ export function rechecksLinkedCase(
 			(row) =>
 				row.moduleUuid === target.moduleUuid &&
 				row.caseId === caseId &&
-				row.sourceSelectionUuid !== undefined &&
-				reachedCaseIds?.get(row.sourceSelectionUuid) === caseId,
+				row.sourceSelectionUuid !== undefined,
 		)
 	)
 		return false;

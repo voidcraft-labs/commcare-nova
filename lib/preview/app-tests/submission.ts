@@ -507,7 +507,6 @@ export async function submitAppTest(
 							context.doc,
 							target,
 							created ? [linkedId] : selected,
-							reachedCaseIds,
 							context.rules,
 						);
 			return replay ? { ...frame, replayChoice: true } : frame;

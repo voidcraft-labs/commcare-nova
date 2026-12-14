@@ -7075,7 +7075,11 @@ it.each(["survey", "registration", "followup"] as const)(
 									},
 								],
 							},
-							{ name: "View household", type: "followup" },
+							{
+								name: "View household",
+								type: "followup",
+								fields: [f({ kind: "text", id: "check_note" })],
+							},
 						],
 					},
 					{
@@ -7083,7 +7087,13 @@ it.each(["survey", "registration", "followup"] as const)(
 						name: "All visits",
 						caseType: "visit",
 						caseListConfig: list(),
-						forms: [{ name: "View visit", type: "followup" }],
+						forms: [
+							{
+								name: "View visit",
+								type: "followup",
+								fields: [f({ kind: "text", id: "check_note" })],
+							},
+						],
 					},
 					{
 						uuid: eligible,
@@ -7106,7 +7116,11 @@ it.each(["survey", "registration", "followup"] as const)(
 									}),
 								],
 							},
-							{ name: "Inspect visit", type: "followup" },
+							{
+								name: "Inspect visit",
+								type: "followup",
+								fields: [f({ kind: "text", id: "check_note" })],
+							},
 						],
 					},
 				],

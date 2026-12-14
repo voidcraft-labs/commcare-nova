@@ -22,7 +22,7 @@ import {
 	ownFormChoice,
 } from "@/lib/domain/advancedEntryDatums";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
-import { formRouteUuids } from "@/lib/domain/listedForms";
+import { formRouteUuids, routeContainsForm } from "@/lib/domain/listedForms";
 import {
 	menuOffersRecordType,
 	moduleOwnFormsReadSearch,
@@ -314,11 +314,7 @@ export function menuChoiceCarry(
 	implicit: boolean,
 ) {
 	const target = doc.forms[form];
-	if (
-		!target ||
-		target.hiddenFromMenu ||
-		!doc.formOrder[module]?.includes(form)
-	)
+	if (!target || target.hiddenFromMenu || !routeContainsForm(doc, module, form))
 		return;
 	const condition = target.displayCondition;
 	if (condition && condition.kind !== "match-all") {
