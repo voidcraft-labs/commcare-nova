@@ -131,12 +131,14 @@ def test_index_change_replaces_a_shared_table_even_with_every_row_uid(hq, core_r
     Two saved apps read the same fixture by tag. Replay the complete workbook with HQ's own row
     UIDs before each index edit so that neither the upload mode nor missing rows explain a replacement.
     """
+    from datetime import timedelta
     from urllib.parse import urlencode
 
     from corehq import privileges
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow, LookupTableRowOwner, OwnerType
     from lxml import etree
 
+    from proof.hq.determinism import EPOCH, clock_at
     from proof.hq.seams import also_granted
 
     export = documents[DOCUMENT].exports["minimum"]
@@ -173,6 +175,9 @@ def test_index_change_replaces_a_shared_table_even_with_every_row_uid(hq, core_r
                     credential=editor, body=body, content_type=content_type,
                 )
             assert answer.status == 200 and json.loads(answer.body)["code"] == 200, answer.retained()
+            return stored(indexed)
+
+        def stored(indexed):
             table = LookupTable.objects.get(domain=state.domain, tag=tag)
             assert not table.is_global
             assert [(field.name, field.is_indexed) for field in table.fields] == [("code", indexed), ("name", False)]
@@ -187,21 +192,27 @@ def test_index_change_replaces_a_shared_table_even_with_every_row_uid(hq, core_r
 
         restores = []
 
-        def check_restores(stage, indexed):
+        def check_restores(stage, indexed, *, since=None):
+            tokens = {}
             for code, name in sites:
-                query = urlencode({"as": workers[code]["username"], "overwrite_cache": "true"})
+                options = {"overwrite_cache": "true"} if since is None else {"since": since[code]}
+                query = urlencode({"as": workers[code]["username"], "version": "2.0", **options})
                 path = f"/a/{state.domain}/phone/restore/?{query}"
-                with state.operation("restore the worker's sites", path.encode()):
+                with state.operation(f"restore the worker's sites: {stage}", path.encode()):
                     answer = operations.api_request(state, "GET", path, credential=editor)
                 assert answer.status == 200, answer.retained()
                 root = etree.fromstring(answer.body.encode())
+                tokens[code] = root.findtext("{*}Sync/{*}restore_id")
+                assert tokens[code]
                 indexes = root.findall(f"./{{*}}schema[@id='item-list:{tag}']/{{*}}indices/{{*}}index")
                 assert [node.text for node in indexes] == (["code"] if indexed else [])
                 fixture, = root.findall(f"./{{*}}fixture[@id='item-list:{tag}']")
                 assert fixture.get("indexed") == ("true" if indexed else None)
                 row, = fixture.findall(f"./{{*}}{tag}_list/{{*}}{tag}")
                 assert (row.findtext("{*}code"), row.findtext("{*}name")) == (code, name)
-                restores.append((stage, code, base64.b64encode(answer.body.encode()).decode()))
+                if since is None:
+                    restores.append((stage, code, base64.b64encode(answer.body.encode()).decode()))
+            return tokens
 
         current = upload(True, True, [None, None])
         apps = {}
@@ -232,6 +243,35 @@ def test_index_change_replaces_a_shared_table_even_with_every_row_uid(hq, core_r
                 app = operations.held_app(state, app_id)
                 assert (app.version, app.get_module(0).get_form(0).source) == saved
             check_restores(f"{mode} changed", indexed)
+
+        # Rebuilding the fields through the JSON resource is a distinct, lossy operation.
+        # It can clear every index on this assigned table, but cannot name even one index.
+        path = f"/a/{state.domain}/api/lookup_table/v1/{current[0].hex}/"
+        fields = [{"field_name": key, "properties": []} for key in ("code", "name")]
+
+        def update(definition):
+            body = json.dumps({"tag": tag, **definition}).encode()
+            with state.operation("update site fields", body):
+                return operations.api_request(state, "PUT", path, credential=editor, body=body)
+
+        with clock_at(EPOCH + timedelta(minutes=1)):
+            explicit = update({"fields": [{**fields[0], "is_indexed": False}, fields[1]]})
+            assert explicit.status == 400 and "is_indexed" in explicit.body, explicit.retained()
+            assert update({"is_global": False}).status in (200, 202, 204)
+            assert stored(True) == current
+        with clock_at(EPOCH + timedelta(minutes=2)):
+            anchors = check_restores("fields omitted", True)
+        with clock_at(EPOCH + timedelta(minutes=3)):
+            rebuilt = update({"fields": fields})
+            assert rebuilt.status in (200, 202, 204), rebuilt.retained()
+            assert stored(False) == current
+        with clock_at(EPOCH + timedelta(minutes=4)):
+            check_restores("fields rebuilt on sync", False, since=anchors)
+        with clock_at(EPOCH + timedelta(minutes=5)):
+            check_restores("fields rebuilt", False)
+        for app_id, saved in apps.items():
+            app = operations.held_app(state, app_id)
+            assert (app.version, app.get_module(0).get_form(0).source) == saved
 
     # The same installed apps can still find the right rows by tag, even after HQ has discarded
     # the identities Nova uses to update them. Check both a permitted site and the other worker's.

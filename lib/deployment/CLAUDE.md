@@ -2884,6 +2884,10 @@ reference the same tag. The append and replace controls in
 `proof/hq/test_indexed_lookup.py::test_index_change_replaces_a_shared_table_even_with_every_row_uid`
 check the old IDs, owner links and both installed apps in Core. Before and
 after each upload, each worker can find only the site assigned to them.
+The JSON resource rejects an explicit `is_indexed`, even false. Omitting
+`fields` preserves the indexes. Sending all field definitions again
+clears every index on the existing table. Nova never rewrites the
+definition of a shared table to obtain this side effect.
 A field removed or moved changes no index:
 that stop is the field list's own, named by the definition check. A publish that restricts
 access sends the distribution change before its row edits. A publish that

@@ -155,12 +155,13 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   (`lib/domain/modules.ts::dormantRegistrationMedia`); the delete refusal
   names them truthfully (`lib/domain/mediaRefs.ts`), and removing the form
   releases them. Left: a control that removes them.
-- **Changing an index while keeping a table in CommCare HQ.** This needs
-  an HQ write that preserves the table and row IDs. The JSON resources
-  cannot set an index. The workbook upload replaces the table and its
-  rows when only the index changes (`proof/hq/test_indexed_lookup.py`).
-  Keep the publish stop in `retainedLookupIndexDiffers` until HQ offers
-  a way to preserve those identities and all readers can be checked.
+- **Choosing indexed columns while keeping a table in CommCare HQ.**
+  The JSON resource rejects an explicit index. Replacing all field
+  definitions clears every index in place. A workbook can choose the
+  columns, but changes the table and row IDs even if only the index
+  changes (`proof/hq/test_indexed_lookup.py`). Keep the publish stop in
+  `retainedLookupIndexDiffers` until a write can set the requested indexes
+  while preserving those identities and the other apps that use them.
 - **Names only newer Android reads.** A connection or property name outside
   the XML name alphabet Android reads from API 23 is refused for an app that
   runs on Android (`lib/commcare/xpath/coreNameTokens.ts`,
