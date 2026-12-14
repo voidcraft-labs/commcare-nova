@@ -186,10 +186,12 @@ fit the same storage need no comparison with each other. Keep comparison
 errors in conditions and operands, and keep device clock-loss findings.
 
 A Basic update to the form's own selected case can take its name or
-owner directly from a Whole Number question. `integerAnswer` on the
-assignment permits only that bare answer. Calculations, target IDs and
-link IDs keep their identifier checks. The field rule uses the same
-answer's text projection for the name, external ID and location ID.
+owner directly from a question. `basicAnswer` on the assignment
+permits the bare answer kinds in `basicScalarAnswer`. Calculations,
+target IDs and link IDs keep their identifier checks. The field rule
+uses the same answer's text projection for the name, external ID and
+location ID. Read the original numeric question for the comparison,
+even when the untyped case bind rounds the submitted value.
 
 The writer set excludes a marked `date_opened`, `last_modified`, `case_id`
 or `status` leaf. Its assignment checks every returned branch of `if`,

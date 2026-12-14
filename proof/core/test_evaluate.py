@@ -599,30 +599,49 @@ def test_starting_answer_captures_the_relay_at_its_own_assignment(core_runner, a
         assert open_form("int") == ["7", "7", expected]
 
 
-def test_opening_clock_projects_its_day_but_text_keeps_the_supplied_offset(core_runner):
-    """A ready assignment alone casts the answer. A bare update reads a day
-    from the clock in the worker's zone (UTC here) and the original spelling from text."""
-    stamp = "2024-03-01T00:10:15+05:30"
+@pytest.mark.parametrize("stamp, clock", [
+    ("2024-03-01T00:10:15+05:30", "2024-03-01 18:40"),
+    ("2024-02-29T18:40:15Z", "2024-02-29 18:40"),
+    ("2024-02-29T23:10:15-08:00", "2024-02-29 07:10"),
+])
+def test_opening_clock_projects_its_day_but_text_keeps_the_supplied_offset(core_runner, stamp, clock):
+    """SetValueAction casts through DateUtils.parseTimeAndStore. The offset
+    adjusts only the time, even across midnight. A text preload keeps its spelling."""
+    restore = etree.fromstring(BASIC_RESTORE.read_bytes())
+    case = next(restore.iter(f"{{{CASE_XMLNS}}}case"))
+    update = etree.SubElement(case, f"{{{CASE_XMLNS}}}update")
+    etree.SubElement(update, f"{{{CASE_XMLNS}}}prior_moment").text = stamp
+    value = f"instance('casedb')/casedb/case[@case_id = '{case.get('case_id')}']/prior_moment"
     form = (
         '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml"'
         ' xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
         "<h:head><h:title>Preload</h:title><model>"
         f'<instance><data xmlns="http://example.org/preload"><prior>{stamp}</prior>'
-        '<clock/><note/><update><last_modified/><case_id/></update></data></instance>'
+        '<clock/><note/><copied/><update><last_modified/><case_id/></update></data></instance>'
+        '<instance id="casedb" src="jr://instance/casedb"/>'
         '<bind nodeset="/data/clock" type="xsd:dateTime"/>'
+        '<bind nodeset="/data/copied" type="xsd:dateTime"/>'
         '<bind nodeset="/data/note" type="xsd:string"/>'
         '<bind nodeset="/data/update/last_modified" calculate="/data/clock"/>'
         '<bind nodeset="/data/update/case_id" calculate="/data/note"/>'
-        '<setvalue event="xforms-ready" ref="/data/clock" value="/data/prior"/>'
-        '<setvalue event="xforms-ready" ref="/data/note" value="/data/prior"/>'
+        f'<setvalue event="xforms-ready" ref="/data/clock" value="{value}"/>'
+        f'<setvalue event="xforms-ready" ref="/data/note" value="{value}"/>'
+        '<setvalue event="xforms-ready" ref="/data/copied" value="/data/prior"/>'
         "</model></h:head><h:body/></h:html>"
     ).encode()
     result = core_runner.evaluate(
-        restoreBase64=restore64(),
+        restoreBase64=restore64(etree.tostring(restore)),
         formBase64=base64.b64encode(form).decode(),
-        expressions=["string(/data/update/last_modified)", "string(/data/update/case_id)"],
+        expressions=[
+            "string(/data/update/last_modified)", "string(/data/update/case_id)",
+            # expandDateSafe calls toDate on a nodeset, rounding the date to
+            # midnight. coalesce unpacks the held Date before that check.
+            "format-date(/data/clock, '%Y-%m-%d %H:%M')",
+            "format-date(coalesce(/data/clock, ''), '%Y-%m-%d %H:%M')",
+            "format-date(coalesce(/data/copied, ''), '%Y-%m-%d %H:%M')",
+        ],
     )
-    assert [value["value"] for value in result["values"]] == ["2024-02-29", stamp]
+    assert [value["value"] for value in result["values"]] == [clock[:10], stamp, clock[:10] + " 00:00", clock, clock]
 
 
 @pytest.mark.parametrize("first, expected", [(True, "2"), (False, "")])

@@ -596,6 +596,7 @@ async function openSignedPatientForm(
 		},
 		choices: [],
 		primaryCaseIds: registration ? [] : [SESSION_CASE],
+		reachedCaseIds: [...entry.reachedCaseIds],
 		datums: { ...entry.datumsByRef },
 		resolvedEntries: { ...entry.resolvedEntryValues },
 		sessionData: { ...entry.data },
@@ -2835,9 +2836,10 @@ describe("engine → builder → executor acceptance", () => {
 		expect(saved).toMatchObject(expected);
 	});
 
-	it("projects a preloaded Hidden clock to the worker’s day in marked updates", async () => {
+	it("keeps the supplied day and moves only the clock on a signed case preload", async () => {
 		const prior = "2024-03-01T00:10:15.000000Z";
-		const { doc, formUuid, uuids } = acceptanceDoc(({ extra, note }) => [
+		const textCopy = testUuid("copy-preloaded-text");
+		const { doc, formUuid, uuids } = acceptanceDoc(({ extra }) => [
 			{
 				action: "update",
 				uuid: OP_ROOT,
@@ -2862,7 +2864,7 @@ describe("engine → builder → executor acceptance", () => {
 					{
 						property: "case_id",
 						reservedName: true,
-						value: term(formField(note)),
+						value: term(formField(textCopy)),
 					},
 					{
 						property: "visit_note",
@@ -2900,36 +2902,74 @@ describe("engine → builder → executor acceptance", () => {
 				property: "prior_moment",
 			});
 		}
+		// The calculated copy makes submission replay the worker's form
+		// from the signed opening, including both ready actions.
+		addFixtureField(doc, formUuid, {
+			uuid: textCopy,
+			id: "text_copy",
+			kind: "hidden",
+			calculate: term(formField(uuids.note)),
+		});
 		assertAdmittedPreviewDoc(doc);
 		const store = makeStore(true);
 		await seedSessionCase(store, doc, "patient", { prior_moment: prior });
 		const zone = "America/Los_Angeles";
-		const { engine, opening } = await openSignedPatientForm(
-			store,
-			doc,
-			formUuid,
-			undefined,
-			{ viewerTimeZone: zone },
-		);
-		expect(engine.getState("/data/extra").value).toBe(
-			"2024-02-29T16:10:15.000-08:00",
-		);
-		expect(engine.getState("/data/note").value).toBe(prior);
-		const receipt = await submit(doc, engine, store, undefined, zone, opening);
-		const expected = {
-			status: "open",
-			saved_case_properties: {
-				status: "2024-02-29",
-				last_modified: "2024-02-29",
-			},
-			properties: { visit_note: `2024-02-29/${prior}` },
-		};
-		const local = receipt.caseDatabasePatch?.rows.find(
-			(row) => row.case_id === SESSION_CASE,
-		);
-		expect(local).toMatchObject(expected);
-		expect(local?.properties.case_id).toBe(prior);
-		expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+		const originalZone = process.env.TZ;
+		try {
+			process.env.TZ = "UTC";
+			const { engine, opening, snapshot, boundCases } =
+				await openSignedPatientForm(store, doc, formUuid, undefined, {
+					viewerTimeZone: zone,
+				});
+			// The instant would be February 29 in Los Angeles. A raw HQ
+			// preload keeps March 1 and takes only 16:10 from that instant.
+			const clock = "2024-03-01T16:10:15.000-08:00";
+			expect(engine.getState("/data/extra").value).toBe(clock);
+			expect(engine.getState("/data/note").value).toBe(prior);
+			process.env.TZ = zone;
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form: formUuid,
+				entry: ENTRY_KEY,
+				device: webAppsDevice(),
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				boundCases,
+				entryChoices: [],
+				heldEntryValues: opening.resolvedEntries,
+			});
+			expect(
+				mutation.operationAnswers?.root.find(
+					(answer) => answer.fieldUuid === uuids.extra,
+				)?.value,
+			).toBe(clock);
+			process.env.TZ = "UTC";
+			const receipt = await submitMutation(
+				doc,
+				store,
+				mutation,
+				undefined,
+				zone,
+				opening,
+			);
+			const expected = {
+				status: "open",
+				saved_case_properties: {
+					status: "2024-03-01",
+					last_modified: "2024-03-01",
+				},
+				properties: { visit_note: `2024-03-01/${prior}` },
+			};
+			const local = receipt.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			);
+			expect(local).toMatchObject(expected);
+			expect(local?.properties.case_id).toBe(prior);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+		} finally {
+			if (originalZone === undefined) delete process.env.TZ;
+			else process.env.TZ = originalZone;
+		}
 	});
 
 	it("reads the generated datetime leaf in its typed and marked wire spellings", async () => {
@@ -8298,7 +8338,7 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 	it.each([
-		// Question, update mode, prior spelling, answer, submitted digits,
+		// Question, update mode, prior spelling, answer, submitted spelling,
 		// and whether the name and identifier leaves should be present.
 		["text", "always", "008", "007", "007", true],
 		["int", "always", "008", "007", "7", true],
@@ -8306,21 +8346,39 @@ describe("engine → builder → executor acceptance", () => {
 		["text", "edit", "007", "007", "007", false],
 		["int", "edit", "007", "7", "7", false],
 		["int", "edit", "007", "008", "8", true],
+		["decimal", "edit", "007", "7.0", "7", false],
+		["decimal", "edit", "007", "7.25", "7.25", true],
+		// Core compares the Decimal before wrapping a near-integer leaf.
+		["decimal", "edit", "007", "7.0000000001", "7", true],
+		// Checkbox codes keep their spelling and order as space-separated text.
+		["multi_select", "edit", "7", "007", "007", true],
+		["multi_select", "edit", "008 007", "007 008", "007 008", true],
+		["multi_select", "edit", "007 008", "007 008", "007 008", false],
 	] as const)(
-		"saves direct Basic question digits into signed case name and identifiers (%s, %s, prior %s, answer %s)",
-		async (kind, mode, prior, answer, digits, changed) => {
-			const columns = ["case_name", "external_id", "location_id", "owner_id"];
+		"saves direct Basic question answers into signed case name and identifiers (%s, %s, prior %s, answer %s)",
+		async (kind, mode, prior, answer, spelling, changed) => {
+			const writesOwner = kind === "text" || kind === "int";
+			const columns = ["case_name", "external_id", "location_id"];
+			if (writesOwner) columns.push("owner_id");
 			const edit = mode === "edit";
 			const { doc, formUuid } = placementFixture("followup", {
-				extraRoot: [f({ kind, id: "digits" })],
+				extraRoot: [
+					f({
+						kind,
+						id: "digits",
+						...(kind === "multi_select" && {
+							options: ["007", "008"].map((value) => ({ value, label: value })),
+						}),
+					}),
+				],
 				operations: () => [
 					own({
 						placement: { kind: "basic", slot: "own" },
 						name: read("digits"),
-						owner: read("digits"),
-						...(edit && {
-							nameOnlyIfChanged: true as const,
-							ownerOnlyIfChanged: true as const,
+						...(edit && { nameOnlyIfChanged: true as const }),
+						...(writesOwner && {
+							owner: read("digits"),
+							...(edit && { ownerOnlyIfChanged: true as const }),
 						}),
 						writes: ["external_id", "location_id"].map((property) => ({
 							property,
@@ -8375,7 +8433,7 @@ describe("engine → builder → executor acceptance", () => {
 			});
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
-			// Restore a case shared with the worker. Its owner attribute
+			// For owner updates, restore a shared case whose owner attribute
 			// has the same spelling as the three ordinary children.
 			await (dbHandle.db as unknown as Kysely<Database>)
 				.updateTable("cases")
@@ -8383,13 +8441,13 @@ describe("engine → builder → executor acceptance", () => {
 					case_name: prior,
 					external_id: prior,
 					location_id: prior,
-					owner_id: prior,
+					owner_id: writesOwner ? prior : ACTOR,
 				})
 				.where("app_id", "=", APP_ID)
 				.where("project_id", "=", PROJECT)
 				.where("case_id", "=", SESSION_CASE)
 				.executeTakeFirstOrThrow();
-			const ownerIds = [ACTOR, prior];
+			const ownerIds = writesOwner ? [ACTOR, prior] : [ACTOR];
 			const { engine, opening } = await openSignedPatientForm(
 				store,
 				doc,
@@ -8424,20 +8482,20 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				});
 			const receipt = await save(ownerIds);
-			const value = changed ? digits : prior;
-			const seen = changed ? `saved=${digits}` : "omitted";
+			const value = changed ? spelling : prior;
+			const seen = changed ? `saved=${spelling}` : "omitted";
 			const expected = {
 				case_name: value,
 				external_id: value,
 				location_id: value,
 				// HQ compares the missing owner_id child. The matching
 				// @owner_id attribute cannot suppress this nonblank answer.
-				owner_id: digits,
+				owner_id: writesOwner ? spelling : ACTOR,
 				properties: {
 					seen_case_name: seen,
 					seen_external_id: seen,
 					seen_location_id: seen,
-					seen_owner_id: `saved=${digits}`,
+					...(writesOwner && { seen_owner_id: `saved=${spelling}` }),
 				},
 			};
 			expect(

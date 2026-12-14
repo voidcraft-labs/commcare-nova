@@ -2914,6 +2914,86 @@ describe("the case catalog a change reaches", () => {
 		},
 	);
 
+	it.each(["date only", "date and date-time"] as const)(
+		"keeps an unused label when the first calendar answers supply a day (%s)",
+		async (answers) => {
+			const shared = answers === "date and date-time";
+			const visits = [
+				[VISIT, "Visit", "seen_day", "date"],
+				[HOME, "Home visit", "seen_at", "datetime"],
+			] as const;
+			const ref = buildDoc({
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [{ name: "seen_on", label: "Seen on" }],
+					},
+				],
+				modules: [
+					{
+						uuid: PATIENTS,
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: visits.map(([uuid, name, field, kind]) => ({
+							uuid,
+							name,
+							type: "followup" as const,
+							fields: [f({ uuid: id(field), id: field, kind })],
+						})),
+					},
+				],
+			});
+			const theirs = produce(ref, (draft) => {
+				const seen = draft.caseTypes?.[0].properties[0];
+				if (!seen) throw new Error("Missing visit day");
+				if (shared) seen.data_type = "date";
+				for (const [form, , field, kind] of visits) {
+					if (!shared && kind === "datetime") continue;
+					const own = draft.forms[id(form)].caseOperations?.[0];
+					if (!own) throw new Error("Missing visit case");
+					own.writes = [
+						{ property: "seen_on", value: term(formField(id(field))) },
+					];
+				}
+			});
+			assertAdmittedDoc(ref);
+			assertAdmittedDoc(theirs);
+			const plan = changesOf(await planOf(ref, theirs));
+			const verdict = admitted(ref, plan.batch);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const doc = verdict.nextDoc;
+			expect(catalogOf(doc, "patient")).toStrictEqual([
+				{
+					name: "seen_on",
+					label: proseText("Seen on"),
+					...(shared && { data_type: "date" }),
+				},
+			]);
+			expect(
+				inferExpressionTypes(doc).propertyTypes.get("patient")?.get("seen_on"),
+			).toMatchObject({
+				type: "date",
+				origin: { kind: shared ? "declared" : "field" },
+			});
+			for (const app of [theirs, doc]) {
+				const body = servedExport(app).body;
+				expect(body).toHaveProperty(
+					"modules.0.forms.0.actions.update_case.update.seen_on.question_path",
+					"/data/seen_day",
+				);
+				if (shared)
+					expect(body).toHaveProperty(
+						"modules.0.forms.1.actions.update_case.update.seen_on.question_path",
+						"/data/seen_at",
+					);
+			}
+		},
+	);
+
 	it("keeps declared text shared by a calendar day and a text answer across an HQ app rename", async () => {
 		const seen = id("plan-seen");
 		const note = id(NOTE);

@@ -135,13 +135,20 @@ save either a count or “Not applicable.” Nova can keep both as text under
 the same property label. If the storage type changes, the review shows the
 change before you apply it.
 
-A follow-up using Basic Case Management can use a Whole Number answer for the case name,
-external ID, location ID or owner ID. A number drops leading zeroes.
+A follow-up using Basic Case Management can save a number, a date, a time,
+a location or selected choices as text for the case name or an ID.
+For example, if one visit saves several choices and another saves a note,
+the case keeps the selected codes in order or the text of the note.
+A number drops leading zeroes.
 When the form saves only edited answers, it compares the number with
 the previous name, external ID or location ID. For example, entering
-`7` leaves `007` in place. For an owner, the digits are the actual
+`7` leaves `007` in place. For an owner, the answer needs to match the
 worker or group ID. Changing the owner can change who sees the case
 after syncing.
+
+A registration can also save an answer as the external ID. If a code
+needs its leading zeroes, a Text question keeps them. A Date and time
+question saved directly as a location ID still stops the import.
 
 If a create uses an existing case ID and skips its owner field, the device
 shows the submitting worker as owner until it syncs. HQ keeps the case’s

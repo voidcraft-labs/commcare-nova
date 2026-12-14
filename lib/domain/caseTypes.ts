@@ -96,6 +96,25 @@ export function caseDataTypeForFieldKind(
 	}
 }
 
+/** A Basic follow-up can name the question itself when updating a text
+ * column. Numbers and calendar answers are bounded and have no padding.
+ * Selections and coordinates still go through the text guard where the
+ * column has one. Text and single choices already fit it without a cast. */
+export function basicScalarAnswer(kind: FieldKind | undefined) {
+	switch (kind) {
+		case "int":
+		case "decimal":
+		case "date":
+		case "time":
+			return "direct" as const;
+		case "multi_select":
+		case "geopoint":
+			return "guarded" as const;
+		default:
+			return undefined;
+	}
+}
+
 /**
  * Returns the case type names a module can write to: its own primary
  * case type plus any child types that declare the module's type as

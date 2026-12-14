@@ -5722,7 +5722,7 @@
 		"surfaceKeys": ["vellum-markup:model/instance//*@vellum:role"],
 		"valueClass": "selected-case-opening-date-from-whole-number-and-text",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Each writer keeps its own submitted value. Nova infers shared storage from the bound writers, revisits conflicting declarations when bringing in changes, and keeps a calendar day conversion on the write that needs it. Standard properties keep their read types. Both Save to Case updates of `date_opened` keep their original question bindings, including the number and text that Core and HQ parse differently.",
+		"dispositionCell": "**HELD**: Each writer keeps its own submitted value. Nova infers shared storage from the bound writers, revisits conflicting declarations when bringing in changes, and keeps a calendar day conversion on the write that needs it. Standard properties keep their read types. Both Save to Case updates of `date_opened` keep their original question bindings, including the number and text that Core and HQ parse differently. An assignment refused on its own, such as a Date and time question saved directly as a location ID, still stops under its own entry.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "not-applicable",

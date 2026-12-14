@@ -220,9 +220,9 @@ export interface EnvelopeCaseOperation {
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
 	readonly basicOwnNameDay?: true;
-	/** Basic update leaves that read a Whole Number question directly,
-	 * even when another case action uses its trimmed text. */
-	readonly basicIntegerAnswers?: ReadonlySet<string>;
+	/** Basic update leaves that read a number, date or time directly,
+	 * even when another case action uses the question's trimmed text. */
+	readonly basicDirectAnswers?: ReadonlySet<string>;
 	/** The committed question checks the length of a trimmed case name and accepts whitespace. */
 	readonly allowBlankCreateName?: true;
 	/** The committed question can submit a blank rename through its trimmed sibling. */

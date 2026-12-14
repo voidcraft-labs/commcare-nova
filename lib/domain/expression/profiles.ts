@@ -22,12 +22,11 @@ export type Expectation =
 			/** A marked case leaf submits its scalar as text and has no
 			 * catalog type to assign to. Storage representation rules apply. */
 			readonly submittedText?: true;
-			/** A case's name, owner or id rather than a property: it takes text
-			 * and a choice alone, never the text of a number or a date
-			 * (`ruleSets.ts::isWriteAssignable`'s allowance into text). */
+			/** A case's name, owner or ID. A calculation must supply text
+			 * or a choice. A Basic update can name a question itself. */
 			readonly identifierText?: true;
-			/** A Basic update can take the digits of a Whole Number question directly. */
-			readonly integerAnswer?: true;
+			/** A Basic update can take the submitted text of a question directly. */
+			readonly basicAnswer?: true;
 			/** A write in a block whose own type change may leave its case
 			 * under a type that declares the property a number beside one
 			 * that holds it as text (`caseTypeFormula.ts::

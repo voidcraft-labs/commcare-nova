@@ -43,6 +43,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
+	type CaseType,
 	type Column,
 	columnSort,
 	plainColumn,
@@ -71,6 +72,7 @@ import { expandDoc } from "../../../expander";
 import { runValidation } from "../../../validator/runner";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { canonDocument } from "../../canon";
 import { heldAppOf } from "../../held";
 import { readMenusOf } from "../../menus/__tests__/menuReading";
 import {
@@ -1061,6 +1063,88 @@ function parentWrite(
 
 const ANCESTOR_UNKNOWN =
 	"forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix";
+
+it.each(["household first", "patient first", "linked checkbox"] as const)(
+	"matches the published catalog for a linked household result (%s)",
+	async (order) => {
+		const doc = produce(parentWrite(true, "household"), (draft) => {
+			const [patients, households] = draft.moduleOrder;
+			draft.modules[households].name = "Households";
+			if (order === "household first") draft.moduleOrder.reverse();
+			const [check] = draft.formOrder[patients];
+			const [enrol] = draft.formOrder[households];
+			const answer = (form: Uuid, checkbox: boolean) => {
+				const uuid = testUuid(`result-${form}`);
+				addFixtureField(draft, form, {
+					uuid,
+					id: "result",
+					label: proseText("Result"),
+					...(checkbox
+						? {
+								kind: "multi_select" as const,
+								optionsSource: {
+									kind: "inline" as const,
+									options: [
+										{
+											uuid: testUuid("clear"),
+											value: "clear",
+											label: proseText("Clear"),
+										},
+									],
+								},
+							}
+						: { kind: "int" as const }),
+				});
+				return term(formField(uuid));
+			};
+			draft.caseTypes
+				?.find(({ name }) => name === "household")
+				?.properties.push({
+					name: "result",
+					label: proseText("Result"),
+				});
+			const own = draft.forms[enrol].caseOperations?.find(
+				({ action }) => action === "own",
+			);
+			if (!own) throw new Error("Expected a household update");
+			own.writes = [
+				{
+					property: "result",
+					value: answer(enrol, order !== "linked checkbox"),
+				},
+			];
+			draft.forms[check].caseOperations?.[0].writes?.push({
+				property: "result",
+				via: [{ identifier: "parent", throughCaseType: "household" }],
+				value: answer(check, order === "linked checkbox"),
+			});
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const first = readHqApp(await inputFor(exportedBody(doc)));
+		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+		expect(first.defects).toEqual([]);
+		const read = first.draft.doc;
+		const household = (types: readonly CaseType[] | null | undefined) =>
+			types?.find(({ name }) => name === "household")?.properties;
+		expect(household(effectiveCaseTypes(read))).toContainEqual(
+			expect.objectContaining({ name: "result", data_type: "text" }),
+		);
+		// The other linked answer, district, has no writer on the household.
+		expect(household(read.caseTypes)).toMatchObject([
+			{ name: "result", options: [{ value: "clear" }] },
+		]);
+		expect(household(catalogAsRead(doc))).toEqual(household(read.caseTypes));
+		const back = readHqApp(await readBackInput(read, servedExport(read)));
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(back.defects).toEqual([]);
+		expect(
+			readBackDifferences(canonDocument(read), {
+				doc: back.draft.doc,
+				choices: null,
+			}),
+		).toEqual([]);
+	},
+);
 
 /** The steps of the patient's `district` write a reading gives. */
 function districtVia(reading: Awaited<ReturnType<typeof readCases>>) {

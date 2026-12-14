@@ -167,7 +167,7 @@ export function fieldKindMatchesPropertyType(
 						...(view.calendarDay && { calendarDay: true }),
 						...(severalTypes !== undefined && { severalTypes }),
 						dataType:
-							view.integerText &&
+							view.basicScalar !== undefined &&
 							(operation?.placement !== undefined ||
 								usesBasicOwnSlot(doc, view.formUuid))
 								? "text"

@@ -1230,6 +1230,11 @@ A change that holds one removes its line.
   share its conversion to a calendar day. An existing text declaration can
   require that conversion even without another writer.
   Individual answer bindings and wire writes stay with their forms.
+  The reader and `catalogAsRead` add linked writers after collecting
+  direct writers. A resolved link contributes its answer type and any
+  inline choices when a direct writer also reaches that property, in
+  either menu order. A linked write alone adds no property unless the
+  saved day needs a declaration.
   A block that can create several case types and save text beside a declared number keeps the
   declaration even when another block saves a number there. The existing refusals for changes
   across unlike declarations still apply. Marked saves to `date_opened`, `last_modified`,
@@ -1242,6 +1247,11 @@ A change that holds one removes its line.
   mixed-writer relation alongside their individual updates. A missing day
   projection or unresolved storage disagreement after binding is a reader
   defect (`unsettled-case-writers`). It stops the read.
+  Each source must still work on its own. A Date and time question saved
+  directly as a location ID still stops at that assignment, with or
+  without a second writer. Both Basic spellings of a registration's
+  external ID give the same update. Only the question naming the new
+  case uses the create-name rules.
 - **A calculated Hidden Value can supply a clock or text.** A bare path
   into an ordinary case property in Save to Case uses the same
   `hiddenClockAnswer` check as a direct Case Management update. Keep
