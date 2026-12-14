@@ -105,6 +105,15 @@ export function readBuilderHistoryMove(): number {
 	return builderHistoryMoves;
 }
 
+/** A new visit can show the same address, even the same picker. */
+export function useIsCurrentBuilderMove(move: number | undefined): boolean {
+	return useSyncExternalStore(
+		subscribe,
+		() => move === builderHistoryMoves,
+		() => false,
+	);
+}
+
 /** How the builder last moved to the screen on show: `back` for Back and
  * Forward and for a screen's own step back (`stepBackToBuilderEntry`),
  * `forward` for every other move. A list reads it as it shows again, to keep

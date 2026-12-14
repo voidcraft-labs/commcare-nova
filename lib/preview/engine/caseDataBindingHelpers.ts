@@ -52,6 +52,7 @@ import {
 	entryOperationCaseType,
 	formEntryRecord,
 	menuEmittedAdvanced,
+	ownFormChoice,
 	sharedWorkerTarget,
 } from "@/lib/domain/advancedEntryDatums";
 import {
@@ -80,7 +81,6 @@ import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import {
 	loadUpdateKey,
-	operationGuardKinds,
 	updateSourcesByLoad,
 	writesFixedTextColumn,
 } from "@/lib/domain/forms";
@@ -148,6 +148,7 @@ import {
 	generatedNodePaths,
 	planGeneratedNodes,
 } from "@/lib/commcare/xform/generatedNodes";
+import { generatedCaseTypes } from "@/lib/commcare/xform/saveToCaseActions";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
@@ -2964,6 +2965,10 @@ function sameEnclosingOperationAnswers(
  * lookup read.
  */
 interface AppTestCaseOpening {
+	readonly primaryCaseIds: readonly string[];
+	/** Check the held IDs, record types and worker's restore without
+	 * replacing the current records a write condition reads under lock. */
+	readonly selectionOnly?: true;
 	readonly startedAt?: string;
 	readonly firstMenuSupplier?: Uuid;
 	readonly datums?: Readonly<Record<string, string>>;
@@ -3340,21 +3345,30 @@ function* deriveCaseOperationProgram(
 	}
 	const caseTypeSchemas = buildCaseTypeMap(blueprint);
 	const record = formEntryRecord(doc, entryUuid);
-	const actualTypes = record.calculatedId === true;
+	// A calculated ID or a choice already accepted by a signed entry can
+	// replace the primary record. Only its own IDs carry that authority.
 	const opening = args.opening;
+	const primaryIds =
+		opening?.primaryCaseIds ?? args.testOpening?.primaryCaseIds;
+	const cases = opening?.cases ?? args.testOpening?.reads.cases;
 	let openingRows:
 		| readonly { case_id: string; case_type: string }[]
 		| undefined;
-	if (opening && actualTypes) {
-		const ids = new Set(opening.primaryCaseIds);
-		openingRows = opening.cases.rows.filter(({ case_id }) => ids.has(case_id));
-	} else if (opening?.firstMenuSupplier || opening?.recordSelection) {
-		openingRows = opening.cases.rows;
-	} else if (
-		args.testOpening &&
-		(args.testOpening.firstMenuSupplier || actualTypes)
+	if (
+		primaryIds &&
+		cases &&
+		record.requiresCase &&
+		(record.calculatedId ||
+			ownFormChoice(doc, entryUuid)?.source.kind === "choose")
 	) {
-		openingRows = args.testOpening.reads.cases.rows;
+		const ids = new Set(primaryIds);
+		openingRows = cases.rows.filter(({ case_id }) => ids.has(case_id));
+	} else if (
+		opening?.firstMenuSupplier ||
+		opening?.recordSelection ||
+		args.testOpening?.firstMenuSupplier
+	) {
+		openingRows = cases?.rows;
 	}
 	const ordinaryAction = committedSelection(
 		form,
@@ -3375,12 +3389,17 @@ function* deriveCaseOperationProgram(
 				cases: restoreOpeningCases(args.opening.cases),
 				locations: args.opening.cases.locations,
 			}
-		: args.testOpening?.reads;
+		: args.testOpening?.selectionOnly
+			? undefined
+			: args.testOpening?.reads;
 	const selectionOnly =
 		openingReads && ordinaryAction.kind === "followup"
 			? { selectionOpening: openingReads }
 			: {};
 	const ordinaryStructure = {
+		...(args.testOpening?.selectionOnly && {
+			selectionOpening: args.testOpening.reads,
+		}),
 		...(sites.length || mutation.activities !== undefined
 			? { connect: { sites, occurrences: mutation.activities } }
 			: {}),
@@ -3511,6 +3530,7 @@ function* deriveCaseOperationProgram(
 		),
 	);
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
+	const severalOwn = ownSaveToCase && caseSlotFacts(doc, formUuid).severalCases;
 	const ownCase =
 		own === undefined || record.caseType === undefined || form.type === "survey"
 			? undefined
@@ -3788,8 +3808,8 @@ function* deriveCaseOperationProgram(
 		}
 		const snapshot = snapshotTypes.get(operation.uuid);
 		const producer =
-			operation.action === "update" && operation.target.kind === "op"
-				? operationsByUuid.get(operation.target.opUuid)
+			committedOperation.target?.kind === "op"
+				? operationsByUuid.get(committedOperation.target.opUuid)
 				: undefined;
 		const dateOverwrite = dateRetypeOverwrite(
 			doc,
@@ -3829,9 +3849,30 @@ function* deriveCaseOperationProgram(
 						? "childless"
 						: "omitted";
 		const targetTypes = directTargetTypes.get(operation.uuid);
+		// Only a physical Save to Case block makes these assignments. Its
+		// declared type and leaves are fixed before a shared entry supplies
+		// another case or an answer becomes irrelevant.
+		const savedBlock = authoredCaseChanges.has(operation.uuid);
+		const {
+			create: creates,
+			implicitType,
+			guardCaseType,
+		} = generatedCaseTypes(
+			committedOperation,
+			form.type,
+			savedBlock
+				? (committedOperation.caseType ?? record.contentCaseType)
+				: undefined,
+			{
+				producer,
+				severalTypes: targetTypes !== undefined,
+				severalOwn,
+				sharesClose:
+					plannedPlacements.get("own-close")?.sharesWith === operation.uuid,
+			},
+		);
 		const usesSavedNameRules = (value: Expression | undefined) => {
-			if (value === undefined || authoredCaseChanges.has(operation.uuid))
-				return false;
+			if (value === undefined || savedBlock) return false;
 			const fieldUuid = bareRead(value);
 			const field = fieldUuid === undefined ? undefined : doc.fields[fieldUuid];
 			return (
@@ -3839,9 +3880,6 @@ function* deriveCaseOperationProgram(
 				(caseNameUsesSavedValidation(field) || caseNameUsesSavedRequired(field))
 			);
 		};
-		const creates =
-			operation.action === "create" ||
-			(operation.action === "own" && form.type === "registration");
 		const rename =
 			operation.action === "own" && form.type !== "registration"
 				? operation.name
@@ -3909,10 +3947,12 @@ function* deriveCaseOperationProgram(
 			...(nativeUpdateAnswerLeaves && {
 				nativeUpdateAnswerLeaves: true as const,
 			}),
-			...(authoredCaseChanges.has(operation.uuid) &&
-				boundOperation.action !== "own" &&
-				operationGuardKinds(boundOperation).length > 0 && {
-					assignsTypeInGuard: true as const,
+			...(guardCaseType !== undefined && { guardCaseType }),
+			...(implicitType !== undefined && { implicitType }),
+			...(savedBlock &&
+				committedOperation.action !== "own" &&
+				operation !== committedOperation && {
+					savedOperation: committedOperation,
 				}),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&
@@ -3941,7 +3981,7 @@ function* deriveCaseOperationProgram(
 										answer: answer.field,
 										direct: answer.link,
 										...(answer.link &&
-											!authoredCaseChanges.has(operation.uuid) && {
+											!savedBlock && {
 												omitIfHidden: true as const,
 											}),
 										repeats: formFacts?.fields.get(capture)?.repeats ?? [],

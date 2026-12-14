@@ -32,7 +32,10 @@ import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	eq,
 	literal,
+	matchAll,
+	matchNone,
 	sessionUserProperty,
+	tableLookup,
 	term,
 } from "@/lib/domain/expression";
 import {
@@ -75,6 +78,7 @@ import {
 	formLinkWorkerInstances,
 	projectTargetCaseSelectionsAsync,
 	projectTargetCaseSelections as projectTargetCaseSelectionsProduction,
+	replayAfterSubmit,
 } from "../formLinkEvaluation";
 import type { PreviewSearchSessionValues } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
@@ -456,6 +460,30 @@ describe("form-link worker instances", () => {
 			lookupData,
 			caseDatabase: { rows: [], indices: [] },
 		});
+		// The source had this table. The receipt on the next form does
+		// not, so replay cannot choose a link or infer Otherwise.
+		const doc = structuredClone(input.doc);
+		const link = doc.forms[REGISTER].formLinks?.[0];
+		if (!link) throw new Error("Missing the visit link.");
+		link.condition = eq(
+			tableLookup(tableId, columnId, matchAll()),
+			literal("north"),
+		);
+		assertAdmittedPreviewDoc(doc, {
+			kind: "available",
+			projectId: "project",
+			projectRevision: parseLookupRevision("1"),
+			definitions: [definition],
+		});
+		expect(
+			evaluateAfterSubmit({ input: { ...input, doc } }).at(-1),
+		).toMatchObject({ kind: "destination", link: { uuid: LINK_VISIT } });
+		expect(
+			replayAfterSubmit({
+				input: { ...input, doc, lookupData: undefined },
+				canReplay: () => false,
+			}),
+		).toBeUndefined();
 		const runtime = ownedRuntime();
 		for (const instanceId of [naming.xformInstanceId, naming.fixtureId]) {
 			const source = `instance('${instanceId}')/${naming.listElementName}/${naming.rowElementName}/${naming.columns[0]?.wireName}`;
@@ -638,6 +666,77 @@ describe("evaluateAfterSubmit", () => {
 		expect(
 			evaluateAfterSubmit({ input: inputFor(doc, { formUuid: CLOSE }) }),
 		).toEqual([]);
+	});
+
+	it("checks the submitted route for a childless Previous or parent menu", () => {
+		const parent = testUuid("parent");
+		const owner = testUuid("surveys");
+		const shortcut = testUuid("shortcut");
+		const survey = (name: string) => ({
+			name,
+			type: "survey" as const,
+			fields: [f({ kind: "text", id: "comment" })],
+		});
+		const doc = buildDocProduction({
+			modules: [
+				{ uuid: parent, name: "Reports", forms: [survey("Summary")] },
+				{
+					uuid: owner,
+					name: "Surveys",
+					forms: [{ ...survey("Feedback"), uuid: FEEDBACK }],
+				},
+				{ uuid: shortcut, name: "Quick feedback" },
+			],
+		});
+		doc.modules[owner].parentModuleUuid = parent;
+		doc.modules[shortcut].formsFromMenu = { menuUuid: owner };
+		doc.modules[shortcut].formsInMenuAbove = true;
+		const submit = (routeMenuUuid: Uuid) =>
+			evaluateAfterSubmit({
+				input: inputFor(doc, { formUuid: FEEDBACK, routeMenuUuid }),
+			});
+		for (const destination of ["previous", "parentMenu"] as const) {
+			doc.forms[FEEDBACK].postSubmit = destination;
+			expect(submit(owner)).toEqual([{ kind: "post-submit", destination }]);
+			expect(submit(shortcut)).toEqual([]);
+		}
+		doc.forms[FEEDBACK].postSubmit = "firstMenu";
+		expect(submit(shortcut)).toEqual([
+			{ kind: "post-submit", destination: "firstMenu" },
+		]);
+	});
+
+	it("omits a childless Previous from Otherwise above an automatic link in Preview and replay", async () => {
+		const doc = buildDoc(spec());
+		// Register has only computed IDs after its command. Previous pops
+		// them and the command. On the first menu this leaves no steps.
+		doc.modules[HOUSEHOLDS].formsInMenuAbove = true;
+		delete doc.forms[UPDATE].otherwise;
+		delete linkNamed(doc, REGISTER, LINK_VISIT).condition;
+		linkNamed(doc, REGISTER, LINK_PATIENTS).condition = matchNone();
+		doc.forms[REGISTER].otherwise = {
+			kind: "destination",
+			destination: "previous",
+		};
+		const input = inputFor(doc, {
+			routeMenuUuid: HOUSEHOLDS,
+			sessionDatums: submittedSession(doc, REGISTER),
+		});
+		const visit = { kind: "destination", link: { uuid: LINK_VISIT } };
+		const live = await evaluateAfterSubmitAsync({
+			input,
+			evaluate: async (source) => evaluate(source, formLinkEvalContext(input)),
+		});
+		expect(live).toMatchObject([visit]);
+		expect(replayAfterSubmit({ input, canReplay: () => true })).toEqual(live);
+
+		// On a separate menu the menu command remains. Only the false
+		// condition contributes to Otherwise, so Previous sits above Visit.
+		delete doc.modules[HOUSEHOLDS].formsInMenuAbove;
+		expect(evaluateAfterSubmit({ input: inputFor(doc) })).toMatchObject([
+			visit,
+			{ kind: "otherwise", destination: "previous" },
+		]);
 	});
 
 	it("evaluates every frame in one post-submit world", async () => {

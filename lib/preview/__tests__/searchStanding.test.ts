@@ -19,7 +19,9 @@ import { literal, term } from "@/lib/domain/expression";
 import { previewMenuSelectionsLetGo } from "@/lib/preview/menuProjection";
 import { PREVIEW_PLATFORM_RULES } from "@/lib/preview/platform";
 import {
+	formSearchStep,
 	type PreviewSearchReplay,
+	type PreviewSearchScreen,
 	previewSearchAfterClear,
 	previewSearchArrival,
 	previewSearchClearOffered,
@@ -129,6 +131,44 @@ describe("a search stands while the worker is on the path past its list", () => 
 			standingOn({ kind: "cases", moduleUuid: browsing.moduleUuid }),
 		).toEqual(["browse-search"]);
 	});
+
+	it.each([
+		{ kind: "action", answers: { patient_name: "Ama" } },
+		{ kind: "manual" },
+	] as const)(
+		"keeps a form choice's $kind Search only for that choice, even on the same list",
+		(state) => {
+			const list = SEARCH_STANDING_SEED.finding.moduleUuid;
+			const entry = testUuid("visit");
+			const first = testUuid("first-person");
+			const formStep = formSearchStep(entry, first);
+			const visit = {
+				moduleUuid: searching.moduleUuid,
+				through: true,
+				listShown: list,
+				formStep,
+			};
+			const choice = { ...state, submission: "choice-search", formStep };
+			const remaining = (screen: PreviewSearchScreen) =>
+				previewSearchesStandingAt(
+					doc,
+					{ ...states, [list]: choice },
+					new Set([...both, choice.submission]),
+					screen,
+					{},
+				).sort();
+
+			expect(remaining(visit)).toEqual(["choice-search", "patients-search"]);
+			const second = formSearchStep(entry, testUuid("second-person"));
+			const restarted = formSearchStep(testUuid("next-visit"), first);
+			for (const step of [second, restarted])
+				expect(remaining({ ...visit, formStep: step })).toEqual([
+					"patients-search",
+				]);
+			// The same list opened directly has no pending form choice.
+			expect(remaining({ moduleUuid: list, through: true })).toEqual([]);
+		},
+	);
 
 	it("stands on a menu past its list: one holding the list's case, or one whose forms read it", () => {
 		// Patients' forms read the search: its menu lists them after the

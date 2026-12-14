@@ -1,7 +1,6 @@
 // lib/preview/engine/displayConditionEvaluation.ts
 //
-// Client-side execution of module/form navigation display conditions
-// at navigation render, the preview counterpart of the wire's
+// Preview and App Tests read module and form visibility from the wire's
 // `<menu relevant>` / `<command relevant>` attributes. The text is the
 // suite's own: the SAME emitters `compiler.ts` writes those attributes with
 // (`lib/commcare/suite/displayConditions.ts`), serialized at the Preview
@@ -25,6 +24,8 @@
 import {
 	entryDatumIdResolver,
 	entryDatumIds,
+	type FormLinkProjectionContext,
+	formFrameChildren,
 	formLinkProjectionContext,
 	selectedCaseSessionDatum,
 } from "@/lib/commcare/formLinkProjection";
@@ -40,6 +41,7 @@ import type { BlueprintDoc, CaseType, Uuid } from "@/lib/domain";
 import { displayConditionForEmission } from "@/lib/domain/expression";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import type { DatumRef, Expression } from "@/lib/domain/expression/types";
+import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { toBoolean, xpathToString } from "../xpath/coerce";
 import { evaluate } from "../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
@@ -73,12 +75,13 @@ export interface NavigationDeviceCases {
 	readonly caseTypes: readonly CaseType[];
 }
 
-/** The case a case-first form menu was reached with, under the session datum
- * its form selects it as (`navigationSelectedCase`), and the session the
- * menu holds once it is chosen. */
+/** The case a menu was reached with and the session the menu holds. */
 export interface NavigationSelectedCase {
+	/** The case the menu actually holds, before the form command. */
 	readonly datumId: string;
 	readonly caseId: string;
+	/** The command's own case reference can name a later, unchosen case. */
+	readonly commandDatumId: string;
 	/** The ids the form's entry prints its datums under. */
 	readonly datumIds?: (ref: DatumRef) => string | undefined;
 	/** `session/data` before the case was chosen: the cases chosen in
@@ -114,11 +117,9 @@ export function moduleDisplayVisibility(
 /**
  * Form conditions gate the case-list screen's post-selection form menu
  * (including whether a form chosen before the case opens) and the module
- * screen's forms-first list. A read of the chosen case walks the device's cases from
- * `session/data/<datum>`, which holds `selectedCase`, and a read of a case
- * chosen in an earlier menu walks them from that menu's datum, which the
- * menu's session holds beside it; the forms-first flow chooses none (the
- * validator already rejects property reads there).
+ * screen's forms-first list. Each case read walks the device's cases from
+ * the datum the suite names. Only cases already chosen have a value in
+ * the session, including any chosen in earlier menus.
  */
 export function formDisplayVisibility(
 	args: VisibilityArgs & {
@@ -132,7 +133,7 @@ export function formDisplayVisibility(
 				carrier,
 				args.types,
 				naming,
-				args.selectedCase?.datumId,
+				args.selectedCase?.commandDatumId,
 				args.selectedCase?.datumIds,
 			),
 		args.selectedCase === undefined
@@ -144,12 +145,35 @@ export function formDisplayVisibility(
 	);
 }
 
-/**
- * The session datum a form selects its module's case under, which a
- * case-first form menu's condition reads the chosen case through. The suite
- * writes the form's `<command relevant>` with the same datum
- * (`compiler.ts`, `selectedCaseSessionDatum`).
- */
+/** The part of the entry already on the menu when Core lists the form.
+ * Both the menu and a signed Previous read this same prefix. */
+export function formMenuFrame(
+	doc: BlueprintDoc,
+	ctx: FormLinkProjectionContext,
+	module: Uuid,
+	form: Uuid,
+) {
+	const frame = formFrameChildren(doc, ctx, module, form);
+	const command = frame.findIndex(
+		(child) =>
+			child.type === "command" &&
+			ctx.commandTargets.get(child)?.formUuid === form,
+	);
+	if (command < 0) return;
+	const prefix = frame.slice(0, command);
+	const choices = prefix.flatMap((child) =>
+		child.type === "datum" &&
+		child.datum.requiresSelection &&
+		!child.datum.query
+			? [child.datum]
+			: [],
+	);
+	return { prefix, choices };
+}
+
+/** The suite prints a form's last selected case in its display condition
+ * and badge. Core's session only contains choices reached so far. A second
+ * picker after the command has no value when the menu lists the form. */
 export function navigationSelectedCase(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
@@ -167,9 +191,17 @@ export function navigationSelectedCase(
 	const datum = selectedCaseSessionDatum(doc, context, moduleUuid, formUuid);
 	if (datum === undefined) return undefined;
 	const ids = entryDatumIds(doc, context, moduleUuid, formUuid);
+	const selections = entrySelectionSettings(doc.forms[formUuid]);
+	const held =
+		selections && selections.length > 1
+			? formMenuFrame(doc, context, moduleUuid, formUuid)?.choices.filter(
+					(choice) => choice.selectionSourceModuleUuid === moduleUuid,
+				)
+			: undefined;
 	return {
-		datumId: datum.id,
+		datumId: held?.length === 1 ? held[0].id : datum.id,
 		caseId,
+		commandDatumId: datum.id,
 		datumIds: entryDatumIdResolver(ids),
 		...(sessionData === undefined ? {} : { sessionData }),
 	};
@@ -225,7 +257,7 @@ export function navigationBadgeValue(
 				args.expression,
 				args.types,
 				naming,
-				selected?.datumId,
+				selected?.commandDatumId,
 				selected?.datumIds,
 			),
 		sessionData,

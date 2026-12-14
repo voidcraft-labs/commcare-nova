@@ -7,11 +7,17 @@ import { Button } from "@/components/shadcn/button";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
-import { CASE_LOADING_FORM_TYPES } from "@/lib/domain";
+import {
+	CASE_LOADING_FORM_TYPES,
+	caseListRegistrationReturnOf,
+	type Uuid,
+} from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { menuOffersRecordType } from "@/lib/domain/modules";
+import { previewRegisterAction } from "@/lib/preview/caseListRegistration";
 import {
 	parentCaseConstraint,
 	previewCaseSelectionPath,
@@ -22,7 +28,10 @@ import {
 	viewerTimeZone,
 } from "@/lib/preview/engine/caseDataBindingClient";
 import { entryWalksChoices } from "@/lib/preview/engine/entrySessionData";
-import { readFormOpeningAction } from "@/lib/preview/engine/formOpeningAction";
+import {
+	claimFormSearchResultAction,
+	readFormOpeningAction,
+} from "@/lib/preview/engine/formOpeningAction";
 import {
 	FORM_RECORDS_UNLOADED,
 	FORM_SEARCH_UNRUN,
@@ -30,8 +39,11 @@ import {
 import {
 	type FormOpeningState,
 	formNeedsOpeningEvidence,
+	restoreOpeningCases,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
+import { openingEntryChoices } from "@/lib/preview/engine/previousTask";
+import { readSharedMenuCase } from "@/lib/preview/engine/sharedMenuCase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
 import { documentDigest } from "@/lib/preview/hooks/useDocumentDigest";
@@ -59,17 +71,20 @@ import {
 	startingSearchRequest,
 } from "@/lib/preview/registrationReturnSearch";
 import { runtimeMessage } from "@/lib/preview/runtimeMessages";
+import { previewCaseChoiceOf } from "@/lib/preview/searchClaims";
 import { standingSearchResponseStatus } from "@/lib/preview/standingSearchRunAgain";
 import { searchResultsDocument } from "@/lib/preview/workerModule";
 import { useNavigate } from "@/lib/routing/hooks";
 import {
 	pushBuilderHistory,
 	readBuilderHistoryMove,
+	useIsCurrentBuilderMove,
 } from "@/lib/routing/useClientPath";
 import {
 	useAccessPhase,
 	useAppId,
 	useEditMode,
+	usePreviewCaseListRegistrationEntry,
 	usePreviewCaseTarget,
 	usePreviewDevice,
 	usePreviewEntryPointLaunch,
@@ -78,6 +93,7 @@ import {
 	usePreviewPersonaUuid,
 	usePreviewResumedDraft,
 	usePreviewSessionId,
+	usePreviewTaskContinuation,
 	useSetPreviewCaseTarget,
 	useSetPreviewMenuCaseSelection,
 	useSetPreviewSelectedCase,
@@ -106,6 +122,11 @@ type RequestResult =
 	| Exclude<OpeningResult, { kind: "opening" }>
 	| { kind: "ready"; opening: FormOpeningState };
 
+interface ChoiceVisit {
+	readonly move: number;
+	readonly signature: string;
+}
+
 /** A form opens through its signed opening where it needs one
  * (`formNeedsOpeningEvidence`) or where it walks its entry choice by choice
  * because a datum opens its single match automatically
@@ -124,20 +145,68 @@ export function FormEntryScreen({
 	const access = useAccessPhase();
 	const documentState = useBlueprintDocApi().getState();
 	const target = usePreviewCaseTarget();
+	const continuation = usePreviewTaskContinuation();
 	const menus = usePreviewMenuCaseSelections();
 	const carried = previewMenuCaseContext(
 		{ ...doc, caseTypes: doc.caseTypes ?? [] },
 		screen.moduleUuid,
 		menus,
 	).selectedCase;
+	// The previous menu may offer an additional type, or a case may
+	// have changed type. Even if the local and restored rows agree, the
+	// signed opening must check the link before accepting an unlisted type.
+	const linkedType =
+		target?.formUuid === screen.formUuid &&
+		(target.openedByLink || target.opening) &&
+		target.cases?.length === 1
+			? target.cases[0].caseType
+			: undefined;
 	const hasCarriedSelection =
 		carried?.firstMenuSupplier !== undefined ||
-		carried?.recordSelection !== undefined;
+		carried?.recordSelection !== undefined ||
+		(linkedType !== undefined &&
+			!menuOffersRecordType(
+				menuWithInheritedCaseSettings(doc, screen.moduleUuid),
+				linkedType,
+			));
 	const hasLocalCases = usePreviewHasLocalCases();
+	const rules = previewPlatformRules(device.platform);
+	// Android can keep a case the registration immediately closes. Sign
+	// the list's return only for the entry opened by its Register button.
+	const launch = usePreviewCaseListRegistrationEntry();
+	let registrationHost: Uuid | undefined;
+	if (
+		rules.automaticChoiceRewind === "keep-result" &&
+		launch?.moduleUuid === screen.moduleUuid &&
+		launch.formUuid === screen.formUuid
+	) {
+		const host = launch.hostModuleUuid;
+		const action = previewRegisterAction(doc, host, device.platform);
+		if (
+			action?.arm === "always" &&
+			action.formModuleUuid === screen.moduleUuid &&
+			action.formUuid === screen.formUuid
+		) {
+			const destination = caseListRegistrationReturnOf(doc, host);
+			if (destination && destination.kind !== "own") registrationHost = host;
+		}
+	}
+	// A Basic form can link to a parent it never reads. Android can
+	// also reach a pending link after this form finishes.
+	const carriesParents =
+		(rules.afterSubmitFrames === "stack" ||
+			!!doc.forms[screen.formUuid]?.formLinks?.length) &&
+		previewCaseSelectionPath(doc, screen.moduleUuid).length > 1;
 	const walks =
 		target?.formUuid === screen.formUuid &&
-		target.entryChoices !== undefined &&
-		entryWalksChoices(doc, screen.formUuid);
+		// Restore the picker while a choice is pending. A completed
+		// selection alone must not reuse an earlier submission's entry.
+		((target.opening?.next !== undefined &&
+			target.opening.binding.run === run &&
+			target.opening.binding.module === screen.moduleUuid) ||
+			target.menuChoiceOnRewind !== undefined ||
+			(target.entryChoices !== undefined &&
+				(target.openedByLink || entryWalksChoices(doc, screen.formUuid))));
 	const noMatchesAdmission = useCaseListRegistrationAdmission(
 		screen.moduleUuid,
 		screen.formUuid,
@@ -219,6 +288,14 @@ export function FormEntryScreen({
 				moduleUuid={screen.moduleUuid}
 			/>
 		);
+	// A form link can allocate the next entry before it opens, even
+	// when a plain registration needs no signed case selection.
+	const linkedEntryKey =
+		mode === "preview" &&
+		target?.formUuid === screen.formUuid &&
+		target.openedByLink
+			? target.formEntryKey
+			: undefined;
 	if (
 		mode !== "preview" ||
 		!(
@@ -226,6 +303,8 @@ export function FormEntryScreen({
 			(target?.formUuid === screen.formUuid &&
 				target.recordSelection !== undefined) ||
 			hasCarriedSelection ||
+			registrationHost !== undefined ||
+			carriesParents ||
 			hasLocalCases ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
 			formNeedsOpeningEvidence(doc, screen.formUuid)
@@ -233,15 +312,28 @@ export function FormEntryScreen({
 	)
 		return (
 			<FormScreen
+				key={linkedEntryKey}
+				linkedEntryKey={linkedEntryKey}
 				screen={screen}
 				onSubmittedActivities={onSubmittedActivities}
 			/>
 		);
+	// A retained screen can start the same form again after a save.
+	const taskEntry =
+		continuation?.formUuid === screen.formUuid &&
+		continuation.moduleUuid === screen.moduleUuid
+			? continuation.formEntryKey
+			: undefined;
+	const continuedEntry =
+		(target?.formUuid === screen.formUuid ? target.formEntryKey : undefined) ??
+		taskEntry;
 	return (
 		<ConfiguredFormEntry
-			key={`${screen.moduleUuid}/${screen.formUuid}/${run}`}
+			key={`${screen.moduleUuid}/${screen.formUuid}/${run}/${continuedEntry ?? ""}/${registrationHost ?? ""}`}
 			screen={screen}
 			run={run}
+			registrationHost={registrationHost}
+			continuedEntry={continuedEntry}
 			onSubmittedActivities={onSubmittedActivities}
 		/>
 	);
@@ -250,9 +342,16 @@ export function FormEntryScreen({
 function ConfiguredFormEntry({
 	screen,
 	run,
+	registrationHost,
+	continuedEntry,
 	onSubmittedActivities,
-}: FormEntryScreenProps & { run: string }) {
+}: FormEntryScreenProps & {
+	run: string;
+	registrationHost?: Uuid;
+	continuedEntry?: string;
+}) {
 	const menuSource = usePreviewMenuSource();
+	const docApi = useBlueprintDocApi();
 	const { doc } = menuSource;
 	const collab = useReconcilerContext();
 	const app = useAppId();
@@ -260,6 +359,7 @@ function ConfiguredFormEntry({
 	const device = usePreviewDevice();
 	const current = usePreviewCaseTarget();
 	const entryPoint = usePreviewEntryPointLaunch();
+	const task = usePreviewTaskContinuation();
 	const setTarget = useSetPreviewCaseTarget();
 	const setSelectedCase = useSetPreviewSelectedCase();
 	const setMenuSelection = useSetPreviewMenuCaseSelection();
@@ -322,12 +422,15 @@ function ConfiguredFormEntry({
 	);
 	const stored =
 		target?.opening?.binding.run === run &&
-		target.opening.binding.module === screen.moduleUuid
+		target.opening.binding.module === screen.moduleUuid &&
+		target.opening.projection.registrationHost === registrationHost
 			? target.opening
 			: undefined;
-	const [entry, setEntry] = useState(() => uuidv4());
-	const [choiceFailure, setChoiceFailure] = useState<RequestResult>();
-	const pending = useRef(false);
+	const [entry, setEntry] = useState(() => continuedEntry ?? uuidv4());
+	const [failedChoice, setFailedChoice] = useState<
+		ChoiceVisit & { result: RequestResult }
+	>();
+	const pending = useRef<ChoiceVisit | undefined>(undefined);
 	const issuedHere = useRef<string | undefined>(undefined);
 	const mounted = useRef(false);
 	useEffect(() => {
@@ -350,9 +453,12 @@ function ConfiguredFormEntry({
 		: (screen.cases ?? menuCaseContext.selectedCase?.cases ?? target?.cases);
 	/* Opened with no case in hand (from the structure tree rather than its
 	 * case list), a form that loads a case binds the first one its list
-	 * holds, as `FormScreen` does for a form that needs no opening. */
+	 * holds, as `FormScreen` does for a form that needs no opening. A
+	 * rewound menu is waiting for the worker to choose a replacement. */
 	const autoSelect =
+		!stored &&
 		held === undefined &&
+		target?.menuChoiceOnRewind === undefined &&
 		!ownChoices &&
 		form !== undefined &&
 		CASE_LOADING_FORM_TYPES.has(form.type) &&
@@ -399,7 +505,10 @@ function ConfiguredFormEntry({
 		entryPoint.location.formUuid === screen.formUuid &&
 		entryPoint.location.moduleUuid === screen.moduleUuid;
 	const linkedChoices =
-		target?.openedByLink || endpointOpenedForm
+		target?.openedByLink ||
+		target?.menuChoiceOnRewind ||
+		endpointOpenedForm ||
+		(task?.previousFormUuid && task.formUuid === screen.formUuid)
 			? target?.entryChoices
 			: undefined;
 	const androidEntryPoint =
@@ -677,6 +786,7 @@ function ConfiguredFormEntry({
 											? { recordSelection }
 											: { bound: bound?.map((choice) => choice.caseId) }),
 										firstMenuSupplier,
+										...(registrationHost && { registrationHost }),
 										parentChoices,
 										...(androidLookup.length && { androidLookup }),
 										calculationSearches,
@@ -729,6 +839,13 @@ function ConfiguredFormEntry({
 			? loaded
 			: undefined;
 	const projection = opening?.projection;
+	// A separate Browse command puts the choice after the form command.
+	// The link's rejected record must disappear from the trail. Back
+	// restores the signed picker without launching the link again.
+	const retryingLinkedCase =
+		(target?.openedByLink || stored?.next !== undefined) &&
+		!ownChoices &&
+		opening?.next?.moduleUuid === screen.moduleUuid;
 	/* Each opening this entry loads is saved on the session once. A later
 	 * session change that drops it (a submission's next task, a new case)
 	 * leaves it dropped, rather than handing the next entry of this form the
@@ -743,16 +860,33 @@ function ConfiguredFormEntry({
 			session.getState().previewSessionId === run
 		) {
 			savedOpening.current = opening.binding.evidence.signature;
+			const rewound =
+				retryingLinkedCase ||
+				(opening.next &&
+					opening.next.selectionUuid === target?.menuChoiceOnRewind);
+			if (rewound) setMenuSelection(screen.moduleUuid, undefined);
 			setTarget({
 				...target,
+				...(rewound && { cases: undefined, caseData: undefined }),
 				formUuid: screen.formUuid,
-				entryChoices: target?.entryChoices ?? [],
+				entryChoices: openingEntryChoices(opening.projection),
 				opening,
 			});
 		}
-	}, [opening, stored, session, run, setTarget, target, screen.formUuid]);
+	}, [
+		opening,
+		stored,
+		retryingLinkedCase,
+		session,
+		run,
+		setTarget,
+		setMenuSelection,
+		target,
+		screen.formUuid,
+		screen.moduleUuid,
+	]);
 	const restart = useCallback(() => {
-		setChoiceFailure(undefined);
+		setFailedChoice(undefined);
 		setEntry(uuidv4());
 		setTarget({
 			...target,
@@ -762,8 +896,24 @@ function ConfiguredFormEntry({
 			cases: bound,
 		});
 	}, [target, screen.formUuid, setTarget, bound]);
+	// Back can restore an earlier choice at this same form address. Forward
+	// can revisit the same signed opening, with its Search still standing.
+	const choiceFailure =
+		useIsCurrentBuilderMove(failedChoice?.move) &&
+		failedChoice?.signature === stored?.binding.evidence.signature
+			? failedChoice
+			: undefined;
+	const isCurrentChoice = ({ move, signature }: ChoiceVisit) => {
+		const state = session.getState();
+		return (
+			mounted.current &&
+			readBuilderHistoryMove() === move &&
+			state.previewSessionId === run &&
+			state.previewCaseTarget?.opening?.binding.evidence.signature === signature
+		);
+	};
 	const failure =
-		choiceFailure ??
+		choiceFailure?.result ??
 		(initial.state.kind !== "ready" ? initial.state : undefined);
 	if (
 		failure?.kind === "record-unavailable" ||
@@ -772,6 +922,7 @@ function ConfiguredFormEntry({
 		const refused =
 			failure.kind === "record-not-selectable" ? failure : undefined;
 		const earlier = refused?.refused === "parent";
+		const searchRewind = refused && "searchRewind" in refused;
 		/* Back to the list the refused record was chosen on: a form step's
 		 * list where the worker chose it inside the form, the earlier list
 		 * with that choice and every choice made under it dropped where a
@@ -779,8 +930,10 @@ function ConfiguredFormEntry({
 		 * form (`moduleScreenNavigation.ts::previewEarlierListAgain`), and the
 		 * form's own list otherwise. */
 		const chooseAnother = () => {
+			if (choiceFailure && !isCurrentChoice(choiceFailure)) return;
 			if (refused?.refused === "form-step") {
-				if (choiceFailure) setChoiceFailure(undefined);
+				if (searchRewind) setSearchState(refused.menu, undefined);
+				if (choiceFailure) setFailedChoice(undefined);
 				else restart();
 				return;
 			}
@@ -837,7 +990,9 @@ function ConfiguredFormEntry({
 							<p className="text-sm text-nova-text-muted">
 								{refused.filterDraws
 									? "Web Apps checks a chosen record against the list's filter again, and this record didn't pass this time. This filter uses random() or uuid(), which draw a new value on every check. Another record can be selected to continue."
-									: "Web Apps checks a chosen record against the list's filter again, and this record no longer passes it. The record may have changed since the list loaded. Another record can be selected to continue."}
+									: searchRewind
+										? "Search found this record, but Web Apps couldn't find it on the list for this step. You can choose another record from that list."
+										: "Web Apps checks a chosen record against the list's filter again, and this record no longer passes it. The record may have changed since the list loaded. Another record can be selected to continue."}
 							</p>
 						</>
 					) : (
@@ -944,56 +1099,137 @@ function ConfiguredFormEntry({
 		);
 	const next = opening.next;
 	if (next) {
-		const choose = async (row: PreviewCaseChoice, automatic: boolean) => {
-			if (pending.current) return;
-			pending.current = true;
-			const move = readBuilderHistoryMove();
-			const isCurrent = () =>
-				mounted.current &&
-				readBuilderHistoryMove() === move &&
-				session.getState().previewSessionId === run &&
-				session.getState().previewCaseTarget?.opening?.binding.evidence
-					.signature === opening.binding.evidence.signature;
-			try {
-				const result = await readFormOpeningAction(
-					{
-						app,
-						form: screen.formUuid,
-						module: screen.moduleUuid,
-						run,
-						entry: opening.entry,
-						blueprintDigest: opening.blueprintDigest,
-						persona,
-						viewerTimeZone: viewerTimeZone(),
-						navigationWidth: withNavigationWidth(device).windowWidth,
-						previous: opening.binding.evidence,
-						choice: {
-							selection: next.selectionUuid,
-							caseId: row.caseId,
-							androidLookup: row.androidLookup,
-						},
+		const choiceRequest = (row: PreviewCaseChoice) => ({
+			app,
+			form: screen.formUuid,
+			module: screen.moduleUuid,
+			run,
+			entry: opening.entry,
+			blueprintDigest: opening.blueprintDigest,
+			persona,
+			viewerTimeZone: viewerTimeZone(),
+			navigationWidth: withNavigationWidth(device).windowWidth,
+			previous: opening.binding.evidence,
+			choice: {
+				selection: next.selectionUuid,
+				caseId: row.caseId,
+				androidLookup: row.androidLookup,
+				...(row.searchSource && {
+					search: {
+						...row.searchSource,
+						answers: [...row.searchSource.answers],
+						caseType: row.caseType ?? "",
 					},
-					device,
-				);
+				}),
+			},
+		});
+		const choose = async (row: PreviewCaseChoice, automatic: boolean) => {
+			if (pending.current && isCurrentChoice(pending.current)) return;
+			const visit = {
+				move: readBuilderHistoryMove(),
+				signature: opening.binding.evidence.signature,
+			};
+			pending.current = visit;
+			const picker = {
+				session: run,
+				move: visit.move,
+				moduleUuid: screen.moduleUuid,
+				selectionUuid: next.selectionUuid,
+			};
+			// The candidate has been checked, even if it was the only match
+			// and the worker never typed into the list. Reopening this picker
+			// after refusal must not replay or auto-select that candidate.
+			const refuse = (failure: RequestResult) => {
+				session.getState().resolvePreviewFrame(picker, "refused");
+				setFailedChoice({ ...visit, result: failure });
+			};
+			const isCurrent = () =>
+				pending.current === visit && isCurrentChoice(visit);
+			try {
+				if (next.selectionUuid === target?.menuChoiceOnRewind) {
+					// The command is still ahead of this choice. Search may have
+					// claimed the case, but it still has to be on the browse list.
+					const journal = session.getState().previewUnsyncedEntries;
+					const documentState = docApi.getState();
+					const checked = await readSharedMenuCase({
+						appId: app,
+						doc,
+						moduleUuid: next.moduleUuid,
+						implicit: !ownChoices,
+						caseId: row.caseId,
+						chosenCaseIds: next.chosenCaseIds,
+						device,
+						personaUuid: persona,
+						journal: journal?.run === run ? journal : undefined,
+					});
+					if (
+						!isCurrent() ||
+						docApi.getState() !== documentState ||
+						session.getState().accessPhase !== "authorized" ||
+						session.getState().previewUnsyncedEntries !== journal
+					)
+						return;
+					if (checked.kind === "missing") {
+						refuse({
+							kind: "record-not-selectable",
+							refused: "form-step",
+							menu: next.moduleUuid,
+							filterDraws: checked.filterDraws,
+							laterLists: [],
+							...(row.searchSource && { searchRewind: true as const }),
+						});
+						return;
+					}
+					if (checked.kind !== "selected") {
+						refuse(
+							checked.kind === "invalid-search"
+								? { kind: "error", message: checked.message }
+								: checked,
+						);
+						return;
+					}
+					setSelectedCase(undefined);
+					setTarget(undefined);
+					setMenuSelection(screen.moduleUuid, {
+						...checked.selection,
+						...(ownChoices && {
+							sharedChoice: {
+								formUuid: screen.formUuid,
+								selectionUuid: next.selectionUuid,
+							},
+						}),
+					});
+					session.getState().setPreviewTaskContinuation({
+						moduleUuid: screen.moduleUuid,
+						previousFormUuid: screen.formUuid,
+						selectingModuleUuids: [],
+						caseDatabase: restoreOpeningCases(projection.cases),
+					});
+					if (automatic)
+						navigate.replace({ kind: "module", moduleUuid: screen.moduleUuid });
+					else navigate.openModule(screen.moduleUuid);
+					return;
+				}
+				const result = await readFormOpeningAction(choiceRequest(row), device);
 				if (!isCurrent()) return;
 				if (result.kind !== "opening") {
-					setChoiceFailure(result);
+					refuse(result);
 					return;
 				}
 				issuedHere.current = result.evidence.signature;
-				const entryChoices = [
-					...(target?.entryChoices ?? []),
-					{
-						...row,
-						selectionUuid: next.selectionUuid,
-						earlierValues: projection.resolvedEntries,
-					},
-				];
 				if (!automatic) pushBuilderHistory(window.location.href, false);
+				else session.getState().resolvePreviewFrame(picker, "selected");
+				const replacement = retryingLinkedCase
+					? result.projection.cases.rows.find(
+							(record) =>
+								record.case_id === result.projection.primaryCaseIds[0],
+						)
+					: undefined;
 				setTarget({
 					...target,
+					...(replacement && { cases: [previewCaseChoiceOf(replacement)] }),
 					formUuid: screen.formUuid,
-					entryChoices,
+					entryChoices: openingEntryChoices(result.projection),
 					opening: {
 						...opening,
 						projection: result.projection,
@@ -1004,12 +1240,12 @@ function ConfiguredFormEntry({
 				});
 			} catch {
 				if (isCurrent())
-					setChoiceFailure({
+					refuse({
 						kind: "error",
 						message: "The chosen record could not be opened.",
 					});
 			} finally {
-				pending.current = false;
+				if (pending.current === visit) pending.current = undefined;
 			}
 		};
 		return (
@@ -1041,6 +1277,8 @@ function ConfiguredFormEntry({
 						sessionData: projection.sessionData,
 						caseListLookupCounts: projection.caseListLookupCounts,
 						selectedCases: projection.selectedCases,
+						claimSearchResult: (row) =>
+							claimFormSearchResultAction(choiceRequest(row), device),
 						onChoose: (row, automatic) => {
 							void choose(row, automatic);
 						},

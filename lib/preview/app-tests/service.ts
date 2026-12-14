@@ -29,7 +29,7 @@ import {
 	withAppTestContext,
 } from "./context";
 import { AppTestActionError, expectedAppTestRefusal } from "./errors";
-import { appTestEntryScreen } from "./navigation";
+import { appTestEntryScreen, revisitAppTestList } from "./navigation";
 import { restoreAppTestState } from "./retainedState";
 import { advanceAppTest, observeAppTest } from "./run";
 import { seedAppTest } from "./seed";
@@ -381,6 +381,10 @@ export async function continueAppTest(
 						bound.personaUuid,
 						identities,
 					);
+				const language =
+					bound.kind === "language"
+						? appTestLanguage(snapshot, bound.language)
+						: state.language;
 				const nextState: AppTestSessionState =
 					bound.kind === "identity"
 						? {
@@ -394,10 +398,11 @@ export async function continueAppTest(
 								 * the last worker's submissions pushed runs for it. */
 								afterSubmitStack: EMPTY_AFTER_SUBMIT_STACK,
 							}
-						: bound.kind === "language"
+						: language !== state.language
 							? {
 									...state,
-									language: appTestLanguage(snapshot, bound.language),
+									language,
+									screen: revisitAppTestList(state.screen),
 								}
 							: state;
 				const observed = await withAppTestContext(

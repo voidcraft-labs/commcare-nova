@@ -67,7 +67,25 @@ record differs from the session's selections (a crumb let a case go since,
 or a later list chose another) puts its selections back the same way
 (`replayPreviewSelections`), and the task's other facts stand; a form target
 whose form and cases are the entry's keeps what it carries beyond them. On
-Android (`rules.poppedEntrySelections: "session"`) nothing is returned.
+Android (`rules.poppedEntrySelections: "session"`) the menu and task
+stay current. Back between manual choices in one signed form opening
+restores the earlier step and its Search. A new entry in that same
+form has a different key, even when Previous keeps the screen mounted.
+
+`previewFrameChoices` records the menu or form choices that a Web Apps
+submission supplied on one navigation move. It carries no case data.
+Reaching a supplied picker means the frame stopped before choosing that
+case. Its browse list starts empty until the worker requests rows. Typing
+a filter, pressing Enter in the empty box, sorting or changing language
+requests the list. Search and automatic selection still run on arrival.
+If the only match fails its next check, Choose another record requests
+the list on the same move. The session remembers that request so the
+picker can show its rows without repeating the automatic choice. Back
+from the match’s confirmation also requests the list. A successful
+automatic replacement ends the replay even when the next picker opens
+on the same move. Back, Forward and a
+fresh visit make a new request, even at the same address. This fact belongs
+to the current `previewSessionId` and move and never enters history.
 
 `previewParentCaseRequest` is a separate selector plus ordered return chain, so
 multi-level case ancestry can visit each required selector before the original

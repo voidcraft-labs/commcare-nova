@@ -1015,8 +1015,14 @@ A menu that shows its forms in the menu above can keep an ordinary search. The c
 A menu that searches can open on **Search first**, the Search screen; **Results
 first**, the matches of its search as it opens; or **Case list first**, its case
 list, offered only in an app that runs on Android only, because CommCare HQ no
-longer offers it for a menu that searches in Web Apps. Android opens a menu that
-searches on its case list whichever you choose. Under **Search first** or
+longer offers it for a menu that searches in Web Apps. On Android, a menu
+with a Search button opens on the case list. In Android Preview, that list
+shows the cases on the worker’s device. Running Search with blank answers
+can bring in matching cases from outside that list. When **Forms read the
+search** and the menu opens on Search or Results, Android shows the search
+fields first.
+
+Under **Search first** or
 **Results first**, **Forms read the search** can supply Search answers and
 results to a Basic form that selects a case in Web Apps. On Android, Search
 can supply results to the form route for a case already on the phone. Nova retains an existing **When Search is available**
@@ -1065,7 +1071,14 @@ Each choice says what workers see:
   branch can still use the returned cases.
 
 In Preview, **Search again** returns to the search fields. Choosing a field
-keeps your typing there, even while the screen finishes opening.
+keeps your typing there, even while the screen finishes opening. In Web Apps,
+your **Sort by** choice carries over to the next search.
+
+If a form asks for two records from the same list, each choice starts
+its own search. A search can find a record linked to a different parent.
+Web Apps checks the result against the original list and asks for another
+record if it falls outside that list. Android can keep the record the
+worker found.
 
 When the app changes while a worker in Preview stands on a search whose forms
 read it, whether you made the change or a teammate saved it, Preview runs that
@@ -1074,11 +1087,14 @@ what it finds, and a form opens on
 those results without searching again. If the case the worker chose is no
 longer in them, the form says so and offers **Back to results**. If a search
 that found nothing now finds cases, its **Register** form says so and offers
-the same. Where the search can't run again as it was, because a search field
-the worker answered is gone, the menu's forms no longer read the search, the
-change alters a value the search worked out on the device (a search filter's
-value, or a worker property it reads), or the changed search refuses the
-answers, the form says so and offers **Search again**.
+the same.
+
+Changing a form's title keeps the worker's answers, including the time the
+search used. If you remove a field the worker answered, turn off a blank
+checkbox they used, or replace a date range they entered with a single date,
+the form offers **Search again**. It also offers **Search again** if the
+menu's forms no longer read the search, the edit changes a value the device
+worked out for a filter, or the search can no longer use the answers.
 
 [Where workers use your app](./where-workers-use-your-app.mdx) lists what each
 platform runs.
@@ -1374,7 +1390,11 @@ case before adding a new one. In Results, under **Form button on the list**,
 choose a registration form. It stays in the menu where it was created. You
 can choose where people go after registering from the list: **Back to this
 list**, or **Continue with the new case**, which goes on to this menu's forms
-for it. Back to this list returns to the list, where the new case now shows, or
+for it. On Android, the next form can use that case even if registration
+closed it. Opening the registration from its own menu follows the form’s
+usual After submit setting.
+
+Back to this list returns to the list, where the new case now shows, or
 to the menu's forms where people choose a form first there. A form that has its
 own After submit goes there instead. A menu can offer Register even when it
 also has forms that open without a case, including its own registration. HQ

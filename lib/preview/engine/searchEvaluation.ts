@@ -5,6 +5,10 @@ import {
 	moduleFormsReadSearch,
 	moduleSearchWorkflow,
 	moduleShowsFormsInMenuAbove,
+	SEARCH_ADDRESS_PARTS,
+	type SearchInputDef,
+	searchAddressMatchesBlankPicker,
+	searchAddressReceiverSources,
 	type Uuid,
 } from "@/lib/domain";
 import type { LanguageTag } from "@/lib/domain/localization";
@@ -27,7 +31,10 @@ import type { FormEvaluationContext } from "./formEvaluationTypes";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import { previewSessionValues } from "./identity";
 import { previewLookupData } from "./lookupEvaluation";
-import { withSearchInputExpressionValues } from "./runtimeBindings";
+import {
+	searchForBlankKey,
+	withSearchInputExpressionValues,
+} from "./runtimeBindings";
 import {
 	RANGE_DRAFT_PARTS,
 	readSearchAnswerKey,
@@ -42,6 +49,7 @@ import {
 	searchScreenWorkerInstances,
 } from "./searchExpressionEvaluation";
 import { searchInputSubmissionErrorsOnDevice } from "./searchInputValidation";
+import { isPromptObservation } from "./searchPromptObservations";
 import {
 	androidSelectedRangeDay,
 	androidStartingRangeLabel,
@@ -51,6 +59,7 @@ import { isRangeWithDefault } from "./searchRangeOpening";
 import {
 	buildSearchRunState,
 	changeSearchRunDraft,
+	drawnSearchInputs,
 	openSearchRunState,
 	refreshSearchChoices,
 	restoreSearchRun,
@@ -64,6 +73,8 @@ import {
 import { readingSurfaceNow, surfacedRefusal } from "./surfacedDataRefusal";
 
 export interface SearchEvaluationInput {
+	readonly viewerTimeZone?: string;
+	readonly promptObservations?: "capture" | ReadonlyMap<string, string>;
 	/** Complete the preceding Search when a form reads its Results. */
 	completeForForm?: boolean;
 	readonly listPurpose?: WorkerListPurpose;
@@ -85,6 +96,47 @@ export interface SearchEvaluationInput {
 	};
 	/** Omitted observes the screen; an empty array presses Search with defaults. */
 	answers?: readonly { name: string; value: string }[];
+	/** Verify a result's complete submission instead of editing the screen. */
+	readonly submittedForChoice?: boolean;
+	/** The server verified these signed range answers for this worker. */
+	readonly openedRanges?: ReadonlyMap<Uuid, Readonly<Record<string, string>>>;
+}
+
+/** A Web Apps address picker sends no answer of its own. Its pick or clear
+ * can change hidden widgets, including after Clear reset the whole screen. */
+function hiddenAddressAnswerKeys(
+	inputs: readonly SearchInputDef[],
+	drawn: readonly SearchInputDef[],
+	submitted: ReadonlyMap<string, string>,
+) {
+	const pickers = drawn.filter((input) => input.kind === "address");
+	const keys = new Set<string>();
+	if (!pickers.length) return keys;
+	for (const input of inputs) {
+		if (input.kind === "address" || !input.addressReceiver) continue;
+		if (input.kind !== "hidden" && !input.hidden) continue;
+		const receiver = input.addressReceiver;
+		const sources = searchAddressReceiverSources(receiver);
+		if (!pickers.some(({ uuid }) => sources.includes(uuid))) continue;
+		// A subscription with no component the picker publishes can only
+		// remove the initial value. A retained value must match that default.
+		if (
+			!submitted.has(input.name) ||
+			((receiver.kind === "address" || receiver.kind === "address-events") &&
+				SEARCH_ADDRESS_PARTS.some((part) => receiver.parts.includes(part)))
+		)
+			keys.add(input.name);
+		if (
+			input.kind !== "hidden" &&
+			input.allowBlank &&
+			pickers.some(
+				({ uuid, allowBlank }) =>
+					allowBlank && searchAddressMatchesBlankPicker(receiver, inputs, uuid),
+			)
+		)
+			keys.add(searchForBlankKey(input.name));
+	}
+	return keys;
 }
 
 /** Runs the authored Search screen in the same bounded worker as FormEngine.
@@ -136,6 +188,7 @@ async function searchSnapshot(
 	const environment = {
 		doc,
 		moduleUuid: input.moduleUuid,
+		promptObservations: input.promptObservations,
 		lookup,
 		caseDatabase: context.cases,
 		earlierSearchAnswers: context.earlierSearchAnswers,
@@ -209,18 +262,17 @@ async function searchSnapshot(
 			inputs,
 			session,
 			environment,
-			heldRanges,
+			heldRanges ?? input.openedRanges,
 			relevant && (initialStep !== "results" || answers !== undefined)
 				? rules.searchChoiceOrder
 				: undefined,
 		);
-		if (
-			!relevant ||
-			rules.searchRangeStartingValue !== "date-picker" ||
-			(initialStep === "results" && answers === undefined)
-		)
+		if (!relevant || rules.searchRangeStartingValue !== "date-picker")
 			return initial;
 		const widgets = webSearchOpeningState(inputs, initial);
+		// Automatic Results use the manager's defaults, including its address,
+		// without attempting to display the manual date picker.
+		if (initialStep === "results" && answers === undefined) return widgets;
 		const shown = webSearchRangeDraft(inputs, widgets.draft);
 		if (shown.unavailable)
 			throw new PreviewDataRefusal({
@@ -270,11 +322,70 @@ async function searchSnapshot(
 				kind: "unreadable-starting-range",
 				...projected.unavailable,
 			});
-		let values = run.widgetAnswers(projected.draft);
-		const answerKeys = searchInputAnswerKeys(inputs, rules);
+		const submitted = input.submittedForChoice
+			? fromCaller(answers)
+			: undefined;
+		const drawn = submitted ? drawnSearchInputs(inputs, rules) : inputs;
+		const answerKeys = searchInputAnswerKeys(drawn, rules);
+		// A completed Search has no edit order. Start with the screen's
+		// generated answers and replace the editable values together before
+		// refreshing dependent choices. A missing key means the worker cleared
+		// that prompt. An empty starting node can still be present.
+		// Web Apps' Clear resets every hidden widget together. A partially
+		// omitted set still has to match the screen's generated answers.
+		const undrawnKeys =
+			submitted && rules.searchClear && undrawnSearchAnswerKeys(inputs, rules);
+		if (submitted && undrawnKeys) {
+			for (const key of hiddenAddressAnswerKeys(inputs, drawn, submitted)) {
+				answerKeys.add(key);
+				undrawnKeys.delete(key);
+			}
+		}
+		const cleared =
+			submitted &&
+			undrawnKeys &&
+			undrawnKeys.size > 0 &&
+			// A blank generated answer can still carry the device reading
+			// that produced it. Clear removes every reading along with the
+			// values, including those for visible starting answers.
+			![...submitted.keys()].some(isPromptObservation) &&
+			![...undrawnKeys].some((key) => submitted.has(key));
+		let values = cleared
+			? run.widgetAnswers(new Map(), true)
+			: run.widgetAnswers(projected.draft);
+		const completed = submitted && new Map(values);
+		if (submitted && completed) {
+			for (const key of answerKeys) {
+				const part = searchDraftPart(key);
+				if (part?.part === "from" || part?.part === "to") {
+					const start = searchDraftKey(part.name, "starting");
+					if (submitted.has(start)) {
+						// Only the server can supply an untouched starting range.
+						answerKeys.delete(key);
+						continue;
+					}
+					completed.delete(start);
+					completed.delete(searchDraftKey(part.name, "opening"));
+				}
+				// An explicit blank stops a hidden widget reseeding its default.
+				if (run.hiddenWidgetKeys?.has(key)) completed.set(key, "");
+				else completed.delete(key);
+			}
+		}
+		const refresh = (draft: typeof values) =>
+			refreshSearchChoices(
+				inputs,
+				draft,
+				session,
+				environment,
+				rules.searchChoiceOrder,
+			).answers;
 		const seen = new Set<string>();
 		for (const { name: suppliedName, value } of answers) {
 			const name = readSearchAnswerKey(suppliedName, fieldNames);
+			// Generated values are compared with the full submission by the
+			// caller. They can never replace the server's own values here.
+			if (completed && !answerKeys.has(name)) continue;
 			const blankRefusal = searchForBlankAnswerRefusal(
 				inputs,
 				rules,
@@ -283,36 +394,31 @@ async function searchSnapshot(
 			);
 			if (blankRefusal !== undefined)
 				throw new FormEvaluationInputError(blankRefusal);
-			const undrawn = undrawnSearchAnswerRefusal(inputs, rules, name);
-			if (undrawn !== undefined) throw new FormEvaluationInputError(undrawn);
+			if (!completed) {
+				const undrawn = undrawnSearchAnswerRefusal(inputs, rules, name);
+				if (undrawn !== undefined) throw new FormEvaluationInputError(undrawn);
+			}
 			if (!answerKeys.has(name) || seen.has(name))
 				throw new FormEvaluationInputError(
 					`Search answer ${suppliedName} is unavailable or repeated.`,
 				);
 			seen.add(name);
-			const changed = new Map(values);
+			const changed = completed ?? new Map(values);
 			const draft = searchDraftPart(name);
 			const rangeEnd = draft?.part === "from" || draft?.part === "to";
 			if (rangeEnd) {
 				changed.delete(searchDraftKey(draft.name, "starting"));
 				changed.delete(searchDraftKey(draft.name, "opening"));
 			}
-			if (value === "") changed.delete(name);
+			// Android has already formatted the posted days in the worker's zone.
+			const pickerDay =
+				!completed && rangeEnd && rules.searchRangeChosenDay === "utc-midnight";
+			if (value === "" && !completed) changed.delete(name);
 			else
-				changed.set(
-					name,
-					rangeEnd && rules.searchRangeChosenDay === "utc-midnight"
-						? androidSelectedRangeDay(value)
-						: value,
-				);
-			values = refreshSearchChoices(
-				inputs,
-				changed,
-				session,
-				environment,
-				rules.searchChoiceOrder,
-			).answers;
+				changed.set(name, pickerDay ? androidSelectedRangeDay(value) : value);
+			if (!completed) values = refresh(changed);
 		}
+		if (completed) values = refresh(completed);
 		const runtime = new XPathRuntime({
 			workerFactory: createInProcessXPathWorkerFactory(),
 		});
@@ -439,6 +545,8 @@ async function searchSnapshot(
 			? webSearchRangeDraft(inputs, run.draft)
 			: undefined;
 	const visible = new Map(display?.draft ?? run.draft);
+	for (const key of visible.keys())
+		if (isPromptObservation(key)) visible.delete(key);
 	/* A field the platform does not draw shows nothing on the screen; the
 	 * draft and the search still carry its starting value. */
 	for (const key of undrawnSearchAnswerKeys(inputs, rules)) visible.delete(key);

@@ -4,11 +4,12 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildPreviousSharedCaseBlueprint } from "@/e2e/lib/previousTaskSeed";
 import { buildDoc, withUserSequences } from "@/lib/__tests__/docHelpers";
 import { lookupTypeIndexFromNaming } from "@/lib/commcare/lookup/naming";
 import { emitFormDisplayConditionForSuite } from "@/lib/commcare/suite/displayConditions";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
-import type { LookupColumnId, LookupTableId } from "@/lib/domain";
+import type { LookupColumnId, LookupTableId, Uuid } from "@/lib/domain";
 import { asUuid, lookupRowIdSchema, proseText } from "@/lib/domain";
 import {
 	and,
@@ -41,13 +42,16 @@ import { coreDaysSinceEpoch } from "@/lib/preview/xpath/coreDays";
 import {
 	previewDataRefusalOf,
 	previewDataRefusalSubject,
+	readPreviewScreen,
 } from "../dataRefusal";
 import {
 	formDisplayVisibility as evaluateFormDisplayVisibility,
 	moduleDisplayVisibility as evaluateModuleDisplayVisibility,
 	type NavigationDeviceCases,
+	navigationBadgeValue,
 	navigationSelectedCase,
 } from "../displayConditionEvaluation";
+import { previewExpressionContext } from "../expressionContext";
 import {
 	type PreviewSearchSessionValues,
 	previewAsMe,
@@ -132,9 +136,11 @@ function moduleDisplayVisibility(
 	});
 }
 
-/** A worker's device holding one patient, `p1`, with these properties. */
-function devicePatient(
+/** A worker's device holding one case, `p1`, with these properties. */
+function deviceCase(
 	properties: Readonly<Record<string, string>>,
+	caseType = "patient",
+	caseTypes = visibilityDoc(undefined, true).caseTypes ?? [],
 ): NavigationDeviceCases {
 	return {
 		snapshot: {
@@ -142,7 +148,7 @@ function devicePatient(
 				{
 					case_id: "p1",
 					app_id: "app-1",
-					case_type: "patient",
+					case_type: caseType,
 					owner_id: "u1",
 					status: "open",
 					opened_on: new Date("2026-08-01T00:00:00.000Z"),
@@ -156,7 +162,7 @@ function devicePatient(
 			],
 			indices: [],
 		},
-		caseTypes: visibilityDoc(undefined, true).caseTypes ?? [],
+		caseTypes,
 	};
 }
 
@@ -498,6 +504,69 @@ describe("formDisplayVisibility", () => {
 		expect(chosenPatient()).toMatchObject({ datumId: "case_id", caseId: "p1" });
 	});
 
+	it("keeps a shared menu's first visit separate from a later picker", () => {
+		const doc = buildPreviousSharedCaseBlueprint("app-1", "Another note");
+		const visits = doc.moduleOrder[1];
+		const [first, later] = doc.formOrder[visits];
+		const cases = deviceCase(
+			{ note: "Finished" },
+			"visit",
+			doc.caseTypes ?? [],
+		);
+		const command = (uuid: Uuid) => ({
+			session: SESSION,
+			selectedCase: navigationSelectedCase(doc, visits, uuid, "p1"),
+			deviceCases: cases,
+			lookup: NO_LOOKUP,
+			types: previewExpressionContext(doc, {
+				entity: "form",
+				uuid,
+				slot: "form_display_condition",
+			}),
+		});
+		const finished = eq(prop("visit", "note"), literal("Finished"));
+		expect(
+			evaluateFormDisplayVisibility({ ...command(first), condition: finished }),
+		).toBe("shown");
+		const compare = command(later);
+		expect(compare.selectedCase).toMatchObject({
+			datumId: "case_id_destination",
+			commandDatumId: "case_id_second",
+		});
+		const worker = eq(sessionContext("username"), literal("ada"));
+		expect(
+			evaluateFormDisplayVisibility({
+				...compare,
+				condition: or(worker, finished),
+			}),
+		).toBe("shown");
+		// Core refuses the unguarded read of the absent second visit.
+		const refused = {
+			kind: "refused",
+			refusal: {
+				reason: { kind: "empty-instance", instanceId: "commcaresession" },
+			},
+		};
+		expect(
+			readPreviewScreen(() =>
+				evaluateFormDisplayVisibility({ ...compare, condition: finished }),
+			),
+		).toMatchObject(refused);
+		expect(
+			readPreviewScreen(() =>
+				navigationBadgeValue({
+					...compare,
+					types: previewExpressionContext(doc, {
+						entity: "form",
+						uuid: later,
+						slot: "form_badge",
+					}),
+					expression: term(prop("visit", "note")),
+				}),
+			),
+		).toMatchObject(refused);
+	});
+
 	it.each([
 		["north", "shown"],
 		["south", "hidden"],
@@ -517,7 +586,7 @@ describe("formDisplayVisibility", () => {
 					condition,
 					session: SESSION,
 					selectedCase: chosenPatient(),
-					deviceCases: devicePatient({ region }),
+					deviceCases: deviceCase({ region }),
 					lookup: LOOKUP_DATA,
 				}),
 			).toBe(visibility);
@@ -530,7 +599,7 @@ describe("formDisplayVisibility", () => {
 				condition: regionNorth,
 				session: SESSION,
 				selectedCase: chosenPatient(),
-				deviceCases: devicePatient({ region: "north" }),
+				deviceCases: deviceCase({ region: "north" }),
 				lookup: NO_LOOKUP,
 			}),
 		).toBe("shown");
@@ -539,7 +608,7 @@ describe("formDisplayVisibility", () => {
 				condition: regionNorth,
 				session: SESSION,
 				selectedCase: chosenPatient(),
-				deviceCases: devicePatient({ region: "south" }),
+				deviceCases: deviceCase({ region: "south" }),
 				lookup: NO_LOOKUP,
 			}),
 		).toBe("hidden");
@@ -568,7 +637,7 @@ describe("formDisplayVisibility", () => {
 				condition: eq(prop("patient", "region"), literal("")),
 				session: SESSION,
 				selectedCase: chosenPatient(),
-				deviceCases: devicePatient({}),
+				deviceCases: deviceCase({}),
 				lookup: NO_LOOKUP,
 			}),
 		).toBe("shown");

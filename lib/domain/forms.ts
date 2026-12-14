@@ -1613,6 +1613,27 @@ export function advancedIndexHoldsSelectedId(
 	);
 }
 
+/** A non-create with no update leaves normally writes its declared type
+ * before closing the case or saving its links. Retained close-only and
+ * index-only blocks, and direct IDs with several possible types, can omit it. */
+export function omitsEmptyCaseUpdate(
+	operation: CaseOperation,
+	producer: CaseOperation | undefined,
+	severalTypes: boolean,
+	closes: boolean,
+): boolean {
+	return (
+		(operation.action === "close" && operation.closeCondition !== undefined) ||
+		(operation.placement?.kind === "save-to-case" &&
+			operation.placement.noImplicitUpdate === true) ||
+		((severalTypes ||
+			(producer?.action === "create" &&
+				(producer.typeExpression !== undefined ||
+					producer.typeChoice !== undefined))) &&
+			(closes || (operation.links?.length ?? 0) > 0))
+	);
+}
+
 /** A guarded, repeated, owner or name update binds its worker target to the opened case database. */
 export function workerUpdateUsesOpeningCase(operation: CaseOperation): boolean {
 	return (

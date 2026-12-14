@@ -34,6 +34,8 @@
  * phone keeps, and its Back is the device's step back
  * (`CommCareSession.stepBack`, modelled on the screens), so on Android the
  * session as it stands is what an entry shows (`rules.poppedEntrySelections`).
+ * Within one signed form opening a manual choice pushes that same address,
+ * so its record identifies the step to return to inside the opening.
  */
 import type {
 	PreviewCaseTarget,
@@ -50,6 +52,7 @@ export type PreviewSelectionsTarget = Pick<
 	| "formUuid"
 	| "cases"
 	| "entryChoices"
+	| "menuChoiceOnRewind"
 	| "opening"
 	| "caseListSearchText"
 	| "formChosenAfterCase"
@@ -78,6 +81,9 @@ export function previewSelectionsTargetOf(
 	return {
 		formUuid: target.formUuid,
 		...(target.opening && { opening: target.opening }),
+		...(target.menuChoiceOnRewind && {
+			menuChoiceOnRewind: target.menuChoiceOnRewind,
+		}),
 		...(target.entryChoices && {
 			entryChoices: target.entryChoices.map((choice) => ({ ...choice })),
 		}),
@@ -143,8 +149,8 @@ export function samePreviewSelections(
  *   of the task stands.
  * - `keep`: everything else. An entry the session already shows needs
  *   nothing; an entry of an earlier session has no record in this one;
- *   Home clears the selections itself; and on Android the session as it
- *   stands is what any entry shows.
+ *   Home clears the selections itself; and Android replays only steps
+ *   within the same signed form opening.
  */
 export type PreviewSelectionsArrival =
 	| { readonly kind: "keep" }
@@ -174,9 +180,15 @@ export function previewSelectionsArrival(args: {
 			onEntry.task !== args.task ||
 			!prior?.entryChoices ||
 			!current?.entryChoices ||
-			prior.formUuid !== current.formUuid
+			prior.formUuid !== current.formUuid ||
+			!prior.opening ||
+			prior.opening.entry !== current.opening?.entry
 		)
 			return { kind: "keep" };
+		const recorded = { ...args.current, task: args.task, target: prior };
+		return samePreviewSelections(recorded, { ...args.current, task: args.task })
+			? { kind: "keep" }
+			: { kind: "replay", recorded };
 	}
 
 	if (onEntry.task !== args.task) return { kind: "restore", recorded: onEntry };
@@ -205,8 +217,11 @@ export function previewSelectionsInDocument(
 	return {
 		task: recorded.task,
 		menu: Object.fromEntries(
-			Object.entries(recorded.menu).filter(([moduleUuid]) =>
-				Object.hasOwn(doc.modules, moduleUuid),
+			Object.entries(recorded.menu).filter(
+				([moduleUuid, held]) =>
+					Object.hasOwn(doc.modules, moduleUuid) &&
+					(!held.sharedChoice ||
+						Object.hasOwn(doc.forms, held.sharedChoice.formUuid)),
 			),
 		),
 		target:

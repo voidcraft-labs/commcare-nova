@@ -13,6 +13,10 @@ versions, and commits state, observations and idempotency receipts together.
 Only the creating actor can continue a test. Current app members can read a journey over shared data. A private journey binds each observed worker to its creator, Project, source and the rows or worker groups that identity received. Start receipts, continuation receipts and observation windows check current authority and all captured worker footprints again. A successful identity change adds its own scoped snapshot to the journey. The shared SQL namespace contains only global rows. Case lists, operations, Search and form choices receive the active worker’s projection. Simulated worker identity never grants Project authority.
 
 A journey may retain one to four worker sessions in the same isolated namespace.
+Leaving a linked form that allocated a case ID with Back drops the
+remaining Android frames. A fresh entry allocates its own IDs even when
+the worker selects the same cases again.
+
 Android session inputs hold the apps installed on the Preview phone. Before any
 worker screen or action, Android compares that selection with the app's ordered
 requirements. A missing app is an observable startup refusal. A test can start
@@ -174,6 +178,15 @@ records, before evaluating the next task. It separately overlays the session's
 latest record catalog, preserving unrelated rows learned by Sync while the
 submitting form was open. A direct linked form keeps the entry-plus-effects
 snapshot; an ordinary new entry uses the updated session catalog.
+Each snapshot keeps the IDs changed by that session's submissions. This
+lets an Android worker save a linked form for a case the worker just closed.
+Rows a receipt repeats unchanged gain no such access. Every form with a
+selected case sends its opening records and submitted IDs to the write
+even if the list has no named choice and this device has no changes.
+Selection checks alone do not change a write condition that reads the
+current store. Sync replaces the catalog and retained selectors while a
+form already open keeps its entry.
+Web Apps still checks every carried choice against the destination list.
 Sync applies the production restore closure, whose owned seed reaches the
 worker's claim rows. A records screen whose module has an effective Search,
 once its search has run (`records.ts::recordsReadSearch`), reads HQ's
@@ -192,7 +205,99 @@ since Android follows every claim with a sync. Two sessions of one worker in a
 journey share that worker's claim rows, as two devices of one worker share
 HQ's, and each sees them at its next device read; the rows go with the
 namespace when the journey finishes, and a journey never reads the running
-Preview's claims. A session retained while claims were session state may still
+Preview's claims.
+
+When Previous returns to a case list, a Search claim there also adds the
+newly restored records to the list's retained task. A form the worker
+chooses next sees the claimed record and the earlier choices keep the
+values they had on submission. Selecting a case that the task already
+holds without a new claim or restore leaves its snapshot unchanged.
+
+Claims keep the Search that offered each record, including every parent
+selection on the way to a form. A menu that opens directly on Results
+omits bare prompt parameters until the worker presses Search. A separate
+filter can still read a prompt's starting value, including when the prompt
+name differs from the matched property. Rechecking the selection uses the
+same rules even after Details or a form menu.
+
+Each choice on an Advanced form can offer standalone Search. Search
+uses its own Details layout and waits for a choice even when the local
+list automatically opens a single match. When the worker selects a
+result or confirms Details, any claim runs before the form calculates
+later values. Earlier values stay fixed. When the local list is restricted
+to a parent, Search and Details can still show another parent's child.
+Web Apps checks the ID against the local list, even for a record already
+on the device. A failed check keeps the claim and restarts that step,
+including Search first, default results or automatic local selection
+when configured. Android keeps the offered result.
+
+The same platform rule applies when a form link or Previous supplies a
+choice, including a menu choice that opens its only match automatically.
+An automatic link can carry the submitted registration or a child ID
+allocated by the submitting entry. Even on an ordinary case list,
+Android keeps that choice and its saved type when Save to Case used
+the ID and changed the type. A Basic list includes its additional
+case types when Web Apps checks the ID and offers a replacement.
+The same check applies to a case selected on another list, including
+a survey's named case and a patient form's earlier household selection.
+Match the choice against the session datum that actually supplied it.
+A survey can choose a case of its own menu's type. Keep the choice under
+its selection identity for links and Previous. Pass a primary case ID to
+the evaluator only when `formEntryRecord` requires one.
+
+Web Apps walks the target choices in order and stops at the first
+missing record. On that submission response the local list opens empty.
+Formplayer checks the full list but leaves the screen partly initialized
+when it rejects the supplied ID (`MenuSessionFactory.rebuildSessionFromFrame`).
+Core's `EntityScreen.initListSubScreen` then gets no rows. Automatic
+selection can still open the only match, and an automatic Search opens
+its own prompts or Results. A test that stays on the empty list can
+request a fresh first page with `page` at offset 0. Returning with Back
+or changing the worker's language also loads the eligible records
+(`web_form_session.js::changeLang` requests the same menu in that language).
+Choosing the current language sends no request
+(`menus/views.js::LanguageOptionView.onChangeLang`). Like `observe`, it
+keeps the list empty, and `select` cannot choose a record by ID until the
+worker loads a fresh list. This applies to the submission
+response only. A choice from Search or Details keeps its own claim and
+return behavior.
+
+Choosing a replacement resumes the task. The next link reads the
+choices and opening values that reached the form,
+including that replacement. A retained menu supplies a scalar choice by
+the physical datum each form asks for before its command. Map that
+choice to the receiving form's selection identity, including when the
+forms have different source forms. When several forms share a choice, Web
+Apps checks that choice before showing the commands. A missing ID on
+a form link or on Previous leads to the list. Choosing a replacement
+shows the menu, even when the original link named a particular form.
+This includes forms that load the menu's case implicitly. The menu
+holds the replacement even when it offers only one form. If the
+list comes after the form command, selection resumes that form.
+An existing case that the linked form just closed needs the same list
+check even when the menu does not automatically select a single match.
+For a Basic list keep its additional types and its own Search settings
+when asking for a replacement.
+This includes a menu where Browse asks for a different case than the
+forms, even when all the forms share one choice in the link frame.
+The choice before a command is still shared if one command asks for a
+second record. Previous on an ordinary case-first menu checks its list
+again on Web Apps too. If the save closed the case, Android can still
+offer the other forms for it while Web Apps asks for another case.
+On Android the ID belongs to that menu even when a link supplied the
+case to a form that automatically opens a single match.
+An ordinary linked form also keeps the specific choice its source
+passed, including a record of another type found through Search.
+The selection must supply the destination ID on this link. Matching
+the text of an unrelated answer does not establish that choice.
+The requesting menu determines the browse list even when no command
+has been chosen. An Advanced menu's local choice stays on the load's
+case type, including Details and the replacement list. A menu parent
+still constrains that list. A remote Search uses its own result types.
+Version 25 prevents resuming journeys that resolved these
+choices before their claim or skipped the destination list.
+
+A session retained while claims were session state may still
 store `claimedCaseIds`; `retainedState.ts` reads it and drops it. A case list
 menu entry's list (`navigation.ts::isCaseListMenuItemList`: the list the
 menu's entry opened, or a bare case list's landing) routes a chosen case by
@@ -304,8 +409,9 @@ does not add a persistent menu datum. Parent selectors and explicit link-carried
 selections keep the production menu-context lifetime. An explicit module
 destination reopens ordinary Results in a leaf case-first module. The `previous`
 destination instead uses the same native task projection as Preview: forms-first
-reopens that exact form's picker; case-first retains the ordered selection and
-returns to its module menu. It does not return to visited Details. The receipt
+reopens that exact form's picker. Case-first returns to the menu with the
+ordered selection unless Web Apps stops at a rejected choice as described
+above. It does not return to visited Details. The receipt
 world continues into the next form, including a just-closed retained record.
 An already chosen form command completes selection without rechecking its menu
 offering condition; a returned module menu evaluates its offerings normally.
@@ -414,5 +520,7 @@ descriptions. Platform-specific actions retain their own labels.
 
 
 The records screen's `clearSearch` action clears every visible search answer and retires the previous result. A desktop Web Apps journey with `caseSearchConfig.searchOnClear` submits the cleared values through prompt validation. Android has no Clear action.
+
+Keep the device clock and random readings for calculated Search prompts in the private continuation for a later claim. A blank answer can still depend on a reading. Omit these readings from displayed answers and from the Search instance a form reads.
 
 A date range on a visible Web Apps Search screen displays the dates its client can read. Pressing Search submits the encoded field text, while an automatic search uses Core’s opening answers. On Android the worker sees the native raw fallback. A journey supplies the two editable date ends by name. A continued journey holds its system-generated open answer privately.

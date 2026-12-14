@@ -13,6 +13,7 @@ import {
 	usePreviewStandingSearches,
 } from "@/lib/routing/useClientPath";
 import {
+	usePreviewCaseTarget,
 	usePreviewPlatformRules,
 	usePreviewSessionId,
 } from "@/lib/session/hooks";
@@ -43,6 +44,8 @@ export function usePreviewSearchArrival(
 	const doc = useBlueprintDocApi();
 	const session = useBuilderSessionApi();
 	const replay = usePreviewPlatformRules().searchReplay;
+	// A form can advance to a different list without changing its address.
+	const opening = usePreviewCaseTarget()?.opening;
 	/* History can return to another entry on the same screen (Back off a
 	 * list's held form menu onto the list), so the entry's record is an
 	 * arrival as well as the location. */
@@ -55,9 +58,7 @@ export function usePreviewSearchArrival(
 	const arrivedAtRef = useRef<string | undefined>(undefined);
 	useLayoutEffect(() => {
 		if (mode !== "preview") return;
-		const arrivedAt = `${readBuilderHistoryMove()} ${listShown ?? ""}`;
-		const moved = arrivedAtRef.current !== arrivedAt;
-		arrivedAtRef.current = arrivedAt;
+		void opening;
 		void standingOnEntry;
 		void contextsOnEntry;
 		const state = session.getState();
@@ -71,6 +72,9 @@ export function usePreviewSearchArrival(
 			listShown,
 		});
 		if (screen === undefined) return;
+		const arrivedAt = `${readBuilderHistoryMove()} ${screen.listShown ?? ""} ${screen.formStep ?? ""}`;
+		const moved = arrivedAtRef.current !== arrivedAt;
+		arrivedAtRef.current = arrivedAt;
 		const arrival = previewSearchArrival({
 			source: docState,
 			screen,
@@ -94,6 +98,7 @@ export function usePreviewSearchArrival(
 		listShown,
 		loc,
 		mode,
+		opening,
 		replay,
 		session,
 		standingOnEntry,

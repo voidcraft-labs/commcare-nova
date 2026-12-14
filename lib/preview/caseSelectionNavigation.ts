@@ -7,6 +7,40 @@ import {
 } from "@/lib/domain/listedForms";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import type { ParentCaseSelection } from "./engine/caseDataBindingTypes";
+import type { EntrySessionData } from "./engine/entrySessionData";
+
+type FormEntrySelection = NonNullable<EntrySessionData["nextSelection"]>;
+type EntryChoiceBehavior = Pick<
+	FormEntrySelection,
+	"confirms" | "autoSelectSingle"
+>;
+
+/** Standalone Search has its own confirmation screen and waits for a
+ * choice even when the form's local list would open a sole match. */
+export function entryChoiceBehavior(
+	step: EntryChoiceBehavior,
+	standaloneSearch: boolean,
+	searchHasDetails: boolean,
+): EntryChoiceBehavior {
+	return standaloneSearch
+		? { confirms: searchHasDetails, autoSelectSingle: false }
+		: step;
+}
+
+/** A form step's "under" link belongs to its local list. A standalone
+ * Search offers its own results before Web Apps rebuilds that list. */
+export function formEntryParentCase(
+	under: FormEntrySelection["under"],
+	standaloneSearch: boolean,
+): ParentCaseSelection | undefined {
+	return under && !standaloneSearch
+		? {
+				caseType: under.caseType,
+				caseIds: [under.caseId],
+				index: under.identifier,
+			}
+		: undefined;
+}
 
 /** A Basic shared entry reads the source's ancestry but can use a different
  * screen for its immediate parent. Advanced entries keep their own named

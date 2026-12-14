@@ -7,6 +7,7 @@ import {
 	type NavigationReadFinding,
 	type Uuid,
 } from "@/lib/domain";
+import { CASE_TYPE_REGEX } from "./constants";
 import { emissionPlan } from "./emissionPlan";
 import {
 	commonPrefixById,
@@ -16,13 +17,13 @@ import {
 	type FrameChild,
 	type FrameDatum,
 	formLinkProjectionContext,
-	moduleCaseTypeForActions,
 	moduleFrameChildren,
 	previousEntryFrameChildren,
 	selectedCaseDatumId,
 } from "./formLinkProjection";
 import {
 	caseCreateNameMissingMessage,
+	entryCaseOperationPlace,
 	ownCaseOperationFindings,
 } from "./ownCaseOperationFindings";
 
@@ -128,25 +129,50 @@ export function readPreviousTaskProjection(
 	  } {
 	doc = emissionPlan(doc).doc;
 	const findings: NavigationReadFinding[] = [];
+	const checked = new Set<Uuid>();
 	let moduleUuid = moduleUuidOfForm(doc, formUuid);
 	const visited = new Set<Uuid>();
 	while (moduleUuid !== undefined && !visited.has(moduleUuid)) {
 		visited.add(moduleUuid);
-		const caseType = moduleCaseTypeForActions(doc, moduleUuid);
 		for (const uuid of doc.formOrder[moduleUuid] ?? []) {
-			const form = doc.forms[uuid];
-			for (const issue of ownCaseOperationFindings({
-				form,
-				formUuid: uuid,
-				moduleUuid,
-				moduleName: doc.modules[moduleUuid].name,
-				caseType,
-			})) {
+			const place = entryCaseOperationPlace(doc, uuid);
+			if (!place) {
+				findings.push({
+					code: "FORM_ENTRY_SETUP",
+					message:
+						"This entry needs an available form. You can choose the form it opens.",
+					moduleUuid,
+					formUuid: uuid,
+				});
+				continue;
+			}
+			if (checked.has(place.formUuid)) continue;
+			checked.add(place.formUuid);
+			const { form, caseType } = place;
+			if (!caseType && form.type !== "survey") {
+				findings.push({
+					code: "NO_CASE_TYPE",
+					message: `“${form.name}” needs a case type on the menu “${place.moduleName}”.`,
+					moduleUuid: place.moduleUuid,
+					formUuid: place.formUuid,
+				});
+				continue;
+			}
+			if (caseType && !CASE_TYPE_REGEX.test(caseType)) {
+				findings.push({
+					code: "INVALID_CASE_TYPE_FORMAT",
+					message: `The case type for “${place.moduleName}” can use letters, digits, underscores and hyphens.`,
+					moduleUuid: place.moduleUuid,
+					formUuid: place.formUuid,
+				});
+				continue;
+			}
+			for (const issue of ownCaseOperationFindings(place)) {
 				findings.push({
 					code: issue.code,
 					message: issue.message,
-					moduleUuid,
-					formUuid: uuid,
+					moduleUuid: place.moduleUuid,
+					formUuid: place.formUuid,
 					...(issue.location.fieldUuid && {
 						fieldUuid: issue.location.fieldUuid,
 					}),
@@ -162,8 +188,8 @@ export function readPreviousTaskProjection(
 				findings.push({
 					code: "CASE_CREATE_NAME_MISSING",
 					message: caseCreateNameMissingMessage(form.name),
-					moduleUuid,
-					formUuid: uuid,
+					moduleUuid: place.moduleUuid,
+					formUuid: place.formUuid,
 				});
 		}
 		moduleUuid = moduleParent(doc, moduleUuid) ?? undefined;

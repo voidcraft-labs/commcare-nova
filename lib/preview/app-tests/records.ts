@@ -2,22 +2,32 @@ import type { AppTestScope } from "@/lib/db/appTests";
 import {
 	afterEmptySearchRegistrationFormOf,
 	alwaysOfferedRegistrationOf,
+	effectiveCaseSearchConfig,
 	type Form,
 	moduleUuidOfForm,
 	type Uuid,
 } from "@/lib/domain";
-import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
+import {
+	formCaseSelections,
+	menuEmittedAdvanced,
+	menuEntriesAreAdvanced,
+} from "@/lib/domain/advancedEntryDatums";
 import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
+import type { PreviewEntryChoice } from "@/lib/session/types";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import {
 	androidSearchResultColumns,
 	projectAndroidSearchResultColumns,
 } from "../engine/androidSearchResultColumns";
-import { readCases } from "../engine/caseDataBindingHelpers";
+import {
+	readCases,
+	runningCaseSelectionQuery,
+} from "../engine/caseDataBindingHelpers";
 import type { LoadCasesResult } from "../engine/caseDataBindingTypes";
 import { previewNavigationMedia } from "../engine/navigationMedia";
+import { sharedMenuChoice } from "../engine/previousTask";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import { searchOutcomeFromLoad } from "../engine/searchPhase";
 import {
@@ -26,10 +36,12 @@ import {
 } from "../engine/searchResultDetailProjection";
 import { searchResultsSnapshotFromInstance } from "../engine/searchResultsSnapshot";
 import {
+	recordsReadSearch,
 	type ServerSearchWorld,
 	serverRecordsRead,
 } from "../engine/serverSearchRead";
 import { previewPlatformRules } from "../platform";
+import type { WorkerListPurpose } from "../workerModule";
 import {
 	type AppTestContext,
 	appTestFlatSelection,
@@ -37,8 +49,191 @@ import {
 } from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
-import { appTestParentRequestOf, isCaseListMenuItemList } from "./navigation";
-import type { AppTestSessionState } from "./types";
+import {
+	appTestFormOpening,
+	appTestParentRequestOf,
+	isCaseListMenuItemList,
+} from "./navigation";
+import type { AppTestScreen, AppTestSessionState } from "./types";
+
+type RecordsScreen = Extract<AppTestScreen, { kind: "records" }>;
+
+/** An Advanced entry uses its load's browse population even when the
+ * choice belongs to the menu. Resolve it from the requesting route on
+ * every read, including the first list, Previous and its replacement. */
+export function appTestListPurpose(
+	context: AppTestContext,
+	screen: RecordsScreen,
+): WorkerListPurpose | undefined {
+	if (
+		isCaseListMenuItemList(context, screen) &&
+		menuEmittedAdvanced(context.doc, screen.moduleUuid)
+	)
+		return "advanced-list-item";
+	const route =
+		screen.formEntry?.moduleUuid ??
+		appTestParentRequestOf(screen)?.requestingModuleUuid ??
+		screen.moduleUuid;
+	return menuEntriesAreAdvanced(context.doc, route)
+		? "form-selection"
+		: undefined;
+}
+
+/** A keyed registration return and a standalone Search both show results,
+ * but only Search carries a worker's answer to the remote request. */
+export function appTestEntrySearch(
+	context: AppTestContext,
+	screen: RecordsScreen,
+): boolean {
+	const menu = context.doc.modules[screen.moduleUuid];
+	return (
+		!!screen.formEntry &&
+		screen.registeredCaseId === undefined &&
+		recordsReadSearch(menu, screen) &&
+		!moduleFormsReadSearch(menu)
+	);
+}
+
+/** Formplayer rebuilds a frame on the original browse datum. Its full
+ * nodeset decides membership, including the list filter, earlier choices,
+ * parent index and excluded owners. A rejected ID restarts the step with
+ * its normal Search and automatic selection behavior. */
+export async function recheckAppTestEntryChoice(
+	context: AppTestContext,
+	scope: AppTestScope,
+	state: AppTestSessionState,
+	source: RecordsScreen,
+	caseId: string,
+): Promise<RecordsScreen | undefined> {
+	const screen: RecordsScreen = {
+		kind: "records",
+		moduleUuid: source.moduleUuid,
+		formEntry: source.formEntry,
+		taskCases: source.taskCases,
+	};
+	// Only the membership check reads the local datum before auto-launch.
+	// The screen returned on rejection still uses the authored workflow.
+	const menu = context.doc.modules[screen.moduleUuid];
+	const search = effectiveCaseSearchConfig(menu);
+	const local =
+		search && !search.formsReadSearch
+			? {
+					...context,
+					doc: {
+						...context.doc,
+						modules: {
+							...context.doc.modules,
+							[screen.moduleUuid]: {
+								...menu,
+								caseSearchConfig: { ...search, workflow: "listFirst" as const },
+							},
+						},
+					},
+				}
+			: context;
+	const { read } = await prepareAppTestRecords(local, scope, {
+		...state,
+		screen,
+	});
+	if (!read?.restoreScope) return screen;
+	const rows = await readingSurface("list", () =>
+		context.store.query({
+			...runningCaseSelectionQuery(read),
+			caseIds: [caseId],
+		}),
+	);
+	if (rows.some((row) => row.case_id === caseId)) return;
+	// MenuSessionFactory.rebuildSessionFromFrame checks the references,
+	// but a rejected step leaves needsFullInit false. Only a submitted
+	// frame gets this landing, separate from a worker's Search choice.
+	if (!appTestEntrySearch(context, source)) screen.partialFrame = true;
+	return screen;
+}
+
+/** Web Apps rebuilds link and Previous choices in order. If the list
+ * rejects a common choice, the worker has not reached a form command yet.
+ * A replacement therefore opens the menu even on a link to a form. */
+export async function resumeAppTestEntry(
+	context: AppTestContext,
+	scope: AppTestScope,
+	state: AppTestSessionState,
+	target: {
+		kind: "menu" | "form" | "record-selection";
+		moduleUuid: Uuid;
+		formUuid: Uuid;
+	},
+	carried: readonly PreviewEntryChoice[],
+	cases: AppTestSessionState["deviceCases"],
+): Promise<AppTestSessionState> {
+	const open = (choices: readonly PreviewEntryChoice[]): AppTestScreen =>
+		target.kind === "menu" && choices.length > 0
+			? {
+					kind: "menu",
+					moduleUuid: target.moduleUuid,
+					sharedFormUuid: target.formUuid,
+					taskCases: cases,
+				}
+			: appTestFormOpening(
+					context,
+					state,
+					target.moduleUuid,
+					target.formUuid,
+					choices,
+					cases,
+				);
+	if (context.rules.automaticChoiceRewind === "keep-result" || !carried.length)
+		return { ...state, screen: open(carried) };
+	const pending = new Map(carried.map((row) => [row.selectionUuid, row]));
+	let screen = open([]);
+	while (screen.kind === "records" && screen.formEntry) {
+		const entry = screen.formEntry;
+		const choice = pending.get(entry.next.selectionUuid);
+		if (!choice) break;
+		const retry = await recheckAppTestEntryChoice(
+			context,
+			scope,
+			state,
+			screen,
+			choice.caseId,
+		);
+		if (retry) {
+			const selections = { ...state.selections };
+			for (const row of formCaseSelections(context.doc, target.formUuid))
+				if (row.source.kind === "choose" && pending.has(row.uuid))
+					delete selections[row.source.module];
+			// Even a frame retaining the command for a later picker can
+			// stop before it when the shared choice no longer qualifies.
+			const common = sharedMenuChoice(context.doc, target.formUuid);
+			if (
+				target.kind === "menu" ||
+				(common?.menu === target.moduleUuid &&
+					common.selection === choice.selectionUuid)
+			)
+				retry.formEntry = {
+					...entry,
+					opensMenu: true,
+				};
+			return { ...state, screen: retry, selections };
+		}
+		pending.delete(choice.selectionUuid);
+		screen = open([
+			...entry.choices,
+			{ ...choice, earlierValues: entry.values },
+		]);
+	}
+	return { ...state, screen };
+}
+
+export function appTestFormEntryRead(
+	entry: NonNullable<RecordsScreen["formEntry"]>,
+) {
+	return {
+		routeModuleUuid: entry.moduleUuid,
+		sessionData: entry.sessionData,
+		chosenCaseIds: entry.next.chosenCaseIds,
+		under: entry.next.under,
+	};
+}
 
 /** The session an App Test's server-side search reads. */
 export function appTestSearchWorld(
@@ -53,7 +248,10 @@ export function appTestSearchWorld(
 		projectId: scope.projectId,
 		identity: context.identity,
 		device: context.device,
-		deviceCases: state.deviceCases,
+		deviceCases:
+			state.screen.kind === "records" && state.screen.formEntry
+				? (state.screen.taskCases ?? state.deviceCases)
+				: state.deviceCases,
 		lookup: context.lookup,
 		caseTypeSchemas: context.caseTypeSchemas,
 		timeZone: context.clock.timeZone,
@@ -118,28 +316,23 @@ export async function prepareAppTestRecords(
 		registeredCaseId !== undefined && screen.listsNoRow === true
 			? (true as const)
 			: undefined;
+	const world = appTestSearchWorld(context, scope, state);
 	/* The Search evaluation names its own reads' surfaces (the Search
 	 * action's condition the list's, the Search screen's the search's); what
 	 * is left is the Results read, the list's, as Preview shows it. */
 	const { search, searched, read, refusal } = await readingSurface("list", () =>
 		serverRecordsRead(
-			appTestSearchWorld(context, scope, state),
+			world,
 			{
 				moduleUuid: screen.moduleUuid,
 				selectingForModuleUuid:
 					appTestParentRequestOf(screen)?.requestingModuleUuid,
-				advancedListItem:
-					isCaseListMenuItemList(context, screen) &&
-					menuEmittedAdvanced(context.doc, screen.moduleUuid),
-				...(screen.formEntry && {
-					formEntry: {
-						sessionData: screen.formEntry.sessionData,
-						chosenCaseIds: screen.formEntry.next.chosenCaseIds,
-						under: screen.formEntry.next.under,
-					},
-				}),
+				...(screen.formEntry
+					? { formEntry: appTestFormEntryRead(screen.formEntry) }
+					: { listPurpose: appTestListPurpose(context, screen) }),
 				submitted: screen.searchAnswers,
 				entry: screen.searchEntry,
+				promptObservations: "capture",
 				answers,
 				registeredCaseId,
 				...(listsNoRow !== undefined && { listsNoRow }),
@@ -156,6 +349,13 @@ export async function prepareAppTestRecords(
 		...state,
 		screen: {
 			...screen,
+			// An auto-launched Search has its own prompts or actual Results.
+			partialFrame:
+				read?.restoreScope &&
+				answers === undefined &&
+				screen.offset === undefined
+					? screen.partialFrame
+					: undefined,
 			searchAnswers: search.submitted,
 			completedInlineSearch: undefined as true | undefined,
 			resultDetails: undefined as Extract<
@@ -196,7 +396,7 @@ export async function appTestStartingSearch(
 	return readingSurface("search", () =>
 		serverRecordsRead(
 			appTestSearchWorld(context, scope, state),
-			{ moduleUuid, completeForForm: true },
+			{ moduleUuid, completeForForm: true, promptObservations: "capture" },
 			(reason) =>
 				new AppTestActionError(
 					reason === "parent-required"
@@ -274,6 +474,10 @@ export async function appTestRecords(
 							context.store,
 							{
 								...read,
+								// EntityScreen.initListSubScreen gets no rows on a partial
+								// frame. Automatic selection still sees the references.
+								...(screen.partialFrame &&
+									automaticMaximum === undefined && { caseIds: [] }),
 								...(resultSearchAnswers && { resultSearchAnswers }),
 								...(automaticMaximum === undefined
 									? { page: { offset: screen.offset ?? 0, limit: 50 } }

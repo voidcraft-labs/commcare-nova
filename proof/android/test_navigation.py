@@ -32,6 +32,8 @@ Android's own home activity reads the session each navigation leaves (``proof.an
   Follow-ups under it returns with the first menu's ``case_id`` ahead of Follow-ups' command, which the next
   command opens on with no list; where the new case is of another type, the return reads a ``case_id`` the
   registration's session does not hold, and home stops at "Error Occurred" once the registration is sent.
+- ``hq-case-lists`` with Register on Follow-ups and the registration closing the patient it creates.
+  Follow-ups opens on that closed patient and the worker's note reaches it without another list.
 
 The plausible failures: a destination HQ builds as another (``root`` as the app's home, ``parent_module`` as
 the form's own menu); a device that opens a menu selecting several cases, so a destination there would be one a
@@ -527,6 +529,80 @@ def test_a_worker_can_hold_a_grid_label_to_hear_it_and_choose_that_command(andro
     assert any(step.get("screen") == FORM_ENTRY for step in _steps(navs["path:m0/m1-f0"]))
 
 
+def _register_walk(project, menu, label, evidence):
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.observe.record import Blobs
+
+    path = [menu, "@action:0", f"{menu}-f0"]
+    with project.released(None, label=label) as release:
+        blobs, sent = Blobs(), []
+        run = nav(release, blobs, label=label, archive=observe.release_archive(release), sent=sent, paths=[path])
+        answer = blobs.get_json(run["answer"])
+    evidence({"answer": answer, "sent": [one.decode() if isinstance(one, bytes) else one for one in sent]})
+    assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+    return _steps(answer["navs"]["path:" + "/".join(path)]), sent
+
+
+def test_register_returns_to_the_patient_it_just_closed(android_documents, hq, android_walk_evidence):
+    """workflow.py::CaseListFormWorkflow._get_stack_frames counts the new ID even when the case is closed.
+
+    Android's FormRecordProcessor.performPurge is off by default (DeveloperPreferences.isAutoPurgeEnabled).
+    Core's CommCareSession.getFirstMissingDatum accepts the returned ID. Replaying the list of open
+    patients would lose it and could put the note on another patient.
+    """
+    from lxml import etree
+
+    from proof.hq import operations
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.webapps.hq import authored_project
+
+    def close(actions):
+        actions["close_case"]["condition"] = {"type": "always"}
+
+    document = android_documents["hq-case-lists"]
+    with authored_project(document, "A") as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        app_id = project.app_id
+        _pages.save_case_management(author, app_id, 0, 0, change=close, what="close the new patient")
+        registration = operations.held_app(project.unit, app_id).get_module(0).get_form(0)
+        _pages.save_module_attributes(author, app_id, 1, [
+            ("case_list_form_id", registration.unique_id),
+            ("case_list_form_label", "Register"),
+            ("case_list_post_form_workflow", "default"),
+        ], "follow up with the new patient")
+        _pages.save_case_actions(author, app_id, 1, 0, updates={"follow_note": "/data/follow_note"})
+        steps, sent = _register_walk(project, "m1", "android-register-closed-patient", android_walk_evidence)
+
+    first, second = [index for index, step in enumerate(steps) if step["screen"] == FORM_ENTRY]
+    [listing] = [step["list"] for step in steps if "list" in step]
+    assert listing["took"] == 0, listing
+    opened, follow_up = steps[first], steps[second]
+    assert opened["session"]["command"] == "m0-f0", opened
+    registration_xml, follow_up_xml = sent
+    case = "{http://commcarehq.org/case/transaction/v2}"
+    [block] = etree.fromstring(registration_xml).iter(case + "case")
+    created = block.get("case_id")
+    assert created and block.findtext(f"{case}create/{case}case_type") == "patient", registration_xml
+    assert block.find(case + "close") is not None, registration_xml
+    [returned] = steps[first + 1:second]
+    assert returned["screen"] == MENU and returned["chose"] == "m1-f0", returned
+    assert returned["session"]["command"] == "m1" and returned["session"]["selectedCase"] == created, returned
+    assert follow_up["session"]["command"] == "m1-f0" and follow_up["session"]["selectedCase"] == created, follow_up
+    submitted = etree.fromstring(follow_up_xml)
+    [update] = submitted.iter(case + "case")
+    note = update.findtext(f"{case}update/{case}follow_note")
+    assert update.get("case_id") == created and note and note == submitted.findtext("{*}follow_note"), follow_up_xml
+    # Cases.java::read replaces the one UUID drawn on the device in both snapshots.
+    for step, expected_note in ((opened, None), (follow_up, note.strip())):
+        saved = step["form"]["saved"]
+        assert saved["finishing"] and saved["resultCode"] == -1, saved
+        [patient] = [row for row in saved["cases"] if row["id"].startswith("@device-case:")]
+        assert patient["type"] == "patient" and patient["closed"], patient
+        assert patient["properties"].get("follow_note") == expected_note, patient
+
+
 @pytest.mark.parametrize("host_type", ["household", "patient"], ids=["first-menu-type", "another-type"])
 def test_a_register_return_through_a_first_menu_needs_the_first_menu_case_in_the_registration(
     android_documents, hq, android_walk_evidence, host_type
@@ -547,16 +623,12 @@ def test_a_register_return_through_a_first_menu_needs_the_first_menu_case_in_the
     Android runs, and a lost registration."""
     from lxml import etree
 
-    from proof.android import observe
-    from proof.android.navigation import nav
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
     from proof.matrix.variants.menus_and_case_lists import registration_under_a_display_only_menu_sharing_its_case
-    from proof.observe.record import Blobs
     from proof.webapps.hq import authored_project
 
     document = android_documents["hq-menus"]
-    path = ["m2", "@action:0", "m2-f0"]
     with authored_project(document, "A") as project:
         # As proof/formplayer/test_end_of_form.py::_register_under_a_first_menu leaves the app.
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
@@ -566,14 +638,7 @@ def test_a_register_return_through_a_first_menu_needs_the_first_menu_case_in_the
             _pages.save_module_attributes(author, project.app_id, 1, [("case_list_form_id", "")], "clear Register")
             for menu in (0, 2):
                 _pages.save_module_attributes(author, project.app_id, menu, [("case_type", host_type)], "case type")
-        with project.released(None, label=f"android-register-{host_type}") as release:
-            blobs, sent = Blobs(), []
-            run = nav(release, blobs, label=f"android-register-{host_type}",
-                      archive=observe.release_archive(release), sent=sent, paths=[path])
-            answer = blobs.get_json(run["answer"])
-    android_walk_evidence({"answer": answer, "sent": [one.decode() if isinstance(one, bytes) else one for one in sent]})
-    assert answer["install"] == "Installed", answer
-    steps = _steps(answer["navs"]["path:" + "/".join(path)])
+        steps, sent = _register_walk(project, "m2", f"android-register-{host_type}", android_walk_evidence)
     forms = [index for index, step in enumerate(steps) if step["screen"] == FORM_ENTRY]
     registration = steps[forms[0]]
     assert registration["session"]["command"] == "m0-f0", registration

@@ -76,6 +76,7 @@ import {
 import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { toBoolean, xpathToString } from "../xpath/coerce";
+import { evaluateInDeviceZone } from "../xpath/coreDays";
 import { evaluate } from "../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
 import { PreviewXPathRuntimeError } from "../xpath/runtimeError";
@@ -140,6 +141,8 @@ export interface SearchCsqlWorld {
 	readonly caseListConfig: CaseListConfig;
 	/** Every value the search carries, hidden inputs' included. */
 	readonly answers: SearchInputValues;
+	/** A server replay uses the device's calendar. The browser already does. */
+	readonly viewerTimeZone?: string;
 	/** The endpoint's first case fixture sends only its own query keys. */
 	readonly queryFilterKeys?: ReadonlySet<Uuid>;
 	readonly session: PreviewSearchSessionValues;
@@ -441,7 +444,10 @@ export async function evaluateSearchCsqlRuntime(
 	const piece = async (wire: WireExpr): Promise<XPathValue | undefined> => {
 		const source = serializeWire(wire, { target: "preview" }).text;
 		try {
-			return evaluate(source, context);
+			// Server requests share this realm. Scope only the synchronous XPath.
+			return evaluateInDeviceZone(world.viewerTimeZone, () =>
+				evaluate(source, context),
+			);
 		} catch (error) {
 			/* Data the device lacks is Core's refusal of the request, never a
 			 * piece the worker could work out instead. */

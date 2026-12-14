@@ -57,6 +57,10 @@ import {
 import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import { adjudicateSubmissionReceipt } from "@/lib/case-store/submission";
 import { requireExpressionContext } from "@/lib/commcare/expressionContext";
+import {
+	entrySelectionDatumSources,
+	formLinkProjectionContext,
+} from "@/lib/commcare/formLinkProjection";
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
@@ -88,6 +92,7 @@ import {
 	afterEmptySearchRegistrationFormOf,
 	caseListConfigSchema,
 	effectiveAppLocalization,
+	formLinkEntries,
 	ownRecordValue,
 	personasOf,
 	recordFromEntries,
@@ -245,12 +250,14 @@ import {
 	type ResolvedPreviewIdentity,
 	withoutWorkerProfileRecords,
 } from "./identity";
+import { canQueueLinks } from "./pendingLinks";
 import {
 	defaultPreviewDevice,
 	type PreviewDevice,
 	previewDeviceInput,
 	withRecordedWorkerRestore,
 } from "./previewDevice";
+import { mayReturnToPrevious, previousTaskRecordChoices } from "./previousTask";
 import {
 	previewCaseStoreBindings,
 	type SearchInputValues,
@@ -262,9 +269,11 @@ import {
 import { matchesSavedSearchRanges } from "./savedSearchRanges";
 import {
 	type ClaimPriorSelection,
+	claimAccessRefusal,
 	claimPriorSelectionsSchema,
 	SearchChoiceUnavailable,
 	type SearchClaimSource,
+	searchClaimFailure,
 	searchClaimInputSchema,
 	searchClaimMemberships,
 	searchClaimSourceSchema,
@@ -312,6 +321,7 @@ import { serverPreviewDataRefusalOf } from "./serverDataRefusal";
 import type { ServerSearchWorld } from "./serverSearchRead";
 import {
 	openingCarryScope,
+	previousChoicesDigest,
 	requestedReceiptRun,
 	verifyFormOpening,
 	verifyFormOpeningEntry,
@@ -2726,30 +2736,12 @@ export async function countCasesOwnedByAction(args: {
 	}
 }
 
-const CLAIM_CASE_GONE_MESSAGE =
-	"This case is no longer available from this search. Search again to see the records you can open.";
-const CLAIM_REFUSED_MESSAGE = "Couldn't open this case. Try again in a moment.";
 const CLAIM_RELEASE_REFUSED_MESSAGE =
 	"Couldn't release the claimed cases. Try again in a moment.";
 const CLAIM_COUNT_REFUSED_MESSAGE =
 	"Couldn't count the claimed cases. Try again in a moment.";
-const CLAIM_VIEWER_MESSAGE =
-	"Opening a case from a search claims it for the worker, which writes to the app's case data, and a viewer of this Project can't write there. A Project admin can give you edit access.";
 const CLAIM_RELEASE_VIEWER_MESSAGE =
 	"Releasing claimed cases writes to the app's case data, and a viewer of this Project can't write there. A Project admin can give you edit access.";
-
-/** A claim action's answer to an authorization refusal: a viewer the store's
- *  write fence turned away, said so; anything else the IDOR-safe not found. */
-function claimAccessRefusal(
-	err: AppAccessError,
-	viewerMessage: string,
-): { kind: "refused"; message: string } {
-	return {
-		kind: "refused",
-		message:
-			err.reason === "insufficient_role" ? viewerMessage : "App not found.",
-	};
-}
 
 /* The claim actions' plain JSON arguments (a Map, Set or File would make
  * React encode multipart). The store checks the ids' bounds
@@ -2779,6 +2771,7 @@ const claimSearchedCasesArgs = z
 		selections: z.array(searchClaimHandle).max(100).optional(),
 		prior: claimPriorSelectionsSchema.max(100),
 		priorSelections: z.array(priorClaimHandle).max(100).optional(),
+		viewerTimeZone: z.string().max(128).optional(),
 		personaUuid: z.string().optional(),
 		device: z.unknown().optional(),
 	})
@@ -2810,6 +2803,7 @@ export async function claimSearchedCasesAction(args: {
 	selection?: PreviewSearchClaimHandle;
 	selections?: readonly PreviewSearchClaimHandle[];
 	priorSelections?: readonly PreviewPriorClaimHandle[];
+	viewerTimeZone?: string;
 	personaUuid?: string;
 	device?: PreviewDevice;
 }): Promise<ClaimSearchedCasesResult> {
@@ -2893,7 +2887,10 @@ export async function claimSearchedCasesAction(args: {
 				? await readPreviewLookup(context.scope, [...tableIds])
 				: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
 			caseTypeSchemas: buildCaseTypeMap(doc),
-			timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+			timeZone:
+				parsed.viewerTimeZone === undefined
+					? Intl.DateTimeFormat().resolvedOptions().timeZone
+					: resolveViewerTimeZone(parsed.viewerTimeZone),
 			restoreScope: context.restoreScope,
 			selections: {},
 		};
@@ -2995,21 +2992,7 @@ export async function claimSearchedCasesAction(args: {
 			? { kind: "claimed-selection", created: created.length }
 			: { kind: "claimed", created, alreadyClaimed };
 	} catch (err) {
-		const refusal = serverPreviewDataRefusalOf(err);
-		if (refusal) return { kind: "refused", message: refusal.message };
-		if (
-			err instanceof SearchChoiceUnavailable ||
-			err instanceof CaseSearchUnavailableError
-		)
-			return { kind: "refused", message: err.message };
-		if (err instanceof CaseNotFoundError)
-			return { kind: "case-gone", message: CLAIM_CASE_GONE_MESSAGE };
-		if (err instanceof AppAccessError)
-			return claimAccessRefusal(err, CLAIM_VIEWER_MESSAGE);
-		reportUnexpectedActionError("claimSearchedCases", err, {
-			appId: args.appId,
-		});
-		return { kind: "refused", message: CLAIM_REFUSED_MESSAGE };
+		return searchClaimFailure(err, args.appId);
 	}
 }
 
@@ -4533,6 +4516,48 @@ async function submitFormWithinRequest(
 						sourceRun,
 						projection.entryKey,
 					);
+		// Previous can retain a choice other than the submitted primary.
+		// Bind that exact prefix to the entry which actually committed.
+		const retained =
+			run && generation && opening && !recordSelection && opening.choices.length
+				? previousTaskRecordChoices(
+						committed,
+						projection.formUuid,
+						opening.choices,
+					)
+				: undefined;
+		const source = committed.forms[projection.formUuid];
+		const stacked = !!(
+			generation &&
+			run &&
+			!recordSelection &&
+			previewPlatformRules(admitted.device.platform).afterSubmitFrames ===
+				"stack" &&
+			canQueueLinks(committed)
+		);
+		const selections =
+			opening &&
+			binding &&
+			!recordSelection &&
+			generation &&
+			run &&
+			(source.formLinks?.length ||
+				stacked ||
+				opening.registrationHost ||
+				mayReturnToPrevious(committed, source))
+				? entrySelectionDatumSources(
+						committed,
+						formLinkProjectionContext(committed, { entryMetadataOnly: true }),
+						binding.module,
+						projection.formUuid,
+					).map(({ id }) => opening.sessionData[id] || null)
+				: undefined;
+		// A later form can change a case before Android returns to the
+		// link. Preserve only the inputs to HQ's ID and type guards.
+		const guardIds =
+			stacked && formLinkEntries(source).some(({ link }) => link.datums?.length)
+				? new Set(selections)
+				: undefined;
 		const result = await store.applySubmission({
 			...envelope,
 			...(opening?.boundedFlatClose && ({ boundedFlatClose: true } as const)),
@@ -4554,11 +4579,28 @@ async function submitFormWithinRequest(
 				}),
 			submissionReceipt: {
 				...envelope.submissionReceipt,
-				...(recordSelection &&
-					opening &&
+				...(binding &&
+					retained?.length && {
+						previousChoicesDigest: previousChoicesDigest(
+							binding.module,
+							retained,
+						),
+					}),
+				...(opening &&
 					binding && {
 						openingModuleUuid: binding.module,
 					}),
+				openingSelections: selections,
+				...(opening?.registrationHost && {
+					registrationHost: opening.registrationHost,
+				}),
+				...(guardIds && {
+					linkGuardTypes: (opening?.cases.rows ?? []).flatMap((row) =>
+						guardIds.has(row.case_id)
+							? [[row.case_id, row.case_type] as const]
+							: [],
+					),
+				}),
 				openingCarryScope: run
 					? openingCarryScope({
 							...receiptAudience,

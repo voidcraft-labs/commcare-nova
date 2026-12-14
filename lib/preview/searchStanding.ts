@@ -77,6 +77,14 @@ export interface PreviewSearchScreen {
 	/** The module whose case list the screen shows, which runs that
 	 *  module's query and settles it (`previewSearchArrival`). */
 	readonly listShown?: Uuid;
+	/** A Search offered by the current choice inside a form. */
+	readonly formStep?: string;
+}
+
+/** Two choices can show the same list at the same form address. Back
+ * restores the opening and choice that ran the query. */
+export function formSearchStep(entry: string, selection: Uuid): string {
+	return `${entry}:${selection}`;
 }
 
 /**
@@ -165,6 +173,11 @@ export function previewSearchScreenOf(
 	const entry = facts.registrationEntry;
 	if (entry !== undefined) alsoPast.push(entry.hostModuleUuid);
 	const target = facts.caseTarget;
+	let listShown =
+		loc.kind !== "form" && facts.listShown === loc.moduleUuid
+			? loc.moduleUuid
+			: undefined;
+	let formStep: string | undefined;
 	if (
 		loc.kind === "form" &&
 		target !== undefined &&
@@ -174,13 +187,20 @@ export function previewSearchScreenOf(
 			alsoPast.push(target.searchLaunch.moduleUuid);
 		if (target.formChosenAfterCase !== undefined)
 			alsoPast.push(target.formChosenAfterCase.caseListModuleUuid);
+		// A form can ask another menu for the current choice's list.
+		// The address stays on the form while that list runs its own query.
+		const opening = target.opening;
+		if (opening?.binding.module === loc.moduleUuid && opening.next) {
+			listShown = opening.next.moduleUuid;
+			formStep = formSearchStep(opening.entry, opening.next.selectionUuid);
+		}
 	}
 	return {
 		moduleUuid: loc.moduleUuid,
 		through: true,
 		alsoPast,
-		...(loc.kind !== "form" &&
-			facts.listShown === loc.moduleUuid && { listShown: loc.moduleUuid }),
+		...(listShown && { listShown }),
+		...(formStep && { formStep }),
 	};
 }
 
@@ -215,8 +235,17 @@ export function previewSearchesStandingAt(
 	const kept: string[] = [];
 	for (const [moduleUuid, state] of Object.entries(states)) {
 		const stands = previewStandingSearch(state, standing);
-		if (stands !== undefined && onPath.has(moduleUuid))
-			kept.push(stands.submission);
+		if (!stands) continue;
+		if (
+			(stands.kind === "action" || stands.kind === "manual") &&
+			stands.formStep !== undefined
+		) {
+			if (
+				stands.formStep === screen.formStep &&
+				moduleUuid === screen.listShown
+			)
+				kept.push(stands.submission);
+		} else if (onPath.has(moduleUuid)) kept.push(stands.submission);
 	}
 	return kept;
 }

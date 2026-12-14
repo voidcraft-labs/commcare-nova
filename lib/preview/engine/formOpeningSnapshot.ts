@@ -188,6 +188,9 @@ export interface FormOpeningProjection {
 	readonly primaryCaseIds: readonly string[];
 	/** Source of a verified selection carried across the first menu. */
 	readonly firstMenuSupplier?: Uuid;
+	/** The list whose Register button launched this entry and supplies
+	 * its return. An ordinary opening of the same form has no host. */
+	readonly registrationHost?: Uuid;
 	/** This exact ordered selection was opened without a full device restore. */
 	readonly boundedFlatClose?: { readonly expiresAt: number };
 	readonly parentChoices?: Readonly<Record<string, readonly string[]>>;

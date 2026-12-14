@@ -107,9 +107,10 @@ export function recordSessionSelections(session: BuilderSessionStoreApi): void {
  *
  * The record follows the session on every screen but Home on Web Apps (a
  * layout effect, after each write and each change of the selections).
- * Android shows every entry with the session as it stands, so nothing reads
- * a record there and none is kept. The return
- * happens on the popstate itself, before the screens render the entry
+ * Android keeps the session as it stands except for choices inside a signed
+ * form entry. Each manual choice there pushes the same form address. Back
+ * must restore the earlier step before its list's Search is reconciled.
+ * The return happens on the popstate itself, before screens render the entry
  * (`useClientPath.ts::subscribeBuilderHistoryPop`): a screen that reads the
  * selections as it mounts (a menu asking for its parent case, a form binding
  * its case) must find the entry's, never the empty session Home left.
@@ -142,11 +143,17 @@ export function usePreviewSelectionsArrival(
 	const target = usePreviewCaseTarget();
 	const selected = usePreviewSelectedCase();
 	useLayoutEffect(() => {
-		if (mode !== "preview" || loc.kind === "home" || replay !== "address")
+		if (mode !== "preview" || loc.kind === "home") return;
+		if (
+			replay === "session" &&
+			(loc.kind !== "form" ||
+				target?.formUuid !== loc.formUuid ||
+				target.opening?.binding.module !== loc.moduleUuid ||
+				(!target.opening.next && !target.entryChoices?.length))
+		)
 			return;
 		void snapshot;
 		void menu;
-		void target;
 		void selected;
 		/* A return to the entry's selections happens on the popstate,
 		 * before this; whatever the session holds now is what the entry

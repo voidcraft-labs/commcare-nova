@@ -13,12 +13,15 @@ import { wireTable } from "@/lib/commcare/lookup/__tests__/lookupWireCorpus";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
 import { dataRefusalCopy } from "../../runtimeMessages";
 import { evaluate } from "../../xpath/evaluator";
+import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
 import { PreviewXPathRuntimeError } from "../../xpath/runtimeError";
 import {
 	type XPathInstance,
 	XPathInvalidPathError,
 	type XPathNode,
 } from "../../xpath/runtimeValues";
+import { XPathRuntime } from "../../xpath/workerClient";
+import { snapshotXPathWorkerInstance } from "../../xpath/workerProjection";
 import {
 	PreviewDataRefusal,
 	previewDataRefusalOf,
@@ -28,11 +31,14 @@ import {
 } from "../dataRefusal";
 import { buildEngineInput } from "../engineInput";
 import { FormEngine } from "../formEngine";
+import { previewAsMe, previewSessionValues } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
 import {
+	commcareSessionXPathInstance,
 	locationsXPathInstance,
 	lookupXPathInstances,
 } from "../xpathInstances";
+import { androidDevice } from "./fixtures/previewDevices";
 
 const table = wireTable("districts", [
 	{ name: "code", type: "text" },
@@ -114,6 +120,41 @@ describe("a read below an instance that holds nothing", () => {
 		expect(refusal && previewDataRefusalSubject(refusal.reason, null)).toEqual({
 			kind: "places",
 		});
+	});
+
+	it("distinguishes a later case choice from an absent worker place across the XPath worker", async () => {
+		const session = commcareSessionXPathInstance(
+			previewSessionValues(previewAsMe({ id: "worker" }), androidDevice()),
+			{ case_id_destination: "visit-1" },
+		);
+		const runtime = new XPathRuntime({
+			workerFactory: createInProcessXPathWorkerFactory(),
+		});
+		try {
+			for (const [path, subject] of [
+				["data/case_id_second", "other"],
+				["user/data/commcare_location_id", "worker-information"],
+			]) {
+				const result = await runtime.request({
+					entryKey: "visits",
+					revision: 1,
+					profile: "navigation",
+					dayNumberEpoch: "device-zone",
+					source: `instance('commcaresession')/session/${path}`,
+					instances: {
+						contextPath: "",
+						secondary: [snapshotXPathWorkerInstance(session)],
+					},
+				});
+				if (result.ok) throw new Error(`Expected a refusal for ${path}.`);
+				const refusal = previewDataRefusalOf(workerFailureError(result));
+				expect(
+					refusal && previewDataRefusalSubject(refusal.reason, null),
+				).toEqual({ kind: subject });
+			}
+		} finally {
+			runtime.dispose();
+		}
 	});
 
 	it("keeps a broken path in the form's own instance a fault", () => {

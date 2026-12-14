@@ -710,6 +710,14 @@ export interface PreviewPlatformRules {
 	 * the browser names to the cases the worker's list could show.
 	 */
 	readonly chosenCaseFilter: "tests-again" | "kept-as-listed";
+	/** A standalone Search rewinds the result ID into the pending datum.
+	 * Formplayer's MenuSessionFactory rebuilds the original list and checks
+	 * referencesContainStep. Android resumes with the datum already filled
+	 * (SessionFrame.rewindToMarkAndSet, CommCareSession.getNeededDatum). */
+	readonly searchChoiceRewind: "recheck-list" | "keep-result";
+	/** A form link can supply a case before the next form asks for it.
+	 * Formplayer rebuilds the target list. Android uses the supplied ID. */
+	readonly automaticChoiceRewind: "recheck-list" | "keep-result";
 }
 
 /** The one table. Both members are frozen, and the `satisfies` makes a field
@@ -849,6 +857,8 @@ export const PREVIEW_PLATFORM_RULES = {
 		gridMenuAudio: "none",
 		caseMap: "switched-first-address",
 		chosenCaseFilter: "tests-again",
+		searchChoiceRewind: "recheck-list",
+		automaticChoiceRewind: "recheck-list",
 	}),
 	android: Object.freeze({
 		recentFormActivity: false,
@@ -984,6 +994,8 @@ export const PREVIEW_PLATFORM_RULES = {
 		gridMenuAudio: "hold",
 		caseMap: "address-and-layers",
 		chosenCaseFilter: "kept-as-listed",
+		searchChoiceRewind: "keep-result",
+		automaticChoiceRewind: "keep-result",
 	}),
 } as const satisfies Readonly<Record<Platform, PreviewPlatformRules>>;
 

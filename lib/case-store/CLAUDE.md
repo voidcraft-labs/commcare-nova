@@ -106,6 +106,28 @@ list. Form calculations continue to use the signed opening they received.
 Dates for a local write use the worker's zone. A fresh restore uses HQ's
 calendar day, and the storage timestamps retain their instant.
 
+When Previous on Android keeps an earlier choice for the same form,
+the receipt records a digest of the menu and the ordered choices from
+the submitted opening. Only the matching prefix on the current device
+journal can supply those records again. Earlier receipts without that
+digest keep the ordinary list checks.
+
+When a form can pass along a choice or Android can queue another form,
+a signed submission records the menu and the case IDs in selection
+order, including two choices from the same list. Preview matches each
+intervening entry to the landing that preceded it. For a simple entry
+without saved choices, its unambiguous route and submitted primary ID can
+establish the same path. A changed row alone never proves a form link.
+For explicit links in Android apps with queued destinations, the receipt
+keeps the selected or submitted IDs and their types after the device
+applies that form. Only the generated ID and type checks use those types.
+An intervening form can change a type before the worker reaches the
+destination. The destination itself sees the updated case.
+The signed opening also names the host list when an Android Register
+button supplies the return. Keep that menu ID on this receipt so the
+next opening can verify which button led to the new case. The form's
+own menu alone cannot identify it.
+
 On a form-initiated type change, the transaction preserves each untouched
 case value. Where a numeric property's declaration changes, it stores the
 source type's lexical value, such as integer `7` or decimal `7.0`. New
@@ -263,6 +285,13 @@ A positioned create hidden by its authored group supplies a blank ID to
 expressions in the same or a nested row. It creates no case and contributes
 no effect to the replay receipt.
 
+
+The signed opening identifies each primary case and its actual type.
+Include the original form's implicit type assignment and guard type in
+the schema locks. An implicit type runs in the main block, even on a
+close. A later calculation reading that type sees the original form's
+value on the update. A separate guard runs in its own position. Keep the distinction
+between a block with no update leaves and one whose answers were skipped.
 
 A submitted case type keeps HQ's received spelling in Postgres and Core's
 trimmed spelling in the device receipt. HQ's form receiver parses datetime

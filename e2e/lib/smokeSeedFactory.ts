@@ -91,6 +91,7 @@ import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransactio
 import { amrNb } from "@/lib/media/__tests__/builtFixtures";
 import { applyOrganizationCommitIntegrity } from "@/lib/organization/commitIntegrity";
 import { writeManagedPlacesInTransaction } from "@/lib/organization/managed";
+import { allocatedChildDoc } from "@/lib/preview/app-tests/__tests__/allocatedChild";
 import { continueAppTest, startAppTest } from "@/lib/preview/app-tests/service";
 import { buildUrl } from "@/lib/routing/location";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
@@ -195,7 +196,10 @@ import {
 	searchValueListRoute,
 } from "./previewRuntimeSeeds";
 import {
+	buildJobNoteBlueprint,
+	buildPreviousSharedCaseBlueprint,
 	buildPreviousTaskBlueprint,
+	buildQueuedReportBlueprint,
 	PREVIOUS_TASK_SEED,
 	previousTaskRoutes,
 } from "./previousTaskSeed";
@@ -873,6 +877,91 @@ export async function createSmokeBuilders(
 		return appId;
 	}
 
+	async function seedJobLink(
+		link: Parameters<typeof buildJobNoteBlueprint>[1],
+	) {
+		const appId = await seedRuntimeApp("Job notes", (id) =>
+			buildJobNoteBlueprint(id, link),
+		);
+		const jobs = ["Valve", "Pipe"];
+		if (link === "filtered" || link === "filtered-form-only") jobs.push("Pump");
+		for (const name of jobs) {
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: link === "mixed" && name === "Valve" ? "repair" : "job",
+					case_name: name,
+					status: "open",
+					properties: { note: `${name} inspection` },
+				},
+			});
+		}
+		return { appId };
+	}
+
+	async function seedPreviousSharedCase(
+		extraChoice: Parameters<typeof buildPreviousSharedCaseBlueprint>[1],
+		completionList?: Parameters<typeof buildPreviousSharedCaseBlueprint>[2],
+	) {
+		const appId = await seedRuntimeApp("Shared visits", (id) =>
+			buildPreviousSharedCaseBlueprint(id, extraChoice, completionList),
+		);
+		await caseStore.insert({
+			appId,
+			row: {
+				case_type: "clinic",
+				case_name: "Clinic",
+				status: "open",
+				properties: completionList === "mixed" ? { note: "Clinic note" } : {},
+			},
+		});
+		if (completionList === "mixed") return { appId };
+		for (const name of ["First visit", "Second visit"]) {
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "visit",
+					case_name: name,
+					status: "open",
+					properties: { note: "Open" },
+				},
+			});
+		}
+		return { appId };
+	}
+
+	async function seedAllocatedChild(menu: "shared list" | "separate Browse") {
+		const appId = await seedRuntimeApp("Episode review", (id) => {
+			const { doc, episodes } = allocatedChildDoc(id);
+			if (menu === "separate Browse") {
+				// In a Basic menu, Browse and the forms share their first
+				// case. Here the form command precedes its own case list.
+				doc.modules[episodes].heldKind = "advanced";
+				doc.modules[episodes].caseListMenuItem = { label: "Browse" };
+			}
+			return doc;
+		});
+		await caseStore.insert({
+			appId,
+			row: {
+				case_type: "household",
+				case_name: "Cedar",
+				status: "open",
+				properties: {},
+			},
+		});
+		await caseStore.insert({
+			appId,
+			row: {
+				case_type: "episode",
+				case_name: "Open episode",
+				status: "open",
+				properties: { note: "Awaiting review" },
+			},
+		});
+		return { appId };
+	}
+
 	async function seedBatchDeepLink(
 		search: Parameters<typeof buildBatchDeepLinkBlueprint>[1],
 	) {
@@ -1456,6 +1545,14 @@ export async function createSmokeBuilders(
 			};
 		},
 
+		"job-note-link": () => seedJobLink("implicit"),
+		"job-repair-link": () => seedJobLink("mixed"),
+		"job-filtered-link": () => seedJobLink("filtered"),
+		"job-form-only-link": () => seedJobLink("filtered-form-only"),
+		"job-self-link": () => seedJobLink("this-form"),
+		"queued-report": async () => ({
+			appId: await seedRuntimeApp("Field reports", buildQueuedReportBlueprint),
+		}),
 		"previous-task": async () => {
 			const { appId, baseSeq } = await createExplicitBlankApp(
 				SEED.userId,
@@ -1478,6 +1575,10 @@ export async function createSmokeBuilders(
 			for (const task of [
 				PREVIOUS_TASK_SEED.formsFirst,
 				PREVIOUS_TASK_SEED.caseFirst,
+				{
+					caseType: PREVIOUS_TASK_SEED.caseFirst.caseType,
+					caseName: PREVIOUS_TASK_SEED.caseFirst.otherCaseName,
+				},
 			])
 				await caseStore.insert({
 					appId,
@@ -1490,6 +1591,12 @@ export async function createSmokeBuilders(
 				});
 			return { previousTask: { appId, routes: previousTaskRoutes(appId) } };
 		},
+		"previous-shared-case": () => seedPreviousSharedCase("Another note"),
+		"previous-extra-visit": () => seedPreviousSharedCase("Visit note"),
+		"mixed-visit-registration": () =>
+			seedPreviousSharedCase("Another note", "mixed"),
+		"allocated-child": () => seedAllocatedChild("shared list"),
+		"allocated-child-browse": () => seedAllocatedChild("separate Browse"),
 		"list-icon-action": async () => {
 			const bytes = Buffer.from(
 				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNQDmz5DwADiwH4gz7gMgAAAABJRU5ErkJggg==",
@@ -2076,13 +2183,30 @@ export async function createSmokeBuilders(
 					properties: {},
 				},
 			});
-			await caseStore.insert({
+			const bea = await caseStore.insert({
 				appId,
 				row: {
 					case_type: seed.caseType,
 					case_name: seed.opens.caseName,
 					status: "open",
 					properties: { [seed.property]: seed.opens.value },
+				},
+			});
+			// The other patient's pregnancy can only enter this worker's
+			// restore through the Search result's claim.
+			const otherWorker = await withProjectContext(
+				seedProjectId,
+				SEED.userId,
+				SEED.viewerUserId,
+			);
+			await otherWorker.insert({
+				appId,
+				row: {
+					case_type: seed.pregnancies.caseType,
+					case_name: seed.pregnancySearch.otherCaseName,
+					status: "open",
+					parent_case_id: bea.caseId,
+					properties: {},
 				},
 			});
 			return { menuHeldCase: { appId, route: menuHeldCaseRoute(appId) } };

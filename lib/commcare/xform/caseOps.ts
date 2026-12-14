@@ -102,6 +102,7 @@ import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
 import {
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
+	omitsEmptyCaseUpdate,
 	savedSkippedGuardType,
 } from "@/lib/domain/forms";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
@@ -1533,25 +1534,19 @@ export function buildCaseOperations(
 			operation.target?.kind === "op"
 				? byOperationUuid.get(operation.target.opUuid)
 				: undefined;
-		const directCaseTypeVaries =
-			(producer?.action === "create" &&
-				(producer.typeExpression !== undefined ||
-					producer.typeChoice !== undefined)) ||
-			directTargetTypes.has(operation.uuid);
-		const omitsEmptyUpdate =
-			(operation.action === "close" &&
-				operation.closeCondition !== undefined) ||
-			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.noImplicitUpdate) ||
-			(directCaseTypeVaries && (closesHere || links.length > 0));
+		const omitsEmptyUpdate = omitsEmptyCaseUpdate(
+			operation,
+			producer,
+			directTargetTypes.has(operation.uuid),
+			closesHere,
+		);
 		const needsUpdate =
 			updateChildren.length > 0 || (!create && !omitsEmptyUpdate);
 		// HQ's parser treats an empty <update/> as absent when the block also has a
 		// close/index action, so an empty node alone cannot normalize its server
-		// sort key. Give an otherwise-empty non-create update an idempotent
-		// case_type assignment instead: Core loads the case before applying it,
-		// closing the index-only missing-case NPE, and both runtimes retain the
-		// declared type while classifying every non-create block as update-first.
+		// sort key. Assigning case_type makes Core load the case before the index
+		// and makes HQ process the block as an update. Both apply the declared
+		// type even when a shared form opened a case of another type.
 		const usesTypeOrderingGuard =
 			needsUpdate && !create && updateChildren.length === 0;
 		if (usesTypeOrderingGuard) updateChildren.push(el("case_type", {}));

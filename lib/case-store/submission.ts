@@ -32,6 +32,7 @@ import type {
 	CasePropertyDataType,
 	CaseType,
 	OrganizationLevel,
+	TargetedCaseOperation,
 	Uuid,
 } from "@/lib/domain";
 import { activityFactsSchema } from "@/lib/domain/connectSubmissionFacts";
@@ -93,8 +94,17 @@ export interface SubmissionReceiptIdentity {
  */
 export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
 	readonly expectedAppMutationSeq: number;
+	/** Signed opening choices retained by Previous on this device. */
+	readonly previousChoicesDigest?: string;
+	/** Case IDs in the signed entry's selection order, including a
+	 * survey's choices and repeated use of a single list. */
+	readonly openingSelections?: readonly (string | null)[];
+	/** Selected cases a queued Android link can test, before applying
+	 * this entry's writes on the device. */
+	readonly linkGuardTypes?: readonly (readonly [string, string])[];
 	readonly openingCarryScope?: string;
 	readonly openingModuleUuid?: Uuid;
+	readonly registrationHost?: Uuid;
 	/** Digest of the exact committed Blueprint whose after-submit topology the
 	 * client may evaluate when this receipt is returned or replayed. */
 	readonly blueprintDigest: string;
@@ -151,6 +161,9 @@ export interface SubmittedCaptureLinkWrite {
  */
 export interface EnvelopeCaseOperation {
 	readonly operation: CaseOperation;
+	/** When binding a targeted operation changes its type or removes answers,
+	 * the committed Save to Case block still determines which guards run. */
+	readonly savedOperation?: TargetedCaseOperation;
 	/** Where the exporter puts the operation, including a native block
 	 * shared by several logical operations or created by the own arm. */
 	readonly physicalPlacement?: CaseOperation["placement"];
@@ -177,6 +190,9 @@ export interface EnvelopeCaseOperation {
 	};
 	/** Admitted storage types for the selected or created case this block references. */
 	readonly directTargetTypes?: ReadonlySet<string>;
+	/** A Save to Case update with no authored leaves can write the block's
+	 * declared type before closing the case or saving its links. */
+	readonly implicitType?: string;
 	/**
 	 * For each write with a `via`, keyed by the write's array index, the case
 	 * type the catalog says its index chain reaches. The executor takes that
@@ -197,8 +213,9 @@ export interface EnvelopeCaseOperation {
 	readonly advancedLoadBlock?: "omitted" | "childless" | "update";
 	/** The native load takes the current worker record from its authenticated opening. */
 	readonly advancedWorkerLoad?: true;
-	/** Save to Case emits a sibling that writes the effective case type. */
-	readonly assignsTypeInGuard?: true;
+	/** The default type in a Save to Case guard comes from the physical
+	 * form, even when a shared entry selects a different type. */
+	readonly guardCaseType?: string;
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
@@ -397,7 +414,8 @@ export interface ApplySubmissionArgs {
 	/** Server-derived only after verifying a bounded flat close's signed opening. */
 	readonly boundedFlatClose?: true;
 	readonly operations?: CaseOperationProgram;
-	/** Signed selection authority for a case-bearing form without a case block. */
+	/** Selection evidence when there is no case block or its expressions
+	 * read the current store. Only the server can supply this opening. */
 	readonly selectionOpening?: OpeningReadSet;
 	/**
 	 * Every submission claims this durable entry receipt before an ordinary or
@@ -511,6 +529,12 @@ export interface SubmissionEnvelopeResult {
 	readonly openingCarryScope?: string;
 	/** The signed menu where the worker reached a form shared by several menus. */
 	readonly openingModuleUuid?: Uuid;
+	readonly registrationHost?: Uuid;
+	/** Creation IDs supplied by the deep link instead of minted by this entry. */
+	readonly suppliedCaseIds?: readonly (readonly [Uuid, string])[];
+	readonly openingSelections?: readonly (string | null)[];
+	/** Exact case types for manual link guards after this submission. */
+	readonly linkGuardTypes?: readonly (readonly [string, string])[];
 	readonly deviceJournalOrder?: string;
 	/** The immutable selection this accepted form ran over, for a linked opening. */
 	readonly recordSelection?: { readonly id: Uuid; readonly revision: Uuid };

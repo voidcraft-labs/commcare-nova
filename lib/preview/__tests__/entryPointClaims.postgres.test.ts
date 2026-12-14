@@ -28,7 +28,8 @@ import { mediaIds } from "@/lib/commcare/__tests__/mediaWireFixtures";
 import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { CASE_CLAIM_CASE_TYPE, type Uuid } from "@/lib/domain";
-import { eq, literal, prop } from "@/lib/domain/expression";
+import { and, eq, literal, not, prop } from "@/lib/domain/expression";
+import { endpointWorkerCalendar } from "../engine/__tests__/fixtures/endpointWorkerCalendar";
 import {
 	androidDevice,
 	webAppsDevice,
@@ -294,12 +295,19 @@ describe("an entry point's launch and the worker's claims", () => {
 		expect(await storeAs(WORKER).countClaims({ appId: APP_ID })).toBe(1);
 	});
 
-	it.each([true, false])(
-		"evaluates form visibility after the Web Apps claim (%s)",
-		async (matched) => {
+	it.each([
+		{ rule: "case", matched: true },
+		{ rule: "case", matched: false },
+		{ rule: "worker day", matched: true },
+		{ rule: "worker day", matched: false },
+	])(
+		"evaluates form visibility after the Web Apps claim ($rule, visible $matched)",
+		async ({ rule, matched }) => {
 			const device = webAppsDevice();
 			const doc = entryPointDoc();
-			const wanted = matched ? THEIRS : "outside-the-app";
+			const worker =
+				rule === "worker day" ? endpointWorkerCalendar() : undefined;
+			const wanted = worker || matched ? THEIRS : "outside-the-app";
 			const condition = parseFormExpressionForSlot(
 				doc,
 				{ entity: "form", uuid: F, slot: "form_display_condition" },
@@ -308,7 +316,12 @@ describe("an entry point's launch and the worker's claims", () => {
 			);
 			if (!condition.ok || condition.expression === undefined)
 				throw new Error(JSON.stringify(condition));
-			doc.forms[F].displayCondition = condition.expression;
+			doc.forms[F].displayCondition = worker
+				? and(
+						condition.expression,
+						matched ? worker.onWorkerDay() : not(worker.onWorkerDay()),
+					)
+				: condition.expression;
 			authorize.mockResolvedValue({
 				...readyContext(device),
 				blueprint: toPersistableDoc(assertAdmittedPreviewDoc(doc)),
@@ -318,6 +331,7 @@ describe("an entry point's launch and the worker's claims", () => {
 				entryPointUuid: E,
 				expectedSeq: 4,
 				selections: [{ moduleUuid: M, caseIds: [THEIRS] }],
+				viewerTimeZone: worker?.viewerTimeZone,
 				device,
 			});
 			expect(result).toMatchObject(

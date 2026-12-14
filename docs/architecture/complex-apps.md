@@ -4953,6 +4953,19 @@ A person can add another entry to an advanced menu and select the form whose que
 
 The wire distinguishes a command from a resource. HQ's `ShadowForm._merge_actions` walks just the extra load rows. A repeated parent tag keeps its writes and replaces the selection, and a new tag supplies an additional read-only record. Open actions come from the parent. HQ's form picker restricts the parent to an ordinary advanced form. A shared entry whose parent questions or case changes require an absent load cannot submit safely. Nova identifies the dependent entry and lets the person restore that opening choice.
 
+On Android, a standalone Search result or an automatic form link can
+supply the case ID directly. Web Apps rebuilds the original list and
+checks the supplied ID against its rows. A local list still respects
+the parent selected for that choice. Preview and App Test bind the
+form’s answers to that entry’s primary IDs. A later selection or a
+supporting row returned by Search cannot replace them.
+
+The original form supplies the type printed in its Save to Case blocks.
+Even a close can carry an update of the declared type, and a check on
+an external ID can write that type in a second block. A shared entry
+changes the selected ID. Its list type cannot replace the type in
+either update. A saved close with no update leaves the type alone.
+
 ### Automatic location on submitted forms
 
 Ordinary apps can request an Android device location for all forms, or on

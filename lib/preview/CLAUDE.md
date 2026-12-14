@@ -597,7 +597,9 @@ properties. Index lookups can be satisfied by Core's storage index without
 reading a child. A blank property never changes a stored row or creates a case.
 Web Apps starts with a fresh case tree on each Formplayer request, including
 submission. Android retains the tree while the form stays open. Worker
-protocol 14 returns newly read blanks by restore position and property name.
+protocol 15 keeps the blanks introduced in version 14, identified by
+restore position and property name, and distinguishes missing session
+choices from missing worker information.
 The engine supplies them again when a worker revision or a repeat rebuilds
 the world. Even when a warning falls back after an evaluation error, replay
 needs the case reads and random draws consumed before the error.
@@ -692,6 +694,9 @@ carries `selections` that Formplayer replays on every request
 `MenuSessionRunnerService.advanceSessionWithSelections`); Android has no
 address, and shows the session as it stands
 (`lib/routing/previewSelectionsHistory.ts`, `rules.poppedEntrySelections`).
+A pending picker on a form link has its own history entry. Back restores
+its signed opening even when the form normally needs no signature. The
+worker can choose again without replaying the link.
 
 A form's entry is where the builder's address and Web Apps' part. Web Apps
 writes the form session onto the form's address as the form opens
@@ -843,6 +848,98 @@ case (a case-first menu, a link). Such a form's own choices are its derived
 ones (`formCaseSelections`), walked only where the caller passes
 `entryChoices`, and a derived choice the session already holds a case for is
 that case.
+
+The original form supplies each Save to Case type assignment. Read
+the placement and update leaves before a shared entry supplies another
+case or an answer becomes irrelevant. A saved close without an update
+keeps the opened type. A close with an update can replace it.
+
+An Advanced form's local list follows the parent named on its choice.
+That list can open its only match automatically. Standalone Search has
+its own Details setting and waits for the worker to choose. A return
+to the local list restores the parent restriction. Use `hasSubmitted`
+to distinguish that list from a blank Search. If Web Apps rejects a
+Search choice, clear this step’s search on the current history entry
+and in the session. Reopen on prompts or on a fresh default search
+according to the menu. Other menus keep their own searches.
+
+For a shared entry's manual choice, Android keeps an ID returned by a
+standalone Search or supplied by an automatic form link. Web Apps checks
+the original list again. A Search choice has to match the signed step,
+the submitted Search, the returned rows and the worker's restore. Keep
+earlier rows and answers intact when a claim adds a newly restored case.
+For a calculated Search answer, keep the device clock and random
+readings with the private submission. At selection, replay only these
+inputs in the worker's time zone. Re-evaluate the expression and its
+references, check the complete submission, and run the Results query
+against the worker's current access. The extra readings never become
+Search fields, query parameters or answers a form can read. Clear drops
+them. A calculation returning an empty string can still have read the clock.
+When a Web Apps link opens a record, use the worker's day for the
+initial case ID, case type and owner checks, the Search that follows
+and any visibility checks before or after the claim. The initial check
+can send the worker back to the list before the full Search runs.
+On a later edit, a retained device reading belongs to its original
+Search prompt. Renaming that prompt can require a fresh Search.
+Renaming the menu or the form keeps the original answers.
+Check each answer against the keys the prompt still accepts. A removed
+blank checkbox or a range replaced with a single field requires a fresh
+Search. Only an automatic Search can retain the address picker's value.
+An automatic link can bypass the Android list only when this device's
+journal proves which ID supplied the choice. Use the menu from the
+signed opening, or a unique route if the receipt has none. A survey or
+registration can receive a named selection without an own case.
+An explicit link can copy an entire ID, including a copy wrapped in
+`string()`. Matching the result of a literal or a partial ID is insufficient.
+For a Basic list with parents, bind each supplied choice to its position
+in the signed path and verify the parent indices.
+
+For a child, use the ID from the verified entry point or derive it
+from the entry key and the exact session datum. The receipt must show
+that its create ran or that a Save to Case block created the child
+using that datum. A skipped child action can still supply the ID.
+A condition can read an allocated ID even if no create used it.
+When every link condition depends only on submitted IDs and stable operations,
+replay the projected conditions, including Otherwise. An empty dispatch
+can uncover a pending Android form. Walk the journal back from its tip,
+matching each intervening submission to the form and cases the popped
+frame supplied. For a registration or child case, check the receiving
+form’s own allocation in its receipt. Bind the receiving entry to the
+source entry and link, so that reopening the same form with a fresh
+allocation drops the pending frames. A generated ID proves that step
+of the path even when the child create was skipped. It cannot stand in
+for a selected case or prove an arbitrary calculation. An unknown
+dispatch, changed path or stale tip cannot
+revive an earlier choice. Previous and a parent menu without any frame
+steps push nothing, so an earlier link can run immediately. An explicit
+return to the first menu still pushes its frame. When Otherwise returns to Previous,
+verify that the fallback ran before reusing the menu choice or earlier
+choices from the signed opening. A current worker value or a fresh
+restore cannot stand in for the value when the form was submitted.
+An ambiguous source or route retains the list checks. The opening pins
+the actual type of each primary ID. No other restored row can replace it.
+An Android link can carry a case the first menu offers as an additional
+type. When that form makes no change to the case, use its opening row
+to identify the type. A receiving menu that normally lists only another
+type needs a signed opening even for a form with no preloads.
+When a worker picks a sibling form after Previous on Android, check
+its display condition against the submitted case in the saved snapshot.
+The menu must already supply the case the condition reads. A later
+question or case picker cannot supply it early.
+Read the frame's steps to distinguish a Home screen that keeps its
+selection from a fresh Home. The menu that supplied the choice, a
+menu that lists its forms and a child that inherits it can be distinct.
+Verify the actual route, including the first-menu supplier when one is
+present. A list's Register button can also install a return to the case
+the form created. Sign the list at launch and check its return against
+the submission. The same form opened outside the list has no such return.
+
+Web Apps checks a supplied case against the destination list in the
+worker's time zone. A survey or a parent list can supply that choice
+even when the submitting form's own case is different or absent.
+The scalar source datum in the submitted session must supply the ID
+that reached the destination. A literal with the same text cannot
+identify the picker.
 
 An entry that reads case or lookup values keeps its authorized opening projection through the running form. The signed manifest binds the app, Project, signed-in member and session, effective worker and persona, device, preview run, physical route, form, entry and committed revision. Manual choices and automatic values are ordered by their supplying identities. An initial case-form opening checks the ordered bound and parent selection counts before loading lookup rows or the worker's case snapshot. SQL evaluates case expressions and finds indexed destinations in that view, then verifies the current target's type and worker access under its write lock. Returning to an in-memory checkpoint uses its original entry. A full page reload starts a new preview session and device. Nova has no persisted worker-form draft. Durable submission receipts survive the entry and answer identical retries before the old data is consulted.
 
@@ -1597,9 +1694,13 @@ it, pass a search population instead of a restore scope
 cases of the module's case type, with the owner exclusion and filters, as HQ's
 case search reads them, each row marked `heldOnDevice` by the worker's restore.
 Choosing a row the device does not hold claims it (`searchClaims.ts`). A claim
-is a case row (`claimSearchedCasesAction`), posted where CommCare posts it: at
-the chosen result, or as a case form opens in a menu whose forms read the
-search, or by a Web Apps entry point's launch. A several-case list's saved
+is a case row posted at the chosen result, as a case form opens in a menu
+whose forms read the search, or by a Web Apps entry point's launch. A menu
+claim uses `claimSearchedCasesAction`. For an Advanced form's own choice,
+`claimFormSearchResultAction` verifies the pending step and the submitted
+Search against the same signed opening that will receive the result. A
+parent required by the source menu has no part in that Search. Web Apps
+still checks the form's local list after the claim. A several-case list's saved
 selection is also the source of its claim. The server checks its audience, the
 current app revision and every selected record's membership in the completed
 Search in one transaction. Only records absent from the selection's restore
@@ -2052,6 +2153,15 @@ Preview derives navigation from the effective Search action, not from the mere p
 
 What a worker sees first is the author's workflow (`moduleSearchWorkflow`) as the platform plays it, decided by `lib/preview/caseListPhase.ts::caseListStep` in order: Android keeps the Search screen after a submitted search found nothing (`zeroSearchResults`); a module with no effective search is `browse`; a menu whose forms read the search (`moduleFormsReadSearch`) starts in `results` under skip to results in Web Apps. Android waits in `search` for the worker to submit the query in either inline workflow. A held Android case can open from Results; an unheld case returns to the device home with Session Refresh Required and the form does not post a claim. On Web Apps (`searchActionAutoLaunch`), with the Search button's condition holding, skip to results is `results` and search first is `search` until a search is submitted; everything else is `browse`: list first, search first and skip to results on Android, and a false Search button condition in Web Apps. A search first with no visible field is `search` with only its Search button. `search` shows only the Search pane, no results query runs (`useCases` gets no case type); `results` shows a search's rows with a **Search again** ghost action that clears the run and refocuses the first prompt, and for skip to results Search again opens the Search screen until the worker searches, as the Web Apps client asks for the query screen with a forced manual search; that request is the module's search state `manual`, which stands and lets go as a search does (`searchStanding.ts::previewSearchReopened`), so a crumb above the list, Home, a submission or a new session drop it and the menu runs its default search again, as Web Apps drops `force_manual_search` with the address's query data (`proof/formplayer/test_search.py::test_formplayer_runs_the_default_search_unless_search_again_forces_its_screen` holds Formplayer to the switch, and `proof/webapps/test_search.py::test_web_apps_forces_the_sidebars_search_and_runs_the_default_search_again_after_home` the client to forcing its own search and dropping it at Home). The default search runs where the step is `results` with nothing submitted, and those Results read nothing until it has (`caseListPhase.ts::caseListReadsResults`): their rows are the default search's, hidden values included. A search that stands on the screen is the list's standing query, whether its menu's forms read it or a Search action ran it: a list shown again takes it back with the worker's answers, and no default search runs over it (`caseListPhase.ts::caseListLaunchesDefaultSearch`), as Formplayer answers the prompts from the session's query data before it runs the query (`MenuSessionRunnerService.java::handleQueryScreen`) and Web Apps restores that query data with the page's address on a step back through history (`cloudcare/js/formplayer/utils/utils.js::CloudcareUrl.fromJson`). A search the worker left behind (a crumb above the list, a submission, Home, § The completed-search context) stands no more, so the list runs its default search again, or opens on its list, on a list Preview only hid as on one built afresh: the screen's run follows the module's search where it stands, a Search action's included (`searchStanding.ts::previewSearchRunFollows`). The list's search run and its default search belong to one Preview session (`previewSessionId` in the run's scope and in the opening, `caseListPhase.ts::caseListDefaultSearchOpening` and `caseListDefaultSearchLaunch`): a new worker, platform or Preview run starts the run over and runs the default search again with the list's settings unchanged, as Formplayer builds a new session's query screen afresh, and a Search screen refused as it opens runs none (`caseListLaunchesDefaultSearch`'s `refused`), until the refusal lifts. A list Preview only hid (a form of the menu returned to it) keeps its state; one built afresh (history returning to it past another module's list) is where the gate decides, which `e2e/tests/app/search-workflow.spec.ts` holds. Where the Search button's condition decides the step (Web Apps' search first and skip to results) and is not yet decided (the session waiting for its worker, its lookup tables loading), the screen waits, showing neither the worker's list nor the Search screen (`caseListScreenStep`); a condition whose lookup load failed is false. The `results` of a menu whose forms do not read the search is the Search action's Results (the search population, `heldOnDevice`, the claim at the chosen result). `resultsConstraintContext` reads an unconstrained empty answer on `results` as the worker's search rather than an invitation to add case data, so the empty state and the unfiltered-count probe say "nothing matched" there. Post-submit routing reads the after-submit plan, so a case form in a menu whose forms read the search returns to the module (Search) rather than to a previous screen that was the search itself.
 
+On Android, a list with a standalone Search action opens on the worker's
+device cases. The draft and a blank submission can both hold an empty
+answer map. Only a relevant action with `searchRun.hasSubmitted` supplies
+Search results, including a blank or automatic Search. A fixed registration
+result has its own case IDs. When Back restores a submitted Search on a new
+screen, `caseListReadsResults` keeps the device list and its Register action
+out of view until the action condition and the answers are ready. If the
+condition is false, the worker can browse the device list again.
+
 Expression-bearing Results and Details reads carry the caller's actual live
 `BlueprintDoc` plus module UUID. The action authorizes the app and worker from
 the saved app, then parses that candidate and checks that its module owns the
@@ -2170,7 +2280,10 @@ them apart from a fault by the error's type, never its message; a miss in the
 form's own instance stays a fault. The worker carries the instance id as
 `XPathRuntimeFailure.refusal`, beside the diagnostic `error` (which names no
 authored data), and `workerFailureError` raises it on the host as the same
-`XPathInvalidPathError`. Each surface says what a phone does and what to
+`XPathInvalidPathError`. A missing choice under `/session/data` also
+carries `missingSessionDatum` without the key. Only a missing worker value
+under `/session/user/data` calls for guidance about the worker's assignment.
+Each surface says what a phone does and what to
 change (`runtimeMessages.ts::dataRefusalCopy`, from
 `previewDataRefusalSubject`: places, a table by name, a question's or Search
 field's choices, a blank search answer), and nothing reaches `faultReporter`
@@ -2269,6 +2382,67 @@ newly created record. Browser and App Tests use this same resolver for both a
 static destination and a conditional link's false fallback. Normal Back keeps
 its visited-destination behavior.
 
+The first local case change can switch the next entry from a direct
+form to a signed opening. Keep the submitting form's worker available
+until its links finish evaluating. A signed Previous lookup reads the
+journal as it will stand after this submission (`journalAfterSubmission`).
+Publish the receipt with the write when the lookup returns. A stale
+entry or a failure while routing still publishes the committed receipt
+once if the run is current. The journal checks generation and order.
+
+On Web Apps a choice shared before the form commands belongs to the
+menu. Read that prefix from the command frame, even when one form asks
+for another record after its command. Both a link to a form and Previous check the carried ID against
+the local list before reaching the command. `readSharedMenuCase` does
+this without evaluating a form's opening calculations. If the ID no
+longer qualifies, picking a replacement leads to the menu. The new
+choice travels with the menu's history entry and is checked again by
+the signed opening of whichever form the worker chooses. A survey has
+no submitted primary case, even if one of its own choices has the
+menu's case type. Previous also replays an ordinary case-first choice
+on Web Apps. Closing the case takes it off the open list. Android can
+continue on the same case through the submitting entry's exact receipt.
+
+When Previous keeps the form command and its first choice, a later
+picker can reopen after a write changed the first case's type. Web Apps
+rechecks the submitted primary on its own list, even when the form
+command came first. Match the walked selection and the ID in the
+submission before handing that choice to the opening action.
+
+When a Web Apps submission tries to carry a choice that the list rejects,
+Formplayer's `MenuSessionFactory.rebuildSessionFromFrame` has checked the
+references but has not requested a full list. Core's
+`EntityScreen.initListSubScreen` supplies no rows. This first response can
+show an empty list with eligible records still available. Search and
+automatic selection still follow the list settings. A fresh list request,
+including a blank filter submission, reads the eligible records. The
+empty response belongs only to that arrival and that choice. When a
+link supplies the same new case to several independent choices, each
+picker checks that ID against its own list. The first rejection drops
+the rest of the carried choices. A signed restart for an unavailable
+case never licenses using it as a replacement.
+
+Where the rejected choice precedes the form command, its replacement
+opens the menu. This includes an ordinary case-first list whether or
+not it opens a sole match automatically. A link can supply the submitted
+primary ID or a newly created case, even one the form just closed.
+Even a link to the same form starts a new entry. A Basic list offers
+all its configured case types. A replacement can come from the list's
+standalone Search. Verify the signed pending choice and the Search
+result before a claim, then check the claimed case against the original list.
+
+Each form uses its own selection identity for the same physical datum,
+even when two named choices have different source forms. A second
+picker after the command still needs a separate answer. Android can keep
+the exact new case a registration just closed when its link supplies that
+ID, or the submitted primary that Previous kept on this menu.
+For a built-in Otherwise, replay the emitted conditions. A destination
+without a condition can sit below Previous when the other links fail.
+A separate Browse entry asking for a different case makes
+Core choose the command first. Where the choice follows the command the
+worker stays in that form. A retry must still identify the picker and rejected
+ID from the submission.
+
 A retained command continues its task even if the save changes its menu
 visibility; a retained form command also continues that exact form through its
 selector without choosing again or rechecking its offering condition. A module
@@ -2362,6 +2536,11 @@ screen's menu's command was chosen, `menuProjection.ts::previewSelectionsBeforeC
 its own menu's list and every case its menu holds where the screen is past
 that list, and a list it was reached past, the host of a Register action, a
 Results launch, the list that chose a form's case, a parent case request).
+When a form asks another menu for a list, the address stays on the form.
+Its signed opening names the current list and the choice that needs it.
+Standalone Search and Search again belong to that entry and choice, so
+Back can restore them on that step and another choice using the same
+list opens with its own Search settings.
 A structural menu above is on the path only where it chose its case before
 the command: a forms-first menu's list that chose a submenu's parent case did
 so after the submenu's command, so the submenu's own menu, and its crumb,

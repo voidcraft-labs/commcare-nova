@@ -140,6 +140,13 @@ export interface PreviewCaseTarget {
 	entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	opening?: import("@/lib/preview/engine/formOpeningSnapshot").FormOpeningState;
 	entryChoices?: readonly PreviewEntryChoice[];
+	/** A new command on a shared menu starts a fresh signed opening, even
+	 * when browser history returned the menu without a task continuation.
+	 * A link's allocated IDs belong to this entry even on a direct form. */
+	readonly formEntryKey?: string;
+	/** Web Apps stopped before a shared menu's command if its opening asks
+	 * for this choice. A replacement goes on to the menu, not into the form. */
+	menuChoiceOnRewind?: Uuid;
 	formUuid: Uuid;
 	cases?: readonly PreviewCaseChoice[];
 	/** The Register action that opened a case list registration form: the
@@ -198,6 +205,10 @@ export interface PreviewFormChosenAfterCase {
 export interface PreviewTaskContinuation {
 	readonly moduleUuid: Uuid;
 	readonly formUuid?: Uuid;
+	/** A new signed entry, even when the worker chooses the same form again. */
+	readonly formEntryKey?: string;
+	/** The shared entry that supplied the menu's common choice. */
+	readonly previousFormUuid?: Uuid;
 	/** The retained menu's world survives ordinary Back from a chosen form. */
 	readonly returnModuleUuid?: Uuid;
 	readonly selectingModuleUuids: readonly Uuid[];
@@ -254,6 +265,9 @@ export type PreviewSearchState =
 			 * and lets go as every search does, and a list built afresh takes
 			 * it back. */
 			readonly kind: "action";
+			/** A standalone Search inside a form belongs to this opening and
+			 * choice, even when another choice uses the very same list. */
+			readonly formStep?: string;
 			readonly submission: string;
 			readonly answers: PreviewSearchAnswers;
 			/** The menu's default search, which the list ran as it opened:
@@ -272,6 +286,7 @@ export type PreviewSearchState =
 			 * and lets go as a search does: a crumb, Home, a submission and a
 			 * new session drop it, and Formplayer runs the default search. */
 			readonly kind: "manual";
+			readonly formStep?: string;
 			readonly submission: string;
 	  }
 	| {
@@ -442,6 +457,12 @@ export interface PreviewMenuCaseSelection {
 	/** The menu that supplied a physical selection before the frame's first
 	 * command, when another menu consumes that same datum. */
 	readonly firstMenuSupplier?: Uuid;
+	/** A choice made before a Web Apps menu's commands. A returned menu
+	 * keeps its supplier so either command can recheck the case on opening. */
+	readonly sharedChoice?: {
+		readonly formUuid: Uuid;
+		readonly selectionUuid: Uuid;
+	};
 	caseType: string;
 	cases: readonly (PreviewCaseChoice & {
 		/** Flattened selected-row values for case-scoped form visibility. */

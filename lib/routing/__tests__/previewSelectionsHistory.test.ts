@@ -197,6 +197,39 @@ function goHome(history: ReturnType<typeof browserHistory>, store: Store) {
 }
 
 describe("Back past Home", () => {
+	it("keeps a shared choice's supplier independently of the submitted device data", () => {
+		const history = browserHistory();
+		const store = previewStore();
+		const state = store.getState();
+		// A link can select the same row the menu already held.
+		state.setPreviewMenuCaseSelection(HOUSEHOLDS, HOUSEHOLD);
+		const selected = {
+			...HOUSEHOLD,
+			sharedChoice: { formUuid: VISIT, selectionUuid: testUuid("household") },
+		};
+		state.setPreviewMenuCaseSelection(HOUSEHOLDS, selected);
+		state.setPreviewTaskContinuation({
+			moduleUuid: HOUSEHOLDS,
+			previousFormUuid: VISIT,
+			selectingModuleUuids: [],
+			caseDatabase: { rows: [], indices: [] },
+		});
+		history.push(`${APP}/${HOUSEHOLDS}`);
+		record(history, store);
+		goHome(history, store);
+		history.back();
+		expect(arrive(history, store, WEB_APPS)).toBe("restore");
+		const restored = store.getState();
+		expect(restored.previewMenuCaseSelections[HOUSEHOLDS]).toEqual(selected);
+		expect(restored.previewTaskContinuation).toBeUndefined();
+		expect(restored.previewCaseTarget).toBeUndefined();
+
+		restored.setPreviewMenuCaseSelection(HOUSEHOLDS, HOUSEHOLD);
+		expect(store.getState().previewMenuCaseSelections[HOUSEHOLDS]).toEqual(
+			HOUSEHOLD,
+		);
+	});
+
 	it("on Web Apps, shows a popped entry with the cases it was shown with", () => {
 		const history = browserHistory();
 		const store = previewStore();
@@ -312,13 +345,20 @@ describe("Back past Home", () => {
 	it("returns only the menus and form the document still has", () => {
 		const recorded = {
 			task: "t",
-			menu: { [HOUSEHOLDS]: HOUSEHOLD, [testUuid("removed")]: HOUSEHOLD },
+			menu: {
+				[HOUSEHOLDS]: HOUSEHOLD,
+				[testUuid("removed")]: HOUSEHOLD,
+				[MEMBERS]: {
+					...HOUSEHOLD,
+					sharedChoice: { formUuid: VISIT, selectionUuid: testUuid("member") },
+				},
+			},
 			target: { formUuid: testUuid("removed-form") },
 			selected: { caseId: "h-1", caseName: "Smith household" },
 		};
 		expect(
 			previewSelectionsInDocument(recorded, {
-				modules: { [HOUSEHOLDS]: {} },
+				modules: { [HOUSEHOLDS]: {}, [MEMBERS]: {} },
 				forms: {},
 			}),
 		).toEqual({

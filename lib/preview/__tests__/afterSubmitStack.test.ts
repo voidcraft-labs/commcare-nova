@@ -11,14 +11,32 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	advancedFixture,
+	HOUSEHOLDS,
+	VISITS,
+} from "@/lib/commcare/__tests__/advancedPlacementFixture";
+import {
+	afterSubmitFrameLanding,
+	carriedFormChoices,
+} from "../afterSubmitRouting";
 import {
 	type AfterSubmitPathStep,
 	type AfterSubmitStackState,
+	afterSubmitPath,
 	completeAfterSubmit,
 	EMPTY_AFTER_SUBMIT_STACK,
 	type PendingAfterSubmitFrame,
 	pathBeginsWith,
 } from "../afterSubmitStack";
+import { androidDevice } from "../engine/__tests__/fixtures/previewDevices";
+import { entrySessionData } from "../engine/entrySessionData";
+import {
+	linkedAllocationEntryKey,
+	submittedEntryPath,
+} from "../engine/formLinkEvaluation";
+import { previewSessionValues } from "../engine/identity";
 import { previewPlatformRules } from "../platform";
 
 const SOURCE_MENU = testUuid("menu-source");
@@ -181,6 +199,233 @@ describe("completeAfterSubmit", () => {
 		expect(completeAfterSubmit(state, SOURCE_PATH, [], stackMode).next).toBe(
 			"later",
 		);
+	});
+});
+
+describe("a queued Android link after a linked form", () => {
+	it.each(["registration", "survey"] as const)(
+		"checks the allocated ID only when the linked %s allocates one",
+		(formType) => {
+			const moduleUuid = FIRST_MENU;
+			const formUuid = FIRST_FORM;
+			const doc = buildDoc({
+				caseTypes: [{ name: "report", properties: [] }],
+				modules: [
+					{
+						uuid: moduleUuid,
+						name: "Reports",
+						caseType: "report",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								name: "Report",
+								type: formType,
+								fields: [
+									f({
+										kind: "text",
+										id: "name",
+										...(formType === "registration" && {
+											caseWrite: { caseType: "report", property: "case_name" },
+										}),
+									}),
+								],
+							},
+						],
+					},
+				],
+			});
+			const link = testUuid("go-to-review");
+			const entryKey = linkedAllocationEntryKey(doc, "closed", link, formUuid);
+			const landing = afterSubmitFrameLanding({
+				doc,
+				entryKey,
+				sourceModuleUuid: SOURCE_MENU,
+				selections: {},
+				route: {
+					kind: "form",
+					moduleUuid,
+					formUuid,
+					carried: { kind: "none" },
+					caseSelections: [],
+				},
+			});
+			const { state } = completeAfterSubmit(
+				EMPTY_AFTER_SUBMIT_STACK,
+				SOURCE_PATH,
+				[twoDestinations[0], { route: "review", landing }],
+				stackMode,
+			);
+			const finish = (key: string) =>
+				completeAfterSubmit(
+					state,
+					submittedEntryPath({
+						doc,
+						moduleUuid,
+						formUuid,
+						entryKey: key,
+						reachedCaseIds: undefined,
+						caseIdsOf: () => [],
+					}),
+					[],
+					stackMode,
+				).next;
+			expect(entryKey !== undefined).toBe(formType === "registration");
+			expect(finish(entryKey ?? "opened")).toBe("second");
+			expect(finish("reopened")).toBe(
+				formType === "registration" ? undefined : "second",
+			);
+			if (formType === "registration") {
+				expect(
+					finish(linkedAllocationEntryKey(doc, "other", link, formUuid) ?? ""),
+				).toBeUndefined();
+				expect(
+					finish(
+						linkedAllocationEntryKey(
+							doc,
+							"closed",
+							testUuid("other-link"),
+							formUuid,
+						) ?? "",
+					),
+				).toBeUndefined();
+			}
+		},
+	);
+
+	it.each([
+		{ formType: "survey", lists: [VISITS] },
+		{ formType: "followup", lists: [VISITS, HOUSEHOLDS] },
+		{ formType: "followup", lists: [HOUSEHOLDS, HOUSEHOLDS] },
+	] as const)(
+		"compares every choice on a $formType with lists $lists",
+		({ formType, lists }) => {
+			const { doc, moduleUuid, formUuid } = advancedFixture({ formType });
+			const selections = lists.map((list, index) => ({
+				moduleUuid: list,
+				selectionUuid: testUuid(`choice-${index}`),
+				datumId: `case_id_choice_${index}`,
+				caseType: list === VISITS ? "visit" : "household",
+				caseId: `record-${index}`,
+			}));
+			doc.forms[formUuid].caseSelections = selections.map((row, index) => ({
+				uuid: row.selectionUuid,
+				tag: `choice_${index}`,
+				name: `Choice ${index}`,
+				caseType: row.caseType,
+				source: { kind: "choose", module: row.moduleUuid },
+			}));
+			const landing = afterSubmitFrameLanding({
+				doc,
+				route: {
+					kind: "form",
+					moduleUuid,
+					formUuid,
+					carried:
+						formType === "survey"
+							? { kind: "none" }
+							: { kind: "carried", caseId: "record-1" },
+					caseSelections: selections,
+				},
+				sourceModuleUuid: SOURCE_MENU,
+				selections: {},
+			});
+			const { state } = completeAfterSubmit(
+				EMPTY_AFTER_SUBMIT_STACK,
+				SOURCE_PATH,
+				[twoDestinations[0], { route: "review", landing }],
+				stackMode,
+			);
+			const finish = (replace?: number) => {
+				const entryChoices = carriedFormChoices(selections).entryChoices?.map(
+					(row, index) =>
+						index === replace ? { ...row, caseId: "replacement" } : row,
+				);
+				const entry = entrySessionData(doc, formUuid, {
+					appId: doc.appId,
+					entryKey: "review",
+					entryChoices,
+					boundCases: [],
+					menuSelections: {},
+					caseDatabase: null,
+					session: previewSessionValues(null, androidDevice()),
+				});
+				const submitted = submittedEntryPath({
+					doc,
+					moduleUuid,
+					formUuid,
+					reachedCaseIds: entry.reachedCaseIds,
+					// Only the last picker can be the primary. A survey has none.
+					caseIdsOf: (menu) =>
+						menu === moduleUuid && formType === "followup"
+							? [entryChoices?.[1]?.caseId ?? ""]
+							: [],
+				});
+				return completeAfterSubmit(state, submitted, [], stackMode).next;
+			};
+			expect(finish()).toBe("second");
+			for (const index of lists.keys()) expect(finish(index)).toBeUndefined();
+		},
+	);
+
+	it("matches a shared menu prefix before the form asks on that list again", () => {
+		const { doc, moduleUuid, formUuid } = advancedFixture({
+			menu: "members",
+			formType: "followup",
+			nested: true,
+		});
+		const parent = { moduleUuid: HOUSEHOLDS, caseIds: ["h1"] };
+		const prefix = afterSubmitPath(doc, { moduleUuid }, [parent]);
+		const path = afterSubmitPath(doc, { moduleUuid, formUuid }, [
+			{ ...parent, selectionUuid: testUuid("first-parent") },
+			{ moduleUuid, selectionUuid: testUuid("member"), caseIds: ["m1"] },
+			{
+				moduleUuid: HOUSEHOLDS,
+				selectionUuid: testUuid("second-parent"),
+				caseIds: ["h2"],
+			},
+		]);
+		expect(pathBeginsWith(path, prefix)).toBe(true);
+		expect(
+			path.filter((step) => step.kind === "case").map((step) => step.caseIds),
+		).toEqual([["h1"], ["m1"], ["h2"]]);
+	});
+
+	it("keeps a several-case selection as one ordered step", () => {
+		const { doc, moduleUuid, formUuid } = advancedFixture({
+			formType: "followup",
+		});
+		const landing = afterSubmitFrameLanding({
+			doc,
+			sourceModuleUuid: SOURCE_MENU,
+			selections: {},
+			collection: {
+				moduleUuid,
+				caseType: "household",
+				cases: [{ caseId: "a" }, { caseId: "b" }],
+			},
+			route: {
+				kind: "form",
+				moduleUuid,
+				formUuid,
+				carried: { kind: "carried", caseId: "a" },
+				caseSelections: [
+					{
+						datumId: "selected_cases",
+						moduleUuid,
+						caseType: "household",
+						caseId: "a",
+					},
+				],
+			},
+		});
+		expect(landing).toEqual([
+			menu(moduleUuid),
+			cases(moduleUuid, "a", "b"),
+			form(moduleUuid, formUuid),
+		]);
 	});
 });
 

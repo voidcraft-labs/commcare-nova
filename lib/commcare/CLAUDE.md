@@ -1375,6 +1375,16 @@ projector, `formLinkProjection.ts`, owns everything both paths emit (it imports
 engine can reach it too); `session.ts::deriveFormLinkStack` and
 `expander.ts::toHqFormLink` are its two printers.
 
+For a form link or Previous, follow a shared entry to its original form
+when checking the case operations, registration name and question paths.
+`entryCaseOperationPlace` locates the form and menu that own those writes.
+Keep the shared entry's own command, choices and destination. A missing
+parent or another shared entry in its place still prevents navigation.
+An ordinary answer can follow a shared choice to another case type.
+Check the original form’s generated type assignments as well. Reject
+a choice that would turn an ordinary case into a worker record or
+change a worker record to another case type.
+
 - **Destinations and the otherwise.** Every destination whose condition holds
   runs. Core pushes every true `<create>` and pops the last pushed
   (`CommCareSession::executeStackOperations` / `createFrame`,

@@ -1561,6 +1561,10 @@ A form whose root questions are all qualifying Question Lists reads them as sect
 
 ### Reading a shared form
 
+An after-submit link can open a shared entry. Check the case operations
+on the original form before comparing the link with the published app.
+The destination and the case choices still belong to the shared entry.
+
 Ordinary forms are identified by their namespace. A shadow's external identity uses its real aligned form id because every command sharing the parent's questions has the same effective namespace. Match `shadow_parent_form_id` within this source's scrubbed ids before resolving its ordinary parent. Only the parent supplies an XForm, question identities, case blocks and writes. Read a shadow's `extra_actions.load_update_cases` in its stored sequence and resolve each repeated tag against the parent. On publish, derive or look up the target parent id independently from the entry's own id. On read-back, align both real ids even after names or menu positions change.
 
 

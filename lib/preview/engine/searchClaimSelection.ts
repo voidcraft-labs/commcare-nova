@@ -1,21 +1,42 @@
-import { readSearchAnswerKey } from "./searchDraftKeys";
 import "server-only";
 
 import { z } from "zod";
+import {
+	CaseNotFoundError,
+	ViewerTimeZoneUnreadableError,
+} from "@/lib/case-store";
+import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
 import type { SearchClaimSelection } from "@/lib/case-store/store";
+import { AppAccessError } from "@/lib/db/appAccess";
 import {
 	caseSelectionMaximum,
 	effectiveCaseSearchConfig,
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
-import { previewPlatformRules } from "../platform";
 import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
-import { searchInputAnswerKeys } from "./searchRunState";
-import { type ServerSearchWorld, serverRecordsRead } from "./serverSearchRead";
+import { reportUnexpectedActionError } from "./caseDataBindingTelemetry";
+import type { ClaimSearchedCasesResult } from "./caseDataBindingTypes";
+import {
+	matchesSavedSearchRanges,
+	savedRangeAnswers,
+} from "./savedSearchRanges";
+import {
+	readSearchAnswerKey,
+	searchDraftKey,
+	searchDraftPart,
+} from "./searchDraftKeys";
+import { isPromptObservation } from "./searchPromptObservations";
+import { serverPreviewDataRefusalOf } from "./serverDataRefusal";
+import {
+	type ServerSearchRequest,
+	type ServerSearchWorld,
+	serverRecordsRead,
+} from "./serverSearchRead";
 
 const recordIds = z
 	.array(z.string().min(1).max(255))
@@ -51,16 +72,62 @@ export class SearchChoiceUnavailable extends Error {
 	}
 }
 
+/** A viewer turned away by the write fence can ask for edit access.
+ * Keep any other access refusal indistinguishable from a missing app. */
+export function claimAccessRefusal(err: AppAccessError, viewerMessage: string) {
+	return {
+		kind: "refused" as const,
+		message:
+			err.reason === "insufficient_role" ? viewerMessage : "App not found.",
+	};
+}
+
+/** A worker needs the same answer whether a menu or a form asked for the case. */
+export function searchClaimFailure(
+	err: unknown,
+	appId: string,
+): ClaimSearchedCasesResult {
+	const refusal = serverPreviewDataRefusalOf(err);
+	if (refusal) return { kind: "refused", message: refusal.message };
+	if (
+		err instanceof SearchChoiceUnavailable ||
+		err instanceof CaseSearchUnavailableError
+	)
+		return { kind: "refused", message: err.message };
+	if (err instanceof CaseNotFoundError)
+		return {
+			kind: "case-gone",
+			message:
+				"This case is no longer available from this search. Search again to see the records you can open.",
+		};
+	if (err instanceof AppAccessError)
+		return claimAccessRefusal(
+			err,
+			"Opening a case from a search claims it for the worker, which writes to the app's case data, and a viewer of this Project can't write there. A Project admin can give you edit access.",
+		);
+	if (err instanceof ViewerTimeZoneUnreadableError)
+		return {
+			kind: "refused",
+			message: unreadableViewerTimeZoneMessage(err.reported),
+		};
+	reportUnexpectedActionError("claimSearchedCases", err, { appId });
+	return {
+		kind: "refused",
+		message: "Couldn't open this case. Try again in a moment.",
+	};
+}
+
 type SearchClaimMembership = SearchClaimSelection & {
 	readonly prerequisiteModule?: Uuid;
 };
 
-/** The browser supplies only what a worker could type. The committed entry,
- * hidden values, result limit, and restore all come from the authorized world. */
+/** Each choice carries the complete submission that produced its Results.
+ * The committed screen determines which answers a worker could change. */
 async function selectionMembership(
 	world: ServerSearchWorld,
 	source: ClaimPriorSelection,
 	prior: boolean,
+	formEntry?: ServerSearchRequest["formEntry"],
 ): Promise<SearchClaimMembership> {
 	/* A menu listing another menu's forms keeps its own Search and takes its
 	 * case type and selection from that menu. */
@@ -68,22 +135,69 @@ async function selectionMembership(
 	if (!mod?.caseType || source.caseIds.length > caseSelectionMaximum(mod))
 		throw new SearchChoiceUnavailable();
 	const searching = source.answers !== undefined;
-	if (searching && !effectiveCaseSearchConfig(mod))
+	const search = searching ? effectiveCaseSearchConfig(mod) : undefined;
+	if (searching && (!search || (formEntry && search.formsReadSearch)))
 		throw new SearchChoiceUnavailable();
+	const submittedForChoice = searching && !source.defaultSearch;
+	const answers = submittedForChoice ? source.answers : undefined;
 	const fields = mod.caseListConfig?.searchInputs ?? [];
 	const names = new Set(fields.map(({ name }) => name));
-	const keys = searchInputAnswerKeys(
-		fields,
-		previewPlatformRules(world.device.platform),
+	const submitted = new Map(
+		source.answers?.map(({ name, value }) => [
+			readSearchAnswerKey(name, names),
+			value,
+		]),
 	);
-	const answers = source.defaultSearch
-		? undefined
-		: source.answers?.filter((input) =>
-				keys.has(readSearchAnswerKey(input.name, names)),
-			);
+	if (source.answers && submitted.size !== source.answers.length)
+		throw new SearchChoiceUnavailable();
+	const observations = new Map(
+		[...submitted].filter(([key]) => isPromptObservation(key)),
+	);
+	// A browser opening captures the answer at the time Search was opened.
+	// Keep just those signed fields, so a later clock or lookup change cannot
+	// change the query or authorize other caller-supplied defaults.
+	const openedRanges = new Map<Uuid, Record<string, string>>();
+	for (const [key, receipt] of submitted) {
+		const part = searchDraftPart(key);
+		if (part?.part !== "opening") continue;
+		const field = fields.find(({ name }) => name === part.name);
+		if (!field || !submitted.has(searchDraftKey(part.name, "starting")))
+			throw new SearchChoiceUnavailable();
+		openedRanges.set(field.uuid, {
+			...savedRangeAnswers(part.name, submitted),
+			[key]: receipt,
+		});
+	}
+	if (
+		openedRanges.size &&
+		!matchesSavedSearchRanges(
+			{
+				appId: world.appId,
+				moduleUuid: source.moduleUuid,
+				caseType: mod.caseType,
+				viewerTimeZone: world.timeZone,
+			},
+			{
+				scope: { projectId: world.projectId },
+				identity: world.identity,
+				device: world.device,
+				blueprint: world.doc,
+			},
+			fields,
+			submitted,
+		)
+	)
+		throw new SearchChoiceUnavailable();
 	const prepared = await serverRecordsRead(
 		world,
-		{ moduleUuid: source.moduleUuid, answers },
+		{
+			moduleUuid: source.moduleUuid,
+			answers,
+			formEntry,
+			submittedForChoice,
+			openedRanges,
+			...(observations.size && { promptObservations: observations }),
+		},
 		() => new SearchChoiceUnavailable(),
 	);
 	if (
@@ -97,6 +211,20 @@ async function selectionMembership(
 		(!searching && !prepared.read.restoreScope)
 	)
 		throw new SearchChoiceUnavailable();
+	// Recheck generated values for every submitted Search, including a
+	// parent choice or an inline Search. A pending form datum also keeps
+	// the opening answers of a default Search.
+	if (
+		(formEntry || submittedForChoice || observations.size) &&
+		source.answers
+	) {
+		const values = prepared.search.inputValues;
+		if (
+			submitted.size !== values.size ||
+			[...values].some(([key, value]) => submitted.get(key) !== value)
+		)
+			throw new SearchChoiceUnavailable();
+	}
 	return {
 		query: runningCaseSelectionQuery(prepared.read),
 		caseIds: source.caseIds,
@@ -107,8 +235,9 @@ async function selectionMembership(
 export function searchClaimSelection(
 	world: ServerSearchWorld,
 	source: SearchClaimSource,
+	formEntry?: ServerSearchRequest["formEntry"],
 ) {
-	return selectionMembership(world, source, false);
+	return selectionMembership(world, source, false, formEntry);
 }
 
 /** Reconstruct only the menu selections that supply an entry's earlier datums.

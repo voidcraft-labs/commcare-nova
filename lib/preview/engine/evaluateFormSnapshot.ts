@@ -15,7 +15,10 @@ import {
 	resolveAppLanguage,
 	type Uuid,
 } from "@/lib/domain";
-import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
+import {
+	formEntryRecord,
+	ownFormChoice,
+} from "@/lib/domain/advancedEntryDatums";
 import {
 	APP_TEST_RECORD_LIMIT,
 	previewCaseSelectionMaximum,
@@ -339,19 +342,35 @@ async function runFormSnapshot(
 		);
 		if (row) rowsById.set(resolvedId, row);
 	}
+	const checkedChoice =
+		authorized || context.appTest
+			? ownFormChoice(doc, input.formUuid)
+			: undefined;
 	for (const id of ids) {
 		const row = rowsById.get(id);
-		if (
-			!row ||
-			!(selection
+		// A signed entry or the App Test journey has already checked the
+		// choice. A standalone evaluation must still pass its list check.
+		const acceptedChoice =
+			checkedChoice?.source.kind === "choose" &&
+			session.reachedCaseIds.get(checkedChoice.uuid) === id &&
+			(authorized !== undefined ||
+				(context.appTest &&
+					context.session?.entryChoices?.some(
+						(choice) =>
+							choice.selectionUuid === checkedChoice.uuid &&
+							choice.caseId === id,
+					)));
+		const matches =
+			row &&
+			(selection
 				? row.case_type === record.caseType ||
 					record.menu?.caseListConfig?.additionalCaseTypes?.includes(
 						row.case_type,
 					) ||
 					(record.calculatedId &&
 						session.reachedCaseIds.get(selection.uuid) === id)
-				: menuOffersRecordType(module, row.case_type))
-		)
+				: menuOffersRecordType(module, row.case_type));
+		if (!row || (!matches && !acceptedChoice))
 			throw new FormEvaluationInputError(
 				"A selected record is unavailable to this worker or has a different type.",
 			);

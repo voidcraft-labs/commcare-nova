@@ -3,6 +3,7 @@ import { Icon } from "@iconify/react/offline";
 import tablerGridDots from "@iconify-icons/tabler/grid-dots";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useMemo } from "react";
+import { v4 as uuidv4 } from "uuid";
 import { ContentFrame } from "@/components/builder/ContentFrame";
 import { summarizeFilter } from "@/components/builder/case-list-config/predicateSummary";
 import { ModuleSettingsButton } from "@/components/builder/detail/moduleSettings/ModuleSettingsButton";
@@ -56,7 +57,10 @@ import { entryWalksChoices } from "@/lib/preview/engine/entrySessionData";
 import { previewSessionValues } from "@/lib/preview/engine/identity";
 import { previewParentCaseBeforeMenu } from "@/lib/preview/engine/parentCaseSelection";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
-import { previousTaskFormSelectors } from "@/lib/preview/engine/previousTask";
+import {
+	previousTaskFormChoices,
+	previousTaskFormSelectors,
+} from "@/lib/preview/engine/previousTask";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { usePreviewLookupStatus } from "@/lib/preview/engine/useLookupPreviewData";
 import { useNavigationDeviceCases } from "@/lib/preview/engine/useNavigationDeviceCases";
@@ -477,8 +481,9 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 				recordSelection: selected.recordSelection,
 				recordSelectionCount: selected.recordSelectionCount ?? cases.length,
 			}),
-			cases: cases.map(({ caseId, caseName }) => ({
+			cases: cases.map(({ caseId, caseType, caseName }) => ({
 				caseId,
+				...(caseType !== undefined && { caseType }),
 				...(caseName !== undefined && { caseName }),
 			})),
 			formChosenAfterCase: previewMenuScreenChoice(
@@ -708,27 +713,57 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 								taskContinuation?.moduleUuid === moduleUuid
 									? taskContinuation.caseDatabase
 									: undefined;
-							if (continuedWorld) {
+							// Back past Home returns the menu's choice without the
+							// submitted device snapshot. Verify the supplier against
+							// the current entry before offering its ID for a new opening.
+							const shared = menuCaseSelections[formModuleUuid]?.sharedChoice;
+							// The signed opening takes an ordinary implicit case as
+							// a bound ID. Only named choices travel with the entry.
+							const entryChoices =
+								form.shadowOf || form.caseSelections !== undefined
+									? previousTaskFormChoices(
+											docApi.getState(),
+											form.uuid,
+											menuCaseSelections,
+											shared?.formUuid ??
+												(continuedWorld && taskContinuation?.previousFormUuid),
+										)
+									: [];
+							if (continuedWorld || entryChoices.length > 0) {
 								const selectingModuleUuids = previousTaskFormSelectors(
 									docApi.getState(),
 									form.uuid,
 									menuCaseSelections,
 								);
-								setTaskContinuation({
-									moduleUuid: formModuleUuid,
-									formUuid: form.uuid,
-									returnModuleUuid: moduleUuid,
-									selectingModuleUuids,
-									caseDatabase: continuedWorld,
-								});
+								if (continuedWorld)
+									setTaskContinuation({
+										moduleUuid: formModuleUuid,
+										formUuid: form.uuid,
+										returnModuleUuid: moduleUuid,
+										previousFormUuid: taskContinuation?.previousFormUuid,
+										selectingModuleUuids,
+										caseDatabase: continuedWorld,
+									});
 								setPreviewCaseTarget({
 									formUuid: form.uuid,
+									...(entryChoices.length > 0 && {
+										entryChoices,
+										formEntryKey: uuidv4(),
+										menuChoiceOnRewind: shared && entryChoices[0].selectionUuid,
+									}),
 									...(launch.kind === "select-case-first"
-										? formMenuCase && { cases: formMenuCase.cases }
+										? formMenuCase && {
+												cases: formMenuCase.cases,
+												formChosenAfterCase: previewMenuScreenChoice(
+													menuSource,
+													formModuleUuid,
+													menuCaseSelections,
+												),
+											}
 										: { cases: [] }),
 									caseDatabase: continuedWorld,
 									caseData:
-										formMenuCase?.cases.length === 1
+										continuedWorld && formMenuCase?.cases.length === 1
 											? caseDatabaseToFormPreloads(
 													continuedWorld,
 													formMenuCase.cases[0].caseId,
