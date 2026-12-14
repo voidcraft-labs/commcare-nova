@@ -110,6 +110,7 @@ import {
 import { subcaseBlockName } from "@/lib/domain/basicCaseSlots";
 import {
 	automaticCarryInputs,
+	hasAndroidCarry,
 	hasAutomaticCarry,
 	linkTypesDependOnLayout,
 } from "@/lib/domain/caseLinkOwners";
@@ -1712,16 +1713,17 @@ export interface ReferenceIndexMaintenance {
 }
 
 // A shared entry owns its destinations, while its parent supplies the
-// questions and case changes that determine what can be passed on.
+// questions and case changes that determine what can be passed on. An
+// intervening entry can change a queued case even without links of its own.
 function carryingEntries(doc: BlueprintDoc, form: Form): Uuid[] {
 	if (!declaresAndroid(doc)) return [];
-	const entries = hasAutomaticCarry(form) ? [form.uuid] : [];
+	const entries = hasAndroidCarry(doc, form.uuid) ? [form.uuid] : [];
 	if (form.shadowOf || !doc.refIndex) return entries;
 	const inbound = ownRecordValue(doc.refIndex.in, entityTargetKey(form.uuid));
 	for (const [uuid, slots] of Object.entries(inbound ?? {})) {
 		if (!slots.shared_form) continue;
 		const entry = ownRecordValue(doc.forms, uuid);
-		if (entry?.shadowOf?.form === form.uuid && hasAutomaticCarry(entry))
+		if (entry?.shadowOf?.form === form.uuid && hasAndroidCarry(doc, entry.uuid))
 			entries.push(entry.uuid);
 	}
 	return entries;
@@ -1817,6 +1819,31 @@ function readsCaseCondition(
 	return false;
 }
 
+/** A Hidden Value or starting value may pass a newly allocated ID through
+ * several answers before a case change uses it. A document diff can add
+ * the source last. Follow only the indexed calculations that read it. */
+function suppliesCaseTarget(
+	index: ReferenceIndex,
+	formUuid: Uuid,
+	fieldUuid: Uuid,
+): boolean {
+	const pending = new Set<string>([fieldUuid]);
+	for (const uuid of pending) {
+		const readers = ownRecordValue(index.in, entityTargetKey(uuid));
+		if (!readers) continue;
+		const form = ownRecordValue(readers, formUuid);
+		if (
+			form?.case_operation_target_expression ||
+			form?.case_operation_target_id_from ||
+			form?.form_link_datum_xpath
+		)
+			return true;
+		for (const [reader, slots] of Object.entries(readers))
+			if (slots.calculate || slots.default_value) pending.add(reader);
+	}
+	return false;
+}
+
 /** Even with case order unchanged, an answer can make two changes
  * mutually exclusive, or move a guarded change onto an Advanced load.
  * A sibling can also affect it:
@@ -1861,9 +1888,9 @@ function relationsAffectedByNewQuestion(
 	// the same case. During a form diff the target question can arrive
 	// after both changes and the list column that follows their link.
 	const target =
-		(reads?.case_operation_target_expression ||
-			reads?.case_operation_target_id_from) &&
+		readers &&
 		form &&
+		suppliesCaseTarget(index, formUuid, field.uuid) &&
 		layoutAffectsRelations(doc, form);
 	if (condition || guard || target) affected.push(formUuid);
 	const menu = doc.modules[menuUuid];
@@ -2420,7 +2447,7 @@ export function planReferenceIndexMaintenance(
 	// A form can use this list directly, choose it explicitly from a
 	// different menu, or inherit it through a parent or listing menu.
 	const roots = new Set<Uuid>();
-	const watchSelections = (menu: Uuid | undefined, childrenOnly = false) => {
+	const watchSelections = (menu: Uuid | undefined, entryChanged = false) => {
 		if (menu === undefined) return;
 		const pending = new Set<Uuid>();
 		// A root's first form aligns its children's choice IDs. Reordering
@@ -2435,8 +2462,15 @@ export function planReferenceIndexMaintenance(
 				if (child) pending.add(child.uuid);
 			}
 		};
-		if (childrenOnly) watchChildren(menu);
-		else pending.add(menu);
+		if (entryChanged) {
+			// Previous keeps the choices common to every form on the menu.
+			// Even an entry that writes nothing can shorten that prefix, or
+			// restore it when removed or given the same first choice.
+			if (declaresAndroid(doc))
+				for (const uuid of ownRecordValue(doc.formOrder, menu) ?? [])
+					if (hasAndroidCarry(doc, uuid)) watchEntry(uuid);
+			watchChildren(menu);
+		} else pending.add(menu);
 		for (const source of pending) {
 			for (const uuid of ownRecordValue(doc.formOrder, source) ?? [])
 				watchEntry(uuid);
@@ -2544,7 +2578,8 @@ export function planReferenceIndexMaintenance(
 				"default_value" in mut.patch ||
 				"askForConfirmation" in mut.patch ||
 				"banner" in mut.patch ||
-				(mut.targetKind === "group" && "relevant" in mut.patch)
+				((mut.targetKind === "group" || mut.targetKind === "hidden") &&
+					"relevant" in mut.patch)
 			)
 				watchLayout(findContainingForm(doc, mut.uuid));
 			break;
@@ -2564,6 +2599,9 @@ export function planReferenceIndexMaintenance(
 		case "addModule":
 			watchSelections(mut.module.uuid);
 			break;
+		case "setCaseListMenuItem":
+			if (declaresAndroid(doc)) watchSelections(mut.uuid);
+			break;
 		case "removeModule":
 		case "moveModule":
 			watchSelections(mut.uuid);
@@ -2580,13 +2618,15 @@ export function planReferenceIndexMaintenance(
 				"caseListRegistrationForm" in mut.patch ||
 				"caseType" in mut.patch ||
 				"parentCaseModuleUuid" in mut.patch ||
+				"hiddenFromMenu" in mut.patch ||
+				"formsInMenuAbove" in mut.patch ||
+				mut.caseSearchConfigPatch?.formsReadSearch !== undefined ||
 				"formsFromMenu" in mut.patch ||
 				"caseListConfig" in mut.patch
 			)
 				watchSelections(mut.uuid);
 			else if (
 				"caseSearchConfig" in mut.patch ||
-				"formsInMenuAbove" in mut.patch ||
 				mut.caseSearchConfigOperation ||
 				mut.caseSearchConfigPatch
 			)

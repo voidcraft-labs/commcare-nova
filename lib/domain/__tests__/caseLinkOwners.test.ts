@@ -5,6 +5,9 @@ import {
 	buildDoc,
 	caseListConfig,
 } from "@/lib/__tests__/docHelpers";
+import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { ancestorWalk } from "../advancedModule";
 import {
 	appCaseRelationCatalog,
@@ -250,6 +253,126 @@ it("keeps the Basic list’s selected type on an automatic Android form link", (
 	];
 	check(false);
 });
+
+function queuedVisit(link: "automatic" | "explicit", note: "text" | "date") {
+	const first = visitMenu("Start");
+	const review = visitMenu("Review");
+	const finish = visitMenu("Finish");
+	const doc = buildDoc({
+		caseTypes: [
+			{ name: "visit", properties: [{ name: "note", label: "Note" }] },
+			{
+				name: "reviewed",
+				properties: [{ name: "note", label: "Note", data_type: note }],
+			},
+			{ name: "village", properties: [] },
+		],
+		modules: [first.menu, review.menu, finish.menu],
+	});
+	doc.appSettings.runsOnlyOn = "android";
+	if (link === "explicit")
+		finish.link.datums = [
+			{
+				name: { kind: "selected-case", module: finish.moduleUuid },
+				xpath: term({
+					kind: "session-datum",
+					datum: { kind: "selected-case", module: first.moduleUuid },
+				}),
+			},
+		];
+	const start = doc.forms[first.formUuid];
+	start.formLinks = [review.link, finish.link];
+	const change: CaseOperation = {
+		uuid: testUuid("mark-reviewed"),
+		id: "mark_reviewed",
+		action: "update",
+		caseType: "visit",
+		target: { kind: "session" },
+		retype: "reviewed",
+	};
+	doc.forms[review.formUuid].postSubmit = "app_home";
+	doc.forms[review.formUuid].caseOperations?.push(change);
+	// A populated update and a lookup leave the actual type in place.
+	const answer = formField(doc.fieldOrder[finish.formUuid][0]);
+	doc.forms[finish.formUuid].postSubmit = "app_home";
+	doc.forms[finish.formUuid].caseOperations = [
+		{
+			uuid: testUuid("finish-visit"),
+			id: "visit",
+			action: "own",
+			placement: { kind: "save-to-case", path: ["nova_operations", "visit"] },
+			writes: [{ property: "note", value: term(answer) }],
+			links: [
+				{
+					...referral,
+					target: { kind: "expression", expr: term(literal("village-1")) },
+					nativeIndex: "lookup",
+				},
+			],
+		},
+	];
+	return { doc, start, review, finish, change };
+}
+
+it.each(["automatic", "explicit"] as const)(
+	"checks Finish against the type Review leaves on the visit queued by an %s Android link",
+	(link) => {
+		// Start checks both destinations before Review changes the selected case.
+		const { doc, finish } = queuedVisit(link, "text");
+		assertAdmittedDoc(doc);
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("visit", "referral")).toEqual([referral]);
+		expect(graph.edges("reviewed", "referral")).toEqual([referral]);
+		const result = mutationCommitVerdict(
+			doc,
+			[
+				{
+					kind: "setCaseProperty",
+					caseType: "reviewed",
+					property: {
+						name: "note",
+						label: proseText("Note"),
+						data_type: "date",
+					},
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(result).toMatchObject({
+			ok: false,
+			findings: [
+				{
+					code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+					location: { formUuid: finish.formUuid },
+					details: { reason: "type-change" },
+				},
+			],
+		});
+	},
+);
+
+it.each(["Web Apps", "Finish first", "Review disabled", "direct link"])(
+	"keeps the referral off reviewed cases when Review cannot change the queued visit (%s)",
+	(route) => {
+		const { doc, start, review, finish, change } = queuedVisit(
+			"explicit",
+			"date",
+		);
+		if (route === "Web Apps") doc.appSettings.runsOnlyOn = "web-apps";
+		if (route === "Finish first") start.formLinks = [finish.link, review.link];
+		if (route === "Review disabled")
+			review.link.condition = { kind: "match-none" };
+		if (route === "direct link") {
+			// A change by Start runs before its explicit link checks the type.
+			start.caseOperations?.push({ ...change, uuid: testUuid("at-start") });
+			start.formLinks = [finish.link];
+		}
+		assertAdmittedDoc(doc);
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("visit", "referral")).toEqual([referral]);
+		expect(graph.edges("reviewed", "referral")).toEqual([]);
+	},
+);
 
 it("assigns the menu type only when a shared row saves links without answers", () => {
 	const { doc, last, check } = linkedVisits();
