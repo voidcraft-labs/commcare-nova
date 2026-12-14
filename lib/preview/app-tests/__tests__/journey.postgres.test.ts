@@ -7179,15 +7179,17 @@ it("Web Apps rechecks a linked Basic parent against the next household list", as
 });
 
 it.each([
-	["web-apps", "survey"],
-	["web-apps", "registration"],
-	["web-apps", "followup"],
-	["android", "survey"],
-	["android", "registration"],
-	["android", "followup"],
+	["web-apps", "survey", "automatic", "visit"],
+	["web-apps", "registration", "explicit", "visit"],
+	["web-apps", "followup", "automatic", "visit"],
+	["android", "survey", "automatic", "clinic"],
+	["android", "registration", "automatic", "clinic"],
+	["android", "followup", "automatic", "clinic"],
+	["android", "registration", "explicit", "clinic"],
+	["android", "registration", "explicit", "visit"],
 ] as const)(
-	"%s carries a linked %s choice to an ordinary Basic form",
-	async (platform, type) => {
+	"%s checks a linked %s choice on an ordinary Basic form with an %s link and a %s",
+	async (platform, type, link, selectedType) => {
 		const android = platform === "android";
 		const start = testUuid("household-review");
 		const review = testUuid("review-visit");
@@ -7335,8 +7337,7 @@ it.each([
 						caseType: "household",
 						source: { kind: "choose", module: start },
 					});
-				// An explicit copy should behave like the automatic match.
-				if (type === "registration" && form.formLinks)
+				if (link === "explicit" && form.formLinks)
 					form.formLinks[0].datums = [
 						{
 							name: { kind: "selected-case", module: eligible },
@@ -7366,7 +7367,7 @@ it.each([
 					records: [
 						{
 							id: "a",
-							caseType: android ? "clinic" : "visit",
+							caseType: selectedType,
 							name: "Excluded",
 						},
 						{ id: "b", caseType: "visit", name: "Eligible" },
@@ -7407,6 +7408,16 @@ it.each([
 			{ kind: "answer", answers: [{ path: "name", value: "Reviewed" }] },
 			{ kind: "submit" },
 		);
+		// An explicit assignment checks the destination's type on the
+		// device. The same ID on an automatic link has no such guard.
+		if (link === "explicit" && selectedType === "clinic") {
+			expect(linked).toMatchObject({
+				savedInTest: true,
+				screen: "device-home",
+			});
+			await step({ kind: "finish" });
+			return;
+		}
 		if (android) {
 			expect(linked).toMatchObject({
 				savedInTest: true,
