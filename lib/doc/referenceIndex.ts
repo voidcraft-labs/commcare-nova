@@ -118,6 +118,7 @@ import {
 	hasAndroidCarry,
 	hasAutomaticCarry,
 	linkTypesDependOnLayout,
+	waitingForEntry,
 } from "@/lib/domain/caseLinkOwners";
 import {
 	followsRestoredWritePath,
@@ -1746,26 +1747,8 @@ function layoutAffectsRelations(doc: BlueprintDoc, form: Form): boolean {
  * form normally accepts. Compare what reaches the waiting choice even if
  * the intervening form's overall set of submitted types stays the same. */
 function queuedReceivers(doc: BlueprintDoc, entry: Uuid) {
-	if (!doc.refIndex) return;
-	const targets = new Set<Uuid>();
-	const inspect = (source: Form | undefined) => {
-		if (
-			!source?.formLinks ||
-			(source.formLinks.length < 2 && source.otherwise?.kind !== "link")
-		)
-			return;
-		const inputs = automaticCarryInputs(doc, source.uuid);
-		for (const { target, earlier } of inputs?.targets ?? [])
-			if (earlier?.some((step) => step.target === entry)) targets.add(target);
-	};
-	// A link to this same form has no inbound entity edge.
-	const form = doc.forms[entry];
-	if (form?.formLinks?.some((link) => link.target.type === "this-form"))
-		inspect(form);
-	const inbound = ownRecordValue(doc.refIndex.in, entityTargetKey(entry));
-	for (const [uuid, slots] of Object.entries(inbound ?? {}))
-		if (slots.form_link_target) inspect(ownRecordValue(doc.forms, uuid));
-	if (!targets.size) return;
+	const targets = waitingForEntry(doc, entry);
+	if (!targets?.size) return;
 	return [...targets].map((target) => {
 		const received = automaticCarriedTypes(doc, target);
 		return [

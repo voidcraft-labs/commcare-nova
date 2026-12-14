@@ -136,7 +136,7 @@ export function hasAutomaticCarry(form: Form): boolean {
 interface Routes {
 	shared: Map<Uuid, Uuid[]>;
 	incoming: Map<Uuid, Uuid[]>;
-	waiting: Set<Uuid>;
+	waiting: Map<Uuid, Set<Uuid>>;
 	frames: ReturnType<typeof caseFrames>;
 	additional: boolean;
 }
@@ -150,7 +150,7 @@ function entryRoutes(doc: PersistableDoc): Routes {
 	const routes: Routes = {
 		shared: new Map(),
 		incoming: new Map(),
-		waiting: new Set(),
+		waiting: new Map(),
 		frames: caseFrames(doc),
 		additional: Object.values(doc.modules).some(
 			(m) => m.caseListConfig?.additionalCaseTypes?.length,
@@ -162,6 +162,14 @@ function entryRoutes(doc: PersistableDoc): Routes {
 		else groups.set(key, [entry]);
 	}
 	const android = declaresAndroid(doc);
+	const successors = new Map<Uuid, Uuid[]>();
+	function waitFor(earlier: Uuid, target: Uuid) {
+		const waiting = routes.waiting.get(earlier) ?? new Set<Uuid>();
+		if (waiting.has(target)) return false;
+		waiting.add(target);
+		routes.waiting.set(earlier, waiting);
+		return true;
+	}
 	let canChange = routes.additional;
 	for (const entry of Object.values(doc.forms)) {
 		if (entry.shadowOf) add(routes.shared, entry.shadowOf.form, entry.uuid);
@@ -178,23 +186,46 @@ function entryRoutes(doc: PersistableDoc): Routes {
 			canChange = true;
 		if (!entry.formLinks && entry.otherwise?.kind !== "link") continue;
 		const links = destinations(entry);
+		const submitted: Uuid[] = [];
 		for (const [index, { target, datums }] of links.entries()) {
 			const id = target.type === "form" ? target.formUuid : entry.uuid;
 			if (!datums || index > 0) add(routes.incoming, id, entry.uuid);
-			if (index + 1 < links.length) routes.waiting.add(id);
+			for (const earlier of submitted) waitFor(earlier, id);
+			submitted.push(id);
+			add(successors, entry.uuid, id);
 		}
 	}
 	if (android)
 		routes.frames.indexReturns(
 			canChange || routes.incoming.size > 0,
-			(target, source) => add(routes.incoming, target, source),
+			(target, source) => {
+				add(routes.incoming, target, source);
+				add(successors, source, target);
+			},
 		);
+	// A nested submission can change a waiting ID even when the set of
+	// types normally offered by its list does not change. Keep the reverse
+	// dependency for edits. Actual ID matching stays in interveningTypes.
+	const pending = new Set(routes.waiting.keys());
+	for (const earlier of pending) {
+		pending.delete(earlier);
+		for (const next of successors.get(earlier) ?? [])
+			for (const target of routes.waiting.get(earlier) ?? [])
+				if (waitFor(next, target)) pending.add(next);
+	}
 	if (isDeeplySettled(doc)) routesByDoc.set(doc, routes);
 	return routes;
 }
 
 export function firstMenuCaseSupplier(doc: PersistableDoc) {
 	return entryRoutes(doc).frames.firstSupplier();
+}
+
+export function waitingForEntry(
+	doc: PersistableDoc,
+	entry: Uuid,
+): ReadonlySet<Uuid> | undefined {
+	return entryRoutes(doc).waiting.get(entry);
 }
 
 export function hasAndroidCarry(doc: PersistableDoc, entry: Uuid) {

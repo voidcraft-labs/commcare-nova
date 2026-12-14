@@ -2333,6 +2333,31 @@ describe("incremental maintenance", () => {
 		);
 	});
 
+	it("refreshes a linked column when a nested form changes a case already queued on Android", () => {
+		const { doc, optional, check } = passingMember("ordinary");
+		const { start } = queueMember(doc);
+		const link = doc.forms[start].formLinks?.[0];
+		if (!link) throw new Error("Expected the link to Review.");
+		const middle = addMemberVisit(doc, chosen.households, "Middle");
+		middle.formLinks = [{ ...link, uuid: testUuid("to-review") }];
+		link.target = {
+			type: "form",
+			moduleUuid: chosen.households,
+			formUuid: middle.uuid,
+		};
+		doc.refIndex = buildReferenceIndex(doc);
+		check(doc, false);
+		check(
+			edit(doc, {
+				kind: "updateField",
+				uuid: optional,
+				targetKind: "group",
+				patch: { relevant: { kind: "match-none" } },
+			}),
+			true,
+		);
+	});
+
 	it("rechecks a queued answer when an intervening group can change the case type", () => {
 		const { doc, source, optional, change, own } = guardedObservation("date");
 		delete own.links;

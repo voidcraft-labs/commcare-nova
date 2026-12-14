@@ -26,9 +26,9 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check returned cases and saved answers
+      - name: Check case properties and connections when returning to a waiting form
         run: |
-          npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/domain/expression/__tests__/inference.test.ts lib/commcare/validator/__tests__/nestedMenus.test.ts lib/doc/__tests__/caseOperationWriteTypes.test.ts
+          npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/domain/expression/__tests__/inference.test.ts lib/commcare/validator/__tests__/nestedMenus.test.ts lib/doc/__tests__/caseOperationWriteTypes.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/domain/__tests__/afterSubmit.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the same behavior on earlier sources
