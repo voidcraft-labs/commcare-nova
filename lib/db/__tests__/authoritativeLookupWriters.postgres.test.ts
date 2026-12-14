@@ -66,6 +66,7 @@ import {
 } from "../lookupReferenceEdges";
 import type { Unadmitted } from "./admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "./appStateTestDb";
+import { appendChangeRow } from "./heldPlacementApp";
 import { createPerTestAppDb } from "./perTestAppDb";
 
 const {
@@ -592,7 +593,14 @@ describe("atomic creation", () => {
 	});
 });
 
-async function openingDayApp(source: "time" | "hidden" | "historical-date") {
+async function openingDayApp(
+	source:
+		| "time"
+		| "hidden"
+		| "historical-date"
+		| "unmarked-date"
+		| "unmarked-text",
+) {
 	const table = await createLookupTable(
 		{ projectId: PROJECT_A, actorId: ACTOR, role: "owner" },
 		{
@@ -611,13 +619,17 @@ async function openingDayApp(source: "time" | "hidden" | "historical-date") {
 	const operation = testUuid("visit-own");
 	const day = tableLookup(table.id, column.id, matchAll());
 	const answer = term(formField(question));
+	const unmarked = source === "unmarked-date" || source === "unmarked-text";
 	const field =
-		source === "hidden"
+		source === "hidden" || unmarked
 			? f({
 					uuid: question,
 					kind: "hidden",
 					id: "visit_lookup",
-					calculate: tableLookup(table.id, note.id, matchAll()),
+					calculate:
+						source === "unmarked-date"
+							? day
+							: tableLookup(table.id, note.id, matchAll()),
 				})
 			: f({ uuid: question, kind: "time", id: "visit_time" });
 	const doc = buildDoc(
@@ -662,7 +674,7 @@ async function openingDayApp(source: "time" | "hidden" | "historical-date") {
 						{
 							property: "date_opened",
 							value: source === "historical-date" ? day : answer,
-							reservedName: true,
+							...(!unmarked && { reservedName: true as const }),
 						},
 					],
 				},
@@ -751,6 +763,41 @@ it.each([
 		expect(await foldOpeningDays(appId, base, context, saved.seq)).toEqual(
 			head?.blueprint,
 		);
+	},
+);
+
+it.each(["date", "text"] as const)(
+	"replays a historical Hidden Value edit to a %s column that implicitly cleared the opening day mark",
+	async (column) => {
+		// Older saves stored the unmarked form even for a Text lookup. Seed
+		// those entities independently of the reducer that replays the row.
+		const { appId, base, context, form, question, answer } =
+			await openingDayApp(`unmarked-${column}`);
+		const before = structuredClone(base);
+		const hidden = before.blueprint.fields[question];
+		const write =
+			before.blueprint.forms[form]?.caseOperations?.[0]?.writes?.[0];
+		if (hidden?.kind !== "hidden" || !hidden.calculate || !write)
+			throw new Error("Missing the historical opening day.");
+		const calculate = hidden.calculate;
+		hidden.calculate = term(literal("later"));
+		write.reservedName = true;
+		// The original command changed only the calculation. It must still
+		// reproduce the stored form without adding a clear to the old row.
+		const seq = await appendChangeRow(h.db(), appId, "autosave", [
+			{
+				kind: "updateField",
+				uuid: question,
+				targetKind: "hidden",
+				patch: { calculate },
+			},
+		]);
+		const head = await loadApp(appId);
+		const folded = await foldOpeningDays(appId, before, context, seq);
+		expect(folded.forms[form]?.caseOperations?.[0]?.writes).toEqual([
+			{ property: "date_opened", value: answer },
+		]);
+		expect(folded).toEqual(head?.blueprint);
 	},
 );
 

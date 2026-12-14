@@ -276,6 +276,14 @@ provide a day or ISO day text, including when the catalog holds only a
 label for `date_opened`. The opening instant remains a datetime on reads.
 The same branch check decides whether a write from HQ needs its mark.
 
+An opening day can come from a data table through a Hidden Value.
+Follow its calculations and starting answers back through other fields
+(`caseWriteMark.ts::openingDayInputs`). For that assignment,
+`openingDayAnswerFacts` runs inference with the Project's column types.
+Only the answer facts feed this slot. The document's cached inference
+and case property catalog stay independent of the Project. Missing
+columns leave the mark alone and the lookup check reports the problem.
+
 Form positions keep Core's coercions. An equality prints as the bare
 operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
 and time Core holds as a Date (an answer, `now()`; compared by ISO day) and a

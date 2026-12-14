@@ -112,6 +112,8 @@ column and no longer needs a mark, the gate includes the clear in that
 same batch. The store derives redo from what undo actually applied,
 so returning to a Text or Time value restores a needed mark. A peer
 changing a column or question type can also change that verdict.
+An edit to a Hidden Value that supplies the opening day counts even
+when the case write still refers to exactly the same question.
 
 The public `Mutation` union has one strict `mutationSchema`, used identically by builder, SA/MCP, commit, accepted rows, events, streams, diffs, undo, and replay from the canonical baseline. Mutation rows before that baseline are archived audit data and never parse through the current schema. There is no `replaceForm`: a whole-form result decomposes into `updateForm` plus granular field changes. There are no `notify*` mutations or reducer metadata channels.
 

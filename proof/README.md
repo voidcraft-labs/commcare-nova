@@ -267,9 +267,11 @@ restore) and the values Core must give, fixed by hand from the document's
 authored meaning. Use `B` to check the unchanged republish and `B-edit`
 to check the edited app. An edited expectation needs a publish for that
 configuration and uses the edited form order. For example, in
-`targeted-lookup-opening-day` the original question reads a text column.
-Both A and B give February 29. B-edit reads the date column and gives
-March 1. The session gives every datum the form reads (a case the
+`targeted-lookup-opening-day` the original case write reads a text column.
+In `targeted-lookup-opening-day-hidden` it reads a Hidden Value and only
+the calculation changes. In both examples A and B give February 29.
+B-edit reads the date column and gives March 1. The session gives every
+datum the form reads (a case the
 form creates, the worker's own case, the cases a several-case list chose), and
 a label whose itext id one state spells otherwise than another is read as Core
 shows it in the request's locale (an answer's or a check's `label`), since an

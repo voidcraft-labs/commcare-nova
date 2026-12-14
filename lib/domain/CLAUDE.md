@@ -440,13 +440,15 @@ by it, and the reducer settles every batch by it
 (`doc/mutations/index.ts::dropUnneededCaseWriteMarks`), so an edit that lets
 the write be admitted unmarked (its value, or the question it saves, now
 gives a day) drops the mark in the same batch, whichever editor made it.
-Undo puts it back when the restored value needs it. An edit that leaves the mark needed, its
-value's included, keeps it. When a data table's column type decides, the
+Undo puts it back when the restored value needs it. Other edits keep a
+mark the write still needs. When a data table's column type decides, the
 commit gate finishes the judgment against the Project's definitions
 (`doc/commitVerdicts.ts::settleLookupCaseWrites`). Changing the value from a
 text column to a date column removes the mark in that edit. A text column
 still needs the mark even when every row happens to spell a date. The
-reader uses the same rule with the table definitions of the reading.
+reader uses the same rule with the table definitions of the reading. This
+includes a column reached through a Hidden Value, even if only its
+calculation or starting answer changed.
 
 Marked Save to Case writes of `date_opened`, `last_modified`, `case_id` and
 `status` cannot set the types of those standard properties

@@ -26,7 +26,12 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check the reader, history and durable changes
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/routing/__tests__/openingDayHistory.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts lib/agent/workspace/__tests__/canonicalWorkspace.test.ts lib/mcp/__tests__/sharedToolAdapter.postgres.test.ts lib/commcare/validator/__tests__/hiddenValueWriterAgreement.test.ts lib/domain/expression/__tests__/inference.test.ts proof/targeted/__tests__/targeted.test.ts proof/targeted/__tests__/publishable.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
+      - name: Check that old unmarked saves load and replay on the parent
+        run: |
+          git restore --source=a106102ac71e71711e0b37afa8cf3c9f60f9bc46 --worktree -- lib ':!**/__tests__/**'
+          npm test -- --maxWorkers=1 lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts -t 'replays a historical Hidden Value'
+      - name: Compare each history row with its stored app on the candidate
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --worktree -- lib
+          npm test -- --maxWorkers=1 lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts -t 'replays a historical Hidden Value'
