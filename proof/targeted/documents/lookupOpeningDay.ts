@@ -31,15 +31,11 @@ export function lookupOpeningDay() {
 }
 
 export function lookupOpeningDayHidden() {
-	return targetedDocument(openingDay("hidden"));
+	return targetedDocument(openingDayExample("hidden"));
 }
 
 /** The held app and its editor's value patch, before the commit verdict. */
-export function openingDayExample() {
-	return openingDay("write");
-}
-
-function openingDay(source: "write" | "hidden") {
+export function openingDayExample(source: "write" | "hidden" = "write") {
 	const id =
 		source === "hidden"
 			? "targeted-lookup-opening-day-hidden"

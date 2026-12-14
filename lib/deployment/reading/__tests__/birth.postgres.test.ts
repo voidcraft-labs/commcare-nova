@@ -36,20 +36,26 @@ import {
 	GenesisGateRejectedError,
 	prepareGenesisCandidate,
 } from "@/lib/db/appGenesis";
-import { softDeleteApp } from "@/lib/db/apps";
+import { repairLookupReferenceEdges, softDeleteApp } from "@/lib/db/apps";
 import { BlueprintCommitRejectedError } from "@/lib/db/commitGuard";
 import { claimHqAppInTransaction } from "@/lib/db/hqAppClaims";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
+import { historicalOpening } from "@/lib/doc/__tests__/heldReservedNameFixture";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { readPlacementHolds } from "@/lib/doc/placementHolds";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import type { BlueprintDoc } from "@/lib/domain";
+import { matchAll, tableLookup } from "@/lib/domain/expression/builders";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import { log } from "@/lib/logger";
 import { LOOKUP_MAX_CELL_BYTES } from "@/lib/lookup/constants";
 import { LookupError } from "@/lib/lookup/errors";
-import { createLookupTable } from "@/lib/lookup/service";
+import {
+	createLookupRow,
+	createLookupTable,
+	getLookupTable,
+} from "@/lib/lookup/service";
 import type { LookupScope } from "@/lib/lookup/types";
 import {
 	authorizeLookupWriteInTransaction,
@@ -827,6 +833,46 @@ describe("adoptHqAppInTransaction", () => {
 		expect(
 			next.review.tables.find((table) => table.tag === "district")?.choice,
 		).not.toBeNull();
+	});
+
+	it("refuses the HQ table at birth if a Project app needs its Date column for the opening day", async () => {
+		const table = await createLookupTable(SCOPE, {
+			name: "Districts",
+			tag: "district",
+			columns: [
+				{ wireName: "code", label: "Code", dataType: "text" },
+				{ wireName: "name", label: "Name", dataType: "text" },
+				{ wireName: "day", label: "Day", dataType: "date" },
+			],
+		});
+		const [code, name, day] = table.columns;
+		await createLookupRow(SCOPE, {
+			tableId: table.id,
+			expectedTableRevision: table.tableRevision,
+			toIndex: 0,
+			values: { [code.id]: "east", [name.id]: "East", [day.id]: "2026-05-08" },
+		});
+		const appId = await h.seedAppWithBlueprint(
+			historicalOpening(tableLookup(table.id, day.id, matchAll()), false),
+			{ owner: ACTOR, projectId: PROJECT },
+		);
+		await repairLookupReferenceEdges(appId);
+		const before = await getLookupTable(SCOPE, table.id);
+		const take = (district: "use-commcare-hq" | "use-project") =>
+			bringIn((key, review) =>
+				createInputFor(key, review, { tableChoices: { district } }),
+			);
+		expect(await take("use-commcare-hq")).toEqual({
+			kind: "refused",
+			refusal: "table_opening_day",
+		});
+		expect(await getLookupTable(SCOPE, table.id)).toEqual(before);
+		expect(await count(sql`SELECT count(*)::text AS count FROM apps`)).toBe(1);
+		expect(
+			await count(sql`SELECT count(*)::text AS count FROM app_deployments`),
+		).toBe(0);
+		expect((await take("use-project")).kind).toBe("created");
+		expect(await getLookupTable(SCOPE, table.id)).toEqual(before);
 	});
 
 	it("answers a lookup write the store refuses check-failed, birth-integrity, and logs its code with no word of the app", async () => {

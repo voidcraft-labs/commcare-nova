@@ -41,6 +41,7 @@ import { ownRecordValue, savedFieldSortId, type Uuid } from "@/lib/domain";
 import {
 	applyCaseWriteMarkFlips,
 	caseWriteMarkFlips,
+	type PendingCaseWrite,
 } from "@/lib/domain/caseWriteMark";
 import {
 	submissionLayout,
@@ -311,7 +312,7 @@ function dropUncheckedGuardTypeExpressions(
 function dropUnneededCaseWriteMarks(
 	draft: Draft<BlueprintDoc>,
 	muts: readonly Mutation[],
-	onUntyped?: (formUuid: Uuid) => void,
+	onUntyped?: PendingCaseWrite,
 ): void {
 	// Only a form that held a mark before the batch, or one the batch edits
 	// or an undone rename gives a mark back to (where a mark can arrive), can
@@ -330,6 +331,14 @@ function dropUnneededCaseWriteMarks(
 			candidates.add(formUuid as Uuid);
 	for (const mut of muts)
 		if (mut.kind === "updateForm" && mut.caseOperationPatch !== undefined)
+			candidates.add(mut.uuid);
+		else if (
+			mut.kind === "updateForm" &&
+			mut.caseOperationChange?.operation === "add" &&
+			mut.caseOperationChange.value.writes?.some(
+				(write) => write.reservedName === "lookup",
+			)
+		)
 			candidates.add(mut.uuid);
 		else if (mut.kind === "addForm") candidates.add(mut.form.uuid);
 		else if (mut.kind === "renameCaseProperties")
@@ -411,7 +420,7 @@ function rebaseCaseChangeGroupAnchor(
 export function applyMutations(
 	draft: Draft<BlueprintDoc>,
 	muts: readonly Mutation[],
-	onUntypedCaseWrite?: (formUuid: Uuid) => void,
+	onUntypedCaseWrite?: PendingCaseWrite,
 ): MutationResult[] {
 	const fieldTopologyChanged = muts.some((mutation) => {
 		switch (mutation.kind) {

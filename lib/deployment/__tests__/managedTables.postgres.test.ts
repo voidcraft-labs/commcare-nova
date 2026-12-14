@@ -16,8 +16,6 @@ import { sql } from "kysely";
 import type { MockAgent } from "undici";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readHttpRequestBody } from "@/__tests__/helpers/httpPeer";
-import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { decrypt } from "@/lib/commcare/encryption";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
@@ -25,8 +23,15 @@ import {
 	loadApp,
 	repairLookupReferenceEdges,
 } from "@/lib/db/apps";
+import {
+	CLOSED_FIELD,
+	FORM,
+	HELD,
+	historicalOpening,
+} from "@/lib/doc/__tests__/heldReservedNameFixture";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
-import { type BlueprintDoc, proseText } from "@/lib/domain";
+import type { Mutation } from "@/lib/doc/types";
+import type { BlueprintDoc, Expression } from "@/lib/domain";
 import {
 	dateCoerce,
 	formField,
@@ -1034,7 +1039,10 @@ describe("transferring a table that supplies the opening day", () => {
 
 	/** A second app already reads this table. Changing how it reads the
 	 * opening day moves neither the reviewed app IDs nor the table revisions. */
-	async function openingDayReader(copy: ManagedCopy, hidden: boolean) {
+	async function openingDayReader(
+		copy: ManagedCopy,
+		source: "direct" | "hidden",
+	) {
 		await repairLookupReferenceEdges(APP);
 		const { tableId } = copy;
 		const table = await getLookupTable(EDITOR_LOOKUP, tableId);
@@ -1045,87 +1053,41 @@ describe("transferring a table that supplies the opening day", () => {
 		});
 		const day = tableLookup(tableId, columnId, matchAll());
 		const text = tableLookup(tableId, copy.columns.name, matchAll());
-		const form = testUuid("visit");
-		const operation = testUuid("patient");
-		const field = testUuid("answer");
-		const answer = term(formField(field));
-		const doc = buildDoc(
-			{
-				appName: "Patient follow-up",
-				caseTypes: [
-					{
-						name: "patient",
-						properties: [{ name: "case_name", label: proseText("Name") }],
-					},
-				],
-				modules: [
-					{
-						name: "Patients",
-						caseType: "patient",
-						caseListConfig: caseListConfig([
-							{ field: "case_name", header: "Name" },
-						]),
-						forms: [
-							{
-								uuid: form,
-								name: "Visit",
-								type: "followup",
-								fields: [
-									hidden
-										? {
-												uuid: field,
-												kind: "hidden",
-												id: "day",
-												calculate: text,
-											}
-										: { uuid: field, kind: "text", id: "notes" },
-								],
-							},
-						],
-					},
-				],
-			},
-			(built) => {
-				built.forms[form].caseOperations = [
-					{
-						uuid: operation,
-						id: "patient",
-						action: "own",
-						placement: {
-							kind: "save-to-case",
-							path: ["nova_operations", "patient"],
-						},
-						writes: [
-							{
-								property: "date_opened",
-								value: hidden ? answer : text,
-								reservedName: hidden ? "lookup" : true,
-							},
-						],
-					},
-				];
-			},
+		const hidden = source === "hidden";
+		const answer = term(formField(CLOSED_FIELD));
+		const doc = historicalOpening(
+			hidden ? answer : text,
+			hidden ? "lookup" : true,
 		);
+		doc.appName = "Patient follow-up";
+		if (hidden) {
+			doc.fields[CLOSED_FIELD] = {
+				uuid: CLOSED_FIELD,
+				kind: "hidden",
+				id: "visit_day",
+				calculate: text,
+			};
+		}
 		const appId = await h.seedAppWithBlueprint(doc, {
 			owner: PUBLISHER,
 			projectId: PROJECT,
 		});
 		await repairLookupReferenceEdges(appId);
-		async function save(value: typeof day | ReturnType<typeof dateCoerce>) {
-			const edit = hidden
+		async function save(value: Expression) {
+			const edit: Mutation = hidden
 				? {
 						kind: "updateField",
-						uuid: field,
+						uuid: CLOSED_FIELD,
 						targetKind: "hidden",
 						patch: { calculate: value },
 					}
 				: {
 						kind: "updateForm",
-						uuid: form,
+						uuid: FORM,
 						patch: {},
 						caseOperationPatch: {
 							operation: "update-write",
-							uuid: operation,
+							uuid: HELD,
 							key: { property: "date_opened" },
 							patch: { value },
 						},
@@ -1144,20 +1106,22 @@ describe("transferring a table that supplies the opening day", () => {
 				mutations: verdict.mutations,
 			});
 			const saved = await loadApp(appId);
-			expect(saved?.blueprint.forms[form]?.caseOperations?.[0]?.writes).toEqual(
-				[{ property: "date_opened", value: hidden ? answer : value }],
+			const held = saved?.blueprint.forms[FORM]?.caseOperations?.find(
+				({ uuid }) => uuid === HELD,
 			);
+			expect(held?.writes).toEqual([
+				{ property: "date_opened", value: hidden ? answer : value },
+			]);
 		}
 		return { save, day, columnId };
 	}
 
 	function expectOpeningDayRefusal(result: ManagedTableOutcome) {
-		expect(result).toMatchObject({
-			ok: false,
-			reason: "unsupported",
-			message: expect.stringContaining("Patient follow-up"),
-		});
-		if (!result.ok) expect(result.message).toContain("Date opened");
+		if (result.ok)
+			throw new Error("The transfer replaced a required Date column.");
+		expect(result.reason).toBe("unsupported");
+		expect(result.message).toContain("Patient follow-up");
+		expect(result.message).toContain("Date opened");
 	}
 
 	it("refuses Use the table from CommCare HQ when another app writes the Date column directly", async () => {
@@ -1193,7 +1157,7 @@ describe("transferring a table that supplies the opening day", () => {
 			const sent = await publish(doc);
 			expect(sent.landed, JSON.stringify(sent)).toBe(true);
 		});
-		const { day, save } = await openingDayReader(copy, false);
+		const { day, save } = await openingDayReader(copy, "direct");
 		await save(day);
 		const before = await getLookupTable(EDITOR_LOOKUP, tableId);
 		await withManagedPeer(async (peer) => {
@@ -1220,7 +1184,7 @@ describe("transferring a table that supplies the opening day", () => {
 		const { tableId } = copy;
 		const taken = await manageAsReviewed(ADMIN_LOOKUP, tableId);
 		if (!taken.ok) throw new Error(taken.message);
-		const { day, save } = await openingDayReader(copy, true);
+		const { day, save } = await openingDayReader(copy, "hidden");
 		const before = await getLookupTable(EDITOR_LOOKUP, tableId);
 		await withManagedPeer(async (peer) => {
 			// HQ has no day field. The referenced column would stay, empty, as Text.
@@ -1236,7 +1200,7 @@ describe("transferring a table that supplies the opening day", () => {
 		const { tableId } = copy;
 		const taken = await manageAsReviewed(ADMIN_LOOKUP, tableId);
 		if (!taken.ok) throw new Error(taken.message);
-		const { day, save, columnId } = await openingDayReader(copy, false);
+		const { day, save, columnId } = await openingDayReader(copy, "direct");
 		await save(dateCoerce(day));
 		await withManagedPeer(async (peer) => {
 			serveTableList(peer, DOMAIN, [fromHq]);

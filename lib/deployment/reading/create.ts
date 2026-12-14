@@ -41,7 +41,7 @@ import type { Mutation } from "@/lib/doc/types";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import { NO_ENTRIES, ownRecordValue } from "@/lib/domain/records";
 import { log } from "@/lib/logger";
-import { LookupError } from "@/lib/lookup/errors";
+import { LookupError, LookupOpeningDayError } from "@/lib/lookup/errors";
 import { MediaPublishPermissionError } from "@/lib/media/publishReadyMedia";
 import {
 	type CircumstanceFinding,
@@ -591,6 +591,8 @@ async function createInRoom(
 		 * settled: the review stands, and the person can try again shortly. */
 		if (error instanceof HqAppWriteInFlightError)
 			return refused("publish_in_flight");
+		if (error instanceof LookupOpeningDayError)
+			return refused("table_opening_day");
 		if (
 			error instanceof BroughtInTableChangedError ||
 			(error instanceof LookupError &&

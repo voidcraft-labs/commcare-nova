@@ -68,11 +68,16 @@ import {
 	rebuildFieldParent,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
+import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import {
 	type AdmittedMutationBatch,
 	admitMutationBatch,
 } from "@/lib/doc/mutationAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
+import {
+	openingDayRestores,
+	restoreOpeningDays,
+} from "@/lib/doc/openingDayAssignment";
 import {
 	admittedHoldChanges,
 	holdChangeRestores,
@@ -127,7 +132,11 @@ export type BlueprintDocState = BlueprintDoc & {
 	 * by the same reducer). See the implementation note for why this
 	 * exists instead of a second `applyMany` run.
 	 */
-	commitDoc: (next: BlueprintDoc, commands?: AdmittedMutationBatch) => void;
+	commitDoc: (
+		next: BlueprintDoc,
+		commands?: AdmittedMutationBatch,
+		lookupContext?: LookupValidationContext,
+	) => void;
 	/**
 	 * The commands dispatched since the last take, in order, and clear them.
 	 *
@@ -622,6 +631,7 @@ export function createBlueprintDocStore() {
 	interface HistoryEntry {
 		readonly forward: AdmittedMutationBatch;
 		readonly inverse: AdmittedMutationBatch;
+		readonly openingDays?: ReturnType<typeof openingDayRestores>;
 	}
 	let undoStack: HistoryEntry[] = [];
 	let redoStack: HistoryEntry[] = [];
@@ -778,28 +788,25 @@ export function createBlueprintDocStore() {
 	function recordHistoryStep(
 		before: BlueprintDoc,
 		forward: AdmittedMutationBatch,
+		lookupContext?: LookupValidationContext,
 	): void {
 		if (forward.length === 0 || suppressionDepth > 0 || applyingHistory) return;
 		const rename =
 			forward.length === 1 && forward[0]?.kind === "renameCaseProperties"
 				? forward[0]
 				: undefined;
-		const scalarInverse =
+		const after = store.getState();
+		const inverse =
 			rename === undefined
-				? directFieldPatchInverse(before, store.getState(), forward)
-				: undefined;
+				? (directFieldPatchInverse(before, after, forward) ??
+					deltaBetween(after, before, forward))
+				: admitMutationBatch([
+						invertCasePropertyRenameMutation(rename, before, after),
+					]);
 		undoStack.push({
 			forward,
-			inverse:
-				rename === undefined
-					? (scalarInverse ?? deltaBetween(store.getState(), before, forward))
-					: admitMutationBatch([
-							invertCasePropertyRenameMutation(
-								rename,
-								before,
-								store.getState(),
-							),
-						]),
+			inverse,
+			openingDays: openingDayRestores(before, after, inverse, lookupContext),
 		});
 		// Bounded so a long session cannot grow the history without limit. The
 		// oldest step drops rather than the newest: an author reaches for the edit
@@ -953,6 +960,7 @@ export function createBlueprintDocStore() {
 					commitDoc: (
 						next: BlueprintDoc,
 						commands = EMPTY_ADMITTED_MUTATIONS,
+						lookupContext?: LookupValidationContext,
 					): void => {
 						const before = store.getState();
 						const queued = queueForPersistence(commands);
@@ -988,26 +996,27 @@ export function createBlueprintDocStore() {
 								overlayDoc(draft as unknown as Record<string, unknown>, next);
 							});
 						}
-						recordHistoryStep(before, commands);
+						recordHistoryStep(before, commands, lookupContext);
 					},
 
-					undoBatch: (): AdmittedMutationBatch | undefined =>
-						undoStack.at(-1)?.inverse,
+					undoBatch: (): AdmittedMutationBatch | undefined => {
+						const entry = undoStack.at(-1);
+						return entry?.openingDays
+							? restoreOpeningDays(
+									store.getState(),
+									entry.inverse,
+									entry.openingDays,
+								)
+							: entry?.inverse;
+					},
 
 					redoBatch: (): AdmittedMutationBatch | undefined =>
 						redoStack.at(-1)?.forward,
 
 					undo: (): void => {
-						const entry = undoStack.pop();
-						if (entry === undefined) return;
-						applyingHistory = true;
-						try {
-							store.getState().applyMany(entry.inverse);
-						} finally {
-							applyingHistory = false;
-						}
-						redoStack.push(entry);
-						syncHistoryFlags();
+						const state = store.getState();
+						const inverse = state.undoBatch();
+						if (inverse !== undefined) state.applyHistoryStep("undo", inverse);
 					},
 
 					redo: (): void => {
@@ -1026,12 +1035,10 @@ export function createBlueprintDocStore() {
 					historyStepBatch: (
 						action: HistoryAction,
 					): HistoryStepBatch | undefined => {
-						const recorded =
-							action === "undo"
-								? undoStack.at(-1)?.inverse
-								: redoStack.at(-1)?.forward;
-						if (recorded === undefined) return undefined;
 						const state = store.getState();
+						const recorded =
+							action === "undo" ? state.undoBatch() : state.redoBatch();
+						if (recorded === undefined) return undefined;
 						const batch = admittedHoldChanges(
 							state,
 							recorded,

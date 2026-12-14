@@ -10,9 +10,11 @@ import {
 	FORM,
 	HELD,
 	heldClosed,
+	historicalOpening,
 } from "@/lib/doc/__tests__/heldReservedNameFixture";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { createBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { planConflictReplay } from "@/lib/doc/identityMoves";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { NO_RECORDED_HOLDS } from "@/lib/doc/placementHolds";
@@ -61,16 +63,6 @@ const write = (doc: PersistableDoc) =>
 	doc.forms[FORM]?.caseOperations?.find(({ uuid }) => uuid === HELD)
 		?.writes?.[0];
 
-function historicalOpening(value: Expression, mark: true | "lookup" = true) {
-	const historical = structuredClone(heldClosed());
-	const opening = write(historical);
-	if (!opening) throw new Error("Missing the held write.");
-	opening.property = "date_opened";
-	opening.value = value;
-	opening.reservedName = mark;
-	return historical;
-}
-
 const historicalLookup = (column: typeof valueColumnId) =>
 	historicalOpening(lookup(column));
 
@@ -82,6 +74,17 @@ function hiddenOpeningLookup(answerType: "untyped" | "text") {
 		id: "visit_day",
 		answerType,
 		default_value: lookup(labelColumnId),
+	};
+	return historical;
+}
+
+function unmarkedHiddenLookup() {
+	const historical = historicalOpening(term(formField(CLOSED_FIELD)), false);
+	historical.fields[CLOSED_FIELD] = {
+		uuid: CLOSED_FIELD,
+		kind: "hidden",
+		id: "visit_day",
+		calculate: lookup(labelColumnId),
 	};
 	return historical;
 }
@@ -128,7 +131,7 @@ function trackedOpeningDay(
 		return result;
 	};
 	const commit = (edit: ReturnType<typeof check>) => {
-		store.getState().commitDoc(edit.nextDoc, edit.mutations);
+		store.getState().commitDoc(edit.nextDoc, edit.mutations, lookupContext);
 	};
 	const applyPeer = (edit: ReturnType<typeof check>) => {
 		store.getState().beginRemoteApply();
@@ -313,6 +316,81 @@ it.each([
 		);
 	},
 );
+
+it.each([
+	{ change: "changing its calculation to Date", remove: false, retyped: false },
+	{ change: "removing the case change", remove: true, retyped: false },
+	{ change: "a peer retyping the unused column", remove: false, retyped: true },
+])(
+	"undo restores an older unmarked Hidden Value after $change",
+	({ remove, retyped }) => {
+		const historical = unmarkedHiddenLookup();
+		const editor = trackedOpeningDay(historical);
+		const { store, step, lookupContext } = editor;
+		expectAdmittedDoc(historical, lookupContext);
+		const peer = trackedOpeningDay(historical);
+		const commands = createBlueprintMutations(store, {
+			canEdit: true,
+			authoringLanguage: null,
+			lookupCommitState: { kind: "ready", lookupContext },
+		}).inline;
+		const calculate = (column: typeof valueColumnId) =>
+			commands.updateField(CLOSED_FIELD, "hidden", {
+				calculate: lookup(column),
+			});
+		if (remove) {
+			expect(commands.commitMany([removeOpeningChange]).ok).toBe(true);
+			expect(write(store.getState())).toBeUndefined();
+		} else {
+			expect(calculate(valueColumnId).ok).toBe(true);
+			expect(write(store.getState())).toStrictEqual(write(historical));
+			// An ordinary edit back to Text still has to supply a date.
+			expect(calculate(labelColumnId).ok).toBe(false);
+		}
+		const edited = toPersistableDoc(store.getState());
+		replayBatch(editor, peer);
+
+		const current = retyped ? tables("date", "2") : lookupContext;
+		const expected = structuredClone(toPersistableDoc(historical));
+		const restored = write(expected);
+		if (!restored) throw new Error("Missing the old opening day.");
+		if (!retyped) restored.reservedName = "lookup";
+		expect(toPersistableDoc(step("undo", current))).toEqual(expected);
+		replayBatch(editor, peer, current);
+		expect(toPersistableDoc(step("redo", current))).toEqual(edited);
+		replayBatch(editor, peer, current);
+		expect(toPersistableDoc(step("undo", current))).toEqual(expected);
+		replayBatch(editor, peer, current);
+	},
+);
+
+it("undo cannot lend an old unmarked opening day to a peer's new Text calculation", () => {
+	const historical = unmarkedHiddenLookup();
+	const editor = trackedOpeningDay(historical);
+	const peer = trackedOpeningDay(historical);
+	editor.commit(editor.check([removeOpeningChange]));
+	replayBatch(editor, peer);
+	peer.commit(
+		peer.check([
+			{
+				kind: "updateField",
+				uuid: CLOSED_FIELD,
+				targetKind: "hidden",
+				patch: { calculate: term(literal("later")) },
+			},
+		]),
+	);
+	replayBatch(peer, editor);
+	const state = editor.store.getState();
+	expect(
+		runHistoryStep(state, "undo", {
+			canEdit: true,
+			lookupCommitState: { kind: "ready", lookupContext: editor.lookupContext },
+		}),
+	).toMatchObject({ kind: "refused" });
+	expect(editor.store.getState()).toBe(state);
+	expect(state.takeCommandBatches()).toEqual([]);
+});
 
 it.each([
 	{ answerType: "untyped", restoredColumn: "text" },

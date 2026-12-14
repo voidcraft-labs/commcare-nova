@@ -7,7 +7,7 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import type { Mutation } from "@/lib/doc/types";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Expression } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 
@@ -161,6 +161,24 @@ export function heldClosed({ secondForm = false } = {}): BlueprintDoc {
 			...(secondForm && { [SECOND_CLOSED_FIELD]: SECOND_FORM }),
 		},
 	});
+}
+
+/** The same Save to Case block setting Date opened. A previous edit to
+ * a date-valued source may already have cleared the imported mark. */
+export function historicalOpening(
+	value: Expression,
+	mark: boolean | "lookup" = true,
+) {
+	const historical = structuredClone(heldClosed());
+	const opening = historical.forms[FORM]?.caseOperations?.find(
+		({ uuid }) => uuid === HELD,
+	)?.writes?.[0];
+	if (!opening) throw new Error("Missing the held write.");
+	opening.property = "date_opened";
+	opening.value = value;
+	if (mark) opening.reservedName = mark;
+	else delete opening.reservedName;
+	return historical;
 }
 
 export const HELD_CLOSED_RENAME = {

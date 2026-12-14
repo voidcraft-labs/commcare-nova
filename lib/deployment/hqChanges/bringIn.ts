@@ -53,7 +53,7 @@ import {
 } from "@/lib/export/boundaryValidation";
 import { authorizeAssignmentExport } from "@/lib/export/privateAssignments";
 import { log } from "@/lib/logger";
-import { LookupError } from "@/lib/lookup/errors";
+import { LookupError, LookupOpeningDayError } from "@/lib/lookup/errors";
 import { MediaPublishPermissionError } from "@/lib/media/publishReadyMedia";
 import { readOrganizationAuthoringSnapshot } from "@/lib/organization/service";
 import type { FirstPublishChangeId } from "@/lib/publish/firstPublishChangeIds";
@@ -66,6 +66,7 @@ import {
 	hqChangesPublishingStoppedLine,
 	renamedInNovaLine,
 } from "@/lib/publish/hqChangesCopy";
+import { READING_REFUSAL_COPY } from "@/lib/publish/hqReadingCopy";
 import type { DeploymentView } from "../actions";
 import { attachmentUrlTarget } from "../attachmentTarget";
 import {
@@ -782,6 +783,11 @@ async function bringChangesIn(
 		if (error instanceof AppHeadMovedError)
 			return changedNow(await headMovedBy(scope, fetched.head.seq));
 		if (error instanceof HqChangesBaselineMovedError) return changedNow();
+		if (error instanceof LookupOpeningDayError)
+			return {
+				kind: "refused",
+				message: READING_REFUSAL_COPY.table_opening_day,
+			};
 		/* A table the change introduces or refreshes is no longer what the review showed
 		 * (its revisions, the apps that read it, a tag taken since): the review
 		 * as it now stands. */

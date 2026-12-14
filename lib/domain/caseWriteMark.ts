@@ -307,6 +307,14 @@ export interface CaseWriteMarkFlip {
 	readonly held: boolean | "lookup";
 }
 
+/** The old reducer could clear a held opening day without consulting
+ * the Project. Preparation remembers which old commands already do so.
+ * Both preparation and replay apply exactly the same implicit changes. */
+export type PendingCaseWrite = (
+	form: Uuid,
+	implicitClear?: CaseWriteMarkFlip,
+) => void;
+
 /**
  * The writes in `formUuid` whose mark differs from what they need
  * (`caseWriteNeedsMark`): a mark no verdict needs goes, and where
@@ -321,7 +329,7 @@ export function caseWriteMarkFlips(
 	formUuid: Uuid,
 	mayMark: (operation: CaseOperation) => boolean,
 	lookupTables?: LookupTypeIndex,
-	onUntyped?: (formUuid: Uuid) => void,
+	onUntyped?: PendingCaseWrite,
 ): readonly CaseWriteMarkFlip[] {
 	let facts: ExpressionFacts | undefined;
 	const documentFacts = () => {
@@ -342,10 +350,9 @@ export function caseWriteMarkFlips(
 			const indirect =
 				write.property === CASE_OPENED_DAY_PROPERTY &&
 				openingDayInputs(doc, write.value).indirect;
-			// Prepare against today's Project, but replay an old true mark
-			// by the original table-free rule. A recorded lookup hold already
-			// carries the typed decision and must survive table-free replay.
-			if (indirect && !lookupTables && (onUntyped || marked === "lookup")) {
+			// A recorded hold already carries the Project decision. A true
+			// mark in an older save still follows the table-free rule below.
+			if (indirect && !lookupTables && marked === "lookup") {
 				onUntyped?.(formUuid);
 				return [];
 			}
@@ -359,7 +366,17 @@ export function caseWriteMarkFlips(
 			);
 			const held =
 				needed && indirect && lookupTables ? ("lookup" as const) : needed;
-			if (held === undefined) onUntyped?.(formUuid);
+			if (held === undefined || (indirect && !lookupTables))
+				onUntyped?.(
+					formUuid,
+					marked && held === false
+						? {
+								operation: operation.uuid,
+								key: caseWriteKeyOf(write),
+								held: false,
+							}
+						: undefined,
+				);
 			return held === undefined || held === marked
 				? []
 				: [{ operation: operation.uuid, key: caseWriteKeyOf(write), held }];

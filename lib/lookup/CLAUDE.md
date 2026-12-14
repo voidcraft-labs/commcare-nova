@@ -447,7 +447,14 @@ source marks the retained data historical and advances both revision clocks when
 of a managed table is text. Taking CommCare HQ's table over a Project table
 (`adopt`) sets every column to text with no stored value coerced, since the
 rows that follow are CommCare HQ's strings, clears a takeover, and stamps
-`definition_revision`. Both arms fix every column id first (the refresh arm
+`definition_revision`. Before retyping, `checkOpeningDaysOnAdoption` uses the
+locked table's column edges to read each affected Project app, including apps
+in the trash. It reads each app in one statement without taking an app lock.
+It checks unmarked Date opened assignments against the current definitions
+and the same definitions with just the adopted columns changed to text.
+If a value would newly need a mark, even through a Hidden Value, the adoption
+stops with `LookupOpeningDayError`. An expression that still supplies a date
+can keep using the table. Both arms fix every column id first (the refresh arm
 takes a new field's id from `newColumnIds` under its own key, or mints one with
 Postgres's `uuidv7()`), then judge the bounds of one inline copy before their
 first write and before the cells' own check

@@ -98,6 +98,7 @@ import {
 } from "@/lib/doc/mutationSequenceAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
+import { openingAssignment } from "@/lib/doc/openingDayAssignment";
 import type {
 	Mutation,
 	MutationRefusal,
@@ -115,6 +116,7 @@ import {
 } from "@/lib/domain";
 import {
 	applyCaseWriteMarkFlips,
+	type CaseWriteMarkFlip,
 	caseWriteMarkFlips,
 	openingDayInputs,
 	openingDayWriteNeedsMark,
@@ -122,7 +124,7 @@ import {
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression, MatchMode } from "@/lib/domain/expression/types";
-import { type CaseWriteKey, sameCaseWriteKey } from "@/lib/domain/forms";
+import { sameCaseWriteKey } from "@/lib/domain/forms";
 import type { Platform, PlatformFeatureId } from "@/lib/domain/platforms";
 import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 
@@ -517,6 +519,7 @@ export interface PreparedMutationCandidate {
 	readonly pendingCaseWrites?: {
 		readonly before: BlueprintDoc;
 		readonly forms: ReadonlySet<Uuid>;
+		readonly implicitClears?: ReadonlyMap<Uuid, readonly CaseWriteMarkFlip[]>;
 	};
 	/** The suffix added when the gate finished the Project-dependent writes. */
 	readonly caseWriteClears?: AdmittedMutationBatch;
@@ -657,10 +660,17 @@ export function* prepareMutationCandidateSteps(
 
 	let results: MutationResult[] = [];
 	let pending: Set<Uuid> | undefined;
+	let implicitClears: Map<Uuid, CaseWriteMarkFlip[]> | undefined;
 	const nextDoc = produce(prevDoc, (draft) => {
-		results = applyMutations(draft, mutations, (form) => {
+		results = applyMutations(draft, mutations, (form, implicit) => {
 			pending ??= new Set();
 			pending.add(form);
+			if (implicit) {
+				implicitClears ??= new Map();
+				const list = implicitClears.get(form) ?? [];
+				list.push(implicit);
+				implicitClears.set(form, list);
+			}
 		});
 	});
 	const refusedAt = results.findIndex((result) => result !== undefined);
@@ -707,7 +717,11 @@ export function* prepareMutationCandidateSteps(
 	// document alone did not know its column type. Load and replay it,
 	// but judge any new assignment against the Project's definitions.
 	for (const form of Object.values(nextDoc.forms)) {
-		if (prevDoc.forms[form.uuid] === form && prevDoc.fields === nextDoc.fields)
+		if (
+			prevDoc.forms[form.uuid] === form &&
+			prevDoc.fields === nextDoc.fields &&
+			prevDoc.fieldOrder === nextDoc.fieldOrder
+		)
 			continue;
 		for (const operation of form.caseOperations ?? []) {
 			for (const write of operation.writes ?? []) {
@@ -727,7 +741,7 @@ export function* prepareMutationCandidateSteps(
 		nextDoc,
 		results,
 		...(pending !== undefined && {
-			pendingCaseWrites: { before: prevDoc, forms: pending },
+			pendingCaseWrites: { before: prevDoc, forms: pending, implicitClears },
 		}),
 		...(renamePlan !== undefined && {
 			casePropertyRenamePlan: renamePlan.plan,
@@ -742,22 +756,6 @@ function markedLookupOpeningDay(
 	if (!write.reservedName || write.property !== CASE_OPENED_DAY_PROPERTY)
 		return false;
 	return openingDayInputs(doc, write.value).readsTable;
-}
-
-function openingAssignment(
-	doc: BlueprintDoc,
-	form: Uuid,
-	operation: Uuid,
-	key: CaseWriteKey,
-) {
-	const write = doc.forms[form]?.caseOperations
-		?.find((op) => op.uuid === operation)
-		?.writes?.find((candidate) => sameCaseWriteKey(candidate, key));
-	if (!write) return;
-	return {
-		value: write.value,
-		sources: openingDayInputs(doc, write.value).sources,
-	};
 }
 
 /**
@@ -782,6 +780,7 @@ export function settleLookupCaseWrites(
 	const types = lookupTypeIndex(lookupContext);
 	const clears: Mutation[] = [];
 	const doc = prepared.nextDoc;
+	const restored = new Map<Uuid, CaseWriteMarkFlip[]>();
 	for (const form of pending.forms) {
 		for (const operation of doc.forms[form]?.caseOperations ?? []) {
 			for (const write of operation.writes ?? []) {
@@ -791,18 +790,45 @@ export function settleLookupCaseWrites(
 					!openingDayInputs(doc, write.value).indirect
 				)
 					continue;
-				const prior = pending.before.forms[form]?.caseOperations
-					?.find((op) => op.uuid === operation.uuid)
-					?.writes?.find((candidate) => sameCaseWriteKey(candidate, write));
-				if (
-					!prior?.reservedName &&
-					deepEqual(
-						openingAssignment(pending.before, form, operation.uuid, write),
-						openingAssignment(doc, form, operation.uuid, write),
-					)
-				)
-					continue;
 				if (openingDayWriteNeedsMark(doc, form, operation, write, types)) {
+					const implicit = pending.implicitClears
+						?.get(form)
+						?.find(
+							(one) =>
+								one.operation === operation.uuid &&
+								sameCaseWriteKey(one.key, write),
+						);
+					if (implicit) {
+						// Only a previously marked answer can have an implicit
+						// clear. Keep its exception under the Project's types.
+						const list = restored.get(form) ?? [];
+						list.push({ ...implicit, held: "lookup" });
+						restored.set(form, list);
+						continue;
+					}
+					const oldOperation = pending.before.forms[form]?.caseOperations?.find(
+						(op) => op.uuid === operation.uuid,
+					);
+					const prior = oldOperation?.writes?.find((candidate) =>
+						sameCaseWriteKey(candidate, write),
+					);
+					if (
+						oldOperation &&
+						prior &&
+						!prior.reservedName &&
+						deepEqual(
+							openingAssignment(pending.before, form, operation.uuid, write),
+							openingAssignment(doc, form, operation.uuid, write),
+						) &&
+						openingDayWriteNeedsMark(
+							pending.before,
+							form,
+							oldOperation,
+							prior,
+							types,
+						)
+					)
+						continue;
 					return {
 						...prepared,
 						openingDayIssue: validationError(
@@ -824,14 +850,14 @@ export function settleLookupCaseWrites(
 	const nextDoc = produce(doc, (draft) => {
 		for (const form of pending.forms) {
 			const flips = caseWriteMarkFlips(doc, form, () => false, types);
-			if (flips.length === 0) continue;
+			if (flips.length === 0 && !restored.has(form)) continue;
 			const prior = caseWriteMarkFlips(
 				pending.before,
 				form,
 				() => false,
 				types,
 			);
-			const changed = flips.filter(({ operation, key }) => {
+			const changed = flips.filter(({ operation, key, held }) => {
 				// Undo restores the value like any other edit. The Project
 				// definitions decide whether it still needs the old mark.
 				return (
@@ -841,10 +867,13 @@ export function settleLookupCaseWrites(
 					) ||
 					!prior.some(
 						(old) =>
-							old.operation === operation && sameCaseWriteKey(old.key, key),
+							old.operation === operation &&
+							old.held === held &&
+							sameCaseWriteKey(old.key, key),
 					)
 				);
 			});
+			changed.push(...(restored.get(form) ?? []));
 			if (changed.length === 0) continue;
 			applyCaseWriteMarkFlips(draft.forms[form]?.caseOperations, changed);
 			for (const { operation, key, held } of changed)

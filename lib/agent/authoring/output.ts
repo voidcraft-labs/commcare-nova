@@ -21,6 +21,7 @@ import {
 	appLanguageIdentitySchema,
 	automationSchema,
 	type BlueprintDoc,
+	type CaseOperation,
 	caseListConfigSchema,
 	caseOperationSchema,
 	casePropertySchema,
@@ -128,6 +129,18 @@ export async function projectAuthoringReadInContext(
 		});
 		throw new ReadProjectionError(toolName, error);
 	}
+}
+
+/** Both reads show that a write is held. Only replay needs to know whether
+ * a Hidden Value's table supplied the opening day. */
+function operationForRead({ placement: _held, ...operation }: CaseOperation) {
+	if (operation.writes)
+		operation.writes = operation.writes.map((write) =>
+			write.reservedName === "lookup"
+				? { ...write, reservedName: true as const }
+				: write,
+		);
+	return operation;
 }
 
 /** `operation` with each path in `paths` moved into its `readOnly`, keyed by
@@ -608,9 +621,7 @@ const readProjectors: {
 		// it, so the read leaves it out, and getCaseOperations states where
 		// each change is kept.
 		const selections = formCaseSelections(doc, form.uuid);
-		const operations = form.caseOperations?.map(
-			({ placement: _held, ...operation }) => operation,
-		);
+		const operations = form.caseOperations?.map(operationForRead);
 		return {
 			...data,
 			recordContext: formRecordContext(doc, form.uuid),
@@ -772,7 +783,7 @@ const readProjectors: {
 			.parse(
 				project(
 					z.array(caseOperationSchema),
-					data.operations,
+					data.operations.map(operationForRead),
 					scope(data.sharedForm?.formUuid ?? data.formUuid),
 				),
 			)
