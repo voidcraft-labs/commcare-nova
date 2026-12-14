@@ -2296,6 +2296,7 @@ it.each([
 	["independent answer", "operation", true, true],
 	["different value", "group", true, false],
 	["same value", "group", false, true],
+	["compound with a second writer", "group", true, false],
 ] as const)(
 	"follows a conditional link on the selected visit through a later retype condition (%s, %s)",
 	(condition, source, visit, reviewed) => {
@@ -2311,24 +2312,32 @@ it.each([
 			modules: [menu],
 		});
 		const answer = doc.fieldOrder[formUuid][0];
-		const other = testUuid("archive-decision");
-		if (condition === "independent answer")
+		const compound = condition === "compound with a second writer";
+		const other = testUuid("other-decision");
+		if (condition === "independent answer" || compound)
 			addFixtureField(doc, formUuid, {
 				uuid: other,
-				id: "archive",
+				id: "other",
 				kind: "text",
-				label: proseText("Archive this visit?"),
+				label: proseText(compound ? "Save a referral?" : "Archive this visit?"),
 			});
 		const when = eq(formField(answer), literal("link"));
 		const connect = testUuid("connect-visit");
+		const record = testUuid("record-site");
 		const review = testUuid("review-visit");
+		const site = { ...referral, identifier: "site" };
 		if (source === "group") {
 			const group = testUuid("connections");
 			addFixtureField(doc, formUuid, {
 				uuid: group,
 				id: "connections",
 				kind: "group",
-				relevant: when,
+				relevant: compound
+					? {
+							kind: "and",
+							clauses: [when, eq(formField(other), literal("yes"))],
+						}
+					: when,
 			});
 			addFixtureField(doc, group, {
 				uuid: testUuid("position-connect"),
@@ -2336,6 +2345,13 @@ it.each([
 				kind: "case_change",
 				operationUuid: connect,
 			});
+			if (compound)
+				addFixtureField(doc, formUuid, {
+					uuid: testUuid("position-record"),
+					id: "record",
+					kind: "case_change",
+					operationUuid: record,
+				});
 			addFixtureField(doc, formUuid, {
 				uuid: testUuid("position-review"),
 				id: "review",
@@ -2344,6 +2360,10 @@ it.each([
 			});
 		}
 		const form = doc.forms[formUuid];
+		const lookup = {
+			target: { kind: "expression", expr: term(literal("village-1")) },
+			nativeIndex: "lookup",
+		} as const;
 		form.caseOperations = [
 			...(form.caseOperations ?? []),
 			{
@@ -2361,13 +2381,7 @@ it.each([
 							: ["nova_operations", "nova_condition_connect", "connect"],
 					noImplicitUpdate: true,
 				},
-				links: [
-					{
-						...referral,
-						target: { kind: "expression", expr: term(literal("village-1")) },
-						nativeIndex: "lookup",
-					},
-				],
+				links: [{ ...referral, ...lookup }],
 			},
 			{
 				uuid: review,
@@ -2386,12 +2400,32 @@ it.each([
 				},
 			},
 		];
-		// The second block always runs. Its type assignment alone can skip.
+		// Only the referral needs the group. The site is saved on this
+		// same visit even when the answer leads to a type change.
+		if (compound)
+			form.caseOperations.splice(-1, 0, {
+				uuid: record,
+				id: "record",
+				action: "update",
+				caseType: "visit",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["record"],
+					noImplicitUpdate: true,
+				},
+				links: [{ ...site, ...lookup }],
+			});
+		// The last block always runs. Its type assignment alone can skip.
 		assertAdmittedDoc(doc);
 		const graph = appCaseRelationCatalog(doc);
 		expect(graph.edges("visit", "referral")).toEqual(visit ? [referral] : []);
 		expect(graph.edges("reviewed", "referral")).toEqual(
 			reviewed ? [referral] : [],
 		);
+		if (compound) {
+			expect(graph.edges("visit", "site")).toEqual([site]);
+			expect(graph.edges("reviewed", "site")).toEqual([site]);
+		}
 	},
 );

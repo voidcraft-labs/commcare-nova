@@ -906,9 +906,21 @@ export function resolveDocExpressions(doc: BlueprintDoc): BlueprintDoc {
 	const resolving = new Set<string>();
 	// Parsing can consult both the entry supplies and the case connections
 	// left by a submission. Neither walk can see a fixture's raw XPath.
-	// Omit a pending condition and use an empty ID for a pending assignment.
+	// The dependency walk visits every case operation expression, even
+	// a condition on a single property. Omit pending conditions and use
+	// empty text for pending values while binding the original sources.
 	// Each resolved slot takes its place in a fresh copy so a memoized
 	// answer cannot go stale. Never cache on a mutable fixture.
+	const isConnectionSlot = (ref: SlotContextRef): ref is ExpressionSlotRef =>
+		(ref.entity === "field" &&
+			ref.slot === "relevant" &&
+			!!doc.fieldOrder[ref.uuid]?.length) ||
+		(ref.entity === "form" &&
+			(ref.slot === "form_link_condition" ||
+				ref.slot === "form_link_datum_xpath" ||
+				ref.slot === "form_open_condition" ||
+				ref.slot === "form_selection_source" ||
+				ref.slot.startsWith("case_operation_")));
 	const carriers = new Map<Uuid, ExpressionCarrierRef>();
 	for (const { ref } of pending.values())
 		if (isConnectionSlot(ref)) carriers.set(ref.uuid, ref);
@@ -927,10 +939,9 @@ export function resolveDocExpressions(doc: BlueprintDoc): BlueprintDoc {
 				if (typeof value !== "string" || !isConnectionSlot(ref)) return value;
 				const known = resolved.get(expressionSlotKey(ref));
 				if (known !== undefined) return known;
-				return ref.slot === "form_link_datum_xpath" ||
-					ref.slot === "case_operation_target_expression"
-					? term(literal(""))
-					: undefined;
+				return ref.slot === "relevant" || ref.slot.endsWith("_condition")
+					? undefined
+					: term(literal(""));
 			});
 		}
 		return snapshot;
@@ -1016,19 +1027,6 @@ export function resolveDocExpressions(doc: BlueprintDoc): BlueprintDoc {
 			return parsed.expression;
 		});
 	return doc;
-}
-
-function isConnectionSlot(ref: SlotContextRef): ref is ExpressionSlotRef {
-	if (ref.entity === "field") return ref.slot === "relevant";
-	return (
-		ref.entity === "form" &&
-		(ref.slot === "form_link_condition" ||
-			ref.slot === "form_link_datum_xpath" ||
-			ref.slot === "form_open_condition" ||
-			ref.slot === "case_operation_condition" ||
-			ref.slot === "case_operation_retype_condition" ||
-			ref.slot === "case_operation_target_expression")
-	);
 }
 
 /**

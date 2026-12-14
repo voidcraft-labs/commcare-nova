@@ -2112,7 +2112,9 @@ function linkedCaseTypes(
 			if (!ancestor.condition) continue;
 			tests.push(ancestor.condition);
 			const key = byAnswer(ancestor.condition, ancestor.fieldUuid, row);
-			if (key !== undefined) required.add(key);
+			// A compound test can rule out a change without reducing to
+			// one answer. A writer outside this group cannot share that fact.
+			required.add(key ?? `group:${ancestor.fieldUuid}`);
 		}
 		if (required.size) prerequisites.set(operation.uuid, required);
 		if (tests.length) conditions.set(operation.uuid, tests);

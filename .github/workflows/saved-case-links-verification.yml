@@ -34,9 +34,9 @@ jobs:
           const builders = docs.TARGETED_DOCUMENTS ?? docs.default.TARGETED_DOCUMENTS
           Error.stackTraceLimit = 50
           for (const make of builders) {
-            try { make() } catch(error) { console.error(make.name); throw error }
+            try { make() } catch(error) { console.error(make.name, error.stack); process.exitCode = 1 }
           }
-          console.log("Assembled", builders.length, "targeted documents")
+          if (!process.exitCode) console.log("Assembled", builders.length, "targeted documents")
           JS
       - if: ${{ !cancelled() }}
         name: Check case properties and connections when returning to a waiting form
@@ -47,9 +47,9 @@ jobs:
       - name: Check the same behavior on earlier sources
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=b557ef4e --worktree -- lib/domain/{caseLinkOwners,caseEffectLayout,retainedCaseChoices,afterSubmit}.ts lib/preview/engine/previousTask.ts lib/commcare/reader/caseManagement/saveToCase.ts
+          git restore --source=95bd2905 --worktree -- lib/domain/{caseLinkOwners,caseEffectLayout,retainedCaseChoices,afterSubmit}.ts lib/preview/engine/previousTask.ts lib/commcare/reader/caseManagement/saveToCase.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts -t "checks visit-|conditional link on the selected|counts a member converted from a photo|keeps a typed lookup|carries the last change" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts -t "compound with a second writer" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|❯ lib/' "$RUNNER_TEMP/controls" |cut -c1-360| head -80
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"
