@@ -559,18 +559,18 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
             "holds": [{"key": "app", "pointer": "", "value": None}],
         }])
         assert read["kind"] == "read", read
-        baseline = {name: value for name, value in read["held"][0]["found"].items()
-                    if name not in {"fieldParent", "refIndex"}}
-        [catalog] = [case_type for case_type in baseline["caseTypes"] if case_type["name"] == "person"]
+        source = read["held"][0]["found"]
+        [catalog] = [case_type for case_type in source["caseTypes"] if case_type["name"] == "person"]
         [property_definition] = [prop for prop in catalog["properties"] if prop["name"] == property_name]
         declaration = {**property_definition, "data_type": "text" if change_answer else "int"}
-        [question] = [field for field in baseline["fields"].values() if field["id"] == questions[2][0]]
+        [question] = [field for field in source["fields"].values() if field["id"] == questions[2][0]]
         assert question["kind"] == "text"
         label = "How many visits were recorded?" if change_answer else "Explain the recorded visit count"
         label_parts = {"parts": [{"kind": "text", "text": label}]}
+        destination = {"appId": app_id, "domain": unit.domain, "keepDocument": True}
         [publish] = retain.run_bundle([{
             "id": "declare-the-count", "mode": "first-read", "input": captured,
-            "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [
+            "emitApplication": {**destination, "mutations": [
                 {"kind": "setCaseProperty", "caseType": "person", "property": declaration},
                 {"kind": "updateField", "uuid": question["uuid"], "targetKind": "text", "patch": {"label": label_parts}},
             ]},
@@ -602,19 +602,21 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
                 assert "/data/recorded" in binds[f"{case}/update/{PROPERTY}"]
             return binds["/data/recorded"]
 
-        property_definition["data_type"] = declaration["data_type"]
-        question["label"] = label_parts
-
+        tracked = publish["document"]
+        baseline = tracked["doc"]
+        assert baseline["fields"][question["uuid"]]["label"] == label_parts
+        [catalog] = [case_type for case_type in baseline["caseTypes"] if case_type["name"] == "person"]
+        assert declaration in catalog["properties"]
         menu_uuid = baseline["moduleOrder"][0]
-        wire = [{"entityKind": "module", "novaEntityUuid": menu_uuid, "uniqueId": original[0], "xmlns": None}]
-        wire.extend({"entityKind": "form", "novaEntityUuid": uuid, "uniqueId": native, "xmlns": xmlns}
-                    for uuid, (native, xmlns) in zip(baseline["formOrder"][menu_uuid], original[1], strict=True))
-        tracked = {"doc": baseline, "identity": wire}
 
-        def review_input(document):
-            return {**read_source(), "appId": document["doc"]["appId"], "identity": "match", "document": document}
+        def review_input(document, source):
+            return {**source, "appId": document["doc"]["appId"], "identity": "match", "document": document}
 
-        def observe(stage, entered="25"):
+        def observe(stage, *, before_edit=False):
+            # Before the HQ edit, the direct text question can still take
+            # "pending", or the original Hidden Value always calculates 7.
+            entered = "pending" if before_edit and change_answer else "25"
+            expected_samples = [("missed", "7", "7")] if before_edit and not change_answer else samples
             built = compare.build(unit, app_id, record)
             assert not built.errors, built.errors
             table = load_answer_table()
@@ -629,7 +631,7 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as installed:
                 assert installed["admitted"], installed["problems"]
                 script = None
-                for answer, hidden_value, saved_value in samples:
+                for answer, hidden_value, saved_value in expected_samples:
                     table["novaKinds"]["visit-note"] = [answer]
                     trace = core_runner.session(
                         installed["app"], restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [PERSON]),
@@ -668,20 +670,21 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
                 }
             write_evidence(f"{evidence}-{stage}", outcomes)
 
-        if change_answer:
-            observe("hq-source", entered="pending")
+        observe("hq-source", before_edit=True)
         with author.step("publish-declared-text" if change_answer else "publish-declared-number"):
             sent = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert sent.status == 200 and sent.response["success"], sent
+        assert identities() == original
+        observe("first-publish-uploaded", before_edit=True)
         assert save_count_form() == ("xsd:string" if change_answer else "7")
         assert identities() == original
         [unchanged] = retain.run_bundle([{
-            "id": "count-after-first-publish", "mode": "read-back", "input": review_input(tracked),
+            "id": "count-after-first-publish", "mode": "read-back", "input": review_input(tracked, read_source()),
             "expected": baseline, "canon": True,
         }])
         assert unchanged["kind"] == "read" and unchanged["differences"] == [], unchanged
+        observe("first-publish-reopened", before_edit=True)
         if change_answer:
-            observe("first-publish-reopened", entered="pending")
             assert save_count_form({"way": "question-type", "path": "/data/count", "value": "Int"}) == "xsd:int"
         else:
             calculation = "if(/data/note = 'counted', 7, 'not applicable')" if hidden_conditional else "'not applicable'"
@@ -692,7 +695,7 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
         assert identities() == original
         observe("later-HQ-edit")
         [compared] = retain.run_bundle([{
-            "id": "review-the-new-writer", "mode": "read-back", "input": review_input(tracked),
+            "id": "review-the-new-writer", "mode": "read-back", "input": review_input(tracked, read_source()),
             "expected": baseline, "reviewChanges": "commit",
         }])
         assert compared["kind"] == "read" and compared["review"]["kind"] == "changes", compared
@@ -727,48 +730,50 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
             approved = review["application"]
             sent = operations.apply_upload(unit, nova_shaped_upload(approved, approved["name"], app_id=app_id))
         assert sent.status == 200 and sent.response["success"], sent
-        def reopen(stage, expected):
+
+        def reopen(stage, document, **options):
+            assert identities() == original
+            observe(f"{stage}-uploaded")
             saved_bind = save_count_form()
             if change_answer:
                 assert saved_bind == "xsd:int"
             else:
                 assert "not applicable" in saved_bind
             assert identities() == original
-            [reopened] = retain.run_bundle([{
+            fresh = read_source()
+            reread, reopened = retain.run_bundle([{
+                "id": f"{stage}-fresh", "mode": "first-read", "input": fresh,
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+            }, {
                 "id": stage, "mode": "read-back",
-                "input": review_input({"doc": expected, "identity": wire}),
-                "expected": expected, "canon": True,
+                "input": review_input(document, fresh),
+                "expected": document["doc"], "canon": True, **options,
             }])
+            assert reread["kind"] == "read", reread
+            [field] = [field for field in reread["held"][0]["found"]["fields"].values()
+                       if field["id"] == questions[2][0]]
+            expected = document["doc"]["fields"][question["uuid"]]
+            assert (field["kind"], field["label"]) == (expected["kind"], expected["label"])
             assert reopened["kind"] == "read" and reopened["differences"] == [], reopened
             observe(stage)
+            return reopened
 
-        reopen("review-published-and-reopened", target)
-        # Edit the adopted question after HQ has saved the reviewed app.
-        # Check the new label and both forms' effects under the original IDs.
-        fresh = read_source()
-        [reread] = retain.run_bundle([{
-            "id": "reviewed-fresh", "mode": "first-read", "input": fresh,
-            "holds": [{"key": "app", "pointer": "", "value": None}],
-        }])
-        assert reread["kind"] == "read", reread
-        [edited_field] = [field for field in reread["held"][0]["found"]["fields"].values()
-                          if field["id"] == questions[2][0]]
-        label = "Visits completed" if change_answer else "Visit notes"
-        new_label = {"parts": [{"kind": "text", "text": label}]}
-        [edited] = retain.run_bundle([{
-            "id": "reviewed-rename", "mode": "first-read", "input": fresh,
-            "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [{
-                "kind": "updateField", "uuid": edited_field["uuid"],
-                "targetKind": edited_field["kind"], "patch": {"label": new_label},
-            }]},
-        }])
-        assert edited["kind"] == "read", edited
+        # Keep the committed review and its original question UUID as the edit base.
+        next_label = "Visits completed" if change_answer else "Visit notes"
+        new_label = {"parts": [{"kind": "text", "text": next_label}]}
+        reviewed = {**tracked, "doc": target}
+        edited = reopen("review-published-and-reopened", reviewed, emitApplication={**destination, "mutations": [{
+            "kind": "updateField", "uuid": question["uuid"],
+            "targetKind": target["fields"][question["uuid"]]["kind"], "patch": {"label": new_label},
+        }]})
+        assert edited["document"]["doc"]["fields"][question["uuid"]]["label"] == new_label
+        assert edited["document"]["identity"] == tracked["identity"]
         with author.step("publish-new-label"):
             changed = edited["application"]
             sent = operations.apply_upload(unit, nova_shaped_upload(changed, changed["name"], app_id=app_id))
         assert sent.status == 200 and sent.response["success"], sent
-        target["fields"][question["uuid"]]["label"] = new_label
-        reopen("later-label-republished", target)
+        label = next_label
+        reopen("later-label-republished", edited["document"])
 
 
 def test_a_datetime_day_beside_a_date_question_keeps_both_writers_through_nova_republish(

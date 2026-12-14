@@ -1192,46 +1192,52 @@ describe("selected case opening date claims", () => {
 		},
 	);
 
-	it("binds a relative opening day beside an absolute text answer to the selected case", async () => {
-		const doc = app([
-			own,
-			opening("by_note", NOTE),
-			opening("by_count", COUNT),
-		]);
-		const body = exportedBody(doc, {
-			xml: (xml) => {
-				expect(xml).toContain('calculate="/data/count"');
-				return xml.replace(
-					'calculate="/data/count"',
-					'calculate="../../../../../count"',
-				);
-			},
-		});
-		const outcome = await expectOpeningClaims(doc, true, body);
-		if (outcome.kind !== "read")
-			throw new Error(JSON.stringify(outcome.findings));
-		const read = outcome.draft.doc;
-		const changes = Object.values(read.forms).flatMap(
-			(form) => form.caseOperations ?? [],
-		);
-		for (const id of ["count", "note"]) {
-			const field = Object.values(read.fields).find((item) => item.id === id);
-			if (!field) throw new Error(`Missing ${id} answer`);
-			const change = changes.find((item) => item.id === `by_${id}`);
-			expect(change).toMatchObject({
-				action: "update",
-				target: { kind: "session" },
-			});
-			expect(change?.writes).toEqual([
-				{
-					property: "date_opened",
-					reservedName: true,
-					value: term(formField(field.uuid)),
-				},
+	it.each(["relative", "current"] as const)(
+		"binds a %s opening day beside an absolute text answer to the selected case",
+		async (spelling) => {
+			const doc = app([
+				own,
+				opening("by_note", NOTE),
+				opening("by_count", COUNT),
 			]);
-		}
-		await expectOpeningClaims(read, true);
-	});
+			const body = exportedBody(doc, {
+				xml: (xml) => {
+					expect(xml).toContain('calculate="/data/count"');
+					return xml.replace(
+						'calculate="/data/count"',
+						`calculate="${spelling === "current" ? "current()/" : ""}../../../../../count"`,
+					);
+				},
+			});
+			const outcome = await expectOpeningClaims(doc, true, body);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const read = outcome.draft.doc;
+			const changes = Object.values(read.forms).flatMap(
+				(form) => form.caseOperations ?? [],
+			);
+			for (const id of ["count", "note"]) {
+				const field = Object.values(read.fields).find((item) => item.id === id);
+				if (!field) throw new Error(`Missing ${id} answer`);
+				const change = changes.find((item) => item.id === `by_${id}`);
+				expect(change).toMatchObject({
+					action: "update",
+					target: { kind: "session" },
+				});
+				expect(change?.writes).toEqual([
+					{
+						property: "date_opened",
+						reservedName: true,
+						value:
+							id === "count"
+								? term({ kind: "field", uuid: field.uuid, spelling })
+								: term(formField(field.uuid)),
+					},
+				]);
+			}
+			await expectOpeningClaims(read, true);
+		},
+	);
 
 	async function expectOpeningClaims(
 		doc: BlueprintDoc,

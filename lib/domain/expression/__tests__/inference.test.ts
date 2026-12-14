@@ -16,9 +16,11 @@ import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutation } from "@/lib/doc/mutations";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import { caseWriteMarkFlips } from "../../caseWriteMark";
 import { fieldCaseWriteViews } from "../../caseWriteViews";
 import { effectiveCaseTypes } from "../../effectiveCaseTypes";
 import { fieldValueType } from "../../fieldValueType";
+import { simpleSearchInputDef } from "../../modules";
 import { eq, ifExpr } from "../builders";
 import {
 	hiddenWriterVerdicts,
@@ -297,6 +299,86 @@ describe("Hidden Value data types", () => {
 });
 
 describe("Hidden Value writer opinions", () => {
+	it("keeps text search on an untyped property when only yes or no answers write it", () => {
+		const built = withFollowUpWrites(
+			doc({
+				properties: [
+					{ name: "confirmed", label: "Confirmed" },
+					{ name: "numeric", label: "Numeric", data_type: "int" },
+				],
+				register: [
+					hidden(
+						"confirmation",
+						{ calculate: "#form/flag = 'yes'" },
+						"confirmed",
+					),
+				],
+				followUp: [
+					f({ kind: "text", id: "source", uuid: uuid("source") }),
+					hidden("answer", { calculate: "#form/note = 'ok'" }),
+					hidden("other", { calculate: "#form/note = 'seen'" }),
+					hidden("copy", { calculate: "#form/answer" }, "copied"),
+					hidden("initial", { default_value: "#form/copy" }, "initialized"),
+				],
+			}),
+			[
+				{
+					property: "chosen",
+					value: ifExpr(
+						eq(fieldValue("source"), literalValue("check")),
+						fieldValue("answer"),
+						fieldValue("other"),
+					),
+				},
+				{ property: "numeric", value: fieldValue("copy") },
+			],
+		);
+		const config = built.modules[built.moduleOrder[0]].caseListConfig;
+		if (!config) throw new Error("Missing case list");
+		config.searchInputs = [
+			simpleSearchInputDef(
+				uuid("prefix"),
+				"prefix",
+				"Confirmed",
+				"text",
+				"confirmed",
+				{
+					mode: { kind: "starts-with" },
+				},
+			),
+		];
+		const facts = inferExpressionTypes(built);
+		for (const property of ["confirmed", "copied", "initialized", "chosen"]) {
+			expect(facts.propertyTypes.get("patient")?.get(property)).toEqual({
+				type: undefined,
+				origin: undefined,
+			});
+			expect(facts.writerOpinions.get("patient")?.get(property)).toEqual(
+				new Set(),
+			);
+		}
+		expect(facts.hiddenHeld.get(uuid("copy"))).toBe("boolean");
+		expect(propertyType(built, "numeric")).toBe("int");
+		expect(validate(built)).toEqual([]);
+	});
+
+	it.each(["today()", "format-date(today(), '%Y-%m-%d')"])(
+		"keeps an unmarked opening day from %s while reading the case's opening instant",
+		(calculate) => {
+			const built = withFollowUpWrites(
+				doc({
+					properties: [{ name: "date_opened", label: "Opened" }],
+					followUp: [hidden("day", { calculate })],
+				}),
+				[{ property: "date_opened", value: fieldValue("day") }],
+			);
+			expect(propertyType(built, "date_opened")).toBe("datetime");
+			expect(hiddenWriterVerdicts(built)).toEqual([]);
+			expect(caseWriteMarkFlips(built, FOLLOW_UP, () => true)).toEqual([]);
+			expect(validate(built)).toEqual([]);
+		},
+	);
+
 	it.each([
 		[
 			"a yes or no answer",
@@ -983,6 +1065,54 @@ describe("what Core holds for a Hidden Value", () => {
 });
 
 describe("clock loss", () => {
+	it.each(["date", "time"] as const)(
+		"preserves the automatic starting clock bind through a %s copy",
+		(kind) => {
+			const built = doc({
+				properties: [
+					{ name: "seen_at", label: "Seen", data_type: "datetime" },
+					{ name: "part", label: "Part", data_type: kind },
+				],
+				followUp: [
+					hidden("carried", { default_value: "#patient/seen_at" }, "seen_at"),
+					f({
+						uuid: uuid("part"),
+						kind: "hidden",
+						id: "part",
+						answerType: kind,
+						calculate: "#form/carried",
+						caseWrite: { caseType: "patient", property: "part" },
+					}),
+				],
+			});
+			const facts = inferExpressionTypes(built);
+			expect(facts.hiddenHeld.get(uuid("carried"))).toBe("date");
+			expect(hiddenWriterVerdicts(built)).toEqual([]);
+		},
+	);
+
+	it("checks the starting answer captured before a calculation clears it", () => {
+		const built = doc({
+			register: [
+				f({
+					uuid: uuid("stage"),
+					kind: "hidden",
+					id: "stage",
+					default_value: "'blue'",
+					calculate: "''",
+				}),
+				hidden("captured", { default_value: "#form/stage" }, "count"),
+			],
+			properties: [{ name: "count", label: "Count", data_type: "int" }],
+		});
+		expect(hiddenWriterVerdicts(built)).toMatchObject([
+			{
+				writer: { field: uuid("captured") },
+				findings: [{ reason: "type", path: [], type: "text" }],
+			},
+		]);
+	});
+
 	it("follows now() through two Hidden Values into a date-and-time write", () => {
 		const built = doc({
 			register: [

@@ -113,6 +113,9 @@ For a case change saving submitted text, `compileSubmissionValue` preserves
 a quoted date, time or timestamp at each output branch. The ordinary typed
 cast still applies inside a calculation or comparison. A final read of a
 custom case property keeps its stored text, including a copied timestamp.
+When the case change formats a moment, both the write and a calculation
+reading that update use the stored instant. Fold a timestamp literal with
+`literalStoredInstantText` at its output branch to retain microseconds.
 When another branch reads Date opened or Last modified from the restored
 case, that branch keeps its calendar day.
 A saved metadata output can use a question's answer class or, for a

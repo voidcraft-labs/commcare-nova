@@ -118,6 +118,12 @@ A hidden value set to the current date and time can save the local date to a
 Date property on the case a basic follow-up opens. The form keeps the date
 and time in the hidden value for its other calculations.
 
+A Hidden Value can also save either the current time or a note to the same
+case property. When a form from HQ saves the answer directly, a clock
+reading saves the worker's local date. A note keeps its text on the device,
+even if it looks like a timestamp. When the device syncs, HQ can convert a
+complete timestamp to UTC.
+
 Two follow-ups can save different kinds of answers to the same property. For
 example, an arrival can be recorded as selected shifts or entered as a note.
 The record keeps the selected values in their submitted order or keeps the

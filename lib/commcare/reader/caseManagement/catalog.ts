@@ -335,7 +335,7 @@ function declareSelectTypes(
 function contradictedDeclarations(
 	told: ReaderKnownCaseTypes | undefined,
 	writes: readonly CatalogWrite[],
-	convertedDays: ReadonlySet<CatalogWrite>,
+	convertedDays: ReadonlySet<CalendarDayWriter>,
 ): ReadonlySet<string> {
 	const conflicts = new Set<string>();
 	if (told === undefined) return conflicts;
@@ -359,8 +359,7 @@ function contradictedDeclarations(
 		// which only a `datetime` property holds, or its day straight. An
 		// explicit day conversion also fits a text annotation, as it does
 		// in fieldKindMatchesPropertyType.
-		if (declared === "text" && (one.explicitDay || convertedDays.has(one)))
-			continue;
+		if (declared === "text" && projectsDay(one, convertedDays)) continue;
 		if (
 			one.day
 				? declared !== "date"
@@ -560,28 +559,38 @@ function declareDays(
 	}
 }
 
+/** A projection belongs to the physical write. A later shared entry can
+ * require one even if the parent's other writers all give days. */
+function projectsDay(
+	write: CatalogWrite,
+	converted: ReadonlySet<CalendarDayWriter>,
+): boolean {
+	return (
+		write.explicitDay === true ||
+		(write.retainedDay !== undefined && converted.has(write.retainedDay))
+	);
+}
+
 /** A direct Date and Time write contributes the device's calendar day.
  * Make that conversion explicit when any other writer is not itself a date
  * and time saved straight (a date question among them: a date question gives
  * a day, while the bare date-and-time answer the gate would compare with it
- * gives a moment), then let the ordinary property inference settle all the
- * writers. Where every writer is a date and time saved straight, the property
- * is `date` (`declareDays`) and each answer is held as it came. */
+ * gives a moment). A prior text declaration needs the same conversion
+ * even when only the day writer remains. */
 function retainMixedDays(
 	ctx: ReadContext,
 	writes: readonly CatalogWrite[],
-): ReadonlySet<CatalogWrite> {
-	const converted = new Set<CatalogWrite>();
+): ReadonlySet<CalendarDayWriter> {
 	const projected = new Set<CalendarDayWriter>();
+	const told = ctx.input.held?.caseTypes;
 	for (const write of writes) {
 		const day = write.retainedDay;
-		if (day === undefined) continue;
-		if (projected.has(day)) {
-			converted.add(write);
+		if (day === undefined || projectsDay(write, projected)) continue;
+		if (
+			told?.declaredTypeOf(write.caseType, write.property) !== "text" &&
+			writersOf(writes, write).every((other) => other.day === true)
+		)
 			continue;
-		}
-		const others = writersOf(writes, write);
-		if (others.every((other) => other.day === true)) continue;
 		const operation = day.form.form.caseOperations?.find(
 			({ uuid }) => uuid === day.operation,
 		);
@@ -602,23 +611,21 @@ function retainMixedDays(
 			row.value = dateCoerce(term(formField(day.field)));
 		});
 		projected.add(day);
-		converted.add(write);
 	}
-	return converted;
+	return projected;
 }
 
 /** A direct answer in a mixed property must have been converted to its
  * submitted day. Failing to locate the source row loses that projection. */
 function mixedDays(
 	writes: readonly CatalogWrite[],
-	converted: ReadonlySet<CatalogWrite>,
+	converted: ReadonlySet<CalendarDayWriter>,
 ): { readonly caseType: string; readonly property: string }[] {
 	const mixed = new Map<string, { caseType: string; property: string }>();
 	for (const one of writes) {
 		if (
 			one.day !== true ||
-			converted.has(one) ||
-			one.explicitDay === true ||
+			projectsDay(one, converted) ||
 			writersOf(writes, one).every(writesDay)
 		)
 			continue;

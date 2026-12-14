@@ -2786,8 +2786,17 @@ function caseOperationAnswerScopes(
 				}
 				const children = rows.get(repeat)?.get(parent) ?? [];
 				if (children.length > 1) throw invalid();
+				// An empty scalar path supplies Core's blank string. No row
+				// exists to carry a replayed answer class for an untyped write.
 				if (children.length === 0)
-					return { fieldUuid: field, value: "", absent: true as const };
+					return {
+						fieldUuid: field,
+						value: "",
+						absent: true as const,
+						...(calculationRoots.has(field) && {
+							untypedAnswerClass: "string" as const,
+						}),
+					};
 				parent = children[0];
 			}
 			const last = path.at(-1) as Uuid;

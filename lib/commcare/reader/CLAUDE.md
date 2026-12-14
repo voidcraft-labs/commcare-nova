@@ -1233,6 +1233,14 @@ A change that holds one removes its line.
   mixed-writer relation alongside their individual updates. A missing day
   projection or unresolved storage disagreement after binding is a reader
   defect (`unsettled-case-writers`). It stops the read.
+- **A calculated Hidden Value can supply a clock or text.** A bare path
+  into an ordinary case property in Save to Case uses the same
+  `hiddenClockAnswer` check as a direct Case Management update. Keep
+  the typed source, the question identity and any relative path. A
+  calendar answer saves its day. Where the calculation can return a
+  scalar instead, the write carries `untypedAnswer` and contributes text
+  to the catalog. An explicit instant formatter, fixed column or saved
+  metadata write retains its own conversion.
 - **A Basic close or child update that names a hidden clock directly saves its day.**
   `caseManagement/basicActions.ts` records that projection on each write. Only the plain
   follow-up can rely on the implicit day of a calculated Hidden Value. Where HQ also

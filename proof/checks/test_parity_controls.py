@@ -866,6 +866,8 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
 
 @pytest.mark.parametrize("calculate, paired", [
     pytest.param("../../../../../members", True, id="relative-number-and-absolute-text"),
+    pytest.param("current()/../../../../../members", True, id="current-number-and-absolute-text"),
+    pytest.param("current()/../../../../../../data/members", False, id="current-above-data-root"),
     pytest.param("../../../../members", False, id="one-level-short"),
     pytest.param("../../../../../../data/members", False, id="above-data-root"),
     pytest.param("../../../../../visit_note/../members", False, id="parent-after-name"),

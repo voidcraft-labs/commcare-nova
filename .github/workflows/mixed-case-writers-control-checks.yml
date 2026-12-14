@@ -27,15 +27,15 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Compare bare answers, signed writes and inferred types
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,basicActions.hqShapes,saveToCase.priorGuardLinks}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,saveToCase.priorGuardLinks}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the old writer against the new controls
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=cdda06b3a8dfacd56d4b7dee9f986026dcb3a135 --worktree -- lib ':!**/__tests__/**'
+          git restore --source=40659b87f0e3f6a40c506b6c5f91715145ebd505 --worktree -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,basicActions.hqShapes,saveToCase.priorGuardLinks}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "bare clock or literal in Save to Case|bare Save to Case clock|signed mixed clock or literal|signed Hidden Value in a multi-select property|keeps a copied list answer|keeps a copied text answer|binds a relative opening day" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,saveToCase.priorGuardLinks}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "keeps text search on an untyped property|keeps an unmarked opening day from|starting answer captured|automatic starting clock bind|reads the generated datetime leaf|saves a mixed datetime answer from a bounded repeat|binds a current opening day" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-320 | head -85
           grep -q ' FAIL ' "$RUNNER_TEMP/controls"

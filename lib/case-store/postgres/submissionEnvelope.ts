@@ -92,6 +92,7 @@ import {
 	prepareCaseScalarTextValue,
 	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
+	savesFormattedInstant,
 	sharedCaseIdOriginPrefix,
 	skippedRetypeGuardType,
 	type TargetedCaseOperation,
@@ -1232,7 +1233,7 @@ interface EvalRequest {
 	readonly lookupType?: string;
 	readonly submittedUpdateAnswer?: (field: Uuid) => string | undefined;
 	readonly keepsCaseLeaf?: boolean;
-	readonly dateTimeBinding?: true;
+	readonly dateTimeBinding?: "modified-at" | "property";
 }
 
 type SubmissionBindings = ((instance: number) => TermBindings) & {
@@ -1660,6 +1661,19 @@ async function evaluateBatch(
 			const reading =
 				request.lookupType === undefined ? request.generatedReading : "binding";
 			let result = record[`e${offset}`];
+			// A later calculation reads the formatted property text before
+			// the write reaches storage. A copied case leaf keeps its text.
+			if (
+				reading === "binding" &&
+				request.dateTimeBinding === "property" &&
+				(result instanceof Date || typeof result === "string")
+			)
+				result =
+					storageValueFromEvaluation(
+						result,
+						"datetime",
+						resolveViewerTimeZone(program.viewerTimeZone),
+					) ?? "";
 			// A direct Hidden Value saved to text supplies its submitted
 			// spelling. Only its verified class can make it a number again.
 			if (
@@ -1883,6 +1897,30 @@ function writeDataType(
 		schema?.properties?.find((property) => property.name === write?.property)
 			?.data_type ?? "text"
 	);
+}
+
+/** The generated update and its own write use the same formatter as
+ * caseOps.ts. An explicit calendar-day projection never sends a clock. */
+function propertyDateTimeBinding(
+	program: CaseOperationProgram | undefined,
+	envelope: EnvelopeCaseOperation,
+	index: number | undefined,
+): EvalRequest["dateTimeBinding"] {
+	if (!program || index === undefined) return;
+	const write = envelope.operation.writes?.[index];
+	if (!write) return;
+	const source = caseWriteValueField(write.value);
+	if (
+		savesFormattedInstant(
+			write,
+			write.value.kind === "date-coerce" ? write.value : undefined,
+			writeDataType(program, envelope, index),
+			source?.link === false
+				? program.formFieldTypes?.get(source.field)
+				: undefined,
+		)
+	)
+		return "property";
 }
 
 /** Coerce an evaluated scalar to the text the wire's calculate would
@@ -3966,8 +4004,16 @@ function generatedCaseLeaf(
 				write,
 			),
 			...(facet.role === "modified-at"
-				? { dateTimeBinding: true as const }
-				: { savedAsText: true as const, keepsCaseLeaf: true }),
+				? { dateTimeBinding: "modified-at" as const }
+				: {
+						savedAsText: true as const,
+						keepsCaseLeaf: true,
+						dateTimeBinding: propertyDateTimeBinding(
+							args.operations,
+							producer.envelope,
+							writeIndex,
+						),
+					}),
 		},
 		trimmed,
 	};
@@ -4582,7 +4628,7 @@ async function resolveOperationProgram(
 			lookupType?: string;
 			submittedUpdateAnswer?: EvalRequest["submittedUpdateAnswer"];
 			keepsCaseLeaf?: boolean;
-			dateTimeBinding?: true;
+			dateTimeBinding?: EvalRequest["dateTimeBinding"];
 		},
 	) => {
 		valueSlots.push({ instance, kind });
@@ -4618,7 +4664,7 @@ async function resolveOperationProgram(
 		if (operation.modifiedAt !== undefined)
 			request(index, "modifiedAt", {
 				expression: operation.modifiedAt,
-				dateTimeBinding: true,
+				dateTimeBinding: "modified-at",
 			});
 		if (operation.modifiedBy !== undefined)
 			request(index, "modifiedBy", {
@@ -4693,6 +4739,11 @@ async function resolveOperationProgram(
 							? write.value
 							: submittedCaptureLink(args, instance, captureLink),
 					submittedUpdateAnswer: savedUpdateReader(program, instance, write),
+					dateTimeBinding: propertyDateTimeBinding(
+						program,
+						instance.envelope,
+						writeIndex,
+					),
 					keepsCaseLeaf:
 						metadata ||
 						(!isScalarColumnWrite(write.property) &&

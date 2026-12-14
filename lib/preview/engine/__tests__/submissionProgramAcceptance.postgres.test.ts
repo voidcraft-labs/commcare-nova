@@ -311,6 +311,7 @@ async function submit(
 		lookupTableSchemas,
 		viewerTimeZone,
 		opening,
+		engine.previewDevice,
 	);
 }
 
@@ -321,13 +322,14 @@ async function submitMutation(
 	lookupTableSchemas?: LookupTableSchemas,
 	viewerTimeZone?: string,
 	opening?: FormOpeningProjection,
+	device = webAppsDevice(),
 ) {
 	const projection = validateCaptureSubmissionProjection(mutation);
 	const buildProgram = mutation.operationAnswers?.workerHistory
 		? buildCaseOperationProgramWithRuntime
 		: buildCaseOperationProgramFromDoc;
 	const built = await buildProgram({
-		device: webAppsDevice(),
+		device,
 		blueprint: doc,
 		mutation,
 		projection,
@@ -514,12 +516,18 @@ async function openSignedPatientForm(
 	doc: BlueprintDoc,
 	form: Uuid,
 	lookup?: FormOpeningProjection["lookup"],
+	{
+		device = webAppsDevice(),
+		viewerTimeZone,
+	}: {
+		device?: PreviewDevice;
+		viewerTimeZone?: string;
+	} = {},
 ) {
 	const snapshot = await store.readDeviceCaseDatabase({
 		appId: APP_ID,
 		restoreScope: { ownerIds: [ACTOR] },
 	});
-	const device = webAppsDevice();
 	const audience = {
 		app: APP_ID,
 		project: PROJECT,
@@ -557,7 +565,12 @@ async function openSignedPatientForm(
 			IDENTITY,
 			tables ? restoreOpeningLookup(tables) : null,
 			snapshot,
-			{ device, sessionData: entry.data, captureOpeningCaseIds: registration },
+			{
+				device,
+				viewerTimeZone,
+				sessionData: entry.data,
+				captureOpeningCaseIds: registration,
+			},
 		);
 	// The signed opening includes the IDs a registration allocates on entry.
 	const registrationEngine = registration ? createEngine(lookup) : undefined;
@@ -2683,16 +2696,20 @@ describe("engine → builder → executor acceptance", () => {
 			id: "extra",
 			label: proseText("Arrival"),
 		});
+		// This is an interactive Date and time question, available on Android.
+		doc.appSettings.runsOnlyOn = "android";
 		assertAdmittedPreviewDoc(doc);
 		const store = makeStore(true);
 		await seedSessionCase(store, doc);
+		const zone = "America/Los_Angeles";
 		const { engine, opening } = await openSignedPatientForm(
 			store,
 			doc,
 			formUuid,
+			undefined,
+			{ device: androidDevice(), viewerTimeZone: zone },
 		);
 		engine.setValue("/data/extra", "2024-03-07T00:10:15.000Z");
-		const zone = "America/Los_Angeles";
 		const day = () => instantDatetimeValue(Date.now(), zone).slice(0, 10);
 		const before = day();
 		const receipt = await submit(doc, engine, store, undefined, zone, opening);
@@ -2717,6 +2734,193 @@ describe("engine → builder → executor acceptance", () => {
 		expect(local?.properties.case_id).toBe("2024-03-06");
 		expect(saved).toMatchObject(expected);
 	});
+
+	it("reads the generated datetime leaf in its typed and marked wire spellings", async () => {
+		const instant = "2024-02-29T00:10:15+05:30";
+		const normalized = "2024-02-28T18:40:15.000000Z";
+		const seen = (name: string) =>
+			concat(term(literal("seen=")), savedUpdateLeaf(name));
+		const { doc, formUuid } = acceptanceDoc(({ note }) => [
+			{
+				action: "update",
+				uuid: OP_ROOT,
+				id: "record_visit",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "record_visit"],
+				},
+				writes: [
+					{ property: "visit_at", value: term(datetimeLiteral(instant)) },
+					{
+						property: "review_at",
+						value: ifExpr(
+							eq(formField(note), literal("same")),
+							term(datetimeLiteral(instant)),
+							term(datetimeLiteral("2024-03-02T12:00:00Z")),
+						),
+					},
+					{
+						property: "last_modified",
+						reservedName: true,
+						value: term(datetimeLiteral(instant)),
+					},
+					{ property: "visit_note", value: seen("visit_at") },
+					{ property: "review_note", value: seen("review_at") },
+					{ property: "op_status", value: seen("last_modified") },
+				],
+			},
+		]);
+		doc.caseTypes?.[0].properties.push(
+			{
+				name: "visit_at",
+				label: proseText("Visit date"),
+				data_type: "datetime",
+			},
+			{
+				name: "review_at",
+				label: proseText("Review date"),
+				data_type: "datetime",
+			},
+			{
+				name: "review_note",
+				label: proseText("Review note"),
+				data_type: "text",
+			},
+		);
+		assertAdmittedPreviewDoc(doc);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { engine, opening } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+		);
+		engine.setValue("/data/note", "same");
+		const result = await submit(doc, engine, store, undefined, "UTC", opening);
+		// The later calculations read the submitted spelling of each
+		// leaf, before HQ normalizes the raw metadata value on receipt.
+		const properties = {
+			visit_at: normalized,
+			review_at: normalized,
+			visit_note: `seen=${normalized}`,
+			review_note: `seen=${normalized}`,
+			op_status: `seen=${instant}`,
+		};
+		expect(
+			result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			),
+		).toMatchObject({
+			properties,
+			saved_case_properties: { last_modified: instant },
+		});
+		expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+			properties,
+			saved_case_properties: { last_modified: normalized },
+		});
+	});
+
+	it.each([0, 1] as const)(
+		"saves a mixed datetime answer from a bounded repeat with %i rows",
+		async (count) => {
+			const { doc, formUuid, uuids } = acceptanceDoc(({ visitNote }) => [
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "visit",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "visit"],
+					},
+					// The root update has no presence guard. An empty path
+					// submits a blank leaf and clears the previous value.
+					writes: [
+						{
+							property: "visit_note",
+							value: term(formField(visitNote)),
+							untypedAnswer: true,
+						},
+						{
+							property: "op_status",
+							value: concat(
+								term(literal("seen=")),
+								savedUpdateLeaf("visit_note"),
+							),
+						},
+					],
+				},
+			]);
+			doc.fields[uuids.visits] = fieldSchema.parse({
+				...doc.fields[uuids.visits],
+				repeat_mode: "count_bound",
+				repeat_count: term(literal(count)),
+			});
+			doc.fields[uuids.visitNote] = fieldSchema.parse({
+				kind: "hidden",
+				uuid: uuids.visitNote,
+				id: "recorded_at",
+				answerType: "datetime",
+				calculate: ifExpr(
+					eq(formField(uuids.note), literal("clock")),
+					{ kind: "now" },
+					term(formField(uuids.note)),
+				),
+			});
+			assertAdmittedPreviewDoc(doc);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc, "patient", { visit_note: "prior" });
+			const { opening, snapshot, boundCases } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			const text = "2025-04-06T04:54:47.125+05:30";
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form: formUuid,
+				entry: ENTRY_KEY,
+				device: webAppsDevice(),
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				boundCases,
+				entryChoices: [],
+				heldEntryValues: opening.resolvedEntries,
+				answers: { "/data/note": text },
+			});
+			const rows = mutation.operationAnswers?.repeats[0]?.iterations;
+			expect(rows).toHaveLength(count);
+			if (count)
+				expect(rows?.[0]).toContainEqual(
+					expect.objectContaining({
+						fieldUuid: uuids.visitNote,
+						untypedAnswerClass: "string",
+						value: text,
+					}),
+				);
+			const receipt = await submitMutation(
+				doc,
+				store,
+				mutation,
+				undefined,
+				Intl.DateTimeFormat().resolvedOptions().timeZone,
+				opening,
+			);
+			const local = count ? text : "";
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.properties,
+			).toMatchObject({ visit_note: local, op_status: `seen=${local}` });
+			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
+				visit_note: count ? "2025-04-05T23:24:47.125000Z" : "",
+				op_status: `seen=${local}`,
+			});
+		},
+	);
 
 	it.each(["clock", "same text", "offset text"] as const)(
 		"replays a signed mixed clock or literal in an ordinary Save to Case update (%s)",

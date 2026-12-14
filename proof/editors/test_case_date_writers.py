@@ -50,7 +50,7 @@ def _households(author, *followups):
     return app_id
 
 
-def _round_trip(author, app_id, question, observe, *, case_management=False, check_claims=None, observe_upload=False):
+def _round_trip(author, app_id, question, observe, *, case_management=False, check_claims=None):
     """Publish to the source app, read after the editors save, then edit in Nova and publish again."""
     from corehq import privileges
 
@@ -67,21 +67,35 @@ def _round_trip(author, app_id, question, observe, *, case_management=False, che
         with author.step("seed-visit-dates-reader"):
             credential = operations.seed_api_user(unit, READER, edit_locations=True)
 
-    def read(stage, **options):
+    def read(stage, document=None, **options):
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             answers = retain.app_reads(author, app_id, credential)
             project, media = retain.project_data_reads(author, app_id, credential)
         source = retain.reading_input(answers, project, media, BASE, claims="full")
         if stage == "source":
             write_evidence(f"{author.base}-source", source)
-        [result] = retain.run_bundle([{
+        # A new builder must still be able to bring in the edited app. Only
+        # the original builder's matched read can lead to a later publish.
+        requests = [{
             "id": f"{author.base}-{stage}", "mode": "first-read", "input": source,
-            "holds": [{"key": "app", "pointer": "", "value": None}], **options,
-        }])
-        assert result["kind"] == "read", result.get("findings")
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }]
+        if document is not None:
+            requests.append({
+                "id": f"{author.base}-{stage}-adopted", "mode": "read-back",
+                "input": {**source, "appId": document["doc"]["appId"], "identity": "match", "document": document},
+                "expected": document["doc"], "canon": True,
+            })
+        requests[-1].update(options)
+        fresh, *matched = retain.run_bundle(requests)
+        assert fresh["kind"] == "read", fresh.get("findings")
         if check_claims is not None:
-            check_claims(json.loads(answers["source"].body), result["claims"])
-        return result["held"][0]["found"], result
+            check_claims(json.loads(answers["source"].body), fresh["claims"])
+        if document is None:
+            return fresh["held"][0]["found"], fresh
+        [current] = matched
+        assert current["kind"] == "read" and current["differences"] == [], current
+        return fresh["held"][0]["found"], current
 
     def save_writers():
         app = operations.held_app(unit, app_id)
@@ -101,29 +115,30 @@ def _round_trip(author, app_id, question, observe, *, case_management=False, che
         with author.step(f"upload-{stage}"):
             sent = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert sent.status == 200 and sent.response["success"], sent
-        if observe_upload:
-            assert identities() == original
-            observe(f"{stage}-uploaded")
+        assert identities() == original
+        observe(f"{stage}-uploaded")
         save_writers()
         observe(stage)
 
     save_writers()
     observe("source")
-    target = {"appId": app_id, "domain": unit.domain}
+    target = {"appId": app_id, "domain": unit.domain, "keepDocument": True}
     source, first = read("source", emitApplication=target)
     changes = first["firstPublish"]
     assert "case-names-checked" in changes, changes
     assert "date-and-time-saved-as-hq-stores-it" not in changes, changes
     write_evidence(f"{author.base}-first-publish", first["firstPublishPlaces"])
     publish("published", first["application"])
-    fresh, _ = read("after-editor-save")
-    [field] = [item for item in fresh["fields"].values() if item["id"] == question]
+    adopted = first["document"]
+    [field] = [item for item in adopted["doc"]["fields"].values() if item["id"] == question]
     label = {"parts": [{"kind": "text", "text": "Record the household visit"}]}
-    _, edited = read("edit", emitApplication={**target, "mutations": [{
+    fresh, edited = read("after-editor-save", adopted, emitApplication={**target, "mutations": [{
         "kind": "updateField", "uuid": field["uuid"], "targetKind": field["kind"], "patch": {"label": label},
     }]})
+    assert edited["document"]["doc"]["fields"][field["uuid"]]["label"] == label
+    assert edited["document"]["identity"] == adopted["identity"]
     publish("republished", edited["application"])
-    last, _ = read("after-republish")
+    last, _ = read("after-republish", edited["document"])
     [changed] = [item for item in last["fields"].values() if item["id"] == question]
     assert changed["label"] == label
     return source, fresh, last
@@ -608,7 +623,7 @@ def test_mixed_hidden_clock_and_offset_text_reach_the_generated_case_read(hq, co
                                  "properties": server.case_json, **row})
             write_evidence(f"mixed-visit-clock-{stage}-worker", evidence)
 
-        for doc in _round_trip(author, app_id, "note", observe, observe_upload=True):
+        for doc in _round_trip(author, app_id, "note", observe):
             [clock] = [field for field in doc["fields"].values() if field["id"] == "recorded_at"]
             assert (clock["kind"], clock["answerType"]) == ("hidden", "datetime")
             [writer] = [op for form in doc["forms"].values() for op in form.get("caseOperations", [])

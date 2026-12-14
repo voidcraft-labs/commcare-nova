@@ -68,6 +68,7 @@ import {
 	coercesToDay,
 	instantOperand,
 	literalInstantText,
+	literalStoredInstantText,
 } from "@/lib/domain/expression/instantOperand";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
@@ -216,9 +217,9 @@ export interface ExpressionCompileContext extends TermCompileContext {
 	numericBranchCondition?: Expression<SqlBool>;
 	/** Lexical depth keeps nested private SQL projections from shadowing guards. */
 	numericBranchDepth?: number;
-	/** A case block's Date Modified attribute binds xsd:dateTime. Core keeps
-	 * the clock when wrapping an evaluated Date in this binding. */
-	submissionDateTimeBinding?: true;
+	/** Date Modified binds xsd:dateTime. A formatted property writes the
+	 * stored moment as text. Both retain the clock of a typed Date. */
+	submissionDateTimeBinding?: "modified-at" | "property";
 	/** The output leaf receives the submitted text of a quoted temporal
 	 * literal, including its clock and any written offset. */
 	submissionLiteralText?: true;
@@ -2385,7 +2386,22 @@ function submittedTextOutput(
 	ctx: ExpressionCompileContext,
 	source: "direct" | "branch" = "branch",
 ) {
-	if (!ctx.submissionLiteralText || value.kind !== "term") return;
+	if (value.kind !== "term") return;
+	const term = value.term;
+	if (ctx.submissionDateTimeBinding === "property") {
+		// The wire folds this literal before Core sees it. Preserve all
+		// six fractional digits without passing through a JS Date.
+		if (
+			term.kind === "literal" &&
+			term.data_type === "datetime" &&
+			typeof term.value === "string"
+		) {
+			const stored = literalStoredInstantText(term.value);
+			if (stored !== undefined) return eb.cast(eb.val(stored), "text");
+		}
+		return;
+	}
+	if (!ctx.submissionLiteralText) return;
 	if (ctx.submittedUpdateAnswer) {
 		const read = caseWriteValueField(value);
 		if (read?.link === false) {
@@ -2400,7 +2416,6 @@ function submittedTextOutput(
 			if (text !== undefined) return eb.cast(eb.val(text), "text");
 		}
 	}
-	const term = value.term;
 	if (
 		term.kind === "literal" &&
 		typeof term.value === "string" &&

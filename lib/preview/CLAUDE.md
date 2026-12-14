@@ -978,6 +978,9 @@ identifies these answers for recording and signed replay. The replay checks
 the actual answer class as well as its value. A date and time contributes
 the worker's calendar day to an untyped leaf. Text spelling the same date
 and time keeps its clock and offset.
+If a repeat allows at most one row and has none, a direct read from outside
+that repeat supplies a blank string. A write that checks for the question's
+presence still omits the leaf. With a row, replay checks the answer as usual.
 
 `entrySessionData` returns its next manual choice and the reached case IDs by
 supply UUID. `FormEntryScreen` stores each answer with the earlier calculated
