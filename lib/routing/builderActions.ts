@@ -25,7 +25,8 @@ import { selectionAfterFieldDeletion } from "@/lib/routing/deletionSelection";
 import { findFieldElement, flashUndoHighlight } from "@/lib/routing/domQueries";
 import { historyStepHoldNote, runHistoryStep } from "@/lib/routing/historyStep";
 import { readBuilderLocation, useSelect } from "@/lib/routing/hooks";
-import { useActiveFieldId, useSetFocusHint } from "@/lib/session/hooks";
+import { useRegisterFileRestore } from "@/lib/routing/useRegisterFileRestore";
+import { useSetFocusHint } from "@/lib/session/hooks";
 import { useOptionalBuilderSessionApi } from "@/lib/session/provider";
 import { pendingIdentityMoveSlot } from "@/lib/session/store";
 
@@ -57,18 +58,19 @@ import { pendingIdentityMoveSlot } from "@/lib/session/store";
 export function useUndoRedo(): { undo: () => void; redo: () => void } {
 	const docStore = useContext(BlueprintDocContext);
 	const { scrollTo } = useScrollIntoView();
-	const activeFieldId = useActiveFieldId();
 	const setFocusHint = useSetFocusHint();
 	const projectToast = useProjectToast();
 	const canEdit = useContext(BlueprintEditableContext);
 	const lookupCommitState = useLookupCommitState();
 	const session = useOptionalBuilderSessionApi();
+	const checkRestore = useRegisterFileRestore();
 
 	return useMemo(() => {
 		function run(action: "undo" | "redo"): void {
 			if (!docStore) return;
 			const state = docStore.getState();
 			const loc = readBuilderLocation(state);
+			const activeFieldId = session?.getState().activeFieldId;
 			const result = runHistoryStep(
 				state,
 				action,
@@ -124,18 +126,18 @@ export function useUndoRedo(): { undo: () => void; redo: () => void } {
 		}
 
 		return {
-			undo: () => run("undo"),
-			redo: () => run("redo"),
+			undo: () => checkRestore("undo", () => run("undo")),
+			redo: () => checkRestore("redo", () => run("redo")),
 		};
 	}, [
 		docStore,
 		scrollTo,
-		activeFieldId,
 		setFocusHint,
 		projectToast,
 		canEdit,
 		lookupCommitState,
 		session,
+		checkRestore,
 	]);
 }
 

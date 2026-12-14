@@ -10,10 +10,15 @@
  */
 
 import { Client } from "pg";
-import { describe, expect, it } from "vitest";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { assert, describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { Mutation } from "@/lib/doc/types";
+import {
+	registerFileInverses,
+	removeUnusedRegisterFiles,
+} from "@/lib/doc/unusedRegisterFiles";
 import { asMediaAssetId, type MediaAssetId } from "@/lib/domain/multimedia";
 import type { Unadmitted } from "./admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "./appStateTestDb";
@@ -170,6 +175,17 @@ function attachLogo(assetId: MediaAssetId): Mutation[] {
 	return [{ kind: "setAppLogo", logo: assetId }];
 }
 
+function autosave(appId: string, mutations: readonly Mutation[]) {
+	return commitGuardedBatch({
+		appId,
+		expectedProjectId: PROJECT,
+		batchId: crypto.randomUUID(),
+		mutations,
+		actorUserId: ACTOR,
+		kind: "autosave",
+	});
+}
+
 // Own each started task immediately, including failures before the next fence.
 function trackWork<T>(
 	task: Promise<T>,
@@ -294,6 +310,106 @@ describe("transactional media deletion", () => {
 				.where("id", "=", assetId)
 				.executeTakeFirst(),
 		).toEqual({ id: assetId });
+	});
+
+	it("releases only unused Register files and refuses Undo after a file is deleted", async () => {
+		const icon = await seedReadyAsset();
+		const shared = await seedReadyAsset();
+		const menu = testUuid("patients");
+		const formUuid = testUuid("register-patient");
+		const doc = buildDoc({
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: [
+				{
+					uuid: menu,
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: formUuid,
+							name: "Register patient",
+							type: "registration",
+							fields: [
+								{
+									kind: "text",
+									id: "name",
+									caseWrite: { caseType: "patient", property: "case_name" },
+								},
+							],
+						},
+					],
+				},
+			],
+		});
+		doc.modules[menu].dormantRegistrationMedia = {
+			formUuid,
+			postSubmit: "case-list",
+			filesByCode: { en: { icon }, es: { icon: shared } },
+		};
+		const appId = await h.seedAppWithBlueprint(doc, {
+			owner: ACTOR,
+			projectId: PROJECT,
+		});
+		const actor = { actorUserId: ACTOR, expectedProjectId: PROJECT };
+		const deleteIcon = { ...actor, assetId: icon };
+
+		// The first save indexes both saved files and the logo in one transaction.
+		await autosave(appId, attachLogo(shared));
+		const original = await loadApp(appId);
+		assert(original);
+		await expect(deleteMediaAssetForActor(deleteIcon)).resolves.toMatchObject({
+			kind: "referenced",
+			references: [expect.stringContaining("Register")],
+		});
+		const remove = removeUnusedRegisterFiles(original.blueprint, menu);
+		assert(remove);
+		await autosave(appId, [remove]);
+		const cleared = await loadApp(appId);
+		assert(cleared);
+		expect(
+			cleared.blueprint.modules[menu].dormantRegistrationMedia?.filesByCode,
+		).toEqual({});
+		expect(
+			await h
+				.db()
+				.selectFrom("media_asset_refs")
+				.select("asset_id")
+				.where("app_id", "=", appId)
+				.execute(),
+		).toEqual([{ asset_id: shared }]);
+		await expect(
+			deleteMediaAssetForActor({ ...actor, assetId: shared }),
+		).resolves.toMatchObject({
+			kind: "referenced",
+			references: [expect.stringContaining("the app logo")],
+		});
+
+		const inverses = registerFileInverses(
+			cleared.blueprint,
+			original.blueprint,
+			[remove],
+		);
+		const undo = inverses.get(menu);
+		assert(undo);
+		await autosave(appId, [undo]);
+		expect((await loadApp(appId))?.blueprint).toEqual(original.blueprint);
+		await expect(deleteMediaAssetForActor(deleteIcon)).resolves.toMatchObject({
+			kind: "referenced",
+		});
+
+		const { seq } = await autosave(appId, [remove]);
+		await expect(deleteMediaAssetForActor(deleteIcon)).resolves.toMatchObject({
+			kind: "deleted",
+		});
+		const refused = autosave(appId, [undo]);
+		await expect(refused).rejects.toBeInstanceOf(BlueprintCommitRejectedError);
+		await expect(refused).rejects.toThrow(/media file/i);
+		const afterRejection = await loadApp(appId);
+		expect(afterRejection?.mutation_seq).toBe(seq);
+		expect(afterRejection?.blueprint).toEqual(cleared.blueprint);
 	});
 
 	it("keeps media carried by a recoverable soft-deleted app so restore stays exact", async () => {

@@ -25,16 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Verify authored Undo and Redo during chat and replay
-        run: npm test -- --maxWorkers=2 lib/media/__tests__/savedRegisterFiles.test.ts lib/doc/__tests__/{alwaysOfferedRegistration,store}.test.ts lib/collab/__tests__/reconciler.test.ts lib/session/__tests__/store.test.ts lib/generation/__tests__/streamDispatcher.test.ts
+      - uses: ./.github/actions/pull-test-image
+      - name: Check restoring uploads and releasing their last reference
+        run: npm test -- --maxWorkers=2 lib/routing/__tests__/builderActions-useUndoRedo.test.tsx lib/db/__tests__/mediaDeletion.postgres.test.ts lib/routing/__tests__/historyStep.test.ts lib/media/__tests__/savedRegisterFiles.test.ts lib/doc/__tests__/{alwaysOfferedRegistration,store}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check the earlier history boundary
+      - name: Check the previous Undo decision
         if: ${{ !cancelled() }}
         run: |
+          git restore --source=41e40125f26fa3640721217ea0febc63a4f76132 --worktree -- lib components ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore -s a3e8935604c3d96ce7503e78368831cd2df64c3f -- lib ':!**/__tests__/**'
-          if npm test -- --maxWorkers=1 lib/doc/__tests__/{alwaysOfferedRegistration,store}.test.ts -t 'keeps Undo and Redo for unused Register files removed during chat' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-          grep ' FAIL ' "$RUNNER_TEMP/controls" | grep -E 'keeps Undo and Redo for unused Register files removed during chat'
+          if npm test -- --maxWorkers=1 lib/routing/__tests__/builderActions-useUndoRedo.test.tsx -t "keeps Undo and autosave untouched" > "$RUNNER_TEMP/controls" 2>&1; then tail -24 "$RUNNER_TEMP/controls"; exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:' "$RUNNER_TEMP/controls" | cut -c1-280 | head -45
+          grep ' FAIL ' "$RUNNER_TEMP/controls" | grep -E "keeps Undo and autosave untouched"

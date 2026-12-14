@@ -146,8 +146,8 @@ export function MenuScreenSection({
 					>
 						This menu no longer uses its saved Register files from CommCare HQ.
 						Removing them clears the links to icons and spoken labels in all
-						languages. The form and files stay in your Project. You can restore
-						the links with Undo.
+						languages. The form and files stay in your Project. Undo can restore
+						the links while all the files are still available.
 					</p>
 					<Button
 						type="button"
@@ -164,7 +164,7 @@ export function MenuScreenSection({
 							showActiveProjectToast(
 								"info",
 								"Unused Register files removed from this menu",
-								"You can restore the links with Undo.",
+								"Undo can restore the links while the files are still available.",
 							);
 						}}
 					>
