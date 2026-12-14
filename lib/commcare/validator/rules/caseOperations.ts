@@ -2975,7 +2975,8 @@ function savedWriteTargets(
 	);
 	if (!saved.length) return order.directTargetTypes;
 	const targets = new Map<Uuid, ReadonlySet<string>>(order.directTargetTypes);
-	for (const entry of caseLinkEntriesOf(ctx.doc, ctx.formUuid)) {
+	const entries = caseLinkEntriesOf(ctx.doc, ctx.formUuid);
+	for (const entry of entries) {
 		const effects = directLinkEffects(
 			ctx.doc,
 			ctx.formUuid,
@@ -3051,6 +3052,38 @@ function savedWriteTargets(
 				operation.uuid,
 				new Set([...(prior ?? (declared ? [declared] : [])), ...incoming]),
 			);
+		}
+	}
+	// Previous can hand back a record from a shared entry. For a direct
+	// answer, each entry already checks the same question against its own
+	// destination. Only discount the whole set when it adds no destination.
+	// A typed lookup, unlike a direct ID, still names the original type.
+	if (entries.length > 1) {
+		for (const operation of saved) {
+			const reached = targets.get(operation.uuid);
+			if (
+				!reached ||
+				reached.size < 2 ||
+				order.directTargetTypes.has(operation.uuid) ||
+				operation.action === "create" ||
+				operation.retype ||
+				operation.retypeExpression ||
+				operation.writes?.some(
+					({ value, via }) =>
+						via ||
+						caseWriteValueField(
+							caseWriteCalendarDayRead(ctx.doc, value) ?? value,
+						)?.link !== false,
+				)
+			)
+				continue;
+			const destinations = new Set(
+				entries.map((entry) =>
+					entryOperationCaseType(ctx.doc, entry, operation),
+				),
+			);
+			if ([...reached].every((type) => destinations.has(type)))
+				targets.delete(operation.uuid);
 		}
 	}
 	return targets;

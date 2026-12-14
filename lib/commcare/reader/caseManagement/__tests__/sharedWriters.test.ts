@@ -17,6 +17,7 @@ import {
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import { automaticCarriedTypes } from "@/lib/domain/caseLinkOwners";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	dateCoerce,
@@ -510,6 +511,78 @@ it.each(["doctor", "patient"])(
 		expect(held.replacement.case_type).toBe(choice);
 	},
 );
+
+it("checks a shared saved day against a third type returned by Previous on Android", () => {
+	const doc = visits("datetime", "text");
+	doc.appSettings.runsOnlyOn = "android";
+	const own = doc.forms[visit].caseOperations?.[0];
+	if (!own) throw new Error("Expected the visit update.");
+	own.placement = { kind: "advanced", tag: "selected" };
+	own.writes = [{ property, value: dateCoerce(term(formField(answer))) }];
+
+	// Admit uses the same selection tag as Visit, but has its own case change.
+	// Only returning to the form menu can pass the converted case to Visit.
+	const admit = testUuid("admit");
+	doc.caseTypes?.push({
+		name: "admitted",
+		properties: [
+			{ name: property, label: proseText("Visit note"), data_type: "int" },
+		],
+	});
+	doc.formOrder[menu].push(admit);
+	doc.forms[admit] = {
+		uuid: admit,
+		id: "admit",
+		name: "Admit",
+		type: "followup",
+		postSubmit: "app_home",
+		caseSelections: [
+			{
+				uuid: testUuid("admit-patient"),
+				name: "Patient",
+				tag: "selected",
+				caseType: "patient",
+				source: { kind: "choose", module: menu },
+			},
+		],
+		caseOperations: [
+			{ uuid: testUuid("admit-own"), id: "patient", action: "own" },
+			{
+				uuid: testUuid("admit-change"),
+				id: "admission",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				retype: "admitted",
+			},
+		],
+	};
+	addFixtureField(doc, admit, {
+		uuid: testUuid("ward"),
+		id: "ward",
+		kind: "text",
+		label: proseText("Ward"),
+	});
+
+	const home = selectingDoctor(doc);
+	expect(automaticCarriedTypes(home, visit)?.get(selection)).toEqual(
+		new Set(["patient", "doctor"]),
+	);
+	expect(runValidation(home, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const previous = produce(home, (draft) => {
+		draft.forms[admit].postSubmit = "previous";
+	});
+	expect(automaticCarriedTypes(previous, visit)?.get(selection)).toEqual(
+		new Set(["patient", "doctor", "admitted"]),
+	);
+	expect(runValidation(previous, LOOKUP_CONTEXT_UNAVAILABLE)).toMatchObject([
+		{
+			code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+			location: { formUuid: visit, field: own.uuid },
+			details: { reason: "type-change" },
+		},
+	]);
+});
 
 it("keeps a patient lookup when the earlier type change supplies its condition", async () => {
 	const source = selectingDoctor(visits("int", "single_select", "lookup"));
