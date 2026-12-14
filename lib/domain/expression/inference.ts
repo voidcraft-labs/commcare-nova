@@ -26,7 +26,8 @@
  * unknown, never text: a copy chain resolves once a real writer's opinion
  * arrives and a cycle stays unknown. The checker's comparison verdicts still
  * read an untyped property as text; inference and writer agreement do not.
- * Data tables are no document fact, so inference reads none.
+ * The document cache never sees a Project's data tables. An opening-day
+ * assignment can ask separately for the answers under its column types.
  *
  * **What Core holds.** A Hidden Value can declare its answer type. Its automatic bind is `xsd:dateTime` when its write
  * destination is a date and time (`fieldValueType`), else `xsd:string`. A
@@ -100,6 +101,7 @@ import { fixedChoiceText } from "./choiceValue";
 import {
 	type ExpressionFacts,
 	inferenceFieldContext,
+	type LookupTypeIndex,
 	recordQueryContext,
 	untypedExpressionFacts,
 } from "./context";
@@ -337,6 +339,22 @@ export function inferExpressionTypes(doc: PersistableDoc): ExpressionInference {
 		IN_PROGRESS.delete(doc);
 		IN_PROGRESS.delete(view);
 	}
+}
+
+/** Only the submitted answers are Project-specific here. A column can
+ * supply a Hidden Value through other Hidden Values, conditional arms or
+ * starting assignments. Run the same assignment rules as the document,
+ * without replacing its catalog or putting these results in its cache. */
+export function openingDayAnswerFacts(
+	doc: BlueprintDoc,
+	tables: LookupTypeIndex,
+): Pick<
+	ExpressionFacts,
+	"hiddenTypes" | "hiddenHeld" | "submittedOutputs" | "clockLost"
+> {
+	const { hiddenTypes, hiddenHeld, submittedOutputs, clockLost } =
+		new Inference(doc, tables).run();
+	return { hiddenTypes, hiddenHeld, submittedOutputs, clockLost };
 }
 
 const NAMED_BY_INFERENCE = new WeakMap<PersistableDoc, ReadonlySet<string>>();
@@ -1352,8 +1370,11 @@ class Inference {
 		}
 	>();
 
-	constructor(private readonly doc: BlueprintDoc) {
-		this.fieldContext = inferenceFieldContext(doc);
+	constructor(
+		private readonly doc: BlueprintDoc,
+		tables?: LookupTypeIndex,
+	) {
+		this.fieldContext = inferenceFieldContext(doc, tables);
 		this.relationTypes = caseTypesWithRelations(doc);
 		this.untyped = untypedExpressionFacts(doc);
 		const declared = this.relationTypes;

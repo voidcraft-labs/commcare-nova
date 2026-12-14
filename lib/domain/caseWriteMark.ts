@@ -17,6 +17,7 @@ import {
 import {
 	hiddenWriterVerdicts,
 	inferExpressionTypes,
+	openingDayAnswerFacts,
 } from "./expression/inference";
 import {
 	type CheckOutcome,
@@ -24,6 +25,9 @@ import {
 	STRUCTURAL_LOOKUP_CHECK_CODES,
 	semanticCheckErrors,
 } from "./expression/typeChecker";
+import { type Expression, isExpression } from "./expression/types";
+import { walkExpression } from "./expression/walk";
+import type { HiddenField } from "./fields";
 import {
 	type CaseOperation,
 	type CaseOperationWrite,
@@ -31,11 +35,77 @@ import {
 	caseWriteKeyOf,
 	sameCaseWriteKey,
 } from "./forms";
+import { lookupReadType } from "./lookupRead";
 import {
 	CASE_OPENED_DAY_PROPERTY,
 	isHeldOnlyCaseWriteName,
 } from "./standardCaseProperties";
 import type { Uuid } from "./uuid";
+
+/** Follow the actual input of the update, including copies and starting
+ * answers. A condition on the update itself does not supply its value.
+ * Visit each field once even on an unfinished edit containing a cycle. */
+export function openingDayInputs(
+	doc: BlueprintDoc,
+	value: Expression,
+	tables?: LookupTypeIndex,
+) {
+	const seen = new Set<Uuid>();
+	const sources: Pick<
+		HiddenField,
+		"uuid" | "calculate" | "default_value" | "answerType"
+	>[] = [];
+	const pending = [value];
+	let readsTable = false;
+	let indirect = false;
+	let incomplete = false;
+	for (const expression of pending) {
+		walkExpression(expression, {
+			visitExpression(node) {
+				if (node.kind !== "table-lookup" && node.kind !== "table-rows") return;
+				readsTable = true;
+				if (expression !== value) indirect = true;
+				const columns = tables?.get(node.tableId);
+				if (
+					!columns ||
+					(node.kind === "table-lookup" &&
+						lookupReadType(columns, node.resultColumnId) === undefined)
+				)
+					incomplete = true;
+			},
+			visitTerm(term) {
+				if (
+					term.kind === "table-column" &&
+					lookupReadType(tables?.get(term.tableId), term.columnId) === undefined
+				)
+					incomplete = true;
+				if (
+					term.kind !== "field" ||
+					term.role !== undefined ||
+					seen.has(term.uuid)
+				)
+					return;
+				seen.add(term.uuid);
+				const field = doc.fields[term.uuid];
+				if (field?.kind !== "hidden") return;
+				const { uuid, calculate, default_value, answerType } = field;
+				sources.push({ uuid, calculate, default_value, answerType });
+				if (isExpression(calculate)) pending.push(calculate);
+				if (isExpression(default_value)) pending.push(default_value);
+			},
+		});
+	}
+	return { readsTable, indirect, incomplete, sources };
+}
+
+/** The field's own writer rule only knows the document. Where a Hidden
+ * Value needs a Project column, judge the submitted answer at the write. */
+export function openingDayLookupFacts(
+	doc: BlueprintDoc,
+	tables: LookupTypeIndex,
+): ExpressionFacts {
+	return { ...expressionFacts(doc), ...openingDayAnswerFacts(doc, tables) };
+}
 
 /** A Hidden Value's field rule judges only its first destination. When
  * that is another property, the opening-day slot must check its own
@@ -110,8 +180,12 @@ export function openingDayWriteNeedsMark(
 			? undefined
 			: caseDataTypeForFieldKind(field.kind);
 	if (given !== undefined && !declaredTypeHolds(given, "date")) return true;
+	const inputs = openingDayInputs(doc, write.value, lookupTables);
+	if (inputs.incomplete) return undefined;
 	const sharedFacts =
-		field?.kind === "hidden" ? undefined : (facts?.() ?? expressionFacts(doc));
+		field?.kind === "hidden" || inputs.indirect
+			? undefined
+			: (facts?.() ?? expressionFacts(doc));
 	const errors = (marked: boolean): number | undefined => {
 		const form = doc.forms[formUuid];
 		if (form === undefined) return 0;
@@ -167,7 +241,12 @@ export function openingDayWriteNeedsMark(
 				},
 			},
 			lookupTables ?? new Map(),
-			{ facts: sharedFacts ?? expressionFacts(judged) },
+			{
+				facts:
+					inputs.indirect && lookupTables
+						? openingDayLookupFacts(judged, lookupTables)
+						: (sharedFacts ?? expressionFacts(judged)),
+			},
 		);
 		if (typeContext === undefined) return 0;
 		const outcome = checkExpression(write.value, typeContext);
@@ -180,6 +259,7 @@ export function openingDayWriteNeedsMark(
 		const fieldOwnsAssignment =
 			given !== undefined ||
 			(field?.kind === "hidden" &&
+				!inputs.indirect &&
 				!openingDayNeedsSlotCheck(judged, write.property, field.uuid));
 		return slotTypeErrors(outcome, fieldOwnsAssignment).length;
 	};

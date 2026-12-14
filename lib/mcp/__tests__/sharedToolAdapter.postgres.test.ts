@@ -1171,6 +1171,9 @@ it("reopens and saves the same private edit when a Date column replaces a Text l
 			},
 		});
 		expect(opening((await loadApp(doc.appId))?.blueprint)).toEqual(held);
+
+		// Replay has no table catalog. Both the new value and the removal
+		// of the old exception must travel in this operation's stage.
 		const value = tableLookup(table.id, day.id, matchAll());
 		const { candidateId } = parseWorkRevision(staged.revision);
 		const commands = [{ value }, { reservedName: null }].map((patch) => ({
@@ -1196,14 +1199,12 @@ it("reopens and saves the same private edit when a Date column replaces a Text l
 		expect(opening(candidate)).toEqual({ property, value });
 		const candidateDigest = canonicalJsonDigest(candidate);
 		expect(staged.diagnostics.candidateDigest).toBe(candidateDigest);
-		expect(
-			await lookupStageRequest(candidateId, edit.request_id),
-		).toMatchObject({
-			receipt: {
-				mutationDigest: step.mutationDigest,
-				diagnostics: { candidateDigest },
-			},
+		const request = await lookupStageRequest(candidateId, edit.request_id);
+		expect(request?.receipt).toMatchObject({
+			mutationDigest: step.mutationDigest,
+			diagnostics: { candidateDigest },
 		});
+
 		// Recover from the private step if the session lost its response.
 		await h
 			.db()

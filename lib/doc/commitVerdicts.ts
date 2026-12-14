@@ -116,11 +116,11 @@ import {
 import {
 	applyCaseWriteMarkFlips,
 	caseWriteMarkFlips,
+	openingDayInputs,
 } from "@/lib/domain/caseWriteMark";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression, MatchMode } from "@/lib/domain/expression/types";
-import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { sameCaseWriteKey } from "@/lib/domain/forms";
 import type { Platform, PlatformFeatureId } from "@/lib/domain/platforms";
 import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
@@ -677,7 +677,9 @@ export function* prepareMutationCandidateSteps(
 		const added = mutation.caseOperationChange;
 		if (
 			added?.operation === "add" &&
-			added.value.writes?.some(markedLookupOpeningDay)
+			added.value.writes?.some((write) =>
+				markedLookupOpeningDay(nextDoc, write),
+			)
 		) {
 			pending ??= new Set();
 			pending.add(mutation.uuid);
@@ -712,15 +714,13 @@ export function* prepareMutationCandidateSteps(
 	};
 }
 
-function markedLookupOpeningDay(write: CaseOperationWrite): boolean {
+function markedLookupOpeningDay(
+	doc: BlueprintDoc,
+	write: CaseOperationWrite,
+): boolean {
 	if (!write.reservedName || write.property !== CASE_OPENED_DAY_PROPERTY)
 		return false;
-	let readsTable = false;
-	walkExpressionNodes(write.value, (node) => {
-		if (node.kind === "table-lookup" || node.kind === "table-rows")
-			readsTable = true;
-	});
-	return readsTable;
+	return openingDayInputs(doc, write.value).readsTable;
 }
 
 /**
@@ -758,12 +758,16 @@ export function settleLookupCaseWrites(
 			const changed = flips.filter(({ operation, key }) => {
 				// Undo restores the value like any other edit. The Project
 				// definitions decide whether it still needs the old mark.
-				const value = (from: BlueprintDoc) =>
-					from.forms[form]?.caseOperations
+				const inputs = (from: BlueprintDoc) => {
+					const value = from.forms[form]?.caseOperations
 						?.find((op) => op.uuid === operation)
 						?.writes?.find((write) => sameCaseWriteKey(write, key))?.value;
+					return (
+						value && { value, sources: openingDayInputs(from, value).sources }
+					);
+				};
 				return (
-					!deepEqual(value(pending.before), value(doc)) ||
+					!deepEqual(inputs(pending.before), inputs(doc)) ||
 					!prior.some(
 						(old) =>
 							old.operation === operation && sameCaseWriteKey(old.key, key),

@@ -1475,7 +1475,7 @@ describe("a held opening day after an edit", () => {
 	const fallback = coalesce(answer, answer);
 	async function hiddenOpening(value: Expression, saveFirst?: string) {
 		const held = await heldTime();
-		const withHidden = committed(held, [
+		const setup: Mutation[] = [
 			{
 				kind: "addField",
 				parentUuid: FORM,
@@ -1486,15 +1486,16 @@ describe("a held opening day after an edit", () => {
 					calculate: term(literal("later")),
 				},
 			} as Mutation,
-		]);
-		const edits = [...valueEdit(withHidden, value, saveFirst)];
+		];
+		// Use the label the reader gives a property that has no label on the wire.
 		if (saveFirst)
-			edits.unshift({
+			setup.push({
 				kind: "addCaseProperty",
 				caseType: "photo",
 				property: { name: saveFirst, label: proseText(saveFirst) },
 			});
-		const doc = committed(withHidden, edits);
+		const withHidden = committed(held, setup);
+		const doc = committed(withHidden, valueEdit(withHidden, value, saveFirst));
 		expect(openingDays(doc)).toEqual([
 			expect.objectContaining({ value, reservedName: true }),
 		]);

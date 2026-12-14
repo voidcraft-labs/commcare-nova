@@ -147,26 +147,29 @@ function openingDay(source: "write" | "hidden") {
 		],
 		doc: app(false),
 		edit: app(true),
-		editMutations: [
+		editMutations:
 			source === "hidden"
-				? {
-						kind: "updateField",
-						uuid: hidden,
-						targetKind: "hidden",
-						patch: { calculate: read(day) },
-					}
-				: {
-						kind: "updateForm",
-						uuid: form,
-						patch: {},
-						caseOperationPatch: {
-							operation: "update-write",
-							uuid: operation,
-							key: { property: "date_opened" },
-							patch: { value: read(day) },
+				? [
+						{
+							kind: "updateField",
+							uuid: hidden,
+							targetKind: "hidden",
+							patch: { calculate: read(day) },
 						},
-					},
-		],
+					]
+				: [
+						{
+							kind: "updateForm",
+							uuid: form,
+							patch: {},
+							caseOperationPatch: {
+								operation: "update-write",
+								uuid: operation,
+								key: { property: "date_opened" },
+								patch: { value: read(day) },
+							},
+						},
+					],
 		lookup: {
 			projectId: id,
 			projectRevision: table.definitionRevision,
