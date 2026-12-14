@@ -10,8 +10,6 @@ jobs:
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 12
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -26,24 +24,7 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Compare the two plans on one runner with the same fixtures in both orders
-        run: |
-          set -euo pipefail
-          baseline=74adc4a58770349bb9c595d5134992cd17b221d5
-          candidate=1a49295ea2197ecde67195d50e777a970d88ff29
-          suite=lib/case-store/postgres/__tests__/deviceRestorePlan.postgres.test.ts
-          query=lib/case-store/sql/compileRestoreScope.ts
-          git restore --source="$baseline" --worktree -- "$suite"
-          for version in "$baseline" "$candidate" "$candidate" "$baseline"; do
-            echo "Plan $version"
-            git restore --source="$version" --worktree -- "$query"
-            npm test -- --maxWorkers=1 "$suite" -t 'measures restore rounds' --reporter=verbose --silent=false
-          done
-      - name: Check the existing 300-case edge-index control with the new planner
-        run: |
-          git restore --source=HEAD --worktree -- lib/case-store/sql/compileRestoreScope.ts
-          npm test -- --maxWorkers=1 lib/case-store/postgres/__tests__/deviceRestorePlan.postgres.test.ts -t 'reads the extensions of each round' --reporter=verbose
+      - name: Focused checks
+        run: npm test -- --maxWorkers=1 lib/case-store/postgres/__tests__/deviceRestorePlan.postgres.test.ts --reporter=verbose
       - if: ${{ !cancelled() }}
-        run: |
-          git restore --source=HEAD --worktree -- lib/case-store/postgres/__tests__/deviceRestorePlan.postgres.test.ts
-          npm run typecheck
+        run: npm run typecheck

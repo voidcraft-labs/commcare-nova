@@ -900,34 +900,38 @@ for (const relationship of ["child", "extension"] as const) {
 	});
 }
 
-it("reads the extensions of each round's cases through the index of extension edges, beside a household that holds most edges", {
-	timeout: 120_000,
-}, async () => {
-	const length = 60;
-	const household = 3000;
-	const { store, statements } = await chainTenant(length, "child", household);
-	const restored = await store.readDeviceCaseDatabase({
-		appId: APP,
-		restoreScope: { ownerIds: [WORKER] },
+for (const length of [60, 300]) {
+	it(`bounds restore reads for a ${length}-case chain beside another worker's large household`, {
+		timeout: 120_000,
+	}, async () => {
+		const household = 3000;
+		const { store, statements } = await chainTenant(length, "child", household);
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP,
+			restoreScope: { ownerIds: [WORKER] },
+		});
+		expect(restored.rows.map((row) => row.case_id).sort()).toEqual(
+			Array.from({ length }, (_, i) => `link-${i + 1}`).sort(),
+		);
+		const [closure, ...others] = statements.filter((statement) =>
+			statement.sql.includes('"live"'),
+		);
+		expect(others).toEqual([]);
+		const bound = 40 * (length + household + 1);
+		const keyed = await bufferedPlan(closure);
+		expect(keyed.read, keyed.description).toBeLessThan(bound);
+		// With 300 distinct chain keys Postgres can still use the general
+		// ancestor index. With 60, the household accounts for nearly every
+		// edge. Only the extension index avoids a full scan every round.
+		if (length === 60) {
+			const unkeyed = await bufferedPlan(
+				closure,
+				"public.case_indices_extension_host_idx",
+			);
+			expect(unkeyed.read, unkeyed.description).toBeGreaterThan(bound);
+		}
 	});
-	expect(restored.rows).toHaveLength(length);
-	const [closure, ...others] = statements.filter((statement) =>
-		statement.sql.includes('"live"'),
-	);
-	expect(others).toEqual([]);
-	// The household's case is the ancestor of nearly every edge, so a read of
-	// edges by their ancestor through `(ancestor_id, identifier)` is estimated
-	// as most of the table, and Postgres scans the table once a round
-	// instead. The index of extension edges holds none of the household's.
-	const bound = 40 * (length + household + 1);
-	const keyed = await bufferedPlan(closure);
-	expect(keyed.read, keyed.description).toBeLessThan(bound);
-	const unkeyed = await bufferedPlan(
-		closure,
-		"public.case_indices_extension_host_idx",
-	);
-	expect(unkeyed.read, unkeyed.description).toBeGreaterThan(bound);
-});
+}
 
 /** A worktable scan runs once a round. An edge scan may run once a round
  * or once per case. Postgres rounds per-loop row counts, so report the
@@ -1024,14 +1028,16 @@ for (const edges of [1000, 2000, 3000, 5000]) {
 			const reads = statements.filter((query) => query.sql.includes('"live"'));
 			expect(reads, shape).toHaveLength(1);
 			const result = await bufferedPlan(reads[0]);
-			console.log(
-				`restore rounds edges=${edges} shape=${shape} held=${restored.rows.length} ms=${result.time} jit=${result.jit} tempBlocks=${result.tempWritten} | ${restoreScans(result.plan, result.description)}`,
-			);
+			const diagnostics = [
+				`Restore with ${edges} links (${shape}), ${restored.rows.length} cases in ${result.time} ms`,
+				restoreScans(result.plan, result.description),
+				result.description,
+			].join("\n");
 			// A scan once or twice on a wide restore is fine. Repeating that
 			// scan for every round of the 2,000-edge extension chain read
 			// 3,992,000 rows on each of its three edge scans alone.
-			expect(result.read, result.description).toBeLessThan(100 * edges);
-			expect(result.jit, result.description).toBe(false);
+			expect(result.read, diagnostics).toBeLessThan(100 * edges);
+			expect(result.jit, diagnostics).toBe(false);
 		}
 	});
 }

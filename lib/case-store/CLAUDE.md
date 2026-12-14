@@ -765,10 +765,12 @@ in the tenant and the patch: over the device overlay, a list over a device
 holding 300 unsynced rows and a parent column over it; over the plain tables,
 linked parents, hosts and extensions, a household with 3,000 children and one
 with 3,000 extensions, a Search's related cases over such a household, chains
-of 3,000 children and of 3,000 extensions (no temporary files), a 60-case
-chain beside a 3,000-child household with and without the index of extension
-edges, eight unrelated cases beside a household of 3,000 extensions, and a
-60-case restore planned under the JIT thresholds. An App Test's
+of 3,000 children and of 3,000 extensions (no temporary files), chains of
+60 and 300 cases beside another worker's 3,000-child household, eight
+unrelated cases beside a household of 3,000 extensions, and a
+60-case restore planned under the JIT thresholds. Without the extension
+index the 60-case chain scans the household every round. At 300 cases
+Postgres can still use the general ancestor index. An App Test's
 copy of the edge table carries the same two keys by `ancestor_id`
 (`nova_create_app_test_namespace`), and
 `__tests__/appTestNamespace.postgres.test.ts` holds a 3,000-case chain there
