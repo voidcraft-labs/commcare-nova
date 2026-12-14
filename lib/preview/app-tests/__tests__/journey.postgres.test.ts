@@ -7197,7 +7197,6 @@ it.each([
 		const type = sameType ? "survey" : entry;
 		const start = testUuid("review-menu");
 		const review = testUuid("review-visit");
-		const decision = testUuid("review-decision");
 		const all = testUuid("all-visits");
 		const selection = testUuid("visit-to-review");
 		const eligible = testUuid("eligible-visits");
@@ -7236,7 +7235,6 @@ it.each([
 								fields: [
 									f({
 										kind: "text",
-										uuid: decision,
 										id: "name",
 										...(type === "registration" && {
 											caseWrite: {
@@ -7344,16 +7342,20 @@ it.each([
 						source: { kind: "choose", module: start },
 					});
 				if (sameType && form.formLinks) {
+					const prior = testUuid("prior-visit");
 					form.caseSelections.push({
-						uuid: testUuid("prior-visit"),
+						uuid: prior,
 						name: "Prior visit",
 						tag: "prior",
 						caseType: "visit",
 						source: { kind: "choose", module: start },
 					});
 					form.formLinks[0].condition = eq(
-						term(formField(decision)),
-						literal("Reviewed"),
+						{
+							kind: "session-datum",
+							datum: { kind: "form-selection", selection: prior },
+						},
+						literal("b"),
 					);
 					form.otherwise = { kind: "destination", destination: "previous" };
 				}
@@ -8167,10 +8169,11 @@ it.each([
 );
 
 async function patientClaimJourney(
-	defaultPrompt?: "case_name" | "patient_name",
+	prompt?: "case_name" | "patient_name" | "manual with clock",
 ) {
 	const fixture = structuredClone(noMatchesDoc());
-	if (defaultPrompt) {
+	const manualClock = prompt === "manual with clock";
+	if (prompt && !manualClock) {
 		const patients = fixture.modules[HOST_MODULE];
 		if (!patients.caseListConfig) throw new Error("Missing patient list");
 		patients.caseSearchConfig = {
@@ -8180,7 +8183,7 @@ async function patientClaimJourney(
 		patients.caseListConfig.searchInputs = [
 			simpleSearchInputDef(
 				NAME_INPUT,
-				defaultPrompt,
+				prompt,
 				"Patient name",
 				"text",
 				"case_name",
@@ -8189,6 +8192,20 @@ async function patientClaimJourney(
 		];
 	}
 	const author = makeAuthoringHarness({}, fixture);
+	if (manualClock)
+		expect(
+			await author.call("addSearchInputs", {
+				moduleUuid: HOST_MODULE,
+				searchInputs: [
+					{
+						kind: "hidden",
+						name: "searched_at",
+						label: "Search time",
+						value: "format-date(now(), '%H:%M:%S.%3')",
+					},
+				],
+			}),
+		).toMatchObject({ ok: true });
 	expect(
 		await author.call("addPersonas", {
 			personas: [{ name: "Alice" }, { name: "Bob" }],
@@ -8200,6 +8217,15 @@ async function patientClaimJourney(
 			formUuid: FOLLOWUP_FORM,
 			fields: [
 				{ kind: "hidden", id: "seen_name", calculate: "#patient/case_name" },
+				...(manualClock
+					? [
+							{
+								kind: "hidden",
+								id: "seen_time",
+								calculate: "#search/searched_at",
+							},
+						]
+					: []),
 			],
 		}),
 	).not.toHaveProperty("error");
@@ -8255,6 +8281,42 @@ async function patientClaimJourney(
 	});
 	return { openPatients, advance, claimRows, alice, testId: current.testId };
 }
+
+it("replays a hidden clock value when claiming a Web Apps manual Search result", async () => {
+	const { openPatients, advance, claimRows, alice } =
+		await patientClaimJourney("manual with clock");
+	const answers = [{ name: "patient_name", value: "Maya" }];
+	const found = await advance([
+		openPatients("alice"),
+		{ action: { kind: "search", answers } },
+	]);
+	expect(found).toMatchObject({
+		screen: "results",
+		search: { questions: [{ name: "patient_name" }], answers },
+		results: { rows: [{ case_id: "p-bob", heldOnDevice: false }] },
+	});
+	expect(JSON.stringify(found.search)).not.toContain("=observed:");
+	await advance([
+		{ action: { kind: "select", caseIds: ["p-bob"] } },
+		{ action: { kind: "continue" } },
+	]);
+	expect(await claimRows()).toEqual([]);
+	// The inline claim must replay the Search clock when the form opens.
+	expect(
+		await advance([{ action: { kind: "form", formUuid: FOLLOWUP_FORM } }]),
+	).toMatchObject({
+		screen: "form",
+		questions: expect.arrayContaining([
+			expect.objectContaining({ path: "seen_name", value: "Maya" }),
+			expect.objectContaining({
+				path: "seen_time",
+				value: expect.stringMatching(/^\d\d:\d\d:\d\d\.\d{3}$/),
+			}),
+		]),
+	});
+	expect(await claimRows()).toEqual([{ owner_id: alice.uuid, host: "p-bob" }]);
+	await advance([{ action: { kind: "finish" } }]);
+});
 
 it.each(["case_name", "patient_name"] as const)(
 	"replays the inline automatic Search with a %s prompt at claim time",

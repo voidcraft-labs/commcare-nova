@@ -868,6 +868,13 @@ standalone Search or supplied by an automatic form link. Web Apps checks
 the original list again. A Search choice has to match the signed step,
 the submitted Search, the returned rows and the worker's restore. Keep
 earlier rows and answers intact when a claim adds a newly restored case.
+For a calculated Search answer, keep the device clock and random
+readings with the private submission. At selection, replay only these
+inputs in the worker's time zone. Re-evaluate the expression and its
+references, check the complete submission, and run the Results query
+against the worker's current access. The extra readings never become
+Search fields, query parameters or answers a form can read. Clear drops
+them. A calculation returning an empty string can still have read the clock.
 An automatic link can bypass the Android list only when this device's
 journal proves which ID supplied the choice. Use the menu from the
 signed opening, or a unique route if the receipt has none. A survey or

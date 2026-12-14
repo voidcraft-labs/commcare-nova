@@ -521,4 +521,6 @@ descriptions. Platform-specific actions retain their own labels.
 
 The records screen's `clearSearch` action clears every visible search answer and retires the previous result. A desktop Web Apps journey with `caseSearchConfig.searchOnClear` submits the cleared values through prompt validation. Android has no Clear action.
 
+Keep the device clock and random readings for calculated Search prompts in the private continuation for a later claim. A blank answer can still depend on a reading. Omit these readings from displayed answers and from the Search instance a form reads.
+
 A date range on a visible Web Apps Search screen displays the dates its client can read. Pressing Search submits the encoded field text, while an automatic search uses Core’s opening answers. On Android the worker sees the native raw fallback. A journey supplies the two editable date ends by name. A continued journey holds its system-generated open answer privately.

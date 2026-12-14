@@ -4,9 +4,12 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap } from "@/lib/case-store/store";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { hiddenSearchInputDef, simpleSearchInputDef } from "@/lib/domain";
+import {
+	declaredPlatforms,
+	hiddenSearchInputDef,
+	simpleSearchInputDef,
+} from "@/lib/domain";
 import { today } from "@/lib/domain/expression";
-import { declaredPlatforms } from "@/lib/domain/platforms";
 import { previewAsMe } from "../identity";
 import { serverRecordsRead } from "../serverSearchRead";
 import { webAppsDevice } from "./fixtures/previewDevices";
@@ -63,7 +66,7 @@ it("uses the Web Apps worker's day for both a hidden Search answer and the Resul
 	// Each pair is a day apart. Choose one at least an hour from midnight
 	// so the real evaluation worker can run across a UTC date change.
 	const now = new Date();
-	const zones =
+	const zones: Record<string, number> =
 		now.getUTCHours() < 11
 			? { "Etc/GMT+12": -12, "Etc/GMT-12": 12 }
 			: { "Pacific/Honolulu": -10, "Pacific/Kiritimati": 14 };
