@@ -14804,6 +14804,76 @@ def _selected_case_keeps_type(form, block, selected, menu):
     )
 
 
+def _single_opening_answer(form, question):
+    """A root update crosses every row on the path to the input. Core keeps
+    existing rows if a count falls, so every possible count must be zero or one."""
+    # HQ appends the basic follow-up's preloads after the form's own
+    # defaults. A case property can supply another count even when the
+    # Hidden Value has a fixed default or a later fixed calculation.
+    actions = _actions(form.app_form[1])
+    preloaded = {
+        _absolute(form, path)
+        for name in ("case_preload", "usercase_preload")
+        for path in (actions.get(name) or {}).get("preload") or {}
+    }
+
+    def single_ids(tree):
+        args = _call_of(tree, "join", 2)
+        # Core splits runs of spaces, dropping trailing empty selections.
+        return bool(args and args[0] == ["text", " "] and args[1][0] == "text"
+                    and " " not in args[1][1].rstrip(" "))
+
+    def bounded(tree, context, seen):
+        if not tree:
+            return False
+        if tree[0] == "number":
+            return tree[1] in (0, 1)
+        # A switch is a chain of if calls with its fallback at the end.
+        branches = _call_of(tree, "if", 3)
+        if branches:
+            return all(bounded(branch, context, seen) for branch in branches[1:])
+        # A query repeat can also name a calculated count of its captured IDs.
+        ids = _call_of(tree, "count-selected", 1)
+        path = ids[0] if ids else tree
+        if path[0] != "path" or path[1] not in ("absolute", "relative", "call:current") or path[3]:
+            return False
+        target = _resolved("/" if path[1] == "absolute" else context, path[4])
+        node = form.node(target)
+        if (node is None or isinstance(node, tuple) or target in seen or target in preloaded
+                or form.question_controls(target)):
+            return False
+        writes = [action for action in form.model.iter(f"{{{XFORMS}}}setvalue") if _held_ref(action) == target]
+        calculation = _bind_text(form, node, "calculate")
+        if ids:
+            return not writes and bool(calculation) and single_ids(expression_tree(calculation))
+        if writes:
+            event = "jr-insert" if form.in_repeat(target) else "xforms-ready"
+            if (len(writes) != 1 or not _default_value(form, writes[0], node) or writes[0].get("event") != event
+                    or not bounded(expression_tree(writes[0].get("value")), target, seen | {target})):
+                return False
+        return bounded(expression_tree(calculation), target, seen | {target}) if calculation else bool(writes)
+
+    for row in form.repeat_paths:
+        if not question.startswith(row + "/"):
+            continue
+        node = form.node(row)
+        if node is None or isinstance(node, tuple):
+            return False
+        if node in form.model_repeats:
+            assignment = _iteration_ids(form, node)
+            if assignment is None or not single_ids(expression_tree(assignment.get("value") or "")):
+                return False
+        elif node.getparent() not in form.model_repeats:
+            for control in form.controls.get(row, ()):
+                if _local(control) != "repeat":
+                    continue
+                count = control.get(f"{{{JAVAROSA}}}count")
+                if ((control.get(f"{{{JAVAROSA}}}noAddRemove") or "").strip() != "true()"
+                        or not count or not bounded(expression_tree(count), row, set())):
+                    return False
+    return True
+
+
 def selected_case_opening_writer(use):
     """A Basic follow-up saves a question straight to the selected case's opening date.
     Vellum writes each block's properties separately (saveToCase.js::makeColumns),
@@ -14854,8 +14924,8 @@ def selected_case_opening_writer(use):
     if question is None:
         return None
     controls = form.question_controls(question)
-    if (form.node(question) is None or form.in_repeat(question) or not controls
-            or any(_local(control) != "input" for control in controls)):
+    if (form.node(question) is None or not controls or any(_local(control) != "input" for control in controls)
+            or not _single_opening_answer(form, question)):
         return None
     bind = form.bind(question)
     declared = bind.get("type") if bind is not None else None

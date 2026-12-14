@@ -549,7 +549,12 @@ describe("Hidden Value writer opinions", () => {
 		},
 	);
 
-	it.each(["no trigger", "later trigger", "through a copy"] as const)(
+	it.each([
+		"no trigger",
+		"later trigger",
+		"through a copy",
+		"integer bind",
+	] as const)(
 		"keeps a date when a default precedes the calculation it reads (%s)",
 		(mode) => {
 			const build = (declared: boolean) =>
@@ -567,14 +572,17 @@ describe("Hidden Value writer opinions", () => {
 						...(mode === "through a copy"
 							? [hidden("copy", { calculate: "#form/inner" })]
 							: []),
-						hidden(
-							"result",
-							{
-								default_value:
-									mode === "through a copy" ? "#form/copy" : "#form/inner",
-							},
-							"seen_on",
-						),
+						{
+							...hidden(
+								"result",
+								{
+									default_value:
+										mode === "through a copy" ? "#form/copy" : "#form/inner",
+								},
+								"seen_on",
+							),
+							...(mode === "integer bind" && { answerType: "int" as const }),
+						},
 						...(mode === "later trigger"
 							? [hidden("signal", { default_value: "'no'" })]
 							: []),
@@ -601,6 +609,85 @@ describe("Hidden Value writer opinions", () => {
 				);
 				expect(propertyType(built, "seen_on")).toBe("date");
 				expect(validate(built)).toEqual([]);
+			}
+		},
+	);
+
+	it("casts a starting copy after its source calculation has run", () => {
+		const built = doc({
+			register: [
+				hidden("signal", { default_value: "'yes'" }),
+				hidden("inner", { calculate: "if(#form/signal = 'yes', '7', '8')" }),
+				{
+					...hidden("result", { default_value: "#form/inner" }, "count"),
+					answerType: "int",
+				},
+			],
+			properties: [{ name: "count", label: "Count", data_type: "int" }],
+		});
+		const results = inferExpressionTypes(built).submittedOutputs;
+		expect(
+			results.get(uuid("inner"))?.every(({ type }) => type === "text"),
+		).toBe(true);
+		expect(results.get(uuid("result"))).toContainEqual(
+			expect.objectContaining({ blank: false, type: "int", held: "number" }),
+		);
+		expect(hiddenWriterVerdicts(built)).toEqual([]);
+	});
+
+	it.each(["before", "after"] as const)(
+		"captures a generated repeat count %s its input is assigned",
+		(order) => {
+			const countRead = {
+				kind: "term",
+				term: {
+					kind: "form-node",
+					node: {
+						kind: "repeat",
+						repeat: uuid("members"),
+						role: "count-result",
+					},
+					spelling: "relative",
+				},
+			} as const;
+			const input = f({
+				kind: "int",
+				id: "n",
+				label: "Members",
+				default_value: "1",
+			});
+			const built = doc({
+				register: [
+					...(order === "after" ? [input] : []),
+					f({
+						kind: "repeat",
+						id: "members",
+						uuid: uuid("members"),
+						repeat_mode: "count_bound",
+						repeat_count: "#form/n + 1",
+						children: [f({ kind: "text", id: "member", label: "Member" })],
+					}),
+					f({ kind: "hidden", id: "relay", calculate: countRead }),
+					hidden("captured", { default_value: "#form/relay" }, "count"),
+					f({
+						kind: "hidden",
+						id: "direct",
+						uuid: uuid("direct"),
+						default_value: countRead,
+						caseWrite: { caseType: "patient", property: "direct_count" },
+					}),
+					...(order === "before" ? [input] : []),
+				],
+			});
+			// Assigning n fires the generated integer calculation and its
+			// readers. The assignments capture either two or a blank.
+			const results = inferExpressionTypes(built).submittedOutputs;
+			for (const name of ["captured", "direct"]) {
+				expect(results.get(uuid(name))).toMatchObject([
+					order === "before"
+						? { blank: true, type: undefined }
+						: { blank: false, type: "int" },
+				]);
 			}
 		},
 	);

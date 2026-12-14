@@ -599,6 +599,31 @@ def test_starting_answer_captures_the_relay_at_its_own_assignment(core_runner, a
         assert open_form("int") == ["7", "7", expected]
 
 
+@pytest.mark.parametrize("first, expected", [(True, "2"), (False, "")])
+def test_starting_answer_can_follow_a_generated_count(core_runner, first, expected):
+    """The generated repeat count relays the starting number to another
+    calculation. A copy sees that chain only if the number was already set."""
+    number = '<setvalue event="xforms-ready" ref="/data/n" value="1"/>'
+    copy = '<setvalue event="xforms-ready" ref="/data/captured" value="/data/relay"/>'
+    form = (
+        '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml"'
+        ' xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
+        "<h:head><h:title>Count</h:title><model>"
+        '<instance><data xmlns="http://example.org/count"><n/><rows_count/><relay/><captured/></data></instance>'
+        '<bind nodeset="/data/n" type="xsd:int"/>'
+        '<bind nodeset="/data/rows_count" type="xsd:int" calculate="/data/n + 1"/>'
+        '<bind nodeset="/data/relay" calculate="/data/rows_count"/>'
+        '<bind nodeset="/data/captured" type="xsd:int"/>'
+        f"{number + copy if first else copy + number}</model></h:head><h:body/></h:html>"
+    ).encode()
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(form).decode(),
+        expressions=["string(/data/rows_count)", "string(/data/relay)", "string(/data/captured)"],
+    )
+    assert [value["value"] for value in result["values"]] == ["2", "2", expected]
+
+
 SEVERAL_FORM = (
     '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml">'
     "<h:head><h:title>Chosen</h:title><model>"

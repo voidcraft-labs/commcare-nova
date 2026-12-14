@@ -54,6 +54,7 @@ import {
 	term,
 	today,
 } from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
 import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/workerRecordTarget";
 import { parseLookupRevision } from "@/lib/lookup/schema";
@@ -593,6 +594,22 @@ function mixedClockSave(
 		if (spelling) write.value = term({ kind: "field", uuid: NOTE, spelling });
 	});
 }
+
+it("retains the standard clock type when a marked update shares its display label", () => {
+	const label = proseText("Most recent change");
+	const doc = produce(mixedClockSave("last_modified"), (draft) => {
+		const photo = draft.caseTypes?.find(({ name }) => name === "photo");
+		if (!photo) throw new Error("Expected the photo case type.");
+		photo.properties.push({ name: "last_modified", label });
+	});
+	const photo = effectiveCaseTypes(doc).find(({ name }) => name === "photo");
+	expect(
+		photo?.properties.find(({ name }) => name === "last_modified"),
+	).toMatchObject({
+		label,
+		data_type: "datetime",
+	});
+});
 
 it.each([
 	["last_modified", undefined],

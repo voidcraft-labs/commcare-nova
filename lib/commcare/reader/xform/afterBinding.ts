@@ -1198,32 +1198,25 @@ function emittedHiddenBind(
  * facets have fixed storage. Only a property writer can depend on a
  * catalog type that case management still has to settle. */
 export function settleIntermediateClocks(ctx: ReadContext): void {
-	settleClocks(ctx, "intermediate");
-}
-
-/** Once the writers agree on storage, a Hidden Value saving an instant
- * to a text property needs its own clock bind. Restore it before comparing
- * the action's question path or the block's calculation with the source. */
-export function settleWriterClocks(ctx: ReadContext): void {
-	settleClocks(ctx, "writer");
-}
-
-function settleClocks(
-	ctx: ReadContext,
-	stage: "intermediate" | "writer",
-): void {
 	const doc = ctx.doc;
 	if (doc === undefined) return;
-	ctx.doc = withHiddenAnswerTypes(doc, sourceClocks(ctx, doc), stage);
+	ctx.doc = withHiddenAnswerTypes(doc, sourceClocks(ctx, doc), "intermediate");
 }
 
-/** A calculation may read a clock whose own destination is still being
- * typed. Test each candidate against the original binds, without carrying
- * any of these choices into the next candidate or the final document. */
+/** Check calculations that read a property writer against its source bind
+ * whenever its destination changes. Names and owners have no provisional
+ * property type and keep their own checks before settleIntermediateClocks. */
 export function clockBindingTrial(ctx: ReadContext, doc: BlueprintDoc) {
 	const clocks = sourceClocks(ctx, doc);
-	return (candidate: BlueprintDoc) =>
-		withHiddenAnswerTypes(candidate, clocks, "all");
+	const results = new WeakMap<BlueprintDoc, BlueprintDoc>();
+	return (candidate: BlueprintDoc) => {
+		if (!clocks.size) return candidate;
+		const prior = results.get(candidate);
+		if (prior) return prior;
+		const typed = withHiddenAnswerTypes(candidate, clocks, "writer");
+		results.set(candidate, typed);
+		return typed;
+	};
 }
 
 function sourceClocks(ctx: ReadContext, doc: BlueprintDoc) {

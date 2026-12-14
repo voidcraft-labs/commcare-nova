@@ -125,7 +125,7 @@ import {
 	typeOf,
 	visitAssignmentOutputs,
 } from "./typeChecker";
-import { type Expression, isExpression } from "./types";
+import { type Expression, isExpression, type Term } from "./types";
 import { walkExpressionTerms } from "./walk";
 
 /** The primary slot for typing. When both exist, also account for a
@@ -826,8 +826,17 @@ interface OpeningPosition {
 	readonly at: number;
 	/** Without a trigger the calculation first runs after all setvalues. */
 	readonly firstTrigger?: number;
+	readonly unresolvedTrigger?: true;
 	readonly until?: number;
 	readonly survivesInsert?: true;
+}
+
+function repeatCountRead(term: Term): Uuid | undefined {
+	return term.kind === "form-node" &&
+		term.node.kind === "repeat" &&
+		term.node.role === "count-result"
+		? term.node.repeat
+		: undefined;
 }
 
 /** Timing depends on every field a calculation reads, including a visible
@@ -850,6 +859,14 @@ function openingPositions(doc: BlueprintDoc, form: Uuid) {
 			defaults.set(child, at);
 		if (field.kind === "hidden" && isExpression(field.calculate))
 			calculations.set(child, field.calculate);
+		// A read of the count always materializes its calculated carrier
+		// beside the repeat. Its trigger index uses the repeat's identity.
+		if (
+			field.kind === "repeat" &&
+			field.repeat_mode === "count_bound" &&
+			isExpression(field.repeat_count)
+		)
+			calculations.set(child, field.repeat_count);
 	}
 	if (!defaults.size) return positions;
 	// Index only dependencies within this opening event. An enclosing
@@ -857,14 +874,31 @@ function openingPositions(doc: BlueprintDoc, form: Uuid) {
 	const readers = new Map<Uuid, Set<Uuid>>();
 	const reads = new Map<Uuid, Set<Uuid>>();
 	const rooted = new Set<Uuid>();
+	const unresolved = new Set<Uuid>();
 	for (const [target, calculation] of calculations) {
 		const scope = positions.get(target)?.scope;
 		const inputs = new Set<Uuid>();
 		let direct = false;
 		walkExpressionTerms(calculation, (term) => {
-			if (term.kind !== "field" || term.role !== undefined) return;
-			const source = term.uuid;
-			if (source === scope) rooted.add(target);
+			let source: Uuid;
+			if (term.kind === "field" && term.role === undefined) {
+				source = term.uuid;
+				if (source === scope) rooted.add(target);
+				// Reading a repeated row does not read its generated count.
+				if (doc.fields[source]?.kind === "repeat") return;
+			} else {
+				const count = repeatCountRead(term);
+				if (!count || !calculations.has(count)) {
+					if (
+						term.kind === "form-node" ||
+						term.kind === "repeat-row" ||
+						term.kind === "field"
+					)
+						unresolved.add(target);
+					return;
+				}
+				source = count;
+			}
 			if (positions.get(source)?.scope !== scope) return;
 			if (defaults.has(source)) direct = true;
 			inputs.add(source);
@@ -879,6 +913,13 @@ function openingPositions(doc: BlueprintDoc, form: Uuid) {
 	}
 	for (const source of rooted)
 		for (const target of readers.get(source) ?? []) rooted.add(target);
+	// Other generated inputs can have their own actions. Preserve possible
+	// results without claiming that they replace a known starting answer.
+	for (const source of unresolved) {
+		const start = positions.get(source);
+		if (start) positions.set(source, { ...start, unresolvedTrigger: true });
+		for (const target of readers.get(source) ?? []) unresolved.add(target);
+	}
 
 	// Process setvalues in order (or reverse order). The first visit to
 	// a calculation fixes its boundary and traverses its readers once.
@@ -977,7 +1018,12 @@ function submittedOutputs(
 	const results = new Map<Uuid, SubmittedOutput[]>();
 	const copies = new Map<
 		Source,
-		{ field: Source; path: CheckPath; clockLost: boolean; unknown: boolean }[]
+		{
+			field: Source;
+			path: CheckPath;
+			clockLost: boolean;
+			assigned: CasePropertyDataType | undefined;
+		}[]
 	>();
 	const choices = new Map<Source, "single_select" | "multi_select">();
 	// A setvalue can be seen by later defaults in its own event, until
@@ -1038,7 +1084,11 @@ function submittedOutputs(
 			return;
 		}
 		if (typeof field !== "string") return;
-		if (!position || node?.source !== "calculate") {
+		if (
+			!position ||
+			node?.source !== "calculate" ||
+			position.unresolvedTrigger
+		) {
 			record(field, result, trigger);
 			return;
 		}
@@ -1081,7 +1131,7 @@ function submittedOutputs(
 			const opening = analyses.get(copy)?.opening;
 			for (const source of opening ? [copy, opening] : [copy]) {
 				const uses = copies.get(source) ?? [];
-				uses.push({ field, path, clockLost, unknown: type === undefined });
+				uses.push({ field, path, clockLost, assigned: type });
 				copies.set(source, uses);
 			}
 		}
@@ -1113,7 +1163,7 @@ function submittedOutputs(
 	function propagate() {
 		while (cursor < pending.length) {
 			const [source, result, event] = pending[cursor++];
-			for (const { field, path, clockLost, unknown } of copies.get(source) ??
+			for (const { field, path, clockLost, assigned } of copies.get(source) ??
 				[]) {
 				const target = nodes.get(field);
 				const bind = target?.bind;
@@ -1157,17 +1207,21 @@ function submittedOutputs(
 						});
 					continue;
 				}
-				const type = result.blank
-					? undefined
-					: starting
-						? bind === "text"
-							? "text"
-							: result.type
-						: calculatedAssignmentType(bind, result.type, result.held, true);
 				const transparent =
 					bind === undefined ||
 					bind === "untyped" ||
 					(!starting && bind === "text");
+				// Recalculate.wrapData returns null for an empty read before
+				// SetValueAction can cast it through any declared bind.
+				const type = result.blank
+					? undefined
+					: bind === "boolean"
+						? "int"
+						: starting
+							? transparent
+								? result.type
+								: assigned
+							: calculatedAssignmentType(bind, result.type, result.held, true);
 				add(
 					field,
 					{
@@ -1175,13 +1229,21 @@ function submittedOutputs(
 						path,
 						// Both BooleanData and its uncast digit in StringData
 						// survive a numeric calculation bind. A choice cast changes it.
-						truthDigit: type === "int" ? result.truthDigit : undefined,
+						truthDigit:
+							type !== "int"
+								? undefined
+								: bind === "boolean"
+									? true
+									: starting && !transparent
+										? undefined
+										: result.truthDigit,
 						choice:
 							transparent &&
 							!result.blank &&
 							result.type !== undefined &&
 							!result.truthDigit
-								? ((unknown ? choices.get(field) : undefined) ?? result.choice)
+								? ((assigned === undefined ? choices.get(field) : undefined) ??
+									result.choice)
 								: undefined,
 						// SetValueAction casts through the receiving bind, including
 						// an automatic date and time selected by a case write.
@@ -1698,11 +1760,12 @@ class Inference {
 			const nextHeld = new Map<Uuid, ScalarHeld>();
 			const nextLost = new Set(clockLost);
 			for (const site of this.hiddenSites) {
-				const analysis = analyses.get(site.field.uuid);
-				const dateTimeBind = dateTimeBinds.get(site.field.uuid) === true;
-				nextHeld.set(site.field.uuid, heldOf(site, analysis, dateTimeBind));
-				if (clockIsLost(site, analysis, dateTimeBind))
-					nextLost.add(site.field.uuid);
+				const { uuid } = site.field;
+				const analysis = analyses.get(uuid);
+				const dateTimeBind = dateTimeBinds.get(uuid) === true;
+				const preloaded = this.openingAssignments.has(uuid);
+				nextHeld.set(uuid, heldOf(site, analysis, dateTimeBind, preloaded));
+				if (clockIsLost(site, analysis, dateTimeBind)) nextLost.add(uuid);
 			}
 			const settled =
 				nextLost.size === clockLost.size &&
@@ -1936,6 +1999,10 @@ class Inference {
 					)
 				: undefined;
 		const outputs: HiddenAnalysis["outputs"][number][] = [];
+		const position =
+			site.form === undefined
+				? undefined
+				: this.openingPosition(site.form, site.field.uuid);
 		const recordOutput = (output: Expression, path: CheckPath) => {
 			const node = typeOf(output, ctx);
 			const field =
@@ -1949,10 +2016,21 @@ class Inference {
 				formOfField(this.doc, field.uuid) === site.form
 					? field
 					: undefined;
+			// A starting answer can also read the generated count directly.
+			const count =
+				site.source === "default_value" && output.kind === "term"
+					? repeatCountRead(output.term)
+					: undefined;
+			const carrier =
+				site.form && count ? this.openingPosition(site.form, count) : undefined;
 			const blank =
 				(calculatedClock
 					? this.blankClockOutput(output)
 					: isBlankLiteral(output)) ||
+				(position !== undefined &&
+					carrier?.scope === position.scope &&
+					!carrier.unresolvedTrigger &&
+					position.at <= (carrier.firstTrigger ?? Infinity)) ||
 				(source !== undefined &&
 					source.calculate === undefined &&
 					!this.hasOpeningAnswer(source));
@@ -1963,12 +2041,8 @@ class Inference {
 				source !== undefined &&
 				(isExpression(source.calculate) ||
 					isExpression(source.default_value)) &&
-				(site.source === "calculate" ||
-					transparent ||
-					site.field.answerType === "text") &&
 				!blank &&
-				!copiedNumber &&
-				site.field.answerType !== "boolean"
+				!copiedNumber
 					? source.uuid
 					: undefined;
 			// BooleanData.uncast() supplies SetValueAction one digit even
@@ -2031,9 +2105,7 @@ class Inference {
 			bind: site.field.answerType,
 			source: site.source,
 			startingHeld,
-			...(site.form !== undefined && {
-				position: this.openingPosition(site.form, site.field.uuid),
-			}),
+			position,
 			...(site.source === "calculate" &&
 				isExpression(site.field.default_value) && {
 					opening: this.analyse(
@@ -2392,14 +2464,8 @@ class Inference {
 				});
 				return;
 			}
-			// A label on the case name or external ID must not turn its
-			// stored text into a number when a form supplies numeric digits.
-			if (
-				(declared === undefined ||
-					property === CASE_OPENED_DAY_PROPERTY ||
-					isWritableStandardCaseProperty(property)) &&
-				isStandardCaseListProperty(property)
-			) {
+			// A label alone cannot change the type of a standard column.
+			if (isStandardCaseListProperty(property)) {
 				result.set(key, {
 					type: STANDARD_CASE_LIST_PROPERTY_DATA_TYPES[property],
 					origin: { kind: "standard" },
@@ -2744,10 +2810,14 @@ function heldOf(
 	site: HiddenWriterSite,
 	analysis: HiddenAnalysis | undefined,
 	dateTimeBind: boolean,
+	preloaded = false,
 ): ScalarHeld {
-	// A field with no value stays blank.
-	if (site.source === undefined) return "string";
-	// SetValueAction casts through the bind's answer class.
+	// HQ adds a case preload as its own ready action. SetValueAction
+	// casts a preloaded clock to a Date even without a default or formula.
+	if (site.source === undefined)
+		return preloaded && (dateTimeBind || site.field.answerType === "date")
+			? "date"
+			: "string";
 	if (site.field.answerType === "boolean") return "boolean";
 	if (site.source === "default_value") {
 		switch (site.field.answerType) {

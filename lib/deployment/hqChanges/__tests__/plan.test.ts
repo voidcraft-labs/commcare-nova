@@ -25,6 +25,7 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
+	addFixtureField,
 	buildDoc,
 	caseListConfig,
 	type FieldSpec,
@@ -2544,12 +2545,23 @@ describe("the case catalog a change reaches", () => {
 	// HQ can change the calculation to also save blue, change a Text answer to
 	// a Whole number, or start saving both to a property only Nova knew about.
 	function results(
-		state: "int" | "decimal" | "text" | "unused" | "joined",
-		unusedType: "text" | "decimal" = "text",
+		state: "int" | "decimal" | "text" | "unused" | "joined" | "truth",
+		unusedType: "text" | "decimal" | "date" = "text",
 	) {
 		const count = id("plan-count");
 		const flag = id("plan-flag");
 		const calculate = id("plan-calculate");
+		const fields = [f({ uuid: flag, id: "flag", kind: "text" })];
+		if (state === "truth")
+			fields.push(
+				f({
+					uuid: id("plan-answered"),
+					id: "answered",
+					kind: "hidden",
+					calculate: "#form/flag = 'yes'",
+					caseWrite: { caseType: "patient", property: "result" },
+				}),
+			);
 		const otherwise = state === "int" ? 8 : state === "decimal" ? 6.25 : "blue";
 		return buildDoc(
 			{
@@ -2562,9 +2574,10 @@ describe("the case catalog a change reaches", () => {
 							{
 								name: "result",
 								label: "Visit result",
-								...(state !== "joined" && {
-									data_type: state === "unused" ? unusedType : state,
-								}),
+								...(state !== "joined" &&
+									state !== "truth" && {
+										data_type: state === "unused" ? unusedType : state,
+									}),
 							},
 						],
 					},
@@ -2595,7 +2608,7 @@ describe("the case catalog a change reaches", () => {
 								uuid: calculate,
 								name: "Calculate result",
 								type: "followup",
-								fields: [f({ uuid: flag, id: "flag", kind: "text" })],
+								fields,
 							},
 						],
 					},
@@ -2605,12 +2618,12 @@ describe("the case catalog a change reaches", () => {
 				const writes = [
 					{ property: "weight", value: term(formField(id(WEIGHT))) },
 				];
-				if (state !== "unused")
+				if (state !== "unused" && state !== "truth")
 					writes.unshift({ property: "result", value: term(formField(count)) });
 				doc.forms[id(VISIT)].caseOperations = [
 					{ uuid: id("plan-own"), id: "patient", action: "own", writes },
 				];
-				if (state === "unused") return;
+				if (state === "unused" || state === "truth") return;
 				doc.forms[calculate].caseOperations = [
 					{
 						uuid: id("plan-record"),
@@ -2660,6 +2673,67 @@ describe("the case catalog a change reaches", () => {
 	);
 
 	it.each([
+		["date", "direct"],
+		["decimal", "direct"],
+		["text", "direct"],
+		["date", "conditional"],
+	] as const)(
+		"checks a first yes or no answer against an unused %s property on a %s save",
+		async (declared, save) => {
+			const ref = results("unused", declared);
+			const calculate = id("plan-calculate");
+			const flag = formField(id("plan-flag"));
+			const theirs = produce(results("truth"), (draft) => {
+				if (save === "direct") return;
+				const other = id("plan-other");
+				addFixtureField(draft, calculate, {
+					uuid: other,
+					id: "other_answer",
+					kind: "hidden",
+					calculate: eq(flag, literal("other")),
+				});
+				draft.forms[calculate].caseOperations = [
+					{
+						uuid: id("plan-record"),
+						id: "record_result",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{
+								property: "result",
+								value: ifExpr(
+									eq(flag, literal("check")),
+									term(formField(other)),
+									term(formField(id("plan-answered"))),
+								),
+							},
+						],
+					},
+				];
+			});
+			assertAdmittedDoc(ref);
+			assertAdmittedDoc(theirs);
+			const plan = changesOf(await planOf(ref, theirs));
+			const verdict = admitted(ref, plan.batch);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			expect(catalogOf(verdict.nextDoc, "patient")).toStrictEqual([
+				{ name: "weight", label: proseText("Weight"), data_type: "decimal" },
+				{
+					name: "result",
+					label: proseText("Visit result"),
+					...(declared !== "date" && { data_type: declared }),
+				},
+			]);
+			expect(
+				verdict.nextDoc.forms[calculate].caseOperations?.flatMap(
+					(operation) => operation.writes ?? [],
+				),
+			).toContainEqual(expect.objectContaining({ property: "result" }));
+		},
+	);
+
+	it.each([
 		["text", "decimal"],
 		["decimal", "int"],
 	] as const)(
@@ -2703,6 +2777,9 @@ describe("the case catalog a change reaches", () => {
 		["text", "int", "answer", undefined],
 		["date", "datetime", "moment", undefined],
 		["date", "datetime", "day", "date"],
+		["date", "hidden", "yes or no", undefined],
+		["decimal", "hidden", "yes or no", "decimal"],
+		["date", "hidden", "blank", "date"],
 	] as const)(
 		"checks an unused %s declaration against the first %s %s saved through the parent link",
 		async (declared, answer, save, kept) => {
@@ -2735,7 +2812,19 @@ describe("the case catalog a change reaches", () => {
 								uuid: VISIT,
 								name: "Visit",
 								type: "followup",
-								fields: [f({ uuid: DISTRICT, id: "district", kind: answer })],
+								fields: [
+									...(answer === "hidden"
+										? [f({ uuid: id("plan-flag"), id: "flag", kind: "text" })]
+										: []),
+									f({
+										uuid: DISTRICT,
+										id: "district",
+										kind: answer,
+										...(answer === "hidden" && {
+											calculate: save === "blank" ? "''" : "#form/flag = 'yes'",
+										}),
+									}),
+								],
 							},
 						],
 					},
@@ -2800,10 +2889,14 @@ describe("the case catalog a change reaches", () => {
 				inferExpressionTypes(doc)
 					.propertyTypes.get("household")
 					?.get("district"),
-			).toMatchObject({
-				type: kept ?? answer,
-				origin: { kind: kept === undefined ? "field" : "declared" },
-			});
+			).toMatchObject(
+				answer === "hidden" && kept === undefined
+					? { type: undefined, origin: undefined }
+					: {
+							type: kept ?? answer,
+							origin: { kind: kept === undefined ? "field" : "declared" },
+						},
+			);
 			if (answer === "datetime") {
 				expect(doc.appSettings.runsOnlyOn).toBe("android");
 				for (const app of [theirs, doc])

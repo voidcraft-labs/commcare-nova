@@ -1240,14 +1240,13 @@ export function* readExpressionsSteps(
 		new Map([...boundTrees()].filter(([, tree]) => !refusedTrees.has(tree)));
 	// A writer's property may now hold text. Another calculation reading
 	// that writer's Hidden Value still reads the original clock.
-	const forChecking = (bound: BlueprintDoc) => {
-		const typed = withKnownWriterTypes(
+	const forChecking = (bound: BlueprintDoc) =>
+		withKnownWriterTypes(
 			bound,
 			env.knownCaseTypes,
 			env.initialWriterDeclarations,
+			env.withSourceClocks,
 		);
-		return env.withSourceClocks?.(typed) ?? typed;
-	};
 	/** `over` holding every tree of `of` the checker admits over it: each
 	 *  tree is checked over the document written so far, and a refused one
 	 *  is left out of it and recorded in `left`, until none more is. Only a

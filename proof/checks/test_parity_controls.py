@@ -893,6 +893,38 @@ def test_opening_date_writer_reads_from_its_update_bind(monkeypatch, calculate, 
     _check_opening_date_claims(base, variant, entry, paired=paired)
 
 
+@pytest.mark.parametrize("count, paired", [
+    ("1", True), ("if(/data/visit_note = 'first', 1, 0)", True),
+    ("2", False), ("if(/data/visit_note = 'first', 1, 2)", False), ("/data/members", False), (None, False),
+])
+def test_opening_date_writer_reads_one_repeat_row(monkeypatch, count, paired):
+    """The root block stays put. Only its whole-number input moves into a repeat."""
+    base, variant, entry = _opening_date_variant(monkeypatch)
+    filename = variant["modules"][0]["forms"][1]["unique_id"] + ".xml"
+    xml = etree.fromstring(variant["_attachments"][filename].encode())
+    [data] = xml.xpath("//*[local-name()='instance']/*[local-name()='data']")
+    [model] = xml.xpath("//*[local-name()='model']")
+    [body] = xml.xpath("//*[local-name()='body']")
+    namespace = etree.QName(data).namespace
+    jr, xf = f"{{{manifest_usage.JAVAROSA}}}", f"{{{manifest_usage.XFORMS}}}"
+    rows = etree.SubElement(data, etree.QName(namespace, "rows"), {jr + "template": ""})
+    etree.SubElement(rows, etree.QName(namespace, "size"))
+    etree.SubElement(model, xf + "bind", nodeset="/data/rows/size", type="xsd:int")
+    group = etree.SubElement(body, xf + "group")
+    repeat = etree.SubElement(group, xf + "repeat", nodeset="/data/rows")
+    control = etree.SubElement(repeat, xf + "input", ref="/data/rows/size")
+    etree.SubElement(control, xf + "label").text = "Size"
+    if count is not None:
+        etree.SubElement(data, etree.QName(namespace, "nova_count_rows"))
+        etree.SubElement(model, xf + "bind", nodeset="/data/nova_count_rows", type="xsd:int", calculate=count)
+        repeat.set(jr + "count", "/data/nova_count_rows")
+        repeat.set(jr + "noAddRemove", "true()")
+    [leaf] = xml.xpath("//*[@nodeset='/data/nova_operations/opened/case/update/date_opened']")
+    leaf.set("calculate", "/data/rows/size")
+    variant["_attachments"][filename] = etree.tostring(xml, encoding="unicode")
+    _check_opening_date_claims(base, variant, entry, paired=paired)
+
+
 def _check_opening_date_claims(base, variant, entry, *, paired):
     assert entry == "forms-and-case-writes/any-other-mixed-writer-pair"
     uses, differences = parity.variant_differences(base, variant, [], [entry])

@@ -31,6 +31,8 @@ import {
 	canonDocumentSteps,
 	type WithheldRewrite,
 } from "@/lib/commcare/reader/canon";
+import { withKnownWriterTypes } from "@/lib/commcare/reader/caseManagement/catalog";
+import { knownCaseTypesOf } from "@/lib/commcare/reader/caseManagement/knownCaseTypes";
 import { unprintedSearchWording } from "@/lib/commcare/reader/search/guardSplit";
 import { rethrowWorkStop } from "@/lib/commcare/workMeter";
 import {
@@ -668,6 +670,7 @@ function narrowed(
 	// give the property apart, which is where a writer CommCare HQ changed moves its type.
 	const before = inferExpressionTypes(B);
 	const after = inferExpressionTypes(T);
+	const untyped: { caseType: string; property: CaseProperty }[] = [];
 	for (const type of after.caseTypes) {
 		for (const property of type.properties) {
 			const read = before.caseTypes
@@ -690,12 +693,11 @@ function narrowed(
 			// A first writer can change its type, but says nothing about
 			// the label, order or other annotations Nova already holds.
 			if (read === undefined) {
-				if (
-					held?.data_type === undefined ||
-					property.data_type === undefined ||
-					!after.writerOpinions.get(type.name)?.get(property.name)?.size
-				)
-					continue;
+				const writers = after.writerOpinions.get(type.name)?.get(property.name);
+				if (held?.data_type === undefined || writers === undefined) continue;
+				if (writers.size === 0 && property.data_type === undefined)
+					untyped.push({ caseType: type.name, property: held });
+				if (writers.size === 0 || property.data_type === undefined) continue;
 				// The canonical app omitted this unused property. It receives
 				// the reader's new declaration through addCaseProperty, including
 				// an omitted type where the new writers supply it by inference.
@@ -755,6 +757,30 @@ function narrowed(
 				caseType: type.name,
 				property: merged as CaseProperty,
 			});
+		}
+	}
+	// A blank and a yes or no answer both supply no type, but only the
+	// latter submits a digit. Try these declarations together with the
+	// reader's own writer checks, including conditional saves and linked
+	// destinations the reading alone can leave out of its catalog.
+	if (untyped.length > 0) {
+		const trial = UNFROZEN.produce(T, (draft) => {
+			for (const { caseType, property } of untyped) {
+				const properties = draft.caseTypes?.find(
+					(type) => type.name === caseType,
+				)?.properties;
+				if (properties === undefined) continue;
+				const current = properties.find((one) => one.name === property.name);
+				if (current) current.data_type = property.data_type;
+				else properties.push(property);
+			}
+		});
+		const checked = withKnownWriterTypes(trial, knownCaseTypesOf(D), undefined);
+		for (const { caseType, property } of untyped) {
+			const result = catalogProperty(checked, caseType, property.name);
+			if (result === undefined || result.data_type !== undefined) continue;
+			const { data_type: _oldType, ...rest } = property;
+			out.push({ kind: "setCaseProperty", caseType, property: rest });
 		}
 	}
 	return out;
