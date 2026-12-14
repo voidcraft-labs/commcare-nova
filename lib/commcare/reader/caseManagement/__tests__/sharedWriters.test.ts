@@ -17,6 +17,7 @@ import {
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import { automaticCarriedTypes } from "@/lib/domain/caseLinkOwners";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	dateCoerce,
@@ -401,6 +402,75 @@ it.each([
 	},
 );
 
+it("keeps a literal beside the shared answer in the same Save to Case block", async () => {
+	const original = visits("int", "single_select", "direct");
+	const source = { property: "visit_source", value: term(literal("clinic")) };
+	for (const type of original.caseTypes ?? [])
+		type.properties.push({
+			name: source.property,
+			label: proseText("Visit source"),
+			data_type: "text",
+		});
+	const save = original.forms[visit].caseOperations?.[1];
+	if (!save?.writes) throw new Error("Expected a Save to Case update.");
+	save.writes.push(source);
+	expect(runValidation(original, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+
+	let body = exportedBody(original);
+	const edited = actions(body);
+	edited.replacement.case_type = "doctor";
+	edited.replacement.details_module = edited.doctor;
+	for (const held of [undefined, heldAppOf(original)]) {
+		const result = readHqApp(await inputFor(body, { held }));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.defects).toEqual([]);
+		const doc = result.draft.doc;
+		const parent = Object.values(doc.forms).find(
+			({ name }) => name === "Visit",
+		);
+		const note = Object.values(doc.fields).find(({ id }) => id === "note");
+		if (!note) throw new Error("Expected the shared answer.");
+		const update = parent?.caseOperations?.find(
+			(op) => op.placement?.kind === "save-to-case",
+		);
+		expect(update).toMatchObject({
+			action: "update",
+			placement: { directSelectionId: true },
+			writes: [{ property, value: term(formField(note.uuid)) }, source],
+		});
+		expect(
+			effectiveCaseTypes(doc)
+				.find(({ name }) => name === "doctor")
+				?.properties.find(({ name }) => name === property)?.data_type,
+		).toBe("text");
+		body = exportedBody(doc);
+		expect(actions(body).replacement.case_type).toBe("doctor");
+		expectSelectedId(body, "nova_operations/again", "direct");
+
+		if (!held) continue;
+		const incompatible = produce(doc, (draft) => {
+			const origin = draft.caseTypes
+				?.find(({ name }) => name === "doctor")
+				?.properties.find(({ name }) => name === source.property);
+			if (!origin) throw new Error("Expected the doctor's visit source.");
+			origin.data_type = "date";
+		});
+		expect(
+			runValidation(incompatible, LOOKUP_CONTEXT_UNAVAILABLE),
+		).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+				location: expect.objectContaining({
+					formUuid: parent?.uuid,
+					field: update?.uuid,
+				}),
+				details: expect.objectContaining({ reason: "type-change" }),
+			}),
+		);
+	}
+});
+
 // The same answer updates the chosen patient and goes on a new doctor or
 // patient. Only the create can save its text beside the doctor's number.
 function visitsWithCreate() {
@@ -510,6 +580,124 @@ it.each(["doctor", "patient"])(
 		expect(held.replacement.case_type).toBe(choice);
 	},
 );
+
+it("checks a photo link separately from the shared day on an Advanced load", () => {
+	const doc = visits("datetime", "text");
+	doc.appSettings.runsOnlyOn = "android";
+	const photo = testUuid("visit-photo");
+	addFixtureField(doc, visit, {
+		uuid: photo,
+		id: "photo",
+		kind: "image",
+		label: proseText("Photo"),
+	});
+	for (const type of doc.caseTypes ?? [])
+		type.properties.push({
+			name: "photo_url",
+			label: proseText("Photo link"),
+			data_type: "text",
+		});
+	const own = doc.forms[visit].caseOperations?.[0];
+	if (!own) throw new Error("Expected the visit update.");
+	own.placement = { kind: "advanced", tag: "selected" };
+	own.writes = [
+		{ property, value: dateCoerce(term(formField(answer))) },
+		{
+			property: "photo_url",
+			value: term({ kind: "capture-link", field: photo }),
+		},
+	];
+	const sharedPhoto = selectingDoctor(doc);
+	expect(runValidation(sharedPhoto, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const incompatible = produce(sharedPhoto, (draft) => {
+		const link = draft.caseTypes
+			?.find(({ name }) => name === "doctor")
+			?.properties.find(({ name }) => name === "photo_url");
+		if (!link) throw new Error("Expected the doctor's photo link.");
+		link.data_type = "date";
+	});
+	expect(
+		runValidation(incompatible, LOOKUP_CONTEXT_UNAVAILABLE),
+	).toContainEqual(
+		expect.objectContaining({
+			code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+			location: expect.objectContaining({ formUuid: visit, field: own.uuid }),
+			details: expect.objectContaining({ reason: "type-change" }),
+		}),
+	);
+});
+
+it("checks a shared saved day against a third type returned by Previous on Android", () => {
+	const doc = visits("datetime", "text");
+	doc.appSettings.runsOnlyOn = "android";
+	const own = doc.forms[visit].caseOperations?.[0];
+	if (!own) throw new Error("Expected the visit update.");
+	own.placement = { kind: "advanced", tag: "selected" };
+	own.writes = [{ property, value: dateCoerce(term(formField(answer))) }];
+
+	// Admit uses the same selection tag as Visit, but has its own case change.
+	// Only returning to the form menu can pass the converted case to Visit.
+	const admit = testUuid("admit");
+	doc.caseTypes?.push({
+		name: "admitted",
+		properties: [
+			{ name: property, label: proseText("Visit note"), data_type: "int" },
+		],
+	});
+	doc.formOrder[menu].push(admit);
+	doc.forms[admit] = {
+		uuid: admit,
+		id: "admit",
+		name: "Admit",
+		type: "followup",
+		postSubmit: "app_home",
+		caseSelections: [
+			{
+				uuid: testUuid("admit-patient"),
+				name: "Patient",
+				tag: "selected",
+				caseType: "patient",
+				source: { kind: "choose", module: menu },
+			},
+		],
+		caseOperations: [
+			{ uuid: testUuid("admit-own"), id: "patient", action: "own" },
+			{
+				uuid: testUuid("admit-change"),
+				id: "admission",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				retype: "admitted",
+			},
+		],
+	};
+	addFixtureField(doc, admit, {
+		uuid: testUuid("ward"),
+		id: "ward",
+		kind: "text",
+		label: proseText("Ward"),
+	});
+
+	const home = selectingDoctor(doc);
+	expect(automaticCarriedTypes(home, visit)?.get(selection)).toEqual(
+		new Set(["patient", "doctor"]),
+	);
+	expect(runValidation(home, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const previous = produce(home, (draft) => {
+		draft.forms[admit].postSubmit = "previous";
+	});
+	expect(automaticCarriedTypes(previous, visit)?.get(selection)).toEqual(
+		new Set(["patient", "doctor", "admitted"]),
+	);
+	expect(runValidation(previous, LOOKUP_CONTEXT_UNAVAILABLE)).toMatchObject([
+		{
+			code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+			location: { formUuid: visit, field: own.uuid },
+			details: { reason: "type-change" },
+		},
+	]);
+});
 
 it("keeps a patient lookup when the earlier type change supplies its condition", async () => {
 	const source = selectingDoctor(visits("int", "single_select", "lookup"));

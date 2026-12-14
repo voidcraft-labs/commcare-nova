@@ -1703,6 +1703,10 @@ The replacement receives the Advanced load's writes and any Save to Case
 change that takes its ID directly. A typed lookup in the parent's XForm
 retains its case type filter, even when its input is that same selection.
 A miss leaves the ID blank. It supplies no writer for the replacement type.
+When Android returns to Previous with an ID from a shared entry, a direct
+answer can reach a case that entry already checks. Count each destination
+once. A third type from another form still needs the full comparison, as
+do type changes, links and files.
 When `withoutInheritedConditions` removes a producer's condition from a
 later update, its held lookup still uses the opening type. The placement
 validator counts the inherited group when it checks the block's path.
