@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { produce } from "immer";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import {
@@ -22,6 +24,7 @@ import {
 	sameCaseWriteKey,
 } from "@/lib/domain/forms";
 import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
+import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 
 /** The value a write saves, including the Hidden Values that supply it.
  * A condition on the write does not change its assignment. */
@@ -46,6 +49,16 @@ interface OpeningDayRestore {
 	readonly operation: Uuid;
 	readonly key: CaseWriteKey;
 	readonly assignment: NonNullable<ReturnType<typeof openingAssignment>>;
+}
+
+/** One digest on the browser and the authoritative save. An edit in
+ * another tab can land between the local Undo and its autosave. */
+export function openingAssignmentDigest(
+	assignment: OpeningDayRestore["assignment"],
+): string {
+	const digest = sha256.create();
+	digest.update(new TextEncoder().encode(canonicalJsonText(assignment)));
+	return bytesToHex(digest.digest());
 }
 
 /** Older saves could leave a Hidden Value reading a Text column unmarked.
@@ -153,6 +166,7 @@ export function restoreOpeningDays(
 				operation: "update-write",
 				uuid: operation,
 				key,
+				openingAssignmentDigest: openingAssignmentDigest(assignment),
 				patch: { reservedName: "lookup" },
 			},
 		});

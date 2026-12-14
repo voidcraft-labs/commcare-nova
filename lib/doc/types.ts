@@ -356,6 +356,12 @@ function caseOperationPatchSchemaFor(
 			uuid: uuidSchema,
 			key: caseWriteKeySchema,
 			patch: writePatchSchema,
+			/** Undo of an older, unmarked opening day can restore its exception
+			 * only for this exact assignment, also on a later autosave base. */
+			openingAssignmentDigest: z
+				.string()
+				.regex(/^[a-f0-9]{64}$/)
+				.optional(),
 		}),
 		z.strictObject({
 			operation: z.literal("remove-write"),

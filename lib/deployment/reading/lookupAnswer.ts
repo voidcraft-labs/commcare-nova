@@ -2,6 +2,7 @@ import { lookupTypes } from "@/lib/commcare/reader/expressions/readExpression";
 import { projectOpeningDayBindings } from "@/lib/commcare/reader/xform/afterBinding";
 import type { BlueprintDoc } from "@/lib/domain";
 import { openingDayInputs } from "@/lib/domain/caseWriteMark";
+import { lookupReadTypes } from "@/lib/domain/lookupRead";
 import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 import type { ReadingProjectData } from "./projectData";
 
@@ -37,7 +38,13 @@ export function lookupAnswerDigest(
 	);
 	if (!selected.size) return answered;
 	const before = lookupTypes({ lookup: reviewed.data.lookups.definitions });
-	const after = lookupTypes({ lookup: data.lookups.definitions });
+	// Derive the prediction from exactly the alternatives on the review,
+	// without trusting any column types in the second reader's catalog.
+	const after = new Map(before);
+	for (const { standing } of reviewed.data.gathered.tables) {
+		if (standing?.kind === "choice" && selected.has(standing.table.id))
+			after.set(standing.table.id, lookupReadTypes(standing.table));
+	}
 	let expected = reviewed.doc;
 	for (const { uuid, caseOperations } of Object.values(reviewed.doc.forms)) {
 		let readsSelection = false;

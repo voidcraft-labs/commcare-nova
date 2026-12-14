@@ -408,38 +408,73 @@ it.each([
 		replayBatch(editor, peer, current);
 		expect(toPersistableDoc(step("redo", current))).toEqual(edited);
 		replayBatch(editor, peer, current);
-		expect(toPersistableDoc(step("undo", current))).toEqual(expected);
-		replayBatch(editor, peer, current);
+		// The unused column can become Text again. The preceding clear
+		// belonged only to the Undo that saw a Date.
+		const latest = retyped ? tables("text", "3") : current;
+		restored.reservedName = "lookup";
+		expect(toPersistableDoc(step("undo", latest))).toEqual(expected);
+		replayBatch(editor, peer, latest);
 	},
 );
 
-it("undo cannot lend an old unmarked opening day to a peer's new Text calculation", () => {
-	const historical = unmarkedHiddenLookup();
-	const editor = trackedOpeningDay(historical);
-	const peer = trackedOpeningDay(historical);
-	editor.commit(editor.check([removeOpeningChange]));
-	replayBatch(editor, peer);
-	peer.commit(
-		peer.check([
-			{
-				kind: "updateField",
-				uuid: CLOSED_FIELD,
-				targetKind: "hidden",
-				patch: { calculate: term(literal("later")) },
-			},
-		]),
-	);
-	replayBatch(peer, editor);
-	const state = editor.store.getState();
-	expect(
-		runHistoryStep(state, "undo", {
-			canEdit: true,
-			lookupCommitState: { kind: "ready", lookupContext: editor.lookupContext },
-		}),
-	).toMatchObject({ kind: "refused" });
-	expect(editor.store.getState()).toBe(state);
-	expect(state.takeCommandBatches()).toEqual([]);
-});
+it.each([
+	"initial edit",
+	"gated Undo and Redo",
+	"direct Undo and Redo",
+] as const)(
+	"undo cannot lend an old unmarked opening day to a peer's new Text calculation after %s",
+	(stage) => {
+		const historical = unmarkedHiddenLookup();
+		const editor = trackedOpeningDay(historical);
+		const peer = trackedOpeningDay(historical);
+		editor.commit(editor.check([removeOpeningChange]));
+		replayBatch(editor, peer);
+		if (stage !== "initial edit") {
+			for (const action of ["undo", "redo"] as const) {
+				if (stage === "direct Undo and Redo") editor.store.getState()[action]();
+				else editor.step(action);
+				const saved = write(editor.store.getState());
+				if (action === "undo") expect(saved?.reservedName).toBe("lookup");
+				else expect(saved).toBeUndefined();
+				replayBatch(editor, peer);
+			}
+		}
+		peer.commit(
+			peer.check([
+				{
+					kind: "updateField",
+					uuid: CLOSED_FIELD,
+					targetKind: "hidden",
+					patch: { calculate: term(literal("later")) },
+				},
+			]),
+		);
+		replayBatch(peer, editor);
+		const state = editor.store.getState();
+		// The store no longer offers the conditional grant, even to a
+		// caller reading its raw commands before the gate checks them.
+		const inverse = state.undoBatch();
+		expect(inverse).toHaveLength(1);
+		const add = inverse?.[0];
+		if (
+			add?.kind !== "updateForm" ||
+			add.caseOperationChange?.operation !== "add"
+		)
+			throw new Error("Missing the restored case change.");
+		expect(add.caseOperationChange.value.writes).toEqual([write(historical)]);
+		expect(
+			runHistoryStep(state, "undo", {
+				canEdit: true,
+				lookupCommitState: {
+					kind: "ready",
+					lookupContext: editor.lookupContext,
+				},
+			}),
+		).toMatchObject({ kind: "refused" });
+		expect(editor.store.getState()).toBe(state);
+		expect(state.takeCommandBatches()).toEqual([]);
+	},
+);
 
 it.each([
 	{ answerType: "untyped", restoredColumn: "text" },

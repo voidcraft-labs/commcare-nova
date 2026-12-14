@@ -38,7 +38,7 @@ import {
 	extractLookupReferenceTargets,
 } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, orderedLocationProperties } from "@/lib/domain";
-import type { LookupTableId } from "@/lib/domain/lookupIds";
+import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
 import type { Platform } from "@/lib/domain/platforms";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
@@ -48,6 +48,7 @@ import {
 	lookupInlineCopyExcess,
 } from "@/lib/lookup/managedRules";
 import type {
+	LookupDataType,
 	LookupFixtureDataSnapshot,
 	LookupFixtureRow,
 	LookupReferencingAppSummary,
@@ -112,6 +113,9 @@ export interface ReadingLookupTable {
 	/** The answer the binding stands under: null as the read returns it, and for a tag that asks
 	 *  none. `underTableChoices` sets it. */
 	readonly choice: LookupTableChoice | null;
+	/** Shared scalar columns of a Project table the baseline already uses.
+	 * Taking an app edit keeps these types without adopting the HQ table. */
+	readonly retainedTypes?: ReadonlyMap<LookupColumnId, LookupDataType>;
 	/** The Project table the tag met, at the revisions the read saw; null where none. */
 	readonly projectTable: MetProjectTable | null;
 	/** True where CommCare HQ failed the table's rows every time it was asked:
@@ -293,6 +297,7 @@ function catalogOf(tables: readonly ReadingLookupTable[]): ReaderLookupCatalog {
 					binding,
 					name: standing.kind === "new" ? read.table.tag : standing.table.name,
 					fields: read.table.fields,
+					retainedTypes: table.retainedTypes,
 					repeatedFields: new Set(
 						Object.entries(lookupSourceFieldDetails(read.table, read.rows))
 							.filter(([, detail]) => detail.repeated)
@@ -305,6 +310,74 @@ function catalogOf(tables: readonly ReadingLookupTable[]): ReaderLookupCatalog {
 			];
 		}),
 	);
+}
+
+/**
+ * Both readings of a change use the Project types the app will keep. A
+ * same-tag table introduced by this edit still needs an answer. Match by
+ * Project table and column identity, keeping HQ's own field set, repeated
+ * values, index evidence and rows on both sides of the comparison.
+ */
+export function withRetainedLookupTypes(
+	data: ReadingProjectData,
+	reference: BlueprintDoc,
+): ReadingProjectData {
+	if (!data.gathered.tables.some((t) => t.standing?.kind === "choice"))
+		return data;
+	const retained = new Set(extractLookupReferenceTargets(reference).tableIds);
+	const tables = data.gathered.tables.map((table) => {
+		const { standing, choice } = table;
+		if (
+			standing?.kind !== "choice" ||
+			choice !== null ||
+			!retained.has(standing.table.id)
+		)
+			return table;
+		const source = data.lookups.definitions.get(standing.table.id);
+		const scalar = new Set(
+			source?.columns.filter((column) => !column.repeated).map(({ id }) => id),
+		);
+		const retainedTypes = new Map(
+			standing.table.columns
+				.filter((column) => column.dataType !== "text" && scalar.has(column.id))
+				.map(({ id, dataType }) => [id, dataType]),
+		);
+		return retainedTypes.size ? { ...table, retainedTypes } : table;
+	});
+	if (!tables.some((table) => table.retainedTypes)) return data;
+	return {
+		...data,
+		lookups: catalogOf(tables),
+		gathered: { ...data.gathered, tables },
+	};
+}
+
+/** The app checks and prints expressions against retained Project types.
+ * Row checks still need the native HQ fixture: an integer column in the
+ * Project can have the spelling "001" in HQ's all-text rows. */
+export function readingLookupDefinitions(
+	data: ReadingProjectData,
+	snapshot: LookupFixtureDataSnapshot,
+): readonly LookupTableDefinition[] {
+	const retained = new Map(
+		data.gathered.tables.flatMap(({ binding, retainedTypes }) =>
+			binding && retainedTypes
+				? [[binding.tableId, retainedTypes] as const]
+				: [],
+		),
+	);
+	if (!retained.size) return snapshot.definitions;
+	return snapshot.definitions.map((table) => {
+		const types = retained.get(table.id);
+		if (!types) return table;
+		return {
+			...table,
+			columns: table.columns.map((column) => ({
+				...column,
+				dataType: types.get(column.id) ?? column.dataType,
+			})),
+		};
+	});
 }
 
 /**
@@ -537,7 +610,8 @@ export function underTableChoices(
 			choices,
 			ids,
 		);
-		return { ...table, binding, choice: choices[tag] };
+		const { retainedTypes: _retained, ...source } = table;
+		return { ...source, binding, choice: choices[tag] };
 	});
 	return {
 		...data,

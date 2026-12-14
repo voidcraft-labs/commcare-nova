@@ -101,6 +101,7 @@ import {
 	NEW_APP_SETTINGS,
 	type PersistableDoc,
 } from "@/lib/domain/blueprint";
+import { sameCaseWriteKey } from "@/lib/domain/forms";
 
 export { rebuildFieldParent };
 
@@ -845,6 +846,56 @@ export function createBlueprintDocStore() {
 		]);
 	}
 
+	/** A conditional opening-day mark and any clear the Project required
+	 * are decisions for this Undo alone. Keep the rest of the applied batch,
+	 * including unrelated placement and write changes. A changed Redo can
+	 * reconstruct the mark inside a whole form, operation or write. */
+	function withoutConditionalOpeningMarks(
+		inverse: AdmittedMutationBatch,
+		restores: HistoryEntry["openingDays"],
+	): AdmittedMutationBatch {
+		if (!restores) return inverse;
+		const commands = structuredClone([...inverse]).filter((mutation) => {
+			if (mutation.kind !== "updateForm" && mutation.kind !== "addForm")
+				return true;
+			for (const { form, operation, key } of restores) {
+				if (mutation.kind === "addForm") {
+					if (mutation.form.uuid !== form) continue;
+					const write = mutation.form.caseOperations
+						?.find((op) => op.uuid === operation)
+						?.writes?.find((one) => sameCaseWriteKey(one, key));
+					if (write) delete write.reservedName;
+					continue;
+				}
+				if (mutation.uuid !== form) continue;
+				const change = mutation.caseOperationChange;
+				if (change?.operation === "add" && change.value.uuid === operation) {
+					const write = change.value.writes?.find((one) =>
+						sameCaseWriteKey(one, key),
+					);
+					if (write) delete write.reservedName;
+				}
+				const patch = mutation.caseOperationPatch;
+				if (patch?.uuid !== operation) continue;
+				if (
+					patch.operation === "add-write" &&
+					sameCaseWriteKey(patch.value, key)
+				)
+					delete patch.value.reservedName;
+				if (
+					patch.operation === "update-write" &&
+					sameCaseWriteKey(patch.key, key)
+				) {
+					delete patch.patch.reservedName;
+					delete patch.openingAssignmentDigest;
+					if (!Object.keys(patch.patch).length) return false;
+				}
+			}
+			return true;
+		});
+		return admitMutationBatch(commands);
+	}
+
 	/** The hold entries `batch` carries, keyed by target key. */
 	function holdEntriesOf(batch: readonly Mutation[]) {
 		return batch.flatMap((mutation) =>
@@ -1073,15 +1124,19 @@ export function createBlueprintDocStore() {
 						// The other side replays exactly what this step applied.
 						const moved: HistoryEntry = sameAsRecorded
 							? entry
-							: action === "undo"
-								? {
-										forward: inverseOfApplied(before, after, batch),
-										inverse: batch,
-									}
-								: {
-										forward: batch,
-										inverse: inverseOfApplied(before, after, batch),
-									};
+							: {
+									forward:
+										action === "undo"
+											? inverseOfApplied(before, after, batch)
+											: batch,
+									inverse: withoutConditionalOpeningMarks(
+										action === "undo"
+											? batch
+											: inverseOfApplied(before, after, batch),
+										entry.openingDays,
+									),
+									openingDays: entry.openingDays,
+								};
 						(action === "undo" ? redoStack : undoStack).push(moved);
 						syncHistoryFlags();
 						return {

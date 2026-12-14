@@ -98,7 +98,10 @@ import {
 } from "@/lib/doc/mutationSequenceAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
-import { openingAssignment } from "@/lib/doc/openingDayAssignment";
+import {
+	openingAssignment,
+	openingAssignmentDigest,
+} from "@/lib/doc/openingDayAssignment";
 import type {
 	Mutation,
 	MutationRefusal,
@@ -684,6 +687,25 @@ export function* prepareMutationCandidateSteps(
 		};
 	for (const mutation of mutations) {
 		if (mutation.kind !== "updateForm") continue;
+		const patch = mutation.caseOperationPatch;
+		if (patch?.operation === "update-write" && patch.openingAssignmentDigest) {
+			const assignment = openingAssignment(
+				nextDoc,
+				mutation.uuid,
+				patch.uuid,
+				patch.key,
+			);
+			if (
+				!assignment ||
+				openingAssignmentDigest(assignment) !== patch.openingAssignmentDigest
+			)
+				return {
+					mutations,
+					nextDoc: prevDoc,
+					results: [],
+					targetAdmissionIssue: true,
+				};
+		}
 		// An operation added whole can introduce a form's first mark without
 		// a write patch. Check it here without changing old rows' replay.
 		const added = mutation.caseOperationChange;

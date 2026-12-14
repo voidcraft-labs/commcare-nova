@@ -516,7 +516,7 @@ export function readerLookupContext(
 				id: column.id,
 				wireName: column.wireName,
 				label: column.label,
-				dataType: "text" as const,
+				dataType: table.retainedTypes?.get(column.id) ?? "text",
 			})),
 		});
 	}

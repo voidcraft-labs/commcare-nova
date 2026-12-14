@@ -164,6 +164,9 @@ export interface AcceptReadingInput {
 	 * document reads no table.
 	 */
 	readonly lookup: LookupFixtureDataSnapshot;
+	/** Rows-free column types for an HQ change that keeps a Project table.
+	 * The native source fixture above stays paired with its own row types. */
+	readonly lookupDefinitions?: LookupFixtureDataSnapshot["definitions"];
 	readonly verifiedSources?: (
 		doc: BlueprintDoc,
 	) => import("@/lib/export/boundaryFindings").ExportCarrierFindingsInput["verifiedSources"];
@@ -425,7 +428,7 @@ export function* acceptReadingSteps(
 		kind: "available",
 		projectId: input.lookup.projectId,
 		projectRevision: input.lookup.projectRevision,
-		definitions: input.lookup.definitions,
+		definitions: input.lookupDefinitions ?? input.lookup.definitions,
 	};
 
 	// An adoption keeps assigned source links where the project space already
@@ -846,7 +849,7 @@ function* fixedPointCheck(
 		source,
 		draft,
 		reader: input.reader,
-		lookupDefinitions: input.lookup.definitions,
+		lookupDefinitions: input.lookupDefinitions ?? input.lookup.definitions,
 		files: input.media.files,
 	});
 	const reRead = (

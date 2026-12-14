@@ -22,6 +22,7 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { setModuleDisplayConditionMutation } from "@/lib/doc/displayConditionMutations";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import { createBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import {
 	EMPTY_LOOKUP_REFERENCE_TARGETS,
 	extractLookupReferenceTargets,
@@ -600,6 +601,7 @@ async function openingDayApp(
 		| "historical-date"
 		| "unmarked-date"
 		| "unmarked-text",
+	action: "own" | "update" = "own",
 ) {
 	const table = await createLookupTable(
 		{ projectId: PROJECT_A, actorId: ACTOR, role: "owner" },
@@ -616,7 +618,7 @@ async function openingDayApp(
 	if (!column || !note) throw new Error("Missing the visit columns.");
 	const form = testUuid("visit-form");
 	const question = testUuid("visit-answer");
-	const operation = testUuid("visit-own");
+	const operation = testUuid("visit-opening");
 	const day = tableLookup(table.id, column.id, matchAll());
 	const answer = term(formField(question));
 	const unmarked = source === "unmarked-date" || source === "unmarked-text";
@@ -661,27 +663,43 @@ async function openingDayApp(
 		(built) => {
 			const visit = built.forms[form];
 			if (visit === undefined) throw new Error("Missing the visit form.");
-			visit.caseOperations = [
+			const writes = [
 				{
-					uuid: operation,
-					id: "patient",
-					action: "own",
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "patient"],
-					},
-					writes: [
-						{
-							property: "date_opened",
-							value: source === "historical-date" ? day : answer,
-							...(!unmarked && {
-								reservedName:
-									source === "hidden" ? ("lookup" as const) : (true as const),
-							}),
-						},
-					],
+					property: "date_opened",
+					value: source === "historical-date" ? day : answer,
+					...(!unmarked && {
+						reservedName:
+							source === "hidden" ? ("lookup" as const) : (true as const),
+					}),
 				},
 			];
+			// A follow-up needs its own case change even after a separate
+			// update of the same case has been removed.
+			visit.caseOperations =
+				action === "update"
+					? [
+							{ uuid: testUuid("visit-own"), id: "patient", action: "own" },
+							{
+								uuid: operation,
+								id: "opening",
+								action: "update",
+								caseType: "patient",
+								target: { kind: "session" },
+								writes,
+							},
+						]
+					: [
+							{
+								uuid: operation,
+								id: "patient",
+								action: "own",
+								placement: {
+									kind: "save-to-case",
+									path: ["nova_operations", "patient"],
+								},
+								writes,
+							},
+						];
 		},
 	);
 	const appId = await h.seedAppWithBlueprint(doc, {
@@ -710,7 +728,7 @@ async function openingDayApp(
 				},
 			},
 		]);
-	return { appId, base, context, form, question, day, answer, edit };
+	return { appId, base, context, form, question, operation, day, answer, edit };
 }
 
 it.each([
@@ -803,6 +821,99 @@ it.each(["date", "text"] as const)(
 		expect(folded).toEqual(head?.blueprint);
 	},
 );
+
+it.each([
+	["accepts Undo with the original Hidden Value calculation", false],
+	["refuses queued Undo after a peer changes the Hidden Value", true],
+] as const)("opening day autosave %s", async (_scenario, peerEdit) => {
+	const { appId, base, context, form, question, operation, answer } =
+		await openingDayApp("unmarked-text", "update");
+	const store = createBlueprintDocStore();
+	store.getState().load(base.blueprint);
+	store.getState().startTracking();
+	const access = {
+		canEdit: true,
+		lookupCommitState: { kind: "ready" as const, lookupContext: context },
+	};
+	const commands = createBlueprintMutations(store, {
+		...access,
+		authoringLanguage: null,
+	}).inline;
+	const autosave = {
+		appId,
+		expectedProjectId: PROJECT_A,
+		actorUserId: ACTOR,
+		kind: "autosave" as const,
+	};
+	const queuedSave = () => {
+		const batches = store.getState().takeCommandBatches();
+		expect(batches).toHaveLength(1);
+		return {
+			...autosave,
+			batchId: crypto.randomUUID(),
+			mutations: admitMutationBatch(JSON.parse(JSON.stringify(batches[0]))),
+		};
+	};
+	const removal = commands.commitMany([
+		{
+			kind: "updateForm",
+			uuid: form,
+			patch: {},
+			caseOperationChange: { operation: "remove", uuid: operation },
+		},
+	]);
+	expect(removal.ok).toBe(true);
+	await commitGuardedBatchOpaque(queuedSave());
+	expect(runHistoryStep(store.getState(), "undo", access)).toMatchObject({
+		kind: "applied",
+	});
+	const undo = queuedSave();
+	const restored = [
+		{ property: "date_opened", value: answer, reservedName: "lookup" },
+	];
+	const opening = (doc: typeof base.blueprint) =>
+		doc.forms[form]?.caseOperations?.find((op) => op.uuid === operation);
+	expect(opening(store.getState())?.writes).toEqual(restored);
+	if (!peerEdit) {
+		const saved = await commitGuardedBatchOpaque(undo);
+		const head = await loadApp(appId);
+		if (!head) throw new Error("Missing the restored opening day.");
+		expect(opening(head.blueprint)?.writes).toEqual(restored);
+		expect(await foldOpeningDays(appId, base, context, saved.seq)).toEqual(
+			head.blueprint,
+		);
+		return;
+	}
+
+	// The tab already queued Undo. Only the server sees this new answer.
+	const peer = "visit-editor";
+	await h.seedProjectMember(peer, PROJECT_A, "editor");
+	const calculate = term(literal("later"));
+	const changed = await commitGuardedBatch({
+		...autosave,
+		actorUserId: peer,
+		batchId: crypto.randomUUID(),
+		mutations: [
+			{
+				kind: "updateField",
+				uuid: question,
+				targetKind: "hidden",
+				patch: { calculate },
+			},
+		],
+	});
+	await expect(commitGuardedBatchOpaque(undo)).rejects.toThrow(
+		BlueprintCommitRejectedError,
+	);
+	const head = await loadApp(appId);
+	if (!head) throw new Error("Missing the peer's edit.");
+	expect(head.mutation_seq).toBe(changed.seq);
+	expect(opening(head.blueprint)).toBeUndefined();
+	expect(head.blueprint.fields[question]).toMatchObject({ calculate });
+	expect(await foldOpeningDays(appId, base, context, changed.seq)).toEqual(
+		head.blueprint,
+	);
+});
 
 it("folds a restored Date without its obsolete mark and a redone Time with its needed mark", async () => {
 	const {
