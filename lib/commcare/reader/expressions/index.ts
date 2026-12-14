@@ -91,6 +91,7 @@ import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
 import { instanceSourcesAfterScan } from "../../xpath/instanceSources";
 import {
 	declareScannedParent,
+	type InitialWriterDeclarations,
 	noteProperty,
 	withKnownWriterTypes,
 } from "../caseManagement/catalog";
@@ -191,8 +192,8 @@ export interface ExpressionReadEnv {
 	/** `ReaderInput.held.caseTypes`: the type the document Nova holds declares for each
 	 *  property step 1 declares (`noteProperty`). */
 	readonly knownCaseTypes?: ReaderKnownCaseTypes;
-	/** Properties provisionally typed by a Hidden Value's date-and-time bind. */
-	readonly hiddenClockHints?: ReadonlySet<string>;
+	/** Case Management facts before provisional types from Search and lists. */
+	readonly initialWriterDeclarations?: InitialWriterDeclarations;
 	/** The properties the search stage typed `date` only for a date range field over them
 	 *  (`search/dateRangeGuesses.ts`), by `guessKey`, which a record slot's comparison types
 	 *  as it compares them. */
@@ -1261,7 +1262,7 @@ export function* readExpressionsSteps(
 					? withKnownWriterTypes(
 							bound,
 							env.knownCaseTypes,
-							env.hiddenClockHints,
+							env.initialWriterDeclarations,
 						)
 					: bound;
 			let more = false;
@@ -1592,7 +1593,7 @@ export function* readExpressionsSteps(
 	const checked = withKnownWriterTypes(
 		written(base, pending, sites, new Map([...boundTrees(), ...leveled])),
 		env.knownCaseTypes,
-		env.hiddenClockHints,
+		env.initialWriterDeclarations,
 	);
 
 	yield;

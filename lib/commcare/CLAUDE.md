@@ -1703,7 +1703,8 @@ the instant formatter or gives its source an automatic date and time bind.
 
 When Basic Case Management saves a Whole Number question directly to
 the selected case's name, owner, external ID or location ID, the action
-names the question itself. The field keeps its applicable text guard.
+names the question itself. A Whole Number already fits the length limit
+and cannot contain spaces, so this use adds no text check.
 Passing through a trimmed sibling would change the comparison used by
 Save only if edited, even when the digits themselves stayed the same.
 

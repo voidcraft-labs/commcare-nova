@@ -385,6 +385,43 @@ describe("Hidden Value writer opinions", () => {
 		expect(validate(built)).toEqual([]);
 	});
 
+	it("keeps text search for a yes or no starting answer copied under an integer bind", () => {
+		const built = doc({
+			properties: [{ name: "confirmed", label: "Confirmed" }],
+			register: [
+				hidden("started", { default_value: "true()" }),
+				{
+					...hidden("copy", { calculate: "#form/started" }, "confirmed"),
+					answerType: "int",
+				},
+				{
+					...hidden("as_choice", { calculate: "#form/started" }, "choice"),
+					answerType: "single_select",
+				},
+			],
+		});
+		const config = built.modules[built.moduleOrder[0]].caseListConfig;
+		if (!config) throw new Error("Missing case list");
+		config.searchInputs = [
+			simpleSearchInputDef(
+				uuid("prefix"),
+				"prefix",
+				"Confirmed",
+				"text",
+				"confirmed",
+				{
+					mode: { kind: "starts-with" },
+				},
+			),
+		];
+		expect(inferExpressionTypes(built).hiddenHeld.get(uuid("copy"))).toBe(
+			"string",
+		);
+		expect(propertyType(built, "confirmed")).toBeUndefined();
+		expect(propertyType(built, "choice")).toBe("single_select");
+		expect(validate(built)).toEqual([]);
+	});
+
 	it.each(["today()", "format-date(today(), '%Y-%m-%d')"])(
 		"keeps an unmarked opening day from %s while reading the case's opening instant",
 		(calculate) => {
@@ -1160,6 +1197,57 @@ describe("clock loss", () => {
 							},
 						],
 			);
+		},
+	);
+
+	it.each(["before", "after"] as const)(
+		"checks a default captured %s a second starting assignment",
+		(order) => {
+			const captured = hidden(
+				"captured",
+				{ default_value: "#form/latched" },
+				"count",
+			);
+			const latched = hidden(
+				"latched",
+				{ default_value: "#form/relay" },
+				"saved",
+			);
+			const built = doc({
+				register: [
+					f({
+						kind: "hidden",
+						id: "stage",
+						default_value: "'blue'",
+						calculate: "7",
+					}),
+					hidden("relay", { calculate: "#form/stage" }),
+					...(order === "before" ? [captured, latched] : [latched, captured]),
+				],
+				properties: [
+					{ name: "count", label: "Count", data_type: "int" },
+					{ name: "saved", label: "Saved", data_type: "text" },
+				],
+			});
+			const { submittedOutputs } = inferExpressionTypes(built);
+			// The second setvalue retains the temporary text for its own
+			// case write. Only a subsequent default can read it.
+			expect(
+				submittedOutputs.get(uuid("latched"))?.map(({ type }) => type),
+			).toContain("text");
+			if (order === "before") {
+				expect(
+					submittedOutputs.get(uuid("captured"))?.every(({ blank }) => blank),
+				).toBe(true);
+				expect(hiddenWriterVerdicts(built)).toEqual([]);
+			} else {
+				expect(hiddenWriterVerdicts(built)).toMatchObject([
+					{
+						writer: { field: uuid("captured") },
+						findings: [{ reason: "type", path: [], type: "text" }],
+					},
+				]);
+			}
 		},
 	);
 

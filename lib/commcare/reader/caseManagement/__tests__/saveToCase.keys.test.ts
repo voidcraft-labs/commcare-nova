@@ -655,8 +655,11 @@ it("keeps a current() day from a calculated Hidden Value", async () => {
 	const answer = term({ kind: "field", uuid: NOTE, spelling: "current" });
 	const source = produce(mixedClockSave("visit_mark", "current"), (draft) => {
 		const clock = draft.fields[NOTE];
-		const write = draft.forms[FORM].caseOperations?.[0]?.writes?.[0];
-		if (clock.kind !== "hidden" || !write) throw new Error("Missing clock.");
+		if (clock.kind !== "hidden") throw new Error("Missing hidden clock.");
+		const write = draft.forms[FORM].caseOperations
+			?.find((operation) => operation.action === "create")
+			?.writes?.find((row) => row.property === "visit_mark");
+		if (!write) throw new Error("Missing visit_mark write on the new case.");
 		clock.calculate = now();
 		delete write.untypedAnswer;
 		write.value = dateCoerce(answer);

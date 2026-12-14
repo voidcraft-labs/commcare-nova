@@ -641,21 +641,21 @@ function mixedDays(
  * declarations made for binding expressions. The authored catalog omits
  * some real writers, including updates through a link alone. Resolve the
  * complete set of destinations from the bound operations instead. */
+export interface InitialWriterDeclarations {
+	readonly fixed: ReadonlySet<string>;
+	readonly contradicted: ReadonlySet<string>;
+	readonly clocks: ReadonlySet<string>;
+}
+
 const INITIAL_DECLARATIONS = new WeakMap<
 	ReadContext,
-	{
-		readonly fixed: ReadonlySet<string>;
-		readonly contradicted: ReadonlySet<string>;
-		readonly clocks: ReadonlySet<string>;
-		readonly clockHints: ReadonlySet<string>;
-	}
+	InitialWriterDeclarations
 >();
 
-/** Only properties typed provisionally by a Hidden Value's source bind. */
-export function hiddenClockHints(
+export function initialWriterDeclarations(
 	ctx: ReadContext,
-): ReadonlySet<string> | undefined {
-	return INITIAL_DECLARATIONS.get(ctx)?.clockHints;
+): InitialWriterDeclarations | undefined {
+	return INITIAL_DECLARATIONS.get(ctx);
 }
 
 /** A Hidden Value's date-and-time bind can come from its destination or
@@ -664,8 +664,7 @@ export function hiddenClockHints(
 function declareHiddenDateTimes(
 	draft: Draft<Catalog>,
 	writes: readonly CatalogWrite[],
-): ReadonlySet<string> {
-	const hints = new Set<string>();
+): void {
 	for (const one of writes) {
 		if (one.dateTime !== true || one.day === true) continue;
 		if (
@@ -679,9 +678,7 @@ function declareHiddenDateTimes(
 			?.properties.find((candidate) => candidate.name === one.property);
 		if (property === undefined || property.data_type !== undefined) continue;
 		property.data_type = "datetime";
-		hints.add(JSON.stringify([one.caseType, one.property]));
 	}
-	return hints;
 }
 
 type DeclarationPredicate = (
@@ -755,15 +752,14 @@ function withoutWriterTypedHints(
 	return without(doc);
 }
 
-/** Retyping can supply missing inputs of a calculation. Reconsider the
- * remaining hints with those inputs, then propagate newly discovered
- * writer types along the same type changes. Every retry removes a hint. */
-export function settleWriterDeclarations(
-	ctx: ReadContext,
+/** A calculated destination may be unknown when a Search field, sort
+ * or clock bind first types its property. Judge assignments and settle
+ * the final catalog with the same evidence from the bound writers. */
+function writerDeclarationTrial(
 	doc: BlueprintDoc,
-): BlueprintDoc {
-	const initial = INITIAL_DECLARATIONS.get(ctx);
-	const held = ctx.input.held?.caseTypes;
+	held: ReaderKnownCaseTypes | undefined,
+	initial: InitialWriterDeclarations | undefined,
+) {
 	const temporary: DeclarationPredicate = (caseType, property, type) => {
 		const key = JSON.stringify([caseType, property]);
 		return (
@@ -782,6 +778,25 @@ export function settleWriterDeclarations(
 		]),
 		withdrawn: new Set(),
 	};
+	const eligible: DeclarationPredicate = (caseType, property, type) =>
+		held?.declaredTypeOf(caseType, property) === type ||
+		temporary(caseType, property, type);
+	return { temporary, eligible, settlement };
+}
+
+/** Retyping can supply missing inputs of a calculation. Reconsider the
+ * remaining hints with those inputs, then propagate newly discovered
+ * writer types along the same type changes. Every retry removes a hint. */
+export function settleWriterDeclarations(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+): BlueprintDoc {
+	const initial = initialWriterDeclarations(ctx);
+	const { temporary, eligible, settlement } = writerDeclarationTrial(
+		doc,
+		ctx.input.held?.caseTypes,
+		initial,
+	);
 	// Only an independently typed writer can supersede the clock bind.
 	// Keep it in place while projecting the earlier case's properties.
 	const provisional: DeclarationPredicate = (caseType, property, type) =>
@@ -802,9 +817,7 @@ export function settleWriterDeclarations(
 		const next = reconcileKnownWriterTypes(
 			source,
 			carried,
-			(caseType, property, type) =>
-				held?.declaredTypeOf(caseType, property) === type ||
-				temporary(caseType, property, type),
+			eligible,
 			settlement,
 		);
 		if (next === source) return carried;
@@ -812,29 +825,22 @@ export function settleWriterDeclarations(
 	}
 }
 
-/** A previous publish or a Hidden Value's clock bind can supply a property
- * type before the calculations bind. Check all their results before rejecting
- * an assignment against that hint. This trial is only for judging expressions.
- * The final catalog also has to settle type changes and temporary declarations. */
+/** Before rejecting an assignment against a provisional type or a previous
+ * publish, try the bound writers together. Only conflicting destinations
+ * change here. The final catalog also settles type changes and copies. */
 export function withKnownWriterTypes(
 	doc: BlueprintDoc,
 	known: ReaderKnownCaseTypes | undefined,
-	clockHints: ReadonlySet<string> | undefined,
+	initial: InitialWriterDeclarations | undefined,
 ): BlueprintDoc {
-	if (!known && !clockHints?.size) return doc;
-	const settlement: WriterSettlement = {
-		protectedTypes: clockHints ?? new Set(),
-		withdrawn: new Set(),
-	};
+	if (!known && !initial) return doc;
+	const { eligible, settlement } = writerDeclarationTrial(doc, known, initial);
 	let source = doc;
 	for (;;) {
 		const next = reconcileKnownWriterTypes(
 			source,
 			source,
-			(caseType, property, type) =>
-				known?.declaredTypeOf(caseType, property) === type ||
-				(type === "datetime" &&
-					clockHints?.has(JSON.stringify([caseType, property])) === true),
+			eligible,
 			settlement,
 		);
 		if (next === source) return source;
@@ -1630,9 +1636,9 @@ function finishCaseCatalog(
 				.filter((one) => one.dateTime)
 				.map(({ caseType, property }) => JSON.stringify([caseType, property])),
 		);
+		INITIAL_DECLARATIONS.set(ctx, { fixed, contradicted, clocks });
 		declareToldTypes(draft, told, contradicted);
-		const clockHints = declareHiddenDateTimes(draft, writes);
-		INITIAL_DECLARATIONS.set(ctx, { fixed, contradicted, clocks, clockHints });
+		declareHiddenDateTimes(draft, writes);
 	});
 	DAY_PROPERTIES.set(
 		ctx,

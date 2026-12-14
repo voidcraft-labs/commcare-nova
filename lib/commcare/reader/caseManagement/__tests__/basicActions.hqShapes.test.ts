@@ -12,7 +12,10 @@ import {
 	NEW_APP_SETTINGS,
 	plainColumn,
 } from "@/lib/domain";
-import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
+import {
+	caseCreateNameFields,
+	caseScalarTextGuards,
+} from "@/lib/domain/caseScalarTextGuard";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { arith, formField, literal, term } from "@/lib/domain/expression";
 import {
@@ -308,6 +311,10 @@ describe("Basic follow-up answer writers", () => {
 					const form = doc.forms[forms[index]];
 					const field = doc.fields[doc.fieldOrder[form.uuid][0]];
 					expect(field).toMatchObject({ id: `code_${kind}`, kind });
+					if (key === "name" || key === "external_id")
+						expect(caseScalarTextGuards(doc, form.uuid).has(field.uuid)).toBe(
+							kind === "text",
+						);
 					if (kind === "int") {
 						const plan = planFormCaseWire(doc, form.uuid);
 						if (plan.kind !== "basic") throw new Error("Expected a basic form");

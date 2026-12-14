@@ -6,8 +6,8 @@
 // processor keeps the submitted text and caps it at 255 Unicode code points.
 // Nova writes Core's trimmed value into the form submission and requires a
 // nonblank case name. A visible question carries the check so the worker
-// sees the refusal there. An action reads the trimmed sibling unless
-// a Basic update must compare a Whole Number answer directly. The emitter
+// sees the refusal there. A Basic update reading a Whole Number directly
+// needs neither trimming nor a length or whitespace check. The emitter
 // and Preview's form engine both read this one derivation.
 
 import type { BlueprintDoc } from "./blueprint";
@@ -291,12 +291,10 @@ function deriveFormCaseScalarText(
 				continue;
 			}
 			if (!isCaseScalarTextProperty(view.property)) continue;
-			// An integer has no boundary whitespace. Converting it to text
-			// would also change HQ's Save only if edited comparison.
-			if (
-				!view.integerText &&
-				(readingSibling?.has(view.operationUuid) ?? true)
-			)
+			// A Whole Number fits the length limit and cannot have boundary
+			// whitespace. HQ compares this answer numerically before saving.
+			if (view.integerText) continue;
+			if (readingSibling?.has(view.operationUuid) ?? true)
 				siblings.add(fieldUuid);
 			if (view.property === "case_name") {
 				guards.set(fieldUuid, "reject");

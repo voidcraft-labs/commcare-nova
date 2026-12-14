@@ -34,7 +34,7 @@ import { heldXmlParse } from "../../xmlParse";
 import type { ClaimSite } from "../accounting";
 import { applicationReading, readApplicationLocation } from "../appShell";
 import { numericSortColumns } from "../caseList/details";
-import { hiddenClockHints } from "../caseManagement/catalog";
+import { initialWriterDeclarations } from "../caseManagement/catalog";
 import type { DraftForm, DraftModule, ReadContext } from "../context";
 import { readerDefect } from "../defects";
 import type { ExpressionReadEnv, GeneratedValue } from "../expressions";
@@ -1334,7 +1334,7 @@ export function expressionEnvOf(ctx: ReadContext): ExpressionReadEnv {
 		operationIdPaths,
 		recordDialect: ctx.input.recordDialect,
 		entryFactsRefused: new Set(ctx.facts.entryFactsRefused),
-		hiddenClockHints: hiddenClockHints(ctx),
+		initialWriterDeclarations: initialWriterDeclarations(ctx),
 		dateRangeGuesses: dateRangeGuesses(ctx),
 		numericSortColumns: numericSortColumns(ctx),
 		formPlaces,

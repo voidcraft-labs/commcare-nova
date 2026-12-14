@@ -1198,6 +1198,20 @@ function emittedHiddenBind(
  * facets have fixed storage. Only a property writer can depend on a
  * catalog type that case management still has to settle. */
 export function settleIntermediateClocks(ctx: ReadContext): void {
+	settleClocks(ctx, "intermediate");
+}
+
+/** Once the writers agree on storage, a Hidden Value saving an instant
+ * to a text property needs its own clock bind. Restore it before comparing
+ * the action's question path or the block's calculation with the source. */
+export function settleWriterClocks(ctx: ReadContext): void {
+	settleClocks(ctx, "writer");
+}
+
+function settleClocks(
+	ctx: ReadContext,
+	stage: "intermediate" | "writer",
+): void {
 	const doc = ctx.doc;
 	if (doc === undefined) return;
 	const xforms: ReadXForm[] = [];
@@ -1205,7 +1219,7 @@ export function settleIntermediateClocks(ctx: ReadContext): void {
 		for (const form of module.forms)
 			if (form.xform !== null && doc.forms[form.uuid] !== undefined)
 				xforms.push(form.xform);
-	settleHiddenAnswerTypes(ctx, xforms, doc, "intermediate-clocks");
+	settleHiddenAnswerTypes(ctx, xforms, doc, stage);
 }
 
 /** A Hidden Value whose source binds the text or date-and-time class, which
@@ -1218,7 +1232,7 @@ function settleHiddenAnswerTypes(
 	ctx: ReadContext,
 	xforms: readonly ReadXForm[],
 	doc: BlueprintDoc,
-	stage: "intermediate-clocks" | "all",
+	stage: "intermediate" | "writer" | "all",
 ): void {
 	const chosen = new Map<Uuid, "text" | "datetime">();
 	for (const xform of xforms)
@@ -1227,21 +1241,20 @@ function settleHiddenAnswerTypes(
 				continue;
 			const source = hiddenAnswerTypeOf(xform.binds.get(field.node)?.type);
 			if (source !== "text" && source !== "datetime") continue;
-			if (stage === "intermediate-clocks" && source !== "datetime") continue;
+			if (stage !== "all" && source !== "datetime") continue;
 			const stored = doc.fields[field.uuid];
 			if (stored?.kind !== "hidden" || stored.answerType !== undefined)
 				continue;
 			const writes = fieldCaseWriteViews(doc, field.uuid);
-			if (
-				stage === "intermediate-clocks" &&
-				writes.some(
+			if (stage !== "all") {
+				const writesProperty = writes.some(
 					(write) =>
 						write.slot === "write" &&
 						!write.fromLinkedRecord &&
 						!write.savedMetadata,
-				)
-			)
-				continue;
+				);
+				if (writesProperty !== (stage === "writer")) continue;
+			}
 			if (hiddenAnswerTypeOf(emittedHiddenBind(doc, stored, writes)) !== source)
 				chosen.set(field.uuid, source);
 		}

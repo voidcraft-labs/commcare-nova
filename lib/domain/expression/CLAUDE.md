@@ -212,15 +212,18 @@ the ISO day format and blanks. A calculated yes or no still acts as a
 condition in the form. Core submits its value as `1` or `0`, which a
 number or text can hold. Those digits alone leave an undeclared property
 untyped, including when a copy or operation saves them. Even a calculated
-copy with an integer bind still holds a Boolean in Core. A separate
+copy with an integer bind preserves the Boolean or its starting answer's
+text digit in Core. A choice bind can cast the text to a choice. A separate
 writer or declaration can supply a numeric type.
 Direct copies carry the results of calculations and starting answers
 through the receiving answer's cast, including an automatic date and
 time bind. A later starting answer can capture an earlier field's
 starting answer before the calculation settles. The assignment immediately
 triggers dependent calculations. A later starting answer can see their
-values too. Keep those results separate from the settled calculation a
-case write reads. For each distinct result, only an earlier starting
+values too. When a starting answer captures one, it keeps the result for
+its own case write, and other defaults can read it only after that
+assignment. Keep temporary results separate from the settled calculation
+a case write reads. For each distinct result, only an earlier starting
 event can reach additional defaults. Repeated references and cycles
 cannot make the same event precede itself. A field with no source
 stays blank. A nonblank result of unknown type cannot certify text as an

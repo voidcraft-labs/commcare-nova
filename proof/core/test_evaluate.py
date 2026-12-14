@@ -552,6 +552,52 @@ def test_a_later_load_time_value_reads_a_default_its_calculate_replaces(core_run
     assert [value["value"] for value in result["values"]] == ["C", "D"]
 
 
+@pytest.mark.parametrize(
+    ("assignments", "expected"),
+    [
+        (("captured", "stage"), ""),
+        (("stage", "captured"), "blue"),
+        (("stage", "captured", "relay"), "blue"),
+        (("stage", "relay", "captured"), "7"),
+    ],
+)
+def test_starting_answer_captures_the_relay_at_its_own_assignment(core_runner, assignments, expected):
+    """Setting stage triggers the relay before the next ready action. The relay's own starting
+    answer can overwrite that temporary result. Looking only at its final 7 would miss a form
+    that cannot open when a case property's integer bind receives the temporary text."""
+    starts = {"stage": "'blue'", "relay": "7", "captured": "current()/../relay"}
+    actions = "".join(
+        f'<setvalue event="xforms-ready" ref="/data/{name}" value="{starts[name]}"/>' for name in assignments
+    )
+
+    def open_form(bind):
+        form = (
+            '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml"'
+            ' xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
+            "<h:head><h:title>Opening values</h:title><model>"
+            '<instance><data xmlns="http://example.org/opening"><stage/><relay/><captured/></data></instance>'
+            '<bind nodeset="/data/stage" type="xsd:string" calculate="7"/>'
+            '<bind nodeset="/data/relay" type="xsd:string" calculate="/data/stage"/>'
+            f'<bind nodeset="/data/captured" type="xsd:{bind}"/>'
+            f"{actions}</model></h:head><h:body/></h:html>"
+        ).encode()
+        result = core_runner.evaluate(
+            restoreBase64=restore64(),
+            formBase64=base64.b64encode(form).decode(),
+            expressions=["string(/data/stage)", "string(/data/relay)", "string(/data/captured)"],
+        )
+        return [value["value"] for value in result["values"]]
+
+    assert open_form("string") == ["7", "7", expected]
+    if expected == "blue":
+        with pytest.raises(CoreRunnerError) as raised:
+            open_form("int")
+        message = raised.value.detail["message"]
+        assert "captured" in message and "Invalid cast of data [blue] to type Integer" in message
+    else:
+        assert open_form("int") == ["7", "7", expected]
+
+
 SEVERAL_FORM = (
     '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml">'
     "<h:head><h:title>Chosen</h:title><model>"

@@ -1625,14 +1625,18 @@ describe("case property types learned after calculations bind", () => {
 		},
 	);
 
+	// Neither destination is available until the case type expressions bind.
+	// At that point a date-range prompt or sort has already suggested a date.
 	it.each([
-		["create", false],
-		["create", true],
-		["retype", false],
-		["retype", true],
+		["create", "plain list"],
+		["create", "date-range Search"],
+		["create", "date sort"],
+		["retype", "plain list"],
+		["retype", "date-range Search"],
 	] as const)(
-		"keeps calculated case writes together when a %s chooses the type (date-range Search %s)",
-		async (change, search) => {
+		"keeps calculated case writes together when a %s chooses the type (%s)",
+		async (change, use) => {
+			const search = use === "date-range Search";
 			const forms = [testUuid("save-day"), testUuid("save-note")];
 			const values = [
 				today(),
@@ -1651,7 +1655,9 @@ describe("case property types learned after calculations bind", () => {
 							...(search && { caseSearchConfig: {} }),
 							caseListConfig: {
 								...caseListConfigOf([
-									plainColumn(testUuid("due-column"), "due", "Due"),
+									plainColumn(testUuid("due-column"), "due", "Due", {
+										...(use === "date sort" && { sort: columnSort("asc", 0) }),
+									}),
 								]),
 								searchInputs: search ? [dueSearch] : [],
 							},
@@ -1713,7 +1719,14 @@ describe("case property types learned after calculations bind", () => {
 				},
 			);
 			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-			const first = readHqApp(await inputFor(exportedBody(doc)));
+			const body = exportedBody(doc);
+			if (use === "date sort") {
+				const [menu] = body.modules as {
+					case_details: { short: { sort_elements: { type: string }[] } };
+				}[];
+				menu.case_details.short.sort_elements[0].type = "date";
+			}
+			const first = readHqApp(await inputFor(body));
 			if (first.kind !== "read")
 				throw new Error(JSON.stringify(first.findings));
 			expect(first.defects).toEqual([]);
@@ -1723,13 +1736,28 @@ describe("case property types learned after calculations bind", () => {
 					propertiesOf(read, type)?.find(({ name }) => name === "due")
 						?.data_type,
 				).toBe("text");
+			for (const [index, uuid] of read.formOrder[read.moduleOrder[0]].entries())
+				expect(read.forms[uuid].caseOperations).toContainEqual(
+					expect.objectContaining({
+						...(index === 1 && change === "retype"
+							? { retypeExpression: expect.objectContaining({ kind: "if" }) }
+							: { typeExpression: expect.objectContaining({ kind: "if" }) }),
+						writes: [{ property: "due", value: values[index] }],
+					}),
+				);
 			if (search)
 				expect(
 					read.modules[read.moduleOrder[0]].caseListConfig?.searchInputs,
 				).toMatchObject([
 					{ property: "due", type: "date-range", matching: "project-space" },
 				]);
-			const back = readHqApp(await readBackInput(read, servedExport(read)));
+			const published = servedExport(read);
+			if (use === "date sort")
+				expect(published.body.modules).toMatchObject([
+					{ case_details: { short: { sort_elements: [{ type: "plain" }] } } },
+					expect.anything(),
+				]);
+			const back = readHqApp(await readBackInput(read, published));
 			if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
 			expect(back.defects).toEqual([]);
 			expect(

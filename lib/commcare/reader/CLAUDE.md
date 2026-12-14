@@ -515,6 +515,10 @@ Questions can also read a Save to Case create's physical ID path directly, by an
 relative path or from `current()`. Such a read binds to the operation's `form-case-effect`
 node with facet `case-id` and keeps its original spelling. The checker types that node as text.
 
+In a saved Save to Case property calculation, a path from `current()` to
+a question keeps its origin at the update bind. Answers in the same or
+an enclosing repeat still use the default path for that row.
+
 Within a Save to Case bind, an expression can also reach another generated value or
 an answer by climbing from the bind's own node. `readExpression.ts::operationPlaceReads`
 supplies that node's path. The XPath binder keeps the relative spelling and resolves

@@ -860,15 +860,24 @@ function submittedOutputs(
 		{ field: Source; path: CheckPath; clockLost: boolean; unknown: boolean }[]
 	>();
 	const choices = new Map<Source, "single_select" | "multi_select">();
-	const pending: [Source, SubmittedOutput, number | undefined][] = [];
+	// A starting answer can be both final for submission and unavailable
+	// to earlier defaults. A calculation it triggers keeps both facts.
+	type Assignment = { readonly at: number; readonly temporary: boolean };
+	const pending: [Source, SubmittedOutput, Assignment | undefined][] = [];
 	const seen = new Map<Source, Map<string, number>>();
-	const add = (field: Source, result: SubmittedOutput, trigger?: number) => {
-		// SetValueAction triggers dependent calculations immediately.
-		// A value seen during that cascade can reach later starting
-		// answers, but isn't itself a final result of those calculations.
-		const after = typeof field === "string" ? trigger : field.startsAt;
-		if (after === undefined) {
-			if (typeof field !== "string") return;
+	const add = (
+		field: Source,
+		result: SubmittedOutput,
+		trigger?: Assignment,
+	) => {
+		// Every setvalue starts a new cascade, even when it captures an
+		// earlier cascade's temporary result. Only a field with its own
+		// calculation will replace its starting answer on recalculation.
+		const at = nodes.get(field)?.startsAt;
+		if (typeof field !== "string" && at === undefined) return;
+		const event =
+			at === undefined ? trigger : { at, temporary: typeof field !== "string" };
+		if (typeof field === "string" && !event?.temporary) {
 			const values = results.get(field) ?? [];
 			values.push(result);
 			results.set(field, values);
@@ -883,15 +892,15 @@ function submittedOutputs(
 			result.held,
 			result.truthDigit,
 			result.choice,
-			after !== undefined,
+			event?.temporary === true,
 		]);
 		// The earliest occurrence reaches every default a later copy
 		// could reach. A cycle with the same starting event adds nothing.
 		const prior = known.get(key);
-		if (prior !== undefined && prior <= (after ?? -1)) return;
-		known.set(key, after ?? -1);
+		if (prior !== undefined && prior <= (event?.at ?? -1)) return;
+		known.set(key, event?.at ?? -1);
 		seen.set(field, known);
-		pending.push([field, result, after]);
+		pending.push([field, result, event]);
 	};
 	for (const [field, analysis] of nodes) {
 		for (const { copy, path, clockLost, type } of analysis.outputs) {
@@ -940,7 +949,7 @@ function submittedOutputs(
 	let cursor = 0;
 	function propagate() {
 		while (cursor < pending.length) {
-			const [source, result, after] = pending[cursor++];
+			const [source, result, event] = pending[cursor++];
 			for (const { field, path, clockLost, unknown } of copies.get(source) ??
 				[]) {
 				const target = nodes.get(field);
@@ -948,11 +957,28 @@ function submittedOutputs(
 				const starting = target?.source === "default_value";
 				if (
 					starting &&
-					after !== undefined &&
-					(target.startsAt === undefined || target.startsAt <= after)
-				)
+					event &&
+					(target.startsAt === undefined || target.startsAt <= event.at)
+				) {
+					// An answer first assigned later is still blank here.
+					if (!event.temporary)
+						add(field, {
+							path,
+							type: undefined,
+							held: target.startingHeld,
+							blank: true,
+							isoDateText: false,
+							clockLost: false,
+						});
 					continue;
-				const startingType = bind === "text" ? "text" : result.type;
+				}
+				const type = result.blank
+					? undefined
+					: starting
+						? bind === "text"
+							? "text"
+							: result.type
+						: calculatedAssignmentType(bind, result.type, result.held, true);
 				const transparent =
 					bind === undefined ||
 					bind === "untyped" ||
@@ -962,11 +988,9 @@ function submittedOutputs(
 					{
 						...result,
 						path,
-						// Recalculate preserves BooleanData even under a numeric bind.
-						truthDigit:
-							transparent || (!starting && result.held === "boolean")
-								? result.truthDigit
-								: undefined,
+						// Both BooleanData and its uncast digit in StringData
+						// survive a numeric calculation bind. A choice cast changes it.
+						truthDigit: type === "int" ? result.truthDigit : undefined,
 						choice:
 							transparent &&
 							!result.blank &&
@@ -979,19 +1003,10 @@ function submittedOutputs(
 						held: starting
 							? target.startingHeld
 							: calculatedHeld(bind, result.held),
-						type: result.blank
-							? undefined
-							: starting
-								? startingType
-								: calculatedAssignmentType(
-										bind,
-										result.type,
-										result.held,
-										true,
-									),
+						type,
 						clockLost: result.clockLost || clockLost,
 					},
-					starting ? undefined : after,
+					event,
 				);
 			}
 		}

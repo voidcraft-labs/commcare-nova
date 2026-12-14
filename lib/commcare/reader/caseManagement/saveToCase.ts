@@ -1437,12 +1437,11 @@ function directAnswerSpelling(
 	rowPath: readonly string[],
 	root: string,
 	field: DraftField,
-	block: ReadSaveToCaseBlock,
 ): "relative" | "current" | undefined {
 	if (!node || relativeContextPathSteps(node) === undefined) return;
 	if (resolveContextPath(node, rowPath, root) === undefined) return "relative";
 	const repeat = repeatOfField(field);
-	if (repeat && enclosingCaseEffect({ repeat }, block)) return;
+	if (repeat?.node.path.every((step, index) => rowPath[index] === step)) return;
 	return "current";
 }
 
@@ -3152,7 +3151,7 @@ function readBlock(
 				kind: "answer",
 				field,
 				site: { element: bind, attribute: "calculate" },
-				spelling: directAnswerSpelling(valueNode, rowPath, root, field, block),
+				spelling: directAnswerSpelling(valueNode, rowPath, root, field),
 				...(rawDay && { calendarDay: true as const }),
 				...(rawUntyped && { untypedAnswer: true as const }),
 			});
@@ -4493,7 +4492,7 @@ function keyedRetypeWithoutGuardTarget(
 
 /** A draft block can see creates and type effects from its enclosing row. */
 function enclosingCaseEffect(
-	producer: Pick<ReadSaveToCaseBlock, "repeat">,
+	producer: ReadSaveToCaseBlock,
 	consumer: ReadSaveToCaseBlock,
 ): boolean {
 	if (producer.repeat === null) return true;
