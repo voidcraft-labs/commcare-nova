@@ -647,9 +647,13 @@ its connection even if the form always writes the index.
 When another connection in the same change requires that very lookup
 to succeed, the change cannot save a missing result. The ID calculation
 must be stable and both connections must look in the same case type.
-The possible types after the change and its last saved guard determine
-which child cases can receive the connection or lose it. A conditional
-retype can do either under its original and its new type. When an answer
+Use the type at the time of a write to check its properties. For a
+connection, follow the same case ID through the rest of the submission.
+Later changes to its type, including a saved guard, preserve its indexes.
+Count creates without a connection under their final types too when
+checking whether one name reaches a parent for every child. A conditional
+type change keeps both outcomes unless the condition on the connection
+proves which one applies. When an answer
 can supply the type, `caseOperationLinkTypes` keeps the declared type and
 each known formula outcome for link reads. Checks that require a complete
 set of result types still treat that formula as open.
@@ -732,12 +736,13 @@ If an earlier destination changes that case before the waiting form
 opens, check the later writes against the new type too. A form can
 write the waiting case by ID even if it has no case picker or
 selects an unrelated record. Follow every intervening form, including
-its own destinations. Keep the waiting ID separate from the form's
+its own destinations. A waiting form proves an earlier link's identical
+case checks passed at dispatch. An extra check can still skip that link.
+Keep the waiting ID separate from the form's
 selections and allocations unless they can identify that same record.
 This analysis never supplies the form a new selection.
 
-A form can
-address the ID of a newly allocated child through a Hidden Value. A
+A form can address the ID of a newly allocated child through a Hidden Value. A
 create that captures a starting answer can use a different ID from an
 update that reads the calculation at submission.
 

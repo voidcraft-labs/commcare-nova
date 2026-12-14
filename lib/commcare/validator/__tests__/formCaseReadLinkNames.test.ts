@@ -58,6 +58,7 @@ import {
 	appCaseRelationCatalog,
 	carrierCaseRelations,
 } from "@/lib/domain/appCaseRelations";
+import { caseOperationsWithLinkTypes } from "@/lib/domain/caseLinkOwners";
 import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
 import {
@@ -1935,7 +1936,10 @@ describe("a read no one name walks for every member", () => {
 				...guardian,
 				uuid: OP("connect_home"),
 				id: "connect_home",
-				target: { kind: "expression", expr: term(literal("existing-member")) },
+				target: {
+					kind: "expression" as const,
+					expr: term(literal("existing-member")),
+				},
 				links: structuredClone(first.links),
 			});
 			for (const create of [first, second]) {
@@ -1945,14 +1949,18 @@ describe("a read no one name walks for every member", () => {
 					path: ["nova_operations", create.id],
 				};
 				const id = `convert_${create.id}`;
-				const convert = {
+				const convert: typeof guardian = {
 					uuid: OP(id),
 					id,
 					action: "update",
 					caseType: "photo",
 					target: { kind: "op", opUuid: create.uuid },
 					retype: "member",
-				} as const;
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", id],
+					},
+				};
 				if (create === first || where === "the same form") {
 					operations.push(convert);
 					continue;
@@ -1980,16 +1988,42 @@ describe("a read no one name walks for every member", () => {
 				create.name = read("other_name");
 			}
 
+			const both = structuredClone(changed);
+			const other =
+				where === "the same form" ? HOUSEHOLD_VISIT : U("other_visit");
+			const linked = both.forms[other].caseOperations?.find(
+				(op) => op.uuid === second.uuid,
+			);
+			if (!linked) throw new Error("Expected the second photo.");
+			linked.links = structuredClone(first.links);
+
+			const createdTypes = (app: BlueprintDoc) =>
+				app.formOrder[HOUSEHOLDS].flatMap((form) =>
+					[...caseOperationsWithLinkTypes(app, form, "household")]
+						.filter(({ creating }) => creating)
+						.map(({ operation, types }) => [operation.id, ...types]),
+				);
 			expect(ancestorWalk(changed, "member", "household")).toMatchObject({
 				kind: "several",
 				why: { kind: "no-name" },
 			});
+			expect(createdTypes(changed)).toEqual([
+				["member0", "member"],
+				["member1", "member"],
+			]);
 			expect(codes(withoutHouseholdRead(changed))).toEqual([]);
 			expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
 
-			second.links = structuredClone(first.links);
-			expect(codes(changed)).toEqual([]);
-			expect(memberForm(changed).relevant).toBe(printed("home"));
+			expect(createdTypes(both)).toEqual([
+				["member0", "member"],
+				["member1", "member"],
+			]);
+			expect(ancestorWalk(both, "member", "household")).toMatchObject({
+				kind: "one",
+				identifier: "home",
+			});
+			expect(codes(both)).toEqual([]);
+			expect(memberForm(both).relevant).toBe(printed("home"));
 		},
 	);
 

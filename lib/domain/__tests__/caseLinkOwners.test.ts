@@ -2291,13 +2291,18 @@ it.each([
 );
 
 it.each([
-	["different value", true, false],
-	["same value", false, true],
-	["independent answer", true, true],
+	["different value", "operation", true, false],
+	["same value", "operation", false, true],
+	["independent answer", "operation", true, true],
+	["different value", "group", true, false],
+	["same value", "group", false, true],
 ] as const)(
-	"follows a conditional link on the selected visit through a later retype condition (%s)",
-	(condition, visit, reviewed) => {
+	"follows a conditional link on the selected visit through a later retype condition (%s, %s)",
+	(condition, source, visit, reviewed) => {
 		const { menu, formUuid } = visitMenu("Check");
+		menu.forms[0].fields = [
+			{ kind: "text", id: "decision", label: "Decision" },
+		];
 		const doc = buildDoc({
 			caseTypes: ["visit", "reviewed", "village"].map((name) => ({
 				name,
@@ -2306,27 +2311,54 @@ it.each([
 			modules: [menu],
 		});
 		const answer = doc.fieldOrder[formUuid][0];
-		const decision = testUuid("archive-decision");
+		const other = testUuid("archive-decision");
 		if (condition === "independent answer")
 			addFixtureField(doc, formUuid, {
-				uuid: decision,
-				id: "decision",
+				uuid: other,
+				id: "archive",
 				kind: "text",
 				label: proseText("Archive this visit?"),
 			});
+		const when = eq(formField(answer), literal("link"));
+		const connect = testUuid("connect-visit");
+		const review = testUuid("review-visit");
+		if (source === "group") {
+			const group = testUuid("connections");
+			addFixtureField(doc, formUuid, {
+				uuid: group,
+				id: "connections",
+				kind: "group",
+				relevant: when,
+			});
+			addFixtureField(doc, group, {
+				uuid: testUuid("position-connect"),
+				id: "connect",
+				kind: "case_change",
+				operationUuid: connect,
+			});
+			addFixtureField(doc, formUuid, {
+				uuid: testUuid("position-review"),
+				id: "review",
+				kind: "case_change",
+				operationUuid: review,
+			});
+		}
 		const form = doc.forms[formUuid];
 		form.caseOperations = [
 			...(form.caseOperations ?? []),
 			{
-				uuid: testUuid("connect-visit"),
+				uuid: connect,
 				id: "connect",
 				action: "update",
 				caseType: "visit",
 				target: { kind: "session" },
-				condition: eq(formField(answer), literal("link")),
+				...(source === "operation" && { condition: when }),
 				placement: {
 					kind: "save-to-case",
-					path: ["nova_operations", "nova_condition_connect", "connect"],
+					path:
+						source === "group"
+							? ["connections", "connect"]
+							: ["nova_operations", "nova_condition_connect", "connect"],
 					noImplicitUpdate: true,
 				},
 				links: [
@@ -2338,19 +2370,19 @@ it.each([
 				],
 			},
 			{
-				uuid: testUuid("review-visit"),
+				uuid: review,
 				id: "review",
 				action: "update",
 				caseType: "visit",
 				target: { kind: "session" },
 				retype: "reviewed",
 				retypeCondition: eq(
-					formField(condition === "independent answer" ? decision : answer),
+					formField(condition === "independent answer" ? other : answer),
 					literal(condition === "same value" ? "link" : "archive"),
 				),
 				placement: {
 					kind: "save-to-case",
-					path: ["nova_operations", "review"],
+					path: source === "group" ? ["review"] : ["nova_operations", "review"],
 				},
 			},
 		];

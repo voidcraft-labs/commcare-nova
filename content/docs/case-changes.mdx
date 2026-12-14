@@ -501,6 +501,11 @@ even if neither has a case list. Preview creates the case with the type selected
 the condition. Choosing a different case type replaces a calculation brought in from CommCare HQ.
 If the form brought in sets the primary type again in the same submission,
 Preview and the case list keep that final type.
+Changing a case's type keeps its connections. For example, if a form
+connects a visit to a clinic and then changes that visit to a reviewed
+visit, you can still read the clinic through the connection. If the form
+changes a different visit, the connection stays with the first one.
+
 A create brought in from CommCare HQ can also keep a case type label that its
 own type calculation replaces, as a form edited outside the form builder can.
 Nova uses the type the calculation gives, as CommCare and the form builder do,

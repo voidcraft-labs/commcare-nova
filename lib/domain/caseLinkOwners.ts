@@ -97,15 +97,21 @@ function directChoice(op: CaseOperation): boolean {
 export function linkTypesDependOnLayout(
 	operations: readonly CaseOperation[],
 ): boolean {
-	return operations.some(
-		(op) =>
-			(op.links?.length || op.action === "create" || op.action === "own") &&
-			(operations.length > 1 ||
-				op.action === "own" ||
-				op.target?.kind === "op" ||
-				op.target?.kind === "session" ||
-				directChoice(op)),
-	);
+	return operations.some((op) => {
+		// A lone create cannot change type in another block. Where
+		// another block can address it, count it even if it has no links.
+		if (!op.links?.length)
+			return (
+				operations.length > 1 && (op.action === "create" || op.action === "own")
+			);
+		return (
+			operations.length > 1 ||
+			op.action === "own" ||
+			op.target?.kind === "op" ||
+			op.target?.kind === "session" ||
+			directChoice(op)
+		);
+	});
 }
 
 /** A menu command does not supply its forms with a selected case. */
@@ -2081,29 +2087,35 @@ function linkedCaseTypes(
 	// never between siblings that ran together in that group.
 	const wrappers = new Map<Uuid, ReadonlySet<string>>();
 	const prerequisites = new Map<Id, ReadonlySet<string>>();
+	const conditions = new Map<Id, Expression[]>();
 	const byAnswer = caseConditionByAnswer(doc, formUuid);
 	walkCaseTypeFlow(layout, new Map(), (_, operation, position, ancestors) => {
 		if (!ancestors.length && !conditional.size && !pendingChanges) return;
 		const required = new Set<string>();
+		const tests: Expression[] = [];
 		const row = freshRow(operation);
 		if (position === "generated" && (conditional.size > 0 || pendingChanges)) {
 			const inherited = order.guards.get(operation.uuid) ?? [];
 			for (const id of [...inherited, operation.uuid]) {
 				const condition = conditional.get(id);
 				if (pendingChanges?.has(id)) required.add(id);
-				else if (condition)
+				else if (condition) {
+					tests.push(condition);
 					required.add(
 						byAnswer(condition, operation.forEach?.repeat, row) ?? id,
 					);
+				}
 			}
 			if (required.size) wrappers.set(operation.uuid, new Set(required));
 		}
 		for (const ancestor of ancestors) {
 			if (!ancestor.condition) continue;
+			tests.push(ancestor.condition);
 			const key = byAnswer(ancestor.condition, ancestor.fieldUuid, row);
 			if (key !== undefined) required.add(key);
 		}
 		if (required.size) prerequisites.set(operation.uuid, required);
+		if (tests.length) conditions.set(operation.uuid, tests);
 	});
 	const requiresGroup = (id: Id, group: RelevantCaseGroup) => {
 		if (!group.condition) return false;
@@ -2211,12 +2223,16 @@ function linkedCaseTypes(
 	// Root answers are fixed across repeat rows. A row-local answer can
 	// change between one use of the selected ID and the next.
 	let answers: ReturnType<typeof scalarTextFields> | undefined;
+	const always = [{ kind: "match-all" } as const];
 	const disjoint = (when: Expression, first: Id) => {
+		if (when.kind === "match-none") return true;
+		// A positioned change takes its condition from its groups. A
+		// generated one can also depend on another change having run.
+		const required = (carry ? undefined : conditions.get(first)) ?? always;
 		answers ??= scalarTextFields(doc, fieldsOutsideRepeats(doc, formUuid));
-		return disjointCaseOperationConditions(
-			when,
-			(carry ? undefined : conditional.get(first)) ?? { kind: "match-all" },
-			answers,
+		const fields = answers;
+		return required.some((test) =>
+			disjointCaseOperationConditions(when, test, fields),
 		);
 	};
 	const canReach = (operation: CaseOperation, first: Id) => {
@@ -2227,10 +2243,9 @@ function linkedCaseTypes(
 			const id = choice(operation);
 			if (id && types.get(id)?.has(required) === false) return false;
 		}
-		const when = conditional.get(operation.uuid);
-		if (!when || when.kind === "match-all") return true;
-		if (when.kind === "match-none") return false;
-		return !disjoint(when, first);
+		return !conditions
+			.get(operation.uuid)
+			?.some((when) => disjoint(when, first));
 	};
 	const flow: DirectCaseTypes = new Map();
 	// A type change later in the submission preserves a case's indexes.
@@ -2440,7 +2455,9 @@ function linkedCaseTypes(
 						return caseOperationLinkTypes(
 							{
 								...operation,
-								retypeCondition: { kind: forced ? "match-all" : "match-none" },
+								retypeCondition: forced
+									? { kind: "match-all" as const }
+									: { kind: "match-none" as const },
 							},
 							operation.action === "create" ? operation.caseType : before,
 							sessionGuardBlocks,
