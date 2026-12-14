@@ -92,7 +92,7 @@ import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { sameXPathText } from "../syntaxCompare";
 import type { DraftField, ReadXForm } from "../xform";
-import { settleWriterClocks } from "../xform/afterBinding";
+import { clockBindingTrial } from "../xform/afterBinding";
 import { absolutePath } from "../xform/generated";
 import {
 	advancedCaseNameReads,
@@ -1429,10 +1429,11 @@ function* settleCaseManagementForms(
 			);
 		}
 	if (ctx.doc !== undefined) {
-		ctx.doc = effectiveBooleanConditions(
-			settleWriterDeclarations(ctx, ctx.doc),
-		);
-		settleWriterClocks(ctx);
+		const withClocks = clockBindingTrial(ctx, ctx.doc);
+		const settled = settleWriterDeclarations(ctx, ctx.doc, withClocks);
+		// Choose the binding against the settled properties before comparing
+		// the action's question path or the block's calculation with the source.
+		ctx.doc = withClocks(effectiveBooleanConditions(settled));
 	}
 	yield;
 	const doc = ctx.doc;

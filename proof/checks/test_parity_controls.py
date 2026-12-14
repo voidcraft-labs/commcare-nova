@@ -893,6 +893,57 @@ def test_opening_date_writer_reads_from_its_update_bind(monkeypatch, calculate, 
     _check_opening_date_claims(base, variant, entry, paired=paired)
 
 
+@pytest.mark.parametrize("count, default, preload, paired", [
+    ("1", None, False, True), ("if(/data/visit_note = 'first', 1, 0)", None, False, True),
+    ("2", None, False, False), ("if(/data/visit_note = 'first', 1, 2)", None, False, False),
+    ("/data/members", None, False, False), (None, None, False, False),
+    pytest.param(None, "1", False, True, id="one-row-default"),
+    pytest.param("1", "0", False, True, id="bounded-default-and-calculation"),
+    pytest.param("1", "2", False, False, id="retained-second-row"),
+    pytest.param("2", "1", False, False, id="calculated-second-row"),
+    pytest.param("1", "0", True, False, id="case-preload-after-default"),
+    pytest.param("if(/data/visit_note = 'a', 1, if(/data/visit_note = 'b', 0, 1))", None, False, True,
+                 id="bounded-switch"),
+    pytest.param("if(/data/visit_note = 'a', 1, if(/data/visit_note = 'b', 0, 2))", None, False, False,
+                 id="switch-fallback-adds-row"),
+])
+def test_opening_date_writer_reads_one_repeat_row(monkeypatch, count, default, preload, paired):
+    """The root block stays put. Only its whole-number input moves into a repeat."""
+    base, variant, entry = _opening_date_variant(monkeypatch)
+    filename = variant["modules"][0]["forms"][1]["unique_id"] + ".xml"
+    xml = etree.fromstring(variant["_attachments"][filename].encode())
+    [data] = xml.xpath("//*[local-name()='instance']/*[local-name()='data']")
+    [model] = xml.xpath("//*[local-name()='model']")
+    [body] = xml.xpath("//*[local-name()='body']")
+    namespace = etree.QName(data).namespace
+    jr, xf = f"{{{manifest_usage.JAVAROSA}}}", f"{{{manifest_usage.XFORMS}}}"
+    rows = etree.SubElement(data, etree.QName(namespace, "rows"), {jr + "template": ""})
+    etree.SubElement(rows, etree.QName(namespace, "size"))
+    etree.SubElement(model, xf + "bind", nodeset="/data/rows/size", type="xsd:int")
+    group = etree.SubElement(body, xf + "group")
+    repeat = etree.SubElement(group, xf + "repeat", nodeset="/data/rows")
+    control = etree.SubElement(repeat, xf + "input", ref="/data/rows/size")
+    etree.SubElement(control, xf + "label").text = "Size"
+    if count is not None or default is not None:
+        name = "nova_count_rows" if default is None else "row_count"
+        path = f"/data/{name}"
+        etree.SubElement(data, etree.QName(namespace, name))
+        binding = etree.SubElement(model, xf + "bind", nodeset=path, type="xsd:int")
+        if count is not None:
+            binding.set("calculate", count)
+        if default is not None:
+            etree.SubElement(model, xf + "setvalue", event="xforms-ready", ref=path, value=default)
+        if preload:
+            actions = variant["modules"][0]["forms"][1]["actions"]
+            actions["case_preload"]["preload"][path] = "members"
+        repeat.set(jr + "count", path)
+        repeat.set(jr + "noAddRemove", "true()")
+    [leaf] = xml.xpath("//*[@nodeset='/data/nova_operations/opened/case/update/date_opened']")
+    leaf.set("calculate", "/data/rows/size")
+    variant["_attachments"][filename] = etree.tostring(xml, encoding="unicode")
+    _check_opening_date_claims(base, variant, entry, paired=paired)
+
+
 def _check_opening_date_claims(base, variant, entry, *, paired):
     assert entry == "forms-and-case-writes/any-other-mixed-writer-pair"
     uses, differences = parity.variant_differences(base, variant, [], [entry])

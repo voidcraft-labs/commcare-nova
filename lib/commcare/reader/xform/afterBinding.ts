@@ -1198,32 +1198,25 @@ function emittedHiddenBind(
  * facets have fixed storage. Only a property writer can depend on a
  * catalog type that case management still has to settle. */
 export function settleIntermediateClocks(ctx: ReadContext): void {
-	settleClocks(ctx, "intermediate");
-}
-
-/** Once the writers agree on storage, a Hidden Value saving an instant
- * to a text property needs its own clock bind. Restore it before comparing
- * the action's question path or the block's calculation with the source. */
-export function settleWriterClocks(ctx: ReadContext): void {
-	settleClocks(ctx, "writer");
-}
-
-function settleClocks(
-	ctx: ReadContext,
-	stage: "intermediate" | "writer",
-): void {
 	const doc = ctx.doc;
 	if (doc === undefined) return;
-	ctx.doc = withHiddenAnswerTypes(doc, sourceClocks(ctx, doc), stage);
+	ctx.doc = withHiddenAnswerTypes(doc, sourceClocks(ctx, doc), "intermediate");
 }
 
-/** A calculation may read a clock whose own destination is still being
- * typed. Test each candidate against the original binds, without carrying
- * any of these choices into the next candidate or the final document. */
+/** A calculation can read a clock even if the Hidden Value saves nothing
+ * itself. Check each candidate against the source binds before judging
+ * assignments, including the ones that supply a property type. */
 export function clockBindingTrial(ctx: ReadContext, doc: BlueprintDoc) {
 	const clocks = sourceClocks(ctx, doc);
-	return (candidate: BlueprintDoc) =>
-		withHiddenAnswerTypes(candidate, clocks, "all");
+	const results = new WeakMap<BlueprintDoc, BlueprintDoc>();
+	return (candidate: BlueprintDoc) => {
+		if (!clocks.size) return candidate;
+		const prior = results.get(candidate);
+		if (prior) return prior;
+		const typed = withHiddenAnswerTypes(candidate, clocks, "all");
+		results.set(candidate, typed);
+		return typed;
+	};
 }
 
 function sourceClocks(ctx: ReadContext, doc: BlueprintDoc) {
@@ -1257,22 +1250,23 @@ function hiddenBindings(xforms: readonly ReadXForm[], clocksOnly = false) {
 function withHiddenAnswerTypes(
 	doc: BlueprintDoc,
 	binds: ReadonlyMap<Uuid, "text" | "datetime">,
-	stage: "intermediate" | "writer" | "all",
+	stage: "intermediate" | "all",
 ): BlueprintDoc {
 	const chosen = new Map<Uuid, "text" | "datetime">();
 	for (const [uuid, source] of binds) {
 		const stored = doc.fields[uuid];
 		if (stored?.kind !== "hidden" || stored.answerType !== undefined) continue;
 		const writes = fieldCaseWriteViews(doc, uuid);
-		if (stage !== "all") {
-			const writesProperty = writes.some(
+		if (
+			stage === "intermediate" &&
+			writes.some(
 				(write) =>
 					write.slot === "write" &&
 					!write.fromLinkedRecord &&
 					!write.savedMetadata,
-			);
-			if (writesProperty !== (stage === "writer")) continue;
-		}
+			)
+		)
+			continue;
 		if (hiddenAnswerTypeOf(emittedHiddenBind(doc, stored, writes)) !== source)
 			chosen.set(uuid, source);
 	}

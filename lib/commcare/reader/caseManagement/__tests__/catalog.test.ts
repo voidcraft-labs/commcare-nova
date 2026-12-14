@@ -2115,14 +2115,15 @@ describe("a Hidden Value bound as a date and time", () => {
 		).toEqual([]);
 	});
 
-	it("keeps the instant when a second calculation saves a snapshot", async () => {
-		const snapshot = (answer: Uuid, seen: Uuid) =>
-			ifExpr(
-				eq(term(formField(answer)), literal("yes")),
-				term(formField(seen)),
-				now(),
-			);
-		const doc = produce(instantWithNote().doc, (draft) => {
+	const snapshot = (answer: Uuid, seen: Uuid) =>
+		ifExpr(
+			eq(term(formField(answer)), literal("yes")),
+			term(formField(seen)),
+			now(),
+		);
+
+	function visitWithSnapshot() {
+		return produce(instantWithNote().doc, (draft) => {
 			const [visit] = draft.formOrder[draft.moduleOrder[0]];
 			const [seen] = draft.fieldOrder[visit];
 			const answer = testUuid("use-seen");
@@ -2145,6 +2146,10 @@ describe("a Hidden Value bound as a date and time", () => {
 				writes: [{ property: "snapshot", value: snapshot(answer, seen) }],
 			});
 		});
+	}
+
+	it("keeps the instant when a second calculation saves a snapshot", async () => {
+		const doc = visitWithSnapshot();
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const first = readHqApp(await inputFor(exportedBody(doc)));
 		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
@@ -2175,6 +2180,132 @@ describe("a Hidden Value bound as a date and time", () => {
 		expect(
 			readBackDifferences(read, { doc: back.draft.doc, choices: null }),
 		).toEqual([]);
+	});
+
+	it("keeps a declared snapshot time when the Hidden Value calculates today", async () => {
+		// Start with the placements and catalog adopted from HQ. The
+		// subsequent edit must preserve the clock across a matched reading.
+		const first = readHqApp(await inputFor(exportedBody(visitWithSnapshot())));
+		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+		const doc = produce(first.draft.doc, (draft) => {
+			const [visit] = draft.formOrder[draft.moduleOrder[0]];
+			const [seen, answer] = draft.fieldOrder[visit];
+			const clock = draft.fields[seen];
+			const choice = draft.fields[answer];
+			const property = draft.caseTypes?.[0].properties.find(
+				({ name }) => name === "snapshot",
+			);
+			if (clock.kind !== "hidden" || choice.kind !== "text" || !property)
+				throw new Error("Expected a visit with a saved snapshot.");
+			clock.calculate = today();
+			choice.label = proseText("Use the start of the day?");
+			property.data_type = "datetime";
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(back.defects).toEqual([]);
+		expect(
+			knownCaseTypesOf(back.draft.doc).declaredTypeOf("patient", "snapshot"),
+		).toBe("datetime");
+		expect(
+			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	});
+
+	it("keeps an intermediate clock in a snapshot without a direct case write", async () => {
+		const doc = produce(visitWithSnapshot(), (draft) => {
+			const [visit] = draft.formOrder[draft.moduleOrder[0]];
+			const own = draft.forms[visit].caseOperations?.find(
+				({ action }) => action === "own",
+			);
+			if (!own) throw new Error("Expected a patient update.");
+			delete own.writes;
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const first = readHqApp(await inputFor(exportedBody(doc)));
+		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+		expect(first.defects).toEqual([]);
+		const read = first.draft.doc;
+		const [visit] = read.formOrder[read.moduleOrder[0]];
+		const [seen, answer] = read.fieldOrder[visit];
+		expect(read.fields[seen]).toMatchObject({
+			id: "seen",
+			answerType: "datetime",
+			calculate: now(),
+		});
+		expect(read.forms[visit].caseOperations).toContainEqual(
+			expect.objectContaining({
+				writes: [{ property: "snapshot", value: snapshot(answer, seen) }],
+			}),
+		);
+		expect(effectiveCaseTypes(read)[0].properties).toContainEqual(
+			expect.objectContaining({ name: "snapshot", data_type: "datetime" }),
+		);
+	});
+
+	function namedVisit() {
+		return produce(hiddenSeen("now()"), (draft) => {
+			const [visit] = draft.formOrder[draft.moduleOrder[0]];
+			const [seen] = draft.fieldOrder[visit];
+			draft.caseTypes?.push({ name: "visit", properties: [] });
+			draft.forms[visit].caseOperations?.push({
+				uuid: testUuid("clock-named-visit"),
+				id: "new_visit",
+				action: "create",
+				caseType: "visit",
+				target: { kind: "new" },
+				name: term(formField(seen)),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "new_visit"],
+				},
+			});
+		});
+	}
+
+	it("saves the same Hidden Value as a case name and a timestamp", async () => {
+		const doc = namedVisit();
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const first = readHqApp(await inputFor(exportedBody(doc)));
+		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+		expect(first.defects).toEqual([]);
+		const read = first.draft.doc;
+		const [visit] = read.formOrder[read.moduleOrder[0]];
+		const [seen] = read.fieldOrder[visit];
+		const value = term(formField(seen));
+		expect(read.forms[visit].caseOperations).toMatchObject([
+			{ action: "own", writes: [{ property: "seen_at", value }] },
+			{ action: "create", caseType: "visit", name: value },
+		]);
+		expect(effectiveCaseTypes(read)[0].properties).toContainEqual(
+			expect.objectContaining({ name: "seen_at", data_type: "datetime" }),
+		);
+		const back = readHqApp(await readBackInput(read, servedExport(read)));
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(back.defects).toEqual([]);
+		expect(
+			readBackDifferences(read, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	});
+
+	it("refuses a calculated timestamp used as the case name", async () => {
+		const body = exportedBody(namedVisit(), {
+			xml: (xml) =>
+				xml.replace(
+					/(nodeset="\/data\/nova_operations\/new_visit\/case\/create\/case_name" calculate=")[^"]*"/,
+					'$1now()"',
+				),
+		});
+		const result = readHqApp(await inputFor(body));
+		if (result.kind !== "account") throw new Error("Expected a name refusal.");
+		expect(result.findings).toContainEqual(
+			expect.objectContaining({
+				subject: "save-to-case",
+				detail: { name: "calculate", reason: "expected-value" },
+				place: expect.objectContaining({ path: "nova_operations/new_visit" }),
+			}),
+		);
 	});
 
 	it("types the property it alone writes from its bind, where its value gives no type", async () => {

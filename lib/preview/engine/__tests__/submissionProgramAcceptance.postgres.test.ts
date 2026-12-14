@@ -563,7 +563,15 @@ async function openSignedPatientForm(
 	if (!input) throw new Error("Expected the patient form");
 	const createEngine = (tables?: FormOpeningProjection["lookup"]) =>
 		new FormEngine(
-			input,
+			{
+				...input,
+				openingAssignments: openingCaseAssignments(
+					doc,
+					form,
+					entry.reachedCaseIds,
+					snapshot,
+				),
+			},
 			"patient",
 			undefined,
 			IDENTITY,
@@ -2825,6 +2833,103 @@ describe("engine → builder → executor acceptance", () => {
 		expect(local).toMatchObject(expected);
 		expect(local?.properties.case_id).toBe("2024-03-06");
 		expect(saved).toMatchObject(expected);
+	});
+
+	it("projects a preloaded Hidden clock to the worker’s day in marked updates", async () => {
+		const prior = "2024-03-01T00:10:15.000000Z";
+		const { doc, formUuid, uuids } = acceptanceDoc(({ extra, note }) => [
+			{
+				action: "update",
+				uuid: OP_ROOT,
+				id: "record_preload",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "record_preload"],
+				},
+				writes: [
+					{
+						property: "status",
+						reservedName: true,
+						value: term(formField(extra)),
+					},
+					{
+						property: "last_modified",
+						reservedName: true,
+						value: term({ ...formField(extra), spelling: "current" }),
+					},
+					{
+						property: "case_id",
+						reservedName: true,
+						value: term(formField(note)),
+					},
+					{
+						property: "visit_note",
+						value: concat(
+							savedUpdateLeaf("last_modified"),
+							term(literal("/")),
+							savedUpdateLeaf("case_id"),
+						),
+					},
+				],
+			},
+		]);
+		doc.caseTypes?.[0].properties.push({
+			name: "prior_moment",
+			label: proseText("Prior moment"),
+			data_type: "datetime",
+		});
+		// The same case property seeds a clock and text through separate
+		// ready actions. Neither Hidden Value has a default or calculation.
+		const form = doc.forms[formUuid];
+		form.heldBasicOpening = true;
+		form.heldOpeningOrder = true;
+		form.openingAssignments = [];
+		for (const id of ["extra", "note"] as const) {
+			doc.fields[uuids[id]] = fieldSchema.parse({
+				kind: "hidden",
+				uuid: uuids[id],
+				id,
+				answerType: id === "extra" ? "datetime" : "text",
+			});
+			form.openingAssignments.push({
+				uuid: testUuid(`prior-moment-${id}`),
+				source: { kind: "own" },
+				field: uuids[id],
+				property: "prior_moment",
+			});
+		}
+		assertAdmittedPreviewDoc(doc);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc, "patient", { prior_moment: prior });
+		const zone = "America/Los_Angeles";
+		const { engine, opening } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+			undefined,
+			{ viewerTimeZone: zone },
+		);
+		expect(engine.getState("/data/extra").value).toBe(
+			"2024-02-29T16:10:15.000-08:00",
+		);
+		expect(engine.getState("/data/note").value).toBe(prior);
+		const receipt = await submit(doc, engine, store, undefined, zone, opening);
+		const expected = {
+			status: "open",
+			saved_case_properties: {
+				status: "2024-02-29",
+				last_modified: "2024-02-29",
+			},
+			properties: { visit_note: `2024-02-29/${prior}` },
+		};
+		const local = receipt.caseDatabasePatch?.rows.find(
+			(row) => row.case_id === SESSION_CASE,
+		);
+		expect(local).toMatchObject(expected);
+		expect(local?.properties.case_id).toBe(prior);
+		expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
 	});
 
 	it("reads the generated datetime leaf in its typed and marked wire spellings", async () => {

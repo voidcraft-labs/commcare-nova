@@ -49,11 +49,13 @@ import {
 import { dateCoerce, formField, term } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
 import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
+import { formNodeGraph } from "@/lib/domain/expression/formNodes";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import {
 	hiddenWriterVerdicts,
 	inferExpressionTypes,
 } from "@/lib/domain/expression/inference";
+import { repeatHasAtMostOneRow } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import {
 	agreedStorageType,
@@ -692,6 +694,9 @@ type DeclarationPredicate = (
 interface WriterSettlement {
 	readonly protectedTypes: ReadonlySet<string>;
 	readonly withdrawn: Set<string>;
+	/** One writer may read a Hidden Value whose clock depends on another
+	 * destination. Test each set of declarations with its own bindings. */
+	readonly withSourceClocks: (doc: BlueprintDoc) => BlueprintDoc;
 }
 
 /** Try the bound writers without the declarations under consideration.
@@ -701,8 +706,9 @@ interface WriterSettlement {
 function withoutWriterTypedHints(
 	doc: BlueprintDoc,
 	temporary: DeclarationPredicate,
+	settlement: WriterSettlement,
+	test?: "retype" | "conflict",
 	basis = doc,
-	test?: { kind: "retype" | "conflict"; settlement: WriterSettlement },
 ): BlueprintDoc {
 	const hints = new Set<string>();
 	for (const type of doc.caseTypes ?? [])
@@ -718,11 +724,9 @@ function withoutWriterTypedHints(
 						delete property.data_type;
 		});
 	const trial = without(basis);
-	const inferred = inferExpressionTypes(
-		test?.kind === "retype"
-			? projectRetypedProperties(trial, test.settlement)
-			: trial,
-	);
+	const projected =
+		test === "retype" ? projectRetypedProperties(trial, settlement) : trial;
+	const inferred = inferExpressionTypes(settlement.withSourceClocks(projected));
 	const tested = hints.size;
 	for (const type of doc.caseTypes ?? [])
 		for (const property of type.properties) {
@@ -737,13 +741,13 @@ function withoutWriterTypedHints(
 			const untyped =
 				test !== undefined &&
 				actual === undefined &&
-				(test.kind === "conflict" || test.settlement.withdrawn.has(key)) &&
-				!test.settlement.protectedTypes.has(key) &&
+				(test === "conflict" || settlement.withdrawn.has(key)) &&
+				!settlement.protectedTypes.has(key) &&
 				inferred.writerOpinions.get(type.name)?.get(property.name)?.size === 0;
-			if (untyped) test.settlement.withdrawn.add(key);
+			if (untyped) settlement.withdrawn.add(key);
 			if (
 				(actual === undefined && !untyped) ||
-				(test?.kind === "conflict" && actual === property.data_type)
+				(test === "conflict" && actual === property.data_type)
 			)
 				hints.delete(key);
 		}
@@ -759,6 +763,7 @@ function writerDeclarationTrial(
 	doc: BlueprintDoc,
 	held: ReaderKnownCaseTypes | undefined,
 	initial: InitialWriterDeclarations | undefined,
+	withSourceClocks: WriterSettlement["withSourceClocks"],
 ) {
 	const temporary: DeclarationPredicate = (caseType, property, type) => {
 		const key = JSON.stringify([caseType, property]);
@@ -777,6 +782,7 @@ function writerDeclarationTrial(
 			...(initial?.clocks ?? []),
 		]),
 		withdrawn: new Set(),
+		withSourceClocks,
 	};
 	const eligible: DeclarationPredicate = (caseType, property, type) =>
 		held?.declaredTypeOf(caseType, property) === type ||
@@ -790,12 +796,14 @@ function writerDeclarationTrial(
 export function settleWriterDeclarations(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
+	withSourceClocks: WriterSettlement["withSourceClocks"],
 ): BlueprintDoc {
 	const initial = initialWriterDeclarations(ctx);
 	const { temporary, eligible, settlement } = writerDeclarationTrial(
 		doc,
 		ctx.input.held?.caseTypes,
 		initial,
+		withSourceClocks,
 	);
 	// Only an independently typed writer can supersede the clock bind.
 	// Keep it in place while projecting the earlier case's properties.
@@ -803,13 +811,10 @@ export function settleWriterDeclarations(
 		temporary(caseType, property, type) &&
 		!settlement.protectedTypes.has(JSON.stringify([caseType, property]));
 	let source = initial?.clocks.size
-		? withoutWriterTypedHints(doc, temporary)
+		? withoutWriterTypedHints(doc, temporary, settlement)
 		: doc;
 	for (;;) {
-		source = withoutWriterTypedHints(source, provisional, source, {
-			kind: "retype",
-			settlement,
-		});
+		source = withoutWriterTypedHints(source, provisional, settlement, "retype");
 		const carried = projectRetypedProperties(source, settlement);
 		// A calculation can depend on an input that still needs a hint
 		// (for instance, a form that copies a property back to itself).
@@ -832,9 +837,15 @@ export function withKnownWriterTypes(
 	doc: BlueprintDoc,
 	known: ReaderKnownCaseTypes | undefined,
 	initial: InitialWriterDeclarations | undefined,
+	withSourceClocks: WriterSettlement["withSourceClocks"] = (source) => source,
 ): BlueprintDoc {
-	if (!known && !initial) return doc;
-	const { eligible, settlement } = writerDeclarationTrial(doc, known, initial);
+	if (!known && !initial) return withSourceClocks(doc);
+	const { eligible, settlement } = writerDeclarationTrial(
+		doc,
+		known,
+		initial,
+		withSourceClocks,
+	);
 	let source = doc;
 	for (;;) {
 		const next = reconcileKnownWriterTypes(
@@ -843,7 +854,7 @@ export function withKnownWriterTypes(
 			eligible,
 			settlement,
 		);
-		if (next === source) return source;
+		if (next === source) return withSourceClocks(source);
 		source = next;
 	}
 }
@@ -870,7 +881,8 @@ function reconcileKnownWriterTypes(
 		const key = JSON.stringify([caseType, property]);
 		if (hints.has(key)) conflicts.add(key);
 	};
-	const inference = inferExpressionTypes(withoutTextHeldBesideNumber(basis));
+	const typed = settlement.withSourceClocks(basis);
+	const inference = inferExpressionTypes(withoutTextHeldBesideNumber(typed));
 	for (const [caseType, byProperty] of inference.writerOpinions)
 		for (const [property, types] of byProperty) {
 			const previous = hints.get(JSON.stringify([caseType, property]));
@@ -891,7 +903,7 @@ function reconcileKnownWriterTypes(
 			)
 				note(caseType, property);
 		}
-	for (const { writer, findings } of hiddenWriterVerdicts(basis))
+	for (const { writer, findings } of hiddenWriterVerdicts(typed))
 		if (
 			findings.some(
 				({ reason }) => reason === "type" || reason === "clock-lost",
@@ -903,8 +915,9 @@ function reconcileKnownWriterTypes(
 	return withoutWriterTypedHints(
 		doc,
 		(caseType, property) => conflicts.has(JSON.stringify([caseType, property])),
+		settlement,
+		"conflict",
 		basis,
-		{ kind: "conflict", settlement },
 	);
 }
 
@@ -944,6 +957,7 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 	return projectRetypedProperties(doc, {
 		protectedTypes: new Set(),
 		withdrawn: new Set(),
+		withSourceClocks: (source) => source,
 	});
 }
 
@@ -1073,9 +1087,10 @@ function projectRetypedProperties(
 	if (changes.size === 0 && guardedWrites.length === 0) return doc;
 
 	type PossibleStoredType = CasePropertyDataType | undefined;
-	const localWrites = inferExpressionTypes(doc).writerOpinions;
+	const typed = settlement.withSourceClocks(doc);
+	const localWrites = inferExpressionTypes(typed).writerOpinions;
 	const own = new Map(
-		materializableCaseTypes(doc).map((type) => [
+		materializableCaseTypes(typed).map((type) => [
 			type.name,
 			new Map(
 				type.properties.flatMap((property) =>
@@ -1188,7 +1203,7 @@ function projectRetypedProperties(
 		const carried = (caseType: string, property: string) =>
 			own.get(caseType)?.get(property) === undefined &&
 			localWrites.get(caseType)?.has(property) === true;
-		const updated = withoutWriterTypedHints(projected, carried);
+		const updated = withoutWriterTypedHints(projected, carried, settlement);
 		return reconcileKnownWriterTypes(updated, updated, carried, settlement);
 	};
 	const stableProjection = () => {
@@ -1201,11 +1216,12 @@ function projectRetypedProperties(
 			if (before === settlement.withdrawn.size) return candidate;
 		}
 	};
-	resolveGuardedWriters(doc);
+	resolveGuardedWriters(typed);
 	let current = stableProjection();
 	while (current !== doc) {
-		let learned = resolveGuardedWriters(current);
-		for (const { name, properties } of materializableCaseTypes(current)) {
+		const bound = settlement.withSourceClocks(current);
+		let learned = resolveGuardedWriters(bound);
+		for (const { name, properties } of materializableCaseTypes(bound)) {
 			const starting = own.get(name);
 			if (!starting) continue;
 			const projected = current.caseTypes?.find((type) => type.name === name);
@@ -1905,6 +1921,22 @@ function claimMixedOpeningWriters(
 					continue;
 				const kind = field?.kind;
 				if (kind !== "int" && kind !== "text") continue;
+				// A root update needs a single answer across every repeat
+				// it crosses, even when the update itself is outside them.
+				const structure = formStructure(doc, form.uuid);
+				if (!structure) continue;
+				const path = formNodeGraph(structure).path(formField(source.field));
+				if (
+					!path ||
+					path.some(
+						(step) =>
+							step.kind === "field" &&
+							step.role === undefined &&
+							structure.fields.get(step.uuid)?.kind === "repeat" &&
+							!repeatHasAtMostOneRow(structure, step.uuid),
+					)
+				)
+					continue;
 				const { element } = proposal.block;
 				const attribute = attributeNameIn(
 					element,

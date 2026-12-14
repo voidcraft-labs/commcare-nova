@@ -1244,6 +1244,58 @@ describe("selected case opening date claims", () => {
 		},
 	);
 
+	it.each([1, 2, null])(
+		"pairs a repeated answer only when it can supply at most one opening day (count %s)",
+		async (count) => {
+			const doc = app([
+				own,
+				opening("by_note", NOTE),
+				opening("by_count", COUNT),
+			]);
+			const rows = testUuid("opening-rows");
+			addFixtureField(doc, FORM, {
+				kind: "repeat",
+				id: "rows",
+				uuid: rows,
+				...(count === null
+					? { repeat_mode: "user_controlled" as const }
+					: {
+							repeat_mode: "count_bound" as const,
+							repeat_count: term(literal(count)),
+						}),
+			});
+			doc.fieldOrder[FORM] = doc.fieldOrder[FORM].filter((id) => id !== COUNT);
+			doc.fieldParent[COUNT] = rows;
+			doc.fieldOrder[rows] = [COUNT];
+			if (count !== 1) {
+				const result = readHqApp(await inputFor(exportedBody(doc)), {
+					claims: "full",
+				});
+				if (result.kind !== "account")
+					throw new Error("The opening day can read several answers.");
+				expect(result.defects).toEqual([]);
+				expect(result.findings.map((one) => one.code)).toContain(
+					"questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
+				);
+				const entries = [...result.claims.records()].map((row) => row.entry);
+				expect(entries).not.toContain(
+					"forms-and-case-writes/any-other-mixed-writer-pair",
+				);
+				return;
+			}
+			const result = await expectOpeningClaims(doc, true);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const published = exportedBody(result.draft.doc);
+			const [xml] = Object.values(
+				published._attachments as Record<string, string>,
+			);
+			expect(xml).toContain('calculate="/data/rows/count"');
+			const back = await expectOpeningClaims(result.draft.doc, true, published);
+			expect(back.kind).toBe("read");
+		},
+	);
+
 	it("keeps an Android app answer without claiming a free text opening date", async () => {
 		const doc = produce(
 			app([own, opening("by_note", NOTE), opening("by_count", COUNT)]),

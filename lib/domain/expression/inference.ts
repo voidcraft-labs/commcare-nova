@@ -125,7 +125,7 @@ import {
 	typeOf,
 	visitAssignmentOutputs,
 } from "./typeChecker";
-import { type Expression, isExpression } from "./types";
+import { type Expression, isExpression, type Term } from "./types";
 import { walkExpressionTerms } from "./walk";
 
 /** The primary slot for typing. When both exist, also account for a
@@ -824,8 +824,19 @@ interface OperationWrite {
 interface OpeningPosition {
 	readonly scope: Uuid;
 	readonly at: number;
+	/** Without a trigger the calculation first runs after all setvalues. */
+	readonly firstTrigger?: number;
+	readonly unresolvedTrigger?: true;
 	readonly until?: number;
 	readonly survivesInsert?: true;
+}
+
+function repeatCountRead(term: Term): Uuid | undefined {
+	return term.kind === "form-node" &&
+		term.node.kind === "repeat" &&
+		term.node.role === "count-result"
+		? term.node.repeat
+		: undefined;
 }
 
 /** Timing depends on every field a calculation reads, including a visible
@@ -833,70 +844,133 @@ interface OpeningPosition {
  * which setvalues trigger it (Core XPathConditional and FormDef). */
 function openingPositions(doc: BlueprintDoc, form: Uuid) {
 	const positions = new Map<Uuid, OpeningPosition>();
-	const defaults = new Set<Uuid>();
-	const dual = new Set<Uuid>();
+	const defaults = new Map<Uuid, number>();
+	const calculations = new Map<Uuid, Expression>();
 	for (const child of descendantFieldUuids(doc, form)) {
 		const parent = doc.fieldParent[child];
 		const scope =
 			doc.fields[parent]?.kind === "repeat"
 				? parent
 				: (positions.get(parent)?.scope ?? form);
-		positions.set(child, { at: positions.size, scope });
+		const at = positions.size;
+		positions.set(child, { at, scope });
 		const field = doc.fields[child];
-		if ("default_value" in field && isExpression(field.default_value)) {
-			defaults.add(child);
-			if (field.kind === "hidden" && isExpression(field.calculate))
-				dual.add(child);
-		}
+		if ("default_value" in field && isExpression(field.default_value))
+			defaults.set(child, at);
+		if (field.kind === "hidden" && isExpression(field.calculate))
+			calculations.set(child, field.calculate);
+		// A read of the count always materializes its calculated carrier
+		// beside the repeat. Its trigger index uses the repeat's identity.
+		if (
+			field.kind === "repeat" &&
+			field.repeat_mode === "count_bound" &&
+			isExpression(field.repeat_count)
+		)
+			calculations.set(child, field.repeat_count);
 	}
-	// Index each calculation once, outside the typing passes. Follow only
-	// dependencies in this opening event. An enclosing row has settled.
-	const reads = new Map<Uuid, ReadonlySet<Uuid>>();
-	for (const target of dual) {
+	if (!defaults.size) return positions;
+	// Index only dependencies within this opening event. An enclosing
+	// form or row has already settled.
+	const readers = new Map<Uuid, Set<Uuid>>();
+	const reads = new Map<Uuid, Set<Uuid>>();
+	const rooted = new Set<Uuid>();
+	const unresolved = new Set<Uuid>();
+	for (const [target, calculation] of calculations) {
+		const scope = positions.get(target)?.scope;
+		const inputs = new Set<Uuid>();
+		let direct = false;
+		walkExpressionTerms(calculation, (term) => {
+			let source: Uuid;
+			if (term.kind === "field" && term.role === undefined) {
+				source = term.uuid;
+				if (source === scope) rooted.add(target);
+				// Reading a repeated row does not read its generated count.
+				if (doc.fields[source]?.kind === "repeat") return;
+			} else {
+				const count = repeatCountRead(term);
+				if (!count || !calculations.has(count)) {
+					if (
+						term.kind === "form-node" ||
+						term.kind === "repeat-row" ||
+						term.kind === "field"
+					)
+						unresolved.add(target);
+					return;
+				}
+				source = count;
+			}
+			if (positions.get(source)?.scope !== scope) return;
+			if (defaults.has(source)) direct = true;
+			inputs.add(source);
+			const affected = readers.get(source) ?? new Set<Uuid>();
+			affected.add(target);
+			readers.set(source, affected);
+		});
+		reads.set(target, inputs);
+		// Even a blank jr-insert assignment fires its direct readers.
+		// Core skips them in the final rooted pass unless reached again.
+		if (!direct || scope === form) rooted.add(target);
+	}
+	for (const source of rooted)
+		for (const target of readers.get(source) ?? []) rooted.add(target);
+	// Other generated inputs can have their own actions. Preserve possible
+	// results without claiming that they replace a known starting answer.
+	for (const source of unresolved) {
+		const start = positions.get(source);
+		if (start) positions.set(source, { ...start, unresolvedTrigger: true });
+		for (const target of readers.get(source) ?? []) unresolved.add(target);
+	}
+
+	// Process setvalues in order (or reverse order). The first visit to
+	// a calculation fixes its boundary and traverses its readers once.
+	function triggers(ordered: readonly [Uuid, number][]) {
+		const times = new Map<Uuid, number>();
+		for (const [field, at] of ordered) {
+			const pending = [field];
+			for (const source of pending) {
+				for (const target of readers.get(source) ?? []) {
+					if (times.has(target)) continue;
+					times.set(target, at);
+					pending.push(target);
+				}
+			}
+		}
+		return times;
+	}
+	const order = [...defaults];
+	const first = triggers(order);
+	const last = triggers(order.reverse());
+	for (const [target, firstTrigger] of first) {
 		const start = positions.get(target);
 		if (!start) continue;
-		let until: number | undefined;
-		let survivesInsert = start.scope !== form;
-		// Growing the set visits each upstream calculation at most once
-		// for this default, even through diamonds and cycles.
-		const upstream = new Set([target]);
-		for (const current of upstream) {
-			let sources = reads.get(current);
-			if (!sources) {
-				const field = doc.fields[current];
-				if (field.kind !== "hidden" || !isExpression(field.calculate)) continue;
-				const found = new Set<Uuid>();
-				walkExpressionTerms(field.calculate, (term) => {
-					if (term.kind === "field" && term.role === undefined)
-						found.add(term.uuid);
-				});
-				sources = found;
-				reads.set(current, sources);
-			}
-			let direct = false;
-			for (const source of sources) {
-				if (source === start.scope) survivesInsert = false;
-				const position = positions.get(source);
-				if (position?.scope !== start.scope) continue;
-				if (defaults.has(source)) {
-					direct = true;
-					if (position.at > start.at && position.at < (until ?? Infinity))
-						until = position.at;
+		if (!defaults.has(target)) {
+			positions.set(target, { ...start, firstTrigger });
+			continue;
+		}
+		// Only a calculation triggered on both sides of its own default
+		// needs a closer look. Follow just the inputs straddling it.
+		let until = firstTrigger > start.at ? firstTrigger : undefined;
+		if (until === undefined && (last.get(target) ?? -1) > start.at) {
+			const upstream = new Set([target]);
+			for (const current of upstream) {
+				for (const source of reads.get(current) ?? []) {
+					for (const at of [defaults.get(source), first.get(source)])
+						if (at !== undefined && at > start.at && at < (until ?? Infinity))
+							until = at;
+					if (
+						(first.get(source) ?? Infinity) <= start.at &&
+						(last.get(source) ?? -1) > start.at
+					)
+						upstream.add(source);
 				}
-				const field = doc.fields[source];
-				if (field.kind === "hidden" && isExpression(field.calculate))
-					upstream.add(source);
+				if (until === start.at + 1) break;
 			}
-			// Even a blank jr-insert assignment fires its direct readers.
-			// Core skips them in the final rooted pass, but rerunning any
-			// upstream calculation still cascades to this one.
-			if (!direct) survivesInsert = false;
-			if (until === start.at + 1) break;
 		}
 		positions.set(target, {
 			...start,
+			firstTrigger,
 			until,
-			...(survivesInsert &&
+			...(!rooted.has(target) &&
 				until === undefined && { survivesInsert: true as const }),
 		});
 	}
@@ -944,7 +1018,12 @@ function submittedOutputs(
 	const results = new Map<Uuid, SubmittedOutput[]>();
 	const copies = new Map<
 		Source,
-		{ field: Source; path: CheckPath; clockLost: boolean; unknown: boolean }[]
+		{
+			field: Source;
+			path: CheckPath;
+			clockLost: boolean;
+			assigned: CasePropertyDataType | undefined;
+		}[]
 	>();
 	const choices = new Map<Source, "single_select" | "multi_select">();
 	// A setvalue can be seen by later defaults in its own event, until
@@ -955,31 +1034,12 @@ function submittedOutputs(
 	};
 	const pending: [Source, SubmittedOutput, Assignment | undefined][] = [];
 	const seen = new Map<Source, Map<string, number>>();
-	const add = (
+	const record = (
 		field: Source,
 		result: SubmittedOutput,
-		trigger?: Assignment,
+		event?: Assignment,
 	) => {
-		// Every setvalue starts a new cascade, even when it captures an
-		// earlier cascade's temporary result.
-		const node = nodes.get(field);
 		const submitted = typeof field === "string" ? field : retained.get(field);
-		let event = trigger;
-		if (node?.source === "default_value" && node.position) {
-			event = {
-				...node.position,
-				temporary: submitted === undefined,
-			};
-		} else if (typeof field !== "string") return;
-		else if (
-			event &&
-			node?.opening?.position &&
-			node.position?.scope === event.scope &&
-			event.at < node.position.at &&
-			node.position.at < (event.until ?? Infinity)
-		) {
-			event = { ...event, until: node.position.at };
-		}
 		if (submitted !== undefined && !event?.temporary) {
 			const values = results.get(submitted) ?? [];
 			values.push(result);
@@ -1007,6 +1067,54 @@ function submittedOutputs(
 		seen.set(field, known);
 		pending.push([field, result, event]);
 	};
+	const add = (
+		field: Source,
+		result: SubmittedOutput,
+		trigger?: Assignment,
+	) => {
+		const node = nodes.get(field);
+		const position = node?.position;
+		if (node?.source === "default_value" && position) {
+			// A setvalue starts a new cascade even if it captures a
+			// temporary result from an earlier assignment.
+			record(field, result, {
+				...position,
+				temporary: typeof field !== "string" && !retained.has(field),
+			});
+			return;
+		}
+		if (typeof field !== "string") return;
+		if (
+			!position ||
+			node?.source !== "calculate" ||
+			position.unresolvedTrigger
+		) {
+			record(field, result, trigger);
+			return;
+		}
+		// A direct copy follows the event that supplied this particular
+		// answer. Other results are available from the first trigger, or
+		// only after ready actions finish if the calculation never fired.
+		const event: Assignment = trigger ?? {
+			scope: position.scope,
+			at: position.firstTrigger ?? Infinity,
+			temporary: false,
+		};
+		if (
+			node.opening &&
+			event.at < position.at &&
+			position.at < (event.until ?? Infinity)
+		) {
+			// The field's own setvalue interrupts the calculation until
+			// the next trigger. A temporary input may expire in the gap.
+			record(field, result, { ...event, temporary: true, until: position.at });
+			const at = position.until ?? Infinity;
+			if (!event.temporary || at < (event.until ?? Infinity))
+				record(field, result, { ...event, at });
+			return;
+		}
+		record(field, result, event);
+	};
 	for (const [field, analysis] of nodes) {
 		for (const { copy, path, clockLost, type } of analysis.outputs) {
 			if (copy === undefined) {
@@ -1023,7 +1131,7 @@ function submittedOutputs(
 			const opening = analyses.get(copy)?.opening;
 			for (const source of opening ? [copy, opening] : [copy]) {
 				const uses = copies.get(source) ?? [];
-				uses.push({ field, path, clockLost, unknown: type === undefined });
+				uses.push({ field, path, clockLost, assigned: type });
 				copies.set(source, uses);
 			}
 		}
@@ -1055,7 +1163,7 @@ function submittedOutputs(
 	function propagate() {
 		while (cursor < pending.length) {
 			const [source, result, event] = pending[cursor++];
-			for (const { field, path, clockLost, unknown } of copies.get(source) ??
+			for (const { field, path, clockLost, assigned } of copies.get(source) ??
 				[]) {
 				const target = nodes.get(field);
 				const bind = target?.bind;
@@ -1079,7 +1187,16 @@ function submittedOutputs(
 					target.position.at <= active.at
 				) {
 					// An answer first assigned later is still blank here.
-					if (!active.temporary)
+					// A dual-slot field may already hold its own default.
+					const origin = nodes.get(source);
+					if (
+						!active.temporary &&
+						!(
+							origin?.opening &&
+							origin.position &&
+							origin.position.at < target.position.at
+						)
+					)
 						add(field, {
 							path,
 							type: undefined,
@@ -1090,17 +1207,21 @@ function submittedOutputs(
 						});
 					continue;
 				}
-				const type = result.blank
-					? undefined
-					: starting
-						? bind === "text"
-							? "text"
-							: result.type
-						: calculatedAssignmentType(bind, result.type, result.held, true);
 				const transparent =
 					bind === undefined ||
 					bind === "untyped" ||
 					(!starting && bind === "text");
+				// Recalculate.wrapData returns null for an empty read before
+				// SetValueAction can cast it through any declared bind.
+				const type = result.blank
+					? undefined
+					: bind === "boolean"
+						? "int"
+						: starting
+							? transparent
+								? result.type
+								: assigned
+							: calculatedAssignmentType(bind, result.type, result.held, true);
 				add(
 					field,
 					{
@@ -1108,13 +1229,21 @@ function submittedOutputs(
 						path,
 						// Both BooleanData and its uncast digit in StringData
 						// survive a numeric calculation bind. A choice cast changes it.
-						truthDigit: type === "int" ? result.truthDigit : undefined,
+						truthDigit:
+							type !== "int"
+								? undefined
+								: bind === "boolean"
+									? true
+									: starting && !transparent
+										? undefined
+										: result.truthDigit,
 						choice:
 							transparent &&
 							!result.blank &&
 							result.type !== undefined &&
 							!result.truthDigit
-								? ((unknown ? choices.get(field) : undefined) ?? result.choice)
+								? ((assigned === undefined ? choices.get(field) : undefined) ??
+									result.choice)
 								: undefined,
 						// SetValueAction casts through the receiving bind, including
 						// an automatic date and time selected by a case write.
@@ -1631,11 +1760,12 @@ class Inference {
 			const nextHeld = new Map<Uuid, ScalarHeld>();
 			const nextLost = new Set(clockLost);
 			for (const site of this.hiddenSites) {
-				const analysis = analyses.get(site.field.uuid);
-				const dateTimeBind = dateTimeBinds.get(site.field.uuid) === true;
-				nextHeld.set(site.field.uuid, heldOf(site, analysis, dateTimeBind));
-				if (clockIsLost(site, analysis, dateTimeBind))
-					nextLost.add(site.field.uuid);
+				const { uuid } = site.field;
+				const analysis = analyses.get(uuid);
+				const dateTimeBind = dateTimeBinds.get(uuid) === true;
+				const preloaded = this.openingAssignments.has(uuid);
+				nextHeld.set(uuid, heldOf(site, analysis, dateTimeBind, preloaded));
+				if (clockIsLost(site, analysis, dateTimeBind)) nextLost.add(uuid);
 			}
 			const settled =
 				nextLost.size === clockLost.size &&
@@ -1869,6 +1999,10 @@ class Inference {
 					)
 				: undefined;
 		const outputs: HiddenAnalysis["outputs"][number][] = [];
+		const position =
+			site.form === undefined
+				? undefined
+				: this.openingPosition(site.form, site.field.uuid);
 		const recordOutput = (output: Expression, path: CheckPath) => {
 			const node = typeOf(output, ctx);
 			const field =
@@ -1882,10 +2016,21 @@ class Inference {
 				formOfField(this.doc, field.uuid) === site.form
 					? field
 					: undefined;
+			// A starting answer can also read the generated count directly.
+			const count =
+				site.source === "default_value" && output.kind === "term"
+					? repeatCountRead(output.term)
+					: undefined;
+			const carrier =
+				site.form && count ? this.openingPosition(site.form, count) : undefined;
 			const blank =
 				(calculatedClock
 					? this.blankClockOutput(output)
 					: isBlankLiteral(output)) ||
+				(position !== undefined &&
+					carrier?.scope === position.scope &&
+					!carrier.unresolvedTrigger &&
+					position.at <= (carrier.firstTrigger ?? Infinity)) ||
 				(source !== undefined &&
 					source.calculate === undefined &&
 					!this.hasOpeningAnswer(source));
@@ -1896,12 +2041,8 @@ class Inference {
 				source !== undefined &&
 				(isExpression(source.calculate) ||
 					isExpression(source.default_value)) &&
-				(site.source === "calculate" ||
-					transparent ||
-					site.field.answerType === "text") &&
 				!blank &&
-				!copiedNumber &&
-				site.field.answerType !== "boolean"
+				!copiedNumber
 					? source.uuid
 					: undefined;
 			// BooleanData.uncast() supplies SetValueAction one digit even
@@ -1964,9 +2105,7 @@ class Inference {
 			bind: site.field.answerType,
 			source: site.source,
 			startingHeld,
-			...(site.form !== undefined && {
-				position: this.openingPosition(site.form, site.field.uuid),
-			}),
+			position,
 			...(site.source === "calculate" &&
 				isExpression(site.field.default_value) && {
 					opening: this.analyse(
@@ -2325,10 +2464,8 @@ class Inference {
 				});
 				return;
 			}
-			if (
-				(declared === undefined || property === CASE_OPENED_DAY_PROPERTY) &&
-				isStandardCaseListProperty(property)
-			) {
+			// A label alone cannot change the type of a standard column.
+			if (isStandardCaseListProperty(property)) {
 				result.set(key, {
 					type: STANDARD_CASE_LIST_PROPERTY_DATA_TYPES[property],
 					origin: { kind: "standard" },
@@ -2673,10 +2810,14 @@ function heldOf(
 	site: HiddenWriterSite,
 	analysis: HiddenAnalysis | undefined,
 	dateTimeBind: boolean,
+	preloaded = false,
 ): ScalarHeld {
-	// A field with no value stays blank.
-	if (site.source === undefined) return "string";
-	// SetValueAction casts through the bind's answer class.
+	// HQ adds a case preload as its own ready action. SetValueAction
+	// casts a preloaded clock to a Date even without a default or formula.
+	if (site.source === undefined)
+		return preloaded && (dateTimeBind || site.field.answerType === "date")
+			? "date"
+			: "string";
 	if (site.field.answerType === "boolean") return "boolean";
 	if (site.source === "default_value") {
 		switch (site.field.answerType) {

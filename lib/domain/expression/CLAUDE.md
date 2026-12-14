@@ -232,7 +232,16 @@ first on the form.
 Index calculation triggers separately from possible results. A question's
 starting answer can trigger every calculation that reads it, even inside
 a condition and even when the answer is blank. Form opening ends with a
-full calculation pass. Row insertion skips the calculations directly
+full calculation pass. A default reading a calculation before its first
+trigger sees a blank unless the field already has a starting answer.
+An explicit answer type casts only a nonblank result. A generated
+repeat count has its own calculation beside the repeat. Its inputs
+trigger the count and in turn any calculation reading it. Keep possible
+results for generated inputs whose assignment timing is unknown.
+The final pass and later worker edits cannot rerun that default. Find
+the first and last triggers in shared walks. Only a calculation triggered
+on both sides of its own default needs its next trigger resolved between
+them. Row insertion skips the calculations directly
 triggered by its assignments in the last pass. A later assignment or
 another calculation that runs again can still trigger them. Otherwise
 the last default on such a field can be saved, alongside results a later
