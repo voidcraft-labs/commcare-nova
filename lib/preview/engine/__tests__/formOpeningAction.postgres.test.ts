@@ -2771,8 +2771,7 @@ it.each([
 	},
 );
 
-it("checks an ordinary Advanced opening against the list that supplied the case on a shortcut", async () => {
-	const app = "signed-shortcut-choice";
+function shortcutVisits(app: string) {
 	const list = (name?: string) => ({
 		...caseListConfig([{ field: "case_name", header: "Name" }]),
 		...(name && { filter: eq(prop("visit", "case_name"), literal(name)) }),
@@ -2820,6 +2819,12 @@ it("checks an ordinary Advanced opening against the list that supplied the case 
 	)?.writes?.[0];
 	if (!write) throw new Error("Expected a visit note write");
 	write.onlyIfChanged = true;
+	return { doc, owner, all, completed, form };
+}
+
+it("checks an ordinary Advanced opening against the list that supplied the case on a shortcut", async () => {
+	const app = "signed-shortcut-choice";
+	const { doc, owner, all, completed, form } = shortcutVisits(app);
 	const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
 	const { committed, device } = await seedSignedApp(app, doc);
@@ -2900,6 +2905,107 @@ it("checks an ordinary Advanced opening against the list that supplied the case 
 		kind: "record-not-selectable",
 		refused: "form-step",
 		menu: owner,
+	});
+});
+
+it("verifies the Android lookup on the original picker after Previous on a shortcut", async () => {
+	const app = "shortcut-visit-companion";
+	const { doc, owner, all, form } = shortcutVisits(app);
+	doc.appSettings.runsOnlyOn = "android";
+	const list = doc.modules[owner].caseListConfig;
+	if (!list) throw Error("Missing owner list");
+	list.deviceLookup = {
+		action: "org.nova.proof.VISIT",
+		label: "Find the visit",
+		extras: [{ name: "purpose", value: "Visit" }],
+		responses: ["match"],
+		resultHeading: "Match",
+	};
+	const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
+	const { committed, device } = await seedSignedApp(
+		app,
+		admitted.nextDoc,
+		androidDevice(),
+	);
+	const lookup = committed.modules[owner].caseListConfig?.deviceLookup;
+	const own = ownFormChoice(committed, form);
+	if (!lookup || !own) throw Error("Expected the visit picker and its lookup.");
+	await h.pool().query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'visit-1','visit','Open','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	const run = testUuid("shortcut-companion-run");
+	const blueprintDigest = await blueprintRevisionDigest(committed);
+	const command = { kind: "form", module: all, form } satisfies CalloutCommand;
+	const frame = await androidCompanionListFrame(
+		...androidCompanionListFrameTexts(owner, undefined, {}, lookup, command),
+	);
+	const created = await createAndroidPreviewCallout(
+		{
+			appId: app,
+			projectId: project,
+			actorId: member.id,
+			sessionId: member.session,
+			previewRun: run,
+			frame,
+		},
+		{
+			kind: "case-list",
+			protocol: ANDROID_COMPANION_VERSION,
+			action: lookup.action,
+			extras: [["purpose", "Visit"]],
+			responseKeys: lookup.responses,
+		},
+		owner,
+	);
+	const claimed = await claimAndroidPreviewCallout(created.claim);
+	if (!claimed) throw Error("The companion could not claim the lookup.");
+	expect(
+		await completeAndroidPreviewCallout(claimed.reply, {
+			kind: "case-list",
+			matches: [{ key: "visit-1", strength: "strong" }],
+		}),
+	).toBe(true);
+	const receipt = {
+		command,
+		moduleUuid: owner,
+		receipt: uuidSchema.parse(created.id),
+	};
+	const open = (via: CalloutCommand, twice = false) =>
+		readFormOpeningAction(
+			{
+				app,
+				module: all,
+				form,
+				run,
+				entry: v7(),
+				blueprintDigest,
+				androidLookup: [{ ...receipt, command: via }],
+				carried: [
+					{
+						selection: own.uuid,
+						caseId: "visit-1",
+						...(twice && { androidLookup: receipt }),
+					},
+				],
+			},
+			device,
+		);
+	expect(await open({ ...command, module: owner })).toMatchObject({
+		kind: "record-unavailable",
+	});
+	expect(await open(command, true)).toMatchObject({
+		kind: "record-unavailable",
+	});
+	expect(await open(command)).toMatchObject({
+		kind: "opening",
+		projection: {
+			complete: true,
+			primaryCaseIds: ["visit-1"],
+			caseListLookupCounts: [1],
+		},
 	});
 });
 

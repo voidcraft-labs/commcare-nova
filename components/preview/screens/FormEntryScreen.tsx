@@ -876,10 +876,17 @@ function ConfiguredFormEntry({
 	// A separate Browse command puts the choice after the form command.
 	// The link's rejected record must disappear from the trail. Back
 	// restores the signed picker without launching the link again.
+	const linkedPicker =
+		opening?.next &&
+		previousTaskShortcutPicker(doc, screen.moduleUuid, screen.formUuid);
+	const retriesOwner =
+		linkedPicker &&
+		opening?.next?.moduleUuid === linkedPicker.moduleUuid &&
+		opening.next.selectionUuid === linkedPicker.selectionUuid;
 	const retryingLinkedCase =
 		(target?.openedByLink || stored?.next !== undefined) &&
 		!ownChoices &&
-		opening?.next?.moduleUuid === screen.moduleUuid;
+		(opening?.next?.moduleUuid === screen.moduleUuid || retriesOwner);
 	/* Each opening this entry loads is saved on the session once. A later
 	 * session change that drops it (a submission's next task, a new case)
 	 * leaves it dropped, rather than handing the next entry of this form the
@@ -898,7 +905,11 @@ function ConfiguredFormEntry({
 				retryingLinkedCase ||
 				(opening.next &&
 					opening.next.selectionUuid === target?.menuChoiceOnRewind);
-			if (rewound) setMenuSelection(screen.moduleUuid, undefined);
+			if (rewound) {
+				setMenuSelection(screen.moduleUuid, undefined);
+				if (retriesOwner && opening.next)
+					setMenuSelection(opening.next.moduleUuid, undefined);
+			}
 			setTarget({
 				...target,
 				...(rewound && { cases: undefined, caseData: undefined }),
@@ -911,6 +922,7 @@ function ConfiguredFormEntry({
 		opening,
 		stored,
 		retryingLinkedCase,
+		retriesOwner,
 		session,
 		run,
 		setTarget,

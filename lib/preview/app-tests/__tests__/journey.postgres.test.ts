@@ -7686,6 +7686,8 @@ it.each([
 	["web-apps", "implicit", "clinic", "both forms"],
 	["web-apps", "implicit", "clinic", "Finish alone"],
 	["web-apps", "implicit", "clinic", "separate Browse"],
+	["web-apps", "implicit", "visit kept open", "a Basic shortcut"],
+	["web-apps", "implicit", "visit kept open", "an Advanced shortcut"],
 	["web-apps", "explicit", "clinic", "both forms"],
 	["web-apps", "explicit", "clinic", "Finish alone"],
 	["android", "implicit", "visit kept open", "both forms"],
@@ -7703,6 +7705,12 @@ it.each([
 		const initial = route === "clinic" ? "clinic-1" : "visit-1";
 		const start = testUuid("start");
 		const completion = testUuid("completion");
+		const shortcut =
+			menu === "a Basic shortcut" || menu === "an Advanced shortcut"
+				? testUuid("completion-shortcut")
+				: undefined;
+		const destination = shortcut ?? completion;
+		const picker = menu === "an Advanced shortcut" ? completion : destination;
 		const finish = testUuid("finish");
 		const inspect = testUuid("inspect");
 		const forms = menu === "Finish alone" ? [finish] : [finish, inspect];
@@ -7755,7 +7763,7 @@ it.each([
 										condition,
 										target: {
 											type: "form",
-											moduleUuid: completion,
+											moduleUuid: destination,
 											formUuid: finish,
 										},
 									},
@@ -7786,7 +7794,26 @@ it.each([
 				],
 			},
 			(candidate) => {
-				if (!withClinics) candidate.modules[completion].autoSelectSingle = true;
+				if (shortcut) {
+					if (menu === "an Advanced shortcut")
+						candidate.modules[completion].heldKind = "advanced";
+					candidate.modules[shortcut] = {
+						uuid: shortcut,
+						id: "completion_shortcut",
+						name: "Visit shortcut",
+						formsFromMenu: { menuUuid: completion },
+						caseListConfig: list(),
+					};
+					candidate.moduleOrder.push(shortcut);
+					candidate.formOrder[shortcut] = [];
+					// Only the physical picker excludes the submitted visit.
+					// Advanced uses the owner's list, Basic the shortcut's.
+					candidate.modules[picker].caseListConfig = {
+						...list(),
+						filter: eq(prop("visit", "note"), literal("Open")),
+					};
+				} else if (!withClinics)
+					candidate.modules[completion].autoSelectSingle = true;
 				if (choice === "explicit") {
 					// Each form owns its choice. The common tag puts the same
 					// case before either command on the Completion menu.
@@ -7826,8 +7853,12 @@ it.each([
 				scenario: {
 					records: [
 						{ id: "clinic-1", caseType: "clinic", name: "Clinic" },
-						{ id: "visit-1", caseType: "visit", name: "First visit" },
-						{ id: "visit-2", caseType: "visit", name: "Second visit" },
+						...["First visit", "Second visit"].map((name, i) => ({
+							id: `visit-${i + 1}`,
+							caseType: "visit",
+							name,
+							...(shortcut && { properties: { note: "Open" } }),
+						})),
 					],
 				},
 			},
@@ -7847,11 +7878,22 @@ it.each([
 		if (!registration) await step({ kind: "select", caseIds: [initial] });
 		const linked = await step(
 			{ kind: "form", formUuid: doc.formOrder[start][0] },
-			{ kind: "answer", answers: [{ path: "opening", value: "Begin" }] },
+			{
+				kind: "answer",
+				answers: [{ path: "opening", value: shortcut ? "Done" : "Begin" }],
+			},
 			{ kind: "submit" },
 		);
 		const visit =
 			platform === "android" ? initial : withClinics ? "clinic-1" : "visit-2";
+		if (shortcut)
+			expect(linked.effects).toMatchObject({
+				caseDatabasePatch: {
+					rows: [
+						{ case_id: initial, status: "open", properties: { note: "Done" } },
+					],
+				},
+			});
 		if (platform === "android") {
 			// Finish got its case through the link. Previous keeps that same
 			// choice on the menu even when only the other visit is still open.
@@ -7877,11 +7919,13 @@ it.each([
 			expect(linked).toMatchObject({
 				savedInTest: true,
 				screen: "browse",
-				route: { moduleUuid: completion },
+				route: { moduleUuid: picker },
 				results: { kind: "empty" },
 			});
 			expect(await step({ kind: "page", offset: 0 })).toMatchObject({
-				results: { totalCount: withClinics ? 3 : 2 },
+				results: shortcut
+					? { totalCount: 1, rows: [{ case_id: "visit-2" }] }
+					: { totalCount: withClinics ? 3 : 2 },
 			});
 			await step({ kind: "select", caseIds: [visit] });
 		}
@@ -7891,7 +7935,7 @@ it.each([
 		if (menu !== "separate Browse") {
 			expect(current.observation).toMatchObject({
 				screen: "menu",
-				route: { moduleUuid: completion },
+				route: { moduleUuid: destination },
 				selected: [platform === "android" ? { caseId: visit } : { id: visit }],
 				forms: forms.map((uuid) => ({ uuid, visibility: "shown" })),
 			});
@@ -7899,7 +7943,7 @@ it.each([
 		}
 		expect(current.observation).toMatchObject({
 			screen: "form",
-			route: { formUuid, selectedRecordIds: [visit] },
+			route: { moduleUuid: destination, formUuid, selectedRecordIds: [visit] },
 		});
 		expect(
 			await step(

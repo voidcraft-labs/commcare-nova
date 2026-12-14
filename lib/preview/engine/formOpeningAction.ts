@@ -1272,8 +1272,8 @@ async function readOpening(
 			(implicit
 				? !previous &&
 					(keepsResult || (!chain.length && !inline)) &&
-					!args.carried?.length &&
-					bound.length === 1
+					((!args.carried?.length && bound.length === 1) ||
+						(!keepsResult && walkedPicker))
 				: (args.carried ?? prior.carried)?.length && !args.bound?.length)
 				? await verifiedAutomaticCaseCarry(
 						doc,
@@ -1512,7 +1512,10 @@ async function readOpening(
 				...chain
 					.map(({ detail }) => detail)
 					.filter((menu) => parentChoices[menu]?.length),
-				...(bound.length > 0 ? [selectingMenu] : []),
+				// A retained command on a shortcut can ask on the owner's
+				// list. Its companion ran on that list before the form opened,
+				// even though the choice now travels with the entry walk.
+				...(bound.length > 0 || walkedPicker ? [selectingMenu] : []),
 			];
 			const receipts = new Map(
 				args.androidLookup.map((receipt) => [receipt.moduleUuid, receipt]),
@@ -1525,6 +1528,25 @@ async function readOpening(
 			for (const menu of listOrder) {
 				const receipt = receipts.get(menu);
 				if (!receipt) continue;
+				if (walkedPicker && menu === selectingMenu) {
+					const command = receipt.command;
+					const target = command?.kind === "search" ? command.forForm : command;
+					const matches =
+						target &&
+						"form" in target &&
+						target.module === args.module &&
+						target.form === args.form;
+					const fromList =
+						command?.kind === "search"
+							? command.module === menu && (!command.forForm || matches)
+							: matches;
+					if (
+						menu !== walkedPicker.moduleUuid ||
+						args.carried?.[0].androidLookup ||
+						!fromList
+					)
+						return unavailable;
+				}
 				const earlier = caseListStepSession(doc, menu, {
 					menuSelections,
 					caseDatabase: snapshot,

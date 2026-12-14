@@ -11,6 +11,13 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { projectPreviousTask } from "@/lib/commcare";
 import {
+	REGISTER,
+	ROUTE,
+	SOURCE,
+	twoMenus,
+	VISIT,
+} from "@/lib/commcare/__tests__/menuFormRoutesFixture";
+import {
 	formFrameChildren,
 	formLinkProjectionContext,
 	moduleFrameChildren,
@@ -21,12 +28,17 @@ import {
 	postSubmitNotOfferedReason,
 } from "@/lib/domain";
 import { eq, literal, sessionUser } from "@/lib/domain/expression";
+import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import {
 	afterSubmitRoute,
 	afterSubmitTargetVisibility,
+	linkedCaseReplay,
 	screenOfFrame,
 } from "../afterSubmitRouting";
-import { WEB_APPS_RULES } from "../engine/__tests__/fixtures/previewDevices";
+import {
+	ANDROID_RULES,
+	WEB_APPS_RULES,
+} from "../engine/__tests__/fixtures/previewDevices";
 import type { CaseRow } from "../engine/caseDataBindingTypes";
 import {
 	previousTaskDestination,
@@ -168,6 +180,51 @@ describe("after submit to a target whose condition reads a place the worker lack
 		).toBe("shown");
 	});
 });
+
+it.each(["Basic", "Advanced"] as const)(
+	"replays a verified link through the %s shortcut's implicit picker on Web Apps",
+	(kind) => {
+		const doc = twoMenus();
+		if (kind === "Advanced") doc.modules[SOURCE].heldKind = "advanced";
+		const link = {
+			uuid: testUuid("review-patient"),
+			target: { type: "form" as const, moduleUuid: ROUTE, formUuid: VISIT },
+		};
+		const target = afterSubmitRoute({
+			doc,
+			sourceFormUuid: REGISTER,
+			sourceModuleUuid: SOURCE,
+			rules: WEB_APPS_RULES,
+			choice: { kind: "destination", index: 0, link },
+			targetVisibility: () => "shown",
+			caseFirstModules: previewCaseFirstModuleUuids(doc),
+			caseSelections: () => [],
+			carriedCase: () => ({ kind: "carried", caseId: "patient-1" }),
+		});
+		if (target.kind !== "form") throw new Error("Expected a link to Visit");
+		expect(
+			linkedCaseReplay(doc, target, ["patient-1"], WEB_APPS_RULES),
+		).toEqual(
+			kind === "Advanced"
+				? {
+						cases: [],
+						entryChoices: [
+							{
+								selectionUuid: implicitFormSelectionId(VISIT, SOURCE),
+								caseId: "patient-1",
+							},
+						],
+					}
+				: { entryChoices: [] },
+		);
+		expect(
+			linkedCaseReplay(doc, target, ["patient-2"], WEB_APPS_RULES),
+		).toBeUndefined();
+		expect(
+			linkedCaseReplay(doc, target, ["patient-1"], ANDROID_RULES),
+		).toBeUndefined();
+	},
+);
 
 describe("after submit with forms in the menu above", () => {
 	it("lands a link to a hidden form of a submenu shown above on the screen that lists it", () => {
