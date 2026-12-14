@@ -288,6 +288,14 @@ export function FormEntryScreen({
 				moduleUuid={screen.moduleUuid}
 			/>
 		);
+	// A form link can allocate the next entry before it opens, even
+	// when a plain registration needs no signed case selection.
+	const linkedEntryKey =
+		mode === "preview" &&
+		target?.formUuid === screen.formUuid &&
+		target.openedByLink
+			? target.formEntryKey
+			: undefined;
 	if (
 		mode !== "preview" ||
 		!(
@@ -304,6 +312,8 @@ export function FormEntryScreen({
 	)
 		return (
 			<FormScreen
+				key={linkedEntryKey}
+				linkedEntryKey={linkedEntryKey}
 				screen={screen}
 				onSubmittedActivities={onSubmittedActivities}
 			/>

@@ -19,6 +19,7 @@ import {
 	builtInFrame,
 	type FormLinkEvaluationInput,
 	frameChoiceEntry,
+	linkedAllocationEntryKey,
 	projectTargetCaseSelections,
 } from "./formLinkEvaluation";
 
@@ -31,7 +32,10 @@ export function canQueueLinks(doc: BlueprintDoc): boolean {
 }
 
 interface Dispatch {
-	readonly input: FormLinkEvaluationInput & { readonly routeMenuUuid: Uuid };
+	readonly input: FormLinkEvaluationInput & {
+		readonly routeMenuUuid: Uuid;
+		readonly entryKey: string;
+	};
 	readonly frames: readonly AfterSubmitFrameChoice[];
 }
 
@@ -61,6 +65,7 @@ function beginsWithFrame(
 	following: Dispatch["input"],
 	frame: readonly FrameChild[],
 	value: (id: string) => string | undefined,
+	allocatedEntry?: string,
 ): boolean {
 	if (!frame.length) return true;
 	const path = formFrameChildren(
@@ -86,6 +91,7 @@ function beginsWithFrame(
 				following.formUuid,
 			);
 			return (
+				following.entryKey === allocatedEntry &&
 				!!following.sessionDatums.get(datum.id)?.value &&
 				rows.some(
 					(row) =>
@@ -161,7 +167,22 @@ export async function pendingFormLink<T>(
 				),
 			);
 			const frame = targetFrameChildren(doc, ctx, target);
-			if (!beginsWithFrame(ctx, following, frame, (id) => cases.get(id)))
+			if (
+				!beginsWithFrame(
+					ctx,
+					following,
+					frame,
+					(id) => cases.get(id),
+					target.type === "form"
+						? linkedAllocationEntryKey(
+								doc,
+								input.entryKey,
+								entry.link.uuid,
+								target.formUuid,
+							)
+						: undefined,
+				)
+			)
 				return;
 		}
 		later.push(input);

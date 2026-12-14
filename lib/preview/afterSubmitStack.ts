@@ -28,6 +28,8 @@ export type AfterSubmitPathStep =
 			readonly kind: "form";
 			readonly moduleUuid: Uuid;
 			readonly formUuid: Uuid;
+			/** A linked registration or child allocation has already taken its ID. */
+			readonly entryKey?: string;
 	  };
 
 /** A pushed frame: where it goes, computed when it is pushed (Core fixes a
@@ -59,7 +61,8 @@ function matchesSnapshotStep(
 			return (
 				b.kind === "form" &&
 				a.moduleUuid === b.moduleUuid &&
-				a.formUuid === b.formUuid
+				a.formUuid === b.formUuid &&
+				(a.entryKey === undefined || a.entryKey === b.entryKey)
 			);
 		case "case":
 			return (
@@ -131,7 +134,11 @@ export interface AfterSubmitPathCases {
  */
 export function afterSubmitPath(
 	doc: Pick<BlueprintDoc, "modules" | "moduleOrder">,
-	target: { readonly moduleUuid: Uuid; readonly formUuid?: Uuid },
+	target: {
+		readonly moduleUuid: Uuid;
+		readonly formUuid?: Uuid;
+		readonly entryKey?: string;
+	},
 	cases: readonly AfterSubmitPathCases[],
 ): AfterSubmitPathStep[] {
 	const chain: Uuid[] = [];
@@ -167,6 +174,7 @@ export function afterSubmitPath(
 			kind: "form",
 			moduleUuid: target.moduleUuid,
 			formUuid: target.formUuid,
+			...(target.entryKey !== undefined && { entryKey: target.entryKey }),
 		});
 	return steps;
 }

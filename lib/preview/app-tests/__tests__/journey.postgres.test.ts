@@ -8356,16 +8356,19 @@ it("finds a searched record beyond the session's restore and writes its claim ro
 	expect(finished.state).toEqual({});
 });
 
-/** Three surveys in one menu, the first with two destinations that run
- *  every time: Check, then Leave. */
-async function twoDestinationDoc() {
+/** Arrive always queues Check, then Leave. Only a registration allocates
+ *  a new visit ID when Check opens. */
+async function twoDestinationDoc(
+	checkType: "survey" | "registration" = "survey",
+) {
 	const created = await createEvaluationApp(
 		[
 			{
 				name: "Visits",
+				...(checkType === "registration" && { caseType: "visit" }),
 				forms: [
 					{ name: "Arrive", type: "survey" },
-					{ name: "Check", type: "survey" },
+					{ name: "Check", type: checkType },
 					{ name: "Leave", type: "survey" },
 				],
 			},
@@ -8397,8 +8400,75 @@ async function twoDestinationDoc() {
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
 	if (!linked.ok) throw new Error(JSON.stringify(linked.findings));
-	return { doc: linked.nextDoc, menu: menu.uuid, arrive };
+	return { doc: linked.nextDoc, menu: menu.uuid, arrive, check };
 }
+
+it.each([
+	{ type: "registration", back: null },
+	{ type: "registration", back: "routeBack" },
+	{ type: "survey", back: "back" },
+] as const)(
+	"keeps Leave queued on Android unless Back abandons an allocated visit ($type, $back)",
+	async ({ type, back }) => {
+		const { doc, menu, arrive, check } = await twoDestinationDoc(type);
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "start-visit",
+			expectedBlueprintSeq: 0,
+			input: { purpose: "Follow the visit through Check", platform: "android" },
+		});
+		const step = async (...actions: AppTestAction[]) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				requestId: `visit-${current.step}`,
+				expectedStep: current.step,
+				actions: actions.map((action) => ({ action })),
+			});
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		expect(
+			await step(
+				{ kind: "continue" },
+				{ kind: "menu", moduleUuid: menu },
+				{ kind: "form", formUuid: arrive },
+				{ kind: "submit" },
+			),
+		).toMatchObject({ screen: "form", name: "Check", savedInTest: true });
+		if (back) {
+			// Return through Arrive to the menu and open the exact same form.
+			expect(
+				await step(
+					{ kind: back },
+					{ kind: "back" },
+					{ kind: "form", formUuid: check },
+				),
+			).toMatchObject({ screen: "form", name: "Check" });
+		}
+		if (type === "registration")
+			await step({
+				kind: "answer",
+				answers: [{ path: "fixture_placeholder", value: "Hill visit" }],
+			});
+		const saved = await step({ kind: "submit" });
+		expect(saved.savedInTest).toBe(true);
+		if (type === "registration")
+			expect(saved.effects).toMatchObject({
+				caseDatabasePatch: {
+					rows: [{ case_type: "visit", case_name: "Hill visit" }],
+				},
+			});
+		if (type === "registration" && back)
+			expect(saved.screen).toBe("device-home");
+		else expect(saved).toMatchObject({ screen: "form", name: "Leave" });
+		await step({ kind: "finish" });
+	},
+);
 
 it("runs both destinations in turn on Android and opens only the first on Web Apps", {
 	timeout: 30_000,

@@ -13,6 +13,10 @@ versions, and commits state, observations and idempotency receipts together.
 Only the creating actor can continue a test. Current app members can read a journey over shared data. A private journey binds each observed worker to its creator, Project, source and the rows or worker groups that identity received. Start receipts, continuation receipts and observation windows check current authority and all captured worker footprints again. A successful identity change adds its own scoped snapshot to the journey. The shared SQL namespace contains only global rows. Case lists, operations, Search and form choices receive the active worker’s projection. Simulated worker identity never grants Project authority.
 
 A journey may retain one to four worker sessions in the same isolated namespace.
+Leaving a linked form that allocated a case ID with Back drops the
+remaining Android frames. A fresh entry allocates its own IDs even when
+the worker selects the same cases again.
+
 Android session inputs hold the apps installed on the Preview phone. Before any
 worker screen or action, Android compares that selection with the app's ordered
 requirements. A missing app is an observable startup refusal. A test can start

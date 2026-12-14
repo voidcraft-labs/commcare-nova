@@ -58,6 +58,7 @@ import {
 	evaluateAfterSubmitAsync,
 	formLinkEvalContext,
 	frameChoiceEntry,
+	linkedAllocationEntryKey,
 	projectTargetCaseSelectionsAsync,
 } from "../formLinkEvaluation";
 import {
@@ -1301,11 +1302,15 @@ async function closeVisitForReview(
 			closed.caseDatabasePatch,
 			fromTop,
 		);
+	const reviewLink = doc.forms[start].formLinks?.[0];
 	const linked = {
 		...request,
 		module: reviews,
 		form: review,
-		entry: testUuid("review-closed-visit"),
+		entry:
+			(pendingFinish && reviewLink
+				? linkedAllocationEntryKey(doc, last, reviewLink.uuid, review)
+				: undefined) ?? testUuid("review-closed-visit"),
 		receiptRange: { generation, last },
 		...(await frame(review, 0)),
 	};
@@ -1395,6 +1400,7 @@ it.each([
 	{ target: "compare visits", caseId: "visit-2", link: "automatic" },
 	{ target: "registration", caseId: "visit-1", link: "automatic" },
 	{ target: "registration", caseId: "visit-2", link: "automatic" },
+	{ target: "registration", caseId: "visit-1", link: "reopened registration" },
 	{ target: "survey", caseId: "visit-1", link: "automatic" },
 	{ target: "survey", caseId: "visit-1", link: "queued explicit ID" },
 	{ target: "survey", caseId: "visit-2", link: "queued explicit ID" },
@@ -1413,7 +1419,7 @@ it.each([
 			target,
 			{
 				pendingFinish: true,
-				explicitFinish: link !== "automatic",
+				explicitFinish: link.startsWith("queued explicit ID"),
 				retypeInReview,
 			},
 		);
@@ -1437,9 +1443,12 @@ it.each([
 		// first picker on the very same list. Both are part of the path.
 		const twice = target === "compare visits";
 		const changed = caseId === "visit-2";
+		const reopened = link === "reopened registration";
 		const request = changed
 			? { ...linked, carried: twice ? linked.carried?.slice(0, 1) : undefined }
-			: linked;
+			: reopened
+				? { ...linked, entry: testUuid("fresh-registration") }
+				: linked;
 		let opened = await readFormOpeningAction(request, device);
 		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
 		const picker = twice ? second : reviewChoice;
@@ -1469,11 +1478,11 @@ it.each([
 			],
 			complete: true,
 		});
-		const last = linked.entry;
+		const last = request.entry;
 		const formOpening = { run, module: reviews, evidence: opened.evidence };
 		if (target === "registration") {
 			// Review's frame generates a household ID after the visit choice.
-			// Both paths register the household. Only the original visit can resume.
+			// Saving always works. Only the original entry and visit can resume.
 			const householdId = entryDatumCaseId(app, last, "new-case");
 			const saved = await submitUnbound({
 				kind: "registration",
@@ -1536,7 +1545,7 @@ it.each([
 		}
 		const next = { ...pending, receiptRange: { ...receiptRange, last } };
 		const resumed = await readFormOpeningAction(next, device);
-		if (changed) {
+		if (changed || reopened) {
 			expect(resumed.kind).toBe("record-unavailable");
 			return;
 		}

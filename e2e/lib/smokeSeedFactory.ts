@@ -199,6 +199,7 @@ import {
 	buildJobNoteBlueprint,
 	buildPreviousSharedCaseBlueprint,
 	buildPreviousTaskBlueprint,
+	buildQueuedReportBlueprint,
 	PREVIOUS_TASK_SEED,
 	previousTaskRoutes,
 } from "./previousTaskSeed";
@@ -1549,6 +1550,9 @@ export async function createSmokeBuilders(
 		"job-filtered-link": () => seedJobLink("filtered"),
 		"job-form-only-link": () => seedJobLink("filtered-form-only"),
 		"job-self-link": () => seedJobLink("this-form"),
+		"queued-report": async () => ({
+			appId: await seedRuntimeApp("Field reports", buildQueuedReportBlueprint),
+		}),
 		"previous-task": async () => {
 			const { appId, baseSeq } = await createExplicitBlankApp(
 				SEED.userId,

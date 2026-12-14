@@ -61,6 +61,7 @@ import {
 } from "../engine/caseDatabasePatch";
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
+import { allocatesEntryCases } from "../engine/formLinkEvaluation";
 import { previewNavigationMedia } from "../engine/navigationMedia";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
@@ -1568,6 +1569,19 @@ async function advanceAppTestOnScreen(
 		case "routeBack":
 		case "back": {
 			next = appTestStepBack(state);
+			// Back leaves the frame's allocated IDs behind. Even the same
+			// registration opened a second time has a different ID.
+			if (
+				screen.kind === "form" &&
+				state.afterSubmitStack.snapshot?.some(
+					(step) =>
+						step.kind === "form" &&
+						step.formUuid === screen.formUuid &&
+						step.moduleUuid === screen.moduleUuid,
+				) &&
+				allocatesEntryCases(context.doc, screen.formUuid)
+			)
+				next = { ...next, afterSubmitStack: EMPTY_AFTER_SUBMIT_STACK };
 			break;
 		}
 		case "routeContinue":
