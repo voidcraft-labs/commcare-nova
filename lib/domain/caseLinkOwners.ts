@@ -4,7 +4,11 @@ import {
 	isUnplacedSessionGuard,
 	unplacedSessionGuardBlocks,
 } from "./advancedEntryDatums";
-import { formLinkMayNotRun, otherwiseMayRun } from "./afterSubmit";
+import {
+	formLinkMayNotRun,
+	guardedLinkDatums,
+	otherwiseMayRun,
+} from "./afterSubmit";
 import {
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
@@ -88,14 +92,16 @@ function directChoice(op: CaseOperation): boolean {
 }
 
 /** A link can address a case created here or one the worker selected.
- * Earlier changes to the same ID determine which type receives the link. */
+ * The changes to that ID before and after the link determine the type
+ * on which a subsequent read can find the connection. */
 export function linkTypesDependOnLayout(
 	operations: readonly CaseOperation[],
 ): boolean {
 	return operations.some(
 		(op) =>
 			op.links?.length &&
-			(op.action === "own" ||
+			(operations.length > 1 ||
+				op.action === "own" ||
 				op.target?.kind === "op" ||
 				op.target?.kind === "session" ||
 				directChoice(op)),
@@ -439,6 +445,7 @@ interface QueuedForm {
 	bindings: Binding[];
 	otherwise: boolean;
 	checked: boolean;
+	optional: boolean;
 }
 
 interface Handoff extends Binding {
@@ -519,11 +526,18 @@ function handoffs(
 			supplied.push(binding);
 			links.push({ ...binding, target, earlier });
 		}
+		const checked = formLinkMayNotRun(frameDoc(doc), entry, link.link);
+		const unconditional =
+			"condition" in link.link && link.link.condition?.kind === "match-all";
 		const frame = {
 			target,
 			bindings: supplied,
 			otherwise: link.otherwise,
-			checked: formLinkMayNotRun(frameDoc(doc), entry, link.link),
+			checked,
+			optional:
+				checked &&
+				(!unconditional ||
+					guardedLinkDatums(frameDoc(doc), entry, link.link).length > 0),
 		};
 		queued.push(frame);
 		if (link.otherwise) fallback = frame;
@@ -729,7 +743,7 @@ function interveningTypes(
 		types: Set<string>;
 		callers: Set<Follow>;
 	}
-	const result = new Set(initial);
+	const result = new Set<string>();
 	const pending = new Set<Follow>();
 	const paths = new Map<string, Path>();
 	const fresh = isAllocation(waiting.from);
@@ -745,11 +759,14 @@ function interveningTypes(
 		submitted: ReadonlyMap<FrameId, ReadonlySet<string>>,
 		distinct?: ReadonlySet<SelectionId>,
 	): Path => {
-		const path: Path = { types: new Set(opening), callers: new Set() };
+		const path: Path = {
+			types: new Set(frames.length ? [] : opening),
+			callers: new Set(),
+		};
 		if (!frames.length || !opening.size) return path;
 		const run = () => {
 			const reached = new Set(opening);
-			const fallback = new Set(opening);
+			const fallback = new Set(frames[0].otherwise ? opening : []);
 			for (const frame of frames) {
 				for (const { literal } of frame.bindings)
 					if (literal !== undefined) discover?.add(literal);
@@ -762,7 +779,7 @@ function interveningTypes(
 					distinct,
 				);
 				const via = source(frame.target);
-				if (!via) continue;
+				if (!via || !alternatives.length) continue;
 				// Otherwise can precede an unconditional destination, but
 				// never one whose own condition or case check succeeded.
 				const groups = frame.otherwise
@@ -772,6 +789,9 @@ function interveningTypes(
 						: [reached, fallback];
 				for (const group of groups) {
 					const arrived = [...group];
+					// Earlier types survive only on paths that can skip this
+					// destination or whose update leaves the record alone.
+					if (!frame.optional) group.clear();
 					for (const { choice, separate } of alternatives) {
 						for (const type of arrived) {
 							const key = JSON.stringify([
@@ -1338,7 +1358,7 @@ function openingChoices(
 		);
 	}
 	const lookups = new Map<Uuid, Origins>();
-	const lookupKeys = new Map<Uuid, string>();
+	const lookupKeys = new Map<CaseOperation, string>();
 	const lookupIds = new Map<Uuid, SelectionId>();
 	const supplied = new Map<Uuid, SelectionId>();
 	const created = new Map<SelectionId, CaseOperation>();
@@ -1415,7 +1435,7 @@ function openingChoices(
 				if (from?.size === 1) lookupIds.set(op.uuid, [...from][0]);
 				else {
 					const key = address(op.target.expr, op.forEach?.repeat);
-					if (key) lookupKeys.set(op.uuid, key.identity);
+					if (key) lookupKeys.set(op, key.identity);
 				}
 			}
 		}
@@ -1423,9 +1443,15 @@ function openingChoices(
 	// A lookup can precede the first direct use of its ID. Its guard can
 	// change the type even when its own update has no type assignment.
 	// Keep filtered lookups separate from the unfiltered entry choices.
-	for (const [uuid, key] of lookupKeys) {
-		const id = directIds.get(key);
-		if (id) lookupIds.set(uuid, id);
+	for (const [op, key] of lookupKeys) {
+		// Two typed lookups may be the only uses of this stable address.
+		// They still share one ID, filtered against the opening snapshot.
+		const id =
+			directIds.get(key) ??
+			(op.target?.kind === "expression"
+				? bind(`selection:${op.uuid}`, null, op.target, op.forEach?.repeat)
+				: undefined);
+		if (id) lookupIds.set(op.uuid, id);
 	}
 	const choice = (op: CaseOperation) =>
 		op.target?.kind === "op"
@@ -2130,6 +2156,7 @@ function linkedCaseTypes(
 		for (const id of carry.final.keys())
 			consumers.set(id, new Map([["[]", id]]));
 	const representative = new Map<Uuid, Id>();
+	const held = new Map<Id, CaseOperation[]>();
 	const snapshots = new Map<Id, string>();
 	const observedIds = new Set(
 		operations.filter((op) => op.links?.length).map(address),
@@ -2156,6 +2183,11 @@ function linkedCaseTypes(
 		groups.set(key, first);
 		consumers.set(target, groups);
 		representative.set(op.uuid, first);
+		if (!effects && op.links?.length) {
+			const writers = held.get(first) ?? [];
+			writers.push(op);
+			held.set(first, writers);
+		}
 	}
 	// Follow possible aliases when a type changes, including a last change
 	// before a form link and one in a previous row of a repeat. A typed
@@ -2192,6 +2224,27 @@ function linkedCaseTypes(
 		);
 	};
 	const flow: DirectCaseTypes = new Map();
+	// A type change later in the submission preserves a case's indexes.
+	// Start each writer empty. An optional group or a repeat with zero
+	// rows cannot supply that connection until the writer actually runs.
+	for (const writers of held.values())
+		for (const writer of writers) flow.set(writer, new Set());
+	const retain = (
+		current: DirectCaseTypes,
+		writer: CaseOperation,
+		values: ReadonlySet<string>,
+	) => {
+		if (current.has(writer))
+			current.set(writer, joinCaseTypes(current.get(writer), values));
+	};
+	const finished = new Map<Uuid, CaseTypeFlow>();
+	const finish = (writer: CaseOperation, values: CaseTypeFlow) => {
+		if (values?.size)
+			finished.set(
+				writer.uuid,
+				joinCaseTypes(finished.get(writer.uuid), observedTypes(values)),
+			);
+	};
 	const start = (
 		current: DirectCaseTypes,
 		id: Id,
@@ -2224,6 +2277,7 @@ function linkedCaseTypes(
 					pendingRetypes,
 				);
 				start(current, operation.uuid, types);
+				retain(current, operation, types);
 				observed.set(operation.uuid, types);
 				return;
 			}
@@ -2303,6 +2357,7 @@ function linkedCaseTypes(
 				!guarded &&
 				implicitType === undefined
 			) {
+				if (entered) retain(current, operation, includeAliases(entered));
 				if (incoming)
 					observed.set(
 						operation.uuid,
@@ -2358,21 +2413,29 @@ function linkedCaseTypes(
 					? caseOperationLinkTypes(skipped, before, sessionGuardBlocks)
 					: linkOutcomes(operation, before, pendingRetypes, sessionGuardBlocks);
 			};
-			for (const other of otherIds ?? [])
-				for (const first of consumers.get(other)?.values() ?? []) {
-					const before = current.get(first);
-					if (before && canReach(operation, first))
-						current.set(
-							first,
-							possibleChange(
-								before,
-								outcome(before),
-								operation.uuid,
-								origins,
-								(prior) => maySkip(first, prior),
-							),
-						);
+			const advance = (
+				first: Id,
+				change: (types: ReadonlySet<string>) => CaseTypeFlow,
+			) => {
+				if (!canReach(operation, first)) return;
+				const before = current.get(first);
+				if (before) current.set(first, change(before));
+				for (const writer of held.get(first) ?? []) {
+					const existing = current.get(writer);
+					if (existing?.size) current.set(writer, change(existing));
 				}
+			};
+			for (const other of otherIds ?? [])
+				for (const first of consumers.get(other)?.values() ?? [])
+					advance(first, (before) =>
+						possibleChange(
+							before,
+							outcome(before),
+							operation.uuid,
+							origins,
+							(prior) => maySkip(first, prior),
+						),
+					);
 			for (const first of groups?.values() ?? []) {
 				const before = current.get(first);
 				if (!before) continue;
@@ -2382,18 +2445,32 @@ function linkedCaseTypes(
 						operation.uuid,
 						joinCaseTypes(observed.get(operation.uuid), observedTypes(after)),
 					);
-				if (!canReach(operation, first)) continue;
 				// A conversion can be skipped if it depends on another create
 				// or condition the later link does not require.
-				current.set(
-					first,
-					maySkip(first) ? joinCaseTypes(before, after) : after,
-				);
+				advance(first, (prior) => {
+					const changed =
+						prior === before ? after : outcome(includeAliases(prior));
+					return maySkip(first) ? joinCaseTypes(prior, changed) : changed;
+				});
+				if (ownGroup === first) retain(current, operation, after);
 			}
 		},
-		requiresGroup,
-		leaveRow,
+		(key, group) =>
+			requiresGroup(typeof key === "string" ? key : key.uuid, group),
+		(repeat, current) => {
+			leaveRow?.(repeat, current);
+			// A fresh ID allocated by this row cannot be retyped in a later
+			// row. Keep its final type before advancing the repeat.
+			for (const [key, values] of current)
+				if (typeof key !== "string" && freshRow(key) === repeat) {
+					finish(key, values);
+					current.set(key, new Set());
+				}
+		},
 	);
+	for (const [key, values] of flow)
+		if (typeof key !== "string") finish(key, values);
+	for (const [uuid, values] of finished) observed.set(uuid, values);
 	if (carry)
 		for (const id of carry.final.keys()) {
 			const after = flow.get(id);

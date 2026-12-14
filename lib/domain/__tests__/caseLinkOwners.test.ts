@@ -449,23 +449,27 @@ it.each(["visit-1", "visit-2"])(
 		const queue = queuedVisit("explicit", reviewed ? "text" : "date");
 		const { doc, review, finish } = queue;
 		chooseVisit(finish, "visit-1");
-		chooseVisit(review, "visit-2");
-		// Save the answer on the visit Review received. Only the separate
-		// lookup can change a visit's type, so its opening type still fits.
-		const note = formField(doc.fieldOrder[review.formUuid][0]);
-		doc.forms[review.formUuid].caseOperations = [
+		// A survey can receive a named choice without an own update.
+		// The saved lookup still uses the ID in its own calculation.
+		const form = doc.forms[review.formUuid];
+		form.type = "survey";
+		const selection = testUuid("review-choice");
+		form.caseSelections = [
 			{
-				uuid: testUuid("note-on-received-visit"),
-				id: "record_note",
-				action: "own",
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "record_note"],
-				},
-				writes: [{ property: "note", value: term(note) }],
+				uuid: selection,
+				name: "Other visit",
+				tag: "other_visit",
+				caseType: "visit",
+				source: { kind: "choose", module: review.moduleUuid },
 			},
-			reviewById(id),
 		];
+		review.link.datums = [
+			{
+				name: { kind: "form-selection", selection },
+				xpath: term(literal("visit-2")),
+			},
+		];
+		form.caseOperations = [reviewById(id)];
 		checkWaitingVisit(queue, reviewed);
 	},
 );
@@ -524,7 +528,11 @@ it.each([
 		doc.caseTypes?.push({
 			name: "final",
 			properties: [
-				{ name: "note", label: "Note", data_type: same ? "text" : "date" },
+				{
+					name: "note",
+					label: proseText("Note"),
+					data_type: same ? "text" : "date",
+				},
 			],
 		});
 		// Only visit-1 can acquire the reviewed type before Confirm runs.
@@ -539,6 +547,68 @@ it.each([
 			unboundSurvey(doc, survey).formLinks = [review.link, confirm.link];
 		} else start.formLinks = [review.link, confirm.link, finish.link];
 		checkWaitingVisit(queue, same, "final");
+	},
+);
+
+it.each([
+	["direct", "runs"],
+	["direct", "is skipped"],
+	["nested", "runs"],
+	["nested", "is skipped"],
+] as const)(
+	"tracks the waiting visit through %s destinations when Archive %s",
+	(route, archiveStep) => {
+		const archive = visitMenu("Archive");
+		const confirm = visitMenu("Confirm");
+		const plain = visitMenu("Plain");
+		const nested = route === "nested";
+		const queue = queuedVisit(
+			"automatic",
+			"text",
+			archive.menu,
+			confirm.menu,
+			...(nested ? [plain.menu] : []),
+		);
+		const { doc, start, review, finish } = queue;
+		const skipped = archiveStep === "is skipped";
+		doc.caseTypes?.push(
+			{
+				name: "archived",
+				properties: [{ name: "note", label: proseText("Note") }],
+			},
+			{
+				name: "final",
+				properties: [
+					{
+						name: "note",
+						label: proseText("Note"),
+						data_type: skipped ? "text" : "date",
+					},
+				],
+			},
+		);
+		// Both links carry the same visit. After Archive changes it again,
+		// Confirm's typed lookup cannot find that visit as reviewed.
+		const archival = doc.forms[archive.formUuid];
+		archival.postSubmit = "app_home";
+		archival.caseOperations?.push({
+			uuid: testUuid("archive-visit"),
+			id: "archive_visit",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "session" },
+			retype: "archived",
+		});
+		if (skipped) archive.link.condition = { kind: "match-none" };
+		unboundSurvey(doc, confirm).caseOperations = [
+			reviewById("visit-1", "reviewed", "final"),
+		];
+		const steps = [review.link, archive.link, confirm.link];
+		if (nested) {
+			start.formLinks = [plain.link, finish.link];
+			doc.forms[plain.formUuid].formLinks = steps;
+		} else start.formLinks = [...steps, finish.link];
+		checkWaitingVisit(queue, skipped, "final");
 	},
 );
 

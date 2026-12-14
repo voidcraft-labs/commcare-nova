@@ -889,6 +889,61 @@ describe("a block the emitter would write otherwise, read through every stage", 
 		);
 	});
 
+	it.each([false, true])(
+		"keeps a connection from a create when a later guard changes the type (can skip: %s)",
+		async (conditional) => {
+			const doc = app();
+			if (create.action !== "create") throw new Error("Expected the create.");
+			doc.forms[FORM].caseOperations = [
+				{
+					...create,
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "photo"],
+					},
+					links: [{ ...selected, target: { kind: "session" } }],
+				},
+				{
+					uuid: testUuid("rename-photo"),
+					id: "rename",
+					action: "update",
+					target: { kind: "op", opUuid: create.uuid },
+					caseType: "photo",
+					rename: term(formField(NOTE)),
+					...(conditional && {
+						condition: neq(formField(NOTE), literal("skip")),
+					}),
+					placement: {
+						kind: "save-to-case",
+						path: conditional
+							? ["nova_operations", "nova_condition_rename", "rename"]
+							: ["nova_operations", "rename"],
+						fixedRetypeGuardType: "patient",
+					},
+				},
+			];
+			const read = readHqApp(await inputFor(exportedBody(doc)));
+			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+			expect(read.defects).toEqual([]);
+			const adopted = read.draft.doc;
+			// The rename never writes an index. The connection the create
+			// supplied stays on that case through the later type assignment.
+			const check = (graph: CaseRelationCatalog) => ({
+				photo: graph.edges("photo"),
+				patient: graph.edges("patient"),
+			});
+			const expected = {
+				photo: conditional ? [selected] : [],
+				patient: [selected],
+			};
+			expect({
+				authored: check(appCaseRelationCatalog(doc)),
+				adopted: check(new CaseRelationCatalog(adopted.caseTypes ?? [])),
+				rebuilt: check(new CaseRelationCatalog(catalogAsRead(adopted))),
+			}).toEqual({ authored: expected, adopted: expected, rebuilt: expected });
+		},
+	);
+
 	it.each([
 		["text", "none"],
 		["type", "none"],
