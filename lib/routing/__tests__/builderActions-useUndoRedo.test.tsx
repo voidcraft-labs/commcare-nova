@@ -8,9 +8,18 @@ import { ScrollRegistryProvider } from "@/components/builder/contexts/ScrollRegi
 import * as mediaClient from "@/components/builder/media/mediaClient";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import {
+	COMPUTED_REMARK,
+	FOLLOWUP,
+	foldPublish,
+	ownOf,
+	read,
+	setRemark,
+} from "@/lib/doc/__tests__/heldHistoryFixture";
+import {
 	moveFixture,
 	PATIENTS,
 	REGISTRATION,
+	verdict,
 } from "@/lib/doc/__tests__/placementMoveFixture";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
@@ -21,7 +30,7 @@ import {
 } from "@/lib/doc/provider";
 import type { Mutation } from "@/lib/doc/types";
 import { removeUnusedRegisterFiles } from "@/lib/doc/unusedRegisterFiles";
-import type { Module } from "@/lib/domain";
+import type { BlueprintDoc, Module } from "@/lib/domain";
 import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { useCanEdit } from "@/lib/session/hooks";
 import {
@@ -30,6 +39,7 @@ import {
 } from "@/lib/session/provider";
 import { toastStore } from "@/lib/ui/toastStore";
 import { useUndoRedo } from "../builderActions";
+import { useRegisterFileRestore } from "../useRegisterFileRestore";
 
 const editor = { projectId: "clinic", role: "editor", canEdit: true };
 const icon: mediaClient.MediaAssetView = {
@@ -39,6 +49,9 @@ const icon: mediaClient.MediaAssetView = {
 	contentHash: "a".repeat(64),
 	sizeBytes: 320,
 	mimeType: "image/png",
+	mediaFormat: "png",
+	formatLabel: "PNG",
+	playsOn: ["web-apps", "android"],
 	extension: ".png",
 	originalFilename: "register.png",
 	createdAt: "2026-10-01T00:00:00Z",
@@ -49,8 +62,21 @@ const audio: mediaClient.MediaAssetView = {
 	kind: "audio",
 	contentHash: "b".repeat(64),
 	mimeType: "audio/mpeg",
+	mediaFormat: "mp3",
+	formatLabel: "MP3",
 	extension: ".mp3",
 	originalFilename: "registrar.mp3",
+};
+const amr: mediaClient.MediaAssetView = {
+	...audio,
+	id: testMediaAssetId("android-spoken-label"),
+	contentHash: "c".repeat(64),
+	mimeType: "audio/amr",
+	mediaFormat: "amr",
+	formatLabel: "AMR",
+	playsOn: ["android"],
+	extension: ".amr",
+	originalFilename: "registrar.amr",
 };
 const uploads = { en: { icon: icon.id }, es: { audioLabel: audio.id } };
 const page = (...assets: mediaClient.MediaAssetView[]) =>
@@ -72,8 +98,15 @@ function EditAccess({ children }: { children: ReactNode }) {
 
 type Saved = NonNullable<Module["dormantRegistrationMedia"]>;
 
-function removedFiles(filesByCode: Saved["filesByCode"] = uploads) {
-	const doc = moveFixture();
+function removedFiles({
+	doc = moveFixture(),
+	filesByCode = uploads,
+	grouped = [],
+}: {
+	doc?: BlueprintDoc;
+	filesByCode?: Saved["filesByCode"];
+	grouped?: Mutation[];
+} = {}) {
 	doc.modules[PATIENTS].dormantRegistrationMedia = {
 		formUuid: REGISTRATION,
 		postSubmit: "case-list",
@@ -89,6 +122,7 @@ function removedFiles(filesByCode: Saved["filesByCode"] = uploads) {
 		() => ({
 			header: useUndoRedo(),
 			shortcuts: useUndoRedo(),
+			checkRestore: useRegisterFileRestore(),
 			edits: useBlueprintMutations().inline,
 			store: useBlueprintDocApi(),
 			session: useBuilderSessionApi(),
@@ -109,34 +143,39 @@ function removedFiles(filesByCode: Saved["filesByCode"] = uploads) {
 	const state = store.getState;
 	const files = () =>
 		state().modules[PATIENTS].dormantRegistrationMedia?.filesByCode;
-	function commit(edit: Mutation) {
+	function commit(...edits: Mutation[]) {
 		act(() => {
-			expect(result.current.edits.commitMany([edit]).ok).toBe(true);
+			expect(result.current.edits.commitMany(edits)).toEqual({ ok: true });
 		});
 	}
 	const removal = removeUnusedRegisterFiles(state(), PATIENTS);
 	assert(removal);
-	commit(removal);
-	expect(state().takeCommandBatches()).toEqual([[removal]]);
-	expect(files()).toEqual({});
+	commit(removal, ...grouped);
+	expect(state().takeCommandBatches()).toEqual([[removal, ...grouped]]);
+	if (state().forms[REGISTRATION]) expect(files()).toEqual({});
 	const cleared = state();
 	const inverse = cleared.undoBatch();
 	assert(inverse);
 
-	function expectUnchanged() {
-		expect(state()).toBe(cleared);
+	function expectUnchanged(before = cleared) {
+		expect(state()).toBe(before);
 		expect(state().undoBatch()).toEqual(inverse);
 		expect(state().canRedo).toBe(false);
 		expect(state().peekCommandBatches()).toEqual([]);
 	}
 
-	async function undoWith(reply: Response, whilePending?: () => void) {
+	async function checkWith(
+		reply: Response,
+		run: () => void,
+		whilePending?: () => void,
+	) {
 		const held = Promise.withResolvers<Response>();
 		fetcher.mockReturnValueOnce(held.promise);
 		const start = lookups.mock.results.length;
+		const before = state();
 		try {
-			act(result.current.header.undo);
-			expectUnchanged();
+			act(run);
+			expectUnchanged(before);
 			expect(fetcher).toHaveBeenCalledTimes(start + 1);
 			whilePending?.();
 		} finally {
@@ -160,7 +199,9 @@ function removedFiles(filesByCode: Saved["filesByCode"] = uploads) {
 		files,
 		inverse,
 		removal,
-		undoWith,
+		checkWith,
+		undoWith: (reply: Response, whilePending?: () => void) =>
+			checkWith(reply, result.current.header.undo, whilePending),
 		expectUnchanged,
 	};
 }
@@ -205,6 +246,104 @@ it("can retry a failed lookup and restores exactly once across shortcuts and the
 	act(h.result.current.header.redo);
 	expect(h.state().takeCommandBatches()).toEqual([[h.removal]]);
 	expect(h.fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("checks the entire Register setting restored with a removed form", async () => {
+	const h = removedFiles({
+		grouped: [{ kind: "removeForm", uuid: REGISTRATION }],
+	});
+	expect(h.state().forms[REGISTRATION]).toBeUndefined();
+	expect(h.files()).toBeUndefined();
+	// Removing the form dropped its setting. The inverse restores the block
+	// through a module patch instead of the dedicated file edit.
+	const patch = h.inverse.find((edit) => edit.kind === "updateModule");
+	expect(patch).toMatchObject({
+		uuid: PATIENTS,
+		patch: { dormantRegistrationMedia: { filesByCode: uploads } },
+	});
+	await h.undoWith(page(icon));
+	h.expectUnchanged();
+	await h.undoWith(page(icon, audio));
+	expect(h.state().forms[REGISTRATION]).toBeDefined();
+	expect(h.files()).toEqual(uploads);
+	expect(h.state().takeCommandBatches()).toEqual([h.inverse]);
+});
+
+const addWebApps: Mutation = {
+	kind: "setAppSettings",
+	settings: { runsOnlyOn: null },
+};
+const amrLabel = { es: { audioLabel: amr.id } };
+function removedAndroidLabel(...grouped: Mutation[]) {
+	const doc = moveFixture();
+	doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+	return removedFiles({ doc, filesByCode: amrLabel, grouped });
+}
+
+it("refuses to restore a ready AMR label after a peer adds Web Apps", async () => {
+	const h = removedAndroidLabel();
+	const peer = verdict(h.state(), [addWebApps]);
+	assert(peer.ok);
+	act(() => {
+		h.state().beginRemoteApply();
+		try {
+			h.state().commitDoc(peer.nextDoc, peer.mutations);
+		} finally {
+			h.state().endRemoteApply();
+		}
+	});
+	const both = h.state();
+	expect(both.appSettings.runsOnlyOn).toBeUndefined();
+	await h.undoWith(page(amr));
+	h.expectUnchanged(both);
+	expect(toastStore.toasts).toMatchObject([
+		{ severity: "warning", message: expect.stringMatching(/Web Apps.*AMR/) },
+	]);
+});
+
+it("restores the same AMR label when Undo also returns to Android only", async () => {
+	const h = removedAndroidLabel(addWebApps);
+	expect(h.state().appSettings.runsOnlyOn).toBeUndefined();
+	await h.undoWith(page(amr));
+	expect(h.state().appSettings.runsOnlyOn).toBe("android");
+	expect(h.files()).toEqual(amrLabel);
+	expect(h.state().takeCommandBatches()).toEqual([h.inverse]);
+});
+
+it("checks for deletion at confirmation when Undo would also move published answers", async () => {
+	const doc = moveFixture();
+	const computed = verdict(doc, [setRemark(doc, COMPUTED_REMARK)]);
+	assert(computed.ok);
+	const h = removedFiles({
+		doc: structuredClone(computed.nextDoc),
+		grouped: [setRemark(doc, read("remark"))],
+	});
+	// A publish records the direct write in Case Management. Undo would
+	// restore the calculation, which must move to Save to Case.
+	act(() => {
+		foldPublish(h.result.current.store, [
+			{
+				target: "case-operation",
+				formUuid: FOLLOWUP,
+				operationUuid: ownOf(doc),
+				placement: { kind: "basic", slot: "own" },
+			},
+		]);
+	});
+	const published = h.state();
+	act(h.result.current.header.undo);
+	const pending = h.session.getState().pendingIdentityMove;
+	assert(pending?.origin === "undo");
+	h.expectUnchanged(published);
+	expect(h.fetcher).not.toHaveBeenCalled();
+	await h.checkWith(page(icon), () => {
+		const { checkRestore, edits } = h.result.current;
+		checkRestore(pending, () => {
+			edits.commitStated(pending.batch, pending.origin);
+		});
+	});
+	expect(h.session.getState().pendingIdentityMove).toBeNull();
+	h.expectUnchanged(published);
 });
 
 it("leaves a newer edit and its Undo step in place when the lookup finishes", async () => {
@@ -252,7 +391,7 @@ it.each(["viewer", "refreshed access", "unmount"])(
 
 it("undoes ordinary edits and restores built-in icons synchronously without a file request", () => {
 	const files = { en: { icon: builtinIconRef("register") } };
-	const h = removedFiles(files);
+	const h = removedFiles({ filesByCode: files });
 	h.commit({ kind: "setAppName", name: "Clinics" });
 	act(h.result.current.header.undo);
 	expect(h.state().undoBatch()).toEqual(h.inverse);

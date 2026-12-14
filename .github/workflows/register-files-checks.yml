@@ -26,16 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check restoring uploads and releasing their last reference
+      - name: Check the files restored by grouped edits and platform changes
         run: npm test -- --maxWorkers=2 lib/routing/__tests__/builderActions-useUndoRedo.test.tsx lib/db/__tests__/mediaDeletion.postgres.test.ts lib/routing/__tests__/historyStep.test.ts lib/media/__tests__/savedRegisterFiles.test.ts lib/doc/__tests__/{alwaysOfferedRegistration,store}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the previous Undo decision
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=41e40125f26fa3640721217ea0febc63a4f76132 --worktree -- lib components ':!**/__tests__/**'
+          git restore --source=3a69843fffabbd38f943d1a8993d3bf0b1a3188e --worktree -- lib components ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/routing/__tests__/builderActions-useUndoRedo.test.tsx -t "keeps Undo and autosave untouched" > "$RUNNER_TEMP/controls" 2>&1; then tail -24 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=1 lib/routing/__tests__/builderActions-useUndoRedo.test.tsx -t "entire Register setting|ready AMR label" > "$RUNNER_TEMP/controls" 2>&1; then tail -24 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:' "$RUNNER_TEMP/controls" | cut -c1-280 | head -45
-          grep ' FAIL ' "$RUNNER_TEMP/controls" | grep -E "keeps Undo and autosave untouched"
+          grep ' FAIL ' "$RUNNER_TEMP/controls" | grep -E "entire Register setting|ready AMR label"
