@@ -58,6 +58,7 @@ import {
 import {
 	previousTaskFormChoices,
 	previousTaskFormSelectors,
+	previousTaskSelectionMenu,
 } from "../engine/previousTask";
 import {
 	combineNavigationVisibility,
@@ -816,11 +817,15 @@ export function selectAppTestRecords(
 			caseProperties: Object.fromEntries(caseRowToFormPreload(row)),
 		})),
 	};
-	// A replacement on the original list still opens the menu that
-	// supplied the command, which can be a shortcut to those forms.
 	const menu = screen.formEntry?.opensMenu
 		? screen.formEntry.moduleUuid
-		: screen.moduleUuid;
+		: previousTaskSelectionMenu(
+				context.doc,
+				screen.moduleUuid,
+				screen.returnModules?.length
+					? undefined
+					: screen.retainedFormTarget?.moduleUuid,
+			);
 	if (selectsForMenu) {
 		selections[menu] = selection;
 		for (const uuid of dependentMenuSelectionUuids(context.doc, menu))
@@ -842,7 +847,7 @@ export function selectAppTestRecords(
 		selections,
 		screen: {
 			kind: "menu",
-			moduleUuid: screen.moduleUuid,
+			moduleUuid: menu,
 			selection,
 			taskCases: screen.taskCases,
 		},

@@ -42,7 +42,10 @@ import {
 	restoreOpeningCases,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
-import { openingEntryChoices } from "@/lib/preview/engine/previousTask";
+import {
+	openingEntryChoices,
+	previousTaskShortcutPicker,
+} from "@/lib/preview/engine/previousTask";
 import { readSharedMenuCase } from "@/lib/preview/engine/sharedMenuCase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
@@ -518,8 +521,35 @@ function ConfiguredFormEntry({
 	const firstMenuSupplier = menuCaseContext.selectedCase?.firstMenuSupplier;
 	const recordSelection =
 		target?.recordSelection ?? menuCaseContext.selectedCase?.recordSelection;
+	// A retained command may just have asked for the case on its
+	// original menu. Replay that exact picker. A fresh shortcut launch
+	// binds its own list's choice, as does Android's retained receipt.
+	const shortcutPicker =
+		task?.moduleUuid === screen.moduleUuid &&
+		task.formUuid === screen.formUuid &&
+		!recordSelection &&
+		!firstMenuSupplier &&
+		!linkedChoices &&
+		held?.length === 1
+			? previousTaskShortcutPicker(doc, screen.moduleUuid, screen.formUuid)
+			: undefined;
+	const walkedPicker =
+		shortcutPicker &&
+		(task?.selectingModuleUuids.includes(shortcutPicker.moduleUuid) ||
+			(task?.previousFormUuid &&
+				previewPlatformRules(device.platform).automaticChoiceRewind !==
+					"keep-result"))
+			? shortcutPicker
+			: undefined;
+	const carried =
+		walkedPicker && held
+			? [{ selectionUuid: walkedPicker.selectionUuid, caseId: held[0].caseId }]
+			: linkedChoices;
 	const selectingMenu =
-		recordSelection?.sourceModule ?? firstMenuSupplier ?? screen.moduleUuid;
+		recordSelection?.sourceModule ??
+		firstMenuSupplier ??
+		walkedPicker?.moduleUuid ??
+		screen.moduleUuid;
 	const parentChoices = useMemo(() => {
 		const chosen: Record<string, string[]> = {};
 		for (const { detail } of previewCaseSelectionPath(doc, selectingMenu).slice(
@@ -563,6 +593,7 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			firstMenuSupplier,
+			selectionUuid: walkedPicker?.selectionUuid,
 			recordSelection,
 			linkedChoices,
 			androidEntryPoint,
@@ -582,6 +613,7 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			firstMenuSupplier,
+			walkedPicker?.selectionUuid,
 			recordSelection,
 			linkedChoices,
 			androidEntryPoint,
@@ -784,7 +816,9 @@ function ConfiguredFormEntry({
 								: {
 										...(recordSelection
 											? { recordSelection }
-											: { bound: bound?.map((choice) => choice.caseId) }),
+											: !walkedPicker && {
+													bound: bound?.map((choice) => choice.caseId),
+												}),
 										firstMenuSupplier,
 										...(registrationHost && { registrationHost }),
 										parentChoices,
@@ -795,7 +829,7 @@ function ConfiguredFormEntry({
 											...entrySupplies,
 											creations: [...entrySupplies.creations],
 										},
-										carried: linkedChoices?.map((row) => ({
+										carried: carried?.map((row) => ({
 											selection: row.selectionUuid,
 											caseId: row.caseId,
 										})),

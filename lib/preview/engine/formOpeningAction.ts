@@ -133,7 +133,7 @@ import {
 } from "./openingSearchAnswers";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import { atNavigationWidth, type PreviewDevice } from "./previewDevice";
-import { sharedMenuChoice } from "./previousTask";
+import { previousTaskShortcutPicker, sharedMenuChoice } from "./previousTask";
 import {
 	SearchChoiceUnavailable,
 	searchClaimFailure,
@@ -1239,16 +1239,22 @@ async function readOpening(
 			args.parentChoices ?? prior.parentChoices ?? {};
 		const implicit = entrySelectionSettings(owner) === undefined;
 		const advancedEntry = menuEntriesAreAdvanced(doc, args.module);
-		const shortcutList =
-			implicit && advancedEntry
-				? doc.modules[args.module]?.formsFromMenu?.menuUuid
+		// A bound case came from the shortcut's own browse list. Only
+		// a walk of its original picker checks the owning menu's list.
+		const picker = previousTaskShortcutPicker(doc, args.module, args.form);
+		const walkedPicker =
+			picker &&
+			!bound.length &&
+			args.carried?.length === 1 &&
+			args.carried[0].selection === picker.selectionUuid
+				? picker
 				: undefined;
 		const selectingMenu =
 			args.recordSelection?.sourceModule ??
 			prior.recordSelection?.sourceModule ??
 			args.firstMenuSupplier ??
 			prior.firstMenuSupplier ??
-			shortcutList ??
+			walkedPicker?.moduleUuid ??
 			args.module;
 		const chain = previewCaseSelectionPath(doc, selectingMenu).slice(0, -1);
 		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
@@ -1388,8 +1394,9 @@ async function readOpening(
 			const walks =
 				bound.length === 0 &&
 				(entryWalksChoices(doc, args.form) ||
+					walkedPicker ||
 					(!keepsResult &&
-						shortcutList &&
+						picker &&
 						args.carried?.length === 0 &&
 						sharedMenuChoice(doc, args.form, args.module)?.implicit));
 			if (

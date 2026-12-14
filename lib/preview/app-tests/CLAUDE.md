@@ -418,6 +418,9 @@ above. It does not return to visited Details. The receipt
 world continues into the next form, including a just-closed retained record.
 Resolve form names and IDs in actions and expectations on the menu
 that lists the form. A shortcut cannot address a form it excludes.
+If several menus list one form on the current screen, only a single
+visible route identifies the choice. Two visible routes are ambiguous
+even by form UUID, since the same form can use different case lists.
 On a shortcut, Previous returns to the menu that listed the command.
 An implicit Basic selection uses the shortcut's list. An Advanced
 selection uses the owner's list. Web Apps checks the original list

@@ -16,7 +16,10 @@ import {
 	moduleUuidOfForm,
 	screenChoosesCaseFirst,
 } from "@/lib/domain";
-import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
+import {
+	menuEntriesAreAdvanced,
+	ownFormChoice,
+} from "@/lib/domain/advancedEntryDatums";
 import { otherwiseMayRun } from "@/lib/domain/afterSubmit";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import {
@@ -503,6 +506,39 @@ export function selectionsForStaticModuleTask(
 	return landed;
 }
 
+/** The implicit picker a retained command can walk on another menu.
+ * A Basic shortcut uses its own list even when the form lives elsewhere. */
+export function previousTaskShortcutPicker(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	formUuid: Uuid,
+) {
+	const list = doc.modules[moduleUuid]?.formsFromMenu?.menuUuid;
+	if (
+		!list ||
+		!menuEntriesAreAdvanced(doc, moduleUuid) ||
+		entrySelectionSettings(doc.forms[formUuid]) !== undefined
+	)
+		return;
+	const own = ownFormChoice(doc, formUuid);
+	if (own?.source.kind === "choose" && own.source.module === list)
+		return { moduleUuid: list, selectionUuid: own.uuid };
+}
+
+/** An Advanced shortcut can use the owning menu's list for its final
+ * choice. The command reads that choice on the shortcut. Parent choices
+ * continue to belong to their own menus. */
+export function previousTaskSelectionMenu(
+	doc: BlueprintDoc,
+	listModuleUuid: Uuid,
+	routeModuleUuid?: Uuid,
+): Uuid {
+	return routeModuleUuid &&
+		doc.modules[routeModuleUuid]?.formsFromMenu?.menuUuid === listModuleUuid
+		? routeModuleUuid
+		: listModuleUuid;
+}
+
 /** Selecting a fresh form on a retained menu preserves its device world,
  * while the form's actual entry decides which selectors remain missing. */
 export function previousTaskFormSelectors(
@@ -519,12 +555,11 @@ export function previousTaskFormSelectors(
 	const source = { ...doc, caseTypes: doc.caseTypes ?? [] };
 	return projectTaskFormSelections(doc, formUuid, routeModuleUuid).flatMap(
 		(required) => {
-			const menu =
-				routeModuleUuid &&
-				doc.modules[routeModuleUuid]?.formsFromMenu?.menuUuid ===
-					required.moduleUuid
-					? routeModuleUuid
-					: required.moduleUuid;
+			const menu = previousTaskSelectionMenu(
+				doc,
+				required.moduleUuid,
+				routeModuleUuid,
+			);
 			const held = previewMenuCaseContext(
 				source,
 				menu,

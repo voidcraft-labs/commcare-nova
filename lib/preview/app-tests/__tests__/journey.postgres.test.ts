@@ -4052,6 +4052,71 @@ it("cannot open a menu or a form that is off the menu from a menu", async () => 
 	await step({ kind: "finish" });
 });
 
+it.each([true, false])(
+	"opens only an unambiguous form on two shortcuts (first hidden %s)",
+	async (hidden) => {
+		const base = await createEvaluationApp(
+			[
+				{
+					name: "Intake",
+					forms: [{ name: "Register visitor", type: "survey" }],
+				},
+			],
+			[],
+		);
+		const owner = base.moduleOrder.find(
+			(id) => base.modules[id].name === "Intake",
+		);
+		if (!owner) throw new Error("Missing Intake");
+		const formUuid = base.formOrder[owner][0];
+		const first = testUuid("first-intake");
+		const second = testUuid("second-intake");
+		const doc = produce(base, (draft) => {
+			for (const uuid of [first, second]) {
+				draft.modules[uuid] = {
+					uuid,
+					id: uuid === first ? "first_intake" : "second_intake",
+					name: uuid === first ? "First" : "Second",
+					formsInMenuAbove: true,
+					formsFromMenu: { menuUuid: owner },
+					...(uuid === first && hidden && { hiddenFromMenu: true as const }),
+				};
+				draft.moduleOrder.push(uuid);
+				draft.formOrder[uuid] = [];
+			}
+		});
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		const start = await startAppTest(scope, {
+			requestId: "two-shortcuts",
+			expectedBlueprintSeq: 0,
+			input: { purpose: "Choose the visible form", scenario: { records: [] } },
+		});
+		const opened = await continueAppTest(scope, {
+			testId: start.testId,
+			requestId: "choose-shortcut",
+			expectedStep: start.step,
+			action: { kind: "form", formUuid },
+		});
+		if (hidden)
+			expect(opened.observation).toMatchObject({
+				screen: "form",
+				route: { moduleUuid: second, formUuid },
+			});
+		else expect(opened.observation.error).toContain("appears more than once");
+		await continueAppTest(scope, {
+			testId: start.testId,
+			requestId: "finish-shortcuts",
+			expectedStep: opened.step,
+			action: { kind: "finish" },
+		});
+	},
+);
+
 it("chooses a form listed on the home screen, and a submenu's form on its parent's screen with the case chosen there", async () => {
 	const base = await createEvaluationApp(
 		[
