@@ -184,6 +184,7 @@ import {
 	hiddenClockAnswer,
 	nameBasicOperationsPast,
 	refusedCaseManagement,
+	repeatOfField,
 } from "./basicActions";
 import { conditionQuestionPath } from "./conditions";
 import {
@@ -1002,7 +1003,7 @@ interface ProposedRow {
 				readonly kind: "answer";
 				readonly field: DraftField;
 				readonly site: ClaimSite;
-				readonly spelling?: "relative";
+				readonly spelling?: "relative" | "current";
 				readonly calendarDay?: true;
 				readonly untypedAnswer?: true;
 		  };
@@ -1426,6 +1427,23 @@ function rowAnswer(
 		allowRelative: true,
 	});
 	return path === undefined ? undefined : fieldAt(xform, path);
+}
+
+/** A direct answer bypasses the expression reader. As in bindFieldPaths,
+ * only a question in this row or an enclosing row already uses current().
+ * The final block comparison still checks the full climb from the bind. */
+function directAnswerSpelling(
+	node: FormSyntax | undefined,
+	rowPath: readonly string[],
+	root: string,
+	field: DraftField,
+	block: ReadSaveToCaseBlock,
+): "relative" | "current" | undefined {
+	if (!node || relativeContextPathSteps(node) === undefined) return;
+	if (resolveContextPath(node, rowPath, root) === undefined) return "relative";
+	const repeat = repeatOfField(field);
+	if (repeat && enclosingCaseEffect({ repeat }, block)) return;
+	return "current";
 }
 
 /**
@@ -3130,16 +3148,11 @@ function readBlock(
 					clock.field.answerType = "datetime";
 				});
 			}
-			// bindFieldPaths supplies current() for an answer in the same or
-			// an enclosing repeat. Only a bare path needs an explicit spelling.
 			const directAnswer = (field: DraftField): ProposedRow["value"] => ({
 				kind: "answer",
 				field,
 				site: { element: bind, attribute: "calculate" },
-				...(valueNode !== undefined &&
-					resolveContextPath(valueNode, rowPath, root) === undefined && {
-						spelling: "relative" as const,
-					}),
+				spelling: directAnswerSpelling(valueNode, rowPath, root, field, block),
 				...(rawDay && { calendarDay: true as const }),
 				...(rawUntyped && { untypedAnswer: true as const }),
 			});
@@ -4480,7 +4493,7 @@ function keyedRetypeWithoutGuardTarget(
 
 /** A draft block can see creates and type effects from its enclosing row. */
 function enclosingCaseEffect(
-	producer: ReadSaveToCaseBlock,
+	producer: Pick<ReadSaveToCaseBlock, "repeat">,
 	consumer: ReadSaveToCaseBlock,
 ): boolean {
 	if (producer.repeat === null) return true;
@@ -6851,7 +6864,7 @@ function placeholder(expectation: "condition" | "value"): Expression {
 /** A question's answer as it is: the question's own term. */
 function answerOf(
 	field: DraftField,
-	spelling?: "relative",
+	spelling?: "relative" | "current",
 ): Expression | undefined {
 	return field.uuid === undefined
 		? undefined

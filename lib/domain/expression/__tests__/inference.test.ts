@@ -305,6 +305,7 @@ describe("Hidden Value writer opinions", () => {
 				properties: [
 					{ name: "confirmed", label: "Confirmed" },
 					{ name: "chosen", label: "Chosen" },
+					{ name: "bound", label: "Bound copy" },
 					{ name: "numeric", label: "Numeric", data_type: "int" },
 				],
 				register: [
@@ -319,6 +320,10 @@ describe("Hidden Value writer opinions", () => {
 					hidden("answer", { calculate: "#form/note = 'ok'" }),
 					hidden("other", { calculate: "#form/note = 'seen'" }),
 					hidden("copy", { calculate: "#form/answer" }, "copied"),
+					{
+						...hidden("bound_copy", { calculate: "#form/answer" }, "bound"),
+						answerType: "int",
+					},
 					hidden("initial", { default_value: "#form/copy" }, "initialized"),
 				],
 			}),
@@ -347,9 +352,25 @@ describe("Hidden Value writer opinions", () => {
 					mode: { kind: "starts-with" },
 				},
 			),
+			simpleSearchInputDef(
+				uuid("bound_prefix"),
+				"bound_prefix",
+				"Bound copy",
+				"text",
+				"bound",
+				{
+					mode: { kind: "starts-with" },
+				},
+			),
 		];
 		const facts = inferExpressionTypes(built);
-		for (const property of ["confirmed", "copied", "initialized", "chosen"]) {
+		for (const property of [
+			"confirmed",
+			"copied",
+			"initialized",
+			"chosen",
+			"bound",
+		]) {
 			expect(facts.propertyTypes.get("patient")?.get(property)).toEqual({
 				type: undefined,
 				origin: undefined,
@@ -359,6 +380,7 @@ describe("Hidden Value writer opinions", () => {
 			);
 		}
 		expect(facts.hiddenHeld.get(uuid("copy"))).toBe("boolean");
+		expect(facts.hiddenHeld.get(uuid("bound_copy"))).toBe("boolean");
 		expect(propertyType(built, "numeric")).toBe("int");
 		expect(validate(built)).toEqual([]);
 	});
@@ -1092,27 +1114,54 @@ describe("clock loss", () => {
 		},
 	);
 
-	it("checks the starting answer captured before a calculation clears it", () => {
-		const built = doc({
-			register: [
-				f({
-					uuid: uuid("stage"),
-					kind: "hidden",
-					id: "stage",
-					default_value: "'blue'",
-					calculate: "''",
-				}),
-				hidden("captured", { default_value: "#form/stage" }, "count"),
-			],
-			properties: [{ name: "count", label: "Count", data_type: "int" }],
-		});
-		expect(hiddenWriterVerdicts(built)).toMatchObject([
-			{
-				writer: { field: uuid("captured") },
-				findings: [{ reason: "type", path: [], type: "text" }],
-			},
-		]);
-	});
+	it.each(["direct", "relay", "earlier default"] as const)(
+		"checks the starting answer captured before a calculation clears it (%s)",
+		(route) => {
+			const stage = f({
+				uuid: uuid("stage"),
+				kind: "hidden",
+				id: "stage",
+				default_value: "'blue'",
+				calculate: "''",
+			});
+			const relay = hidden(
+				"relay",
+				{ calculate: "#form/stage" },
+				"final_count",
+			);
+			const captured = hidden(
+				"captured",
+				{
+					default_value: route === "direct" ? "#form/stage" : "#form/relay",
+				},
+				"count",
+			);
+			const built = doc({
+				register:
+					route === "earlier default"
+						? [captured, stage, relay]
+						: [stage, relay, captured],
+				properties: [
+					{ name: "count", label: "Count", data_type: "int" },
+					{ name: "final_count", label: "Final count", data_type: "int" },
+				],
+			});
+			// The relay carries blue during the cascade, then submits blank.
+			expect(
+				inferExpressionTypes(built).submittedOutputs.get(uuid("relay")),
+			).toMatchObject([{ blank: true }]);
+			expect(hiddenWriterVerdicts(built)).toMatchObject(
+				route === "earlier default"
+					? []
+					: [
+							{
+								writer: { field: uuid("captured") },
+								findings: [{ reason: "type", path: [], type: "text" }],
+							},
+						],
+			);
+		},
+	);
 
 	it("follows now() through two Hidden Values into a date-and-time write", () => {
 		const built = doc({

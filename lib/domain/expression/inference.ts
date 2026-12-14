@@ -825,13 +825,14 @@ interface HiddenAnalysis {
 	readonly source?: HiddenValueSource;
 	/** An earlier starting answer visible to a later setvalue only. */
 	readonly opening?: HiddenAnalysis;
+	/** Position of this setvalue in its form's ready actions. */
+	readonly startsAt?: number;
 	readonly startingHeld?: ScalarHeld;
 	readonly expressionType: CasePropertyDataType | undefined;
 	readonly whole: NodeType | undefined;
 	readonly outputs: readonly (HiddenWriterOutput & {
 		readonly node: NodeType | undefined;
 		readonly copy?: Uuid;
-		readonly readsOpening?: true;
 		readonly held: ScalarHeld | undefined;
 		readonly truthDigit?: true;
 	})[];
@@ -840,8 +841,9 @@ interface HiddenAnalysis {
 }
 
 /** A direct copy can hide several concrete results behind one unknown or
- * widened field type. Carry each distinct storage result over each copy
- * once. This also bounds diamonds and cycles without following the stack.
+ * widened field type. Carry each distinct settled result over each copy
+ * once, and each starting result only as its earliest event moves back.
+ * This bounds diamonds and cycles without following the stack.
  * Keep each local path so a field finding names the branch the author sees. */
 function submittedOutputs(
 	analyses: ReadonlyMap<Uuid, HiddenAnalysis>,
@@ -858,16 +860,21 @@ function submittedOutputs(
 		{ field: Source; path: CheckPath; clockLost: boolean; unknown: boolean }[]
 	>();
 	const choices = new Map<Source, "single_select" | "multi_select">();
-	const pending: [Source, SubmittedOutput][] = [];
-	const seen = new Map<Source, Set<string>>();
-	const add = (field: Source, result: SubmittedOutput) => {
-		if (typeof field === "string") {
+	const pending: [Source, SubmittedOutput, number | undefined][] = [];
+	const seen = new Map<Source, Map<string, number>>();
+	const add = (field: Source, result: SubmittedOutput, trigger?: number) => {
+		// SetValueAction triggers dependent calculations immediately.
+		// A value seen during that cascade can reach later starting
+		// answers, but isn't itself a final result of those calculations.
+		const after = typeof field === "string" ? trigger : field.startsAt;
+		if (after === undefined) {
+			if (typeof field !== "string") return;
 			const values = results.get(field) ?? [];
 			values.push(result);
 			results.set(field, values);
 		}
 		if (!copies.has(field)) return;
-		const known = seen.get(field) ?? new Set<string>();
+		const known = seen.get(field) ?? new Map<string, number>();
 		const key = JSON.stringify([
 			result.type,
 			result.blank,
@@ -876,20 +883,18 @@ function submittedOutputs(
 			result.held,
 			result.truthDigit,
 			result.choice,
+			after !== undefined,
 		]);
-		if (known.has(key)) return;
-		known.add(key);
+		// The earliest occurrence reaches every default a later copy
+		// could reach. A cycle with the same starting event adds nothing.
+		const prior = known.get(key);
+		if (prior !== undefined && prior <= (after ?? -1)) return;
+		known.set(key, after ?? -1);
 		seen.set(field, known);
-		pending.push([field, result]);
+		pending.push([field, result, after]);
 	};
 	for (const [field, analysis] of nodes) {
-		for (const {
-			copy,
-			path,
-			clockLost,
-			type,
-			readsOpening,
-		} of analysis.outputs) {
+		for (const { copy, path, clockLost, type } of analysis.outputs) {
 			if (copy === undefined) {
 				// Only an independently typed choice can supply a list
 				// answer. A type borrowed from a case destination cannot.
@@ -901,7 +906,7 @@ function submittedOutputs(
 					choices.set(field, type);
 				continue;
 			}
-			const opening = readsOpening && analyses.get(copy)?.opening;
+			const opening = analyses.get(copy)?.opening;
 			for (const source of opening ? [copy, opening] : [copy]) {
 				const uses = copies.get(source) ?? [];
 				uses.push({ field, path, clockLost, unknown: type === undefined });
@@ -911,12 +916,14 @@ function submittedOutputs(
 	}
 	// A copy can be the choice branch of a later calculation. Visit
 	// each independently typed answer once, including newly added ones.
-	for (const [source, type] of choices)
+	for (const [source, type] of choices) {
+		if (typeof source !== "string") continue;
 		for (const { field } of copies.get(source) ?? []) {
 			const target = nodes.get(field);
 			if (target?.expressionType === type && target.opinion === type)
 				choices.set(field, type);
 		}
+	}
 	for (const [field, analysis] of nodes) {
 		for (const { node: _node, copy, ...output } of analysis.outputs) {
 			if (copy !== undefined) continue;
@@ -933,40 +940,59 @@ function submittedOutputs(
 	let cursor = 0;
 	function propagate() {
 		while (cursor < pending.length) {
-			const [source, result] = pending[cursor++];
+			const [source, result, after] = pending[cursor++];
 			for (const { field, path, clockLost, unknown } of copies.get(source) ??
 				[]) {
 				const target = nodes.get(field);
 				const bind = target?.bind;
 				const starting = target?.source === "default_value";
+				if (
+					starting &&
+					after !== undefined &&
+					(target.startsAt === undefined || target.startsAt <= after)
+				)
+					continue;
 				const startingType = bind === "text" ? "text" : result.type;
 				const transparent =
 					bind === undefined ||
 					bind === "untyped" ||
 					(!starting && bind === "text");
-				add(field, {
-					...result,
-					path,
-					truthDigit: transparent ? result.truthDigit : undefined,
-					choice:
-						transparent &&
-						!result.blank &&
-						result.type !== undefined &&
-						!result.truthDigit
-							? ((unknown ? choices.get(field) : undefined) ?? result.choice)
-							: undefined,
-					// SetValueAction casts through the receiving bind, including
-					// an automatic date and time selected by a case write.
-					held: starting
-						? target.startingHeld
-						: calculatedHeld(bind, result.held),
-					type: result.blank
-						? undefined
-						: starting
-							? startingType
-							: calculatedAssignmentType(bind, result.type, result.held, true),
-					clockLost: result.clockLost || clockLost,
-				});
+				add(
+					field,
+					{
+						...result,
+						path,
+						// Recalculate preserves BooleanData even under a numeric bind.
+						truthDigit:
+							transparent || (!starting && result.held === "boolean")
+								? result.truthDigit
+								: undefined,
+						choice:
+							transparent &&
+							!result.blank &&
+							result.type !== undefined &&
+							!result.truthDigit
+								? ((unknown ? choices.get(field) : undefined) ?? result.choice)
+								: undefined,
+						// SetValueAction casts through the receiving bind, including
+						// an automatic date and time selected by a case write.
+						held: starting
+							? target.startingHeld
+							: calculatedHeld(bind, result.held),
+						type: result.blank
+							? undefined
+							: starting
+								? startingType
+								: calculatedAssignmentType(
+										bind,
+										result.type,
+										result.held,
+										true,
+									),
+						clockLost: result.clockLost || clockLost,
+					},
+					starting ? undefined : after,
+				);
 			}
 		}
 	}
@@ -974,7 +1000,8 @@ function submittedOutputs(
 	// A chain ending in a copy cycle with no result supplies no evidence.
 	// Keep that branch present even when another branch supplies a day.
 	for (const source of copies.keys()) {
-		if (seen.has(source)) continue;
+		if (typeof source === "string" ? results.has(source) : seen.has(source))
+			continue;
 		add(source, {
 			path: [],
 			type: undefined,
@@ -1616,7 +1643,7 @@ class Inference {
 		);
 	}
 
-	private startsBefore(form: Uuid, source: Uuid, reader: Uuid): boolean {
+	private startsAt(form: Uuid, field: Uuid): number | undefined {
 		let order = this.startingOrder.get(form);
 		if (!order) {
 			order = new Map(
@@ -1624,9 +1651,7 @@ class Inference {
 			);
 			this.startingOrder.set(form, order);
 		}
-		const before = order.get(source);
-		const after = order.get(reader);
-		return before !== undefined && after !== undefined && before < after;
+		return order.get(field);
 	}
 
 	private blankClockOutput(output: Expression): boolean {
@@ -1757,14 +1782,6 @@ class Inference {
 						? calculatedHeld(site.field.answerType, scalarHeldOf(node))
 						: startingHeld,
 				...(copy !== undefined && { copy }),
-				...(copy !== undefined &&
-					site.source === "default_value" &&
-					site.form !== undefined &&
-					source?.calculate !== undefined &&
-					source.default_value !== undefined &&
-					this.startsBefore(site.form, copy, site.field.uuid) && {
-						readsOpening: true as const,
-					}),
 				blank,
 				isoDateText: isIsoDateText(output),
 				type: blank
@@ -1810,6 +1827,10 @@ class Inference {
 			bind: site.field.answerType,
 			source: site.source,
 			startingHeld,
+			...(site.source === "default_value" &&
+				site.form !== undefined && {
+					startsAt: this.startsAt(site.form, site.field.uuid),
+				}),
 			...(site.source === "calculate" &&
 				isExpression(site.field.default_value) && {
 					opening: this.analyse(

@@ -185,6 +185,12 @@ choices. Check each result against every destination. Two results that
 fit the same storage need no comparison with each other. Keep comparison
 errors in conditions and operands, and keep device clock-loss findings.
 
+A Basic update to the form's own selected case can take its name or
+owner directly from a Whole Number question. `integerAnswer` on the
+assignment permits only that bare answer. Calculations, target IDs and
+link IDs keep their identifier checks. The field rule uses the same
+answer's text projection for the name, external ID and location ID.
+
 The writer set excludes a marked `date_opened`, `last_modified`, `case_id`
 or `status` leaf. Its assignment checks every returned branch of `if`,
 `cond`, `coalesce` and `switch` for a portable scalar and allows different
@@ -205,15 +211,18 @@ checks the individual results in `ExpressionFacts.submittedOutputs`, including
 the ISO day format and blanks. A calculated yes or no still acts as a
 condition in the form. Core submits its value as `1` or `0`, which a
 number or text can hold. Those digits alone leave an undeclared property
-untyped, including when a copy or operation saves them. A separate writer
-or declaration can supply a numeric type.
+untyped, including when a copy or operation saves them. Even a calculated
+copy with an integer bind still holds a Boolean in Core. A separate
+writer or declaration can supply a numeric type.
 Direct copies carry the results of calculations and starting answers
 through the receiving answer's cast, including an automatic date and
 time bind. A later starting answer can capture an earlier field's
-starting answer before the calculation settles. That source reaches the
-later starting answer separately from the calculation a case write reads.
-Each different result travels over a copy once, even when several
-branches use it or the calculations form a cycle. A field with no source
+starting answer before the calculation settles. The assignment immediately
+triggers dependent calculations. A later starting answer can see their
+values too. Keep those results separate from the settled calculation a
+case write reads. For each distinct result, only an earlier starting
+event can reach additional defaults. Repeated references and cycles
+cannot make the same event precede itself. A field with no source
 stays blank. A nonblank result of unknown type cannot certify text as an
 ISO day.
 For list storage, a calculation that gets its choice type from a choice

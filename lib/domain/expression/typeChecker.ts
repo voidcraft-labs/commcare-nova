@@ -2526,7 +2526,7 @@ function termAdmission(
 					(term.spelling === "current" &&
 						!(
 							profile.scope === "submission" &&
-							ctx.contextNode !== ctx.sourceNode
+							(ctx.contextNode !== ctx.sourceNode || ctx.savedCaseWrite)
 						)))))
 	)
 		return refusal(

@@ -1701,6 +1701,12 @@ A marked Save to Case leaf takes its own submitted scalar. The datetime
 type of the case metadata sharing its name never sends that leaf through
 the instant formatter or gives its source an automatic date and time bind.
 
+When Basic Case Management saves a Whole Number question directly to
+the selected case's name, owner, external ID or location ID, the action
+names the question itself. The field keeps its applicable text guard.
+Passing through a trimmed sibling would change the comparison used by
+Save only if edited, even when the digits themselves stayed the same.
+
 A write to an effective datetime property, by the operation's destination type
 after retyping, is an untyped leaf whose calculate is
 `xform/datetimeCaseValue.ts::datetimeCaseValue` of the value: the moment as

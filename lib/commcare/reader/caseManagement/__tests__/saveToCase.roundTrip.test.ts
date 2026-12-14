@@ -985,35 +985,69 @@ describe("the worker's record and the own arm in a block", () => {
 		expect(update?.writes).toEqual(writes);
 	});
 
-	it("keeps a relative date and time read when the case saves only its day", async () => {
-		const value = dateCoerce(
-			term({ kind: "field", uuid: WHEN, spelling: "relative" }),
-		);
-		const writes = [{ property: "seen_on", value }];
-		const doc = await readExport(stampsApp([stampedCreate("visit", writes)]));
-		const create = doc.forms[testUuid("stc-stamps")].caseOperations?.find(
-			(operation) => operation.action === "create",
-		);
-		expect(create?.writes).toEqual(writes);
-	});
+	it.each(["relative", "current"] as const)(
+		"keeps a %s date and time read when the case saves only its day",
+		async (spelling) => {
+			const value = dateCoerce(term({ kind: "field", uuid: WHEN, spelling }));
+			const writes = [{ property: "seen_on", value }];
+			const source = stampsApp([
+				{
+					...stampedCreate("visit", writes),
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "visit"],
+					},
+				},
+			]);
+			const body = exportedBody(source);
+			const [xml] = Object.values(body._attachments as Record<string, string>);
+			const start = spelling === "current" ? "current()/" : "";
+			expect(xml).toContain(`calculate="${start}../../../../../when"`);
+			const doc = await readExport(source, body);
+			const create = doc.forms[testUuid("stc-stamps")].caseOperations?.find(
+				(operation) => operation.action === "create",
+			);
+			expect(create?.writes).toEqual(writes);
+		},
+	);
 
 	it("keeps the default answer spelling when a repeat supplies current() for the visit day", async () => {
 		const repeat = testUuid("stc-visits");
+		const day = {
+			property: "seen_on",
+			value: dateCoerce(term(formField(WHEN))),
+		};
 		const writes = [
-			{ property: "seen_on", value: dateCoerce(term(formField(WHEN))) },
+			day,
+			{ property: "observer", value: term(formField(SEEN)) },
 		];
 		const doc = stampsApp(
 			[{ ...stampedCreate("visit", writes), forEach: { repeat } }],
 			repeat,
 		);
-		const body = exportedBody(doc);
+		// The same block can also climb out of the repeat to a root answer.
+		// Only the visit day defaults to current().
+		const observer = "current()/../../../../../../seen";
+		const body = exportedBody(doc, {
+			xml: withRowCalculate("observer", observer),
+		});
 		const [xml] = Object.values(body._attachments as Record<string, string>);
 		expect(xml).toContain('calculate="current()/../../../../../when"');
 		const read = await readExport(doc, body);
 		const create = read.forms[testUuid("stc-stamps")].caseOperations?.find(
 			(operation) => operation.action === "create",
 		);
-		expect(create?.writes).toEqual(writes);
+		expect(create?.writes).toEqual([
+			day,
+			{
+				property: "observer",
+				value: term({ kind: "field", uuid: SEEN, spelling: "current" }),
+			},
+		]);
+		const [again] = Object.values(
+			exportedBody(read)._attachments as Record<string, string>,
+		);
+		expect(again).toContain(`calculate="${observer}"`);
 	});
 
 	it("reads an update of the worker's record that takes a block as that update, never the reserved type's finding", async () => {

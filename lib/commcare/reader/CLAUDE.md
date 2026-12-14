@@ -1220,7 +1220,12 @@ A change that holds one removes its line.
   the bound writers disagree and infer a shared text representation, a prior Nova declaration
   is removed from the incoming document. Check the bound calculations together before
   judging each assignment against that earlier type. The reviewed schema change follows the existing
-  case-data conversion path. Individual answer bindings and wire writes stay with their forms.
+  case-data conversion path. A clock bind on a Hidden Value can also provide a
+  provisional type on first import. Check the other forms' calculations before
+  treating the property as a timestamp. All entries using one physical update
+  share its conversion to a calendar day. An existing text declaration can
+  require that conversion even without another writer.
+  Individual answer bindings and wire writes stay with their forms.
   A block that can create several case types and save text beside a declared number keeps the
   declaration even when another block saves a number there. The existing refusals for changes
   across unlike declarations still apply. Marked saves to `date_opened`, `last_modified`,

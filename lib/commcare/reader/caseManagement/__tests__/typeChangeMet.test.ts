@@ -1200,13 +1200,12 @@ describe("selected case opening date claims", () => {
 				opening("by_note", NOTE),
 				opening("by_count", COUNT),
 			]);
+			const start = spelling === "current" ? "current()/" : "";
+			const calculate = `calculate="${start}../../../../../count"`;
 			const body = exportedBody(doc, {
 				xml: (xml) => {
 					expect(xml).toContain('calculate="/data/count"');
-					return xml.replace(
-						'calculate="/data/count"',
-						`calculate="${spelling === "current" ? "current()/" : ""}../../../../../count"`,
-					);
+					return xml.replace('calculate="/data/count"', calculate);
 				},
 			});
 			const outcome = await expectOpeningClaims(doc, true, body);
@@ -1235,9 +1234,44 @@ describe("selected case opening date claims", () => {
 					},
 				]);
 			}
-			await expectOpeningClaims(read, true);
+			const published = exportedBody(read);
+			const [xml] = Object.values(
+				published._attachments as Record<string, string>,
+			);
+			expect(xml).toContain(calculate);
+			const back = await expectOpeningClaims(read, true, published);
+			expect(back.kind).toBe("read");
 		},
 	);
+
+	it("refuses current() on an unplaced answer or a separate write condition", () => {
+		const current = term({ kind: "field", uuid: NOTE, spelling: "current" });
+		for (const update of [
+			later({ writes: [{ property: "outcome", value: current }] }),
+			later({
+				placement: { kind: "save-to-case", path: ["nova_operations", "later"] },
+				writes: [
+					{
+						property: "outcome",
+						value: answer,
+						condition: eq(current, literal("yes")),
+					},
+				],
+			}),
+		]) {
+			const doc = app([own, update]);
+			expect(validateCaseOperations(doc, FORM, MODULE)).toContainEqual(
+				expect.objectContaining({
+					code: "CASE_OPERATION_EXPRESSION_TYPE",
+					details: expect.objectContaining({
+						operationUuid: LATER,
+						checkCode: "arm-unavailable",
+						checkReason: "field",
+					}),
+				}),
+			);
+		}
+	});
 
 	async function expectOpeningClaims(
 		doc: BlueprintDoc,

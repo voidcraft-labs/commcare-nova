@@ -42,6 +42,7 @@ import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	arith,
 	coalesce,
+	dateCoerce,
 	type Expression,
 	eq,
 	formatDate,
@@ -561,7 +562,10 @@ it.each<[string, boolean]>([
 	},
 );
 
-function mixedClockSave(key: "last_modified" | "visit_mark", relative = false) {
+function mixedClockSave(
+	key: "last_modified" | "visit_mark",
+	spelling?: "relative" | "current",
+) {
 	return produce(app(WRITTEN, "datetime"), (draft) => {
 		draft.fields[NOTE] = {
 			kind: "hidden",
@@ -586,21 +590,24 @@ function mixedClockSave(key: "last_modified" | "visit_mark", relative = false) {
 		write.property = key;
 		if (key === "last_modified") write.reservedName = true;
 		else write.untypedAnswer = true;
-		if (relative)
-			write.value = term({ kind: "field", uuid: NOTE, spelling: "relative" });
+		if (spelling) write.value = term({ kind: "field", uuid: NOTE, spelling });
 	});
 }
 
 it.each([
-	["last_modified", false],
-	["visit_mark", false],
-	["visit_mark", true],
+	["last_modified", undefined],
+	["last_modified", "current"],
+	["visit_mark", undefined],
+	["visit_mark", "relative"],
+	["visit_mark", "current"],
 ] as const)(
-	"keeps a bare clock or literal in Save to Case for %s (relative %s)",
-	async (property, relative) => {
-		let body = exportedBody(mixedClockSave(property, relative));
+	"keeps a bare clock or literal in Save to Case for %s (spelling %s)",
+	async (property, spelling) => {
+		const source = mixedClockSave(property, spelling);
+		let input = await inputFor(exportedBody(source));
 		for (let pass = 0; pass < 2; pass++) {
-			const result = readHqApp(await inputFor(body));
+			const result = readHqApp(input);
+			expect(result.defects).toEqual([]);
 			if (result.kind !== "read")
 				throw new Error(JSON.stringify(result.findings));
 			const held = result.draft.doc;
@@ -622,8 +629,8 @@ it.each([
 				...(property === "last_modified"
 					? { reservedName: true }
 					: { untypedAnswer: true }),
-				value: relative
-					? term({ kind: "field", uuid: field.uuid, spelling: "relative" })
+				value: spelling
+					? term({ kind: "field", uuid: field.uuid, spelling })
 					: term(formField(field.uuid)),
 			});
 			const photo = effectiveCaseTypes(held).find(
@@ -632,13 +639,73 @@ it.each([
 			expect(
 				photo?.properties.find(({ name }) => name === property)?.data_type,
 			).toBe(property === "last_modified" ? "datetime" : "text");
-			body = exportedBody(held);
-			expect(JSON.stringify(body._attachments)).not.toContain(
-				"nova_datetime_note",
+			const published = servedExport(held);
+			const [xml] = Object.values(
+				published.body._attachments as Record<string, string>,
 			);
+			expect(xml).not.toContain("nova_datetime_note");
+			if (spelling === "current")
+				expect(xml).toContain('calculate="current()/../../../../../note"');
+			if (pass === 0) input = await readBackInput(held, published);
 		}
 	},
 );
+
+it("keeps a current() day from a calculated Hidden Value", async () => {
+	const answer = term({ kind: "field", uuid: NOTE, spelling: "current" });
+	const source = produce(mixedClockSave("visit_mark", "current"), (draft) => {
+		const clock = draft.fields[NOTE];
+		const write = draft.forms[FORM].caseOperations?.[0]?.writes?.[0];
+		if (clock.kind !== "hidden" || !write) throw new Error("Missing clock.");
+		clock.calculate = now();
+		delete write.untypedAnswer;
+		write.value = dateCoerce(answer);
+	});
+	const published = servedExport(source);
+	const [xml] = Object.values(
+		published.body._attachments as Record<string, string>,
+	);
+	expect(xml).toContain('calculate="current()/../../../../../note"');
+	const result = readHqApp(await readBackInput(source, published));
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const read = result.draft.doc;
+	expect(read.fields[NOTE]).toMatchObject({
+		kind: "hidden",
+		answerType: "datetime",
+		calculate: now(),
+	});
+	expect(
+		read.forms[FORM].caseOperations?.flatMap(
+			(operation) => operation.writes ?? [],
+		),
+	).toContainEqual({ property: "visit_mark", value: dateCoerce(answer) });
+});
+
+it("keeps a current() Date answer as an ordinary opening day", async () => {
+	const calculate = 'calculate="current()/../../../../../note"';
+	const result = await readWith(
+		"date_opened",
+		WRITTEN,
+		(xml) => xml.replace('calculate="/data/note"', calculate),
+		"date",
+	);
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const read = result.draft.doc;
+	expect(
+		read.forms[FORM].caseOperations?.flatMap(
+			(operation) => operation.writes ?? [],
+		),
+	).toContainEqual({
+		property: "date_opened",
+		value: term({ kind: "field", uuid: NOTE, spelling: "current" }),
+	});
+	const [xml] = Object.values(
+		exportedBody(read)._attachments as Record<string, string>,
+	);
+	expect(xml).toContain(calculate);
+});
 
 it("refuses a bare Save to Case clock whose conversion cannot succeed", async () => {
 	const body = exportedBody(mixedClockSave("visit_mark"), {

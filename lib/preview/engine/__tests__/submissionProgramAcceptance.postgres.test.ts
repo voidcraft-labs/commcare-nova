@@ -323,6 +323,7 @@ async function submitMutation(
 	viewerTimeZone?: string,
 	opening?: FormOpeningProjection,
 	device = webAppsDevice(),
+	currentOwnerIds?: readonly string[],
 ) {
 	const projection = validateCaptureSubmissionProjection(mutation);
 	const buildProgram = mutation.operationAnswers?.workerHistory
@@ -336,6 +337,7 @@ async function submitMutation(
 		identity: IDENTITY,
 		viewerTimeZone,
 		opening,
+		currentOwnerIds,
 	});
 	expect(built.program?.ownCase?.caseType).toBe("patient");
 	const withLookupSchemas =
@@ -2548,6 +2550,90 @@ describe("engine → builder → executor acceptance", () => {
 			},
 		});
 	}
+
+	it("reads a signed current() answer in a root Save to Case update", async () => {
+		const formUuid = testUuid("current-visit");
+		const quantity = term({ ...formField(U("quantity")), spelling: "current" });
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "case_name", label: "Name" },
+						{ name: "visit_count", label: "Visit count", data_type: "int" },
+						{ name: "seen_copy", label: "Submitted count", data_type: "text" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: formUuid,
+							name: "Visit",
+							type: "followup",
+							fields: [f({ kind: "int", id: "quantity", uuid: U("quantity") })],
+						},
+					],
+				},
+			],
+		});
+		doc.forms[formUuid].caseOperations = [
+			own(),
+			{
+				uuid: OP_ROOT,
+				id: "save_visit",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "save_visit"],
+				},
+				writes: [
+					{ property: "visit_count", value: quantity },
+					{
+						property: "seen_copy",
+						value: concat(
+							term(literal("quantity=")),
+							quantity,
+							term(literal("/saved=")),
+							savedUpdateLeaf("visit_count"),
+						),
+					},
+				],
+			},
+		];
+		assertAdmittedPreviewDoc(doc);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { engine, opening } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+		);
+		expect(engine.setValue("/data/quantity", "007")).toBe(true);
+		expect(engine.validateAll()).toBe(true);
+		const result = await submit(
+			doc,
+			engine,
+			store,
+			undefined,
+			undefined,
+			opening,
+		);
+		const expected = { visit_count: 7, seen_copy: "quantity=7/saved=7" };
+		expect(
+			result.caseDatabasePatch?.rows.find((row) => row.case_id === SESSION_CASE)
+				?.properties,
+		).toEqual(expected);
+		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual(expected);
+	});
 
 	it.each([
 		["number", "3.0E9"],
@@ -8198,23 +8284,41 @@ describe("engine → builder → executor acceptance", () => {
 				.where("project_id", "=", PROJECT)
 				.where("case_id", "=", SESSION_CASE)
 				.executeTakeFirstOrThrow();
+			const ownerIds = [ACTOR, prior];
 			const { engine, opening } = await openSignedPatientForm(
 				store,
 				doc,
 				formUuid,
 				undefined,
-				{ ownerIds: [ACTOR, prior] },
+				{ ownerIds },
 			);
 			expect(engine.setValue("/data/digits", answer)).toBe(true);
 			expect(engine.validateAll()).toBe(true);
-			const receipt = await submit(
-				doc,
-				engine,
-				store,
-				undefined,
-				undefined,
-				opening,
-			);
+			const mutation = engine.computeSubmissionMutation({
+				caseIds: [SESSION_CASE],
+				entryKey: ENTRY_KEY,
+			});
+			const save = (currentOwnerIds: readonly string[]) =>
+				submitMutation(
+					doc,
+					store,
+					mutation,
+					undefined,
+					undefined,
+					opening,
+					engine.previewDevice,
+					currentOwnerIds,
+				);
+			// The signed opening cannot replace current group membership.
+			if (kind === "text" && mode === "always")
+				await expect(save([ACTOR])).rejects.toMatchObject({
+					rejection: {
+						kind: "selection",
+						reason: "not-found-or-out-of-scope",
+						caseId: SESSION_CASE,
+					},
+				});
+			const receipt = await save(ownerIds);
 			const value = changed ? digits : prior;
 			const seen = changed ? `saved=${digits}` : "omitted";
 			const expected = {

@@ -57,6 +57,7 @@ import {
 	prop,
 	relationStep,
 	term,
+	today,
 } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 import { planFormCaseWire } from "../../../casePlacementPlan";
@@ -1624,6 +1625,119 @@ describe("case property types learned after calculations bind", () => {
 		},
 	);
 
+	it.each([
+		["create", false],
+		["create", true],
+		["retype", false],
+		["retype", true],
+	] as const)(
+		"keeps calculated case writes together when a %s chooses the type (date-range Search %s)",
+		async (change, search) => {
+			const forms = [testUuid("save-day"), testUuid("save-note")];
+			const values = [
+				today(),
+				concat(term(literal("n")), term(literal("ote"))),
+			];
+			const doc = buildDoc(
+				{
+					caseTypes: ["patient", "visit"].map((name) => ({
+						name,
+						properties: [{ name: "due", label: "Due" }],
+					})),
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							...(search && { caseSearchConfig: {} }),
+							caseListConfig: {
+								...caseListConfigOf([
+									plainColumn(testUuid("due-column"), "due", "Due"),
+								]),
+								searchInputs: search ? [dueSearch] : [],
+							},
+							forms: forms.map((uuid, index) => ({
+								uuid,
+								name: index === 0 ? "Record date" : "Record note",
+								type: "followup" as const,
+								fields: [f({ kind: "text", id: "name" })],
+							})),
+						},
+						{
+							name: "Visits",
+							caseType: "visit",
+							caseListConfig: caseListConfigOf([
+								plainColumn(testUuid("visit-name"), "case_name", "Name"),
+							]),
+							forms: [
+								{
+									name: "Check",
+									type: "followup",
+									fields: [f({ kind: "text", id: "reason" })],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					for (const [index, form] of forms.entries()) {
+						const answer = term(formField(draft.fieldOrder[form][0]));
+						const destination = ifExpr(
+							eq(answer, literal("visit")),
+							term(literal("visit")),
+							term(literal("patient")),
+						);
+						const save = {
+							uuid: testUuid(`save-due-${index}`),
+							id: "save_due",
+							writes: [{ property: "due", value: values[index] }],
+						};
+						draft.forms[form].caseOperations = [
+							index === 1 && change === "retype"
+								? {
+										...save,
+										action: "update",
+										caseType: "patient",
+										target: { kind: "session" },
+										retypeExpression: destination,
+									}
+								: {
+										...save,
+										action: "create",
+										caseType: "",
+										target: { kind: "new" },
+										name: answer,
+										typeExpression: destination,
+									},
+						];
+					}
+				},
+			);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const first = readHqApp(await inputFor(exportedBody(doc)));
+			if (first.kind !== "read")
+				throw new Error(JSON.stringify(first.findings));
+			expect(first.defects).toEqual([]);
+			const read = first.draft.doc;
+			for (const type of ["patient", "visit"])
+				expect(
+					propertiesOf(read, type)?.find(({ name }) => name === "due")
+						?.data_type,
+				).toBe("text");
+			if (search)
+				expect(
+					read.modules[read.moduleOrder[0]].caseListConfig?.searchInputs,
+				).toMatchObject([
+					{ property: "due", type: "date-range", matching: "project-space" },
+				]);
+			const back = readHqApp(await readBackInput(read, servedExport(read)));
+			if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+			expect(back.defects).toEqual([]);
+			expect(
+				readBackDifferences(read, { doc: back.draft.doc, choices: null }),
+			).toEqual([]);
+		},
+	);
+
 	it.each(["search", "filter", "numeric sort", "date sort"] as const)(
 		"keeps both hidden answers as text when a %s suggests another type",
 		async (use) => {
@@ -1901,6 +2015,7 @@ describe("a Hidden Value bound as a date and time", () => {
 			uuid: review,
 			name: "Review",
 			type: "followup",
+			fields: [f({ kind: "text", id: "reason", label: "Reason" })],
 		});
 		const doc = produce(source, (draft) => {
 			const seen = Object.values(draft.fields).find(({ id }) => id === "seen");

@@ -703,6 +703,9 @@ do not use an alternate valid path that reaches the same destination.
 An absolute question path, a relative path to the same question and its
 `#form` spelling all read the answer from the operation's active iteration
 (`TreeReference.java::contextualize`).
+In a Save to Case property calculation, `current()` starts at that same
+iteration for the write and any later read of its generated update. A path
+filter keeps this original row while visiting its candidates.
 Comparisons and membership checks use the original answer, including
 repeated spaces in a text branch.
 

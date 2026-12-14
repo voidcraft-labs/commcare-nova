@@ -6,8 +6,8 @@
 // processor keeps the submitted text and caps it at 255 Unicode code points.
 // Nova writes Core's trimmed value into the form submission and requires a
 // nonblank case name. A visible question carries the check so the worker
-// sees the refusal there. Each such question an action reads gets one
-// trimmed sibling in the form's source, which the action names. The emitter
+// sees the refusal there. An action reads the trimmed sibling unless
+// a Basic update must compare a Whole Number answer directly. The emitter
 // and Preview's form engine both read this one derivation.
 
 import type { BlueprintDoc } from "./blueprint";
@@ -118,8 +118,8 @@ export interface CaseScalarTextOptions {
  * Value is among them: it takes the trimmed sibling, and no runtime checks a
  * constraint on it.
  *
- * An app brought in from CommCare HQ gains the check and the trimmed sibling
- * at its first publish wherever its source has neither, a change the
+ * An app brought in from CommCare HQ gains the check and any required
+ * trimmed sibling at its first publish, a change the
  * first-publish register declares (`case-names-checked`).
  */
 export function caseScalarTextGuards(

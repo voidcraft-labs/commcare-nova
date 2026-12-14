@@ -1228,6 +1228,8 @@ interface EvalRequest {
 	/** Physical instance index the projection belongs to. */
 	readonly instance: number;
 	readonly expression?: DomainExpression;
+	/** A property calculation starts current() on its own update row. */
+	readonly writeValue?: boolean;
 	readonly predicate?: DomainExpression;
 	readonly bracket?: {
 		readonly position: number;
@@ -1461,6 +1463,9 @@ async function evaluateBatch(
 				...(lookup && { workerLookupRowsSource: lookup.source }),
 				bindings: {
 					...bindings,
+					// Outside a bracket, current() on a property value uses
+					// this same row and its verified answer classes.
+					...(request.writeValue && { originFormFields: bindings.formFields }),
 					...(candidate && {
 						formFields: candidate.answers.formFields,
 						calculatedFieldClasses: runtimeClasses,
@@ -4004,6 +4009,7 @@ function generatedCaseLeaf(
 		value: {
 			...request,
 			expression,
+			writeValue: write !== undefined && expression === write.value,
 			generatedReading: trimmed ? "xpathString" : "binding",
 			lookupType,
 			numberCalculation:
@@ -4647,6 +4653,7 @@ async function resolveOperationProgram(
 		const operation = instances[instance].envelope.operation;
 		valueRequests.push({
 			instance,
+			writeValue: typeof kind === "object" && "write" in kind,
 			...((kind === "name" ||
 				kind === "rename" ||
 				kind === "owner" ||

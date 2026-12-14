@@ -500,6 +500,8 @@ export interface ExpressionContext {
 	) => readonly (readonly FormChild[])[];
 	readonly sourceNode?: FormNodeRef;
 	readonly contextNode?: FormNodeRef;
+	/** A property calculation with a saved Save to Case bind of its own. */
+	readonly savedCaseWrite?: true;
 	readonly inFormStepTest?: true;
 	/** A relative path starts at a candidate record here. A predicate can
 	 * be explicit or generated for a case ID or related property test. */
@@ -1517,6 +1519,7 @@ function resolveSlotContext(
 	let projectedLookupColumn: ExpressionContext["projectedLookupColumn"];
 	let sourceNode: FormNodeRef | undefined;
 	let inCaseSelector = false;
+	let savedCaseWrite = false;
 	let supplies: EntryDatumSupplies = { refs: [] };
 	let targetSupplies: EntryDatumSupplies | undefined;
 	if (slot.entity === "field") {
@@ -1832,6 +1835,9 @@ function resolveSlotContext(
 						)
 					: undefined;
 			if ("property" in member && write === undefined) return undefined;
+			savedCaseWrite =
+				slot.slot === "case_operation_write_value" &&
+				operation.placement?.kind === "save-to-case";
 			if (
 				"identifier" in member &&
 				!operation.links?.some((link) => link.identifier === member.identifier)
@@ -2520,6 +2526,7 @@ function resolveSlotContext(
 			? {}
 			: { sourceNode, contextNode: sourceNode }),
 		...(inCaseSelector && { inRecordPredicate: true as const }),
+		...(savedCaseWrite && { savedCaseWrite: true as const }),
 		rows,
 		lookupTables,
 		supplies,
