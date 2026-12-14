@@ -7,12 +7,17 @@ import { Button } from "@/components/shadcn/button";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
-import { CASE_LOADING_FORM_TYPES } from "@/lib/domain";
+import {
+	CASE_LOADING_FORM_TYPES,
+	caseListRegistrationReturnOf,
+	type Uuid,
+} from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { menuOffersRecordType } from "@/lib/domain/modules";
+import { previewRegisterAction } from "@/lib/preview/caseListRegistration";
 import {
 	parentCaseConstraint,
 	previewCaseSelectionPath,
@@ -79,6 +84,7 @@ import {
 	useAccessPhase,
 	useAppId,
 	useEditMode,
+	usePreviewCaseListRegistrationEntry,
 	usePreviewCaseTarget,
 	usePreviewDevice,
 	usePreviewEntryPointLaunch,
@@ -164,12 +170,32 @@ export function FormEntryScreen({
 				linkedType,
 			));
 	const hasLocalCases = usePreviewHasLocalCases();
-	// A Basic form can carry the entire parent path into a later form.
-	// Bind those choices before the first submission, even if it only
-	// closes the last case and never reads its parents.
+	const rules = previewPlatformRules(device.platform);
+	// Android can keep a case the registration immediately closes. Sign
+	// the list's return only for the entry opened by its Register button.
+	const launch = usePreviewCaseListRegistrationEntry();
+	let registrationHost: Uuid | undefined;
+	if (
+		rules.automaticChoiceRewind === "keep-result" &&
+		launch?.moduleUuid === screen.moduleUuid &&
+		launch.formUuid === screen.formUuid
+	) {
+		const host = launch.hostModuleUuid;
+		const action = previewRegisterAction(doc, host, device.platform);
+		if (
+			action?.arm === "always" &&
+			action.formModuleUuid === screen.moduleUuid &&
+			action.formUuid === screen.formUuid
+		) {
+			const destination = caseListRegistrationReturnOf(doc, host);
+			if (destination && destination.kind !== "own") registrationHost = host;
+		}
+	}
+	// A Basic form can link to a parent it never reads. Android can
+	// also reach a pending link after this form finishes.
 	const carriesParents =
-		previewPlatformRules(device.platform).afterSubmitFrames === "stack" &&
-		doc.forms[screen.formUuid]?.formLinks?.length &&
+		(rules.afterSubmitFrames === "stack" ||
+			!!doc.forms[screen.formUuid]?.formLinks?.length) &&
 		previewCaseSelectionPath(doc, screen.moduleUuid).length > 1;
 	const walks =
 		target?.formUuid === screen.formUuid &&
@@ -269,6 +295,7 @@ export function FormEntryScreen({
 			(target?.formUuid === screen.formUuid &&
 				target.recordSelection !== undefined) ||
 			hasCarriedSelection ||
+			registrationHost !== undefined ||
 			carriesParents ||
 			hasLocalCases ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
@@ -292,9 +319,10 @@ export function FormEntryScreen({
 		taskEntry;
 	return (
 		<ConfiguredFormEntry
-			key={`${screen.moduleUuid}/${screen.formUuid}/${run}/${continuedEntry ?? ""}`}
+			key={`${screen.moduleUuid}/${screen.formUuid}/${run}/${continuedEntry ?? ""}/${registrationHost ?? ""}`}
 			screen={screen}
 			run={run}
+			registrationHost={registrationHost}
 			continuedEntry={continuedEntry}
 			onSubmittedActivities={onSubmittedActivities}
 		/>
@@ -304,9 +332,14 @@ export function FormEntryScreen({
 function ConfiguredFormEntry({
 	screen,
 	run,
+	registrationHost,
 	continuedEntry,
 	onSubmittedActivities,
-}: FormEntryScreenProps & { run: string; continuedEntry?: string }) {
+}: FormEntryScreenProps & {
+	run: string;
+	registrationHost?: Uuid;
+	continuedEntry?: string;
+}) {
 	const menuSource = usePreviewMenuSource();
 	const docApi = useBlueprintDocApi();
 	const { doc } = menuSource;
@@ -379,7 +412,8 @@ function ConfiguredFormEntry({
 	);
 	const stored =
 		target?.opening?.binding.run === run &&
-		target.opening.binding.module === screen.moduleUuid
+		target.opening.binding.module === screen.moduleUuid &&
+		target.opening.projection.registrationHost === registrationHost
 			? target.opening
 			: undefined;
 	const [entry, setEntry] = useState(() => continuedEntry ?? uuidv4());
@@ -742,6 +776,7 @@ function ConfiguredFormEntry({
 											? { recordSelection }
 											: { bound: bound?.map((choice) => choice.caseId) }),
 										firstMenuSupplier,
+										...(registrationHost && { registrationHost }),
 										parentChoices,
 										...(androidLookup.length && { androidLookup }),
 										calculationSearches,

@@ -1,5 +1,4 @@
 import type { Expression } from "./expression";
-import { FUNCTION_REGISTRY } from "./expressionFunctions";
 
 /** Grouping a concatenation differently and adding empty text have no
  * effect on the ID. Keep other expressions intact, including substrings. */
@@ -77,6 +76,9 @@ function substringBounds(value: Expression) {
 /** A session ID is already text. Core's string() keeps it unchanged,
  * as do calls that return one argument as evaluated. */
 function copiedIdOperand(value: Expression) {
+	// With another option a fallback can return a different case.
+	if (value.kind === "coalesce" && value.values.length === 1)
+		return value.values[0];
 	if (value.kind !== "call") return;
 	if (value.fn === "string") return value.args[0];
 	if (value.fn === "substr") {
@@ -92,8 +94,6 @@ function copiedIdOperand(value: Expression) {
 			return inner.middle;
 		return;
 	}
-	const passed = FUNCTION_REGISTRY.get(value.fn)?.passThrough?.(
-		value.args.length,
-	);
-	if (passed?.size === 1) return value.args[[...passed][0]];
+	if (value.fn === "depend") return value.args[0];
+	if (value.fn === "sleep") return value.args[1];
 }

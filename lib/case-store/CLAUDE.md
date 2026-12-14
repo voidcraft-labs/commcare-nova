@@ -123,6 +123,10 @@ keeps the selected or submitted IDs and their types after the device
 applies that form. Only the generated ID and type checks use those types.
 An intervening form can change a type before the worker reaches the
 destination. The destination itself sees the updated case.
+The signed opening also names the host list when an Android Register
+button supplies the return. Keep that menu ID on this receipt so the
+next opening can verify which button led to the new case. The form's
+own menu alone cannot identify it.
 
 On a form-initiated type change, the transaction preserves each untouched
 case value. Where a numeric property's declaration changes, it stores the

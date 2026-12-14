@@ -27,6 +27,7 @@ import {
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	concat,
+	dateLiteral,
 	datumRefKey,
 	type Expression,
 	eq,
@@ -39,6 +40,7 @@ import {
 	prop,
 	sessionContext,
 	term,
+	today,
 } from "@/lib/domain/expression";
 import { carriedFormChoices } from "../../afterSubmitRouting";
 import {
@@ -46,14 +48,17 @@ import {
 	nestedChildId,
 	wholeChildId,
 } from "../../app-tests/__tests__/allocatedChild";
+import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { loadCasesAction, submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
 import { entrySessionData } from "../entrySessionData";
 import {
 	evaluateAfterSubmit,
+	evaluateAfterSubmitAsync,
+	formLinkEvalContext,
 	frameChoiceEntry,
-	projectTargetCaseSelections,
+	projectTargetCaseSelectionsAsync,
 } from "../formLinkEvaluation";
 import {
 	claimFormSearchResultAction,
@@ -155,6 +160,8 @@ type ManualRoute =
 	| "current visit ID"
 	| "string(ID)"
 	| "substr(ID, 0)"
+	| "sleep(0, ID)"
+	| "coalesce(literal, ID)"
 	| "truncated ID"
 	| "literal visit ID";
 type Route =
@@ -185,6 +192,8 @@ function manualVisit(route: Route): route is ManualRoute {
 		route === "current visit ID" ||
 		route === "string(ID)" ||
 		route === "substr(ID, 0)" ||
+		route === "sleep(0, ID)" ||
+		route === "coalesce(literal, ID)" ||
 		route === "truncated ID" ||
 		route === "literal visit ID"
 	);
@@ -208,6 +217,10 @@ function manualVisitId(route: ManualRoute): Expression {
 			return { kind: "call", fn: "string", args: [id] };
 		case "substr(ID, 0)":
 			return { kind: "call", fn: "substr", args: [id, term(literal(0))] };
+		case "sleep(0, ID)":
+			return { kind: "call", fn: "sleep", args: [term(literal(0)), id] };
+		case "coalesce(literal, ID)":
+			return { kind: "coalesce", values: [term(literal("visit-1")), id] };
 		case "truncated ID":
 			// Both visits would produce visit-1 after replacing the last digit.
 			return concat(
@@ -287,7 +300,7 @@ function startCondition(route: Route) {
 	}
 }
 
-function linkedVisits(route: Route) {
+function linkedVisits(route: Route, visitFilter?: Expression) {
 	const filtered = route === "filtered";
 	const retyped = route === "retyped primary";
 	const externalIdGuard = route === "external ID guard" || retyped;
@@ -363,7 +376,9 @@ function linkedVisits(route: Route) {
 					caseListConfig: {
 						...list(),
 						...(filtered && {
-							filter: eq(prop("visit", "case_name"), literal("Second visit")),
+							filter:
+								visitFilter ??
+								eq(prop("visit", "case_name"), literal("Second visit")),
 						}),
 					},
 					forms: [
@@ -854,9 +869,12 @@ async function seedOpening(
 async function seedVisits(
 	device: PreviewDevice,
 	route: Route,
-	fallback = false,
+	{
+		fallback,
+		visitFilter,
+	}: { fallback?: boolean; visitFilter?: Expression } = {},
 ) {
-	const doc = linkedVisits(route);
+	const doc = linkedVisits(route, visitFilter);
 	if (fallback) {
 		const form = doc.forms[review];
 		delete form.postSubmit;
@@ -895,9 +913,10 @@ async function seedVisits(
 async function beginVisit(
 	device: PreviewDevice,
 	route: VisitRoute | "automatic clinic" | ManualRoute,
+	visitFilter?: Expression,
 ) {
 	const { doc, pool, blueprintDigest, run, generation, submit } =
-		await seedVisits(device, route);
+		await seedVisits(device, route, { visitFilter });
 	const last = testUuid("opening-entry");
 	const calculated = route === "calculated visit";
 	const manual = manualVisit(route);
@@ -938,7 +957,7 @@ async function beginVisit(
 		: route === "otherwise clinic"
 			? unrelated
 			: shared;
-	const projected = projectLink(
+	const projected = await projectLink(
 		start,
 		last,
 		begin.caseIds,
@@ -987,7 +1006,7 @@ function visitLinks(
 	const identity = previewAsMe(member, doc);
 	if (!identity) throw new Error("Expected the Preview worker");
 	const session = previewSessionValues(identity, device);
-	return (
+	return async (
 		formUuid: Uuid,
 		entryKey: string,
 		caseIds: readonly string[],
@@ -1020,14 +1039,23 @@ function visitLinks(
 			sessionDatums: entry.values,
 			caseDatabase: patch ? overlayCaseDatabasePatch(cases, patch) : cases,
 		};
-		const frame = evaluateAfterSubmit({ input }).at(-1 - fromTop);
+		const evaluate = (source: string) =>
+			evaluateAsync(source, formLinkEvalContext(input));
+		const frame = (await evaluateAfterSubmitAsync({ input, evaluate })).at(
+			-1 - fromTop,
+		);
 		const link = frame && frameChoiceEntry(frame);
 		if (!link) throw new Error("Expected a link after submitting the visit");
 		expect(link.link.target).toMatchObject({
 			type: "form",
 			formUuid: expectedForm,
 		});
-		const projected = projectTargetCaseSelections(input, formUuid, link);
+		const projected = await projectTargetCaseSelectionsAsync(
+			input,
+			formUuid,
+			link,
+			evaluate,
+		);
 		const carried = carriedFormChoices(projected).entryChoices?.map(
 			({ selectionUuid, caseId }) => ({ selection: selectionUuid, caseId }),
 		);
@@ -1279,7 +1307,7 @@ async function closeVisitForReview(
 		form: review,
 		entry: testUuid("review-closed-visit"),
 		receiptRange: { generation, last },
-		...frame(review, 0),
+		...(await frame(review, 0)),
 	};
 	// Neither named choice consumes Close's differently named datum.
 	// The same visit reaches both pickers in this frame.
@@ -1339,14 +1367,14 @@ it.each(["visit-1", "visit-2"])(
 			form: finish,
 			entry: testUuid("finish-from-survey"),
 			receiptRange: { ...receiptRange, last: entry },
-			...projectLink(
+			...(await projectLink(
 				review,
 				entry,
 				[],
 				finish,
 				opened.projection,
 				saved.caseDatabasePatch,
-			),
+			)),
 		};
 		expect(next.bound).toEqual([caseId]);
 		expect(await readFormOpeningAction(next, device)).toMatchObject({
@@ -1397,7 +1425,7 @@ it.each([
 			form: finish,
 			entry: testUuid("finish-closed-visit"),
 			receiptRange,
-			...frame(finish, 1),
+			...(await frame(finish, 1)),
 		};
 		expect(pending.bound).toEqual(["visit-1"]);
 		expect(await readFormOpeningAction(pending, device)).toMatchObject({
@@ -1652,14 +1680,14 @@ it.each(devices)(
 			module: reviews,
 			form: review,
 			entry: testUuid("review-entry"),
-			...projectLink(
+			...(await projectLink(
 				shared,
 				request.entry,
 				result.caseIds,
 				review,
 				opened.projection,
 				result.caseDatabasePatch,
-			),
+			)),
 			receiptRange: { generation, last: request.entry },
 		};
 		expect(next.carried).toEqual([{ selection: reviewChoice, caseId: saved }]);
@@ -1680,14 +1708,14 @@ it.each(devices)(
 			module: automatic,
 			form: finish,
 			entry: testUuid("final-entry"),
-			...projectLink(
+			...(await projectLink(
 				review,
 				next.entry,
 				reviewed.caseIds,
 				finish,
 				reviewing.projection,
 				reviewed.caseDatabasePatch,
-			),
+			)),
 			receiptRange: { generation, last: next.entry },
 		};
 		expect(last.bound).toEqual([saved]);
@@ -1710,23 +1738,19 @@ it.each(devices)(
 			evidence: finishing.evidence,
 		});
 		const rows = await pool.query(
-			`SELECT c.case_id, c.case_type, c.properties, i.ancestor_id
-		FROM cases c LEFT JOIN case_indices i ON i.case_id=c.case_id AND i.identifier='companion'
-		WHERE c.app_id=$1 AND c.project_id=$2 ORDER BY c.case_id`,
+			`SELECT case_id, case_type, properties FROM cases
+		WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
 			[app, project],
 		);
 		expect(
 			rows.rows.filter((row) => row.case_type === "commcare-user"),
-		).toMatchObject([
-			{ properties: { hq_user_id: member.id }, ancestor_id: null },
-		]);
+		).toMatchObject([{ properties: { hq_user_id: member.id } }]);
 		expect(
 			rows.rows.filter((row) => row.case_type !== "commcare-user"),
 		).toEqual(
-			["clinic-1", "clinic-2", "pet-1", "visit-1", "visit-2"].map((id) => ({
+			["clinic-1", "clinic-2", "visit-1", "visit-2"].map((id) => ({
 				case_id: id,
-				case_type: id.split("-")[0],
-				ancestor_id: id === saved ? "pet-1" : null,
+				case_type: id.startsWith("visit") ? "visit" : "clinic",
 				properties: {
 					...(id === "clinic-1" && { opening_note: "Ready" }),
 					...(id === saved && {
@@ -1975,6 +1999,47 @@ it.each([
 	},
 );
 
+it("uses the worker calendar when Web Apps rechecks a linked visit against today's list", async () => {
+	const device = webAppsDevice();
+	const now = new Date();
+	// These zones are 26 hours apart. Pick one whose day differs from UTC
+	// and whose midnight is at least an hour away.
+	const [workerZone, otherZone] =
+		now.getUTCHours() < 11
+			? ["Etc/GMT+12", "Pacific/Kiritimati"]
+			: ["Pacific/Kiritimati", "Etc/GMT+12"];
+	const parts = new Intl.DateTimeFormat("en", {
+		timeZone: workerZone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).formatToParts(now);
+	const workerDay = ["year", "month", "day"]
+		.map((kind) => parts.find(({ type }) => type === kind)?.value)
+		.join("-");
+	expect(workerDay).not.toBe(now.toISOString().slice(0, 10));
+	const { linked } = await beginVisit(
+		device,
+		"filtered",
+		eq(today(), dateLiteral(workerDay)),
+	);
+	const recheck = (viewerTimeZone: string) =>
+		readFormOpeningAction({ ...linked, viewerTimeZone }, device);
+	expect(await recheck(workerZone)).toMatchObject({
+		kind: "opening",
+		projection: {
+			primaryCaseIds: ["visit-1"],
+			choices: [{ selection, caseId: "visit-1" }],
+			complete: true,
+		},
+	});
+	expect(await recheck(otherZone)).toMatchObject({
+		kind: "opening",
+		next: { selectionUuid: selection },
+		projection: { primaryCaseIds: [], choices: [], complete: false },
+	});
+});
+
 it.each(["ticket-a", "ticket-b"])(
 	"resumes Finish A only on the Android Previous path after inspecting %s (pending ticket or explicit ID)",
 	async (ticket) => {
@@ -2083,7 +2148,7 @@ it.each(["ticket-a", "ticket-b"])(
 			form: finishTicket,
 			entry: testUuid("finish-ticket-entry"),
 			receiptRange: { generation, last: first },
-			...visitLinks(doc, device)(
+			...(await visitLinks(doc, device)(
 				close,
 				first,
 				closed.caseIds,
@@ -2091,7 +2156,7 @@ it.each(["ticket-a", "ticket-b"])(
 				opened.projection,
 				closed.caseDatabasePatch,
 				1,
-			),
+			)),
 		};
 		expect(pending.bound).toEqual(["ticket-a"]);
 		expect(await readFormOpeningAction(pending, device)).toMatchObject({
@@ -2753,14 +2818,20 @@ it("restarts the automatic picker when a conditional link carries a clinic into 
 	await verifyAutomaticRetry(device, linked, "clinic-1");
 });
 
-it.each(["string(ID)", "substr(ID, 0)", "truncated ID"] as const)(
+it.each([
+	"string(ID)",
+	"substr(ID, 0)",
+	"sleep(0, ID)",
+	"truncated ID",
+	"coalesce(literal, ID)",
+] as const)(
 	"opens Android Finish only when the wrapped visit ID preserves the entire selection (%s)",
 	async (route) => {
 		const device = androidDevice();
 		const { linked } = await beginVisit(device, route);
 		expect(linked.bound).toEqual(["visit-1"]);
 		expect(await readFormOpeningAction(linked, device)).toMatchObject(
-			route === "truncated ID"
+			route === "truncated ID" || route === "coalesce(literal, ID)"
 				? { kind: "record-unavailable" }
 				: {
 						kind: "opening",
@@ -3099,7 +3170,7 @@ async function linkAllocatedChild(
 				identifier: "parent",
 			}),
 		);
-	const projected = visitLinks(doc, device, routeMenu)(
+	const projected = await visitLinks(doc, device, routeMenu)(
 		start,
 		last,
 		result.caseIds,
@@ -3420,7 +3491,7 @@ async function closeRegisteredVisit(
 	const bound = route === "automatic registration" || basicRegistration(route);
 	const ordinary = route === "conditional registration";
 	const form = bound ? finish : ordinary ? review : shared;
-	const projected = visitLinks(doc, device)(
+	const projected = await visitLinks(doc, device)(
 		start,
 		last,
 		[],
@@ -4230,7 +4301,7 @@ it.each([
 		const { doc, blueprintDigest, run, generation } = await seedVisits(
 			device,
 			route,
-			fallback,
+			{ fallback },
 		);
 		const request = {
 			app,

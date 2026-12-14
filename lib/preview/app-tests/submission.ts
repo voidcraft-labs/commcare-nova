@@ -237,13 +237,14 @@ export async function submitAppTest(
 	 * its entry selected (the form's own from the screen, an inline chooser's
 	 * included), and its form. The stack keeps what is pending only while
 	 * this path begins with the last landing. */
+	const reachedCaseIds = new Map<Uuid, string>(
+		screen.entryChoices?.map((row) => [row.selectionUuid, row.caseId]),
+	);
 	const submittedPath = submittedEntryPath({
 		doc: context.doc,
 		moduleUuid: screen.moduleUuid,
 		formUuid: screen.formUuid,
-		reachedCaseIds: new Map(
-			screen.entryChoices?.map((row) => [row.selectionUuid, row.caseId]),
-		),
+		reachedCaseIds,
 		caseIdsOf: (moduleUuid) =>
 			moduleUuid === screen.moduleUuid
 				? screen.caseIds
@@ -497,14 +498,15 @@ export async function submitAppTest(
 						},
 						linkedId,
 					));
+			const selected =
+				mutation.kind === "registration" ? [] : result.primaryCaseIds;
 			const replay =
 				context.rules.automaticChoiceRewind === "keep-result"
 					? created
-					: (mutation.kind !== "registration" || created) &&
-						rechecksLinkedCase(
+					: rechecksLinkedCase(
 							context.doc,
 							target,
-							created ? [linkedId] : result.primaryCaseIds,
+							created ? [linkedId] : selected,
 							context.rules,
 						);
 			return replay ? { ...frame, replayChoice: true } : frame;

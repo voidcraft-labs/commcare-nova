@@ -234,6 +234,9 @@ allocated by the submitting entry. Even on an ordinary case list,
 Android keeps that choice and its saved type when Save to Case used
 the ID and changed the type. A Basic list includes its additional
 case types when Web Apps checks the ID and offers a replacement.
+The same check applies to a case selected on another list, including
+a survey's named case and a patient form's earlier household selection.
+Match the choice against the session datum that actually supplied it.
 Web Apps walks the target choices in order and stops at the first
 missing record. On that submission response the local list opens empty.
 Formplayer checks the full list but leaves the screen partly initialized

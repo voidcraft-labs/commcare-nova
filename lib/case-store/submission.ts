@@ -104,6 +104,7 @@ export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
 	readonly linkGuardTypes?: readonly (readonly [string, string])[];
 	readonly openingCarryScope?: string;
 	readonly openingModuleUuid?: Uuid;
+	readonly registrationHost?: Uuid;
 	/** Digest of the exact committed Blueprint whose after-submit topology the
 	 * client may evaluate when this receipt is returned or replayed. */
 	readonly blueprintDigest: string;
@@ -528,6 +529,7 @@ export interface SubmissionEnvelopeResult {
 	readonly openingCarryScope?: string;
 	/** The signed menu where the worker reached a form shared by several menus. */
 	readonly openingModuleUuid?: Uuid;
+	readonly registrationHost?: Uuid;
 	/** Creation IDs supplied by the deep link instead of minted by this entry. */
 	readonly suppliedCaseIds?: readonly (readonly [Uuid, string])[];
 	readonly openingSelections?: readonly (string | null)[];

@@ -903,6 +903,20 @@ When a worker picks a sibling form after Previous on Android, check
 its display condition against the submitted case in the saved snapshot.
 The menu must already supply the case the condition reads. A later
 question or case picker cannot supply it early.
+Read the frame's steps to distinguish a Home screen that keeps its
+selection from a fresh Home. The menu that supplied the choice, a
+menu that lists its forms and a child that inherits it can be distinct.
+Verify the actual route, including the first-menu supplier when one is
+present. A list's Register button can also install a return to the case
+the form created. Sign the list at launch and check its return against
+the submission. The same form opened outside the list has no such return.
+
+Web Apps checks a supplied case against the destination list in the
+worker's time zone. A survey or a parent list can supply that choice
+even when the submitting form's own case is different or absent.
+The scalar source datum in the submitted session must supply the ID
+that reached the destination. A literal with the same text cannot
+identify the picker.
 
 An entry that reads case or lookup values keeps its authorized opening projection through the running form. The signed manifest binds the app, Project, signed-in member and session, effective worker and persona, device, preview run, physical route, form, entry and committed revision. Manual choices and automatic values are ordered by their supplying identities. An initial case-form opening checks the ordered bound and parent selection counts before loading lookup rows or the worker's case snapshot. SQL evaluates case expressions and finds indexed destinations in that view, then verifies the current target's type and worker access under its write lock. Returning to an in-memory checkpoint uses its original entry. A full page reload starts a new preview session and device. Nova has no persisted worker-form draft. Durable submission receipts survive the entry and answer identical retries before the old data is consulted.
 

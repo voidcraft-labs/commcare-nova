@@ -257,7 +257,7 @@ import {
 	previewDeviceInput,
 	withRecordedWorkerRestore,
 } from "./previewDevice";
-import { previousTaskRecordChoices } from "./previousTask";
+import { mayReturnToPrevious, previousTaskRecordChoices } from "./previousTask";
 import {
 	previewCaseStoreBindings,
 	type SearchInputValues,
@@ -4541,7 +4541,10 @@ async function submitFormWithinRequest(
 			!recordSelection &&
 			generation &&
 			run &&
-			(source.formLinks?.length || stacked)
+			(source.formLinks?.length ||
+				stacked ||
+				opening.registrationHost ||
+				mayReturnToPrevious(committed, source))
 				? entrySelectionDatumSources(
 						committed,
 						formLinkProjectionContext(committed, { entryMetadataOnly: true }),
@@ -4588,6 +4591,9 @@ async function submitFormWithinRequest(
 						openingModuleUuid: binding.module,
 					}),
 				openingSelections: selections,
+				...(opening?.registrationHost && {
+					registrationHost: opening.registrationHost,
+				}),
 				...(guardIds && {
 					linkGuardTypes: (opening?.cases.rows ?? []).flatMap((row) =>
 						guardIds.has(row.case_id)

@@ -1,10 +1,11 @@
-"""One ordinary case-first menu, served to Web Apps and Android.
+"""Ticket workflows served to Web Apps and Android.
 
 workflow.py::EndOfFormNavigationWorkflow._get_static_stack_frame removes
 the form command for Previous. Both forms require the same ticket, so HQ
 leaves its ID in the frame even when that form closes it. The list has no
 author filter. entries.py::EntriesHelper._get_nodeset_xpath still requires
-an open case. A second workflow links to a survey, then to another
+an open case. When two menus list their forms on Home, the same ID
+remains without a menu command. Another workflow links to a survey, then to another
 survey whose named ticket choice uses the same list.
 """
 
@@ -90,7 +91,7 @@ def _link_reports(author, app_id):
 
 
 @contextmanager
-def tickets(runner=None, *, link_reports=False):
+def tickets(runner=None, *, link_reports=False, on_home=False):
     database = _worker_database(
         _worker_case(FIRST, "ticket", "Ticket A"), _worker_case(OTHER, "ticket", "Ticket B"),
     )
@@ -102,17 +103,25 @@ def tickets(runner=None, *, link_reports=False):
         _pages.turn_web_apps_on(author, app_id)
         _pages.new_case_module(author, app_id, name=MENU, case_type="ticket")
         _pages.delete_form(author, app_id, 0, 0)  # Remove Registration so every form chooses a ticket.
-        _pages.new_form(author, app_id, 0, case_action="update")
-        forms = [(CLOSE, "previous_screen"), (INSPECT, "module")]
+        forms = [(0, 0, CLOSE, "previous_screen")]
+        if on_home:
+            _pages.new_case_module(author, app_id, name="Inspections", case_type="ticket")
+            _pages.delete_form(author, app_id, 1, 0)
+            for menu in (0, 1):
+                _pages.save_module_attributes(author, app_id, menu, [("put_in_root", "true")], "show forms on Home")
+            forms.append((1, 0, INSPECT, "default"))
+        else:
+            _pages.new_form(author, app_id, 0, case_action="update")
+            forms.append((0, 1, INSPECT, "module"))
         if link_reports:
             _pages.new_form(author, app_id, 0, case_action="update")
-            forms.append(("Close and assign review", "default"))
-        for index, (name, workflow) in enumerate(forms):
-            _pages.save_form_attributes(author, app_id, 0, index, [
+            forms.append((0, 2, "Close and assign review", "default"))
+        for menu, index, name, workflow in forms:
+            _pages.save_form_attributes(author, app_id, menu, index, [
                 ("name", name), ("post_form_workflow", workflow),
             ], name)
-            ops.upload_form_source(author, app_id, 0, index, _source(("note", "Ticket note", "string")), name)
-            _pages.save_case_actions(author, app_id, 0, index, updates={"note": "/data/note"})
+            ops.upload_form_source(author, app_id, menu, index, _source(("note", "Ticket note", "string")), name)
+            _pages.save_case_actions(author, app_id, menu, index, updates={"note": "/data/note"})
 
         def close(actions):
             actions["close_case"]["condition"] = {"type": "always"}
@@ -121,6 +130,15 @@ def tickets(runner=None, *, link_reports=False):
         if link_reports:
             _pages.save_case_management(author, app_id, 0, 2, change=close, what="close before assigning review")
             _link_reports(author, app_id)
+        elif on_home:
+            # WorkflowHelper.get_frame_children puts the shared choice before the form command.
+            suite = etree.fromstring(operations.held_app(state, app_id).create_suite())
+            [previous] = suite.xpath("./entry[command/@id='m0-f0']/stack/create")
+            assert [(item.tag, item.get("id"), item.get("value")) for item in previous] == [
+                ("datum", "case_id", SESSION + "case_id"),
+            ], etree.tostring(previous)
+            [choice] = suite.xpath("./entry[command/@id='m1-f0']/session/datum[@nodeset]")
+            assert choice.get("id") == "case_id" and choice.get("autoselect") != "true", etree.tostring(choice)
         else:
             assert _frame(state, app_id, "m0-f0") == [("case_id", SESSION + "case_id")]
         with serve(state, None, app_id, runner=runner, database=database) as release:
