@@ -49,6 +49,7 @@ import {
 	searchScreenWorkerInstances,
 } from "./searchExpressionEvaluation";
 import { searchInputSubmissionErrorsOnDevice } from "./searchInputValidation";
+import { isPromptObservation } from "./searchPromptObservations";
 import {
 	androidSelectedRangeDay,
 	androidStartingRangeLabel,
@@ -72,6 +73,8 @@ import {
 import { readingSurfaceNow, surfacedRefusal } from "./surfacedDataRefusal";
 
 export interface SearchEvaluationInput {
+	readonly viewerTimeZone?: string;
+	readonly promptObservations?: "capture" | ReadonlyMap<string, string>;
 	/** Complete the preceding Search when a form reads its Results. */
 	completeForForm?: boolean;
 	readonly listPurpose?: WorkerListPurpose;
@@ -185,6 +188,7 @@ async function searchSnapshot(
 	const environment = {
 		doc,
 		moduleUuid: input.moduleUuid,
+		promptObservations: input.promptObservations,
 		lookup,
 		caseDatabase: context.cases,
 		earlierSearchAnswers: context.earlierSearchAnswers,
@@ -341,6 +345,10 @@ async function searchSnapshot(
 			submitted &&
 			undrawnKeys &&
 			undrawnKeys.size > 0 &&
+			// A blank generated answer can still carry the device reading
+			// that produced it. Clear removes every reading along with the
+			// values, including those for visible starting answers.
+			![...submitted.keys()].some(isPromptObservation) &&
 			![...undrawnKeys].some((key) => submitted.has(key));
 		let values = cleared
 			? run.widgetAnswers(new Map(), true)
@@ -537,6 +545,8 @@ async function searchSnapshot(
 			? webSearchRangeDraft(inputs, run.draft)
 			: undefined;
 	const visible = new Map(display?.draft ?? run.draft);
+	for (const key of visible.keys())
+		if (isPromptObservation(key)) visible.delete(key);
 	/* A field the platform does not draw shows nothing on the screen; the
 	 * draft and the search still carry its starting value. */
 	for (const key of undrawnSearchAnswerKeys(inputs, rules)) visible.delete(key);

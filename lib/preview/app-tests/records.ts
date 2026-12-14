@@ -332,6 +332,7 @@ export async function prepareAppTestRecords(
 					: { listPurpose: appTestListPurpose(context, screen) }),
 				submitted: screen.searchAnswers,
 				entry: screen.searchEntry,
+				promptObservations: "capture",
 				answers,
 				registeredCaseId,
 				...(listsNoRow !== undefined && { listsNoRow }),
@@ -395,7 +396,7 @@ export async function appTestStartingSearch(
 	return readingSurface("search", () =>
 		serverRecordsRead(
 			appTestSearchWorld(context, scope, state),
-			{ moduleUuid, completeForForm: true },
+			{ moduleUuid, completeForForm: true, promptObservations: "capture" },
 			(reason) =>
 				new AppTestActionError(
 					reason === "parent-required"
