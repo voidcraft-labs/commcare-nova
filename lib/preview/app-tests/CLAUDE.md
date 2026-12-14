@@ -96,6 +96,9 @@ over `engine/serverSearchRead.ts`). A form reached without that search is
 refused with the browser's refusal sentence. Submitting hands the after-submit
 links the same world the form read, its places and search results included
 (`submission.ts::submitAppTest` takes the form's evaluation context).
+An index lookup counts as a read of the opening cases even when its ID
+comes only from a Text answer. An entry that saw no cases keeps its empty
+restore through submission.
 Each form session mints its own entry key and builds its session map from the
 session's menu selections, so its proposed submission names the case ids its
 logic read. It
@@ -413,6 +416,16 @@ reopens that exact form's picker. Case-first returns to the menu with the
 ordered selection unless Web Apps stops at a rejected choice as described
 above. It does not return to visited Details. The receipt
 world continues into the next form, including a just-closed retained record.
+Resolve form names and IDs in actions and expectations on the menu
+that lists the form. A shortcut cannot address a form it excludes.
+If several menus list one form on the current screen, only a single
+visible route identifies the choice. Two visible routes are ambiguous
+even by form UUID, since the same form can use different case lists.
+On a shortcut, Previous returns to the menu that listed the command.
+An implicit Basic selection uses the shortcut's list. An Advanced
+selection uses the owner's list. Web Apps checks the original list
+again and drops a refused choice from the shortcut. A replacement
+reopens that shortcut and can supply a sibling's matching picker.
 An already chosen form command completes selection without rechecking its menu
 offering condition; a returned module menu evaluates its offerings normally.
 Back from the form

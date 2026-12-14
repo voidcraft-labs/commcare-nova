@@ -4904,9 +4904,11 @@ function inferTerm(
 			if (unresolved !== undefined)
 				return fail(
 					"relation-ambiguous",
-					unresolved.why.kind === "child-name"
-						? `This app links a '${unresolved.childType}' record to its '${unresolved.parentType}' record under several names (${unresolved.identifiers.join(", ")}), and lists a '${unresolved.childType}' under its '${unresolved.parentType}' through '${unresolved.why.identifier}', which is not on every '${unresolved.childType}' it links, so a read of '${term.caseType}' would be blank, or another record than the one chosen, for some records.`
-						: `This app links a '${unresolved.childType}' record to its '${unresolved.parentType}' record under several names (${unresolved.identifiers.join(", ")}), and no one of them is on every '${unresolved.childType}' it links, so a read of '${term.caseType}' would be blank for the records linked under another name.`,
+					unresolved.why.kind === "different-choices"
+						? `Forms choose a '${unresolved.childType}' record under a '${unresolved.parentType}' record through different links (${unresolved.identifiers.join(", ")}). A formula follows one link and could read a different '${term.caseType}' record.`
+						: unresolved.why.kind === "child-name"
+							? `This app links a '${unresolved.childType}' record to its '${unresolved.parentType}' record under several names (${unresolved.identifiers.join(", ")}), and lists a '${unresolved.childType}' under its '${unresolved.parentType}' through '${unresolved.why.identifier}', which is not on every '${unresolved.childType}' it links, so a read of '${term.caseType}' would be blank, or another record than the one chosen, for some records.`
+							: `This app links a '${unresolved.childType}' record to its '${unresolved.parentType}' record under several names (${unresolved.identifiers.join(", ")}), and no one of them is on every '${unresolved.childType}' it links, so a read of '${term.caseType}' could be blank or return a value from a different record.`,
 					"ancestor-link-names",
 				);
 			return propertyType(term.caseType, term.property, ctx, fail, "casedb");

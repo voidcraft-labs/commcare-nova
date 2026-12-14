@@ -1,6 +1,10 @@
-import type { CaseOperation, FormType } from "@/lib/domain";
-import { omitsEmptyCaseUpdate, operationGuardKinds } from "@/lib/domain/forms";
-import type { FormBuilderCaseAction } from "@/lib/domain/questionId";
+import {
+	type CaseOperation,
+	type FormType,
+	omitsEmptyCaseUpdate,
+	operationGuardKinds,
+} from "./forms";
+import type { FormBuilderCaseAction } from "./questionId";
 
 /** The direct action elements in the source block that carries this operation's links. */
 export function saveToCaseActions(

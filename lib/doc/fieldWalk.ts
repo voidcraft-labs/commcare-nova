@@ -16,14 +16,20 @@
 import type { BlueprintDoc, Field, Uuid } from "@/lib/domain";
 import { isContainer, ownRecordValue } from "@/lib/domain";
 import {
+	descendantFieldUuids,
+	orderedFieldUuids,
+} from "@/lib/domain/fieldWalk";
+import {
 	type ExpressionSlotValue,
 	expressionSlotValues,
 } from "@/lib/domain/referenceSlots";
 
+export { descendantFieldUuids, orderedFieldUuids };
+
 /**
  * The membership arrays (`moduleOrder` / `formOrder[m]` / `fieldOrder[p]`) ARE
  * the sequence — display, wire, preview, and SA order all read them directly.
- * There is nothing to sort and no key to compare, so these three helpers are
+ * There is nothing to sort and no key to compare, so these helpers are
  * just a copy: they exist to name the intent at the call site, and so that
  * "the forms of this module, in order" has one spelling instead of thirty.
  */
@@ -33,32 +39,6 @@ export function orderedModuleUuids(doc: BlueprintDoc): Uuid[] {
 
 export function orderedFormUuids(doc: BlueprintDoc, moduleUuid: Uuid): Uuid[] {
 	return [...(ownRecordValue(doc.formOrder, moduleUuid) ?? [])];
-}
-
-export function orderedFieldUuids(doc: BlueprintDoc, parentUuid: Uuid): Uuid[] {
-	return [...(ownRecordValue(doc.fieldOrder, parentUuid) ?? [])];
-}
-
-/**
- * Every field uuid under `parentUuid`, at any depth, containers included: a
- * uuid the order lists with no field record is not one. The one answer to
- * "does this form hold that field?", which the validator's close-condition
- * rule and the menu projection's buildability check both ask.
- */
-export function descendantFieldUuids(
-	doc: BlueprintDoc,
-	parentUuid: Uuid,
-): Set<Uuid> {
-	const uuids = new Set<Uuid>();
-	const walk = (uuid: Uuid) => {
-		for (const childUuid of orderedFieldUuids(doc, uuid)) {
-			if (ownRecordValue(doc.fields, childUuid) === undefined) continue;
-			uuids.add(childUuid);
-			walk(childUuid);
-		}
-	};
-	walk(parentUuid);
-	return uuids;
 }
 
 /** Every expression a form carries: its own slots (its Connect block, case

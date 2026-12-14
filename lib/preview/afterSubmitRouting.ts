@@ -88,7 +88,10 @@ import {
 	type ResolvedPreviewIdentity,
 	samePreviewIdentity,
 } from "./engine/identity";
-import type { PreviousTask } from "./engine/previousTask";
+import {
+	type PreviousTask,
+	previousTaskShortcutPicker,
+} from "./engine/previousTask";
 import type { PreviewLookupStatus } from "./engine/useLookupPreviewData";
 import type { PreviewPlatformRules } from "./platform";
 
@@ -627,12 +630,13 @@ export function afterSubmitFrameLanding(args: {
  * choice. Only a copy from the exact picker proves where its ID came from. */
 export function carriesNamedChoice(
 	target: Extract<AfterSubmitRoute, { kind: "form" }>,
+	listModuleUuid = target.moduleUuid,
 ): boolean {
 	if (target.carried.kind !== "carried" || !target.carried.caseId) return false;
 	const { caseId } = target.carried;
 	return target.caseSelections.some(
 		(row) =>
-			row.moduleUuid === target.moduleUuid &&
+			row.moduleUuid === listModuleUuid &&
 			row.caseId === caseId &&
 			row.sourceSelectionUuid !== undefined,
 	);
@@ -642,12 +646,12 @@ export function carriesNamedChoice(
  * carries a case the form selected or created. Named destination choices,
  * a parent's list and a case supplied by the first menu have their own paths.
  * A browser opening has to prove the match again from the signed receipt. */
-export function rechecksLinkedCase(
+export function linkedCaseReplay(
 	doc: BlueprintDoc,
 	target: Extract<AfterSubmitRoute, { kind: "form" }>,
 	verifiedIds: readonly string[],
 	rules: Pick<PreviewPlatformRules, "automaticChoiceRewind">,
-): boolean {
+): { entryChoices: readonly PreviewEntryChoice[] } | undefined {
 	if (
 		rules.automaticChoiceRewind !== "recheck-list" ||
 		target.carried.kind !== "carried" ||
@@ -655,23 +659,40 @@ export function rechecksLinkedCase(
 		entrySelectionSettings(doc.forms[target.formUuid]) !== undefined ||
 		target.caseSelections.some((row) => row.firstMenuConsumers)
 	)
-		return false;
+		return;
+	const own = ownFormChoice(doc, target.formUuid);
+	if (
+		own?.source.kind !== "choose" ||
+		own.source.under ||
+		(own.source.module !== target.moduleUuid &&
+			own.source.module !==
+				doc.modules[target.moduleUuid]?.formsFromMenu?.menuUuid)
+	)
+		return;
+	const picker = previousTaskShortcutPicker(
+		doc,
+		target.moduleUuid,
+		target.formUuid,
+	);
+	const list = picker?.moduleUuid ?? target.moduleUuid;
 	const { caseId } = target.carried;
 	if (
 		!(verifiedIds.length === 1 && verifiedIds[0] === caseId) &&
-		!carriesNamedChoice(target)
+		!carriesNamedChoice(target, list)
 	)
-		return false;
-	const own = ownFormChoice(doc, target.formUuid);
+		return;
 	// HQ's WorkflowQueryMeta.to_stack_datum supplies an inline Search
 	// with this case ID. Only a local list needs a browse check. An
 	// Advanced menu can retain the inline setting without using it.
-	return (
-		own?.source.kind === "choose" &&
-		own.source.module === target.moduleUuid &&
-		!own.source.under &&
-		!moduleOwnFormsReadSearch(doc.modules[target.moduleUuid])
-	);
+	if (moduleOwnFormsReadSearch(doc.modules[list])) return;
+	// A Basic link binds a case to the shortcut's own list. An Advanced
+	// link walks the owner's physical picker. Keep the case on the target
+	// for the breadcrumb and Clear form. Only the request omits the binding.
+	return picker
+		? {
+				entryChoices: [{ selectionUuid: picker.selectionUuid, caseId }],
+			}
+		: { entryChoices: [] };
 }
 
 /** Keep the destination form's supplied choices in physical datum order, even

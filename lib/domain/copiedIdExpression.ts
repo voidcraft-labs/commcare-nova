@@ -2,7 +2,7 @@ import type { Expression } from "./expression";
 
 /** Grouping a concatenation differently and adding empty text have no
  * effect on the ID. Keep other expressions intact, including substrings. */
-function idParts(value: Expression) {
+export function idParts(value: Expression) {
 	const parts: Expression[] = [];
 	const add = (part: Expression) => {
 		if (part.kind === "concat") {
@@ -32,7 +32,7 @@ export function copiedIdExpression(value: Expression): Expression | undefined {
 /** Core's XPathSubstrFunc uses UTF-16 offsets, including negative ends
  * counted from the right. Removing exactly the surrounding literal text
  * recovers the middle expression regardless of the length of its ID. */
-function wrappedId(value: Expression) {
+export function wrappedId(value: Expression) {
 	const parts = idParts(value);
 	let prefix = 0;
 	let suffix = 0;
@@ -51,7 +51,7 @@ function wrappedId(value: Expression) {
 	return middle && { prefix, suffix, middle };
 }
 
-function substringBounds(value: Expression) {
+export function substringBounds(value: Expression) {
 	if (value.kind !== "call" || value.fn !== "substr") return;
 	const [text, start, end] = value.args;
 	if (
@@ -75,7 +75,7 @@ function substringBounds(value: Expression) {
 
 /** A session ID is already text. Core's string() keeps it unchanged,
  * as do calls that return one argument as evaluated. */
-function copiedIdOperand(value: Expression) {
+export function copiedIdOperand(value: Expression) {
 	// With another option a fallback can return a different case.
 	if (value.kind === "coalesce" && value.values.length === 1)
 		return value.values[0];

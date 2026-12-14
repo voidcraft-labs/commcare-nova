@@ -12,6 +12,7 @@ import {
 } from "@/lib/domain";
 import { formRootName } from "@/lib/domain/formAnswerRoot";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
+import { routeContainsForm } from "@/lib/domain/listedForms";
 import { resolveAppLanguage } from "@/lib/domain/localization";
 import {
 	projectLocalizedForm,
@@ -97,16 +98,17 @@ function form(
 	moduleUuids?: ReadonlySet<Uuid>,
 	language?: string,
 ) {
+	// A shortcut owns no forms. Resolve both the action and its expected
+	// destination against what the current route actually lists.
+	const routes = moduleUuids && [...moduleUuids];
 	return one(
 		value,
 		Object.values(doc.forms)
-			.filter((item) => {
-				const owner = moduleUuidOfForm(doc, item.uuid);
-				return (
-					moduleUuids === undefined ||
-					(owner !== undefined && moduleUuids.has(owner))
-				);
-			})
+			.filter(
+				(item) =>
+					!routes ||
+					routes.some((route) => routeContainsForm(doc, route, item.uuid)),
+			)
 			.map((item) => ({
 				uuid: item.uuid,
 				names: [

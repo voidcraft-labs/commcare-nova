@@ -8,17 +8,19 @@ choice from a new one. Android runs the same app in its own reader.
 The property write keeps the selected type. A second app saves an external
 ID through Save to Case. Its text guard writes the parent form's household
 type onto the very same record, including a visit or a carried clinic.
+The third app replaces the selected case's companion without changing its type.
 """
 
 import json
+from dataclasses import replace
 
 import pytest
 from lxml import etree
 
-from proof.editors import pages, vellum
+from proof.editors import pages, test_retained_case_links as links, test_shared_entry_case_link as linked, vellum
 from proof.editors.test_advanced_index_identifier import _worker_case, _worker_database
 from proof.formplayer import apps
-from proof.formplayer.hq import serve
+from proof.formplayer.hq import live_indices, serve
 from proof.formplayer.test_advanced_index_unicode import _open_command
 from proof.formplayer.test_form_link_unhanded_create import CASE_NS, SESSION, _frame
 from proof.formplayer.walk import questions, screen_kind
@@ -33,7 +35,7 @@ from proof.matrix.bases import _pages
 from proof.matrix.bases.hq_advanced import _source, new_advanced_module
 from proof.matrix.variants.questions import TRIM, _block, _with_blocks
 
-VARIANTS = pytest.mark.parametrize("guarded", [False, True], ids=["properties", "text-guard"])
+VARIANTS = pytest.mark.parametrize("variant", ["properties", "text-guard", "companion"])
 VISIT = "selected-visit"
 OTHER = "other-visit"
 CLINIC = "selected-clinic"
@@ -47,7 +49,12 @@ EDITED = "How old were they at this visit?"
 EXTERNAL_ID = "visit-42"
 
 
-def _database():
+def _database(variant="properties"):
+    if variant == "companion":
+        database = linked._database(True)
+        [visit] = [case for case in database.cases if case.case_id == VISIT]
+        other = replace(visit, case_id=OTHER, name="Another visit")
+        return replace(database, cases=(*database.cases, other))
     return _worker_database(*(_worker_case(key, kind, key) for key, kind in TYPES.items()))
 
 
@@ -68,7 +75,7 @@ def _guarded_write(_root, form):
     return _with_blocks(form.source, blocks, data_before="<age />", binds_before="<itext>", group_after="<h:body>")
 
 
-def _author(author, *, guarded):
+def _property_form(author, guarded):
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, LoadUpdateAction
 
     app_id = _pages.new_app(author)
@@ -100,14 +107,18 @@ def _author(author, *, guarded):
         )]
 
     _pages.change_app_model(author, app_id, "shared visit selection", configure)
+    return app_id
+
+
+def _author(author, *, guarded, companion=False):
+    app_id = linked._author(author, "unguarded") if companion else _property_form(author, guarded)
     _pages.new_case_module(author, app_id, name="Visits and clinics", case_type="visit")
     _pages.delete_form(author, app_id, 2, 0)
     ops.upload_form_source(author, app_id, 2, 0, _source(("note", "Opening note", "string")), "opening note")
     _pages.save_case_actions(author, app_id, 2, 0, updates={"opening_note": "/data/note"})
     _pages.save_module_attributes(author, app_id, 2, [("additional_case_types", "clinic")], "include clinics")
     target = operations.held_app(author.state, app_id).get_module(1)
-    # The marked visit stops after Begin. The other visit and the clinic
-    # reach the same shared form, which must receive the original ID.
+    # Only the guarded variant stops after Begin for the marked visit.
     condition = f"{SESSION}case_id != '{OTHER}'" if guarded else "true()"
     _pages.save_form_attributes(author, app_id, 2, 0, [
         ("name", START), ("post_form_workflow", "form"), ("form_links_xpath_expressions", condition),
@@ -125,7 +136,8 @@ BASE = registry.Base(
 )
 
 
-def _check_doc(doc, guarded):
+def _check_doc(doc, variant):
+    guarded = variant == "text-guard"
     household, visits, mixed = doc["moduleOrder"]
     [parent], [entry], [start] = (doc["formOrder"][menu] for menu in (household, visits, mixed))
     assert not doc["appSettings"].get("runsOnlyOn")
@@ -147,10 +159,20 @@ def _check_doc(doc, guarded):
     for form, properties in ((parent, expected), (start, ["opening_note"])):
         [operation] = doc["forms"][form]["caseOperations"]
         assert operation["action"] == "own" and [w["property"] for w in operation["writes"]] == properties
-        assert not operation.get("links"), operation
-        if guarded and form == parent:
+        if form == parent and variant != "properties":
             assert operation["placement"]["kind"] == "save-to-case", operation
+        if form == parent and guarded:
             assert "nativeScalar" not in operation["writes"][1], operation
+        if form == parent and variant == "companion":
+            [link] = operation["links"]
+            assert link["nativeIndex"] == "lookup" and link["target"] == {"kind": "expression", "expr": {
+                "kind": "term", "term": {"kind": "literal", "value": "pet-1"},
+            }}
+            catalog = {row["name"]: row.get("relations", []) for row in doc["caseTypes"]}
+            for kind in set(TYPES.values()):
+                assert catalog[kind] == [linked.COMPANION], catalog
+        else:
+            assert not operation.get("links"), operation
 
 
 def _identities(state, app_id):
@@ -169,22 +191,31 @@ def _wire_identity(doc, original):
     return wire
 
 
-def _check_changes(source, reading):
+def _check_changes(source, reading, source_menu, *, new_case_name=None):
     changes = set(reading["firstPublish"])
     assert "forms-and-settings-rewritten" in changes
     assert changes == {row["id"] for row in reading["firstPublishPlaces"]}
+    if new_case_name is not None:
+        places = {row["id"]: row["places"] for row in reading["firstPublishPlaces"]}
+        path = f"/form/{source_menu}.0/xform/data"
+        trimmed = f"{path}/nova_trimmed_{new_case_name}"
+        assert places["hidden-values-added"] == [trimmed], places
+        assert {trimmed, f"{path}/{new_case_name}"} <= set(places["case-names-checked"]), places
+        changes -= {"hidden-values-added", "case-names-checked"}
     assert changes <= {"forms-and-settings-rewritten", "incomplete-forms-tile-hidden", "case-settings-respelled",
                        "list-settings-respelled", "form-titles-written", "media-maps-respelled"}, changes
     # Saving the Basic form's settings changes the spelling of its two empty icon maps.
     [media] = [row for row in reading["firstPublishPlaces"] if row["id"] == "media-maps-respelled"]
-    assert set(media["places"]) == {"/form/2.0/media_image", "/form/2.0/media_audio"}, media
+    assert sorted(media["places"]) == [f"/form/{source_menu}.0/media_{kind}" for kind in ("audio", "image")], media
     for app in (json.loads(source["source"]["body"]), reading["application"]):
-        form = app["modules"][2]["forms"][0]
+        form = app["modules"][source_menu]["forms"][0]
         for key in ("media_image", "media_audio"):
             assert not any((form.get(key) or {}).values()), (key, form.get(key))
 
 
-def _publish_twice(author, app_id, original, observe, evidence, guarded):
+def _publish_twice(author, app_id, original, observe, evidence, *, check_doc, question, label, edited, link=None,
+                   new_case_name=None):
+    """A Basic follow-up in the last menu leads to another form. Edit the destination after HQ saves both."""
     from corehq import privileges
 
     state = author.state
@@ -196,7 +227,7 @@ def _publish_twice(author, app_id, original, observe, evidence, guarded):
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             responses = retain.app_reads(author, app_id, credential)
             data, media = retain.project_data_reads(author, app_id, credential)
-        return retain.reading_input(responses, data, media, BASE, claims="counts")
+        return retain.reading_input(responses, data, media, BASE, claims="full" if link else "counts")
 
     def publish(stage, source, label, edit=None):
         target = {"appId": app_id, "domain": state.domain}
@@ -208,8 +239,10 @@ def _publish_twice(author, app_id, original, observe, evidence, guarded):
         }])
         assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
         doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
-        _check_doc(doc, guarded)
-        _check_changes(source, reading)
+        check_doc(doc)
+        if link:
+            links._assert_link_claims(source, reading, *link)
+        _check_changes(source, reading, len(original) - 1, new_case_name=None if edit else new_case_name)
         application = reading["application"]
         with author.step(f"publish-carried-{stage}"):
             reply = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
@@ -227,21 +260,24 @@ def _publish_twice(author, app_id, original, observe, evidence, guarded):
         evidence(f"{stage}-reading", {"changes": reading["firstPublishPlaces"], "doc": doc, "identity": wire,
                                       "readBack": read})
         assert read["kind"] == "read" and read["differences"] == [], read
+        if link:
+            links._assert_link_claims(fresh, read, *link)
         return doc, fresh
 
-    adopted, refreshed = publish("adopted", capture(), LABEL)
-    [age] = [key for key, field in adopted["fields"].items() if field["id"] == "age"]
-    publish("edited", refreshed, EDITED, {
-        "kind": "updateField", "uuid": age, "targetKind": adopted["fields"][age]["kind"],
-        "patch": {"label": {"parts": [{"kind": "text", "text": EDITED}]}},
+    adopted, refreshed = publish("adopted", capture(), label)
+    [key] = [uuid for uuid, field in adopted["fields"].items() if field["id"] == question]
+    publish("edited", refreshed, edited, {
+        "kind": "updateField", "uuid": key, "targetKind": adopted["fields"][key]["kind"],
+        "patch": {"label": {"parts": [{"kind": "text", "text": edited}]}},
     })
 
 
-def _journey(editor_driver, evidence, walk, guarded):
+def _journey(editor_driver, evidence, walk, variant):
     """Save the two forms and their navigation in HQ before each release, including after Nova's label edit."""
+    guarded = variant == "text-guard"
     with hq_check(BASE.configuration) as (state, _):
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
-        app_id = BASE.build(author, guarded=guarded)
+        app_id = BASE.build(author, guarded=guarded, companion=variant == "companion")
         original = _identities(state, app_id)
         (households, parent, age_xmlns), (visits, entry, shared), (_, start, note_xmlns) = original
         assert age_xmlns == shared and age_xmlns != note_xmlns and entry != parent
@@ -260,16 +296,16 @@ def _journey(editor_driver, evidence, walk, guarded):
                     xml = etree.fromstring(saved.stored_source.encode())
                     assert label in xml.xpath("//*[local-name()='value']/text()")
                     blocks = xml.xpath("//*[@*[local-name()='role' and .='SaveToCase']]")
-                    assert [etree.QName(row).localname for row in blocks] == (
-                        ["save", "nova_guard_save_text"] if guarded else []
-                    )
+                    assert [etree.QName(row).localname for row in blocks] == {
+                        "properties": [], "text-guard": ["save", "nova_guard_save_text"], "companion": ["save"],
+                    }[variant]
             assert _identities(state, app_id) == original
             held = operations.held_app(state, app_id)
             assert held.cloudcare_enabled and held.get_form(entry).shadow_parent_form_id == parent
             for form, kind, menu in ((parent, "household", households), (entry, "visit", visits)):
                 [load] = held.get_form(form).actions.load_update_cases
                 assert (load.case_tag, load.case_type, load.details_module) == ("destination", kind, menu)
-                if guarded:
+                if variant != "properties":
                     assert not load.case_properties
                 else:
                     assert load.case_properties["age_at_visit"].question_path == "/data/age"
@@ -282,20 +318,27 @@ def _journey(editor_driver, evidence, walk, guarded):
             walk(state, app_id, stage, label, note_xmlns, age_xmlns)
 
         observe("original", LABEL)
-        _publish_twice(author, app_id, original, observe, evidence, guarded)
+        _publish_twice(
+            author, app_id, original, observe, evidence, check_doc=lambda doc: _check_doc(doc, variant),
+            question="age", label=LABEL, edited=EDITED,
+            link=("nova_operations/save", "companion") if variant == "companion" else None,
+        )
 
 
-def _submission(xml, namespace, prop, value, *, guarded=False):
+def _submission(xml, namespace, prop, value, *, variant="properties"):
     root = etree.fromstring(xml)
     assert etree.QName(root).namespace == namespace, xml
     blocks = list(root.iter(f"{CASE_NS}case"))
     [key] = {block.get("case_id") for block in blocks}
     assert key, xml
     expected = [[(prop, value)]]
-    if guarded:
+    if variant == "text-guard":
         expected[0].append(("external_id", EXTERNAL_ID))
         expected.append([("case_type", "household")])
     for block, writes in zip(blocks, expected, strict=True):
+        if variant == "companion":
+            linked._assert_companion_write(block, writes=writes)
+            continue
         [update] = block
         assert update.tag == f"{CASE_NS}update", xml
         assert [(node.tag, node.text) for node in update] == [
@@ -304,15 +347,18 @@ def _submission(xml, namespace, prop, value, *, guarded=False):
     return key, root.findtext("{*}meta/{*}instanceID")
 
 
-def _check_case(key, case, *, started, finished, guarded):
-    changed = guarded and key == finished
+def _check_case(key, case, *, started, finished, variant):
+    changed = variant == "text-guard" and key == finished
     assert case["type"] == ("household" if changed else TYPES[key]) and not case["closed"], (key, case)
     assert (case["external_id"] or "") == (EXTERNAL_ID if changed else ""), (key, case)
     assert case["properties"].get("opening_note") == ("Ready" if key == started else None), (key, case)
     assert case["properties"].get("age_at_visit") == ("42" if key == finished else None), (key, case)
+    if variant == "companion":
+        target = "pet-1" if key == finished else "old-pet"
+        assert case["indices"] == {"companion": {"type": "pet", "relationship": "child", "target": target}}, (key, case)
 
 
-def _hq_cases(domain, started, finished, guarded):
+def _hq_cases(domain, started, finished, variant):
     from corehq.form_processor.models import CommCareCase
 
     rows = {}
@@ -320,7 +366,9 @@ def _hq_cases(domain, started, finished, guarded):
         case = CommCareCase.objects.get_case(key, domain)
         rows[key] = {"type": case.type, "closed": case.closed, "external_id": case.external_id,
                      "properties": case.case_json}
-        _check_case(key, rows[key], started=started, finished=finished, guarded=guarded)
+        if variant == "companion":
+            rows[key]["indices"] = live_indices(case)
+        _check_case(key, rows[key], started=started, finished=finished, variant=variant)
     return rows
 
 
@@ -333,7 +381,7 @@ def _choose(web, screen, offered, selected, title):
     return _open_command(web, form, title) if screen_kind(form) == "commands" else form
 
 
-def _submit(served, web, form, binding, value, caption, *, namespace, prop, expected, guarded=False):
+def _submit(served, web, form, binding, value, caption, *, namespace, prop, expected, variant="properties"):
     from corehq.form_processor.models import CaseTransaction, XFormInstance
 
     assert screen_kind(form) == "form", form
@@ -343,7 +391,7 @@ def _submit(served, web, form, binding, value, caption, *, namespace, prop, expe
     reply = web.submit(form["session_id"], {question["ix"]: value})
     assert reply["status"] == "success", reply
     [receipt] = served.hq.submissions[before:]
-    key, instance_id = _submission(receipt.instance, namespace, prop, str(value), guarded=guarded)
+    key, instance_id = _submission(receipt.instance, namespace, prop, str(value), variant=variant)
     assert key == expected and instance_id, receipt.instance
     stored = XFormInstance.objects.get_form(instance_id, served.domain)
     assert stored.is_normal and stored.xmlns == namespace
@@ -354,10 +402,10 @@ def _submit(served, web, form, binding, value, caption, *, namespace, prop, expe
 
 @VARIANTS
 def test_formplayer_rechecks_the_automatic_link_against_the_visit_list(
-    hq, editor_driver, formplayer_runner, evidence, guarded,
+    hq, editor_driver, formplayer_runner, evidence, variant,
 ):
     def walk(state, app_id, stage, label, note_xmlns, age_xmlns):
-        with serve(state, None, app_id, runner=formplayer_runner, database=_database(), label=stage) as served:
+        with serve(state, None, app_id, runner=formplayer_runner, database=_database(variant), label=stage) as served:
             for started, finished in ((None, VISIT), (VISIT, VISIT), (CLINIC, OTHER)):
                 name = f"carried-{stage}-{started or 'direct'}"
                 with served.run(name):
@@ -368,7 +416,7 @@ def test_formplayer_rechecks_the_automatic_link_against_the_visit_list(
                             served, web, source, "/data/note", "Ready", "Opening note",
                             namespace=note_xmlns, prop="opening_note", expected=started,
                         )
-                        initial = _hq_cases(state.domain, started, None, guarded)
+                        initial = _hq_cases(state.domain, started, None, variant)
                         evidence(name + "-landing", {"response": reply, "instance": xml, "cases": initial})
                         form = reply["nextScreen"]
                         if started == CLINIC:
@@ -380,9 +428,9 @@ def test_formplayer_rechecks_the_automatic_link_against_the_visit_list(
                         form = _choose(web, web.navigate(["1"]), VISITS, VISIT, FINISH)
                     result, xml = _submit(
                         served, web, form, "/data/age", 42, label,
-                        namespace=age_xmlns, prop="age_at_visit", expected=finished, guarded=guarded,
+                        namespace=age_xmlns, prop="age_at_visit", expected=finished, variant=variant,
                     )
-                    rows = _hq_cases(state.domain, started, finished, guarded)
+                    rows = _hq_cases(state.domain, started, finished, variant)
                     evidence(name, {"response": result, "instance": xml, "cases": rows})
 
-    _journey(editor_driver, evidence, walk, guarded)
+    _journey(editor_driver, evidence, walk, variant)

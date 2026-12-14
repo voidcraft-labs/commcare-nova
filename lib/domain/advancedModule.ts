@@ -10,11 +10,21 @@
 // builder and the commit gate read them, and both restate wire facts in
 // domain terms; `lib/commcare` reads them, never the reverse.
 
+import { formReadCaseTypes } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
+import { caseOperationsWithLinkTypes } from "./caseLinkOwners";
+import { caseLinkCanClear } from "./caseOperationLinks";
+import {
+	implicitSelectionChain,
+	ownFormSelectionIndex,
+} from "./caseSelectionIdentity";
+import { reachableCaseTypes } from "./caseTypes";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
 import { effectiveFilterForEmission } from "./expression/simplify";
 import { substituteUnansweredSearchInputs } from "./expression/walk";
-import { operationCaseType, usesFormEntryActions } from "./forms";
+import { entrySelectionSettings } from "./formEntryCases";
+import { firstOrderedModuleListingForm } from "./formMembership";
+import { type CaseOperation, usesFormEntryActions } from "./forms";
 import { menuWithInheritedCaseSettings } from "./listedForms";
 import {
 	caseSelectionCardinality,
@@ -72,47 +82,8 @@ export type ChainIndex =
 	| { readonly kind: "one"; readonly identifier: string }
 	| { readonly kind: "several"; readonly identifiers: readonly string[] };
 
-/** Every child link's identifiers, by `(childType, parentType)` pair, in
- *  document order, deduplicated. Memoized per document object. */
-const childLinkIdentifiers = new WeakMap<
-	BlueprintDoc,
-	ReadonlyMap<string, readonly string[]>
->();
-
 function pairKey(childType: string, parentType: string): string {
 	return JSON.stringify([childType, parentType]);
-}
-
-function childLinkIdentifiersOf(
-	doc: BlueprintDoc,
-): ReadonlyMap<string, readonly string[]> {
-	const cached = childLinkIdentifiers.get(doc);
-	if (cached !== undefined) return cached;
-	const byPair = new Map<string, string[]>();
-	for (const moduleUuid of doc.moduleOrder) {
-		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
-			for (const operation of doc.forms[formUuid]?.caseOperations ?? []) {
-				const links = operation.links ?? [];
-				if (links.length === 0) continue;
-				const childType = operationCaseType(doc, formUuid, operation);
-				if (childType === undefined) continue;
-				for (const link of links) {
-					if (
-						link.relationship !== "child" ||
-						link.relationshipQuestion !== undefined
-					)
-						continue;
-					const key = pairKey(childType, link.targetType);
-					const identifiers = byPair.get(key);
-					if (identifiers === undefined) byPair.set(key, [link.identifier]);
-					else if (!identifiers.includes(link.identifier))
-						identifiers.push(link.identifier);
-				}
-			}
-		}
-	}
-	if (isDeeplySettled(doc)) childLinkIdentifiers.set(doc, byPair);
-	return byPair;
 }
 
 /**
@@ -129,11 +100,22 @@ export function advancedChainIndex(
 	parentType: string,
 ): ChainIndex {
 	const identifiers =
-		childLinkIdentifiersOf(doc).get(pairKey(childType, parentType)) ?? [];
+		linkFactsOf(doc).pairs.get(pairKey(childType, parentType))
+			?.childIdentifiers ?? [];
 	if (identifiers.length === 0) return { kind: "one", identifier: "parent" };
 	if (identifiers.length === 1)
 		return { kind: "one", identifier: identifiers[0] };
 	return { kind: "several", identifiers: [...identifiers] };
+}
+
+function savedParentLink(doc: BlueprintDoc, moduleUuid: Uuid) {
+	const module = doc.modules[moduleUuid];
+	const held = module?.parentCaseLink;
+	return module?.heldKind === "advanced" &&
+		held !== undefined &&
+		module.parentCaseModuleUuid === held.parentUuid
+		? held
+		: undefined;
 }
 
 /** An imported Advanced entry follows the index its manual load names on
@@ -144,14 +126,8 @@ export function advancedMenuChainIndex(
 	childType: string,
 	parentType: string,
 ): ChainIndex {
-	const module = doc.modules[moduleUuid];
-	const held = module?.parentCaseLink;
-	if (
-		module?.heldKind === "advanced" &&
-		held !== undefined &&
-		module.parentCaseModuleUuid === held.parentUuid
-	)
-		return { kind: "one", identifier: held.identifier };
+	const held = savedParentLink(doc, moduleUuid);
+	if (held) return { kind: "one", identifier: held.identifier };
 	return advancedChainIndex(doc, childType, parentType);
 }
 
@@ -165,10 +141,9 @@ interface PairLinking {
 
 /** What the app's case operations write between one pair of case types. */
 interface PairFacts {
+	readonly childIdentifiers: readonly string[];
 	/** Each operation that links the pair, in document order. */
 	readonly linkings: readonly PairLinking[];
-	/** Each identifier a link with no target removes from the case. */
-	readonly removed: ReadonlySet<string>;
 	/** Each identifier's relationship, from the first link that writes it,
 	 *  a creating operation's first. */
 	readonly relationships: ReadonlyMap<string, "child" | "extension">;
@@ -181,9 +156,128 @@ interface PairFacts {
 interface LinkFacts {
 	readonly pairs: ReadonlyMap<string, PairFacts>;
 	readonly creates: ReadonlyMap<string, number>;
+	/** Each identifier's target type, or null if a write can clear the
+	 * identifier or point it at a different type. */
+	stableTargets(childType: string): ReadonlyMap<string, string | null>;
 }
 
 const linkFacts = new WeakMap<BlueprintDoc, LinkFacts>();
+
+/** Follow only the parents of the case the form actually opens. An
+ * additional choice need not be its parent. A form's own choices or
+ * their replacements take the place of the menu's default chain. */
+function visitParentSelections(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	visit: (child: string, parent: string, identifier?: string) => void,
+	ancestors: (
+		type: string | undefined,
+	) => ReturnType<typeof reachableCaseTypes>,
+) {
+	const rows = entrySelectionSettings(doc.forms[formUuid]);
+	if (rows === undefined) {
+		const chain = implicitSelectionChain(doc, formUuid);
+		for (const [index, row] of chain.entries()) {
+			const parent = chain[index - 1];
+			if (parent)
+				visit(
+					row.caseType,
+					parent.caseType,
+					savedParentLink(doc, row.moduleUuid)?.identifier,
+				);
+		}
+		return;
+	}
+	const own = ownFormSelectionIndex(doc, formUuid);
+	if (own === undefined) return;
+	const source = rows[own]?.source;
+	if (source?.kind !== "choose" || !source.under) return;
+	const byId = new Map(rows.map((row) => [row.uuid, row]));
+	const seen = new Set<Uuid>();
+	// A shared entry replaces the chosen cases and their indexes but
+	// runs the original XForm. Where both walks reach the same ancestor,
+	// that form must be able to follow the whole path to the chosen case.
+	// Match by depth and type. An unrelated slot can be reused or omitted.
+	const shared = doc.forms[formUuid].shadowOf;
+	const owner = shared && firstOrderedModuleListingForm(doc, shared.form);
+	const printed =
+		owner === undefined ? [] : ancestors(doc.modules[owner]?.caseType);
+	const path: string[] = [];
+	let sharedDepth = 0;
+	let row = rows[own];
+	while (
+		row?.source.kind === "choose" &&
+		row.source.under &&
+		!seen.has(row.uuid)
+	) {
+		seen.add(row.uuid);
+		const { selection, identifier } = row.source.under;
+		const parent = byId.get(selection);
+		if (!parent) return;
+		visit(row.caseType, parent.caseType, identifier);
+		if (path.length + 1 < printed.length) {
+			path.push(identifier);
+			if (printed[path.length].name === parent.caseType)
+				sharedDepth = path.length;
+		}
+		row = parent;
+	}
+	for (let i = 0; i < sharedDepth; i++)
+		visit(printed[i].name, printed[i + 1].name, path[i]);
+}
+
+interface ParentChoices {
+	readonly names: Set<string>;
+	derived: boolean;
+}
+
+const parentChoices = new WeakMap<BlueprintDoc, Map<string, ParentChoices>>();
+
+/** Derive the choices after the writer facts. Computing the effective
+ * catalog of a shared form can itself ask which link a menu follows. */
+function choicesByPair(doc: BlueprintDoc) {
+	const known = parentChoices.get(doc);
+	if (known) return known;
+	const result = new Map<string, ParentChoices>();
+	// An in-progress document may change between calls. Within this
+	// pass all entries can share one catalog and one path per type.
+	let catalog: ReturnType<typeof formReadCaseTypes> | undefined;
+	const paths = new Map<string, ReturnType<typeof reachableCaseTypes>>();
+	const ancestors = (type: string | undefined) => {
+		if (!type) return [];
+		let path = paths.get(type);
+		if (!path) {
+			catalog ??= formReadCaseTypes(doc);
+			path = reachableCaseTypes(type, catalog);
+			paths.set(type, path);
+		}
+		return path;
+	};
+	const visit = (child: string, parent: string, identifier?: string) => {
+		const key = pairKey(child, parent);
+		let choices = result.get(key);
+		if (!choices) {
+			choices = { names: new Set(), derived: false };
+			result.set(key, choices);
+		}
+		if (identifier) choices.names.add(identifier);
+		else choices.derived = true;
+	};
+	for (const moduleUuid of doc.moduleOrder) {
+		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
+			const form = doc.forms[formUuid];
+			if (
+				form &&
+				(form.caseSelections ||
+					form.shadowOf ||
+					doc.modules[moduleUuid]?.parentCaseModuleUuid)
+			)
+				visitParentSelections(doc, formUuid, visit, ancestors);
+		}
+	}
+	if (isDeeplySettled(doc)) parentChoices.set(doc, result);
+	return result;
+}
 
 function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 	const cached = linkFacts.get(doc);
@@ -191,19 +285,24 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 	const pairs = new Map<
 		string,
 		{
+			childIdentifiers: Set<string>;
 			linkings: PairLinking[];
-			removed: Set<string>;
 			relationships: Map<string, "child" | "extension">;
 			created: Map<string, "child" | "extension">;
 		}
 	>();
 	const creates = new Map<string, number>();
+	const writes = new Map<
+		string,
+		{ formUuid: Uuid; operation: CaseOperation }[]
+	>();
+	const stableTargets = new Map<string, Map<string, string | null>>();
 	const pairOf = (key: string) => {
 		let pair = pairs.get(key);
 		if (pair === undefined) {
 			pair = {
+				childIdentifiers: new Set(),
 				linkings: [],
-				removed: new Set(),
 				relationships: new Map(),
 				created: new Map(),
 			};
@@ -225,37 +324,51 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 				!form.caseOperations?.some((operation) => operation.action === "own")
 			)
 				creates.set(moduleType, (creates.get(moduleType) ?? 0) + 1);
-			for (const operation of form.caseOperations ?? []) {
-				const childType = operationCaseType(doc, formUuid, operation);
-				if (childType === undefined) continue;
-				const creating =
-					operation.action === "create" ||
-					(operation.action === "own" && registration);
-				if (creating) creates.set(childType, (creates.get(childType) ?? 0) + 1);
-				const byTarget = new Map<string, string[]>();
-				for (const link of operation.links ?? []) {
-					const pair = pairOf(pairKey(childType, link.targetType));
-					if (link.target === null) {
-						pair.removed.add(link.identifier);
-						continue;
+			for (const { operation, creating, types } of caseOperationsWithLinkTypes(
+				doc,
+				formUuid,
+				moduleType,
+			)) {
+				for (const childType of types) {
+					if (creating)
+						creates.set(childType, (creates.get(childType) ?? 0) + 1);
+					// A disabled update still declares its links, but never
+					// supplies a stable target or clears one another change wrote.
+					const skippedUpdate =
+						operation.action === "update" &&
+						operation.condition?.kind === "match-none";
+					if (operation.links?.length && !skippedUpdate) {
+						const changes = writes.get(childType) ?? [];
+						changes.push({ formUuid, operation });
+						writes.set(childType, changes);
 					}
-					const order = creating ? pair.created : pair.relationships;
-					if (
-						link.relationshipQuestion === undefined &&
-						!order.has(link.identifier)
-					)
-						order.set(link.identifier, link.relationship);
-					const identifiers = byTarget.get(link.targetType);
-					if (identifiers === undefined)
-						byTarget.set(link.targetType, [link.identifier]);
-					else if (!identifiers.includes(link.identifier))
-						identifiers.push(link.identifier);
+					const byTarget = new Map<string, string[]>();
+					for (const link of operation.links ?? []) {
+						if (link.target === null) continue;
+						const pair = pairOf(pairKey(childType, link.targetType));
+						if (
+							link.relationship === "child" &&
+							link.relationshipQuestion === undefined
+						)
+							pair.childIdentifiers.add(link.identifier);
+						const order = creating ? pair.created : pair.relationships;
+						if (
+							link.relationshipQuestion === undefined &&
+							!order.has(link.identifier)
+						)
+							order.set(link.identifier, link.relationship);
+						const identifiers = byTarget.get(link.targetType);
+						if (identifiers === undefined)
+							byTarget.set(link.targetType, [link.identifier]);
+						else if (!identifiers.includes(link.identifier))
+							identifiers.push(link.identifier);
+					}
+					for (const [targetType, identifiers] of byTarget)
+						pairOf(pairKey(childType, targetType)).linkings.push({
+							identifiers,
+							creates: creating,
+						});
 				}
-				for (const [targetType, identifiers] of byTarget)
-					pairOf(pairKey(childType, targetType)).linkings.push({
-						identifiers,
-						creates: creating,
-					});
 			}
 		}
 	}
@@ -264,13 +377,32 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 			[...pairs].map(([key, pair]) => [
 				key,
 				{
+					childIdentifiers: [...pair.childIdentifiers],
 					linkings: pair.linkings,
-					removed: pair.removed,
 					relationships: new Map([...pair.relationships, ...pair.created]),
 				},
 			]),
 		),
 		creates,
+		// Core's Case.setIndex replaces by name alone. Even a required
+		// match can replace a link to another type. Check for blanks after
+		// the chain names are known, as Android selections read them.
+		stableTargets(childType) {
+			const known = stableTargets.get(childType);
+			if (known) return known;
+			const targets = new Map<string, string | null>();
+			for (const { formUuid, operation } of writes.get(childType) ?? [])
+				for (const link of operation.links ?? []) {
+					const previous = targets.get(link.identifier);
+					if (previous === null) continue;
+					const unstable =
+						(previous !== undefined && previous !== link.targetType) ||
+						caseLinkCanClear(doc, formUuid, operation, link);
+					targets.set(link.identifier, unstable ? null : link.targetType);
+				}
+			stableTargets.set(childType, targets);
+			return targets;
+		},
 	};
 	if (isDeeplySettled(doc)) linkFacts.set(doc, facts);
 	return facts;
@@ -284,14 +416,14 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
  * HQ's own convention names `host`, `casexml/apps/case/const.py::
  * DEFAULT_CASE_INDEX_IDENTIFIERS`) count alike.
  *
- * A name is on every case the app links between the two types where no
- * operation removes it and every operation that links them writes it, or,
- * for an operation that does not create its case, every operation that
- * creates a `childType` case writes it (so every case it can link already
- * holds it); a create that links nothing to `parentType` writes no name.
+ * When choosing among several names, a common name must never be cleared
+ * or redirected to a different type. Every operation linking these types
+ * must write it, except that an update can rely on a name every create of
+ * `childType` writes. A create that links nothing to `parentType` writes
+ * no such name.
  *
- * - `one`: where the app names one, that name; where no link joins them,
- *   `parent`, HQ's own name for a subcase's index
+ * - `one`: where the app names one, that name. With no current writer,
+ *   follow the saved selection or fall back to `parent`, HQ's own name for a subcase's index
  *   (`xform.py::_create_casexml`). Where the app names several: the one
  *   name its child links use (`advancedChainIndex`, the name a parent
  *   selection of an advanced menu lists a `childType` case under, and the
@@ -299,7 +431,8 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
  *   case a worker chose it under; where its child links use none or
  *   several, a name on every such case, `parent` first, then the first in
  *   document order.
- * - `several`: no one name is on every such case (`why: "no-name"`), or
+ * - `several`: selections name different parents (`different-choices`),
+ *   no one name is on every such case (`why: "no-name"`), or
  *   the one name the child links use is not (`why: "child-name"`), so a
  *   read through any one name reads blank for some cases, or reads a case
  *   other than the one a worker chose
@@ -317,6 +450,7 @@ export type AncestorWalk =
 			readonly kind: "several";
 			readonly identifiers: readonly string[];
 			readonly why:
+				| { readonly kind: "different-choices" }
 				| { readonly kind: "no-name" }
 				| { readonly kind: "child-name"; readonly identifier: string };
 	  };
@@ -338,29 +472,53 @@ export function ancestorWalk(
 		identifier,
 		relationship: pair?.relationships.get(identifier),
 	});
-	if (pair === undefined || names.length === 0) return one("parent");
-	if (names.length === 1) return one(names[0]);
+	const choices = choicesByPair(doc).get(pairKey(childType, parentType));
+	const selected = new Set(choices?.names);
+	const chain = advancedChainIndex(doc, childType, parentType);
+	if (chain.kind === "one" && choices?.derived && selected.size)
+		selected.add(chain.identifier);
+	if (selected.size > 1)
+		return {
+			kind: "several",
+			identifiers: [...selected],
+			why: { kind: "different-choices" },
+		};
+	// A saved list can still choose restored cases through a link this
+	// version of the app no longer writes on that type.
+	if (names.length === 0) return one([...selected][0] ?? "parent");
+	if (names.length === 1 && (!selected.size || selected.has(names[0])))
+		return one(names[0]);
 	const createCount = facts.creates.get(childType) ?? 0;
 	const everyCreateWrites = (name: string) =>
 		createCount > 0 &&
 		linkings.filter(
 			(linking) => linking.creates && linking.identifiers.includes(name),
 		).length === createCount;
+	const targets = facts.stableTargets(childType);
 	const onEveryCase = (name: string) =>
-		!pair.removed.has(name) &&
+		targets.get(name) === parentType &&
 		linkings.every(
 			(linking) =>
 				linking.identifiers.includes(name) ||
 				(!linking.creates && everyCreateWrites(name)),
 		);
-	const chain = advancedChainIndex(doc, childType, parentType);
-	if (chain.kind === "one" && names.includes(chain.identifier))
-		return onEveryCase(chain.identifier)
-			? one(chain.identifier)
+	// An imported menu can still choose by a particular name even when
+	// several child links are written. A different common name can lead
+	// to a different parent on the very same member.
+	if (
+		!selected.size &&
+		chain.kind === "one" &&
+		names.includes(chain.identifier)
+	)
+		selected.add(chain.identifier);
+	const [identifier] = selected;
+	if (identifier !== undefined)
+		return onEveryCase(identifier)
+			? one(identifier)
 			: {
 					kind: "several",
 					identifiers: names,
-					why: { kind: "child-name", identifier: chain.identifier },
+					why: { kind: "child-name", identifier },
 				};
 	const common = names.filter(onEveryCase);
 	if (common.length === 0)

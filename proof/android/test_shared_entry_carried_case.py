@@ -16,10 +16,10 @@ pytestmark = pytest.mark.reader("android")
 
 
 @carried.VARIANTS
-def test_android_uses_the_automatic_links_id_without_another_case_choice(hq, editor_driver, android_evidence, guarded):
+def test_android_uses_the_automatic_links_id_without_another_case_choice(hq, editor_driver, android_evidence, variant):
     def walk(state, app_id, stage, label, note_xmlns, age_xmlns):
         with formplayer.serve(
-            state, None, app_id, database=carried._database(), platforms={"android"}, label=stage,
+            state, None, app_id, database=carried._database(variant), platforms={"android"}, label=stage,
         ) as served:
             blobs, stored = Blobs(), []
             record = observe.app(
@@ -28,13 +28,13 @@ def test_android_uses_the_automatic_links_id_without_another_case_choice(hq, edi
             )
             worker = blobs.get_json(record["answer"])
         android_evidence(stage, {"worker": worker, "stored": stored})
-        _check_device(worker, label, guarded)
-        _check_received(stored, note_xmlns, age_xmlns, guarded)
+        _check_device(worker, label, variant)
+        _check_received(stored, note_xmlns, age_xmlns, variant)
 
-    carried._journey(editor_driver, android_evidence, walk, guarded)
+    carried._journey(editor_driver, android_evidence, walk, variant)
 
 
-def _check_device(worker, label, guarded):
+def _check_device(worker, label, variant):
     assert worker["install"] == "Installed" and worker["signIn"].startswith("Success("), worker
     walks = worker["walks"]
     for menu, choices in (("m1", carried.VISITS), ("m2", carried.MIXED)):
@@ -49,7 +49,7 @@ def _check_device(worker, label, guarded):
             assert choice["chose"] == selected, walk
             forms = [step for step in steps if step["screen"] == "FormEntryActivity"]
             commands = ["m2-f0", "m1-f0"] if menu == "m2" else ["m1-f0"]
-            if menu == "m2" and guarded and selected == carried.OTHER:
+            if menu == "m2" and variant == "text-guard" and selected == carried.OTHER:
                 commands = ["m2-f0"]
             assert [form["session"]["command"] for form in forms] == commands, walk
             if menu == "m2":
@@ -70,13 +70,14 @@ def _check_device(worker, label, guarded):
                     carried._check_case(
                         key, {**case, "external_id": case["properties"].get("external_id")},
                         started=selected if menu == "m2" else None, finished=selected if finished else None,
-                        guarded=guarded,
+                        variant=variant,
                     )
 
 
-def _check_received(stored, note_xmlns, age_xmlns, guarded):
+def _check_received(stored, note_xmlns, age_xmlns, variant):
     # DevicePeer._stored reads both transactions at the end of each isolated walk.
     # The full menu walk also submits the household entry once.
+    guarded = variant == "text-guard"
     starts, finishes = Counter(), Counter()
     for receipt in stored:
         form = receipt["form"]
@@ -87,7 +88,7 @@ def _check_received(stored, note_xmlns, age_xmlns, guarded):
             starts[key] += 1
         else:
             assert form["xmlns"] == age_xmlns, receipt
-            key, instance = carried._submission(form["xml"].encode(), age_xmlns, "age_at_visit", "42", guarded=guarded)
+            key, instance = carried._submission(form["xml"].encode(), age_xmlns, "age_at_visit", "42", variant=variant)
         assert instance and instance == receipt["instanceID"], receipt
         case = receipt["cases"][key]
         assert case["forms"].count(instance) == 1, receipt
@@ -96,7 +97,7 @@ def _check_received(stored, note_xmlns, age_xmlns, guarded):
             finishes[(key, note)] += 1
         stopped = opening and guarded and key == carried.OTHER
         carried._check_case(
-            key, case, started=key if opening or note else None, finished=None if stopped else key, guarded=guarded,
+            key, case, started=key if opening or note else None, finished=None if stopped else key, variant=variant,
         )
     assert starts == Counter(carried.MIXED)
     direct = carried.VISITS | {"selected-household"}

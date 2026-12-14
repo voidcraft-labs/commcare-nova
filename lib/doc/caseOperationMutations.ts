@@ -4,9 +4,11 @@ import {
 	type CaseOperationLink,
 	type CaseOperationWrite,
 	caseChangeGroupsAfterOperationMove,
+	caseLinkUsesLookup,
 	caseOperationSchema,
 	caseWriteKeyOf,
 	type Form,
+	linkKeepsNativeIndex,
 	linkKeepsSavedTargetId,
 	type OwnerAfterCreate,
 	operationCaseType,
@@ -469,6 +471,8 @@ export function caseOperationChangesForUpdate(
 			(linkPatch.target !== undefined && link.keepTargetId === true)
 		)
 			linkPatch.keepTargetId = link.keepTargetId ?? null;
+		if (prior.nativeIndex !== link.nativeIndex)
+			linkPatch.nativeIndex = link.nativeIndex ?? null;
 		if (Object.keys(linkPatch).length > 0) {
 			mutations.push(
 				operationMutation(formUuid, {
@@ -712,6 +716,8 @@ function rebaseCaseOperationEdit(
 		}
 		if (!linkKeepsSavedTargetId(was, currentLink.target))
 			delete currentLink.keepTargetId;
+		if (!linkKeepsNativeIndex(currentLink.nativeIndex, currentLink.target))
+			delete currentLink.nativeIndex;
 	}
 	applyDesiredOrder(
 		rebasedLinks,
@@ -811,6 +817,52 @@ export function planCaseOperationUpdate(
 	);
 	if (!rebased.ok) {
 		return { ok: false, reason: CASE_OPERATION_STALE_EDIT_REASON };
+	}
+	// A rename removes one identifier and adds another. The tools can
+	// state only authored slots, so restore the saved behavior just as
+	// for an edit under the original name. A shared lookup may predate
+	// the marker. A new calculation must still pass the guard check.
+	const links = rebased.operation.links ?? [];
+	if (
+		current.links?.length &&
+		current.links.length === links.length &&
+		current.action === rebased.operation.action
+	) {
+		const before = new Set(current.links.map((link) => link.identifier));
+		const added = links.filter((link) => !before.has(link.identifier));
+		if (added.length === 1) {
+			const [next] = added;
+			const after = new Set(links.map((link) => link.identifier));
+			const removed = current.links.filter(
+				(link) => !after.has(link.identifier),
+			);
+			const [prior] = removed;
+			if (
+				removed.length === 1 &&
+				AUTHORED_LINK_SLOTS.every((key) => deepEqual(next[key], prior[key]))
+			) {
+				if (prior.keepTargetId) next.keepTargetId = true;
+				if (prior.nativeIndex) next.nativeIndex = prior.nativeIndex;
+				else if (caseLinkUsesLookup(doc, formUuid, current, prior))
+					next.nativeIndex = "lookup";
+			}
+		}
+	}
+	for (const link of links) {
+		if (
+			link.targetType === "" &&
+			(link.target !== null ||
+				!current.links?.some(
+					(saved) =>
+						saved.identifier === link.identifier &&
+						saved.targetType === "" &&
+						saved.target === null,
+				))
+		)
+			return {
+				ok: false,
+				reason: "You can choose a case type for this connection.",
+			};
 	}
 	return {
 		ok: true,

@@ -20,6 +20,7 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import type {
 	BlueprintDoc,
@@ -137,6 +138,20 @@ const sort = (extra: Partial<CalculatedSort>): CalculatedSort => ({
 });
 
 describe("diffDocsToMutations reproduces every fact a case change holds", () => {
+	it("replays an explicit unlink and an unguarded lookup in both directions", () => {
+		const { doc, formUuid } = holdFixture();
+		const before = withUpdate(doc, formUuid, (op) => {
+			op.links = [linkTo(null), linkTo(NAMED_TARGET, { identifier: "host" })];
+		});
+		const after = withUpdate(before, formUuid, (op) => {
+			op.links = [
+				linkTo(null, { targetType: "", nativeIndex: "empty" }),
+				linkTo(NAMED_TARGET, { identifier: "host", nativeIndex: "lookup" }),
+			];
+		});
+		expectBothWays(before, after);
+	});
+
 	it("a link's saved-ID flag on its own", () => {
 		const { doc: from, formUuid } = holdFixture();
 		const base = withUpdate(from, formUuid, (op) => {
@@ -320,8 +335,53 @@ describe("diffDocsToMutations reproduces every fact a case change holds", () => 
 });
 
 describe("a case-change edit commits whole or is refused", () => {
-	it("drops a type calculation whose check the edit removes", () => {
-		const { doc: from, formUuid } = holdFixture(undefined, guardedUpdate);
+	it("keeps a saved index across edits and drops it on a new target kind", () => {
+		const { doc, formUuid } = holdFixture();
+		const from = withUpdate(doc, formUuid, (op) => {
+			op.placement = HELD;
+			op.links = [
+				linkTo(null, { targetType: "", nativeIndex: "empty" }),
+				linkTo(NAMED_TARGET, { identifier: "host", nativeIndex: "lookup" }),
+			];
+		});
+		const edit = (links: CaseOperationLink[]) =>
+			planCaseOperationUpdate(from, formUuid, {
+				...operationOf(from, formUuid),
+				links,
+			} as CaseOperation);
+		const keep = edit([
+			linkTo(null, { targetType: "", relationship: "extension" }),
+			linkTo(NAMED_TARGET, { identifier: "host" }),
+		]);
+		if (!keep.ok) throw new Error(keep.reason);
+		expect(operationOf(replay(from, keep.mutations), formUuid).links).toEqual([
+			linkTo(null, {
+				targetType: "",
+				relationship: "extension",
+				nativeIndex: "empty",
+			}),
+			linkTo(NAMED_TARGET, { identifier: "host", nativeIndex: "lookup" }),
+		]);
+		const targets = [
+			linkTo(NAMED_TARGET),
+			linkTo(null, { identifier: "host" }),
+		];
+		const replace = edit(targets);
+		if (!replace.ok) throw new Error(replace.reason);
+		expect(
+			operationOf(replay(from, replace.mutations), formUuid).links,
+		).toEqual(targets);
+		expect(edit([linkTo(NAMED_TARGET, { targetType: "" })]).ok).toBe(false);
+		expect(
+			edit([linkTo(null, { identifier: "host", targetType: "" })]).ok,
+		).toBe(false);
+	});
+
+	it("drops the type calculation and its references when an edit removes its check", () => {
+		const { doc, formUuid } = holdFixture(undefined, guardedUpdate);
+		const from = withUpdate(doc, formUuid, (op) => {
+			op.guardTypeExpressions = [{ guard: "text", value: read("name") }];
+		});
 		const next = replay(from, [
 			{
 				kind: "updateForm",
@@ -338,6 +398,7 @@ describe("a case-change edit commits whole or is refused", () => {
 		const operation = operationOf(next, formUuid);
 		expect(operation.action === "update" && operation.rename).toBe(undefined);
 		expect(operation.guardTypeExpressions).toBeUndefined();
+		expect(next.refIndex).toEqual(buildReferenceIndex(next));
 	});
 
 	it("refuses the whole batch when a change would leave a required slot empty", () => {

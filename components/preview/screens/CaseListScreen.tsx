@@ -272,6 +272,7 @@ import {
 } from "@/lib/preview/engine/lookupEvaluation";
 import { previewParentCaseListHasDetails } from "@/lib/preview/engine/parentCaseSelection";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
+import { previousTaskSelectionMenu } from "@/lib/preview/engine/previousTask";
 import { useBuilderFormEngine } from "@/lib/preview/engine/provider";
 import {
 	evaluatePreviewSearchPredicate,
@@ -3876,10 +3877,20 @@ export function CaseListScreen({
 				recordSelectionCount: selectedCount,
 			}),
 		};
-		setPreviewMenuCaseSelection(moduleUuid, selectedHere);
+		const selectionMenu = previousTaskSelectionMenu(
+			menuSource.doc,
+			moduleUuid,
+			selectsForParentRequest &&
+				taskContinuation?.formUuid &&
+				parentResume?.kind === "form" &&
+				previewParentCaseRequest?.returnModuleUuids.length === 1
+				? parentResume.moduleUuid
+				: undefined,
+		);
+		setPreviewMenuCaseSelection(selectionMenu, selectedHere);
 		const staleSelectionModuleUuids = dependentMenuSelectionUuids(
 			menuSource,
-			moduleUuid,
+			selectionMenu,
 		);
 		for (const staleModuleUuid of staleSelectionModuleUuids) {
 			setPreviewMenuCaseSelection(staleModuleUuid, undefined);
@@ -3901,7 +3912,7 @@ export function CaseListScreen({
 						target.moduleUuid,
 						{
 							...menuCaseSelections,
-							[moduleUuid]: selectedHere,
+							[selectionMenu]: selectedHere,
 						},
 					).selectedCase;
 					setPreviewCaseTarget({

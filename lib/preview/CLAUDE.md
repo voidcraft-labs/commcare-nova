@@ -853,6 +853,18 @@ The original form supplies each Save to Case type assignment. Read
 the placement and update leaves before a shared entry supplies another
 case or an answer becomes irrelevant. A saved close without an update
 keeps the opened type. A close with an update can replace it.
+A link can reach an earlier create whose type change was skipped.
+Include that case type when resolving the target, after determining
+the original block's type assignments. A hidden answer cannot turn a
+property update into an implicit type change.
+
+Preview and App Tests share `operationNeedsOpeningRecords`. Its
+`linkReadsOpeningCases` check keeps the signed opening for typed
+connections even when a Text answer supplies the entire ID. A case
+added later cannot turn a miss into a match. The shared update of a
+several-case form uses an unguarded lookup even when the saved change
+predates the explicit lookup marker. A shared update with only links
+also writes the original form's case type.
 
 An Advanced form's local list follows the parent named on its choice.
 That list can open its only match automatically. Standalone Search has
@@ -923,7 +935,13 @@ type. When that form makes no change to the case, use its opening row
 to identify the type. A receiving menu that normally lists only another
 type needs a signed opening even for a form with no preloads.
 When a worker picks a sibling form after Previous on Android, check
-its display condition against the submitted case in the saved snapshot.
+its display condition against the selected case in the saved snapshot.
+Rebuild Previous on the menu that listed the command. A shortcut can
+list another menu's forms and use their configured picker. Check the
+route in the receipt separately from the menu that provided the list.
+For a shared named choice use the exact selection in the signed opening.
+A survey can have one without a primary case. A registration's new
+case cannot stand in for the choice the worker made before the command.
 The menu must already supply the case the condition reads. A later
 question or case picker cannot supply it early.
 Read the frame's steps to distinguish a Home screen that keeps its
@@ -2435,7 +2453,7 @@ Each form uses its own selection identity for the same physical datum,
 even when two named choices have different source forms. A second
 picker after the command still needs a separate answer. Android can keep
 the exact new case a registration just closed when its link supplies that
-ID, or the submitted primary that Previous kept on this menu.
+ID, or the original selection that Previous kept on this menu.
 For a built-in Otherwise, replay the emitted conditions. A destination
 without a condition can sit below Previous when the other links fail.
 A separate Browse entry asking for a different case makes

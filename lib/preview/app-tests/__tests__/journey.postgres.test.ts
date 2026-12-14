@@ -39,6 +39,7 @@ import {
 } from "@/lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { readAppTestSteps } from "@/lib/db/appTests";
+import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -69,6 +70,7 @@ import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { createEvaluationApp } from "../../engine/__tests__/evaluationFixture";
 import { sectionEntryDoc } from "../../engine/__tests__/fixtures/sectionEntry";
 import * as evaluation from "../../engine/evaluateForm";
+import { formNeedsOpeningEvidence } from "../../engine/formOpeningSnapshot";
 import { continueAppTest, startAppTest } from "../service";
 import type { AppTestAction } from "../types";
 import { allocatedChildDoc, nestedChildId } from "./allocatedChild";
@@ -494,6 +496,115 @@ it.each([false, true])(
 		await step({ kind: "finish" });
 	},
 );
+
+it("a saved lookup sees an empty opening even when a matching parent arrives before submission", async () => {
+	const key = testUuid("candidate-parent");
+	const doc = buildDoc({
+		caseTypes: [
+			{ name: "person", properties: [] },
+			{ name: "visit", properties: [] },
+		],
+		modules: [
+			{
+				name: "Tasks",
+				forms: [
+					{
+						name: "Log visit",
+						type: "survey",
+						fields: [f({ uuid: key, kind: "text", id: "candidate" })],
+					},
+				],
+			},
+		],
+	});
+	const moduleUuid = doc.moduleOrder[0];
+	const formUuid = doc.formOrder[moduleUuid][0];
+	doc.forms[formUuid].caseOperations = [
+		{
+			uuid: testUuid("log-visit"),
+			id: "log_visit",
+			action: "create",
+			caseType: "visit",
+			target: { kind: "new" },
+			name: term(literal("Recorded visit")),
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "log_visit"],
+			},
+			links: [
+				{
+					identifier: "parent",
+					relationship: "child",
+					targetType: "person",
+					target: { kind: "expression", expr: term(formField(key)) },
+					nativeIndex: "lookup",
+				},
+			],
+		},
+	];
+	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "editor");
+	await h.seedAppWithBlueprint(verdict.nextDoc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	const searchTarget = { kind: "local" } as const;
+	const settings = await setPreviewSearchSettings(
+		scope,
+		scope.actorUserId,
+		searchTarget,
+		"0",
+		{ workerRecords: false },
+	);
+	expect(settings.kind).toBe("saved");
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	let current = await startAppTest(scope, {
+		requestId: "start",
+		expectedBlueprintSeq: 0,
+		input: {
+			purpose: "Keep a missing parent missing until the next entry",
+			searchTarget,
+		},
+	});
+	const step = async (action: AppTestAction) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			requestId: `step-${current.step}`,
+			expectedStep: current.step,
+			action,
+		});
+		expect(current.observation.error).toBeUndefined();
+		return current.observation;
+	};
+	await step({ kind: "menu", moduleUuid });
+	await step({ kind: "form", formUuid });
+	const namespace = appTestNamespace(current.testId);
+	const cases = sql.id(namespace, "cases");
+	const opening = await sql`SELECT case_id FROM ${cases}`.execute(h.db());
+	expect(opening.rows).toEqual([]);
+	await step({
+		kind: "answer",
+		answers: [{ path: "candidate", value: "late" }],
+	});
+	const edges = sql.id(namespace, "case_indices");
+	await sql`INSERT INTO ${cases}(app_id, project_id, case_id, case_type, case_name, status, opened_on, modified_on, owner_id, properties)
+		VALUES (${scope.appId}, ${scope.projectId}, 'late', 'person', 'Late arrival', 'open', now(), now(), ${scope.actorUserId}, '{}')`.execute(
+		h.db(),
+	);
+	expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
+	const saved = await sql<{ case_name: string; ancestor_id: string | null }>`
+		SELECT c.case_name, i.ancestor_id FROM ${cases} c
+		LEFT JOIN ${edges} i ON i.case_id = c.case_id
+		WHERE c.case_type = 'visit'
+	`.execute(h.db());
+	expect(saved.rows).toEqual([
+		{ case_name: "Recorded visit", ancestor_id: null },
+	]);
+	await step({ kind: "finish" });
+});
 
 it("keeps written case identities in App Test lists and Details until sync", {
 	timeout: 20_000,
@@ -3940,6 +4051,71 @@ it("cannot open a menu or a form that is off the menu from a menu", async () => 
 	});
 	await step({ kind: "finish" });
 });
+
+it.each([true, false])(
+	"opens only an unambiguous form on two shortcuts (first hidden %s)",
+	async (hidden) => {
+		const base = await createEvaluationApp(
+			[
+				{
+					name: "Intake",
+					forms: [{ name: "Register visitor", type: "survey" }],
+				},
+			],
+			[],
+		);
+		const owner = base.moduleOrder.find(
+			(id) => base.modules[id].name === "Intake",
+		);
+		if (!owner) throw new Error("Missing Intake");
+		const formUuid = base.formOrder[owner][0];
+		const first = testUuid("first-intake");
+		const second = testUuid("second-intake");
+		const doc = produce(base, (draft) => {
+			for (const uuid of [first, second]) {
+				draft.modules[uuid] = {
+					uuid,
+					id: uuid === first ? "first_intake" : "second_intake",
+					name: uuid === first ? "First" : "Second",
+					formsInMenuAbove: true,
+					formsFromMenu: { menuUuid: owner },
+					...(uuid === first && hidden && { hiddenFromMenu: true as const }),
+				};
+				draft.moduleOrder.push(uuid);
+				draft.formOrder[uuid] = [];
+			}
+		});
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		const start = await startAppTest(scope, {
+			requestId: "two-shortcuts",
+			expectedBlueprintSeq: 0,
+			input: { purpose: "Choose the visible form", scenario: { records: [] } },
+		});
+		const opened = await continueAppTest(scope, {
+			testId: start.testId,
+			requestId: "choose-shortcut",
+			expectedStep: start.step,
+			action: { kind: "form", formUuid },
+		});
+		if (hidden)
+			expect(opened.observation).toMatchObject({
+				screen: "form",
+				route: { moduleUuid: second, formUuid },
+			});
+		else expect(opened.observation.error).toContain("appears more than once");
+		await continueAppTest(scope, {
+			testId: start.testId,
+			requestId: "finish-shortcuts",
+			expectedStep: opened.step,
+			action: { kind: "finish" },
+		});
+	},
+);
 
 it("chooses a form listed on the home screen, and a submenu's form on its parent's screen with the case chosen there", async () => {
 	const base = await createEvaluationApp(
@@ -7510,6 +7686,8 @@ it.each([
 	["web-apps", "implicit", "clinic", "both forms"],
 	["web-apps", "implicit", "clinic", "Finish alone"],
 	["web-apps", "implicit", "clinic", "separate Browse"],
+	["web-apps", "implicit", "visit kept open", "a Basic shortcut"],
+	["web-apps", "implicit", "visit kept open", "an Advanced shortcut"],
 	["web-apps", "explicit", "clinic", "both forms"],
 	["web-apps", "explicit", "clinic", "Finish alone"],
 	["android", "implicit", "visit kept open", "both forms"],
@@ -7527,6 +7705,12 @@ it.each([
 		const initial = route === "clinic" ? "clinic-1" : "visit-1";
 		const start = testUuid("start");
 		const completion = testUuid("completion");
+		const shortcut =
+			menu === "a Basic shortcut" || menu === "an Advanced shortcut"
+				? testUuid("completion-shortcut")
+				: undefined;
+		const destination = shortcut ?? completion;
+		const picker = menu === "an Advanced shortcut" ? completion : destination;
 		const finish = testUuid("finish");
 		const inspect = testUuid("inspect");
 		const forms = menu === "Finish alone" ? [finish] : [finish, inspect];
@@ -7579,7 +7763,7 @@ it.each([
 										condition,
 										target: {
 											type: "form",
-											moduleUuid: completion,
+											moduleUuid: destination,
 											formUuid: finish,
 										},
 									},
@@ -7610,7 +7794,26 @@ it.each([
 				],
 			},
 			(candidate) => {
-				if (!withClinics) candidate.modules[completion].autoSelectSingle = true;
+				if (shortcut) {
+					if (menu === "an Advanced shortcut")
+						candidate.modules[completion].heldKind = "advanced";
+					candidate.modules[shortcut] = {
+						uuid: shortcut,
+						id: "completion_shortcut",
+						name: "Visit shortcut",
+						formsFromMenu: { menuUuid: completion },
+						caseListConfig: list(),
+					};
+					candidate.moduleOrder.push(shortcut);
+					candidate.formOrder[shortcut] = [];
+					// Only the physical picker excludes the submitted visit.
+					// Advanced uses the owner's list, Basic the shortcut's.
+					candidate.modules[picker].caseListConfig = {
+						...list(),
+						filter: eq(prop("visit", "note"), literal("Open")),
+					};
+				} else if (!withClinics)
+					candidate.modules[completion].autoSelectSingle = true;
 				if (choice === "explicit") {
 					// Each form owns its choice. The common tag puts the same
 					// case before either command on the Completion menu.
@@ -7650,8 +7853,12 @@ it.each([
 				scenario: {
 					records: [
 						{ id: "clinic-1", caseType: "clinic", name: "Clinic" },
-						{ id: "visit-1", caseType: "visit", name: "First visit" },
-						{ id: "visit-2", caseType: "visit", name: "Second visit" },
+						...["First visit", "Second visit"].map((name, i) => ({
+							id: `visit-${i + 1}`,
+							caseType: "visit",
+							name,
+							...(shortcut && { properties: { note: "Open" } }),
+						})),
 					],
 				},
 			},
@@ -7671,11 +7878,22 @@ it.each([
 		if (!registration) await step({ kind: "select", caseIds: [initial] });
 		const linked = await step(
 			{ kind: "form", formUuid: doc.formOrder[start][0] },
-			{ kind: "answer", answers: [{ path: "opening", value: "Begin" }] },
+			{
+				kind: "answer",
+				answers: [{ path: "opening", value: shortcut ? "Done" : "Begin" }],
+			},
 			{ kind: "submit" },
 		);
 		const visit =
 			platform === "android" ? initial : withClinics ? "clinic-1" : "visit-2";
+		if (shortcut)
+			expect(linked.effects).toMatchObject({
+				caseDatabasePatch: {
+					rows: [
+						{ case_id: initial, status: "open", properties: { note: "Done" } },
+					],
+				},
+			});
 		if (platform === "android") {
 			// Finish got its case through the link. Previous keeps that same
 			// choice on the menu even when only the other visit is still open.
@@ -7701,11 +7919,13 @@ it.each([
 			expect(linked).toMatchObject({
 				savedInTest: true,
 				screen: "browse",
-				route: { moduleUuid: completion },
+				route: { moduleUuid: picker },
 				results: { kind: "empty" },
 			});
 			expect(await step({ kind: "page", offset: 0 })).toMatchObject({
-				results: { totalCount: withClinics ? 3 : 2 },
+				results: shortcut
+					? { totalCount: 1, rows: [{ case_id: "visit-2" }] }
+					: { totalCount: withClinics ? 3 : 2 },
 			});
 			await step({ kind: "select", caseIds: [visit] });
 		}
@@ -7715,7 +7935,7 @@ it.each([
 		if (menu !== "separate Browse") {
 			expect(current.observation).toMatchObject({
 				screen: "menu",
-				route: { moduleUuid: completion },
+				route: { moduleUuid: destination },
 				selected: [platform === "android" ? { caseId: visit } : { id: visit }],
 				forms: forms.map((uuid) => ({ uuid, visibility: "shown" })),
 			});
@@ -7723,7 +7943,7 @@ it.each([
 		}
 		expect(current.observation).toMatchObject({
 			screen: "form",
-			route: { formUuid, selectedRecordIds: [visit] },
+			route: { moduleUuid: destination, formUuid, selectedRecordIds: [visit] },
 		});
 		expect(
 			await step(
@@ -7754,6 +7974,7 @@ it.each([
 	["web-apps", "filtered implicit form link"],
 	["android", "form link then Previous"],
 	["web-apps", "form link then Previous"],
+	["web-apps", "form link then Previous on a shortcut"],
 	["web-apps", "form link then Previous with an Open visit"],
 	["web-apps", "form link then extra visit"],
 ] as const)(
@@ -7761,7 +7982,12 @@ it.each([
 	async (platform, route) => {
 		const stillOpen = route === "form link then Previous with an Open visit";
 		const longer = route === "form link then extra visit";
-		const previous = route === "form link then Previous" || stillOpen || longer;
+		const shortcut =
+			route === "form link then Previous on a shortcut"
+				? testUuid("visit-shortcut")
+				: undefined;
+		const previous =
+			route === "form link then Previous" || !!shortcut || stillOpen || longer;
 		const filtered = route === "filtered implicit form link";
 		const implicit = route === "implicit form link" || filtered;
 		const linkedSearch = route === "form link then default Search";
@@ -7914,10 +8140,25 @@ it.each([
 					});
 				}
 				if (linked) {
+					if (shortcut) {
+						candidate.modules[shortcut] = {
+							uuid: shortcut,
+							id: "shortcut",
+							name: "Shortcut",
+							formsFromMenu: { menuUuid: target },
+							caseListConfig: list(),
+						};
+						candidate.moduleOrder.push(shortcut);
+						candidate.formOrder[shortcut] = [];
+					}
 					candidate.forms[candidate.formOrder[source][0]].formLinks = [
 						{
 							uuid: testUuid("open-visit"),
-							target: { type: "form", moduleUuid: target, formUuid: shared },
+							target: {
+								type: "form",
+								moduleUuid: shortcut ?? target,
+								formUuid: shared,
+							},
 						},
 					];
 					if (previous) {
@@ -8014,7 +8255,7 @@ it.each([
 		const expectVisitMenu = (caseId: string) => {
 			expect(current.observation).toMatchObject({
 				screen: "menu",
-				route: { moduleUuid: target },
+				route: { moduleUuid: shortcut ?? target },
 				selected: [{ caseId }],
 				forms: [
 					{ uuid: shared, visibility: "shown" },
@@ -8125,7 +8366,8 @@ it.each([
 			const chooseAgain = platform === "web-apps" && !stillOpen;
 			if (chooseAgain) {
 				// Seen removed the submitted visit from the shared list.
-				// Previous must return there before listing either form.
+				// Previous must clear the old choice even on a shortcut and
+				// ask on the original list before listing either form.
 				expect(current.observation).toMatchObject({
 					screen: "browse",
 					route: { moduleUuid: target, ancestorSelections: [] },
@@ -8147,7 +8389,11 @@ it.each([
 			}
 			expect(current.observation).toMatchObject({
 				screen: "form",
-				route: { formUuid: sibling, selectedRecordIds: [nextVisit] },
+				route: {
+					moduleUuid: shortcut ?? target,
+					formUuid: sibling,
+					selectedRecordIds: [nextVisit],
+				},
 			});
 			await step({
 				kind: "answer",

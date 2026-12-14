@@ -358,7 +358,11 @@ submits into test storage, and observes the next task. A home or menu screen
 also lists the forms and case lists of each menu that shows its forms there, as
 `forms` and `caseLists` in its observation, each naming its menu; choose one
 with the `form` action, or with the `records` action naming that menu's
-`moduleUuid` where the screen lists several case lists. A selected record opens
+`moduleUuid` where the screen lists several case lists. A menu can list
+another menu's forms. The test opens a listed form through the menu that
+shows it. If two menus show the same form on one screen, the `form`
+action stops because the form ID alone can't identify which menu to use.
+A selected record opens
 Details when configured; `routeContinue` follows its Continue action and `routeBack`
 returns to the previous screen. Details include the displayed values, not just
 stored properties. It can also sync the

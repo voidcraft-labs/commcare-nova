@@ -271,9 +271,11 @@ predicate. `appCaseRelationCatalog` collects stored case links, form writers,
 typed reads and parent menus. A parent menu's relation names the index its
 selection follows: for a menu emitted advanced, the one its loads follow
 (`advancedMenuChainIndex`), and otherwise its held link or `parent`. Because
-that index derives from the whole app, the reference index compares every
-parent-selecting menu's relations after each mutation, and the advanced
-derivations it reaches remember an answer only for a settled document
+that index derives from the whole app, the reference index compares each
+parent-selecting menu's relations when case order or link evidence changes.
+Adding an ordinary question leaves that order alone and needs a menu check
+only where the question could change how that menu carries a case.
+The advanced derivations remember an answer only for a settled document
 (`settled.ts`). `columnPropertyScope` returns every known
 destination and whether a hop can reach an unknown case. A unique destination
 supplies its property labels and options. An open link can read an existing
@@ -574,21 +576,34 @@ in the menu's parent chain, and `ancestorWalk` the index a form's read of
 an ancestor (`#<type>/<property>`) walks from each type to its catalog
 parent: a name on every case the app links between the two, a child
 link's or an extension link's alike (a read walks an index by its name). A
-name is on every such case where no link removes it and every operation that
-links the two writes it, or, for one that does not create its case, every
-operation that creates the child type writes it; a create that links nothing
-writes no name. Where the app names one, it is that name; where it names
+name can serve as a common name among several only when no link clears
+it or redirects it to a different case type. Each operation linking the
+two types must write it. An update can rely on a link every create of the
+child type writes. Where the app names one, it is that name; where it names
 several and its child links use one, it is that one, the name a parent
 selection lists a child under (an advanced chain's `index/<reference_id>`,
-a basic one's only child index), so a form reads the case a worker chose;
-otherwise `parent` first among the names on every case, then the first in
-document order; `parent` where no link joins them. It is `several` where no
+a basic one's only child index), so a form reads the case a worker chose.
+When a form has its own choices, its own case's parent chain takes the
+place of the menu's default. A shared entry can replace the type as well
+as the choice. Its link must still work for the original form's read
+because both entries run one XForm. Otherwise the saved Advanced load can name that link. Conflicting
+selections cannot share one ancestor read (`different-choices`). With no
+name fixed by a selection, Nova uses
+`parent` first among the names on every case, then the first in
+document order. A saved choice still names the connection when the last
+writer moves to a different type. With neither a choice nor a writer the
+name is `parent`. It is `several` where no
 one name is on every such case (`no-name`) or the child links' one name is
 not (`child-name`), which the checker refuses at every read across that hop
 (`relation-ambiguous` reason `ancestor-link-names`, the gate's
 `FORM_CASE_READ_ACROSS_SEVERAL_LINKS`). `ancestorIndex` is its one name and
 `ancestorLink` that name with the relationship the app's links under it
-state, which Nova's own rows (sample data, `evaluate_form`'s records) carry. The four live in `advancedModule.ts`, because the
+state, which Nova's own rows (sample data, `evaluate_form`'s records) carry.
+The form's wire paths and the comparison of a shared entry's selections
+use the same effective parent chain as the checker, including a default
+parent established by a case writer. Resolve menu and writer links before
+comparing those selections, since establishing the parent can need both.
+The four live in `advancedModule.ts`, because the
 builder and the commit gate read them: a blocker is a menu that lets a worker
 choose several cases, one whose forms read its search, one whose case list
 menu item is narrowed, or a parent chain whose pair of case types the app
@@ -618,6 +633,158 @@ answers are invalid on both carriers. The running preview executes both
 
 `Form.caseOperations` is the typed submission-effects program a form executes on submit. Every operation has immutable reference identity (`uuid`), an authored id (`id`), an action, a declared case type, and one typed target: a new case (optionally taking a stable key from a scalar text/single-select/hidden-string form field), an earlier create by operation UUID, the loaded session case, a runtime expression, or the submitting worker's record (`worker-record`, the target of a property update of `commcare-user` only, with disjoint direct property updates allowed in separate single-occurrence blocks). The own arm (`action: "own"`) is the exception: its case type is the module's and its target follows the form's type (`operationCaseType`, `operationTarget`), so it stores neither, and it holds no condition, repeat, rename or retype of its own. A write saves to its property on the operation's case, or on the case its `via` indices reach (`parent` and `host` steps, a declared `user` step between ordinary case types on a basic loading form, or the measured `parent/user` path of a basic single-case follow-up, in the own arm, `CASE_WRITE_VIA_INVALID`); `onlyIfChanged` saves only an answer the worker changed. The name and owner facets have flags of their own (`CaseFacetOnlyIfChanged`): `nameOnlyIfChanged` (the own arm's rename on a loading form), `renameOnlyIfChanged` (an update's) and `ownerOnlyIfChanged` (own, create, update). HQ compares a rename with the casedb `case_name`, and an owner with a leaf a case holds as an attribute, so "": an owner is saved only when the answer is not blank, and a new case whose flagged owner is blank is left with HQ's create-block owner `-`. A flag needs its facet, never sits on a registration's own name, an owner of `acting-user` or `unowned`, or a change in Save to Case (`CASE_WRITE_ONLY_IF_CHANGED_INVALID`), and the reducer drops one whose facet an edit clears. A single `parent` or `user` answer write on a Basic follow-up or first manual Advanced load can carry `fromLinkedRecord` when the app leaves its target open. The selected record supplies the reached identity and type at submission. Its literal property key belongs to the reached record. A write's key is its property and its `via` (`caseWriteKeyOf`). Every arm may hold a `placement` (`placements.ts`), where a published app keeps it, which no mutation payload carries. The stored schema is a strict action-discriminated union: `create` requires a `new` target and `name` and admits owner, writes, links, and a type update. `update` requires a non-new target and can change its name, owner, type, properties, or links. A separate `close` requires a non-new target and admits final writes. `typeExpression` calculates a create’s initial type. `retypeExpression` calculates its type after the update. `retypeCondition` only controls that type update. A sibling property can still be written when the existing or newly created case keeps its initial type. `caseOperationIdentifiers.ts` is the import-light grammar shared by the validator, builder verdicts, and SA/MCP schemas: operation IDs match `[A-Za-z_][A-Za-z0-9_]*`. Link identifiers can also include hyphens. A link placed in an Advanced open action can have complete identifier segments separated by periods. Write properties use the catalog's grammar, `[A-Za-z][A-Za-z0-9_-]*`. All preserve the supplied spelling. Optional `forEach.repeat` makes multiplicity explicit; references to a repeated create must stay iteration-correlated with that exact repeat. `idFrom` is a key, never a raw CommCare case id: `caseOperationIdentity.ts` derives `nova-case-v1:<UUIDv5(app,form,operation,type)>:<exact-key>`, rejects the zero-length key, preserves whitespace/case/Unicode without normalization, and caps the key at 205 Java/JS UTF-16 code units so the final id fits HQ's 255-character column. Multi-select fields are deliberately excluded: Nova carries them as arrays while CommCare carries space-token strings, and no collision-free cross-runtime key serialization exists. The namespace makes retries or duplicate values for the same create definition deliberate same-type merges, while different apps/forms/operations/types cannot accidentally share an identity; two operations may use the same key field and remain distinct. An explicit `shareKeyAcrossRows` uses one Text or Whole number answer outside the repeat as the key for every row. A Whole number key uses the signed decimal spelling of the answer, as Core prints a typed integer. A repeated authored-key create cannot feed or potentially alias a later non-create under the same repeated execution ancestor: Core's iteration-major `C1,U1,C2,U2` and HQ's per-case create sort `C1,C2,U1,U2` would disagree when two keys merge. The basic managed worker update can run beside a namespaced repeated create because HQ allocates a separate worker UUID. A namespaced keyed identity is type-stable: direct retype is rejected, including by a runtime prefix guard when a session/expression target's provenance is data-dependent. Retype ordering also treats distinct AST targets as possible aliases unless their concrete ids are provably distinct; repeated retype is legal only over the exact correlated generated-UUID create, because repeated session/expression/authored keys may resolve to one case. Writes, links, rename, owner, close, and retype are facets over the operation rather than CommCare action-model vocabulary. Link identifiers and every operation-carried case type obey their respective 255-character HQ/Core storage caps as well as Nova's identifier grammar. `caseScalarText.ts` owns the shared evaluated-value contract for fixed text columns: remove boundary UTF-16 code units U+0000 through U+0020 exactly like Java `String.trim()`, then cap the normalized value at 255 UTF-16 code units. Names, renames, and explicit owners require a nonblank result (explicit unowned remains `-`); generic `external_id` writes admit blank as the real scalar `""`. The wire emitter, Preview, and submission executor use that helper rather than letting Core, HQ, and Postgres normalize independently. On the wire the trim of a name or an external id a basic action reads lives in a Hidden Value beside the question, `nova_trimmed_<question>`, which the action names, so HQ's build and the local archive bind the same trimmed value; the nonblank and 255 checks live on the visible question's own constraint. `caseScalarTextGuard.ts::caseScalarTextGuards` is the set of guarded questions, read by the emitter and by Preview's form engine. The `caseOperations` array IS the execution order; `orderedCaseOperations` reads it. The validator owns only contextual legality after structural parsing; the server-side supplier builds the program from the committed doc and the atomic executor runs it as one transaction on every submission.
 
+An imported Save to Case connection can hold `nativeIndex`. The value `empty`
+preserves an explicit empty calculation on a removal. The value `lookup`
+keeps a type-filtered expression whose missing result removes the connection.
+A new expression link requires a successful match. A direct ID with
+`keepTargetId` has no type filter. Only a removal can carry an empty
+`targetType`, which adds no case type or relationship to the catalog.
+A removal, a lookup miss or a direct ID that trims to blank clears the
+identifier on the child, regardless of the parent type or relationship.
+When several connections could lead to a parent, an ancestor read needs
+one name that every relevant case keeps. An optional answer can clear
+its connection even if the form always writes the index.
+When another connection in the same change requires that very lookup
+to succeed, the change cannot save a missing result. The ID calculation
+must be stable and both connections must look in the same case type.
+Use the type at the time of a write to check its properties. For a
+connection, follow the same case ID through the rest of the submission.
+Later changes to its type, including a saved guard, preserve its indexes.
+Count creates without a connection under their final types too when
+checking whether one name reaches a parent for every child. A conditional
+type change keeps both outcomes unless the condition on the connection
+proves which one applies. When an answer
+can supply the type, `caseOperationLinkTypes` keeps the declared type and
+each known formula outcome for link reads. Checks that require a complete
+set of result types still treat that formula as open.
+`caseSelectionIdentity.ts` identifies a chosen case before the app's links
+are known. `caseTargetOrder.ts` identifies the changes that can address that
+same ID, including a calculation that could name the case the worker chose.
+`caseLinkOwners.ts` follows each selected or newly created ID through the
+submitted groups and repeat rows in `caseEffectLayout.ts`. An optional
+group can leave the original type available to a later link. A generated
+change can require a condition that narrows those possibilities. Two groups
+can also require the same Text or Single choice answer. Correlate them
+only when the accepted answer sets agree and both tests see the same
+answer. Independent conditions keep both possible outcomes. The case
+catalog, the check for a reliable path to a parent and signed Preview
+use that same ordering.
+The same physical operation can run through several entries. Resolve
+each choice by the original selection ID across those entries. A shared
+entry can replace the input type. Its own update and a later change to
+the same selected ID follow one sequence. Count the types left by that
+sequence when assigning links. An automatic choice checks that the ID
+exists. Only the worker record lookup also checks its type. Follow each
+reachable branch to the earlier choice that supplies its ID, including
+an ID passed in by another form. A saved calculation that uses the
+selected case’s ID directly follows that same case across type changes.
+Use the planned placement before the first publish and the recorded
+placement afterwards. An Advanced load can use the ID directly even
+when a calculation names a different case type. Apply the worker
+record restrictions in ordinary forms too. A change cannot close the
+worker's record or turn it into an ordinary case through that ID.
+Empty text leaves the ID intact. So does removing exactly the fixed
+prefix and suffix around an ID with `substr`. The offsets count UTF-16
+units, as they do in Core. A formula that can return part of an ID
+can still supply it to another expression that reconstructs the ID.
+Two independent choices can name the same case when their opening types
+overlap. Keep both outcomes. A typed lookup tests the type at opening,
+even after a change on that same ID. An arbitrary unfiltered ID can reach
+any type in the app’s catalog or menus. A create with a supplied ID
+or a retry with the same authored key can overwrite a selected case.
+Later changes through that create keep its ID. A change that inherits
+only the create’s condition runs whenever the create runs. A guard
+against changing the type of a keyed case admits only the skipped
+branch of that change. Follow each row’s blocks in submitted order.
+The type left on a selected case can reach later rows even when their
+keys differ. Keep the same key within the row supplying its answer,
+including nested rows that share it. A root answer supplies the same
+key throughout the form. A generated ID stays local to its own row.
+Another create can reuse that ID exactly or choose it on one branch
+of a calculation. A blank answer appended to it can leave the ID
+unchanged. A fixed nonempty prefix or suffix always changes it.
+Keep the original ID among the sources of the longer text. A later
+calculation can strip the prefix and address the original case again.
+An unfiltered ID read from a literal or the same answer stays the same
+through consecutive changes. A typed lookup of that ID still checks
+the opening type. Keep an ID captured when the form opens separate
+from a later read of an answer the worker can change.
+An update with no property can assign
+the original type, as can a saved guard. A lookup with a populated
+update can leave the replacement type unchanged. A Basic list can offer
+all its configured case types. An Advanced manual choice browses just its
+declared type. Android can also keep a different type selected through a
+standalone Search. The list must offer the Search action and the results
+must allow that type. Web Apps rebuilds the selection against the list.
+
+An automatic after-submit link matches by the choice's declared type.
+A calculated choice has no type for this match. A choice from a list
+can still supply the next form's selected case after a calculation.
+Matching removes the source with the destination's key. Repeated choices
+of one type therefore compare the allocated tags, including implicit
+Advanced tags. A choice may have the tag of a new case in another
+form. The registration occupies the first position when it opens a
+case, and a repeated child still occupies its position even though
+it supplies no single ID. Tag allocation needs the menu chain before any index
+name can be inferred from the very links under consideration.
+Android carries the actual selected ID even when the destination's own
+list would omit that case. Follow each matched choice’s types through
+the source’s submitted changes, including shared entries and otherwise
+links. In a cycle, revisit a form only when one of its choices gains a
+new opening type. An incoming link to one choice leaves the other choices’
+lists intact. A manual assignment has a separate type check on the case
+it carries. The link catalog and reference index use the same evidence
+(`automaticCarryInputs`), including a source with no case writes.
+
+An explicit link checks the case when Android queues its destination.
+If an earlier destination changes that case before the waiting form
+opens, check the later writes against the new type too. A form can
+write the waiting case by ID even if it has no case picker or
+selects an unrelated record. Follow every intervening form, including
+its own destinations. A waiting form proves an earlier link's identical
+case checks passed at dispatch. An extra check can still skip that link.
+Keep the waiting ID separate from the form's
+selections and allocations unless they can identify that same record.
+This analysis never supplies the form a new selection.
+
+A form can address the ID of a newly allocated child through a Hidden Value. A
+create that captures a starting answer can use a different ID from an
+update that reads the calculation at submission.
+
+`retainedCaseChoices.ts` follows the selections Android keeps on
+Previous. A return to the form menu can supply a sibling with the same
+selection key. A return to a picker keeps only the earlier choices.
+The selections before the first command can also survive Back to Home
+and reach a different menu. Include these types and those selected in
+standalone Search when checking a saved answer even without a link.
+Every saved property write must fit the types the receiving choice can
+supply, even when the write changes no connections.
+For a Basic or Advanced load, check a linked save at the destination
+each possible case reaches. Check direct saves in the same change
+separately. A file link can still go to a plain Text property.
+Match selections first, then IDs allocated for a registration or a
+child outside a repeat. Each ID keeps its place even if its own
+creation is disabled. A saved block can write under that ID before
+Case Management runs. Match the declared type and follow the submitted
+changes to find the case type Android passes on.
+Check a saved property's type against the case the form receives,
+even when the guard after the write restores the declared type.
+An incoming choice can change the write without changing the final
+connections (`automaticCarriedTypes`).
+Before a first publish, a rename of the selected case can use a Save to
+Case guard that writes its declared type again. An Advanced load that
+reads the answer directly omits that guard. A later connection belongs
+to the types the planned change can actually leave on the case.
+Only a connection with a target can supply an Advanced menu's index name.
+The own change on a form that opens several cases also uses a lookup
+for a calculated connection without a direct ID. `caseLinkUsesLookup`
+recognizes it even in saved apps that predate `nativeIndex`.
+`saveToCaseActions.ts::generatedCaseTypes` supplies the link catalog,
+the commit gate and Preview with the type assignments the form submits.
+A shared row that saves only connections assigns the form’s declared type.
+An Advanced close on a load leaves the type alone, as does a saved
+close-only block with no update.
+
 A survey's standalone fresh root create may carry `ownerAfterCreate`, and so may any create
 that carries its `nativeUpdate` place, which only reading an HQ app sets
 (`forms.ts::canSetOwnerAfterCreate`). It is one complete pair of value and condition,
@@ -625,7 +792,7 @@ separate from the initial owner on the same change. The ordinary owner
 and predicate expression profiles apply. The two effects stay in the same authored case block and
 the same submission transaction.
 
-Case-operation expressions add submission-local leaves to the shared Expression AST: `field { uuid }` for a form answer, `id-of { opUuid }` for an earlier create, `acting-user` for the server-resolved submitting identity, and `unowned` for CommCare's explicit no-owner sentinel. Owner slots also admit two identity-backed location terms: `fixed-location { locationUuid }` names one app row, while `owner-location-at-level { levelUuid, ownerCaseType }` derives the destination level's current code and its nearest case-owning ancestor's `{code}_id` lineage join. Both must be the complete owner expression and are invalid in every other slot. The shared editor and checker use the actual slot context: form-field terms require its form and `formAnswers` profile, `id-of` requires an earlier create in `operationIds`, owner-only values require `ownerValues`, and `acting-user` requires `actingUser`, which a change's owner and the worker it records (`case_operation_modified_by`) hold; absence means the node is invalid and unauthorable, never preserved as a hidden compatibility state. An `id-of` is an effect dependency, not merely a generated string: every consumer of a conditional create inherits the producer's effective condition transitively, so a skipped create cannot leak its allocated UUID into a later effect. Runtime target/link expressions reject `id-of` anywhere in their tree; the first-class `{ kind: "op" }` target is the only safe way to address a fresh create because `casedb` is an immutable pre-submission snapshot. Persisted operation values use directional storage assignment, not predicate comparison compatibility: exact types, `int` to `decimal`, text/single-select string interchange, and a number or a date into a text property (saved as the text a device submits) are admitted; decimal-to-int, scalar-to-multi-select, null-as-clear, and every mismatched branch are rejected. Multi-select may write directly to multi-select storage, but cannot hide beneath concat/coercion because CommCare's token string and Nova's JSON array diverge; `concat` is the explicit portable boolean-to-text boundary. A case write can directly add a whole-number answer to a Text answer and store Core’s untyped text, with a nonnumeric result blank. A conditional retype establishes its destination type only on the same true branch, so later operations/links that rely on that transition inherit its condition transitively too; `lib/doc/caseOperationOrder.ts` is the one analysis used by wire and runtime alike. `caseRetype.ts::planCaseRetype` is the pure cross-schema plan: retained JSON properties, conversions that may park, source-only values to park, review need, the storage-atomic `safe` verdict, and the stricter `wirePortable` verdict. Scalar row metadata such as `case_name` and `external_id` is excluded because it always survives a type change outside JSONB. A form's case type change keeps the stored values and validates the leaves it writes against the destination. Case catalog edits use the separate migration and recovery path.
+Case-operation expressions add submission-local leaves to the shared Expression AST: `field { uuid }` for a form answer, `id-of { opUuid }` for an earlier create, `acting-user` for the server-resolved submitting identity, and `unowned` for CommCare's explicit no-owner sentinel. Owner slots also admit two identity-backed location terms: `fixed-location { locationUuid }` names one app row, while `owner-location-at-level { levelUuid, ownerCaseType }` derives the destination level's current code and its nearest case-owning ancestor's `{code}_id` lineage join. Both must be the complete owner expression and are invalid in every other slot. The shared editor and checker use the actual slot context: form-field terms require its form and `formAnswers` profile, `id-of` requires an earlier create in `operationIds`, owner-only values require `ownerValues`, and `acting-user` requires `actingUser`, which a change's owner and the worker it records (`case_operation_modified_by`) hold; absence means the node is invalid and unauthorable, never preserved as a hidden compatibility state. An `id-of` is an effect dependency, not merely a generated string: every consumer of a conditional create inherits the producer's effective condition transitively, so a skipped create cannot leak its allocated UUID into a later effect. Runtime target/link expressions reject `id-of` anywhere in their tree; the first-class `{ kind: "op" }` target is the only safe way to address a fresh create because `casedb` is an immutable pre-submission snapshot. Persisted operation values use directional storage assignment, not predicate comparison compatibility: exact types, `int` to `decimal`, text/single-select string interchange, and a number or a date into a text property (saved as the text a device submits) are admitted; decimal-to-int, scalar-to-multi-select, null-as-clear, and every mismatched branch are rejected. Multi-select may write directly to multi-select storage, but cannot hide beneath concat/coercion because CommCare's token string and Nova's JSON array diverge; `concat` is the explicit portable boolean-to-text boundary. A case write can directly add a whole-number answer to a Text answer and store Core’s untyped text, with a nonnumeric result blank. A conditional retype establishes its destination type only on the same true branch, so later operations/links that rely on that transition inherit its condition transitively too; `lib/domain/caseTargetOrder.ts` is the one analysis used by wire and runtime alike. `caseRetype.ts::planCaseRetype` is the pure cross-schema plan: retained JSON properties, conversions that may park, source-only values to park, review need, the storage-atomic `safe` verdict, and the stricter `wirePortable` verdict. Scalar row metadata such as `case_name` and `external_id` is excluded because it always survives a type change outside JSONB. A form's case type change keeps the stored values and validates the leaves it writes against the destination. Case catalog edits use the separate migration and recovery path.
 
 A `Module` (`modules.ts`) carries an optional `caseType`, the `caseListConfig` (a `Column[]` of eight kinds + an optional `filter` predicate + `searchInputs` + optional bounded `selection`), and the `caseSearchConfig` (search-screen display + niche filters). `selection` stores only `{kind: "multiple", maximum: 1..2_147_483_647, autoSelect?: true}`. Limits above 100 require the single-list Web Apps topology in `boundedFlatSelectionForm`. Its unconditional closing form allows 101. Its no-write follow-up can preserve the full authored range. Preview enforces its own 500-record opening budget. Automatic selection reads the whole matching case datum before any list sort or page and refuses an over-limit set; absence is the canonical one-case flow. `caseSelectionCardinality` and `caseSelectionMaximum` are the shared effective projection and stay separate from `isCaseFirstModule`, which answers navigation order rather than datum multiplicity. These structured configs are the single source of truth every case-list surface reads — validator, wire emitters, SA tools, and the case-list workspace UI. Their expression slots (the filter, calculated-column expressions, search-input conditions and defaults) hold `Expression` trees from `lib/domain/expression`. Search inputs are an exact stored union: text, date, date-range, barcode, a lookup-backed choice (`select` / `multi-select`), an advanced predicate over any of those widgets, or a hidden system value. The union is seven arms over two independent axes — kind (simple | advanced | hidden) and widget (scalar | date-range | select) — which is what makes a range default, a scalar range mode, and a choice list without a table unrepresentable. Simple inputs require a nonblank case property. A SIMPLE date-range input requires range mode; the ADVANCED date-range arm declares no `mode` slot at all and is `.strict()`, so it carries none. Neither date-range arm has a scalar default. A choice input stores `options: lookupOptionsSourceSchema` verbatim (the same table / value-column / label-column identity a lookup-backed question uses, plus an optional row filter over the table's columns and globals) and admits only `exact` mode; Nova never authors an inline choice list on the Search screen because CommCare's prompt reads choices from a fixture only. Every VISIBLE arm may carry `hint`, `required` (`{}` always, or `{when: Expression}` with an optional `message`; `searchInputRequiredMessage` supplies Nova's default sentence so no runtime falls back to its own words), and one `validation` (`{rule: Expression, message}`; Core keeps one per prompt). The `hidden` arm is `{kind: "hidden", uuid, name, label, value: Expression}` on the bare base: it has no property, no widget, no hint, no required, no validation, and never filters. It exists to be read by name (`input(uuid)` in a sibling's condition, `#search/<name>` in the module's case list registration form). `searchInputRuntimeValueType(input)` is the ONE reader of an input's runtime value type; a hidden input is text. Three slots resolve GLOBALLY — once, before any case is selected — so property and relationship reads are invalid in them: `caseSearchConfig.excludedOwnerIds`, `caseSearchConfig.searchButtonDisplayCondition`, and each scalar `searchInputs[].default`. Literals, session/current-user values, and pure calculations over them are valid (Search answers additionally so for `excludedOwnerIds` only). Two more slots resolve on the SEARCH SCREEN — after the worker types, before any case is selected: `required.when` and `validation.rule` may read the input itself and its siblings by bare `input(uuid)` (blank while unanswered, so `is-blank(input(sibling))` asks whether it was answered), session/current-user values, and literals, never case data. A hidden `value` resolves when the screen opens, so it may read neither case data nor another input. The actual slot profile and `checkExpression` own these scope refusals. `expressionReadsCaseData` in `expression/walk.ts` remains structural discovery; it does not replace the slot verdict. Owner-only availability is the exact `{ searchActionEnabled: false, excludedOwnerIds }` arm; it cannot carry Search-screen presentation, inputs, or an inferred Never condition. `caseSearchConfig.workflow` is what a worker sees first: absent is search first, `skipToResults` shows the search's matches as the menu opens, `listFirst` the case list, admitted only where Web Apps is not declared (`list-first`); `searchWorkflow` is its one reader. `formsReadSearch: true` runs the search as each case form opens, so the module's forms read what was searched for and found (`moduleFormsReadSearch`, CommCare's inline search); the validator admits it only on a case-first module or a bare case list, never beside list first, and it is the one module fact `defaultPostSubmit` reads. Sort lives per-column (direction, priority, blanks where it differs from the direction's own, and an optional authored `comparator`); the comparator a rule without one uses is derived from the property's `data_type` or the calculation's type (`caseListOrder.ts`). A case list and its online search may keep separate conditions.
 

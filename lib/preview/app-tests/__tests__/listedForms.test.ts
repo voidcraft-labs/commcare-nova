@@ -25,7 +25,9 @@ import { afterSubmitRoute } from "../../afterSubmitRouting";
 import type { CaseRowWithCalculated } from "../../engine/caseDataBindingTypes";
 import { previewAsMe } from "../../engine/identity";
 import { previewLookupData } from "../../engine/lookupEvaluation";
+import { resolvePreviousTask } from "../../engine/previousTask";
 import { previewCaseFirstModuleUuids } from "../../menuProjection";
+import { appTestExpectationMismatch, bindAppTestAction } from "../addresses";
 import type { AppTestContext } from "../context";
 import {
 	appTestForms,
@@ -90,6 +92,32 @@ it("lists only the forms the route shows, and refuses the one it hides", () => {
 	);
 });
 
+it("binds a listed form and its expected destination only on routes that show it", () => {
+	const doc = listedDoc();
+	const menu = stateOn({ kind: "menu", moduleUuid: ROUTE });
+	const context = contextOf(doc);
+	const list = stateOn({ kind: "records", moduleUuid: ROUTE });
+	const chosen = selectAppTestRecords(context, list, [patient]);
+	const opened = stateOn(enterAppTestForm(context, chosen, ROUTE, VISIT));
+	for (const formUuid of ["Visit", VISIT]) {
+		expect(
+			bindAppTestAction(doc, menu, { kind: "form", formUuid }),
+		).toMatchObject({ formUuid: VISIT });
+		expect(
+			appTestExpectationMismatch(
+				doc,
+				opened,
+				{},
+				{ moduleUuid: ROUTE, formUuid },
+			),
+		).toBeUndefined();
+	}
+	for (const formUuid of ["Register", REGISTER])
+		expect(() =>
+			bindAppTestAction(doc, menu, { kind: "form", formUuid }),
+		).toThrow("not available in this scope");
+});
+
 it("chooses one record on the route's own list with the source's case type, and opens the route's follow-up with it", () => {
 	const context = contextOf(listedDoc());
 	const list = stateOn({ kind: "records", moduleUuid: ROUTE });
@@ -114,6 +142,54 @@ it("chooses one record on the route's own list with the source's case type, and 
 			{ ...patient, case_id: "patient-2" },
 		]),
 	).toThrow("Choose the number of records this menu allows.");
+});
+
+it("opens the retained shortcut form after Previous asks on the owner's list", () => {
+	const doc = listedDoc();
+	doc.modules[SOURCE].heldKind = "advanced";
+	doc.modules[ROUTE].formsFromMenu = { menuUuid: SOURCE };
+	doc.forms[VISIT].postSubmit = "previous";
+	const replacement = { ...patient, case_id: "patient-2", case_name: "Bea" };
+	const task = resolvePreviousTask({
+		doc,
+		formUuid: VISIT,
+		routeModuleUuid: ROUTE,
+		platform: "web-apps",
+		submittedCaseIds: [patient.case_id],
+		selections: {},
+		caseDatabase: { rows: [patient, replacement], indices: [] },
+	});
+	const { destination } = task;
+	if (destination.kind !== "record-selection")
+		throw new Error("Expected Visit to ask for another patient");
+	expect(destination).toMatchObject({
+		moduleUuid: ROUTE,
+		formUuid: VISIT,
+		selectingModuleUuids: [SOURCE],
+	});
+	expect(task.entryChoices).toEqual([]);
+	const [moduleUuid, ...returnModules] = destination.selectingModuleUuids;
+	const list = stateOn({
+		kind: "records",
+		moduleUuid,
+		returnModules,
+		retainedFormTarget: {
+			moduleUuid: destination.moduleUuid,
+			formUuid: destination.formUuid,
+		},
+		taskCases: task.caseDatabase,
+	});
+	const chosen = selectAppTestRecords(contextOf(doc), list, [replacement]);
+	expect(Object.keys(chosen.selections)).toEqual([ROUTE]);
+	expect(chosen.selections[ROUTE].cases).toMatchObject([
+		{ caseId: "patient-2" },
+	]);
+	expect(chosen.screen).toMatchObject({
+		kind: "form",
+		moduleUuid: ROUTE,
+		formUuid: VISIT,
+		caseIds: ["patient-2"],
+	});
 });
 
 it("asks for a record before opening a follow-up through the route", () => {

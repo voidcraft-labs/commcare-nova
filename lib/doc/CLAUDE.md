@@ -15,6 +15,13 @@ need the whole document. Localization projection caches and the immutable
 
 ## The write surface
 
+An edit to a Save to Case connection keeps the stored `nativeIndex` while its
+target still has the matching kind. Changing between a removal, a lookup
+and another kind of target drops the saved calculation. The reducer, edit
+planner and retargeting intent share `linkKeepsNativeIndex`. The planner
+accepts an empty target type only to keep an existing removal. Diffs and
+undo restore the exact calculation on each connection.
+
 `hooks/useBlueprintMutations.ts::createBlueprintMutations` owns the imperative
 Builder commands. The hook binds the current store, edit capability, language,
 and lookup context through its existing memo dependencies; each command reads
@@ -35,9 +42,44 @@ announced in the split's own words on the announcing flavor
 
 `commitDoc(next, commands)` is its gated-dispatch twin: `useBlueprintMutations`' gate runs the batch through `prepareMutationCandidate` once, then `evaluatePreparedMutationCandidate` validates without receiving or re-running the mutations; on a pass it publishes that exact frozen candidate directly rather than proxying and finalizing the app through a second Immer transaction. One reducer run per UI dispatch and authoritative transaction attempt, and the committed doc is exactly the doc the gate validated. Builder validity is preserved by induction from its valid store snapshot: `incrementalValidationScope` classifies only mutation families whose complete dependency footprint is known, the validator runs every app-wide + lookup rule and every touched form/module rule, and any unknown/structural/cross-scope batch falls back to the absolute whole-document gate. So does a batch that changes the document's inference fingerprint (`lib/domain/expression/inference.ts::inferenceFingerprint`): a retyped Hidden Value or property moves verdicts in forms and modules no mutation names, so a touched-scope run could not see them. So does a batch that turns whether every form listed from a menu above opens one chosen case (`lib/domain/menuScreens.ts::firstMenuOpensOneCase`), which every submenu under a menu above and every frame built through the first menu read. A control that has already run that candidate gate off-thread may register an exact `(doc snapshot, lookup snapshot, mutation batch)` prevalidation certificate; the Builder reuses only that identical candidate, while admission still runs and every stale or different batch falls back to validation. One publication either way, so the batch is one undo step. Every other writer (agent stream, replay, compound session actions) stays on `applyMany`.
 
+The fingerprint includes each case type's effective parent and the link
+that a form can follow to read it (`lib/domain/advancedModule.ts::ancestorWalk`).
+Making an ID question optional or hiding its group can clear a link that
+another form relies on. If the read loses its one usable link, the Builder
+checks the whole app and names the affected form. A label edit leaves this
+part of the fingerprint unchanged.
+
+Android can pass a selected case to another form that saves an answer
+before a later guard restores the declared case type. The final links
+can stay the same. `incrementalValidationScope` compares the types passed
+to each choice of each entry, including shared entries. When those types
+change, the form that owns the saved answer checks the property again.
+
+A form can change a new case's type inside a group and connect the
+same ID in a later action. When a move or a display condition changes
+which types can receive that connection, `referenceIndex.ts` compares
+the form's relationships before and after the edit. Refresh dependent
+reads across menus, including after a batch adjusts saved positions or
+removes a type calculation whose check no longer runs.
+
 Form and field births/moves preflight destination membership and named anchors before writing entities, catalog entries, or source membership. A stale replay with a deleted anchor leaves the document unchanged instead of materializing an orphan. A field's destination must be a form or container. Converting a non-select field to a select requires an authored option source at target admission; the reducer's schema fallback cannot acknowledge a successful no-op. A conversion is representable when either kind lists the other (`isRepresentableConversion`), so every offered conversion's undo replays, and one whose destination declares a label the source lacks carries a `label` seed. `diffDocsToMutations` writes a change between two kinds that are not representable (a section and a group, a text question and a number) as the field's removal by name and its re-add under its own UUID, with every surviving field of its subtree on either side, deepest removed first (`rebornFields`). Identity admission lets a field the batch removed by name come back once, by an `addField` into the same form, with the inline choices it owned; a choice the re-add leaves out, and a field an ancestor's removal took, stay reserved, as every other removed identity does. Each arrival of a field in another parent is anchored on a field already in its destination when it applies, so the batch replays to the target whatever order the `fields` record lists its keys in. Admission reads no expression, so a reader of the field stays admitted while it is gone and names it again once it is back; the gate judges the candidate the whole batch makes. Operation write/link insertion distinguishes an omitted anchor (append) from a missing named anchor, including the first member of an empty collection.
 
 A repeat's row id and index are generated coordinates owned by that repeat's UUID. Converting it to a group removes those coordinates, so the commit gate refuses the conversion while a saved expression still reads either one, naming the expression's owner and slot. A nested query's calculated source is subject to the same gate.
+
+`implicitSharedLookupChange` compares a batch's result to its starting
+document. A saved shared update can hold a calculated connection with
+no lookup marker. The same connection can keep its calculation or edit
+it. A rename removes the old key. When only one key changes and all
+authored link slots match, the planner preserves the direct ID, lookup
+or empty calculation even if the client cannot send those slots. It
+makes an earlier shared lookup explicit on the new key.
+New calculations that need a guard belong on a separate case change.
+Changing menu selection cannot silently switch how the form responds
+to a missing case. When Undo restores a removed lookup or its whole
+form, the recorded inverse gives that connection its explicit
+`nativeIndex: "lookup"` marker. A peer and the server can replay the
+same batch through the ordinary gate without the author's history.
+The forward replay proof compares the original stored spelling first.
 
 **Every reducer is deterministic.** A mutation carries the identities it installs rather than minting them on the way past, so applying a batch twice reaches the same document. That is what lets a batch be persisted, replayed, and folded onto a peer's state; a kind that minted identity inside the reducer could never be any of those, which is why there is no `duplicateField` kind: `duplicateFieldMutations` plans the clone's uuids at the gesture and the batch is ordinary `addField`s. A language's CommCare wire code is one of those identities: `addLanguage` and `relabelSourceLanguage` carry a required `wireCode`, which every producer computes when it builds the mutation, through the one planner `languageMutations.ts`, and the reducer stores what the mutation carries and refuses a code another language holds. The reducer never computes one: the function that does reads the language catalog, and a code computed at replay could change with the catalog.
 
@@ -111,6 +153,23 @@ outside this context and continue to consume the canonical mutation dialect
 with no ambient language behavior.
 
 A write through an unqualified case link depends on the property on each reachable type, including the types of replacement selections in shared form entries. Its actual submitted key can follow an app-wide rename when every destination takes the same name. An open destination retains its existing spelling. A linked write adds dependency edges without declaring a property on a case type it may never reach.
+
+The reference index follows a shared entry’s choice back to the parent form that writes a link or saves through it. Basic browse offers the list’s extra case types. Advanced browse selects only the declared type. Android can also keep a case selected through an active standalone Search or passed automatically from an earlier form. Web Apps checks that selection against the destination list again.
+
+A Save to Case calculation can return the selected case’s ID. When the menu switches between Basic and Advanced, the index rechecks which case types can receive that link and refreshes the columns and rules that follow it in other menus.
+
+When the question supplying a case ID arrives after its changes, refresh
+the form’s link evidence too. Its position can establish that two changes
+use the same answer in the same row and narrow the types a column follows.
+
+Follow a starting answer or calculation through each Hidden Value that
+can supply a case ID. For a sequence of linked forms, compare the cases
+the waiting forms actually receive. The first form can still offer the
+same set of case types after an edit while changing which one reaches
+the next form. A sibling choice or a change to the first menu can also
+change which case Android keeps after Previous or Back.
+
+Index maintenance compares the affected forms when the menu kind, available types or Search settings change, including when the first Search input or filter appears or the last one disappears. For automatic matches it tracks the source’s choices, changes to their types, and both conditional and otherwise destinations. A source can change a later form’s link even when it writes no link itself. Where several choices have the same type, their allocated tags determine which choices remain available. The index rechecks matches when root question IDs reserve or release a generated name, when saved tags change and when a root menu’s first form supplies a new tag to a child. Changing whether the app runs on Android refreshes all readers of the case relationships.
 
 Atomic option-source and schedule replacements may preserve the same continuously owned child identities across successive mutations in one batch. Duplicate identities within one payload, cross-owner reuse, and reintroducing a child removed earlier in that batch are rejected.
 
@@ -234,9 +293,10 @@ direct-name authoring, or second starter reconstruction.
   anchors, preserve unnamed peer insertions, and evaluate dependency,
   target-type, and wire-order verdicts at the actual landing. Remove and move
   refusals carry their exact `dependencyKind`; surfaces never rederive one from
-  a narrower walk. `caseOperationOrder.ts` owns the shared dependency,
-  conditional-guard, representable physical-order, target-alias, and repeated
-  execution analysis consumed by wire and runtime. No planner may promise an
+  a narrower walk. `lib/domain/caseTargetOrder.ts` tracks target identities,
+  type changes and the conditions a change inherits. `caseOperationOrder.ts`
+  exposes that analysis and checks the physical order a form can represent
+  and the order in which HQ and a device apply it. No planner may promise an
   order, branch, or target type the submitted XML cannot preserve.
 - Case-operation updates decompose into independent merge units: scalar operation slots, writes keyed by their write key (the property and its `via`, `caseWriteKeys.ts::caseWriteKeyId`), links keyed by identifier, and the order slot. The semantic patch schemas omit immutable operation UUIDs and reject empty operation/write/link patches, so an accepted granular event always has work and can never replace identity. Every existing-operation edit emits only `caseOperationPatch`; add/remove emit only `caseOperationChange`. A move names the operation it now follows, and an anchor cannot be shifted by a peer's insert — so there is no rank to fence, and `mutationTargetsInvalid` has nothing to check on a move beyond the mover existing. It still simulates operation UUIDs and write-property/link-identifier sets over the whole authoritative batch: a peer-deleted target, or an add whose logical key a peer already created, rejects instead of falling through a total reducer's silent no-op; same-batch births, removals, and moves advance those sets.
 - The reference index registers every operation's case types, repeat, form-field leaves, operation-id leaves, targets, links, and property declarations. Operation writes therefore participate in `declarersOf`; property renames rewrite both write keys and structural AST leaves, and case-type retirement reports operation references rather than orphaning their catalog entries.

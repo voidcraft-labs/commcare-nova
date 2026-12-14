@@ -6,7 +6,7 @@
  * search written back by the production projection (`settings.ts`).
  */
 
-import { type Draft, produce } from "immer";
+import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	type CaseListConfig,
@@ -60,7 +60,11 @@ import {
 } from "../caseList/columns";
 import { caseListReadings, sameState } from "../caseList/details";
 import { dateSortDeclarations } from "../caseList/order";
-import { noteProperty } from "../caseManagement/catalog";
+import {
+	declareScannedParent,
+	noteProperty,
+	rememberReadParents,
+} from "../caseManagement/catalog";
 import {
 	type Claim,
 	defineClaims,
@@ -939,29 +943,6 @@ function readDefaultFilters(
 	};
 }
 
-/** A row's `parent` link in the catalog, where the child has no parent there: both types named,
- *  the child given the parent by a `child` link, as the expression stage's scan declares a walk
- *  it reads (`expressions/index.ts::readExpressions`). */
-function declareParent(
-	catalog: Draft<NonNullable<BlueprintDoc["caseTypes"]>>,
-	link: { readonly child: string; readonly parent: string },
-): void {
-	const named = (name: string) =>
-		CASE_TYPE_PATTERN.test(name) && name !== USERCASE_CASE_TYPE;
-	if (!named(link.child) || !named(link.parent)) return;
-	if (
-		catalog.find((type) => type.name === link.child)?.parent_type !== undefined
-	)
-		return;
-	for (const name of [link.child, link.parent])
-		if (!catalog.some((type) => type.name === name))
-			catalog.push({ name, properties: [] });
-	const child = catalog.find((type) => type.name === link.child);
-	if (child === undefined) return;
-	child.parent_type = link.parent;
-	child.relationship = "child";
-}
-
 /** A search the menu does not offer: each key `CaseSearch` declares that `claimed` leaves is the
  *  shell's, read past as inactive where it holds a value other than HQ's default (a key at its
  *  default declares no search, so it names no entry), and a key it does not declare is claimed as
@@ -1315,7 +1296,8 @@ export function readSearches(ctx: ReadContext, app: DraftApp): void {
 							noteProperty(draft, owner, property, told);
 					}
 					for (const { links, properties: reads } of relations) {
-						for (const link of links) declareParent(draft, link);
+						rememberReadParents(ctx, links);
+						for (const link of links) declareScannedParent(draft, link);
 						for (const read of reads)
 							noteProperty(draft, read.caseType, read.property, told);
 					}

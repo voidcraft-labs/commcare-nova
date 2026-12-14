@@ -30,6 +30,7 @@ import {
 } from "@/components/shadcn/dropdown-menu";
 import type { Uuid } from "@/lib/doc/types";
 import type { CaseTarget } from "@/lib/domain";
+import { type CalculationChoice, calculatedCase } from "./caseLinkTargetView";
 
 export interface TargetChoiceContext {
 	/** Earlier creates whose case this target may name, in execution order. */
@@ -97,6 +98,7 @@ function rejectedReason(
 function label(
 	target: CaseTarget | null,
 	context: TargetChoiceContext,
+	calculation: CalculationChoice,
 ): string {
 	if (target === null) return "Remove this connection";
 	switch (target.kind) {
@@ -113,7 +115,7 @@ function label(
 				: `The case from “${producer.label}”`;
 		}
 		case "expression":
-			return "A case found by a calculation";
+			return calculation.title;
 		case "worker-record":
 			return "The worker's record";
 	}
@@ -122,6 +124,8 @@ function label(
 export function CaseTargetPicker({
 	value,
 	context,
+	calculation = calculatedCase,
+	descriptionId,
 	ariaLabel,
 	choiceVerdict,
 	onRequestExpression,
@@ -130,6 +134,8 @@ export function CaseTargetPicker({
 }: {
 	readonly value: CaseTarget | null;
 	readonly context: TargetChoiceContext;
+	readonly calculation?: CalculationChoice;
+	readonly descriptionId?: string;
 	readonly ariaLabel: string;
 	/** The shared commit verdict for an otherwise available target. */
 	readonly choiceVerdict?: (
@@ -142,7 +148,7 @@ export function CaseTargetPicker({
 	readonly onChange: (next: CaseTarget | null) => void;
 }) {
 	const triggerRef = useRef<HTMLButtonElement>(null);
-	const current = label(value, context);
+	const current = label(value, context, calculation);
 	const effectiveVerdict = disabled ? undefined : choiceVerdict;
 	const noneReason = context.allowsNone
 		? rejectedReason(null, effectiveVerdict)
@@ -181,6 +187,7 @@ export function CaseTargetPicker({
 				ref={triggerRef}
 				disabled={disabled}
 				aria-label={`${ariaLabel}: ${current}`}
+				aria-describedby={descriptionId}
 				render={
 					<Button type="button" variant="field" className="group w-full" />
 				}
@@ -209,8 +216,7 @@ export function CaseTargetPicker({
 								active={value === null}
 								title="Remove this connection"
 								detail={
-									noneReason ??
-									"Break the link instead of pointing it somewhere"
+									noneReason ?? "Removes the connection by name on submission"
 								}
 								disabled={noneReason !== undefined}
 								onClick={() => onChange(null)}
@@ -273,11 +279,8 @@ export function CaseTargetPicker({
 								})}
 								<Choice
 									active={value?.kind === "expression"}
-									title="A case found by a calculation"
-									detail={
-										expressionReason ??
-										"Work the case id out from the answers \u2014 edit it on this screen"
-									}
+									title={calculation.title}
+									detail={expressionReason ?? calculation.detail}
 									disabled={expressionReason !== undefined}
 									onClick={() => {
 										if (expressionTarget !== undefined) {

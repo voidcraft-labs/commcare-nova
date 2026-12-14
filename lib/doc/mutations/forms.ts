@@ -10,6 +10,7 @@ import {
 	caseChangeGroupsAfterOperationMove,
 	caseOperationSchema,
 	type Form,
+	linkKeepsNativeIndex,
 	linkKeepsSavedTargetId,
 	type Uuid,
 } from "@/lib/domain";
@@ -499,8 +500,12 @@ export function applyFormMutation(
 						 * to its type or relationship. The relationship question and
 						 * the saved-ID flag are optional: `null` drops them. */
 						const previous = link.target === null ? null : { ...link.target };
-						const { keepTargetId, relationshipQuestion, ...slots } =
-							semantic.patch;
+						const {
+							keepTargetId,
+							nativeIndex,
+							relationshipQuestion,
+							...slots
+						} = semantic.patch;
 						for (const [key, value] of Object.entries(slots)) {
 							if (value !== undefined) {
 								(link as unknown as Record<string, unknown>)[key] = value;
@@ -515,6 +520,13 @@ export function applyFormMutation(
 							!linkKeepsSavedTargetId(previous, link.target)
 						)
 							delete link.keepTargetId;
+						if (nativeIndex !== undefined && nativeIndex !== null)
+							link.nativeIndex = nativeIndex;
+						else if (
+							nativeIndex === null ||
+							!linkKeepsNativeIndex(link.nativeIndex, link.target)
+						)
+							delete link.nativeIndex;
 						form.caseOperations = operations;
 						return;
 					}

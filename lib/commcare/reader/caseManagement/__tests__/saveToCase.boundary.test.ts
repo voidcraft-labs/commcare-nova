@@ -10,8 +10,22 @@ import { appendChild, removeElement } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
+import { readBackDifferences } from "@/lib/deployment/reading/readBack";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
-import { eq, formField, literal, neq, term } from "@/lib/domain/expression";
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
+import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
+import {
+	eq,
+	formField,
+	ifExpr,
+	literal,
+	neq,
+	term,
+} from "@/lib/domain/expression";
 import type { GuardKind } from "@/lib/domain/forms";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import { expandDoc } from "../../../expander";
@@ -19,6 +33,10 @@ import { serializeXml } from "../../../serializeXml";
 import { parseXml } from "../../../xmlParse";
 import { readFormSyntax } from "../../../xpath/formSyntax";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { withCandidate } from "../../candidate";
+import { canonDocument } from "../../canon";
+import { catalogAsRead } from "../catalog";
+import { knownCaseTypesOf } from "../knownCaseTypes";
 import { saveToCaseReading } from "../saveToCase";
 import {
 	blockTreesEqual,
@@ -374,6 +392,182 @@ describe("a block the emitter would write otherwise, read through every stage", 
 		).toEqual(["'photo'", "'patient'"]);
 	});
 
+	const selected = {
+		identifier: "selected",
+		targetType: "patient",
+		relationship: "child",
+	} as const;
+	async function readLookupWithGuard(calculation: string) {
+		const doc = app();
+		if (create.action !== "create")
+			throw new Error("Expected the create fixture.");
+		doc.forms[FORM].caseOperations = [
+			{
+				...create,
+				placement: { kind: "save-to-case", path: ["nova_operations", "photo"] },
+				links: [
+					{
+						...selected,
+						target: { kind: "expression", expr: term(formField(NOTE)) },
+						nativeIndex: "lookup",
+					},
+				],
+			},
+		];
+		const first = readHqApp(
+			await inputFor(
+				exportedBody(doc, {
+					xml: (xml) => editGuardType(xml, "text", calculation),
+				}),
+			),
+		);
+		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+		expect(first.defects).toEqual([]);
+		return first.draft.doc;
+	}
+
+	it.each([true, false])(
+		"keeps a fixed guard beside a calculated case type (fixed: %s)",
+		async (fixed) => {
+			const doc = app();
+			if (create.action !== "create") throw new Error("Expected the create.");
+			doc.forms[FORM].caseOperations = [
+				{
+					...create,
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "photo"],
+						...(fixed && { fixedRetypeGuardType: "photo" }),
+					},
+					retypeExpression: ifExpr(
+						eq(formField(NOTE), literal("picture")),
+						term(literal("photo")),
+						term(literal("patient")),
+					),
+					links: [
+						{
+							...selected,
+							target: { kind: "expression", expr: term(formField(NOTE)) },
+							nativeIndex: "lookup",
+						},
+					],
+				},
+			];
+			const read = readHqApp(await inputFor(exportedBody(doc)));
+			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+			expect(read.defects).toEqual([]);
+			const adopted = read.draft.doc;
+			const saved = Object.values(adopted.forms)[0]?.caseOperations?.find(
+				(op) => op.action === "create",
+			);
+			if (saved?.placement?.kind !== "save-to-case")
+				throw new Error("Expected the saved create.");
+			expect(saved.retypeExpression).toBeDefined();
+			expect(saved.placement.fixedRetypeGuardType).toBe(
+				fixed ? "photo" : undefined,
+			);
+			// Only a guard that copies the calculation can leave the new
+			// case on patient. A fixed text guard restores photo.
+			expect(catalogAsRead(adopted)).toEqual(adopted.caseTypes);
+			const graph = new CaseRelationCatalog(adopted.caseTypes ?? []);
+			expect(graph.edges("photo")).toEqual([selected]);
+			expect(graph.edges("patient")).toEqual(fixed ? [] : [selected]);
+		},
+	);
+
+	it("keeps the known link types when another branch takes an answer", async () => {
+		const read = await readLookupWithGuard(
+			"if(/data/note = 'promote', 'archive', /data/note)",
+		);
+		expect(catalogAsRead(read)).toEqual(read.caseTypes);
+		const graph = new CaseRelationCatalog(read.caseTypes ?? []);
+		expect(graph.edges("archive")).toEqual([selected]);
+		expect(graph.edges("photo")).toEqual([selected]);
+		expect(graph.edges("patient")).toEqual([]);
+	});
+
+	it.each([
+		"'archive'",
+		"concat(if(/data/note = 'promote', 'arch', 'arch'), 'ive')",
+		"concat(coalesce('arch', 'arch'), 'ive')",
+	])(
+		"keeps a lookup on its guard-only case type until HQ removes the writer (%s)",
+		async (calculation) => {
+			// Only the saved text check names archive. A successful lookup
+			// leaves the connection on the same record after its type changes.
+			const adopted = await readLookupWithGuard(calculation);
+			const form = Object.values(adopted.forms)[0];
+			const operation = form.caseOperations?.find(
+				(op) => op.action === "create",
+			);
+			expect(operation).toMatchObject({
+				caseType: "photo",
+				...(calculation === "'archive'"
+					? { placement: { fixedRetypeGuardType: "archive" } }
+					: {
+							guardTypeExpressions: [
+								{ guard: "text", value: { kind: "concat" } },
+							],
+						}),
+				links: [{ ...selected, nativeIndex: "lookup" }],
+			});
+			const again = readHqApp(
+				await readBackInput(adopted, servedExport(adopted)),
+			);
+			if (again.kind !== "read")
+				throw new Error(JSON.stringify(again.findings));
+			expect(again.defects).toEqual([]);
+
+			// This second connection is known only to Nova. A later reading must
+			// forget the writer HQ removed while carrying that declaration forward.
+			const other = { ...selected, identifier: "referral" };
+			const held = withCandidate(adopted, (draft) => {
+				const archive = draft.caseTypes?.find(
+					(type) => type.name === "archive",
+				);
+				if (!archive) throw new Error("The text check declares archive.");
+				archive.relations = [other, ...(archive.relations ?? [])];
+			});
+			const withoutWriter = withCandidate(adopted, (draft) => {
+				const change = draft.forms[form.uuid].caseOperations?.find(
+					(op) => op.uuid === operation?.uuid,
+				);
+				if (!change) throw new Error("Expected the adopted case change.");
+				delete change.links;
+			});
+			const updated = readHqApp(
+				await readBackInput(held, servedExport(withoutWriter)),
+			);
+			if (updated.kind !== "read")
+				throw new Error(JSON.stringify(updated.findings));
+			expect(updated.defects).toEqual([]);
+			const owners = (types: BlueprintDoc["caseTypes"]) => {
+				const graph = new CaseRelationCatalog(types ?? []);
+				return { archive: graph.edges("archive"), photo: graph.edges("photo") };
+			};
+			const expected = { archive: [selected], photo: [] };
+			expect({
+				first: owners(adopted.caseTypes),
+				catalog: owners(catalogAsRead(adopted)),
+				reread: owners(again.draft.doc.caseTypes),
+				differences: readBackDifferences(canonDocument(adopted), {
+					doc: again.draft.doc,
+					choices:
+						again.draft.declaration.kind === "choices"
+							? again.draft.declaration.choices
+							: [],
+				}),
+				updated: owners(updated.draft.doc.caseTypes),
+			}).toEqual({
+				first: expected,
+				catalog: expected,
+				reread: expected,
+				differences: [],
+				updated: { archive: [other], photo: [] },
+			});
+		},
+	);
+
 	it.each([
 		["('patient')", { placement: { fixedRetypeGuardType: "patient" } }],
 		[
@@ -424,7 +618,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				editGuardType(
 					editGuardType(xml, "type", "concat('pa', 'tient')"),
 					"text",
-					"concat('ph', 'oto')",
+					"concat('ph', 'oto_file')",
 				),
 		});
 		const result = readHqApp(await inputFor(source));
@@ -435,6 +629,16 @@ describe("a block the emitter would write otherwise, read through every stage", 
 			({ action }) => action === "create",
 		);
 		if (!operation) throw new Error("Expected the saved create.");
+		// The final calculation supersedes both the earlier check and
+		// the creation's original type.
+		const types = result.draft.doc.caseTypes;
+		expect(catalogAsRead(result.draft.doc)).toEqual(types);
+		const graph = new CaseRelationCatalog(types ?? []);
+		expect(graph.edges("photo_file", "selected")).toEqual([
+			{ identifier: "selected", targetType: "patient", relationship: "child" },
+		]);
+		expect(graph.edges("photo", "selected")).toEqual([]);
+		expect(graph.edges("patient", "selected")).toEqual([]);
 		for (const [guard, prefix] of [
 			["type", "pa"],
 			["text", "ph"],
@@ -572,6 +776,27 @@ describe("a block the emitter would write otherwise, read through every stage", 
 					},
 				],
 			},
+			{
+				uuid: testUuid("boundary-file"),
+				id: "file_photo",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "op", opUuid: create.uuid },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "file_photo"],
+				},
+				writes: [{ property: "caption", value: term(formField(NOTE)) }],
+				links: [
+					{
+						identifier: "contact",
+						targetType: "patient",
+						relationship: "child",
+						target: { kind: "expression", expr: term(formField(NOTE)) },
+						nativeIndex: "lookup",
+					},
+				],
+			},
 		];
 		const source = exportedBody(doc, {
 			xml: (xml) => {
@@ -607,7 +832,222 @@ describe("a block the emitter would write otherwise, read through every stage", 
 			guardTypeExpressions: [{ guard: "type", value: { kind: "concat" } }],
 			placement: { skippedGuardTypes: { text: "archived" } },
 		});
+		// Both the original index and the later change to this exact ID
+		// can be read on either surviving type. Neither is a declaration
+		// to carry forward independently of HQ's current writers.
+		const read = result.draft.doc;
+		expect(catalogAsRead(read)).toEqual(read.caseTypes);
+		const graph = new CaseRelationCatalog(read.caseTypes ?? []);
+		const held = knownCaseTypesOf(read);
+		expect(graph.edges("photo")).toEqual([]);
+		for (const type of ["patient", "archived"]) {
+			expect(graph.edges(type).map((edge) => edge.identifier)).toEqual([
+				"contact",
+				"selected",
+			]);
+			expect(held.relationsOf?.(type)).toEqual([]);
+		}
 	});
+
+	it("keeps the selected ID and its old label after a text check changes the selected case's type", async () => {
+		const doc = app();
+		if (create.action !== "create") throw new Error("Expected the create.");
+		const link = {
+			...selected,
+			target: { kind: "session" },
+			keepTargetId: true,
+		} as const;
+		doc.forms[FORM].caseOperations = [
+			{
+				uuid: testUuid("selected-rename"),
+				id: "rename",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				rename: term(formField(NOTE)),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "rename"],
+					fixedRetypeGuardType: "photo",
+				},
+			},
+			{
+				...create,
+				placement: { kind: "save-to-case", path: ["nova_operations", "photo"] },
+				links: [link],
+			},
+		];
+		const read = readHqApp(await inputFor(exportedBody(doc)));
+		if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+		expect(read.defects).toEqual([]);
+		const [form] = Object.values(read.draft.doc.forms);
+		expect(form.caseOperations?.find((op) => op.id === "rename")).toMatchObject(
+			{ placement: { fixedRetypeGuardType: "photo" } },
+		);
+		expect(form.caseOperations?.find((op) => op.id === "photo")?.links).toEqual(
+			[link],
+		);
+	});
+
+	it.each([false, true])(
+		"keeps a connection from a create when a later guard changes the type (can skip: %s)",
+		async (conditional) => {
+			const doc = app();
+			if (create.action !== "create") throw new Error("Expected the create.");
+			doc.forms[FORM].caseOperations = [
+				{
+					...create,
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "photo"],
+					},
+					links: [{ ...selected, target: { kind: "session" } }],
+				},
+				{
+					uuid: testUuid("rename-photo"),
+					id: "rename",
+					action: "update",
+					target: { kind: "op", opUuid: create.uuid },
+					caseType: "photo",
+					rename: term(formField(NOTE)),
+					...(conditional && {
+						condition: neq(formField(NOTE), literal("skip")),
+					}),
+					placement: {
+						kind: "save-to-case",
+						path: conditional
+							? ["nova_operations", "nova_condition_rename", "rename"]
+							: ["nova_operations", "rename"],
+						fixedRetypeGuardType: "patient",
+					},
+				},
+			];
+			const read = readHqApp(await inputFor(exportedBody(doc)));
+			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+			expect(read.defects).toEqual([]);
+			const adopted = read.draft.doc;
+			// The rename never writes an index. The connection the create
+			// supplied stays on that case through the later type assignment.
+			const check = (graph: CaseRelationCatalog) => ({
+				photo: graph.edges("photo"),
+				patient: graph.edges("patient"),
+			});
+			const expected = {
+				photo: conditional ? [selected] : [],
+				patient: [selected],
+			};
+			expect({
+				authored: check(appCaseRelationCatalog(doc)),
+				adopted: check(new CaseRelationCatalog(adopted.caseTypes ?? [])),
+				rebuilt: check(new CaseRelationCatalog(catalogAsRead(adopted))),
+			}).toEqual({ authored: expected, adopted: expected, rebuilt: expected });
+		},
+	);
+
+	it.each([
+		["text", "none"],
+		["type", "none"],
+		["none", "none"],
+		["type", "photo"],
+		["type", "patient"],
+		["type", "separate"],
+		["type", "rename only"],
+	] as const)(
+		"follows the last guard on a direct update of a new case (%s then %s)",
+		async (first, last) => {
+			const doc = app();
+			if (create.action !== "create") throw new Error("Expected the create.");
+			const update = (id: "contact" | "alternate"): CaseOperation => {
+				const rename = id === "contact" ? first === "text" : last !== "none";
+				const checkLink =
+					id === "contact" ? first === "type" : last === "separate";
+				return {
+					uuid: testUuid(id),
+					id,
+					action: "update",
+					caseType: "photo",
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", id],
+						...(id === "alternate" &&
+							rename && {
+								editorCaseType: "patient",
+								...((last === "patient" || last === "rename only") && {
+									fixedRetypeGuardType: "patient",
+								}),
+								...(last === "separate" && {
+									fixedGuardTypes: { text: "patient" },
+								}),
+							}),
+					},
+					target: { kind: "op", opUuid: create.uuid },
+					...(rename && { rename: term(formField(NOTE)) }),
+					...((id === "contact" || last !== "rename only") && {
+						links: [
+							{
+								...selected,
+								identifier: id,
+								target: {
+									kind: "expression" as const,
+									expr: term(formField(NOTE)),
+								},
+								...(!checkLink && { nativeIndex: "lookup" as const }),
+							},
+						],
+					}),
+				};
+			};
+			doc.forms[FORM].caseOperations = [
+				{
+					...create,
+					typeChoice: {
+						condition: eq(formField(NOTE), literal("picture")),
+						otherwise: "patient",
+					},
+				},
+				update("contact"),
+				update("alternate"),
+			];
+			const read = readHqApp(await inputFor(exportedBody(doc)));
+			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+			expect(read.defects).toEqual([]);
+			const adopted = read.draft.doc;
+			const names =
+				last === "rename only" ? ["contact"] : ["alternate", "contact"];
+			// The first check leaves a photo. A later rename can put this
+			// very ID back on patient, even though that is its editor label.
+			const patient =
+				last === "patient" || last === "separate" || last === "rename only";
+			if (last !== "none") {
+				const alternate = Object.values(adopted.forms)[0]?.caseOperations?.find(
+					(op) => op.id === "alternate",
+				);
+				if (alternate?.placement?.kind !== "save-to-case")
+					throw new Error("Expected the second saved update.");
+				expect(alternate).toMatchObject({ caseType: "photo" });
+				expect(alternate.placement.editorCaseType).toBe("patient");
+				expect(alternate.placement.fixedRetypeGuardType).toBe(
+					last === "patient" || last === "rename only" ? "patient" : undefined,
+				);
+				expect(alternate.placement.fixedGuardTypes).toEqual(
+					last === "separate" ? { text: "patient" } : undefined,
+				);
+			}
+			const links = (graph: CaseRelationCatalog) => ({
+				photo: graph.edges("photo").map((edge) => edge.identifier),
+				patient: graph.edges("patient").map((edge) => edge.identifier),
+			});
+			const expected = {
+				photo: patient ? [] : names,
+				patient: patient || first === "none" ? names : [],
+			};
+			expect({
+				authored: links(appCaseRelationCatalog(doc)),
+				adopted: links(new CaseRelationCatalog(adopted.caseTypes ?? [])),
+				rebuilt: links(new CaseRelationCatalog(catalogAsRead(adopted))),
+			}).toEqual({ authored: expected, adopted: expected, rebuilt: expected });
+		},
+	);
 
 	it("flags a stale save entry after its guard has been removed", async () => {
 		const outcome = readHqApp(

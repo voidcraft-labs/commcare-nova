@@ -189,6 +189,44 @@ function takes(name: string, input: Json) {
 	return validate(input) || validate.errors;
 }
 
+it("accepts an empty type only when editing a connection removal", () => {
+	const form = {
+		work_id: "00000000-0000-4000-8000-000000000001",
+		request_id: "keep-removal",
+		moduleUuid: "11111111-1111-4111-8111-111111111111",
+		formUuid: "22222222-2222-4222-8222-222222222222",
+	};
+	const unlink = {
+		identifier: "parent",
+		relationship: "child",
+		targetType: "",
+		target: null,
+	};
+	const operation = {
+		action: "update",
+		id: "save_visit",
+		caseType: "visit",
+		target: { kind: "session" },
+		links: [unlink],
+	};
+	const edit = (link: Json) =>
+		takes("update_case_operation", {
+			...form,
+			operationUuid: "33333333-3333-4333-8333-333333333333",
+			operation: { ...operation, links: [link] },
+		});
+	expect(edit(unlink)).toBe(true);
+	expect(edit({ ...unlink, target: { kind: "session" } })).not.toBe(true);
+	expect(edit({ ...unlink, nativeIndex: "empty" })).not.toBe(true);
+	const add = (link: Json) =>
+		takes("add_case_operations", {
+			...form,
+			operations: [{ operation: { ...operation, links: [link] } }],
+		});
+	expect(add({ ...unlink, targetType: "clinic" })).toBe(true);
+	expect(add(unlink)).not.toBe(true);
+});
+
 it("serves a named address picker and an ordered Search receiver", () => {
 	const address = {
 		kind: "address",

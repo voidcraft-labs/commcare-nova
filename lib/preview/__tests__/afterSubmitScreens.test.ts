@@ -11,6 +11,13 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { projectPreviousTask } from "@/lib/commcare";
 import {
+	REGISTER,
+	ROUTE,
+	SOURCE,
+	twoMenus,
+	VISIT,
+} from "@/lib/commcare/__tests__/menuFormRoutesFixture";
+import {
 	formFrameChildren,
 	formLinkProjectionContext,
 	moduleFrameChildren,
@@ -21,16 +28,22 @@ import {
 	postSubmitNotOfferedReason,
 } from "@/lib/domain";
 import { eq, literal, sessionUser } from "@/lib/domain/expression";
+import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import {
 	afterSubmitRoute,
 	afterSubmitTargetVisibility,
+	linkedCaseReplay,
 	screenOfFrame,
 } from "../afterSubmitRouting";
-import { WEB_APPS_RULES } from "../engine/__tests__/fixtures/previewDevices";
+import {
+	ANDROID_RULES,
+	WEB_APPS_RULES,
+} from "../engine/__tests__/fixtures/previewDevices";
 import type { CaseRow } from "../engine/caseDataBindingTypes";
 import {
 	previousTaskDestination,
 	resolvePreviousTask,
+	shortcutOpeningChoice,
 } from "../engine/previousTask";
 import { previewCaseFirstModuleUuids } from "../menuProjection";
 
@@ -168,6 +181,86 @@ describe("after submit to a target whose condition reads a place the worker lack
 		).toBe("shown");
 	});
 });
+
+it.each(["Basic", "Advanced"] as const)(
+	"replays a verified link through the %s shortcut's implicit picker on Web Apps",
+	(kind) => {
+		const doc = twoMenus();
+		if (kind === "Advanced") doc.modules[SOURCE].heldKind = "advanced";
+		const link = {
+			uuid: testUuid("review-patient"),
+			target: { type: "form" as const, moduleUuid: ROUTE, formUuid: VISIT },
+		};
+		const target = afterSubmitRoute({
+			doc,
+			sourceFormUuid: REGISTER,
+			sourceModuleUuid: SOURCE,
+			rules: WEB_APPS_RULES,
+			choice: { kind: "destination", index: 0, link },
+			targetVisibility: () => "shown",
+			caseFirstModules: previewCaseFirstModuleUuids(doc),
+			caseSelections: () => [],
+			carriedCase: () => ({ kind: "carried", caseId: "patient-1" }),
+		});
+		if (target.kind !== "form") throw new Error("Expected a link to Visit");
+		const replay = linkedCaseReplay(doc, target, ["patient-1"], WEB_APPS_RULES);
+		expect({ cases: [{ caseId: "patient-1" }], ...replay }).toMatchObject({
+			cases: [{ caseId: "patient-1" }],
+		});
+		expect(replay).toEqual(
+			kind === "Advanced"
+				? {
+						entryChoices: [
+							{
+								selectionUuid: implicitFormSelectionId(VISIT, SOURCE),
+								caseId: "patient-1",
+							},
+						],
+					}
+				: { entryChoices: [] },
+		);
+		if (kind === "Advanced") {
+			const opening = (id: string) =>
+				shortcutOpeningChoice(
+					doc,
+					ROUTE,
+					VISIT,
+					id,
+					replay?.entryChoices,
+					undefined,
+					"web-apps",
+				);
+			expect(opening("patient-1")?.moduleUuid).toBe(SOURCE);
+			expect(opening("patient-2")).toBeUndefined();
+			// A worker who chose another case on Previous can clear the
+			// answers. The next opening still uses the same physical list.
+			for (const platform of ["web-apps", "android"] as const)
+				expect(
+					shortcutOpeningChoice(
+						doc,
+						ROUTE,
+						VISIT,
+						"patient-2",
+						[],
+						{
+							moduleUuid: ROUTE,
+							formUuid: VISIT,
+							previousFormUuid: VISIT,
+							selectingModuleUuids: [SOURCE],
+							caseDatabase: { rows: [], indices: [] },
+						},
+						platform,
+					)?.moduleUuid,
+				).toBe(SOURCE);
+		}
+		expect(
+			linkedCaseReplay(doc, target, ["patient-2"], WEB_APPS_RULES),
+		).toBeUndefined();
+		expect(
+			linkedCaseReplay(doc, target, ["patient-1"], ANDROID_RULES),
+		).toBeUndefined();
+	},
+);
 
 describe("after submit with forms in the menu above", () => {
 	it("lands a link to a hidden form of a submenu shown above on the screen that lists it", () => {

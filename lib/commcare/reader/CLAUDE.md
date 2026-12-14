@@ -1272,7 +1272,7 @@ A change that holds one removes its line.
   case another type**: held under
   `questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type`
   (`operationOrder.ts::ORDER_CLAIMS.typeChangeMet`, at the later block and the earlier change's
-  block, from `lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`'s `typeChangesMet`).
+  block, from `lib/domain/caseTargetOrder.ts::analyzeCaseOperationTargetOrder`'s `typeChangesMet`).
   An update of the case a menu chose, a case a create of the form makes or a case an opening step
   chooses submits that case's id and nothing of its type, and both runtimes apply it to the case of
   whatever type an earlier create of a case that exists or a type change left
@@ -1290,8 +1290,13 @@ A change that holds one removes its line.
   shape no walk shows**: not yet held, under
   `questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike`
   (`operationOrder.ts::ORDER_CLAIMS.unlikeDeclarations`, at the block, or at the form for Case
-  Management's own change), from `validator/rules/caseOperations.ts::
-  changesHeldAcrossUnlikeDeclarations`: a met change where two of its types declare a property it
+  Management's own change). A skipped conversion can leave a direct ID
+  on either type. Keep the declared number beside the text in that case
+  too. A prior form can supply another type on Android even if the
+  receiving form has just one change. Check the type receiving the
+  property before any later guard assigns the final type.
+  The checks in `validator/rules/caseOperations.ts::
+  changesHeldAcrossUnlikeDeclarations` cover a met change where two of its types declare a property it
   writes unlike (text beside a number); a change the gate holds by `writesFitCaseTypes`'
   `possibleTypes` beyond the met types (after a conditional or calculated type change, or a
   menu's several types); a text write in the block of a conditional or calculated type change
@@ -1317,6 +1322,79 @@ A change that holds one removes its line.
   a keyed create of another type that declares a property the own change writes as another kind.
   The gate holds each as the 2026-12-08 retype ruling asks (`caseManagement/__tests__/
   typeChangeMet.test.ts`).
+- **A Save to Case connection removal** keeps the difference between no calculation and
+  an explicit empty string. Both forms require the `case_type` attribute and a supported
+  relationship. Only a removal may keep an empty type. A typed case ID selector with no
+  matching check in the sibling guard keeps the selector and removes the connection on
+  a miss. `saveToCase.ts::retainMixedIndexLookups` matches each check to the entire
+  selector at the original bind, including the type at form opening and repeated
+  answers inside a formula. `sameAtGeneratedBinds` compares selectors and
+  retype conditions from their respective binds. A bare path in a predicate
+  starts at the candidate. A `current()` path starts at the bind. Keep every
+  climb above the generated blocks so a return to the repeat stays distinct
+  from a read of the current row. After an earlier type change, only a guarded link
+  can check the opening type and write the new type. The reader reserves that
+  check even if a preceding lookup has the same selector. It keeps previous
+  guarded names when they still fit the ordered checks, including when an
+  update beside a bare own arm reads as the own arm at the same block path.
+  After an edit in HQ, keep as many previous guarded names as the
+  ordered checks allow. Always reserve checks required by a type
+  change. Break ties in index order.
+  An independent type assignment on a check keeps that update separate.
+  A later connection to the selected ID keeps its saved label even when
+  only an earlier check changed the selected case's type.
+  The full block comparison still checks every active bind, attribute
+  and guard. A shared update of several selected cases always prints its
+  typed lookup without a guard. An added type guard and its shared update
+  are one unsupported block,
+  including their binds and the wrappers they alone use. The
+  `shared-case-lookups-are-explicit` row compares older saved links with the
+  explicit `nativeIndex: "lookup"` the reader returns. It leaves the saved
+  document untouched. A separate update of each selected case can still
+  require a match.
+  An unguarded selector and the type on its index must agree. A lookup for
+  a household labeled as a clinic would still write the clinic label in HQ.
+  The full block comparison stops it. An active ID with a blank label
+  also stops as an unsupported block. Both shapes survive an editor
+  save (`proof/editors/test_retained_case_links.py`). The grammar
+  refusal is for a nonempty type with invalid characters or length.
+  Attach each relationship to the type the record holds after the last
+  change to that same ID. This includes a later block that changes the
+  type without writing the index again. Keep the opening type filter on
+  a lookup distinct from the record's final type.
+  The first read, `catalogAsRead` and the read of later HQ
+  changes must agree, including when only that guard names the type.
+  Compare a fixed type on a guard with the type Nova would emit after
+  resolving the target. A literal may restore the original editor type
+  after another guard changes it, or override a calculated value.
+  Keep the assignment in both cases.
+  Keep ordinary property destinations and writes through a link separate.
+  The first catalog supplies provisional links for expression binding.
+  While a condition on a group, a case change or a change of type
+  still needs a name, consider the outcomes both when the condition
+  holds and when it does not. This includes a new case whose type can
+  change on creation. A Hidden Value used in that condition may itself
+  need a link from each outcome.
+  After binding the targets and conditions, rebuild affected relationships
+  from the actual writers, selections and retained declarations. Where
+  ownership changed, scan and bind again until the type receiving each
+  link agrees with the bound changes, within the expression round limit
+  and the shared work meter. A property inferred through an earlier
+  destination cannot justify itself, and a formerly unambiguous link can
+  now have two targets. Keep the original output positions in labels and
+  resolve newly visible worker and place names before narrowing the
+  types a conditional change can leave. Try those names against a copy
+  of the same reservations, then claim their identities once.
+  Check owners again after placing the case changes. Keep the
+  parent supplied by a typed subcase count in Search or a calculation if
+  no settled declaration supplies one, even if a provisional link hid it.
+  Earlier readings could record a link under the types that received
+  property writes before the final guard. `declarationsForReadBack`
+  recognizes those copies only when the old owners all have the exact
+  connection and the added owners are declared but lack it. There is
+  no separate origin marker on a stored connection. Keep a distinct
+  declaration, evidence from another read and the old owner's copy
+  when the final owner already has one.
 - **A Save to Case update, close or link that names its case by a type the case does not hold**,
   with no change of its type before it (a link's `case_type` other than the menu's case type, an
   update of a case a create of the form makes as another type): one finding at the block under
@@ -1564,6 +1642,11 @@ A form whose root questions are all qualifying Question Lists reads them as sect
 An after-submit link can open a shared entry. Check the case operations
 on the original form before comparing the link with the published app.
 The destination and the case choices still belong to the shared entry.
+
+Settle the owner of a connection after binding the original form and
+its shared entries. A replacement choice can address another case type
+with the same selection ID. Keep every final type that can receive the
+connection, including when the form has no other property to save.
 
 Ordinary forms are identified by their namespace. A shadow's external identity uses its real aligned form id because every command sharing the parent's questions has the same effective namespace. Match `shadow_parent_form_id` within this source's scrubbed ids before resolving its ordinary parent. Only the parent supplies an XForm, question identities, case blocks and writes. Read a shadow's `extra_actions.load_update_cases` in its stored sequence and resolve each repeated tag against the parent. On publish, derive or look up the target parent id independently from the entry's own id. On read-back, align both real ids even after names or menu positions change.
 

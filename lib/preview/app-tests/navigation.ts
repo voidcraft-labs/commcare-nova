@@ -58,6 +58,7 @@ import {
 import {
 	previousTaskFormChoices,
 	previousTaskFormSelectors,
+	previousTaskSelectionMenu,
 } from "../engine/previousTask";
 import {
 	combineNavigationVisibility,
@@ -665,6 +666,7 @@ export function enterAppTestForm(
 					formUuid,
 					state.selections,
 					state.screen.sharedFormUuid,
+					moduleUuid,
 				)
 			: [];
 	/* A form that keeps its own choices, or whose entry opens a single match
@@ -685,6 +687,7 @@ export function enterAppTestForm(
 			selection
 				? { ...state.selections, [moduleUuid]: selection }
 				: state.selections,
+			moduleUuid,
 		);
 		if (first !== undefined)
 			return {
@@ -814,12 +817,18 @@ export function selectAppTestRecords(
 			caseProperties: Object.fromEntries(caseRowToFormPreload(row)),
 		})),
 	};
+	const menu = screen.formEntry?.opensMenu
+		? screen.formEntry.moduleUuid
+		: previousTaskSelectionMenu(
+				context.doc,
+				screen.moduleUuid,
+				screen.returnModules?.length
+					? undefined
+					: screen.retainedFormTarget?.moduleUuid,
+			);
 	if (selectsForMenu) {
-		selections[screen.moduleUuid] = selection;
-		for (const uuid of dependentMenuSelectionUuids(
-			context.doc,
-			screen.moduleUuid,
-		))
+		selections[menu] = selection;
+		for (const uuid of dependentMenuSelectionUuids(context.doc, menu))
 			delete selections[uuid];
 	}
 	if (screen.formEntry?.opensMenu)
@@ -828,7 +837,7 @@ export function selectAppTestRecords(
 			selections,
 			screen: {
 				kind: "menu",
-				moduleUuid: screen.moduleUuid,
+				moduleUuid: menu,
 				sharedFormUuid: screen.formEntry.formUuid,
 				taskCases: screen.taskCases,
 			},
@@ -838,7 +847,7 @@ export function selectAppTestRecords(
 		selections,
 		screen: {
 			kind: "menu",
-			moduleUuid: screen.moduleUuid,
+			moduleUuid: menu,
 			selection,
 			taskCases: screen.taskCases,
 		},

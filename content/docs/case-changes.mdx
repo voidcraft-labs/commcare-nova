@@ -416,6 +416,11 @@ on their next sync. A later sync from the worker's profile can restore the
 worker as the owner of that same record. **Give the case a new name**
 changes the case's display name. A later sync can restore its profile name.
 
+A calculation can pick the worker's own record by its ID. The form can
+still save answers there. If a change could close the worker's record
+or turn it into another kind of case, Nova asks you to choose a different
+record for that change.
+
 The worker case's External ID determines which record HQ updates when the
 worker profile syncs. If a form changes the External ID away from the worker
 ID, HQ can create a new worker case on the next profile sync. The old case
@@ -501,6 +506,11 @@ even if neither has a case list. Preview creates the case with the type selected
 the condition. Choosing a different case type replaces a calculation brought in from CommCare HQ.
 If the form brought in sets the primary type again in the same submission,
 Preview and the case list keep that final type.
+Changing a case's type keeps its connections. For example, if a form
+connects a visit to a clinic and then changes that visit to a reviewed
+visit, you can still read the clinic through the connection. If the form
+changes a different visit, the connection stays with the first one.
+
 A create brought in from CommCare HQ can also keep a case type label that its
 own type calculation replaces, as a form edited outside the form builder can.
 Nova uses the type the calculation gives, as CommCare and the form builder do,
@@ -692,10 +702,15 @@ brings that case's current type along in the same edit, including a type changed
 by an earlier operation, so the target and type cannot get temporarily out of
 sync.
 
-In Preview, a calculation that produces no case id or names a case that is no
-longer available is refused beside the running form. The whole submission is
-atomic: no case is created, changed, linked, or unlinked until every target can
-be resolved.
+When a connection requires a matching case, an empty or unavailable case ID
+stops the whole submission. Preview shows the reason beside the form.
+
+Some saved connections use **A case lookup**. You can see this on a change
+brought in from CommCare HQ and on an older form that updates several
+selected cases. The lookup checks the cases available when the form opened.
+If no case matches the ID and type, a successful submission removes that
+connection. A form that removes a connection by name can also keep a blank
+case type on that removal.
 
 To calculate a second type within the same create, use **Choose the type after
 creating the case**. For either a create or an update, use **When the type
@@ -749,6 +764,22 @@ underscores, dots and hyphens. A case list column reads only through a link
 whose name starts with a letter and holds no dots, so a column offers only
 those. Nova and an MCP agent add or remove one such link
 with `set_case_type_parent` and its `link` setting.
+
+On Android, several forms can use the same case in turn. For example,
+a review form can change a visit to a reviewed visit before the next
+form saves a note. Nova checks that the note fits both kinds of visit.
+This check also covers a case the worker keeps when returning to a menu
+or chooses through Search.
+
+When forms use several link names for the same parent type, a formula that
+reads that parent needs one name it can follow on every linked case. For
+example, if a visit uses both `home` and `guardian` to link to a household,
+another form can replace `home` with a link to a clinic. The formula can
+still use `guardian` if every linked visit keeps it and the worker’s
+selection agrees. A form with its own case choices uses those choices
+instead of the menu’s defaults. If one form uses `home` and another uses
+`guardian`, they could reach different households. Nova shows which
+formula needs attention.
 
 ## When a form's link opens the case it creates
 

@@ -43,6 +43,7 @@ import {
 	isSavedCasePropertySharingMetadata,
 	isSavedFormReservedCaseUpdateProperty,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
+	operationWithSharedLookups,
 	ownCaseOperationId,
 	prepareCaseScalarTextValue,
 	USERCASE_CASE_TYPE,
@@ -87,7 +88,7 @@ import { type SourceTable, tableOf } from "../../sourceKeys";
 import { USERCASE_ID_FUNCTION } from "../../usercaseWire";
 import { caseOperationCaseTypeNameProblem } from "../../validator/rules/caseOperations";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
-import { rethrowWorkStop } from "../../workMeter";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { captureUrlCalculate } from "../../xform/captureUrlNode";
 import {
 	caseScalarTextValueCalculation,
@@ -856,14 +857,24 @@ function readFixedCaseType(
 export function finiteCaseTypeResults(
 	node: FormSyntax | undefined,
 ): readonly string[] | undefined {
-	if (node?.kind === "group") return finiteCaseTypeResults(node.value);
-	if (node?.kind === "string") return [node.value];
-	if (node?.kind !== "call") return undefined;
+	const { names, open } = caseTypeResults(node);
+	return open ? undefined : names;
+}
+
+/** Before question identities are bound, keep literal branches even where
+ * another branch reads an answer. Only a closed result proves a type set. */
+function caseTypeResults(node: FormSyntax | undefined): {
+	readonly names: readonly string[];
+	readonly open: boolean;
+} {
+	if (node?.kind === "group") return caseTypeResults(node.value);
+	if (node?.kind === "string") return { names: [node.value], open: false };
+	if (node?.kind !== "call") return { names: [], open: true };
 	if (node.name === "concat") {
 		const parts = node.args.map(finiteCaseTypeResults);
 		return parts.every((part) => part?.length === 1)
-			? [parts.map((part) => part?.[0]).join("")]
-			: undefined;
+			? { names: [parts.map((part) => part?.[0]).join("")], open: false }
+			: { names: [], open: true };
 	}
 	const branches =
 		node.name === "if" && node.args.length === 3
@@ -877,11 +888,12 @@ export function finiteCaseTypeResults(
 							(_, i) => i === node.args.length - 1 || i % 2 === 1,
 						)
 					: undefined;
-	if (!branches?.length) return undefined;
-	const results = branches.map(finiteCaseTypeResults);
-	return results.some((result) => result === undefined)
-		? undefined
-		: [...new Set(results.flatMap((result) => result ?? []))];
+	if (!branches?.length) return { names: [], open: true };
+	const results = branches.map(caseTypeResults);
+	return {
+		names: [...new Set(results.flatMap((result) => result.names))],
+		open: results.some((result) => result.open),
+	};
 }
 
 function isCall(text: string | undefined, name: string): boolean {
@@ -1006,6 +1018,7 @@ interface ProposedLink {
 	readonly targetType: string;
 	readonly relationship: "child" | "extension";
 	readonly keepTargetId?: true;
+	readonly nativeIndex?: CaseOperationLink["nativeIndex"];
 	readonly selected?: {
 		readonly caseType: string;
 		readonly row: string | undefined;
@@ -1017,6 +1030,8 @@ interface ProposedLink {
 		| { readonly kind: "worker-record" }
 		| {
 				readonly kind: "expression";
+				/** The case type tested by the saved selector at form opening. */
+				readonly caseType?: string;
 				readonly text: string;
 				readonly site: ClaimSite;
 		  };
@@ -1029,6 +1044,8 @@ export interface ProposedBlock {
 	readonly caseType: string;
 	readonly editorCaseType?: string;
 	readonly directTargetTypes?: readonly string[];
+	/** The final check actually paired with this block, before binding formulas. */
+	readonly lastGuard?: GuardKind;
 	readonly noImplicitUpdate?: true;
 	readonly emptyIndex?: true;
 	readonly rawRename?: true;
@@ -3206,10 +3223,20 @@ function readBlock(
 				(relationship !== "child" && relationship !== "extension")
 			)
 				return { ok: false };
-			if (caseOperationCaseTypeNameProblem(targetType) !== undefined)
-				return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 			const key = `case/index/${identifier}`;
 			const text = calc(key);
+			const empty = text !== undefined && literalOf(text) === "";
+			// The form builder's Parent / Host Case Type dropdown is optional.
+			// HQ needs the attribute even for an unlink, but removes the named
+			// connection independently of its saved type. A live connection
+			// with no label is valid in HQ and has no typed Nova spelling.
+			if (targetType === "" && text !== undefined && !empty)
+				return { ok: false };
+			if (
+				targetType !== "" &&
+				caseOperationCaseTypeNameProblem(targetType) !== undefined
+			)
+				return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 			let linkTarget: ProposedLink["target"] = null;
 			let keepTargetId: true | undefined;
 			let selected: ProposedLink["selected"];
@@ -3229,7 +3256,7 @@ function readBlock(
 				linkValuePath.join("/") === idPath.join("/")
 			)
 				return fail(SAVE_TO_CASE_CLAIMS.deviceRefuses);
-			if (text !== undefined && literalOf(text) !== "") {
+			if (text !== undefined && !empty) {
 				const read = readTarget(
 					xform,
 					text,
@@ -3288,6 +3315,7 @@ function readBlock(
 				targetType,
 				relationship,
 				target: linkTarget,
+				...(empty && { nativeIndex: "empty" as const }),
 				...(keepTargetId && { keepTargetId }),
 				...(selected !== undefined && { selected }),
 			});
@@ -4075,20 +4103,19 @@ function heldRetypeGuardType(
 	return { kind: tree === type ? "fixed" : "skipped", caseType: type.value };
 }
 
-/** Compare the two copies the emitter prints from different type leaves.
- * A read of the operation's own name can be a short climb on its update,
- * but must leave the guard and descend back into the operation there.
- * Only fold the paths inside those generated blocks. Above their common
+/** Compare a check with the expression it repeats on the operation's type
+ * or index. A read from the guard can take a longer route to the same
+ * value. Only fold paths inside those generated blocks. Above their common
  * ancestor every climb matters, including an exit from a repeat. */
-function sameRetypeTest(
-	test: FormSyntax,
+function sameAtGeneratedBinds(
+	check: FormSyntax,
 	guard: readonly string[],
-	condition: FormSyntax | undefined,
-	update: readonly string[],
+	expression: FormSyntax | undefined,
+	operation: readonly string[],
 ): boolean {
-	if (!condition) return false;
+	if (!expression) return false;
 	let common = 0;
-	while (common < guard.length && guard[common] === update[common]) common++;
+	while (common < guard.length && guard[common] === operation[common]) common++;
 	let invalid = false;
 	const project = (tree: FormSyntax, bind: readonly string[]) => {
 		const visit = (
@@ -4152,9 +4179,24 @@ function sameRetypeTest(
 		};
 		return visit(tree);
 	};
-	const atGuard = project(test, guard);
-	const atUpdate = project(condition, update);
-	return !invalid && sameSyntax(atGuard, atUpdate, { ruleSet: "form" });
+	const atGuard = project(check, guard);
+	const atOperation = project(expression, operation);
+	return !invalid && sameSyntax(atGuard, atOperation, { ruleSet: "form" });
+}
+
+/** The case_type leaf a generated guard reads instead of a literal
+ * (xform/caseOps.ts::computedGuardTypePath). */
+function guardTypeSource(
+	operation: NonNullable<BlockRead["proposal"]>,
+): "update" | "create" | undefined {
+	if (operation.retypeExpression !== undefined) return "update";
+	if (
+		operation.retype === undefined &&
+		(operation.typeExpression !== undefined ||
+			(operation.typeChoice !== undefined &&
+				!operation.typeChoice.reapplyPrimaryAtEnd))
+	)
+		return "create";
 }
 
 /** A guard can keep a calculation of its own, including a choice unrelated
@@ -4189,15 +4231,8 @@ function independentGuardType(
 		);
 	const generatedValue = (node: FormSyntax | undefined) => {
 		const value = ungroup(node);
-		if (operation.retypeExpression !== undefined)
-			return readsType(value, "update");
-		if (
-			operation.retype === undefined &&
-			(operation.typeExpression !== undefined ||
-				(operation.typeChoice !== undefined &&
-					!operation.typeChoice.reapplyPrimaryAtEnd))
-		)
-			return readsType(value, "create");
+		const source = guardTypeSource(operation);
+		if (source !== undefined) return readsType(value, source);
 		return (
 			value?.kind === "string" &&
 			value.value === (operation.retype ?? operation.caseType)
@@ -4210,7 +4245,7 @@ function independentGuardType(
 		if (
 			condition !== undefined &&
 			test !== undefined &&
-			sameRetypeTest(test, from, parse(condition), [
+			sameAtGeneratedBinds(test, from, parse(condition), [
 				...operation.block.path,
 				"case",
 				"update",
@@ -4304,6 +4339,21 @@ function ownGuardsPrinted(read: NonNullable<BlockRead["proposal"]>): boolean {
 	);
 }
 
+/** A form's own action cannot write a separate type from a saved check.
+ * A literal on the placement matters as much as a calculation on the block. */
+function hasIndependentGuardType(
+	block: Pick<
+		ProposedBlock,
+		"guardTypeExpressions" | "fixedRetypeGuardType" | "fixedGuardTypes"
+	>,
+): boolean {
+	return (
+		block.guardTypeExpressions !== undefined ||
+		block.fixedRetypeGuardType !== undefined ||
+		block.fixedGuardTypes !== undefined
+	);
+}
+
 /** A block of the session's case as the form's own arm, as far as the
  *  guards the emitter gives an operation read it (`operationGuardKinds`):
  *  its name, owner, rows and links, and no rename, which the own arm states
@@ -4320,6 +4370,8 @@ function ownShape(read: NonNullable<BlockRead["proposal"]>): CaseOperation {
 			identifier: link.identifier,
 			targetType: link.targetType,
 			relationship: link.relationship,
+			keepTargetId: link.keepTargetId,
+			nativeIndex: link.nativeIndex,
 			target:
 				link.target === null
 					? null
@@ -4436,26 +4488,29 @@ function createdTargetTypes(
 		.filter(
 			(change) => change.target.kind === "op" && change.target.path === path,
 		);
-	const types =
-		made.typeExpression !== undefined
-			? namedCaseTypesOf(made.typeExpression.text)
-			: made.typeChoice !== undefined && !made.typeChoice.reapplyPrimaryAtEnd
-				? [made.caseType, made.typeChoice.otherwise]
-				: made.caseType === ""
-					? []
-					: [made.caseType];
-	return caseTypesAfterChanges(xform, types, block, [made, ...changes]);
+	return caseTypesAfterChanges(xform, undefined, block, [made, ...changes]);
 }
 
 export function namedCaseTypesOf(text: string): readonly string[] {
 	const result = finiteCaseTypeResults(parse(text));
-	return result?.every(
-		(name) =>
-			caseOperationCaseTypeNameProblem(name) === undefined &&
-			!RESERVED_CASE_OPERATION_TYPES.has(name),
-	)
-		? result
-		: [];
+	return result?.every(isCatalogTypeName) ? result : [];
+}
+
+export function isCatalogTypeName(name: string): boolean {
+	return (
+		caseOperationCaseTypeNameProblem(name) === undefined &&
+		!RESERVED_CASE_OPERATION_TYPES.has(name)
+	);
+}
+
+/** A known branch is evidence of a possible link, even if the whole
+ * calculation does not constrain the type on every submission. */
+export function linkFormulaTypes(
+	text: string,
+	initial: readonly string[],
+): readonly string[] {
+	const { names, open } = caseTypeResults(parse(text));
+	return open ? [...new Set([...initial, ...names])] : names;
 }
 
 /** Data ancestors shared by two placed blocks are evaluated together. */
@@ -4487,17 +4542,87 @@ function joinCaseTypes(left: readonly string[], right: readonly string[]) {
 		: [];
 }
 
+/** Only the last sibling can supply the type seen by a later read. Earlier
+ * checks can have their own independent assignments to this same record. */
+function lastGuardAssignment(
+	change: ProposedBlock | NonNullable<BlockRead["proposal"]>,
+) {
+	const kind = change.lastGuard;
+	if (kind === undefined) return undefined;
+	const action = "action" in change ? change.action : change.kind;
+	const formula = change.guardTypeExpressions?.find(
+		({ guard }) => guard === kind,
+	);
+	// The ordinary text or link check itself assigns the declared type.
+	// Only a different result needs an explicit override in the document.
+	const defaultType =
+		action === "update" &&
+		formula === undefined &&
+		change.retype === undefined &&
+		change.retypeExpression === undefined
+			? change.caseType
+			: undefined;
+	return {
+		formula,
+		fixed:
+			change.fixedGuardTypes?.[kind] ??
+			change.fixedRetypeGuardType ??
+			defaultType,
+		skipped: change.skippedGuardTypes?.[kind] ?? change.skippedRetypeGuardType,
+	};
+}
+
+/** The link belongs to the record after its block and guard, as in
+ * caseOperationLinkTypes. At this stage formula slots still hold placeholders. */
+export function proposedLinkTypes(
+	change: ProposedBlock,
+	caseType: string,
+): readonly string[] {
+	const starting = change.directTargetTypes ?? [caseType];
+	const guard = lastGuardAssignment(change);
+	if (guard?.formula) return linkFormulaTypes(guard.formula.text, starting);
+	if (guard?.fixed) return [guard.fixed];
+	const initial =
+		change.typeExpression !== undefined
+			? linkFormulaTypes(change.typeExpression.text, starting)
+			: change.typeChoice && !change.typeChoice.reapplyPrimaryAtEnd
+				? [caseType, change.typeChoice.otherwise]
+				: starting;
+	const changed =
+		change.retypeExpression !== undefined
+			? linkFormulaTypes(change.retypeExpression.text, starting)
+			: change.retype === undefined
+				? undefined
+				: [change.retype];
+	if (changed === undefined) return initial;
+	const condition = change.retypeCondition?.text;
+	if (condition === undefined || isCall(condition, "true")) return changed;
+	const skipped =
+		guard?.skipped ??
+		(guard && change.action === "update" ? caseType : undefined);
+	const retained = skipped === undefined ? initial : [skipped];
+	return isCall(condition, "false")
+		? retained
+		: [...new Set([...retained, ...changed])];
+}
+
 /** Keep every type a direct ID can hold when a prior block or its type
- * leaf may be absent. An empty set means the possible types are open. */
+ * leaf may be absent. An empty set means the possible types are open.
+ * Undefined means the ID does not exist on that branch. As in
+ * walkCaseTypeFlow, only an ID available before a group can keep its
+ * earlier type when the group is skipped. */
 function caseTypesAfterChanges(
 	xform: ReadXForm,
-	initial: readonly string[],
+	initial: readonly string[] | undefined,
 	block: ReadSaveToCaseBlock,
 	changes: readonly NonNullable<BlockRead["proposal"]>[],
 ): readonly string[] {
 	let actual = initial;
-	const entered: { path: string; never: boolean; before: readonly string[] }[] =
-		[];
+	const entered: {
+		path: string;
+		never: boolean;
+		before: readonly string[] | undefined;
+	}[] = [];
 	const moveTo = (groups: ReturnType<typeof sourceGroupConditions>) => {
 		let shared = 0;
 		while (
@@ -4507,16 +4632,25 @@ function caseTypesAfterChanges(
 			shared++;
 		while (entered.length > shared) {
 			const exited = entered.pop();
-			if (exited !== undefined)
-				actual = exited.never
-					? exited.before
-					: joinCaseTypes(exited.before, actual);
+			if (exited === undefined) break;
+			if (exited.never || actual === undefined) actual = exited.before;
+			else if (exited.before !== undefined)
+				actual = joinCaseTypes(exited.before, actual);
 		}
 		for (const group of groups.slice(shared))
 			entered.push({ ...group, before: actual });
 	};
 	for (const change of changes) {
 		moveTo(sourceGroupConditions(xform, change.block));
+		if (isCall(change.condition?.text, "false")) continue;
+		if (change.kind === "create") {
+			const { caseType, typeChoice, typeExpression } = change;
+			if (typeExpression) actual = namedCaseTypesOf(typeExpression.text);
+			else if (typeChoice && !typeChoice.reapplyPrimaryAtEnd)
+				actual = [caseType, typeChoice.otherwise];
+			else actual = caseType === "" ? [] : [caseType];
+		}
+		if (actual === undefined) continue;
 		const active =
 			change.retypeExpression !== undefined
 				? namedCaseTypesOf(change.retypeExpression.text)
@@ -4526,24 +4660,10 @@ function caseTypesAfterChanges(
 		const typeCondition = change.retypeCondition?.text;
 		const alwaysChanges =
 			typeCondition === undefined || isCall(typeCondition, "true");
-		const lastGuard = GUARD_KINDS.findLast(
-			(kind) =>
-				guardBeside(xform, change.block, xform.saveToCaseBlocks, kind) !==
-				undefined,
-		);
-		const independent = change.guardTypeExpressions?.find(
-			({ guard }) => guard === lastGuard,
-		);
-		const fixed =
-			change.fixedRetypeGuardType ??
-			change.fixedGuardTypes?.[lastGuard ?? "text"];
-		const fallback =
-			fixed ??
-			(alwaysChanges
-				? undefined
-				: (change.skippedGuardTypes?.[lastGuard ?? "text"] ??
-					change.skippedRetypeGuardType));
-		if (isCall(change.condition?.text, "false")) continue;
+		const guard = lastGuardAssignment(change);
+		const independent = guard?.formula;
+		const fixed = guard?.fixed;
+		const fallback = fixed ?? (alwaysChanges ? undefined : guard?.skipped);
 		if (
 			active === undefined &&
 			fixed === undefined &&
@@ -4577,7 +4697,7 @@ function caseTypesAfterChanges(
 		actual = alwaysRetypes ? result : joinCaseTypes(actual, result);
 	}
 	moveTo(sourceGroupConditions(xform, block));
-	return actual;
+	return actual ?? [];
 }
 
 function selectedRowTarget(
@@ -4595,6 +4715,153 @@ function selectedRowTarget(
 		{ leadingParentsOnly: true, allowRelative: true },
 	);
 	return isSelectedCaseRowId(xform, block, path) ? path?.join("/") : undefined;
+}
+
+function isIndexLookup(link: ProposedLink): boolean {
+	return link.target?.kind === "expression" && !link.keepTargetId;
+}
+
+function markIndexLookups(
+	proposal: NonNullable<BlockRead["proposal"]>,
+	guarded: ReadonlySet<string>,
+): NonNullable<BlockRead["proposal"]> {
+	return {
+		...proposal,
+		links: proposal.links.map((link) =>
+			isIndexLookup(link) && !guarded.has(link.identifier)
+				? { ...link, nativeIndex: "lookup" as const }
+				: link,
+		),
+	};
+}
+
+interface IndexGuardCandidate {
+	readonly identifier: string;
+	readonly needsGuard: boolean;
+	readonly held: boolean;
+	matches(check: FormSyntax): boolean;
+}
+
+/** Split the ordered checks at the middle link of a best assignment.
+ * score[j] is the most held names we can keep for checks from j onwards,
+ * or -1 if a check or a required link would go unmatched. Walk links
+ * backwards and checks forwards so the next link's scores are still
+ * available. At a tie take the earlier link. Carry only the position at
+ * the midpoint, so reconstructing the match never needs a quadratic table. */
+function splitIndexChecks(
+	links: readonly IndexGuardCandidate[],
+	checks: readonly FormSyntax[],
+	middle: number,
+): number | undefined {
+	const count = checks.length;
+	const score = new Int32Array(count + 1).fill(-1);
+	const split = new Int32Array(count + 1);
+	score[count] = 0;
+	for (let i = links.length - 1; i >= 0; i--) {
+		const link = links[i];
+		// Both sides need at least as many links as checks.
+		const first = Math.max(0, count - (links.length - i));
+		const last = Math.min(i, count);
+		chargeWork("visit", last - first + 1);
+		for (let j = first; j <= last; j++) {
+			const skip = link.needsGuard ? -1 : score[j];
+			const rest = j === count ? -1 : score[j + 1];
+			const take = rest + (link.held ? 1 : 0);
+			if (rest >= 0 && take >= skip && link.matches(checks[j])) {
+				score[j] = take;
+				if (i < middle) split[j] = split[j + 1];
+			} else score[j] = skip;
+			if (i === middle) split[j] = j;
+		}
+	}
+	return score[0] < 0 ? undefined : split[0];
+}
+
+/** First imports without required names and unchanged checks each need
+ * only one pass. On edits, match all checks and all required links while
+ * keeping as many of the previously checked names as the order permits. */
+function matchIndexChecks(
+	links: readonly IndexGuardCandidate[],
+	checks: readonly FormSyntax[],
+	guarded: Set<string>,
+): boolean {
+	if (checks.length === 0) return true;
+	chargeWork("visit", links.length);
+	const preferred = links.filter((link) => link.held || link.needsGuard);
+	if (preferred.length === 0) {
+		let next = 0;
+		for (const link of links) {
+			if (!link.matches(checks[next])) continue;
+			guarded.add(link.identifier);
+			next++;
+			if (next === checks.length) return true;
+		}
+		return false;
+	}
+	if (
+		preferred.length === checks.length &&
+		preferred.every((link, i) => link.matches(checks[i]))
+	) {
+		for (const link of preferred) guarded.add(link.identifier);
+		return true;
+	}
+	if (links.length === 1) return false;
+	const middle = Math.floor(links.length / 2);
+	const split = splitIndexChecks(links, checks, middle);
+	return (
+		split !== undefined &&
+		matchIndexChecks(links.slice(0, middle), checks.slice(0, split), guarded) &&
+		matchIndexChecks(links.slice(middle), checks.slice(split), guarded)
+	);
+}
+
+/** A guard counts only the selectors it protects, in index order. Match
+ * the complete saved selector, including the case type at form opening
+ * (which may differ from the label written after a retype). */
+function retainMixedIndexLookups(
+	xform: ReadXForm,
+	proposal: NonNullable<BlockRead["proposal"]>,
+	guards: readonly ReadSaveToCaseBlock[],
+	held: ReadonlySet<string> | undefined,
+): NonNullable<BlockRead["proposal"]> {
+	const lookups = proposal.links.filter(isIndexLookup);
+	if (lookups.length < 2) return proposal;
+	const guard = guardBeside(xform, proposal.block, guards, "type");
+	if (!guard) return proposal;
+	const bind = bindsUnder(xform, guard.path).get("case/@case_id");
+	const calculation = ungroup(parse(bind?.attribs.calculate));
+	if (calculation?.kind !== "call" || !calculation.args[0]) return proposal;
+	const guardBind = [...guard.path, "case", "@case_id"];
+	const checks: FormSyntax[] = [];
+	const test = w.gt(w.call("count", [holeWire()]), w.num(0));
+	for (const part of conjuncts(calculation.args[0])) {
+		const selector = matchesTemplateIn(part, test, HOLE);
+		if (selector) checks.push(selector);
+	}
+	if (checks.length === 0 || checks.length >= lookups.length) return proposal;
+	const binds = bindsUnder(xform, proposal.block.path);
+	const candidates = lookups.map(
+		({ identifier, target, targetType }): IndexGuardCandidate => {
+			const selector = parse(
+				binds.get(`case/index/${identifier}`)?.attribs.calculate,
+			);
+			const path = [...proposal.block.path, "case", "index", identifier];
+			return {
+				identifier,
+				// An unguarded lookup prints its label as the selector type. Only
+				// a checked link can name the type an earlier change gave the case.
+				needsGuard:
+					target?.kind === "expression" && target.caseType !== targetType,
+				held: held?.has(identifier) ?? false,
+				matches: (check) =>
+					sameAtGeneratedBinds(check, guardBind, selector, path),
+			};
+		},
+	);
+	const guarded = new Set<string>();
+	return matchIndexChecks(candidates, checks, guarded)
+		? markIndexLookups(proposal, guarded)
+		: proposal;
 }
 
 function retainUntypedSelectedLinks(
@@ -4618,7 +4885,13 @@ function retainUntypedSelectedLinks(
 			proposal.block,
 			earlier.flatMap(({ read }) => {
 				const target = read.target;
-				if (read.retype === undefined && read.retypeExpression === undefined)
+				// A text or link check can change the selected case's type
+				// even when the main update has no type calculation.
+				if (
+					read.retype === undefined &&
+					read.retypeExpression === undefined &&
+					read.lastGuard === undefined
+				)
 					return [];
 				const same =
 					row !== undefined
@@ -4824,69 +5097,13 @@ export function readSaveToCaseBlocks(
 			continue;
 		}
 		let proposal = read.proposal;
-		if (proposal.kind === "update" || proposal.kind === "create") {
-			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
-				guardsBeside(xform, proposal.block, guards, kind).map((guard) => {
-					const formula = independentGuardType(xform, guard, proposal);
-					return {
-						kind,
-						type:
-							formula === undefined
-								? heldRetypeGuardType(xform, guard)
-								: undefined,
-						formula,
-					};
-				}),
-			);
-			const guardTypeExpressions = typeByGuard.flatMap(({ kind, formula }) =>
-				formula === undefined ? [] : [{ guard: kind, ...formula }],
-			);
-			if (guardTypeExpressions.length > 0)
-				proposal = { ...proposal, guardTypeExpressions };
-			const firstType = typeByGuard[0]?.type;
-			if (
-				firstType !== undefined &&
-				typeByGuard.every(
-					({ type }) =>
-						type?.kind === firstType.kind &&
-						type.caseType === firstType.caseType,
-				)
-			) {
-				if (
-					firstType.kind === "fixed" &&
-					(proposal.retypeCondition !== undefined ||
-						firstType.caseType !== (proposal.retype ?? proposal.caseType))
-				)
-					proposal = { ...proposal, fixedRetypeGuardType: firstType.caseType };
-				else if (
-					firstType.kind === "skipped" &&
-					proposal.retypeCondition !== undefined
-				)
-					proposal = {
-						...proposal,
-						skippedRetypeGuardType: firstType.caseType,
-					};
-			} else if (typeByGuard.length > 1) {
-				const fixedGuardTypes: Partial<Record<GuardKind, string>> = {};
-				const skippedGuardTypes: Partial<Record<GuardKind, string>> = {};
-				for (const { kind, type } of typeByGuard) {
-					if (type?.kind === "skipped") skippedGuardTypes[kind] = type.caseType;
-					if (
-						type?.kind === "fixed" &&
-						(proposal.typeExpression !== undefined ||
-							proposal.typeChoice !== undefined ||
-							proposal.retypeExpression !== undefined ||
-							proposal.retypeCondition !== undefined ||
-							type.caseType !== (proposal.retype ?? proposal.caseType))
-					)
-						fixedGuardTypes[kind] = type.caseType;
-				}
-				if (Object.keys(fixedGuardTypes).length > 0)
-					proposal = { ...proposal, fixedGuardTypes };
-				if (Object.keys(skippedGuardTypes).length > 0)
-					proposal = { ...proposal, skippedGuardTypes };
-			}
-		}
+		// Own-case recognition needs the presence of a guard. Which links
+		// it protects can wait until the operation has its identity.
+		if (
+			proposal.links.some(isIndexLookup) &&
+			!guardBeside(xform, proposal.block, guards, "type")
+		)
+			proposal = markIndexLookups(proposal, new Set());
 		if (proposal.kind === "create")
 			earlierCreates.set(
 				`/${root}/${[...block.path, "case", "@case_id"].join("/")}`,
@@ -5003,7 +5220,7 @@ export function readSaveToCaseBlocks(
 											),
 									)
 								: [];
-		const typed = withTargetTypes(
+		proposal = withTargetTypes(
 			retainUntypedSelectedLinks(
 				xform,
 				proposal,
@@ -5012,11 +5229,73 @@ export function readSaveToCaseBlocks(
 			),
 			reachableTypes,
 		);
+		// Compare a fixed assignment with the guard this operation would
+		// generate after resolving the ID. A literal matching the editor
+		// label can override an earlier change or a calculated type.
+		if (proposal.kind === "update" || proposal.kind === "create") {
+			const defaultLiteral =
+				proposal.retypeCondition === undefined &&
+				guardTypeSource(proposal) === undefined
+					? (proposal.retype ?? proposal.caseType)
+					: undefined;
+			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
+				guardsBeside(xform, proposal.block, guards, kind).map((guard) => {
+					const formula = independentGuardType(xform, guard, proposal);
+					return {
+						kind,
+						type:
+							formula === undefined
+								? heldRetypeGuardType(xform, guard)
+								: undefined,
+						formula,
+					};
+				}),
+			);
+			const lastGuard = typeByGuard.at(-1)?.kind;
+			if (lastGuard !== undefined) proposal = { ...proposal, lastGuard };
+			const guardTypeExpressions = typeByGuard.flatMap(({ kind, formula }) =>
+				formula === undefined ? [] : [{ guard: kind, ...formula }],
+			);
+			if (guardTypeExpressions.length > 0)
+				proposal = { ...proposal, guardTypeExpressions };
+			const firstType = typeByGuard[0]?.type;
+			if (
+				firstType !== undefined &&
+				typeByGuard.every(
+					({ type }) =>
+						type?.kind === firstType.kind &&
+						type.caseType === firstType.caseType,
+				)
+			) {
+				if (firstType.kind === "fixed" && firstType.caseType !== defaultLiteral)
+					proposal = { ...proposal, fixedRetypeGuardType: firstType.caseType };
+				else if (
+					firstType.kind === "skipped" &&
+					proposal.retypeCondition !== undefined
+				)
+					proposal = {
+						...proposal,
+						skippedRetypeGuardType: firstType.caseType,
+					};
+			} else if (typeByGuard.length > 1) {
+				const fixedGuardTypes: Partial<Record<GuardKind, string>> = {};
+				const skippedGuardTypes: Partial<Record<GuardKind, string>> = {};
+				for (const { kind, type } of typeByGuard) {
+					if (type?.kind === "skipped") skippedGuardTypes[kind] = type.caseType;
+					if (type?.kind === "fixed" && type.caseType !== defaultLiteral)
+						fixedGuardTypes[kind] = type.caseType;
+				}
+				if (Object.keys(fixedGuardTypes).length > 0)
+					proposal = { ...proposal, fixedGuardTypes };
+				if (Object.keys(skippedGuardTypes).length > 0)
+					proposal = { ...proposal, skippedGuardTypes };
+			}
+		}
 		proposed.push({
 			read:
 				reachableTypes.length === 1 && advancedTarget === undefined
-					? withoutOrderingTypeWrite(xform, typed, guards)
-					: typed,
+					? withoutOrderingTypeWrite(xform, proposal, guards)
+					: proposal,
 		});
 	}
 	for (const candidate of proposed) {
@@ -5096,38 +5375,6 @@ export function readSaveToCaseBlocks(
 		proposed.splice(proposed.indexOf(proposal), 1);
 	}
 
-	const acceptedBlocks = new Set(proposed.map(({ read }) => read.block));
-	const failedBlocks = [...reading.failed];
-	for (const guard of guards) {
-		const block = guardOwners.get(guard);
-		const owner = failedBlocks.find((one) => one.block === block);
-		// A sibling refused whole by the form stage need not be in the
-		// proposal list. Its guard belongs to the same finding.
-		const refusedOwner =
-			owner === undefined ? refusedGuardOwner(xform, guard) : undefined;
-		if (owner !== undefined) reading.failed.push({ ...owner, block: guard });
-		else if (refusedOwner !== undefined)
-			reading.failed.push({
-				block: guard,
-				place: refusedOwner.place,
-				claim: refusedOwner.claim,
-				...(refusedOwner.detail === undefined
-					? {}
-					: { detail: refusedOwner.detail }),
-				...(refusedOwner.at === undefined ? {} : { at: refusedOwner.at }),
-			});
-		else if (
-			!scopeOk(xform, guard) ||
-			block === undefined ||
-			!acceptedBlocks.has(block)
-		)
-			reading.failed.push({
-				block: guard,
-				place: placeOf(guard),
-				claim: SAVE_TO_CASE_CLAIMS.outsideShape,
-			});
-	}
-
 	// The own arm in a block, where the form's own arm stands in no slot: the
 	// Basic own arm, or an Advanced form's load of its own case, that writes.
 	const ownTaken = [
@@ -5170,7 +5417,7 @@ export function readSaveToCaseBlocks(
 						read.segments.join("/") !== "operations/block" ||
 						read.retype !== undefined ||
 						read.retypeExpression !== undefined ||
-						read.guardTypeExpressions !== undefined ||
+						hasIndependentGuardType(read) ||
 						read.ownerCondition !== undefined ||
 						read.renameCondition !== undefined
 					)
@@ -5236,7 +5483,7 @@ export function readSaveToCaseBlocks(
 		firstBlock.rename === undefined &&
 		firstBlock.typeCalculation === undefined &&
 		firstBlock.typeChoice === undefined &&
-		firstBlock.guardTypeExpressions === undefined &&
+		!hasIndependentGuardType(firstBlock) &&
 		// A type change in the block, which the own arm does not hold.
 		firstBlock.retype === undefined &&
 		firstBlock.retypeExpression === undefined &&
@@ -5290,6 +5537,21 @@ export function readSaveToCaseBlocks(
 		const shared = read === sharedCandidate?.read;
 		const own =
 			read === ownCandidate?.read || shared || read === registrationCandidate;
+		if (
+			own &&
+			severalCases &&
+			read.links.some(isIndexLookup) &&
+			guardBeside(xform, read.block, guards, "type")
+		) {
+			// Every selected case receives the one shared update. Its
+			// calculated links cannot carry a separate type guard.
+			reading.failed.push({
+				block: read.block,
+				place: read.place,
+				claim: SAVE_TO_CASE_CLAIMS.outsideShape,
+			});
+			continue;
+		}
 		const action: ProposedBlock["action"] = own ? "own" : read.kind;
 		const sourceScope =
 			authoredCaseGroup(xform, read.block) ?? read.block.repeat;
@@ -5301,16 +5563,15 @@ export function readSaveToCaseBlocks(
 		const key = JSON.stringify([repeatPath, path, action]);
 		const n = counts.get(key) ?? 0;
 		counts.set(key, n + 1);
+		const place = ["save-to-case", repeatPath, path] as const;
+		const operationKey = externalKey.caseOperation(
+			form.xmlns,
+			place,
+			action,
+			n,
+		);
 		const uuid = ctx.accounting.identity(
-			ctx.identities.claim(
-				externalKey.caseOperation(
-					form.xmlns,
-					["save-to-case", repeatPath, path],
-					action,
-					n,
-				),
-				whereText(read.place),
-			),
+			ctx.identities.claim(operationKey, whereText(read.place)),
 			read.place,
 			MUG,
 		);
@@ -5363,12 +5624,64 @@ export function readSaveToCaseBlocks(
 			});
 			continue;
 		}
-		reading.proposals.push({ ...read, writes, uuid, id, action });
+		// An update beside a bare own arm can read as the own arm itself
+		// (updateBesideBareOwnAsOwnArm). The action changes the external key,
+		// but the saved checks still belong to this exact block.
+		const priorUpdate =
+			read === ownCandidate?.read &&
+			read.kind === "update" &&
+			path.at(-1) === bareOwnId &&
+			ctx.input.resolver.knownUuidOf?.(operationKey) === undefined
+				? ctx.input.resolver.knownUuidOf?.(
+						externalKey.caseOperation(form.xmlns, place, "update", n),
+					)
+				: undefined;
+		const guarded = retainMixedIndexLookups(
+			xform,
+			read,
+			guards,
+			ctx.input.held?.guardedIndexLinks.get(priorUpdate ?? uuid),
+		);
+		reading.proposals.push({ ...guarded, writes, uuid, id, action });
 		if (read.block.authoredScopeLength !== undefined) {
 			const node = xform.nodes.get(read.block.path.join("/"));
 			if (node !== undefined) xform.attachCaseChange(node, uuid);
 		}
 	}
+	// A guard is held only with its final proposal. Identifying a shared
+	// update can refuse the block after its individual links have been read.
+	const acceptedBlocks = new Set(reading.proposals.map((one) => one.block));
+	const failedBlocks = [...reading.failed];
+	for (const guard of guards) {
+		const block = guardOwners.get(guard);
+		const owner = failedBlocks.find((one) => one.block === block);
+		// A sibling refused whole by the form stage need not be in the
+		// proposal list. Its guard belongs to the same finding.
+		const refusedOwner =
+			owner === undefined ? refusedGuardOwner(xform, guard) : undefined;
+		if (owner !== undefined) reading.failed.push({ ...owner, block: guard });
+		else if (refusedOwner !== undefined)
+			reading.failed.push({
+				block: guard,
+				place: refusedOwner.place,
+				claim: refusedOwner.claim,
+				...(refusedOwner.detail === undefined
+					? {}
+					: { detail: refusedOwner.detail }),
+				...(refusedOwner.at === undefined ? {} : { at: refusedOwner.at }),
+			});
+		else if (
+			!scopeOk(xform, guard) ||
+			block === undefined ||
+			!acceptedBlocks.has(block)
+		)
+			reading.failed.push({
+				block: guard,
+				place: placeOf(guard),
+				claim: SAVE_TO_CASE_CLAIMS.outsideShape,
+			});
+	}
+
 	// The own close in a block of its own: a close-only block of the own case
 	// in a condition group, its condition the group's, under the root
 	// operations container, or, in a form whose menu selects several cases,
@@ -6636,6 +6949,7 @@ function operationOf(
 			identifier: link.identifier,
 			targetType: link.targetType,
 			relationship: link.relationship,
+			...(link.nativeIndex && { nativeIndex: link.nativeIndex }),
 			...(link.keepTargetId && { keepTargetId: true as const }),
 			target,
 		} as CaseOperationLink);
@@ -6984,6 +7298,29 @@ function caseChangeGroupPositions(xform: ReadXForm) {
 		];
 	});
 	return placements.length ? placements : undefined;
+}
+
+/** The shared update prints a typed selector without a guard whether or
+ *  not a saved link names that lookup. `markIndexLookups` and `sharedOwn`
+ *  return the explicit spelling. Use the same projection as guard allocation
+ *  for this comparison, leaving the saved form and other operations alone. */
+export function sharedLookupsAsRead(doc: BlueprintDoc): BlueprintDoc {
+	const changes: { form: Uuid; index: number; links: CaseOperationLink[] }[] =
+		[];
+	for (const form of Object.values(doc.forms)) {
+		for (const [index, operation] of (form.caseOperations ?? []).entries()) {
+			const read = operationWithSharedLookups(doc, form.uuid, operation);
+			if (read !== operation && read.links)
+				changes.push({ form: form.uuid, index, links: read.links });
+		}
+	}
+	if (changes.length === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const { form, index, links } of changes) {
+			const operation = draft.forms[form]?.caseOperations?.[index];
+			if (operation) operation.links = links as typeof operation.links;
+		}
+	});
 }
 
 /**
@@ -8332,6 +8669,7 @@ export function updateBesideBareOwnAsOwnArm(doc: BlueprintDoc): BlueprintDoc {
 				const placement = placements.get(one.uuid)?.placement;
 				if (
 					placement?.kind !== "save-to-case" ||
+					hasIndependentGuardType(placement) ||
 					placement.repeat !== undefined ||
 					placement.path.join("/") !== `nova_operations/${one.id}`
 				)
