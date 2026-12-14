@@ -25,8 +25,8 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Check authoritative destinations, source clocks and registration updates
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{basicActions.hqShapes,catalog}.test.ts lib/commcare/validator/rules/__tests__/fieldKindMatchesPropertyType.test.ts lib/preview/engine/__tests__/{answerCast,datetimeStartingValue}.test.ts
+      - name: Compare linked and direct updates during readback
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/catalog.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the old writer against the new controls
@@ -35,6 +35,6 @@ jobs:
           git restore --source=688a55ce76ac0d12c7be6a1e2d896df141cf7215 --worktree -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{basicActions.hqShapes,catalog}.test.ts lib/commcare/validator/rules/__tests__/fieldKindMatchesPropertyType.test.ts lib/preview/engine/__tests__/{answerCast,datetimeStartingValue}.test.ts -t "Basic follow-up answer writers|matches the published catalog for a linked household result|keeps implicit" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/catalog.test.ts -t "matches the published catalog for a linked household result" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-320 | head -85
           grep -q ' FAIL ' "$RUNNER_TEMP/controls"

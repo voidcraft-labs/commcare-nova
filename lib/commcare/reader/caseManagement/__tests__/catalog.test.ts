@@ -1103,17 +1103,16 @@ it.each(["household first", "patient first", "linked checkbox"] as const)(
 					name: "result",
 					label: proseText("Result"),
 				});
-			draft.forms[enrol].caseOperations?.unshift({
-				uuid: testUuid("household-result"),
-				id: "household",
-				action: "own",
-				writes: [
-					{
-						property: "result",
-						value: answer(enrol, order !== "linked checkbox"),
-					},
-				],
-			});
+			const own = draft.forms[enrol].caseOperations?.find(
+				({ action }) => action === "own",
+			);
+			if (!own) throw new Error("Expected a household update");
+			own.writes = [
+				{
+					property: "result",
+					value: answer(enrol, order !== "linked checkbox"),
+				},
+			];
 			draft.forms[check].caseOperations?.[0].writes?.push({
 				property: "result",
 				via: [{ identifier: "parent", throughCaseType: "household" }],

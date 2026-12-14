@@ -634,10 +634,14 @@ def test_opening_clock_projects_its_day_but_text_keeps_the_supplied_offset(core_
         formBase64=base64.b64encode(form).decode(),
         expressions=[
             "string(/data/update/last_modified)", "string(/data/update/case_id)",
-            "format-date(/data/clock, '%Y-%m-%d %H:%M')", "format-date(/data/copied, '%Y-%m-%d %H:%M')",
+            # expandDateSafe calls toDate on a nodeset, rounding the date to
+            # midnight. coalesce unpacks the held Date before that check.
+            "format-date(/data/clock, '%Y-%m-%d %H:%M')",
+            "format-date(coalesce(/data/clock, ''), '%Y-%m-%d %H:%M')",
+            "format-date(coalesce(/data/copied, ''), '%Y-%m-%d %H:%M')",
         ],
     )
-    assert [value["value"] for value in result["values"]] == [clock[:10], stamp, clock, clock]
+    assert [value["value"] for value in result["values"]] == [clock[:10], stamp, clock[:10] + " 00:00", clock, clock]
 
 
 @pytest.mark.parametrize("first, expected", [(True, "2"), (False, "")])

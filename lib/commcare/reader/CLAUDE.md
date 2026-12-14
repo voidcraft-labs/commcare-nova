@@ -1230,6 +1230,11 @@ A change that holds one removes its line.
   share its conversion to a calendar day. An existing text declaration can
   require that conversion even without another writer.
   Individual answer bindings and wire writes stay with their forms.
+  The reader and `catalogAsRead` add linked writers after collecting
+  direct writers. A resolved link contributes its answer type and any
+  inline choices when a direct writer also reaches that property, in
+  either menu order. A linked write alone adds no property unless the
+  saved day needs a declaration.
   A block that can create several case types and save text beside a declared number keeps the
   declaration even when another block saves a number there. The existing refusals for changes
   across unlike declarations still apply. Marked saves to `date_opened`, `last_modified`,

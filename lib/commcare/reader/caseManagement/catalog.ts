@@ -2343,6 +2343,7 @@ export function catalogAsRead(
 	const replacements = replacementTypes(doc);
 	const caseTypes: Catalog = [];
 	const directTargetTypes = directTargetTypesOf(doc);
+	const known = knownCaseTypesOf(doc, directTargetTypes);
 	const links: ReadLink[] = [];
 	const writes: {
 		caseType: string;
@@ -2439,42 +2440,41 @@ export function catalogAsRead(
 						value.kind === "term" && value.term.kind === "field"
 							? doc.fields[value.term.uuid]
 							: undefined;
-					let targets = destinations;
-					let collection = writes;
-					let day = false;
-					if (write.via !== undefined) {
-						const reached = resolveRelationDestination(
-							{ kind: "ancestor", via: write.via },
-							caseType,
-							doc.caseTypes ?? [],
-						);
-						if (!reached.ok) continue;
-						targets = [reached.caseType];
-						collection = linkedWrites;
-						day =
-							caseWriteCalendarDayRead(doc, value) !== undefined ||
-							((field?.kind === "datetime" ||
-								(field?.kind === "hidden" &&
-									field.answerType === "datetime")) &&
-								!write.untypedAnswer &&
-								doc.caseTypes
-									?.find(({ name }) => name === reached.caseType)
-									?.properties.find(({ name }) => name === write.property)
-									?.data_type === "date");
+					const writer = {
+						property: write.property,
+						kind: field?.kind ?? "expression",
+						...(field !== undefined &&
+							isSelect(field.kind) && {
+								options: inlineOptions(
+									field as unknown as Readonly<Record<string, unknown>>,
+								),
+							}),
+					};
+					if (write.via === undefined) {
+						for (const type of destinations)
+							writes.push({ ...writer, caseType: type });
+						continue;
 					}
-					for (const type of targets)
-						collection.push({
-							caseType: type,
-							property: write.property,
-							...(day && { day: true }),
-							kind: field?.kind ?? "expression",
-							...(field !== undefined &&
-								isSelect(field.kind) && {
-									options: inlineOptions(
-										field as unknown as Readonly<Record<string, unknown>>,
-									),
-								}),
-						});
+					const reached = resolveRelationDestination(
+						{ kind: "ancestor", via: write.via },
+						caseType,
+						doc.caseTypes ?? [],
+					);
+					if (!reached.ok) continue;
+					const clock =
+						field?.kind === "datetime" ||
+						(field?.kind === "hidden" && field.answerType === "datetime");
+					const day =
+						caseWriteCalendarDayRead(doc, value) !== undefined ||
+						(clock &&
+							!write.untypedAnswer &&
+							known.declaredTypeOf(reached.caseType, write.property) ===
+								"date");
+					linkedWrites.push({
+						...writer,
+						caseType: reached.caseType,
+						...(day && { day: true }),
+					});
 				}
 				const owners =
 					initial !== undefined &&
@@ -2515,12 +2515,7 @@ export function catalogAsRead(
 		}
 	}
 	appendLinkedWriters(caseTypes, writes, linkedWrites);
-	noteParents(
-		caseTypes,
-		links,
-		selections,
-		knownCaseTypesOf(doc, directTargetTypes),
-	);
+	noteParents(caseTypes, links, selections, known);
 	const effectiveTypes = effectiveCaseTypes(doc);
 	const subcases = subcaseLinks(doc, effectiveTypes);
 	expressionReads(doc.fields, reads, effectiveTypes);
