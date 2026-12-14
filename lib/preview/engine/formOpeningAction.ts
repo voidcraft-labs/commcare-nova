@@ -41,7 +41,6 @@ import {
 } from "@/lib/domain";
 import {
 	formCaseSelections,
-	menuEmittedAdvanced,
 	menuEntriesAreAdvanced,
 	ownFormChoice,
 } from "@/lib/domain/advancedEntryDatums";
@@ -1238,15 +1237,20 @@ async function readOpening(
 			prior.primaryCaseIds;
 		const parentChoices: Readonly<Record<string, readonly string[]>> =
 			args.parentChoices ?? prior.parentChoices ?? {};
+		const implicit = entrySelectionSettings(owner) === undefined;
+		const advancedEntry = menuEntriesAreAdvanced(doc, args.module);
+		const shortcutList =
+			implicit && advancedEntry
+				? doc.modules[args.module]?.formsFromMenu?.menuUuid
+				: undefined;
 		const selectingMenu =
 			args.recordSelection?.sourceModule ??
 			prior.recordSelection?.sourceModule ??
 			args.firstMenuSupplier ??
 			prior.firstMenuSupplier ??
+			shortcutList ??
 			args.module;
 		const chain = previewCaseSelectionPath(doc, selectingMenu).slice(0, -1);
-		const advancedEntry = menuEmittedAdvanced(doc, args.module);
-		const implicit = entrySelectionSettings(owner) === undefined;
 		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
 		// An inline query still checks its bound ID, but never offers a
 		// local picker just because the form needs a signed opening.
@@ -1379,7 +1383,15 @@ async function readOpening(
 				: undefined;
 			// A form whose datum opens its single match automatically walks its
 			// menu's choices here instead; each one is checked as it is reached.
-			const walks = bound.length === 0 && entryWalksChoices(doc, args.form);
+			// A rejected common choice on a shortcut restarts the original
+			// picker with no ID. Its next answer still passes the list check.
+			const walks =
+				bound.length === 0 &&
+				(entryWalksChoices(doc, args.form) ||
+					(!keepsResult &&
+						shortcutList &&
+						args.carried?.length === 0 &&
+						sharedMenuChoice(doc, args.form, args.module)?.implicit));
 			if (
 				sealedRecords &&
 				!args.recordSelection?.endpoint &&
@@ -1708,7 +1720,8 @@ async function readOpening(
 				expected !== undefined &&
 				expected !== choice.caseId &&
 				(keepsResult ||
-					sharedMenuChoice(doc, args.form)?.selection !== choice.selection)
+					sharedMenuChoice(doc, args.form, args.module)?.selection !==
+						choice.selection)
 			)
 				return reopen;
 			let automaticCarry =

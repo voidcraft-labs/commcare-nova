@@ -1833,7 +1833,15 @@ function readsCaseCondition(
 	formUuid: Uuid,
 	readers: ReferenceIndex["in"][string],
 ): boolean {
-	if (ownRecordValue(readers, formUuid)?.case_operation_condition) return true;
+	// A link can survive a later change of type. Both a separate type
+	// assignment and a registration's own open can test the same choice.
+	const form = ownRecordValue(readers, formUuid);
+	if (
+		form?.case_operation_condition ||
+		form?.case_operation_retype_condition ||
+		form?.form_open_condition
+	)
+		return true;
 	for (const [uuid, slots] of Object.entries(readers)) {
 		if (!slots.relevant) continue;
 		const group = ownRecordValue(doc.fields, uuid);

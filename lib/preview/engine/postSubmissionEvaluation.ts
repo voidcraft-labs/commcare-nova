@@ -240,6 +240,7 @@ export async function evaluatePostSubmissionSnapshot(
 						platform: context.device.platform,
 						doc,
 						formUuid: args.formUuid,
+						routeModuleUuid,
 						submittedCaseIds: ids,
 						submittedRows: args.result.caseDatabasePatch?.rows,
 						openingRows: args.openingRows,

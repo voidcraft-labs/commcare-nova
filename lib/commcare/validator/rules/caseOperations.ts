@@ -310,28 +310,60 @@ export function sharedEntryWriteFindings(
 	const shared = entry.shadowOf;
 	const parent = shared && doc.forms[shared.form];
 	if (!parent || parent.shadowOf) return [];
-	const choices = caseEntryTypes(doc, parent.uuid, entry.uuid);
-	const changed = orderedCaseOperations(parent).flatMap((op) => {
+	return entryWriteFindings(doc, parent, entry, () =>
+		operationRuleContext(
+			doc,
+			entry,
+			doc.modules[menuUuid],
+			parent.uuid,
+			menuUuid,
+			lookupTables,
+		),
+	);
+}
+
+/** An Advanced action uses the opening ID directly. The same target in
+ * Save to Case can have a type filter. Use the actual plan even before
+ * publish has recorded a placement in the document. */
+function placedOperations(
+	operations: readonly CaseOperation[],
+	placements: ReturnType<typeof planPlacements>["placements"],
+): CaseOperation[] {
+	return operations.map((op) => {
+		const placement = placements.get(op.uuid)?.placement;
+		return placement && placement !== op.placement ? { ...op, placement } : op;
+	});
+}
+
+/** On either the original form or a shared entry an automatic choice
+ * checks that the ID exists. Its label cannot protect a worker record
+ * or prevent another case from becoming one. Only direct targets take
+ * the chosen ID without a further case type check. */
+function entryWriteFindings(
+	doc: BlueprintDoc,
+	parent: Form,
+	entry: Form,
+	context: () => OperationRuleContext,
+	operations = placedOperations(
+		orderedCaseOperations(parent),
+		planPlacements(doc, parent.uuid).placements,
+	),
+): ValidationError[] {
+	const choices = caseEntryTypes(doc, parent.uuid, entry.uuid, operations);
+	const changed = operations.flatMap((op) => {
 		const declared = operationCaseType(doc, parent.uuid, op);
-		const label = entryOperationCaseType(doc, entry.uuid, op);
 		const types = new Set<string>();
-		if (label !== undefined && label !== declared) types.add(label);
-		// A calculated choice checks that the ID exists. Its label can't
-		// protect a worker record or prevent another case from becoming one.
+		if (entry.shadowOf) {
+			const label = entryOperationCaseType(doc, entry.uuid, op);
+			if (label !== undefined && label !== declared) types.add(label);
+		}
 		for (const type of choices.get(op.uuid) ?? [])
 			if ((type === USERCASE_CASE_TYPE) !== (declared === USERCASE_CASE_TYPE))
 				types.add(type);
 		return types.size ? [{ op, declared, types }] : [];
 	});
 	if (!changed.length) return [];
-	const ctx = operationRuleContext(
-		doc,
-		entry,
-		doc.modules[menuUuid],
-		parent.uuid,
-		menuUuid,
-		lookupTables,
-	);
+	const ctx = context();
 	const errors: ValidationError[] = [];
 	for (const { op, declared, types } of changed) {
 		const worker = types.has(USERCASE_CASE_TYPE);
@@ -339,7 +371,6 @@ export function sharedEntryWriteFindings(
 			const placements = planPlacements(doc, parent.uuid).placements;
 			const block = placements.get(op.uuid);
 			if (block?.placement.kind === "save-to-case" && !block.sharesWith) {
-				const operations = orderedCaseOperations(parent);
 				const target = op.target;
 				const { implicitType, guardCaseType } = generatedCaseTypes(
 					op,
@@ -367,8 +398,8 @@ export function sharedEntryWriteFindings(
 							op,
 							"CASE_OPERATION_TARGET_INVALID",
 							worker
-								? `“${entry.name}” would change the worker record’s case type. You can choose a list with the original form’s case type.`
-								: `“${entry.name}” would turn the selected case into a worker record. You can choose a list with the original form’s case type.`,
+								? `“${entry.name}” would change the worker record’s case type. You can choose a case with the type this change expects.`
+								: `“${entry.name}” would turn the selected case into a worker record. You can choose a worker record for this change.`,
 						),
 					);
 			}
@@ -568,19 +599,16 @@ export function validateCaseOperations(
 	const seenIds = new Set<string>();
 	const priorCreates = new Map<Uuid, CaseOperation>();
 	errors.push(...ownCaseIndependenceFindings(ctx, operations));
-	errors.push(...workerRecordFindings(ctx, operations));
+	const placed = placedOperations(operations, placements);
+	errors.push(...workerRecordFindings(ctx, placed));
+	errors.push(...entryWriteFindings(doc, form, form, () => ctx, placed));
 	const targetOrder = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
 		operations,
 		placements,
 	);
-	const writeTargets = savedWriteTargets(
-		ctx,
-		operations,
-		placements,
-		targetOrder,
-	);
+	const writeTargets = savedWriteTargets(ctx, placed, placements, targetOrder);
 	for (const violation of targetOrder.violations) {
 		const operation = operations.find(
 			(candidate) => candidate.uuid === violation.operationUuid,
@@ -2863,10 +2891,10 @@ function savedWriteTargets(
 ): ReadonlyMap<Uuid, ReadonlySet<string>> {
 	if (!savedWriteTypesDependOnLayout(ctx.doc, ctx.formUuid, operations))
 		return order.directTargetTypes;
+	// A plain answer can use a Case Management load before or after
+	// publish. It writes the same carried ID as a Save to Case block.
 	const saved = operations.filter(
-		(op) =>
-			op.writes?.length &&
-			placements.get(op.uuid)?.placement.kind === "save-to-case",
+		(op) => op.writes?.length && placements.has(op.uuid),
 	);
 	if (!saved.length) return order.directTargetTypes;
 	const targets = new Map<Uuid, ReadonlySet<string>>(order.directTargetTypes);
@@ -2877,6 +2905,7 @@ function savedWriteTargets(
 			ctx.module.caseType,
 			order,
 			entry,
+			operations,
 		);
 		for (const operation of saved) {
 			const incoming = effects.get(operation.uuid)?.incoming;
@@ -3001,19 +3030,20 @@ export function changesHeldAcrossUnlikeDeclarations(
 	}
 	// Even the first change can receive a case that the preceding form
 	// converted before handing its ID to this one.
+	const placements = planPlacements(doc, formUuid).placements;
+	const placed = placedOperations(operations, placements);
 	if (
 		operations.length < 2 &&
-		!savedWriteTypesDependOnLayout(doc, formUuid, operations)
+		!savedWriteTypesDependOnLayout(doc, formUuid, placed)
 	)
 		return found;
-	const placements = planPlacements(doc, formUuid).placements;
 	const order = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
 		operations,
 		placements,
 	);
-	const writeTargets = savedWriteTargets(ctx, operations, placements, order);
+	const writeTargets = savedWriteTargets(ctx, placed, placements, order);
 	// Android can pass a case whose type no block in this form names.
 	// If only this write uses the property there, the export gives the
 	// reader no declaration. Consult the previous one only for that type.
@@ -3193,11 +3223,38 @@ function writesFitCaseTypes(
 	everyTypeDeclares = false,
 ): boolean {
 	return (operation.writes ?? []).every((write) => {
-		if (
-			write.via !== undefined ||
-			(write.value.kind === "term" && write.value.term.kind === "capture-link")
-		)
-			return false;
+		const capture =
+			write.value.kind === "term" && write.value.term.kind === "capture-link";
+		if (write.via !== undefined || capture) {
+			// A carried load may save through a connection or save a file
+			// link. Neither is a direct write on a create with a type choice.
+			if (!possibleTypes || everyTypeDeclares) return false;
+			const place = planPlacements(ctx.doc, ctx.formUuid).placements.get(
+				operation.uuid,
+			)?.placement;
+			if (place?.kind !== "basic" && place?.kind !== "advanced") return false;
+			if (write.via !== undefined) {
+				// Check the path from every possible starting case. A typed
+				// path must reach the same destination. A retained untyped
+				// path has no declared destination and keeps its own checks.
+				const problems: ValidationError[] = [];
+				const destinations = new Set<string | undefined>();
+				for (const origin of caseTypes)
+					destinations.add(
+						validateVia(ctx, operation, write, write.via, origin, problems),
+					);
+				return !problems.length && destinations.size === 1;
+			}
+			return [...caseTypes].every((type) => {
+				const property = ctx.caseTypesByName
+					.get(type)
+					?.properties.find((entry) => entry.name === write.property);
+				return (
+					(property?.data_type ?? "text") === "text" &&
+					!property?.options?.length
+				);
+			});
+		}
 		if (Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property))
 			return true;
 		const signature = (caseType: string) => {

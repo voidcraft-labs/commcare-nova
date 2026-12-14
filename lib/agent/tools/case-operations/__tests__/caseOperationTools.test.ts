@@ -7,6 +7,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
+import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
 import { projectAuthoringRead } from "@/lib/agent/authoring/output";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
 import { placementsToHold } from "@/lib/commcare/placementHolds";
@@ -1372,6 +1373,99 @@ describe("this form's own case on the case change tools", () => {
 		);
 		expect(authored).not.toHaveProperty("placements");
 	});
+
+	it.each(["lookup", "direct ID", "legacy shared lookup"] as const)(
+		"renames a saved connection through the tools without losing its %s",
+		async (mode) => {
+			const shared = mode === "legacy shared lookup";
+			const doc = buildDoc({
+				caseTypes: ["patient", "household"].map((name) => ({
+					name,
+					properties: [],
+				})),
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							...(shared && {
+								selection: { kind: "multiple", maximum: 2 } as const,
+							}),
+						},
+						forms: [
+							{
+								name: "Review",
+								type: "followup",
+								fields: [
+									f({
+										uuid: TEXT,
+										kind: "text",
+										id: "household_id",
+										label: "Household ID",
+									}),
+								],
+							},
+						],
+					},
+				],
+			});
+			const moduleUuid = doc.moduleOrder[0];
+			const formUuid = doc.formOrder[moduleUuid][0];
+			const own = doc.forms[formUuid].caseOperations?.[0];
+			if (own?.action !== "own")
+				throw new Error("Expected the patient update.");
+			const link = {
+				identifier: "home",
+				relationship: "child",
+				targetType: "household",
+				target: { kind: "expression", expr: fieldValue },
+			} as const;
+			const saved =
+				mode === "direct ID"
+					? { keepTargetId: true as const }
+					: { nativeIndex: "lookup" as const };
+			// Older multiple-selection forms used a lookup before Nova
+			// recorded that fact on each connection.
+			own.links = [shared ? link : { ...link, ...saved }];
+			if (!shared)
+				own.placement = {
+					kind: "save-to-case",
+					path: ["nova_operations", "patient"],
+					noImplicitUpdate: true,
+				};
+			const h = makeAuthoringHarness({}, expectAdmittedDoc(doc));
+			const address = { moduleUuid, formUuid };
+			const [read] = readOperations(await h.call("getCaseOperations", address));
+			const {
+				uuid: operationUuid,
+				placementKept: _held,
+				readOnly,
+				links,
+				...operation
+			} = read.operation;
+			expect(operationUuid).toBe(own.uuid);
+			expect(readOnly).toMatchObject(
+				mode === "direct ID"
+					? { "links.0.keepTargetId": true }
+					: { "links.0.nativeIndex": "lookup" },
+			);
+			const [home] = z.array(z.record(z.string(), z.unknown())).parse(links);
+			expect(home).toMatchObject({ identifier: "home" });
+			const result = await h.call("updateCaseOperation", {
+				...address,
+				operationUuid,
+				operation: {
+					...operation,
+					links: [{ ...home, identifier: "guardian" }],
+				},
+			});
+			expect(result).toMatchObject({ ok: true, operationUuid });
+			expect(h.currentDoc().forms[formUuid].caseOperations?.[0].links).toEqual([
+				{ ...link, ...saved, identifier: "guardian" },
+			]);
+		},
+	);
 
 	it("reads a change an advanced menu's form keeps in case actions", async () => {
 		// Households as a publish recorded it advanced: its forms' changes are

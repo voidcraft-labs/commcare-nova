@@ -727,6 +727,7 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 											menuCaseSelections,
 											shared?.formUuid ??
 												(continuedWorld && taskContinuation?.previousFormUuid),
+											formModuleUuid,
 										)
 									: [];
 							if (continuedWorld || entryChoices.length > 0) {
@@ -734,6 +735,7 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 									docApi.getState(),
 									form.uuid,
 									menuCaseSelections,
+									formModuleUuid,
 								);
 								if (continuedWorld)
 									setTaskContinuation({

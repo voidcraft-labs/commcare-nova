@@ -2597,6 +2597,7 @@ function ReadyFormScreen({
 								platform: previewDevice.platform,
 								doc,
 								formUuid: sourceFormUuid,
+								routeModuleUuid: sourceModuleUuid,
 								submittedCaseIds: resultCaseIds,
 								submittedRows: caseDatabasePatch.rows,
 								openingRows: submitted.caseDatabase.rows,
@@ -2806,7 +2807,7 @@ function ReadyFormScreen({
 				| { moduleUuid: Uuid; formUuid: Uuid; selectionUuid: Uuid }
 				| undefined;
 			if (rechecks && route.kind === "form") {
-				const shared = sharedMenuChoice(doc, route.formUuid);
+				const shared = sharedMenuChoice(doc, route.formUuid, route.moduleUuid);
 				if (shared?.menu === route.moduleUuid) {
 					// A menu's implicit picker receives its case as the form's
 					// bound ID. A newly created case can need this picker again
@@ -2864,7 +2865,7 @@ function ReadyFormScreen({
 				const checked = await readSharedMenuCase({
 					appId: submitted.appId,
 					doc,
-					moduleUuid,
+					moduleUuid: previousChoice.listModuleUuid ?? moduleUuid,
 					caseId,
 					chosenCaseIds,
 					implicit: previousChoice.kind === "implicit",
@@ -2893,9 +2894,13 @@ function ReadyFormScreen({
 					return;
 				}
 				if (checked.kind === "missing") {
-					if (previousChoice.kind === "implicit") {
+					if (
+						previousChoice.kind === "implicit" &&
+						!previousChoice.listModuleUuid
+					) {
 						// An ordinary case-first menu chooses a record before
-						// the worker reaches any form.
+						// the worker reaches any form. A shortcut using another
+						// menu's picker must reopen it under the original command.
 						retireCompletedTask();
 						announceWrite();
 						setPreviewSelectedCase(undefined);
@@ -3086,7 +3091,8 @@ function ReadyFormScreen({
 						/* A form that walks its own choices reopens at its next
 						 * list with the choices its preceding frame keeps, as a
 						 * link carries them. */
-						const shared = rechecks && sharedMenuChoice(doc, next.formUuid);
+						const shared =
+							rechecks && sharedMenuChoice(doc, next.formUuid, next.moduleUuid);
 						setPreviewCaseTarget({
 							formUuid: next.formUuid,
 							caseDatabase: refreshedCaseDatabase,

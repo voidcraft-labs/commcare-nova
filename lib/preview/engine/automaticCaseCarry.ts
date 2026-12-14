@@ -49,7 +49,9 @@ import {
 	selectionsAfterRegistrationReturn,
 } from "./caseListRegisterAction";
 import type { DeviceReceiptRange } from "./deviceJournal";
+import { entrySelectionsById } from "./entrySessionData";
 import {
+	type AfterSubmitFrameChoice,
 	builtInFrame,
 	frameChoiceEntry,
 	linkedCaseSources,
@@ -505,20 +507,23 @@ export async function verifiedAutomaticCaseCarry(
 			entryOf(row),
 			rows,
 		);
+		const openingChoices = new Map<Uuid, string>();
 		if (row.openingSelections) {
 			const ordered = entrySelectionDatumSources(doc, ctx, menu, row.form_uuid);
 			const scalar = new Set(
 				rows.filter((item) => item.scalar).map((item) => item.id),
 			);
 			if (ordered.length === row.openingSelections.length)
-				for (const [index, { id }] of ordered.entries()) {
+				for (const [index, { id, selectionUuid }] of ordered.entries()) {
 					const value = row.openingSelections[index];
-					if (value && scalar.has(id)) ids.set(id, { value });
+					if (!value || !scalar.has(id)) continue;
+					ids.set(id, { value });
+					if (selectionUuid) openingChoices.set(selectionUuid, value);
 				}
 		}
 		const primary = primaryDatum(doc, menu, row.form_uuid, ctx);
 		if (primary && row.primaryId) ids.set(primary.id, { value: row.primaryId });
-		return { ids, allocated, primary };
+		return { ids, allocated, primary, openingChoices };
 	};
 	const replayable =
 		(sessionDatums: SubmittedIds, saved: SubmittedIds) =>
@@ -691,6 +696,7 @@ export async function verifiedAutomaticCaseCarry(
 		const { destination, retainedSelections } = projectPreviousTask(
 			doc,
 			source.uuid,
+			menu,
 		);
 		if (
 			destination.kind === "record-selection" &&
@@ -705,7 +711,7 @@ export async function verifiedAutomaticCaseCarry(
 		)
 			return restart;
 	}
-	const { primary, ids, allocated } = supplied(receipt, menu);
+	const { primary, ids, allocated, openingChoices } = supplied(receipt, menu);
 	if (receipt.registrationHost && previousMenu && implicit)
 		return registeredMenuCase(
 			doc,
@@ -743,19 +749,40 @@ export async function verifiedAutomaticCaseCarry(
 			)
 		);
 	};
-	if (!source.formLinks?.length) {
-		const destination = effectivePostSubmit(doc, source.uuid);
-		const retained = destination && menuCarry(destination);
-		if (retained) return retained;
-		if (!primaryId || registration || previousMenu?.firstMenuSupplier) return;
+	const previousCarry = (
+		fallback?: Extract<AfterSubmitFrameChoice, { kind: "otherwise" }>,
+	) => {
+		if (
+			receipt.previousChoicesDigest ||
+			receipt.registrationHost ||
+			previousMenu?.firstMenuSupplier ||
+			menu !== audience.module
+		)
+			return;
+		// A registration's newly created case cannot supply its menu
+		// picker. Android can keep the exact choice from the signed walk.
+		const submitted =
+			!registration && primaryId && (!fallback || primary)
+				? primaryId
+				: undefined;
+		const signed = keepsResult && previousMenu ? openingChoices : undefined;
+		if (!submitted && !signed?.size) return;
 		return previousTaskCaseCarry(
 			doc,
 			source.uuid,
 			audience.module,
 			audience.form,
-			primaryId,
+			submitted,
 			previousMenu,
+			fallback,
+			signed,
 		);
+	};
+	if (!source.formLinks?.length) {
+		const destination = effectivePostSubmit(doc, source.uuid);
+		const retained = destination && menuCarry(destination);
+		if (retained) return retained;
+		return previousCarry();
 	}
 	// HQ matches declared case types in physical datum order. A child
 	// can still supply its ID after the submitted blocks change its type.
@@ -794,16 +821,7 @@ export async function verifiedAutomaticCaseCarry(
 			// Only after proving the fallback won can we use the same
 			// saved menu choice as a direct Previous. Earlier pickers
 			// require the exact signed prefix above.
-			if (!primary || !primaryId || receipt.previousChoicesDigest) return;
-			return previousTaskCaseCarry(
-				doc,
-				source.uuid,
-				audience.module,
-				audience.form,
-				primaryId,
-				previousMenu,
-				top,
-			);
+			return previousCarry(top);
 		}
 		const confirmed = top && frameChoiceEntry(top);
 		if (!confirmed) return;
@@ -813,7 +831,10 @@ export async function verifiedAutomaticCaseCarry(
 	// A receipt omits the result of link conditions. A possible link
 	// can restart a shared list before either command. Beyond that list,
 	// even a restart needs an exact form and a matched datum.
-	const shared = !certain && !implicit && sharedMenuChoice(doc, audience.form);
+	const shared =
+		!certain &&
+		!implicit &&
+		sharedMenuChoice(doc, audience.form, audience.module);
 	let target: ResolvedFormLinkTarget | undefined;
 	let sharedRestart: typeof restart;
 	const sources = new Map<string, Set<string>>();
@@ -930,13 +951,19 @@ function primaryDatum(
 		return;
 	const submitted = ownFormChoice(doc, form);
 	if (!registration && submitted?.source.kind !== "choose") return;
+	const routed =
+		!registration && doc.modules[menu]?.formsFromMenu
+			? entrySelectionsById(doc, form, menu)
+			: undefined;
 	return entryDatumIds(doc, ctx, menu, form).find(
 		(row) =>
 			row.scalar &&
 			row.refs.some((ref) =>
 				registration
 					? ref.kind === "new-case"
-					: ref.kind === "form-selection" && ref.selection === submitted?.uuid,
+					: ref.kind === "form-selection" &&
+						(routed?.get(ref.selection)?.uuid ?? ref.selection) ===
+							submitted?.uuid,
 			),
 	);
 }
