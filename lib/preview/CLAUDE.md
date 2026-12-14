@@ -875,6 +875,16 @@ references, check the complete submission, and run the Results query
 against the worker's current access. The extra readings never become
 Search fields, query parameters or answers a form can read. Clear drops
 them. A calculation returning an empty string can still have read the clock.
+When a Web Apps link opens a record, use the worker's day for the
+initial case ID, case type and owner checks, the Search that follows
+and any visibility checks before or after the claim. The initial check
+can send the worker back to the list before the full Search runs.
+On a later edit, a retained device reading belongs to its original
+Search prompt. Renaming that prompt can require a fresh Search.
+Renaming the menu or the form keeps the original answers.
+Check each answer against the keys the prompt still accepts. A removed
+blank checkbox or a range replaced with a single field requires a fresh
+Search. Only an automatic Search can retain the address picker's value.
 An automatic link can bypass the Android list only when this device's
 journal proves which ID supplied the choice. Use the menu from the
 signed opening, or a unique route if the receipt has none. A survey or

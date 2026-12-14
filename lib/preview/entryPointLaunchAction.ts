@@ -97,6 +97,7 @@ import type {
 	ListIconSource,
 } from "./entryPointLaunchTypes";
 import { previewMenuCaseContext } from "./menuProjection";
+import { evaluateInDeviceZone } from "./xpath/coreDays";
 
 const endpointArgumentEdit = z.strictObject({
 	appId: z.string().min(1),
@@ -520,7 +521,11 @@ export async function launchEntryPointAction(input: {
 			selections.some((selection) =>
 				selection.caseIds.some((caseId) => !held.has(caseId)),
 			);
-		let result = prepareEntryPointLaunch({
+		// Web Apps can check menu and form visibility immediately, or
+		// after the claim changes the worker's set of records.
+		const prepare = (input: Parameters<typeof prepareEntryPointLaunch>[0]) =>
+			evaluateInDeviceZone(viewerZone, () => prepareEntryPointLaunch(input));
+		let result = prepare({
 			...launchInput,
 			...((waitForClaim || verifyBrowseDatums) && {
 				waitForClaimBeforeVisibility: true,
@@ -678,6 +683,7 @@ export async function launchEntryPointAction(input: {
 						doc,
 						moduleUuid: fixture.searchModuleUuid,
 						caseListConfig: list,
+						viewerTimeZone: viewerZone,
 						session,
 						sessionData: step.data,
 						caseDatabase: rebuildDatabase,
@@ -712,15 +718,19 @@ export async function launchEntryPointAction(input: {
 						searchRecovery,
 					},
 				});
+				// The link checks this case before rebuilding the full Search.
+				// Both the fixture and its owner clause use the worker's day.
 				const authoredIds =
 					fixture.cardinality === "one"
-						? authoredInlineSearchOwnerIds(supplier, session, {
-								doc,
-								moduleUuid: fixture.searchModuleUuid,
-								lookup,
-								sessionData: step.data,
-								caseDatabase: rebuildDatabase,
-							})
+						? evaluateInDeviceZone(viewerZone, () =>
+								authoredInlineSearchOwnerIds(supplier, session, {
+									doc,
+									moduleUuid: fixture.searchModuleUuid,
+									lookup,
+									sessionData: step.data,
+									caseDatabase: rebuildDatabase,
+								}),
+							)
 						: undefined;
 				const initialFixture = await context.store.readEndpointCaseFixture({
 					appId: args.appId,
@@ -936,7 +946,7 @@ export async function launchEntryPointAction(input: {
 			if (stopped) return stopped;
 		}
 		if (result.kind === "ready" && (waitForClaim || verifyBrowseDatums)) {
-			const visible = prepareEntryPointLaunch({
+			const visible = prepare({
 				...launchInput,
 				database: rebuildDatabase,
 				...(verifyBrowseDatums && { verifyParentInBrowseDatum: true }),
