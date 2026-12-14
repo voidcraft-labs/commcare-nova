@@ -158,6 +158,13 @@ When the question supplying a case ID arrives after its changes, refresh
 the form’s link evidence too. Its position can establish that two changes
 use the same answer in the same row and narrow the types a column follows.
 
+Follow a starting answer or calculation through each Hidden Value that
+can supply a case ID. For a sequence of linked forms, compare the cases
+the waiting forms actually receive. The first form can still offer the
+same set of case types after an edit while changing which one reaches
+the next form. A sibling choice or a change to the first menu can also
+change which case Android keeps after Previous or Back.
+
 Index maintenance compares the affected forms when the menu kind, available types or Search settings change, including when the first Search input or filter appears or the last one disappears. For automatic matches it tracks the source’s choices, changes to their types, and both conditional and otherwise destinations. A source can change a later form’s link even when it writes no link itself. Where several choices have the same type, their allocated tags determine which choices remain available. The index rechecks matches when root question IDs reserve or release a generated name, when saved tags change and when a root menu’s first form supplies a new tag to a child. Changing whether the app runs on Android refreshes all readers of the case relationships.
 
 Atomic option-source and schedule replacements may preserve the same continuously owned child identities across successive mutations in one batch. Duplicate identities within one payload, cross-owner reuse, and reintroducing a child removed earlier in that batch are rejected.

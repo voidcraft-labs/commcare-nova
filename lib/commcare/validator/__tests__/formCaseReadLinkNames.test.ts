@@ -26,7 +26,12 @@
  */
 import { findOne } from "domutils";
 import { describe, expect, it } from "vitest";
-import { addFixtureField, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+} from "@/lib/__tests__/docHelpers";
 import {
 	readBackInput,
 	servedExport,
@@ -95,7 +100,10 @@ import { projectEntryPoint } from "../../entryPointProjection";
 import { expandDoc } from "../../expander";
 import {
 	formLinkProjectionContext,
+	previousFrameChildren,
+	projectAfterSubmit,
 	selectedCaseDatumId,
+	sessionDataRef,
 } from "../../formLinkProjection";
 import { exportedBody, inputFor } from "../../reader/__tests__/novaExport";
 import { readHqApp } from "../../reader/caseManagement/__tests__/heldReading";
@@ -775,6 +783,375 @@ describe("the index a read of the household walks", () => {
 			]);
 		},
 	);
+});
+
+describe("the case Android keeps on Previous", () => {
+	const begin = testUuid("begin");
+	const completion = testUuid("completion");
+	const finish = testUuid("finish");
+	const inspect = testUuid("inspect");
+	const district = {
+		identifier: "district",
+		relationship: "child",
+		targetType: "district",
+	} as const;
+
+	function visits(
+		route: "shared tag" | "different tag" | "retyped" | "home",
+		clinicNote: "text" | "date" = "text",
+	) {
+		const list = () => {
+			const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+			config.columns[0].visibleInDetail = false;
+			return config;
+		};
+		const target = {
+			type: "form",
+			moduleUuid: completion,
+			formUuid: finish,
+		} as const;
+		const doc = buildDoc({
+			caseTypes: [
+				{ name: "visit", properties: [{ name: "note", label: "Note" }] },
+				{
+					name: "clinic",
+					properties: [{ name: "note", label: "Note", data_type: clinicNote }],
+				},
+				{ name: "reviewed", properties: [{ name: "note", label: "Note" }] },
+				{ name: "district", properties: [] },
+			],
+			modules: [
+				{
+					name: "Start",
+					caseType: "visit",
+					caseListConfig: { ...list(), additionalCaseTypes: ["clinic"] },
+					forms: [
+						{
+							uuid: begin,
+							name: "Begin",
+							type: "followup",
+							fields: [{ kind: "text", id: "opening" }],
+							formLinks: [{ target }],
+						},
+					],
+				},
+				{
+					uuid: completion,
+					name: "Completion",
+					caseType: "visit",
+					caseListConfig: list(),
+					forms: [
+						{
+							uuid: finish,
+							name: "Finish",
+							type: "followup",
+							postSubmit: route === "home" ? "app_home" : "previous",
+							fields: [{ uuid: U("outcome"), kind: "text", id: "outcome" }],
+						},
+						{
+							uuid: inspect,
+							name: "Inspect",
+							type: "followup",
+							postSubmit: "firstMenu",
+							fields: [{ uuid: U("note"), kind: "text", id: "note" }],
+						},
+					],
+				},
+			],
+		});
+		doc.appSettings.runsOnlyOn = "android";
+		doc.modules[completion].autoSelectSingle = true;
+		// Each form owns a different selection. Only the physical tag can
+		// put the same case before both commands on the Completion menu.
+		for (const uuid of [finish, inspect]) {
+			const other = uuid === inspect && route === "different tag";
+			doc.forms[uuid].caseSelections = [
+				{
+					uuid: testUuid(`${uuid}-visit`),
+					name: "Visit",
+					tag: other ? "other" : "visit",
+					caseType: "visit",
+					source: { kind: "choose", module: completion },
+				},
+			];
+		}
+		if (route === "retyped")
+			doc.forms[finish].caseOperations?.push({
+				uuid: OP("review"),
+				id: "review",
+				action: "update",
+				caseType: "visit",
+				target: { kind: "session" },
+				retype: "reviewed",
+			});
+		// The answer supplies the update. The lookup generates no type guard.
+		doc.forms[inspect].caseOperations = [
+			{
+				uuid: OP("inspect"),
+				id: "inspect",
+				action: "own",
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "inspect"],
+				},
+				writes: [{ property: "note", value: read("note") }],
+				links: [
+					{
+						...district,
+						target: { kind: "expression", expr: term(literal("district-1")) },
+						nativeIndex: "lookup",
+					},
+				],
+			},
+		];
+		return doc;
+	}
+
+	function expectDateConflict(doc: BlueprintDoc, formUuid: Uuid, id: string) {
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toMatchObject([
+			{
+				code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+				location: { formUuid, field: OP(id) },
+				details: { reason: "type-change" },
+			},
+		]);
+	}
+
+	it.each([
+		["shared tag", "clinic"],
+		["different tag", undefined],
+		["home", undefined],
+		["retyped", "reviewed"],
+	] as const)(
+		"checks Inspect's note and district after Finish (%s)",
+		(route, extra) => {
+			const doc = visits(route);
+			expect(codes(doc)).toEqual([]);
+			const ctx = formLinkProjectionContext(doc);
+			const linked = projectAfterSubmit(doc, ctx, begin)?.links[0].children;
+			expect(linked).toContainEqual({
+				type: "datum",
+				id: "case_id_visit",
+				value: sessionDataRef("case_id"),
+			});
+			if (route !== "home")
+				expect(previousFrameChildren(doc, ctx, completion, finish)).toEqual([
+					{ type: "command", id: "m1" },
+					route === "different tag"
+						? { type: "command", id: "m1-f0" }
+						: {
+								type: "datum",
+								id: "case_id_visit",
+								value: sessionDataRef("case_id_visit"),
+							},
+				]);
+			for (const catalog of [
+				appCaseRelationCatalog(doc),
+				new CaseRelationCatalog(catalogAsRead(doc)),
+			]) {
+				expect(catalog.edges("visit", "district")).toEqual([district]);
+				for (const type of ["clinic", "reviewed"])
+					expect(catalog.edges(type, "district")).toEqual(
+						type === extra ? [district] : [],
+					);
+			}
+
+			const changed = visits(route, "date");
+			if (extra === "clinic") expectDateConflict(changed, inspect, "inspect");
+			else expect(codes(changed)).toEqual([]);
+		},
+	);
+
+	it("checks the clinic's Date property when Inspect saves only its Text answer", () => {
+		const changed = visits("shared tag", "date");
+		delete changed.forms[inspect].caseOperations?.[0].links;
+		expectDateConflict(changed, inspect, "inspect");
+	});
+
+	it.each(["a parent survey", "a calculated load before Inspect's visit"])(
+		"reopens Finish's picker when %s breaks the shared prefix",
+		(reason) => {
+			const doc = visits("shared tag", "date");
+			const [start] = doc.moduleOrder;
+			const nested = reason === "a parent survey";
+			if (nested) {
+				// Previous compares Completion's forms with Start's forms too.
+				doc.modules[completion].parentModuleUuid = start;
+				const survey = testUuid("survey");
+				doc.forms[survey] = {
+					uuid: survey,
+					name: "Survey",
+					id: "survey",
+					type: "survey",
+				};
+				doc.formOrder[start].unshift(survey);
+				addFixtureField(doc, survey, {
+					uuid: U("memo"),
+					id: "memo",
+					kind: "text",
+					label: proseText("Memo"),
+				});
+			} else {
+				doc.forms[inspect].caseSelections?.unshift({
+					uuid: testUuid("district-choice"),
+					name: "District",
+					tag: "district",
+					caseType: "district",
+					source: { kind: "expression", value: term(literal("district-1")) },
+				});
+			}
+			expect(codes(doc)).toEqual([]);
+			const ctx = formLinkProjectionContext(doc);
+			for (const form of [finish, inspect])
+				expect(selectedCaseDatumId(doc, ctx, completion, form)).toBe(
+					"case_id_visit",
+				);
+			expect(previousFrameChildren(doc, ctx, completion, finish)).toEqual([
+				...(nested ? [{ type: "command", id: "m0" }] : []),
+				{ type: "command", id: "m1" },
+				{ type: "command", id: "m1-f0" },
+			]);
+			const graph = appCaseRelationCatalog(doc);
+			expect(graph.edges("visit", "district")).toEqual([district]);
+			expect(graph.edges("clinic", "district")).toEqual([]);
+		},
+	);
+
+	function firstMenuVisits(route: "Previous" | "Back", note: "text" | "date") {
+		const doc = visits("home", note);
+		// Begin opens a clinic on Home. Inspect stays inside a separate
+		// visit menu. Both request the same scalar on their Basic lists.
+		const start = doc.modules[doc.moduleOrder[0]];
+		start.caseType = "clinic";
+		start.formsInMenuAbove = true;
+		delete start.caseListConfig?.additionalCaseTypes;
+		delete doc.modules[completion].autoSelectSingle;
+		for (const uuid of [finish, inspect]) delete doc.forms[uuid].caseSelections;
+		if (route === "Previous") {
+			delete doc.forms[begin].formLinks;
+			doc.forms[begin].postSubmit = "previous";
+		} else {
+			// No form returns to Previous. Back out of the linked form
+			// and the clinic selected before its command is still on Home.
+			doc.forms[begin].formLinks = [
+				{ uuid: testUuid("again"), target: { type: "this-form" } },
+			];
+		}
+		return doc;
+	}
+
+	it.each(["Previous", "Back"] as const)(
+		"checks a clinic retained on Home by %s when Inspect opens in another menu",
+		(route) => {
+			const doc = firstMenuVisits(route, "text");
+			expect(codes(doc)).toEqual([]);
+			const ctx = formLinkProjectionContext(doc);
+			const frame =
+				route === "Previous"
+					? previousFrameChildren(doc, ctx, doc.moduleOrder[0], begin)
+					: projectAfterSubmit(doc, ctx, begin)?.links[0].children;
+			expect(frame).toEqual([
+				{ type: "datum", id: "case_id", value: sessionDataRef("case_id") },
+				...(route === "Back" ? [{ type: "command", id: "m0-f0" }] : []),
+			]);
+			expect(selectedCaseDatumId(doc, ctx, completion, inspect)).toBe(
+				"case_id",
+			);
+			for (const catalog of [
+				appCaseRelationCatalog(doc),
+				new CaseRelationCatalog(catalogAsRead(doc)),
+			]) {
+				expect(catalog.edges("visit", "district")).toEqual([district]);
+				expect(catalog.edges("clinic", "district")).toEqual([district]);
+			}
+			expectDateConflict(firstMenuVisits(route, "date"), inspect, "inspect");
+			const web = firstMenuVisits(route, "date");
+			web.appSettings.runsOnlyOn = "web-apps";
+			expect(codes(web)).toEqual([]);
+			expect(appCaseRelationCatalog(web).edges("clinic", "district")).toEqual(
+				[],
+			);
+		},
+	);
+
+	it("keeps a conversion on Back from a linked form, before submitting that form", () => {
+		const doc = firstMenuVisits("Back", "text");
+		doc.forms[begin].caseOperations?.push({
+			uuid: OP("convert"),
+			id: "convert",
+			action: "update",
+			caseType: "clinic",
+			target: { kind: "session" },
+			retype: "reviewed",
+		});
+		expect(codes(doc)).toEqual([]);
+		expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual([
+			district,
+		]);
+		delete doc.forms[begin].formLinks;
+		doc.forms[begin].postSubmit = "app_home";
+		expect(codes(doc)).toEqual([]);
+		expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual(
+			[],
+		);
+	});
+
+	it("checks a saved type guard on a plain menu with Previous and no form links", () => {
+		const doc = visits("home");
+		delete doc.forms[begin].formLinks;
+		delete doc.modules[doc.moduleOrder[0]].caseListConfig?.additionalCaseTypes;
+		delete doc.modules[completion].autoSelectSingle;
+		for (const uuid of [finish, inspect]) delete doc.forms[uuid].caseSelections;
+		doc.forms[finish].postSubmit = "previous";
+		doc.forms[finish].caseOperations?.push({
+			uuid: OP("review"),
+			id: "review",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "session" },
+			rename: term(literal("Reviewed")),
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "review"],
+				fixedRetypeGuardType: "reviewed",
+			},
+		});
+		expect(codes(doc)).toEqual([]);
+		expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual([
+			district,
+		]);
+	});
+
+	it("checks Finish's first write when Previous can reopen Finish after its own type change", () => {
+		for (const destination of ["app_home", "previous"] as const) {
+			const doc = visits("retyped");
+			const form = doc.forms[finish];
+			form.postSubmit = destination;
+			for (const type of doc.caseTypes ?? [])
+				if (type.name === "visit" || type.name === "reviewed")
+					type.properties.push({
+						name: "outcome",
+						label: proseText("Outcome"),
+						data_type: type.name === "visit" ? "text" : "date",
+					});
+			// The first visit reaches this write before the conversion. Only
+			// returning to Finish with that ID can save it on a reviewed case.
+			form.caseOperations?.splice(1, 0, {
+				uuid: OP("record"),
+				id: "record",
+				action: "update",
+				caseType: "visit",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "record"],
+				},
+				writes: [{ property: "outcome", value: read("outcome") }],
+			});
+			if (destination === "previous") expectDateConflict(doc, finish, "record");
+			else expect(codes(doc)).toEqual([]);
+		}
+	});
 });
 
 describe("a saved case ID beside another connection", () => {

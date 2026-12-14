@@ -58,6 +58,7 @@ import {
 	casePropertyTargetKey,
 	caseTypeTargetKey,
 	entityTargetKey,
+	type Form,
 	hiddenSearchInputDef,
 	locationTargetKey,
 	type ProseTemplate,
@@ -1597,6 +1598,9 @@ describe("incremental maintenance", () => {
 
 	function sharedVisit(conditions?: "text" | "choice" | "constant") {
 		const { doc, parent, household, member, check } = linkedVillageColumn();
+		// Compare conditions on one submission. Returning to the form
+		// with Previous lets the worker give a different answer next time.
+		parent.postSubmit = "app_home";
 		parent.caseSelections = [household, member];
 		const fieldUuid = uuidByFieldId(doc, "member_note");
 		const answer = formField(fieldUuid);
@@ -1685,6 +1689,7 @@ describe("incremental maintenance", () => {
 				id: "other_entry",
 				type: "followup",
 				name: "Other entry",
+				postSubmit: "app_home",
 				shadowOf: {
 					form: parent.uuid,
 					selections: [
@@ -2095,7 +2100,7 @@ describe("incremental maintenance", () => {
 	});
 
 	function passingMember(entry: "ordinary" | "shared") {
-		const { doc, own, member } = memberUpdate("link");
+		const { doc, own, member, check } = memberUpdate("link");
 		doc.appSettings.runsOnlyOn = "android";
 		// The destination saves only the link and keeps the incoming type.
 		delete own.writes;
@@ -2182,7 +2187,7 @@ describe("incremental maintenance", () => {
 			id: "convert",
 			operationUuid,
 		});
-		return { doc, source, group, optional, own };
+		return { doc, source, group, optional, own, check };
 	}
 
 	function guardedObservation(villageType: "date" | "int") {
@@ -2226,8 +2231,274 @@ describe("incremental maintenance", () => {
 		}
 		// Finish choosing the link and declarations before building the
 		// index. Its module walk caches expression facts by doc identity.
-		return { doc, source, own, change };
+		return { doc, source, optional, own, change };
 	}
+
+	function addMemberVisit(doc: BlueprintDoc, menu: Uuid, name: string) {
+		const id = name.toLowerCase();
+		const uuid = testUuid(id);
+		const form: Form = {
+			uuid,
+			id,
+			name,
+			type: "followup",
+			caseOperations: [
+				{ uuid: testUuid(`${id}-own`), id: "member", action: "own" },
+			],
+		};
+		doc.forms[uuid] = form;
+		doc.formOrder[menu].push(uuid);
+		addFixtureField(doc, uuid, {
+			kind: "text",
+			uuid: testUuid(`${id}-note`),
+			id: `${id}_note`,
+			label: proseText("Note"),
+		});
+		return form;
+	}
+
+	// Review already offers members and villages. The explicit assignment
+	// queues Finish only for a member ID. Review can change that member to
+	// a village while the range of types Review submits stays the same.
+	function queueMember(doc: BlueprintDoc) {
+		const start = addMemberVisit(doc, chosen.households, "Start");
+		const review = doc.forms[chosen.householdForm];
+		const finish = doc.forms[chosen.memberForm];
+		const convert = review.caseOperations?.find((op) => op.id === "convert");
+		const link = review.formLinks?.[0];
+		if (convert?.action !== "update" || !link)
+			throw new Error("Expected the member type change and destination.");
+		convert.retype = "village";
+		delete review.formLinks;
+		review.postSubmit = "app_home";
+		delete finish.caseSelections;
+		finish.postSubmit = "app_home";
+		link.datums = [
+			{
+				name: { kind: "selected-case", module: chosen.members },
+				xpath: chosenCase(chosen.households),
+			},
+		];
+		const first = testUuid("review");
+		start.formLinks = [
+			{
+				uuid: first,
+				target: {
+					type: "form",
+					moduleUuid: chosen.households,
+					formUuid: review.uuid,
+				},
+			},
+			link,
+		];
+		return { start: start.uuid, first, last: link.uuid };
+	}
+
+	it("refreshes a linked column when a form changes a case already queued on Android", () => {
+		const { doc, optional, check } = passingMember("ordinary");
+		const { start, first, last } = queueMember(doc);
+		doc.refIndex = buildReferenceIndex(doc);
+		check(doc, false);
+		const hidden = edit(doc, {
+			kind: "updateField",
+			uuid: optional,
+			targetKind: "group",
+			patch: { relevant: { kind: "match-none" } },
+		});
+		check(hidden, true);
+		check(
+			edit(doc, {
+				kind: "moveFormLink",
+				formUuid: start,
+				uuid: last,
+				after: null,
+			}),
+			true,
+		);
+		check(
+			edit(doc, {
+				kind: "updateFormLink",
+				formUuid: start,
+				uuid: first,
+				patch: { condition: { kind: "match-none" } },
+			}),
+			true,
+		);
+		check(
+			edit(doc, {
+				kind: "setAppSettings",
+				settings: { runsOnlyOn: "web-apps" },
+			}),
+			true,
+		);
+	});
+
+	it("refreshes a linked column when a nested form changes a case already queued on Android", () => {
+		const { doc, optional, check } = passingMember("ordinary");
+		const { start } = queueMember(doc);
+		const link = doc.forms[start].formLinks?.[0];
+		if (!link) throw new Error("Expected the link to Review.");
+		const middle = addMemberVisit(doc, chosen.households, "Middle");
+		middle.formLinks = [{ ...link, uuid: testUuid("to-review") }];
+		link.target = {
+			type: "form",
+			moduleUuid: chosen.households,
+			formUuid: middle.uuid,
+		};
+		doc.refIndex = buildReferenceIndex(doc);
+		check(doc, false);
+		check(
+			edit(doc, {
+				kind: "updateField",
+				uuid: optional,
+				targetKind: "group",
+				patch: { relevant: { kind: "match-none" } },
+			}),
+			true,
+		);
+	});
+
+	it("rechecks a queued answer when an intervening group can change the case type", () => {
+		const { doc, source, optional, change, own } = guardedObservation("date");
+		delete own.links;
+		const { start } = queueMember(doc);
+		const group = doc.fields[optional];
+		if (group.kind !== "group") throw new Error("Expected the optional group.");
+		group.relevant = { kind: "match-none" };
+		doc.refIndex = buildReferenceIndex(doc);
+		assertAdmittedDoc(doc);
+		const next = edit(doc, change);
+		expect(incrementalValidationScope(doc, [change], next)?.formUuids).toEqual(
+			new Set([start, source.uuid, chosen.memberForm]),
+		);
+		const full = mutationCommitVerdict(
+			doc,
+			[change],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(full.ok ? [] : full.findings).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+				location: expect.objectContaining({ formUuid: chosen.memberForm }),
+				details: expect.objectContaining({ reason: "type-change" }),
+			}),
+		);
+		expect(
+			mutationCommitVerdictWithPrevalidation(
+				doc,
+				[change],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			),
+		).toEqual(full);
+	});
+
+	it("refreshes a linked column when Back keeps a different case from Home on Android", () => {
+		const { doc, parent, own, check } = memberUpdate("link");
+		doc.appSettings.runsOnlyOn = "android";
+		delete parent.caseSelections;
+		delete own.writes;
+		own.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", "save_guardian"],
+			noImplicitUpdate: true,
+		};
+		for (const form of Object.values(doc.forms)) form.postSubmit = "app_home";
+		// Members saves the link. The first choice at Home can supply its
+		// ID after Back even though Members still has a separate screen.
+		doc.moduleOrder = [chosen.households, chosen.villages, chosen.members];
+		doc.modules[chosen.villages].formsInMenuAbove = true;
+		doc.refIndex = buildReferenceIndex(doc);
+		check(doc, false);
+		const changed = edit(doc, {
+			kind: "updateModule",
+			uuid: chosen.households,
+			patch: { formsInMenuAbove: true },
+		});
+		check(changed, true);
+		const reordered = edit(changed, {
+			kind: "moveModule",
+			uuid: chosen.households,
+			parentModuleUuid: null,
+			after: chosen.villages,
+		});
+		check(reordered, false);
+		// An Advanced load in the other menu breaks the shared first choice.
+		check(
+			edit(reordered, {
+				kind: "updateModule",
+				uuid: chosen.households,
+				patch: { autoSelectSingle: true },
+			}),
+			true,
+		);
+		check(
+			edit(doc, {
+				kind: "setAppSettings",
+				settings: { runsOnlyOn: "web-apps" },
+			}),
+			true,
+		);
+	});
+
+	it("refreshes a linked column when Previous can keep a choice across sibling forms", () => {
+		const { doc, source, check } = passingMember("ordinary");
+		const finish = doc.forms[chosen.memberForm];
+		const choice = finish.caseSelections?.[0];
+		const link = source.formLinks?.[0];
+		if (!choice || !link)
+			throw new Error("Expected the member choice and link.");
+		finish.postSubmit = "app_home";
+		const review = addMemberVisit(doc, chosen.members, "Review");
+		link.target = {
+			type: "form",
+			moduleUuid: chosen.members,
+			formUuid: review.uuid,
+		};
+		review.postSubmit = "previous";
+		review.caseSelections = [{ ...choice, uuid: testUuid("review-member") }];
+		doc.refIndex = buildReferenceIndex(doc);
+		check(doc, false);
+		check(
+			edit(doc, {
+				kind: "updateForm",
+				uuid: review.uuid,
+				patch: { postSubmit: "app_home" },
+			}),
+			true,
+		);
+
+		// A third entry that never writes an index or follows a link can
+		// still change whether the menu and Review share a first choice.
+		const compare = testUuid("compare");
+		const second = testUuid("second-member");
+		const aligned = edit(doc, {
+			kind: "addForm",
+			moduleUuid: chosen.members,
+			form: {
+				uuid: compare,
+				id: "compare",
+				name: "Compare",
+				type: "followup",
+				postSubmit: "app_home",
+				caseSelections: [
+					{ ...choice, uuid: testUuid("first-member") },
+					{ ...choice, uuid: second, name: "Second", tag: "second" },
+				],
+				caseOperations: [
+					{ uuid: testUuid("compare-own"), id: "member", action: "own" },
+				],
+			},
+		});
+		check(aligned, false);
+		const apart = edit(aligned, {
+			kind: "updateForm",
+			uuid: compare,
+			patch: {},
+			entryChange: { operation: "move-choice", uuid: second, after: null },
+		});
+		check(apart, true);
+		check(edit(apart, { kind: "removeForm", uuid: compare }), false);
+	});
 
 	it.each([
 		"column",
@@ -2359,6 +2630,113 @@ describe("incremental maintenance", () => {
 			path: ["nova_operations", "finish_episode"],
 		};
 		checkReviewedNote(doc, finish, false);
+	});
+
+	it("refreshes the linked column when Hidden Values pass a new child's ID to a type change", () => {
+		const { doc, start, finish } = allocatedChildDoc(testUuid("hidden-child"));
+		doc.appSettings.runsOnlyOn = "android";
+		const review = doc.forms[start].caseOperations?.find(
+			(op) => op.id === "review",
+		);
+		const save = doc.forms[finish].caseOperations?.find(
+			(op) => op.action === "own",
+		);
+		if (
+			review?.action !== "create" ||
+			review.target.kind !== "new" ||
+			!review.target.expr ||
+			!save
+		)
+			throw new Error("Expected a supplied episode ID and a saved note.");
+		const original = {
+			uuid: testUuid("original-id"),
+			kind: "hidden" as const,
+			id: "original_id",
+			calculate: review.target.expr,
+		};
+		const copy = testUuid("copied-id");
+		addFixtureField(doc, start, original);
+		addFixtureField(doc, start, {
+			uuid: copy,
+			kind: "hidden",
+			id: "copied_id",
+			calculate: term(formField(original.uuid)),
+		});
+		// The create captures the ID on open. The later update can use
+		// the Hidden Values after their calculations have run.
+		delete review.retype;
+		doc.forms[start].caseOperations?.push({
+			uuid: testUuid("convert-child"),
+			id: "convert",
+			action: "update",
+			caseType: "episode",
+			target: { kind: "expression", expr: term(formField(copy)) },
+			retype: "reviewed",
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "convert"],
+				keepTargetId: true,
+			},
+		});
+		save.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", "finish_episode"],
+		};
+		save.links = [
+			{
+				identifier: "prior",
+				relationship: "child",
+				targetType: "episode",
+				target: { kind: "expression", expr: term(literal("prior-id")) },
+				nativeIndex: "lookup",
+			},
+		];
+		const menu = testUuid("reviewed-menu");
+		doc.modules[menu] = {
+			uuid: menu,
+			name: "Reviewed",
+			id: "reviewed",
+			caseType: "reviewed",
+			caseListMenuItem: {},
+			caseListConfig: resolveCaseListConfig({
+				columns: [
+					plainColumn(testUuid("prior-note"), "note", "Prior note", {
+						via: [{ identifier: "prior" }],
+					}),
+				],
+				searchInputs: [],
+			}),
+		};
+		doc.moduleOrder.push(menu);
+		doc.formOrder[menu] = [];
+		doc.refIndex = buildReferenceIndex(doc);
+		const check = (current: BlueprintDoc, open: boolean) => {
+			// Only a reviewed child with a prior episode narrows the column
+			// to episode notes. An open link can also read reviewed notes.
+			expect(
+				referencingCarrierUuids(
+					current,
+					casePropertyTargetKey("reviewed", "note"),
+				).includes(menu),
+			).toBe(open);
+			expect(current.refIndex).toEqual(buildReferenceIndex(current));
+		};
+		check(doc, false);
+		check(
+			edit(doc, {
+				kind: "updateField",
+				uuid: original.uuid,
+				targetKind: "hidden",
+				patch: { calculate: term(literal("other-id")) },
+			}),
+			true,
+		);
+		const pending = edit(doc, { kind: "removeField", uuid: original.uuid });
+		check(pending, true);
+		check(
+			edit(pending, { kind: "addField", parentUuid: start, field: original }),
+			false,
+		);
 	});
 
 	it.each([
@@ -2988,6 +3366,19 @@ describe("incremental maintenance", () => {
 		const plan = planReferenceIndexMaintenance(empty, add);
 		expect(plan.previousRelationEvidence?.has(parent.uuid)).toBe(false);
 		check(edit(empty, add), true);
+	});
+
+	it("allows another answer when Previous reopens the shared visit on the converted case", () => {
+		const { shared, uuid, check } = sharedVisit("text");
+		check(shared, true);
+		check(
+			edit(shared, {
+				kind: "updateForm",
+				uuid,
+				patch: { postSubmit: "previous" },
+			}),
+			false,
+		);
 	});
 
 	it("rules out a shared ID again when the answer separating two changes arrives", () => {
