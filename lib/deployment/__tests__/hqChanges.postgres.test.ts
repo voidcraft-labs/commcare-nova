@@ -4150,11 +4150,14 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		const imported: Record<string, unknown>[] = [];
 		return withHqPeer(saves, FIXTURE_HOST, async (peer) => {
 			if (!options.stopsBeforeRemoteReads) {
-				if (options.caseSearchReady)
+				for (const flag of [
+					...(options.caseSearchReady ? ["search_claim"] : []),
+					...(options.caseLookupReady ? ["case_list_lookup"] : []),
+				])
 					peer
 						.get(FIXTURE_HOST)
 						.intercept({
-							path: `${PROJECT_SPACES}&feature_flag=search_claim`,
+							path: `${PROJECT_SPACES}&feature_flag=${flag}`,
 							method: "GET",
 						})
 						.reply(200, {
@@ -4171,10 +4174,8 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 						method: "GET",
 					})
 					.reply((request) => {
-						const lookup = `${PROJECT_SPACES}&feature_flag=case_list_lookup`;
 						const objects =
-							request.path === PROJECT_SPACES ||
-							(options.caseLookupReady && request.path === lookup)
+							request.path === PROJECT_SPACES
 								? [{ domain_name: destination.domain, project_name: "Clinic" }]
 								: [];
 						return {
@@ -4271,6 +4272,8 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				confirm,
 				discardRemoteChanges,
 			});
+			if (options.caseLookupReady)
+				expect(outcome.landed, JSON.stringify(outcome.refusal)).toBe(true);
 			const requests = (peer.getCallHistory()?.calls() ?? [])
 				.map(
 					({ method, fullUrl }) =>
