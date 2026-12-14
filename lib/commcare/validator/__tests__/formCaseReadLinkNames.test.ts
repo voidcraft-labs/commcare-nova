@@ -58,6 +58,7 @@ import {
 	appCaseRelationCatalog,
 	carrierCaseRelations,
 } from "@/lib/domain/appCaseRelations";
+import { caseOperationsWithLinkTypes } from "@/lib/domain/caseLinkOwners";
 import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
 import {
@@ -1074,27 +1075,67 @@ describe("the case Android keeps on Previous", () => {
 		},
 	);
 
-	it("keeps a conversion on Back from a linked form, before submitting that form", () => {
-		const doc = firstMenuVisits("Back", "text");
-		doc.forms[begin].caseOperations?.push({
-			uuid: OP("convert"),
-			id: "convert",
-			action: "update",
-			caseType: "clinic",
-			target: { kind: "session" },
-			retype: "reviewed",
-		});
-		expect(codes(doc)).toEqual([]);
-		expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual([
-			district,
-		]);
-		delete doc.forms[begin].formLinks;
-		doc.forms[begin].postSubmit = "app_home";
-		expect(codes(doc)).toEqual([]);
-		expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual(
-			[],
-		);
-	});
+	it.each(["first", "second"] as const)(
+		"keeps a conversion on Back from a linked form before submitting it when Begin is %s on Home",
+		(position) => {
+			const doc = firstMenuVisits("Back", "text");
+			if (position === "second") {
+				// The ordinary picker belongs to the first command. A link
+				// can put the converted ID before a different command.
+				const plain = testUuid("plain-clinic");
+				doc.forms[plain] = {
+					uuid: plain,
+					id: "plain_clinic",
+					name: "Check clinic",
+					type: "followup",
+					postSubmit: "app_home",
+					caseOperations: [{ uuid: OP("plain"), id: "clinic", action: "own" }],
+				};
+				doc.formOrder[doc.moduleOrder[0]].unshift(plain);
+				addFixtureField(doc, plain, {
+					uuid: U("memo"),
+					id: "memo",
+					kind: "text",
+					label: proseText("Memo"),
+				});
+			}
+			doc.forms[begin].caseOperations?.push({
+				uuid: OP("convert"),
+				id: "convert",
+				action: "update",
+				caseType: "clinic",
+				target: { kind: "session" },
+				retype: "reviewed",
+			});
+			expect(codes(doc)).toEqual([]);
+			const ctx = formLinkProjectionContext(doc);
+			expect(projectAfterSubmit(doc, ctx, begin)?.links[0].children).toEqual([
+				{ type: "datum", id: "case_id", value: sessionDataRef("case_id") },
+				{ type: "command", id: position === "first" ? "m0-f0" : "m0-f1" },
+			]);
+			for (const catalog of [
+				appCaseRelationCatalog(doc),
+				new CaseRelationCatalog(catalogAsRead(doc)),
+			]) {
+				for (const type of ["visit", "clinic", "reviewed"])
+					expect(catalog.edges(type, "district")).toEqual([district]);
+			}
+			const note = doc.caseTypes
+				?.find((type) => type.name === "reviewed")
+				?.properties.find((property) => property.name === "note");
+			if (!note) throw new Error("Expected the reviewed case's note.");
+			note.data_type = "date";
+			expectDateConflict(doc, inspect, "inspect");
+
+			// Opening the menu afresh cannot give Inspect the converted ID.
+			delete doc.forms[begin].formLinks;
+			doc.forms[begin].postSubmit = "app_home";
+			expect(codes(doc)).toEqual([]);
+			expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual(
+				[],
+			);
+		},
+	);
 
 	it("checks a saved type guard on a plain menu with Previous and no form links", () => {
 		const doc = visits("home");
@@ -1868,6 +1909,123 @@ describe("a read no one name walks for every member", () => {
 		});
 		expect(codes(assigned)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
 	});
+
+	it.each(["the same form", "another form"] as const)(
+		"counts a member converted from a photo with no home link in %s",
+		(where) => {
+			const changed = members(
+				[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
+				{ update: 2 },
+			);
+			changed.caseTypes = [
+				...(changed.caseTypes ?? []),
+				{ name: "photo", properties: [] },
+			];
+			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+			const [, first, second, guardian] = operations;
+			if (
+				first?.action !== "create" ||
+				!first.links ||
+				second?.action !== "create" ||
+				guardian?.action !== "update"
+			)
+				throw new Error("Expected two creates and a guardian update.");
+			// Existing members can acquire either connection. Neither update
+			// guarantees a home for the member born without one.
+			operations.push({
+				...guardian,
+				uuid: OP("connect_home"),
+				id: "connect_home",
+				target: {
+					kind: "expression" as const,
+					expr: term(literal("existing-member")),
+				},
+				links: structuredClone(first.links),
+			});
+			for (const create of [first, second]) {
+				create.caseType = "photo";
+				create.placement = {
+					kind: "save-to-case",
+					path: ["nova_operations", create.id],
+				};
+				const id = `convert_${create.id}`;
+				const convert: typeof guardian = {
+					uuid: OP(id),
+					id,
+					action: "update",
+					caseType: "photo",
+					target: { kind: "op", opUuid: create.uuid },
+					retype: "member",
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", id],
+					},
+				};
+				if (create === first || where === "the same form") {
+					operations.push(convert);
+					continue;
+				}
+				operations.splice(operations.indexOf(create), 1);
+				const other = U("other_visit");
+				changed.formOrder[HOUSEHOLDS].push(other);
+				changed.forms[other] = {
+					uuid: other,
+					name: "Other visit",
+					id: "other_visit",
+					type: "followup",
+					caseOperations: [
+						{ uuid: OP("other_household"), id: "household", action: "own" },
+						create,
+						convert,
+					],
+				};
+				addFixtureField(changed, other, {
+					uuid: U("other_name"),
+					id: "other_name",
+					kind: "text",
+					label: proseText("Name"),
+				});
+				create.name = read("other_name");
+			}
+
+			const both = structuredClone(changed);
+			const other =
+				where === "the same form" ? HOUSEHOLD_VISIT : U("other_visit");
+			const linked = both.forms[other].caseOperations?.find(
+				(op) => op.uuid === second.uuid,
+			);
+			if (!linked) throw new Error("Expected the second photo.");
+			linked.links = structuredClone(first.links);
+
+			const createdTypes = (app: BlueprintDoc) =>
+				app.formOrder[HOUSEHOLDS].flatMap((form) =>
+					[...caseOperationsWithLinkTypes(app, form, "household")]
+						.filter(({ creating }) => creating)
+						.map(({ operation, types }) => [operation.id, ...types]),
+				);
+			expect(ancestorWalk(changed, "member", "household")).toMatchObject({
+				kind: "several",
+				why: { kind: "no-name" },
+			});
+			expect(createdTypes(changed)).toEqual([
+				["member0", "member"],
+				["member1", "member"],
+			]);
+			expect(codes(withoutHouseholdRead(changed))).toEqual([]);
+			expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+
+			expect(createdTypes(both)).toEqual([
+				["member0", "member"],
+				["member1", "member"],
+			]);
+			expect(ancestorWalk(both, "member", "household")).toMatchObject({
+				kind: "one",
+				identifier: "home",
+			});
+			expect(codes(both)).toEqual([]);
+			expect(memberForm(both).relevant).toBe(printed("home"));
+		},
+	);
 
 	it.each([
 		[true, "household"],

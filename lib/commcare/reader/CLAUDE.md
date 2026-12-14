@@ -1359,8 +1359,15 @@ A change that holds one removes its line.
   save (`proof/editors/test_retained_case_links.py`). The grammar
   refusal is for a nonempty type with invalid characters or length.
   Attach each relationship to the type the record holds after the last
-  saved guard. The first read, `catalogAsRead` and the read of later HQ
+  change to that same ID. This includes a later block that changes the
+  type without writing the index again. Keep the opening type filter on
+  a lookup distinct from the record's final type.
+  The first read, `catalogAsRead` and the read of later HQ
   changes must agree, including when only that guard names the type.
+  Compare a fixed type on a guard with the type Nova would emit after
+  resolving the target. A literal may restore the original editor type
+  after another guard changes it, or override a calculated value.
+  Keep the assignment in both cases.
   Keep ordinary property destinations and writes through a link separate.
   The first catalog supplies provisional links for expression binding.
   While a condition on a group, a case change or a change of type
