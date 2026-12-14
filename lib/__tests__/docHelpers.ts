@@ -904,36 +904,34 @@ export function resolveDocExpressions(doc: BlueprintDoc): BlueprintDoc {
 	}
 	const resolved = new Map<string, Expression>();
 	const resolving = new Set<string>();
-	// The document each slot is parsed against. A form's entry supplies read
-	// the form's after-submit links (which creates a link carries makes the
-	// menu advanced), so a link slot not yet resolved is no text there: its
-	// condition is absent and a datum value reads nothing, as a link being
-	// added is absent from the document it is parsed against. Each resolved
-	// link slot takes its place in a fresh call-local copy, so no answer the
-	// domain memoized per document reads a slot that has since changed.
-	// Fixture callers may deliberately mutate the returned document after
-	// assembly, so nothing is cached on `doc` itself.
+	// Parsing can consult both the entry supplies and the case connections
+	// left by a submission. Neither walk can see a fixture's raw XPath.
+	// Omit a pending condition and use an empty ID for a pending assignment.
+	// Each resolved slot takes its place in a fresh copy so a memoized
+	// answer cannot go stale. Never cache on a mutable fixture.
+	const carriers = new Map<Uuid, ExpressionCarrierRef>();
+	for (const { ref } of pending.values())
+		if (isConnectionSlot(ref)) carriers.set(ref.uuid, ref);
 	const linkSlotsAsResolved = (): BlueprintDoc => {
-		const forms = { ...doc.forms };
-		const snapshot: BlueprintDoc = { ...doc, forms };
-		for (const [formUuid, form] of Object.entries(doc.forms) as [
-			Uuid,
-			Form,
-		][]) {
-			if (form.formLinks === undefined) continue;
-			forms[formUuid] = structuredClone(form);
-			rewriteExpressionSlotValues(
-				snapshot,
-				{ entity: "form", uuid: formUuid },
-				(value, ref) => {
-					if (typeof value !== "string" || !isFormLinkSlot(ref)) return value;
-					const known = resolved.get(expressionSlotKey(ref));
-					if (known !== undefined) return known;
-					return ref.slot === "form_link_condition"
-						? undefined
-						: term(literal(""));
-				},
-			);
+		const snapshot: BlueprintDoc = {
+			...doc,
+			forms: { ...doc.forms },
+			fields: { ...doc.fields },
+		};
+		for (const owner of carriers.values()) {
+			if (owner.entity === "form")
+				snapshot.forms[owner.uuid] = structuredClone(doc.forms[owner.uuid]);
+			else if (owner.entity === "field")
+				snapshot.fields[owner.uuid] = structuredClone(doc.fields[owner.uuid]);
+			rewriteExpressionSlotValues(snapshot, owner, (value, ref) => {
+				if (typeof value !== "string" || !isConnectionSlot(ref)) return value;
+				const known = resolved.get(expressionSlotKey(ref));
+				if (known !== undefined) return known;
+				return ref.slot === "form_link_datum_xpath" ||
+					ref.slot === "case_operation_target_expression"
+					? term(literal(""))
+					: undefined;
+			});
 		}
 		return snapshot;
 	};
@@ -991,7 +989,8 @@ export function resolveDocExpressions(doc: BlueprintDoc): BlueprintDoc {
 	// The link slots first, in document order, each against the links
 	// resolved before it.
 	for (const { ref } of pending.values()) {
-		if (!isFormLinkSlot(ref) || resolved.has(expressionSlotKey(ref))) continue;
+		if (!isConnectionSlot(ref) || resolved.has(expressionSlotKey(ref)))
+			continue;
 		read(ref);
 		parsingDoc = linkSlotsAsResolved();
 		structures = structuresOf(parsingDoc);
@@ -1019,10 +1018,16 @@ export function resolveDocExpressions(doc: BlueprintDoc): BlueprintDoc {
 	return doc;
 }
 
-function isFormLinkSlot(ref: SlotContextRef): ref is ExpressionSlotRef {
+function isConnectionSlot(ref: SlotContextRef): ref is ExpressionSlotRef {
+	if (ref.entity === "field") return ref.slot === "relevant";
 	return (
 		ref.entity === "form" &&
-		(ref.slot === "form_link_condition" || ref.slot === "form_link_datum_xpath")
+		(ref.slot === "form_link_condition" ||
+			ref.slot === "form_link_datum_xpath" ||
+			ref.slot === "form_open_condition" ||
+			ref.slot === "case_operation_condition" ||
+			ref.slot === "case_operation_retype_condition" ||
+			ref.slot === "case_operation_target_expression")
 	);
 }
 

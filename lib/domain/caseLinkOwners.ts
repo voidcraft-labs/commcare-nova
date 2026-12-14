@@ -99,7 +99,7 @@ export function linkTypesDependOnLayout(
 ): boolean {
 	return operations.some(
 		(op) =>
-			op.links?.length &&
+			(op.links?.length || op.action === "create" || op.action === "own") &&
 			(operations.length > 1 ||
 				op.action === "own" ||
 				op.target?.kind === "op" ||
@@ -446,6 +446,7 @@ interface QueuedForm {
 	otherwise: boolean;
 	checked: boolean;
 	optional: boolean;
+	requiredGuards?: readonly string[];
 }
 
 interface Handoff extends Binding {
@@ -485,10 +486,8 @@ function handoffs(
 		const target = dest.type === "form" ? dest.formUuid : entry;
 		let unused = choices;
 		const supplied: Binding[] = [];
-		const earlier =
-			fallback && formLinkMayNotRun(frameDoc(doc), entry, link.link)
-				? queued.filter((frame) => frame !== fallback)
-				: queued.slice();
+		const guarded = guardedLinkDatums(frameDoc(doc), entry, link.link);
+		const checks: string[] = [];
 		for (const choice of frames.choices(target)) {
 			let from: FrameId | undefined;
 			let literal: string | undefined;
@@ -509,6 +508,11 @@ function handoffs(
 						if (match) from = frameId(match);
 					} else from = allocatedId(value, allocations);
 				}
+				if (
+					guarded.includes(assignment) &&
+					(literal !== undefined || from !== undefined)
+				)
+					checks.push(JSON.stringify([choice.caseType, literal, from]));
 			} else {
 				const match = unused.find(
 					(other) => other.caseType === choice.caseType,
@@ -524,20 +528,30 @@ function handoffs(
 				guard: link.datums ? choice.caseType : undefined,
 			};
 			supplied.push(binding);
-			links.push({ ...binding, target, earlier });
 		}
 		const checked = formLinkMayNotRun(frameDoc(doc), entry, link.link);
-		const unconditional =
-			"condition" in link.link && link.link.condition?.kind === "match-all";
+		// Every case check runs at dispatch, before the first destination
+		// can change the case. Reaching this form proves the same check
+		// passed on earlier links, but says nothing about extra conditions.
+		const earlier = queued.flatMap((frame) => {
+			if (frame === fallback && checked) return [];
+			if (frame.requiredGuards?.every((key) => checks.includes(key)))
+				return [{ ...frame, optional: false }];
+			return [frame];
+		});
+		for (const binding of supplied) links.push({ ...binding, target, earlier });
+		const condition =
+			"condition" in link.link ? link.link.condition : undefined;
+		const conditional =
+			condition !== undefined && condition.kind !== "match-all";
 		const frame = {
 			target,
 			bindings: supplied,
 			otherwise: link.otherwise,
 			checked,
-			optional:
-				checked &&
-				(!unconditional ||
-					guardedLinkDatums(frameDoc(doc), entry, link.link).length > 0),
+			optional: conditional || guarded.length > 0,
+			requiredGuards:
+				!conditional && checks.length === guarded.length ? checks : undefined,
 		};
 		queued.push(frame);
 		if (link.otherwise) fallback = frame;
@@ -1358,7 +1372,6 @@ function openingChoices(
 		);
 	}
 	const lookups = new Map<Uuid, Origins>();
-	const lookupKeys = new Map<CaseOperation, string>();
 	const lookupIds = new Map<Uuid, SelectionId>();
 	const supplied = new Map<Uuid, SelectionId>();
 	const created = new Map<SelectionId, CaseOperation>();
@@ -1430,28 +1443,21 @@ function openingChoices(
 					),
 				);
 			} else {
-				const from = calculation.open ? null : calculation.ids;
-				lookups.set(op.uuid, from);
-				if (from?.size === 1) lookupIds.set(op.uuid, [...from][0]);
-				else {
-					const key = address(op.target.expr, op.forEach?.repeat);
-					if (key) lookupKeys.set(op, key.identity);
-				}
+				// The filter reads the opening snapshot. The ID still
+				// follows later changes. Intern a stable key just as for a
+				// direct write and track a calculation's possible aliases.
+				lookups.set(op.uuid, calculation.open ? null : calculation.ids);
+				lookupIds.set(
+					op.uuid,
+					bind(
+						`selection:${op.uuid}`,
+						calculation,
+						op.target,
+						op.forEach?.repeat,
+					),
+				);
 			}
 		}
-	}
-	// A lookup can precede the first direct use of its ID. Its guard can
-	// change the type even when its own update has no type assignment.
-	// Keep filtered lookups separate from the unfiltered entry choices.
-	for (const [op, key] of lookupKeys) {
-		// Two typed lookups may be the only uses of this stable address.
-		// They still share one ID, filtered against the opening snapshot.
-		const id =
-			directIds.get(key) ??
-			(op.target?.kind === "expression"
-				? bind(`selection:${op.uuid}`, null, op.target, op.forEach?.repeat)
-				: undefined);
-		if (id) lookupIds.set(op.uuid, id);
 	}
 	const choice = (op: CaseOperation) =>
 		op.target?.kind === "op"
@@ -2158,9 +2164,11 @@ function linkedCaseTypes(
 	const representative = new Map<Uuid, Id>();
 	const held = new Map<Id, CaseOperation[]>();
 	const snapshots = new Map<Id, string>();
-	const observedIds = new Set(
-		operations.filter((op) => op.links?.length).map(address),
-	);
+	// Count every create under its final type. To walk an ancestor by
+	// one name, that name must also cover cases born without a link.
+	const affectsLinks = (op: CaseOperation) =>
+		op.links?.length || op.action === "create" || op.uuid === own;
+	const observedIds = new Set(operations.filter(affectsLinks).map(address));
 	for (const op of operations) {
 		const target = address(op);
 		if (carry || target === undefined) continue;
@@ -2169,7 +2177,7 @@ function linkedCaseTypes(
 		const direct = opening.targets.get(op.uuid);
 		if (!observedIds.has(target) && !(direct && carriedIds?.has(direct)))
 			continue;
-		if (!effects && !op.links?.length) continue;
+		if (!effects && !affectsLinks(op)) continue;
 		const groups = consumers.get(target) ?? new Map<string, Id>();
 		// A typed lookup and a direct write can use the same ID and
 		// condition. Only the lookup requires its type at form opening.
@@ -2183,7 +2191,7 @@ function linkedCaseTypes(
 		groups.set(key, first);
 		consumers.set(target, groups);
 		representative.set(op.uuid, first);
-		if (!effects && op.links?.length) {
+		if (!effects) {
 			const writers = held.get(first) ?? [];
 			writers.push(op);
 			held.set(first, writers);
@@ -2203,6 +2211,14 @@ function linkedCaseTypes(
 	// Root answers are fixed across repeat rows. A row-local answer can
 	// change between one use of the selected ID and the next.
 	let answers: ReturnType<typeof scalarTextFields> | undefined;
+	const disjoint = (when: Expression, first: Id) => {
+		answers ??= scalarTextFields(doc, fieldsOutsideRepeats(doc, formUuid));
+		return disjointCaseOperationConditions(
+			when,
+			(carry ? undefined : conditional.get(first)) ?? { kind: "match-all" },
+			answers,
+		);
+	};
 	const canReach = (operation: CaseOperation, first: Id) => {
 		const required = snapshots.get(first);
 		if (required) {
@@ -2214,14 +2230,7 @@ function linkedCaseTypes(
 		const when = conditional.get(operation.uuid);
 		if (!when || when.kind === "match-all") return true;
 		if (when.kind === "match-none") return false;
-		answers ??= scalarTextFields(doc, fieldsOutsideRepeats(doc, formUuid));
-		return !disjointCaseOperationConditions(
-			when,
-			(carry ? undefined : producers.get(first)?.condition) ?? {
-				kind: "match-all",
-			},
-			answers,
-		);
+		return !disjoint(when, first);
 	};
 	const flow: DirectCaseTypes = new Map();
 	// A type change later in the submission preserves a case's indexes.
@@ -2406,7 +2415,37 @@ function linkedCaseTypes(
 				protectedKey && operation.action === "update"
 					? { ...operation, retypeCondition: { kind: "match-none" as const } }
 					: undefined;
-			const outcome = (before: ReadonlySet<string>) => {
+			const outcome = (before: ReadonlySet<string>, first: Id) => {
+				// A type assignment can have a separate condition even
+				// when the containing change always runs. Read that condition
+				// under the same facts as the connection being followed.
+				if (
+					!protectedKey &&
+					!pendingRetype &&
+					!carry &&
+					(operation.action === "update" || operation.action === "create") &&
+					operation.retypeCondition &&
+					operation.retypeCondition.kind !== "match-all" &&
+					operation.retypeCondition.kind !== "match-none"
+				) {
+					const condition = operation.retypeCondition;
+					const key = byAnswer(
+						condition,
+						operation.forEach?.repeat,
+						freshRow(operation),
+					);
+					const forced =
+						key !== undefined && prerequisites.get(first)?.has(key);
+					if (forced || disjoint(condition, first))
+						return caseOperationLinkTypes(
+							{
+								...operation,
+								retypeCondition: { kind: forced ? "match-all" : "match-none" },
+							},
+							operation.action === "create" ? operation.caseType : before,
+							sessionGuardBlocks,
+						);
+				}
 				if (created) return created;
 				if (fixed !== undefined) return new Set([fixed]);
 				return skipped
@@ -2430,7 +2469,7 @@ function linkedCaseTypes(
 					advance(first, (before) =>
 						possibleChange(
 							before,
-							outcome(before),
+							outcome(before, first),
 							operation.uuid,
 							origins,
 							(prior) => maySkip(first, prior),
@@ -2439,7 +2478,7 @@ function linkedCaseTypes(
 			for (const first of groups?.values() ?? []) {
 				const before = current.get(first);
 				if (!before) continue;
-				const after = outcome(includeAliases(before));
+				const after = outcome(includeAliases(before), first);
 				if (ownGroup === first)
 					observed.set(
 						operation.uuid,
@@ -2449,7 +2488,7 @@ function linkedCaseTypes(
 				// or condition the later link does not require.
 				advance(first, (prior) => {
 					const changed =
-						prior === before ? after : outcome(includeAliases(prior));
+						prior === before ? after : outcome(includeAliases(prior), first);
 					return maySkip(first) ? joinCaseTypes(prior, changed) : changed;
 				});
 				if (ownGroup === first) retain(current, operation, after);

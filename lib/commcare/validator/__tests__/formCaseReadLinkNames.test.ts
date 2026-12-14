@@ -1909,6 +1909,90 @@ describe("a read no one name walks for every member", () => {
 		expect(codes(assigned)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
 	});
 
+	it.each(["the same form", "another form"] as const)(
+		"counts a member converted from a photo with no home link in %s",
+		(where) => {
+			const changed = members(
+				[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
+				{ update: 2 },
+			);
+			changed.caseTypes = [
+				...(changed.caseTypes ?? []),
+				{ name: "photo", properties: [] },
+			];
+			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+			const [, first, second, guardian] = operations;
+			if (
+				first?.action !== "create" ||
+				!first.links ||
+				second?.action !== "create" ||
+				guardian?.action !== "update"
+			)
+				throw new Error("Expected two creates and a guardian update.");
+			// Existing members can acquire either connection. Neither update
+			// guarantees a home for the member born without one.
+			operations.push({
+				...guardian,
+				uuid: OP("connect_home"),
+				id: "connect_home",
+				target: { kind: "expression", expr: term(literal("existing-member")) },
+				links: structuredClone(first.links),
+			});
+			for (const create of [first, second]) {
+				create.caseType = "photo";
+				create.placement = {
+					kind: "save-to-case",
+					path: ["nova_operations", create.id],
+				};
+				const id = `convert_${create.id}`;
+				const convert = {
+					uuid: OP(id),
+					id,
+					action: "update",
+					caseType: "photo",
+					target: { kind: "op", opUuid: create.uuid },
+					retype: "member",
+				} as const;
+				if (create === first || where === "the same form") {
+					operations.push(convert);
+					continue;
+				}
+				operations.splice(operations.indexOf(create), 1);
+				const other = U("other_visit");
+				changed.formOrder[HOUSEHOLDS].push(other);
+				changed.forms[other] = {
+					uuid: other,
+					name: "Other visit",
+					id: "other_visit",
+					type: "followup",
+					caseOperations: [
+						{ uuid: OP("other_household"), id: "household", action: "own" },
+						create,
+						convert,
+					],
+				};
+				addFixtureField(changed, other, {
+					uuid: U("other_name"),
+					id: "other_name",
+					kind: "text",
+					label: proseText("Name"),
+				});
+				create.name = read("other_name");
+			}
+
+			expect(ancestorWalk(changed, "member", "household")).toMatchObject({
+				kind: "several",
+				why: { kind: "no-name" },
+			});
+			expect(codes(withoutHouseholdRead(changed))).toEqual([]);
+			expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+
+			second.links = structuredClone(first.links);
+			expect(codes(changed)).toEqual([]);
+			expect(memberForm(changed).relevant).toBe(printed("home"));
+		},
+	);
+
 	it.each([
 		[true, "household"],
 		[true, ""],

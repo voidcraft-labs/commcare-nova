@@ -13,6 +13,8 @@ import {
 	appCaseRelationCatalog,
 	caseRelationsForReadBack,
 } from "../appCaseRelations";
+import { directLinkEffects } from "../caseLinkOwners";
+import { analyzeCaseOperationTargetOrder } from "../caseTargetOrder";
 import {
 	concat,
 	eq,
@@ -28,7 +30,12 @@ import {
 	type FormSelectionSource,
 	implicitFormSelectionId,
 } from "../formEntryCases";
-import type { CaseOperation, FormLink, TargetedCaseOperation } from "../forms";
+import {
+	type CaseOperation,
+	type FormLink,
+	orderedCaseOperations,
+	type TargetedCaseOperation,
+} from "../forms";
 import { proseText } from "../prose";
 import type { Uuid } from "../uuid";
 import { chosen, chosenCaseDoc } from "./chosenCaseFixture";
@@ -553,6 +560,8 @@ it.each([
 it.each([
 	["direct", "runs"],
 	["direct", "is skipped"],
+	["direct", "checks visit-1"],
+	["direct", "checks visit-2"],
 	["nested", "runs"],
 	["nested", "is skipped"],
 ] as const)(
@@ -570,7 +579,8 @@ it.each([
 			...(nested ? [plain.menu] : []),
 		);
 		const { doc, start, review, finish } = queue;
-		const skipped = archiveStep === "is skipped";
+		const canConfirm =
+			archiveStep === "is skipped" || archiveStep === "checks visit-2";
 		doc.caseTypes?.push(
 			{
 				name: "archived",
@@ -582,13 +592,13 @@ it.each([
 					{
 						name: "note",
 						label: proseText("Note"),
-						data_type: skipped ? "text" : "date",
+						data_type: canConfirm ? "text" : "date",
 					},
 				],
 			},
 		);
-		// Both links carry the same visit. After Archive changes it again,
-		// Confirm's typed lookup cannot find that visit as reviewed.
+		// If Archive changes the waiting visit again, Confirm's typed
+		// lookup cannot find that visit as reviewed.
 		const archival = doc.forms[archive.formUuid];
 		archival.postSubmit = "app_home";
 		archival.caseOperations?.push({
@@ -599,7 +609,17 @@ it.each([
 			target: { kind: "session" },
 			retype: "archived",
 		});
-		if (skipped) archive.link.condition = { kind: "match-none" };
+		if (archiveStep === "is skipped")
+			archive.link.condition = { kind: "match-none" };
+		if (archiveStep === "checks visit-1" || archiveStep === "checks visit-2") {
+			// Both checks run when Start queues the forms. If Finish can
+			// receive visit-1, the same guard on Archive passed too.
+			chooseVisit(finish, "visit-1");
+			chooseVisit(
+				archive,
+				archiveStep === "checks visit-1" ? "visit-1" : "visit-2",
+			);
+		}
 		unboundSurvey(doc, confirm).caseOperations = [
 			reviewById("visit-1", "reviewed", "final"),
 		];
@@ -608,7 +628,7 @@ it.each([
 			start.formLinks = [plain.link, finish.link];
 			doc.forms[plain.formUuid].formLinks = steps;
 		} else start.formLinks = [...steps, finish.link];
-		checkWaitingVisit(queue, skipped, "final");
+		checkWaitingVisit(queue, canConfirm, "final");
 	},
 );
 
@@ -910,6 +930,21 @@ it("carries the selected case after a final calculated change with no direct upd
 	expect(edges()).toEqual([]);
 });
 
+function typesBefore(
+	doc: ReturnType<typeof linkedVisits>["doc"],
+	{ formUuid, moduleUuid }: ReturnType<typeof visitMenu>,
+	operation: CaseOperation,
+) {
+	const operations = orderedCaseOperations(doc.forms[formUuid]);
+	const order = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
+	return directLinkEffects(
+		doc,
+		formUuid,
+		doc.modules[moduleUuid].caseType,
+		order,
+	).get(operation.uuid)?.incoming;
+}
+
 it("keeps both outcomes when independent choices can name the same case", () => {
 	const { doc, first, next, last } = linkedVisits();
 	const source = doc.forms[next.formUuid];
@@ -966,16 +1001,22 @@ it("keeps both outcomes when independent choices can name the same case", () => 
 			},
 		],
 	};
-	const check = (here: boolean, later: boolean) => {
+	const check = (reviewedAtWrite: boolean, reviewedAtEnd: boolean) => {
+		expect(typesBefore(doc, next, connect)?.has("reviewed")).toBe(
+			reviewedAtWrite,
+		);
 		const graph = appCaseRelationCatalog(doc);
 		expect(graph.edges("visit", "direct")).toEqual([direct]);
-		expect(graph.edges("reviewed", "direct")).toEqual(here ? [direct] : []);
+		expect(graph.edges("reviewed", "direct")).toEqual(
+			reviewedAtEnd ? [direct] : [],
+		);
 		expect(graph.edges("reviewed", "referral")).toEqual(
-			later ? [referral] : [],
+			reviewedAtEnd ? [referral] : [],
 		);
 	};
 	source.caseOperations = [convert, connect];
 	check(true, true);
+	// When the choices coincide the later conversion takes the link with it.
 	source.caseOperations = [connect, convert];
 	check(false, true);
 	repeatReviews(doc, next.formUuid);
@@ -1179,20 +1220,29 @@ it.each(["row", "outer", "shared"] as const)(
 		};
 		// The link between the blocks can see a previously reviewed
 		// visit only if this row can create a different clinic.
-		expect(owners("direct")).toEqual(
-			kind === "shared" ? ["visit", "clinic"] : ["visit", "clinic", "reviewed"],
+		expect(typesBefore(doc, next, connect)).toEqual(
+			new Set(
+				kind === "shared"
+					? ["visit", "clinic"]
+					: ["visit", "clinic", "reviewed"],
+			),
 		);
+		// When this row created the selected case, the mandatory review
+		// changes its type again without removing its link.
+		expect(owners("direct")).toEqual(["visit", "reviewed"]);
 		expect(owners("referral")).toEqual(["visit", "reviewed"]);
 
 		// Skipping the review alone leaves a clinic. Skipping the
 		// create skips its dependent review in the same row as well.
 		const when = eq(formField(rowKey), literal("review"));
 		review.retypeCondition = when;
+		expect(owners("direct")).toEqual(["visit", "clinic", "reviewed"]);
 		expect(owners("referral")).toEqual(["visit", "clinic", "reviewed"]);
 		delete review.retypeCondition;
 		create.condition = when;
 		if (review.placement?.kind === "save-to-case")
 			review.placement.path = ["nova_operations", "if_retry", "review"];
+		expect(owners("direct")).toEqual(["visit", "reviewed"]);
 		expect(owners("referral")).toEqual(["visit", "reviewed"]);
 	},
 );
@@ -1252,6 +1302,69 @@ it("filters typed changes by their opening type through a chain of updates", () 
 	review.condition = { kind: "match-none" };
 	expect(owners()).toEqual(["visit", "clinic"]);
 });
+
+it.each(["calculated", "literal", "answer"] as const)(
+	"keeps a typed lookup’s referral when the selected visit changes type (%s ID)",
+	(kind) => {
+		const { doc, last } = linkedVisits();
+		const form = doc.forms[last.formUuid];
+		form.postSubmit = "app_home";
+		const suffix = testUuid("suffix");
+		addFixtureField(doc, last.formUuid, {
+			uuid: suffix,
+			id: "suffix",
+			kind: "text",
+			label: proseText("Visit suffix"),
+		});
+		const answer = term(formField(suffix));
+		const expr = {
+			calculated: concat(term(literal("visit-")), answer),
+			literal: term(literal("visit-1")),
+			answer,
+		}[kind];
+		const connect: CaseOperation = {
+			uuid: testUuid("connect-lookup"),
+			id: "connect",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "expression", expr },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "connect"],
+				noImplicitUpdate: true,
+			},
+			links: form.caseOperations?.[0].links,
+		};
+		const convert: CaseOperation = {
+			uuid: testUuid("review-selected"),
+			id: "review",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "session" },
+			retype: "reviewed",
+		};
+		const owners = () => {
+			const graph = appCaseRelationCatalog(doc);
+			return ["visit", "clinic", "reviewed", "village"].filter(
+				(type) => graph.edges(type, "referral").length,
+			);
+		};
+		form.caseOperations = [connect, convert];
+		// The lookup must find a visit. Only a match with the selected ID
+		// carries this referral into the reviewed case type.
+		expect(typesBefore(doc, last, connect)).toEqual(new Set(["visit"]));
+		expect(owners()).toEqual(["visit", "reviewed"]);
+		convert.condition = { kind: "match-none" };
+		expect(owners()).toEqual(["visit"]);
+		if (kind === "literal") {
+			delete convert.condition;
+			convert.target = { kind: "expression", expr: term(literal("visit-2")) };
+			expect(owners()).toEqual(["visit"]);
+			convert.target = { kind: "expression", expr: term(literal("visit-1")) };
+			expect(owners()).toEqual(["reviewed"]);
+		}
+	},
+);
 
 it("carries the last change when two typed lookups read the same answer", () => {
 	const { doc, next, last } = linkedVisits();
@@ -1321,8 +1434,13 @@ it.each(["literal", "answer"] as const)(
 			return all.filter((type) => graph.edges(type, "referral").length);
 		};
 		form.caseOperations = [connect, convert];
+		expect(typesBefore(doc, last, connect)).toEqual(new Set(all));
+		expect(owners()).toEqual(["reviewed"]);
+		convert.condition = eq(formField(answer), literal("review"));
 		expect(owners()).toEqual(all);
+		delete convert.condition;
 		form.caseOperations = [convert, connect];
+		expect(typesBefore(doc, last, connect)).toEqual(new Set(["reviewed"]));
 		expect(owners()).toEqual(["reviewed"]);
 		// A successful typed lookup still changes that exact ID.
 		delete convert.placement;
@@ -1758,10 +1876,14 @@ it("keeps an answer’s ID through nested rows until the supplying row ends", ()
 	form.caseOperations = [convert, connect, review];
 	for (const op of form.caseOperations) place(op, row);
 	const check = () => {
+		expect(typesBefore(doc, next, connect)).toEqual(
+			new Set(["visit", "clinic", "reviewed"]),
+		);
 		const graph = appCaseRelationCatalog(doc);
-		expect(graph.edges("clinic", "here")).toEqual([here]);
 		// A previous row can review the selected visit while this row
 		// changes another one. No row can leave the selected visit a clinic.
+		expect(graph.edges("visit", "here")).toEqual([here]);
+		expect(graph.edges("clinic", "here")).toEqual([]);
 		expect(graph.edges("reviewed", "here")).toEqual([here]);
 		expect(graph.edges("clinic", "referral")).toEqual([]);
 		expect(graph.edges("reviewed", "referral")).toEqual([referral]);
@@ -2030,11 +2152,18 @@ it("follows a raw opening ID across a type change and between repeat rows", () =
 	connect.target = { kind: "session" };
 	form.caseOperations = [connect, convert];
 	// Previous can open this same form again with the converted ID.
-	check(true, true);
+	expect(typesBefore(doc, last, connect)).toEqual(
+		new Set(["visit", "reviewed"]),
+	);
+	check(false, true);
 	form.postSubmit = "app_home";
-	check(true, false);
+	expect(typesBefore(doc, last, connect)).toEqual(new Set(["visit"]));
+	check(false, true);
 	repeatReviews(doc, last.formUuid);
-	check(true, true);
+	expect(typesBefore(doc, last, connect)).toEqual(
+		new Set(["visit", "reviewed"]),
+	);
+	check(false, true);
 });
 
 it("includes additional types only for selectable Advanced Search results on Android", () => {
@@ -2158,5 +2287,79 @@ it.each([
 		expect(
 			caseRelationsForReadBack(doc).edges("household", "referral"),
 		).toEqual(staysHousehold ? [] : [referral]);
+	},
+);
+
+it.each([
+	["different value", true, false],
+	["same value", false, true],
+	["independent answer", true, true],
+] as const)(
+	"follows a conditional link on the selected visit through a later retype condition (%s)",
+	(condition, visit, reviewed) => {
+		const { menu, formUuid } = visitMenu("Check");
+		const doc = buildDoc({
+			caseTypes: ["visit", "reviewed", "village"].map((name) => ({
+				name,
+				properties: [],
+			})),
+			modules: [menu],
+		});
+		const answer = doc.fieldOrder[formUuid][0];
+		const decision = testUuid("archive-decision");
+		if (condition === "independent answer")
+			addFixtureField(doc, formUuid, {
+				uuid: decision,
+				id: "decision",
+				kind: "text",
+				label: proseText("Archive this visit?"),
+			});
+		const form = doc.forms[formUuid];
+		form.caseOperations = [
+			...(form.caseOperations ?? []),
+			{
+				uuid: testUuid("connect-visit"),
+				id: "connect",
+				action: "update",
+				caseType: "visit",
+				target: { kind: "session" },
+				condition: eq(formField(answer), literal("link")),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "nova_condition_connect", "connect"],
+					noImplicitUpdate: true,
+				},
+				links: [
+					{
+						...referral,
+						target: { kind: "expression", expr: term(literal("village-1")) },
+						nativeIndex: "lookup",
+					},
+				],
+			},
+			{
+				uuid: testUuid("review-visit"),
+				id: "review",
+				action: "update",
+				caseType: "visit",
+				target: { kind: "session" },
+				retype: "reviewed",
+				retypeCondition: eq(
+					formField(condition === "independent answer" ? decision : answer),
+					literal(condition === "same value" ? "link" : "archive"),
+				),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "review"],
+				},
+			},
+		];
+		// The second block always runs. Its type assignment alone can skip.
+		assertAdmittedDoc(doc);
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("visit", "referral")).toEqual(visit ? [referral] : []);
+		expect(graph.edges("reviewed", "referral")).toEqual(
+			reviewed ? [referral] : [],
+		);
 	},
 );
