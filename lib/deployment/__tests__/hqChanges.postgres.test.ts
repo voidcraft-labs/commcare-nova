@@ -3860,7 +3860,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 
 	/** HQ first reads the district table in a calculation. The column
 	 * holds text in HQ and dates in the Project. */
-	async function districtVisits() {
+	async function districtVisits({ omitSecondDay = false } = {}) {
 		const appId = await broughtIn(clinic({}));
 		const actor = scope(appId);
 		const author = { projectId: E2E_PROJECT, actorId: MEMBER, role: "owner" };
@@ -3892,11 +3892,20 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 					...servedExport(structuredClone(remote), { lookup }).body,
 					version: retained ? 4 : 3,
 				});
-				serveFixtureApp(peer, {
-					...served,
-					rows: districtDayRows("2026-05-09"),
-					times: 2,
-				});
+				const rows = districtDayRows("2026-05-09");
+				// An absent field restores as one blank value. The inventory
+				// tracks the missing cell but no row has multiple days.
+				const incoming =
+					retained && omitSecondDay
+						? changedAnswer(rows, (body) => {
+								const [, second] = body.objects as {
+									fields: { name?: string };
+								}[];
+								delete second.fields.name;
+								return body;
+							})
+						: rows;
+				serveFixtureApp(peer, { ...served, rows: incoming, times: 2 });
 				const review = await reviewHqChanges(actor, KEY_TARGET, {
 					onEvent: () => {},
 				});
@@ -3991,15 +4000,23 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		expect(adopted.columns.find((c) => c.id === day.id)?.dataType).toBe("text");
 	});
 
-	it.each(["retained", "use-project", "use-commcare-hq"] as const)(
-		"checks the opening day from a Hidden Value against the %s table when taking HQ changes",
-		async (choice) => {
+	it.each([
+		"retained",
+		"retained with one missing HQ day",
+		"use-project",
+		"use-commcare-hq",
+	] as const)(
+		"checks the opening day from a Hidden Value when taking HQ changes (%s)",
+		async (scenario) => {
+			const omitSecondDay = scenario === "retained with one missing HQ day";
+			const choice = omitSecondDay ? "retained" : scenario;
 			const { appId, take, snapshot, read, calculation, remote, form, day } =
-				await districtVisits();
+				await districtVisits({ omitSecondDay });
 			// Applying the calculation alone establishes the existing Project
 			// binding. Adding the Hidden Value later asks no table question.
 			if (choice === "retained")
 				expect((await take("use-project")).kind).toBe("brought-in");
+			const before = choice === "retained" ? await snapshot() : undefined;
 			const uuid = testUuid("calculated-opening-day");
 			addFixtureField(remote, form, {
 				uuid,
@@ -4040,6 +4057,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				},
 			]);
 			const saved = await snapshot();
+			if (before) expect(saved).toEqual(before);
 			expect(saved.columns.find((c) => c.id === day.id)?.dataType).toBe(
 				hq ? "text" : "date",
 			);

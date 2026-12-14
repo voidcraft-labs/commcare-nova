@@ -16,7 +16,10 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { createBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { planConflictReplay } from "@/lib/doc/identityMoves";
-import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
+import {
+	extractLookupReferenceTargets,
+	lookupTypeIndex,
+} from "@/lib/doc/lookupReferences";
 import { NO_RECORDED_HOLDS } from "@/lib/doc/placementHolds";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
@@ -37,6 +40,7 @@ import {
 	term,
 	today,
 } from "@/lib/domain/expression/builders";
+import { openingDayAnswerFacts } from "@/lib/domain/expression/inference";
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import { runHistoryStep } from "../historyStep";
@@ -417,6 +421,93 @@ it.each([
 	},
 );
 
+it("refuses both local and queued Undo when a peer changes the answer captured for the opening day", () => {
+	const historical = unmarkedHiddenLookup();
+	const stage = testUuid("opening-day-stage");
+	const relay = testUuid("opening-day-relay");
+	historical.fields[stage] = {
+		uuid: stage,
+		kind: "hidden",
+		id: "stage",
+		default_value: lookup(labelColumnId),
+		calculate: term(literal(7)),
+	};
+	historical.fields[relay] = {
+		uuid: relay,
+		kind: "hidden",
+		id: "relay",
+		default_value: term(literal(7)),
+		calculate: term(formField(stage)),
+	};
+	historical.fields[CLOSED_FIELD] = {
+		uuid: CLOSED_FIELD,
+		kind: "hidden",
+		id: "captured",
+		answerType: "untyped",
+		default_value: term(formField(relay)),
+	};
+	historical.fieldOrder[FORM].splice(
+		historical.fieldOrder[FORM].indexOf(CLOSED_FIELD),
+		1,
+		stage,
+		CLOSED_FIELD,
+		relay,
+	);
+	historical.fieldParent[stage] = FORM;
+	historical.fieldParent[relay] = FORM;
+	const context = tables("text");
+	expectAdmittedDoc(historical, context);
+	const types = lookupTypeIndex(context);
+	const captured = (doc: BlueprintDoc) =>
+		openingDayAnswerFacts(doc, types)
+			.submittedOutputs?.get(CLOSED_FIELD)
+			?.filter(({ blank }) => !blank)
+			.map(({ type }) => type);
+	// Stage first triggers the relay with Text. The copy captures that
+	// answer before the relay's own starting value replaces it with 7.
+	expect(captured(historical)).toContain("text");
+	const editor = trackedOpeningDay(historical, context);
+	const peer = trackedOpeningDay(historical, context);
+	editor.commit(editor.check([removeOpeningChange]));
+	replayBatch(editor, peer);
+
+	// The same edit in a second timeline has already queued its Undo
+	// when the other member's move reaches the server.
+	const early = trackedOpeningDay(historical, context);
+	early.commit(early.check([removeOpeningChange]));
+	early.store.getState().takeCommandBatches();
+	const undone = early.step("undo");
+	expect(write(undone)?.reservedName).toBe("lookup");
+	const queued = undone.takeCommandBatches();
+	expect(queued).toHaveLength(1);
+	const wire = JSON.parse(JSON.stringify(queued[0]));
+	expect(peer.check(wire).mutations).toEqual(queued[0]);
+
+	peer.commit(
+		peer.check([
+			{ kind: "moveField", uuid: relay, toParentUuid: FORM, after: stage },
+		]),
+	);
+	replayBatch(peer, editor);
+	const moved = peer.store.getState();
+	expect(moved.fields).toEqual(historical.fields);
+	expect(captured(moved)).toContain("int");
+	expect(captured(moved)).not.toContain("text");
+	const state = editor.store.getState();
+	expect(
+		runHistoryStep(state, "undo", {
+			canEdit: true,
+			lookupCommitState: { kind: "ready", lookupContext: context },
+		}),
+	).toMatchObject({ kind: "refused" });
+	expect(editor.store.getState()).toBe(state);
+	expect(state.takeCommandBatches()).toEqual([]);
+	expect(mutationCommitVerdict(moved, wire, context)).toMatchObject({
+		ok: false,
+		findings: [{ code: "MUTATION_TARGET_INVALID" }],
+	});
+});
+
 it.each([
 	"initial edit",
 	"gated Undo and Redo",
@@ -715,6 +806,30 @@ it("a condition edit and an unrelated peer edit leave a historical Date mark alo
 	expect(toPersistableDoc(step("redo"))).toEqual(
 		toPersistableDoc(peer.nextDoc),
 	);
+});
+
+it("keeps another edit when placement recovery joins Undo and Redo of an older unmarked opening day", () => {
+	const historical = unmarkedHiddenLookup();
+	const editor = trackedOpeningDay(historical);
+	const peer = trackedOpeningDay(historical);
+	editor.commit(editor.check([removeOpeningChange]));
+	replayBatch(editor, peer);
+	const saved = peer.store.getState();
+	expect(write(editor.step("undo"))?.reservedName).toBe("lookup");
+	expect(write(editor.step("redo"))).toBeUndefined();
+	editor.commit(editor.check([{ kind: "setAppName", name: "Updated visits" }]));
+	const batches = editor.store.getState().takeCommandBatches();
+	expect(batches).toHaveLength(3);
+	// The grant belongs to the restored write. Redo removes that write
+	// again before the combined batch reaches its final document.
+	const plan = planConflictReplay(saved, batches, NO_RECORDED_HOLDS);
+	const result = mutationCommitVerdict(saved, plan.batch, editor.lookupContext);
+	if (!result.ok) throw new Error(JSON.stringify(result.findings));
+	const expected = { ...toPersistableDoc(saved), appName: "Updated visits" };
+	expect(toPersistableDoc(result.nextDoc)).toEqual(expected);
+	expect(result.mutations).toEqual(plan.batch);
+	peer.applyPeer(result);
+	expect(toPersistableDoc(peer.store.getState())).toEqual(expected);
 });
 
 it("keeps another edit when placement recovery joins a lookup edit and its undo", () => {

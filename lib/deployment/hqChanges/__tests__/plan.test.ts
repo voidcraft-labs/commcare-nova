@@ -32,6 +32,7 @@ import {
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
+import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import {
 	VISIT as LISTED_VISIT,
 	ROUTE,
@@ -59,6 +60,12 @@ import {
 } from "@/lib/commcare/wireIdentity";
 import { placementChangeRefusal } from "@/lib/db/placementAuthority";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
+import {
+	CLOSED_FIELD,
+	FORM,
+	HELD,
+	historicalOpening,
+} from "@/lib/doc/__tests__/heldReservedNameFixture";
 import { caseListRegistrationMutations } from "@/lib/doc/caseListRegistrationForm";
 import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -95,11 +102,13 @@ import {
 	isIn,
 	literal,
 	lt,
+	matchAll,
 	now as momentNow,
 	or,
 	prop,
 	switchCase,
 	switchExpr,
+	tableLookup,
 	term,
 	today,
 	whenInput,
@@ -368,6 +377,54 @@ function admitted(now: BlueprintDoc, batch: readonly Mutation[]) {
 }
 
 // ── The arms of a plan ───────────────────────────────────────────────
+
+it("keeps an old unmarked opening day until HQ changes its Hidden Value calculation", async () => {
+	const { table, rows, context } = lookupAppFixture();
+	const lookup = { ...context, rowsByTable: new Map([[table.id, rows]]) };
+	const read = async (column: number, name: string) => {
+		const source = historicalOpening(term(formField(CLOSED_FIELD)), false);
+		source.appName = name;
+		source.fields[CLOSED_FIELD] = {
+			uuid: CLOSED_FIELD,
+			id: "opening_day",
+			kind: "hidden",
+			calculate: tableLookup(table.id, table.columns[column].id, matchAll()),
+		};
+		const served = servedExport(source, { lookup });
+		const outcome = readHqApp(await readBackInput(source, served, { lookup }));
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		return outcome.draft.doc;
+	};
+	const opening = (doc: BlueprintDoc) => {
+		const write = doc.forms[FORM].caseOperations?.find((op) => op.uuid === HELD)
+			?.writes?.[0];
+		if (!write) throw new Error("Missing the opening day update.");
+		return write;
+	};
+	const base = await read(0, "Visits");
+	expect(opening(base).reservedName).toBe("lookup");
+	// Older versions could hold this same assignment unmarked.
+	const ref = structuredClone(base);
+	delete opening(ref).reservedName;
+	for (const changed of [false, true]) {
+		const theirs = await read(changed ? 1 : 0, "Renamed in HQ");
+		expect(opening(theirs).reservedName).toBe("lookup");
+		const { batch, target } = changesOf(
+			planFromDocuments({ ref, now: ref, base, theirs, renamesSince: [] }),
+		);
+		const result = mutationCommitVerdict(
+			ref,
+			admitMutationBatch(JSON.parse(JSON.stringify(batch))),
+			context,
+		);
+		expect(result.ok ? [] : result.findings).toEqual([]);
+		expect(result.nextDoc).toEqual(target);
+		expect(target.appName).toBe(theirs.appName);
+		expect(target.fields[CLOSED_FIELD]).toEqual(theirs.fields[CLOSED_FIELD]);
+		expect(opening(target).reservedName).toBe(changed ? "lookup" : undefined);
+	}
+});
 
 /* Each case reads a retained CommCare HQ source through the production reader
  * twice and judges it with acceptance, seconds of work the first case also
