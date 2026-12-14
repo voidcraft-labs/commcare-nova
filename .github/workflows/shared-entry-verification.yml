@@ -26,26 +26,70 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Resume queued visits only after the original selection
+      - name: Check the same registration in Preview and in App Tests
         run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/__tests__/afterSubmitStack.test.ts
+          npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'keeps Leave queued on Android|runs both destinations in turn on Android|signed automatic links keep a pending Android visit|checks the allocated ID'
+          npm test -- --maxWorkers=2 e2e/lib/formLinkSeeds.test.ts lib/preview/__tests__/afterSubmitStack.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Show the reopened registration previously resumed Finish
+      - name: Verify a fresh registration used to resume the pending survey
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=14071748 --worktree -- lib/preview/engine/pendingLinks.ts lib/preview/afterSubmitStack.ts
+          git restore --source=14071748 --worktree -- lib/preview/app-tests/run.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/__tests__/afterSubmitStack.test.ts -t "signed automatic links keep a pending Android visit|checks the allocated ID" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -60
-          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"
-      - name: Check the same behavior on earlier sources
+          if npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'keeps Leave queued on Android' > "$RUNNER_TEMP/prior" 2>&1; then tail -20 "$RUNNER_TEMP/prior";exit 1;fi
+          tail -35 "$RUNNER_TEMP/prior"|cut -c1-330
+          grep -Eq 'Tests +1 failed' "$RUNNER_TEMP/prior"
+          git restore --worktree -- lib/preview/app-tests/run.ts
+          git restore --source=14071748 --worktree -- lib/preview/afterSubmitStack.ts
+          if npm test -- --maxWorkers=1 lib/preview/__tests__/afterSubmitStack.test.ts -t 'checks the allocated ID' > "$RUNNER_TEMP/stack" 2>&1; then tail -20 "$RUNNER_TEMP/stack";exit 1;fi
+          tail -26 "$RUNNER_TEMP/stack"
+          grep -Eq 'Tests +1 failed' "$RUNNER_TEMP/stack"
+  direct-form:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 42
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - uses: actions/cache/restore@v6
         if: ${{ !cancelled() }}
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        if: ${{ !cancelled() }}
+      - name: Finish a direct registration then abandon the new one
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep 'Android opens the queued survey after registering a report|after a registration closes|Browse has its own menu item|updates the same case when a link carries'
+      - name: Check direct registration before passing the linked entry to the form
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
         run: |
-          git restore --source=47e91f15 --worktree -- lib/preview/engine/pendingLinks.ts
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t "signed automatic links keep a pending Android visit" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -60
-          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"
+          git restore --source=efde8315 --worktree -- components/preview/screens/FormEntryScreen.tsx components/preview/screens/FormScreen.tsx
+          if npm run test:smoke -- --project=authed --retries=0 e2e/tests/app/previous-task.spec.ts --grep 'Android opens the queued survey after registering a report' > "$RUNNER_TEMP/old" 2>&1; then tail -25 "$RUNNER_TEMP/old";exit 1;fi
+          tail -72 "$RUNNER_TEMP/old" |cut -c1-310
+          grep -q 'Review report' "$RUNNER_TEMP/old"
+      - name: Inspect failed browser screens
+        if: failure()
+        run: find e2e -name error-context.md -exec head -120 {} \;

@@ -542,6 +542,7 @@ interface SubmittedContextSnapshot extends SubmissionContextSnapshot {
 
 interface FormScreenProps {
 	draft?: PreviewDraft;
+	linkedEntryKey?: string;
 	opening?: FormOpeningState;
 	projection?: FormOpeningProjection;
 	onReopen?: () => void;
@@ -820,6 +821,7 @@ function SelectedCaseEffectNotice({
 function ReadyFormScreen({
 	screen,
 	draft,
+	linkedEntryKey,
 	onSubmittedActivities,
 	opening,
 	projection,
@@ -1465,7 +1467,7 @@ function ReadyFormScreen({
 							routeModuleUuid: moduleUuid,
 							boundCases: effectiveCases ?? [],
 							heldEntryValues,
-							openedEntryKey: opening?.entry,
+							openedEntryKey: opening?.entry ?? linkedEntryKey,
 							openingCheckpoint: opening?.projection.openingCheckpoint,
 							openingIdentity: opening?.projection.workerIdentity,
 							openingLookup: openedLookup,
@@ -1488,6 +1490,7 @@ function ReadyFormScreen({
 			effectiveCases,
 			heldEntryValues,
 			opening?.entry,
+			linkedEntryKey,
 			opening?.projection.openingCheckpoint,
 			opening?.projection.caseListLookupCounts,
 			opening?.projection.workerIdentity,

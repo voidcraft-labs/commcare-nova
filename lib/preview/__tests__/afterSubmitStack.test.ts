@@ -11,6 +11,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
 	advancedFixture,
 	HOUSEHOLDS,
@@ -205,7 +206,37 @@ describe("a queued Android link after a linked form", () => {
 	it.each(["registration", "survey"] as const)(
 		"checks the allocated ID only when the linked %s allocates one",
 		(formType) => {
-			const { doc, moduleUuid, formUuid } = advancedFixture({ formType });
+			const moduleUuid = FIRST_MENU;
+			const formUuid = FIRST_FORM;
+			const doc = buildDoc({
+				caseTypes: [{ name: "report", properties: [] }],
+				modules: [
+					{
+						uuid: moduleUuid,
+						name: "Reports",
+						caseType: "report",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								name: "Report",
+								type: formType,
+								fields: [
+									f({
+										kind: "text",
+										id: "name",
+										...(formType === "registration" && {
+											caseWrite: { caseType: "report", property: "case_name" },
+										}),
+									}),
+								],
+							},
+						],
+					},
+				],
+			});
 			const link = testUuid("go-to-review");
 			const entryKey = linkedAllocationEntryKey(doc, "closed", link, formUuid);
 			const landing = afterSubmitFrameLanding({
@@ -235,11 +266,13 @@ describe("a queued Android link after a linked form", () => {
 						moduleUuid,
 						formUuid,
 						entryKey: key,
+						reachedCaseIds: undefined,
 						caseIdsOf: () => [],
 					}),
 					[],
 					stackMode,
 				).next;
+			expect(entryKey !== undefined).toBe(formType === "registration");
 			expect(finish(entryKey ?? "opened")).toBe("second");
 			expect(finish("reopened")).toBe(
 				formType === "registration" ? undefined : "second",

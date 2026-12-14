@@ -30,6 +30,7 @@ import {
 	buildJobNoteBlueprint,
 	buildPreviousSharedCaseBlueprint,
 	buildPreviousTaskBlueprint,
+	buildQueuedReportBlueprint,
 	PREVIOUS_TASK_SEED,
 } from "./previousTaskSeed";
 
@@ -43,6 +44,7 @@ const SEEDS: ReadonlyArray<readonly [string, BlueprintDoc]> = [
 		buildJobNoteBlueprint("job-form-only-link", "filtered-form-only"),
 	],
 	["job self-link", buildJobNoteBlueprint("job-self-link", "this-form")],
+	["queued report", buildQueuedReportBlueprint("queued-report")],
 	["previous task", buildPreviousTaskBlueprint("previous-task-app")],
 	[
 		"previous shared case",

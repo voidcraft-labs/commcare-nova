@@ -187,6 +187,60 @@ export function previousTaskRoutes(appId: string) {
 	};
 }
 
+/** Start queues both forms without writing any cases. Register report
+ *  allocates the first case on this device. */
+export function buildQueuedReportBlueprint(appId: string): BlueprintDoc {
+	const moduleUuid = testUuid("reports-menu");
+	const register = testUuid("register-report");
+	const review = testUuid("review-report");
+	return buildDoc({
+		appId,
+		appName: "Field reports",
+		caseTypes: [{ name: "report", properties: [] }],
+		modules: [
+			{
+				uuid: moduleUuid,
+				name: "Reports",
+				caseType: "report",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Start",
+						type: "survey",
+						fields: [f({ kind: "text", id: "site", label: "Site" })],
+						formLinks: [register, review].map((formUuid) => ({
+							target: { type: "form" as const, moduleUuid, formUuid },
+						})),
+					},
+					{
+						uuid: register,
+						name: "Register report",
+						type: "registration",
+						postSubmit: "app_home",
+						fields: [
+							f({
+								kind: "text",
+								id: "name",
+								label: "Report name",
+								caseWrite: { caseType: "report", property: "case_name" },
+							}),
+						],
+					},
+					{
+						uuid: review,
+						name: "Review report",
+						type: "survey",
+						postSubmit: "app_home",
+						fields: [f({ kind: "text", id: "note", label: "Review note" })],
+					},
+				],
+			},
+		],
+	});
+}
+
 /** Check job passes its existing case to Add note or starts itself again.
  * Inspect can save a local change before the worker starts the self-link. */
 export function buildJobNoteBlueprint(
