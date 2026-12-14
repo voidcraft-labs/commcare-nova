@@ -76,6 +76,9 @@ function substringBounds(value: Expression) {
 /** A session ID is already text. Core's string() keeps it unchanged,
  * as do calls that return one argument as evaluated. */
 function copiedIdOperand(value: Expression) {
+	// With another option a fallback can return a different case.
+	if (value.kind === "coalesce" && value.values.length === 1)
+		return value.values[0];
 	if (value.kind !== "call") return;
 	if (value.fn === "string") return value.args[0];
 	if (value.fn === "substr") {
@@ -91,12 +94,6 @@ function copiedIdOperand(value: Expression) {
 			return inner.middle;
 		return;
 	}
-	// A function can pass a value through without always returning it.
-	// In particular, coalesce can choose an earlier, unpacked argument.
-	if (
-		value.fn === "depend" ||
-		(value.fn === "coalesce" && value.args.length === 1)
-	)
-		return value.args[0];
+	if (value.fn === "depend") return value.args[0];
 	if (value.fn === "sleep") return value.args[1];
 }

@@ -617,25 +617,37 @@ export function afterSubmitFrameLanding(args: {
 	}
 }
 
-/** A normal list supplies its case as a bound ID. When a link carries the
- * submitted primary or a child the form created, Web Apps checks that list.
- * Named choices, a parent's list and a case supplied by the first menu
- * have their own paths.
+/** Web Apps checks a bound ID against its destination list when a link
+ * carries a case the form selected or created. Named destination choices,
+ * a parent's list and a case supplied by the first menu have their own paths.
  * A browser opening has to prove the match again from the signed receipt. */
 export function rechecksLinkedCase(
 	doc: BlueprintDoc,
 	target: Extract<AfterSubmitRoute, { kind: "form" }>,
 	verifiedIds: readonly string[],
+	reachedCaseIds: ReadonlyMap<Uuid, string> | undefined,
 	rules: Pick<PreviewPlatformRules, "automaticChoiceRewind">,
 ): boolean {
 	if (
 		rules.automaticChoiceRewind !== "recheck-list" ||
-		verifiedIds.length !== 1 ||
 		target.carried.kind !== "carried" ||
 		target.carried.caseId === "" ||
-		target.carried.caseId !== verifiedIds[0] ||
 		entrySelectionSettings(doc.forms[target.formUuid]) !== undefined ||
 		target.caseSelections.some((row) => row.firstMenuConsumers)
+	)
+		return false;
+	// A survey has no primary. Another form can also pass a different
+	// choice. Only a copy from the exact picker proves where its ID came from.
+	const { caseId } = target.carried;
+	if (
+		!(verifiedIds.length === 1 && verifiedIds[0] === caseId) &&
+		!target.caseSelections.some(
+			(row) =>
+				row.moduleUuid === target.moduleUuid &&
+				row.caseId === caseId &&
+				row.sourceSelectionUuid !== undefined &&
+				reachedCaseIds?.get(row.sourceSelectionUuid) === caseId,
+		)
 	)
 		return false;
 	const own = ownFormChoice(doc, target.formUuid);

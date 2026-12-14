@@ -1128,6 +1128,7 @@ async function readOpening(
 				appId: args.app,
 				caseType: list.caseType,
 				moduleUuid: module,
+				viewerTimeZone: args.viewerTimeZone,
 				caseIds: toChoose,
 				...(journal && { deviceJournal: journal }),
 				blueprint: listed,
@@ -1230,7 +1231,7 @@ async function readOpening(
 			!prior.androidEndpointBlankCases &&
 			!entrySupplies &&
 			!sealedRecords &&
-			!args.firstMenuSupplier &&
+			(!args.firstMenuSupplier || (implicit && keepsResult)) &&
 			!args.androidLookup?.length &&
 			(implicit
 				? !previous &&
@@ -1243,7 +1244,12 @@ async function readOpening(
 						audience,
 						receiptRange,
 						keepsResult
-							? { session, caseDatabase: snapshot, lookupData }
+							? {
+									session,
+									caseDatabase: snapshot,
+									lookupData,
+									firstMenuSupplier: args.firstMenuSupplier,
+								}
 							: undefined,
 						!previous &&
 							!args.bound &&

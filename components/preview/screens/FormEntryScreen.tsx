@@ -169,7 +169,6 @@ export function FormEntryScreen({
 	// closes the last case and never reads its parents.
 	const carriesParents =
 		previewPlatformRules(device.platform).afterSubmitFrames === "stack" &&
-		doc.forms[screen.formUuid]?.formLinks?.length &&
 		previewCaseSelectionPath(doc, screen.moduleUuid).length > 1;
 	const walks =
 		target?.formUuid === screen.formUuid &&

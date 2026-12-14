@@ -257,7 +257,7 @@ import {
 	previewDeviceInput,
 	withRecordedWorkerRestore,
 } from "./previewDevice";
-import { previousTaskRecordChoices } from "./previousTask";
+import { mayReturnToPrevious, previousTaskRecordChoices } from "./previousTask";
 import {
 	previewCaseStoreBindings,
 	type SearchInputValues,
@@ -4541,7 +4541,9 @@ async function submitFormWithinRequest(
 			!recordSelection &&
 			generation &&
 			run &&
-			(source.formLinks?.length || stacked)
+			(source.formLinks?.length ||
+				stacked ||
+				mayReturnToPrevious(committed, source))
 				? entrySelectionDatumSources(
 						committed,
 						formLinkProjectionContext(committed, { entryMetadataOnly: true }),

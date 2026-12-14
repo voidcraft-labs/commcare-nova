@@ -66,6 +66,7 @@ import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
+	CASE_LOADING_FORM_TYPES,
 	effectivePostSubmit,
 	type FormLink,
 	type FormLinkDatum,
@@ -451,6 +452,9 @@ export type CarriedCase =
  * visible so the target form's own carried-case datum can be identified
  * without re-running HQ's matching algorithm. */
 export interface TargetCaseSelection {
+	/** Named scalar choice that supplied this ID. A literal with the
+	 * same value as a choice does not carry its identity. */
+	readonly sourceSelectionUuid?: Uuid;
 	readonly firstMenuConsumers?: readonly Uuid[];
 	readonly destinationConsumers?: readonly Uuid[];
 	readonly selectionUuid?: Uuid;
@@ -786,8 +790,8 @@ function targetSelectionPlan(
 	formUuid: Uuid,
 	entry: FormLinkEntry,
 	routeMenuUuid?: Uuid,
+	ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true }),
 ) {
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
 	const sourceModuleUuid = owningModuleOf(ctx, formUuid);
 	if (sourceModuleUuid === undefined) {
 		throw new Error(
@@ -817,20 +821,86 @@ function targetSelectionPlan(
 			? new Map(
 					matchFrameToSource(
 						targetChildren,
-						entryFrameDatums(doc, ctx, sourceModuleUuid, formUuid),
+						entryFrameDatums(
+							doc,
+							ctx,
+							routeMenuUuid ?? sourceModuleUuid,
+							formUuid,
+						),
 					).matched.map((match) => [match.id, match.sourceId]),
 				)
 			: undefined;
+	const sourceOf = (to: string) => {
+		if (automaticMatches) return automaticMatches.get(to);
+		const manual = entry.link.datums?.find(
+			({ name }) => targetDatumId(name) === to,
+		);
+		if (!manual) return;
+		const copy = copiedLinkDatum(manual.xpath);
+		if (!copy) return;
+		const value = projectFormLinkSessionExpression(doc, ctx, formUuid, copy, {
+			entity: "form",
+			uuid: formUuid,
+			slot: "form_link_datum_xpath",
+			member: { linkUuid: entry.link.uuid, datum: manual.name },
+		});
+		return sessionDatumId(value);
+	};
+	const sourceRows = entryDatumIds(
+		doc,
+		ctx,
+		routeMenuUuid ?? sourceModuleUuid,
+		formUuid,
+	);
+	const sourceChoices = new Map(
+		sourceRows
+			.filter((row) => row.scalar)
+			.map((row) => [
+				row.id,
+				row.refs.find((ref) => ref.kind === "form-selection")?.selection,
+			]),
+	);
+	const sourceChoice = (id: string) => {
+		const from = sourceOf(id);
+		const choice = from && sourceChoices.get(from);
+		const primary =
+			CASE_LOADING_FORM_TYPES.has(doc.forms[formUuid].type) &&
+			ownFormChoice(doc, formUuid)?.uuid;
+		return choice && choice !== primary ? { sourceSelectionUuid: choice } : {};
+	};
 	return {
 		ctx,
 		sourceModuleUuid,
 		target,
+		targetChildren,
 		targetDatumId,
 		targetSelections,
+		sourceRows,
+		sourceOf,
+		sourceChoice,
 		choices,
 		automaticMatches,
 		home: homeSelectionConsumers(doc, ctx, targetChildren),
 	};
+}
+
+/** Signed replay uses the same physical source as live projection. Keep
+ * only selections that have a single, identifiable supplier. */
+export function linkedCaseSources(
+	doc: BlueprintDoc,
+	ctx: FormLinkProjectionContext,
+	menu: Uuid,
+	form: Uuid,
+	entry: FormLinkEntry,
+) {
+	const plan = targetSelectionPlan(doc, form, entry, menu, ctx);
+	const sources = new Map<string, string>();
+	for (const datum of plan.targetSelections) {
+		const id = plan.sourceOf(datum.id);
+		if (id && datum.maximum === undefined && !datum.query)
+			sources.set(datum.id, id);
+	}
+	return { target: plan.target, children: plan.targetChildren, sources };
 }
 
 /** Only a copy that preserves the complete session ID proves its supplier.
@@ -847,24 +917,17 @@ export function copiedLinkDatum(xpath: Expression) {
  * Match the two forms' own selection datums on this exact link. */
 function carriesPrimarySelection(
 	input: FormLinkEvaluationInput,
-	entry: FormLinkEntry,
 	plan: ReturnType<typeof targetSelectionPlan>,
 ): boolean {
-	const { doc, formUuid, routeMenuUuid } = input;
+	const { doc, formUuid } = input;
 	const submitted = ownFormChoice(doc, formUuid);
 	if (submitted?.source.kind !== "choose") return false;
-	const { ctx, sourceModuleUuid, target, targetDatumId, automaticMatches } =
-		plan;
+	const { ctx, target, sourceOf, sourceRows } = plan;
 	if (target.type !== "form") return false;
 	const own = ownFormChoice(doc, target.formUuid);
 	if (own?.source.kind !== "choose" || own.source.under) return false;
 	const to = selectedCaseDatumId(doc, ctx, target.moduleUuid, target.formUuid);
-	const from = entryDatumIds(
-		doc,
-		ctx,
-		routeMenuUuid ?? sourceModuleUuid,
-		formUuid,
-	).find(
+	const from = sourceRows.find(
 		(row) =>
 			row.scalar &&
 			row.refs.some(
@@ -872,21 +935,7 @@ function carriesPrimarySelection(
 					ref.kind === "form-selection" && ref.selection === submitted.uuid,
 			),
 	);
-	if (!to || !from) return false;
-	if (automaticMatches) return automaticMatches.get(to) === from.id;
-	const manual = entry.link.datums?.find(
-		({ name }) => targetDatumId(name) === to,
-	);
-	if (!manual) return false;
-	const copy = copiedLinkDatum(manual.xpath);
-	if (!copy) return false;
-	const value = projectFormLinkSessionExpression(doc, ctx, formUuid, copy, {
-		entity: "form",
-		uuid: formUuid,
-		slot: "form_link_datum_xpath",
-		member: { linkUuid: entry.link.uuid, datum: manual.name },
-	});
-	return sessionDatumId(value) === from.id;
+	return !!to && !!from && sourceOf(to) === from.id;
 }
 
 function firstMenuRecipients(
@@ -929,8 +978,14 @@ export function projectTargetCaseSelections(
 	formUuid: Uuid,
 	entry: FormLinkEntry,
 ): readonly TargetCaseSelection[] {
-	const { targetDatumId, targetSelections, automaticMatches, home, choices } =
-		targetSelectionPlan(input.doc, formUuid, entry, input.routeMenuUuid);
+	const {
+		targetDatumId,
+		targetSelections,
+		automaticMatches,
+		home,
+		choices,
+		sourceChoice,
+	} = targetSelectionPlan(input.doc, formUuid, entry, input.routeMenuUuid);
 	const { link } = entry;
 	return targetSelections.flatMap((datum) => {
 		const moduleUuid = datum.selectionSourceModuleUuid;
@@ -952,6 +1007,7 @@ export function projectTargetCaseSelections(
 		return [
 			{
 				datumId: datum.id,
+				...sourceChoice(datum.id),
 				...firstMenuRecipients(home.get(datum)),
 				...(choices.get(datum.id) && { selectionUuid: choices.get(datum.id) }),
 				moduleUuid,
@@ -1014,6 +1070,7 @@ export async function projectTargetCaseFrameAsync(
 		}
 		projected.push({
 			datumId: datum.id,
+			...plan.sourceChoice(datum.id),
 			...firstMenuRecipients(home.get(datum)),
 			...(choices.get(datum.id) && { selectionUuid: choices.get(datum.id) }),
 			moduleUuid,
@@ -1024,7 +1081,7 @@ export async function projectTargetCaseFrameAsync(
 	}
 	return {
 		selections: projected,
-		carriesPrimary: () => carriesPrimarySelection(input, entry, plan),
+		carriesPrimary: () => carriesPrimarySelection(input, plan),
 	};
 }
 

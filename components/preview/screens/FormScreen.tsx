@@ -2726,10 +2726,11 @@ function ReadyFormScreen({
 			// A read-only visit still passes the type of the case it opened.
 			// For a registration's own ID, only the submitted rows can prove
 			// the form actually created the case.
-			const linkedRows =
-				result.kind === "registration" && linkedCase?.caseId === result.caseId
-					? caseDatabasePatch.rows
-					: refreshedCaseDatabase.rows;
+			const linkedRegistration =
+				result.kind === "registration" && linkedCase?.caseId === result.caseId;
+			const linkedRows = linkedRegistration
+				? caseDatabasePatch.rows
+				: refreshedCaseDatabase.rows;
 			const linkedType =
 				linkedCase &&
 				linkedRows.find((row) => row.case_id === linkedCase.caseId)?.case_type;
@@ -2757,11 +2758,12 @@ function ReadyFormScreen({
 				linkedCase !== undefined &&
 				route.kind === "form" &&
 				// A registration can mint an ID and then skip the create.
-				(result.kind !== "registration" || linkedType !== undefined) &&
+				(!linkedRegistration || linkedType !== undefined) &&
 				rechecksLinkedCase(
 					doc,
 					route,
 					linkedChild ? [linkedCase.caseId] : resultCaseIds,
+					submitted.entrySession?.reachedCaseIds,
 					platformRules,
 				);
 			// Only the first arrival replays the frame. A signed opening keeps

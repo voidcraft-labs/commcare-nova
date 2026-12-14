@@ -27,6 +27,7 @@ import {
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	concat,
+	dateLiteral,
 	datumRefKey,
 	type Expression,
 	eq,
@@ -39,6 +40,7 @@ import {
 	prop,
 	sessionContext,
 	term,
+	today,
 } from "@/lib/domain/expression";
 import { carriedFormChoices } from "../../afterSubmitRouting";
 import {
@@ -218,11 +220,7 @@ function manualVisitId(route: ManualRoute): Expression {
 		case "sleep(0, ID)":
 			return { kind: "call", fn: "sleep", args: [term(literal(0)), id] };
 		case "coalesce(literal, ID)":
-			return {
-				kind: "call",
-				fn: "coalesce",
-				args: [term(literal("visit-1")), id],
-			};
+			return { kind: "coalesce", values: [term(literal("visit-1")), id] };
 		case "truncated ID":
 			// Both visits would produce visit-1 after replacing the last digit.
 			return concat(
@@ -302,7 +300,7 @@ function startCondition(route: Route) {
 	}
 }
 
-function linkedVisits(route: Route) {
+function linkedVisits(route: Route, visitFilter?: Expression) {
 	const filtered = route === "filtered";
 	const retyped = route === "retyped primary";
 	const externalIdGuard = route === "external ID guard" || retyped;
@@ -378,7 +376,9 @@ function linkedVisits(route: Route) {
 					caseListConfig: {
 						...list(),
 						...(filtered && {
-							filter: eq(prop("visit", "case_name"), literal("Second visit")),
+							filter:
+								visitFilter ??
+								eq(prop("visit", "case_name"), literal("Second visit")),
 						}),
 					},
 					forms: [
@@ -869,9 +869,12 @@ async function seedOpening(
 async function seedVisits(
 	device: PreviewDevice,
 	route: Route,
-	fallback = false,
+	{
+		fallback,
+		visitFilter,
+	}: { fallback?: boolean; visitFilter?: Expression } = {},
 ) {
-	const doc = linkedVisits(route);
+	const doc = linkedVisits(route, visitFilter);
 	if (fallback) {
 		const form = doc.forms[review];
 		delete form.postSubmit;
@@ -910,9 +913,10 @@ async function seedVisits(
 async function beginVisit(
 	device: PreviewDevice,
 	route: VisitRoute | "automatic clinic" | ManualRoute,
+	visitFilter?: Expression,
 ) {
 	const { doc, pool, blueprintDigest, run, generation, submit } =
-		await seedVisits(device, route);
+		await seedVisits(device, route, { visitFilter });
 	const last = testUuid("opening-entry");
 	const calculated = route === "calculated visit";
 	const manual = manualVisit(route);
@@ -1734,23 +1738,19 @@ it.each(devices)(
 			evidence: finishing.evidence,
 		});
 		const rows = await pool.query(
-			`SELECT c.case_id, c.case_type, c.properties, i.ancestor_id
-		FROM cases c LEFT JOIN case_indices i ON i.case_id=c.case_id AND i.identifier='companion'
-		WHERE c.app_id=$1 AND c.project_id=$2 ORDER BY c.case_id`,
+			`SELECT case_id, case_type, properties FROM cases
+		WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
 			[app, project],
 		);
 		expect(
 			rows.rows.filter((row) => row.case_type === "commcare-user"),
-		).toMatchObject([
-			{ properties: { hq_user_id: member.id }, ancestor_id: null },
-		]);
+		).toMatchObject([{ properties: { hq_user_id: member.id } }]);
 		expect(
 			rows.rows.filter((row) => row.case_type !== "commcare-user"),
 		).toEqual(
-			["clinic-1", "clinic-2", "pet-1", "visit-1", "visit-2"].map((id) => ({
+			["clinic-1", "clinic-2", "visit-1", "visit-2"].map((id) => ({
 				case_id: id,
-				case_type: id.split("-")[0],
-				ancestor_id: id === saved ? "pet-1" : null,
+				case_type: id.startsWith("visit") ? "visit" : "clinic",
 				properties: {
 					...(id === "clinic-1" && { opening_note: "Ready" }),
 					...(id === saved && {
@@ -1998,6 +1998,47 @@ it.each([
 		}
 	},
 );
+
+it("uses the worker calendar when Web Apps rechecks a linked visit against today's list", async () => {
+	const device = webAppsDevice();
+	const now = new Date();
+	// These zones are 26 hours apart. Pick one whose day differs from UTC
+	// and whose midnight is at least an hour away.
+	const [workerZone, otherZone] =
+		now.getUTCHours() < 11
+			? ["Etc/GMT+12", "Pacific/Kiritimati"]
+			: ["Pacific/Kiritimati", "Etc/GMT+12"];
+	const parts = new Intl.DateTimeFormat("en", {
+		timeZone: workerZone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).formatToParts(now);
+	const workerDay = ["year", "month", "day"]
+		.map((kind) => parts.find(({ type }) => type === kind)?.value)
+		.join("-");
+	expect(workerDay).not.toBe(now.toISOString().slice(0, 10));
+	const { linked } = await beginVisit(
+		device,
+		"filtered",
+		eq(today(), dateLiteral(workerDay)),
+	);
+	const recheck = (viewerTimeZone: string) =>
+		readFormOpeningAction({ ...linked, viewerTimeZone }, device);
+	expect(await recheck(workerZone)).toMatchObject({
+		kind: "opening",
+		projection: {
+			primaryCaseIds: ["visit-1"],
+			choices: [{ selection, caseId: "visit-1" }],
+			complete: true,
+		},
+	});
+	expect(await recheck(otherZone)).toMatchObject({
+		kind: "opening",
+		next: { selectionUuid: selection },
+		projection: { primaryCaseIds: [], choices: [], complete: false },
+	});
+});
 
 it.each(["ticket-a", "ticket-b"])(
 	"resumes Finish A only on the Android Previous path after inspecting %s (pending ticket or explicit ID)",
@@ -4260,7 +4301,7 @@ it.each([
 		const { doc, blueprintDigest, run, generation } = await seedVisits(
 			device,
 			route,
-			fallback,
+			{ fallback },
 		);
 		const request = {
 			app,

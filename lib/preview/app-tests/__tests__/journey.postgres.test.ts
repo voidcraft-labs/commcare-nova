@@ -7021,6 +7021,203 @@ it.each([
 	},
 );
 
+it.each(["survey", "registration", "followup"] as const)(
+	"Web Apps rechecks a linked %s choice against the destination's Basic list",
+	async (type) => {
+		const start = testUuid("household-review");
+		const review = testUuid("review-visit");
+		const all = testUuid("all-visits");
+		const selection = testUuid("visit-to-review");
+		const eligible = testUuid("eligible-visits");
+		const finish = testUuid("finish-visit");
+		const list = () => {
+			const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+			config.columns[0].visibleInDetail = false;
+			return config;
+		};
+		const doc = buildDoc(
+			{
+				appId: scope.appId,
+				caseTypes: [
+					{ name: "household", properties: [] },
+					{ name: "visit", properties: [{ name: "note", label: "Note" }] },
+				],
+				modules: [
+					{
+						uuid: start,
+						name: "Households",
+						caseType: "household",
+						caseListConfig: list(),
+						forms: [
+							{
+								uuid: review,
+								name: "Review visit",
+								type,
+								fields: [
+									f({
+										kind: "text",
+										id: "name",
+										...(type === "registration" && {
+											caseWrite: {
+												caseType: "household",
+												property: "case_name",
+											},
+										}),
+									}),
+								],
+								formLinks: [
+									{
+										target: {
+											type: "form",
+											moduleUuid: eligible,
+											formUuid: finish,
+										},
+									},
+								],
+							},
+							{ name: "View household", type: "followup" },
+						],
+					},
+					{
+						uuid: all,
+						name: "All visits",
+						caseType: "visit",
+						caseListConfig: list(),
+						forms: [{ name: "View visit", type: "followup" }],
+					},
+					{
+						uuid: eligible,
+						name: "Eligible visits",
+						caseType: "visit",
+						caseListConfig: {
+							...list(),
+							filter: eq(prop("visit", "case_name"), literal("Eligible")),
+						},
+						forms: [
+							{
+								uuid: finish,
+								name: "Finish visit",
+								type: "followup",
+								fields: [
+									f({
+										kind: "text",
+										id: "note",
+										caseWrite: { caseType: "visit", property: "note" },
+									}),
+								],
+							},
+							{ name: "Inspect visit", type: "followup" },
+						],
+					},
+				],
+			},
+			(doc) => {
+				const form = doc.forms[review];
+				form.caseSelections = [
+					{
+						uuid: selection,
+						name: "Visit to review",
+						tag: "review",
+						caseType: "visit",
+						source: { kind: "choose", module: all },
+					},
+				];
+				if (type === "followup")
+					form.caseSelections.push({
+						uuid: testUuid("household-to-review"),
+						name: "Household",
+						tag: "household",
+						caseType: "household",
+						source: { kind: "choose", module: start },
+					});
+				// An explicit copy should behave like the automatic match.
+				if (type === "registration" && form.formLinks)
+					form.formLinks[0].datums = [
+						{
+							name: { kind: "selected-case", module: eligible },
+							xpath: term({
+								kind: "session-datum",
+								datum: { kind: "form-selection", selection },
+							}),
+						},
+					];
+			},
+		);
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(verdict.nextDoc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "review",
+			expectedBlueprintSeq: 0,
+			input: {
+				platform: "web-apps",
+				purpose: "Choose a replacement visit before adding a note",
+				scenario: {
+					records: [
+						{ id: "a", caseType: "visit", name: "Excluded" },
+						{ id: "b", caseType: "visit", name: "Eligible" },
+						{ id: "home", caseType: "household", name: "Home" },
+					],
+				},
+			},
+		});
+		const step = async (...actions: AppTestAction[]) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				requestId: `review-${current.step}`,
+				expectedStep: current.step,
+				actions: actions.map((action) => ({ action })),
+			});
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		await step(
+			{ kind: "menu", moduleUuid: start },
+			{ kind: "form", formUuid: review },
+			{ kind: "select", caseIds: ["a"] },
+		);
+		if (type === "followup") await step({ kind: "select", caseIds: ["home"] });
+		expect(
+			await step(
+				{ kind: "answer", answers: [{ path: "name", value: "Reviewed" }] },
+				{ kind: "submit" },
+			),
+		).toMatchObject({
+			savedInTest: true,
+			screen: "browse",
+			route: { moduleUuid: eligible },
+			results: { kind: "empty" },
+		});
+		expect(await step({ kind: "page", offset: 0 })).toMatchObject({
+			results: { totalCount: 1, rows: [{ case_id: "b" }] },
+		});
+		expect(await step({ kind: "select", caseIds: ["b"] })).toMatchObject({
+			screen: "menu",
+			route: { moduleUuid: eligible },
+		});
+		expect(
+			await step(
+				{ kind: "form", formUuid: finish },
+				{ kind: "answer", answers: [{ path: "note", value: "Done" }] },
+				{ kind: "submit" },
+			),
+		).toMatchObject({
+			savedInTest: true,
+			effects: {
+				caseDatabasePatch: {
+					rows: [{ case_id: "b", properties: { note: "Done" } }],
+				},
+			},
+		});
+		await step({ kind: "finish" });
+	},
+);
+
 it.each([
 	["web-apps", "implicit", "closed registration", "both forms"],
 	["web-apps", "implicit", "closed registration", "a Basic list with clinics"],

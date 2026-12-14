@@ -7,22 +7,21 @@ import {
 	type EntryDatumId,
 	entryDatumIdResolver,
 	entryDatumIds,
-	entryFrameDatums,
 	entrySelectionDatumSources,
+	type FormLinkProjectionContext,
+	type FrameChild,
+	firstMenuSuppliesForm,
 	formLinkProjectionContext,
 	formLinkTargetDatumIds,
-	matchFrameToSource,
-	projectFormLinkSessionExpression,
-	targetFrameChildren,
 } from "@/lib/commcare/formLinkProjection";
 import { wireChildren } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
+	caseSelectionCanFlowBetweenModules,
 	formLinkEntries,
 	type ResolvedFormLinkTarget,
-	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -39,13 +38,15 @@ import {
 	formContentUuid,
 } from "@/lib/domain/formEntryCases";
 import { formRouteUuids } from "@/lib/domain/listedForms";
+import { moduleParent } from "@/lib/domain/moduleHierarchy";
 import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import { previewPlatformRules } from "../platform";
 import type { DeviceReceiptRange } from "./deviceJournal";
 import {
-	copiedLinkDatum,
+	builtInFrame,
 	frameChoiceEntry,
+	linkedCaseSources,
 	replayAfterSubmit,
 	sessionDatumId,
 } from "./formLinkEvaluation";
@@ -53,9 +54,11 @@ import type {
 	FormOpeningAudience,
 	FormOpeningProjection,
 } from "./formOpeningSnapshot";
+import { screenOfFrame } from "./frameLanding";
 import { canQueueLinks, pendingFormLink } from "./pendingLinks";
 import {
 	mayReturnToPrevious,
+	menuChoiceCarry,
 	type PreviousTaskMenuData,
 	previousTaskCaseCarry,
 	sharedMenuChoice,
@@ -196,6 +199,81 @@ export function carriesSubmittedChild(
 	for (const { value } of submittedChildIds(doc, entry, rows).created.values())
 		if (value === caseId) return true;
 	return false;
+}
+
+/** A menu frame can keep its own case, a structural parent's choice or
+ * the case held before the first command. The latter also survives Back
+ * on Android. A fresh Home or menu has no such datum. */
+function retainedMenuCase(
+	doc: BlueprintDoc,
+	ctx: FormLinkProjectionContext,
+	audience: FormOpeningAudience,
+	data: PreviousTaskMenuData,
+	children: readonly FrameChild[],
+	value: (id: string) => string | undefined,
+) {
+	const { module, form } = audience;
+	const own = ownFormChoice(doc, form);
+	if (
+		own?.source.kind !== "choose" ||
+		entrySelectionSettings(doc.forms[form]) !== undefined
+	)
+		return;
+	const landing = screenOfFrame(ctx, children);
+	const supplier = data.firstMenuSupplier ?? module;
+	const root = landing.firstMenuCases?.find(
+		(row) =>
+			row.moduleUuid === supplier &&
+			(supplier === module || row.consumers.includes(module)) &&
+			firstMenuSuppliesForm(doc, module, form, supplier, true),
+	);
+	const parent = moduleParent(doc, module);
+	const held = new Map<Uuid, string>();
+	for (const child of children) {
+		if (child.type !== "datum") continue;
+		const row = child.datum;
+		if (
+			!row.requiresSelection ||
+			row.query ||
+			row.maximum !== undefined ||
+			!row.selectionSourceModuleUuid
+		)
+			continue;
+		const id = value(row.id);
+		if (id) held.set(row.selectionSourceModuleUuid, id);
+	}
+	let bound = root && value(root.datumId);
+	if (!bound) {
+		if (
+			data.firstMenuSupplier ||
+			landing.formUuid ||
+			landing.screen.kind !== "menu"
+		)
+			return;
+		const screen = landing.screen.moduleUuid;
+		if (screen === module) bound = held.get(module);
+		if (
+			!bound &&
+			parent &&
+			(screen === module || screen === parent) &&
+			caseSelectionCanFlowBetweenModules(
+				doc.modules[parent],
+				doc.modules[module],
+			)
+		)
+			bound = held.get(parent);
+	}
+	if (!bound) return;
+	const visible = menuChoiceCarry(
+		doc,
+		module,
+		form,
+		own.uuid,
+		bound,
+		data,
+		true,
+	);
+	if (visible) return { bound, parents: held, choices: visible.choices };
 }
 
 /** A device patch can include many records. Check the tip of this worker's
@@ -510,8 +588,38 @@ export async function verifiedAutomaticCaseCarry(
 		)
 			return restart;
 	}
+	const { primary, ids, allocated } = supplied(receipt, menu);
+	const menuCarry = (destination: Parameters<typeof builtInFrame>[1]) => {
+		if (!keepsResult || !implicit || !previousMenu) return;
+		const children = builtInFrame(
+			{
+				doc,
+				formUuid: source.uuid,
+				routeMenuUuid: menu,
+				session: previousMenu.session,
+				usercase: {},
+				sessionDatums: ids,
+			},
+			destination,
+			ctx,
+		);
+		return (
+			children &&
+			retainedMenuCase(
+				doc,
+				ctx,
+				audience,
+				previousMenu,
+				children,
+				(id) => ids.get(id)?.value,
+			)
+		);
+	};
 	if (!source.formLinks?.length) {
-		if (!primaryId || registration) return;
+		const destination = effectivePostSubmit(doc, source.uuid);
+		const retained = destination && menuCarry(destination);
+		if (retained) return retained;
+		if (!primaryId || registration || previousMenu?.firstMenuSupplier) return;
 		return previousTaskCaseCarry(
 			doc,
 			source.uuid,
@@ -523,7 +631,6 @@ export async function verifiedAutomaticCaseCarry(
 	}
 	// HQ matches declared case types in physical datum order. A child
 	// can still supply its ID after the submitted blocks change its type.
-	const { primary, ids, allocated } = supplied(receipt, menu);
 	if (!ids.size && keepsResult) return;
 
 	let possible = pending
@@ -551,6 +658,10 @@ export async function verifiedAutomaticCaseCarry(
 		// and authorize only the command on top, including Otherwise.
 		if (!previousMenu) return;
 		const top = replay(menu, new Map([...allocated, ...ids]), ids);
+		if (top?.kind === "otherwise") {
+			const retained = menuCarry(top.destination);
+			if (retained || previousMenu.firstMenuSupplier) return retained;
+		}
 		if (top?.kind === "otherwise" && top.destination === "previous") {
 			// Only after proving the fallback won can we use the same
 			// saved menu choice as a direct Previous. Earlier pickers
@@ -583,50 +694,46 @@ export async function verifiedAutomaticCaseCarry(
 		copies.add(from);
 		sources.set(id, copies);
 	};
-	for (const { link } of possible) {
-		const route = resolveFormLinkTarget(doc, source.uuid, link.target, menu);
-		if (route?.type !== "form" || route.moduleUuid !== audience.module)
-			continue;
+	for (const candidate of possible) {
+		const {
+			target: route,
+			children,
+			sources: matched,
+		} = linkedCaseSources(doc, ctx, menu, source.uuid, candidate);
+		const direct =
+			route.type === "form" &&
+			route.moduleUuid === audience.module &&
+			route.formUuid === audience.form;
+		if (
+			certain &&
+			keepsResult &&
+			implicit &&
+			previousMenu &&
+			(!direct || previousMenu.firstMenuSupplier)
+		) {
+			const held = retainedMenuCase(
+				doc,
+				ctx,
+				audience,
+				previousMenu,
+				children,
+				(id) => {
+					const from = matched.get(id);
+					return from && ids.get(from)?.value;
+				},
+			);
+			if (held || previousMenu.firstMenuSupplier) return held;
+		}
+		if (route.type !== "form" || route.moduleUuid !== audience.module) continue;
 		if (
 			shared &&
 			shared.menu === route.moduleUuid &&
 			shared.selection === own?.uuid
 		)
 			sharedRestart = restart;
-		if (route.formUuid !== audience.form) continue;
+		if (!direct) continue;
 		target = route;
-		if (link.datums === undefined) {
-			const { matched } = matchFrameToSource(
-				targetFrameChildren(doc, ctx, target),
-				entryFrameDatums(doc, ctx, menu, source.uuid),
-			);
-			for (const { id, sourceId } of matched) match(id, sourceId);
-			continue;
-		}
-		// Manual assignments can copy the primary or a child. Match
-		// projected datum IDs, never two strings with the same value.
-		const destinationId = entryDatumIdResolver(
-			formLinkTargetDatumIds(doc, ctx, route),
-		);
-		for (const { name, xpath } of link.datums) {
-			const copy = copiedLinkDatum(xpath);
-			if (!copy) continue;
-			const value = projectFormLinkSessionExpression(
-				doc,
-				ctx,
-				source.uuid,
-				copy,
-				{
-					entity: "form",
-					uuid: source.uuid,
-					slot: "form_link_datum_xpath",
-					member: { linkUuid: link.uuid, datum: name },
-				},
-			);
-			const from = sessionDatumId(value);
-			const id = destinationId(name);
-			if (id && from) match(id, from);
-		}
+		for (const [id, from] of matched) match(id, from);
 	}
 	if (!target || !ids.size) return sharedRestart;
 	// The implicit menu case is bound directly. Named choices can each

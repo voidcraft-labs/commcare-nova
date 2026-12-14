@@ -17,6 +17,7 @@ import {
 } from "@/lib/__tests__/listIconVisits";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { restoredCaseValue } from "@/lib/case-store/restoredCaseValue";
+import { projectPreviousTask } from "@/lib/commcare";
 import {
 	ENDPOINT_FORM,
 	ENDPOINT_MODULE,
@@ -64,6 +65,7 @@ import {
 	proseText,
 	reachableCaseTypes,
 	simpleSearchInputDef,
+	type Uuid,
 } from "@/lib/domain";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { deriveAuthoredCaseId } from "@/lib/domain/caseOperationIdentity";
@@ -101,8 +103,10 @@ import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBa
 import { getLookupTable, updateLookupRow } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { workerListDocument } from "@/lib/preview/workerModule";
+import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
+import { previewMenuSelectionsAfterTargetCases } from "../../afterSubmitRouting";
 import { allocatedChildDoc } from "../../app-tests/__tests__/allocatedChild";
 import {
 	launchEntryPointAction,
@@ -135,6 +139,11 @@ import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
 import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import {
+	evaluateAfterSubmit,
+	frameChoiceEntry,
+	projectTargetCaseSelections,
+} from "../formLinkEvaluation";
+import {
 	authorizeSavedFormReceiptRun,
 	claimFormSearchResultAction,
 	readFormOpeningAction,
@@ -147,10 +156,14 @@ import {
 } from "../formOpeningSnapshot";
 import { formNeedsWorkerHistory } from "../formWorkerHistory";
 import { firstMenuCases, firstMenuSelections } from "../frameLanding";
-import { previewAsPersona } from "../identity";
+import { previewAsPersona, previewSessionValues } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
 import type { PreviewDevice } from "../previewDevice";
-import { openingEntryChoices, resolvePreviousTask } from "../previousTask";
+import {
+	openingEntryChoices,
+	resolvePreviousTask,
+	selectionsForStaticModuleTask,
+} from "../previousTask";
 import { openingCarryScope, signFormOpening } from "../signedFormOpening";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { caseDatabaseXPathInstance } from "../xpathInstances";
@@ -9387,6 +9400,420 @@ it("rejects an over-limit bound selection before reading the signed worker resto
 	}
 });
 
+async function signedPatientClosures(
+	committed: BlueprintDoc,
+	device: PreviewDevice,
+	module: Uuid,
+	close: Uuid,
+	parentChoices?: Record<string, string[]>,
+) {
+	const app = committed.appId;
+	const run = v7();
+	const generation = v7();
+	const blueprintDigest = await blueprintRevisionDigest(committed);
+	const request = { app, module, run, blueprintDigest };
+	const closePatient = async (caseId: string, previous?: string) => {
+		const entry = v7();
+		const opened = await readFormOpeningAction(
+			{
+				...request,
+				entry,
+				parentChoices,
+				form: close,
+				bound: [caseId],
+				...(previous && { receiptRange: { generation, last: previous } }),
+			},
+			device,
+		);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		const saved = await submitFormAction(
+			{
+				kind: "close",
+				formUuid: close,
+				caseIds: [caseId],
+				entryKey: entry,
+				formOpening: { module, run, evidence: opened.evidence },
+				attachmentRefs: [],
+				operationAnswers: { root: [], repeats: [] },
+			},
+			app,
+			blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+			undefined,
+			generation,
+		);
+		if (saved.kind !== "close" || !saved.caseDatabasePatch)
+			throw new Error(JSON.stringify(saved));
+		expect(saved.caseDatabasePatch.rows).toContainEqual(
+			expect.objectContaining({ case_id: caseId, status: "closed" }),
+		);
+		return {
+			entry,
+			opening: opened.projection,
+			caseIds: saved.caseIds,
+			patch: saved.caseDatabasePatch,
+		};
+	};
+	return { generation, request, closePatient };
+}
+
+it.each(["android", "web-apps"] as const)(
+	"checks the Home selection after Previous closes the selected patient on %s",
+	async (platform) => {
+		const app = "signed-previous-home";
+		const doc = buildDoc({
+			appId: app,
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: (["close", "followup"] as const).map((type) => ({
+				name: type === "close" ? "Closures" : "Visits",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: type === "close" ? "Close patient" : "Follow up",
+						type,
+						postSubmit: type === "close" ? "previous" : "app_home",
+						fields: [{ kind: "text", id: "notes", label: "Notes" }],
+					},
+				],
+			})),
+		});
+		const [supplier, visits] = doc.moduleOrder;
+		doc.modules[supplier].formsInMenuAbove = true;
+		doc.modules[visits].formsInMenuAbove = true;
+		const [close] = doc.formOrder[supplier];
+		const [followup] = doc.formOrder[visits];
+		const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
+		const { device, committed } = await seedSignedApp(
+			app,
+			doc,
+			platform === "android" ? androidDevice() : webAppsDevice(),
+		);
+		expect(projectPreviousTask(committed, close)).toMatchObject({
+			destination: { kind: "home" },
+			retainedSelections: [
+				{
+					moduleUuid: supplier,
+					cardinality: "one",
+					source: "form-records",
+					alsoSupplies: [visits],
+				},
+			],
+		});
+		await h.pool().query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'earlier','patient','Earlier patient','open',$3,'{}'),
+			       ($1,$2,'selected','patient','Selected patient','open',$3,'{}'),
+			       ($1,$2,'available','patient','Available patient','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+		const { generation, request, closePatient } = await signedPatientClosures(
+			committed,
+			device,
+			supplier,
+			close,
+		);
+		const earlier =
+			platform === "android" ? await closePatient("earlier") : undefined;
+		const {
+			entry: last,
+			opening,
+			caseIds,
+			patch,
+		} = await closePatient("selected", earlier?.entry);
+		const task = resolvePreviousTask({
+			doc: committed,
+			formUuid: close,
+			platform,
+			submittedCaseIds: caseIds,
+			selections: {},
+			entryChoices: openingEntryChoices(opening),
+			caseDatabase: overlayCaseDatabasePatch(
+				restoreOpeningCases(opening.cases),
+				patch,
+			),
+		});
+		expect(task.destination).toEqual({ kind: "home" });
+		const selection = previewMenuCaseContext(
+			{ ...committed, caseTypes: committed.caseTypes ?? [] },
+			visits,
+			task.selections,
+		).selectedCase;
+		const next = {
+			...request,
+			module: visits,
+			form: followup,
+			receiptRange: { generation, last },
+		};
+		const unavailable = { kind: "record-unavailable" };
+		if (platform === "web-apps") {
+			expect(selection).toBeUndefined();
+			const open = (caseId: string, firstMenuSupplier?: Uuid) =>
+				readFormOpeningAction(
+					{ ...next, entry: v7(), bound: [caseId], firstMenuSupplier },
+					device,
+				);
+			expect(await open("selected")).toMatchObject(unavailable);
+			expect(await open("selected", supplier)).toMatchObject(unavailable);
+			expect(await open("available")).toMatchObject({
+				kind: "opening",
+				projection: { complete: true, primaryCaseIds: ["available"] },
+			});
+			return;
+		}
+		expect(selection).toMatchObject({
+			firstMenuSupplier: supplier,
+			cases: [{ caseId: "selected" }],
+		});
+		if (!selection || !earlier)
+			throw new Error(
+				"Expected the retained Home selection and both receipts.",
+			);
+		const resume = (bound: string[], receiptRange = next.receiptRange) =>
+			readFormOpeningAction(
+				{
+					...next,
+					entry: v7(),
+					firstMenuSupplier: selection.firstMenuSupplier,
+					bound,
+					receiptRange,
+				},
+				device,
+			);
+		// Both closed records exist in the journal. Only the last submission
+		// can supply Home, even if the request stops at a real earlier receipt.
+		expect(await resume(["earlier"])).toMatchObject(unavailable);
+		expect(
+			await resume(["earlier"], { generation, last: earlier.entry }),
+		).toMatchObject(unavailable);
+		const bound = selection.cases.map(({ caseId }) => caseId);
+		expect(await resume(bound, { generation: v7(), last })).toMatchObject({
+			kind: "reopen",
+		});
+		expect(await resume(bound)).toMatchObject({
+			kind: "opening",
+			projection: {
+				complete: true,
+				firstMenuSupplier: supplier,
+				primaryCaseIds: ["selected"],
+			},
+		});
+	},
+);
+
+it.each([
+	"Previous on Home",
+	"Previous on a parent menu",
+	"module",
+	"automatic link",
+	"app_home",
+	"firstMenu",
+] as const)(
+	"checks the retained menu case after a patient closes on Android (%s)",
+	async (route) => {
+		const app = "signed-menu-case";
+		const root = testUuid("patient-menu");
+		const visits = testUuid("visit-menu");
+		const close = testUuid("patient-close");
+		const review = testUuid("patient-review");
+		const followup = testUuid("patient-followup");
+		const source = route === "module" ? visits : root;
+		const doc = buildDoc({
+			appId: app,
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: [root, visits].map((uuid) => ({
+				uuid,
+				name: uuid === root ? "Patients" : "Visits",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					...(uuid === source
+						? [
+								{
+									uuid: close,
+									name: "Close patient",
+									type: "close" as const,
+									fields: [
+										{ kind: "text" as const, id: "reason", label: "Reason" },
+									],
+								},
+							]
+						: []),
+					{
+						uuid: uuid === root ? review : followup,
+						name: uuid === root ? "Review patient" : "Follow up",
+						type: "followup",
+						postSubmit: "app_home",
+						fields: [{ kind: "text", id: "note", label: "Note" }],
+					},
+				],
+			})),
+		});
+		if (route !== "Previous on a parent menu")
+			doc.modules[root].formsInMenuAbove = true;
+		if (
+			route === "automatic link" ||
+			route === "app_home" ||
+			route === "firstMenu"
+		)
+			doc.modules[visits].formsInMenuAbove = true;
+		else doc.modules[visits].parentModuleUuid = root;
+		if (route === "automatic link")
+			doc.forms[close].formLinks = [
+				{
+					uuid: testUuid("open-followup"),
+					target: { type: "form", moduleUuid: visits, formUuid: followup },
+				},
+			];
+		else
+			doc.forms[close].postSubmit =
+				route === "Previous on Home" || route === "Previous on a parent menu"
+					? "previous"
+					: route;
+		const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
+		const { device, committed, context } = await seedSignedApp(
+			app,
+			doc,
+			androidDevice(),
+		);
+		await h.pool().query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'selected','patient','Selected patient','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+		const { generation, request, closePatient } = await signedPatientClosures(
+			committed,
+			device,
+			source,
+			close,
+		);
+		const {
+			entry: last,
+			opening,
+			patch,
+			caseIds,
+		} = await closePatient("selected");
+		const caseDatabase = overlayCaseDatabasePatch(
+			restoreOpeningCases(opening.cases),
+			patch,
+		);
+		const input = {
+			doc: committed,
+			formUuid: close,
+			routeMenuUuid: source,
+			session: previewSessionValues(context.identity, device),
+			usercase: context.identity.usercase,
+			sessionDatums: new Map(
+				Object.entries(opening.sessionData).map(([id, value]) => [
+					id,
+					{ value },
+				]),
+			),
+			caseDatabase,
+		};
+		const frame = evaluateAfterSubmit({ input }).at(-1);
+		const open = (module: Uuid, bound: string[], firstMenuSupplier?: Uuid) =>
+			readFormOpeningAction(
+				{
+					...request,
+					module,
+					form: module === root ? review : followup,
+					entry: v7(),
+					bound,
+					firstMenuSupplier,
+					receiptRange: { generation, last },
+				},
+				device,
+			);
+		if (route === "app_home" || route === "firstMenu") {
+			// No frame and a fresh first menu both let the selection go.
+			expect(frame).toEqual(
+				route === "app_home"
+					? undefined
+					: { kind: "post-submit", destination: "firstMenu" },
+			);
+			const refused = { kind: "record-unavailable" };
+			expect(await open(root, caseIds.slice())).toMatchObject(refused);
+			expect(await open(visits, caseIds.slice(), root)).toMatchObject(refused);
+			return;
+		}
+		const menus = { ...committed, caseTypes: committed.caseTypes ?? [] };
+		let selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
+		if (route === "automatic link") {
+			const link = frame && frameChoiceEntry(frame);
+			if (!link) throw new Error("Expected the follow-up link.");
+			const projected = projectTargetCaseSelections(input, close, link);
+			expect(projected).toMatchObject([
+				{
+					moduleUuid: root,
+					caseId: "selected",
+					destinationConsumers: [visits],
+				},
+			]);
+			selections = previewMenuSelectionsAfterTargetCases(menus, {}, projected);
+		} else if (route === "module") {
+			expect(frame).toEqual({ kind: "post-submit", destination: "module" });
+			selections = selectionsForStaticModuleTask(
+				committed,
+				visits,
+				{},
+				input.sessionDatums,
+				caseDatabase,
+			);
+		} else {
+			expect(frame).toEqual({ kind: "post-submit", destination: "previous" });
+			const task = resolvePreviousTask({
+				doc: committed,
+				formUuid: close,
+				platform: device.platform,
+				submittedCaseIds: caseIds,
+				selections: {},
+				caseDatabase,
+			});
+			expect(task.destination).toEqual(
+				route === "Previous on Home"
+					? { kind: "home" }
+					: { kind: "menu", moduleUuid: root },
+			);
+			selections = task.selections;
+		}
+		const resume = async (module: Uuid, supplier?: Uuid) => {
+			const held = previewMenuCaseContext(
+				menus,
+				module,
+				selections,
+			).selectedCase;
+			if (!held) throw new Error("Expected the retained patient.");
+			expect(held.firstMenuSupplier).toBe(supplier);
+			const bound = held.cases.map(({ caseId }) => caseId);
+			expect(bound).toEqual(["selected"]);
+			expect(await open(module, bound, held.firstMenuSupplier)).toMatchObject({
+				kind: "opening",
+				projection: { complete: true, primaryCaseIds: ["selected"] },
+			});
+		};
+		if (route === "Previous on Home") await resume(root);
+		// A regular submenu inherits from its parent. A shared Home datum
+		// names the menu that supplied it, including on a static return.
+		await resume(
+			visits,
+			route === "Previous on a parent menu" ? undefined : root,
+		);
+	},
+);
+
 it("submits the case retained before the first command after Back on Android", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic first menu case secret");
 	const app = "signed-first-menu-case";
@@ -17030,9 +17457,14 @@ async function seedSignedApp(
 	return { device, context, committed, expectedSeq: context.baseSeq };
 }
 
-it.each(["open", "closed", "detached"] as const)(
-	"checks the linked Basic patient against the selected household on Android (household %s)",
-	async (household) => {
+it.each([
+	["linked Basic patient", "open"],
+	["linked Basic patient", "closed"],
+	["linked Basic patient", "detached"],
+	["retained menu case after Previous", "open"],
+] as const)(
+	"checks the %s against the selected household on Android (household %s)",
+	async (route, household) => {
 		const app = "linked-basic-patient";
 		const households = testUuid("households");
 		const patients = testUuid("patients");
@@ -17103,6 +17535,11 @@ it.each(["open", "closed", "detached"] as const)(
 				},
 			],
 		});
+		const previous = route === "retained menu case after Previous";
+		if (previous) {
+			delete doc.forms[close].formLinks;
+			doc.forms[close].postSubmit = "previous";
+		}
 		const operations = doc.forms[close].caseOperations;
 		if (operations?.[0]?.action !== "own")
 			throw new Error("Expected the patient close.");
@@ -17159,65 +17596,56 @@ it.each(["open", "closed", "detached"] as const)(
 			       ('patient','home','household','host','extension',1),
 			       ('earlier','home','household','parent','child',1)`,
 		);
-		const run = v7();
-		const generation = v7();
-		const blueprintDigest = await blueprintRevisionDigest(committed);
-		const request = { app, module: patients, blueprintDigest, run };
-		const closePatient = async (caseId: string, previous?: string) => {
-			const entry = v7();
-			const opened = await readFormOpeningAction(
-				{
-					...request,
-					form: close,
-					entry,
-					parentChoices: { [households]: ["home"] },
-					bound: [caseId],
-					...(previous && { receiptRange: { generation, last: previous } }),
-				},
-				device,
-			);
-			if (opened.kind !== "opening" || !opened.projection.complete)
-				throw new Error(JSON.stringify(opened));
-			const result = await submitFormAction(
-				{
-					kind: "close",
-					caseIds: [caseId],
-					formUuid: close,
-					entryKey: entry,
-					attachmentRefs: [],
-					formOpening: { module: patients, run, evidence: opened.evidence },
-					operationAnswers: { root: [], repeats: [] },
-				},
-				app,
-				blueprintDigest,
-				undefined,
-				undefined,
-				undefined,
-				device,
-				undefined,
-				run,
-				undefined,
-				generation,
-			);
-			if (result.kind !== "close") throw new Error(JSON.stringify(result));
-			expect(result.caseDatabasePatch?.rows).toContainEqual(
-				expect.objectContaining({ case_id: caseId, status: "closed" }),
-			);
-			if (household === "closed")
-				expect(result.caseDatabasePatch?.rows).toContainEqual(
-					expect.objectContaining({ case_id: "home", status: "closed" }),
-				);
-			if (household === "detached")
-				expect(
-					result.caseDatabasePatch?.indices.filter(
-						(edge) => edge.case_id === caseId && edge.ancestor_id === "home",
-					),
-				).toMatchObject([{ relationship: "extension", depth: 1 }]);
-			return entry;
-		};
+		const { generation, request, closePatient } = await signedPatientClosures(
+			committed,
+			device,
+			patients,
+			close,
+			{ [households]: ["home"] },
+		);
 		const earlier =
 			household === "open" ? await closePatient("earlier") : undefined;
-		const last = await closePatient("patient", earlier);
+		const {
+			entry: last,
+			patch,
+			caseIds,
+			opening,
+		} = await closePatient("patient", earlier?.entry);
+		if (previous) {
+			const parents = opening.parentChoices?.[households];
+			if (!parents) throw new Error("Expected the signed household choice.");
+			const task = resolvePreviousTask({
+				doc: committed,
+				formUuid: close,
+				platform: device.platform,
+				submittedCaseIds: caseIds,
+				selections: {
+					[households]: {
+						caseType: "household",
+						cases: parents.map((caseId) => ({ caseId })),
+					},
+				},
+				caseDatabase: overlayCaseDatabasePatch(
+					restoreOpeningCases(opening.cases),
+					patch,
+				),
+			});
+			expect(task.destination).toEqual({ kind: "menu", moduleUuid: patients });
+			expect(task.selections).toMatchObject({
+				[households]: { cases: [{ caseId: "home" }] },
+				[patients]: { cases: [{ caseId: "patient" }] },
+			});
+		}
+		if (household === "closed")
+			expect(patch.rows).toContainEqual(
+				expect.objectContaining({ case_id: "home", status: "closed" }),
+			);
+		if (household === "detached")
+			expect(
+				patch.indices.filter(
+					(edge) => edge.case_id === "patient" && edge.ancestor_id === "home",
+				),
+			).toMatchObject([{ relationship: "extension", depth: 1 }]);
 		const open = (parent: string, patient: string) =>
 			readFormOpeningAction(
 				{
