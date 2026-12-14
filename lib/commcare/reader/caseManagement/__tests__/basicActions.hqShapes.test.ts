@@ -238,6 +238,31 @@ describe("Basic follow-up answer writers", () => {
 		if (plan.kind !== "basic") throw new Error("Expected a basic form");
 		for (const key of keys)
 			expect(plan.actions.update_case.update[key]).toMatchObject(row);
+		// Display labels on the same columns must not change the type of
+		// an existing identifier, which may still hold "007" or "A3".
+		const columns = ["case_name", "external_id", "location_id"];
+		const labelled = produce(doc, (draft) => {
+			const type = draft.caseTypes?.find(({ name }) => name === "patient");
+			if (!type) throw new Error("Expected a patient");
+			for (const name of columns) {
+				const label = proseText(`Previous ${name}`);
+				const column = type.properties.find((item) => item.name === name);
+				if (column) {
+					delete column.data_type;
+					column.label = label;
+				} else type.properties.push({ name, label });
+			}
+		});
+		const patient = effectiveCaseTypes(labelled).find(
+			({ name }) => name === "patient",
+		);
+		for (const name of columns)
+			expect(
+				patient?.properties.find((item) => item.name === name),
+			).toMatchObject({
+				label: proseText(`Previous ${name}`),
+				data_type: "text",
+			});
 		// A duplicate starts without a recorded placement. The same Basic
 		// action must still be admitted before the first publish records it.
 		const unplaced = produce(doc, (draft) => {

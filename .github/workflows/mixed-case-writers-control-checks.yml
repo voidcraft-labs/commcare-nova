@@ -26,16 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check admitted placements, opening order and clocks
-        run: npm test -- --maxWorkers=2 lib/domain/expression/__tests__/{inference,recordCoercions}.test.ts lib/commcare/reader/caseManagement/__tests__/{basicActions.hqShapes,catalog,sharedWriters,typeChangeMet,datetimeSavedStraight}.test.ts -t "Basic follow-up answer writers|checks a relay captured between starting assignments|checks a row default against the settled|checks both selection operands against the Basic update|keeps the instant when a second calculation saves a snapshot|a Hidden Value bound as a date and time|keeps calculated case writes|joins an instant with a calculated|checks a default captured|starting answer captured|a text property for a saved day|checks the row answer after insert actions|uses a condition to trigger a replacement before capture|keeps an Android app answer|binds a .* opening day beside an absolute|automatic starting clock|checks a .*calendar day name|checks the answer a .* worker update|checks the generated Save to Case rename|reads a guarded generated Save to Case external ID|keeps text search"
+      - name: Check each storage decision against actual answer timing
+        run: npm test -- --maxWorkers=2 lib/domain/expression/__tests__/{inference,recordCoercions}.test.ts lib/commcare/reader/caseManagement/__tests__/{basicActions.hqShapes,catalog,typeChangeMet,datetimeSavedStraight}.test.ts lib/commcare/validator/__tests__/hiddenValueWriterAgreement.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the old writer against the new controls
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=580e874df7123ce70677b4b2b33ff09b70613e64 --worktree -- lib ':!**/__tests__/**'
+          git restore --source=56e7b386d127065171da430e23903113504fa73c --worktree -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/domain/expression/__tests__/{inference,recordCoercions}.test.ts lib/commcare/reader/caseManagement/__tests__/{basicActions.hqShapes,catalog,sharedWriters,typeChangeMet,datetimeSavedStraight}.test.ts -t "Basic follow-up answer writers|checks a relay captured between starting assignments|checks a row default against the settled|checks both selection operands against the Basic update|keeps the instant when a second calculation saves a snapshot|a Hidden Value bound as a date and time|keeps calculated case writes|joins an instant with a calculated|checks a default captured|starting answer captured|a text property for a saved day|checks the row answer after insert actions|uses a condition to trigger a replacement before capture|keeps an Android app answer|binds a .* opening day beside an absolute|automatic starting clock|checks a .*calendar day name|checks the answer a .* worker update|checks the generated Save to Case rename|reads a guarded generated Save to Case external ID|keeps text search" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/domain/expression/__tests__/{inference,recordCoercions}.test.ts lib/commcare/reader/caseManagement/__tests__/{basicActions.hqShapes,catalog,sharedWriters,typeChangeMet,datetimeSavedStraight}.test.ts -t "keeps a date when a default precedes|keeps a declared snapshot time|Basic follow-up answer writers|uses a condition to trigger a replacement|joins a date question|checks the row answer after insert actions" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-320 | head -85
           grep -q ' FAIL ' "$RUNNER_TEMP/controls"

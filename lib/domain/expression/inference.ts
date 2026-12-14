@@ -824,6 +824,8 @@ interface OperationWrite {
 interface OpeningPosition {
 	readonly scope: Uuid;
 	readonly at: number;
+	/** Without a trigger the calculation first runs after all setvalues. */
+	readonly firstTrigger?: number;
 	readonly until?: number;
 	readonly survivesInsert?: true;
 }
@@ -833,70 +835,101 @@ interface OpeningPosition {
  * which setvalues trigger it (Core XPathConditional and FormDef). */
 function openingPositions(doc: BlueprintDoc, form: Uuid) {
 	const positions = new Map<Uuid, OpeningPosition>();
-	const defaults = new Set<Uuid>();
-	const dual = new Set<Uuid>();
+	const defaults = new Map<Uuid, number>();
+	const calculations = new Map<Uuid, Expression>();
 	for (const child of descendantFieldUuids(doc, form)) {
 		const parent = doc.fieldParent[child];
 		const scope =
 			doc.fields[parent]?.kind === "repeat"
 				? parent
 				: (positions.get(parent)?.scope ?? form);
-		positions.set(child, { at: positions.size, scope });
+		const at = positions.size;
+		positions.set(child, { at, scope });
 		const field = doc.fields[child];
-		if ("default_value" in field && isExpression(field.default_value)) {
-			defaults.add(child);
-			if (field.kind === "hidden" && isExpression(field.calculate))
-				dual.add(child);
-		}
+		if ("default_value" in field && isExpression(field.default_value))
+			defaults.set(child, at);
+		if (field.kind === "hidden" && isExpression(field.calculate))
+			calculations.set(child, field.calculate);
 	}
-	// Index each calculation once, outside the typing passes. Follow only
-	// dependencies in this opening event. An enclosing row has settled.
-	const reads = new Map<Uuid, ReadonlySet<Uuid>>();
-	for (const target of dual) {
+	if (!defaults.size) return positions;
+	// Index only dependencies within this opening event. An enclosing
+	// form or row has already settled.
+	const readers = new Map<Uuid, Set<Uuid>>();
+	const reads = new Map<Uuid, Set<Uuid>>();
+	const rooted = new Set<Uuid>();
+	for (const [target, calculation] of calculations) {
+		const scope = positions.get(target)?.scope;
+		const inputs = new Set<Uuid>();
+		let direct = false;
+		walkExpressionTerms(calculation, (term) => {
+			if (term.kind !== "field" || term.role !== undefined) return;
+			const source = term.uuid;
+			if (source === scope) rooted.add(target);
+			if (positions.get(source)?.scope !== scope) return;
+			if (defaults.has(source)) direct = true;
+			inputs.add(source);
+			const affected = readers.get(source) ?? new Set<Uuid>();
+			affected.add(target);
+			readers.set(source, affected);
+		});
+		reads.set(target, inputs);
+		// Even a blank jr-insert assignment fires its direct readers.
+		// Core skips them in the final rooted pass unless reached again.
+		if (!direct || scope === form) rooted.add(target);
+	}
+	for (const source of rooted)
+		for (const target of readers.get(source) ?? []) rooted.add(target);
+
+	// Process setvalues in order (or reverse order). The first visit to
+	// a calculation fixes its boundary and traverses its readers once.
+	function triggers(ordered: readonly [Uuid, number][]) {
+		const times = new Map<Uuid, number>();
+		for (const [field, at] of ordered) {
+			const pending = [field];
+			for (const source of pending) {
+				for (const target of readers.get(source) ?? []) {
+					if (times.has(target)) continue;
+					times.set(target, at);
+					pending.push(target);
+				}
+			}
+		}
+		return times;
+	}
+	const order = [...defaults];
+	const first = triggers(order);
+	const last = triggers(order.reverse());
+	for (const [target, firstTrigger] of first) {
 		const start = positions.get(target);
 		if (!start) continue;
-		let until: number | undefined;
-		let survivesInsert = start.scope !== form;
-		// Growing the set visits each upstream calculation at most once
-		// for this default, even through diamonds and cycles.
-		const upstream = new Set([target]);
-		for (const current of upstream) {
-			let sources = reads.get(current);
-			if (!sources) {
-				const field = doc.fields[current];
-				if (field.kind !== "hidden" || !isExpression(field.calculate)) continue;
-				const found = new Set<Uuid>();
-				walkExpressionTerms(field.calculate, (term) => {
-					if (term.kind === "field" && term.role === undefined)
-						found.add(term.uuid);
-				});
-				sources = found;
-				reads.set(current, sources);
-			}
-			let direct = false;
-			for (const source of sources) {
-				if (source === start.scope) survivesInsert = false;
-				const position = positions.get(source);
-				if (position?.scope !== start.scope) continue;
-				if (defaults.has(source)) {
-					direct = true;
-					if (position.at > start.at && position.at < (until ?? Infinity))
-						until = position.at;
+		if (!defaults.has(target)) {
+			positions.set(target, { ...start, firstTrigger });
+			continue;
+		}
+		// Only a calculation triggered on both sides of its own default
+		// needs a closer look. Follow just the inputs straddling it.
+		let until = firstTrigger > start.at ? firstTrigger : undefined;
+		if (until === undefined && (last.get(target) ?? -1) > start.at) {
+			const upstream = new Set([target]);
+			for (const current of upstream) {
+				for (const source of reads.get(current) ?? []) {
+					for (const at of [defaults.get(source), first.get(source)])
+						if (at !== undefined && at > start.at && at < (until ?? Infinity))
+							until = at;
+					if (
+						(first.get(source) ?? Infinity) <= start.at &&
+						(last.get(source) ?? -1) > start.at
+					)
+						upstream.add(source);
 				}
-				const field = doc.fields[source];
-				if (field.kind === "hidden" && isExpression(field.calculate))
-					upstream.add(source);
+				if (until === start.at + 1) break;
 			}
-			// Even a blank jr-insert assignment fires its direct readers.
-			// Core skips them in the final rooted pass, but rerunning any
-			// upstream calculation still cascades to this one.
-			if (!direct) survivesInsert = false;
-			if (until === start.at + 1) break;
 		}
 		positions.set(target, {
 			...start,
+			firstTrigger,
 			until,
-			...(survivesInsert &&
+			...(!rooted.has(target) &&
 				until === undefined && { survivesInsert: true as const }),
 		});
 	}
@@ -955,31 +988,12 @@ function submittedOutputs(
 	};
 	const pending: [Source, SubmittedOutput, Assignment | undefined][] = [];
 	const seen = new Map<Source, Map<string, number>>();
-	const add = (
+	const record = (
 		field: Source,
 		result: SubmittedOutput,
-		trigger?: Assignment,
+		event?: Assignment,
 	) => {
-		// Every setvalue starts a new cascade, even when it captures an
-		// earlier cascade's temporary result.
-		const node = nodes.get(field);
 		const submitted = typeof field === "string" ? field : retained.get(field);
-		let event = trigger;
-		if (node?.source === "default_value" && node.position) {
-			event = {
-				...node.position,
-				temporary: submitted === undefined,
-			};
-		} else if (typeof field !== "string") return;
-		else if (
-			event &&
-			node?.opening?.position &&
-			node.position?.scope === event.scope &&
-			event.at < node.position.at &&
-			node.position.at < (event.until ?? Infinity)
-		) {
-			event = { ...event, until: node.position.at };
-		}
 		if (submitted !== undefined && !event?.temporary) {
 			const values = results.get(submitted) ?? [];
 			values.push(result);
@@ -1006,6 +1020,50 @@ function submittedOutputs(
 		known.set(key, event?.at ?? -1);
 		seen.set(field, known);
 		pending.push([field, result, event]);
+	};
+	const add = (
+		field: Source,
+		result: SubmittedOutput,
+		trigger?: Assignment,
+	) => {
+		const node = nodes.get(field);
+		const position = node?.position;
+		if (node?.source === "default_value" && position) {
+			// A setvalue starts a new cascade even if it captures a
+			// temporary result from an earlier assignment.
+			record(field, result, {
+				...position,
+				temporary: typeof field !== "string" && !retained.has(field),
+			});
+			return;
+		}
+		if (typeof field !== "string") return;
+		if (!position || node?.source !== "calculate") {
+			record(field, result, trigger);
+			return;
+		}
+		// A direct copy follows the event that supplied this particular
+		// answer. Other results are available from the first trigger, or
+		// only after ready actions finish if the calculation never fired.
+		const event: Assignment = trigger ?? {
+			scope: position.scope,
+			at: position.firstTrigger ?? Infinity,
+			temporary: false,
+		};
+		if (
+			node.opening &&
+			event.at < position.at &&
+			position.at < (event.until ?? Infinity)
+		) {
+			// The field's own setvalue interrupts the calculation until
+			// the next trigger. A temporary input may expire in the gap.
+			record(field, result, { ...event, temporary: true, until: position.at });
+			const at = position.until ?? Infinity;
+			if (!event.temporary || at < (event.until ?? Infinity))
+				record(field, result, { ...event, at });
+			return;
+		}
+		record(field, result, event);
 	};
 	for (const [field, analysis] of nodes) {
 		for (const { copy, path, clockLost, type } of analysis.outputs) {
@@ -1079,7 +1137,16 @@ function submittedOutputs(
 					target.position.at <= active.at
 				) {
 					// An answer first assigned later is still blank here.
-					if (!active.temporary)
+					// A dual-slot field may already hold its own default.
+					const origin = nodes.get(source);
+					if (
+						!active.temporary &&
+						!(
+							origin?.opening &&
+							origin.position &&
+							origin.position.at < target.position.at
+						)
+					)
 						add(field, {
 							path,
 							type: undefined,
@@ -2325,8 +2392,12 @@ class Inference {
 				});
 				return;
 			}
+			// A label on the case name or external ID must not turn its
+			// stored text into a number when a form supplies numeric digits.
 			if (
-				(declared === undefined || property === CASE_OPENED_DAY_PROPERTY) &&
+				(declared === undefined ||
+					property === CASE_OPENED_DAY_PROPERTY ||
+					isWritableStandardCaseProperty(property)) &&
 				isStandardCaseListProperty(property)
 			) {
 				result.set(key, {

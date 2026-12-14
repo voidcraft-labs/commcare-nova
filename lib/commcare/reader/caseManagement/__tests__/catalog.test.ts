@@ -2115,14 +2115,15 @@ describe("a Hidden Value bound as a date and time", () => {
 		).toEqual([]);
 	});
 
-	it("keeps the instant when a second calculation saves a snapshot", async () => {
-		const snapshot = (answer: Uuid, seen: Uuid) =>
-			ifExpr(
-				eq(term(formField(answer)), literal("yes")),
-				term(formField(seen)),
-				now(),
-			);
-		const doc = produce(instantWithNote().doc, (draft) => {
+	const snapshot = (answer: Uuid, seen: Uuid) =>
+		ifExpr(
+			eq(term(formField(answer)), literal("yes")),
+			term(formField(seen)),
+			now(),
+		);
+
+	function visitWithSnapshot() {
+		return produce(instantWithNote().doc, (draft) => {
 			const [visit] = draft.formOrder[draft.moduleOrder[0]];
 			const [seen] = draft.fieldOrder[visit];
 			const answer = testUuid("use-seen");
@@ -2145,6 +2146,10 @@ describe("a Hidden Value bound as a date and time", () => {
 				writes: [{ property: "snapshot", value: snapshot(answer, seen) }],
 			});
 		});
+	}
+
+	it("keeps the instant when a second calculation saves a snapshot", async () => {
+		const doc = visitWithSnapshot();
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const first = readHqApp(await inputFor(exportedBody(doc)));
 		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
@@ -2174,6 +2179,33 @@ describe("a Hidden Value bound as a date and time", () => {
 		expect(back.defects).toEqual([]);
 		expect(
 			readBackDifferences(read, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	});
+
+	it("keeps a declared snapshot time when the Hidden Value calculates today", async () => {
+		const doc = produce(visitWithSnapshot(), (draft) => {
+			const [visit] = draft.formOrder[draft.moduleOrder[0]];
+			const [seen, answer] = draft.fieldOrder[visit];
+			const clock = draft.fields[seen];
+			const choice = draft.fields[answer];
+			const property = draft.caseTypes?.[0].properties.find(
+				({ name }) => name === "snapshot",
+			);
+			if (clock.kind !== "hidden" || choice.kind !== "text" || !property)
+				throw new Error("Expected a visit with a saved snapshot.");
+			clock.calculate = today();
+			choice.label = proseText("Use the start of the day?");
+			property.data_type = "datetime";
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(back.defects).toEqual([]);
+		expect(
+			knownCaseTypesOf(back.draft.doc).declaredTypeOf("patient", "snapshot"),
+		).toBe("datetime");
+		expect(
+			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
 		).toEqual([]);
 	});
 

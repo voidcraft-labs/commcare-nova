@@ -336,8 +336,13 @@ describe("Hidden Value writer opinions", () => {
 					),
 				],
 				followUp: [
-					f({ kind: "text", id: "source", uuid: uuid("source") }),
-					hidden("answer", { calculate: "#form/note = 'ok'" }),
+					f({
+						kind: "text",
+						id: "source",
+						uuid: uuid("source"),
+						default_value: "'ok'",
+					}),
+					hidden("answer", { calculate: "#form/source = 'ok'" }),
 					hidden("other", { calculate: "#form/note = 'seen'" }),
 					hidden("copy", { calculate: "#form/answer" }, "copied"),
 					{
@@ -401,6 +406,9 @@ describe("Hidden Value writer opinions", () => {
 		}
 		expect(facts.hiddenHeld.get(uuid("copy"))).toBe("boolean");
 		expect(facts.hiddenHeld.get(uuid("bound_copy"))).toBe("boolean");
+		expect(facts.submittedOutputs.get(uuid("initial"))).toMatchObject([
+			{ blank: false, type: "int" },
+		]);
 		expect(propertyType(built, "numeric")).toBe("int");
 		expect(validate(built)).toEqual([]);
 	});
@@ -486,9 +494,15 @@ describe("Hidden Value writer opinions", () => {
 			],
 		],
 		[
-			"a starting answer copied from a calculation",
+			"a starting answer copied from a triggered calculation",
 			[
-				hidden("inner", { calculate: "if(#form/flag = 'yes', 7, 'blue')" }),
+				f({
+					kind: "text",
+					id: "signal",
+					label: "Signal",
+					default_value: "'no'",
+				}),
+				hidden("inner", { calculate: "if(#form/signal = 'yes', 7, 'blue')" }),
 				hidden("result", { default_value: "#form/inner" }, "seen_on"),
 			],
 		],
@@ -532,6 +546,62 @@ describe("Hidden Value writer opinions", () => {
 			expect(validate(declared)).toContainEqual(
 				expect.objectContaining({ code: "HIDDEN_VALUE_WRITER_TYPE_MISMATCH" }),
 			);
+		},
+	);
+
+	it.each(["no trigger", "later trigger", "through a copy"] as const)(
+		"keeps a date when a default precedes the calculation it reads (%s)",
+		(mode) => {
+			const build = (declared: boolean) =>
+				doc({
+					properties: declared
+						? [{ name: "seen_on", label: "Seen", data_type: "date" }]
+						: [],
+					register: [
+						hidden("inner", {
+							calculate:
+								mode === "later trigger"
+									? "if(#form/signal = 'yes', 7, 'blue')"
+									: "if(#form/flag = 'yes', 7, 'blue')",
+						}),
+						...(mode === "through a copy"
+							? [hidden("copy", { calculate: "#form/inner" })]
+							: []),
+						hidden(
+							"result",
+							{
+								default_value:
+									mode === "through a copy" ? "#form/copy" : "#form/inner",
+							},
+							"seen_on",
+						),
+						...(mode === "later trigger"
+							? [hidden("signal", { default_value: "'no'" })]
+							: []),
+					],
+					followUp: [
+						f({
+							kind: "date",
+							id: "day",
+							label: "Day",
+							caseWrite: { caseType: "patient", property: "seen_on" },
+						}),
+					],
+				});
+			for (const declared of [false, true]) {
+				const built = build(declared);
+				const results = inferExpressionTypes(built).submittedOutputs;
+				expect(results.get(uuid("inner"))?.map(({ type }) => type)).toEqual([
+					"int",
+					"text",
+				]);
+				// Even a later edit that changes inner leaves this default blank.
+				expect(results.get(uuid("result"))?.every(({ blank }) => blank)).toBe(
+					true,
+				);
+				expect(propertyType(built, "seen_on")).toBe("date");
+				expect(validate(built)).toEqual([]);
+			}
 		},
 	);
 
@@ -1319,7 +1389,7 @@ describe("clock loss", () => {
 		},
 	);
 
-	it.each(["hidden", "visible", "indirect", "later"] as const)(
+	it.each(["hidden", "visible", "indirect", "later", "both sides"] as const)(
 		"uses a condition to trigger a replacement before capture (%s)",
 		(mode) => {
 			const stage =
@@ -1338,14 +1408,19 @@ describe("clock loss", () => {
 			);
 			const built = doc({
 				register: [
+					...(mode === "both sides"
+						? [hidden("early", { default_value: "'yes'" })]
+						: []),
 					f({
 						kind: "hidden",
 						id: "relay",
 						default_value: "'blue'",
 						calculate:
-							mode === "indirect"
-								? "if(#form/operand = 'yes', 1, 2)"
-								: "if(#form/stage = 'yes', 1, 2)",
+							mode === "both sides"
+								? "if(#form/early = 'yes' or #form/stage = 'yes', 1, 2)"
+								: mode === "indirect"
+									? "if(#form/operand = 'yes', 1, 2)"
+									: "if(#form/stage = 'yes', 1, 2)",
 					}),
 					...(mode === "indirect"
 						? [hidden("operand", { calculate: "#form/stage" })]
@@ -1354,6 +1429,11 @@ describe("clock loss", () => {
 				],
 				properties: [{ name: "count", label: "Count", data_type: "int" }],
 			});
+			if (mode !== "later") {
+				expect(
+					inferExpressionTypes(built).submittedOutputs.get(uuid("captured")),
+				).toContainEqual(expect.objectContaining({ type: "int" }));
+			}
 			expect(hiddenWriterVerdicts(built)).toMatchObject(
 				mode === "later"
 					? [
@@ -1459,6 +1539,10 @@ describe("clock loss", () => {
 			);
 			// A worker inserts a row after the enclosing form or row has
 			// finished opening, regardless of the order of the fields.
+			if (mode === "settled relay")
+				expect(
+					inferExpressionTypes(built).submittedOutputs.get(uuid("captured")),
+				).toMatchObject([{ blank: false, type: "int" }]);
 			expect(hiddenWriterVerdicts(built)).toMatchObject(
 				mode === "settled relay"
 					? []

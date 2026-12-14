@@ -555,6 +555,7 @@ def test_a_later_load_time_value_reads_a_default_its_calculate_replaces(core_run
 @pytest.mark.parametrize(
     ("assignments", "expected"),
     [
+        (("captured",), ""),
         (("captured", "stage"), ""),
         (("stage", "captured"), "blue"),
         (("stage", "captured", "relay"), "blue"),
