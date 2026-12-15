@@ -14,6 +14,7 @@
 import { freeze, produce } from "immer";
 import {
 	hydratePersistedBlueprint,
+	hydrateWritableBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
@@ -322,9 +323,9 @@ export function cloned(
 		});
 		return freeze(next === doc ? { ...doc } : next, true);
 	}
-	const draft = hydratePersistedBlueprint(toPersistableDoc(doc));
+	const draft = hydrateWritableBlueprint(toPersistableDoc(doc));
 	change(draft);
-	return freeze(hydratePersistedBlueprint(toPersistableDoc(draft)), true);
+	return hydratePersistedBlueprint(toPersistableDoc(draft));
 }
 
 type Holder = Record<string, unknown>;

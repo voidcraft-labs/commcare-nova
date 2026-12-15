@@ -3,7 +3,7 @@ import {
 	resolveDocExpressions,
 } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import { hydrateWritableBlueprint } from "@/lib/doc/fieldParent";
 import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
@@ -55,7 +55,7 @@ export function admittedControllerDoc(
 		caseWrites.set(field.uuid, field.caseWrite);
 		delete field.caseWrite;
 	}
-	const doc = hydratePersistedBlueprint(source as PersistableDoc);
+	const doc = hydrateWritableBlueprint(source as PersistableDoc);
 	resolveDocExpressions(doc);
 	lowerFixtureCaseWrites(doc, caseWrites);
 	assertAdmittedPreviewDoc(doc, lookupContext);

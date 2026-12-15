@@ -367,6 +367,8 @@ describe("application release admission and authority", () => {
 					"--max-instances=4",
 					"--timeout=3600s",
 					"--no-cpu-throttling",
+					"--cpu=2",
+					"--memory=2Gi",
 					"--update-secrets=OPENAI_API_KEY=nova-openai-api-key:latest",
 					"--startup-probe=httpGet.path=/warmup,httpGet.port=8080,initialDelaySeconds=0,timeoutSeconds=10,periodSeconds=10,failureThreshold=24",
 				],

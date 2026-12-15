@@ -3,12 +3,19 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { duplicateFieldMutations } from "@/lib/doc/duplicateFieldMutations";
-import { rebuildFieldParent, toPersistableDoc } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	hydrateWritableBlueprint,
+	rebuildFieldParent,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import { isDeeplySettled } from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const M1 = testUuid("module-one");
@@ -256,6 +263,36 @@ describe("derived field parents across actual store transitions", () => {
 		expect(Object.hasOwn(toPersistableDoc(store.getState()), "applyMany")).toBe(
 			false,
 		);
+	});
+
+	it("hydrates a stored app settled, with what is held beside it, and leaves the stored value as it was", () => {
+		const persisted = toPersistableDoc(fixture());
+		const published = [A, B];
+		const doc = hydratePersistedBlueprint(persisted, {
+			publishedQuestions: published,
+		});
+		expect(isDeeplySettled(doc)).toBe(true);
+		expect(doc.fieldParent).toEqual(initialParents);
+		expect(doc.publishedQuestions).toEqual(published);
+		expect(toPersistableDoc(doc)).toEqual(persisted);
+		expect(Object.isFrozen(persisted)).toBe(false);
+		expect(Object.isFrozen(persisted.fields[A])).toBe(false);
+		expect(Object.isFrozen(published)).toBe(false);
+		// A settled document takes no index of its own and answers every
+		// reference question from the one it derived first.
+		const index = ensureReferenceIndex(doc);
+		expect(ensureReferenceIndex(doc)).toBe(index);
+		expect(Object.hasOwn(doc, "refIndex")).toBe(false);
+	});
+
+	it("hydrates a writable copy for a caller that edits it in place", () => {
+		const persisted = toPersistableDoc(fixture());
+		const doc = hydrateWritableBlueprint(persisted);
+		expect(doc.fieldParent).toEqual(initialParents);
+		doc.appName = "Edited in place";
+		doc.fields[A].id = "renamed";
+		expect(persisted.appName).not.toBe("Edited in place");
+		expect(persisted.fields[A].id).not.toBe("renamed");
 	});
 
 	it("omits an own undefined top-level clear marker", () => {

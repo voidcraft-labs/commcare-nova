@@ -33,6 +33,7 @@ import {
 	PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
 } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, formLinkEntries } from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 import type { ValidationError, ValidationErrorCode } from "./errors";
 import { validationError } from "./errors";
 import {
@@ -321,10 +322,14 @@ const FORMS_PER_VALIDATION_STEP = 250;
  * `structuralValidation`'s, which drives this.
  */
 export function* structuralValidationSteps(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	lookupContext: LookupValidationContext,
 	options?: Omit<RunValidationOptions, "mediaAssets">,
 ): Generator<void, StructuralValidation, void> {
+	// Every rule asks the document's remembered answers, which only a settled
+	// document has: a document that can still be written is read as a settled
+	// copy, so the run costs the app's size and not its square.
+	const doc = settledCopyOf(given);
 	const errors: ValidationError[] = [];
 	let walked = 0;
 	const scope = options?.scope;

@@ -101,6 +101,7 @@ import {
 } from "@/lib/domain/modules";
 import type { NavigationMedia } from "@/lib/domain/navigationMedia";
 import { recordFromEntries } from "@/lib/domain/records";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { advancedActionsWithEntry } from "./advancedEntryValues";
 import { caseImageOverridesForHq } from "./caseImageOverrides";
 import { type FormCaseWirePlan, planFormCaseWire } from "./casePlacementPlan";
@@ -342,9 +343,10 @@ function formSourceProjection(
 /** The forms as they will be submitted. A check of these bytes needs the
  * entry datum names, independently of the destination's menu service IDs. */
 export function expandedFormSources(
-	authoredDoc: BlueprintDoc,
+	given: BlueprintDoc,
 	opts: ExpandOptions = {},
 ) {
+	const authoredDoc = settledCopyOf(given);
 	const plan = emissionPlan(authoredDoc);
 	const linkContext = formLinkProjectionContext(plan.doc, {
 		entryMetadataOnly: true,
@@ -385,9 +387,14 @@ const FORMS_PER_EXPANSION_STEP = 100;
  * is emitted. The application is `expandDoc`'s, which drives this.
  */
 export function* expandDocSteps(
-	authoredDoc: BlueprintDoc,
+	given: BlueprintDoc,
 	opts: ExpandOptions = {},
 ): Generator<void, HqApplication, void> {
+	// Settled, so the app-wide answers every menu and form of the emission
+	// asks for (the case types its forms read, each form's links) are derived
+	// once: a document still open at its root, as a reading's is under a
+	// declaration, would derive them again per menu (`settled.ts`).
+	const authoredDoc = settledCopyOf(given);
 	// The wire's module sequence: authored modules with their menu forms,
 	// then one hidden module per no-matches registration form
 	// (`emissionPlan.ts`). Translation units are read off the authored

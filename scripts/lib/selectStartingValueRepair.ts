@@ -12,6 +12,7 @@ import { getAppDb, withAppTx } from "@/lib/db/pg";
 import { designSessionLeaseState, runLeaseState } from "@/lib/db/runLiveness";
 import {
 	hydratePersistedBlueprint,
+	hydrateWritableBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
@@ -57,7 +58,7 @@ export function repairedSelectStartingValues(
 	before: PersistableDoc,
 	patches: SelectStartingValueRepair["patches"],
 ): PersistableDoc {
-	const target = hydratePersistedBlueprint(structuredClone(before));
+	const target = hydrateWritableBlueprint(before);
 	const seen = new Set<string>();
 	for (const patch of patches) {
 		if (seen.has(patch.fieldUuid))

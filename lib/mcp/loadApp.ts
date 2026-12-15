@@ -42,7 +42,7 @@ import { getAppDb } from "@/lib/db/pg";
 import type { AppDoc } from "@/lib/db/types";
 import { publishedQuestions } from "@/lib/deployment/publishedQuestions";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
+import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import type { BlueprintDoc, PersistableDoc } from "@/lib/domain";
 import { McpAccessError, rethrowAsMcpAccess } from "./ownership";
 
@@ -97,23 +97,29 @@ export async function loadAppBlueprint(
 	/* Split the raw blueprint off the `AppDoc` envelope so the return type
 	 * can't accidentally leak a stale blueprint through `.app`. Hydration
 	 * rebuilds derived in-memory indexes on a clone of the canonical stored
-	 * document, so `loaded.blueprint` is untouched.
-	 * The reference index hydrates here too (per-boundary), so every reference
-	 * lookup the tool layer makes (retirement planning, the rename verdict's
-	 * peer scan, the rename cascade itself) is O(1) from the first call. */
+	 * document, so `loaded.blueprint` is untouched. The document is frozen,
+	 * the published questions set as it is hydrated, so every expression
+	 * fact a tool derives from it is derived once and remembered. It carries
+	 * its reference index, so every reference lookup the tool layer makes
+	 * (retirement planning, the rename verdict's peer scan, the rename
+	 * cascade itself) is O(1) from the first call. */
 	const { blueprint, ...appRest } = loaded;
-	const doc: BlueprintDoc = hydratePersistedBlueprint(
-		blueprint as PersistableDoc,
+	const doc: BlueprintDoc = withReferenceIndex(
+		hydratePersistedBlueprint(
+			blueprint as PersistableDoc,
+			required === "edit"
+				? {
+						publishedQuestions: await publishedQuestions(
+							await getAppDb(),
+							appId,
+							resolvedAccess.projectId,
+							loaded.mutation_seq,
+							blueprint,
+						),
+					}
+				: {},
+		),
 	);
-	if (required === "edit")
-		doc.publishedQuestions = await publishedQuestions(
-			await getAppDb(),
-			appId,
-			resolvedAccess.projectId,
-			loaded.mutation_seq,
-			blueprint,
-		);
-	ensureReferenceIndex(doc);
 	return {
 		doc,
 		app: appRest,

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import { freeze } from "immer";
 import { sql } from "kysely";
 import { z } from "zod";
 import { appOverview } from "@/lib/agent/appOverview";
@@ -347,8 +348,13 @@ export async function getWorkSnapshot(
 	const app = session.appId ? await loadApp(session.appId) : null;
 	const doc = app
 		? hydratePersistedBlueprint(app.blueprint)
-		: emptyGenesisBase(session.proposedAppId ?? "").doc;
-	if (!app) doc.appName = session.appName;
+		: freeze(
+				{
+					...emptyGenesisBase(session.proposedAppId ?? "").doc,
+					appName: session.appName,
+				},
+				true,
+			);
 	return {
 		mode: "canonical",
 		doc,

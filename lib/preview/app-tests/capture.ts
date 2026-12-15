@@ -2,7 +2,7 @@ import { getAuthDb } from "@/lib/auth/db";
 import { readAuthorizedPreviewSearchCatalog } from "@/lib/deployment/previewSearchSettings";
 import { previewDeploymentAnswerFor } from "@/lib/deployment/previewSpace";
 import {
-	hydratePersistedBlueprint,
+	hydrateWritableBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
@@ -28,7 +28,8 @@ export async function captureAppTestSnapshot(
 		.where("id", "=", scope.actorUserId)
 		.executeTakeFirst();
 	if (!user) throw new Error("The signed-in author is unavailable.");
-	const doc = hydratePersistedBlueprint(blueprint);
+	// Writable: the assignments of a test are written onto its personas.
+	const doc = hydrateWritableBlueprint(blueprint);
 	const lookup = await captureAppTestLookup(
 		scope,
 		doc,

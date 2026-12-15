@@ -58,9 +58,9 @@ import {
 import { applyMutations } from "@/lib/doc/mutations";
 import { readPlacementHolds } from "@/lib/doc/placementHolds";
 import {
-	ensureReferenceIndex,
 	planReferenceIndexMaintenance,
 	referencingCarrierUuids,
+	withReferenceIndex,
 } from "@/lib/doc/referenceIndex";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -337,8 +337,7 @@ export function hydrateAdmittedDocument(
 			`Corpus document ${input.id} does not parse under Nova's strict blueprint schema, so it cannot be edited: ${parsed.error.message}`,
 		);
 	}
-	const doc = hydratePersistedBlueprint(parsed.data);
-	ensureReferenceIndex(doc);
+	const doc = withReferenceIndex(hydratePersistedBlueprint(parsed.data));
 	const findings = runValidation(doc, lookupContextOf(input.lookup));
 	if (findings.length > 0) {
 		throw new Error(

@@ -86,7 +86,7 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
+import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import {
 	type BlueprintDoc,
 	blueprintDocSchema,
@@ -172,14 +172,14 @@ function hydrated(
 	stored: unknown,
 	sameFile: ReadonlyMap<string, string> = new Map(),
 ): BlueprintDoc {
-	const doc = hydratePersistedBlueprint(
-		remapAssetRefs(
-			blueprintDocSchema.parse(stored),
-			sameFile as ReadonlyMap<MediaAssetId, MediaAssetId>,
+	return withReferenceIndex(
+		hydratePersistedBlueprint(
+			remapAssetRefs(
+				blueprintDocSchema.parse(stored),
+				sameFile as ReadonlyMap<MediaAssetId, MediaAssetId>,
+			),
 		),
 	);
-	ensureReferenceIndex(doc);
-	return doc;
 }
 
 /**
