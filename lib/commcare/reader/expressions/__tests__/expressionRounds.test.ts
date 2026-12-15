@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
-	hydratePersistedBlueprint,
+	hydrateWritableBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { slotContext } from "@/lib/domain/expression/context";
@@ -204,7 +204,7 @@ describe("a later round that changes a Hidden Value's type", () => {
 				right: term({ kind: "field", uuid: q1 }),
 			},
 		};
-		const asProposed = hydratePersistedBlueprint(toPersistableDoc(provisional));
+		const asProposed = hydrateWritableBlueprint(toPersistableDoc(provisional));
 		(asProposed.fields[hidden] as { calculate?: Expression }).calculate =
 			visitTime;
 		const before: Expression = {
@@ -302,7 +302,7 @@ describe("a later round that changes a Hidden Value's type", () => {
 				right: term({ kind: "field", uuid: q1 }),
 			},
 		};
-		const asNova = hydratePersistedBlueprint(toPersistableDoc(provisional));
+		const asNova = hydrateWritableBlueprint(toPersistableDoc(provisional));
 		(asNova.fields[hidden] as { calculate?: Expression }).calculate = visitTime;
 		const before: Expression = {
 			kind: "lt",

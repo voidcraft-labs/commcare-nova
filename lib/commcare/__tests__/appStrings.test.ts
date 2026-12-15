@@ -356,9 +356,8 @@ describe("localAppStringTable", () => {
 	it("gives a string holding a literal backslash then n as the text it is, and does not throw", () => {
 		const [first] = corpus;
 		if (first === undefined) throw new Error("The corpus holds a document.");
-		const doc = hydrated(first.document);
 		const name = String.raw`Clinic\nvisits`;
-		doc.appName = name;
+		const doc = { ...hydrated(first.document), appName: name };
 		const table = localAppStringTable(doc, definitionsOf(first.document));
 		const languages = Object.values(table.languages);
 		expect(languages.length).toBeGreaterThan(0);

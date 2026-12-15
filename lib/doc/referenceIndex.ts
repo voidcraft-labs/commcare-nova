@@ -52,6 +52,7 @@ import { moduleCaseProperties } from "./moduleCaseProperties";
  * fewer edges (or none), never to a throw.
  */
 
+import { freeze, isDraft } from "immer";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type Automation,
@@ -147,6 +148,7 @@ import {
 	expressionSlotValues,
 	translatedFieldProse,
 } from "@/lib/domain/referenceSlots";
+import { isDeeplySettled, settledCopyOf } from "@/lib/domain/settled";
 import { submitsWithoutQuestion } from "@/lib/domain/submissionLayout";
 import { translationUnitsById } from "@/lib/domain/translationUnits";
 import { findContainingForm, walkFormFieldUuids } from "./mutations/helpers";
@@ -1544,7 +1546,10 @@ function extractProseRefs(
  * writes), then edges — same order the maintenance pass keeps,
  * so the two builders settle identical structures.
  */
-export function buildReferenceIndex(doc: BlueprintDoc): ReferenceIndex {
+export function buildReferenceIndex(given: BlueprintDoc): ReferenceIndex {
+	// Settled, so the app-wide answers each carrier's extraction asks for are
+	// derived once (`settled.ts::settledCopyOf`).
+	const doc = settledCopyOf(given);
 	const index = emptyReferenceIndex();
 	const placement = documentPlacement(doc);
 	const contexts = new Map<string, CarrierContext>();
@@ -1618,29 +1623,68 @@ function referenceIndexIsOwn(index: ReferenceIndex): boolean {
 	return true;
 }
 
-/** Seed `doc.refIndex` when absent (every apply entry point and
- *  hydration site calls this); returns the live index. */
+/**
+ * The index of each settled document that holds none of its own, built on the
+ * first question and frozen. A settled document cannot change, so its index
+ * cannot either; without this every reference question about a hydrated
+ * document would build the whole index again.
+ */
+const settledIndexes = new WeakMap<BlueprintDoc, ReferenceIndex>();
+
+/** The index `doc` holds or the one already derived for it; none where it
+ * has neither. Never builds one, so the build itself can ask. */
+function heldIndex(doc: BlueprintDoc): ReferenceIndex | undefined {
+	return doc.refIndex ?? settledIndexes.get(doc);
+}
+
+function derivedReferenceIndex(doc: BlueprintDoc): ReferenceIndex {
+	const known = settledIndexes.get(doc);
+	if (known !== undefined) return known;
+	const index = buildReferenceIndex(doc);
+	if (isDeeplySettled(doc)) settledIndexes.set(doc, freeze(index, true));
+	return index;
+}
+
+/**
+ * The live index of `doc`, seeded when absent (every apply entry point calls
+ * this). A draft and an open document take the index as their `refIndex`,
+ * which the batch's increments then write to. A frozen document cannot take
+ * one, so its index is the remembered one and nothing is written.
+ */
 export function ensureReferenceIndex(doc: BlueprintDoc): ReferenceIndex {
-	if (doc.refIndex === undefined || !referenceIndexIsOwn(doc.refIndex)) {
-		doc.refIndex = buildReferenceIndex(doc);
-	}
+	if (doc.refIndex !== undefined && referenceIndexIsOwn(doc.refIndex))
+		return doc.refIndex;
+	if (!isDraft(doc) && Object.isFrozen(doc)) return derivedReferenceIndex(doc);
+	doc.refIndex = buildReferenceIndex(doc);
 	return doc.refIndex;
 }
 
 /**
- * The index for a doc a caller cannot (or must not) mutate. Falls back
- * to a fresh build when the slot is absent — same answers, one-off
- * O(doc) cost — so reference queries stay total over docs that never
- * passed a hydration site (read-only widenings, test fixtures).
+ * A settled document that carries its reference index as a key, for a
+ * consumer that reads `refIndex` off the document itself (the doc store's
+ * overlay, a committed document handed back to a writer). `doc` must be
+ * settled; the document returned shares every part of it.
+ */
+export function withReferenceIndex(doc: BlueprintDoc): BlueprintDoc {
+	if (doc.refIndex !== undefined && referenceIndexIsOwn(doc.refIndex))
+		return doc;
+	return freeze({ ...doc, refIndex: buildReferenceIndex(doc) }, true);
+}
+
+/**
+ * The index for a doc a caller cannot (or must not) mutate. A document
+ * without one gets the derived index: remembered where the document is
+ * settled, a fresh build per question where it is still open (a one-off
+ * O(doc) cost, for read-only widenings and test fixtures).
  */
 function getReferenceIndex(doc: BlueprintDoc): ReferenceIndex {
 	// Queries enumerate nested buckets through Object.keys/entries and perform
 	// own reads at their roots, so the five root prototypes are the constant-time
 	// safety gate. `ensureReferenceIndex` performs the recursive validation once
 	// before any incremental mutation is allowed.
-	return doc.refIndex !== undefined && referenceIndexRootsAreOwn(doc.refIndex)
-		? doc.refIndex
-		: buildReferenceIndex(doc);
+	if (doc.refIndex !== undefined && referenceIndexRootsAreOwn(doc.refIndex))
+		return doc.refIndex;
+	return derivedReferenceIndex(doc);
 }
 
 // ── Queries ─────────────────────────────────────────────────────────
@@ -1725,8 +1769,9 @@ export interface ReferenceIndexMaintenance {
 function carryingEntries(doc: BlueprintDoc, form: Form): Uuid[] {
 	if (!declaresAndroid(doc)) return [];
 	const entries = hasAndroidCarry(doc, form.uuid) ? [form.uuid] : [];
-	if (form.shadowOf || !doc.refIndex) return entries;
-	const inbound = ownRecordValue(doc.refIndex.in, entityTargetKey(form.uuid));
+	const index = heldIndex(doc);
+	if (form.shadowOf || !index) return entries;
+	const inbound = ownRecordValue(index.in, entityTargetKey(form.uuid));
 	for (const [uuid, slots] of Object.entries(inbound ?? {})) {
 		if (!slots.shared_form) continue;
 		const entry = ownRecordValue(doc.forms, uuid);
@@ -1763,6 +1808,7 @@ function relationEvidence(
 	carrier: string,
 	batch: ReferenceIndexBatch,
 ): string {
+	const index = heldIndex(doc);
 	if (carrier === FIRST_MENU_SUPPLIER) return firstMenuCaseSupplier(doc) ?? "";
 	const uuid = uuidSchema.safeParse(carrier);
 	if (!uuid.success) return "";
@@ -1789,8 +1835,8 @@ function relationEvidence(
 	// every sibling for every edit.
 	if (
 		ownRecordValue(doc.modules, carrier) &&
-		doc.refIndex &&
-		ownRecordValue(doc.refIndex.in, menuKindTarget(uuid.data))
+		index &&
+		ownRecordValue(index.in, menuKindTarget(uuid.data))
 	)
 		return JSON.stringify([
 			relations,
@@ -1803,10 +1849,11 @@ function relationEvidence(
  * (`appCaseRelations.ts::parentSelectionIndex`). An after-submit link
  * can also make its source menu Advanced when its destination changes. */
 function relationMenus(doc: BlueprintDoc): Uuid[] {
+	const index = heldIndex(doc);
 	return doc.moduleOrder.filter(
 		(uuid) =>
 			ownRecordValue(doc.modules, uuid)?.parentCaseModuleUuid ||
-			(doc.refIndex && ownRecordValue(doc.refIndex.in, menuKindTarget(uuid))),
+			(index && ownRecordValue(index.in, menuKindTarget(uuid))),
 	);
 }
 
@@ -2000,7 +2047,13 @@ export function planReferenceIndexMaintenance(
 	mut: Mutation,
 	batch: ReferenceIndexBatch = new ReferenceIndexBatch(),
 ): ReferenceIndexMaintenance {
-	const index = doc.refIndex;
+	// A frozen document that holds no index is planned over its derived one:
+	// planning nothing for it would report that a mutation touches nothing.
+	const index =
+		heldIndex(doc) ??
+		(!isDraft(doc) && Object.isFrozen(doc)
+			? derivedReferenceIndex(doc)
+			: undefined);
 	if (!index) return NO_MAINTENANCE;
 	const carriers = new Set<string>();
 	/* The modules whose case list registration slot names the form: the

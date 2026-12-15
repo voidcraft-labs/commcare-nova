@@ -1,5 +1,6 @@
 import "server-only";
 
+import { freeze } from "immer";
 import { sql, type Transaction } from "kysely";
 import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
@@ -13,7 +14,7 @@ import { BlueprintCommitRejectedError } from "@/lib/db/commitGuard";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import {
-	hydratePersistedBlueprint,
+	hydrateWritableBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
@@ -898,8 +899,9 @@ export async function separateLookupTable(
 				const app = await loadAppInTransaction(tx, appId);
 				if (app === null || app.project_id !== scope.projectId)
 					throw new AppMovedError(names.get(appId) ?? appId);
-				const candidate = hydratePersistedBlueprint(app.blueprint);
-				rebindLookupReferences(candidate, table.id, created.tableId, ids);
+				const writable = hydrateWritableBlueprint(app.blueprint);
+				rebindLookupReferences(writable, table.id, created.tableId, ids);
+				const candidate = freeze(writable, true);
 				const left = extractLookupReferenceTargets(candidate);
 				if (left.tableIds.includes(tableId))
 					throw new Error(

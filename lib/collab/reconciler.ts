@@ -93,7 +93,7 @@ import {
 	type RecordedPlacementHolds,
 	readPlacementHolds,
 } from "@/lib/doc/placementHolds";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
+import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type BlueprintDocStoreApi, isDocDataKey } from "@/lib/doc/store";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import type { PersistableDoc, Uuid } from "@/lib/domain";
@@ -547,9 +547,7 @@ function foldBatches(
  *  `commitDoc` overlays exactly the keys the target carries, so a target
  *  missing those would drop them from the store. */
 function hydrateConfirmed(persisted: PersistableDoc): BlueprintDoc {
-	const doc = hydratePersistedBlueprint(persisted);
-	doc.refIndex = buildReferenceIndex(doc);
-	return doc;
+	return withReferenceIndex(hydratePersistedBlueprint(persisted));
 }
 
 /** Normalize a `baseDoc` seed into a clean working doc. The provider passes

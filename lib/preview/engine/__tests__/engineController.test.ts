@@ -700,8 +700,10 @@ describe("EngineController", () => {
 			 * state at all. The controller's unknown-form guard still covers
 			 * a stale route, while hydration rejects a structurally detached
 			 * entity before the engine can observe it. */
-			const orphanDoc = admittedControllerDoc(makeDoc());
-			orphanDoc.formOrder = { [MODULE_UUID]: [] };
+			const orphanDoc = {
+				...admittedControllerDoc(makeDoc()),
+				formOrder: { [MODULE_UUID]: [] },
+			};
 			const store = createBlueprintDocStore();
 			expect(() => store.getState().load(orphanDoc)).toThrow(
 				/invalid blueprint topology/,

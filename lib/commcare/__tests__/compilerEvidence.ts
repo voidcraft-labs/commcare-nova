@@ -37,7 +37,9 @@ export const assertGenerated: <Ts>(
  * and verify complete resource cardinality and media bytes independently.
  */
 export function checkCompilerEvidence(doc: BlueprintDoc): void {
-	rebuildFieldParent(doc);
+	// A generated document arrives without its derived parent index; a
+	// hydrated one is frozen and already holds it.
+	if (!Object.isFrozen(doc)) rebuildFieldParent(doc);
 	const schema = blueprintDocSchema.safeParse(toPersistableDoc(doc));
 	if (!schema.success)
 		throw new Error(`Invalid generated schema: ${schema.error.message}`);

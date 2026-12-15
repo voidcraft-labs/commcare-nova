@@ -26,7 +26,7 @@ import {
 	type ExpressionCarrierRef,
 	expressionSlotValues,
 } from "./referenceSlots";
-import { isDeeplySettled } from "./settled";
+import { isDeeplySettled, settledCopyOf } from "./settled";
 import type { Uuid } from "./uuid";
 
 interface OwnedRelation {
@@ -224,8 +224,11 @@ function visitAppRelations(
 }
 
 export function appCaseRelationCatalog(
-	doc: PersistableDoc,
+	given: PersistableDoc,
 ): CaseRelationCatalog {
+	// Settled, so each form's links are derived once for the whole walk
+	// (`settled.ts::settledCopyOf`).
+	const doc = settledCopyOf(given);
 	const graph = new CaseRelationCatalog(doc.caseTypes ?? []);
 	visitAppRelations(doc, ({ origin, edge }) => graph.note(origin, edge));
 	return graph;

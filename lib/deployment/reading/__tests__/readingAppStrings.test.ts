@@ -86,13 +86,16 @@ describe("readingAppStrings", () => {
 		})[0];
 		if (found === undefined)
 			throw new Error("The corpus holds a form with two sibling questions.");
-		const { document, doc, pair } = found;
+		const { document, pair } = found;
 		const [first, second] = pair;
-		const sibling = doc.fields[second];
-		const question = doc.fields[first];
+		const sibling = found.doc.fields[second];
+		const question = found.doc.fields[first];
 		if (question === undefined || sibling === undefined)
 			throw new Error(`${document.id} holds both questions.`);
-		doc.fields[first] = { ...question, id: sibling.id };
+		const doc = {
+			...found.doc,
+			fields: { ...found.doc.fields, [first]: { ...question, id: sibling.id } },
+		};
 		const context = lookupContextOf(document.lookup);
 		expect(readingAppStrings(context)(doc, [])).toBeNull();
 		/* Nova's build of that document, asked without the gate, throws. */

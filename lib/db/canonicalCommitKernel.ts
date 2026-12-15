@@ -79,7 +79,7 @@ import {
 	encodeAdmittedMutationEnvelope,
 } from "../doc/mutationAdmission";
 import { NO_RECORDED_HOLDS } from "../doc/placementHolds";
-import { buildReferenceIndex } from "../doc/referenceIndex";
+import { withReferenceIndex } from "../doc/referenceIndex";
 import type {
 	BlueprintDoc,
 	PersistableDoc,
@@ -1071,8 +1071,7 @@ export async function commitCanonicalBatch(
 		);
 		const freshPersistable = freshSnapshot.app.blueprint;
 		if (latch) {
-			const dedupedDoc = freshSnapshot.doc;
-			dedupedDoc.refIndex = buildReferenceIndex(dedupedDoc);
+			const dedupedDoc = withReferenceIndex(freshSnapshot.doc);
 			return {
 				seq: safePersistedSequence(
 					latch.seq,

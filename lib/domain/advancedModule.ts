@@ -31,7 +31,7 @@ import {
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 } from "./modules";
-import { isDeeplySettled } from "./settled";
+import { heldCopyOf, isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -282,6 +282,10 @@ function choicesByPair(doc: BlueprintDoc) {
 function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 	const cached = linkFacts.get(doc);
 	if (cached !== undefined) return cached;
+	// A walk of the whole app over a draft asks this once per form: it holds
+	// the draft's reads, and is answered from their one settled copy.
+	const held = heldCopyOf(doc);
+	if (held !== undefined) return linkFactsOf(held);
 	const pairs = new Map<
 		string,
 		{

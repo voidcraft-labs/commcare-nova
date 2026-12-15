@@ -1168,9 +1168,11 @@ export function createBlueprintDocStore() {
 							// reference index stays per-boundary: `hydrated` carries no
 							// `refIndex` key, so the overlay above just blanked any prior
 							// app's stale index.
-							(draft as unknown as BlueprintDoc).refIndex = buildReferenceIndex(
-								draft as unknown as BlueprintDoc,
-							);
+							// Built over the hydrated document, which is settled and
+							// reads the same as the draft now does: the build over a
+							// draft derives every fact again at each question.
+							(draft as unknown as BlueprintDoc).refIndex =
+								buildReferenceIndex(hydrated);
 						});
 						// A load is a fresh baseline: nothing before it is a step the
 						// author can take back, and the depth returns to its paused base

@@ -9,6 +9,7 @@
  * store imports from both `mutations/` and `fieldParent`.
  */
 
+import { freeze } from "immer";
 import { asUuid, type BlueprintDoc, type Uuid } from "@/lib/doc/types";
 import {
 	blueprintDocSchema,
@@ -80,21 +81,56 @@ export function toPersistableDoc(doc: BlueprintDoc): PersistableDoc {
  * The single stored-blueprint → in-memory hydration chokepoint.
  *
  * Turn a final-schema `PersistableDoc` (the on-disk shape without derived
- * `fieldParent`) into a working `BlueprintDoc`. EVERY boundary that reads a
- * stored blueprint into a doc it will display, diff, mutate, or emit routes
- * through here, so record normalization and derived indexes are identical
- * everywhere.
+ * `fieldParent`) into a `BlueprintDoc`. EVERY boundary that reads a stored
+ * blueprint into a doc it will display, diff, validate, or emit routes through
+ * here, so record normalization and derived indexes are identical everywhere.
  *
- * Deep-clones its input so hydration never mutates the caller's stored
+ * Deep-clones its input so hydration never touches the caller's stored
  * snapshot. Persisted authoring identities are already canonical; hydration
  * never invents, normalizes, or repairs identity.
  *
- * The reference index is deliberately NOT built here — it stays per-boundary:
- * the guarded-commit fresh doc omits it (the verdict's candidate apply seeds
- * one), while the chat / client / MCP paths call `ensureReferenceIndex` /
- * `buildReferenceIndex` after hydrating.
+ * The document it returns is frozen all the way down, so it is settled
+ * (`lib/domain/settled.ts`): every answer derived from it is remembered by its
+ * identity. A whole-document pass over a document that can still be written
+ * (the commit gate, the reference index build, an export) derives each of
+ * those answers again at every question, which costs the square of the app's
+ * size. A document changes by a new document: an Immer `produce` over this
+ * one, or a spread of it frozen again. What a session holds beside the
+ * blueprint goes in as `held`. A caller that builds a document by writing to
+ * it takes `hydrateWritableBlueprint`.
+ *
+ * The reference index is NOT a key of the document returned: it is derived
+ * from a settled document on first use and remembered by the document's
+ * identity (`lib/doc/referenceIndex.ts`), and a draft of this document takes
+ * its own copy when a mutation batch is applied to it.
  */
 export function hydratePersistedBlueprint(
+	persisted: PersistableDoc,
+	held: HeldBesideBlueprint = {},
+): BlueprintDoc {
+	const doc = hydrateWritableBlueprint(persisted);
+	if (held.publishedQuestions !== undefined)
+		doc.publishedQuestions = [...held.publishedQuestions];
+	return freeze(doc, true);
+}
+
+/** What a session holds beside the stored blueprint and reads off the
+ * document: it is set while the document is hydrated, since the document
+ * returned cannot be written to. */
+export interface HeldBesideBlueprint {
+	/** The questions a publish of this app has sent
+	 * (`lib/deployment/publishedQuestions.ts`). */
+	readonly publishedQuestions?: readonly Uuid[];
+}
+
+/**
+ * The same hydration as an open working copy, for a caller that goes on
+ * writing to the document before anything asks a question of the whole of it
+ * (the reader's assembly). Nothing derived from an open document is
+ * remembered, so freeze it (`freeze(doc, true)`) before validating, indexing
+ * or emitting it.
+ */
+export function hydrateWritableBlueprint(
 	persisted: PersistableDoc,
 ): BlueprintDoc {
 	const doc = structuredClone(persisted) as unknown as BlueprintDoc;

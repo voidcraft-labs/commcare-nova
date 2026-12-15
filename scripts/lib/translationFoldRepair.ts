@@ -42,6 +42,7 @@ import {
 import { deepEqual } from "@/lib/doc/deepEqual";
 import {
 	hydratePersistedBlueprint,
+	hydrateWritableBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -226,9 +227,7 @@ export function unfolded(
 	head: BlueprintDoc,
 	folds: readonly Fold[],
 ): BlueprintDoc {
-	const draft = hydratePersistedBlueprint(
-		structuredClone(toPersistableDoc(head)),
-	);
+	const draft = hydrateWritableBlueprint(toPersistableDoc(head));
 	const units = snapshotTranslationUnits(head);
 	const source = effectiveAppLocalization(head.localization).sourceLanguage;
 	// An app of one language holds no stored root until it holds a wording.

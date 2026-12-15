@@ -1,6 +1,6 @@
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import { hydrateWritableBlueprint } from "@/lib/doc/fieldParent";
 import {
 	collectTranslationUnits,
 	makeTranslationUnitId,
@@ -132,7 +132,7 @@ export function languageScreenDoc(localizedMedia = false, inlineVideo = false) {
 			],
 		},
 	};
-	const source = hydratePersistedBlueprint(admittedControllerDoc(doc));
+	const source = hydrateWritableBlueprint(admittedControllerDoc(doc));
 	const unitId = makeTranslationUnitId("field", GREETING, "label");
 	const unit = collectTranslationUnits(source).find(
 		(item) => item.id === unitId,

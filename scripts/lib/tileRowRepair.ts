@@ -43,6 +43,7 @@ import { getAppDb, withAppTx } from "@/lib/db/pg";
 import { designSessionLeaseState, runLeaseState } from "@/lib/db/runLiveness";
 import {
 	hydratePersistedBlueprint,
+	hydrateWritableBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import {
@@ -208,7 +209,7 @@ export function repairedTileRows(
 	before: PersistableDoc,
 	moves: readonly TileRowMove[],
 ): PersistableDoc {
-	const target = hydratePersistedBlueprint(structuredClone(before));
+	const target = hydrateWritableBlueprint(before);
 	for (const move of moves) {
 		const config: CaseListConfig | undefined =
 			target.modules[move.moduleUuid]?.caseListConfig;

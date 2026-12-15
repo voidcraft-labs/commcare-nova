@@ -44,6 +44,7 @@
  * Memoised per document reference; never persisted.
  */
 
+import { isDraft } from "immer";
 import {
 	advancedLoadTags,
 	entryOperationCaseType,
@@ -78,6 +79,7 @@ import { openingAssignmentPropertyType } from "../formOpeningAssignments";
 import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
 import { declaresAndroid } from "../platforms";
 import { proseText } from "../prose";
+import { settledCopyOf, withHeldDraftReads } from "../settled";
 import {
 	CASE_LOCATION_PROPERTY,
 	isStandardCaseListProperty,
@@ -276,11 +278,37 @@ export function inferExpressionTypes(doc: PersistableDoc): ExpressionInference {
 		throw new Error(
 			"Expression inference read the document's own inferred facts while computing them. Inference must type each Hidden Value over its provisional facts.",
 		);
-	const view = withFieldParent(doc);
+	const live = withFieldParent(doc);
+	if (isDraft(live)) {
+		// A batch's draft is read as it stands and remembered for the batch,
+		// which reads the types it began with. The pass writes nothing, so
+		// the per-form answers it asks for come from one settled copy.
+		IN_PROGRESS.add(doc);
+		IN_PROGRESS.add(live);
+		try {
+			const built = withHeldDraftReads(live, () => new Inference(live).run());
+			INFERENCE_CACHE.set(doc, built);
+			return built;
+		} finally {
+			IN_PROGRESS.delete(doc);
+			IN_PROGRESS.delete(live);
+		}
+	}
+	// Settled, so every per-form and per-slot answer the pass asks for is
+	// derived once (`settled.ts::settledCopyOf`). The copy cannot change, so
+	// the answer is remembered for it as well as for `doc`: the next
+	// derivation that settles `doc` to the same copy finds it.
+	const view = settledCopyOf(live);
+	const viewed = INFERENCE_CACHE.get(view);
+	if (viewed !== undefined) {
+		INFERENCE_CACHE.set(doc, viewed);
+		return viewed;
+	}
 	IN_PROGRESS.add(doc);
 	IN_PROGRESS.add(view);
 	try {
 		const built = new Inference(view).run();
+		INFERENCE_CACHE.set(view, built);
 		INFERENCE_CACHE.set(doc, built);
 		return built;
 	} finally {

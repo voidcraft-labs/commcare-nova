@@ -128,6 +128,9 @@ steps:
     entrypoint: python3
     args: [scripts/rollout/build-cache.py, publish, '--build-id=$BUILD_ID']
 
+  # Two vCPUs for one Node process: its JavaScript runs on one, and the
+  # second keeps garbage collection, TLS, compression and the database
+  # connector's certificate refresh running while a request holds the first.
   - id: deploy
     name: us-central1-docker.pkg.dev/commcare-nova/cloud-run-source-deploy/commcare-nova/build-tools@sha256:d65114187715edb931d183a3aa7a4608f13ddb5316812347612704c27c211f33
     waitFor: [migrate, resolve-image]
@@ -149,7 +152,7 @@ steps:
           --no-default-url --ingress=internal-and-cloud-load-balancing \
           --min-instances=1 --max-instances=4 \
           --timeout="$${NOVA_CLOUD_RUN_REQUEST_SECONDS}s" \
-          --no-cpu-throttling \
+          --no-cpu-throttling --cpu=2 --memory=2Gi \
           --update-secrets=OPENAI_API_KEY=nova-openai-api-key:latest \
           --startup-probe=httpGet.path=/warmup,httpGet.port=8080,initialDelaySeconds=0,timeoutSeconds=10,periodSeconds=10,failureThreshold=24
 

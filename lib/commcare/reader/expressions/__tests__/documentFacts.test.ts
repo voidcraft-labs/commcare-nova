@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
-	hydratePersistedBlueprint,
+	hydrateWritableBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
@@ -54,7 +54,7 @@ describe("a reading's typing is the whole document's", () => {
 		const start = fieldNamed(provisional, "start");
 		const hidden = fieldNamed(provisional, "h");
 		const q1 = fieldNamed(provisional, "q1");
-		const final = hydratePersistedBlueprint(toPersistableDoc(provisional));
+		const final = hydrateWritableBlueprint(toPersistableDoc(provisional));
 		// The clock-keeping date: a date and time Core holds with its clock.
 		const clockKeeping: Expression = {
 			kind: "date-coerce",
