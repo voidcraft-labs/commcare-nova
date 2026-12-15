@@ -13,8 +13,10 @@
 # $0.008/GiB each way (LB) + $5/mo Armor policy + $1/mo per rule +
 # $0.75/M requests. Standard Armor tier — NOT Managed Protection Plus.
 #
-# Layout: Phase 1 (additive, ZERO traffic impact) is already applied and is
-# idempotent. Phase 2 (cutover) and Phase 3 (rollback) are RUNBOOKS — read and
+# Layout: Phase 1 is already applied and is idempotent. Its scaffolding is
+# additive, and it CONVERGES what acts on live traffic to the state written
+# here: how the WAF reads a request body, the WAF rules (which are enforced,
+# which are log-only) and the TLS floor. Phase 2 (cutover) and Phase 3 (rollback) are RUNBOOKS — read and
 # run them by hand in a maintenance window. This script only (re)applies Phase 1
 # and then prints the runbook.
 
@@ -27,7 +29,7 @@ DOMAINS=(commcare.app mcp.commcare.app docs.commcare.app)
 
 have() { gcloud "$@" >/dev/null 2>&1; }
 
-echo "### Phase 1 — additive scaffolding (idempotent; no effect on live traffic)"
+echo "### Phase 1 — scaffolding, WAF rules and TLS floor (idempotent; converges live rules to this file)"
 
 have compute addresses describe nova-lb-ip --global \
   || gcloud compute addresses create nova-lb-ip --global \
@@ -72,59 +74,107 @@ have compute security-policies describe nova-armor \
   || gcloud compute security-policies create nova-armor \
        --description="Edge rate limiting for Nova public endpoints"
 
-# ── OWASP CRS WAF rulesets in PREVIEW (log-only) mode ───────────────────────
-# All four preconfigured rulesets run with `--preview`: they evaluate every
-# request and LOG what they WOULD deny (jsonPayload.previewSecurityPolicy) but
-# take no action. rce (100) and protocolattack (120) are kept off enforcement
-# because they DO false-positive on this app's own traffic — Next.js Server
-# Actions with a non-plain-JSON arg encode as multipart/form-data, whose
-# `Content-Disposition` part-headers read as header injection (CRS 921150), and
-# the MCP / chat / blueprint surfaces carry XPath that reads as Unix command
-# injection (CRS 932xxx). lfi (110) and cve (130) have shown ZERO matches on
-# live traffic, but stay in preview too: this deploy has one solo operator not
-# watching the WAF logs, so a silent false-positive 403 is worse than the
-# marginal edge defense — preview is the fail-open default. Enforce any rule
-# only after its previewed matches confirm zero false positives over time (build
-# an `opt_out_rule_ids` exclusion for any offending sub-rule first, then drop
-# `--preview`). Real defense today is the app's valid-by-construction model +
-# input validation + auth; the throttles below are the DDoS/flood backstop.
+# ── WAF request parsing ─────────────────────────────────────────────────────
+# A body sent as `application/json` (every MCP call, the chat route) is read as
+# JSON, so a WAF signature judges each value on its own. Without this the whole
+# body is read as one URL-encoded string and the JSON punctuation itself
+# matches signatures: Google's guidance for any policy in front of a JSON API.
+# A body React sends as `text/plain` (a Server Action call) is not JSON to the
+# WAF either way.
+gcloud compute security-policies update nova-armor --json-parsing=STANDARD
+
+# ── Preconfigured WAF rules ─────────────────────────────────────────────────
+# `waf_rule` holds one rule's whole state: priority, mode, expression. Every
+# run CONVERGES each rule to its line below (unlike the create-only guards
+# elsewhere in this script), so which rules deny and which only log lives in
+# this file, not in an operator's memory. A log-only rule runs with
+# `--preview`: it evaluates every request and LOGS what it would deny
+# (jsonPayload.previewSecurityPolicy) but takes no action.
 #
-# This loop CONVERGES the four rules to preview on every run (unlike the
-# create-only guards elsewhere in this script): an existing rule is `update`d to
-# `--preview`, a missing one is `create`d in preview. So re-running the script is
-# itself what flips a previously-ENFORCED rule to log-only — the state lives in
-# the script, not only in an operator's memory. To RE-ENFORCE a rule once its
-# previewed matches come back clean, run, by hand:
-#   gcloud compute security-policies rules update <prio> \
-#     --security-policy=nova-armor --no-preview
-# (add any needed `opt_out_rule_ids` to its expression first), and flip its entry
-# here off `--preview` so the next apply doesn't converge it back to log-only.
-for pair in "100:rce-v33-stable" "110:lfi-v33-stable" \
-            "120:protocolattack-v33-stable" "130:cve-canary"; do
-  prio="${pair%%:*}"; ruleset="${pair#*:}"
-  if gcloud compute security-policies rules describe "$prio" --security-policy=nova-armor >/dev/null 2>&1; then
-    # Exists — force it to log-only (converges any enforce→preview drift).
-    gcloud compute security-policies rules update "$prio" \
-         --security-policy=nova-armor --preview
-  else
-    gcloud compute security-policies rules create "$prio" \
-         --security-policy=nova-armor \
-         --expression="evaluatePreconfiguredWaf('${ruleset}', {'sensitivity': 1})" \
-         --action=deny-403 --preview
-  fi
-done
+# A request that matches several log-only rules is logged under the
+# lowest-numbered one only, so a higher-numbered rule's log undercounts it. The
+# rule whose matches are being judged therefore takes the lowest number, and a
+# request counts as clean for a rule only when it has no previewed match at all.
+#
+# ENFORCED (deny 403):
+#   110 lfi, the one signature that reads only the URL path (930130: a
+#       restricted file name such as `.env` or `.git/`). No query, header,
+#       cookie or body can match it, and no Nova path holds such a name. This
+#       is what turns away the scanners asking for /.env and /.git/config. It
+#       is opted in by id, which takes sensitivity 0.
+#   130 cve-canary at sensitivity 1 — the Log4j exploit signatures, on every
+#       request. Nova runs no Java, so this protects nothing Nova runs; it
+#       denies a known exploit string and nothing else. Sensitivity 1 evaluates
+#       signatures rated 1 and no others, so this rule does NOT cover the React
+#       signatures in the same set (95).
+#
+# LOG-ONLY, because it has not yet judged this app's traffic:
+#   95 cve-canary React signatures — the exploit for the React Server
+#       Components remote code execution (CVE-2025-55182), which is the canary
+#       that concerns a Next.js app. Google rates them sensitivity 0, which no
+#       sensitivity level includes, so they run only when opted in by id. The
+#       expression is the one Google documents for them; the signature set
+#       comes last in it because the verbose log names the matched signature
+#       only for the last sub-expression evaluated. The set also lists ids
+#       000003 and 000004, which Google documents nowhere; they stay out until
+#       it does.
+#
+# LOG-ONLY, because each one reads this app's own requests as an attack and a
+# 403 on a person's real work costs more than the edge defense is worth. The
+# app's defense for these is its own: validated input, bound SQL parameters, no
+# user text in a shell command or a file path, and auth.
+#   100 rce — MCP tool calls, chat and expressions carry XPath and prose that
+#       read as Unix command injection (CRS 932xxx).
+#   111 lfi, every signature — 930120 reads the `.profile` in Google's
+#       `userinfo.profile` scope, which every sign-in callback carries in its
+#       query, as an operating-system file name. 930100 and 930110 read a
+#       parent reference (`../name`) as path traversal wherever it appears: in
+#       an XPath in a body, in a query, in a header, in a cookie.
+#   120 protocolattack — a body framed by newlines reads as header injection
+#       (921150): a Server Action with a non-plain-JSON argument, which React
+#       encodes as multipart/form-data, and the Sentry envelope. The raw-body
+#       upload routes (lookup CSV, lookup workbook parts) have no logged
+#       traffic to judge by.
+#
+# To enforce a log-only rule: confirm its previewed matches over real use are
+# all hostile (opt the offending signature out in its expression if one is
+# not), then change its mode here and run this script.
+waf_rule() {
+  local prio="$1" mode="$2" expr="$3" preview="--preview"
+  [[ "$mode" == "enforce" ]] && preview="--no-preview"
+  local verb="create"
+  gcloud compute security-policies rules describe "$prio" \
+    --security-policy=nova-armor >/dev/null 2>&1 && verb="update"
+  gcloud compute security-policies rules "$verb" "$prio" \
+    --security-policy=nova-armor \
+    --expression="$expr" --action=deny-403 "$preview"
+}
+
+waf_rule 95 preview \
+  "(has(request.headers['next-action']) || has(request.headers['rsc-action-id']) || request.headers['content-type'].contains('multipart/form-data') || request.headers['content-type'].contains('application/x-www-form-urlencoded')) && evaluatePreconfiguredWaf('cve-canary', {'sensitivity': 0, 'opt_in_rule_ids': ['google-mrs-v202512-id000001-rce', 'google-mrs-v202512-id000002-rce']})"
+waf_rule 100 preview \
+  "evaluatePreconfiguredWaf('rce-v33-stable', {'sensitivity': 1})"
+waf_rule 110 enforce \
+  "evaluatePreconfiguredWaf('lfi-v33-stable', {'sensitivity': 0, 'opt_in_rule_ids': ['owasp-crs-v030301-id930130-lfi']})"
+waf_rule 111 preview \
+  "evaluatePreconfiguredWaf('lfi-v33-stable', {'sensitivity': 1})"
+waf_rule 120 preview \
+  "evaluatePreconfiguredWaf('protocolattack-v33-stable', {'sensitivity': 1})"
+waf_rule 130 enforce \
+  "evaluatePreconfiguredWaf('cve-canary', {'sensitivity': 1})"
 
 # ── Per-IP throttle on the Sentry browser-error relay — priority 90 ──────────
 # `/api/monitoring` relays the browser SDK's error envelope and can burst, so
 # cap it per-IP at 1200 req / 60s (the same ceiling as the site-wide rule below
 # — NOT the tighter 60/60s on /api/log/error). Exact-path `==` (NOT `.matches`,
 # an unanchored substring) keeps the rule scoped to this one path.
-# LOAD-BEARING IF protocolattack (120) is ever re-enforced: the Sentry envelope
-# is newline-delimited text/plain, which trips CRS 921150 — this terminal-allow
-# throttle, at a LOWER priority than 120, is what lets the envelope skip the WAF.
-# While 120 stays in preview the bypass is moot, but do NOT remove/renumber/widen
-# rule 90 without first confirming 120 is still `--preview`, or every browser
-# error report begins 403ing (silently — Sentry can't report its own ingest 403).
+# LOAD-BEARING for every enforced WAF rule: this terminal-allow throttle sits at
+# a LOWER priority than rules 95-130, so the Sentry envelope skips the WAF. The
+# envelope is newline-delimited text/plain, which trips CRS 921150 in
+# protocolattack (120). While 120 is log-only that bypass is moot, but do NOT
+# remove/renumber/widen rule 90 without first confirming 120 is still log-only,
+# or every browser error report begins 403ing (silently — Sentry can't report
+# its own ingest 403).
 gcloud compute security-policies rules describe 90 --security-policy=nova-armor >/dev/null 2>&1 \
   || gcloud compute security-policies rules create 90 \
        --security-policy=nova-armor \
@@ -156,6 +206,20 @@ gcloud compute security-policies rules describe 2000 --security-policy=nova-armo
        --action=throttle \
        --rate-limit-threshold-count=1200 --rate-limit-threshold-interval-sec=60 \
        --conform-action=allow --exceed-action=deny-429 --enforce-on-key=IP
+
+# TLS floor: with no policy the LB runs Google's COMPATIBLE profile from TLS 1.0
+# up. `nova-tls` makes 1.2 the minimum with the MODERN cipher set (forward
+# secrecy only; TLS 1.3 stays on). The proxy exists only
+# after the Phase 2 cutover, whose create command attaches the policy itself;
+# the update here keeps an existing proxy on it.
+have compute ssl-policies describe nova-tls --global \
+  || gcloud compute ssl-policies create nova-tls --global \
+       --profile=MODERN --min-tls-version=1.2 \
+       --description="Nova LB: TLS 1.2 minimum"
+if have compute target-https-proxies describe nova-https-proxy --global; then
+  gcloud compute target-https-proxies update nova-https-proxy --global \
+    --ssl-policy=nova-tls --global-ssl-policy
+fi
 
 # HTTP->HTTPS redirect: the LB serves only :443, so a :80 hit needs this 301
 # (Cloud Run's domain mapping did the upgrade before; the LB won't without it).
@@ -209,7 +273,8 @@ cat <<EOF
       gcloud certificate-manager maps entries create nova-cert-map-entry \\
         --map=nova-cert-map --certificates=nova-cert --set-primary   # primary (catch-all) entry; --hostname takes a real FQDN, not '*'
       gcloud compute target-https-proxies create nova-https-proxy \\
-        --url-map=nova-url-map --certificate-map=nova-cert-map
+        --url-map=nova-url-map --certificate-map=nova-cert-map \\
+        --ssl-policy=nova-tls --global-ssl-policy
       gcloud compute forwarding-rules create nova-fr --global \\
         --load-balancing-scheme=EXTERNAL_MANAGED \\
         --target-https-proxy=nova-https-proxy --address=nova-lb-ip --ports=443

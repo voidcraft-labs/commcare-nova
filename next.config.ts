@@ -118,6 +118,15 @@ const nextConfig: NextConfig = {
 			{
 				source: "/:path*",
 				headers: [
+					/* HTTPS only, for two years, on every host under commcare.app.
+					   Browsers already refuse plain HTTP to any `.app` name (the whole
+					   TLD is on their preload list); the header states it for clients
+					   that go by the header alone. A browser ignores it over plain
+					   HTTP, so local development is unaffected. */
+					{
+						key: "Strict-Transport-Security",
+						value: "max-age=63072000; includeSubDomains",
+					},
 					/* Prevent MIME-sniffing — forces the browser to trust Content-Type */
 					{ key: "X-Content-Type-Options", value: "nosniff" },
 					/* Legacy framing block — CSP frame-ancestors 'none' in proxy.ts is
