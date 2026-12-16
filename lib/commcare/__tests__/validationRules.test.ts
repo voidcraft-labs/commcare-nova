@@ -27,6 +27,7 @@ import {
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 } from "../../__tests__/docHelpers";
 import type { ValidationError } from "../validator/errors";
@@ -113,9 +114,7 @@ function candidate(
 	change: (doc: BlueprintDoc) => void,
 ): BlueprintDoc {
 	assertAdmittedDoc(base);
-	const doc = structuredClone(base);
-	change(doc);
-	return doc;
+	return editDoc(base, change);
 }
 /** The write of the question `fieldUuid` saves, in whichever case change
  * of the doc holds it. */
@@ -576,7 +575,7 @@ describe("case action destinations and repeat scope", () => {
 		];
 		// The child type is declared from the start, so each field's "Saves
 		// to" makes its create as the document is built.
-		const doc = patient(
+		const built = patient(
 			"registration",
 			mode === "root"
 				? fields
@@ -623,10 +622,11 @@ describe("case action destinations and repeat scope", () => {
 				},
 			],
 		});
-		doc.modules[childModule] = viewer.modules[childModule];
-		doc.moduleOrder.push(childModule);
-		doc.formOrder[childModule] = [];
-		return doc;
+		return editDoc(built, (doc) => {
+			doc.modules[childModule] = viewer.modules[childModule];
+			doc.moduleOrder.push(childModule);
+			doc.formOrder[childModule] = [];
+		});
 	}
 	// A create holds its name by its shape, so a child with no name is no
 	// document: the "Saves to" planner refuses the write that would make one.
@@ -704,7 +704,7 @@ describe("POST_SUBMIT_NOT_OFFERED", () => {
 	/** A survey module "Survey" (`m`) with a child survey module "Follow-up
 	 * visits" under it, whose one form is the subject. */
 	function nested(): BlueprintDoc {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Outreach",
 			modules: [
 				{
@@ -726,8 +726,9 @@ describe("POST_SUBMIT_NOT_OFFERED", () => {
 				},
 			],
 		});
-		doc.modules[child].parentModuleUuid = m;
-		return doc;
+		return editDoc(built, (doc) => {
+			doc.modules[child].parentModuleUuid = m;
+		});
 	}
 	function notOffered(doc: BlueprintDoc) {
 		return runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
@@ -1106,14 +1107,16 @@ describe("form navigation admission", () => {
 			];
 		});
 		assertAdmittedDoc(doc);
-		const beside = structuredClone(doc);
-		beside.forms[a].postSubmit = "app_home";
+		const beside = editDoc(doc, (doc) => {
+			doc.forms[a].postSubmit = "app_home";
+		});
 		findings(beside, ["POST_SUBMIT_BESIDE_FORM_LINKS"]);
-		const otherwise = structuredClone(doc);
-		otherwise.forms[a].otherwise = {
-			kind: "destination",
-			destination: "module",
-		};
+		const otherwise = editDoc(doc, (doc) => {
+			doc.forms[a].otherwise = {
+				kind: "destination",
+				destination: "module",
+			};
+		});
 		assertAdmittedDoc(otherwise);
 	});
 	it("admits several destinations that each run every time", () => {
@@ -1252,11 +1255,12 @@ describe("case reads in expressions and prose", () => {
 		);
 	});
 	it("does not mistake a property prefixed case_id for the allocated identity", () => {
-		const base = patient();
-		catalog(base)[0].properties.push({
-			name: "case_id_extra",
-			data_type: "text",
-			label: proseText("Extra"),
+		const base = editDoc(patient(), (doc) => {
+			catalog(doc)[0].properties.push({
+				name: "case_id_extra",
+				data_type: "text",
+				label: proseText("Extra"),
+			});
 		});
 		findings(
 			candidate(base, (d) => {

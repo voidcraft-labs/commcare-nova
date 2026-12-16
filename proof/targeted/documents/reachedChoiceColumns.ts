@@ -2,7 +2,7 @@
  * the reached property's text. Its translated mapping entries are held but
  * unused by that XPath. A separate calculation makes the active locale visible.
  */
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	calculatedColumn,
 	makeTranslationUnitId,
@@ -36,7 +36,7 @@ export function reachedChoiceColumns() {
 		),
 		texts: [proofWord],
 	};
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Related areas",
 		caseTypes: [{ name: "member", properties: [] }],
@@ -69,7 +69,7 @@ export function reachedChoiceColumns() {
 			},
 		],
 	});
-	const units = translationUnitsById(doc);
+	const units = translationUnitsById(built);
 	function translated(column: typeof languageControl, value: string) {
 		const piece = column.texts[0];
 		const id = makeTranslationUnitId(
@@ -91,19 +91,21 @@ export function reachedChoiceColumns() {
 			},
 		] as const;
 	}
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fr" },
-		translations: {
-			fra: Object.fromEntries([
-				translated(direct, "Un libellé inutilisé"),
-				translated(chained, "Un autre libellé inutilisé"),
-				translated(languageControl, "Bonjour"),
-			]),
-		},
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: {
+				fra: Object.fromEntries([
+					translated(direct, "Un libellé inutilisé"),
+					translated(chained, "Un autre libellé inutilisé"),
+					translated(languageControl, "Bonjour"),
+				]),
+			},
+		};
+	});
 	return targetedDocument({
 		id: ID,
 		doc,

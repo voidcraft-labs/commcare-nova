@@ -8,6 +8,7 @@
  * whose guard a field holds alone or whose guard is untranslated.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import type { BlueprintDoc, TranslationUnitId } from "@/lib/domain";
@@ -32,20 +33,20 @@ const MESSAGE = makeTranslationUnitId(
 /** The prompts fixture with English first and its source, Spanish translating the quote guard
  *  where `guard` is given, and the status field's message. */
 function englishFirst(guard: string | undefined): BlueprintDoc {
-	const doc = localizationWireFixture("prompts");
-	const localization = doc.localization;
-	const spanish = localization?.translations.spa;
-	if (localization === undefined || spanish === undefined)
-		throw new Error("The fixture holds no Spanish.");
-	const entry = spanish[GUARD];
-	if (guard === undefined) delete spanish[GUARD];
-	else if (entry !== undefined) spanish[GUARD] = { ...entry, value: guard };
-	doc.localization = {
-		...localization,
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-	};
-	return doc;
+	return editDoc(localizationWireFixture("prompts"), (doc) => {
+		const localization = doc.localization;
+		const spanish = localization?.translations.spa;
+		if (localization === undefined || spanish === undefined)
+			throw new Error("The fixture holds no Spanish.");
+		const entry = spanish[GUARD];
+		if (guard === undefined) delete spanish[GUARD];
+		else if (entry !== undefined) spanish[GUARD] = { ...entry, value: guard };
+		doc.localization = {
+			...localization,
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+		};
+	});
 }
 
 /** The Spanish value of each unit, as the document stores it. */

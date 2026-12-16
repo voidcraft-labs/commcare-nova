@@ -5,7 +5,7 @@ import { BuilderLocalizationProvider } from "@/components/builder/localization/B
 import { LanguageSelector } from "@/components/builder/localization/LanguageSelector";
 import { PreviewShell } from "@/components/preview/PreviewShell";
 import { TooltipProvider } from "@/components/shadcn/tooltip";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { BlueprintDocContext } from "@/lib/doc/provider";
 import { createBlueprintDocStore } from "@/lib/doc/store";
@@ -37,7 +37,7 @@ const NOTE = testUuid("paging-phone-note");
 const NAME = testUuid("paging-phone-name");
 const FINAL_NOTE = testUuid("paging-phone-final-note");
 
-const source = buildDoc({
+const built = buildDoc({
 	appId: "native-section-paging",
 	appName: "Visit pages",
 	modules: [
@@ -95,7 +95,7 @@ const source = buildDoc({
 		},
 	],
 });
-const units = collectTranslationUnits(source);
+const units = collectTranslationUnits(built);
 const spanishLabels = [
 	[START, "Inicio"],
 	[DETAILS, "Datos"],
@@ -104,32 +104,34 @@ const spanishLabels = [
 	[NAME, "Nombre del trabajador"],
 	[FINAL_NOTE, "Nota de revisión"],
 ] as const;
-source.localization = {
-	sourceLanguage: "eng",
-	defaultLanguage: "eng",
-	languageOrder: ["eng", "spa"],
-	wireCodes: { eng: "en", spa: "es" },
-	translations: {
-		spa: Object.fromEntries(
-			spanishLabels.map(([uuid, text]) => {
-				const id = makeTranslationUnitId("field", uuid, "label");
-				const unit = units.find((candidate) => candidate.id === id);
-				if (!unit)
-					throw new Error(`Missing admitted paging translation unit: ${id}`);
-				return [
-					id,
-					{
-						value: proseText(text),
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
-					},
-				] as const;
-			}),
-		),
-	},
-};
+const source = editDoc(built, (doc) => {
+	doc.localization = {
+		sourceLanguage: "eng",
+		defaultLanguage: "eng",
+		languageOrder: ["eng", "spa"],
+		wireCodes: { eng: "en", spa: "es" },
+		translations: {
+			spa: Object.fromEntries(
+				spanishLabels.map(([uuid, text]) => {
+					const id = makeTranslationUnitId("field", uuid, "label");
+					const unit = units.find((candidate) => candidate.id === id);
+					if (!unit)
+						throw new Error(`Missing admitted paging translation unit: ${id}`);
+					return [
+						id,
+						{
+							value: proseText(text),
+							sourceFingerprint: unit.sourceFingerprint,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+						},
+					] as const;
+				}),
+			),
+		},
+	};
+});
 // Construction runs the actual strict schema and semantic admission. A fixture
 // refusal must fail the run before any UI result is treated as reproduction.
 const doc = admittedControllerDoc(source);

@@ -24,7 +24,7 @@ import type { Element } from "domhandler";
 import { isTag } from "domhandler";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	makeTranslationUnitId,
@@ -107,29 +107,30 @@ function labelTextDoc(): BlueprintDoc {
 			translatedFrom: "eng",
 		},
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: {
-				...spanish(
-					CARD,
-					"extended_text",
-					withName("Show the card to "),
-					withName("Muestre la tarjeta a "),
-				),
-				...spanish(
-					CARD,
-					"spoken_text",
-					proseText("Show the card"),
-					proseText("Muestre la tarjeta"),
-				),
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: {
+				spa: {
+					...spanish(
+						CARD,
+						"extended_text",
+						withName("Show the card to "),
+						withName("Muestre la tarjeta a "),
+					),
+					...spanish(
+						CARD,
+						"spoken_text",
+						proseText("Show the card"),
+						proseText("Muestre la tarjeta"),
+					),
+				},
 			},
-		},
-	};
-	return doc;
+		};
+	});
 }
 
 function elements(root: Element): Element[] {

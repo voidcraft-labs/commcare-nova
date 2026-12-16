@@ -9,7 +9,12 @@
  * publish would, before it edits.
  */
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { planPlacements } from "@/lib/commcare/placement";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { withIdentityMoves } from "@/lib/doc/identityMoves";
@@ -199,21 +204,24 @@ export function moveFixture(): BlueprintDoc {
 }
 
 /** The registration with a second child case at its root, named by
- *  `nickname`, after the first. */
+ *  `nickname`, after the first. Returns the edited document. */
 export function withSecondKid(doc: BlueprintDoc): BlueprintDoc {
-	const form = doc.forms[REGISTRATION];
-	const first = form.caseOperations?.find((op) => op.action === "create");
+	const first = doc.forms[REGISTRATION].caseOperations?.find(
+		(op) => op.action === "create",
+	);
 	if (first === undefined) throw new Error("The registration creates a kid.");
-	form.caseOperations = [
-		...(form.caseOperations ?? []),
-		{
-			...first,
-			uuid: testUuid("move-op-second-kid"),
-			id: "second_kid",
-			name: read("nickname"),
-		} as CaseOperation,
-	];
-	return doc;
+	return editDoc(doc, (doc) => {
+		const form = doc.forms[REGISTRATION];
+		form.caseOperations = [
+			...(form.caseOperations ?? []),
+			{
+				...first,
+				uuid: testUuid("move-op-second-kid"),
+				id: "second_kid",
+				name: read("nickname"),
+			} as CaseOperation,
+		];
+	});
 }
 
 /** The operation of `formUuid` that `pick` finds. */
@@ -232,33 +240,36 @@ export const isOwn = (op: CaseOperation) => op.action === "own";
 export const isCreate = (op: CaseOperation) => op.action === "create";
 
 /**
- * Hold every placement the planner gives `formUuid`, as a publish records
- * it: each operation's, and the own close's where it stands in a block of
- * its own. Edits the document in place, so it plans over a shallow copy:
- * `planPlacements` memoizes per document object, and a plan cached on
- * `doc` itself would go stale the moment the holds land on it.
+ * `doc` with every placement the planner gives `formUuid` held, as a
+ * publish records it: each operation's, and the own close's where it stands
+ * in a block of its own. `doc` itself is unchanged.
  */
-export function holdPlanned(doc: BlueprintDoc, formUuid: Uuid): BlueprintDoc {
-	const { placements } = planPlacements({ ...doc }, formUuid);
-	const form = doc.forms[formUuid];
-	for (const op of form.caseOperations ?? []) {
-		const planned = placements.get(op.uuid);
-		if (planned !== undefined) op.placement = planned.placement;
-	}
-	const ownClose = placements.get("own-close");
-	if (
-		ownClose !== undefined &&
-		ownClose.sharesWith === undefined &&
-		ownClose.placement.kind === "save-to-case"
-	)
-		form.ownClosePlacement = {
-			kind: "save-to-case",
-			path: ownClose.placement.path,
-		};
-	return doc;
+export function withPlannedHolds(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): BlueprintDoc {
+	const { placements } = planPlacements(doc, formUuid);
+	return editDoc(doc, (doc) => {
+		const form = doc.forms[formUuid];
+		for (const op of form.caseOperations ?? []) {
+			const planned = placements.get(op.uuid);
+			if (planned !== undefined) op.placement = planned.placement;
+		}
+		const ownClose = placements.get("own-close");
+		if (
+			ownClose !== undefined &&
+			ownClose.sharesWith === undefined &&
+			ownClose.placement.kind === "save-to-case"
+		)
+			form.ownClosePlacement = {
+				kind: "save-to-case",
+				path: ownClose.placement.path,
+			};
+	});
 }
 
-/** Hold `placement` on the follow-up's query repeat. */
+/** Hold `placement` on the follow-up's query repeat. Returns the edited
+ *  document. */
 export function holdVisits(
 	doc: BlueprintDoc,
 	placement: "model-iteration" | "count",
@@ -266,8 +277,9 @@ export function holdVisits(
 	const visits = doc.fields[U("visits")];
 	if (visits?.kind !== "repeat" || visits.repeat_mode !== "query_bound")
 		throw new Error("The follow-up's visits is a query repeat.");
-	doc.fields[U("visits")] = { ...visits, placement };
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.fields[U("visits")] = { ...visits, placement };
+	});
 }
 
 export const holds = (...entries: PlacementHoldEntry[]): Mutation => ({
@@ -299,7 +311,7 @@ export const THIRD_KID = testUuid("move-op-third-kid");
  * first free one on the head it published.
  */
 export function republishedRegistration() {
-	const base = holdPlanned(withSecondKid(moveFixture()), REGISTRATION);
+	const base = withPlannedHolds(withSecondKid(moveFixture()), REGISTRATION);
 	const [first, second] = (
 		base.forms[REGISTRATION].caseOperations ?? []
 	).filter(isCreate);

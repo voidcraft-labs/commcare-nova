@@ -71,7 +71,9 @@ describe("the emission plan of a document", () => {
 	it("is the fresh plan, remembered only for a settled document", async () => {
 		await fc.assert(
 			fc.property(hostsArb, (hosts) => {
-				const open = hostsDoc(hosts);
+				// A writable copy: an open document is this test's subject, and
+				// `buildDoc` hands out a settled one.
+				const open = structuredClone(hostsDoc(hosts));
 				const fresh = planOf(open);
 				// An open document gets a new plan each time it is asked.
 				expect(emissionPlan(open)).not.toBe(emissionPlan(open));

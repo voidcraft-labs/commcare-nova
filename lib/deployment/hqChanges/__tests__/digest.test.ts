@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import { contentNamedDocument } from "../digest";
@@ -50,16 +50,18 @@ function menus(first: MediaAssetId, second: MediaAssetId): BlueprintDoc {
 describe("contentNamedDocument", () => {
 	it("gives a translated menu file the same review identity after Project deduplication", () => {
 		function translated(file: MediaAssetId) {
-			const doc = menus(OTHER, OWN);
-			doc.localization = {
-				sourceLanguage: "eng",
-				defaultLanguage: "eng",
-				languageOrder: ["eng", "fra"],
-				wireCodes: { eng: "en", fra: "fr" },
-				translations: { fra: {} },
-			};
-			doc.modules[doc.moduleOrder[0]].mediaByLanguage = { fra: { icon: file } };
-			return doc;
+			return editDoc(menus(OTHER, OWN), (doc) => {
+				doc.localization = {
+					sourceLanguage: "eng",
+					defaultLanguage: "eng",
+					languageOrder: ["eng", "fra"],
+					wireCodes: { eng: "en", fra: "fr" },
+					translations: { fra: {} },
+				};
+				doc.modules[doc.moduleOrder[0]].mediaByLanguage = {
+					fra: { icon: file },
+				};
+			});
 		}
 		const reviewed = contentNamedDocument(
 			translated(PROVISIONAL),

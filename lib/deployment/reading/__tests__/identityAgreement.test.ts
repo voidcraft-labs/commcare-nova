@@ -42,7 +42,7 @@ import { removeElement } from "domutils";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	assertGenerated,
 	manifestFor,
@@ -165,34 +165,41 @@ function appearanceAt(path: string, appearance: string) {
 
 describe("identityDifferences", () => {
 	it("keeps a named envelope, a generated count and an inert appearance on adoption and on a later HQ reading", async () => {
-		const doc = buildDoc({
-			modules: [
-				{
-					name: "Visits",
-					forms: [
-						{
-							name: "Visit",
-							type: "survey",
-							fields: [
-								f({ kind: "int", id: "length", label: proseText("How many?") }),
-								f({ kind: "text", id: "plain", label: proseText("Notes") }),
-								f({
-									kind: "repeat",
-									id: "visits",
-									repeat_mode: "count_bound",
-									repeat_count: "#form/length + 1",
-									children: [
-										f({ kind: "text", id: "name", label: proseText("Name") }),
-									],
-								}),
-							],
-						},
-					],
-				},
-			],
-		});
-		const form = Object.values(doc.forms)[0];
-		form.dataRootName = "visit";
+		const doc = editDoc(
+			buildDoc({
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								name: "Visit",
+								type: "survey",
+								fields: [
+									f({
+										kind: "int",
+										id: "length",
+										label: proseText("How many?"),
+									}),
+									f({ kind: "text", id: "plain", label: proseText("Notes") }),
+									f({
+										kind: "repeat",
+										id: "visits",
+										repeat_mode: "count_bound",
+										repeat_count: "#form/length + 1",
+										children: [
+											f({ kind: "text", id: "name", label: proseText("Name") }),
+										],
+									}),
+								],
+							},
+						],
+					},
+				],
+			}),
+			(doc) => {
+				Object.values(doc.forms)[0].dataRootName = "visit";
+			},
+		);
 		const source = await servedSource(
 			doc,
 			appearanceAt("/visit/plain", "compact"),

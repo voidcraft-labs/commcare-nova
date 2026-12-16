@@ -17,7 +17,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { buildExpressionEditorContext } from "@/lib/codemirror/expressionEditorContext";
 import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
@@ -160,7 +160,7 @@ function updateOperation(uuid: typeof UPDATE): CaseOperation {
  * condition reads the chosen case), and one that also registers (so it reads
  * none). A separate menu holds a connected project search. */
 function fixture(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appSettings: {
 			...NEW_APP_SETTINGS,
 			projectSearches: { [PROJECT_SEARCH]: { name: "Patients" } },
@@ -437,34 +437,35 @@ function fixture(): BlueprintDoc {
 			},
 		],
 	});
-	doc.forms[FOLLOWUP].caseOperations = [
-		updateOperation(UPDATE),
-		{
-			uuid: RUNTIME,
-			id: "update_other",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "expression", expr: term(literal("case-id")) },
-		},
-	];
-	doc.forms[REGISTER].caseOperations = [
-		{
-			uuid: CREATE,
-			id: "create_household",
-			action: "create",
-			caseType: "household",
-			target: { kind: "new" },
-			name: term(literal("Household")),
-			typeChoice: { condition: matchAll(), otherwise: "patient" },
-			writes: [{ property: "visit_note", value: term(literal("new")) }],
-			owner: term(literal("owner-id")),
-			ownerAfterCreate: {
-				value: term(literal("later-owner-id")),
-				condition: matchAll(),
+	return editDoc(built, (doc) => {
+		doc.forms[FOLLOWUP].caseOperations = [
+			updateOperation(UPDATE),
+			{
+				uuid: RUNTIME,
+				id: "update_other",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: term(literal("case-id")) },
 			},
-		},
-	];
-	return doc;
+		];
+		doc.forms[REGISTER].caseOperations = [
+			{
+				uuid: CREATE,
+				id: "create_household",
+				action: "create",
+				caseType: "household",
+				target: { kind: "new" },
+				name: term(literal("Household")),
+				typeChoice: { condition: matchAll(), otherwise: "patient" },
+				writes: [{ property: "visit_note", value: term(literal("new")) }],
+				owner: term(literal("owner-id")),
+				ownerAfterCreate: {
+					value: term(literal("later-owner-id")),
+					condition: matchAll(),
+				},
+			},
+		];
+	});
 }
 
 function operationSlots(

@@ -11,7 +11,7 @@ import {
 import { installationCredential } from "@/__tests__/helpers/installationCredential";
 import { applicationAnswer } from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { decrypt } from "@/lib/commcare/encryption";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -202,7 +202,7 @@ function confirm(
 async function seed(publish = true) {
 	const config = caseListConfig([{ field: "case_name", header: "Name" }]);
 	config.selection = { kind: "multiple", maximum: 3 };
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Patient visits",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -221,7 +221,9 @@ async function seed(publish = true) {
 			},
 		],
 	});
-	doc.modules[MODULE].entryPoint = { uuid: ENTRY, id: "visit" };
+	const doc = editDoc(built, (doc) => {
+		doc.modules[MODULE].entryPoint = { uuid: ENTRY, id: "visit" };
+	});
 	await h.seedAppWithBlueprint(doc, {
 		id: APP,
 		owner: "creator",

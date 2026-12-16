@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { removeCaseOperationMutation } from "@/lib/doc/caseOperationMutations";
 import {
 	caseOperationDependencyOccurrences,
@@ -164,7 +164,7 @@ function docWithOperations(operations: readonly CaseOperation[]): {
 	doc: BlueprintDoc;
 	formUuid: Uuid;
 } {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "visit",
@@ -198,13 +198,15 @@ function docWithOperations(operations: readonly CaseOperation[]): {
 			},
 		],
 	});
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+	const formUuid = built.formOrder[built.moduleOrder[0]][0];
 	// The follow-up's own case change stays first, where it must be; the
 	// operations under review follow it.
-	const own = doc.forms[formUuid].caseOperations?.filter(
+	const own = built.forms[formUuid].caseOperations?.filter(
 		(operation) => operation.action === "own",
 	);
-	doc.forms[formUuid].caseOperations = [...(own ?? []), ...operations];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[formUuid].caseOperations = [...(own ?? []), ...operations];
+	});
 	assertAdmittedDoc(doc);
 	return { doc, formUuid };
 }

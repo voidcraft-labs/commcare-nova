@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -61,31 +61,35 @@ function overlay(
 	id: TranslationUnitId,
 	value: TranslationEntry["value"],
 	fingerprint: string,
-) {
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: {
-				[id]: {
-					value,
-					sourceFingerprint: fingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
+): BlueprintDoc {
+	const overlaid = editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: {
+				spa: {
+					[id]: {
+						value,
+						sourceFingerprint: fingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
 				},
 			},
-		},
-	};
-	blueprintDocSchema.parse(toPersistableDoc(doc));
+		};
+	});
+	blueprintDocSchema.parse(toPersistableDoc(overlaid));
+	return overlaid;
 }
 describe("translation overlay commit validation", () => {
 	it.each(["unknown", "kind", "reference", "blank", "locale-escape"] as const)(
 		"rejects one isolated %s defect from an admitted document",
 		(defect) => {
-			const { doc, app, greeting } = fixture();
+			const fixed = fixture();
+			const { app, greeting } = fixed;
 			const id =
 				defect === "unknown"
 					? translationUnitIdSchema.parse("tu1:orphan")
@@ -109,8 +113,8 @@ describe("translation overlay commit validation", () => {
 				blank: "TRANSLATION_REQUIRED_CONTENT_BLANK",
 				"locale-escape": "APP_STRING_VALUE_UNREPRESENTABLE",
 			};
-			overlay(
-				doc,
+			const doc = overlay(
+				fixed.doc,
 				id,
 				value,
 				defect === "reference"
@@ -124,35 +128,35 @@ describe("translation overlay commit validation", () => {
 	);
 	it("admits the same protected-content difference only when its fingerprint is stale", () => {
 		const { doc, greeting } = fixture();
-		overlay(
+		const stale = overlay(
 			doc,
 			greeting.id,
 			proseText("Old plain copy"),
 			"older-source-fingerprint",
 		);
-		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-		overlay(
-			doc,
+		expect(runValidation(stale, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const current = overlay(
+			stale,
 			greeting.id,
 			proseText("Old plain copy"),
 			greeting.sourceFingerprint,
 		);
 		expect(
-			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((e) => e.code),
+			runValidation(current, LOOKUP_CONTEXT_UNAVAILABLE).map((e) => e.code),
 		).toEqual(["TRANSLATION_PROTECTED_CONTENT_CHANGED"]);
 	});
 	it("admits a translated template that preserves the actual reference identity", () => {
-		const { doc, greeting } = fixture();
-		overlay(
-			doc,
-			greeting.id,
+		const fixed = fixture();
+		const doc = overlay(
+			fixed.doc,
+			fixed.greeting.id,
 			{
 				parts: [
 					{ kind: "text", text: "Hola " },
 					{ kind: "field-ref", uuid: ANSWER },
 				],
 			},
-			greeting.sourceFingerprint,
+			fixed.greeting.sourceFingerprint,
 		);
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
@@ -179,8 +183,9 @@ describe("an app string a device shows otherwise", () => {
 	it.each(SEQUENCES)(
 		"is refused where the source's app name holds %s",
 		(_, value) => {
-			const { doc } = fixture();
-			doc.appName = value;
+			const doc = editDoc(fixture().doc, (doc) => {
+				doc.appName = value;
+			});
 			const found = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 				(e) => e.code === "APP_STRING_VALUE_UNREPRESENTABLE",
 			);
@@ -195,8 +200,8 @@ describe("an app string a device shows otherwise", () => {
 	it.each(SEQUENCES)(
 		"is refused where a translation of the app name holds %s",
 		(_, value) => {
-			const { doc, app } = fixture();
-			overlay(doc, app.id, value, app.sourceFingerprint);
+			const { doc: fixed, app } = fixture();
+			const doc = overlay(fixed, app.id, value, app.sourceFingerprint);
 			expect(
 				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((e) => [
 					e.code,
@@ -226,19 +231,20 @@ describe("an app string a device shows otherwise", () => {
 					? String.raw`Texto \#1`
 					: proseText(String.raw`Texto \#1`);
 			if (translationValueIntegrityIssue(unit, value) !== undefined) continue;
-			const candidate = structuredClone(doc);
-			const translations = candidate.localization?.translations;
-			if (translations === undefined) throw new Error("Translations exist.");
-			translations[target] = {
-				...translations[target],
-				[unit.id]: {
-					value,
-					sourceFingerprint: unit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: localization.sourceLanguage,
-				},
-			};
+			const candidate = editDoc(doc, (doc) => {
+				const translations = doc.localization?.translations;
+				if (translations === undefined) throw new Error("Translations exist.");
+				translations[target] = {
+					...translations[target],
+					[unit.id]: {
+						value,
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: localization.sourceLanguage,
+					},
+				};
+			});
 			expect(
 				runValidation(candidate, LOOKUP_CONTEXT_UNAVAILABLE)
 					.filter((e) => e.code === "APP_STRING_VALUE_UNREPRESENTABLE")
@@ -280,10 +286,11 @@ describe("a placeholder opener some screen reads", () => {
 	]);
 
 	it("is refused in the source's menu and form names", () => {
-		const { doc } = fixture();
-		for (const module of Object.values(doc.modules))
-			module.name = `Visits \${0}`;
-		for (const form of Object.values(doc.forms)) form.name = `Visit a\${b`;
+		const doc = editDoc(fixture().doc, (doc) => {
+			for (const module of Object.values(doc.modules))
+				module.name = `Visits \${0}`;
+			for (const form of Object.values(doc.forms)) form.name = `Visit a\${b`;
+		});
 		const found = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(e) => e.code === "APP_STRING_VALUE_UNREPRESENTABLE",
 		);
@@ -295,9 +302,10 @@ describe("a placeholder opener some screen reads", () => {
 	});
 
 	it("is admitted in the app's name, which no screen reads as a placeholder, and where the screens show it as typed", () => {
-		const { doc } = fixture();
-		doc.appName = `Clinic \${0}`;
-		for (const module of Object.values(doc.modules)) module.name = `\${open`;
+		const doc = editDoc(fixture().doc, (doc) => {
+			doc.appName = `Clinic \${0}`;
+			for (const module of Object.values(doc.modules)) module.name = `\${open`;
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 
@@ -320,19 +328,20 @@ describe("a placeholder opener some screen reads", () => {
 					? `Texto \${0}`
 					: proseText(`Texto \${0}`);
 			if (translationValueIntegrityIssue(unit, value) !== undefined) continue;
-			const candidate = structuredClone(doc);
-			const translations = candidate.localization?.translations;
-			if (translations === undefined) throw new Error("Translations exist.");
-			translations[target] = {
-				...translations[target],
-				[unit.id]: {
-					value,
-					sourceFingerprint: unit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: localization.sourceLanguage,
-				},
-			};
+			const candidate = editDoc(doc, (doc) => {
+				const translations = doc.localization?.translations;
+				if (translations === undefined) throw new Error("Translations exist.");
+				translations[target] = {
+					...translations[target],
+					[unit.id]: {
+						value,
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: localization.sourceLanguage,
+					},
+				};
+			});
 			const found = runValidation(candidate, LOOKUP_CONTEXT_UNAVAILABLE)
 				.filter((e) => e.code === "APP_STRING_VALUE_UNREPRESENTABLE")
 				.map((e) => e.details?.unitId);

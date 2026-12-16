@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
@@ -24,29 +24,29 @@ function candidate(
 	value: string | number | Expression,
 	options = ["a", "b"],
 ) {
-	const doc = formFixture();
-	doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
-	const field = doc.fields[ids.choice];
-	if (field.kind !== "single_select")
-		throw new Error("The choice fixture is missing.");
-	doc.fields[ids.choice] = {
-		...field,
-		choiceLayout: undefined,
-		kind,
-		optionsSource: {
-			kind: "inline",
-			options: options.map((value) => ({
-				uuid: testUuid(`default-option-${value}`),
-				value,
-				label: proseText(value),
-			})),
-		},
-		default_value:
-			typeof value === "object"
-				? value
-				: { kind: "term", term: { kind: "literal", value } },
-	};
-	return doc;
+	return editDoc(formFixture(), (doc) => {
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		const field = doc.fields[ids.choice];
+		if (field.kind !== "single_select")
+			throw new Error("The choice fixture is missing.");
+		doc.fields[ids.choice] = {
+			...field,
+			choiceLayout: undefined,
+			kind,
+			optionsSource: {
+				kind: "inline",
+				options: options.map((value) => ({
+					uuid: testUuid(`default-option-${value}`),
+					value,
+					label: proseText(value),
+				})),
+			},
+			default_value:
+				typeof value === "object"
+					? value
+					: { kind: "term", term: { kind: "literal", value } },
+		};
+	});
 }
 
 describe("select defaults at the validator boundary", () => {
@@ -179,16 +179,17 @@ describe("select defaults at the validator boundary", () => {
 			expect.objectContaining({ code: "SELECT_DEFAULT_VALUES_UNBOUNDED" }),
 		]);
 		expect(runValidation(inline, context)).toEqual([]);
-		const doc = candidate("single_select", "z");
-		const field = doc.fields[ids.choice];
-		if (field.kind !== "single_select")
-			throw new Error("The choice fixture is missing.");
-		field.optionsSource = {
-			kind: "lookup",
-			tableId,
-			valueColumnId: columnId,
-			labelColumnId: columnId,
-		};
+		const doc = editDoc(candidate("single_select", "z"), (doc) => {
+			const field = doc.fields[ids.choice];
+			if (field.kind !== "single_select")
+				throw new Error("The choice fixture is missing.");
+			field.optionsSource = {
+				kind: "lookup",
+				tableId,
+				valueColumnId: columnId,
+				labelColumnId: columnId,
+			};
+		});
 		expect(runValidation(doc, context)).toEqual([]);
 	});
 });
@@ -292,13 +293,15 @@ it("leaves the malformed starting answer of an optional repeat to the insert eve
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 });
 it("admits the same retained choice when it is hidden on Web Apps or can open on Android", () => {
-	const web = candidate("single_select", "z");
-	const field = web.fields[ids.choice];
-	if (field.kind !== "single_select") throw new Error("Missing choice.");
-	web.fields[ids.choice] = { ...field, relevant: matchNone() };
+	const web = editDoc(candidate("single_select", "z"), (doc) => {
+		const field = doc.fields[ids.choice];
+		if (field.kind !== "single_select") throw new Error("Missing choice.");
+		doc.fields[ids.choice] = { ...field, relevant: matchNone() };
+	});
 	expect(runValidation(web, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-	const android = candidate("single_select", "z");
-	android.appSettings = { ...android.appSettings, runsOnlyOn: "android" };
+	const android = editDoc(candidate("single_select", "z"), (doc) => {
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+	});
 	expect(runValidation(android, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 });
 it("admits a choice-valued conditional even though its result types as text", () => {

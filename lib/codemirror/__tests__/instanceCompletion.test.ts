@@ -17,6 +17,7 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	INSTANCE_READS,
 	instanceReadFixture,
@@ -55,16 +56,19 @@ function parsedState(text: string): EditorState {
 	return state;
 }
 
-const { doc, table } = instanceReadFixture();
+const fixture = instanceReadFixture();
+const { table } = fixture;
 const VISIT_PROPERTY = testUuid("instance-completion-catchment");
-doc.locationProperties = {
-	[VISIT_PROPERTY]: {
-		uuid: VISIT_PROPERTY,
-		slug: "catchment",
-		label: "Catchment",
-	},
-};
-doc.locationPropertyOrder = [VISIT_PROPERTY];
+const doc = editDoc(fixture.doc, (doc) => {
+	doc.locationProperties = {
+		[VISIT_PROPERTY]: {
+			uuid: VISIT_PROPERTY,
+			slug: "catchment",
+			label: "Catchment",
+		},
+	};
+	doc.locationPropertyOrder = [VISIT_PROPERTY];
+});
 
 const lookupContext: LookupValidationContext = {
 	kind: "available",
@@ -94,23 +98,26 @@ const RESULTS_LINK: ExpressionSlotRef = {
 function context(
 	slot: ExpressionSlotRef,
 	catalog = lookupContext,
+	source = doc,
 ): ExpressionEditorContext {
-	const built = buildExpressionEditorContext(doc, slot, catalog);
+	const built = buildExpressionEditorContext(source, slot, catalog);
 	if (built === undefined) throw new Error("The slot has no editor context");
 	return built;
 }
 
-/** The completion at the end of `text`, or at the `|` it holds. */
+/** The completion at the end of `text`, or at the `|` it holds, in
+ *  `source`'s editor. */
 function complete(
 	slot: ExpressionSlotRef,
 	written: string,
 	catalog = lookupContext,
+	source = doc,
 ) {
 	const cursor = written.indexOf("|");
 	const text = cursor < 0 ? written : written.replace("|", "");
 	const pos = cursor < 0 ? text.length : cursor;
 	const state = parsedState(text);
-	const result = instanceSource(() => context(slot, catalog).reads)(
+	const result = instanceSource(() => context(slot, catalog, source).reads)(
 		new CompletionContext(state, pos, false),
 	);
 	return {
@@ -214,13 +221,12 @@ describe("instance ids", () => {
 	});
 
 	it("offers places only when the app has organization levels", () => {
-		const levels = doc.organizationLevels;
-		doc.organizationLevels = {};
-		try {
-			expect(complete(VISIT, "instance('").labels).not.toContain("locations");
-		} finally {
-			doc.organizationLevels = levels;
-		}
+		const levelless = editDoc(doc, (doc) => {
+			doc.organizationLevels = {};
+		});
+		expect(
+			complete(VISIT, "instance('", lookupContext, levelless).labels,
+		).not.toContain("locations");
 	});
 
 	it("offers a no-matches form its search answers, and no search results", () => {

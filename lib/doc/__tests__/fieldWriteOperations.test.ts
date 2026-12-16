@@ -6,7 +6,12 @@
 import { Immer } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import {
 	type FieldWriteFact,
@@ -65,107 +70,111 @@ const viewer = (caseType: string) => ({
  *  operation made from a field write yet, one stored create at the root and
  *  one in the repeat. */
 function fixture(): BlueprintDoc {
-	const doc = buildDoc(
-		{
-			appId: APP,
-			caseTypes: [
+	const doc = editDoc(
+		buildDoc(
+			{
+				appId: APP,
+				caseTypes: [
+					{
+						name: "household",
+						properties: [
+							{ name: "note", label: "Note" },
+							{ name: "photo", label: "Photo" },
+						],
+					},
+					{
+						name: "member",
+						parent_type: "household",
+						relationship: "child",
+						properties: [{ name: "age", label: "Age" }],
+					},
+					{
+						name: "asset",
+						parent_type: "household",
+						relationship: "extension",
+						properties: [],
+					},
+					{ name: "clinic", properties: [] },
+				],
+				modules: [
+					{
+						uuid: MODULE,
+						name: "Households",
+						caseType: "household",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: REG,
+								name: "Register",
+								type: "registration",
+								fields: [
+									f({ uuid: NAME, kind: "text", id: "hh_name" }),
+									f({ uuid: NOTE, kind: "text", id: "note" }),
+									f({ uuid: PHOTO, kind: "image", id: "photo" }),
+									f({ uuid: HEAD, kind: "text", id: "head" }),
+									f({ uuid: COLOR, kind: "text", id: "color" }),
+									f({ uuid: CLINIC, kind: "text", id: "clinic" }),
+									f({
+										uuid: MEMBERS,
+										kind: "repeat",
+										id: "members",
+										children: [
+											f({ uuid: MEMBER, kind: "text", id: "member" }),
+											f({ uuid: MEMBER_AGE, kind: "int", id: "age" }),
+											f({ uuid: ASSET, kind: "text", id: "asset" }),
+										],
+									}),
+								],
+							},
+							{
+								uuid: FUP,
+								name: "Visit",
+								type: "followup",
+								fields: [f({ uuid: FUP_NOTE, kind: "text", id: "fup_note" })],
+							},
+						],
+					},
+					viewer("member"),
+					viewer("asset"),
+					viewer("clinic"),
+				],
+			},
+			(draft) => {
+				draft.userProperties = {
+					[COLOR_PROPERTY]: {
+						uuid: COLOR_PROPERTY,
+						slug: "favorite_color",
+						label: "Favorite color",
+					},
+				};
+				draft.userPropertyOrder = [COLOR_PROPERTY];
+			},
+		),
+		(doc) => {
+			doc.forms[REG].caseOperations = [
 				{
-					name: "household",
-					properties: [
-						{ name: "note", label: "Note" },
-						{ name: "photo", label: "Photo" },
-					],
+					uuid: STORED_ROOT,
+					id: "clinic",
+					action: "create",
+					caseType: "clinic",
+					target: { kind: "new" },
+					name: read(CLINIC),
 				},
 				{
-					name: "member",
-					parent_type: "household",
-					relationship: "child",
-					properties: [{ name: "age", label: "Age" }],
+					uuid: STORED_ROW,
+					id: "clinic_row",
+					action: "create",
+					caseType: "clinic",
+					target: { kind: "new" },
+					name: read(ASSET),
+					forEach: { repeat: MEMBERS },
 				},
-				{
-					name: "asset",
-					parent_type: "household",
-					relationship: "extension",
-					properties: [],
-				},
-				{ name: "clinic", properties: [] },
-			],
-			modules: [
-				{
-					uuid: MODULE,
-					name: "Households",
-					caseType: "household",
-					caseListConfig: caseListConfig([
-						{ field: "case_name", header: "Name" },
-					]),
-					forms: [
-						{
-							uuid: REG,
-							name: "Register",
-							type: "registration",
-							fields: [
-								f({ uuid: NAME, kind: "text", id: "hh_name" }),
-								f({ uuid: NOTE, kind: "text", id: "note" }),
-								f({ uuid: PHOTO, kind: "image", id: "photo" }),
-								f({ uuid: HEAD, kind: "text", id: "head" }),
-								f({ uuid: COLOR, kind: "text", id: "color" }),
-								f({ uuid: CLINIC, kind: "text", id: "clinic" }),
-								f({
-									uuid: MEMBERS,
-									kind: "repeat",
-									id: "members",
-									children: [
-										f({ uuid: MEMBER, kind: "text", id: "member" }),
-										f({ uuid: MEMBER_AGE, kind: "int", id: "age" }),
-										f({ uuid: ASSET, kind: "text", id: "asset" }),
-									],
-								}),
-							],
-						},
-						{
-							uuid: FUP,
-							name: "Visit",
-							type: "followup",
-							fields: [f({ uuid: FUP_NOTE, kind: "text", id: "fup_note" })],
-						},
-					],
-				},
-				viewer("member"),
-				viewer("asset"),
-				viewer("clinic"),
-			],
-		},
-		(draft) => {
-			draft.userProperties = {
-				[COLOR_PROPERTY]: {
-					uuid: COLOR_PROPERTY,
-					slug: "favorite_color",
-					label: "Favorite color",
-				},
-			};
-			draft.userPropertyOrder = [COLOR_PROPERTY];
+			];
+			delete doc.forms[FUP].caseOperations;
 		},
 	);
-	doc.forms[REG].caseOperations = [
-		{
-			uuid: STORED_ROOT,
-			id: "clinic",
-			action: "create",
-			caseType: "clinic",
-			target: { kind: "new" },
-			name: read(CLINIC),
-		},
-		{
-			uuid: STORED_ROW,
-			id: "clinic_row",
-			action: "create",
-			caseType: "clinic",
-			target: { kind: "new" },
-			name: read(ASSET),
-			forEach: { repeat: MEMBERS },
-		},
-	];
-	delete doc.forms[FUP].caseOperations;
 	return doc;
 }
 
@@ -301,13 +310,15 @@ describe("operationsFromFieldWrites", () => {
 	});
 
 	it("steps around a UUID the document already holds", () => {
-		const doc = fixture();
-		const stored = doc.forms[REG].caseOperations ?? [];
-		doc.forms[REG].caseOperations = stored.map((operation) =>
-			operation.uuid === STORED_ROOT
-				? { ...operation, uuid: unit("own") }
-				: operation,
-		);
+		const fixtureDoc = fixture();
+		const stored = fixtureDoc.forms[REG].caseOperations ?? [];
+		const doc = editDoc(fixtureDoc, (doc) => {
+			doc.forms[REG].caseOperations = stored.map((operation) =>
+				operation.uuid === STORED_ROOT
+					? { ...operation, uuid: unit("own") }
+					: operation,
+			);
+		});
 		const next = applied(doc, operationsFromFieldWrites(doc, REG, FACTS));
 		expect(next.forms[REG]?.caseOperations?.[0]).toMatchObject({
 			action: "own",

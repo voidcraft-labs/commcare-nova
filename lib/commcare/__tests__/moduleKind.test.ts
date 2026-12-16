@@ -7,7 +7,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	advancedKindReasons,
 	advancedModulesWithCaseListMenuItem,
@@ -224,33 +229,36 @@ describe("emittedModuleKind", () => {
 	it.each([undefined, "skipToResults"] as const)(
 		"keeps Advanced case selection and sync with the saved inline workflow %s",
 		(workflow) => {
-			const doc = advancedFixture({
+			const fixture = advancedFixture({
 				menu: "members",
 				formType: "followup",
 			}).doc;
-			doc.appSettings.runsOnlyOn = "web-apps";
-			const member = doc.modules[MEMBERS];
-			if (!member.caseListConfig) throw new Error("The menu needs a list.");
-			doc.modules[MEMBERS] = {
-				...member,
-				caseSearchConfig: {
-					formsReadSearch: true,
-					...(workflow && { workflow }),
-				},
-				caseListConfig: {
-					...member.caseListConfig,
-					searchInputs: [
-						{
-							uuid: testUuid("advanced-search-name"),
-							name: "name",
-							label: "Name",
-							kind: "simple",
-							type: "text",
-							property: "case_name",
-						},
-					],
-				},
-			};
+			const member = fixture.modules[MEMBERS];
+			const list = member.caseListConfig;
+			if (!list) throw new Error("The menu needs a list.");
+			const doc = editDoc(fixture, (doc) => {
+				doc.appSettings.runsOnlyOn = "web-apps";
+				doc.modules[MEMBERS] = {
+					...member,
+					caseSearchConfig: {
+						formsReadSearch: true,
+						...(workflow && { workflow }),
+					},
+					caseListConfig: {
+						...list,
+						searchInputs: [
+							{
+								uuid: testUuid("advanced-search-name"),
+								name: "name",
+								label: "Name",
+								kind: "simple",
+								type: "text",
+								property: "case_name",
+							},
+						],
+					},
+				};
+			});
 			const hq = expandDoc(doc);
 			const module = hq.modules.find((row) => row.case_type === "member");
 			expect(module).toMatchObject({

@@ -12,6 +12,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FormSpec,
 	f,
 	type ModuleSpec,
@@ -214,15 +215,19 @@ describe("a menu that shows its forms in the menu above", () => {
 
 	it("refuses its own entry point and its case list entry point", () => {
 		// A case list entry point needs a menu that chooses its case first.
-		const doc = docOf({ clients: [followup(VISIT, "Visit")] });
-		doc.modules[CLIENTS].entryPoint = {
-			uuid: testUuid("above-entry"),
-			id: "clients",
-		};
-		doc.modules[CLIENTS].caseListEntryPoint = {
-			uuid: testUuid("above-list-entry"),
-			id: "clients-list",
-		};
+		const doc = editDoc(
+			docOf({ clients: [followup(VISIT, "Visit")] }),
+			(doc) => {
+				doc.modules[CLIENTS].entryPoint = {
+					uuid: testUuid("above-entry"),
+					id: "clients",
+				};
+				doc.modules[CLIENTS].caseListEntryPoint = {
+					uuid: testUuid("above-list-entry"),
+					id: "clients-list",
+				};
+			},
+		);
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const found = refusals(doc, [above(CLIENTS)]).filter(
 			(finding) => finding.code === "FORMS_IN_MENU_ABOVE_NOT_A_DESTINATION",
@@ -299,13 +304,17 @@ describe("a menu that shows its forms in the menu above", () => {
 	});
 
 	it("withholds module after submit and previous on the first menu", () => {
-		const doc = docOf({
-			clients: [
-				registration(REGISTER, "Register"),
-				followup(VISIT, "Visit", { postSubmit: "module" }),
-			],
-		});
-		doc.modules[CLIENTS].formsInMenuAbove = true;
+		const doc = editDoc(
+			docOf({
+				clients: [
+					registration(REGISTER, "Register"),
+					followup(VISIT, "Visit", { postSubmit: "module" }),
+				],
+			}),
+			(doc) => {
+				doc.modules[CLIENTS].formsInMenuAbove = true;
+			},
+		);
 		const found = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(finding) => finding.code === "POST_SUBMIT_NOT_OFFERED",
 		);
@@ -318,26 +327,30 @@ describe("a menu that shows its forms in the menu above", () => {
 	});
 
 	it("offers Previous on first-menu forms after submit and when no link matches", () => {
-		const doc = docOf({
-			clients: [
-				registration(REGISTER, "Register"),
-				followup(VISIT, "Visit", { postSubmit: "previous" }),
-				followup(testUuid("above-visit-2"), "Second visit", {
-					formLinks: [
-						{
-							condition: eq(sessionContext("username"), literal("ana")),
-							target: {
-								type: "form",
-								moduleUuid: REPORTS,
-								formUuid: SUMMARY,
+		const doc = editDoc(
+			docOf({
+				clients: [
+					registration(REGISTER, "Register"),
+					followup(VISIT, "Visit", { postSubmit: "previous" }),
+					followup(testUuid("above-visit-2"), "Second visit", {
+						formLinks: [
+							{
+								condition: eq(sessionContext("username"), literal("ana")),
+								target: {
+									type: "form",
+									moduleUuid: REPORTS,
+									formUuid: SUMMARY,
+								},
 							},
-						},
-					],
-					otherwise: { kind: "destination", destination: "previous" },
-				}),
-			],
-		});
-		doc.modules[CLIENTS].formsInMenuAbove = true;
+						],
+						otherwise: { kind: "destination", destination: "previous" },
+					}),
+				],
+			}),
+			(doc) => {
+				doc.modules[CLIENTS].formsInMenuAbove = true;
+			},
+		);
 		const found = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(finding) =>
 				finding.code === "POST_SUBMIT_NOT_OFFERED" ||
@@ -347,11 +360,15 @@ describe("a menu that shows its forms in the menu above", () => {
 	});
 
 	it("withholds the parent module under a menu above", () => {
-		const doc = docOf({
-			extra: [followup(CHECK, "Check", { postSubmit: "parentMenu" })],
-			extraUnderClients: true,
-		});
-		doc.modules[CLIENTS].formsInMenuAbove = true;
+		const doc = editDoc(
+			docOf({
+				extra: [followup(CHECK, "Check", { postSubmit: "parentMenu" })],
+				extraUnderClients: true,
+			}),
+			(doc) => {
+				doc.modules[CLIENTS].formsInMenuAbove = true;
+			},
+		);
 		const found = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(finding) => finding.code === "POST_SUBMIT_NOT_OFFERED",
 		);
@@ -488,11 +505,12 @@ describe("no chosen case ahead of a command", () => {
 	});
 
 	it("admits an entry point when all commands that consume the retained datum select the same case type", () => {
-		const doc = sharedCaseDoc({});
-		doc.forms[VISIT].entryPoint = {
-			uuid: testUuid("above-visit-entry"),
-			id: "visit",
-		};
+		const doc = editDoc(sharedCaseDoc({}), (doc) => {
+			doc.forms[VISIT].entryPoint = {
+				uuid: testUuid("above-visit-entry"),
+				id: "visit",
+			};
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		expect(verdictOf(doc, [above(CLIENTS)]).ok).toBe(true);
 	});
@@ -660,21 +678,25 @@ describe("no chosen case ahead of a command", () => {
 		// entry pass has already read to its end once a form selects a case
 		// (`EndpointsHelper.get_frame_children`), so the parent's patient is no
 		// argument of the submenu's deep link.
-		const doc = docOf({
-			clients: [followup(VISIT, "Visit")],
-			extra: [followup(CHECK, "Check")],
-			extraUnderClients: true,
-			extraModule: { caseType: "visit" },
-			visits: true,
-		});
-		doc.modules[EXTRA].entryPoint = {
-			uuid: testUuid("above-extra-entry"),
-			id: "extra",
-		};
-		doc.modules[EXTRA].caseListEntryPoint = {
-			uuid: testUuid("above-extra-list-entry"),
-			id: "extra-list",
-		};
+		const doc = editDoc(
+			docOf({
+				clients: [followup(VISIT, "Visit")],
+				extra: [followup(CHECK, "Check")],
+				extraUnderClients: true,
+				extraModule: { caseType: "visit" },
+				visits: true,
+			}),
+			(doc) => {
+				doc.modules[EXTRA].entryPoint = {
+					uuid: testUuid("above-extra-entry"),
+					id: "extra",
+				};
+				doc.modules[EXTRA].caseListEntryPoint = {
+					uuid: testUuid("above-extra-list-entry"),
+					id: "extra-list",
+				};
+			},
+		);
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const verdict = verdictOf(doc, [above(CLIENTS)]);
 		expect(verdict.ok).toBe(true);
@@ -688,23 +710,29 @@ describe("no chosen case ahead of a command", () => {
 	});
 
 	it("admits an entry point in the starter shape and the registration-only shape", () => {
-		const starter = sharedCaseDoc({}, [
-			registration(REGISTER, "Register"),
-			followup(VISIT, "Visit"),
-		]);
-		starter.forms[VISIT].entryPoint = {
-			uuid: testUuid("above-visit-entry"),
-			id: "visit",
-		};
+		const starter = editDoc(
+			sharedCaseDoc({}, [
+				registration(REGISTER, "Register"),
+				followup(VISIT, "Visit"),
+			]),
+			(doc) => {
+				doc.forms[VISIT].entryPoint = {
+					uuid: testUuid("above-visit-entry"),
+					id: "visit",
+				};
+			},
+		);
 		expect(verdictOf(starter, [above(CLIENTS)]).ok).toBe(true);
 
-		const registrationOnly = sharedCaseDoc({}, [
-			registration(REGISTER, "Register"),
-		]);
-		registrationOnly.forms[REGISTER].entryPoint = {
-			uuid: testUuid("above-register-entry"),
-			id: "register",
-		};
+		const registrationOnly = editDoc(
+			sharedCaseDoc({}, [registration(REGISTER, "Register")]),
+			(doc) => {
+				doc.forms[REGISTER].entryPoint = {
+					uuid: testUuid("above-register-entry"),
+					id: "register",
+				};
+			},
+		);
 		expect(verdictOf(registrationOnly, [above(CLIENTS)]).ok).toBe(true);
 	});
 

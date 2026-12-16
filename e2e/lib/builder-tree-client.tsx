@@ -5,7 +5,12 @@ import { AppTreeRail } from "@/components/builder/appTree/AppTreeRail";
 import { ScrollRegistryProvider } from "@/components/builder/contexts/ScrollRegistryContext";
 import { BuilderLocalizationProvider } from "@/components/builder/localization/BuilderLocalizationProvider";
 import { ToastContainer } from "@/components/ui/ToastContainer";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { useBlueprintDoc } from "@/lib/doc/hooks/useBlueprintDoc";
@@ -21,7 +26,7 @@ import { BuilderSessionProvider } from "@/lib/session/provider";
 const scenario = new URLSearchParams(location.search).get("scenario");
 const canEdit = scenario !== "viewer" && scenario !== "locked";
 const appId = "native-app-tree";
-const source = buildDoc({
+const built = buildDoc({
 	appName: "Native tree",
 	caseTypes: [{ name: "patient_case", properties: [] }],
 	modules: [
@@ -72,10 +77,12 @@ const source = buildDoc({
 		},
 	],
 });
-source.appId = appId;
-const [careUuid, visitsUuid] = source.moduleOrder;
+const [careUuid, visitsUuid] = built.moduleOrder;
 if (!careUuid || !visitsUuid) throw new Error("Missing tree modules");
-source.modules[visitsUuid].parentModuleUuid = careUuid;
+const source = editDoc(built, (doc) => {
+	doc.appId = appId;
+	doc.modules[visitsUuid].parentModuleUuid = careUuid;
+});
 const persisted = blueprintDocSchema.parse(
 	JSON.parse(JSON.stringify(toPersistableDoc(source))),
 );

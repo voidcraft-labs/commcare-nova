@@ -11,7 +11,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { jrFileRef } from "@/lib/commcare/multimedia/assetWirePath";
 import { withPlacedMediaFiles } from "@/lib/commcare/multimedia/placedFiles";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -56,8 +56,9 @@ function doc(): BlueprintDoc {
 			},
 		],
 	});
-	blueprint.logo = LOGO_ID;
-	return blueprint;
+	return editDoc(blueprint, (doc) => {
+		doc.logo = LOGO_ID;
+	});
 }
 
 const WIRE_PATHS = new Map<IconRef, ReadonlySet<string>>([
@@ -86,11 +87,12 @@ describe("interpretMediaAttach", () => {
 	});
 
 	it("names only the carrier of a failed physical entry when another path shares its bytes", () => {
-		const app = doc();
-		const module = app.modules[app.moduleOrder[0]];
-		module.icon = IMAGE_ID;
-		const field = Object.values(app.fields)[0];
-		app.appSettings.retainedMediaPlacements = [
+		const unplaced = doc();
+		const module = unplaced.modules[unplaced.moduleOrder[0]];
+		const field = Object.values(unplaced.fields)[0];
+		const retainedMediaPlacements: NonNullable<
+			BlueprintDoc["appSettings"]["retainedMediaPlacements"]
+		> = [
 			{
 				asset: IMAGE_ID,
 				sourcePath: jrFileRef("commcare/menu.png"),
@@ -114,6 +116,10 @@ describe("interpretMediaAttach", () => {
 				},
 			},
 		];
+		const app = editDoc(unplaced, (doc) => {
+			doc.modules[module.uuid].icon = IMAGE_ID;
+			doc.appSettings.retainedMediaPlacements = retainedMediaPlacements;
+		});
 		const manifest = withPlacedMediaFiles(
 			app,
 			new Map([
@@ -185,7 +191,7 @@ describe("interpretMediaAttach", () => {
 		// One asset is the logo and two label images. A bulk-upload failure
 		// must still report the form media even though it also serves the logo.
 		const sharedId = testMediaAssetId("shared");
-		const shared = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Registration",
@@ -203,7 +209,9 @@ describe("interpretMediaAttach", () => {
 				},
 			],
 		});
-		shared.logo = sharedId;
+		const shared = editDoc(built, (doc) => {
+			doc.logo = sharedId;
+		});
 
 		const out = interpretMediaAttach({
 			unmatched: [{ path: "commcare/s.png", reason: "?" }],

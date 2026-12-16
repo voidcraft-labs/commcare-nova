@@ -10,7 +10,12 @@ import {
 	buildPreviousTaskBlueprint,
 	PREVIOUS_TASK_SEED,
 } from "@/e2e/lib/previousTaskSeed";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
 import { makeDurableAuthoringHarness } from "@/lib/agent/__tests__/durableAuthoringHarness";
 import { namedFormFixture } from "@/lib/agent/__tests__/namedFormFixture";
@@ -96,7 +101,7 @@ const stepSchema = z.object({
 });
 
 it("compares Save only if changed against the record this App Test form opened with", async () => {
-	const doc = buildDoc({
+	let doc = buildDoc({
 		caseTypes: [
 			{ name: "person", properties: [{ name: "code", label: "Code" }] },
 		],
@@ -125,15 +130,17 @@ it("compares Save only if changed against the record this App Test form opened w
 	});
 	const moduleUuid = doc.moduleOrder[0];
 	const [formUuid] = doc.formOrder[moduleUuid];
-	doc.forms[formUuid].caseOperations = doc.forms[formUuid].caseOperations?.map(
-		(operation) => ({
+	doc = editDoc(doc, (doc) => {
+		doc.forms[formUuid].caseOperations = doc.forms[
+			formUuid
+		].caseOperations?.map((operation) => ({
 			...operation,
 			writes: operation.writes?.map((write) => ({
 				...write,
 				onlyIfChanged: true,
 			})),
-		}),
-	);
+		}));
+	});
 	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -410,7 +417,7 @@ it.each([false, true])(
 	async (positioned) => {
 		const key = testUuid("app-test-root-exact-id");
 		const operation = testUuid("app-test-exact-create");
-		const doc = buildDoc({
+		let doc = buildDoc({
 			caseTypes: [{ name: "person", properties: [] }],
 			modules: [
 				{
@@ -443,16 +450,18 @@ it.each([false, true])(
 		});
 		const moduleUuid = doc.moduleOrder[0];
 		const formUuid = doc.formOrder[moduleUuid][0];
-		doc.forms[formUuid].caseOperations = [
-			{
-				uuid: operation,
-				id: "exact_create",
-				action: "create",
-				caseType: "person",
-				target: { kind: "new", expr: term(formField(key)) },
-				name: term(literal("Saved person")),
-			},
-		];
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				{
+					uuid: operation,
+					id: "exact_create",
+					action: "create",
+					caseType: "person",
+					target: { kind: "new", expr: term(formField(key)) },
+					name: term(literal("Saved person")),
+				},
+			];
+		});
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -499,7 +508,7 @@ it.each([false, true])(
 
 it("a saved lookup sees an empty opening even when a matching parent arrives before submission", async () => {
 	const key = testUuid("candidate-parent");
-	const doc = buildDoc({
+	let doc = buildDoc({
 		caseTypes: [
 			{ name: "person", properties: [] },
 			{ name: "visit", properties: [] },
@@ -519,29 +528,31 @@ it("a saved lookup sees an empty opening even when a matching parent arrives bef
 	});
 	const moduleUuid = doc.moduleOrder[0];
 	const formUuid = doc.formOrder[moduleUuid][0];
-	doc.forms[formUuid].caseOperations = [
-		{
-			uuid: testUuid("log-visit"),
-			id: "log_visit",
-			action: "create",
-			caseType: "visit",
-			target: { kind: "new" },
-			name: term(literal("Recorded visit")),
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "log_visit"],
-			},
-			links: [
-				{
-					identifier: "parent",
-					relationship: "child",
-					targetType: "person",
-					target: { kind: "expression", expr: term(formField(key)) },
-					nativeIndex: "lookup",
+	doc = editDoc(doc, (doc) => {
+		doc.forms[formUuid].caseOperations = [
+			{
+				uuid: testUuid("log-visit"),
+				id: "log_visit",
+				action: "create",
+				caseType: "visit",
+				target: { kind: "new" },
+				name: term(literal("Recorded visit")),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "log_visit"],
 				},
-			],
-		},
-	];
+				links: [
+					{
+						identifier: "parent",
+						relationship: "child",
+						targetType: "person",
+						target: { kind: "expression", expr: term(formField(key)) },
+						nativeIndex: "lookup",
+					},
+				],
+			},
+		];
+	});
 	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 	expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
@@ -612,7 +623,7 @@ it("keeps written case identities in App Test lists and Details until sync", {
 	const local = "2013-03-09T06:30:09.007+03";
 	const utc = "2013-03-09T03:30:09.007Z";
 	const received = "2013-03-09T03:30:09.007000Z";
-	const doc = buildDoc({
+	let doc = buildDoc({
 		appId: scope.appId,
 		appName: "Case identity journey",
 		caseTypes: [{ name: "person", properties: [] }],
@@ -652,24 +663,26 @@ it("keeps written case identities in App Test lists and Details until sync", {
 	const [visits, people] = doc.moduleOrder;
 	const [form] = doc.formOrder[visits];
 	const [followup] = doc.formOrder[people];
-	doc.forms[form].caseOperations = [
-		{
-			uuid: testUuid("clock-id-from-local"),
-			id: "local_clock",
-			action: "create",
-			caseType: "person",
-			target: { kind: "new", expr: term(literal(local)) },
-			name: term(literal("Local clock")),
-		},
-		{
-			uuid: testUuid("clock-id-from-utc"),
-			id: "utc_clock",
-			action: "create",
-			caseType: "person",
-			target: { kind: "new", expr: term(literal(utc)) },
-			name: term(literal("UTC clock")),
-		},
-	];
+	doc = editDoc(doc, (doc) => {
+		doc.forms[form].caseOperations = [
+			{
+				uuid: testUuid("clock-id-from-local"),
+				id: "local_clock",
+				action: "create",
+				caseType: "person",
+				target: { kind: "new", expr: term(literal(local)) },
+				name: term(literal("Local clock")),
+			},
+			{
+				uuid: testUuid("clock-id-from-utc"),
+				id: "utc_clock",
+				action: "create",
+				caseType: "person",
+				target: { kind: "new", expr: term(literal(utc)) },
+				name: term(literal("UTC clock")),
+			},
+		];
+	});
 	const admission = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	if (!admission.ok) throw new Error(JSON.stringify(admission.findings));
 	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -919,7 +932,7 @@ it.each(["guarded", "repeated"] as const)(
 		const member = testUuid("app-test-worker-member");
 		const decision = testUuid("app-test-worker-decision");
 		const detail = testUuid("app-test-worker-detail");
-		const doc = buildDoc({
+		let doc = buildDoc({
 			modules: [
 				{
 					name: "Tasks",
@@ -949,30 +962,32 @@ it.each(["guarded", "repeated"] as const)(
 		});
 		const moduleUuid = doc.moduleOrder[0];
 		const formUuid = doc.formOrder[moduleUuid][0];
-		doc.userProperties = {
-			[detail]: { uuid: detail, slug: "visit_note", label: "Visit note" },
-		};
-		doc.userPropertyOrder = [detail];
-		doc.forms[formUuid].caseOperations = [
-			{
-				uuid: testUuid("app-test-conditional-worker-write"),
-				id: "save_worker_note",
-				action: "update",
-				caseType: "commcare-user",
-				target: { kind: "worker-record" },
-				...(repeated
-					? { forEach: { repeat: members } }
-					: {
-							condition: eq(term(formField(decision)), literal("save")),
-						}),
-				writes: [
-					{
-						property: "visit_note",
-						value: term(repeated ? formField(member) : literal("visited")),
-					},
-				],
-			},
-		];
+		doc = editDoc(doc, (doc) => {
+			doc.userProperties = {
+				[detail]: { uuid: detail, slug: "visit_note", label: "Visit note" },
+			};
+			doc.userPropertyOrder = [detail];
+			doc.forms[formUuid].caseOperations = [
+				{
+					uuid: testUuid("app-test-conditional-worker-write"),
+					id: "save_worker_note",
+					action: "update",
+					caseType: "commcare-user",
+					target: { kind: "worker-record" },
+					...(repeated
+						? { forEach: { repeat: members } }
+						: {
+								condition: eq(term(formField(decision)), literal("save")),
+							}),
+					writes: [
+						{
+							property: "visit_note",
+							value: term(repeated ? formField(member) : literal("visited")),
+						},
+					],
+				},
+			];
+		});
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -1041,7 +1056,7 @@ it.each([
 	"submits a fresh case with its guarded owner outcome (%s)",
 	async (answer, owner) => {
 		const decision = testUuid("app-test-later-owner-decision");
-		const doc = buildDoc({
+		let doc = buildDoc({
 			caseTypes: [
 				{
 					name: "visit",
@@ -1063,22 +1078,24 @@ it.each([
 		});
 		const moduleUuid = doc.moduleOrder[0];
 		const formUuid = doc.formOrder[moduleUuid][0];
-		doc.forms[formUuid].caseOperations = [
-			{
-				uuid: testUuid("app-test-guarded-fresh-owner"),
-				id: "record_visit",
-				action: "create",
-				caseType: "visit",
-				target: { kind: "new" },
-				name: term(literal("Visit")),
-				owner: term(literal("initial-owner")),
-				ownerAfterCreate: {
-					value: term(literal("later-owner")),
-					condition: eq(term(formField(decision)), literal("transfer")),
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				{
+					uuid: testUuid("app-test-guarded-fresh-owner"),
+					id: "record_visit",
+					action: "create",
+					caseType: "visit",
+					target: { kind: "new" },
+					name: term(literal("Visit")),
+					owner: term(literal("initial-owner")),
+					ownerAfterCreate: {
+						value: term(literal("later-owner")),
+						condition: eq(term(formField(decision)), literal("transfer")),
+					},
+					writes: [{ property: "result", value: term(formField(decision)) }],
 				},
-				writes: [{ property: "result", value: term(formField(decision)) }],
-			},
-		];
+			];
+		});
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -1126,7 +1143,7 @@ it.each([
 it("shows shared worker wording for a menu, form, record choice submit button and confirmation in each language", {
 	timeout: 15_000,
 }, async () => {
-	const initial = buildDoc({
+	let initial = buildDoc({
 		modules: [
 			{
 				name: "Patients",
@@ -1152,7 +1169,9 @@ it("shows shared worker wording for a menu, form, record choice submit button an
 	});
 	const menu = initial.moduleOrder[0],
 		form = initial.formOrder[menu][0];
-	initial.forms[form].submissionConfirmation = { text: "**Visit saved.**" };
+	initial = editDoc(initial, (initial) => {
+		initial.forms[form].submissionConfirmation = { text: "**Visit saved.**" };
+	});
 	const receipts = ["**Visit saved.**", "Visite enregistrée."] as const;
 	const receiptId = makeTranslationUnitId(
 		"form",
@@ -1588,20 +1607,24 @@ it.each([
 ] as const)(
 	"clears a completed search and refreshes its records only when enabled (%s)",
 	async (_label, searchOnClear, required) => {
-		const doc = noMatchesDoc();
-		const mod = doc.modules[HOST_MODULE];
-		if (!mod?.caseSearchConfig || "searchActionEnabled" in mod.caseSearchConfig)
-			throw new Error("The worker journey needs an ordinary search.");
-		if (searchOnClear) mod.caseSearchConfig.searchOnClear = true;
-		/* Web Apps skips the search after Clear while a required field is
-		 * blank, and shows no error for it (`query.js::updateSearchResults`). */
-		if (required && mod.caseListConfig)
-			mod.caseListConfig.searchInputs = mod.caseListConfig.searchInputs.map(
-				(input) =>
-					input.kind === "hidden" || input.kind === "address"
-						? input
-						: { ...input, required: {} },
-			);
+		const doc = editDoc(noMatchesDoc(), (doc) => {
+			const mod = doc.modules[HOST_MODULE];
+			if (
+				!mod?.caseSearchConfig ||
+				"searchActionEnabled" in mod.caseSearchConfig
+			)
+				throw new Error("The worker journey needs an ordinary search.");
+			if (searchOnClear) mod.caseSearchConfig.searchOnClear = true;
+			/* Web Apps skips the search after Clear while a required field is
+			 * blank, and shows no error for it (`query.js::updateSearchResults`). */
+			if (required && mod.caseListConfig)
+				mod.caseListConfig.searchInputs = mod.caseListConfig.searchInputs.map(
+					(input) =>
+						input.kind === "hidden" || input.kind === "address"
+							? input
+							: { ...input, required: {} },
+				);
+		});
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(doc, {
 			id: scope.appId,
@@ -1668,7 +1691,7 @@ it("returns a Register from a list whose forms read the search to that search ke
 	 * the earlier search's matches (`proof/formplayer/test_search.py`). */
 	const offered = testUuid("journey-offered-registration");
 	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
-	const doc = buildDoc({
+	let doc = buildDoc({
 		appName: "Registry",
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
 		caseTypes: [
@@ -1728,11 +1751,13 @@ it("returns a Register from a list whose forms read the search to that search ke
 			},
 		],
 	});
-	doc.modules[HOST_MODULE].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: offered,
-		afterSubmit: "case-list",
-	};
+	doc = editDoc(doc, (doc) => {
+		doc.modules[HOST_MODULE].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: offered,
+			afterSubmit: "case-list",
+		};
+	});
 	admitNoMatchesDoc(doc);
 	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 	await h.seedAppWithBlueprint(doc, {
@@ -3442,7 +3467,7 @@ it.each(["android", "web-apps"] as const)(
 	"returns to the first menu with the submitted patient on %s",
 	{ timeout: 15_000 },
 	async (platform) => {
-		const doc = buildDoc({
+		let doc = buildDoc({
 			caseTypes: [
 				{
 					name: "patient",
@@ -3478,9 +3503,11 @@ it.each(["android", "web-apps"] as const)(
 		const [visits, checks] = doc.moduleOrder;
 		const visit = doc.formOrder[visits][0],
 			check = doc.formOrder[checks][0];
-		doc.modules[visits].formsInMenuAbove = true;
-		doc.modules[checks].formsInMenuAbove = true;
-		doc.forms[visit].postSubmit = "previous";
+		doc = editDoc(doc, (doc) => {
+			doc.modules[visits].formsInMenuAbove = true;
+			doc.modules[checks].formsInMenuAbove = true;
+			doc.forms[visit].postSubmit = "previous";
+		});
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(doc, {
 			id: scope.appId,
@@ -4382,7 +4409,7 @@ it("visits form pages using retained entry state before allowing submission", {
 }, async () => {
 	const evaluated = vi.spyOn(evaluation, "evaluateForm");
 	try {
-		const doc = sectionEntryDoc();
+		let doc = sectionEntryDoc();
 		const moduleUuid = doc.moduleOrder[0];
 		const formUuid = doc.formOrder[moduleUuid][0];
 		const first = Object.values(doc.fields).find(
@@ -4393,15 +4420,17 @@ it("visits form pages using retained entry state before allowing submission", {
 		);
 		if (!first || !second) throw new Error("Missing sections");
 		const question = testUuid("follow-up-question-on-second-screen");
-		doc.fields[question] = {
-			uuid: question,
-			kind: "text",
-			id: "follow_up",
-			label: proseText("Follow-up question"),
-			submissionPlacement: { parent: first.uuid },
-		};
-		doc.fieldOrder[second.uuid].push(question);
-		doc.fieldParent[question] = second.uuid;
+		doc = editDoc(doc, (doc) => {
+			doc.fields[question] = {
+				uuid: question,
+				kind: "text",
+				id: "follow_up",
+				label: proseText("Follow-up question"),
+				submissionPlacement: { parent: first.uuid },
+			};
+			doc.fieldOrder[second.uuid].push(question);
+			doc.fieldParent[question] = second.uuid;
+		});
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(doc, {
 			id: scope.appId,
@@ -4925,8 +4954,9 @@ it("replays a pre-batch named action against its pinned source after a deploy an
 		.set({ mutation_seq: 1 })
 		.where("id", "=", scope.appId)
 		.execute();
-	const renamed = structuredClone(doc);
-	renamed.modules[moduleUuid].name = "Renamed visits";
+	const renamed = editDoc(doc, (doc) => {
+		doc.modules[moduleUuid].name = "Renamed visits";
+	});
 	const retry = sharedJourneyCalls(renamed);
 	expect(
 		await retry(
@@ -6459,34 +6489,36 @@ it.each(["web-apps", "android"] as const)(
 it.each(["Basic", "Advanced"] as const)(
 	"follows an existing job across menus with inline Search saved on the %s destination",
 	async (kind) => {
-		const doc = buildJobNoteBlueprint(scope.appId);
-		doc.appSettings = { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" };
-		const [jobs, notes] = doc.moduleOrder;
-		const [check] = doc.formOrder[jobs];
-		const [note] = doc.formOrder[notes];
-		doc.forms[check].type = "followup";
-		delete doc.forms[check].closeCondition;
-		const menu = doc.modules[notes];
-		if (!menu.caseListConfig) throw new Error("Expected a Notes list");
-		menu.caseSearchConfig = { formsReadSearch: true };
-		menu.caseListConfig.searchInputs = [
-			simpleSearchInputDef(
-				NAME_INPUT,
-				"job_name",
-				"Job name",
-				"text",
-				"case_name",
-			),
-		];
-		if (kind === "Advanced") {
-			// The stored inline flag is dormant. The local list still
-			// has to reject the valve and offer the pipe on refresh.
-			menu.heldKind = "advanced";
-			menu.caseListConfig.filter = eq(
-				prop("job", "case_name"),
-				literal("Pipe"),
-			);
-		}
+		const built = buildJobNoteBlueprint(scope.appId);
+		const [jobs, notes] = built.moduleOrder;
+		const [check] = built.formOrder[jobs];
+		const [note] = built.formOrder[notes];
+		const doc = editDoc(built, (doc) => {
+			doc.appSettings = { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" };
+			doc.forms[check].type = "followup";
+			delete doc.forms[check].closeCondition;
+			const menu = doc.modules[notes];
+			if (!menu.caseListConfig) throw new Error("Expected a Notes list");
+			menu.caseSearchConfig = { formsReadSearch: true };
+			menu.caseListConfig.searchInputs = [
+				simpleSearchInputDef(
+					NAME_INPUT,
+					"job_name",
+					"Job name",
+					"text",
+					"case_name",
+				),
+			];
+			if (kind === "Advanced") {
+				// The stored inline flag is dormant. The local list still
+				// has to reject the valve and offer the pipe on refresh.
+				menu.heldKind = "advanced";
+				menu.caseListConfig.filter = eq(
+					prop("job", "case_name"),
+					literal("Pipe"),
+				);
+			}
+		});
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -6691,24 +6723,25 @@ it.each([
 ] as const)(
 	"%s returns to the %s case-first ticket list or its saved commands after closing a ticket",
 	async (platform, kind) => {
-		const doc = buildPreviousTaskBlueprint(scope.appId);
 		const { moduleUuid, closeFormUuid, inspectFormUuid } =
 			PREVIOUS_TASK_SEED.caseFirst;
-		const menu = doc.modules[moduleUuid];
-		if (!menu.caseListConfig) throw new Error("Missing ticket list");
-		// Both entries use the menu's own choice. Basic lists include the
-		// second record type. Advanced loads use only their declared type.
-		menu.caseListConfig.additionalCaseTypes = ["repair"];
-		menu.caseListConfig.filter = eq(
-			prop("ticket", "condition"),
-			literal("Open"),
-		);
-		if (kind !== "basic") menu.heldKind = "advanced";
-		if (kind === "automatic") {
-			menu.autoSelectSingle = true;
-			for (const column of menu.caseListConfig.columns)
-				column.visibleInDetail = false;
-		}
+		const doc = editDoc(buildPreviousTaskBlueprint(scope.appId), (doc) => {
+			const menu = doc.modules[moduleUuid];
+			if (!menu.caseListConfig) throw new Error("Missing ticket list");
+			// Both entries use the menu's own choice. Basic lists include the
+			// second record type. Advanced loads use only their declared type.
+			menu.caseListConfig.additionalCaseTypes = ["repair"];
+			menu.caseListConfig.filter = eq(
+				prop("ticket", "condition"),
+				literal("Open"),
+			);
+			if (kind !== "basic") menu.heldKind = "advanced";
+			if (kind === "automatic") {
+				menu.autoSelectSingle = true;
+				for (const column of menu.caseListConfig.columns)
+					column.visibleInDetail = false;
+			}
+		});
 		const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -6828,18 +6861,19 @@ it.each([
 );
 
 function ticketSearchAuthor() {
-	const doc = buildPreviousTaskBlueprint(scope.appId);
-	const menu = doc.modules[PREVIOUS_TASK_SEED.caseFirst.moduleUuid];
-	if (!menu.caseListConfig) throw new Error("Missing ticket list");
-	menu.caseListConfig.searchInputs = [
-		simpleSearchInputDef(
-			testUuid("ticket-id"),
-			"case_id",
-			"Ticket ID",
-			"text",
-			"case_id",
-		),
-	];
+	const doc = editDoc(buildPreviousTaskBlueprint(scope.appId), (doc) => {
+		const menu = doc.modules[PREVIOUS_TASK_SEED.caseFirst.moduleUuid];
+		if (!menu.caseListConfig) throw new Error("Missing ticket list");
+		menu.caseListConfig.searchInputs = [
+			simpleSearchInputDef(
+				testUuid("ticket-id"),
+				"case_id",
+				"Ticket ID",
+				"text",
+				"case_id",
+			),
+		];
+	});
 	return makeAuthoringHarness({}, doc);
 }
 
@@ -7083,25 +7117,33 @@ it.each([
 ] as const)(
 	"%s follows an allocated child ID after Save to Case changes its type (%s, %s)",
 	async (platform, listed, copy) => {
-		const { doc, households, episodes, start, finish, inspect } =
-			allocatedChildDoc(scope.appId, {
-				createId: copy === "nested substring" ? nestedChildId : undefined,
-			});
-		if (platform === "android") {
-			// The second link carries the submitted primary. Finish never
-			// created this case, and the list still excludes reviewed cases.
-			doc.forms[finish].formLinks = [
-				{
-					uuid: testUuid("inspect-reviewed-episode"),
-					target: { type: "form", moduleUuid: episodes, formUuid: inspect },
-				},
-			];
-		}
-		if (listed === "episodes and reviewed cases") {
-			const list = doc.modules[episodes].caseListConfig;
-			if (!list) throw new Error("Expected an episode list");
-			list.additionalCaseTypes = ["reviewed"];
-		}
+		const {
+			doc: allocated,
+			households,
+			episodes,
+			start,
+			finish,
+			inspect,
+		} = allocatedChildDoc(scope.appId, {
+			createId: copy === "nested substring" ? nestedChildId : undefined,
+		});
+		const doc = editDoc(allocated, (doc) => {
+			if (platform === "android") {
+				// The second link carries the submitted primary. Finish never
+				// created this case, and the list still excludes reviewed cases.
+				doc.forms[finish].formLinks = [
+					{
+						uuid: testUuid("inspect-reviewed-episode"),
+						target: { type: "form", moduleUuid: episodes, formUuid: inspect },
+					},
+				];
+			}
+			if (listed === "episodes and reviewed cases") {
+				const list = doc.modules[episodes].caseListConfig;
+				if (!list) throw new Error("Expected an episode list");
+				list.additionalCaseTypes = ["reviewed"];
+			}
+		});
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -8417,26 +8459,27 @@ it.each([
 async function patientClaimJourney(
 	prompt?: "case_name" | "patient_name" | "manual with clock",
 ) {
-	const fixture = structuredClone(noMatchesDoc());
 	const manualClock = prompt === "manual with clock";
-	if (prompt && !manualClock) {
-		const patients = fixture.modules[HOST_MODULE];
-		if (!patients.caseListConfig) throw new Error("Missing patient list");
-		patients.caseSearchConfig = {
-			formsReadSearch: true,
-			workflow: "skipToResults",
-		};
-		patients.caseListConfig.searchInputs = [
-			simpleSearchInputDef(
-				NAME_INPUT,
-				prompt,
-				"Patient name",
-				"text",
-				"case_name",
-				{ default: term(literal("Nobody registered")) },
-			),
-		];
-	}
+	const fixture = editDoc(noMatchesDoc(), (doc) => {
+		if (prompt && !manualClock) {
+			const patients = doc.modules[HOST_MODULE];
+			if (!patients.caseListConfig) throw new Error("Missing patient list");
+			patients.caseSearchConfig = {
+				formsReadSearch: true,
+				workflow: "skipToResults",
+			};
+			patients.caseListConfig.searchInputs = [
+				simpleSearchInputDef(
+					NAME_INPUT,
+					prompt,
+					"Patient name",
+					"text",
+					"case_name",
+					{ default: term(literal("Nobody registered")) },
+				),
+			];
+		}
+	});
 	const author = makeAuthoringHarness({}, fixture);
 	if (manualClock)
 		expect(
@@ -9040,7 +9083,7 @@ it("uses the parent chosen on this visit for a conditional list action and follo
  *  `Registration`'s form from its list. */
 function registerFromListDoc(afterSubmit: "case-list" | "new-case") {
 	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
-	const doc = buildDoc({
+	let doc = buildDoc({
 		appName: "Register from list",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -9083,11 +9126,13 @@ function registerFromListDoc(afterSubmit: "case-list" | "new-case") {
 			},
 		],
 	});
-	doc.modules[testUuid("rfl-host")].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: testUuid("rfl-register"),
-		afterSubmit,
-	};
+	doc = editDoc(doc, (doc) => {
+		doc.modules[testUuid("rfl-host")].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: testUuid("rfl-register"),
+			afterSubmit,
+		};
+	});
 	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 	return doc;

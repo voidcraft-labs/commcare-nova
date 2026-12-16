@@ -1,7 +1,7 @@
 import { produce } from "immer";
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { projectFormExpression } from "@/lib/doc/expressionText";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -196,14 +196,15 @@ describe("field moves project stable references", () => {
 		},
 	);
 	it("refuses an orphan at the actual store load boundary", () => {
-		const malformed = fixture();
-		malformed.fields[Q("orphan")] = {
-			uuid: Q("orphan"),
-			id: "orphan",
-			kind: "group",
-			label: proseText("Orphan"),
-		};
-		malformed.fieldOrder[Q("orphan")] = [];
+		const malformed = editDoc(fixture(), (doc) => {
+			doc.fields[Q("orphan")] = {
+				uuid: Q("orphan"),
+				id: "orphan",
+				kind: "group",
+				label: proseText("Orphan"),
+			};
+			doc.fieldOrder[Q("orphan")] = [];
+		});
 		expect(() => createBlueprintDocStore().getState().load(malformed)).toThrow(
 			/invalid blueprint topology/,
 		);

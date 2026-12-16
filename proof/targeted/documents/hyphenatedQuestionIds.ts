@@ -30,7 +30,7 @@
  * the name as answered under its question's path.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	makeTranslationUnitId,
@@ -245,36 +245,30 @@ function hyphenatedApp(edited: boolean): BlueprintDoc {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fr" },
-		translations: {
-			fra: frenchEntries(
-				doc,
-				new Map([
-					[
-						makeTranslationUnitId("field", uuid("a"), "label"),
-						"Premier groupe",
-					],
-					[
-						makeTranslationUnitId("field", uuid("b-c"), "label"),
-						"Dans le premier groupe",
-					],
-					[
-						makeTranslationUnitId("field", uuid("a-b"), "label"),
-						"Deuxième groupe",
-					],
-					[
-						makeTranslationUnitId("field", uuid("c"), "label"),
-						"Dans le deuxième groupe",
-					],
-				]),
-			),
-		},
-	};
-	return doc;
+	const french = frenchEntries(
+		doc,
+		new Map([
+			[makeTranslationUnitId("field", uuid("a"), "label"), "Premier groupe"],
+			[
+				makeTranslationUnitId("field", uuid("b-c"), "label"),
+				"Dans le premier groupe",
+			],
+			[makeTranslationUnitId("field", uuid("a-b"), "label"), "Deuxième groupe"],
+			[
+				makeTranslationUnitId("field", uuid("c"), "label"),
+				"Dans le deuxième groupe",
+			],
+		]),
+	);
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: { fra: french },
+		};
+	});
 }
 
 export function hyphenatedQuestionIds() {

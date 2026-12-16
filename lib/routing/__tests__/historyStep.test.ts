@@ -19,10 +19,10 @@ import {
 	setRemark,
 } from "@/lib/doc/__tests__/heldHistoryFixture";
 import {
-	holdPlanned,
 	isCreate,
 	moveFixture,
 	REGISTRATION,
+	withPlannedHolds,
 	withSecondKid,
 } from "@/lib/doc/__tests__/placementMoveFixture";
 import { IDENTITY_MOVE_PENDING_MESSAGE } from "@/lib/doc/builderWriteAdmission";
@@ -346,7 +346,7 @@ describe("history steps over held placements", () => {
 	});
 
 	it("re-creates a removed held case change with its hold", () => {
-		const base = holdPlanned(withSecondKid(moveFixture()), REGISTRATION);
+		const base = withPlannedHolds(withSecondKid(moveFixture()), REGISTRATION);
 		const store = heldStore(base);
 		const held = (store.getState().forms[REGISTRATION].caseOperations ?? [])
 			.filter(isCreate)

@@ -3,7 +3,12 @@
  * native persistence and SA/MCP transport are separate proofs. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
 import { applyOverWire } from "@/lib/doc/__tests__/wireRoundTrip";
@@ -421,7 +426,7 @@ const REGISTER_FORM = testUuid("menu-media-register-form");
  *  form, with its case list as an item of its menu: every carrier
  *  `setMenuMedia` sets, on one document. */
 function fourCarrierDoc({ caseListItem = true } = {}) {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
 			{
@@ -466,13 +471,14 @@ function fourCarrierDoc({ caseListItem = true } = {}) {
 			},
 		],
 	});
-	doc.modules[MOD_A].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: REGISTER_FORM,
-		label: "New patient",
-		afterSubmit: "case-list",
-	};
-	return doc;
+	return editDoc(built, (doc) => {
+		doc.modules[MOD_A].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: REGISTER_FORM,
+			label: "New patient",
+			afterSubmit: "case-list",
+		};
+	});
 }
 
 type CaseListItemItem = Extract<

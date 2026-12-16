@@ -9,6 +9,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { advancedDocArbitrary } from "@/lib/commcare/__tests__/advancedDocArbitrary";
 import { expressionDocArbitrary } from "@/lib/commcare/__tests__/expressionDocArbitrary";
 import {
@@ -132,14 +133,15 @@ const INSTALLATION = testUuid("map-installation");
 /** The placement fixture with one entity of every external kind, and a user
  *  type, which has none. */
 function everyKindDoc(): BlueprintDoc {
-	const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+	const placed = placementFixture("followup", {
 		operations: (formType) => [
 			own(),
 			childCreate("kid", formType),
 			childCreate("row", formType, { repeat: "kids" }),
 		],
 	});
-	const module = doc.modules[moduleUuid];
+	const { formUuid, moduleUuid } = placed;
+	const module = placed.doc.modules[moduleUuid];
 	const config = module.caseListConfig as CaseListConfig;
 	const calculated = {
 		uuid: testUuid("map-calculated"),
@@ -154,149 +156,148 @@ function everyKindDoc(): BlueprintDoc {
 			label: "North",
 		},
 	]);
-	doc.modules[moduleUuid] = {
-		...module,
-		entryPoint: { uuid: testUuid("map-menu-entry"), id: "patients" },
-		caseListEntryPoint: {
-			uuid: testUuid("map-list-entry"),
-			id: "patient-list",
-		},
-		caseListConfig: {
-			...config,
-			columns: [...config.columns, calculated, mapping],
-			calculatedSorts: [
-				{
-					uuid: testUuid("map-sort"),
-					expression: term(literal("north")),
-					direction: "asc",
-					priority: 0,
-				},
-			],
-			listColumnOrder: [
-				...config.listColumnOrder,
-				calculated.uuid,
-				mapping.uuid,
-			],
-			detailColumnOrder: [
-				...config.detailColumnOrder,
-				calculated.uuid,
-				mapping.uuid,
-			],
-			// A Details tab is named by the least key among its fields.
-			detailTabs: [
-				{
-					uuid: testUuid("map-tab"),
-					title: "Scores",
-					startColumnUuid: calculated.uuid,
-				},
-			],
-			searchInputs: [
-				{
-					uuid: testUuid("map-search-name"),
-					kind: "simple",
-					name: "patient_name",
-					group: SEARCH_GROUP,
-					label: "Name",
-					property: "case_name",
-					mode: { kind: "exact" },
-				},
-			] as unknown as CaseListConfig["searchInputs"],
-			deviceLookup: {
-				action: "lookup",
-				label: "Find participants",
-				responses: ["found"],
-				evaluateExtras: true,
-				extras: [
+	return editDoc(placed.doc, (doc) => {
+		doc.modules[moduleUuid] = {
+			...module,
+			entryPoint: { uuid: testUuid("map-menu-entry"), id: "patients" },
+			caseListEntryPoint: {
+				uuid: testUuid("map-list-entry"),
+				id: "patient-list",
+			},
+			caseListConfig: {
+				...config,
+				columns: [...config.columns, calculated, mapping],
+				calculatedSorts: [
 					{
-						name: "region",
-						uuid: testUuid("map-device-lookup-extra"),
-						formula: {
-							kind: "term",
-							term: { kind: "literal", value: "north" },
+						uuid: testUuid("map-sort"),
+						expression: term(literal("north")),
+						direction: "asc",
+						priority: 0,
+					},
+				],
+				listColumnOrder: [
+					...config.listColumnOrder,
+					calculated.uuid,
+					mapping.uuid,
+				],
+				detailColumnOrder: [
+					...config.detailColumnOrder,
+					calculated.uuid,
+					mapping.uuid,
+				],
+				// A Details tab is named by the least key among its fields.
+				detailTabs: [
+					{
+						uuid: testUuid("map-tab"),
+						title: "Scores",
+						startColumnUuid: calculated.uuid,
+					},
+				],
+				searchInputs: [
+					{
+						uuid: testUuid("map-search-name"),
+						kind: "simple",
+						name: "patient_name",
+						group: SEARCH_GROUP,
+						label: "Name",
+						property: "case_name",
+						mode: { kind: "exact" },
+					},
+				] as unknown as CaseListConfig["searchInputs"],
+				deviceLookup: {
+					action: "lookup",
+					label: "Find participants",
+					responses: ["found"],
+					evaluateExtras: true,
+					extras: [
+						{
+							name: "region",
+							uuid: testUuid("map-device-lookup-extra"),
+							formula: {
+								kind: "term",
+								term: { kind: "literal", value: "north" },
+							},
 						},
-					},
-				],
-			},
-			searchInputGroups: [{ uuid: SEARCH_GROUP, label: "Patient" }],
-			searchFilters: [
-				{
-					uuid: testUuid("map-filter-owner"),
-					target: { kind: "owner" },
-					value: { kind: "term", term: { kind: "literal", value: "a" } },
+					],
 				},
-				{
-					uuid: testUuid("map-filter-owner-again"),
-					target: { kind: "owner" },
-					value: { kind: "term", term: { kind: "literal", value: "b" } },
-				},
-			] as unknown as CaseListConfig["searchFilters"],
-		},
-	};
-	const kidsModule = doc.moduleOrder[1];
-	doc.modules[kidsModule] = {
-		...doc.modules[kidsModule],
-		caseSearchConfig: {
-			projectSearch: {
-				searchUuid: PROJECT_SEARCH,
-				defaults: [
+				searchInputGroups: [{ uuid: SEARCH_GROUP, label: "Patient" }],
+				searchFilters: [
 					{
-						uuid: SEARCH_PARAMETER,
-						name: "district",
-						value: term(literal("north")),
+						uuid: testUuid("map-filter-owner"),
+						target: { kind: "owner" },
+						value: { kind: "term", term: { kind: "literal", value: "a" } },
 					},
-				],
+					{
+						uuid: testUuid("map-filter-owner-again"),
+						target: { kind: "owner" },
+						value: { kind: "term", term: { kind: "literal", value: "b" } },
+					},
+				] as unknown as CaseListConfig["searchFilters"],
 			},
-		},
-	};
-	doc.forms[formUuid] = {
-		...doc.forms[formUuid],
-		entryPoint: { uuid: testUuid("map-form-entry"), id: "follow-up" },
-		formLinks: [
-			{ uuid: testUuid("map-link-again"), target: { type: "this-form" } },
-			{
-				uuid: testUuid("map-link-kids"),
-				target: { type: "module", moduleUuid: kidsModule },
+		};
+		const kidsModule = doc.moduleOrder[1];
+		doc.modules[kidsModule] = {
+			...doc.modules[kidsModule],
+			caseSearchConfig: {
+				projectSearch: {
+					searchUuid: PROJECT_SEARCH,
+					defaults: [
+						{
+							uuid: SEARCH_PARAMETER,
+							name: "district",
+							value: term(literal("north")),
+						},
+					],
+				},
 			},
-		],
-		otherwise: {
-			kind: "link",
-			uuid: testUuid("map-link-otherwise"),
-			target: { type: "this-form" },
-		},
-	};
-	// A form that names the records and values it opens with.
-	const visitsModule = doc.moduleOrder[2];
-	const visitForm = doc.formOrder[visitsModule][0];
-	doc.forms[visitForm] = {
-		...doc.forms[visitForm],
-		caseSelections: [
-			{
-				uuid: VISIT_CHOICE,
-				name: "Visit",
-				caseType: "visit",
-				tag: "visit",
-				source: { kind: "choose", module: visitsModule },
+		};
+		doc.forms[formUuid] = {
+			...doc.forms[formUuid],
+			entryPoint: { uuid: testUuid("map-form-entry"), id: "follow-up" },
+			formLinks: [
+				{ uuid: testUuid("map-link-again"), target: { type: "this-form" } },
+				{
+					uuid: testUuid("map-link-kids"),
+					target: { type: "module", moduleUuid: kidsModule },
+				},
+			],
+			otherwise: {
+				kind: "link",
+				uuid: testUuid("map-link-otherwise"),
+				target: { type: "this-form" },
 			},
-		],
-		computedDatums: [
-			{
-				uuid: VISIT_DAY,
-				key: "visit_day",
-				value: { kind: "term", term: { kind: "literal", value: "1" } },
-			},
-		],
-		openingAssignments: [
-			{
-				uuid: VISIT_ASSIGNMENT,
-				field: doc.fieldOrder[visitForm][0],
-				source: { kind: "worker-record" },
-				property: "district",
-			},
-		],
-	};
-	return {
-		...doc,
-		appSettings: {
+		};
+		// A form that names the records and values it opens with.
+		const visitsModule = doc.moduleOrder[2];
+		const visitForm = doc.formOrder[visitsModule][0];
+		doc.forms[visitForm] = {
+			...doc.forms[visitForm],
+			caseSelections: [
+				{
+					uuid: VISIT_CHOICE,
+					name: "Visit",
+					caseType: "visit",
+					tag: "visit",
+					source: { kind: "choose", module: visitsModule },
+				},
+			],
+			computedDatums: [
+				{
+					uuid: VISIT_DAY,
+					key: "visit_day",
+					value: { kind: "term", term: { kind: "literal", value: "1" } },
+				},
+			],
+			openingAssignments: [
+				{
+					uuid: VISIT_ASSIGNMENT,
+					field: doc.fieldOrder[visitForm][0],
+					source: { kind: "worker-record" },
+					property: "district",
+				},
+			],
+		};
+		doc.appSettings = {
 			...doc.appSettings,
 			projectSearches: {
 				[PROJECT_SEARCH]: { name: "Children in this Project" },
@@ -309,32 +310,32 @@ function everyKindDoc(): BlueprintDoc {
 					requiresPracticeWorker: false,
 				},
 			},
-		},
-		userProperties: {
+		};
+		doc.userProperties = {
 			[USER_PROPERTY]: {
 				uuid: USER_PROPERTY,
 				slug: "district",
 				label: "District",
 			},
-		} as unknown as BlueprintDoc["userProperties"],
-		userPropertyOrder: [USER_PROPERTY],
-		userTypes: {
+		} as unknown as BlueprintDoc["userProperties"];
+		doc.userPropertyOrder = [USER_PROPERTY];
+		doc.userTypes = {
 			[USER_TYPE]: { uuid: USER_TYPE, name: "Nurse" },
-		} as unknown as BlueprintDoc["userTypes"],
-		userTypeOrder: [USER_TYPE],
-		organizationLevels: {
+		} as unknown as BlueprintDoc["userTypes"];
+		doc.userTypeOrder = [USER_TYPE];
+		doc.organizationLevels = {
 			[LEVEL]: { uuid: LEVEL, code: "district", name: "District" },
-		} as unknown as BlueprintDoc["organizationLevels"],
-		organizationLevelOrder: [LEVEL],
-		locationProperties: {
+		} as unknown as BlueprintDoc["organizationLevels"];
+		doc.organizationLevelOrder = [LEVEL];
+		doc.locationProperties = {
 			[LOCATION_PROPERTY]: {
 				uuid: LOCATION_PROPERTY,
 				slug: "district",
 				label: "District",
 			},
-		} as unknown as BlueprintDoc["locationProperties"],
-		locationPropertyOrder: [LOCATION_PROPERTY],
-	};
+		} as unknown as BlueprintDoc["locationProperties"];
+		doc.locationPropertyOrder = [LOCATION_PROPERTY];
+	});
 }
 
 describe("externalIdentityMap's keys", () => {
@@ -490,18 +491,22 @@ describe("externalIdentityMap's keys", () => {
 	});
 
 	it("reserves the accepted rule identity when fresh HQ lookup data has lost its table or result column", () => {
-		const doc = everyKindDoc();
-		const mod = doc.modules[doc.moduleOrder[0]];
-		const sort = mod.caseListConfig?.calculatedSorts?.[0];
-		if (!sort) throw new Error("Missing independent order");
 		const tableId = "018f0000-0000-7000-8000-0000000000a1" as LookupTableId;
 		const columnId = "018f0000-0000-7000-8000-0000000000b1" as LookupColumnId;
-		sort.expression = {
-			kind: "table-lookup",
-			tableId,
-			resultColumnId: columnId,
-			where: { kind: "match-all" },
-		};
+		const doc = editDoc(everyKindDoc(), (doc) => {
+			const mod = doc.modules[doc.moduleOrder[0]];
+			const order = mod.caseListConfig?.calculatedSorts?.[0];
+			if (!order) throw new Error("Missing independent order");
+			order.expression = {
+				kind: "table-lookup",
+				tableId,
+				resultColumnId: columnId,
+				where: { kind: "match-all" },
+			};
+		});
+		const sort =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.calculatedSorts?.[0];
+		if (!sort) throw new Error("Missing independent order");
 		const table = {
 			id: tableId,
 			tag: "districts",

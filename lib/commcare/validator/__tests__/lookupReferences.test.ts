@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import {
 	type ExtractedLookupReference,
@@ -437,41 +437,42 @@ describe("lookup-aware absolute commit gate", () => {
 				},
 			],
 		});
-		doc.forms[formUuid].caseOperations = [
-			...ownArms(doc.forms[formUuid]),
-			{
-				uuid: testUuid("operation-member-identity"),
-				id: "update_patient",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				writes: [
-					{ property: "plain", value: term(literal("plain")) },
-					{
-						property: "lookup_value",
-						value: tableLookup(tableId("10"), columnId("101"), matchAll()),
-					},
-				],
-				links: [
-					{
-						identifier: "plain_link",
-						targetType: "patient",
-						target: null,
-						relationship: "child",
-					},
-					{
-						identifier: "lookup_link",
-						targetType: "patient",
-						target: {
-							kind: "expression",
-							expr: tableLookup(tableId("20"), columnId("201"), matchAll()),
+		return editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				...ownArms(doc.forms[formUuid]),
+				{
+					uuid: testUuid("operation-member-identity"),
+					id: "update_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{ property: "plain", value: term(literal("plain")) },
+						{
+							property: "lookup_value",
+							value: tableLookup(tableId("10"), columnId("101"), matchAll()),
 						},
-						relationship: "child",
-					},
-				],
-			},
-		];
-		return doc;
+					],
+					links: [
+						{
+							identifier: "plain_link",
+							targetType: "patient",
+							target: null,
+							relationship: "child",
+						},
+						{
+							identifier: "lookup_link",
+							targetType: "patient",
+							target: {
+								kind: "expression",
+								expr: tableLookup(tableId("20"), columnId("201"), matchAll()),
+							},
+							relationship: "child",
+						},
+					],
+				},
+			];
+		});
 	}
 
 	it("admits an app with its live lookup context and refuses the same renamed app when that context is unavailable", () => {
@@ -504,13 +505,14 @@ describe("lookup-aware absolute commit gate", () => {
 
 	it("anchors operation-member lookup identities to property and identifier, not sibling position", () => {
 		const prevDoc = operationCarrierDoc();
-		const nextDoc = structuredClone(prevDoc);
-		const reordered = Object.values(nextDoc.forms)[0].caseOperations?.[0];
-		if (reordered?.writes === undefined || reordered.links === undefined) {
-			throw new Error("expected operation members");
-		}
-		reordered.writes.reverse();
-		reordered.links.reverse();
+		const nextDoc = editDoc(prevDoc, (doc) => {
+			const reordered = Object.values(doc.forms)[0].caseOperations?.[0];
+			if (reordered?.writes === undefined || reordered.links === undefined) {
+				throw new Error("expected operation members");
+			}
+			reordered.writes.reverse();
+			reordered.links.reverse();
+		});
 
 		// This test owns extractor member identities on a deliberately incomplete
 		// document. It does not use rejection of an otherwise invalid app as proof.
@@ -546,29 +548,27 @@ describe("lookup-aware absolute commit gate", () => {
 			]);
 		};
 
-		const withWrite = structuredClone(prevDoc);
-		withWrite.forms[
-			Object.keys(withWrite.forms)[0]
-		].caseOperations?.[0].writes?.push({
-			property: "lookup_value_2",
-			value: tableLookup(tableId("30"), columnId("301"), matchAll()),
+		const withWrite = editDoc(prevDoc, (doc) => {
+			Object.values(doc.forms)[0].caseOperations?.[0].writes?.push({
+				property: "lookup_value_2",
+				value: tableLookup(tableId("30"), columnId("301"), matchAll()),
+			});
 		});
 		assertCandidateLookup(
 			withWrite,
 			"/k:property/k:lookup_value_2/k:resultColumnId",
 		);
 
-		const withLink = structuredClone(prevDoc);
-		withLink.forms[
-			Object.keys(withLink.forms)[0]
-		].caseOperations?.[0].links?.push({
-			identifier: "lookup_link_2",
-			targetType: "patient",
-			target: {
-				kind: "expression",
-				expr: tableLookup(tableId("40"), columnId("401"), matchAll()),
-			},
-			relationship: "child",
+		const withLink = editDoc(prevDoc, (doc) => {
+			Object.values(doc.forms)[0].caseOperations?.[0].links?.push({
+				identifier: "lookup_link_2",
+				targetType: "patient",
+				target: {
+					kind: "expression",
+					expr: tableLookup(tableId("40"), columnId("401"), matchAll()),
+				},
+				relationship: "child",
+			});
 		});
 		assertCandidateLookup(
 			withLink,

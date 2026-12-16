@@ -13,10 +13,15 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
+import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import type { BlueprintDoc, FieldKind, Form } from "@/lib/domain";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
@@ -146,10 +151,14 @@ describe("planKindConversion — generalized escort", () => {
 	});
 
 	it("keys the conversion plan by the property the question saves to, never the field id", () => {
-		const doc = temporalDoc();
-		const addressed = fieldIn(doc, "visit_on");
-		addressed.id = "visit_date_question";
-		doc.refIndex = buildReferenceIndex(doc);
+		const temporal = temporalDoc();
+		const { uuid } = fieldIn(temporal, "visit_on");
+		const doc = withReferenceIndex(
+			editDoc(temporal, (doc) => {
+				doc.fields[uuid].id = "visit_date_question";
+			}),
+		);
+		const addressed = doc.fields[uuid];
 		assertAdmittedDoc(doc);
 
 		const result = planKindConversion({
@@ -272,27 +281,28 @@ describe("planKindConversion — generalized escort", () => {
 	});
 
 	it("blocks a type flip when a case operation also writes the property", () => {
-		const doc = temporalDoc();
-		const formUuid = Object.keys(doc.forms)[0] as import("@/lib/domain").Uuid;
-		const form = doc.forms[formUuid] as Form;
-		form.caseOperations = [
-			...(form.caseOperations ?? []),
-			{
-				uuid: testUuid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
-				id: "record_visit_date",
-				action: "update",
-				caseType: "patient",
-				target: {
-					kind: "expression",
-					expr: {
-						kind: "term",
-						term: { kind: "literal", value: "another-patient" },
+		const withOperation = editDoc(temporalDoc(), (doc) => {
+			const formUuid = Object.keys(doc.forms)[0] as import("@/lib/domain").Uuid;
+			const form = doc.forms[formUuid] as Form;
+			form.caseOperations = [
+				...(form.caseOperations ?? []),
+				{
+					uuid: testUuid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+					id: "record_visit_date",
+					action: "update",
+					caseType: "patient",
+					target: {
+						kind: "expression",
+						expr: {
+							kind: "term",
+							term: { kind: "literal", value: "another-patient" },
+						},
 					},
+					writes: [{ property: "visit_on", value: today() }],
 				},
-				writes: [{ property: "visit_on", value: today() }],
-			},
-		];
-		doc.refIndex = buildReferenceIndex(doc);
+			];
+		});
+		const doc = withReferenceIndex(withOperation);
 		assertAdmittedDoc(doc);
 
 		const result = planKindConversion({
@@ -439,18 +449,20 @@ describe("withChoicePreservation — a source replacement a choice label read ho
 		// A formula that reads a choice's label can't follow the choices to
 		// cases: CommCare writes no labels for them, so the replacement is
 		// refused, naming the read.
-		const labelled = structuredClone(doc);
-		const note = labelled.fields[reader];
-		if (note?.kind !== "text") throw new Error("Fixture requires the note");
-		note.relevant = eq(
-			{
-				kind: "choice-name",
-				field: select,
-				value: term(formField(select)),
-			},
-			literal("Yes"),
+		const labelled = withReferenceIndex(
+			editDoc(doc, (doc) => {
+				const note = doc.fields[reader];
+				if (note?.kind !== "text") throw new Error("Fixture requires the note");
+				note.relevant = eq(
+					{
+						kind: "choice-name",
+						field: select,
+						value: term(formField(select)),
+					},
+					literal("Yes"),
+				);
+			}),
 		);
-		labelled.refIndex = buildReferenceIndex(labelled);
 		assertAdmittedDoc(labelled);
 		const refused = mutationCommitVerdict(
 			labelled,

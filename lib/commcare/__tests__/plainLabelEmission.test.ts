@@ -22,7 +22,7 @@ import type { Element } from "domhandler";
 import { findAll } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { type BlueprintDoc, type ProseTemplate, proseText } from "@/lib/domain";
 import { buildXForm } from "../xform/builder";
 import { parseXml } from "../xmlParse";
@@ -82,14 +82,15 @@ function labelDoc(plain: boolean): BlueprintDoc {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: { spa: {} },
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: {} },
+		};
+	});
 }
 
 function builtForm(plain: boolean): Element[] {

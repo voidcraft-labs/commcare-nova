@@ -3,7 +3,12 @@ import { createRoot } from "react-dom/client";
 import { CaseDataManager } from "@/components/builder/CaseDataManager";
 import { SourceInventoryDialog } from "@/components/builder/project-data/SourceInventoryDialog";
 import { ToastContainer } from "@/components/ui/ToastContainer";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -21,7 +26,7 @@ const scenario =
 	new URLSearchParams(location.search).get("scenario") ?? "empty";
 const canEdit = scenario !== "viewer";
 const appId = "native-case-data";
-const source = buildDoc({
+const built = buildDoc({
 	appName: "Native case data",
 	caseTypes: [
 		{
@@ -52,7 +57,9 @@ const source = buildDoc({
 		},
 	],
 });
-source.appId = appId;
+const source = editDoc(built, (doc) => {
+	doc.appId = appId;
+});
 const persisted = blueprintDocSchema.parse(
 	JSON.parse(JSON.stringify(toPersistableDoc(source))),
 );

@@ -1,7 +1,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -85,42 +85,46 @@ function rule(): Automation {
 }
 
 function docWithRule(): BlueprintDoc {
-	const doc = buildDoc({
-		appName: "Visit automations",
-		modules: [
-			{
-				name: "Visits",
-				caseType: "visit",
-				caseListConfig: caseListConfig([
-					{ field: "case_name", header: "Name" },
-				]),
-				forms: [
-					{
-						name: "Visit",
-						type: "followup",
-						fields: [{ kind: "text", id: "notes", label: "Notes" }],
-					},
-				],
-			},
-		],
-		caseTypes: [
-			{
-				name: "visit",
-				properties: [
-					{ name: "state", label: "State", data_type: "text" },
-					{ name: "priority", label: "Priority", data_type: "int" },
-					{ name: "completed", label: "Completed", data_type: "text" },
-					...Array.from({ length: 3 }, (_, index) => ({
-						name: `status_${index}`,
-						label: `Status ${index}`,
-						data_type: "text" as const,
-					})),
-				],
-			},
-		],
-	});
-	doc.automations = { [AUTOMATION_UUID]: rule() };
-	doc.automationOrder = [AUTOMATION_UUID];
+	const doc = editDoc(
+		buildDoc({
+			appName: "Visit automations",
+			modules: [
+				{
+					name: "Visits",
+					caseType: "visit",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [{ kind: "text", id: "notes", label: "Notes" }],
+						},
+					],
+				},
+			],
+			caseTypes: [
+				{
+					name: "visit",
+					properties: [
+						{ name: "state", label: "State", data_type: "text" },
+						{ name: "priority", label: "Priority", data_type: "int" },
+						{ name: "completed", label: "Completed", data_type: "text" },
+						...Array.from({ length: 3 }, (_, index) => ({
+							name: `status_${index}`,
+							label: `Status ${index}`,
+							data_type: "text" as const,
+						})),
+					],
+				},
+			],
+		}),
+		(doc) => {
+			doc.automations = { [AUTOMATION_UUID]: rule() };
+			doc.automationOrder = [AUTOMATION_UUID];
+		},
+	);
 	assertAdmittedDoc(doc);
 	return doc;
 }
@@ -182,11 +186,12 @@ describe("automation mutation replay", () => {
 	it.each(["removeAutomation", "moveAutomation"] as const)(
 		"makes a stale-kind %s a total reducer no-op and an admission refusal",
 		(kind) => {
-			const before = docWithRule();
 			const otherUuid = testUuid(`doc-stale-${kind}-alert`);
 			const other = alert(otherUuid, `stale-${kind}`);
-			before.automations = { ...before.automations, [otherUuid]: other };
-			before.automationOrder = [AUTOMATION_UUID, otherUuid];
+			const before = editDoc(docWithRule(), (doc) => {
+				doc.automations = { ...doc.automations, [otherUuid]: other };
+				doc.automationOrder = [AUTOMATION_UUID, otherUuid];
+			});
 			const mutation: Mutation =
 				kind === "removeAutomation"
 					? {
@@ -210,13 +215,14 @@ describe("automation mutation replay", () => {
 	);
 
 	it("applies and idempotently replays current-kind removals and moves", () => {
-		const before = docWithRule();
 		const otherUuid = testUuid("doc-current-kind-alert");
-		before.automations = {
-			...before.automations,
-			[otherUuid]: alert(otherUuid, "current-kind"),
-		};
-		before.automationOrder = [AUTOMATION_UUID, otherUuid];
+		const before = editDoc(docWithRule(), (doc) => {
+			doc.automations = {
+				...doc.automations,
+				[otherUuid]: alert(otherUuid, "current-kind"),
+			};
+			doc.automationOrder = [AUTOMATION_UUID, otherUuid];
+		});
 		const move = admitMutationBatch([
 			{
 				kind: "moveAutomation",
@@ -329,7 +335,6 @@ describe("automation mutation replay", () => {
 	});
 
 	it("replays mixed additions and reorders in criterion, recipient, and event sequences", () => {
-		const prev = docWithRule();
 		const alertUuid = testUuid("doc-mixed-alert");
 		const criterionA = testUuid("doc-mixed-criterion-a");
 		const criterionB = testUuid("doc-mixed-criterion-b");
@@ -361,8 +366,10 @@ describe("automation mutation replay", () => {
 				message: automationMessageText(`Message ${index}`),
 			},
 		}));
-		prev.automations = { [alertUuid]: automation };
-		prev.automationOrder = [alertUuid];
+		const prev = editDoc(docWithRule(), (doc) => {
+			doc.automations = { [alertUuid]: automation };
+			doc.automationOrder = [alertUuid];
+		});
 
 		const next = produce(prev, (draft) => {
 			const saved = draft.automations?.[alertUuid];
@@ -405,15 +412,16 @@ describe("automation mutation replay", () => {
 	});
 
 	it("replays a mixed addition and reorder of case updates", () => {
-		const prev = docWithRule();
 		const updateB = testUuid("doc-mixed-update-b");
 		const updateC = testUuid("doc-mixed-update-c");
-		const currentRule = prev.automations?.[AUTOMATION_UUID];
-		if (currentRule?.kind !== "case-update") throw new Error("missing rule");
-		currentRule.updates.push({
-			uuid: updateB,
-			target: { scope: "case", property: "priority" },
-			value: { kind: "literal", value: "1" },
+		const prev = editDoc(docWithRule(), (doc) => {
+			const currentRule = doc.automations?.[AUTOMATION_UUID];
+			if (currentRule?.kind !== "case-update") throw new Error("missing rule");
+			currentRule.updates.push({
+				uuid: updateB,
+				target: { scope: "case", property: "priority" },
+				value: { kind: "literal", value: "1" },
+			});
 		});
 		const next = produce(prev, (draft) => {
 			const automation = draft.automations?.[AUTOMATION_UUID];
@@ -435,14 +443,15 @@ describe("automation mutation replay", () => {
 	});
 
 	it("replays a mixed addition and reorder of top-level automations", () => {
-		const prev = docWithRule();
 		const alertB = testUuid("doc-order-alert-b");
 		const alertC = testUuid("doc-order-alert-c");
-		prev.automations = {
-			...prev.automations,
-			[alertB]: alert(alertB, "B"),
-		};
-		prev.automationOrder = [AUTOMATION_UUID, alertB];
+		const prev = editDoc(docWithRule(), (doc) => {
+			doc.automations = {
+				...doc.automations,
+				[alertB]: alert(alertB, "B"),
+			};
+			doc.automationOrder = [AUTOMATION_UUID, alertB];
+		});
 		const next = produce(prev, (draft) => {
 			draft.automations = {
 				...draft.automations,
@@ -532,7 +541,6 @@ describe("automation mutation replay", () => {
 	});
 
 	it("replays a schedule-kind replacement and timed event edits", () => {
-		const prev = docWithRule();
 		const alertUuid = testUuid("doc-alert");
 		const recipientUuid = testUuid("doc-alert-recipient");
 		const eventUuid = testUuid("doc-alert-event");
@@ -563,8 +571,10 @@ describe("automation mutation replay", () => {
 			userDataFilters: [],
 			useUserCaseForFilter: false,
 		};
-		prev.automations = { [alertUuid]: alert };
-		prev.automationOrder = [alertUuid];
+		const prev = editDoc(docWithRule(), (doc) => {
+			doc.automations = { [alertUuid]: alert };
+			doc.automationOrder = [alertUuid];
+		});
 		const next = produce(prev, (draft) => {
 			const saved = draft.automations?.[alertUuid];
 			if (saved?.kind !== "conditional-alert") throw new Error("missing alert");

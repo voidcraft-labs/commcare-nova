@@ -30,6 +30,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -162,7 +163,7 @@ function operations(blocks: number): CaseOperation[] {
 /** One follow-up form of `blocks` blocks, its text in three languages. */
 function formOf(blocks: number): BlueprintDoc {
 	const fields = Array.from({ length: blocks }, (_, i) => block(i)).flat();
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "patient",
@@ -295,10 +296,15 @@ function formOf(blocks: number): BlueprintDoc {
 			},
 		],
 	});
-	const formUuid = doc.formOrder[doc.moduleOrder[0] as Uuid]?.[0];
-	const form = formUuid === undefined ? undefined : doc.forms[formUuid];
+	const formUuid = built.formOrder[built.moduleOrder[0] as Uuid]?.[0];
+	const form = formUuid === undefined ? undefined : built.forms[formUuid];
 	if (form === undefined) throw new Error("The document holds its one form.");
-	form.caseOperations = [...(form.caseOperations ?? []), ...operations(blocks)];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[form.uuid].caseOperations = [
+			...(form.caseOperations ?? []),
+			...operations(blocks),
+		];
+	});
 	const languages: [LanguageTag, string][] = [
 		["spa" as LanguageTag, "es"],
 		["fra" as LanguageTag, "fr"],

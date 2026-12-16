@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { proseText } from "@/lib/domain";
 import type { MenuBadge } from "@/lib/domain/menuBadge";
 import { targetedDocument, targetedUuid } from "../build";
@@ -34,7 +34,7 @@ export function menuBadges() {
 			}),
 		],
 	});
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Field rounds",
 		modules: [
@@ -46,14 +46,16 @@ export function menuBadges() {
 			{ uuid: uuid("notes"), name: "Notes", forms: [form("Field note")] },
 		],
 	});
-	const visitMenu = doc.modules[uuid("visits")];
-	if (!visitMenu) throw new Error("Missing Visit forms menu.");
-	visitMenu.badge = { kind: "text", text: "New" };
-	for (const [name, badge] of examples) {
-		const held = doc.forms[uuid(name)];
-		if (!held) throw new Error(`Missing ${name} form.`);
-		if (badge) held.badge = badge;
-	}
+	const doc = editDoc(built, (doc) => {
+		const visitMenu = doc.modules[uuid("visits")];
+		if (!visitMenu) throw new Error("Missing Visit forms menu.");
+		visitMenu.badge = { kind: "text", text: "New" };
+		for (const [name, badge] of examples) {
+			const held = doc.forms[uuid(name)];
+			if (!held) throw new Error(`Missing ${name} form.`);
+			if (badge) held.badge = badge;
+		}
+	});
 	return targetedDocument({
 		id,
 		rows: ["Menu and form badges"],

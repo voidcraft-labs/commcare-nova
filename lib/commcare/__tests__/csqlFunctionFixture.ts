@@ -2,6 +2,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	bindDeclaredWorkerReads,
 	declareWorkerProperties,
+	editDoc,
 } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
@@ -131,64 +132,70 @@ export function csqlFixtureContext(
 export function csqlInputContext(
 	searchInputs: SearchInputDef[],
 ): CsqlEmissionContext {
-	const doc = csqlArgumentFixture();
-	const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
-	if (config === undefined)
-		throw new Error("The CSQL fixture has no Search configuration.");
-	config.searchInputs = searchInputs;
+	const doc = editDoc(csqlArgumentFixture(), (doc) => {
+		const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+		if (config === undefined)
+			throw new Error("The CSQL fixture has no Search configuration.");
+		config.searchInputs = searchInputs;
+	});
 	return csqlFixtureContext(doc);
 }
 
 export function csqlFunctionFixture() {
-	const doc = searchEmissionFixture("remote");
-	const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
-	if (!config || !doc.caseTypes?.[0])
-		throw new Error("Fixture has a typed case list");
-	doc.caseTypes[0].properties.push(
-		{ name: "visit_date", label: proseText("Visit date"), data_type: "date" },
-		{ name: "last_seen", label: proseText("Last seen"), data_type: "datetime" },
-		{ name: "score", label: proseText("Score"), data_type: "decimal" },
-	);
-	const value = (name: (typeof names)[number]) => {
-		const column = columns.find((c) => c.wireName === name);
-		if (!column) throw new Error(name);
-		return tableLookup(
-			tableId,
-			column.id,
-			eq(tableColumn(tableId, columns[0].id), literal("baseline")),
+	const doc = editDoc(searchEmissionFixture("remote"), (doc) => {
+		const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+		if (!config || !doc.caseTypes?.[0])
+			throw new Error("Fixture has a typed case list");
+		doc.caseTypes[0].properties.push(
+			{ name: "visit_date", label: proseText("Visit date"), data_type: "date" },
+			{
+				name: "last_seen",
+				label: proseText("Last seen"),
+				data_type: "datetime",
+			},
+			{ name: "score", label: proseText("Score"), data_type: "decimal" },
 		);
-	};
-	// A filter with nothing to fill in runs its search as the menu opens.
-	doc.modules[doc.moduleOrder[0]].caseSearchConfig = {
-		workflow: "skipToResults",
-	};
-	config.searchInputs = [];
-	declareWorkerProperties(doc, ["role"]);
-	config.filter = and(
-		eq(prop("patient", "visit_date"), dateCoerce(value("date_text"))),
-		eq(prop("patient", "last_seen"), datetimeCoerce(value("time_text"))),
-		eq(prop("patient", "score"), double(value("score_text"))),
-		eq(
-			prop("patient", "visit_date"),
-			dateAdd(
-				dateCoerce(value("date_text")),
-				"days",
-				double(value("quantity")),
-			),
-		),
-		eq(
-			prop("patient", "score"),
-			double(
-				ifExpr(
-					eq(sessionUser("role"), literal("clinician")),
-					concat(value("score_text"), term(literal(""))),
-					term(literal("0")),
+		const value = (name: (typeof names)[number]) => {
+			const column = columns.find((c) => c.wireName === name);
+			if (!column) throw new Error(name);
+			return tableLookup(
+				tableId,
+				column.id,
+				eq(tableColumn(tableId, columns[0].id), literal("baseline")),
+			);
+		};
+		// A filter with nothing to fill in runs its search as the menu opens.
+		doc.modules[doc.moduleOrder[0]].caseSearchConfig = {
+			workflow: "skipToResults",
+		};
+		config.searchInputs = [];
+		declareWorkerProperties(doc, ["role"]);
+		config.filter = and(
+			eq(prop("patient", "visit_date"), dateCoerce(value("date_text"))),
+			eq(prop("patient", "last_seen"), datetimeCoerce(value("time_text"))),
+			eq(prop("patient", "score"), double(value("score_text"))),
+			eq(
+				prop("patient", "visit_date"),
+				dateAdd(
+					dateCoerce(value("date_text")),
+					"days",
+					double(value("quantity")),
 				),
 			),
-		),
-	);
-	// The filter reads the declared role by its identity, as the gate asks.
-	bindDeclaredWorkerReads(doc);
+			eq(
+				prop("patient", "score"),
+				double(
+					ifExpr(
+						eq(sessionUser("role"), literal("clinician")),
+						concat(value("score_text"), term(literal(""))),
+						term(literal("0")),
+					),
+				),
+			),
+		);
+		// The filter reads the declared role by its identity, as the gate asks.
+		bindDeclaredWorkerReads(doc);
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const findings = runValidation(doc, functionLookupContext);
 	if (findings.length) throw new Error(JSON.stringify(findings));
@@ -196,46 +203,47 @@ export function csqlFunctionFixture() {
 }
 
 export function csqlArgumentFixture() {
-	const doc = searchEmissionFixture("remote");
-	const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
-	if (!config || !doc.caseTypes?.[0])
-		throw new Error("Fixture has a typed case list");
-	doc.caseTypes[0].parent_type = "family";
-	doc.caseTypes[0].properties.push({
-		name: "visit_date",
-		label: proseText("Visit date"),
-		data_type: "date",
-	});
-	doc.caseTypes.push(
-		{ name: "family", parent_type: "village", properties: [] },
-		{ name: "village", properties: [] },
-		{ name: "child", parent_type: "patient", properties: [] },
-	);
-	config.filter = and(
-		exists(ancestorPath(relationStep("parent"))),
-		missing(ancestorPath(relationStep("parent")), not(matchAll())),
-		exists(subcasePath("parent"), matchAll()),
-		gt(count(subcasePath("parent"), matchAll()), literal(1)),
-		exists(
-			ancestorPath(relationStep("parent"), relationStep("parent", "village")),
-		),
-	);
-	config.searchInputs = [
-		advancedSearchInputDef(
-			testUuid("argument-match"),
-			"date_query",
-			"Date",
-			"date",
-			match(
-				prop("patient", "visit_date"),
-				dateCoerce(term(literal("2024-02-28"))),
-				"fuzzy-date",
+	const doc = editDoc(searchEmissionFixture("remote"), (doc) => {
+		const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+		if (!config || !doc.caseTypes?.[0])
+			throw new Error("Fixture has a typed case list");
+		doc.caseTypes[0].parent_type = "family";
+		doc.caseTypes[0].properties.push({
+			name: "visit_date",
+			label: proseText("Visit date"),
+			data_type: "date",
+		});
+		doc.caseTypes.push(
+			{ name: "family", parent_type: "village", properties: [] },
+			{ name: "village", properties: [] },
+			{ name: "child", parent_type: "patient", properties: [] },
+		);
+		config.filter = and(
+			exists(ancestorPath(relationStep("parent"))),
+			missing(ancestorPath(relationStep("parent")), not(matchAll())),
+			exists(subcasePath("parent"), matchAll()),
+			gt(count(subcasePath("parent"), matchAll()), literal(1)),
+			exists(
+				ancestorPath(relationStep("parent"), relationStep("parent", "village")),
 			),
-		),
-	];
-	// A single-date Search field runs in Web Apps alone, and the remote
-	// fixture it is added to runs on both.
-	doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		);
+		config.searchInputs = [
+			advancedSearchInputDef(
+				testUuid("argument-match"),
+				"date_query",
+				"Date",
+				"date",
+				match(
+					prop("patient", "visit_date"),
+					dateCoerce(term(literal("2024-02-28"))),
+					"fuzzy-date",
+				),
+			),
+		];
+		// A single-date Search field runs in Web Apps alone, and the remote
+		// fixture it is added to runs on both.
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const findings = runValidation(doc, functionLookupContext);
 	if (findings.length) throw new Error(JSON.stringify(findings));

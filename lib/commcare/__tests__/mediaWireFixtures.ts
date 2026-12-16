@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import type { MediaAssetRecord } from "@/lib/db/mediaAssets";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -335,7 +335,7 @@ export function mediaWireFixture(
 		]),
 	];
 	const runsOnlyOn = SET_DECLARATION[formats];
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Media proof",
 		...(runsOnlyOn !== undefined && {
 			appSettings: {
@@ -408,13 +408,15 @@ export function mediaWireFixture(
 			},
 		],
 	});
-	const module = doc.modules[doc.moduleOrder[0]];
-	const form = doc.forms[doc.formOrder[module.uuid][0]];
-	module.icon = mediaIds.icon;
-	module.audioLabel = mediaIds.audio;
-	form.icon = mediaIds.alias;
-	form.audioLabel = mediaIds.audio;
-	doc.logo = mediaIds.icon;
+	const doc = editDoc(built, (doc) => {
+		const module = doc.modules[doc.moduleOrder[0]];
+		const form = doc.forms[doc.formOrder[module.uuid][0]];
+		module.icon = mediaIds.icon;
+		module.audioLabel = mediaIds.audio;
+		form.icon = mediaIds.alias;
+		form.audioLabel = mediaIds.audio;
+		doc.logo = mediaIds.icon;
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE, {
 		mediaAssets: mediaRecords(assets),
@@ -427,7 +429,7 @@ export function mediaWireFixture(
  * question and a written choice. The other menu keeps the home screen. */
 export function localizedMediaWireFixture() {
 	const assets = mediaManifest();
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Two language visits",
 		modules: [
 			{
@@ -490,19 +492,21 @@ export function localizedMediaWireFixture() {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fra" },
-		translations: { fra: {} },
-	};
-	const mod = doc.modules[doc.moduleOrder[0]];
-	mod.icon = mediaIds.label;
-	mod.mediaByLanguage = { fra: { icon: mediaIds.option } };
-	const form = doc.forms[doc.formOrder[mod.uuid][0]];
-	form.icon = mediaIds.option;
-	form.mediaByLanguage = { fra: { icon: mediaIds.icon } };
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fra" },
+			translations: { fra: {} },
+		};
+		const mod = doc.modules[doc.moduleOrder[0]];
+		mod.icon = mediaIds.label;
+		mod.mediaByLanguage = { fra: { icon: mediaIds.option } };
+		const form = doc.forms[doc.formOrder[mod.uuid][0]];
+		form.icon = mediaIds.option;
+		form.mediaByLanguage = { fra: { icon: mediaIds.icon } };
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE, {
 		mediaAssets: mediaRecords(assets),

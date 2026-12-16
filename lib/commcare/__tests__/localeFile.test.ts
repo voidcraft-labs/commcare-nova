@@ -20,7 +20,7 @@ import AdmZip from "adm-zip";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, makeTranslationUnitId } from "@/lib/domain";
 import { plainColumn } from "@/lib/domain/modules";
@@ -436,14 +436,15 @@ describe("a local archive's app strings", () => {
 	// Nova's own text holds no backslash before `#` (the gate refuses it), and a text the
 	// project space holds under its own keys may: each is written as HQ's build writes it.
 	it("hold Nova's own # and a project space's backslash before # as HQ's build writes them", () => {
-		const doc = localizationWireFixture("escaped");
-		const entry =
-			doc.localization?.translations.spa?.[
-				makeTranslationUnitId("app", "name")
-			];
-		if (entry === undefined)
-			throw new Error("The fixture holds a Spanish app name.");
-		entry.value = "Aplicación #1";
+		const doc = editDoc(localizationWireFixture("escaped"), (doc) => {
+			const entry =
+				doc.localization?.translations.spa?.[
+					makeTranslationUnitId("app", "name")
+				];
+			if (entry === undefined)
+				throw new Error("The fixture holds a Spanish app name.");
+			entry.value = "Aplicación #1";
+		});
 		const source = JSON.parse(JSON.stringify(expandDoc(doc))) as {
 			translations?: Record<string, Record<string, string>>;
 		};

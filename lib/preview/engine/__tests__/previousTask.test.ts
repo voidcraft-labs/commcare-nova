@@ -1,13 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { projectPreviousTask } from "@/lib/commcare";
 import {
 	followupNestedDoc,
 	nestSecondModule,
 	registrationNestedDoc,
 } from "@/lib/commcare/__tests__/nestedMenuWireFixture";
-import { simpleSearchInputDef, type Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	simpleSearchInputDef,
+	type Uuid,
+} from "@/lib/domain";
 import { eq, literal, prop } from "@/lib/domain/expression";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import { afterSubmitRoute } from "@/lib/preview/afterSubmitRouting";
@@ -35,6 +44,17 @@ import {
 
 const MODULE = testUuid("records");
 const FORM = testUuid("visit");
+/** `doc` with its second menu nested under its first
+ *  (`nestedMenuWireFixture.ts::nestSecondModule`), and the two menus. */
+function nested(doc: BlueprintDoc) {
+	let menus: ReturnType<typeof nestSecondModule> | undefined;
+	const blueprint = editDoc(doc, (draft) => {
+		menus = nestSecondModule(draft);
+	});
+	if (menus === undefined) throw new Error("The fixture has no nested menu.");
+	return { blueprint, ...menus };
+}
+
 function doc(formsFirst: boolean, multiple = false) {
 	const config = caseListConfig([{ field: "case_name", header: "Name" }]);
 	return buildDoc({
@@ -98,7 +118,7 @@ function row(caseId: string, status: "open" | "closed" = "open"): CaseRow {
 
 describe("the first menu and the parent module as a form's destination", () => {
 	function nestedSurveys(postSubmit: "firstMenu" | "parentMenu" | "app_home") {
-		const blueprint = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					uuid: "households",
@@ -127,9 +147,10 @@ describe("the first menu and the parent module as a form's destination", () => {
 				},
 			],
 		});
-		blueprint.modules[testUuid("members")].parentModuleUuid =
-			testUuid("households");
-		return blueprint;
+		return editDoc(built, (doc) => {
+			doc.modules[testUuid("members")].parentModuleUuid =
+				testUuid("households");
+		});
 	}
 
 	it("resolves firstMenu to the one home screen app_home resolves to", () => {
@@ -161,7 +182,7 @@ describe("the native preceding task", () => {
 			const sibling = testUuid("inspect-record");
 			const list = () =>
 				caseListConfig([{ field: "case_name", header: "Name" }]);
-			const blueprint = buildDoc({
+			const built = buildDoc({
 				caseTypes: [{ name: "record", properties: [] }],
 				modules: [
 					{
@@ -188,16 +209,18 @@ describe("the native preceding task", () => {
 					},
 				],
 			});
-			if (kind === "Advanced") blueprint.modules[MODULE].heldKind = "advanced";
-			blueprint.modules[shortcut] = {
-				uuid: shortcut,
-				id: "shortcut",
-				name: "Shortcut",
-				formsFromMenu: { menuUuid: MODULE },
-				caseListConfig: list(),
-			};
-			blueprint.formOrder[shortcut] = [];
-			blueprint.moduleOrder.push(shortcut);
+			const blueprint = editDoc(built, (doc) => {
+				if (kind === "Advanced") doc.modules[MODULE].heldKind = "advanced";
+				doc.modules[shortcut] = {
+					uuid: shortcut,
+					id: "shortcut",
+					name: "Shortcut",
+					formsFromMenu: { menuUuid: MODULE },
+					caseListConfig: list(),
+				};
+				doc.formOrder[shortcut] = [];
+				doc.moduleOrder.push(shortcut);
+			});
 			const picker = kind === "Basic" ? shortcut : MODULE;
 			expect(projectPreviousTask(blueprint, FORM, shortcut)).toMatchObject({
 				retainedSelections: [
@@ -260,8 +283,9 @@ describe("the native preceding task", () => {
 	);
 
 	it("retires a module's leaf selection without discarding its owner-retained parent", () => {
-		const blueprint = followupNestedDoc({ parentSelect: true });
-		const { root, child } = nestSecondModule(blueprint);
+		const { blueprint, root, child } = nested(
+			followupNestedDoc({ parentSelect: true }),
+		);
 		const parent = { caseType: "gold-fish", cases: [{ caseId: "parent" }] };
 		const selections = {
 			[root]: parent,
@@ -333,8 +357,11 @@ describe("the native preceding task", () => {
 	it.each([false, true])(
 		"does not turn computed registration values into selected records (mixed %s)",
 		(mixed) => {
-			const blueprint = doc(true);
-			if (!mixed) blueprint.formOrder[MODULE] = [testUuid("register")];
+			const blueprint = mixed
+				? doc(true)
+				: editDoc(doc(true), (doc) => {
+						doc.formOrder[MODULE] = [testUuid("register")];
+					});
 			const result = resolvePreviousTask({
 				platform: "web-apps",
 				doc: blueprint,
@@ -350,14 +377,15 @@ describe("the native preceding task", () => {
 		},
 	);
 	it("keeps stable target identity through module and form reorder", () => {
-		const blueprint = doc(true);
-		blueprint.moduleOrder.unshift(testUuid("extra"));
-		blueprint.modules[testUuid("extra")] = {
-			uuid: testUuid("extra"),
-			id: "other",
-			name: "Other",
-		};
-		blueprint.formOrder[MODULE].reverse();
+		const blueprint = editDoc(doc(true), (doc) => {
+			doc.moduleOrder.unshift(testUuid("extra"));
+			doc.modules[testUuid("extra")] = {
+				uuid: testUuid("extra"),
+				id: "other",
+				name: "Other",
+			};
+			doc.formOrder[MODULE].reverse();
+		});
 		expect(projectPreviousTask(blueprint, FORM).destination).toEqual({
 			kind: "record-selection",
 			moduleUuid: MODULE,
@@ -380,13 +408,14 @@ describe("the native preceding task", () => {
 	it("keeps an explicit parent selection and computed root prefix without inventing a new child selection", () => {
 		// This fixture's raw frame is independently pinned to HQ's child-module
 		// previous-frame oracle in nestedMenus.test.ts.
-		const blueprint = followupNestedDoc({
-			parentSelect: true,
-			parentCreatesChild: true,
-			childPostSubmitPrevious: true,
-			childFilter: false,
-		});
-		const { root, child, childForm } = nestSecondModule(blueprint);
+		const { blueprint, root, child, childForm } = nested(
+			followupNestedDoc({
+				parentSelect: true,
+				parentCreatesChild: true,
+				childPostSubmitPrevious: true,
+				childFilter: false,
+			}),
+		);
 		if (!childForm) throw new Error("Missing child form");
 		const result = resolvePreviousTask({
 			platform: "web-apps",
@@ -417,8 +446,9 @@ describe("the native preceding task", () => {
 		).toEqual(["parent"]);
 	});
 	it("starts a newly chosen form with its actual missing selectors while respecting a defined blank ancestor", () => {
-		const blueprint = followupNestedDoc({ parentSelect: true });
-		const { root, child, childForm } = nestSecondModule(blueprint);
+		const { blueprint, root, child, childForm } = nested(
+			followupNestedDoc({ parentSelect: true }),
+		);
 		if (!childForm) throw new Error("Missing child form");
 		expect(previousTaskFormSelectors(blueprint, childForm, {})).toEqual([
 			root,
@@ -433,13 +463,17 @@ describe("the native preceding task", () => {
 	it.each([false, true])(
 		"returns nested registration to its child menu without a parent selection the entry never loaded (parent %s)",
 		(explicitParent) => {
-			const blueprint = registrationNestedDoc(true);
-			const { root, child, childForm } = nestSecondModule(blueprint);
+			const { blueprint, root, child, childForm } = nested(
+				registrationNestedDoc(true),
+			);
 			if (!childForm) throw new Error("Missing child form");
-			if (explicitParent) blueprint.modules[child].parentCaseModuleUuid = root;
 			const result = resolvePreviousTask({
 				platform: "web-apps",
-				doc: blueprint,
+				doc: explicitParent
+					? editDoc(blueprint, (doc) => {
+							doc.modules[child].parentCaseModuleUuid = root;
+						})
+					: blueprint,
 				formUuid: childForm,
 				submittedCaseIds: ["created-service"],
 				selections: {
@@ -458,11 +492,12 @@ describe("the native preceding task", () => {
 		},
 	);
 	it("preserves a defined blank ancestor selection", () => {
-		const blueprint = followupNestedDoc({
-			parentSelect: true,
-			childPostSubmitPrevious: true,
-		});
-		const { root, childForm } = nestSecondModule(blueprint);
+		const { blueprint, root, childForm } = nested(
+			followupNestedDoc({
+				parentSelect: true,
+				childPostSubmitPrevious: true,
+			}),
+		);
 		if (!childForm) throw new Error("Missing child form");
 		const result = resolvePreviousTask({
 			platform: "web-apps",
@@ -681,17 +716,18 @@ describe("the preceding task of a form that walks its own choices", () => {
 		expect(resume(unrelated)).toEqual(otherChoice);
 		// An ordinary form can ask for a second record after the command.
 		// That later choice is its primary. It has no value on this menu.
-		const ordinary = structuredClone(blueprint);
-		delete ordinary.forms[unrelated].shadowOf;
-		ordinary.forms[unrelated].caseSelections = ["destination", "next"].map(
-			(tag) => ({
-				uuid: testUuid(tag),
-				name: tag,
-				tag,
-				caseType: "record",
-				source: { kind: "choose", module: MODULE },
-			}),
-		);
+		const ordinary = editDoc(blueprint, (doc) => {
+			delete doc.forms[unrelated].shadowOf;
+			doc.forms[unrelated].caseSelections = ["destination", "next"].map(
+				(tag) => ({
+					uuid: testUuid(tag),
+					name: tag,
+					tag,
+					caseType: "record",
+					source: { kind: "choose", module: MODULE },
+				}),
+			);
+		});
 		expect(resume(unrelated, ordinary)).toEqual([
 			{ selectionUuid: testUuid("destination"), caseId: "clinic-1" },
 		]);
@@ -724,21 +760,23 @@ describe("the preceding task of a form that walks its own choices", () => {
 		// The extra choice follows the first command. A link to either
 		// command meets the same visit first, in either display order.
 		const extra = testUuid("other-record");
-		const longer = structuredClone(blueprint);
-		longer.forms[FORM].shadowOf?.selections.push({
-			kind: "add",
-			uuid: extra,
-			name: "Other record",
-			tag: "other_record",
-			caseType: "record",
-			source: { kind: "choose", module: MODULE },
+		const longer = editDoc(blueprint, (doc) => {
+			doc.forms[FORM].shadowOf?.selections.push({
+				kind: "add",
+				uuid: extra,
+				name: "Other record",
+				tag: "other_record",
+				caseType: "record",
+				source: { kind: "choose", module: MODULE },
+			});
 		});
 		for (const order of [
 			[FORM, sibling, unrelated],
 			[sibling, FORM, unrelated],
 		]) {
-			const ordered = structuredClone(longer);
-			ordered.formOrder[MODULE] = order;
+			const ordered = editDoc(longer, (doc) => {
+				doc.formOrder[MODULE] = order;
+			});
 			expect(projectPreviousTask(ordered, FORM).destination).toMatchObject({
 				kind: "record-selection",
 				formUuid: FORM,
@@ -780,14 +818,16 @@ describe("the preceding task of a form that walks its own choices", () => {
 		});
 		// Move the additional choice ahead of the common visit. The form
 		// command is now the first point of divergence.
-		const reversed = structuredClone(longer);
-		reversed.forms[FORM].shadowOf?.selections.reverse();
+		const reversed = editDoc(longer, (doc) => {
+			doc.forms[FORM].shadowOf?.selections.reverse();
+		});
 		expect(sharedMenuChoice(reversed, FORM)).toBeUndefined();
 		expect(resume(sibling, reversed)).toEqual([]);
-		const different = structuredClone(blueprint);
-		const choice = different.forms[other].caseSelections?.[0];
-		if (!choice) throw new Error("Expected the other form to choose a case");
-		choice.tag = "separate";
+		const different = editDoc(blueprint, (doc) => {
+			const choice = doc.forms[other].caseSelections?.[0];
+			if (!choice) throw new Error("Expected the other form to choose a case");
+			choice.tag = "separate";
+		});
 		expect(resume(unrelated, different)).toEqual([]);
 		expect(
 			previousTaskCaseCarry(different, FORM, MODULE, unrelated, "clinic-1"),
@@ -830,8 +870,8 @@ describe("the preceding task of a form that walks its own choices", () => {
 	});
 
 	it("binds only the exact ordered prefix retained by a direct Previous", () => {
-		const doc = independentChoicesBlueprint("practice");
-		const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+		const built = independentChoicesBlueprint("practice");
+		const form = built.forms[built.formOrder[built.moduleOrder[0]][0]];
 		const [first, second] =
 			form.caseSelections?.filter(
 				(choice) => choice.source.kind === "choose",
@@ -843,8 +883,10 @@ describe("the preceding task of a form that walks its own choices", () => {
 			name: "Earlier person",
 			tag: "earlier",
 		};
-		form.caseSelections = [earlier, first, second];
-		form.postSubmit = "previous";
+		let doc = editDoc(built, (doc) => {
+			doc.forms[form.uuid].caseSelections = [earlier, first, second];
+			doc.forms[form.uuid].postSubmit = "previous";
+		});
 		const a = { selection: earlier.uuid, caseId: "a" };
 		const b = { selection: first.uuid, caseId: "b" };
 		const c = { selection: second.uuid, caseId: "c" };
@@ -854,31 +896,45 @@ describe("the preceding task of a form that walks its own choices", () => {
 		expect(retained([b, a, c])).toBeUndefined();
 		expect(retained([a, c, b])).toBeUndefined();
 		expect(retained([a, b])).toBeUndefined();
-		form.postSubmit = "firstMenu";
+		doc = editDoc(doc, (doc) => {
+			doc.forms[form.uuid].postSubmit = "firstMenu";
+		});
 		expect(retained([a, b, c])).toBeUndefined();
 	});
 
 	it("returns to the second choice after Android Search supplied a clinic for the first", () => {
-		const doc = independentChoicesBlueprint("practice");
-		const menu = doc.modules[doc.moduleOrder[0]];
-		const form = doc.forms[doc.formOrder[menu.uuid][0]];
+		const built = independentChoicesBlueprint("practice");
+		const menu = built.modules[built.moduleOrder[0]];
+		const form = built.forms[built.formOrder[menu.uuid][0]];
 		const [first, second] =
 			form.caseSelections?.filter(
 				(choice) => choice.source.kind === "choose",
 			) ?? [];
 		if (!menu.caseListConfig || !first || !second)
 			throw new Error("Expected two independent choices on the people list");
-		doc.appSettings.runsOnlyOn = "android";
-		doc.caseTypes?.push({ name: "clinic", properties: [] });
-		menu.caseListConfig.additionalCaseTypes = ["clinic"];
-		menu.caseListConfig.searchInputs = [
-			simpleSearchInputDef(testUuid("id"), "case_id", "ID", "text", "case_id"),
-		];
-		menu.caseSearchConfig = { workflow: "listFirst" };
-		form.postSubmit = "previous";
-		form.caseOperations = form.caseOperations?.filter(
-			(op) => op.action === "own",
-		);
+		const doc = editDoc(built, (doc) => {
+			const menuDraft = doc.modules[menu.uuid];
+			const formDraft = doc.forms[form.uuid];
+			if (!menuDraft.caseListConfig)
+				throw new Error("Expected the people list");
+			doc.appSettings.runsOnlyOn = "android";
+			doc.caseTypes?.push({ name: "clinic", properties: [] });
+			menuDraft.caseListConfig.additionalCaseTypes = ["clinic"];
+			menuDraft.caseListConfig.searchInputs = [
+				simpleSearchInputDef(
+					testUuid("id"),
+					"case_id",
+					"ID",
+					"text",
+					"case_id",
+				),
+			];
+			menuDraft.caseSearchConfig = { workflow: "listFirst" };
+			formDraft.postSubmit = "previous";
+			formDraft.caseOperations = formDraft.caseOperations?.filter(
+				(op) => op.action === "own",
+			);
+		});
 		const saved = {
 			doc,
 			formUuid: form.uuid,
@@ -910,11 +966,13 @@ describe("the preceding task of a form that walks its own choices", () => {
 		expect(() =>
 			resolvePreviousTask({ ...saved, platform: "web-apps" }),
 		).toThrow("absent from the saved device state");
-		menu.caseSearchConfig = {
-			workflow: "listFirst",
-			resultRecordTypes: "primary-only",
-		};
-		expect(() => resolvePreviousTask(saved)).toThrow(
+		const primaryOnly = editDoc(doc, (doc) => {
+			doc.modules[menu.uuid].caseSearchConfig = {
+				workflow: "listFirst",
+				resultRecordTypes: "primary-only",
+			};
+		});
+		expect(() => resolvePreviousTask({ ...saved, doc: primaryOnly })).toThrow(
 			"absent from the saved device state",
 		);
 	});

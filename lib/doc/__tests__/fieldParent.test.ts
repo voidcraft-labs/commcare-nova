@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { duplicateFieldMutations } from "@/lib/doc/duplicateFieldMutations";
 import {
@@ -266,7 +266,9 @@ describe("derived field parents across actual store transitions", () => {
 	});
 
 	it("hydrates a stored app settled, with what is held beside it, and leaves the stored value as it was", () => {
-		const persisted = toPersistableDoc(fixture());
+		// A stored app reaches hydration as the value its read parsed: one of
+		// its own, which nothing has frozen.
+		const persisted = structuredClone(toPersistableDoc(fixture()));
 		const published = [A, B];
 		const doc = hydratePersistedBlueprint(persisted, {
 			publishedQuestions: published,
@@ -296,17 +298,22 @@ describe("derived field parents across actual store transitions", () => {
 	});
 
 	it("omits an own undefined top-level clear marker", () => {
-		const doc = fixture();
-		Object.defineProperty(doc, "logo", { value: undefined, enumerable: true });
+		const doc = editDoc(fixture(), (doc) => {
+			doc.logo = undefined;
+		});
 		expect(Object.hasOwn(doc, "logo")).toBe(true);
 		expect(Object.hasOwn(toPersistableDoc(doc), "logo")).toBe(false);
 	});
 
 	it("refuses malformed duplicate parentage without publishing a partial derived index", () => {
-		const doc = fixture();
-		const before = doc.fieldParent;
-		doc.fieldOrder[F2].push(A);
-		expect(() => rebuildFieldParent(doc)).toThrow(/invalid blueprint topology/);
-		expect(doc.fieldParent).toBe(before);
+		// Production rebuilds the index on a draft a mutation is writing.
+		editDoc(fixture(), (doc) => {
+			const before = doc.fieldParent;
+			doc.fieldOrder[F2].push(A);
+			expect(() => rebuildFieldParent(doc)).toThrow(
+				/invalid blueprint topology/,
+			);
+			expect(doc.fieldParent).toBe(before);
+		});
 	});
 });

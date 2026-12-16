@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { userPropertySlugVerdict } from "@/lib/commcare/validator/userPropertySlug";
 import {
@@ -139,7 +139,7 @@ describe("personaUserData", () => {
 	const CADRE = testUuid("22222222-2222-4222-8222-222222222222");
 	const CHW = testUuid("33333333-3333-4333-8333-333333333333");
 
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "Survey",
@@ -153,19 +153,21 @@ describe("personaUserData", () => {
 			},
 		],
 	});
-	doc.userProperties = {
-		[REGION]: { uuid: REGION, slug: "region", label: "Region" },
-		[CADRE]: { uuid: CADRE, slug: "cadre", label: "Cadre" },
-	};
-	doc.userPropertyOrder = [REGION, CADRE];
-	doc.userTypes = {
-		[CHW]: {
-			uuid: CHW,
-			name: "CHW",
-			values: { [REGION]: "north", [CADRE]: "community" },
-		},
-	};
-	doc.userTypeOrder = [CHW];
+	const doc = editDoc(built, (doc) => {
+		doc.userProperties = {
+			[REGION]: { uuid: REGION, slug: "region", label: "Region" },
+			[CADRE]: { uuid: CADRE, slug: "cadre", label: "Cadre" },
+		};
+		doc.userPropertyOrder = [REGION, CADRE];
+		doc.userTypes = {
+			[CHW]: {
+				uuid: CHW,
+				name: "CHW",
+				values: { [REGION]: "north", [CADRE]: "community" },
+			},
+		};
+		doc.userTypeOrder = [CHW];
+	});
 
 	it("layers the persona's own values over its role's defaults", () => {
 		expectAdmittedDoc(doc);

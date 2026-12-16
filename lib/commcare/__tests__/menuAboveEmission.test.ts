@@ -16,7 +16,12 @@ import { findAll, getAttributeValue, getChildren } from "domutils";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { emissionPlan } from "@/lib/commcare/emissionPlan";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -66,9 +71,9 @@ const roleIs = (role: string) => eq(sessionUser("role"), literal(role));
 const ROLE_READ = "instance('commcaresession')/session/user/data/role";
 
 function admitted(doc: BlueprintDoc): BlueprintDoc {
-	rebuildFieldParent(doc);
-	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-	return doc;
+	const settled = editDoc(doc, rebuildFieldParent);
+	expect(runValidation(settled, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	return settled;
 }
 
 interface Compiled {
@@ -223,7 +228,7 @@ const patients = () => caseListConfig([{ field: "case_name", header: "Name" }]);
  * follow-ups. Every form is `previous` where Nova offers it.
  */
 function hqShapeDoc(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Module in root",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -258,10 +263,13 @@ function hqShapeDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[testUuid("m2")].parentModuleUuid = testUuid("m1");
-	doc.modules[testUuid("m1")].formsInMenuAbove = true;
-	doc.modules[testUuid("m3")].formsInMenuAbove = true;
-	return admitted(doc);
+	return admitted(
+		editDoc(built, (doc) => {
+			doc.modules[testUuid("m2")].parentModuleUuid = testUuid("m1");
+			doc.modules[testUuid("m1")].formsInMenuAbove = true;
+			doc.modules[testUuid("m3")].formsInMenuAbove = true;
+		}),
+	);
 }
 
 /**
@@ -271,7 +279,7 @@ function hqShapeDoc(): BlueprintDoc {
  * `m4` shows its forms above with no condition of its own.
  */
 function menuShapesDoc(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Menu shapes",
 		// The conditions read the worker's role, a worker property the app
 		// declares.
@@ -312,13 +320,16 @@ function menuShapesDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[testUuid("s1")].parentModuleUuid = testUuid("s0");
-	doc.modules[testUuid("s3")].parentModuleUuid = testUuid("s2");
-	doc.modules[testUuid("s4")].parentModuleUuid = testUuid("s2");
-	for (const label of ["s1", "s2", "s4"])
-		doc.modules[testUuid(label)].formsInMenuAbove = true;
-	doc.modules[testUuid("s1")].icon = asMediaAssetId(testUuid("s1-icon"));
-	return admitted(doc);
+	return admitted(
+		editDoc(built, (doc) => {
+			doc.modules[testUuid("s1")].parentModuleUuid = testUuid("s0");
+			doc.modules[testUuid("s3")].parentModuleUuid = testUuid("s2");
+			doc.modules[testUuid("s4")].parentModuleUuid = testUuid("s2");
+			for (const label of ["s1", "s2", "s4"])
+				doc.modules[testUuid(label)].formsInMenuAbove = true;
+			doc.modules[testUuid("s1")].icon = asMediaAssetId(testUuid("s1-icon"));
+		}),
+	);
 }
 
 describe("the HQ JSON of a menu that shows its forms in the menu above", () => {
@@ -340,9 +351,10 @@ describe("the HQ JSON of a menu that shows its forms in the menu above", () => {
 	});
 
 	it("needs no menu_mode add-on where no menu shows its forms above", () => {
-		const doc = menuShapesDoc();
-		for (const uuid of doc.moduleOrder)
-			delete doc.modules[uuid].formsInMenuAbove;
+		const doc = editDoc(menuShapesDoc(), (doc) => {
+			for (const uuid of doc.moduleOrder)
+				delete doc.modules[uuid].formsInMenuAbove;
+		});
 		const { hq } = compiled(admitted(doc));
 		expect(hq.modules.every((module) => !module.put_in_root)).toBe(true);
 		expect(hq.add_ons?.menu_mode).toBeUndefined();
@@ -358,29 +370,36 @@ describe("the layout of menus a worker opens", () => {
 			expect(menus).toHaveLength(1);
 			return menus[0] as Element;
 		};
-		const doc = twoMenus();
-		doc.appSettings.formMenuLayout = "individual";
 		// A grid the listing menu kept from before it listed another menu's
 		// forms, beside a grid its source chose.
-		doc.modules[ROUTE].menuLayout = "grid";
-		doc.modules[SOURCE].menuLayout = "grid";
+		const doc = editDoc(twoMenus(), (doc) => {
+			doc.appSettings.formMenuLayout = "individual";
+			doc.modules[ROUTE].menuLayout = "grid";
+			doc.modules[SOURCE].menuLayout = "grid";
+		});
 		const individual = compiled(admitted(doc));
 		expect(individual.hq.modules[0]?.doc_type).toBe("ShadowModule");
 		expect(individual.hq.modules[0]).not.toHaveProperty("display_style");
 		expect(individual.hq.modules[1]).toMatchObject({ display_style: "grid" });
 		expect(menuWithId(individual, "m0").attribs.style).toBeUndefined();
 		expect(menuWithId(individual, "m1").attribs.style).toBe("grid");
-		doc.appSettings.formMenuLayout = "grid";
-		const everyMenu = compiled(admitted(doc));
+		const everyMenu = compiled(
+			admitted(
+				editDoc(doc, (doc) => {
+					doc.appSettings.formMenuLayout = "grid";
+				}),
+			),
+		);
 		expect(menuWithId(everyMenu, "m0").attribs.style).toBe("grid");
 		expect(menuWithId(everyMenu, "m1").attribs.style).toBe("grid");
 	});
 
 	it("styles each individual contribution, then lets a parent share its child's grid", () => {
-		const doc = menuShapesDoc();
-		doc.appSettings.firstMenuLayout = "grid";
-		doc.appSettings.formMenuLayout = "individual";
-		doc.modules[testUuid("s1")].menuLayout = "grid";
+		const doc = editDoc(menuShapesDoc(), (doc) => {
+			doc.appSettings.firstMenuLayout = "grid";
+			doc.appSettings.formMenuLayout = "individual";
+			doc.modules[testUuid("s1")].menuLayout = "grid";
+		});
 		const suite = compiled(doc);
 		expect(suite.hq.use_grid_menus).toBe(true);
 		expect(suite.hq.grid_form_menus).toBe("some");
@@ -403,11 +422,12 @@ describe("the layout of menus a worker opens", () => {
 		).toBe("list");
 	});
 	it("adds exactly one empty styled root when no menu puts forms on the first screen", () => {
-		const doc = menuShapesDoc();
-		for (const module of Object.values(doc.modules))
-			delete module.formsInMenuAbove;
-		doc.appSettings.firstMenuLayout = "grid";
-		doc.appSettings.formMenuLayout = "grid";
+		const doc = editDoc(menuShapesDoc(), (doc) => {
+			for (const module of Object.values(doc.modules))
+				delete module.formsInMenuAbove;
+			doc.appSettings.firstMenuLayout = "grid";
+			doc.appSettings.formMenuLayout = "grid";
+		});
 		const suite = compiled(doc);
 		const menus = findAll(
 			(element) => element.name === "menu",

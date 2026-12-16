@@ -36,7 +36,7 @@ import { cloneNode, Element, isTag } from "domhandler";
 import { appendChild, removeElement } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { committed } from "@/lib/deployment/hqChanges/__tests__/hqChangeReadings";
@@ -771,7 +771,7 @@ describe("a Save to Case calculation that tests one answer repeatedly", () => {
 it("checks the link to the new type on first import and after HQ swaps the link names", async () => {
 	const key = term(formField(id("key")));
 	const target = { kind: "expression", expr: key } as const;
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: "app-1",
 		caseTypes: ["household", "clinic", "visit"].map((name) => ({
 			name,
@@ -791,39 +791,41 @@ it("checks the link to the new type on first import and after HQ swaps the link 
 			},
 		],
 	});
-	doc.forms[FORM].caseOperations = [
-		{
-			uuid: id("convert"),
-			id: "convert",
-			action: "update",
-			target,
-			caseType: "household",
-			retype: "clinic",
-		},
-		{
-			uuid: MAKE,
-			id: "record_visit",
-			action: "create",
-			target: { kind: "new" },
-			caseType: "visit",
-			name: key,
-			links: [
-				{
-					identifier: "home",
-					relationship: "child",
-					target,
-					targetType: "household",
-					nativeIndex: "lookup",
-				},
-				{
-					identifier: "site",
-					relationship: "child",
-					target,
-					targetType: "clinic",
-				},
-			],
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[FORM].caseOperations = [
+			{
+				uuid: id("convert"),
+				id: "convert",
+				action: "update",
+				target,
+				caseType: "household",
+				retype: "clinic",
+			},
+			{
+				uuid: MAKE,
+				id: "record_visit",
+				action: "create",
+				target: { kind: "new" },
+				caseType: "visit",
+				name: key,
+				links: [
+					{
+						identifier: "home",
+						relationship: "child",
+						target,
+						targetType: "household",
+						nativeIndex: "lookup",
+					},
+					{
+						identifier: "site",
+						relationship: "child",
+						target,
+						targetType: "clinic",
+					},
+				],
+			},
+		];
+	});
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	const body = exportedBody(doc);
 	const selector = valueBind(body, "/case/index/home").calculate;

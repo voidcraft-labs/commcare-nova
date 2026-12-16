@@ -10,6 +10,7 @@
  * map it gives to fixed values. What HQ and its form builder do with the map is the proof lane's. */
 import { Element, isTag } from "domhandler";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { el } from "@/lib/commcare/elementBuilders";
 import { expandDoc } from "@/lib/commcare/expander";
 import type { HqCaseSaveReference } from "@/lib/commcare/types";
@@ -120,15 +121,16 @@ describe("caseSaveReferences over Nova's emission", () => {
 	});
 
 	it("lists owner_id for a create with no authored owner, whose bind holds the acting user", () => {
-		const doc = caseOperationFixture("key");
-		const form = Object.values(doc.forms).find(
-			(candidate) => (candidate.caseOperations ?? []).length > 0,
-		);
-		if (form === undefined) throw new Error("The fixture has no operations.");
-		form.caseOperations = (form.caseOperations ?? []).map((operation) => {
-			if (operation.action !== "create") return operation;
-			const { owner: _owner, ...unowned } = operation;
-			return unowned;
+		const doc = editDoc(caseOperationFixture("key"), (doc) => {
+			const form = Object.values(doc.forms).find(
+				(candidate) => (candidate.caseOperations ?? []).length > 0,
+			);
+			if (form === undefined) throw new Error("The fixture has no operations.");
+			form.caseOperations = (form.caseOperations ?? []).map((operation) => {
+				if (operation.action !== "create") return operation;
+				const { owner: _owner, ...unowned } = operation;
+				return unowned;
+			});
 		});
 		expect(
 			emitted(doc).derived[

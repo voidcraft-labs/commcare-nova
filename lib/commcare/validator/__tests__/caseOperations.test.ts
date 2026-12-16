@@ -1,7 +1,11 @@
-import { Immer } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { addFixtureField, buildDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import {
 	placementIneligibility,
@@ -126,9 +130,9 @@ function validateCandidate(
 }
 
 it("admits authored writes before an appended Basic action, including shared properties", () => {
-	const { doc, formUuid } = fixture();
-	const form = doc.forms[formUuid];
-	const own = form.caseOperations?.find(
+	const fixed = fixture();
+	const { formUuid } = fixed;
+	const own = fixed.doc.forms[formUuid].caseOperations?.find(
 		(operation) => operation.action === "own",
 	);
 	if (!own) throw new Error("Expected the form's own managed operation.");
@@ -140,25 +144,31 @@ it("admits authored writes before an appended Basic action, including shared pro
 		target: { kind: "expression", expr: term(literal("possible-same-case")) },
 		writes: [{ property, value: term(literal("from positioned block")) }],
 	});
-	addFixtureField(doc, formUuid, {
-		uuid: CASE_POSITION,
-		id: "at_position",
-		kind: "case_change",
-		operationUuid: SECOND,
-	});
 	const managed: CaseOperation = {
 		...own,
 		placement: { kind: "basic", slot: "own" },
 		writes: [{ property: "nickname", value: term(formField(TEXT)) }],
 	};
-	form.caseOperations = [managed, positioned("mixed")];
+	let doc = editDoc(fixed.doc, (doc) => {
+		addFixtureField(doc, formUuid, {
+			uuid: CASE_POSITION,
+			id: "at_position",
+			kind: "case_change",
+			operationUuid: SECOND,
+		});
+		doc.forms[formUuid].caseOperations = [managed, positioned("mixed")];
+	});
 	expect(validateCandidate(doc)).toEqual([]);
-	form.caseOperations = [managed, positioned("nickname")];
+	doc = editDoc(doc, (doc) => {
+		doc.forms[formUuid].caseOperations = [managed, positioned("nickname")];
+	});
 	expect(validateCandidate(doc)).toEqual([]);
 
 	// Both blocks update the case, so a device and HQ's server apply them in
 	// the submitted order wherever the plan puts the Basic write.
-	doc.fields[TEXT] = { ...doc.fields[TEXT], id: "first.name" };
+	doc = editDoc(doc, (doc) => {
+		doc.fields[TEXT] = { ...doc.fields[TEXT], id: "first.name" };
+	});
 	expect(validateCandidate(doc).map(({ code }) => code)).toEqual([
 		"INVALID_FIELD_ID",
 	]);
@@ -169,19 +179,21 @@ describe("a positioned case change beside a Case Management action", () => {
 		positioned: TargetedCaseOperation,
 		managed: (own: CaseOperation) => readonly CaseOperation[],
 	) {
-		const { doc, formUuid } = fixture();
-		const form = doc.forms[formUuid];
-		const own = form.caseOperations?.find(
+		const fixed = fixture();
+		const { formUuid } = fixed;
+		const own = fixed.doc.forms[formUuid].caseOperations?.find(
 			(operation) => operation.action === "own",
 		);
 		if (!own) throw new Error("Expected the form's own managed operation.");
-		addFixtureField(doc, formUuid, {
-			uuid: CASE_POSITION,
-			id: "at_position",
-			kind: "case_change",
-			operationUuid: positioned.uuid,
+		const doc = editDoc(fixed.doc, (doc) => {
+			addFixtureField(doc, formUuid, {
+				uuid: CASE_POSITION,
+				id: "at_position",
+				kind: "case_change",
+				operationUuid: positioned.uuid,
+			});
+			doc.forms[formUuid].caseOperations = [...managed(own), positioned];
 		});
-		form.caseOperations = [...managed(own), positioned];
 		return { doc, formUuid };
 	}
 	const basicOwn = (patch: Partial<CaseOperation>) => (own: CaseOperation) => [
@@ -271,9 +283,13 @@ describe("a positioned case change beside a Case Management action", () => {
 });
 
 it("admits one action for a closing block that only saves case properties", () => {
-	const { doc, formUuid } = fixture();
-	const form = doc.forms[formUuid];
-	const own = form.caseOperations ?? [];
+	const fixed = fixture();
+	const { formUuid } = fixed;
+	const own = fixed.doc.forms[formUuid].caseOperations ?? [];
+	const withOperations = (operations: CaseOperation[]) =>
+		editDoc(fixed.doc, (doc) => {
+			doc.forms[formUuid].caseOperations = operations;
+		});
 	const common = {
 		uuid: SECOND,
 		id: "close_after_note",
@@ -286,25 +302,32 @@ it("admits one action for a closing block that only saves case properties", () =
 			{ property: "nickname", value: term(literal("Saved before close")) },
 		],
 	};
-	form.caseOperations = [...own, { ...common, action: "close" }];
-	expect(validateCandidate(doc)).toEqual([]);
-	form.caseOperations = [
-		...own,
-		{ ...common, action: "update", closeAfter: true },
-	];
-	expect(validateCandidate(doc)).toEqual([
+	expect(
+		validateCandidate(withOperations([...own, { ...common, action: "close" }])),
+	).toEqual([]);
+	expect(
+		validateCandidate(
+			withOperations([
+				...own,
+				{ ...common, action: "update", closeAfter: true },
+			]),
+		),
+	).toEqual([
 		expect.objectContaining({ code: "CASE_OPERATION_CLOSE_ACTION_REQUIRED" }),
 	]);
-	form.caseOperations = [
-		...own,
-		{
-			...common,
-			action: "update",
-			closeAfter: true,
-			rename: term(literal("Updated name")),
-		},
-	];
-	expect(validateCandidate(doc)).toEqual([]);
+	expect(
+		validateCandidate(
+			withOperations([
+				...own,
+				{
+					...common,
+					action: "update",
+					closeAfter: true,
+					rename: term(literal("Updated name")),
+				},
+			]),
+		),
+	).toEqual([]);
 });
 
 interface Fixture {
@@ -456,16 +479,22 @@ function fixture(
 
 	// Retype-order examples retain source properties; separate tests below use
 	// lead/client to exercise intentionally nonportable catalog transitions.
-	const patient = doc.caseTypes?.find((entry) => entry.name === "patient");
-	const visit = doc.caseTypes?.find((entry) => entry.name === "visit");
-	const client = doc.caseTypes?.find((entry) => entry.name === "client");
-	if (patient === undefined || visit === undefined || client === undefined)
-		throw new Error("Missing fixture case catalog");
-	visit.properties = [...patient.properties, ...visit.properties];
-	client.properties = [...visit.properties, ...client.properties];
-	const moduleUuid = doc.moduleOrder[0];
-	expectAdmittedDoc(doc);
-	return { doc, moduleUuid, formUuid: doc.formOrder[moduleUuid][0] };
+	const catalogued = editDoc(doc, (doc) => {
+		const patient = doc.caseTypes?.find((entry) => entry.name === "patient");
+		const visit = doc.caseTypes?.find((entry) => entry.name === "visit");
+		const client = doc.caseTypes?.find((entry) => entry.name === "client");
+		if (patient === undefined || visit === undefined || client === undefined)
+			throw new Error("Missing fixture case catalog");
+		visit.properties = [...patient.properties, ...visit.properties];
+		client.properties = [...visit.properties, ...client.properties];
+	});
+	const moduleUuid = catalogued.moduleOrder[0];
+	expectAdmittedDoc(catalogued);
+	return {
+		doc: catalogued,
+		moduleUuid,
+		formUuid: catalogued.formOrder[moduleUuid][0],
+	};
 }
 
 function nestedRepeatFixture(): Fixture {
@@ -590,12 +619,21 @@ function errorsFor(
 	operations: readonly CaseOperation[],
 	formType: "followup" | "registration" | "close" = "followup",
 ): ReturnType<typeof validateCandidate> {
-	const built = fixture(formType);
-	built.doc.forms[built.formUuid].caseOperations = [
-		...ownArms(built.doc.forms[built.formUuid]),
-		...operations,
-	];
-	return validateCandidate(built.doc);
+	return validateCandidate(withOperations(fixture(formType), operations).doc);
+}
+
+/** The fixture with its form's own arms followed by `operations`. */
+function withOperations(
+	built: Fixture,
+	operations: readonly CaseOperation[],
+): Fixture {
+	const own = ownArms(built.doc.forms[built.formUuid]);
+	return {
+		...built,
+		doc: editDoc(built.doc, (doc) => {
+			doc.forms[built.formUuid].caseOperations = [...own, ...operations];
+		}),
+	};
 }
 
 function codesFor(
@@ -613,31 +651,35 @@ function expectCode(
 	expect(codesFor(operations, formType)).toContain(code);
 }
 
-/** Renames the field and saves its answer to `caseType`'s `property`, as
- * the builder's "Saves to" plans it, in place on the fixture. */
+/** The fixture with the field renamed and its answer saved to `caseType`'s
+ * `property`, as the builder's "Saves to" plans it. */
 function mapFieldToCaseType(
-	doc: BlueprintDoc,
+	built: Fixture,
 	fieldUuid: Uuid,
 	id: string,
 	caseType: string,
 	property: string = id,
-): void {
-	doc.fields[fieldUuid].id = id;
-	const plan = planFieldCaseWrite({ ...doc }, fieldUuid, {
+): Fixture {
+	const renamed = editDoc(built.doc, (doc) => {
+		doc.fields[fieldUuid].id = id;
+	});
+	const plan = planFieldCaseWrite({ ...renamed }, fieldUuid, {
 		caseType,
 		property,
 	});
 	if (!plan.ok) throw new Error(plan.message);
-	const next = FIXTURE_IMMER.produce(doc, (draft) => {
+	const next = editDoc(renamed, (draft) => {
 		applyMutations(draft, [...plan.mutations]);
 	});
-	doc.forms = next.forms;
-	doc.fields = next.fields;
-	doc.caseTypes = next.caseTypes;
+	return {
+		...built,
+		doc: editDoc(renamed, (doc) => {
+			doc.forms = next.forms;
+			doc.fields = next.fields;
+			doc.caseTypes = next.caseTypes;
+		}),
+	};
 }
-
-/** Reduces fixture edits without freezing: the tests edit fixtures in place. */
-const FIXTURE_IMMER = new Immer({ autoFreeze: false });
 
 describe("case-operation on-device portability", () => {
 	// These tests exercise the complete admission rule, including its emitter
@@ -1053,9 +1095,7 @@ describe("distinct targets of keyed creates", () => {
 	});
 
 	it("admits sibling scopes and nested effects interleaved across outer repeat rows", () => {
-		const siblingScopes = fixture();
-		siblingScopes.doc.forms[siblingScopes.formUuid].caseOperations = [
-			...ownArms(siblingScopes.doc.forms[siblingScopes.formUuid]),
+		const siblingScopes = withOperations(fixture(), [
 			create({
 				forEach: { repeat: REPEAT_A },
 				target: { kind: "new", idFrom: REPEAT_A_TEXT },
@@ -1068,7 +1108,7 @@ describe("distinct targets of keyed creates", () => {
 				},
 				forEach: { repeat: REPEAT_B },
 			}),
-		];
+		]);
 		expect(
 			validateCandidate(siblingScopes.doc).map((error) => error.code),
 		).toEqual([]);
@@ -1076,29 +1116,35 @@ describe("distinct targets of keyed creates", () => {
 		// Nested scopes share the outer repeat's runtime iteration. The inner
 		// create and outer update therefore interleave again on the next outer
 		// row even though their definition-level scope order is representable.
-		const nestedScopes = fixture();
-		nestedScopes.doc.fieldOrder[nestedScopes.formUuid] = (
-			nestedScopes.doc.fieldOrder[nestedScopes.formUuid] ?? []
-		).filter((uuid) => uuid !== REPEAT_B);
-		nestedScopes.doc.fieldOrder[REPEAT_A] = [
-			...(nestedScopes.doc.fieldOrder[REPEAT_A] ?? []),
-			REPEAT_B,
-		];
-		nestedScopes.doc.forms[nestedScopes.formUuid].caseOperations = [
-			...ownArms(nestedScopes.doc.forms[nestedScopes.formUuid]),
-			create({
-				forEach: { repeat: REPEAT_B },
-				target: { kind: "new", idFrom: REPEAT_B_TEXT },
-			}),
-			update({
-				caseType: "visit",
-				target: {
-					kind: "expression",
-					expr: term(literal("nova-case-v1:possible-existing-id")),
-				},
-				forEach: { repeat: REPEAT_A },
-			}),
-		];
+		const nested = fixture();
+		const nestedScopes = withOperations(
+			{
+				...nested,
+				doc: editDoc(nested.doc, (doc) => {
+					doc.fieldOrder[nested.formUuid] = (
+						doc.fieldOrder[nested.formUuid] ?? []
+					).filter((uuid) => uuid !== REPEAT_B);
+					doc.fieldOrder[REPEAT_A] = [
+						...(doc.fieldOrder[REPEAT_A] ?? []),
+						REPEAT_B,
+					];
+				}),
+			},
+			[
+				create({
+					forEach: { repeat: REPEAT_B },
+					target: { kind: "new", idFrom: REPEAT_B_TEXT },
+				}),
+				update({
+					caseType: "visit",
+					target: {
+						kind: "expression",
+						expr: term(literal("nova-case-v1:possible-existing-id")),
+					},
+					forEach: { repeat: REPEAT_A },
+				}),
+			],
+		);
 		expect(
 			validateCandidate(nestedScopes.doc).map((error) => error.code),
 		).toEqual([]);
@@ -1190,9 +1236,7 @@ describe("case-operation action, catalog, and reserved vocabulary", () => {
 	});
 
 	it("admits external_id through the generic write slot without a catalog declaration", () => {
-		const built = fixture();
-		built.doc.forms[built.formUuid].caseOperations = [
-			...ownArms(built.doc.forms[built.formUuid]),
+		const built = withOperations(fixture(), [
 			update({
 				writes: [
 					{
@@ -1201,7 +1245,7 @@ describe("case-operation action, catalog, and reserved vocabulary", () => {
 					},
 				],
 			}),
-		];
+		]);
 		const codes = validateCandidate(built.doc).map((error) => error.code);
 		expect(codes).toEqual([]);
 	});
@@ -1210,15 +1254,13 @@ describe("case-operation action, catalog, and reserved vocabulary", () => {
 		// HQ's server keeps the key as the case's location column
 		// (`update_strategy.py::_apply_update_action`), which the case store
 		// holds as it holds the external id.
-		const built = fixture();
-		built.doc.forms[built.formUuid].caseOperations = [
-			...ownArms(built.doc.forms[built.formUuid]),
+		const built = withOperations(fixture(), [
 			update({
 				writes: [
 					{ property: "location_id", value: term(literal("district-7")) },
 				],
 			}),
-		];
+		]);
 		expect(validateCandidate(built.doc).map((error) => error.code)).toEqual([]);
 	});
 
@@ -1326,7 +1368,7 @@ describe("case-operation action, catalog, and reserved vocabulary", () => {
 
 describe("case-operation target and dependency safety", () => {
 	it("loads the session case for a follow-up form in a mixed forms-first module", () => {
-		const built = fixture("followup");
+		const followup = fixture("followup");
 		const registrationUuid = testUuid("abababab-abab-4bab-8bab-abababababab");
 
 		const registration = buildDoc({
@@ -1352,22 +1394,31 @@ describe("case-operation target and dependency safety", () => {
 				},
 			],
 		});
-		built.doc.forms[registrationUuid] = registration.forms[registrationUuid];
-		built.doc.fieldOrder[registrationUuid] =
-			registration.fieldOrder[registrationUuid];
-		Object.assign(built.doc.fields, registration.fields);
-		Object.assign(built.doc.fieldParent, registration.fieldParent);
+		const built = withOperations(
+			{
+				...followup,
+				doc: editDoc(followup.doc, (doc) => {
+					doc.forms[registrationUuid] = registration.forms[registrationUuid];
+					doc.fieldOrder[registrationUuid] =
+						registration.fieldOrder[registrationUuid];
+					Object.assign(doc.fields, registration.fields);
+					Object.assign(doc.fieldParent, registration.fieldParent);
 
-		built.doc.formOrder[built.moduleUuid] = [registrationUuid, built.formUuid];
-		built.doc.forms[built.formUuid].caseOperations = [
-			...ownArms(built.doc.forms[built.formUuid]),
-			update({
-				condition: eq(
-					term(prop("patient", "nickname")),
-					term(literal("ready")),
-				),
-			}),
-		];
+					doc.formOrder[followup.moduleUuid] = [
+						registrationUuid,
+						followup.formUuid,
+					];
+				}),
+			},
+			[
+				update({
+					condition: eq(
+						term(prop("patient", "nickname")),
+						term(literal("ready")),
+					),
+				}),
+			],
+		);
 
 		expect(validateCandidate(built.doc).map((error) => error.code)).toEqual([]);
 	});
@@ -1616,26 +1667,22 @@ describe("case-operation target and dependency safety", () => {
 	});
 
 	it("keeps selected-ID writes and checks typed subcase links after retype", () => {
-		const primaryWrite = fixture();
-		mapFieldToCaseType(primaryWrite.doc, TEXT, "nickname", "patient");
-		primaryWrite.doc.forms[primaryWrite.formUuid].caseOperations = [
-			...ownArms(primaryWrite.doc.forms[primaryWrite.formUuid]),
-			update({ retype: "visit" }),
-		];
+		const primaryWrite = withOperations(
+			mapFieldToCaseType(fixture(), TEXT, "nickname", "patient"),
+			[update({ retype: "visit" })],
+		);
 		expect(validateCandidate(primaryWrite.doc)).toEqual([]);
 
-		const primaryName = fixture();
-		mapFieldToCaseType(
-			primaryName.doc,
-			TEXT,
-			"friendly_name",
-			"patient",
-			"case_name",
+		const primaryName = withOperations(
+			mapFieldToCaseType(
+				fixture(),
+				TEXT,
+				"friendly_name",
+				"patient",
+				"case_name",
+			),
+			[update({ retype: "visit" })],
 		);
-		primaryName.doc.forms[primaryName.formUuid].caseOperations = [
-			...ownArms(primaryName.doc.forms[primaryName.formUuid]),
-			update({ retype: "visit" }),
-		];
 		expect(
 			formCaseWriteViews({ ...primaryName.doc }, primaryName.formUuid).get(
 				TEXT,
@@ -1651,54 +1698,52 @@ describe("case-operation target and dependency safety", () => {
 			validateCandidate(primaryName.doc).map((error) => error.code),
 		).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
 
-		const runtimeAlias = fixture();
-		mapFieldToCaseType(runtimeAlias.doc, TEXT, "nickname", "patient");
-		runtimeAlias.doc.forms[runtimeAlias.formUuid].caseOperations = [
-			...ownArms(runtimeAlias.doc.forms[runtimeAlias.formUuid]),
-			update({
-				target: {
-					kind: "expression",
-					expr: term(prop("patient", "case_id")),
-				},
-				retype: "visit",
-			}),
-		];
+		const runtimeAlias = withOperations(
+			mapFieldToCaseType(fixture(), TEXT, "nickname", "patient"),
+			[
+				update({
+					target: {
+						kind: "expression",
+						expr: term(prop("patient", "case_id")),
+					},
+					retype: "visit",
+				}),
+			],
+		);
 		expect(
 			validateCandidate(runtimeAlias.doc).map((error) => error.code),
 		).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
 
-		const childCase = fixture();
-		mapFieldToCaseType(childCase.doc, TEXT, "case_name", "visit");
+		const mapped = mapFieldToCaseType(fixture(), TEXT, "case_name", "visit");
 		// The child's create links to this form's case after the retype.
 		const childOperations =
-			childCase.doc.forms[childCase.formUuid].caseOperations ?? [];
-		childCase.doc.forms[childCase.formUuid].caseOperations = [
-			...ownArms(childCase.doc.forms[childCase.formUuid]),
+			mapped.doc.forms[mapped.formUuid].caseOperations ?? [];
+		const childCase = withOperations(mapped, [
 			update({ retype: "visit" }),
 			...childOperations.filter((operation) => operation.action !== "own"),
-		];
+		]);
 		expect(
 			validateCandidate(childCase.doc).map((error) => error.code),
 		).toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
 	});
 
 	it("keeps conditional retype branches visible to the final ordinary update", () => {
-		const built = fixture();
-		mapFieldToCaseType(built.doc, TEXT, "nickname", "patient");
-		built.doc.forms[built.formUuid].caseOperations = [
-			...ownArms(built.doc.forms[built.formUuid]),
-			update({
-				retype: "visit",
-				condition: eq(formField(TEXT), literal("transition")),
-			}),
-			update({
-				uuid: THIRD,
-				id: "restore_patient",
-				caseType: "visit",
-				retype: "patient",
-				condition: eq(formField(NUMBER), literal(1)),
-			}),
-		];
+		const built = withOperations(
+			mapFieldToCaseType(fixture(), TEXT, "nickname", "patient"),
+			[
+				update({
+					retype: "visit",
+					condition: eq(formField(TEXT), literal("transition")),
+				}),
+				update({
+					uuid: THIRD,
+					id: "restore_patient",
+					caseType: "visit",
+					retype: "patient",
+					condition: eq(formField(NUMBER), literal(1)),
+				}),
+			],
+		);
 
 		expect(
 			validateCandidate(built.doc).map((error) => error.code),
@@ -1775,21 +1820,32 @@ describe("case-operation target and dependency safety", () => {
 		};
 		expect(codesFor([conditional])).toEqual([]);
 
-		const { doc, formUuid } = fixture();
-		const visitType = doc.caseTypes?.find((type) => type.name === "visit");
-		if (!visitType) throw new Error("The fixture needs a visit case type.");
-		visitType.properties.push({
-			name: "score",
-			label: proseText("Score"),
-			data_type: "text",
-		});
-		doc.forms[formUuid].caseOperations = [
-			...ownArms(doc.forms[formUuid]),
+		const fixed = fixture();
+		const { doc } = withOperations(
 			{
-				...conditional,
-				writes: [{ property: "score", value: term(formField(REPEAT_A_TEXT)) }],
+				...fixed,
+				doc: editDoc(fixed.doc, (doc) => {
+					const visitType = doc.caseTypes?.find(
+						(type) => type.name === "visit",
+					);
+					if (!visitType)
+						throw new Error("The fixture needs a visit case type.");
+					visitType.properties.push({
+						name: "score",
+						label: proseText("Score"),
+						data_type: "text",
+					});
+				}),
 			},
-		];
+			[
+				{
+					...conditional,
+					writes: [
+						{ property: "score", value: term(formField(REPEAT_A_TEXT)) },
+					],
+				},
+			],
+		);
 		expect(validateCandidate(doc).map((finding) => finding.code)).toContain(
 			"FIELD_KIND_PROPERTY_TYPE_MISMATCH",
 		);
@@ -1818,24 +1874,32 @@ describe("case-operation target and dependency safety", () => {
 			retypeCondition: eq(formField(TEXT), literal("retype")),
 		});
 		expect(codesFor([keyed, guarded])).toEqual([]);
-		const { doc, formUuid } = fixture();
-		const destination = doc.caseTypes?.find((type) => type.name === "client");
-		if (!destination) throw new Error("The fixture needs a client type.");
-		destination.properties.push({
-			name: "source_id",
-			label: proseText("Source ID"),
-		});
+		const fixed = fixture();
 		const forEach = { repeat: REPEAT_A };
-		doc.forms[formUuid].caseOperations = [
-			...ownArms(doc.forms[formUuid]),
-			{ ...keyed, forEach, target: { kind: "new", idFrom: REPEAT_A_TEXT } },
+		const { doc } = withOperations(
 			{
-				...guarded,
-				forEach,
-				retypeCondition: eq(formField(REPEAT_A_TEXT), literal("retype")),
-				writes: [{ property: "source_id", value: term(literal("Kept")) }],
+				...fixed,
+				doc: editDoc(fixed.doc, (doc) => {
+					const destination = doc.caseTypes?.find(
+						(type) => type.name === "client",
+					);
+					if (!destination) throw new Error("The fixture needs a client type.");
+					destination.properties.push({
+						name: "source_id",
+						label: proseText("Source ID"),
+					});
+				}),
 			},
-		];
+			[
+				{ ...keyed, forEach, target: { kind: "new", idFrom: REPEAT_A_TEXT } },
+				{
+					...guarded,
+					forEach,
+					retypeCondition: eq(formField(REPEAT_A_TEXT), literal("retype")),
+					writes: [{ property: "source_id", value: term(literal("Kept")) }],
+				},
+			],
+		);
 		expect(validateCandidate(doc)).toEqual([]);
 		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
 			keyed,
@@ -1990,13 +2054,12 @@ describe("case-operation target and dependency safety", () => {
 	});
 
 	it("reads a parent row in both lookup filters and direct case effects", () => {
-		const built = nestedRepeatFixture();
+		let built = nestedRepeatFixture();
 		const repeatCodes = (
 			fieldUuid: Uuid,
 			mode: "repeated" | "singular" = "repeated",
 		): ValidationErrorCode[] => {
-			built.doc.forms[built.formUuid].caseOperations = [
-				...ownArms(built.doc.forms[built.formUuid]),
+			built = withOperations(built, [
 				update({
 					...(mode === "repeated" && {
 						forEach: { repeat: REPEAT_B },
@@ -2007,7 +2070,7 @@ describe("case-operation target and dependency safety", () => {
 						eq(formField(fieldUuid), literal("eligible")),
 					),
 				}),
-			];
+			]);
 			return validateCandidate(built.doc, LOOKUP_CONTEXT).map(
 				(error) => error.code,
 			);
@@ -2027,8 +2090,7 @@ describe("case-operation target and dependency safety", () => {
 		);
 
 		const predicateCodes = (fieldUuid: Uuid): ValidationErrorCode[] => {
-			built.doc.forms[built.formUuid].caseOperations = [
-				...ownArms(built.doc.forms[built.formUuid]),
+			built = withOperations(built, [
 				update({
 					forEach: { repeat: REPEAT_B },
 					condition: eq(
@@ -2040,7 +2102,7 @@ describe("case-operation target and dependency safety", () => {
 						literal("matched"),
 					),
 				}),
-			];
+			]);
 			return validateCandidate(built.doc, LOOKUP_CONTEXT).map(
 				(error) => error.code,
 			);
@@ -2050,24 +2112,22 @@ describe("case-operation target and dependency safety", () => {
 			"CASE_OPERATION_REPEAT_CORRELATION",
 		);
 
-		built.doc.forms[built.formUuid].caseOperations = [
-			...ownArms(built.doc.forms[built.formUuid]),
+		built = withOperations(built, [
 			update({
 				forEach: { repeat: REPEAT_B },
 				owner: term(formField(REPEAT_A_TEXT)),
 			}),
-		];
+		]);
 		expect(
 			validateCandidate(built.doc, LOOKUP_CONTEXT).map((error) => error.code),
 		).toEqual([]);
 
-		built.doc.forms[built.formUuid].caseOperations = [
-			...ownArms(built.doc.forms[built.formUuid]),
+		built = withOperations(built, [
 			update({
 				forEach: { repeat: REPEAT_B },
 				condition: eq(formField(REPEAT_A_TEXT), literal("ordinary")),
 			}),
-		];
+		]);
 		expect(
 			validateCandidate(built.doc, LOOKUP_CONTEXT).map((error) => error.code),
 		).toEqual([]);
@@ -2098,50 +2158,64 @@ describe("case-operation target and dependency safety", () => {
 	])(
 		"assigns a $source alongside a choice writer (declared type: $declared)",
 		({ declared, value }) => {
-			const built = fixture();
-			const caseType = built.doc.caseTypes?.find(
-				(type) => type.name === "patient",
-			);
-			if (!caseType) throw new Error("Missing patient fixture");
-			caseType.properties.push({
-				name: "stage",
-				label: proseText("Stage"),
-				...(declared ? { data_type: "single_select" as const } : {}),
-			});
-			built.doc.fields[MULTI] = {
-				uuid: MULTI,
-				id: "stage",
-				kind: "single_select",
-				label: proseText("Stage"),
-				optionsSource: {
-					kind: "inline",
-					options: [
-						{
-							uuid: testUuid("pending-option"),
-							value: "pending",
-							label: proseText("Pending"),
-						},
-						{
-							uuid: testUuid("approved-option"),
-							value: "approved",
-							label: proseText("Approved"),
-						},
-					],
+			const fixed = fixture();
+			const staged = mapFieldToCaseType(
+				{
+					...fixed,
+					doc: editDoc(fixed.doc, (doc) => {
+						const caseType = doc.caseTypes?.find(
+							(type) => type.name === "patient",
+						);
+						if (!caseType) throw new Error("Missing patient fixture");
+						caseType.properties.push({
+							name: "stage",
+							label: proseText("Stage"),
+							...(declared ? { data_type: "single_select" as const } : {}),
+						});
+						doc.fields[MULTI] = {
+							uuid: MULTI,
+							id: "stage",
+							kind: "single_select",
+							label: proseText("Stage"),
+							optionsSource: {
+								kind: "inline",
+								options: [
+									{
+										uuid: testUuid("pending-option"),
+										value: "pending",
+										label: proseText("Pending"),
+									},
+									{
+										uuid: testUuid("approved-option"),
+										value: "approved",
+										label: proseText("Approved"),
+									},
+								],
+							},
+						};
+					}),
 				},
-			};
-			mapFieldToCaseType(built.doc, MULTI, "stage", "patient");
+				MULTI,
+				"stage",
+				"patient",
+			);
 			// The operation saves to the same property through a target Nova does
 			// not prove is the form's own case, so the two writers stand apart.
-			built.doc.forms[built.formUuid].caseOperations = [
-				...(built.doc.forms[built.formUuid].caseOperations ?? []),
-				update({
-					target: {
-						kind: "expression",
-						expr: term(prop("patient", "case_id")),
-					},
-					writes: [{ property: "stage", value }],
+			const built = {
+				...staged,
+				doc: editDoc(staged.doc, (doc) => {
+					doc.forms[staged.formUuid].caseOperations = [
+						...(doc.forms[staged.formUuid].caseOperations ?? []),
+						update({
+							target: {
+								kind: "expression",
+								expr: term(prop("patient", "case_id")),
+							},
+							writes: [{ property: "stage", value }],
+						}),
+					];
 				}),
-			];
+			};
 			expect(validateCandidate(built.doc)).toEqual([]);
 			expect(
 				effectiveCaseTypes({ ...built.doc })
@@ -2152,19 +2226,16 @@ describe("case-operation target and dependency safety", () => {
 	);
 
 	it("uses destination storage types without hiding incompatible value branches", () => {
-		const built = fixture();
-		built.doc.forms[built.formUuid].caseOperations = [
-			...ownArms(built.doc.forms[built.formUuid]),
+		let built = withOperations(fixture(), [
 			update({ writes: [{ property: "weight", value: term(literal(7)) }] }),
 			update({
 				uuid: THIRD,
 				id: "weigh_again",
 				writes: [{ property: "weight", value: term(literal(7.5)) }],
 			}),
-		];
+		]);
 		expect(validateCandidate(built.doc)).toEqual([]);
-		built.doc.forms[built.formUuid].caseOperations = [
-			...ownArms(built.doc.forms[built.formUuid]),
+		built = withOperations(built, [
 			update({
 				writes: [
 					{
@@ -2177,12 +2248,11 @@ describe("case-operation target and dependency safety", () => {
 					},
 				],
 			}),
-		];
+		]);
 		expect(validateCandidate(built.doc).map((error) => error.code)).toContain(
 			"CASE_OPERATION_EXPRESSION_TYPE",
 		);
-		built.doc.forms[built.formUuid].caseOperations = [
-			...ownArms(built.doc.forms[built.formUuid]),
+		built = withOperations(built, [
 			update({
 				writes: [
 					{
@@ -2195,14 +2265,12 @@ describe("case-operation target and dependency safety", () => {
 					},
 				],
 			}),
-		];
+		]);
 		expect(validateCandidate(built.doc)).toEqual([]);
 	});
 
 	it("retains a number and a timestamp as text when both writers use one property", () => {
-		const built = fixture();
-		built.doc.forms[built.formUuid].caseOperations = [
-			...ownArms(built.doc.forms[built.formUuid]),
+		const built = withOperations(fixture(), [
 			update({
 				writes: [{ property: "mixed", value: term(literal(7)) }],
 			}),
@@ -2220,7 +2288,7 @@ describe("case-operation target and dependency safety", () => {
 					},
 				],
 			}),
-		];
+		]);
 		expect(validateCandidate(built.doc)).toEqual([]);
 		const property = effectiveCaseTypes(built.doc)
 			.find((type) => type.name === "patient")
@@ -2503,21 +2571,23 @@ describe("a captured file's link saved as a standard case value", () => {
 				},
 			],
 		});
-		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-		doc.forms[formUuid].caseOperations = [
-			...ownArms(doc.forms[formUuid]),
-			{
-				uuid: SECOND,
-				id: "update_patient",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				writes: [
-					{ property, value: term({ kind: "capture-link", field: PHOTO }) },
-				],
-			},
-		];
-		return validateCandidate(doc).filter(
+		const moduleUuid = doc.moduleOrder[0];
+		const { doc: written } = withOperations(
+			{ doc, moduleUuid, formUuid: doc.formOrder[moduleUuid][0] },
+			[
+				{
+					uuid: SECOND,
+					id: "update_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{ property, value: term({ kind: "capture-link", field: PHOTO }) },
+					],
+				},
+			],
+		);
+		return validateCandidate(written).filter(
 			(error) => error.code === "CAPTURE_CASE_WRITE_STANDARD_PROPERTY",
 		);
 	}
@@ -2550,14 +2620,10 @@ describe("a write to a name CommCare keeps for a case's own information", () => 
 		readonly before: BlueprintDoc;
 		readonly after: BlueprintDoc;
 	} {
-		const built = fixture();
-		built.doc.forms[built.formUuid].caseOperations = [
-			...ownArms(built.doc.forms[built.formUuid]),
-			operation,
-		];
+		const built = withOperations(fixture(), [operation]);
 		// A fresh object: the placement plans are memoized per document.
 		const holds = placementsToHold({ ...built.doc });
-		const after = FIXTURE_IMMER.produce(built.doc, (draft) => {
+		const after = editDoc(built.doc, (draft) => {
 			applyMutations(draft, [
 				{ kind: "holdPlacements", holds: structuredClone([...holds]) },
 			]);
@@ -2575,7 +2641,7 @@ describe("a write to a name CommCare keeps for a case's own information", () => 
 		uuid: Uuid,
 		write: NonNullable<CaseOperation["writes"]>[number],
 	): BlueprintDoc {
-		return FIXTURE_IMMER.produce(doc, (draft) => {
+		return editDoc(doc, (draft) => {
 			const formUuid = draft.formOrder[draft.moduleOrder[0]][0];
 			const operation = draft.forms[formUuid].caseOperations?.find(
 				(candidate) => candidate.uuid === uuid,

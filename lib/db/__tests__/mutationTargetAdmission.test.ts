@@ -15,7 +15,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationTargetsInvalid } from "@/lib/db/commitGuard";
 import { columnContentSnapshot } from "@/lib/doc/caseListColumnMutations";
 import { type Mutation, mutationSchema, type Uuid } from "@/lib/doc/types";
@@ -61,7 +66,7 @@ function fixture(): {
 	optionUuid: Uuid;
 	operationUuid: Uuid;
 } {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "Patients",
@@ -108,55 +113,61 @@ function fixture(): {
 		],
 	});
 
-	const moduleUuid = Object.values(doc.modules)[0].uuid;
-	const formUuid = Object.values(doc.forms)[0].uuid;
-	const noteField = Object.values(doc.fields).find((fl) => fl.id === "note");
-	const selectField = Object.values(doc.fields).find((fl) => fl.id === "color");
+	const moduleUuid = Object.values(built.modules)[0].uuid;
+	const formUuid = Object.values(built.forms)[0].uuid;
+	const noteField = Object.values(built.fields).find((fl) => fl.id === "note");
+	const selectField = Object.values(built.fields).find(
+		(fl) => fl.id === "color",
+	);
 	if (!noteField || !selectField) throw new Error("fixture fields missing");
 
-	// Inject a search input; every authored identity is already present.
-	const mod = doc.modules[moduleUuid] as {
-		caseListConfig: {
-			columns: { uuid: Uuid }[];
-			searchInputs: {
-				uuid: Uuid;
-				name: string;
-				label: string;
-				type: string;
-			}[];
-		};
-	};
+	const columnUuid = built.modules[moduleUuid].caseListConfig?.columns[0]?.uuid;
+	if (columnUuid === undefined) throw new Error("fixture column missing");
+
 	const searchInputUuid = testUuid("search-input-1");
-	mod.caseListConfig.searchInputs = [
-		{
-			uuid: searchInputUuid,
-			name: "name",
-			label: "Name",
-			type: "text",
-			kind: "simple",
-			property: "case_name",
-		} as unknown as (typeof mod.caseListConfig.searchInputs)[number],
-	];
-	const columnUuid = mod.caseListConfig.columns[0].uuid;
-	doc.forms[formUuid].caseOperations = [
-		{
-			uuid: OPERATION,
-			id: "create_patient",
-			action: "create",
-			caseType: "patient",
-			target: { kind: "new" },
-			name: value("Patient"),
-			writes: [{ property: "status", value: value("open") }],
-			links: [
-				{
-					identifier: "parent",
-					targetType: "household",
-					target: null,
-					relationship: "child",
-				},
-			],
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		// Inject a search input; every authored identity is already present.
+		const mod = doc.modules[moduleUuid] as {
+			caseListConfig: {
+				columns: { uuid: Uuid }[];
+				searchInputs: {
+					uuid: Uuid;
+					name: string;
+					label: string;
+					type: string;
+				}[];
+			};
+		};
+		mod.caseListConfig.searchInputs = [
+			{
+				uuid: searchInputUuid,
+				name: "name",
+				label: "Name",
+				type: "text",
+				kind: "simple",
+				property: "case_name",
+			} as unknown as (typeof mod.caseListConfig.searchInputs)[number],
+		];
+		doc.forms[formUuid].caseOperations = [
+			{
+				uuid: OPERATION,
+				id: "create_patient",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new" },
+				name: value("Patient"),
+				writes: [{ property: "status", value: value("open") }],
+				links: [
+					{
+						identifier: "parent",
+						targetType: "household",
+						target: null,
+						relationship: "child",
+					},
+				],
+			},
+		];
+	});
 
 	return {
 		doc,
@@ -240,30 +251,30 @@ describe("mutationTargetsInvalid — entity kinds", () => {
 
 describe("mutationTargetsInvalid — user collection identities", () => {
 	function withUsers(): BlueprintDoc {
-		const { doc } = fixture();
-		doc.userProperties = {
-			[USER_PROPERTY]: {
-				uuid: USER_PROPERTY,
-				slug: "region",
-				label: "Region",
-			},
-		};
-		doc.userTypes = {
-			[USER_TYPE]: {
-				uuid: USER_TYPE,
-				name: "Supervisor",
-				values: { [USER_PROPERTY]: "north" },
-			},
-		};
-		doc.personas = {
-			[PERSONA]: {
-				uuid: PERSONA,
-				name: "Priya",
-				userTypeUuid: USER_TYPE,
-				values: { [USER_PROPERTY]: "south" },
-			},
-		};
-		return doc;
+		return editDoc(fixture().doc, (doc) => {
+			doc.userProperties = {
+				[USER_PROPERTY]: {
+					uuid: USER_PROPERTY,
+					slug: "region",
+					label: "Region",
+				},
+			};
+			doc.userTypes = {
+				[USER_TYPE]: {
+					uuid: USER_TYPE,
+					name: "Supervisor",
+					values: { [USER_PROPERTY]: "north" },
+				},
+			};
+			doc.personas = {
+				[PERSONA]: {
+					uuid: PERSONA,
+					name: "Priya",
+					userTypeUuid: USER_TYPE,
+					values: { [USER_PROPERTY]: "south" },
+				},
+			};
+		});
 	}
 
 	it("rejects missing item targets and unresolved value/role references", () => {
@@ -815,8 +826,9 @@ describe("mutationTargetsInvalid — case-operation logical identities", () => {
 
 	it("rejects a scalar/move/write/link edit after a peer removed its target", () => {
 		const { doc, formUuid } = fixture();
-		const withoutOperation = structuredClone(doc);
-		delete withoutOperation.forms[formUuid].caseOperations;
+		const withoutOperation = editDoc(doc, (doc) => {
+			delete doc.forms[formUuid].caseOperations;
+		});
 		const operationEdits: Mutation[] = [
 			granular(formUuid, {
 				operation: "update",
@@ -834,8 +846,9 @@ describe("mutationTargetsInvalid — case-operation logical identities", () => {
 			expect(mutationTargetsInvalid(withoutOperation, [mutation])).toBe(true);
 		}
 
-		const withoutWrite = structuredClone(doc);
-		delete withoutWrite.forms[formUuid].caseOperations?.[0]?.writes;
+		const withoutWrite = editDoc(doc, (doc) => {
+			delete doc.forms[formUuid].caseOperations?.[0]?.writes;
+		});
 		expect(
 			mutationTargetsInvalid(withoutWrite, [
 				granular(formUuid, {
@@ -847,8 +860,9 @@ describe("mutationTargetsInvalid — case-operation logical identities", () => {
 			]),
 		).toBe(true);
 
-		const withoutLink = structuredClone(doc);
-		delete withoutLink.forms[formUuid].caseOperations?.[0]?.links;
+		const withoutLink = editDoc(doc, (doc) => {
+			delete doc.forms[formUuid].caseOperations?.[0]?.links;
+		});
 		expect(
 			mutationTargetsInvalid(withoutLink, [
 				granular(formUuid, {
@@ -879,8 +893,9 @@ describe("mutationTargetsInvalid — case-operation logical identities", () => {
 		).toBe(true);
 
 		const peerWrite = { property: "note", value: value("peer") };
-		const withPeerWrite = structuredClone(doc);
-		withPeerWrite.forms[formUuid].caseOperations?.[0]?.writes?.push(peerWrite);
+		const withPeerWrite = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations?.[0]?.writes?.push(peerWrite);
+		});
 		expect(
 			mutationTargetsInvalid(withPeerWrite, [
 				granular(formUuid, {
@@ -897,8 +912,9 @@ describe("mutationTargetsInvalid — case-operation logical identities", () => {
 			target: null,
 			relationship: "child" as const,
 		};
-		const withPeerLink = structuredClone(doc);
-		withPeerLink.forms[formUuid].caseOperations?.[0]?.links?.push(peerLink);
+		const withPeerLink = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations?.[0]?.links?.push(peerLink);
+		});
 		expect(
 			mutationTargetsInvalid(withPeerLink, [
 				granular(formUuid, {

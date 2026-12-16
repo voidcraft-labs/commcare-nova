@@ -23,7 +23,7 @@
  * client has leaves the list empty.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { plainColumn, proseText } from "@/lib/domain";
 import { matchNone } from "@/lib/domain/expression";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
@@ -34,7 +34,7 @@ const uuid = (name: string) => targetedUuid(ID, name);
 
 export function emptyListNoEnglish() {
 	const form = uuid("form");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Clientes",
 		caseTypes: [
@@ -93,14 +93,16 @@ export function emptyListNoEnglish() {
 			},
 		],
 	});
-	// Spanish is the app's source and only language: no English on the wire.
-	doc.localization = {
-		sourceLanguage: "spa",
-		defaultLanguage: "spa",
-		languageOrder: ["spa"],
-		wireCodes: { spa: "es" },
-		translations: {},
-	};
+	const doc = editDoc(built, (doc) => {
+		// Spanish is the app's source and only language: no English on the wire.
+		doc.localization = {
+			sourceLanguage: "spa",
+			defaultLanguage: "spa",
+			languageOrder: ["spa"],
+			wireCodes: { spa: "es" },
+			translations: {},
+		};
+	});
 	const restore = restoreXml({
 		cases: [{ id: "targeted-amina", type: "client", name: "Amina" }],
 	});

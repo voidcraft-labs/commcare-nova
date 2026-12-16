@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { plainColumn, proseText } from "@/lib/domain";
 import { targetedDocument, targetedUuid } from "../build";
 import { answerHeld } from "./echo";
@@ -29,7 +29,7 @@ export function listedForms() {
 	const clinic = uuid("clinic");
 	const visit = uuid("visit");
 	const hidden = uuid("hidden");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Field visits",
 		caseTypes: [{ name: "site", properties: [] }],
@@ -77,37 +77,43 @@ export function listedForms() {
 			},
 		],
 	});
-	doc.forms[visit].entryPoint = { uuid: uuid("visit-link"), id: "visit" };
-	doc.forms[hidden].hiddenFromMenu = true;
-	doc.forms[hidden].entryPoint = {
-		uuid: uuid("private-link"),
-		id: "private_notes",
-		ignoreDisplayConditions: true,
-	};
-	doc.modules[clinic].entryPoint = {
-		uuid: uuid("clinic-menu-link"),
-		id: "clinic",
-	};
-	doc.modules[clinic].formsFromMenu = {
-		menuUuid: source,
-		excludedFormUuids: [uuid("archive")],
-		entryPoints: [
-			{
-				formUuid: visit,
-				entryPoint: { uuid: uuid("clinic-link"), id: "clinic_visit" },
-			},
-			{
-				formUuid: hidden,
-				entryPoint: { uuid: uuid("clinic-private-link"), id: "clinic_private" },
-			},
-		],
-	};
-	const edit = structuredClone(doc);
-	edit.forms[visit].name = "Updated visit notes";
-	const note = edit.fields[uuid("visit-note")];
-	if (note.kind !== "text")
-		throw new Error("The visit note in this document is a text field.");
-	note.label = proseText("What happened?");
+	const doc = editDoc(built, (doc) => {
+		doc.forms[visit].entryPoint = { uuid: uuid("visit-link"), id: "visit" };
+		doc.forms[hidden].hiddenFromMenu = true;
+		doc.forms[hidden].entryPoint = {
+			uuid: uuid("private-link"),
+			id: "private_notes",
+			ignoreDisplayConditions: true,
+		};
+		doc.modules[clinic].entryPoint = {
+			uuid: uuid("clinic-menu-link"),
+			id: "clinic",
+		};
+		doc.modules[clinic].formsFromMenu = {
+			menuUuid: source,
+			excludedFormUuids: [uuid("archive")],
+			entryPoints: [
+				{
+					formUuid: visit,
+					entryPoint: { uuid: uuid("clinic-link"), id: "clinic_visit" },
+				},
+				{
+					formUuid: hidden,
+					entryPoint: {
+						uuid: uuid("clinic-private-link"),
+						id: "clinic_private",
+					},
+				},
+			],
+		};
+	});
+	const edit = editDoc(doc, (edit) => {
+		edit.forms[visit].name = "Updated visit notes";
+		const note = edit.fields[uuid("visit-note")];
+		if (note.kind !== "text")
+			throw new Error("The visit note in this document is a text field.");
+		note.label = proseText("What happened?");
+	});
 	return targetedDocument({
 		id: ID,
 		rows: [

@@ -42,7 +42,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { probeHqProjectSpaceCompatibility } from "@/lib/commcare/client";
 import { expandDoc } from "@/lib/commcare/expander";
 import { projectSpaceCompatibilityProbePlan } from "@/lib/commcare/projectSpaceCompatibility";
@@ -315,7 +315,7 @@ describe("defect 20's product_id datum", () => {
 	function stock(held: boolean): BlueprintDoc {
 		const list = uuid("list-only");
 		const register = uuid("register");
-		const doc = buildDoc(
+		const base = buildDoc(
 			{
 				appId: ID,
 				appName: "Stock",
@@ -416,12 +416,13 @@ describe("defect 20's product_id datum", () => {
 				},
 			},
 		];
-		doc.forms[register] = {
-			...doc.forms[register],
-			caseOperations: operations,
-			formLinks: links,
-		};
-		return doc;
+		return editDoc(base, (doc) => {
+			doc.forms[register] = {
+				...base.forms[register],
+				caseOperations: operations,
+				formLinks: links,
+			};
+		});
 	}
 
 	/** `doc` with the Households menu's case list as its menu item, beside its form. */
@@ -430,8 +431,9 @@ describe("defect 20's product_id datum", () => {
 		const module = doc.modules[households];
 		if (module === undefined)
 			throw new Error("The stock app has no Households menu.");
-		doc.modules[households] = { ...module, caseListMenuItem: {} };
-		return doc;
+		return editDoc(doc, (doc) => {
+			doc.modules[households] = { ...module, caseListMenuItem: {} };
+		});
 	}
 
 	const commtrackNeeds = (doc: BlueprintDoc) =>

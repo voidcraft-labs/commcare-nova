@@ -1,5 +1,5 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	wireRow,
 	wireTable,
@@ -101,7 +101,7 @@ export function lookupAppFixture(reversed = false, rich = false) {
 			),
 		),
 	];
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Lookup proof",
 		caseTypes: [
 			{
@@ -208,33 +208,35 @@ export function lookupAppFixture(reversed = false, rich = false) {
 			},
 		],
 	});
-	const visit = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
-	// The form's own case stays first.
-	visit.caseOperations = [
-		...(visit.caseOperations ?? []).filter(
-			(operation) => operation.action === "own",
-		),
-		{
-			uuid: testUuid("lookup-op"),
-			id: "resolve_region",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			writes: [
-				{
-					property: "resolved",
-					value: tableLookup(
-						table.id,
-						source.labelColumnId,
-						eq(
-							tableColumn(table.id, source.valueColumnId),
-							prop("patient", "region"),
+	const doc = editDoc(built, (doc) => {
+		const visit = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+		// The form's own case stays first.
+		visit.caseOperations = [
+			...(visit.caseOperations ?? []).filter(
+				(operation) => operation.action === "own",
+			),
+			{
+				uuid: testUuid("lookup-op"),
+				id: "resolve_region",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "resolved",
+						value: tableLookup(
+							table.id,
+							source.labelColumnId,
+							eq(
+								tableColumn(table.id, source.valueColumnId),
+								prop("patient", "region"),
+							),
 						),
-					),
-				},
-			],
-		},
-	];
+					},
+				],
+			},
+		];
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const context = {
 		kind: "available",

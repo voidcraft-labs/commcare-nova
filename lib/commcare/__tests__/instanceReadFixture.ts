@@ -10,7 +10,12 @@
  */
 
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	wireRow,
 	wireTable,
@@ -97,7 +102,7 @@ export function instanceReadFixture() {
 	};
 	const hidden = (id: string, calculate: Expression) =>
 		f({ kind: "hidden", id, calculate });
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Instance reads",
 		connectRoles: ["deliver"],
 		// The several-case and search-first menus run in Web Apps alone and the
@@ -305,11 +310,13 @@ export function instanceReadFixture() {
 			},
 		],
 	});
-	doc.organizationLevels = Object.fromEntries(
-		LOCATION_LEVELS.map((level) => [level.uuid, level]),
-	);
-	doc.organizationLevelOrder = LOCATION_LEVELS.map((level) => level.uuid);
-	rebuildFieldParent(doc);
+	const doc = editDoc(built, (doc) => {
+		doc.organizationLevels = Object.fromEntries(
+			LOCATION_LEVELS.map((level) => [level.uuid, level]),
+		);
+		doc.organizationLevelOrder = LOCATION_LEVELS.map((level) => level.uuid);
+		rebuildFieldParent(doc);
+	});
 	const fixtures = buildLookupFixtures(naming, new Map([[table.id, rows]]));
 	return { doc, table, rows, naming, fixtures };
 }

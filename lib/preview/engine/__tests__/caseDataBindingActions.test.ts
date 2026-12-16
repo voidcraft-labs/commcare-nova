@@ -67,7 +67,12 @@ import {
 	webAppsDevice,
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { buildDoc, caseListConfig, f } from "../../../__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "../../../__tests__/docHelpers";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
 import { validateCaptureSubmissionProjection } from "../captureSubmissionValidation";
 import { loadCasesAction as readCasesForSavedRange } from "../caseDataBinding";
@@ -367,15 +372,17 @@ function finalSubmissionDoc() {
 }
 
 function differentFormDoc() {
-	const doc = finalSubmissionDoc();
 	const newId = testUuid("different-form");
-	doc.forms[newId] = { ...doc.forms[FINAL_FORM_UUID], uuid: newId };
-	delete doc.forms[FINAL_FORM_UUID];
-	const moduleId = doc.moduleOrder[0];
-	doc.formOrder[moduleId] = [newId];
-	doc.fieldOrder[newId] = doc.fieldOrder[FINAL_FORM_UUID];
-	delete doc.fieldOrder[FINAL_FORM_UUID];
-	for (const fieldId of doc.fieldOrder[newId]) doc.fieldParent[fieldId] = newId;
+	const doc = editDoc(finalSubmissionDoc(), (doc) => {
+		doc.forms[newId] = { ...doc.forms[FINAL_FORM_UUID], uuid: newId };
+		delete doc.forms[FINAL_FORM_UUID];
+		const moduleId = doc.moduleOrder[0];
+		doc.formOrder[moduleId] = [newId];
+		doc.fieldOrder[newId] = doc.fieldOrder[FINAL_FORM_UUID];
+		delete doc.fieldOrder[FINAL_FORM_UUID];
+		for (const fieldId of doc.fieldOrder[newId])
+			doc.fieldParent[fieldId] = newId;
+	});
 	return assertAdmittedPreviewDoc(doc);
 }
 
@@ -812,7 +819,7 @@ describe("submitFormAction", () => {
 				.mockRejectedValueOnce(new CaseNotFoundError(ALICE_CASE_ID)),
 		} satisfies CaseStore;
 		vi.mocked(withProjectContext).mockResolvedValueOnce(stubStore);
-		const committedBlueprint = buildDoc({
+		const built = buildDoc({
 			appName: "Case-bearing error action",
 			caseTypes: [PATIENT_CASE_TYPE],
 			modules: [
@@ -841,8 +848,10 @@ describe("submitFormAction", () => {
 		});
 		// Without the follow-up's generated starting value the form reads no
 		// record when it opens, so it submits without a signed opening.
-		for (const field of Object.values(committedBlueprint.fields))
-			if ("default_value" in field) delete field.default_value;
+		const committedBlueprint = editDoc(built, (doc) => {
+			for (const field of Object.values(doc.fields))
+				if ("default_value" in field) delete field.default_value;
+		});
 		loadAuthorizedFormSubmissionSnapshotMock.mockResolvedValueOnce({
 			kind: "current",
 			projectId: PROJECT_A,
@@ -1209,11 +1218,12 @@ describe("submitFormAction", () => {
 			session: { id: "preview-session" },
 		} as unknown as Awaited<ReturnType<typeof getSession>>);
 
-		const doc = registrationDoc();
-		doc.personas = {
-			[PERSONA]: { uuid: PERSONA, name: "Asha" },
-		};
-		doc.personaOrder = [PERSONA];
+		const doc = editDoc(registrationDoc(), (doc) => {
+			doc.personas = {
+				[PERSONA]: { uuid: PERSONA, name: "Asha" },
+			};
+			doc.personaOrder = [PERSONA];
+		});
 		assertAdmittedPreviewDoc(doc);
 		loadAuthorizedFormSubmissionSnapshotMock.mockResolvedValue({
 			kind: "current",
@@ -2296,12 +2306,13 @@ describe("loadCasesAction", () => {
 			user: { id: OWNER_A, name: "Member" },
 			session: { id: "preview-session" },
 		} as unknown as Awaited<ReturnType<typeof getSession>>);
-		const doc = finalSubmissionDoc();
-		doc.personas = {
-			[personaUuid]: { uuid: personaUuid, name: "Asha" },
-		};
-		doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
-		doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		const doc = editDoc(finalSubmissionDoc(), (doc) => {
+			doc.personas = {
+				[personaUuid]: { uuid: personaUuid, name: "Asha" },
+			};
+			doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
+			doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		});
 		assertAdmittedPreviewDoc(doc);
 		loadAppMock.mockResolvedValueOnce({ blueprint: doc });
 		const store = actionStore({ query: appCaseQuery([]) });
@@ -2344,16 +2355,17 @@ describe("loadCasesAction", () => {
 			user: { id: OWNER_A, name: "Member" },
 			session: { id: "preview-session" },
 		} as unknown as Awaited<ReturnType<typeof getSession>>);
-		const doc = buildBlueprint([PATIENT_CASE_TYPE]);
-		doc.userProperties = {
-			[propertyUuid]: {
-				uuid: propertyUuid,
-				slug: "supervision_area",
-				label: "Supervision area",
-			},
-		};
-		doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
-		doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		const doc = editDoc(buildBlueprint([PATIENT_CASE_TYPE]), (doc) => {
+			doc.userProperties = {
+				[propertyUuid]: {
+					uuid: propertyUuid,
+					slug: "supervision_area",
+					label: "Supervision area",
+				},
+			};
+			doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
+			doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		});
 		assertAdmittedPreviewDoc(doc);
 		loadAppMock.mockResolvedValueOnce({ blueprint: doc });
 		const store = actionStore({ query: appCaseQuery([]) });
@@ -2600,12 +2612,13 @@ describe("loadCasesAction", () => {
 			user: { id: OWNER_A },
 			session: { id: "preview-session" },
 		} as unknown as Awaited<ReturnType<typeof getSession>>);
-		const doc = finalSubmissionDoc();
-		doc.personas = Object.fromEntries([
-			[personaUuid, { uuid: personaUuid, name: "Constructor persona" }],
-		]);
-		doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
-		doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		const doc = editDoc(finalSubmissionDoc(), (doc) => {
+			doc.personas = Object.fromEntries([
+				[personaUuid, { uuid: personaUuid, name: "Constructor persona" }],
+			]);
+			doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
+			doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		});
 		assertAdmittedPreviewDoc(doc);
 		loadAppMock.mockResolvedValueOnce({ blueprint: doc });
 		const store = actionStore({ query: appCaseQuery([]) });
@@ -3669,12 +3682,13 @@ describe("countCasesOwnedByAction", () => {
 			user: { id: OWNER_A },
 			session: { id: "preview-session" },
 		} as unknown as Awaited<ReturnType<typeof getSession>>);
-		const doc = finalSubmissionDoc();
-		doc.personas = {
-			[personaUuid]: { uuid: personaUuid, name: "Asha" },
-		};
-		doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
-		doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		const doc = editDoc(finalSubmissionDoc(), (doc) => {
+			doc.personas = {
+				[personaUuid]: { uuid: personaUuid, name: "Asha" },
+			};
+			doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
+			doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		});
 		assertAdmittedPreviewDoc(doc);
 		loadAppMock.mockResolvedValueOnce({ blueprint: doc });
 		const store = actionStore({ count: vi.fn().mockResolvedValueOnce(12) });
@@ -3746,7 +3760,7 @@ describe("claimSearchedCasesAction", () => {
 				),
 			];
 		}
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [{ name: "client", properties: [] }],
 			modules: [
 				{
@@ -3767,9 +3781,11 @@ describe("claimSearchedCasesAction", () => {
 				},
 			],
 		});
-		doc.personas = { [personaUuid]: { uuid: personaUuid, name: "Asha" } };
-		doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
-		doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		const doc = editDoc(built, (doc) => {
+			doc.personas = { [personaUuid]: { uuid: personaUuid, name: "Asha" } };
+			doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
+			doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		});
 		assertAdmittedPreviewDoc(doc);
 		loadAppMock.mockResolvedValueOnce({ blueprint: doc });
 		vi.mocked(withProjectContext).mockResolvedValueOnce(store);
@@ -3934,10 +3950,11 @@ describe("claimSearchedCasesAction", () => {
 	});
 
 	it("keeps both signed bounds of a reversed range when a form chooses from automatic Web Apps Results", async () => {
-		const base = buildBlueprint([FORMATTED_PROPS_CASE_TYPE]);
-		base.modules[base.moduleOrder[0]].caseSearchConfig = {
-			workflow: "skipToResults",
-		};
+		const base = editDoc(buildBlueprint([FORMATTED_PROPS_CASE_TYPE]), (doc) => {
+			doc.modules[doc.moduleOrder[0]].caseSearchConfig = {
+				workflow: "skipToResults",
+			};
+		});
 		const reversed = "__range__2024-05-10__2024-05-01";
 		const { blueprint, moduleUuid } = caseListCandidate(
 			{
@@ -4138,7 +4155,7 @@ describe("claimSearchedCasesAction", () => {
 			user: { id: OWNER_A },
 			session: { id: "preview-session" },
 		} as unknown as Awaited<ReturnType<typeof getSession>>);
-		const doc = buildDoc({
+		const built = buildDoc({
 			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
 			caseTypes: [{ name: "client", properties: [] }],
 			modules: [
@@ -4170,9 +4187,11 @@ describe("claimSearchedCasesAction", () => {
 				},
 			],
 		});
-		doc.modules[testUuid("route-claim-menu")].formsFromMenu = {
-			menuUuid: testUuid("route-claim-source"),
-		};
+		const doc = editDoc(built, (doc) => {
+			doc.modules[testUuid("route-claim-menu")].formsFromMenu = {
+				menuUuid: testUuid("route-claim-source"),
+			};
+		});
 		assertAdmittedPreviewDoc(doc);
 		loadAppMock.mockResolvedValueOnce({ blueprint: doc });
 		vi.mocked(withProjectContext).mockResolvedValueOnce(store);
@@ -4252,10 +4271,11 @@ describe("releaseClaimedCasesAction and countClaimedCasesAction", () => {
 				user: { id: OWNER_A },
 				session: { id: "preview-session" },
 			} as unknown as Awaited<ReturnType<typeof getSession>>);
-			const doc = finalSubmissionDoc();
-			doc.personas = { [personaUuid]: { uuid: personaUuid, name: "Asha" } };
-			doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
-			doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+			const doc = editDoc(finalSubmissionDoc(), (doc) => {
+				doc.personas = { [personaUuid]: { uuid: personaUuid, name: "Asha" } };
+				doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
+				doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+			});
 			loadAppMock.mockResolvedValueOnce({ blueprint: doc });
 			vi.mocked(withProjectContext).mockResolvedValueOnce(store);
 		}
@@ -4329,12 +4349,13 @@ describe("resetSampleCasesAction", () => {
 			user: { id: OWNER_A },
 			session: { id: "preview-session" },
 		} as unknown as Awaited<ReturnType<typeof getSession>>);
-		const doc = finalSubmissionDoc();
-		doc.personas = {
-			[personaUuid]: { uuid: personaUuid, name: "Asha" },
-		};
-		doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
-		doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		const doc = editDoc(finalSubmissionDoc(), (doc) => {
+			doc.personas = {
+				[personaUuid]: { uuid: personaUuid, name: "Asha" },
+			};
+			doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
+			doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		});
 		assertAdmittedPreviewDoc(doc);
 		loadAppMock.mockResolvedValue({ blueprint: doc });
 		const populateStore = actionStore({
@@ -4690,12 +4711,13 @@ describe("loadCaseDataAction session projection", () => {
 			user: { id: OWNER_A },
 			session: { id: "preview-session" },
 		} as unknown as Awaited<ReturnType<typeof getSession>>);
-		const doc = finalSubmissionDoc();
-		doc.personas = {
-			[personaUuid]: { uuid: personaUuid, name: "Asha" },
-		};
-		doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
-		doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		const doc = editDoc(finalSubmissionDoc(), (doc) => {
+			doc.personas = {
+				[personaUuid]: { uuid: personaUuid, name: "Asha" },
+			};
+			doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
+			doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		});
 		assertAdmittedPreviewDoc(doc);
 		loadAppMock.mockResolvedValueOnce({ blueprint: doc });
 		const store = actionStore({ query: appCaseQuery([]) });
@@ -4738,23 +4760,24 @@ describe("loadCaseDataAction session projection", () => {
 			user: { id: OWNER_A, name: "Member" },
 			session: { id: "preview-session" },
 		} as unknown as Awaited<ReturnType<typeof getSession>>);
-		const doc = buildBlueprint([PATIENT_CASE_TYPE]);
-		doc.userProperties = {
-			[propertyUuid]: {
-				uuid: propertyUuid,
-				slug: "supervision_area",
-				label: "Supervision area",
-			},
-		};
-		doc.personas = {
-			[personaUuid]: {
-				uuid: personaUuid,
-				name: "Asha",
-				values: { [propertyUuid]: "north" },
-			},
-		};
-		doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
-		doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		const doc = editDoc(buildBlueprint([PATIENT_CASE_TYPE]), (doc) => {
+			doc.userProperties = {
+				[propertyUuid]: {
+					uuid: propertyUuid,
+					slug: "supervision_area",
+					label: "Supervision area",
+				},
+			};
+			doc.personas = {
+				[personaUuid]: {
+					uuid: personaUuid,
+					name: "Asha",
+					values: { [propertyUuid]: "north" },
+				},
+			};
+			doc.personaOrder = Object.keys(doc.personas ?? {}) as Uuid[];
+			doc.userPropertyOrder = Object.keys(doc.userProperties ?? {}) as Uuid[];
+		});
 		assertAdmittedPreviewDoc(doc);
 		loadAppMock.mockResolvedValueOnce({ blueprint: doc });
 		const store = actionStore({ query: appCaseQuery([]) });
@@ -4971,7 +4994,7 @@ describe("loadFilterPreviewAction", () => {
 			user: { id: OWNER_A, name: "Member" },
 			session: { id: "preview-session" },
 		} as unknown as Awaited<ReturnType<typeof getSession>>);
-		const candidate = buildBlueprint([
+		const built = buildBlueprint([
 			{
 				...PATIENT_CASE_TYPE,
 				properties: [
@@ -4984,14 +5007,16 @@ describe("loadFilterPreviewAction", () => {
 				],
 			},
 		]);
-		candidate.userProperties = {
-			[propertyUuid]: {
-				uuid: propertyUuid,
-				slug: "candidate_area",
-				label: "Candidate area",
-			},
-		};
-		candidate.userPropertyOrder = [propertyUuid];
+		const candidate = editDoc(built, (candidate) => {
+			candidate.userProperties = {
+				[propertyUuid]: {
+					uuid: propertyUuid,
+					slug: "candidate_area",
+					label: "Candidate area",
+				},
+			};
+			candidate.userPropertyOrder = [propertyUuid];
+		});
 		const store = actionStore({
 			query: appCaseQuery([]),
 			count: vi.fn().mockResolvedValueOnce(0),

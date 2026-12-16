@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { mutationIdentityAdmissionIssue } from "@/lib/doc/mutationIdentityAdmission";
@@ -114,10 +119,12 @@ function alertFixture() {
 		userDataFilters: [],
 		useUserCaseForFilter: false,
 	};
-	fx.doc.automations = { [automationUuid]: automation };
-	fx.doc.automationOrder = [automationUuid];
-	assertAdmittedDoc(fx.doc);
-	return { ...fx, automation, automationUuid, eventUuid };
+	const doc = editDoc(fx.doc, (doc) => {
+		doc.automations = { [automationUuid]: automation };
+		doc.automationOrder = [automationUuid];
+	});
+	assertAdmittedDoc(doc);
+	return { ...fx, doc, automation, automationUuid, eventUuid };
 }
 
 describe("mutation identity admission", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { expressionEditorFixture } from "@/__tests__/helpers/expressionEditorFixture";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { caseListConfig } from "@/lib/__tests__/docHelpers";
+import { caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	lookupColumnIdSchema,
@@ -250,11 +250,12 @@ describe("the case chosen in an earlier menu", () => {
 	});
 
 	it("never lists a several-case menu or a slot that runs before any choice", () => {
-		const doc = chosenCaseDoc();
-		doc.modules[chosen.villages].caseListConfig = {
-			...caseListConfig([]),
-			selection: { kind: "multiple", maximum: 3 },
-		};
+		const doc = editDoc(chosenCaseDoc(), (doc) => {
+			doc.modules[chosen.villages].caseListConfig = {
+				...caseListConfig([]),
+				selection: { kind: "multiple", maximum: 3 },
+			};
+		});
 		expect(
 			chosenCaseSources(
 				chosenContext(doc, filterOf(chosen.members), MEMBER_FILTER_ROOT)

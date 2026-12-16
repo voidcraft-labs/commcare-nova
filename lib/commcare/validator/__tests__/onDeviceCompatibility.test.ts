@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	findOnDeviceDateAddIssue,
 	findOnDeviceDateAddIssueInPredicate,
@@ -70,9 +71,10 @@ const vocabulary = {
 };
 
 function contextFor(currentCaseType = "patient") {
-	const doc = structuredClone(csqlArgumentFixture());
-	doc.caseTypes = vocabulary.caseTypes;
-	doc.modules[doc.moduleOrder[0]].caseType = currentCaseType;
+	const doc = editDoc(csqlArgumentFixture(), (doc) => {
+		doc.caseTypes = vocabulary.caseTypes;
+		doc.modules[doc.moduleOrder[0]].caseType = currentCaseType;
+	});
 	const context = slotContext(
 		doc,
 		{ entity: "module", uuid: doc.moduleOrder[0], slot: "case_list_filter" },

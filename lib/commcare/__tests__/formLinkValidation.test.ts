@@ -11,6 +11,7 @@ import {
 	buildDoc,
 	caseListConfig,
 	type DocSpec,
+	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
 import type { ValidationErrorCode } from "@/lib/commcare/validator/errors";
@@ -655,14 +656,18 @@ describe("unrequested form-link selections", () => {
 
 describe("expression findings on a link", () => {
 	it("carry the link uuid and the exact condition slot", () => {
-		const doc = docWith([{ uuid: "lnk", condition: "true()", target: toCare }]);
-		const field = Object.values(doc.fields).find(
-			(candidate) => candidate.id === "q",
+		const doc = editDoc(
+			docWith([{ uuid: "lnk", condition: "true()", target: toCare }]),
+			(doc) => {
+				const field = Object.values(doc.fields).find(
+					(candidate) => candidate.id === "q",
+				);
+				const link = doc.forms[SOURCE]?.formLinks?.[0];
+				if (field === undefined || link === undefined)
+					throw new Error("Missing source field or link");
+				link.condition = eq(formField(field.uuid), literal("yes"));
+			},
 		);
-		const link = doc.forms[SOURCE]?.formLinks?.[0];
-		if (field === undefined || link === undefined)
-			throw new Error("Missing source field or link");
-		link.condition = eq(formField(field.uuid), literal("yes"));
 		const findings = linkFindings(doc);
 		expect(findings.map((e) => e.code)).toEqual(["INVALID_REF"]);
 		expect(findings[0].message).toContain(
@@ -709,12 +714,16 @@ describe("expression findings on the otherwise link", () => {
 
 describe("HIDDEN_MENU_NOT_A_DESTINATION on the otherwise link", () => {
 	it("refuses an otherwise link to a menu off the menu, with its role", () => {
-		const doc = docWith([conditional], {
-			otherwise: { kind: "link", uuid: testUuid("lnk-else"), target: toCare },
-		});
-		const care = doc.modules[CARE];
-		if (care === undefined) throw new Error("Missing Care");
-		care.hiddenFromMenu = true;
+		const doc = editDoc(
+			docWith([conditional], {
+				otherwise: { kind: "link", uuid: testUuid("lnk-else"), target: toCare },
+			}),
+			(doc) => {
+				const care = doc.modules[CARE];
+				if (care === undefined) throw new Error("Missing Care");
+				care.hiddenFromMenu = true;
+			},
+		);
 		const hidden = linkFindings(doc).filter(
 			(e) => e.code === "HIDDEN_MENU_NOT_A_DESTINATION",
 		);

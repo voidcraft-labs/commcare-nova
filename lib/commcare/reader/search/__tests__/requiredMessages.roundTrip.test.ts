@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import {
 	type BlueprintDoc,
@@ -127,19 +127,20 @@ function prompts(
 		own === "first" ? FIRST : SECOND,
 		"required-message",
 	);
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: {
-				[ownUnit]: entry(ownUnit, ownSpanish),
-				[SYSTEM]: entry(SYSTEM, novaSpanish),
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: {
+				spa: {
+					[ownUnit]: entry(ownUnit, ownSpanish),
+					[SYSTEM]: entry(SYSTEM, novaSpanish),
+				},
 			},
-		},
-	};
-	return doc;
+		};
+	});
 }
 
 function canonical(doc: BlueprintDoc): BlueprintDoc {
@@ -247,12 +248,14 @@ describe("a required field whose own message is Nova's sentence", () => {
 describe("an own required message translated as Nova's sentence, the first language not the source", () => {
 	const OWN = "Please fill this in.";
 	function spanishFirst(): BlueprintDoc {
-		const doc = prompts("second", NOVA_SPANISH, NOVA_SPANISH);
-		const module = doc.modules[doc.moduleOrder[0] ?? ""];
-		const second = module?.caseListConfig?.searchInputs[1];
-		if (second === undefined || second.kind === "hidden")
-			throw new Error("The fixture holds two visible fields.");
-		second.required = { message: OWN };
+		const fixture = prompts("second", NOVA_SPANISH, NOVA_SPANISH);
+		const doc = editDoc(fixture, (doc) => {
+			const module = doc.modules[doc.moduleOrder[0] ?? ""];
+			const second = module?.caseListConfig?.searchInputs[1];
+			if (second === undefined || second.kind === "hidden")
+				throw new Error("The fixture holds two visible fields.");
+			second.required = { message: OWN };
+		});
 		const units = translationUnitsById(doc);
 		const ownUnit = makeTranslationUnitId(
 			"search-input",
@@ -263,24 +266,25 @@ describe("an own required message translated as Nova's sentence, the first langu
 		const localization = doc.localization;
 		if (unit === undefined || localization === undefined)
 			throw new Error("The fixture holds the message's unit.");
-		doc.localization = {
-			...localization,
-			defaultLanguage: "spa",
-			languageOrder: ["spa", "eng"],
-			translations: {
-				spa: {
-					...localization.translations.spa,
-					[ownUnit]: {
-						value: SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
+		return editDoc(doc, (doc) => {
+			doc.localization = {
+				...localization,
+				defaultLanguage: "spa",
+				languageOrder: ["spa", "eng"],
+				translations: {
+					spa: {
+						...localization.translations.spa,
+						[ownUnit]: {
+							value: SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
+							sourceFingerprint: unit.sourceFingerprint,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+						},
 					},
 				},
-			},
-		};
-		return doc;
+			};
+		});
 	}
 
 	it("reads back to the canonical document, which prints the same export", async () => {
@@ -318,18 +322,23 @@ describe("every holding of the required message across two fields and two langua
 		system: string | undefined,
 		spanishFirst: boolean,
 	): BlueprintDoc {
-		const doc = prompts("second", NOVA_SPANISH, NOVA_SPANISH);
+		const holdings = [first, second];
+		const fixture = prompts("second", NOVA_SPANISH, NOVA_SPANISH);
+		const doc = editDoc(fixture, (doc) => {
+			const inputs =
+				doc.modules[doc.moduleOrder[0] ?? ""]?.caseListConfig?.searchInputs ??
+				[];
+			holdings.forEach((holding, index) => {
+				const input = inputs[index];
+				if (input === undefined || input.kind === "hidden") return;
+				if (holding === undefined) delete input.required;
+				else
+					input.required =
+						holding.message === undefined ? {} : { message: holding.message };
+			});
+		});
 		const inputs =
 			doc.modules[doc.moduleOrder[0] ?? ""]?.caseListConfig?.searchInputs ?? [];
-		const holdings = [first, second];
-		holdings.forEach((holding, index) => {
-			const input = inputs[index];
-			if (input === undefined || input.kind === "hidden") return;
-			if (holding === undefined) delete input.required;
-			else
-				input.required =
-					holding.message === undefined ? {} : { message: holding.message };
-		});
 		const units = translationUnitsById(doc);
 		const spanish: Record<TranslationUnitId, TranslationEntry> = {};
 		const translate = (unitId: TranslationUnitId, value: string) => {
@@ -352,14 +361,15 @@ describe("every holding of the required message across two fields and two langua
 			);
 		});
 		if (system !== undefined) translate(SYSTEM, system);
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: spanishFirst ? "spa" : "eng",
-			languageOrder: spanishFirst ? ["spa", "eng"] : ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: { spa: spanish },
-		};
-		return doc;
+		return editDoc(doc, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: spanishFirst ? "spa" : "eng",
+				languageOrder: spanishFirst ? ["spa", "eng"] : ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: { spa: spanish },
+			};
+		});
 	}
 
 	const S = SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE;

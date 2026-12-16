@@ -1,5 +1,6 @@
 import AdmZip from "adm-zip";
 import { expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { makeCaseSearchFixture } from "@/lib/agent/tools/case-search-config/__tests__/fixtures";
 import { setCaseSearchAdvancedTool } from "@/lib/agent/tools/case-search-config/setCaseSearchAdvanced";
 import { setCaseSearchDisplayTool } from "@/lib/agent/tools/case-search-config/setCaseSearchDisplay";
@@ -157,15 +158,16 @@ it.each(["remote", "inline"] as const)(
 // HQ's Case List save keeps no other label, so every search button reads its
 // default, in every language, on both export paths.
 it("writes HQ's search button label, keyed en alone, and the same text in every language's strings", () => {
-	const doc = searchEmissionFixture("remote");
-	doc.localization = {
-		...doc.localization,
-		sourceLanguage: "eng",
-		defaultLanguage: "spa",
-		languageOrder: ["spa", "eng"],
-		wireCodes: { spa: "es", eng: "en" },
-		translations: { spa: {} },
-	};
+	const doc = editDoc(searchEmissionFixture("remote"), (doc) => {
+		doc.localization = {
+			...doc.localization,
+			sourceLanguage: "eng",
+			defaultLanguage: "spa",
+			languageOrder: ["spa", "eng"],
+			wireCodes: { spa: "es", eng: "en" },
+			translations: { spa: {} },
+		};
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	const hq = expandDoc(doc);

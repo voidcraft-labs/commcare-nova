@@ -1,5 +1,6 @@
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { summarizeBlueprint } from "@/lib/agent/summarizeBlueprint";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -20,11 +21,12 @@ describe("delivered case tiles", () => {
 	it.each([undefined, "case-type"] as const)(
 		"keeps a hyphenated connection in the group and its selected-case companion (%s)",
 		(key) => {
-			const doc = tileFixture("grouped-one", "my-parent");
-			const groupConfig =
-				doc.modules[doc.moduleOrder[0]].caseListConfig?.tile?.grouping;
-			if (groupConfig === undefined) throw Error("Expected a grouped tile");
-			if (key !== undefined) groupConfig.key = key;
+			const doc = editDoc(tileFixture("grouped-one", "my-parent"), (doc) => {
+				const groupConfig =
+					doc.modules[doc.moduleOrder[0]].caseListConfig?.tile?.grouping;
+				if (groupConfig === undefined) throw Error("Expected a grouped tile");
+				if (key !== undefined) groupConfig.key = key;
+			});
 			const path = key === "case-type" ? "my-parent/@case_type" : "my-parent";
 			blueprintDocSchema.parse(toPersistableDoc(doc));
 			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);

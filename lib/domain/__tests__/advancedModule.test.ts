@@ -11,6 +11,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type ModuleSpec,
 } from "@/lib/__tests__/docHelpers";
 import {
@@ -242,15 +243,18 @@ describe("advancedKindBlockers", () => {
 	});
 
 	it("keeps an advanced menu when its parent has an independent mixed-type Search", () => {
-		const doc = chainDoc();
-		const parent = doc.modules[testUuid(HOUSEHOLDS)];
-		parent.caseSearchConfig = {};
-		parent.caseListConfig = {
-			...caseListConfig([{ field: "case_name", header: "Name" }]),
-			additionalCaseTypes: ["member"],
-		};
+		const doc = editDoc(chainDoc(), (doc) => {
+			const parent = doc.modules[testUuid(HOUSEHOLDS)];
+			parent.caseSearchConfig = {};
+			parent.caseListConfig = {
+				...caseListConfig([{ field: "case_name", header: "Name" }]),
+				additionalCaseTypes: ["member"],
+			};
+		});
 		expect(heldKindExpresses(doc, members)).toBe(true);
-		expect(parent.caseListConfig.additionalCaseTypes).toEqual(["member"]);
+		expect(
+			doc.modules[testUuid(HOUSEHOLDS)].caseListConfig?.additionalCaseTypes,
+		).toEqual(["member"]);
 	});
 
 	it("is blocked by a list that chooses several cases", () => {

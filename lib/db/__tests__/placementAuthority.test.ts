@@ -8,6 +8,7 @@
  * refuses or drops one it admits.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { placementCandidates } from "@/lib/commcare/placement";
 import {
 	holdFixture,
@@ -279,8 +280,10 @@ describe("placementChangeRefusal", () => {
 		});
 
 		it("on an own close", () => {
-			const { doc, formUuid, held } = closeFixture();
-			doc.forms[formUuid].ownClosePlacement = held;
+			const { doc: unheld, formUuid, held } = closeFixture();
+			const doc = editDoc(unheld, (doc) => {
+				doc.forms[formUuid].ownClosePlacement = held;
+			});
 			expect(
 				judge(doc, [hold(ownCloseHold(formUuid, null))], NO_RECORDED_HOLDS),
 			).toEqual({
@@ -318,8 +321,10 @@ describe("placementChangeRefusal", () => {
 		});
 
 		it("on an own close", () => {
-			const { doc, formUuid, held } = closeFixture();
-			doc.forms[formUuid].ownClosePlacement = held;
+			const { doc: unheld, formUuid, held } = closeFixture();
+			const doc = editDoc(unheld, (doc) => {
+				doc.forms[formUuid].ownClosePlacement = held;
+			});
 			// A follow-up form closes no case, so its own close has no place.
 			const toFollowup = {
 				kind: "updateForm",

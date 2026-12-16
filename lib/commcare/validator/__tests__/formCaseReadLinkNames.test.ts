@@ -25,12 +25,14 @@
  * a device; or the gate refusing a read every member's index serves.
  */
 import { findOne } from "domutils";
+import { current } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	addFixtureField,
 	buildDoc,
 	caseListConfig,
+	editDoc,
 } from "@/lib/__tests__/docHelpers";
 import { planPlacements } from "@/lib/commcare/placement";
 import {
@@ -45,12 +47,14 @@ import {
 	advancedSearchInputDef,
 	type BlueprintDoc,
 	blueprintDocSchema,
+	type CaseOperation,
 	calculatedColumn,
 	type FormCaseSelection,
 	implicitFormSelectionId,
 	proseText,
 	replacementFormSelection,
 	type SharedFormSelection,
+	type TargetedCaseOperation,
 	type Uuid,
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
@@ -423,23 +427,24 @@ describe("the index a read of the household walks", () => {
 	});
 
 	it("keeps the saved parent choice after the last writer changes the member's type", () => {
-		const doc = members([[{ identifier: "home" }]], {
-			advanced: true,
-			update: 0,
-		});
-		doc.caseTypes = [
-			...(doc.caseTypes ?? []),
-			{ name: "applicant", properties: [] },
-		];
-		const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.find(
-			(op) => op.action === "update",
+		const doc = editDoc(
+			members([[{ identifier: "home" }]], { advanced: true, update: 0 }),
+			(doc) => {
+				doc.caseTypes = [
+					...(doc.caseTypes ?? []),
+					{ name: "applicant", properties: [] },
+				];
+				const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.find(
+					(op) => op.action === "update",
+				);
+				if (!update) throw new Error("Missing the member update.");
+				update.retype = "applicant";
+				doc.modules[MEMBERS].parentCaseLink = {
+					parentUuid: HOUSEHOLDS,
+					identifier: "home",
+				};
+			},
 		);
-		if (!update) throw new Error("Missing the member update.");
-		update.retype = "applicant";
-		doc.modules[MEMBERS].parentCaseLink = {
-			parentUuid: HOUSEHOLDS,
-			identifier: "home",
-		};
 
 		expect(codes(doc)).toEqual([]);
 		expect(ancestorWalk(doc, "member", "household")).toEqual({
@@ -453,21 +458,30 @@ describe("the index a read of the household walks", () => {
 	});
 
 	it("follows the form's parent choice over an unused menu default", () => {
-		const doc = members(
-			[[{ identifier: "home" }, { identifier: "guardian" }]],
-			{ advanced: true },
+		const linked = editDoc(
+			members([[{ identifier: "home" }, { identifier: "guardian" }]], {
+				advanced: true,
+			}),
+			(doc) => {
+				doc.modules[MEMBERS].parentCaseLink = {
+					parentUuid: HOUSEHOLDS,
+					identifier: "guardian",
+				};
+			},
 		);
-		doc.modules[MEMBERS].parentCaseLink = {
-			parentUuid: HOUSEHOLDS,
-			identifier: "guardian",
-		};
-		const rows = [...formCaseSelections(doc, UNDER_TEST)];
-		const member = rows[1].source;
-		if (member.kind !== "choose" || !member.under)
-			throw new Error("Missing the member's household choice.");
-		expect(member.under.identifier).toBe("guardian");
-		member.under.identifier = "home";
-		doc.forms[UNDER_TEST].caseSelections = rows;
+		const rows = editDoc(
+			[...formCaseSelections(linked, UNDER_TEST)],
+			(rows) => {
+				const member = rows[1].source;
+				if (member.kind !== "choose" || !member.under)
+					throw new Error("Missing the member's household choice.");
+				expect(member.under.identifier).toBe("guardian");
+				member.under.identifier = "home";
+			},
+		);
+		const doc = editDoc(linked, (doc) => {
+			doc.forms[UNDER_TEST].caseSelections = rows;
+		});
 
 		expect(codes(doc)).toEqual([]);
 		const form = expandDoc(doc).modules[1].forms[0];
@@ -498,44 +512,51 @@ describe("the index a read of the household walks", () => {
 	}
 
 	it("shares the catalog within one parent choice scan and refreshes it on the next", () => {
-		const doc = members([[{ identifier: "home" }]], { advanced: true });
-		const rows = [...formCaseSelections(doc, UNDER_TEST)];
-		doc.forms[UNDER_TEST].caseSelections = rows;
-		for (let i = 0; i < 24; i++) {
-			const uuid = U(`shared_member_${i}`);
-			doc.forms[uuid] = {
-				uuid,
-				id: `shared_${i}`,
-				name: `Shared ${i}`,
-				type: "followup",
-				shadowOf: {
-					form: UNDER_TEST,
-					selections: structuredClone(rows.map(replacementFormSelection)),
-				},
-			};
-			doc.formOrder[MEMBERS].push(uuid);
-			doc.fieldOrder[uuid] = [];
-		}
+		const advanced = members([[{ identifier: "home" }]], { advanced: true });
+		const rows = [...formCaseSelections(advanced, UNDER_TEST)];
+		const doc = editDoc(advanced, (doc) => {
+			doc.forms[UNDER_TEST].caseSelections = rows;
+			for (let i = 0; i < 24; i++) {
+				const uuid = U(`shared_member_${i}`);
+				doc.forms[uuid] = {
+					uuid,
+					id: `shared_${i}`,
+					name: `Shared ${i}`,
+					type: "followup",
+					shadowOf: {
+						form: UNDER_TEST,
+						selections: structuredClone(rows.map(replacementFormSelection)),
+					},
+				};
+				doc.formOrder[MEMBERS].push(uuid);
+				doc.fieldOrder[uuid] = [];
+			}
+		});
 		// Count whole inventories without replacing any fields. A fresh
 		// acceptance root cannot retain a catalog across separate reads.
 		let scans = 0;
-		doc.fields = new Proxy(doc.fields, {
-			ownKeys(target) {
-				scans++;
-				return Reflect.ownKeys(target);
-			},
-		});
-		expect(ancestorWalk(doc, "member", "household")).toMatchObject({
+		const counted: BlueprintDoc = {
+			...doc,
+			fields: new Proxy(doc.fields, {
+				ownKeys(target) {
+					scans++;
+					return Reflect.ownKeys(target);
+				},
+			}),
+		};
+		expect(ancestorWalk(counted, "member", "household")).toMatchObject({
 			kind: "one",
 			identifier: "home",
 		});
 		expect(scans).toBeLessThan(12);
-		const last =
-			doc.forms[U("shared_member_23")].shadowOf?.selections[1].source;
-		if (last?.kind !== "choose" || !last.under)
-			throw new Error("Missing the last member choice.");
-		last.under.identifier = "guardian";
-		expect(ancestorWalk(doc, "member", "household")).toMatchObject({
+		const changed = editDoc(doc, (doc) => {
+			const last =
+				doc.forms[U("shared_member_23")].shadowOf?.selections[1].source;
+			if (last?.kind !== "choose" || !last.under)
+				throw new Error("Missing the last member choice.");
+			last.under.identifier = "guardian";
+		});
+		expect(ancestorWalk(changed, "member", "household")).toMatchObject({
 			kind: "several",
 			why: { kind: "different-choices" },
 		});
@@ -569,13 +590,13 @@ describe("the index a read of the household walks", () => {
 			const links = [{ identifier: "home" }];
 			if (written === "home and guardian")
 				links.push({ identifier: "guardian" });
-			const doc = members([links], { advanced: true });
-			doc.modules[MEMBERS].parentCaseLink = {
-				parentUuid: HOUSEHOLDS,
-				identifier: "home",
-			};
-			const rows = [...formCaseSelections(doc, UNDER_TEST)];
-			doc.forms[UNDER_TEST].caseSelections = rows;
+			const linked = editDoc(members([links], { advanced: true }), (doc) => {
+				doc.modules[MEMBERS].parentCaseLink = {
+					parentUuid: HOUSEHOLDS,
+					identifier: "home",
+				};
+			});
+			const rows = [...formCaseSelections(linked, UNDER_TEST)];
 			const selections = structuredClone(rows.map(replacementFormSelection));
 			const member = selections[1].source;
 			if (member.kind !== "choose" || !member.under)
@@ -585,7 +606,10 @@ describe("the index a read of the household walks", () => {
 			selections[1].caseType = caseType;
 			member.module = caseType === "visit" ? VISITS : MEMBERS;
 			member.under.identifier = identifier;
-			shareMemberForm(doc, selections);
+			const doc = editDoc(linked, (doc) => {
+				doc.forms[UNDER_TEST].caseSelections = rows;
+				shareMemberForm(doc, selections);
+			});
 
 			if (identifier === "home") {
 				expect(codes(doc)).toEqual([]);
@@ -601,24 +625,32 @@ describe("the index a read of the household walks", () => {
 	it.each(["parent", "guardian"])(
 		"checks a parent choice of %s when the writer supplies the parent type",
 		(identifier) => {
-			const doc = members([[{ identifier: "parent" }]], { advanced: true });
-			const memberType = doc.caseTypes?.find((type) => type.name === "member");
-			if (!memberType) throw new Error("Missing the member type.");
-			delete memberType.parent_type;
-			const rows = [...formCaseSelections(doc, UNDER_TEST)];
-			doc.forms[UNDER_TEST].caseSelections = rows;
-			shareMemberForm(doc, [
-				replacementFormSelection(rows[0]),
-				{
-					...replacementFormSelection(rows[1]),
-					caseType: "visit",
-					source: {
-						kind: "choose",
-						module: VISITS,
-						under: { selection: rows[0].uuid, identifier },
-					},
+			const parentless = editDoc(
+				members([[{ identifier: "parent" }]], { advanced: true }),
+				(doc) => {
+					const memberType = doc.caseTypes?.find(
+						(type) => type.name === "member",
+					);
+					if (!memberType) throw new Error("Missing the member type.");
+					delete memberType.parent_type;
 				},
-			]);
+			);
+			const rows = [...formCaseSelections(parentless, UNDER_TEST)];
+			const doc = editDoc(parentless, (doc) => {
+				doc.forms[UNDER_TEST].caseSelections = rows;
+				shareMemberForm(doc, [
+					replacementFormSelection(rows[0]),
+					{
+						...replacementFormSelection(rows[1]),
+						caseType: "visit",
+						source: {
+							kind: "choose",
+							module: VISITS,
+							under: { selection: rows[0].uuid, identifier },
+						},
+					},
+				]);
+			});
 			expect(codes(withoutHouseholdRead(doc))).toEqual([]);
 			if (identifier === "guardian") {
 				expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
@@ -632,27 +664,31 @@ describe("the index a read of the household walks", () => {
 	);
 
 	it("keeps home when the shared parent choice is a visit replacing an independent household", () => {
-		const doc = members([[{ identifier: "home" }]], { advanced: true });
-		const [household, member] = formCaseSelections(doc, UNDER_TEST);
-		if (member.source.kind !== "choose" || !member.source.under)
+		const advanced = members([[{ identifier: "home" }]], { advanced: true });
+		const [household, chosenMember] = formCaseSelections(advanced, UNDER_TEST);
+		if (chosenMember.source.kind !== "choose" || !chosenMember.source.under)
 			throw new Error("Missing the member's household choice.");
-		delete member.source.under;
-		doc.forms[UNDER_TEST].caseSelections = [household, member];
-		shareMemberForm(doc, [
-			{
-				...replacementFormSelection(household),
-				caseType: "visit",
-				source: { kind: "choose", module: VISITS },
-			},
-			{
-				...replacementFormSelection(member),
-				source: {
-					kind: "choose",
-					module: MEMBERS,
-					under: { selection: household.uuid, identifier: "guardian" },
+		const member = editDoc(chosenMember, (member) => {
+			if (member.source.kind === "choose") delete member.source.under;
+		});
+		const doc = editDoc(advanced, (doc) => {
+			doc.forms[UNDER_TEST].caseSelections = [household, member];
+			shareMemberForm(doc, [
+				{
+					...replacementFormSelection(household),
+					caseType: "visit",
+					source: { kind: "choose", module: VISITS },
 				},
-			},
-		]);
+				{
+					...replacementFormSelection(member),
+					source: {
+						kind: "choose",
+						module: MEMBERS,
+						under: { selection: household.uuid, identifier: "guardian" },
+					},
+				},
+			]);
+		});
 
 		expect(codes(doc)).toEqual([]);
 		expect(memberForm(doc).relevant).toBe(
@@ -661,8 +697,8 @@ describe("the index a read of the household walks", () => {
 	});
 
 	it("detects a conflicting parent choice when the household replaces an independent visit", () => {
-		const doc = members([[{ identifier: "home" }]], { advanced: true });
-		const [household, member] = formCaseSelections(doc, UNDER_TEST);
+		const advanced = members([[{ identifier: "home" }]], { advanced: true });
+		const [household, member] = formCaseSelections(advanced, UNDER_TEST);
 		const visit: FormCaseSelection = {
 			uuid: U("separate_visit"),
 			name: "Separate visit",
@@ -670,25 +706,27 @@ describe("the index a read of the household walks", () => {
 			caseType: "visit",
 			source: { kind: "choose", module: VISITS },
 		};
-		doc.forms[UNDER_TEST].caseSelections = [visit, household, member];
-		// The shared entry skips the original household choice. Its first
-		// choice supplies the household the visit is selected under.
-		shareMemberForm(doc, [
-			{
-				...replacementFormSelection(visit),
-				caseType: "household",
-				source: { kind: "choose", module: HOUSEHOLDS },
-			},
-			{
-				...replacementFormSelection(member),
-				caseType: "visit",
-				source: {
-					kind: "choose",
-					module: VISITS,
-					under: { selection: visit.uuid, identifier: "guardian" },
+		const doc = editDoc(advanced, (doc) => {
+			doc.forms[UNDER_TEST].caseSelections = [visit, household, member];
+			// The shared entry skips the original household choice. Its first
+			// choice supplies the household the visit is selected under.
+			shareMemberForm(doc, [
+				{
+					...replacementFormSelection(visit),
+					caseType: "household",
+					source: { kind: "choose", module: HOUSEHOLDS },
 				},
-			},
-		]);
+				{
+					...replacementFormSelection(member),
+					caseType: "visit",
+					source: {
+						kind: "choose",
+						module: VISITS,
+						under: { selection: visit.uuid, identifier: "guardian" },
+					},
+				},
+			]);
+		});
 
 		expectParentChoiceConflict(doc);
 	});
@@ -696,72 +734,79 @@ describe("the index a read of the household walks", () => {
 	it.each(["parent", "guardian"])(
 		"checks a district parent choice through a replacement visit by %s",
 		(identifier) => {
-			const doc = members([[{ identifier: "home" }]], { advanced: true });
-			doc.caseTypes = [
-				...(doc.caseTypes ?? []).map((type) =>
-					type.name === "household" || type.name === "visit"
-						? { ...type, parent_type: "district" }
-						: type,
-				),
-				{
-					name: "district",
-					properties: [{ name: "remark", label: proseText("Remark") }],
-				},
-				{ name: "patient", parent_type: "visit", properties: [] },
-			];
-			for (const id of ["district", "patient"]) {
-				const uuid = U(id);
-				doc.modules[uuid] = {
-					uuid,
-					id,
-					name: id,
-					caseType: id,
-					caseListMenuItem: {},
-					caseListConfig: caseListConfig([
-						{ field: "case_name", header: "Name" },
-					]),
-				};
-				doc.moduleOrder.push(uuid);
-				doc.formOrder[uuid] = [];
-			}
-			const note = doc.fields[U("note")];
-			if (note.kind !== "label") throw new Error("Missing the member note.");
-			note.relevant = {
-				kind: "is-blank",
-				left: term({
-					kind: "form-case",
-					caseType: "district",
-					property: "remark",
-				}),
-			};
+			const districts = editDoc(
+				members([[{ identifier: "home" }]], { advanced: true }),
+				(doc) => {
+					doc.caseTypes = [
+						...(doc.caseTypes ?? []).map((type) =>
+							type.name === "household" || type.name === "visit"
+								? { ...type, parent_type: "district" }
+								: type,
+						),
+						{
+							name: "district",
+							properties: [{ name: "remark", label: proseText("Remark") }],
+						},
+						{ name: "patient", parent_type: "visit", properties: [] },
+					];
+					for (const id of ["district", "patient"]) {
+						const uuid = U(id);
+						doc.modules[uuid] = {
+							uuid,
+							id,
+							name: id,
+							caseType: id,
+							caseListMenuItem: {},
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+						};
+						doc.moduleOrder.push(uuid);
+						doc.formOrder[uuid] = [];
+					}
+					const note = doc.fields[U("note")];
+					if (note.kind !== "label")
+						throw new Error("Missing the member note.");
+					note.relevant = {
+						kind: "is-blank",
+						left: term({
+							kind: "form-case",
+							caseType: "district",
+							property: "remark",
+						}),
+					};
 
-			// Both lists narrow by district. The original reaches it through
-			// the member's household, the shared entry through the patient's visit.
-			doc.modules[HOUSEHOLDS].parentCaseModuleUuid = U("district");
-			const rows = [...formCaseSelections(doc, UNDER_TEST)];
-			doc.forms[UNDER_TEST].caseSelections = rows;
+					// Both lists narrow by district. The original reaches it through
+					// the member's household, the shared entry through the patient's visit.
+					doc.modules[HOUSEHOLDS].parentCaseModuleUuid = U("district");
+				},
+			);
+			const rows = [...formCaseSelections(districts, UNDER_TEST)];
 			const [district, household, member] = rows;
-			shareMemberForm(doc, [
-				replacementFormSelection(district),
-				{
-					...replacementFormSelection(household),
-					caseType: "visit",
-					source: {
-						kind: "choose",
-						module: VISITS,
-						under: { selection: district.uuid, identifier },
+			const doc = editDoc(districts, (doc) => {
+				doc.forms[UNDER_TEST].caseSelections = rows;
+				shareMemberForm(doc, [
+					replacementFormSelection(district),
+					{
+						...replacementFormSelection(household),
+						caseType: "visit",
+						source: {
+							kind: "choose",
+							module: VISITS,
+							under: { selection: district.uuid, identifier },
+						},
 					},
-				},
-				{
-					...replacementFormSelection(member),
-					caseType: "patient",
-					source: {
-						kind: "choose",
-						module: U("patient"),
-						under: { selection: household.uuid, identifier: "home" },
+					{
+						...replacementFormSelection(member),
+						caseType: "patient",
+						source: {
+							kind: "choose",
+							module: U("patient"),
+							under: { selection: household.uuid, identifier: "home" },
+						},
 					},
-				},
-			]);
+				]);
+			});
 
 			if (identifier === "parent") {
 				expect(codes(doc)).toEqual([]);
@@ -861,52 +906,68 @@ describe("the case Android keeps on Previous", () => {
 				},
 			],
 		});
-		doc.appSettings.runsOnlyOn = "android";
-		doc.modules[completion].autoSelectSingle = true;
-		// Each form owns a different selection. Only the physical tag can
-		// put the same case before both commands on the Completion menu.
-		for (const uuid of [finish, inspect]) {
-			const other = uuid === inspect && route === "different tag";
-			doc.forms[uuid].caseSelections = [
-				{
-					uuid: testUuid(`${uuid}-visit`),
-					name: "Visit",
-					tag: other ? "other" : "visit",
+		return editDoc(doc, (doc) => {
+			doc.appSettings.runsOnlyOn = "android";
+			doc.modules[completion].autoSelectSingle = true;
+			// Each form owns a different selection. Only the physical tag can
+			// put the same case before both commands on the Completion menu.
+			for (const uuid of [finish, inspect]) {
+				const other = uuid === inspect && route === "different tag";
+				doc.forms[uuid].caseSelections = [
+					{
+						uuid: testUuid(`${uuid}-visit`),
+						name: "Visit",
+						tag: other ? "other" : "visit",
+						caseType: "visit",
+						source: { kind: "choose", module: completion },
+					},
+				];
+			}
+			if (route === "retyped")
+				doc.forms[finish].caseOperations?.push({
+					uuid: OP("review"),
+					id: "review",
+					action: "update",
 					caseType: "visit",
-					source: { kind: "choose", module: completion },
+					target: { kind: "session" },
+					retype: "reviewed",
+				});
+			// The answer supplies the update. The lookup generates no type guard.
+			doc.forms[inspect].caseOperations = [
+				{
+					uuid: OP("inspect"),
+					id: "inspect",
+					action: "own",
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "inspect"],
+					},
+					writes: [{ property: "note", value: read("note") }],
+					links: [
+						{
+							...district,
+							target: { kind: "expression", expr: term(literal("district-1")) },
+							nativeIndex: "lookup",
+						},
+					],
 				},
 			];
-		}
-		if (route === "retyped")
-			doc.forms[finish].caseOperations?.push({
-				uuid: OP("review"),
-				id: "review",
-				action: "update",
-				caseType: "visit",
-				target: { kind: "session" },
-				retype: "reviewed",
-			});
-		// The answer supplies the update. The lookup generates no type guard.
-		doc.forms[inspect].caseOperations = [
-			{
-				uuid: OP("inspect"),
-				id: "inspect",
-				action: "own",
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "inspect"],
-				},
-				writes: [{ property: "note", value: read("note") }],
-				links: [
-					{
-						...district,
-						target: { kind: "expression", expr: term(literal("district-1")) },
-						nativeIndex: "lookup",
-					},
-				],
-			},
-		];
-		return doc;
+		});
+	}
+
+	/** `doc` with `edit` applied to Inspect's own case. */
+	function editInspectOwn(
+		doc: BlueprintDoc,
+		edit: (
+			own: Extract<CaseOperation, { action: "own" }>,
+			doc: BlueprintDoc,
+		) => void,
+	): BlueprintDoc {
+		return editDoc(doc, (doc) => {
+			const own = doc.forms[inspect].caseOperations?.[0];
+			if (own?.action !== "own") throw new Error("Inspect needs its own case.");
+			edit(own, doc);
+		});
 	}
 
 	function expectDateConflict(doc: BlueprintDoc, formUuid: Uuid, id: string) {
@@ -965,8 +1026,9 @@ describe("the case Android keeps on Previous", () => {
 	);
 
 	it("checks the clinic's Date property when Inspect saves only its Text answer", () => {
-		const changed = visits("shared tag", "date");
-		delete changed.forms[inspect].caseOperations?.[0].links;
+		const changed = editDoc(visits("shared tag", "date"), (doc) => {
+			delete doc.forms[inspect].caseOperations?.[0].links;
+		});
 		expectDateConflict(changed, inspect, "inspect");
 	});
 
@@ -974,18 +1036,24 @@ describe("the case Android keeps on Previous", () => {
 		"checks the carried clinic on a %s Advanced load",
 		(mode) => {
 			for (const type of ["date", "text"] as const) {
-				const changed = visits("shared tag", type);
-				const own = changed.forms[inspect].caseOperations?.[0];
+				const unplaced = editInspectOwn(visits("shared tag", type), (own) => {
+					delete own.links;
+					delete own.placement;
+				});
+				const own = unplaced.forms[inspect].caseOperations?.[0];
 				if (own?.action !== "own")
 					throw new Error("Inspect needs its own case.");
-				delete own.links;
-				delete own.placement;
 				const choice = planPlacements(
-					structuredClone(changed),
+					structuredClone(unplaced),
 					inspect,
 				).placements.get(own.uuid)?.placement;
 				expect(choice?.kind).toBe("advanced");
-				if (mode === "held") own.placement = choice;
+				const changed =
+					mode === "held"
+						? editInspectOwn(unplaced, (own) => {
+								own.placement = choice;
+							})
+						: unplaced;
 				if (type === "date") expectDateConflict(changed, inspect, "inspect");
 				else expect(codes(changed)).toEqual([]);
 			}
@@ -996,48 +1064,55 @@ describe("the case Android keeps on Previous", () => {
 		"checks the actual destination on a carried Advanced load (%s)",
 		(mode) => {
 			const file = mode.startsWith("file");
-			const changed = visits(
-				"shared tag",
-				mode === "mixed" || mode === "file on date" ? "date" : "text",
+			const changed = editInspectOwn(
+				visits(
+					"shared tag",
+					mode === "mixed" || mode === "file on date" ? "date" : "text",
+				),
+				(own, doc) => {
+					delete own.links;
+					delete own.placement;
+					if (file) {
+						addFixtureField(doc, inspect, {
+							uuid: U("photo"),
+							id: "photo",
+							kind: "image",
+							label: proseText("Photo"),
+						});
+						own.writes = [
+							{
+								property: "note",
+								value: term({ kind: "capture-link", field: U("photo") }),
+							},
+						];
+					} else {
+						for (const type of doc.caseTypes ?? []) {
+							if (
+								type.name === "visit" ||
+								(type.name === "clinic" && mode !== "missing parent")
+							)
+								type.parent_type = "district";
+							if (type.name === "district")
+								type.properties.push({
+									name: "note",
+									label: proseText("Note"),
+								});
+						}
+						own.writes = [
+							{
+								property: "note",
+								value: read("note"),
+								via: [{ identifier: "parent" }],
+							},
+							...(mode === "mixed"
+								? [{ property: "note", value: read("note") }]
+								: []),
+						];
+					}
+				},
 			);
 			const own = changed.forms[inspect].caseOperations?.[0];
 			if (own?.action !== "own") throw new Error("Missing Inspect");
-			delete own.links;
-			delete own.placement;
-			if (file) {
-				addFixtureField(changed, inspect, {
-					uuid: U("photo"),
-					id: "photo",
-					kind: "image",
-					label: proseText("Photo"),
-				});
-				own.writes = [
-					{
-						property: "note",
-						value: term({ kind: "capture-link", field: U("photo") }),
-					},
-				];
-			} else {
-				for (const type of changed.caseTypes ?? []) {
-					if (
-						type.name === "visit" ||
-						(type.name === "clinic" && mode !== "missing parent")
-					)
-						type.parent_type = "district";
-					if (type.name === "district")
-						type.properties.push({ name: "note", label: proseText("Note") });
-				}
-				own.writes = [
-					{
-						property: "note",
-						value: read("note"),
-						via: [{ identifier: "parent" }],
-					},
-					...(mode === "mixed"
-						? [{ property: "note", value: read("note") }]
-						: []),
-				];
-			}
 			expect(
 				planPlacements(changed, inspect).placements.get(own.uuid)?.placement
 					.kind,
@@ -1051,35 +1126,37 @@ describe("the case Android keeps on Previous", () => {
 	it.each(["a parent survey", "a calculated load before Inspect's visit"])(
 		"reopens Finish's picker when %s breaks the shared prefix",
 		(reason) => {
-			const doc = visits("shared tag", "date");
-			const [start] = doc.moduleOrder;
+			const shared = visits("shared tag", "date");
+			const [start] = shared.moduleOrder;
 			const nested = reason === "a parent survey";
-			if (nested) {
-				// Previous compares Completion's forms with Start's forms too.
-				doc.modules[completion].parentModuleUuid = start;
-				const survey = testUuid("survey");
-				doc.forms[survey] = {
-					uuid: survey,
-					name: "Survey",
-					id: "survey",
-					type: "survey",
-				};
-				doc.formOrder[start].unshift(survey);
-				addFixtureField(doc, survey, {
-					uuid: U("memo"),
-					id: "memo",
-					kind: "text",
-					label: proseText("Memo"),
-				});
-			} else {
-				doc.forms[inspect].caseSelections?.unshift({
-					uuid: testUuid("district-choice"),
-					name: "District",
-					tag: "district",
-					caseType: "district",
-					source: { kind: "expression", value: term(literal("district-1")) },
-				});
-			}
+			const doc = editDoc(shared, (doc) => {
+				if (nested) {
+					// Previous compares Completion's forms with Start's forms too.
+					doc.modules[completion].parentModuleUuid = start;
+					const survey = testUuid("survey");
+					doc.forms[survey] = {
+						uuid: survey,
+						name: "Survey",
+						id: "survey",
+						type: "survey",
+					};
+					doc.formOrder[start].unshift(survey);
+					addFixtureField(doc, survey, {
+						uuid: U("memo"),
+						id: "memo",
+						kind: "text",
+						label: proseText("Memo"),
+					});
+				} else {
+					doc.forms[inspect].caseSelections?.unshift({
+						uuid: testUuid("district-choice"),
+						name: "District",
+						tag: "district",
+						caseType: "district",
+						source: { kind: "expression", value: term(literal("district-1")) },
+					});
+				}
+			});
 			expect(codes(doc)).toEqual([]);
 			const ctx = formLinkProjectionContext(doc);
 			for (const form of [finish, inspect])
@@ -1098,26 +1175,27 @@ describe("the case Android keeps on Previous", () => {
 	);
 
 	function firstMenuVisits(route: "Previous" | "Back", note: "text" | "date") {
-		const doc = visits("home", note);
-		// Begin opens a clinic on Home. Inspect stays inside a separate
-		// visit menu. Both request the same scalar on their Basic lists.
-		const start = doc.modules[doc.moduleOrder[0]];
-		start.caseType = "clinic";
-		start.formsInMenuAbove = true;
-		delete start.caseListConfig?.additionalCaseTypes;
-		delete doc.modules[completion].autoSelectSingle;
-		for (const uuid of [finish, inspect]) delete doc.forms[uuid].caseSelections;
-		if (route === "Previous") {
-			delete doc.forms[begin].formLinks;
-			doc.forms[begin].postSubmit = "previous";
-		} else {
-			// No form returns to Previous. Back out of the linked form
-			// and the clinic selected before its command is still on Home.
-			doc.forms[begin].formLinks = [
-				{ uuid: testUuid("again"), target: { type: "this-form" } },
-			];
-		}
-		return doc;
+		return editDoc(visits("home", note), (doc) => {
+			// Begin opens a clinic on Home. Inspect stays inside a separate
+			// visit menu. Both request the same scalar on their Basic lists.
+			const start = doc.modules[doc.moduleOrder[0]];
+			start.caseType = "clinic";
+			start.formsInMenuAbove = true;
+			delete start.caseListConfig?.additionalCaseTypes;
+			delete doc.modules[completion].autoSelectSingle;
+			for (const uuid of [finish, inspect])
+				delete doc.forms[uuid].caseSelections;
+			if (route === "Previous") {
+				delete doc.forms[begin].formLinks;
+				doc.forms[begin].postSubmit = "previous";
+			} else {
+				// No form returns to Previous. Back out of the linked form
+				// and the clinic selected before its command is still on Home.
+				doc.forms[begin].formLinks = [
+					{ uuid: testUuid("again"), target: { type: "this-form" } },
+				];
+			}
+		});
 	}
 
 	it.each(["Previous", "Back"] as const)(
@@ -1145,8 +1223,9 @@ describe("the case Android keeps on Previous", () => {
 				expect(catalog.edges("clinic", "district")).toEqual([district]);
 			}
 			expectDateConflict(firstMenuVisits(route, "date"), inspect, "inspect");
-			const web = firstMenuVisits(route, "date");
-			web.appSettings.runsOnlyOn = "web-apps";
+			const web = editDoc(firstMenuVisits(route, "date"), (doc) => {
+				doc.appSettings.runsOnlyOn = "web-apps";
+			});
 			expect(codes(web)).toEqual([]);
 			expect(appCaseRelationCatalog(web).edges("clinic", "district")).toEqual(
 				[],
@@ -1157,34 +1236,37 @@ describe("the case Android keeps on Previous", () => {
 	it.each(["first", "second"] as const)(
 		"keeps a conversion on Back from a linked form before submitting it when Begin is %s on Home",
 		(position) => {
-			const doc = firstMenuVisits("Back", "text");
-			if (position === "second") {
-				// The ordinary picker belongs to the first command. A link
-				// can put the converted ID before a different command.
-				const plain = testUuid("plain-clinic");
-				doc.forms[plain] = {
-					uuid: plain,
-					id: "plain_clinic",
-					name: "Check clinic",
-					type: "followup",
-					postSubmit: "app_home",
-					caseOperations: [{ uuid: OP("plain"), id: "clinic", action: "own" }],
-				};
-				doc.formOrder[doc.moduleOrder[0]].unshift(plain);
-				addFixtureField(doc, plain, {
-					uuid: U("memo"),
-					id: "memo",
-					kind: "text",
-					label: proseText("Memo"),
+			let doc = editDoc(firstMenuVisits("Back", "text"), (doc) => {
+				if (position === "second") {
+					// The ordinary picker belongs to the first command. A link
+					// can put the converted ID before a different command.
+					const plain = testUuid("plain-clinic");
+					doc.forms[plain] = {
+						uuid: plain,
+						id: "plain_clinic",
+						name: "Check clinic",
+						type: "followup",
+						postSubmit: "app_home",
+						caseOperations: [
+							{ uuid: OP("plain"), id: "clinic", action: "own" },
+						],
+					};
+					doc.formOrder[doc.moduleOrder[0]].unshift(plain);
+					addFixtureField(doc, plain, {
+						uuid: U("memo"),
+						id: "memo",
+						kind: "text",
+						label: proseText("Memo"),
+					});
+				}
+				doc.forms[begin].caseOperations?.push({
+					uuid: OP("convert"),
+					id: "convert",
+					action: "update",
+					caseType: "clinic",
+					target: { kind: "session" },
+					retype: "reviewed",
 				});
-			}
-			doc.forms[begin].caseOperations?.push({
-				uuid: OP("convert"),
-				id: "convert",
-				action: "update",
-				caseType: "clinic",
-				target: { kind: "session" },
-				retype: "reviewed",
 			});
 			expect(codes(doc)).toEqual([]);
 			const ctx = formLinkProjectionContext(doc);
@@ -1199,16 +1281,20 @@ describe("the case Android keeps on Previous", () => {
 				for (const type of ["visit", "clinic", "reviewed"])
 					expect(catalog.edges(type, "district")).toEqual([district]);
 			}
-			const note = doc.caseTypes
-				?.find((type) => type.name === "reviewed")
-				?.properties.find((property) => property.name === "note");
-			if (!note) throw new Error("Expected the reviewed case's note.");
-			note.data_type = "date";
+			doc = editDoc(doc, (doc) => {
+				const note = doc.caseTypes
+					?.find((type) => type.name === "reviewed")
+					?.properties.find((property) => property.name === "note");
+				if (!note) throw new Error("Expected the reviewed case's note.");
+				note.data_type = "date";
+			});
 			expectDateConflict(doc, inspect, "inspect");
 
 			// Opening the menu afresh cannot give Inspect the converted ID.
-			delete doc.forms[begin].formLinks;
-			doc.forms[begin].postSubmit = "app_home";
+			doc = editDoc(doc, (doc) => {
+				delete doc.forms[begin].formLinks;
+				doc.forms[begin].postSubmit = "app_home";
+			});
 			expect(codes(doc)).toEqual([]);
 			expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual(
 				[],
@@ -1217,24 +1303,27 @@ describe("the case Android keeps on Previous", () => {
 	);
 
 	it("checks a saved type guard on a plain menu with Previous and no form links", () => {
-		const doc = visits("home");
-		delete doc.forms[begin].formLinks;
-		delete doc.modules[doc.moduleOrder[0]].caseListConfig?.additionalCaseTypes;
-		delete doc.modules[completion].autoSelectSingle;
-		for (const uuid of [finish, inspect]) delete doc.forms[uuid].caseSelections;
-		doc.forms[finish].postSubmit = "previous";
-		doc.forms[finish].caseOperations?.push({
-			uuid: OP("review"),
-			id: "review",
-			action: "update",
-			caseType: "visit",
-			target: { kind: "session" },
-			rename: term(literal("Reviewed")),
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "review"],
-				fixedRetypeGuardType: "reviewed",
-			},
+		const doc = editDoc(visits("home"), (doc) => {
+			delete doc.forms[begin].formLinks;
+			delete doc.modules[doc.moduleOrder[0]].caseListConfig
+				?.additionalCaseTypes;
+			delete doc.modules[completion].autoSelectSingle;
+			for (const uuid of [finish, inspect])
+				delete doc.forms[uuid].caseSelections;
+			doc.forms[finish].postSubmit = "previous";
+			doc.forms[finish].caseOperations?.push({
+				uuid: OP("review"),
+				id: "review",
+				action: "update",
+				caseType: "visit",
+				target: { kind: "session" },
+				rename: term(literal("Reviewed")),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "review"],
+					fixedRetypeGuardType: "reviewed",
+				},
+			});
 		});
 		expect(codes(doc)).toEqual([]);
 		expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual([
@@ -1244,29 +1333,30 @@ describe("the case Android keeps on Previous", () => {
 
 	it("checks Finish's first write when Previous can reopen Finish after its own type change", () => {
 		for (const destination of ["app_home", "previous"] as const) {
-			const doc = visits("retyped");
-			const form = doc.forms[finish];
-			form.postSubmit = destination;
-			for (const type of doc.caseTypes ?? [])
-				if (type.name === "visit" || type.name === "reviewed")
-					type.properties.push({
-						name: "outcome",
-						label: proseText("Outcome"),
-						data_type: type.name === "visit" ? "text" : "date",
-					});
-			// The first visit reaches this write before the conversion. Only
-			// returning to Finish with that ID can save it on a reviewed case.
-			form.caseOperations?.splice(1, 0, {
-				uuid: OP("record"),
-				id: "record",
-				action: "update",
-				caseType: "visit",
-				target: { kind: "session" },
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "record"],
-				},
-				writes: [{ property: "outcome", value: read("outcome") }],
+			const doc = editDoc(visits("retyped"), (doc) => {
+				const form = doc.forms[finish];
+				form.postSubmit = destination;
+				for (const type of doc.caseTypes ?? [])
+					if (type.name === "visit" || type.name === "reviewed")
+						type.properties.push({
+							name: "outcome",
+							label: proseText("Outcome"),
+							data_type: type.name === "visit" ? "text" : "date",
+						});
+				// The first visit reaches this write before the conversion. Only
+				// returning to Finish with that ID can save it on a reviewed case.
+				form.caseOperations?.splice(1, 0, {
+					uuid: OP("record"),
+					id: "record",
+					action: "update",
+					caseType: "visit",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record"],
+					},
+					writes: [{ property: "outcome", value: read("outcome") }],
+				});
 			});
 			if (destination === "previous") expectDateConflict(doc, finish, "record");
 			else expect(codes(doc)).toEqual([]);
@@ -1296,59 +1386,74 @@ describe("a saved case ID beside another connection", () => {
 			],
 			{ update: 1 },
 		);
-		// This answer can be omitted independently of the name used on
-		// creation and the ID of the member being updated.
-		addFixtureField(doc, HOUSEHOLD_VISIT, {
-			uuid: answer,
-			id: "home_id",
-			label: proseText("Household"),
-			...(options.choice
-				? {
-						kind: "single_select" as const,
-						...(options.choice === "required" && {
-							required: { kind: "match-all" as const },
-						}),
-						optionsSource: {
-							kind: "cases" as const,
-							caseType: "household",
-							labelProperty: "case_name",
-						},
-					}
-				: { kind: "text" as const }),
+		return editDoc(doc, (doc) => {
+			// This answer can be omitted independently of the name used on
+			// creation and the ID of the member being updated.
+			addFixtureField(doc, HOUSEHOLD_VISIT, {
+				uuid: answer,
+				id: "home_id",
+				label: proseText("Household"),
+				...(options.choice
+					? {
+							kind: "single_select" as const,
+							...(options.choice === "required" && {
+								required: { kind: "match-all" as const },
+							}),
+							optionsSource: {
+								kind: "cases" as const,
+								caseType: "household",
+								labelProperty: "case_name",
+							},
+						}
+					: { kind: "text" as const }),
+			});
+			const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2];
+			const home = update?.links?.[0];
+			if (update?.action !== "update" || !home)
+				throw new Error("Missing the member's household update.");
+			if (options.condition) update.condition = options.condition;
+			update.placement = {
+				kind: "save-to-case",
+				path: options.condition
+					? ["nova_operations", `nova_condition_${update.id}`, update.id]
+					: ["nova_operations", update.id],
+			};
+			home.target = { kind: "expression", expr };
+			if (!options.guarded) home.keepTargetId = true;
 		});
-		const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2];
-		const home = update?.links?.[0];
-		if (update?.action !== "update" || !home)
-			throw new Error("Missing the member's household update.");
-		if (options.condition) update.condition = options.condition;
-		update.placement = {
-			kind: "save-to-case",
-			path: options.condition
-				? ["nova_operations", `nova_condition_${update.id}`, update.id]
-				: ["nova_operations", update.id],
-		};
-		home.target = { kind: "expression", expr };
-		if (!options.guarded) home.keepTargetId = true;
-		return doc;
 	}
 
-	function householdLookups(expr: Expression) {
-		const doc = updateHome(expr, { guarded: true });
-		const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2];
-		const [home, guardian] = update?.links ?? [];
-		if (update?.action !== "update" || !home || !guardian)
-			throw new Error("Missing the member's two household links.");
-		guardian.target = { kind: "expression", expr: structuredClone(expr) };
-		home.nativeIndex = "lookup";
-		update.links = [guardian, home];
-		return { doc, update, home, guardian };
+	type HouseholdLink = NonNullable<CaseOperation["links"]>[number];
+	interface HouseholdLookups {
+		readonly doc: BlueprintDoc;
+		readonly update: TargetedCaseOperation;
+		readonly home: HouseholdLink;
+		readonly guardian: HouseholdLink;
+	}
+
+	/** The update linking both names by `expr`, with `edit` applied to it. */
+	function householdLookups(
+		expr: Expression,
+		edit?: (lookups: HouseholdLookups) => void,
+	): BlueprintDoc {
+		return editDoc(updateHome(expr, { guarded: true }), (doc) => {
+			const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2];
+			const [home, guardian] = update?.links ?? [];
+			if (update?.action !== "update" || !home || !guardian)
+				throw new Error("Missing the member's two household links.");
+			guardian.target = { kind: "expression", expr: structuredClone(expr) };
+			home.nativeIndex = "lookup";
+			update.links = [guardian, home];
+			edit?.({ doc, update, home, guardian });
+		});
 	}
 
 	it.each(["guardian", "home"])(
 		"keeps home when one check covers both household lookups (%s first)",
 		async (first) => {
-			const { doc, update, home, guardian } = householdLookups(optional);
-			if (first === "home") update.links = [home, guardian];
+			const doc = householdLookups(optional, ({ update, home, guardian }) => {
+				if (first === "home") update.links = [home, guardian];
+			});
 			expect(codes(doc)).toEqual([]);
 			expect(memberForm(doc).relevant).toBe(printed("home"));
 
@@ -1368,11 +1473,12 @@ describe("a saved case ID beside another connection", () => {
 
 	it("keeps home when only the later check uses its household ID", () => {
 		const id = concat(term(literal("id-")), optional);
-		const { doc, update, guardian } = householdLookups(id);
-		update.links?.unshift({
-			...guardian,
-			identifier: "contact",
-			target: { kind: "expression", expr: fixed },
+		const doc = householdLookups(id, ({ update, guardian }) => {
+			update.links?.unshift({
+				...guardian,
+				identifier: "contact",
+				target: { kind: "expression", expr: fixed },
+			});
 		});
 		expect(codes(doc)).toEqual([]);
 		expect(memberForm(doc).relevant).toBe(printed("home"));
@@ -1396,30 +1502,32 @@ describe("a saved case ID beside another connection", () => {
 		({ initial, selection, expected }) => {
 			const home = { identifier: "home" };
 			const guardian = { identifier: "guardian" };
-			const doc = members(
+			const linked = members(
 				[
 					initial === "home" ? [home] : [home, guardian],
 					[guardian, { ...home, targetType: "clinic", removes: "lookup" }],
 				],
 				{ update: 1, advanced: selection !== undefined },
 			);
-			if (selection)
-				doc.modules[MEMBERS].parentCaseLink = {
-					parentUuid: HOUSEHOLDS,
-					identifier: selection,
-				};
-			const links = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2].links;
-			if (!links) throw new Error("Missing the member's clinic update.");
-			// Office requires a match for the very ID home looks up. A saved
-			// update always replaces home with a clinic, leaving only guardian
-			// pointing at a household.
-			const clinicId = () => term(literal("clinic-1"));
-			links[1].target = { kind: "expression", expr: clinicId() };
-			links.push({
-				identifier: "office",
-				targetType: "clinic",
-				target: { kind: "expression", expr: clinicId() },
-				relationship: "child",
+			const doc = editDoc(linked, (doc) => {
+				if (selection)
+					doc.modules[MEMBERS].parentCaseLink = {
+						parentUuid: HOUSEHOLDS,
+						identifier: selection,
+					};
+				const links = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2].links;
+				if (!links) throw new Error("Missing the member's clinic update.");
+				// Office requires a match for the very ID home looks up. A saved
+				// update always replaces home with a clinic, leaving only guardian
+				// pointing at a household.
+				const clinicId = () => term(literal("clinic-1"));
+				links[1].target = { kind: "expression", expr: clinicId() };
+				links.push({
+					identifier: "office",
+					targetType: "clinic",
+					target: { kind: "expression", expr: clinicId() },
+					relationship: "child",
+				});
 			});
 			if (!expected) {
 				expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
@@ -1452,7 +1560,7 @@ describe("a saved case ID beside another connection", () => {
 			}),
 		],
 	] as const)("keeps home when both lookups use %s", (_, id) => {
-		const { doc } = householdLookups(id);
+		const doc = householdLookups(id);
 		expect(codes(doc)).toEqual([]);
 		expect(memberForm(doc).relevant).toBe(printed("home"));
 	});
@@ -1471,14 +1579,14 @@ describe("a saved case ID beside another connection", () => {
 			),
 		],
 	] as const)("cannot rely on both lookups testing %s", (_, test) => {
-		const { doc } = householdLookups(ifExpr(test, fixed, selected));
+		const doc = householdLookups(ifExpr(test, fixed, selected));
 		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
 	});
 
 	it.each(["other ID", "other type", "no check", "fresh draw"])(
 		"still counts a possible miss on home with %s",
 		(change) => {
-			const { doc, guardian, home } = householdLookups(
+			const doc = householdLookups(
 				change === "fresh draw"
 					? concat(term(literal("id-")), {
 							kind: "call",
@@ -1486,27 +1594,30 @@ describe("a saved case ID beside another connection", () => {
 							args: [term(literal(1))],
 						})
 					: optional,
+				({ guardian, home }) => {
+					if (change === "other ID")
+						guardian.target = { kind: "expression", expr: fixed };
+					if (change === "other type") home.targetType = "pet";
+					if (change === "no check") guardian.nativeIndex = "lookup";
+				},
 			);
-			if (change === "other ID")
-				guardian.target = { kind: "expression", expr: fixed };
-			if (change === "other type") home.targetType = "pet";
-			if (change === "no check") guardian.nativeIndex = "lookup";
 			expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
 		},
 	);
 
 	it("compares the opening types even when both links say household", () => {
-		const { doc, update } = householdLookups(fixed);
-		update.target = { kind: "expression", expr: term(literal("member-42")) };
-		// The guard checks for a pet at opening. The independent household
-		// lookup misses on that same ID, clearing home on a successful update.
-		doc.forms[HOUSEHOLD_VISIT].caseOperations?.splice(2, 0, {
-			uuid: OP("convert"),
-			id: "convert",
-			action: "update",
-			caseType: "pet",
-			target: { kind: "expression", expr: fixed },
-			retype: "household",
+		const doc = householdLookups(fixed, ({ doc, update }) => {
+			update.target = { kind: "expression", expr: term(literal("member-42")) };
+			// The guard checks for a pet at opening. The independent household
+			// lookup misses on that same ID, clearing home on a successful update.
+			doc.forms[HOUSEHOLD_VISIT].caseOperations?.splice(2, 0, {
+				uuid: OP("convert"),
+				id: "convert",
+				action: "update",
+				caseType: "pet",
+				target: { kind: "expression", expr: fixed },
+				retype: "household",
+			});
 		});
 		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
 	});
@@ -1564,10 +1675,11 @@ describe("a saved case ID beside another connection", () => {
 		]);
 
 		// Without the initial link, neither name has an active writer.
-		const alone = skipped();
-		const create = alone.forms[HOUSEHOLD_VISIT].caseOperations?.[1];
-		if (create?.action !== "create") throw new Error("Missing the member.");
-		delete create.links;
+		const alone = editDoc(skipped(), (doc) => {
+			const create = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[1];
+			if (create?.action !== "create") throw new Error("Missing the member.");
+			delete create.links;
+		});
 		expectAmbiguousRead(alone);
 	});
 
@@ -1592,32 +1704,34 @@ describe("a saved case ID beside another connection", () => {
 			const repeated = source === "a repeated";
 			const other = U("other_id");
 			const tested = term(formField(other));
-			const doc = updateHome(repeated ? tested : optional, {
+			const parent = repeated ? U("entries") : HOUSEHOLD_VISIT;
+			const updated = updateHome(repeated ? tested : optional, {
 				condition: eq(tested, fixed),
 			});
-			const parent = repeated ? U("entries") : HOUSEHOLD_VISIT;
-			if (repeated) {
-				addFixtureField(doc, HOUSEHOLD_VISIT, {
-					uuid: parent,
-					id: "entries",
-					kind: "repeat",
-					repeat_mode: "user_controlled",
-					label: proseText("Entries"),
+			const doc = editDoc(updated, (doc) => {
+				if (repeated) {
+					addFixtureField(doc, HOUSEHOLD_VISIT, {
+						uuid: parent,
+						id: "entries",
+						kind: "repeat",
+						repeat_mode: "user_controlled",
+						label: proseText("Entries"),
+					});
+					const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2];
+					if (
+						update?.action !== "update" ||
+						update.placement?.kind !== "save-to-case"
+					)
+						throw new Error("Missing the saved household update.");
+					update.forEach = { repeat: parent };
+					update.placement.repeat = parent;
+				}
+				addFixtureField(doc, parent, {
+					uuid: other,
+					id: "other_id",
+					kind: "text",
+					label: proseText("Another household"),
 				});
-				const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2];
-				if (
-					update?.action !== "update" ||
-					update.placement?.kind !== "save-to-case"
-				)
-					throw new Error("Missing the saved household update.");
-				update.forEach = { repeat: parent };
-				update.placement.repeat = parent;
-			}
-			addFixtureField(doc, parent, {
-				uuid: other,
-				id: "other_id",
-				kind: "text",
-				label: proseText("Another household"),
 			});
 			expectAmbiguousRead(doc);
 		},
@@ -1647,19 +1761,21 @@ describe("a saved case ID beside another connection", () => {
 	it.each(["plain", "numbers", "android-numbers", "app"] as const)(
 		"checks whether required Android text is trimmed by its widget (%s)",
 		(widget) => {
-			const doc = updateHome(optional);
-			doc.appSettings.runsOnlyOn = "android";
-			const field = doc.fields[answer];
-			if (field.kind !== "text") throw new Error("Missing the text question.");
-			field.required = { kind: "match-all" };
-			if (widget === "app")
-				field.androidApp = {
-					kind: "open-app",
-					action: "org.example.GET_ID",
-					send: [],
-					receive: [],
-				};
-			else if (widget !== "plain") field.keypad = widget;
+			const doc = editDoc(updateHome(optional), (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+				const field = doc.fields[answer];
+				if (field.kind !== "text")
+					throw new Error("Missing the text question.");
+				field.required = { kind: "match-all" };
+				if (widget === "app")
+					field.androidApp = {
+						kind: "open-app",
+						action: "org.example.GET_ID",
+						send: [],
+						receive: [],
+					};
+				else if (widget !== "plain") field.keypad = widget;
+			});
 			expect(codes(doc)).toEqual(
 				widget === "plain" ? [] : ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"],
 			);
@@ -1667,27 +1783,28 @@ describe("a saved case ID beside another connection", () => {
 	);
 
 	function homeFromRestoredCase() {
-		const doc = updateHome(term(prop("household", "case_id")));
-		doc.appSettings.runsOnlyOn = "android";
-		const [own, create, update] =
-			doc.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
-		if (!own || !create?.links || !update?.links)
-			throw new Error("Missing the household visit changes.");
-		// Neither change needs the linked household to be present. The
-		// member and guardian can both be other cases the worker holds.
-		delete own.writes;
-		create.links[0].target = { kind: "expression", expr: fixed };
-		update.links[1].target = { kind: "expression", expr: fixed };
-		return doc;
+		return editDoc(updateHome(term(prop("household", "case_id"))), (doc) => {
+			doc.appSettings.runsOnlyOn = "android";
+			const [own, create, update] =
+				doc.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+			if (!own || !create?.links || !update?.links)
+				throw new Error("Missing the household visit changes.");
+			// Neither change needs the linked household to be present. The
+			// member and guardian can both be other cases the worker holds.
+			delete own.writes;
+			create.links[0].target = { kind: "expression", expr: fixed };
+			update.links[1].target = { kind: "expression", expr: fixed };
+		});
 	}
 
 	it.each(["web-apps", "android"] as const)(
 		"reads a deep-linked case ID from the restored cases on %s",
 		(platform) => {
-			const doc = homeFromRestoredCase();
-			doc.appSettings.runsOnlyOn = platform;
-			const form = doc.forms[HOUSEHOLD_VISIT];
-			form.entryPoint = { uuid: U("visit_link"), id: "visit_link" };
+			const doc = editDoc(homeFromRestoredCase(), (doc) => {
+				doc.appSettings.runsOnlyOn = platform;
+				const form = doc.forms[HOUSEHOLD_VISIT];
+				form.entryPoint = { uuid: U("visit_link"), id: "visit_link" };
+			});
 			expect(codes(doc)).toEqual(
 				platform === "web-apps" ? [] : ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"],
 			);
@@ -1697,25 +1814,26 @@ describe("a saved case ID beside another connection", () => {
 	it.each([false, true])(
 		"checks a deep link on a second entry of the same form (%s)",
 		(linked) => {
-			const doc = homeFromRestoredCase();
-			doc.modules[HOUSEHOLDS].heldKind = "advanced";
+			const advanced = editDoc(homeFromRestoredCase(), (doc) => {
+				doc.modules[HOUSEHOLDS].heldKind = "advanced";
+			});
 			const entry = U("another_visit");
-			doc.forms[entry] = {
-				uuid: entry,
-				name: "Another visit",
-				id: "another_visit",
-				type: "followup",
-				shadowOf: {
-					form: HOUSEHOLD_VISIT,
-					selections: formCaseSelections(doc, HOUSEHOLD_VISIT).map(
-						replacementFormSelection,
-					),
-				},
-			};
-			if (linked)
-				doc.forms[entry].entryPoint = { uuid: U("visit_link"), id: "visit" };
-			doc.formOrder[HOUSEHOLDS].push(entry);
-			doc.fieldOrder[entry] = [];
+			const selections = formCaseSelections(advanced, HOUSEHOLD_VISIT).map(
+				replacementFormSelection,
+			);
+			const doc = editDoc(advanced, (doc) => {
+				doc.forms[entry] = {
+					uuid: entry,
+					name: "Another visit",
+					id: "another_visit",
+					type: "followup",
+					shadowOf: { form: HOUSEHOLD_VISIT, selections },
+				};
+				if (linked)
+					doc.forms[entry].entryPoint = { uuid: U("visit_link"), id: "visit" };
+				doc.formOrder[HOUSEHOLDS].push(entry);
+				doc.fieldOrder[entry] = [];
+			});
 			expect(codes(doc)).toEqual(
 				linked ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
 			);
@@ -1729,36 +1847,37 @@ describe("a saved case ID beside another connection", () => {
 	] as const)(
 		"checks the menu link's household selection (parent %s, shared tag %s)",
 		(parent, sameTag, selections) => {
-			const doc = homeFromRestoredCase();
-			// A shared first choice alone does not bind the household.
-			doc.modules[HOUSEHOLDS] = {
-				...doc.modules[HOUSEHOLDS],
-				heldKind: "advanced",
-				...(parent && { parentCaseModuleUuid: VISITS }),
-				entryPoint: { uuid: U("households_link"), id: "households" },
-			};
 			const other = U("other_visit");
-			doc.forms[other] = {
-				uuid: other,
-				name: "Other visit",
-				id: "other_visit",
-				type: "followup",
-				caseOperations: [
-					{ uuid: OP("other_household"), id: "household", action: "own" },
-				],
-			};
-			doc.formOrder[HOUSEHOLDS].push(other);
-			addFixtureField(doc, other, {
-				uuid: U("memo"),
-				id: "memo",
-				kind: "text",
-				label: proseText("Memo"),
-			});
-			for (const form of [HOUSEHOLD_VISIT, other])
-				doc.forms[form].heldSelectionTags = {
-					[implicitFormSelectionId(form, HOUSEHOLDS)]:
-						form === other && !sameTag ? "other_household" : "household",
+			const doc = editDoc(homeFromRestoredCase(), (doc) => {
+				// A shared first choice alone does not bind the household.
+				doc.modules[HOUSEHOLDS] = {
+					...doc.modules[HOUSEHOLDS],
+					heldKind: "advanced",
+					...(parent && { parentCaseModuleUuid: VISITS }),
+					entryPoint: { uuid: U("households_link"), id: "households" },
 				};
+				doc.forms[other] = {
+					uuid: other,
+					name: "Other visit",
+					id: "other_visit",
+					type: "followup",
+					caseOperations: [
+						{ uuid: OP("other_household"), id: "household", action: "own" },
+					],
+				};
+				doc.formOrder[HOUSEHOLDS].push(other);
+				addFixtureField(doc, other, {
+					uuid: U("memo"),
+					id: "memo",
+					kind: "text",
+					label: proseText("Memo"),
+				});
+				for (const form of [HOUSEHOLD_VISIT, other])
+					doc.forms[form].heldSelectionTags = {
+						[implicitFormSelectionId(form, HOUSEHOLDS)]:
+							form === other && !sameTag ? "other_household" : "household",
+					};
+			});
 			const link = projectEntryPoint(doc, {
 				kind: "module",
 				moduleUuid: HOUSEHOLDS,
@@ -1783,7 +1902,7 @@ describe("a saved case ID beside another connection", () => {
 				targetType: "pet",
 				relationship: "child",
 			} as const;
-			const { doc } = advancedFixture({
+			const fixture = advancedFixture({
 				formType: "followup",
 				menu: "members",
 				heldKind: false,
@@ -1815,8 +1934,10 @@ describe("a saved case ID beside another connection", () => {
 				],
 			});
 			// Both menus use the same household. There is no second choice.
-			delete doc.modules[MEMBERS].parentCaseModuleUuid;
-			doc.modules[MEMBERS].caseType = "household";
+			const doc = editDoc(fixture.doc, (doc) => {
+				delete doc.modules[MEMBERS].parentCaseModuleUuid;
+				doc.modules[MEMBERS].caseType = "household";
+			});
 			blueprintDocSchema.parse(toPersistableDoc(doc));
 			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 			const target = findOne(
@@ -1844,28 +1965,29 @@ describe("a saved case ID beside another connection", () => {
 	it.each(["household", "visit"] as const)(
 		"checks which case a nested menu link takes from its containing menu (%s)",
 		(caseType) => {
-			const doc = homeFromRestoredCase();
-			doc.modules[VISITS].caseType = caseType;
-			doc.modules[HOUSEHOLDS].parentModuleUuid = VISITS;
-			doc.moduleOrder = [VISITS, HOUSEHOLDS, MEMBERS];
-			doc.modules[HOUSEHOLDS].entryPoint = {
-				uuid: U("households_link"),
-				id: "households",
-			};
-			// The survey keeps the nested menu from requiring any case itself.
-			const survey = U("survey");
-			doc.forms[survey] = {
-				uuid: survey,
-				name: "Survey",
-				id: "survey",
-				type: "survey",
-			};
-			doc.formOrder[HOUSEHOLDS].push(survey);
-			addFixtureField(doc, survey, {
-				uuid: U("memo"),
-				id: "memo",
-				kind: "text",
-				label: proseText("Memo"),
+			const doc = editDoc(homeFromRestoredCase(), (doc) => {
+				doc.modules[VISITS].caseType = caseType;
+				doc.modules[HOUSEHOLDS].parentModuleUuid = VISITS;
+				doc.moduleOrder = [VISITS, HOUSEHOLDS, MEMBERS];
+				doc.modules[HOUSEHOLDS].entryPoint = {
+					uuid: U("households_link"),
+					id: "households",
+				};
+				// The survey keeps the nested menu from requiring any case itself.
+				const survey = U("survey");
+				doc.forms[survey] = {
+					uuid: survey,
+					name: "Survey",
+					id: "survey",
+					type: "survey",
+				};
+				doc.formOrder[HOUSEHOLDS].push(survey);
+				addFixtureField(doc, survey, {
+					uuid: U("memo"),
+					id: "memo",
+					kind: "text",
+					label: proseText("Memo"),
+				});
 			});
 			const { requiredSelections } = projectEntryPoint(doc, {
 				kind: "module",
@@ -1893,28 +2015,31 @@ describe("a saved case ID beside another connection", () => {
 	it.each([false, true])(
 		"counts a listed form link only while its menu link is active (%s)",
 		(active) => {
-			const doc = homeFromRestoredCase();
 			const route = U("clinic");
-			doc.modules[route] = {
-				uuid: route,
-				id: "clinic",
-				name: "Clinic",
-				caseListConfig: caseListConfig([
-					{ field: "case_name", header: "Household" },
-				]),
-				...(active && { entryPoint: { uuid: U("clinic_link"), id: "clinic" } }),
-				formsFromMenu: {
-					menuUuid: HOUSEHOLDS,
-					entryPoints: [
-						{
-							formUuid: HOUSEHOLD_VISIT,
-							entryPoint: { uuid: U("clinic_visit"), id: "clinic_visit" },
-						},
-					],
-				},
-			};
-			doc.moduleOrder.push(route);
-			doc.formOrder[route] = [];
+			const doc = editDoc(homeFromRestoredCase(), (doc) => {
+				doc.modules[route] = {
+					uuid: route,
+					id: "clinic",
+					name: "Clinic",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Household" },
+					]),
+					...(active && {
+						entryPoint: { uuid: U("clinic_link"), id: "clinic" },
+					}),
+					formsFromMenu: {
+						menuUuid: HOUSEHOLDS,
+						entryPoints: [
+							{
+								formUuid: HOUSEHOLD_VISIT,
+								entryPoint: { uuid: U("clinic_visit"), id: "clinic_visit" },
+							},
+						],
+					},
+				};
+				doc.moduleOrder.push(route);
+				doc.formOrder[route] = [];
+			});
 			expect(codes(doc)).toEqual(
 				active ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
 			);
@@ -1922,10 +2047,11 @@ describe("a saved case ID beside another connection", () => {
 	);
 
 	it("can still read through guardian when every member carries it", () => {
-		const doc = updateHome(optional);
-		const create = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[1];
-		if (!create?.links) throw new Error("Missing the member's first link.");
-		create.links.push({ ...create.links[0], identifier: "guardian" });
+		const doc = editDoc(updateHome(optional), (doc) => {
+			const create = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[1];
+			if (!create?.links) throw new Error("Missing the member's first link.");
+			create.links.push({ ...create.links[0], identifier: "guardian" });
+		});
 		expect(codes(doc)).toEqual([]);
 		expect(memberForm(doc).relevant).toBe(printed("guardian"));
 	});
@@ -1992,89 +2118,97 @@ describe("a read no one name walks for every member", () => {
 	it.each(["the same form", "another form"] as const)(
 		"counts a member converted from a photo with no home link in %s",
 		(where) => {
-			const changed = members(
-				[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
-				{ update: 2 },
-			);
-			changed.caseTypes = [
-				...(changed.caseTypes ?? []),
-				{ name: "photo", properties: [] },
-			];
-			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
-			const [, first, second, guardian] = operations;
-			if (
-				first?.action !== "create" ||
-				!first.links ||
-				second?.action !== "create" ||
-				guardian?.action !== "update"
-			)
-				throw new Error("Expected two creates and a guardian update.");
-			// Existing members can acquire either connection. Neither update
-			// guarantees a home for the member born without one.
-			operations.push({
-				...guardian,
-				uuid: OP("connect_home"),
-				id: "connect_home",
-				target: {
-					kind: "expression" as const,
-					expr: term(literal("existing-member")),
+			const changed = editDoc(
+				members([[{ identifier: "home" }], [], [{ identifier: "guardian" }]], {
+					update: 2,
+				}),
+				(changed) => {
+					changed.caseTypes = [
+						...(changed.caseTypes ?? []),
+						{ name: "photo", properties: [] },
+					];
+					const operations =
+						changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+					const [, first, second, guardian] = operations;
+					if (
+						first?.action !== "create" ||
+						!first.links ||
+						second?.action !== "create" ||
+						guardian?.action !== "update"
+					)
+						throw new Error("Expected two creates and a guardian update.");
+					// Existing members can acquire either connection. Neither update
+					// guarantees a home for the member born without one.
+					operations.push({
+						...guardian,
+						uuid: OP("connect_home"),
+						id: "connect_home",
+						target: {
+							kind: "expression" as const,
+							expr: term(literal("existing-member")),
+						},
+						links: current(first.links),
+					});
+					for (const create of [first, second]) {
+						create.caseType = "photo";
+						create.placement = {
+							kind: "save-to-case",
+							path: ["nova_operations", create.id],
+						};
+						const id = `convert_${create.id}`;
+						const convert: typeof guardian = {
+							uuid: OP(id),
+							id,
+							action: "update",
+							caseType: "photo",
+							target: { kind: "op", opUuid: create.uuid },
+							retype: "member",
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", id],
+							},
+						};
+						if (create === first || where === "the same form") {
+							operations.push(convert);
+							continue;
+						}
+						operations.splice(operations.indexOf(create), 1);
+						const other = U("other_visit");
+						changed.formOrder[HOUSEHOLDS].push(other);
+						changed.forms[other] = {
+							uuid: other,
+							name: "Other visit",
+							id: "other_visit",
+							type: "followup",
+							caseOperations: [
+								{ uuid: OP("other_household"), id: "household", action: "own" },
+								create,
+								convert,
+							],
+						};
+						addFixtureField(changed, other, {
+							uuid: U("other_name"),
+							id: "other_name",
+							kind: "text",
+							label: proseText("Name"),
+						});
+						create.name = read("other_name");
+					}
 				},
-				links: structuredClone(first.links),
-			});
-			for (const create of [first, second]) {
-				create.caseType = "photo";
-				create.placement = {
-					kind: "save-to-case",
-					path: ["nova_operations", create.id],
-				};
-				const id = `convert_${create.id}`;
-				const convert: typeof guardian = {
-					uuid: OP(id),
-					id,
-					action: "update",
-					caseType: "photo",
-					target: { kind: "op", opUuid: create.uuid },
-					retype: "member",
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", id],
-					},
-				};
-				if (create === first || where === "the same form") {
-					operations.push(convert);
-					continue;
-				}
-				operations.splice(operations.indexOf(create), 1);
-				const other = U("other_visit");
-				changed.formOrder[HOUSEHOLDS].push(other);
-				changed.forms[other] = {
-					uuid: other,
-					name: "Other visit",
-					id: "other_visit",
-					type: "followup",
-					caseOperations: [
-						{ uuid: OP("other_household"), id: "household", action: "own" },
-						create,
-						convert,
-					],
-				};
-				addFixtureField(changed, other, {
-					uuid: U("other_name"),
-					id: "other_name",
-					kind: "text",
-					label: proseText("Name"),
-				});
-				create.name = read("other_name");
-			}
-
-			const both = structuredClone(changed);
+			);
+			// The first photo keeps its home link; give the second the same one.
+			const firstLinks = changed.forms[HOUSEHOLD_VISIT].caseOperations?.find(
+				(op) => op.uuid === OP("member0"),
+			)?.links;
 			const other =
 				where === "the same form" ? HOUSEHOLD_VISIT : U("other_visit");
-			const linked = both.forms[other].caseOperations?.find(
-				(op) => op.uuid === second.uuid,
-			);
-			if (!linked) throw new Error("Expected the second photo.");
-			linked.links = structuredClone(first.links);
+			const both = editDoc(changed, (both) => {
+				const linked = both.forms[other].caseOperations?.find(
+					(op) => op.uuid === OP("member1"),
+				);
+				if (!linked) throw new Error("Expected the second photo.");
+				linked.links = structuredClone(firstLinks);
+			});
 
 			const createdTypes = (app: BlueprintDoc) =>
 				app.formOrder[HOUSEHOLDS].flatMap((form) =>
@@ -2162,14 +2296,6 @@ describe("a read no one name walks for every member", () => {
 	] as const)(
 		"checks a home lookup on the selected case after a type change (%s)",
 		async (change) => {
-			const changed = members(
-				[[{ identifier: "home" }], [{ identifier: "guardian" }]],
-				{ update: 1 },
-			);
-			const operations = changed.forms[UNDER_TEST].caseOperations ?? [];
-			const [own] = operations;
-			if (own?.action !== "own") throw new Error("Missing the member load.");
-			delete own.writes;
 			const untyped = change === "untyped alias";
 			const possible = change === "possible alias";
 			const alias = change === "alias" || untyped || possible;
@@ -2186,56 +2312,71 @@ describe("a read no one name walks for every member", () => {
 				targetType: "household",
 				relationship: "extension",
 			} as const;
-			operations.push(
-				{
-					uuid: OP("convert"),
-					id: "convert",
-					action: "update",
-					caseType: untyped ? "" : "member",
-					target: alias
-						? {
-								kind: "expression",
-								expr: term(
-									possible ? literal("member-1") : prop("member", "case_id"),
-								),
-							}
-						: { kind: "session" },
-					retype: "visit",
-					...(change === "conditional" && {
-						retypeCondition: neq(formField(U("name")), literal("stay")),
-					}),
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "convert"],
-						...(untyped && {
-							keepTargetId: true,
-							editorCaseType: "commcare-user",
-							noRetypeKeyGuard: true,
-						}),
-					},
-				},
-				{
-					uuid: OP("connect"),
-					id: "connect",
-					action: "update",
-					caseType: alias ? "member" : "visit",
-					target: { kind: "session" },
-					links: [
+			const changed = editDoc(
+				members([[{ identifier: "home" }], [{ identifier: "guardian" }]], {
+					update: 1,
+				}),
+				(changed) => {
+					const operations = changed.forms[UNDER_TEST].caseOperations ?? [];
+					const [own] = operations;
+					if (own?.action !== "own")
+						throw new Error("Missing the member load.");
+					delete own.writes;
+					operations.push(
 						{
-							...home,
-							target: {
-								kind: "expression",
-								expr: term(literal("absent-case")),
+							uuid: OP("convert"),
+							id: "convert",
+							action: "update",
+							caseType: untyped ? "" : "member",
+							target: alias
+								? {
+										kind: "expression",
+										expr: term(
+											possible
+												? literal("member-1")
+												: prop("member", "case_id"),
+										),
+									}
+								: { kind: "session" },
+							retype: "visit",
+							...(change === "conditional" && {
+								retypeCondition: neq(formField(U("name")), literal("stay")),
+							}),
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "convert"],
+								...(untyped && {
+									keepTargetId: true,
+									editorCaseType: "commcare-user",
+									noRetypeKeyGuard: true,
+								}),
 							},
-							nativeIndex: "lookup",
 						},
-					],
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "connect"],
-					},
+						{
+							uuid: OP("connect"),
+							id: "connect",
+							action: "update",
+							caseType: alias ? "member" : "visit",
+							target: { kind: "session" },
+							links: [
+								{
+									...home,
+									target: {
+										kind: "expression",
+										expr: term(literal("absent-case")),
+									},
+									nativeIndex: "lookup",
+								},
+							],
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "connect"],
+							},
+						},
+					);
 				},
 			);
+			const operations = changed.forms[UNDER_TEST].caseOperations ?? [];
 			const order = analyzeCaseOperationTargetOrder(
 				changed,
 				UNDER_TEST,
@@ -2297,54 +2438,58 @@ describe("a read no one name walks for every member", () => {
 			// with just guardian, by adding guardian or by removing home.
 			const home = { identifier: "home" };
 			const guardian = { identifier: "guardian" };
-			const changed = members(
-				[
-					[home],
-					source === "guard" ? [home, guardian] : [],
-					source === "guard" ? [{ ...home, removes: true }] : [guardian],
-				],
-				{ update: 2 },
+			const changed = editDoc(
+				members(
+					[
+						[home],
+						source === "guard" ? [home, guardian] : [],
+						source === "guard" ? [{ ...home, removes: true }] : [guardian],
+					],
+					{ update: 2 },
+				),
+				(changed) => {
+					const operations =
+						changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+					const [, , create, update] = operations;
+					if (create?.action !== "create" || update?.action !== "update")
+						throw new Error("Missing the new case and its later update.");
+					const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
+					const type = ifExpr(
+						eq(answer, literal("join")),
+						term(literal("member")),
+						term(literal("visit")),
+					);
+					create.placement = {
+						kind: "save-to-case",
+						path: ["nova_operations", create.id],
+					};
+					if (source === "create") {
+						create.caseType = "";
+						create.typeExpression = type;
+					} else if (source === "guard") {
+						create.caseType = "visit";
+						create.guardTypeExpressions = [{ guard: "text", value: type }];
+					} else {
+						operations.splice(3, 0, {
+							uuid: OP("convert"),
+							id: "convert",
+							action: "update",
+							caseType: "member",
+							target: { kind: "op", opUuid: create.uuid },
+							retype: "visit",
+							...(source === "conditional update" && {
+								condition: neq(answer, literal("join")),
+							}),
+						});
+					}
+					update.caseType = "visit";
+					update.target = { kind: "op", opUuid: create.uuid };
+					update.placement = {
+						kind: "save-to-case",
+						path: ["nova_operations", update.id],
+					};
+				},
 			);
-			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
-			const [, , create, update] = operations;
-			if (create?.action !== "create" || update?.action !== "update")
-				throw new Error("Missing the new case and its later update.");
-			const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
-			const type = ifExpr(
-				eq(answer, literal("join")),
-				term(literal("member")),
-				term(literal("visit")),
-			);
-			create.placement = {
-				kind: "save-to-case",
-				path: ["nova_operations", create.id],
-			};
-			if (source === "create") {
-				create.caseType = "";
-				create.typeExpression = type;
-			} else if (source === "guard") {
-				create.caseType = "visit";
-				create.guardTypeExpressions = [{ guard: "text", value: type }];
-			} else {
-				operations.splice(3, 0, {
-					uuid: OP("convert"),
-					id: "convert",
-					action: "update",
-					caseType: "member",
-					target: { kind: "op", opUuid: create.uuid },
-					retype: "visit",
-					...(source === "conditional update" && {
-						condition: neq(answer, literal("join")),
-					}),
-				});
-			}
-			update.caseType = "visit";
-			update.target = { kind: "op", opUuid: create.uuid };
-			update.placement = {
-				kind: "save-to-case",
-				path: ["nova_operations", update.id],
-			};
-
 			const catalog = appCaseRelationCatalog(changed);
 			if (source === "fixed update") {
 				expect(codes(changed)).toEqual([]);
@@ -2371,53 +2516,56 @@ describe("a read no one name walks for every member", () => {
 	it.each(["after", "inside"] as const)(
 		"checks a later link change %s the group that turns a member into a visit",
 		(position) => {
-			const changed = members(
-				[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
-				{ update: 2 },
+			const changed = editDoc(
+				members([[{ identifier: "home" }], [], [{ identifier: "guardian" }]], {
+					update: 2,
+				}),
+				(changed) => {
+					const operations =
+						changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+					const [, , create, update] = operations;
+					if (create?.action !== "create" || update?.action !== "update")
+						throw new Error("Missing the new case and its later update.");
+					create.placement = {
+						kind: "save-to-case",
+						path: ["nova_operations", create.id],
+					};
+					const target = { kind: "op", opUuid: create.uuid } as const;
+					operations.splice(3, 0, {
+						uuid: OP("convert"),
+						id: "convert",
+						action: "update",
+						caseType: "member",
+						target,
+						retype: "visit",
+					});
+					update.target = target;
+					update.caseType = "visit";
+					const group = U("visits_only");
+					addFixtureField(changed, HOUSEHOLD_VISIT, {
+						kind: "group",
+						uuid: group,
+						id: "visits_only",
+						relevant: neq(
+							formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]),
+							literal("join"),
+						),
+					});
+					addFixtureField(changed, group, {
+						kind: "case_change",
+						uuid: U("convert"),
+						id: "convert",
+						operationUuid: OP("convert"),
+					});
+					const parent = position === "inside" ? group : HOUSEHOLD_VISIT;
+					addFixtureField(changed, parent, {
+						kind: "case_change",
+						uuid: U(update.id),
+						id: update.id,
+						operationUuid: update.uuid,
+					});
+				},
 			);
-			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
-			const [, , create, update] = operations;
-			if (create?.action !== "create" || update?.action !== "update")
-				throw new Error("Missing the new case and its later update.");
-			create.placement = {
-				kind: "save-to-case",
-				path: ["nova_operations", create.id],
-			};
-			const target = { kind: "op", opUuid: create.uuid } as const;
-			operations.splice(3, 0, {
-				uuid: OP("convert"),
-				id: "convert",
-				action: "update",
-				caseType: "member",
-				target,
-				retype: "visit",
-			});
-			update.target = target;
-			update.caseType = "visit";
-			const group = U("visits_only");
-			addFixtureField(changed, HOUSEHOLD_VISIT, {
-				kind: "group",
-				uuid: group,
-				id: "visits_only",
-				relevant: neq(
-					formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]),
-					literal("join"),
-				),
-			});
-			addFixtureField(changed, group, {
-				kind: "case_change",
-				uuid: U("convert"),
-				id: "convert",
-				operationUuid: OP("convert"),
-			});
-			const parent = position === "inside" ? group : HOUSEHOLD_VISIT;
-			addFixtureField(changed, parent, {
-				kind: "case_change",
-				uuid: U(update.id),
-				id: update.id,
-				operationUuid: update.uuid,
-			});
-
 			// Only an update outside the group can put guardian on a member.
 			const edges = appCaseRelationCatalog(changed).edges("member", "guardian");
 			if (position === "inside") {
@@ -2434,55 +2582,59 @@ describe("a read no one name walks for every member", () => {
 	it.each([false, true])(
 		"checks a later link change across groups that share a condition (repeated %s)",
 		(repeated) => {
-			const changed = members(
-				[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
-				{ update: 2 },
+			const changed = editDoc(
+				members([[{ identifier: "home" }], [], [{ identifier: "guardian" }]], {
+					update: 2,
+				}),
+				(changed) => {
+					const operations =
+						changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+					const [, , create, update] = operations;
+					if (create?.action !== "create" || update?.action !== "update")
+						throw new Error("Missing the new case and its later update.");
+					const parent = repeated ? U("entries") : HOUSEHOLD_VISIT;
+					if (repeated)
+						addFixtureField(changed, HOUSEHOLD_VISIT, {
+							uuid: parent,
+							id: "entries",
+							kind: "repeat",
+							repeat_mode: "user_controlled",
+							label: proseText("Entries"),
+						});
+					const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
+					for (const id of ["visits", "connections"])
+						addFixtureField(changed, parent, {
+							uuid: U(id),
+							id,
+							kind: "group",
+							relevant: neq(answer, literal("join")),
+						});
+					// The case first exists inside visits. Whenever connections runs,
+					// it uses the ID from that same row, already converted to a visit.
+					const target = { kind: "op", opUuid: create.uuid } as const;
+					operations.splice(3, 0, {
+						uuid: OP("convert"),
+						id: "convert",
+						action: "update",
+						caseType: "member",
+						target,
+						retype: "visit",
+					});
+					update.target = target;
+					update.caseType = "visit";
+					for (const operation of operations.slice(2)) {
+						if (repeated && operation.action !== "own")
+							operation.forEach = { repeat: parent };
+						const group = operation === update ? U("connections") : U("visits");
+						addFixtureField(changed, group, {
+							kind: "case_change",
+							uuid: U(operation.id),
+							id: operation.id,
+							operationUuid: operation.uuid,
+						});
+					}
+				},
 			);
-			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
-			const [, , create, update] = operations;
-			if (create?.action !== "create" || update?.action !== "update")
-				throw new Error("Missing the new case and its later update.");
-			const parent = repeated ? U("entries") : HOUSEHOLD_VISIT;
-			if (repeated)
-				addFixtureField(changed, HOUSEHOLD_VISIT, {
-					uuid: parent,
-					id: "entries",
-					kind: "repeat",
-					repeat_mode: "user_controlled",
-					label: proseText("Entries"),
-				});
-			const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
-			for (const id of ["visits", "connections"])
-				addFixtureField(changed, parent, {
-					uuid: U(id),
-					id,
-					kind: "group",
-					relevant: neq(answer, literal("join")),
-				});
-			// The case first exists inside visits. Whenever connections runs,
-			// it uses the ID from that same row, already converted to a visit.
-			const target = { kind: "op", opUuid: create.uuid } as const;
-			operations.splice(3, 0, {
-				uuid: OP("convert"),
-				id: "convert",
-				action: "update",
-				caseType: "member",
-				target,
-				retype: "visit",
-			});
-			update.target = target;
-			update.caseType = "visit";
-			for (const operation of operations.slice(2)) {
-				if (repeated && operation.action !== "own")
-					operation.forEach = { repeat: parent };
-				const group = operation === update ? U("connections") : U("visits");
-				addFixtureField(changed, group, {
-					kind: "case_change",
-					uuid: U(operation.id),
-					id: operation.id,
-					operationUuid: operation.uuid,
-				});
-			}
 			expect(codes(changed)).toEqual([]);
 			expect(memberForm(changed).relevant).toBe(printed("home"));
 			const catalog = appCaseRelationCatalog(changed);
@@ -2504,145 +2656,152 @@ describe("a read no one name walks for every member", () => {
 	] as const)(
 		"checks a later link change when only the conversion needs a conditional pet (%s)",
 		async (change) => {
-			const changed = members(
-				[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
-				{ update: 2 },
-			);
-			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
-			const [own, , create, update] = operations;
-			const guardian = update?.links?.[0];
-			if (
-				own?.action !== "own" ||
-				create?.action !== "create" ||
-				update?.action !== "update" ||
-				!guardian
-			)
-				throw new Error("Missing the new member and its later connection.");
-			create.placement = {
-				kind: "save-to-case",
-				path: ["nova_operations", create.id],
-			};
-			const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
-			const target = { kind: "op", opUuid: create.uuid } as const;
-			const session =
-				change === "session retype" || change === "disabled session retype";
-			if (session) {
-				delete own.writes;
-				guardian.keepTargetId = true;
-			}
-			operations.splice(
-				3,
-				0,
-				session
-					? {
-							uuid: OP("pet"),
-							id: "pet",
-							action: "update",
-							caseType: "household",
-							target: { kind: "session" },
-							retype: "pet",
-							condition: neq(answer, literal("join")),
-							placement: {
-								kind: "save-to-case",
-								path: ["nova_operations", "if_pet", "pet"],
-							},
-						}
-					: {
-							uuid: OP("pet"),
-							id: "pet",
-							action: "create",
-							caseType: "pet",
-							target: { kind: "new" },
-							name: term(answer),
-							condition: neq(answer, literal("join")),
-							placement: {
-								kind: "save-to-case",
-								path: ["nova_operations", "pet"],
-							},
-						},
-				{
-					uuid: OP("convert"),
-					id: "convert",
-					action: "update",
-					caseType: "member",
-					target,
-					retype: "visit",
-					links: [
-						{
-							identifier: "patient",
-							relationship: "child",
-							targetType: "pet",
-							target: session
-								? { kind: "session" }
-								: { kind: "op", opUuid: OP("pet") },
-						},
-					],
-				},
-			);
-			if (change === "disabled session retype") {
-				operations.splice(4, 0, {
-					uuid: OP("never"),
-					id: "never",
-					action: "update",
-					caseType: "pet",
-					target: { kind: "session" },
-					retype: "household",
-					retypeCondition: { kind: "match-none" },
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "never"],
-						noRetypeKeyGuard: true,
-					},
-				});
-			}
-			if (change === "earlier empty update") {
-				operations.splice(5, 0, {
-					uuid: OP("touch"),
-					id: "touch",
-					action: "update",
-					caseType: "visit",
-					target,
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "touch"],
-					},
-				});
-			}
-			update.target = target;
-			update.caseType = "visit";
-			update.placement = {
-				kind: "save-to-case",
-				path: ["nova_operations", update.id],
-				...((session ||
-					change === "saved index only" ||
-					change === "earlier empty update") && {
-					noImplicitUpdate: true,
-				}),
-			};
 			const writesRemark =
 				change === "property write" ||
 				change === "undeclared on the skipped type" ||
 				change === "number on the skipped type" ||
 				change === "date on the skipped type";
-			if (writesRemark && change !== "undeclared on the skipped type") {
-				const member = changed.caseTypes?.find(
-					(type) => type.name === "member",
-				);
-				if (!member) throw new Error("Missing the member case type.");
-				member.properties.push({
-					name: "remark",
-					label: proseText("Remark"),
-					...(change === "date on the skipped type" && {
-						data_type: "date" as const,
-					}),
-					...(change === "number on the skipped type" && {
-						data_type: "int" as const,
-					}),
-				});
-			}
-			if (writesRemark)
-				update.writes = [{ property: "remark", value: term(answer) }];
-
+			const changed = editDoc(
+				members([[{ identifier: "home" }], [], [{ identifier: "guardian" }]], {
+					update: 2,
+				}),
+				(changed) => {
+					const operations =
+						changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+					const [own, , create, update] = operations;
+					const guardian = update?.links?.[0];
+					if (
+						own?.action !== "own" ||
+						create?.action !== "create" ||
+						update?.action !== "update" ||
+						!guardian
+					)
+						throw new Error("Missing the new member and its later connection.");
+					create.placement = {
+						kind: "save-to-case",
+						path: ["nova_operations", create.id],
+					};
+					const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
+					const target = { kind: "op", opUuid: create.uuid } as const;
+					const session =
+						change === "session retype" || change === "disabled session retype";
+					if (session) {
+						delete own.writes;
+						guardian.keepTargetId = true;
+					}
+					operations.splice(
+						3,
+						0,
+						session
+							? {
+									uuid: OP("pet"),
+									id: "pet",
+									action: "update",
+									caseType: "household",
+									target: { kind: "session" },
+									retype: "pet",
+									condition: neq(answer, literal("join")),
+									placement: {
+										kind: "save-to-case",
+										path: ["nova_operations", "if_pet", "pet"],
+									},
+								}
+							: {
+									uuid: OP("pet"),
+									id: "pet",
+									action: "create",
+									caseType: "pet",
+									target: { kind: "new" },
+									name: term(answer),
+									condition: neq(answer, literal("join")),
+									placement: {
+										kind: "save-to-case",
+										path: ["nova_operations", "pet"],
+									},
+								},
+						{
+							uuid: OP("convert"),
+							id: "convert",
+							action: "update",
+							caseType: "member",
+							target,
+							retype: "visit",
+							links: [
+								{
+									identifier: "patient",
+									relationship: "child",
+									targetType: "pet",
+									target: session
+										? { kind: "session" }
+										: { kind: "op", opUuid: OP("pet") },
+								},
+							],
+						},
+					);
+					if (change === "disabled session retype") {
+						operations.splice(4, 0, {
+							uuid: OP("never"),
+							id: "never",
+							action: "update",
+							caseType: "pet",
+							target: { kind: "session" },
+							retype: "household",
+							retypeCondition: { kind: "match-none" },
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "never"],
+								noRetypeKeyGuard: true,
+							},
+						});
+					}
+					if (change === "earlier empty update") {
+						operations.splice(5, 0, {
+							uuid: OP("touch"),
+							id: "touch",
+							action: "update",
+							caseType: "visit",
+							target,
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "touch"],
+							},
+						});
+					}
+					update.target = target;
+					update.caseType = "visit";
+					update.placement = {
+						kind: "save-to-case",
+						path: ["nova_operations", update.id],
+						...((session ||
+							change === "saved index only" ||
+							change === "earlier empty update") && {
+							noImplicitUpdate: true,
+						}),
+					};
+					if (writesRemark && change !== "undeclared on the skipped type") {
+						const member = changed.caseTypes?.find(
+							(type) => type.name === "member",
+						);
+						if (!member) throw new Error("Missing the member case type.");
+						member.properties.push({
+							name: "remark",
+							label: proseText("Remark"),
+							...(change === "date on the skipped type" && {
+								data_type: "date" as const,
+							}),
+							...(change === "number on the skipped type" && {
+								data_type: "int" as const,
+							}),
+						});
+					}
+					if (writesRemark)
+						update.writes = [{ property: "remark", value: term(answer) }];
+				},
+			);
+			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+			const update = operations.find(({ uuid }) => uuid === OP("member2"));
+			if (update === undefined)
+				throw new Error("Missing the later connection.");
 			// Without a pet, the conversion is skipped but the later link runs.
 			const order = analyzeCaseOperationTargetOrder(
 				changed,
@@ -2726,81 +2885,82 @@ describe("a read no one name walks for every member", () => {
 		condition: "type" | "whole change" | "none",
 		identifier: "parent" | "guardian",
 	) {
-		const changed = members([[{ identifier: "home" }]]);
 		const registration = U("register");
 		const target = { kind: "op", opUuid: OP("register") } as const;
 		const answer = formField(U("new_name"));
-		changed.forms[registration] = {
-			uuid: registration,
-			name: "Register",
-			id: "register",
-			type: "registration",
-			caseOperations: [
-				{
-					uuid: target.opUuid,
-					id: "register",
-					action: "own",
-					name: term(answer),
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "register"],
-					},
-				},
-				{
-					uuid: OP("convert"),
-					id: "convert",
-					action: "update",
-					caseType: "member",
-					target,
-					retype: "visit",
-					...(condition === "type" && {
-						retypeCondition: neq(answer, literal("join")),
-					}),
-					...(condition === "whole change" && {
-						condition: neq(answer, literal("join")),
-					}),
-					placement: {
-						kind: "save-to-case",
-						path:
-							condition === "whole change"
-								? ["nova_operations", "nova_condition_convert", "convert"]
-								: ["nova_operations", "convert"],
-					},
-				},
-				{
-					uuid: OP("connect"),
-					id: "connect",
-					action: "update",
-					caseType: "visit",
-					target,
-					links: [
-						{
-							identifier,
-							targetType: "household",
-							relationship: "child",
-							target: {
-								kind: "expression",
-								expr: term(literal("household-42")),
-							},
-							keepTargetId: true,
+		const changed = editDoc(members([[{ identifier: "home" }]]), (changed) => {
+			changed.forms[registration] = {
+				uuid: registration,
+				name: "Register",
+				id: "register",
+				type: "registration",
+				caseOperations: [
+					{
+						uuid: target.opUuid,
+						id: "register",
+						action: "own",
+						name: term(answer),
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "register"],
 						},
-					],
-					placement: {
-						kind: "save-to-case",
-						path:
-							condition === "whole change"
-								? ["nova_operations", "nova_condition_connect", "connect"]
-								: ["nova_operations", "connect"],
 					},
-				},
-			],
-		};
-		changed.formOrder[MEMBERS].push(registration);
-		addFixtureField(changed, registration, {
-			uuid: U("new_name"),
-			id: "new_name",
-			kind: "text",
-			label: proseText("Name"),
+					{
+						uuid: OP("convert"),
+						id: "convert",
+						action: "update",
+						caseType: "member",
+						target,
+						retype: "visit",
+						...(condition === "type" && {
+							retypeCondition: neq(answer, literal("join")),
+						}),
+						...(condition === "whole change" && {
+							condition: neq(answer, literal("join")),
+						}),
+						placement: {
+							kind: "save-to-case",
+							path:
+								condition === "whole change"
+									? ["nova_operations", "nova_condition_convert", "convert"]
+									: ["nova_operations", "convert"],
+						},
+					},
+					{
+						uuid: OP("connect"),
+						id: "connect",
+						action: "update",
+						caseType: "visit",
+						target,
+						links: [
+							{
+								identifier,
+								targetType: "household",
+								relationship: "child",
+								target: {
+									kind: "expression",
+									expr: term(literal("household-42")),
+								},
+								keepTargetId: true,
+							},
+						],
+						placement: {
+							kind: "save-to-case",
+							path:
+								condition === "whole change"
+									? ["nova_operations", "nova_condition_connect", "connect"]
+									: ["nova_operations", "connect"],
+						},
+					},
+				],
+			};
+			changed.formOrder[MEMBERS].push(registration);
+			addFixtureField(changed, registration, {
+				uuid: U("new_name"),
+				id: "new_name",
+				kind: "text",
+				label: proseText("Name"),
+			});
 		});
 		return { changed, registration };
 	}
@@ -2871,40 +3031,40 @@ describe("a read no one name walks for every member", () => {
 	it.each([true, false])(
 		"checks the registration link in sibling groups (same condition %s)",
 		(same) => {
-			const { changed, registration } = registrationWithLink(
-				"whole change",
-				"guardian",
-			);
-			const [, convert, connect] =
-				changed.forms[registration].caseOperations ?? [];
-			if (convert?.action !== "update" || connect?.action !== "update")
-				throw new Error("Missing the conversion or the connection.");
-			delete convert.condition;
-			// Registration creates the member before either group. With
-			// different tests, "join" skips conversion but still adds guardian.
-			for (const [id, operation] of [
-				["visits", convert],
-				["connections", connect],
-			] as const) {
-				const excluded = operation === connect && !same ? "skip" : "join";
-				addFixtureField(changed, registration, {
-					uuid: U(id),
-					id,
-					kind: "group",
-					relevant: neq(formField(U("new_name")), literal(excluded)),
-				});
-				addFixtureField(changed, U(id), {
-					kind: "case_change",
-					uuid: U(operation.id),
-					id: operation.id,
-					operationUuid: operation.uuid,
-				});
-				operation.placement = {
-					kind: "save-to-case",
-					path: [id, operation.id],
-					...(operation === connect && { noImplicitUpdate: true }),
-				};
-			}
+			const linked = registrationWithLink("whole change", "guardian");
+			const { registration } = linked;
+			const changed = editDoc(linked.changed, (changed) => {
+				const [, convert, connect] =
+					changed.forms[registration].caseOperations ?? [];
+				if (convert?.action !== "update" || connect?.action !== "update")
+					throw new Error("Missing the conversion or the connection.");
+				delete convert.condition;
+				// Registration creates the member before either group. With
+				// different tests, "join" skips conversion but still adds guardian.
+				for (const [id, operation] of [
+					["visits", convert],
+					["connections", connect],
+				] as const) {
+					const excluded = operation === connect && !same ? "skip" : "join";
+					addFixtureField(changed, registration, {
+						uuid: U(id),
+						id,
+						kind: "group",
+						relevant: neq(formField(U("new_name")), literal(excluded)),
+					});
+					addFixtureField(changed, U(id), {
+						kind: "case_change",
+						uuid: U(operation.id),
+						id: operation.id,
+						operationUuid: operation.uuid,
+					});
+					operation.placement = {
+						kind: "save-to-case",
+						path: [id, operation.id],
+						...(operation === connect && { noImplicitUpdate: true }),
+					};
+				}
+			});
 			const catalog = appCaseRelationCatalog(changed);
 			expect(catalog.edges("visit", "guardian")).toHaveLength(1);
 			if (same) {
@@ -2922,32 +3082,33 @@ describe("a read no one name walks for every member", () => {
 		"keeps the member parent only for a separate household count (%s)",
 		async (source) => {
 			const { changed } = registrationWithLink("whole change", "parent");
-			const writer = withoutHouseholdRead(changed);
-			// Neither a parent selection nor the registration supplies a
-			// member parent. The registration connects only converted visits.
-			delete writer.modules[MEMBERS].parentCaseModuleUuid;
-			const households = writer.modules[HOUSEHOLDS];
-			const list = households.caseListConfig;
-			if (!list) throw new Error("Missing the household list.");
-			const total = count(subcasePath("parent", "member"));
-			const id = U("member_count");
-			if (source === "column") {
-				list.columns.push(calculatedColumn(id, "Members", total));
-				list.listColumnOrder.push(id);
-				list.detailColumnOrder.push(id);
-			} else if (source === "Search") {
-				// Only the Search row, never a device list filter, reads the count.
-				households.caseSearchConfig = {};
-				list.searchInputs.push(
-					advancedSearchInputDef(
-						id,
-						"member_count",
-						"More members than",
-						"text",
-						whenInput(input(id), gt(total, double(term(input(id))))),
-					),
-				);
-			}
+			const writer = editDoc(withoutHouseholdRead(changed), (writer) => {
+				// Neither a parent selection nor the registration supplies a
+				// member parent. The registration connects only converted visits.
+				delete writer.modules[MEMBERS].parentCaseModuleUuid;
+				const households = writer.modules[HOUSEHOLDS];
+				const list = households.caseListConfig;
+				if (!list) throw new Error("Missing the household list.");
+				const total = count(subcasePath("parent", "member"));
+				const id = U("member_count");
+				if (source === "column") {
+					list.columns.push(calculatedColumn(id, "Members", total));
+					list.listColumnOrder.push(id);
+					list.detailColumnOrder.push(id);
+				} else if (source === "Search") {
+					// Only the Search row, never a device list filter, reads the count.
+					households.caseSearchConfig = {};
+					list.searchInputs.push(
+						advancedSearchInputDef(
+							id,
+							"member_count",
+							"More members than",
+							"text",
+							whenInput(input(id), gt(total, double(term(input(id))))),
+						),
+					);
+				}
+			});
 			expect(codes(writer)).toEqual([]);
 			const parent = {
 				identifier: "parent",
@@ -2988,41 +3149,50 @@ describe("a read no one name walks for every member", () => {
 	] as const)(
 		"follows a named outcome beside an answer in a %s calculation",
 		(calculation) => {
-			const changed = members(
-				[[{ identifier: "home" }]],
-				calculation === "create" ? {} : { update: 0, retypeApplicant: true },
+			const changed = editDoc(
+				members(
+					[[{ identifier: "home" }]],
+					calculation === "create" ? {} : { update: 0, retypeApplicant: true },
+				),
+				(changed) => {
+					const change = changed.forms[HOUSEHOLD_VISIT].caseOperations?.[1];
+					if (change?.action !== "update" && change?.action !== "create")
+						throw new Error("Missing the change that assigns home.");
+					const answer = term(
+						formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]),
+					);
+					const formula = ifExpr(
+						eq(answer, literal("promote")),
+						term(literal("member")),
+						answer,
+					);
+					change.placement = {
+						kind: "save-to-case",
+						path: ["nova_operations", change.id],
+						...(calculation === "last guard" && {
+							fixedGuardTypes: { retype: "visit" },
+						}),
+						...(calculation === "conditional retype" && {
+							skippedRetypeGuardType: "visit",
+						}),
+					};
+					if (change.action === "create") {
+						change.caseType = "";
+						change.typeExpression = formula;
+					} else if (calculation === "guard" || calculation === "last guard") {
+						change.rename = answer;
+						change.guardTypeExpressions = [{ guard: "text", value: formula }];
+					} else {
+						delete change.retype;
+						change.retypeExpression = formula;
+						if (calculation === "conditional retype")
+							change.retypeCondition = neq(answer, literal("skip"));
+					}
+				},
 			);
 			const change = changed.forms[HOUSEHOLD_VISIT].caseOperations?.[1];
 			if (change?.action !== "update" && change?.action !== "create")
 				throw new Error("Missing the change that assigns home.");
-			const answer = term(formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]));
-			const formula = ifExpr(
-				eq(answer, literal("promote")),
-				term(literal("member")),
-				answer,
-			);
-			change.placement = {
-				kind: "save-to-case",
-				path: ["nova_operations", change.id],
-				...(calculation === "last guard" && {
-					fixedGuardTypes: { retype: "visit" },
-				}),
-				...(calculation === "conditional retype" && {
-					skippedRetypeGuardType: "visit",
-				}),
-			};
-			if (change.action === "create") {
-				change.caseType = "";
-				change.typeExpression = formula;
-			} else if (calculation === "guard" || calculation === "last guard") {
-				change.rename = answer;
-				change.guardTypeExpressions = [{ guard: "text", value: formula }];
-			} else {
-				delete change.retype;
-				change.retypeExpression = formula;
-				if (calculation === "conditional retype")
-					change.retypeCondition = neq(answer, literal("skip"));
-			}
 			// Type checks still cannot infer a closed set from an answer.
 			expect(
 				possibleCaseOperationResultTypes(change, change.caseType),
@@ -3082,15 +3252,16 @@ describe("a read no one name walks for every member", () => {
 	});
 
 	it("refuses nothing while no form reads across the hop", () => {
-		const unread = members([
-			[{ identifier: "home" }],
-			[{ identifier: "guardian" }],
-		]);
 		const note = U("note");
-		const { relevant: _read, ...field } = unread.fields[note] as never as {
-			relevant?: unknown;
-		};
-		unread.fields[note] = field as never;
+		const unread = editDoc(
+			members([[{ identifier: "home" }], [{ identifier: "guardian" }]]),
+			(doc) => {
+				const { relevant: _read, ...field } = doc.fields[note] as never as {
+					relevant?: unknown;
+				};
+				doc.fields[note] = field as never;
+			},
+		);
 		expect(codes(unread)).not.toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
 	});
 });

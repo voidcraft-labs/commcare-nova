@@ -12,7 +12,12 @@ import { findAll } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
 import { formLinkProjectionContext } from "@/lib/commcare/formLinkProjection";
 import { sourceBlockCaseWrites } from "@/lib/commcare/xform/sourceCaseWrites";
@@ -141,13 +146,12 @@ function formDoc(shape: Shape): BlueprintDoc {
 			})),
 		],
 	});
-	if (shape.operations !== undefined) {
-		doc.forms[FORM].caseOperations = [
-			...ownArms(doc.forms[FORM]),
-			...shape.operations,
-		];
-	}
-	return doc;
+	const { operations } = shape;
+	if (operations === undefined) return doc;
+	const own = ownArms(doc.forms[FORM]);
+	return editDoc(doc, (doc) => {
+		doc.forms[FORM].caseOperations = [...own, ...operations];
+	});
 }
 
 function updateWriting(property: string): CaseOperation {

@@ -12,6 +12,7 @@
  * document the reading keeps on its own source, or keeps one the reading moves.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import type {
@@ -114,13 +115,14 @@ async function readBack(doc: BlueprintDoc) {
  *  where `translated`, and none of them otherwise. */
 function prompts(translated: boolean): BlueprintDoc {
 	const doc = localizationWireFixture("prompts");
-	const spanish = doc.localization?.translations.spa;
-	if (spanish === undefined) throw new Error("The fixture holds no Spanish.");
-	if (!translated) {
+	if (doc.localization?.translations.spa === undefined)
+		throw new Error("The fixture holds no Spanish.");
+	if (translated) return doc;
+	return editDoc(doc, (doc) => {
+		const spanish = doc.localization?.translations.spa ?? {};
 		delete spanish[GUARD];
 		delete spanish[REQUIRED];
-	}
-	return doc;
+	});
 }
 
 describe("the source language of a document whose search prints Nova's sentences", () => {

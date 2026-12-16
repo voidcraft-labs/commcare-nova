@@ -17,10 +17,10 @@ import {
 } from "@/lib/doc/__tests__/moduleKindMoveFixture";
 import {
 	FOLLOWUP,
-	holdPlanned,
 	holdVisits,
 	moveFixture,
 	verdict,
+	withPlannedHolds,
 } from "@/lib/doc/__tests__/placementMoveFixture";
 import { type BlueprintDoc, simpleSearchInputDef } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
@@ -156,12 +156,9 @@ describe("summarizeBlueprint — what a published app keeps", () => {
 	 *  the placement planner put it, and its query repeat's rows set when the
 	 *  form opens. */
 	function published() {
-		// A new document object: the fixture holds placements by changing the
-		// document it planned them over, and the plans are memoized per
-		// document.
-		return expectAdmittedDoc({
-			...holdVisits(holdPlanned(moveFixture(), FOLLOWUP), "model-iteration"),
-		});
+		return expectAdmittedDoc(
+			holdVisits(withPlannedHolds(moveFixture(), FOLLOWUP), "model-iteration"),
+		);
 	}
 
 	it("says where a form's held own case is kept", () => {

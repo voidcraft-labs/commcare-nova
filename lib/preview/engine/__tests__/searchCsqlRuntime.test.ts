@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import type { CaseRow } from "@/lib/case-store";
 import { chosenCase } from "@/lib/commcare/__tests__/csqlCompositionFixture";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
@@ -187,28 +188,30 @@ function withRule(
 	predicate: Expression,
 	inputNames: readonly string[],
 ): { doc: BlueprintDoc; moduleUuid: Uuid } {
-	const doc = chosenCase.doc();
-	const moduleUuid = moduleNamed(doc, "Members by household");
-	const mod = doc.modules[moduleUuid];
-	if (mod?.caseListConfig === undefined) throw new Error("No case list.");
-	mod.caseListConfig.searchInputs = [
-		...inputNames.map((name) =>
-			simpleSearchInputDef(
-				testUuid(`fold-preview-${name}`),
-				name,
-				name,
-				"text",
-				"case_name",
+	const built = chosenCase.doc();
+	const moduleUuid = moduleNamed(built, "Members by household");
+	const doc = editDoc(built, (doc) => {
+		const mod = doc.modules[moduleUuid];
+		if (mod?.caseListConfig === undefined) throw new Error("No case list.");
+		mod.caseListConfig.searchInputs = [
+			...inputNames.map((name) =>
+				simpleSearchInputDef(
+					testUuid(`fold-preview-${name}`),
+					name,
+					name,
+					"text",
+					"case_name",
+				),
 			),
-		),
-		advancedSearchInputDef(
-			testUuid("fold-preview-rule"),
-			"rule",
-			"Rule",
-			"text",
-			predicate,
-		),
-	];
+			advancedSearchInputDef(
+				testUuid("fold-preview-rule"),
+				"rule",
+				"Rule",
+				"text",
+				predicate,
+			),
+		];
+	});
 	return { doc, moduleUuid };
 }
 const ref = (name: string) => input(testUuid(`fold-preview-${name}`));
@@ -629,7 +632,7 @@ describe("a piece only the XPath worker runs", () => {
 		// Two rows, each choosing by a pattern. The worker's watchdog starts
 		// when a request is sent, so a piece waiting behind another would
 		// spend its budget queued: the second goes only once the first is in.
-		const { doc, moduleUuid } = withRule(
+		const ruled = withRule(
 			ifExpr(
 				matchesPattern(term(ref("mode")), "[a-z]+"),
 				eq(prop("member", "case_name"), term(literal("Ada"))),
@@ -637,13 +640,16 @@ describe("a piece only the XPath worker runs", () => {
 			),
 			["mode"],
 		);
-		const caseListConfig = doc.modules[moduleUuid]?.caseListConfig;
-		if (caseListConfig === undefined) throw new Error("No case list.");
-		caseListConfig.filter = ifExpr(
-			matchesPattern(term(ref("mode")), "[0-9]+"),
-			eq(prop("member", "case_name"), term(literal("Bo"))),
-			eq(prop("member", "home_village"), term(literal("North"))),
-		);
+		const { moduleUuid } = ruled;
+		const doc = editDoc(ruled.doc, (doc) => {
+			const caseListConfig = doc.modules[moduleUuid]?.caseListConfig;
+			if (caseListConfig === undefined) throw new Error("No case list.");
+			caseListConfig.filter = ifExpr(
+				matchesPattern(term(ref("mode")), "[0-9]+"),
+				eq(prop("member", "case_name"), term(literal("Bo"))),
+				eq(prop("member", "home_village"), term(literal("North"))),
+			);
+		});
 		let inFlight = 0;
 		let mostInFlight = 0;
 		let asked = 0;
@@ -954,16 +960,19 @@ describe("the search rows a Results read compiles", () => {
 
 describe("a form's display condition after a parent menu's choice", () => {
 	it("reads the case chosen in the parent menu from the menu's session", async () => {
-		const doc = chosenCase.doc();
-		const members = moduleNamed(doc, "Members by village");
-		const formUuid = doc.formOrder[members]?.[0];
+		const built = chosenCase.doc();
+		const members = moduleNamed(built, "Members by village");
+		const formUuid = built.formOrder[members]?.[0];
 		if (formUuid === undefined) throw new Error("No member form.");
+		const doc = editDoc(built, (doc) => {
+			const form = doc.forms[formUuid];
+			if (form === undefined) throw new Error("No member form.");
+			form.displayCondition = eq(
+				chosenCaseProperty(households, "household", "village"),
+				term(literal("North")),
+			);
+		});
 		const form = doc.forms[formUuid];
-		if (form === undefined) throw new Error("No member form.");
-		form.displayCondition = eq(
-			chosenCaseProperty(households, "household", "village"),
-			term(literal("North")),
-		);
 		const visibility = (village: string) =>
 			formDisplayVisibility({
 				condition: form.displayCondition,

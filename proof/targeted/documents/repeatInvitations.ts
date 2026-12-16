@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	makeTranslationUnitId,
 	proseText,
@@ -79,14 +79,15 @@ export function repeatInvitationsApp() {
 			translatedFrom: "eng",
 		};
 	}
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: { spa: spanish },
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: spanish },
+		};
+	});
 }
 
 export function repeatInvitations() {

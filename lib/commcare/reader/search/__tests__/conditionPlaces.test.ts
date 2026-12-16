@@ -23,7 +23,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	readBackInput,
 	servedExport,
@@ -95,8 +100,9 @@ function searchDoc(
 			},
 		],
 	});
-	rebuildFieldParent(doc);
-	return doc;
+	return editDoc(doc, (doc) => {
+		rebuildFieldParent(doc);
+	});
 }
 
 const CASES: readonly { readonly name: string; readonly doc: BlueprintDoc }[] =

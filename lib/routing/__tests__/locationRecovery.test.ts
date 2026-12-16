@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { parsePathToLocation } from "../location";
@@ -8,7 +8,7 @@ import { advanceLocationRecovery } from "../locationRecovery";
 import type { PreviousLocationTopology } from "../topologyRecovery";
 
 function fixture() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{ name: "Care", forms: [{ type: "survey", name: "Intake" }] },
 			{
@@ -23,10 +23,12 @@ function fixture() {
 			},
 		],
 	});
-	const [parent, child] = doc.moduleOrder;
-	const form = doc.formOrder[child][0];
-	const field = doc.fieldOrder[form][0];
-	doc.modules[child].parentModuleUuid = parent;
+	const [parent, child] = built.moduleOrder;
+	const form = built.formOrder[child][0];
+	const field = built.fieldOrder[form][0];
+	const doc = editDoc(built, (doc) => {
+		doc.modules[child].parentModuleUuid = parent;
+	});
 	const store = createBlueprintDocStore();
 	store.getState().load(doc);
 	let previous: PreviousLocationTopology | undefined;

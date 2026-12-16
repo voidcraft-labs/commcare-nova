@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	planCaseTypeRetirementOnRemove,
 	planCaseTypeRetirementOnRetype,
@@ -199,24 +204,25 @@ describe("case type retirement from admitted workflows", () => {
 	it.each(["fixedRetypeGuardType", "skippedRetypeGuardType"] as const)(
 		"keeps a type referenced by a saved guard (%s)",
 		(guardType) => {
-			const doc = fixture();
-			doc.forms[PATIENT_FORM].caseOperations = [
-				{
-					uuid: testUuid("retire-guarded-type"),
-					id: "guarded_type",
-					action: "update",
-					caseType: "patient",
-					target: { kind: "session" },
-					retype: "patient",
-					retypeCondition: eq(formField(SUMMARY), literal("yes")),
-					placement: {
-						kind: "save-to-case",
-						path: ["guarded_type"],
-						keepRetypeKeyGuard: true,
-						[guardType]: "visit",
+			const doc = editDoc(fixture(), (doc) => {
+				doc.forms[PATIENT_FORM].caseOperations = [
+					{
+						uuid: testUuid("retire-guarded-type"),
+						id: "guarded_type",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						retype: "patient",
+						retypeCondition: eq(formField(SUMMARY), literal("yes")),
+						placement: {
+							kind: "save-to-case",
+							path: ["guarded_type"],
+							keepRetypeKeyGuard: true,
+							[guardType]: "visit",
+						},
 					},
-				},
-			];
+				];
+			});
 			expect(planCaseTypeRetirementOnRemove(doc, VISIT)).toMatchObject({
 				kind: "blocked",
 				caseType: "visit",
@@ -224,18 +230,21 @@ describe("case type retirement from admitted workflows", () => {
 		},
 	);
 	it("leaves the record when another module still manages the type", () => {
-		const doc = fixture();
-		const other = testUuid("retire-other-visit");
-		doc.modules[other] = {
-			uuid: other,
-			id: "more_visits",
-			name: "More visits",
-			caseType: "visit",
-			caseListMenuItem: {},
-			caseListConfig: caseListConfig([{ field: "case_name", header: "Name" }]),
-		};
-		doc.moduleOrder.push(other);
-		doc.formOrder[other] = [];
+		const doc = editDoc(fixture(), (doc) => {
+			const other = testUuid("retire-other-visit");
+			doc.modules[other] = {
+				uuid: other,
+				id: "more_visits",
+				name: "More visits",
+				caseType: "visit",
+				caseListMenuItem: {},
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+			};
+			doc.moduleOrder.push(other);
+			doc.formOrder[other] = [];
+		});
 		expect(remove(doc)).toEqual({ kind: "none" });
 		const next = commit(doc, [{ kind: "removeModule", uuid: VISIT }]);
 		expect(next.caseTypes?.map((type) => type.name)).toEqual([
@@ -300,53 +309,57 @@ describe("case type retirement from admitted workflows", () => {
 		});
 	});
 	it("names the remaining child record that requires the retiring parent", () => {
-		const doc = fixture();
-		parent(doc, "visit", "patient");
+		const doc = editDoc(fixture(), (doc) => {
+			parent(doc, "visit", "patient");
+		});
 		expect(blocked(doc, PATIENT).references).toEqual([
 			'case type "visit" declares "patient" as its parent',
 		]);
 	});
 	it("names an automation that still targets the retiring type", () => {
-		const doc = fixture(),
-			uuid = testUuid("retire-automation");
-		doc.automations = {
-			[uuid]: {
-				uuid,
-				kind: "case-update",
-				name: "Close visits",
-				caseType: "visit",
-				criteriaOperator: "all",
-				criteria: [],
-				setupOnlyCriteria: [],
-				updates: [],
-				closeCase: true,
-			},
-		};
-		doc.automationOrder = [uuid];
+		const uuid = testUuid("retire-automation");
+		const doc = editDoc(fixture(), (doc) => {
+			doc.automations = {
+				[uuid]: {
+					uuid,
+					kind: "case-update",
+					name: "Close visits",
+					caseType: "visit",
+					criteriaOperator: "all",
+					criteria: [],
+					setupOnlyCriteria: [],
+					updates: [],
+					closeCase: true,
+				},
+			};
+			doc.automationOrder = [uuid];
+		});
 		expect(blocked(doc).references).toEqual([
 			'automation "Close visits" uses the "visit" case type',
 		]);
 	});
 	it("names independent case operations outside the removed module", () => {
-		const doc = fixture();
-		doc.forms[PATIENT_FORM].caseOperations = [
-			...(doc.forms[PATIENT_FORM].caseOperations ?? []),
-			{
-				uuid: testUuid("retire-create-visit"),
-				id: "create_visit",
-				action: "create",
-				caseType: "visit",
-				target: { kind: "new" },
-				name: term(literal("Visit")),
-			},
-		];
+		const doc = editDoc(fixture(), (doc) => {
+			doc.forms[PATIENT_FORM].caseOperations = [
+				...(doc.forms[PATIENT_FORM].caseOperations ?? []),
+				{
+					uuid: testUuid("retire-create-visit"),
+					id: "create_visit",
+					action: "create",
+					caseType: "visit",
+					target: { kind: "new" },
+					name: term(literal("Visit")),
+				},
+			];
+		});
 		expect(blocked(doc).references).toEqual([
 			'case operation "create_visit" in form "Review patient" (module "Patients") targets "visit"',
 		]);
 	});
 	it("names both writers that create a child case in another module", () => {
-		const doc = fixture();
-		parent(doc, "visit", "patient");
+		const doc = editDoc(fixture(), (doc) => {
+			parent(doc, "visit", "patient");
+		});
 		const next = withChildVisit(doc, testUuid("retire-child-name"));
 		const created = savesToVisit(next, SUMMARY, "summary");
 		const create = created.forms[PATIENT_FORM].caseOperations?.find(
@@ -362,26 +375,30 @@ describe("case type retirement from admitted workflows", () => {
 		expect(plan.userMessage).toContain(`case operation "${create?.id}"`);
 	});
 	it("names a write of the own case that saves through the retiring type", () => {
-		const doc = fixture();
-		parent(doc, "visit", "patient");
+		const doc = editDoc(fixture(), (doc) => {
+			parent(doc, "visit", "patient");
+			const own = doc.forms[VISIT_FORM].caseOperations?.[0];
+			if (own?.action !== "own")
+				throw new Error("Record visit has no own case.");
+			own.writes = [
+				...(own.writes ?? []),
+				{
+					property: "village",
+					value: term(formField(doc.fieldOrder[VISIT_FORM][0])),
+					via: [{ identifier: "parent", throughCaseType: "patient" }],
+				},
+			];
+		});
 		const own = doc.forms[VISIT_FORM].caseOperations?.[0];
-		if (own?.action !== "own") throw new Error("Record visit has no own case.");
-		own.writes = [
-			...(own.writes ?? []),
-			{
-				property: "village",
-				value: term(formField(doc.fieldOrder[VISIT_FORM][0])),
-				via: [{ identifier: "parent", throughCaseType: "patient" }],
-			},
-		];
 		assertAdmittedDoc(doc);
 		expect(blocked(doc, PATIENT).references).toContain(
-			`case operation "${own.id}" in form "Record visit" (module "Visits") saves "village" through a "patient" case`,
+			`case operation "${own?.id}" in form "Record visit" (module "Visits") saves "village" through a "patient" case`,
 		);
 	});
 	it("names typed XPath and prose reads of an ancestor case", () => {
-		const doc = fixture();
-		parent(doc, "patient", "visit");
+		const doc = editDoc(fixture(), (doc) => {
+			parent(doc, "patient", "visit");
+		});
 		const next = commit(doc, [
 			{
 				kind: "updateField",
@@ -411,8 +428,9 @@ describe("case type retirement from admitted workflows", () => {
 		expect(plan.userMessage).not.toContain("#visit/");
 	});
 	it("names a question whose hint shows a calculated value reading the retiring type", () => {
-		const doc = fixture();
-		parent(doc, "patient", "visit");
+		const doc = editDoc(fixture(), (doc) => {
+			parent(doc, "patient", "visit");
+		});
 		const next = commit(doc, [
 			{
 				kind: "updateField",
@@ -459,8 +477,9 @@ describe("case type retirement from admitted workflows", () => {
 		]);
 	});
 	it("names a newly created child record's typed session datum", () => {
-		const doc = fixture();
-		parent(doc, "visit", "patient");
+		const doc = editDoc(fixture(), (doc) => {
+			parent(doc, "visit", "patient");
+		});
 		const named = withChildVisit(doc, testUuid("retire-datum-child-name"));
 		const next = commit(named, [
 			{
@@ -521,21 +540,22 @@ describe("case type retirement from admitted workflows", () => {
 		expect(retypedField.relevant).toEqual(beforeField.relevant);
 	});
 	it("names a case-list relation filter and a search input's child relation", () => {
-		const doc = fixture();
-		parent(doc, "visit", "patient");
-		const config = doc.modules[PATIENT].caseListConfig;
-		if (!config) throw new Error("missing list");
-		config.filter = exists(subcasePath("parent", "visit"));
-		config.searchInputs = [
-			simpleSearchInputDef(
-				testUuid("retire-search"),
-				"visit_name",
-				"Visit name",
-				"text",
-				"case_name",
-				{ via: subcasePath("parent", "visit") },
-			),
-		];
+		const doc = editDoc(fixture(), (doc) => {
+			parent(doc, "visit", "patient");
+			const config = doc.modules[PATIENT].caseListConfig;
+			if (!config) throw new Error("missing list");
+			config.filter = exists(subcasePath("parent", "visit"));
+			config.searchInputs = [
+				simpleSearchInputDef(
+					testUuid("retire-search"),
+					"visit_name",
+					"Visit name",
+					"text",
+					"case_name",
+					{ via: subcasePath("parent", "visit") },
+				),
+			];
+		});
 		const plan = blocked(doc);
 		expect(plan.references).toEqual([
 			'the case-list filter on module "Patients" reads a "visit" property',
@@ -545,11 +565,12 @@ describe("case type retirement from admitted workflows", () => {
 		expect(plan.userMessage).toContain('search field "Visit name"');
 	});
 	it("names a selected-case read that would survive a module retype", () => {
-		const doc = fixture();
-		doc.forms[VISIT_FORM].displayCondition = eq(
-			prop("visit", "case_name"),
-			literal("open"),
-		);
+		const doc = editDoc(fixture(), (doc) => {
+			doc.forms[VISIT_FORM].displayCondition = eq(
+				prop("visit", "case_name"),
+				literal("open"),
+			);
+		});
 		assertAdmittedDoc(doc);
 		const plan = planCaseTypeRetirementOnRetype(doc, VISIT, "patient");
 		if (plan.kind !== "blocked") throw new Error("expected blocker");
@@ -558,42 +579,43 @@ describe("case type retirement from admitted workflows", () => {
 		);
 	});
 	it("names an owner-to-place hop that reads the current owner during retype", () => {
-		const doc = fixture();
-		const region = testUuid("retire-region"),
-			facility = testUuid("retire-facility");
-		doc.organizationLevels = {
-			[region]: {
-				uuid: region,
-				code: "region",
-				name: "Region",
-				caseFlow: { workers: "none", ownsCases: true },
-				addressBook: { reach: "own-branch" },
-			},
-			[facility]: {
-				uuid: facility,
-				code: "facility",
-				name: "Facility",
-				parentLevelUuid: region,
-				caseFlow: {
-					workers: "assigned",
-					ownsCases: true,
-					descendantCases: { kind: "none" },
+		const doc = editDoc(fixture(), (doc) => {
+			const region = testUuid("retire-region"),
+				facility = testUuid("retire-facility");
+			doc.organizationLevels = {
+				[region]: {
+					uuid: region,
+					code: "region",
+					name: "Region",
+					caseFlow: { workers: "none", ownsCases: true },
+					addressBook: { reach: "own-branch" },
 				},
-				addressBook: { reach: "shared-branch", fromLevelUuid: region },
-			},
-		};
-		doc.organizationLevelOrder = [region, facility];
-		doc.forms[VISIT_FORM].caseOperations = [
-			...(doc.forms[VISIT_FORM].caseOperations ?? []),
-			{
-				uuid: testUuid("retire-owner-operation"),
-				id: "reverse_owner",
-				action: "update",
-				caseType: "visit",
-				target: { kind: "session" },
-				owner: term(ownerLocationAtLevel(facility, "visit")),
-			},
-		];
+				[facility]: {
+					uuid: facility,
+					code: "facility",
+					name: "Facility",
+					parentLevelUuid: region,
+					caseFlow: {
+						workers: "assigned",
+						ownsCases: true,
+						descendantCases: { kind: "none" },
+					},
+					addressBook: { reach: "shared-branch", fromLevelUuid: region },
+				},
+			};
+			doc.organizationLevelOrder = [region, facility];
+			doc.forms[VISIT_FORM].caseOperations = [
+				...(doc.forms[VISIT_FORM].caseOperations ?? []),
+				{
+					uuid: testUuid("retire-owner-operation"),
+					id: "reverse_owner",
+					action: "update",
+					caseType: "visit",
+					target: { kind: "session" },
+					owner: term(ownerLocationAtLevel(facility, "visit")),
+				},
+			];
+		});
 		assertAdmittedDoc(doc);
 		const plan = planCaseTypeRetirementOnRetype(doc, VISIT, "patient");
 		if (plan.kind !== "blocked") throw new Error("expected blocker");
@@ -603,17 +625,18 @@ describe("case type retirement from admitted workflows", () => {
 	});
 
 	it("permits retirement past a hidden search value that reads no case data", () => {
-		const doc = fixture();
-		const config = doc.modules[PATIENT].caseListConfig;
-		if (!config) throw new Error("missing list");
-		config.searchInputs = [
-			hiddenSearchInputDef(
-				testUuid("retire-search-time"),
-				"search_time",
-				"Search time",
-				now(),
-			),
-		];
+		const doc = editDoc(fixture(), (doc) => {
+			const config = doc.modules[PATIENT].caseListConfig;
+			if (!config) throw new Error("missing list");
+			config.searchInputs = [
+				hiddenSearchInputDef(
+					testUuid("retire-search-time"),
+					"search_time",
+					"Search time",
+					now(),
+				),
+			];
+		});
 		expect(remove(doc).kind).toBe("retire");
 	});
 	it("excludes actual typed references inside the module being removed", () => {

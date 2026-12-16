@@ -5,7 +5,7 @@ import { DOMParser } from "@xmldom/xmldom";
 import AdmZip from "adm-zip";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { manifestFor } from "@/lib/commcare/__tests__/compilerEvidence";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import {
@@ -136,17 +136,18 @@ it("keeps source and secondary wording on the exact generated output", async () 
 });
 
 it("keeps generated Search wording when the description has no base and the field is hidden in Web Apps", async () => {
-	const source = structuredClone(localizationWireFixture("prompts"));
-	const list = source.modules[source.moduleOrder[0]].caseListConfig;
-	if (!list) throw Error("The fixture needs a Search screen");
-	list.searchInputs.push(
-		hiddenSearchInputDef(
-			testUuid("generated-hidden-label"),
-			"zone",
-			"Saved zone",
-			undefined,
-		),
-	);
+	const source = editDoc(localizationWireFixture("prompts"), (source) => {
+		const list = source.modules[source.moduleOrder[0]].caseListConfig;
+		if (!list) throw Error("The fixture needs a Search screen");
+		list.searchInputs.push(
+			hiddenSearchInputDef(
+				testUuid("generated-hidden-label"),
+				"zone",
+				"Saved zone",
+				undefined,
+			),
+		);
+	});
 	const raw = exportedBody(source);
 	const entries = raw.translations as Record<string, Record<string, string>>;
 	const subtitleKey = "case_search.m0.description";
@@ -186,49 +187,50 @@ it("keeps generated Search wording when the description has no base and the fiel
 });
 
 it("keeps Search group worker wording on the route’s group when menus and groups move", async () => {
-	const initial = twoMenus();
-	initial.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: { spa: {} },
-	};
-	for (const owner of [ROUTE, SOURCE]) {
-		const list = initial.modules[owner].caseListConfig;
-		if (!list) throw Error("Missing case list");
-		const first = testUuid(`${owner}-first-group`);
-		const second = testUuid(`${owner}-second-group`);
-		list.searchInputGroups = [
-			{
-				uuid: first,
-				label: owner === ROUTE ? "Route details" : "Source details",
-			},
-			{ uuid: second, label: "Other details" },
-		];
-		list.searchInputs = [
-			{
-				...simpleSearchInputDef(
-					testUuid(`${owner}-name-input`),
-					"case_name",
-					"Name",
-					"text",
-					"case_name",
-				),
-				group: first,
-			},
-			{
-				...simpleSearchInputDef(
-					testUuid(`${owner}-id-input`),
-					"case_id",
-					"Case ID",
-					"text",
-					"case_id",
-				),
-				group: second,
-			},
-		];
-	}
+	const initial = editDoc(twoMenus(), (initial) => {
+		initial.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: {} },
+		};
+		for (const owner of [ROUTE, SOURCE]) {
+			const list = initial.modules[owner].caseListConfig;
+			if (!list) throw Error("Missing case list");
+			const first = testUuid(`${owner}-first-group`);
+			const second = testUuid(`${owner}-second-group`);
+			list.searchInputGroups = [
+				{
+					uuid: first,
+					label: owner === ROUTE ? "Route details" : "Source details",
+				},
+				{ uuid: second, label: "Other details" },
+			];
+			list.searchInputs = [
+				{
+					...simpleSearchInputDef(
+						testUuid(`${owner}-name-input`),
+						"case_name",
+						"Name",
+						"text",
+						"case_name",
+					),
+					group: first,
+				},
+				{
+					...simpleSearchInputDef(
+						testUuid(`${owner}-id-input`),
+						"case_id",
+						"Case ID",
+						"text",
+						"case_id",
+					),
+					group: second,
+				},
+			];
+		}
+	});
 	const raw = exportedBody(initial);
 	const modules = raw.modules as ReturnType<typeof expandDoc>["modules"];
 	const heading = modules[0].search_config.properties[0];
@@ -1175,9 +1177,10 @@ it("keeps Submit wording tied to the active listed form command", async () => {
 });
 
 it("keeps a form badge on its source command and every listed route", async () => {
-	const source = twoMenus();
-	source.forms[VISIT].badge = { kind: "text", text: "Ready" };
-	source.forms[REGISTER].badge = { kind: "text", text: "New" };
+	const source = editDoc(twoMenus(), (source) => {
+		source.forms[VISIT].badge = { kind: "text", text: "Ready" };
+		source.forms[REGISTER].badge = { kind: "text", text: "New" };
+	});
 	const key = "forms.m1f1.badge";
 	const raw = exportedBody(source);
 	raw.translations = {
@@ -1277,13 +1280,14 @@ it("keeps a form badge on its source command and every listed route", async () =
 });
 
 it("does not register a form badge for the synthetic empty-Search registration command", () => {
-	const doc = twoMenus();
-	const host = doc.modules[SOURCE];
-	host.caseListRegistrationForm = {
-		kind: "after-empty-search",
-		formUuid: REGISTER,
-	};
-	host.caseSearchConfig = { formsReadSearch: true };
+	const doc = editDoc(twoMenus(), (doc) => {
+		const host = doc.modules[SOURCE];
+		host.caseListRegistrationForm = {
+			kind: "after-empty-search",
+			formUuid: REGISTER,
+		};
+		host.caseSearchConfig = { formsReadSearch: true };
+	});
 	const plan = emissionPlan(doc);
 	expect([...plan.synthetic.values()].map((one) => one.formUuid)).toEqual([
 		REGISTER,
@@ -1542,31 +1546,32 @@ it.each([true, false])(
 );
 
 it("owns a lookup heading on its list route, including the short Search detail's copy", async () => {
-	const initial = twoMenus();
-	for (const [module, heading] of [
-		[ROUTE, "Confidence"],
-		[SOURCE, "Source score"],
-	]) {
-		const list = initial.modules[module].caseListConfig;
-		if (!list) throw Error("Missing route detail.");
-		list.deviceLookup = {
-			action: "org.nova.proof.LOOKUP",
-			label: "Find a patient",
-			extras: [{ name: "mode", value: "scan" }],
-			responses: ["result"],
-			resultHeading: heading,
+	const initial = editDoc(twoMenus(), (initial) => {
+		for (const [module, heading] of [
+			[ROUTE, "Confidence"],
+			[SOURCE, "Source score"],
+		]) {
+			const list = initial.modules[module].caseListConfig;
+			if (!list) throw Error("Missing route detail.");
+			list.deviceLookup = {
+				action: "org.nova.proof.LOOKUP",
+				label: "Find a patient",
+				extras: [{ name: "mode", value: "scan" }],
+				responses: ["result"],
+				resultHeading: heading,
+			};
+		}
+		initial.modules[ROUTE].caseSearchConfig = {
+			searchScreenTitle: "Find a patient",
 		};
-	}
-	initial.modules[ROUTE].caseSearchConfig = {
-		searchScreenTitle: "Find a patient",
-	};
-	initial.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: { spa: {} },
-	};
+		initial.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: {} },
+		};
+	});
 	const raw = exportedBody(initial);
 	const modules = raw.modules as ReturnType<typeof expandDoc>["modules"];
 	modules[0].case_details.short.lookup_field_header = {
@@ -1674,7 +1679,7 @@ it("owns a lookup heading on its list route, including the short Search detail's
 });
 
 it("keeps separate tab wording through adoption, a source change and publishing", async () => {
-	const source = patients(
+	const built = patients(
 		[
 			plainColumn(uuid(1), "case_name", "Name"),
 			plainColumn(uuid(2), "notes", "Notes"),
@@ -1689,13 +1694,15 @@ it("keeps separate tab wording through adoption, a source change and publishing"
 			},
 		},
 	);
-	source.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: { spa: {} },
-	};
+	const source = editDoc(built, (source) => {
+		source.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: {} },
+		};
+	});
 	const sourceBody = exportedBody(source);
 	const modules = sourceBody.modules as ReturnType<typeof expandDoc>["modules"];
 	if (!modules?.[0]) throw new Error("The source needs a menu.");
@@ -1814,16 +1821,18 @@ it("keeps separate tab wording through adoption, a source change and publishing"
 });
 
 it("publishes the title on a listed-form menu with its own details", () => {
-	const doc = twoMenus();
-	const route = doc.modules[ROUTE];
-	const config = route.caseListConfig;
+	const built = twoMenus();
+	const config = built.modules[ROUTE].caseListConfig;
 	if (!config) throw new Error("The listed-form route needs a case list.");
 	const tab = {
 		uuid: uuid(43),
 		title: "Clinic patient",
 		startColumnUuid: config.columns[0].uuid,
 	};
-	config.detailTabs = [tab];
+	const doc = editDoc(built, (doc) => {
+		const list = doc.modules[ROUTE].caseListConfig;
+		if (list) list.detailTabs = [tab];
+	});
 	const id = detailTabWordingId(tab.uuid, false);
 	const unit = snapshotTranslationUnits(doc).get(id);
 	if (!unit)
@@ -1925,17 +1934,19 @@ it("moves an override with the form and forgets it when that form is removed", (
 
 it("keeps a screen reader's secondary-language image description on just its own mapping and uses it for the blank default locale", async () => {
 	const asset = uuid(19) as unknown as MediaAssetId;
-	const source = patients([
+	const built = patients([
 		plainColumn(uuid(1), "case_name", "Name"),
 		imageMapColumn(uuid(2), "notes", "Icon", [imageMapEntry("a", asset)]),
 	]);
-	source.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra", "spa"],
-		wireCodes: { eng: "en", fra: "fr", spa: "es" },
-		translations: { fra: {}, spa: {} },
-	};
+	const source = editDoc(built, (source) => {
+		source.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra", "spa"],
+			wireCodes: { eng: "en", fra: "fr", spa: "es" },
+			translations: { fra: {}, spa: {} },
+		};
+	});
 	const manifest = manifestFor(source);
 	const raw = exportedBody(source, { expand: { assets: manifest } });
 	const tables = localAppStringTable(source, []);

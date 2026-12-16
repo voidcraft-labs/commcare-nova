@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	calculatedColumn,
 	columnSort,
@@ -38,7 +38,7 @@ export function searchedSharedVisit() {
 			),
 		),
 	);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Household visits",
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
@@ -144,42 +144,47 @@ export function searchedSharedVisit() {
 			},
 		],
 	});
-	for (const child of [visits, clinic]) {
-		doc.modules[child].parentModuleUuid = households;
-		doc.modules[child].parentCaseModuleUuid = households;
-	}
-	doc.modules[clinic].formsFromMenu = { menuUuid: visits };
-	const units = translationUnitsById(doc);
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fra" },
-		translations: { fra: {} },
-	};
-	for (const [id, value] of [
-		[
-			makeTranslationUnitId("column", region.uuid, "header"),
-			"Région du district",
-		],
-		[
-			makeTranslationUnitId("search-input", uuid("search-name"), "label"),
-			"Cohorte",
-		],
-	] as const) {
-		const unit = units.get(id);
-		if (!unit)
-			throw new Error("The Search fixture is missing a translation unit.");
-		doc.localization.translations.fra[id] = {
-			value,
-			sourceFingerprint: unit.sourceFingerprint,
-			origin: "human",
-			review: "reviewed",
-			translatedFrom: "eng",
+	const nested = editDoc(built, (doc) => {
+		for (const child of [visits, clinic]) {
+			doc.modules[child].parentModuleUuid = households;
+			doc.modules[child].parentCaseModuleUuid = households;
+		}
+		doc.modules[clinic].formsFromMenu = { menuUuid: visits };
+	});
+	const units = translationUnitsById(nested);
+	const doc = editDoc(nested, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fra" },
+			translations: { fra: {} },
 		};
-	}
-	const edit = structuredClone(doc);
-	edit.moduleOrder = [households, clinic, visits];
+		for (const [id, value] of [
+			[
+				makeTranslationUnitId("column", region.uuid, "header"),
+				"Région du district",
+			],
+			[
+				makeTranslationUnitId("search-input", uuid("search-name"), "label"),
+				"Cohorte",
+			],
+		] as const) {
+			const unit = units.get(id);
+			if (!unit)
+				throw new Error("The Search fixture is missing a translation unit.");
+			doc.localization.translations.fra[id] = {
+				value,
+				sourceFingerprint: unit.sourceFingerprint,
+				origin: "human",
+				review: "reviewed",
+				translatedFrom: "eng",
+			};
+		}
+	});
+	const edit = editDoc(doc, (edit) => {
+		edit.moduleOrder = [households, clinic, visits];
+	});
 	return targetedDocument({
 		id,
 		rows: ["One physical visit through two child menus after a parent search"],

@@ -10,6 +10,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -6536,7 +6537,7 @@ describe("the form's data node name", () => {
 	const FORM = testUuid("wire-name-form");
 	/** A form named "Register" in English, the source, and "Registrar" in Spanish, the app's default. */
 	function bilingual() {
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "People",
@@ -6552,26 +6553,27 @@ describe("the form's data node name", () => {
 			],
 		});
 		const unitId = makeTranslationUnitId("form", FORM, "name");
-		const unit = translationUnitsById(doc).get(unitId);
+		const unit = translationUnitsById(built).get(unitId);
 		if (unit === undefined) throw new Error("The form name has no unit.");
-		doc.localization = {
-			sourceLanguage: "en",
-			defaultLanguage: "es",
-			languageOrder: ["es", "en"],
-			wireCodes: { es: "es", en: "en" },
-			translations: {
-				es: {
-					[unitId]: {
-						value: "Registrar",
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "en",
+		return editDoc(built, (doc) => {
+			doc.localization = {
+				sourceLanguage: "en",
+				defaultLanguage: "es",
+				languageOrder: ["es", "en"],
+				wireCodes: { es: "es", en: "en" },
+				translations: {
+					es: {
+						[unitId]: {
+							value: "Registrar",
+							sourceFingerprint: unit.sourceFingerprint,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "en",
+						},
 					},
 				},
-			},
-		};
-		return doc;
+			};
+		});
 	}
 
 	it.each([null, "en", "es"] as const)(

@@ -11,7 +11,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	entryFrameDatums,
 	type FrameChild,
@@ -207,10 +212,11 @@ describe("projectAfterSubmit: order and otherwise", () => {
 	});
 
 	it("a built-in otherwise is HQ's fallback over every non-blank xpath in emitted order", () => {
-		const doc = structuredClone(frogDoc());
-		const reg = doc.forms[REGISTER];
-		if (reg === undefined) throw new Error("fixture");
-		reg.otherwise = { kind: "destination", destination: "module" };
+		const doc = editDoc(frogDoc(), (doc) => {
+			const reg = doc.forms[REGISTER];
+			if (reg === undefined) throw new Error("fixture");
+			reg.otherwise = { kind: "destination", destination: "module" };
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		expect(
 			fallbackText(project(doc, REGISTER)?.fallback ?? { kind: "none" }),
@@ -222,20 +228,21 @@ describe("projectAfterSubmit: order and otherwise", () => {
 	});
 
 	it("an otherwise link negates every destination, then conjoins its own held-case guard", () => {
-		const doc = structuredClone(frogDoc());
-		const reg = doc.forms[REGISTER];
-		if (reg === undefined) throw new Error("fixture");
-		reg.otherwise = {
-			kind: "link",
-			uuid: testUuid("lnk-otherwise"),
-			target: { type: "form", moduleUuid: CARE, formUuid: VISIT },
-			datums: [
-				{
-					name: { kind: "selected-case", module: CARE },
-					xpath: term(literal("frog-7")),
-				},
-			],
-		};
+		const doc = editDoc(frogDoc(), (doc) => {
+			const reg = doc.forms[REGISTER];
+			if (reg === undefined) throw new Error("fixture");
+			reg.otherwise = {
+				kind: "link",
+				uuid: testUuid("lnk-otherwise"),
+				target: { type: "form", moduleUuid: CARE, formUuid: VISIT },
+				datums: [
+					{
+						name: { kind: "selected-case", module: CARE },
+						xpath: term(literal("frog-7")),
+					},
+				],
+			};
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const projected = project(doc, REGISTER);
 		expect(emittedText(projected).at(-1)).toEqual({
@@ -250,18 +257,19 @@ describe("projectAfterSubmit: order and otherwise", () => {
 	});
 
 	it("an every-time destination emits no xpath and stays out of the fallback's negations", () => {
-		const doc = structuredClone(frogDoc());
-		const reg = doc.forms[REGISTER];
-		const [first] = reg?.formLinks ?? [];
-		if (reg === undefined || first === undefined) throw new Error("fixture");
-		reg.formLinks = [
-			first,
-			{
-				uuid: testUuid("lnk-every"),
-				target: { type: "module", moduleUuid: CARE },
-			},
-		];
-		reg.otherwise = { kind: "destination", destination: "firstMenu" };
+		const doc = editDoc(frogDoc(), (doc) => {
+			const reg = doc.forms[REGISTER];
+			const [first] = reg?.formLinks ?? [];
+			if (reg === undefined || first === undefined) throw new Error("fixture");
+			reg.formLinks = [
+				first,
+				{
+					uuid: testUuid("lnk-every"),
+					target: { type: "module", moduleUuid: CARE },
+				},
+			];
+			reg.otherwise = { kind: "destination", destination: "firstMenu" };
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const projected = project(doc, REGISTER);
 		expect(emittedText(projected)).toEqual([
@@ -278,16 +286,17 @@ describe("projectAfterSubmit: order and otherwise", () => {
 	it("builds no fallback where every destination runs every time, as HQ builds none", () => {
 		// The gate refuses this otherwise (nothing may not run); the
 		// projection stays total and writes what HQ would build from it.
-		const doc = structuredClone(frogDoc());
-		const reg = doc.forms[REGISTER];
-		if (reg === undefined) throw new Error("fixture");
-		reg.formLinks = [
-			{
-				uuid: testUuid("lnk-every"),
-				target: { type: "module", moduleUuid: CARE },
-			},
-		];
-		reg.otherwise = { kind: "destination", destination: "module" };
+		const doc = editDoc(frogDoc(), (doc) => {
+			const reg = doc.forms[REGISTER];
+			if (reg === undefined) throw new Error("fixture");
+			reg.formLinks = [
+				{
+					uuid: testUuid("lnk-every"),
+					target: { type: "module", moduleUuid: CARE },
+				},
+			];
+			reg.otherwise = { kind: "destination", destination: "module" };
+		});
 		const projected = project(doc, REGISTER);
 		expect(emittedText(projected)).toEqual([
 			{ uuid: testUuid("lnk-every"), role: "destination" },
@@ -296,12 +305,13 @@ describe("projectAfterSubmit: order and otherwise", () => {
 	});
 
 	it("starts this form again in its own menu, a registration on a new case", () => {
-		const doc = structuredClone(frogDoc());
-		const reg = doc.forms[REGISTER];
-		if (reg === undefined) throw new Error("fixture");
-		reg.formLinks = [
-			{ uuid: testUuid("lnk-again"), target: { type: "this-form" } },
-		];
+		const doc = editDoc(frogDoc(), (doc) => {
+			const reg = doc.forms[REGISTER];
+			if (reg === undefined) throw new Error("fixture");
+			reg.formLinks = [
+				{ uuid: testUuid("lnk-again"), target: { type: "this-form" } },
+			];
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const [link] = project(doc, REGISTER)?.links ?? [];
 		expect(link).toMatchObject({
@@ -635,31 +645,32 @@ describe("projectAfterSubmit: frames and reads", () => {
 	it.each([false, true])(
 		"substitutes an earlier grouped-tile case datum (manual: %s)",
 		(manual) => {
-			const doc = structuredClone(frogDoc());
-			const config = caseListConfig([
-				{ field: "case_name", header: "Name" },
-				{ field: "mood", header: "Mood" },
-			]);
-			config.columns = config.columns.map((column, index) => ({
-				...column,
-				tile: tileCell(0, index, 4, 1),
-			}));
-			config.tile = { grouping: { identifier: "parent", headerRows: 1 } };
-			doc.modules[CARE].caseListConfig = config;
-			doc.forms[REGISTER].formLinks = [
-				{
-					uuid: LINK_VISIT,
-					target: { type: "form", moduleUuid: CARE, formUuid: VISIT },
-					...(manual && {
-						datums: [
-							{
-								name: { kind: "selected-case" as const, module: CARE },
-								xpath: term(literal("frog-7")),
-							},
-						],
-					}),
-				},
-			];
+			const doc = editDoc(frogDoc(), (doc) => {
+				const config = caseListConfig([
+					{ field: "case_name", header: "Name" },
+					{ field: "mood", header: "Mood" },
+				]);
+				config.columns = config.columns.map((column, index) => ({
+					...column,
+					tile: tileCell(0, index, 4, 1),
+				}));
+				config.tile = { grouping: { identifier: "parent", headerRows: 1 } };
+				doc.modules[CARE].caseListConfig = config;
+				doc.forms[REGISTER].formLinks = [
+					{
+						uuid: LINK_VISIT,
+						target: { type: "form", moduleUuid: CARE, formUuid: VISIT },
+						...(manual && {
+							datums: [
+								{
+									name: { kind: "selected-case" as const, module: CARE },
+									xpath: term(literal("frog-7")),
+								},
+							],
+						}),
+					},
+				];
+			});
 			blueprintDocSchema.parse(toPersistableDoc(doc));
 			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 			const projected = project(doc, REGISTER);
@@ -715,24 +726,25 @@ describe("projectAfterSubmit: frames and reads", () => {
 		// After a registration form closes its case EXISTS and the entry's
 		// create datum names it, so `#frog/mood` walks casedb from
 		// `case_id_new_frog_0` and `#frog/case_id` IS that datum.
-		const doc = structuredClone(frogDoc());
-		const reg = doc.forms[REGISTER];
-		if (reg?.formLinks?.[0] === undefined) throw new Error("fixture");
-		reg.formLinks = [
-			{
-				...reg.formLinks[0],
-				condition: and(
-					eq(
-						{ kind: "form-case", caseType: "frog", property: "mood" },
-						literal("happy"),
+		const doc = editDoc(frogDoc(), (doc) => {
+			const reg = doc.forms[REGISTER];
+			if (reg?.formLinks?.[0] === undefined) throw new Error("fixture");
+			reg.formLinks = [
+				{
+					...reg.formLinks[0],
+					condition: and(
+						eq(
+							{ kind: "form-case", caseType: "frog", property: "mood" },
+							literal("happy"),
+						),
+						neq(
+							{ kind: "form-case", caseType: "frog", property: "case_id" },
+							literal(""),
+						),
 					),
-					neq(
-						{ kind: "form-case", caseType: "frog", property: "case_id" },
-						literal(""),
-					),
-				),
-			},
-		];
+				},
+			];
+		});
 		const projected = project(doc, REGISTER);
 		const created = wireText(sessionDataRef("case_id_new_frog_0"));
 		expect(wireText(projected?.links[0]?.xpath)).toBe(
@@ -741,23 +753,24 @@ describe("projectAfterSubmit: frames and reads", () => {
 	});
 
 	it("anchors a case-loading form's case reads at the selected case, and reads case_id as the attribute", () => {
-		const doc = structuredClone(frogDoc());
-		const visit = doc.forms[VISIT];
-		if (visit === undefined) throw new Error("fixture");
-		visit.formLinks = [
-			{
-				uuid: testUuid("lnk-back"),
-				condition: neq(
-					{ kind: "form-case", caseType: "frog", property: "case_id" },
-					literal(""),
-				),
-				target: { type: "module", moduleUuid: INTAKE },
-			},
-			{
-				uuid: testUuid("lnk-else"),
-				target: { type: "module", moduleUuid: CARE },
-			},
-		];
+		const doc = editDoc(frogDoc(), (doc) => {
+			const visit = doc.forms[VISIT];
+			if (visit === undefined) throw new Error("fixture");
+			visit.formLinks = [
+				{
+					uuid: testUuid("lnk-back"),
+					condition: neq(
+						{ kind: "form-case", caseType: "frog", property: "case_id" },
+						literal(""),
+					),
+					target: { type: "module", moduleUuid: INTAKE },
+				},
+				{
+					uuid: testUuid("lnk-else"),
+					target: { type: "module", moduleUuid: CARE },
+				},
+			];
+		});
 		const projected = project(doc, VISIT);
 		const back = projected?.links.find(
 			(link) => link.uuid === testUuid("lnk-back"),
@@ -796,16 +809,17 @@ describe("ownCaseSessionRef", () => {
 	});
 
 	it("is undefined for a survey, which carries no case", () => {
-		const doc = structuredClone(frogDoc());
-		const mod = doc.modules[INTAKE];
-		const reg = doc.forms[REGISTER];
-		if (mod === undefined || reg === undefined) throw new Error("fixture");
-		mod.caseType = undefined;
-		mod.caseListConfig = undefined;
-		reg.type = "survey";
-		reg.formLinks = undefined;
-		// A survey holds no own case.
-		reg.caseOperations = undefined;
+		const doc = editDoc(frogDoc(), (doc) => {
+			const mod = doc.modules[INTAKE];
+			const reg = doc.forms[REGISTER];
+			if (mod === undefined || reg === undefined) throw new Error("fixture");
+			mod.caseType = undefined;
+			mod.caseListConfig = undefined;
+			reg.type = "survey";
+			reg.formLinks = undefined;
+			// A survey holds no own case.
+			reg.caseOperations = undefined;
+		});
 		const ctx = formLinkProjectionContext(doc);
 		expect(
 			ownCaseSessionRef(
@@ -824,17 +838,17 @@ describe("totality predicates", () => {
 		const links = doc.forms[REGISTER]?.formLinks ?? [];
 		expect(formLinkActionsBuildable(doc, REGISTER, links)).toBe(true);
 
-		const badType = structuredClone(doc);
-		const care = badType.modules[CARE];
-		if (care === undefined) throw new Error("fixture");
-		care.caseType = "frog case";
+		const badType = editDoc(doc, (doc) => {
+			const care = doc.modules[CARE];
+			if (care === undefined) throw new Error("fixture");
+			care.caseType = "frog case";
+		});
 		expect(formLinkActionsBuildable(badType, REGISTER, links)).toBe(false);
 		expect(() => project(badType, REGISTER)).toThrow();
 
-		const unsequenced = structuredClone(doc);
-		unsequenced.moduleOrder = unsequenced.moduleOrder.filter(
-			(uuid) => uuid !== CARE,
-		);
+		const unsequenced = editDoc(doc, (doc) => {
+			doc.moduleOrder = doc.moduleOrder.filter((uuid) => uuid !== CARE);
+		});
 		expect(formLinkActionsBuildable(unsequenced, REGISTER, links)).toBe(false);
 	});
 
@@ -842,8 +856,7 @@ describe("totality predicates", () => {
 		const doc = frogDoc();
 		const links = [{ target: { type: "this-form" as const } }];
 		expect(formLinkActionsBuildable(doc, REGISTER, links)).toBe(true);
-		const broken = structuredClone(doc);
-		unname(broken, REGISTER);
+		const broken = editDoc(doc, (doc) => unname(doc, REGISTER));
 		expect(formLinkActionsBuildable(broken, REGISTER, links)).toBe(false);
 	});
 
@@ -889,17 +902,17 @@ describe("totality predicates", () => {
 		// Strip the target module's registration of the name of the case it
 		// creates: the validator refuses it (CASE_CREATE_NAME_MISSING) and the
 		// wire plan would throw on it.
-		const broken = structuredClone(doc);
-		unname(broken, REGISTER_AGAIN);
+		const broken = editDoc(doc, (doc) => unname(doc, REGISTER_AGAIN));
 		expect(formLinkActionsBuildable(broken, REGISTER, links)).toBe(false);
 	});
 
 	it("formLinkActionsBuildable closes over a child module's structural-root forms", () => {
-		const doc = frogDoc();
-		const care = doc.modules[CARE];
-		const visit = doc.forms[VISIT];
-		if (care === undefined || visit === undefined) throw new Error("fixture");
-		care.parentModuleUuid = INTAKE;
+		const doc = editDoc(frogDoc(), (doc) => {
+			const care = doc.modules[CARE];
+			const visit = doc.forms[VISIT];
+			if (care === undefined || visit === undefined) throw new Error("fixture");
+			care.parentModuleUuid = INTAKE;
+		});
 		const links = [
 			{
 				uuid: testUuid("lnk-child-self"),
@@ -908,8 +921,7 @@ describe("totality predicates", () => {
 		];
 		expect(formLinkActionsBuildable(doc, VISIT, links)).toBe(true);
 
-		const broken = structuredClone(doc);
-		unname(broken, REGISTER);
+		const broken = editDoc(doc, (doc) => unname(doc, REGISTER));
 
 		expect(formLinkActionsBuildable(broken, VISIT, links)).toBe(false);
 	});

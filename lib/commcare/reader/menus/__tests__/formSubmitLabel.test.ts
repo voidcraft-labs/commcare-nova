@@ -1,6 +1,6 @@
 import { produce } from "immer";
 import { expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
 import { resourcedDocument } from "@/lib/commcare/reader/languages";
 import { applyMutations } from "@/lib/doc/mutations";
@@ -192,13 +192,17 @@ it("uses the last shared form's whole receipt for every entry with its submissio
 	const [primary, outreach] = doc.moduleOrder;
 	const [source] = doc.formOrder[primary];
 	const [shared] = doc.formOrder[outreach];
-	doc.forms[source].submissionConfirmation = { text: "Visit recorded." };
-	doc.forms[shared].shadowOf = { form: source, selections: [] };
-	expect(formSubmissionConfirmation(doc, source, "eng")).toBeUndefined();
-	expect(formSubmissionConfirmation(doc, shared, "eng")).toBeUndefined();
-	doc.forms[shared].submissionConfirmation = { text: "Outreach recorded." };
+	const linked = editDoc(doc, (doc) => {
+		doc.forms[source].submissionConfirmation = { text: "Visit recorded." };
+		doc.forms[shared].shadowOf = { form: source, selections: [] };
+	});
+	expect(formSubmissionConfirmation(linked, source, "eng")).toBeUndefined();
+	expect(formSubmissionConfirmation(linked, shared, "eng")).toBeUndefined();
+	const confirmed = editDoc(linked, (doc) => {
+		doc.forms[shared].submissionConfirmation = { text: "Outreach recorded." };
+	});
 	for (const form of [source, shared])
-		expect(formSubmissionConfirmation(doc, form, "eng")).toBe(
+		expect(formSubmissionConfirmation(confirmed, form, "eng")).toBe(
 			"Outreach recorded.",
 		);
 });

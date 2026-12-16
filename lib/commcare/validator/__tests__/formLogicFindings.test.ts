@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 	parseFixtureExpression,
 } from "@/lib/__tests__/docHelpers";
@@ -18,8 +19,8 @@ import {
 	instanceReadsDoc,
 	reads,
 	searchResults,
-	setCalculate,
-	setLinkCondition,
+	withCalculate,
+	withLinkCondition,
 } from "@/lib/domain/expression/__tests__/instanceReadsFixture";
 import {
 	CHILD_HIDDEN,
@@ -251,30 +252,31 @@ function atCarrier(
 	expression: Expression,
 	configure?: (doc: ReturnType<typeof formFixture>) => void,
 ) {
-	const doc = formFixture();
-	configure?.(doc);
-	if (carrier === "field") {
-		const text = doc.fields[ids.text];
-		if (text.kind !== "text")
-			throw new Error("The text question fixture is missing.");
-		text.relevant = expression;
-	} else if (carrier === "form-link") {
-		const link = doc.forms[ids.form].formLinks?.[0];
-		if (link === undefined) throw new Error("The link fixture is missing.");
-		link.condition = expression;
-	} else {
-		const uuid = testUuid("form-logic-delivery");
-		doc.connectRoles = ["deliver"];
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
-		doc.fields[uuid] = {
-			uuid,
-			id: "visit",
-			kind: "connect_activity",
-			activity: { kind: "delivery", name: "Visit", entityId: expression },
-		};
-		doc.fieldParent[uuid] = ids.form;
-		doc.fieldOrder[ids.form].push(uuid);
-	}
+	const doc = editDoc(formFixture(), (doc) => {
+		configure?.(doc);
+		if (carrier === "field") {
+			const text = doc.fields[ids.text];
+			if (text.kind !== "text")
+				throw new Error("The text question fixture is missing.");
+			text.relevant = expression;
+		} else if (carrier === "form-link") {
+			const link = doc.forms[ids.form].formLinks?.[0];
+			if (link === undefined) throw new Error("The link fixture is missing.");
+			link.condition = expression;
+		} else {
+			const uuid = testUuid("form-logic-delivery");
+			doc.connectRoles = ["deliver"];
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+			doc.fields[uuid] = {
+				uuid,
+				id: "visit",
+				kind: "connect_activity",
+				activity: { kind: "delivery", name: "Visit", entityId: expression },
+			};
+			doc.fieldParent[uuid] = ids.form;
+			doc.fieldOrder[ids.form].push(uuid);
+		}
+	});
 	return runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 }
 const carrierSlot = (carrier: Carrier) =>
@@ -587,22 +589,23 @@ describe("a read of every entry of a repeat where one value is needed", () => {
 	);
 
 	it("admits the read from a question inside the repeat", () => {
-		const doc = formFixture();
-		const row = doc.fields[ids.inside];
-		if (row.kind !== "text")
-			throw new Error("The repeat question fixture is missing.");
 		const sibling = testUuid("expression-form-sibling");
-		doc.fields[sibling] = {
-			...row,
-			uuid: sibling,
-			id: "sibling",
-			relevant: { kind: "eq", left: inside, right: value("yes") },
-		};
-		doc.fieldOrder[ids.repeat] = [
-			...(doc.fieldOrder[ids.repeat] ?? []),
-			sibling,
-		];
-		doc.fieldParent[sibling] = ids.repeat;
+		const doc = editDoc(formFixture(), (doc) => {
+			const row = doc.fields[ids.inside];
+			if (row.kind !== "text")
+				throw new Error("The repeat question fixture is missing.");
+			doc.fields[sibling] = {
+				...row,
+				uuid: sibling,
+				id: "sibling",
+				relevant: { kind: "eq", left: inside, right: value("yes") },
+			};
+			doc.fieldOrder[ids.repeat] = [
+				...(doc.fieldOrder[ids.repeat] ?? []),
+				sibling,
+			];
+			doc.fieldParent[sibling] = ids.repeat;
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 
@@ -611,17 +614,17 @@ describe("a read of every entry of a repeat where one value is needed", () => {
 			parts: [{ kind: "field-ref" as const, uuid: ids.inside }],
 		};
 		const withProse = (owner: typeof ids.text) => {
-			const doc = formFixture();
-			const question = doc.fields[owner];
-			if (question.kind !== "text")
-				throw new Error("The prose owner fixture is missing.");
-			doc.fields[owner] = {
-				...question,
-				label: reading,
-				validate: { kind: "eq", left: field(owner), right: field(owner) },
-				validate_msg: reading,
-			};
-			return doc;
+			return editDoc(formFixture(), (doc) => {
+				const question = doc.fields[owner];
+				if (question.kind !== "text")
+					throw new Error("The prose owner fixture is missing.");
+				doc.fields[owner] = {
+					...question,
+					label: reading,
+					validate: { kind: "eq", left: field(owner), right: field(owner) },
+					validate_msg: reading,
+				};
+			});
 		};
 		const refused = runValidation(
 			withProse(ids.text),
@@ -777,26 +780,28 @@ describe("what a search found, in the forms of its module", () => {
 			finding.code.startsWith("SEARCH_RESULTS_"),
 		);
 	const results = (...where: Expression[]) => searchResults(...where);
-	const found = (expression: Expression) => {
-		const doc = instanceReadsDoc();
-		setCalculate(doc, reads.found, expression);
-		return doc;
-	};
+	const found = (expression: Expression) =>
+		withCalculate(instanceReadsDoc(), reads.found, expression);
 	const district = term(prop("patient", "district"));
 
 	it("admits a count in the module's follow-up form and in its link's condition", () => {
 		expect(findings(found(count(results())))).toEqual([]);
-		const linked = instanceReadsDoc();
-		setLinkCondition(linked, gt(count(results()), literal(1)));
+		const linked = withLinkCondition(
+			instanceReadsDoc(),
+			gt(count(results()), literal(1)),
+		);
 		expect(findings(linked)).toEqual([]);
 	});
 
 	it("refuses it once the menu's forms no longer read the search", () => {
-		const doc = found(count(results()));
-		const { caseListRegistrationForm: _, ...find } = doc.modules[reads.find];
-		doc.modules[reads.find] = { ...find, caseSearchConfig: {} };
-		doc.formOrder[reads.find] = [reads.checkIn, reads.note];
-		delete doc.forms[reads.register];
+		const searched = found(count(results()));
+		const { caseListRegistrationForm: _, ...find } =
+			searched.modules[reads.find];
+		const doc = editDoc(searched, (doc) => {
+			doc.modules[reads.find] = { ...find, caseSearchConfig: {} };
+			doc.formOrder[reads.find] = [reads.checkIn, reads.note];
+			delete doc.forms[reads.register];
+		});
 		const refused = searchCodes(doc);
 		expect(refused).toMatchObject([
 			{
@@ -815,8 +820,11 @@ describe("what a search found, in the forms of its module", () => {
 	});
 
 	it("refuses it in the no-matches form, which opens only when the search finds nothing", () => {
-		const doc = instanceReadsDoc();
-		setCalculate(doc, reads.registerProbe, count(results()));
+		const doc = withCalculate(
+			instanceReadsDoc(),
+			reads.registerProbe,
+			count(results()),
+		);
 		expect(searchCodes(doc)).toMatchObject([
 			{
 				code: "SEARCH_RESULTS_NOT_SUPPLIED",
@@ -826,14 +834,15 @@ describe("what a search found, in the forms of its module", () => {
 	});
 
 	it("refuses it in a link whose source form doesn't open after a search", () => {
-		const doc = instanceReadsDoc();
-		doc.forms[reads.visit].formLinks = [
-			{
-				uuid: testUuid("instance-reads-visit-link"),
-				target: { type: "module", moduleUuid: reads.households },
-				condition: gt(count(results()), literal(0)),
-			},
-		];
+		const doc = editDoc(instanceReadsDoc(), (doc) => {
+			doc.forms[reads.visit].formLinks = [
+				{
+					uuid: testUuid("instance-reads-visit-link"),
+					target: { type: "module", moduleUuid: reads.households },
+					condition: gt(count(results()), literal(0)),
+				},
+			];
+		});
 		const refused = searchCodes(doc);
 		expect(refused).toMatchObject([
 			{
@@ -969,19 +978,20 @@ describe("a choice's label and a question's wording", () => {
 
 	it("refuses wording that shows an answer, beside the same wording as plain text", () => {
 		const wording = (shows: boolean) => {
-			const doc = instanceReadsDoc();
-			const name = doc.fields[reads.name];
-			if (name.kind !== "text")
-				throw new Error("The name question is missing.");
-			name.label = shows
-				? {
-						parts: [
-							{ kind: "text", text: "Name of " },
-							{ kind: "field-ref", uuid: reads.choice },
-						],
-					}
-				: proseText("Name");
-			setCalculate(doc, reads.greeting, {
+			const labelled = editDoc(instanceReadsDoc(), (doc) => {
+				const name = doc.fields[reads.name];
+				if (name.kind !== "text")
+					throw new Error("The name question is missing.");
+				name.label = shows
+					? {
+							parts: [
+								{ kind: "text", text: "Name of " },
+								{ kind: "field-ref", uuid: reads.choice },
+							],
+						}
+					: proseText("Name");
+			});
+			const doc = withCalculate(labelled, reads.greeting, {
 				kind: "itext",
 				unit: { field: reads.name, role: "field-label" },
 			});
@@ -1005,23 +1015,24 @@ describe("a choice's label and a question's wording", () => {
 	});
 
 	it("refuses a choice's label where a label of the question's choices shows an answer", () => {
-		const doc = instanceReadsDoc();
-		const choice = doc.fields[reads.choice];
-		if (
-			choice.kind !== "single_select" ||
-			choice.optionsSource.kind !== "inline"
-		)
-			throw new Error("The choice question is missing.");
-		choice.optionsSource.options[1] = {
-			...choice.optionsSource.options[1],
-			label: {
-				parts: [
-					{ kind: "text", text: "Not " },
-					{ kind: "field-ref", uuid: reads.name },
-				],
-			},
-		};
-		setCalculate(doc, reads.greeting, {
+		const labelled = editDoc(instanceReadsDoc(), (doc) => {
+			const choice = doc.fields[reads.choice];
+			if (
+				choice.kind !== "single_select" ||
+				choice.optionsSource.kind !== "inline"
+			)
+				throw new Error("The choice question is missing.");
+			choice.optionsSource.options[1] = {
+				...choice.optionsSource.options[1],
+				label: {
+					parts: [
+						{ kind: "text", text: "Not " },
+						{ kind: "field-ref", uuid: reads.name },
+					],
+				},
+			};
+		});
+		const doc = withCalculate(labelled, reads.greeting, {
 			kind: "choice-name",
 			field: reads.choice,
 			value: term(literal("yes")),

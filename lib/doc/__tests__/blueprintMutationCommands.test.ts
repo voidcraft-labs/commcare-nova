@@ -3,6 +3,7 @@ import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	resolveCaseListConfig,
 } from "@/lib/__tests__/docHelpers";
 import { IDENTITY_MOVE_PENDING_MESSAGE } from "@/lib/doc/builderWriteAdmission";
@@ -843,7 +844,7 @@ describe("Builder mutation commands", () => {
 	it.each(["remove link", "clear target", "remove form"] as const)(
 		"can undo and redo a saved shared lookup through the ordinary commit gate (%s)",
 		(edit) => {
-			const doc = buildDoc({
+			const built = buildDoc({
 				caseTypes: [{ name: "patient", properties: [] }],
 				modules: [
 					{
@@ -874,17 +875,22 @@ describe("Builder mutation commands", () => {
 					},
 				],
 			});
-			const own = doc.forms[FORM1].caseOperations?.[0];
-			if (own?.action !== "own") throw new Error("Missing the shared change.");
 			const link = {
 				target: { kind: "expression" as const, expr: term(formField(Q_A)) },
 				targetType: "patient",
 				relationship: "child" as const,
 			};
-			own.links = [
-				{ ...link, identifier: "home" },
-				{ ...link, identifier: "guardian" },
-			];
+			const own = built.forms[FORM1].caseOperations?.[0];
+			if (own?.action !== "own") throw new Error("Missing the shared change.");
+			const doc = editDoc(built, (doc) => {
+				const shared = doc.forms[FORM1].caseOperations?.[0];
+				if (shared?.action !== "own")
+					throw new Error("Missing the shared change.");
+				shared.links = [
+					{ ...link, identifier: "home" },
+					{ ...link, identifier: "guardian" },
+				];
+			});
 			const { store, mutations } = setup(doc);
 			const change =
 				edit === "remove form"

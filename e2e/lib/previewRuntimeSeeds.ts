@@ -49,7 +49,7 @@
  */
 
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	advancedSearchInputDef,
 	type BlueprintDoc,
@@ -277,15 +277,16 @@ export function buildSearchClaimBlueprint(appId: string): BlueprintDoc {
 			},
 		],
 	});
-	doc.personas = {
-		[seed.searcher.uuid]: {
-			uuid: seed.searcher.uuid,
-			name: seed.searcher.name,
-		},
-		[seed.owner.uuid]: { uuid: seed.owner.uuid, name: seed.owner.name },
-	};
-	doc.personaOrder = [seed.searcher.uuid, seed.owner.uuid];
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.personas = {
+			[seed.searcher.uuid]: {
+				uuid: seed.searcher.uuid,
+				name: seed.searcher.name,
+			},
+			[seed.owner.uuid]: { uuid: seed.owner.uuid, name: seed.owner.name },
+		};
+		doc.personaOrder = [seed.searcher.uuid, seed.owner.uuid];
+	});
 }
 
 export const SEARCH_RESULTS_SEED = {
@@ -790,13 +791,11 @@ export function buildSearchStartRefusedBlueprint(appId: string): BlueprintDoc {
 			},
 		],
 	});
-	const form = doc.forms[seed.formUuid];
-	if (form === undefined) throw new Error("The visit form is missing.");
-	doc.forms[seed.formUuid] = {
-		...form,
-		entryPoint: { uuid: seed.entryPoint.uuid, id: seed.entryPoint.id },
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		const form = doc.forms[seed.formUuid];
+		if (form === undefined) throw new Error("The visit form is missing.");
+		form.entryPoint = { uuid: seed.entryPoint.uuid, id: seed.entryPoint.id };
+	});
 }
 
 /** The deep link's own page in App setup, where Preview launches it. */
@@ -873,11 +872,9 @@ export function buildAndroidDeepLinkVisitBlueprint(
 			},
 		],
 	});
-	const form = doc.forms[seed.formUuid];
-	if (form === undefined) throw new Error("The visit form is missing.");
-	doc.forms[seed.formUuid] = {
-		...form,
-		entryPoint: { uuid: seed.entryPoint.uuid, id: seed.entryPoint.id },
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		const form = doc.forms[seed.formUuid];
+		if (form === undefined) throw new Error("The visit form is missing.");
+		form.entryPoint = { uuid: seed.entryPoint.uuid, id: seed.entryPoint.id };
+	});
 }

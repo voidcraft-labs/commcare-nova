@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: Native constraint markers must remain literal test data.
 /** Admitted prose whose adjacent references need separators in native Core. */
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -31,7 +31,7 @@ function separated(separator: string, prefix = ""): ProseTemplate {
 }
 
 export function proseWhitespaceFixture() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Café 雪 😀",
 		modules: [
 			{
@@ -160,7 +160,7 @@ export function proseWhitespaceFixture() {
 		],
 	});
 	const unitId = makeTranslationUnitId("field", CONTEXT, "label");
-	const unit = translationUnitsById(doc).get(unitId);
+	const unit = translationUnitsById(built).get(unitId);
 	if (!unit) throw new Error("Missing delivery-context translation unit.");
 	const literalUnitId = makeTranslationUnitId(
 		"field",
@@ -172,47 +172,49 @@ export function proseWhitespaceFixture() {
 		REFERENCE_CHECKED,
 		"validate_msg",
 	);
-	const literalUnit = translationUnitsById(doc).get(literalUnitId);
-	const referenceUnit = translationUnitsById(doc).get(referenceUnitId);
+	const literalUnit = translationUnitsById(built).get(literalUnitId);
+	const referenceUnit = translationUnitsById(built).get(referenceUnitId);
 	if (!literalUnit || !referenceUnit)
 		throw new Error("Missing constraint translation unit.");
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: {
-				[literalUnitId]: {
-					value: proseText("Español ${00} / ${0}"),
-					sourceFingerprint: literalUnit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
-				},
-				[referenceUnitId]: {
-					value: {
-						parts: [
-							{ kind: "field-ref", uuid: REFERENCE_CHECKED },
-							{ kind: "text", text: " Español ${00} / ${0}: " },
-							{ kind: "field-ref", uuid: ADDRESS },
-						],
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: {
+				spa: {
+					[literalUnitId]: {
+						value: proseText("Español ${00} / ${0}"),
+						sourceFingerprint: literalUnit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
 					},
-					sourceFingerprint: referenceUnit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
-				},
-				[unitId]: {
-					value: separated("\n\n", "Comidas: "),
-					sourceFingerprint: unit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
+					[referenceUnitId]: {
+						value: {
+							parts: [
+								{ kind: "field-ref", uuid: REFERENCE_CHECKED },
+								{ kind: "text", text: " Español ${00} / ${0}: " },
+								{ kind: "field-ref", uuid: ADDRESS },
+							],
+						},
+						sourceFingerprint: referenceUnit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
+					[unitId]: {
+						value: separated("\n\n", "Comidas: "),
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
 				},
 			},
-		},
-	};
+		};
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 	if (findings.length > 0) throw new Error(JSON.stringify(findings));

@@ -55,7 +55,7 @@
  * Fixed values: each form holds what the worker answers (`./echo.ts`).
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { NEW_APP_SETTINGS, plainColumn, proseText } from "@/lib/domain";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
 import { answerHeld } from "./echo";
@@ -132,7 +132,7 @@ export function invalidQuestionIds() {
 	const second = uuid("second-form");
 	const text = (name: string, fieldId: string, label: string) =>
 		f({ kind: "text", uuid: uuid(name), id: fieldId, label: proseText(label) });
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Question ids",
 		modules: [
@@ -191,12 +191,14 @@ export function invalidQuestionIds() {
 			},
 		],
 	});
-	const intake = doc.forms[form];
-	const secondIntake = doc.forms[second];
-	if (intake === undefined || secondIntake === undefined)
-		throw new Error("No intake forms.");
-	intake.entryPoint = { uuid: uuid("entry"), id: "intake" };
-	secondIntake.entryPoint = { uuid: uuid("second-entry"), id: "intake-2_b" };
+	const doc = editDoc(built, (doc) => {
+		const intake = doc.forms[form];
+		const secondIntake = doc.forms[second];
+		if (intake === undefined || secondIntake === undefined)
+			throw new Error("No intake forms.");
+		intake.entryPoint = { uuid: uuid("entry"), id: "intake" };
+		secondIntake.entryPoint = { uuid: uuid("second-entry"), id: "intake-2_b" };
+	});
 	return targetedDocument({
 		id,
 		rows: ["15"],

@@ -37,7 +37,12 @@ import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { whileBlocked } from "@/__tests__/helpers/postgresBarrier";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { MAX_RUN_MINUTES } from "@/lib/db/constants";
 import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -695,37 +700,38 @@ describe("commitGuardedBatch (Postgres)", () => {
 	});
 
 	it("refuses an automation derived from old places after waiting behind a competing organization writer", async () => {
-		const doc = minDoc();
 		const levelUuid = testUuid("fence-region-level");
 		const automationUuid = testUuid("fence-location-automation");
-		doc.organizationLevels = {
-			[levelUuid]: {
-				uuid: levelUuid,
-				code: "region",
-				name: "Region",
-				caseFlow: {
-					workers: "assigned",
-					ownsCases: true,
-					descendantCases: { kind: "none" },
+		const doc = editDoc(minDoc(), (doc) => {
+			doc.organizationLevels = {
+				[levelUuid]: {
+					uuid: levelUuid,
+					code: "region",
+					name: "Region",
+					caseFlow: {
+						workers: "assigned",
+						ownsCases: true,
+						descendantCases: { kind: "none" },
+					},
+					addressBook: { reach: "own-branch" },
 				},
-				addressBook: { reach: "own-branch" },
-			},
-		};
-		doc.organizationLevelOrder = [levelUuid];
-		doc.automations = {
-			[automationUuid]: {
-				uuid: automationUuid,
-				kind: "case-update",
-				name: "Close selected patients",
-				caseType: "patient",
-				criteriaOperator: "all",
-				criteria: [],
-				setupOnlyCriteria: [],
-				updates: [],
-				closeCase: true,
-			},
-		};
-		doc.automationOrder = [automationUuid];
+			};
+			doc.organizationLevelOrder = [levelUuid];
+			doc.automations = {
+				[automationUuid]: {
+					uuid: automationUuid,
+					kind: "case-update",
+					name: "Close selected patients",
+					caseType: "patient",
+					criteriaOperator: "all",
+					criteria: [],
+					setupOnlyCriteria: [],
+					updates: [],
+					closeCase: true,
+				},
+			};
+			doc.automationOrder = [automationUuid];
+		});
 		const appId = await seedApp(doc);
 		const scope = {
 			appId,

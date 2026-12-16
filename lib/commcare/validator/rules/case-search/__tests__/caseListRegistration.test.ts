@@ -12,6 +12,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FormSpec,
 	f,
 	type ModuleSpec,
@@ -238,9 +239,10 @@ describe("caseListRegistrationForm", () => {
 	});
 
 	it("refuses taking the form off the menu, where an ordinary form may be", () => {
-		const doc = docWith();
-		doc.forms[VISIT].hiddenFromMenu = true;
-		doc.forms[REGISTER].hiddenFromMenu = true;
+		const doc = editDoc(docWith(), (doc) => {
+			doc.forms[VISIT].hiddenFromMenu = true;
+			doc.forms[REGISTER].hiddenFromMenu = true;
+		});
 		blueprintDocSchema.parse(toPersistableDoc(doc));
 		const errors = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(
@@ -454,17 +456,20 @@ describe("INVALID_SEARCH_REF", () => {
 
 describe("case list registration return cardinality", () => {
 	it("requires explicit firstMenu for a multiple-selection host", () => {
-		const doc = docWith({ forms: [visitForm(), registerForm({})] });
-		doc.appSettings.runsOnlyOn = "web-apps";
-		doc.modules[MODULE].caseListConfig = {
-			...searchList(),
-			selection: { kind: "multiple", maximum: 5 },
-		};
+		const built = docWith({ forms: [visitForm(), registerForm({})] });
+		const doc = editDoc(built, (doc) => {
+			doc.appSettings.runsOnlyOn = "web-apps";
+			doc.modules[MODULE].caseListConfig = {
+				...searchList(),
+				selection: { kind: "multiple", maximum: 5 },
+			};
+		});
 		expect(codes(doc, "CASE_LIST_REGISTRATION_MULTIPLE_RETURN")).toEqual([
 			`"Register patient" registers one case, but "Patients" selects several cases, and CommCare can't carry that new case back into the search. You can set the form's after-submit destination to First menu, or let "Patients" select one case.`,
 		]);
-		const returningHome = structuredClone(doc);
-		returningHome.forms[REGISTER].postSubmit = "firstMenu";
+		const returningHome = editDoc(doc, (doc) => {
+			doc.forms[REGISTER].postSubmit = "firstMenu";
+		});
 		expect(
 			codes(returningHome, "CASE_LIST_REGISTRATION_MULTIPLE_RETURN"),
 		).toEqual([]);
@@ -641,14 +646,14 @@ function registrationFindings(doc: BlueprintDoc) {
 		}));
 }
 
-/** A create of a second case at the form's root (or in `repeat`), linked
- *  as a child of the form's own new case. */
-function addCreate(
+/** `doc` with a create of a second case at the form's root (or in
+ *  `repeat`), linked as a child of the form's own new case. */
+function withCreate(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	caseType: string,
 	extra: { readonly repeat?: Uuid; readonly held?: boolean } = {},
-): void {
+): BlueprintDoc {
 	const form = doc.forms[formUuid];
 	const own = form.caseOperations?.[0];
 	if (own?.action !== "own") throw new Error("The form has its own case.");
@@ -675,10 +680,12 @@ function addCreate(
 			},
 		}),
 	} as CaseOperation;
-	doc.forms[formUuid] = {
-		...form,
-		caseOperations: [...(form.caseOperations ?? []), create],
-	};
+	return editDoc(doc, (doc) => {
+		doc.forms[formUuid] = {
+			...form,
+			caseOperations: [...(form.caseOperations ?? []), create],
+		};
+	});
 }
 
 describe("caseListRegistrationApp: the always arm", () => {
@@ -796,8 +803,7 @@ describe("caseListRegistrationApp: the always arm", () => {
 	});
 
 	it("refuses a form that also registers a case of the list's type at its root", () => {
-		const doc = alwaysDoc();
-		addCreate(doc, REG, "patient");
+		const doc = withCreate(alwaysDoc(), REG, "patient");
 		expect(rootBasicSubcaseCreates(doc, REG)).toEqual([
 			{ operationUuid: SECOND, caseType: "patient", index: 0 },
 		]);
@@ -820,12 +826,11 @@ describe("caseListRegistrationApp: the always arm", () => {
 	});
 
 	it("counts no child of another type, no child in a repeat and no child Save to Case holds", () => {
-		const otherType = alwaysDoc();
-		addCreate(otherType, REG, "kid");
-		const inRepeat = alwaysDoc();
-		addCreate(inRepeat, REG, "patient", { repeat: KIDS_F });
-		const held = alwaysDoc();
-		addCreate(held, REG, "patient", { held: true });
+		const otherType = withCreate(alwaysDoc(), REG, "kid");
+		const inRepeat = withCreate(alwaysDoc(), REG, "patient", {
+			repeat: KIDS_F,
+		});
+		const held = withCreate(alwaysDoc(), REG, "patient", { held: true });
 		for (const doc of [otherType, inRepeat, held]) {
 			expect(
 				rootBasicSubcaseCreates(doc, REG).filter(
@@ -1055,7 +1060,7 @@ describe("caseListRegistrationApp: the always arm", () => {
 	it("refuses an advanced menu's list action where a form keeps its record under another tag, naming that form", () => {
 		// HQ's AdvancedModuleValidator: 'all forms in case list module must
 		// have same case management'. A publish keeps each form's own tag.
-		const host = alwaysDoc({
+		const sameTags = alwaysDoc({
 			clinic: {
 				forms: [
 					checkup(),
@@ -1076,15 +1081,17 @@ describe("caseListRegistrationApp: the always arm", () => {
 				draft.modules[CLINIC].heldKind = "advanced";
 			},
 		});
-		const second = host.forms[SECOND];
-		second.caseOperations = (second.caseOperations ?? []).map((operation) =>
-			operation.action === "own"
-				? {
-						...operation,
-						placement: { kind: "advanced", tag: "load_patient_kept" },
-					}
-				: operation,
-		);
+		const host = editDoc(sameTags, (doc) => {
+			const second = doc.forms[SECOND];
+			second.caseOperations = (second.caseOperations ?? []).map((operation) =>
+				operation.action === "own"
+					? {
+							...operation,
+							placement: { kind: "advanced", tag: "load_patient_kept" },
+						}
+					: operation,
+			);
+		});
 		expect(registrationFindings(host)).toEqual([
 			{
 				code: "CASE_LIST_REGISTRATION_ADVANCED_MENU",
@@ -1127,33 +1134,35 @@ describe("caseListRegistrationApp: the always arm", () => {
 
 describe("caseListRegistrationApp: the after-empty-search arm", () => {
 	it("refuses a form that also registers a case of its menu's type at its root", () => {
-		const doc = docWith();
-		const form = doc.forms[REGISTER];
+		const built = docWith();
+		const form = built.forms[REGISTER];
 		const own = form.caseOperations?.[0];
 		if (own?.action !== "own") throw new Error("The form has its own case.");
-		const nameUuid = (doc.fieldOrder[REGISTER] ?? [])[0];
-		doc.forms[REGISTER] = {
-			...form,
-			caseOperations: [
-				...(form.caseOperations ?? []),
-				{
-					uuid: SECOND,
-					id: "second_case",
-					action: "create",
-					caseType: "patient",
-					target: { kind: "new" },
-					name: term(formField(nameUuid)),
-					links: [
-						{
-							identifier: "parent",
-							targetType: "patient",
-							target: { kind: "op", opUuid: own.uuid },
-							relationship: "child",
-						},
-					],
-				} as CaseOperation,
-			],
-		};
+		const nameUuid = (built.fieldOrder[REGISTER] ?? [])[0];
+		const doc = editDoc(built, (doc) => {
+			doc.forms[REGISTER] = {
+				...form,
+				caseOperations: [
+					...(form.caseOperations ?? []),
+					{
+						uuid: SECOND,
+						id: "second_case",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						name: term(formField(nameUuid)),
+						links: [
+							{
+								identifier: "parent",
+								targetType: "patient",
+								target: { kind: "op", opUuid: own.uuid },
+								relationship: "child",
+							},
+						],
+					} as CaseOperation,
+				],
+			};
+		});
 		expect(findings(doc, "CASE_LIST_REGISTRATION_NOT_REGISTRATION")).toEqual([
 			{
 				moduleUuid: MODULE,
@@ -1171,8 +1180,7 @@ describe("caseListRegistrationApp: the after-empty-search arm", () => {
 	});
 
 	it("counts no child of another type, no child in a repeat and no child Save to Case holds", () => {
-		const sameType = afterEmptySearchIntakeDoc();
-		addCreate(sameType, REG, "patient");
+		const sameType = withCreate(afterEmptySearchIntakeDoc(), REG, "patient");
 		expect(
 			registrationFindings(sameType).map((finding) => [
 				finding.code,
@@ -1186,12 +1194,13 @@ describe("caseListRegistrationApp: the after-empty-search arm", () => {
 				"several-registrations",
 			],
 		]);
-		const otherType = afterEmptySearchIntakeDoc();
-		addCreate(otherType, REG, "kid");
-		const inRepeat = afterEmptySearchIntakeDoc();
-		addCreate(inRepeat, REG, "patient", { repeat: KIDS_F });
-		const held = afterEmptySearchIntakeDoc();
-		addCreate(held, REG, "patient", { held: true });
+		const otherType = withCreate(afterEmptySearchIntakeDoc(), REG, "kid");
+		const inRepeat = withCreate(afterEmptySearchIntakeDoc(), REG, "patient", {
+			repeat: KIDS_F,
+		});
+		const held = withCreate(afterEmptySearchIntakeDoc(), REG, "patient", {
+			held: true,
+		});
 		for (const doc of [otherType, inRepeat, held]) {
 			expect(
 				rootBasicSubcaseCreates(doc, REG).filter(
@@ -1250,7 +1259,7 @@ describe("caseListRegistrationApp: the after-empty-search arm", () => {
 	});
 
 	it("reports the return of a host that selects several cases to a run scoped away from it, as the filtered full run does", () => {
-		const doc = docWith(
+		const built = docWith(
 			{ forms: [visitForm(), registerForm()] },
 			{
 				uuid: OTHER_MODULE,
@@ -1265,11 +1274,13 @@ describe("caseListRegistrationApp: the after-empty-search arm", () => {
 				],
 			},
 		);
-		doc.appSettings.runsOnlyOn = "web-apps";
-		doc.modules[MODULE].caseListConfig = {
-			...searchList(),
-			selection: { kind: "multiple", maximum: 5 },
-		};
+		const doc = editDoc(built, (doc) => {
+			doc.appSettings.runsOnlyOn = "web-apps";
+			doc.modules[MODULE].caseListConfig = {
+				...searchList(),
+				selection: { kind: "multiple", maximum: 5 },
+			};
+		});
 		const scope = {
 			moduleUuids: new Set([OTHER_MODULE]),
 			formUuids: new Set([OTHER_FORM]),

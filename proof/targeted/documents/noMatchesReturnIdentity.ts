@@ -5,7 +5,7 @@
  * alone, so the app declares Web Apps only, proof 5 compares the app JSON of
  * the move, and HQ builds the return guard.
  */
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	NEW_APP_SETTINGS,
 	plainColumn,
@@ -98,8 +98,9 @@ export function noMatchesReturnIdentity() {
 			},
 		],
 	});
-	const edit = structuredClone(doc);
-	edit.moduleOrder = [uuid("households"), uuid("patients")];
+	const edit = editDoc(doc, (edit) => {
+		edit.moduleOrder = [uuid("households"), uuid("patients")];
+	});
 	return targetedDocument({
 		id,
 		rows: ["proof 5, a sibling menu move beside a no-matches form"],

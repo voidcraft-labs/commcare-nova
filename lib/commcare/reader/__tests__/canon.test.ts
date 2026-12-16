@@ -36,7 +36,12 @@ import {
 	retainedGroupRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import {
 	advancedFixture,
@@ -628,22 +633,22 @@ function requiredMessages(): BlueprintDoc {
 /** The prompts fixture with English first and its source, and Spanish translating the quote
  *  guard joined after the status field's message. */
 function joinedGuard(): BlueprintDoc {
-	const doc = localizationWireFixture("prompts");
-	const localization = doc.localization;
-	const spanish = localization?.translations.spa;
-	if (localization === undefined || spanish === undefined)
-		throw new Error("The fixture holds no Spanish.");
-	const key = searchRuntimeValidationMessage(new Set(["quote"]))?.key ?? "";
-	const guard = makeTranslationUnitId("system", "search-validation", key);
-	const entry = spanish[guard];
-	if (entry !== undefined)
-		spanish[guard] = { ...entry, value: "Quite las comillas." };
-	doc.localization = {
-		...localization,
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-	};
-	return doc;
+	return editDoc(localizationWireFixture("prompts"), (doc) => {
+		const localization = doc.localization;
+		const spanish = localization?.translations.spa;
+		if (localization === undefined || spanish === undefined)
+			throw new Error("The fixture holds no Spanish.");
+		const key = searchRuntimeValidationMessage(new Set(["quote"]))?.key ?? "";
+		const guard = makeTranslationUnitId("system", "search-validation", key);
+		const entry = spanish[guard];
+		if (entry !== undefined)
+			spanish[guard] = { ...entry, value: "Quite las comillas." };
+		doc.localization = {
+			...localization,
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+		};
+	});
 }
 
 /** `joinedGuard`'s document translating, in Spanish, a guard sentence no Search field of it
@@ -666,12 +671,15 @@ function unprintedGuard(): BlueprintDoc {
 	const fingerprint = translationUnitsById(doc).get(unit)?.sourceFingerprint;
 	if (spanish === undefined || entry === undefined || fingerprint === undefined)
 		throw new Error("The fixture holds no Spanish guard to copy.");
-	spanish[unit] = {
-		...entry,
-		value: "Indique una ubicación y un número.",
-		sourceFingerprint: fingerprint,
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		const translations = doc.localization?.translations.spa;
+		if (translations === undefined) return;
+		translations[unit] = {
+			...entry,
+			value: "Indique una ubicación y un número.",
+			sourceFingerprint: fingerprint,
+		};
+	});
 }
 
 /** A menu of patients searched by the region of the household above each, the step naming the

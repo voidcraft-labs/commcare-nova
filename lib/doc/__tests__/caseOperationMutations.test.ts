@@ -1,7 +1,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	caseOperationEditVerdict as actualcaseOperationEditVerdict,
 	moveCaseOperationMutation as actualmoveCaseOperationMutation,
@@ -20,6 +25,7 @@ import {
 	buildReferenceIndex,
 	declarersOf,
 	referencingSlotsOf,
+	withReferenceIndex,
 } from "@/lib/doc/referenceIndex";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import {
@@ -305,7 +311,7 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("scaffolds new writes on every type the selected record can keep", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const retype: CaseOperation = {
 			uuid: CREATE,
 			id: "maybe_change_type",
@@ -315,7 +321,9 @@ describe("case-operation mutation planning", () => {
 			retype: "visit",
 			retypeCondition: eq(term(formField(NAME)), term(literal("home"))),
 		};
-		doc.forms[formUuid].caseOperations = withOwnCase(retype);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(retype);
+		});
 		const update: CaseOperation = {
 			uuid: CONSUMER,
 			id: "review_selected_case",
@@ -345,11 +353,13 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("leaves an operation where it sits when an update only changes content", () => {
-		const { doc, formUuid } = fixture();
-		doc.forms[formUuid].caseOperations = withOwnCase(
-			createOperation(),
-			consumerOperation(),
-		);
+		let { doc, formUuid } = fixture();
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(
+				createOperation(),
+				consumerOperation(),
+			);
+		});
 		const mutations = updateCaseOperationMutations(doc, formUuid, {
 			...createOperation(),
 			name: term(literal("Renamed")),
@@ -364,10 +374,12 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("applies a cross-type retarget as one scalar patch and one reducer state", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const create = createOperation();
 		const consumer = consumerOperation();
-		doc.forms[formUuid].caseOperations = withOwnCase(create, consumer);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(create, consumer);
+		});
 		const desired: CaseOperation = {
 			...consumer,
 			caseType: "patient",
@@ -402,8 +414,10 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("composes stale peer edits to different operation slots", () => {
-		const { doc, formUuid } = fixture();
-		doc.forms[formUuid].caseOperations = withOwnCase(createOperation());
+		let { doc, formUuid } = fixture();
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(createOperation());
+		});
 
 		const rename = updateCaseOperationMutations(doc, formUuid, {
 			...createOperation(),
@@ -451,7 +465,7 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("composes stale peer edits to different write slots", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const original = consumerOperation({
 			target: { kind: "expression", expr: term(literal("existing-visit")) },
 			writes: [
@@ -459,7 +473,9 @@ describe("case-operation mutation planning", () => {
 				{ property: "note", value: term(literal("original")) },
 			],
 		});
-		doc.forms[formUuid].caseOperations = withOwnCase(original);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(original);
+		});
 
 		const sourceEdit = updateCaseOperationMutations(doc, formUuid, {
 			...original,
@@ -511,7 +527,7 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("keeps a peer link-type edit when a stale author unlinks it", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const original = consumerOperation({
 			links: [
 				{
@@ -525,10 +541,12 @@ describe("case-operation mutation planning", () => {
 				},
 			],
 		});
-		doc.forms[formUuid].caseOperations = withOwnCase(
-			createOperation(),
-			original,
-		);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(
+				createOperation(),
+				original,
+			);
+		});
 		const originalLink = original.links?.[0];
 		if (originalLink === undefined) throw new Error("link fixture missing");
 
@@ -591,7 +609,7 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("saves and clears the question that chooses an existing link's relationship", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const link = {
 			identifier: "parent",
 			targetType: "patient",
@@ -614,7 +632,9 @@ describe("case-operation mutation planning", () => {
 				(operation) => operation.uuid === CREATE,
 			)?.links;
 
-		doc.forms[formUuid].caseOperations = withOwnCase(plain);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(plain);
+		});
 		const saving = actualplanCaseOperationUpdate(doc, formUuid, asked);
 		expect(saving.ok).toBe(true);
 		if (!saving.ok) return;
@@ -644,11 +664,13 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("rejects removal and reordering while later references depend on a create", () => {
-		const { doc, formUuid } = fixture();
-		doc.forms[formUuid].caseOperations = withOwnCase(
-			createOperation(),
-			consumerOperation(),
-		);
+		let { doc, formUuid } = fixture();
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(
+				createOperation(),
+				consumerOperation(),
+			);
+		});
 
 		// An `id-of` edge, so the refusal reports itself as a reference one and
 		// the review layer has slots to name.
@@ -673,7 +695,7 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("treats an ordered retype as a dependency of later same-target operations", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const retype: CaseOperation = {
 			uuid: CONSUMER,
 			id: "retype_visit",
@@ -689,11 +711,13 @@ describe("case-operation mutation planning", () => {
 			caseType: "patient",
 			target: { kind: "op", opUuid: CREATE },
 		};
-		doc.forms[formUuid].caseOperations = withOwnCase(
-			createOperation(),
-			retype,
-			later,
-		);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(
+				createOperation(),
+				retype,
+				later,
+			);
+		});
 
 		// Nothing holds an `id-of` edge to the retype — what `later` depends on
 		// is the TYPE it leaves behind, and the refusal has to say so or the
@@ -713,24 +737,26 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("rejects a move that introduces a possible runtime alias after retype", () => {
-		const { doc, formUuid } = fixture();
-		doc.forms[formUuid].caseOperations = withOwnCase(
-			{
-				uuid: CONSUMER,
-				id: "update_runtime_patient",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "expression", expr: term(formField(NAME)) },
-			},
-			{
-				uuid: OTHER,
-				id: "retype_session_patient",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				retype: "visit",
-			},
-		);
+		let { doc, formUuid } = fixture();
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(
+				{
+					uuid: CONSUMER,
+					id: "update_runtime_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "expression", expr: term(formField(NAME)) },
+				},
+				{
+					uuid: OTHER,
+					id: "retype_session_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					retype: "visit",
+				},
+			);
+		});
 
 		expect(moveCaseOperationMutation(doc, formUuid, OTHER, 1)).toEqual({
 			ok: false,
@@ -741,18 +767,20 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("moves independent operations with an identity anchor", () => {
-		const { doc, formUuid } = fixture();
-		doc.forms[formUuid].caseOperations = withOwnCase(
-			createOperation(),
-			consumerOperation(),
-			{
-				uuid: OTHER,
-				id: "update_patient",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-			},
-		);
+		let { doc, formUuid } = fixture();
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(
+				createOperation(),
+				consumerOperation(),
+				{
+					uuid: OTHER,
+					id: "update_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+				},
+			);
+		});
 		const plan = moveCaseOperationMutation(doc, formUuid, OTHER, 1);
 		expect(plan.ok).toBe(true);
 		if (!plan.ok) return;
@@ -765,12 +793,14 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("plans nothing for a move to where the operation already is", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const current = createOperation();
-		doc.forms[formUuid].caseOperations = withOwnCase(
-			current,
-			consumerOperation(),
-		);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(
+				current,
+				consumerOperation(),
+			);
+		});
 
 		expect(moveCaseOperationMutation(doc, formUuid, current.uuid, 1)).toEqual({
 			ok: true,
@@ -779,17 +809,19 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("rejects a move across multiplicity scopes when the wire cannot preserve it", () => {
-		const { doc, formUuid } = fixture();
-		doc.forms[formUuid].caseOperations = withOwnCase(
-			{
-				uuid: OTHER,
-				id: "update_patient",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-			},
-			createOperation({ forEach: { repeat: REPEAT } }),
-		);
+		let { doc, formUuid } = fixture();
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(
+				{
+					uuid: OTHER,
+					id: "update_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+				},
+				createOperation({ forEach: { repeat: REPEAT } }),
+			);
+		});
 
 		expect(moveCaseOperationMutation(doc, formUuid, OTHER, 2)).toEqual({
 			ok: false,
@@ -799,7 +831,7 @@ describe("case-operation mutation planning", () => {
 	});
 
 	it("moves a create with either an authored or generated key after an update", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const updatePatient: CaseOperation = {
 			uuid: OTHER,
 			id: "update_patient",
@@ -814,7 +846,9 @@ describe("case-operation mutation planning", () => {
 			}),
 			createOperation(),
 		]) {
-			doc.forms[formUuid].caseOperations = withOwnCase(create, updatePatient);
+			doc = editDoc(doc, (doc) => {
+				doc.forms[formUuid].caseOperations = withOwnCase(create, updatePatient);
+			});
 			const move = moveCaseOperationMutation(doc, formUuid, CREATE, 2);
 			if (!move.ok) throw new Error(JSON.stringify(move));
 			const moved = replay(doc, move.mutations);
@@ -849,10 +883,14 @@ describe("case-operation move lands at the rank it asserts", () => {
 
 	function docWith(count: number) {
 		const { doc, formUuid } = fixture();
-		doc.forms[formUuid].caseOperations = withOwnCase(
-			...Array.from({ length: count }, (_, index) => ranked(index)),
-		);
-		return { doc, formUuid };
+		return {
+			doc: editDoc(doc, (doc) => {
+				doc.forms[formUuid].caseOperations = withOwnCase(
+					...Array.from({ length: count }, (_, index) => ranked(index)),
+				);
+			}),
+			formUuid,
+		};
 	}
 
 	function landedIndex(
@@ -926,9 +964,11 @@ describe("case-operation move lands at the rank it asserts", () => {
 
 describe("case-operation builder choice verdict", () => {
 	it("rejects a target/type mismatch and accepts the action reshape that fixes both", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const create = createOperation();
-		doc.forms[formUuid].caseOperations = withOwnCase(create);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(create);
+		});
 
 		expect(
 			caseOperationEditVerdict(doc, formUuid, {
@@ -950,7 +990,7 @@ describe("case-operation builder choice verdict", () => {
 	});
 
 	it("rejects a retype choice that strands a later same-case consumer", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const retype: CaseOperation = {
 			uuid: CONSUMER,
 			id: "retype_patient",
@@ -966,7 +1006,9 @@ describe("case-operation builder choice verdict", () => {
 			caseType: "visit",
 			target: { kind: "session" },
 		};
-		doc.forms[formUuid].caseOperations = withOwnCase(retype, later);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(retype, later);
+		});
 
 		expect(
 			caseOperationEditVerdict(doc, formUuid, {
@@ -980,7 +1022,7 @@ describe("case-operation builder choice verdict", () => {
 	});
 
 	it("keeps a declared link type independently of the chosen case ID", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const create = createOperation();
 		const updater: CaseOperation = {
 			uuid: OTHER,
@@ -997,7 +1039,9 @@ describe("case-operation builder choice verdict", () => {
 				},
 			],
 		};
-		doc.forms[formUuid].caseOperations = withOwnCase(create, updater);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(create, updater);
+		});
 
 		expect(caseOperationEditVerdict(doc, formUuid, updater)).toEqual({
 			ok: true,
@@ -1020,7 +1064,7 @@ describe("case-operation builder choice verdict", () => {
 	});
 
 	it("allows keying a generated create after an earlier non-create effect", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const earlier: CaseOperation = {
 			uuid: OTHER,
 			id: "update_patient",
@@ -1029,7 +1073,9 @@ describe("case-operation builder choice verdict", () => {
 			target: { kind: "session" },
 		};
 		const generated = createOperation();
-		doc.forms[formUuid].caseOperations = withOwnCase(earlier, generated);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(earlier, generated);
+		});
 
 		expect(caseOperationEditVerdict(doc, formUuid, generated)).toEqual({
 			ok: true,
@@ -1044,10 +1090,12 @@ describe("case-operation builder choice verdict", () => {
 	});
 
 	it("rejects repeating a create when a later root operation consumes it", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const create = createOperation();
 		const consumer = consumerOperation();
-		doc.forms[formUuid].caseOperations = withOwnCase(create, consumer);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase(create, consumer);
+		});
 
 		expect(caseOperationEditVerdict(doc, formUuid, create)).toEqual({
 			ok: true,
@@ -1248,35 +1296,37 @@ describe("case-operation persistence and reference participation", () => {
 	});
 
 	it("indexes every operation identity/expression edge and writer declaration", () => {
-		const { doc, formUuid } = fixture();
-		const visit = doc.caseTypes?.find((type) => type.name === "visit");
-		if (!visit) throw new Error("missing visit");
-		visit.parent_type = "patient";
-		doc.forms[formUuid].caseOperations = withOwnCase(
-			createOperation({ forEach: { repeat: REPEAT } }),
-			consumerOperation({
-				forEach: { repeat: REPEAT },
-				condition: exists(subcasePath("parent", "visit")),
-				writes: [
-					{
-						property: "source_id",
-						value: term(prop("patient", "nickname")),
-					},
-					{ property: "form_name", value: term(formField(NAME)) },
-					{ property: "created_id", value: idOf(CREATE) },
-				],
-				links: [
-					{
-						identifier: "parent",
-						targetType: "patient",
-						target: { kind: "session" },
-						relationship: "child",
-					},
-				],
-			}),
-		);
+		let { doc, formUuid } = fixture();
+		doc = editDoc(doc, (doc) => {
+			const visit = doc.caseTypes?.find((type) => type.name === "visit");
+			if (!visit) throw new Error("missing visit");
+			visit.parent_type = "patient";
+			doc.forms[formUuid].caseOperations = withOwnCase(
+				createOperation({ forEach: { repeat: REPEAT } }),
+				consumerOperation({
+					forEach: { repeat: REPEAT },
+					condition: exists(subcasePath("parent", "visit")),
+					writes: [
+						{
+							property: "source_id",
+							value: term(prop("patient", "nickname")),
+						},
+						{ property: "form_name", value: term(formField(NAME)) },
+						{ property: "created_id", value: idOf(CREATE) },
+					],
+					links: [
+						{
+							identifier: "parent",
+							targetType: "patient",
+							target: { kind: "session" },
+							relationship: "child",
+						},
+					],
+				}),
+			);
+		});
 		assertAdmittedDoc(doc);
-		doc.refIndex = buildReferenceIndex(doc);
+		doc = withReferenceIndex(doc);
 
 		expect(
 			referencingSlotsOf(doc, entityTargetKey(CREATE)).get(formUuid),
@@ -1312,15 +1362,17 @@ describe("case-operation persistence and reference participation", () => {
 	});
 
 	it("renames a direct case write and protects a linked write that may reach several types", () => {
-		const { doc, formUuid } = fixture();
+		let { doc, formUuid } = fixture();
 		const direct = { property: "nickname", value: term(formField(NAME)) };
 		const renamePatient: Mutation = {
 			kind: "renameCaseProperties",
 			renames: [{ caseType: "patient", from: "nickname", to: "display_name" }],
 		};
-		doc.forms[formUuid].caseOperations = [
-			{ ...ownOperation(), writes: [direct] },
-		];
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				{ ...ownOperation(), writes: [direct] },
+			];
+		});
 		const renamed = replay(doc, [renamePatient]);
 		expect(renamed.forms[formUuid].caseOperations?.[0].writes).toEqual([
 			{ ...direct, property: "display_name" },
@@ -1354,19 +1406,21 @@ describe("case-operation persistence and reference participation", () => {
 	});
 
 	it("rewrites operation write keys and AST reads in a case-property rename", () => {
-		const { doc, formUuid } = fixture();
-		doc.forms[formUuid].caseOperations = withOwnCase({
-			uuid: CONSUMER,
-			id: "copy_name",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			writes: [
-				{
-					property: "nickname",
-					value: term(prop("patient", "nickname")),
-				},
-			],
+		let { doc, formUuid } = fixture();
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = withOwnCase({
+				uuid: CONSUMER,
+				id: "copy_name",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "nickname",
+						value: term(prop("patient", "nickname")),
+					},
+				],
+			});
 		});
 		const next = apply(doc, [
 			{
@@ -1420,8 +1474,12 @@ describe("case-operation write and link order is intent", () => {
 
 	function docHolding(operation: CaseOperation) {
 		const { doc, formUuid } = fixture();
-		doc.forms[formUuid].caseOperations = withOwnCase(operation);
-		return { doc, formUuid };
+		return {
+			doc: editDoc(doc, (doc) => {
+				doc.forms[formUuid].caseOperations = withOwnCase(operation);
+			}),
+			formUuid,
+		};
 	}
 
 	function committed(

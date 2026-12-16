@@ -13,7 +13,12 @@
 
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	HOUSEHOLDS as ADVANCED_HOUSEHOLDS,
 	MEMBERS as ADVANCED_MEMBERS,
@@ -48,7 +53,7 @@ const MEMBERS = testUuid("walk-members");
  *  `forms` and its case list as an entry of its own. */
 function membersDoc(forms: readonly FormType[]): BlueprintDoc {
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Parent walk",
 		caseTypes: [
 			{ name: "household", properties: [] },
@@ -84,8 +89,7 @@ function membersDoc(forms: readonly FormType[]): BlueprintDoc {
 			},
 		],
 	});
-	rebuildFieldParent(doc);
-	return doc;
+	return editDoc(built, rebuildFieldParent);
 }
 
 function contextOf(doc: BlueprintDoc): AppTestContext {

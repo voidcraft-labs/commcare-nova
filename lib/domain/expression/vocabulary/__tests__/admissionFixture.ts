@@ -10,7 +10,12 @@
  * vocabulary admits by slot against each site listed here.
  */
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { literal, matchAll, term } from "@/lib/domain/expression/builders";
@@ -423,7 +428,7 @@ function caseListFamily(
 	const parameter = id(`${family}-parameter`);
 	const extra = id(`${family}-extra`);
 	const registration = id(`${family}-registration`);
-	const doc = buildDoc(
+	const base = buildDoc(
 		{
 			caseTypes: CASE_TYPES,
 			modules: [
@@ -582,14 +587,16 @@ function caseListFamily(
 	);
 	// A project search names another search the app uses; the slot reads
 	// only its own parameter, so the fixture skips the topology that names.
-	const searchConfig = doc.modules[menu]?.caseSearchConfig as
-		| Record<string, unknown>
-		| undefined;
-	if (searchConfig !== undefined)
-		searchConfig.projectSearch = {
-			searchUuid: id("project-search"),
-			defaults: [{ uuid: parameter, name: "x", value: placeholder }],
-		};
+	const doc = editDoc(base, (doc) => {
+		const searchConfig = doc.modules[menu]?.caseSearchConfig as
+			| Record<string, unknown>
+			| undefined;
+		if (searchConfig !== undefined)
+			searchConfig.projectSearch = {
+				searchUuid: id("project-search"),
+				defaults: [{ uuid: parameter, name: "x", value: placeholder }],
+			};
+	});
 	const mod = (slot: string, member?: object): SlotContextRef =>
 		({
 			entity: "module",

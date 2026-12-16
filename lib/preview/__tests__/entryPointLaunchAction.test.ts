@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { webAppsDevice } from "../engine/__tests__/fixtures/previewDevices";
@@ -37,7 +37,7 @@ const request = {
 };
 beforeEach(() => {
 	vi.resetAllMocks();
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Survey",
 		modules: [
 			{
@@ -54,7 +54,9 @@ beforeEach(() => {
 			},
 		],
 	});
-	doc.forms[testUuid("form")].entryPoint = { uuid: E, id: "survey" };
+	const doc = editDoc(built, (doc) => {
+		doc.forms[testUuid("form")].entryPoint = { uuid: E, id: "survey" };
+	});
 	assertAdmittedPreviewDoc(doc);
 	authorize.mockResolvedValue({
 		kind: "ready",

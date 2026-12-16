@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { AutomationHostAmbiguityError } from "@/lib/case-store";
 import { automationSchema, type BlueprintDoc } from "@/lib/domain";
 import { OrganizationError } from "@/lib/organization/errors";
@@ -33,7 +33,7 @@ import { previewAutomationAction } from "../actions";
 const AUTOMATION_UUID = testUuid("preview-automation");
 
 function fixture() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: "app-automation",
 		appName: "Automation preview",
 		caseTypes: [
@@ -76,8 +76,10 @@ function fixture() {
 		updates: [],
 		closeCase: true,
 	});
-	doc.automations = { [AUTOMATION_UUID]: automation };
-	doc.automationOrder = [AUTOMATION_UUID];
+	const doc = editDoc(built, (doc) => {
+		doc.automations = { [AUTOMATION_UUID]: automation };
+		doc.automationOrder = [AUTOMATION_UUID];
+	});
 	return { doc, automation };
 }
 

@@ -8,6 +8,7 @@
  */
 
 import { expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	advancedFixture,
 	HOUSEHOLDS,
@@ -48,12 +49,16 @@ function automatic(on: boolean) {
 		formType: "followup",
 		operations: () => [],
 	});
-	if (on)
-		doc.modules[HOUSEHOLDS] = {
-			...doc.modules[HOUSEHOLDS],
-			autoSelectSingle: true,
-		};
-	return { doc, formUuid };
+	if (!on) return { doc, formUuid };
+	return {
+		doc: editDoc(doc, (doc) => {
+			doc.modules[HOUSEHOLDS] = {
+				...doc.modules[HOUSEHOLDS],
+				autoSelectSingle: true,
+			};
+		}),
+		formUuid,
+	};
 }
 
 it("walks a menu's own choice that opens its single match automatically, and opens the form on the case chosen", () => {

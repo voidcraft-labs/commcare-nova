@@ -9,6 +9,7 @@ import {
 	type CaseListConfigSpec,
 	caseListConfig,
 	type DocSpec,
+	editDoc,
 	f,
 	resolveCaseListConfig,
 } from "@/lib/__tests__/docHelpers";
@@ -234,7 +235,7 @@ describe("display-condition HQ projection", () => {
 
 describe("display-condition HQ projection: an item off the menu", () => {
 	it("writes false() for a menu and a form off the menu, before the condition for when they return", () => {
-		const hiddenDoc = buildDoc({
+		const built = buildDoc({
 			appName: "Hidden menus",
 			modules: [
 				{
@@ -274,9 +275,11 @@ describe("display-condition HQ projection: an item off the menu", () => {
 				},
 			],
 		});
-		const [start, offTheMenu] = hiddenDoc.moduleOrder;
-		hiddenDoc.forms[hiddenDoc.formOrder[start][1]].hiddenFromMenu = true;
-		hiddenDoc.modules[offTheMenu].hiddenFromMenu = true;
+		const [start, offTheMenu] = built.moduleOrder;
+		const hiddenDoc = editDoc(built, (doc) => {
+			doc.forms[doc.formOrder[start][1]].hiddenFromMenu = true;
+			doc.modules[offTheMenu].hiddenFromMenu = true;
+		});
 		const hq = expandDoc(hiddenDoc);
 		expect(hq.modules[0].module_filter).toBeNull();
 		expect(hq.modules[0].forms[0].form_filter).toBeNull();
@@ -754,7 +757,7 @@ describe("keys HQ's editors do not write", () => {
 
 describe("a case list with no column", () => {
 	it("writes HQ's one name column on both of a survey menu's details, headed Name in every language", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Clinica",
 			modules: [
 				{
@@ -771,14 +774,16 @@ describe("a case list with no column", () => {
 				},
 			],
 		});
-		doc.localization = {
-			...doc.localization,
-			sourceLanguage: "spa",
-			defaultLanguage: "spa",
-			languageOrder: ["spa", "fra"],
-			wireCodes: { spa: "es", fra: "fr" },
-			translations: { fra: {} },
-		};
+		const doc = editDoc(built, (doc) => {
+			doc.localization = {
+				...doc.localization,
+				sourceLanguage: "spa",
+				defaultLanguage: "spa",
+				languageOrder: ["spa", "fra"],
+				wireCodes: { spa: "es", fra: "fr" },
+				translations: { fra: {} },
+			};
+		});
 		// Admitted, and projected without the expander capture, so the proof
 		// corpus gains no document from it.
 		blueprintDocSchema.parse(toPersistableDoc(doc));
@@ -799,7 +804,7 @@ describe("a case list with no column", () => {
 
 describe("the empty-list text", () => {
 	it("writes it under every wire code of an app with no English, on each menu's short detail only", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Clinica",
 			modules: [
 				{
@@ -838,14 +843,16 @@ describe("the empty-list text", () => {
 				},
 			],
 		});
-		doc.localization = {
-			...doc.localization,
-			sourceLanguage: "spa",
-			defaultLanguage: "spa",
-			languageOrder: ["spa", "fra"],
-			wireCodes: { spa: "es", fra: "fr" },
-			translations: { fra: {} },
-		};
+		const doc = editDoc(built, (doc) => {
+			doc.localization = {
+				...doc.localization,
+				sourceLanguage: "spa",
+				defaultLanguage: "spa",
+				languageOrder: ["spa", "fra"],
+				wireCodes: { spa: "es", fra: "fr" },
+				translations: { fra: {} },
+			};
+		});
 		// Admitted as every document here is, and projected without the
 		// expander capture, so the proof corpus gains no document from it.
 		blueprintDocSchema.parse(toPersistableDoc(doc));
@@ -3265,11 +3272,14 @@ describe("case list menu item admission", () => {
 	it.each(["case-type", "menu-item"] as const)(
 		"refuses removing the %s invariant from an admitted workflow",
 		(fault) => {
-			const doc = browseDoc();
-			expandDoc(doc);
-			const module = doc.modules[doc.moduleOrder[0]];
-			if (fault === "case-type") delete module.caseType;
-			else delete module.caseListMenuItem;
+			const admitted = browseDoc();
+			expandDoc(admitted);
+			const module = admitted.modules[admitted.moduleOrder[0]];
+			const doc = editDoc(admitted, (doc) => {
+				const draft = doc.modules[module.uuid];
+				if (fault === "case-type") delete draft.caseType;
+				else delete draft.caseListMenuItem;
+			});
 			const codes = {
 				"case-type": "CASE_LIST_MENU_ITEM_NO_CASE_TYPE",
 				"menu-item": "NO_FORMS_OR_CASE_LIST",
@@ -3370,7 +3380,7 @@ describe("case list menu item expansion", () => {
 	});
 
 	it("emits the chosen parent selector for a bare case list module", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Test",
 			modules: [
 				{
@@ -3416,8 +3426,12 @@ describe("case list menu item expansion", () => {
 				},
 			],
 		});
-		doc.modules[doc.moduleOrder[1]].parentCaseModuleUuid = doc.moduleOrder[0];
-		const hq = expandDoc(doc);
+		const hq = expandDoc(
+			editDoc(built, (doc) => {
+				doc.modules[doc.moduleOrder[1]].parentCaseModuleUuid =
+					doc.moduleOrder[0];
+			}),
+		);
 		expect(basicModule(hq, 1).parent_select.active).toBe(true);
 		expect(basicModule(hq, 1).parent_select.module_id).toBe(
 			hq.modules[0].unique_id,
@@ -4073,23 +4087,27 @@ describe("form_links emission", () => {
 		const source = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
 		const link = source.formLinks?.[0];
 		if (link === undefined) throw new Error("Expected the admitted form link");
-		doc.forms[source.uuid] = {
-			...source,
-			formLinks: [
-				{
-					...link,
-					target: {
-						type: "module",
-						moduleUuid: testUuid("mod-never-registered"),
+		const unlinked = editDoc(doc, (doc) => {
+			doc.forms[source.uuid] = {
+				...source,
+				formLinks: [
+					{
+						...link,
+						target: {
+							type: "module",
+							moduleUuid: testUuid("mod-never-registered"),
+						},
 					},
-				},
-			],
-		};
-		blueprintDocSchema.parse(toPersistableDoc(doc));
+				],
+			};
+		});
+		blueprintDocSchema.parse(toPersistableDoc(unlinked));
 		expect(
-			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((error) => error.code),
+			runValidation(unlinked, LOOKUP_CONTEXT_UNAVAILABLE).map(
+				(error) => error.code,
+			),
 		).toEqual(["FORM_LINK_TARGET_NOT_FOUND"]);
-		expect(() => projectUncheckedDoc(doc)).toThrow(
+		expect(() => projectUncheckedDoc(unlinked)).toThrow(
 			/Cannot project a form link: target module .* is missing/,
 		);
 	});
@@ -4285,16 +4303,18 @@ describe("expandDoc HQ JSON projection — column kinds", () => {
 			],
 			searchInputs: [],
 		});
-		const tags = doc.caseTypes?.[0]?.properties.find(
-			(property) => property.name === "tags",
-		);
-		if (tags === undefined) throw new Error("Expected tags property.");
-		tags.options = Array.from({ length: 11 }, (_, index) => ({
-			value: `tag_${index}`,
-			label: proseText(`Tag ${index}`),
-		}));
+		const tagged = editDoc(doc, (doc) => {
+			const tags = doc.caseTypes?.[0]?.properties.find(
+				(property) => property.name === "tags",
+			);
+			if (tags === undefined) throw new Error("Expected tags property.");
+			tags.options = Array.from({ length: 11 }, (_, index) => ({
+				value: `tag_${index}`,
+				label: proseText(`Tag ${index}`),
+			}));
+		});
 
-		const [column] = expandDoc(doc).modules[0].case_details.short.columns;
+		const [column] = expandDoc(tagged).modules[0].case_details.short.columns;
 		expect(column.enum).toEqual(
 			Array.from({ length: 11 }, (_, index) => ({
 				key: `nova_text_${String(index).padStart(10, "0")}`,

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { Mutation } from "@/lib/doc/types";
@@ -20,7 +25,7 @@ const RECIPIENT_UUID = testUuid("canonical-alert-recipient");
 const EVENT_UUID = testUuid("canonical-alert-event");
 
 function automationDoc(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Automation commit gate",
 		caseTypes: [
 			{
@@ -111,11 +116,13 @@ function automationDoc(): BlueprintDoc {
 		userDataFilters: [],
 		useUserCaseForFilter: false,
 	};
-	doc.automations = {
-		[UPDATE_AUTOMATION_UUID]: updateRule,
-		[ALERT_AUTOMATION_UUID]: alert,
-	};
-	doc.automationOrder = [UPDATE_AUTOMATION_UUID, ALERT_AUTOMATION_UUID];
+	const doc = editDoc(built, (doc) => {
+		doc.automations = {
+			[UPDATE_AUTOMATION_UUID]: updateRule,
+			[ALERT_AUTOMATION_UUID]: alert,
+		};
+		doc.automationOrder = [UPDATE_AUTOMATION_UUID, ALERT_AUTOMATION_UUID];
+	});
 	assertAdmittedDoc(doc);
 	return doc;
 }

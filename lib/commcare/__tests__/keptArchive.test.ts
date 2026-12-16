@@ -18,6 +18,7 @@ import AdmZip from "adm-zip";
 import { type Element, isTag } from "domhandler";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import { androidAppName } from "@/lib/domain/requiredAndroidApps";
 import { targetAndroidAppLabels } from "../androidAppDependencies";
@@ -173,11 +174,12 @@ function keptFacts(adopted: boolean): TargetFacts {
 
 describe("required Android app names in a multilingual destination", () => {
 	it("reads the secondary language's escaped override on the phone and keeps the primary language's generated name in default", () => {
-		const doc = localizationWireFixture("bilingual");
-		doc.appSettings = {
-			...doc.appSettings,
-			requiredAndroidApps: ["simprints-id"],
-		};
+		const doc = editDoc(localizationWireFixture("bilingual"), (doc) => {
+			doc.appSettings = {
+				...doc.appSettings,
+				requiredAndroidApps: ["simprints-id"],
+			};
+		});
 		const app = expandDoc(doc);
 		expect(app.langs).toEqual(["es", "en"]);
 		const key = "android.package.name.com.simprints.id";

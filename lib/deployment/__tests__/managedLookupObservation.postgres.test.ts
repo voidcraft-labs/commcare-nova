@@ -10,7 +10,7 @@ import {
 	withHttpPeer,
 } from "@/__tests__/helpers/httpPeer";
 import { POST as appendWorkbookPart } from "@/app/api/projects/[projectId]/lookup/tables/[tableId]/workbook-uploads/[uploadId]/route";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { lockProjectDataGrant } from "@/lib/auth/dataGrant";
 import { decrypt } from "@/lib/commcare/encryption";
 import { lookupSourceDefinitionDigest } from "@/lib/commcare/hq/lookupSource";
@@ -1509,7 +1509,7 @@ it.each([
 			});
 		}
 		if (richRows) {
-			const blueprint = buildDoc({
+			const built = buildDoc({
 				appName: "Visits",
 				modules: [
 					{
@@ -1524,23 +1524,28 @@ it.each([
 					},
 				],
 			});
-			const prompt = Object.values(blueprint.fields).find(
+			const prompt = Object.values(built.fields).find(
 				(field) => field.kind === "text",
 			);
 			if (!prompt)
 				throw new Error(
 					"The fixture needs a question to display the lookup value.",
 				);
-			prompt.label = {
-				parts: [
-					{
-						kind: "value",
-						expression: tableLookup(tableId, columns.name, {
-							kind: "match-all",
-						}),
+			const blueprint = editDoc(built, (doc) => {
+				doc.fields[prompt.uuid] = {
+					...prompt,
+					label: {
+						parts: [
+							{
+								kind: "value",
+								expression: tableLookup(tableId, columns.name, {
+									kind: "match-all",
+								}),
+							},
+						],
 					},
-				],
-			};
+				};
+			});
 			const appId = "district-review-questions";
 			await h.seedAppWithBlueprint(blueprint, {
 				id: appId,
@@ -2485,7 +2490,7 @@ it.each([
 		const [ada, bea] = [asUuid(v7()), asUuid(v7())];
 		const appId = "source-assignments";
 		const readsLookup = separates || publishes;
-		const blueprint = readsLookup
+		let blueprint = readsLookup
 			? buildDoc({
 					appName: "Assigned districts",
 					modules: [
@@ -2508,16 +2513,21 @@ it.each([
 			);
 			if (!prompt)
 				throw new Error("Expected a field that reads the assigned table");
-			prompt.label = {
-				parts: [
-					{
-						kind: "value",
-						expression: tableLookup(tableId, columns.name, {
-							kind: "match-all",
-						}),
+			blueprint = editDoc(blueprint, (doc) => {
+				doc.fields[prompt.uuid] = {
+					...prompt,
+					label: {
+						parts: [
+							{
+								kind: "value",
+								expression: tableLookup(tableId, columns.name, {
+									kind: "match-all",
+								}),
+							},
+						],
 					},
-				],
-			};
+				};
+			});
 		}
 		const app = {
 			...blueprint,

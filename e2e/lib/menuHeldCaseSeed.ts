@@ -40,7 +40,7 @@
  * (`lib/preview/engine/parentCaseSelection.ts`).
  */
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	plainColumn,
@@ -410,44 +410,45 @@ export function buildMenuHeldCaseBlueprint(appId: string): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[seed.visits.moduleUuid].parentModuleUuid =
-		seed.patients.moduleUuid;
-	doc.modules[seed.pregnancies.moduleUuid].parentModuleUuid =
-		seed.patients.moduleUuid;
-	// Pregnancy records normally asks Patients for the parent. This form
-	// uses its own Clinic patients choice. Its local list follows that
-	// patient, while standalone Search can find another patient's pregnancy.
-	const patient = testUuid("review-patient");
-	const review = doc.forms[seed.pregnancySearch.formUuid];
-	review.caseSelections = [
-		{
-			uuid: patient,
-			name: "Patient",
-			tag: "patient",
-			caseType: seed.caseType,
-			source: { kind: "choose", module: seed.clinic.moduleUuid },
-		},
-		{
-			uuid: testUuid("review-pregnancy"),
-			name: "Pregnancy",
-			tag: "pregnancy",
-			caseType: seed.pregnancies.caseType,
-			source: {
-				kind: "choose",
-				module: seed.pregnancySearch.listUuid,
-				under: { selection: patient, identifier: "parent" },
+	return editDoc(doc, (doc) => {
+		doc.modules[seed.visits.moduleUuid].parentModuleUuid =
+			seed.patients.moduleUuid;
+		doc.modules[seed.pregnancies.moduleUuid].parentModuleUuid =
+			seed.patients.moduleUuid;
+		// Pregnancy records normally asks Patients for the parent. This form
+		// uses its own Clinic patients choice. Its local list follows that
+		// patient, while standalone Search can find another patient's pregnancy.
+		const patient = testUuid("review-patient");
+		const review = doc.forms[seed.pregnancySearch.formUuid];
+		review.caseSelections = [
+			{
+				uuid: patient,
+				name: "Patient",
+				tag: "patient",
+				caseType: seed.caseType,
+				source: { kind: "choose", module: seed.clinic.moduleUuid },
 			},
-		},
-	];
-	review.openingAssignments = [
-		{
-			uuid: testUuid("review-pregnancy-name"),
-			source: { kind: "own" },
-			field: doc.fieldOrder[review.uuid][0],
-			property: "case_name",
-		},
-	];
-	return doc;
+			{
+				uuid: testUuid("review-pregnancy"),
+				name: "Pregnancy",
+				tag: "pregnancy",
+				caseType: seed.pregnancies.caseType,
+				source: {
+					kind: "choose",
+					module: seed.pregnancySearch.listUuid,
+					under: { selection: patient, identifier: "parent" },
+				},
+			},
+		];
+		review.openingAssignments = [
+			{
+				uuid: testUuid("review-pregnancy-name"),
+				source: { kind: "own" },
+				field: doc.fieldOrder[review.uuid][0],
+				property: "case_name",
+			},
+		];
+	});
 }
 
 /** The Clinic patients menu, whose list opens each patient's details. */

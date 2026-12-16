@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import type { PreviewHeldCaseListMenu } from "@/lib/preview/menuProjection";
 import {
 	createNavigateActions,
@@ -9,7 +9,7 @@ import {
 } from "../navigation";
 
 function fixture() {
-	const doc = buildDoc({
+	let doc = buildDoc({
 		appId: "app-1",
 		modules: [
 			{
@@ -60,7 +60,10 @@ function fixture() {
 		},
 	};
 	return {
-		doc,
+		/** Commit `change` to the document the port reads. */
+		edit: (change: (draft: typeof doc) => void) => {
+			doc = editDoc(doc, change);
+		},
 		moduleUuid,
 		formUuid,
 		fieldUuid,
@@ -204,8 +207,10 @@ describe("navigation actions", () => {
 			() => true,
 			() => {},
 		);
-		delete h.doc.fields[h.fieldUuid];
-		h.doc.fieldOrder[h.formUuid] = [];
+		h.edit((doc) => {
+			delete doc.fields[h.fieldUuid];
+			doc.fieldOrder[h.formUuid] = [];
+		});
 		select(undefined);
 		expect(h.writes).toEqual([]);
 		select(undefined, {

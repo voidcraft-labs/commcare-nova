@@ -9,7 +9,7 @@ import { Element } from "domhandler";
 import { appendChild, removeElement } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	readBackInput,
 	servedExport,
@@ -97,6 +97,13 @@ function app(): BlueprintDoc {
 			} as never;
 		},
 	);
+}
+
+/** `app()` with its form's case changes `operations`, in place of its own create. */
+function withOperations(operations: CaseOperation[]): BlueprintDoc {
+	return editDoc(app(), (doc) => {
+		doc.forms[FORM].caseOperations = operations;
+	});
 }
 
 type Node = {
@@ -342,10 +349,9 @@ describe("a block the emitter would write otherwise, read through every stage", 
 	});
 
 	it("keeps the distinct types assigned by a link guard and a text guard", async () => {
-		const doc = app();
 		if (create.action !== "create")
 			throw new Error("Expected the create fixture.");
-		doc.forms[FORM].caseOperations = [
+		const doc = withOperations([
 			{
 				...create,
 				links: [
@@ -357,7 +363,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 					},
 				],
 			},
-		];
+		]);
 		const source = exportedBody(doc, { xml: guardEdited });
 		expect(JSON.stringify(source._attachments)).toContain(
 			"nova_guard_photo_type",
@@ -398,10 +404,9 @@ describe("a block the emitter would write otherwise, read through every stage", 
 		relationship: "child",
 	} as const;
 	async function readLookupWithGuard(calculation: string) {
-		const doc = app();
 		if (create.action !== "create")
 			throw new Error("Expected the create fixture.");
-		doc.forms[FORM].caseOperations = [
+		const doc = withOperations([
 			{
 				...create,
 				placement: { kind: "save-to-case", path: ["nova_operations", "photo"] },
@@ -413,7 +418,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 					},
 				],
 			},
-		];
+		]);
 		const first = readHqApp(
 			await inputFor(
 				exportedBody(doc, {
@@ -429,9 +434,8 @@ describe("a block the emitter would write otherwise, read through every stage", 
 	it.each([true, false])(
 		"keeps a fixed guard beside a calculated case type (fixed: %s)",
 		async (fixed) => {
-			const doc = app();
 			if (create.action !== "create") throw new Error("Expected the create.");
-			doc.forms[FORM].caseOperations = [
+			const doc = withOperations([
 				{
 					...create,
 					placement: {
@@ -452,7 +456,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 						},
 					],
 				},
-			];
+			]);
 			const read = readHqApp(await inputFor(exportedBody(doc)));
 			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
 			expect(read.defects).toEqual([]);
@@ -599,8 +603,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 	);
 
 	it("resolves independently saved type guard formulas by guard kind", async () => {
-		const doc = app();
-		doc.forms[FORM].caseOperations = [
+		const doc = withOperations([
 			{
 				...create,
 				links: [
@@ -612,7 +615,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 					},
 				],
 			},
-		];
+		]);
 		const source = exportedBody(doc, {
 			xml: (xml) =>
 				editGuardType(
@@ -660,7 +663,6 @@ describe("a block the emitter would write otherwise, read through every stage", 
 		"edits a relative type condition on the %s once for the create and its guard",
 		async (source) => {
 			if (create.action !== "create") throw new Error("Expected a create.");
-			const doc = app();
 			const when = (
 				field: typeof NOTE,
 				operation: typeof NOTE,
@@ -680,14 +682,14 @@ describe("a block the emitter would write otherwise, read through every stage", 
 							}),
 					literal(value),
 				);
-			doc.forms[FORM].caseOperations = [
+			const doc = withOperations([
 				{
 					...create,
 					condition: neq(formField(NOTE), literal("skip")),
 					retype: "patient",
 					retypeCondition: when(NOTE, create.uuid, "promote"),
 				},
-			];
+			]);
 			const read = async (source: BlueprintDoc, value: string) => {
 				const result = readHqApp(await inputFor(exportedBody(source)));
 				if (result.kind !== "read")
@@ -761,8 +763,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 	);
 
 	it("keeps a calculated guard beside a different guard’s skipped type", async () => {
-		const doc = app();
-		doc.forms[FORM].caseOperations = [
+		const doc = withOperations([
 			{
 				...create,
 				retype: "patient",
@@ -797,7 +798,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 					},
 				],
 			},
-		];
+		]);
 		const source = exportedBody(doc, {
 			xml: (xml) => {
 				const retype = editGuardType(xml, "type", "concat('pa', 'tient')");
@@ -850,14 +851,13 @@ describe("a block the emitter would write otherwise, read through every stage", 
 	});
 
 	it("keeps the selected ID and its old label after a text check changes the selected case's type", async () => {
-		const doc = app();
 		if (create.action !== "create") throw new Error("Expected the create.");
 		const link = {
 			...selected,
 			target: { kind: "session" },
 			keepTargetId: true,
 		} as const;
-		doc.forms[FORM].caseOperations = [
+		const doc = withOperations([
 			{
 				uuid: testUuid("selected-rename"),
 				id: "rename",
@@ -876,7 +876,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				placement: { kind: "save-to-case", path: ["nova_operations", "photo"] },
 				links: [link],
 			},
-		];
+		]);
 		const read = readHqApp(await inputFor(exportedBody(doc)));
 		if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
 		expect(read.defects).toEqual([]);
@@ -892,9 +892,8 @@ describe("a block the emitter would write otherwise, read through every stage", 
 	it.each([false, true])(
 		"keeps a connection from a create when a later guard changes the type (can skip: %s)",
 		async (conditional) => {
-			const doc = app();
 			if (create.action !== "create") throw new Error("Expected the create.");
-			doc.forms[FORM].caseOperations = [
+			const doc = withOperations([
 				{
 					...create,
 					placement: {
@@ -921,7 +920,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 						fixedRetypeGuardType: "patient",
 					},
 				},
-			];
+			]);
 			const read = readHqApp(await inputFor(exportedBody(doc)));
 			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
 			expect(read.defects).toEqual([]);
@@ -955,7 +954,6 @@ describe("a block the emitter would write otherwise, read through every stage", 
 	] as const)(
 		"follows the last guard on a direct update of a new case (%s then %s)",
 		async (first, last) => {
-			const doc = app();
 			if (create.action !== "create") throw new Error("Expected the create.");
 			const update = (id: "contact" | "alternate"): CaseOperation => {
 				const rename = id === "contact" ? first === "text" : last !== "none";
@@ -997,7 +995,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 					}),
 				};
 			};
-			doc.forms[FORM].caseOperations = [
+			const doc = withOperations([
 				{
 					...create,
 					typeChoice: {
@@ -1007,7 +1005,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				},
 				update("contact"),
 				update("alternate"),
-			];
+			]);
 			const read = readHqApp(await inputFor(exportedBody(doc)));
 			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
 			expect(read.defects).toEqual([]);

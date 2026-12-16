@@ -22,6 +22,7 @@ import {
 	addFixtureField,
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 	parseFixtureExpression,
 	resolveCaseListConfig,
@@ -53,12 +54,12 @@ import type { Mutation } from "@/lib/doc/types";
 import {
 	automationSchema,
 	type BlueprintDoc,
+	type CaseOperation,
 	calculatedColumn,
 	canonicalProseTemplate,
 	casePropertyTargetKey,
 	caseTypeTargetKey,
 	entityTargetKey,
-	type Form,
 	hiddenSearchInputDef,
 	locationTargetKey,
 	type ProseTemplate,
@@ -146,6 +147,14 @@ function printedRelevant(doc: BlueprintDoc, uuid: Uuid): string | undefined {
 		: undefined;
 }
 
+/** `doc` carrying the reference index built over it. */
+function withIndex(doc: BlueprintDoc): BlueprintDoc {
+	const refIndex = buildReferenceIndex(doc);
+	return editDoc(doc, (doc) => {
+		doc.refIndex = refIndex;
+	});
+}
+
 function apply(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
 	assertAdmittedDoc(doc);
 	const verdict = mutationCommitVerdict(
@@ -170,7 +179,7 @@ const RICH_OUTCOME = testUuid("reference-rich-outcome");
  * case it loaded from `case_name`, saves the same answer as its nickname,
  * and closes the case when `outcome` is `done`. */
 function richDoc(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Clinic",
 		caseTypes: [
 			{
@@ -252,32 +261,34 @@ function richDoc(): BlueprintDoc {
 			},
 		],
 	});
-	const form = doc.forms[RICH_FORM];
-	if (form === undefined) throw new Error("expected the close form");
-	form.caseOperations = [
-		{
-			uuid: RICH_OWN,
-			id: "patient",
-			action: "own",
-			name: term(formField(RICH_CASE_NAME)),
-			writes: [
-				{ property: "nickname", value: term(formField(RICH_CASE_NAME)) },
-			],
-		},
-	];
-	form.closeCondition = eq(formField(RICH_OUTCOME), literal("done"));
-	const watcher = uuidByFieldId(doc, "watcher");
-	const inner = uuidByFieldId(doc, "inner");
-	const watcherField = doc.fields[watcher];
-	if (!watcherField || !("label" in watcherField)) {
-		throw new Error("expected watcher to carry a label");
-	}
-	watcherField.label = canonicalProseTemplate([
-		{ kind: "text", text: "See " },
-		{ kind: "case-ref", caseType: "patient", property: "age" },
-		{ kind: "text", text: " and " },
-		{ kind: "field-ref", uuid: inner },
-	]);
+	const watcher = uuidByFieldId(built, "watcher");
+	const inner = uuidByFieldId(built, "inner");
+	const doc = editDoc(built, (doc) => {
+		const form = doc.forms[RICH_FORM];
+		if (form === undefined) throw new Error("expected the close form");
+		form.caseOperations = [
+			{
+				uuid: RICH_OWN,
+				id: "patient",
+				action: "own",
+				name: term(formField(RICH_CASE_NAME)),
+				writes: [
+					{ property: "nickname", value: term(formField(RICH_CASE_NAME)) },
+				],
+			},
+		];
+		form.closeCondition = eq(formField(RICH_OUTCOME), literal("done"));
+		const watcherField = doc.fields[watcher];
+		if (!watcherField || !("label" in watcherField)) {
+			throw new Error("expected watcher to carry a label");
+		}
+		watcherField.label = canonicalProseTemplate([
+			{ kind: "text", text: "See " },
+			{ kind: "case-ref", caseType: "patient", property: "age" },
+			{ kind: "text", text: " and " },
+			{ kind: "field-ref", uuid: inner },
+		]);
+	});
 	assertAdmittedDoc(doc);
 	return doc;
 }
@@ -398,7 +409,7 @@ describe("buildReferenceIndex — identity-keyed edges", () => {
 		const property = testUuid("33333333-3333-4333-8333-333333333333");
 		const persona = testUuid("44444444-4444-4444-8444-444444444444");
 		const place = testUuid("55555555-5555-4555-8555-555555555555");
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [{ name: "patient", properties: [] }],
 			modules: [
 				{
@@ -418,88 +429,90 @@ describe("buildReferenceIndex — identity-keyed edges", () => {
 				},
 			],
 		});
-		doc.organizationLevels = {
-			[region]: {
-				uuid: region,
-				code: "region",
-				name: "Region",
-				caseFlow: { workers: "none", ownsCases: true },
-				addressBook: { reach: "own-branch" },
-			},
-			[facility]: {
-				uuid: facility,
-				code: "facility",
-				name: "Facility",
-				parentLevelUuid: region,
-				caseFlow: {
-					workers: "assigned",
-					ownsCases: true,
-					descendantCases: { kind: "none" },
-				},
-				addressBook: { reach: "shared-branch", fromLevelUuid: region },
-			},
-		};
-		doc.organizationLevelOrder = [region, facility];
-		doc.locationProperties = {
-			[property]: {
-				uuid: property,
-				slug: "phone",
-				label: "Phone",
-				levelUuids: [region],
-			},
-		};
-		doc.locationPropertyOrder = [property];
-		doc.personas = {
-			[persona]: {
-				uuid: persona,
-				name: "Asha",
-				locations: { primaryUuid: place },
-			},
-		};
-		doc.personaOrder = [persona];
-		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+		const formUuid = built.formOrder[built.moduleOrder[0]][0];
 		const automationUuid = testUuid("reference-index-location-automation");
-		doc.forms[formUuid].caseOperations = [
-			// The form's own case change stays first.
-			...(doc.forms[formUuid].caseOperations ?? []),
-			{
-				uuid: testUuid("66666666-6666-4666-8666-666666666666"),
-				id: "fixed_owner",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				owner: term(fixedLocation(place)),
-			},
-			{
-				uuid: testUuid("77777777-7777-4777-8777-777777777777"),
-				id: "reverse_owner",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				owner: term(ownerLocationAtLevel(facility, "patient")),
-			},
-		];
-		doc.automations = {
-			[automationUuid]: {
-				uuid: automationUuid,
-				kind: "case-update",
-				name: "Escalate place-owned cases",
-				caseType: "patient",
-				criteriaOperator: "all",
-				criteria: [
-					{
-						uuid: testUuid("reference-index-location-criterion"),
-						kind: "location",
-						locationUuid: place,
-						includeDescendants: true,
+		const doc = editDoc(built, (doc) => {
+			doc.organizationLevels = {
+				[region]: {
+					uuid: region,
+					code: "region",
+					name: "Region",
+					caseFlow: { workers: "none", ownsCases: true },
+					addressBook: { reach: "own-branch" },
+				},
+				[facility]: {
+					uuid: facility,
+					code: "facility",
+					name: "Facility",
+					parentLevelUuid: region,
+					caseFlow: {
+						workers: "assigned",
+						ownsCases: true,
+						descendantCases: { kind: "none" },
 					},
-				],
-				setupOnlyCriteria: [],
-				updates: [],
-				closeCase: true,
-			},
-		};
-		doc.automationOrder = [automationUuid];
+					addressBook: { reach: "shared-branch", fromLevelUuid: region },
+				},
+			};
+			doc.organizationLevelOrder = [region, facility];
+			doc.locationProperties = {
+				[property]: {
+					uuid: property,
+					slug: "phone",
+					label: "Phone",
+					levelUuids: [region],
+				},
+			};
+			doc.locationPropertyOrder = [property];
+			doc.personas = {
+				[persona]: {
+					uuid: persona,
+					name: "Asha",
+					locations: { primaryUuid: place },
+				},
+			};
+			doc.personaOrder = [persona];
+			doc.forms[formUuid].caseOperations = [
+				// The form's own case change stays first.
+				...(doc.forms[formUuid].caseOperations ?? []),
+				{
+					uuid: testUuid("66666666-6666-4666-8666-666666666666"),
+					id: "fixed_owner",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					owner: term(fixedLocation(place)),
+				},
+				{
+					uuid: testUuid("77777777-7777-4777-8777-777777777777"),
+					id: "reverse_owner",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					owner: term(ownerLocationAtLevel(facility, "patient")),
+				},
+			];
+			doc.automations = {
+				[automationUuid]: {
+					uuid: automationUuid,
+					kind: "case-update",
+					name: "Escalate place-owned cases",
+					caseType: "patient",
+					criteriaOperator: "all",
+					criteria: [
+						{
+							uuid: testUuid("reference-index-location-criterion"),
+							kind: "location",
+							locationUuid: place,
+							includeDescendants: true,
+						},
+					],
+					setupOnlyCriteria: [],
+					updates: [],
+					closeCase: true,
+				},
+			};
+			doc.automationOrder = [automationUuid];
+		});
 
 		assertAdmittedDoc(doc);
 		const levelSlots = slotsFor(doc, entityTargetKey(region));
@@ -521,7 +534,7 @@ describe("buildReferenceIndex — identity-keyed edges", () => {
 
 	it("indexes custom worker references by user-property identity across both AST families", () => {
 		const propertyUuid = testUuid("worker-property-region");
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Patients",
@@ -541,24 +554,26 @@ describe("buildReferenceIndex — identity-keyed edges", () => {
 				},
 			],
 		});
-		doc.userProperties = {
-			[propertyUuid]: {
-				uuid: propertyUuid,
-				slug: "region",
-				label: "Region",
-			},
-		};
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
-		const fieldUuid = doc.fieldOrder[formUuid][0];
-		doc.userPropertyOrder = [propertyUuid];
-		const field = doc.fields[fieldUuid];
-		if (field.kind !== "text") throw new Error("expected text field");
-		field.relevant = parseFixtureExpression(
-			doc,
-			{ entity: "field", uuid: field.uuid, slot: "relevant" },
-			"#user/region = 'north'",
-		);
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
+		const fieldUuid = built.fieldOrder[formUuid][0];
+		const doc = editDoc(built, (doc) => {
+			doc.userProperties = {
+				[propertyUuid]: {
+					uuid: propertyUuid,
+					slug: "region",
+					label: "Region",
+				},
+			};
+			doc.userPropertyOrder = [propertyUuid];
+			const field = doc.fields[fieldUuid];
+			if (field.kind !== "text") throw new Error("expected text field");
+			field.relevant = parseFixtureExpression(
+				doc,
+				{ entity: "field", uuid: field.uuid, slot: "relevant" },
+				"#user/region = 'north'",
+			);
+		});
 		assertAdmittedDoc(doc);
 
 		const slots = slotsFor(doc, userPropertyTargetKey(propertyUuid));
@@ -588,7 +603,7 @@ describe("buildReferenceIndex — identity-keyed edges", () => {
 		const labelColumn = lookupColumnIdSchema.parse(
 			"018f3e8a-7b2c-7def-8abc-0000000000b2",
 		);
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{
 					name: "patient",
@@ -660,15 +675,17 @@ describe("buildReferenceIndex — identity-keyed edges", () => {
 				},
 			],
 		});
-		doc.userProperties = {
-			[propertyUuid]: { uuid: propertyUuid, slug: "region", label: "Region" },
-			[hiddenPropertyUuid]: {
-				uuid: hiddenPropertyUuid,
-				slug: "site",
-				label: "Site",
-			},
-		};
-		doc.userPropertyOrder = [propertyUuid, hiddenPropertyUuid];
+		const doc = editDoc(built, (doc) => {
+			doc.userProperties = {
+				[propertyUuid]: { uuid: propertyUuid, slug: "region", label: "Region" },
+				[hiddenPropertyUuid]: {
+					uuid: hiddenPropertyUuid,
+					slug: "site",
+					label: "Site",
+				},
+			};
+			doc.userPropertyOrder = [propertyUuid, hiddenPropertyUuid];
+		});
 		assertAdmittedDoc(doc, {
 			kind: "available",
 			projectId: "project",
@@ -819,19 +836,21 @@ describe("buildReferenceIndex — identity-keyed edges", () => {
 	});
 
 	it("indexes a case list's read of the case chosen in an earlier menu under that menu's module", () => {
-		const doc = chosenCaseDoc();
-		const members = doc.modules[chosen.members];
-		doc.modules[chosen.members] = {
-			...members,
-			caseListConfig: {
-				...(members.caseListConfig ??
-					resolveCaseListConfig({ columns: [], searchInputs: [] })),
-				filter: eq(
-					term(prop("member", "village_name")),
-					chosenCaseProperty(chosen.households, "household", "village_name"),
-				),
-			},
-		};
+		const base = chosenCaseDoc();
+		const members = base.modules[chosen.members];
+		const doc = editDoc(base, (doc) => {
+			doc.modules[chosen.members] = {
+				...members,
+				caseListConfig: {
+					...(members.caseListConfig ??
+						resolveCaseListConfig({ columns: [], searchInputs: [] })),
+					filter: eq(
+						term(prop("member", "village_name")),
+						chosenCaseProperty(chosen.households, "household", "village_name"),
+					),
+				},
+			};
+		});
 		assertAdmittedDoc(doc);
 		expect(slotsFor(doc, entityTargetKey(chosen.households))).toMatchObject({
 			[chosen.members]: { case_list_filter: true },
@@ -1099,37 +1118,38 @@ describe("declarations index", () => {
 	it("rebinds a shared case link when another menu changes the case type it selects", () => {
 		const firstMenu = testUuid("parent-selection-menu");
 		const reader = testUuid("separate-menu-reading-the-same-case-type");
-		const doc = buildDoc({
-			caseTypes: [
-				{ name: "visit", properties: [] },
-				...["clinic", "household"].map((name) => ({
-					name,
-					properties: [{ name: "status", label: proseText("Status") }],
-				})),
-			],
-			modules: [
-				{ uuid: firstMenu, name: "Places", caseType: "clinic" },
-				{
-					name: "Visits here",
-					caseType: "visit",
-					parentCaseModuleUuid: firstMenu,
-				},
-				{
-					uuid: reader,
-					name: "All visits",
-					caseType: "visit",
-					caseListConfig: {
-						columns: [
-							plainColumn(testUuid("status-on-place"), "status", "Status", {
-								via: [{ identifier: "parent" }],
-							}),
-						],
-						searchInputs: [],
+		const doc = withIndex(
+			buildDoc({
+				caseTypes: [
+					{ name: "visit", properties: [] },
+					...["clinic", "household"].map((name) => ({
+						name,
+						properties: [{ name: "status", label: proseText("Status") }],
+					})),
+				],
+				modules: [
+					{ uuid: firstMenu, name: "Places", caseType: "clinic" },
+					{
+						name: "Visits here",
+						caseType: "visit",
+						parentCaseModuleUuid: firstMenu,
 					},
-				},
-			],
-		});
-		doc.refIndex = buildReferenceIndex(doc);
+					{
+						uuid: reader,
+						name: "All visits",
+						caseType: "visit",
+						caseListConfig: {
+							columns: [
+								plainColumn(testUuid("status-on-place"), "status", "Status", {
+									via: [{ identifier: "parent" }],
+								}),
+							],
+							searchInputs: [],
+						},
+					},
+				],
+			}),
+		);
 		const owners = (current: BlueprintDoc) =>
 			["clinic", "household"].filter((type) =>
 				referencingCarrierUuids(
@@ -1157,7 +1177,7 @@ describe("declarations index", () => {
 	});
 
 	it("declares a write through `via` on the case type it reaches, and the own case's on the module's", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{
 					name: "household",
@@ -1184,23 +1204,25 @@ describe("declarations index", () => {
 				},
 			],
 		});
-		const form = doc.forms[RICH_FORM];
-		if (form === undefined) throw new Error("expected the visit form");
-		form.caseOperations = [
-			{
-				uuid: RICH_OWN,
-				id: "patient",
-				action: "own",
-				writes: [
-					{ property: "phone", value: term(formField(RICH_OUTCOME)) },
-					{
-						property: "village",
-						value: term(formField(RICH_OUTCOME)),
-						via: [{ identifier: "parent" }],
-					},
-				],
-			},
-		];
+		const doc = editDoc(built, (doc) => {
+			const form = doc.forms[RICH_FORM];
+			if (form === undefined) throw new Error("expected the visit form");
+			form.caseOperations = [
+				{
+					uuid: RICH_OWN,
+					id: "patient",
+					action: "own",
+					writes: [
+						{ property: "phone", value: term(formField(RICH_OUTCOME)) },
+						{
+							property: "village",
+							value: term(formField(RICH_OUTCOME)),
+							via: [{ identifier: "parent" }],
+						},
+					],
+				},
+			];
+		});
 		expect(declarersOf(doc, "patient", "phone")).toEqual([RICH_FORM]);
 		expect(declarersOf(doc, "household", "village")).toEqual([RICH_FORM]);
 		expect(declarersOf(doc, "patient", "village")).toEqual([]);
@@ -1251,7 +1273,7 @@ describe("incremental maintenance", () => {
 			path: ["nova_operations", id],
 		});
 		const types = ["patient", "pet", "member"];
-		const doc = buildDoc(
+		const built = buildDoc(
 			{
 				caseTypes: types.map((name) => ({
 					name,
@@ -1341,7 +1363,7 @@ describe("incremental maintenance", () => {
 				];
 			},
 		);
-		doc.refIndex = buildReferenceIndex(doc);
+		const doc = withIndex(built);
 		// Basic restores the patient type on rename. Only an Advanced load
 		// lets a pet receive the link, narrowing the open column to members.
 		const check = (current: BlueprintDoc, linked: boolean) => {
@@ -1358,9 +1380,10 @@ describe("incremental maintenance", () => {
 	}
 
 	it("refreshes a linked column when the ID supplying two changes arrives", () => {
-		const { doc, visit, name, check } = visitWithMemberLink();
-		const form = doc.forms[visit];
-		const create = form.caseOperations?.find((op) => op.action === "create");
+		const { doc: linked, visit, name, check } = visitWithMemberLink();
+		const create = linked.forms[visit].caseOperations?.find(
+			(op) => op.action === "create",
+		);
 		if (!create) throw new Error("Expected the member creation.");
 		const target = { kind: "expression" as const, expr: term(formField(name)) };
 		const placement = (id: string): SaveToCasePlacement => ({
@@ -1368,7 +1391,7 @@ describe("incremental maintenance", () => {
 			path: ["nova_operations", id],
 			keepTargetId: true,
 		});
-		form.caseOperations = [
+		const operations: CaseOperation[] = [
 			create,
 			{
 				uuid: testUuid("reclassify"),
@@ -1399,10 +1422,14 @@ describe("incremental maintenance", () => {
 		];
 		// An incoming form diff installs both changes before the question.
 		// Until the ID is known the pet list can follow the member link.
-		const answer = doc.fields[name];
-		delete doc.fields[name];
-		doc.fieldOrder[visit] = [];
-		doc.refIndex = buildReferenceIndex(doc);
+		const answer = linked.fields[name];
+		const doc = withIndex(
+			editDoc(linked, (doc) => {
+				doc.forms[visit].caseOperations = operations;
+				delete doc.fields[name];
+				doc.fieldOrder[visit] = [];
+			}),
+		);
 		check(doc, true);
 		const complete = edit(doc, {
 			kind: "addField",
@@ -1501,17 +1528,36 @@ describe("incremental maintenance", () => {
 		]);
 	});
 
+	/** The member form's own case change in `doc`. */
+	function memberOwn(doc: BlueprintDoc) {
+		const own = doc.forms[chosen.memberForm].caseOperations?.find(
+			(op) => op.action === "own",
+		);
+		if (!own) throw new Error("Expected the member update.");
+		return own;
+	}
+
+	/** The case change `uuid` of `formUuid` in `doc`. */
+	function operationOf(doc: BlueprintDoc, formUuid: Uuid, uuid: Uuid) {
+		const found = doc.forms[formUuid].caseOperations?.find(
+			(op) => op.uuid === uuid,
+		);
+		if (!found) throw new Error(`Expected the case change ${uuid}.`);
+		return found;
+	}
+
 	function linkedVillageColumn(identifier = "guardian") {
-		const doc = chosenCaseDoc();
-		delete doc.modules[chosen.members].parentCaseModuleUuid;
-		delete doc.modules[chosen.households].parentCaseModuleUuid;
-		doc.modules[chosen.villages].caseListConfig = resolveCaseListConfig({
-			columns: [
-				plainColumn(testUuid("linked-village"), "village_name", "Village", {
-					via: [{ identifier }],
-				}),
-			],
-			searchInputs: [],
+		const doc = editDoc(chosenCaseDoc(), (doc) => {
+			delete doc.modules[chosen.members].parentCaseModuleUuid;
+			delete doc.modules[chosen.households].parentCaseModuleUuid;
+			doc.modules[chosen.villages].caseListConfig = resolveCaseListConfig({
+				columns: [
+					plainColumn(testUuid("linked-village"), "village_name", "Village", {
+						via: [{ identifier }],
+					}),
+				],
+				searchInputs: [],
+			});
 		});
 		const choice = (caseType: string, module: Uuid) => ({
 			uuid: testUuid(`choice-${caseType}`),
@@ -1537,14 +1583,11 @@ describe("incremental maintenance", () => {
 	}
 
 	it("rechecks the guardian column when the selected case name question arrives last", () => {
-		const { doc, parent, check } = linkedVillageColumn();
-		const list = doc.modules[chosen.members].caseListConfig;
-		if (!list) throw new Error("Expected the Members list.");
-		list.additionalCaseTypes = ["village"];
+		const { doc: linked, parent, check } = linkedVillageColumn();
 		const name = testUuid("member-name");
 		const household = testUuid("new-household");
-		const answer = term(formField(uuidByFieldId(doc, "member_note")));
-		parent.caseOperations = [
+		const answer = term(formField(uuidByFieldId(linked, "member_note")));
+		const operations: CaseOperation[] = [
 			{
 				uuid: testUuid("update-member"),
 				id: "update_member",
@@ -1579,7 +1622,14 @@ describe("incremental maintenance", () => {
 		];
 		// Undo restores the form before its questions. Until the name
 		// arrives, the external ID guard writes the member type.
-		doc.refIndex = buildReferenceIndex(doc);
+		const doc = withIndex(
+			editDoc(linked, (doc) => {
+				const list = doc.modules[chosen.members].caseListConfig;
+				if (!list) throw new Error("Expected the Members list.");
+				list.additionalCaseTypes = ["village"];
+				doc.forms[chosen.memberForm].caseOperations = operations;
+			}),
+		);
 		check(doc, true);
 		const complete = edit(doc, {
 			kind: "addField",
@@ -1598,12 +1648,8 @@ describe("incremental maintenance", () => {
 	});
 
 	function sharedVisit(conditions?: "text" | "choice" | "constant") {
-		const { doc, parent, household, member, check } = linkedVillageColumn();
-		// Compare conditions on one submission. Returning to the form
-		// with Previous lets the worker give a different answer next time.
-		parent.postSubmit = "app_home";
-		parent.caseSelections = [household, member];
-		const fieldUuid = uuidByFieldId(doc, "member_note");
+		const { doc: linked, household, member, check } = linkedVillageColumn();
+		const fieldUuid = uuidByFieldId(linked, "member_note");
 		const answer = formField(fieldUuid);
 		const option = {
 			uuid: testUuid("connect"),
@@ -1615,14 +1661,6 @@ describe("incremental maintenance", () => {
 			value: "skip",
 			label: proseText("Skip"),
 		};
-		if (conditions === "choice")
-			doc.fields[fieldUuid] = {
-				uuid: fieldUuid,
-				id: "member_note",
-				kind: "single_select",
-				label: proseText("Action"),
-				optionsSource: { kind: "inline", options: [option, other] },
-			};
 		const convert =
 			conditions === "constant"
 				? ({ kind: "not", clause: { kind: "match-all" } } as const)
@@ -1641,7 +1679,7 @@ describe("incremental maintenance", () => {
 			kind: "expression" as const,
 			expr: chosenCase(chosen.households),
 		};
-		parent.caseOperations?.push(
+		const sharedVisitChanges: CaseOperation[] = [
 			{
 				uuid: testUuid("become-village"),
 				id: "become_village",
@@ -1679,8 +1717,25 @@ describe("incremental maintenance", () => {
 					noImplicitUpdate: true,
 				},
 			},
+		];
+		const doc = withIndex(
+			editDoc(linked, (doc) => {
+				// Compare conditions on one submission. Returning to the form
+				// with Previous lets the worker give a different answer next time.
+				const parent = doc.forms[chosen.memberForm];
+				parent.postSubmit = "app_home";
+				parent.caseSelections = [household, member];
+				if (conditions === "choice")
+					doc.fields[fieldUuid] = {
+						uuid: fieldUuid,
+						id: "member_note",
+						kind: "single_select",
+						label: proseText("Action"),
+						optionsSource: { kind: "inline", options: [option, other] },
+					};
+				parent.caseOperations?.push(...sharedVisitChanges);
+			}),
 		);
-		doc.refIndex = buildReferenceIndex(doc);
 		const uuid = testUuid("other-entry");
 		const shared = edit(doc, {
 			kind: "addForm",
@@ -1692,7 +1747,7 @@ describe("incremental maintenance", () => {
 				name: "Other entry",
 				postSubmit: "app_home",
 				shadowOf: {
-					form: parent.uuid,
+					form: chosen.memberForm,
 					selections: [
 						{
 							...replacementFormSelection(household),
@@ -1703,39 +1758,51 @@ describe("incremental maintenance", () => {
 				},
 			},
 		});
+		const parent = doc.forms[chosen.memberForm];
 		return { doc, shared, uuid, parent, fieldUuid, option, other, check };
 	}
 
 	function memberUpdate(mode: "link" | "linked write") {
 		const identifier = mode === "link" ? "guardian" : "host";
-		const { doc, parent, household, member, check } =
-			linkedVillageColumn(identifier);
-		parent.caseSelections = [member];
-		const own = parent.caseOperations?.find((op) => op.action === "own");
-		if (!own) throw new Error("Expected the member update.");
-		own.writes = [
-			{
-				property: "observation",
-				value: term(formField(uuidByFieldId(doc, "member_note"))),
-			},
-		];
-		if (mode === "link")
-			own.links = [
-				{
-					identifier,
-					relationship: "child",
-					targetType: "household",
-					target: { kind: "expression", expr: term(literal("household-id")) },
-					nativeIndex: "lookup",
-				},
-			];
-		else own.writes[0].via = [{ identifier, throughCaseType: "household" }];
-		return { doc, parent, household, member, own, check };
+		const {
+			doc: linked,
+			household,
+			member,
+			check,
+		} = linkedVillageColumn(identifier);
+		const note = uuidByFieldId(linked, "member_note");
+		const doc = editDoc(linked, (doc) => {
+			doc.forms[chosen.memberForm].caseSelections = [member];
+			const own = memberOwn(doc);
+			own.writes = [{ property: "observation", value: term(formField(note)) }];
+			if (mode === "link")
+				own.links = [
+					{
+						identifier,
+						relationship: "child",
+						targetType: "household",
+						target: {
+							kind: "expression",
+							expr: term(literal("household-id")),
+						},
+						nativeIndex: "lookup",
+					},
+				];
+			else own.writes[0].via = [{ identifier, throughCaseType: "household" }];
+		});
+		const parent = doc.forms[chosen.memberForm];
+		return { doc, parent, household, member, own: memberOwn(doc), check };
 	}
 
 	function sharedUpdate(mode: "link" | "linked write") {
-		const { doc, parent, household, member, check } = memberUpdate(mode);
-		doc.refIndex = buildReferenceIndex(doc);
+		const {
+			doc: updated,
+			parent,
+			household,
+			member,
+			check,
+		} = memberUpdate(mode);
+		const doc = withIndex(updated);
 		const uuid = testUuid("other-entry");
 		const shared = edit(doc, {
 			kind: "addForm",
@@ -1791,12 +1858,8 @@ describe("incremental maintenance", () => {
 	});
 
 	it("rechecks a saved case ID when a menu stops offering extra case types", () => {
-		const { doc, parent, check } = linkedVillageColumn();
-		doc.appSettings.runsOnlyOn = "android";
-		const list = doc.modules[chosen.members].caseListConfig;
-		if (!list) throw new Error("Expected the Members list.");
-		list.additionalCaseTypes = ["village"];
-		parent.caseOperations?.push({
+		const { doc: linked, check } = linkedVillageColumn();
+		const connectGuardian: CaseOperation = {
 			uuid: testUuid("connect-guardian"),
 			id: "connect_guardian",
 			action: "update",
@@ -1817,8 +1880,16 @@ describe("incremental maintenance", () => {
 					nativeIndex: "lookup",
 				},
 			],
-		});
-		doc.refIndex = buildReferenceIndex(doc);
+		};
+		const doc = withIndex(
+			editDoc(linked, (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+				const list = doc.modules[chosen.members].caseListConfig;
+				if (!list) throw new Error("Expected the Members list.");
+				list.additionalCaseTypes = ["village"];
+				doc.forms[chosen.memberForm].caseOperations?.push(connectGuardian);
+			}),
+		);
 		// The saved calculation reads the selected ID. Only Basic browse
 		// lets that ID be a village, narrowing its guardian column to households.
 		check(doc, false);
@@ -1839,49 +1910,54 @@ describe("incremental maintenance", () => {
 	});
 
 	function repeatedMembers() {
-		const { doc, parent, member, check } = memberUpdate("link");
-		doc.appSettings.runsOnlyOn = "android";
-		delete parent.caseSelections;
-		doc.modules[chosen.members].autoSelectSingle = true;
-		doc.modules[chosen.members].parentCaseModuleUuid = chosen.households;
+		const { doc: updated, member, check } = memberUpdate("link");
+		const doc = withIndex(
+			editDoc(updated, (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+				delete doc.forms[chosen.memberForm].caseSelections;
+				doc.modules[chosen.members].autoSelectSingle = true;
+				doc.modules[chosen.members].parentCaseModuleUuid = chosen.households;
+				const menu = doc.modules[chosen.households];
+				menu.caseType = "member";
+				if (!menu.caseListConfig) throw new Error("Expected the source list.");
+				menu.caseListConfig.additionalCaseTypes = ["village"];
+				menu.caseListConfig.searchInputs = [
+					simpleSearchInputDef(
+						testUuid("search"),
+						"name",
+						"Name",
+						"text",
+						"case_name",
+					),
+				];
+				// Only the second source choice can supply a village. The
+				// destination reaches it for its own update if its first choice
+				// consumes the first source by matching its tag.
+				const source = doc.forms[chosen.householdForm];
+				source.caseSelections = [
+					member,
+					{
+						...member,
+						uuid: testUuid("second"),
+						name: "Second",
+						tag: "second",
+						source: { kind: "choose", module: chosen.households },
+					},
+				];
+				source.formLinks = [
+					{
+						uuid: testUuid("continue"),
+						target: {
+							type: "form",
+							moduleUuid: chosen.members,
+							formUuid: chosen.memberForm,
+						},
+					},
+				];
+			}),
+		);
+		const parent = doc.forms[chosen.memberForm];
 		const menu = doc.modules[chosen.households];
-		menu.caseType = "member";
-		if (!menu.caseListConfig) throw new Error("Expected the source list.");
-		menu.caseListConfig.additionalCaseTypes = ["village"];
-		menu.caseListConfig.searchInputs = [
-			simpleSearchInputDef(
-				testUuid("search"),
-				"name",
-				"Name",
-				"text",
-				"case_name",
-			),
-		];
-		// Only the second source choice can supply a village. The destination
-		// reaches it for its own update if its first choice consumes the first
-		// source by matching its tag.
-		const source = doc.forms[chosen.householdForm];
-		source.caseSelections = [
-			member,
-			{
-				...member,
-				uuid: testUuid("second"),
-				name: "Second",
-				tag: "second",
-				source: { kind: "choose", module: menu.uuid },
-			},
-		];
-		source.formLinks = [
-			{
-				uuid: testUuid("continue"),
-				target: {
-					type: "form",
-					moduleUuid: chosen.members,
-					formUuid: parent.uuid,
-				},
-			},
-		];
-		doc.refIndex = buildReferenceIndex(doc);
 
 		// The root's first form supplies the child's first key even though
 		// that form writes no link and has no after-submit destination.
@@ -2101,144 +2177,159 @@ describe("incremental maintenance", () => {
 	});
 
 	function passingMember(entry: "ordinary" | "shared") {
-		const { doc, own, member, check } = memberUpdate("link");
-		doc.appSettings.runsOnlyOn = "android";
-		// The destination saves only the link and keeps the incoming type.
-		delete own.writes;
-		own.placement = {
-			kind: "save-to-case",
-			path: ["nova_operations", "save_guardian"],
-			noImplicitUpdate: true,
-		};
-		const menu = doc.modules[chosen.households];
-		menu.caseType = "member";
-		if (!menu.caseListConfig) throw new Error("Expected the source list.");
-		menu.caseListConfig.additionalCaseTypes = ["village"];
-		const source = doc.forms[chosen.householdForm];
-		const link = {
-			uuid: testUuid("continue"),
-			target: {
-				type: "form" as const,
-				moduleUuid: chosen.members,
-				formUuid: chosen.memberForm,
-			},
-		};
-		if (entry === "ordinary") source.formLinks = [link];
-		else {
-			// Only the shared entry continues. In an Advanced menu Search
-			// can select a village even though browsing lists just members.
-			menu.caseListConfig.searchInputs = [
-				simpleSearchInputDef(
-					testUuid("search"),
-					"name",
-					"Name",
-					"text",
-					"case_name",
-				),
-			];
-			const choice = {
-				...member,
-				uuid: testUuid("source-choice"),
-				source: { kind: "choose" as const, module: menu.uuid },
-			};
-			source.caseSelections = [choice];
-			const uuid = testUuid("shared-source");
-			doc.forms[uuid] = {
-				uuid,
-				id: "shared_source",
-				name: "Shared source",
-				type: "followup",
-				shadowOf: {
-					form: source.uuid,
-					selections: [replacementFormSelection(choice)],
-				},
-				formLinks: [link],
-			};
-			doc.formOrder[menu.uuid].push(uuid);
-			doc.fieldOrder[uuid] = [];
-		}
+		const { doc: updated, member, check } = memberUpdate("link");
+		const householdNote = uuidByFieldId(updated, "household_note");
 		const optional = testUuid("optional");
-		addFixtureField(doc, source.uuid, {
-			kind: "group",
-			uuid: optional,
-			id: "optional",
-			relevant: eq(
-				formField(uuidByFieldId(doc, "household_note")),
-				literal("join"),
-			),
-		});
 		const group = testUuid("enrollment");
-		addFixtureField(doc, optional, {
-			kind: "group",
-			uuid: group,
-			id: "enrollment",
-		});
 		const operationUuid = testUuid("convert");
-		source.caseOperations?.push({
-			uuid: operationUuid,
-			id: "convert",
-			action: "update",
-			caseType: "member",
-			target: { kind: "session" },
-			retype: "member",
+		const doc = editDoc(updated, (doc) => {
+			doc.appSettings.runsOnlyOn = "android";
+			// The destination saves only the link and keeps the incoming type.
+			const own = memberOwn(doc);
+			delete own.writes;
+			own.placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", "save_guardian"],
+				noImplicitUpdate: true,
+			};
+			const menu = doc.modules[chosen.households];
+			menu.caseType = "member";
+			if (!menu.caseListConfig) throw new Error("Expected the source list.");
+			menu.caseListConfig.additionalCaseTypes = ["village"];
+			const source = doc.forms[chosen.householdForm];
+			const link = {
+				uuid: testUuid("continue"),
+				target: {
+					type: "form" as const,
+					moduleUuid: chosen.members,
+					formUuid: chosen.memberForm,
+				},
+			};
+			if (entry === "ordinary") source.formLinks = [link];
+			else {
+				// Only the shared entry continues. In an Advanced menu Search
+				// can select a village even though browsing lists just members.
+				menu.caseListConfig.searchInputs = [
+					simpleSearchInputDef(
+						testUuid("search"),
+						"name",
+						"Name",
+						"text",
+						"case_name",
+					),
+				];
+				const choice = {
+					...member,
+					uuid: testUuid("source-choice"),
+					source: { kind: "choose" as const, module: chosen.households },
+				};
+				source.caseSelections = [choice];
+				const uuid = testUuid("shared-source");
+				doc.forms[uuid] = {
+					uuid,
+					id: "shared_source",
+					name: "Shared source",
+					type: "followup",
+					shadowOf: {
+						form: chosen.householdForm,
+						selections: [replacementFormSelection(choice)],
+					},
+					formLinks: [link],
+				};
+				doc.formOrder[chosen.households].push(uuid);
+				doc.fieldOrder[uuid] = [];
+			}
+			addFixtureField(doc, chosen.householdForm, {
+				kind: "group",
+				uuid: optional,
+				id: "optional",
+				relevant: eq(formField(householdNote), literal("join")),
+			});
+			addFixtureField(doc, optional, {
+				kind: "group",
+				uuid: group,
+				id: "enrollment",
+			});
+			source.caseOperations?.push({
+				uuid: operationUuid,
+				id: "convert",
+				action: "update",
+				caseType: "member",
+				target: { kind: "session" },
+				retype: "member",
+			});
+			addFixtureField(doc, group, {
+				kind: "case_change",
+				uuid: testUuid("convert-position"),
+				id: "convert",
+				operationUuid,
+			});
 		});
-		addFixtureField(doc, group, {
-			kind: "case_change",
-			uuid: testUuid("convert-position"),
-			id: "convert",
-			operationUuid,
-		});
-		return { doc, source, group, optional, own, check };
+		const source = doc.forms[chosen.householdForm];
+		return { doc, source, group, optional, own: memberOwn(doc), check };
 	}
 
 	function guardedObservation(villageType: "date" | "int") {
-		const { doc, source, optional, own } = passingMember("ordinary");
-		doc.modules[chosen.villages].caseListConfig = caseListConfig([
-			{ field: "case_name", header: "Name" },
-		]);
-		const group = doc.fields[optional];
-		const link = own.links?.[0];
+		const {
+			doc: passing,
+			source,
+			optional,
+			own: passingOwn,
+		} = passingMember("ordinary");
+		const passingGroup = passing.fields[optional];
 		if (
-			group.kind !== "group" ||
-			!group.relevant ||
-			!link ||
-			own.placement?.kind !== "save-to-case"
+			passingGroup.kind !== "group" ||
+			!passingGroup.relevant ||
+			!passingOwn.links?.[0] ||
+			passingOwn.placement?.kind !== "save-to-case"
 		)
 			throw new Error("Expected the optional change and saved guardian.");
 		const change: Mutation = {
 			kind: "updateField",
 			uuid: optional,
 			targetKind: "group",
-			patch: { relevant: group.relevant },
+			patch: { relevant: passingGroup.relevant },
 		};
+		const note = uuidByFieldId(passing, "member_note");
 		// Initially the source converts every village to a member. In the
 		// destination, the guardian guard writes member after the answer.
-		delete group.relevant;
-		delete link.nativeIndex;
-		delete own.placement.noImplicitUpdate;
-		own.writes = [
-			{
-				property: "observation",
-				value: term(formField(uuidByFieldId(doc, "member_note"))),
-			},
-		];
-		for (const type of doc.caseTypes ?? []) {
-			if (type.name !== "member" && type.name !== "village") continue;
-			type.properties.push({
-				name: "observation",
-				label: proseText("Observation"),
-				data_type: type.name === "member" ? "text" : villageType,
-			});
-		}
-		// Finish choosing the link and declarations before building the
-		// index. Its module walk caches expression facts by doc identity.
-		return { doc, source, optional, own, change };
+		const doc = editDoc(passing, (doc) => {
+			doc.modules[chosen.villages].caseListConfig = caseListConfig([
+				{ field: "case_name", header: "Name" },
+			]);
+			const group = doc.fields[optional];
+			const own = memberOwn(doc);
+			const link = own.links?.[0];
+			if (
+				group.kind !== "group" ||
+				!link ||
+				own.placement?.kind !== "save-to-case"
+			)
+				throw new Error("Expected the optional change and saved guardian.");
+			delete group.relevant;
+			delete link.nativeIndex;
+			delete own.placement.noImplicitUpdate;
+			own.writes = [{ property: "observation", value: term(formField(note)) }];
+			for (const type of doc.caseTypes ?? []) {
+				if (type.name !== "member" && type.name !== "village") continue;
+				type.properties.push({
+					name: "observation",
+					label: proseText("Observation"),
+					data_type: type.name === "member" ? "text" : villageType,
+				});
+			}
+		});
+		return { doc, source, optional, own: memberOwn(doc), change };
 	}
 
+	/** The uuid of the member visit `addMemberVisit` adds as `name`. */
+	const memberVisitUuid = (name: string) => testUuid(name.toLowerCase());
+
+	/** Add a member visit named `name` to `menu` of the writable `doc`. */
 	function addMemberVisit(doc: BlueprintDoc, menu: Uuid, name: string) {
 		const id = name.toLowerCase();
-		const uuid = testUuid(id);
-		const form: Form = {
+		const uuid = memberVisitUuid(name);
+		doc.forms[uuid] = {
 			uuid,
 			id,
 			name,
@@ -2247,7 +2338,6 @@ describe("incremental maintenance", () => {
 				{ uuid: testUuid(`${id}-own`), id: "member", action: "own" },
 			],
 		};
-		doc.forms[uuid] = form;
 		doc.formOrder[menu].push(uuid);
 		addFixtureField(doc, uuid, {
 			kind: "text",
@@ -2255,50 +2345,55 @@ describe("incremental maintenance", () => {
 			id: `${id}_note`,
 			label: proseText("Note"),
 		});
-		return form;
+		return doc.forms[uuid];
 	}
 
 	// Review already offers members and villages. The explicit assignment
 	// queues Finish only for a member ID. Review can change that member to
 	// a village while the range of types Review submits stays the same.
-	function queueMember(doc: BlueprintDoc) {
-		const start = addMemberVisit(doc, chosen.households, "Start");
-		const review = doc.forms[chosen.householdForm];
-		const finish = doc.forms[chosen.memberForm];
-		const convert = review.caseOperations?.find((op) => op.id === "convert");
-		const link = review.formLinks?.[0];
-		if (convert?.action !== "update" || !link)
-			throw new Error("Expected the member type change and destination.");
-		convert.retype = "village";
-		delete review.formLinks;
-		review.postSubmit = "app_home";
-		delete finish.caseSelections;
-		finish.postSubmit = "app_home";
-		link.datums = [
-			{
-				name: { kind: "selected-case", module: chosen.members },
-				xpath: chosenCase(chosen.households),
-			},
-		];
+	function queueMember(base: BlueprintDoc) {
 		const first = testUuid("review");
-		start.formLinks = [
-			{
-				uuid: first,
-				target: {
-					type: "form",
-					moduleUuid: chosen.households,
-					formUuid: review.uuid,
+		const link = base.forms[chosen.householdForm].formLinks?.[0];
+		if (!link) throw new Error("Expected the member destination.");
+		const doc = editDoc(base, (doc) => {
+			const start = addMemberVisit(doc, chosen.households, "Start");
+			const review = doc.forms[chosen.householdForm];
+			const finish = doc.forms[chosen.memberForm];
+			const convert = review.caseOperations?.find((op) => op.id === "convert");
+			if (convert?.action !== "update")
+				throw new Error("Expected the member type change and destination.");
+			convert.retype = "village";
+			delete review.formLinks;
+			review.postSubmit = "app_home";
+			delete finish.caseSelections;
+			finish.postSubmit = "app_home";
+			start.formLinks = [
+				{
+					uuid: first,
+					target: {
+						type: "form",
+						moduleUuid: chosen.households,
+						formUuid: chosen.householdForm,
+					},
 				},
-			},
-			link,
-		];
-		return { start: start.uuid, first, last: link.uuid };
+				{
+					...link,
+					datums: [
+						{
+							name: { kind: "selected-case", module: chosen.members },
+							xpath: chosenCase(chosen.households),
+						},
+					],
+				},
+			];
+		});
+		return { doc, start: memberVisitUuid("Start"), first, last: link.uuid };
 	}
 
 	it("refreshes a linked column when a form changes a case already queued on Android", () => {
-		const { doc, optional, check } = passingMember("ordinary");
-		const { start, first, last } = queueMember(doc);
-		doc.refIndex = buildReferenceIndex(doc);
+		const { doc: passing, optional, check } = passingMember("ordinary");
+		const { doc: queued, start, first, last } = queueMember(passing);
+		const doc = withIndex(queued);
 		check(doc, false);
 		const hidden = edit(doc, {
 			kind: "updateField",
@@ -2335,18 +2430,21 @@ describe("incremental maintenance", () => {
 	});
 
 	it("refreshes a linked column when a nested form changes a case already queued on Android", () => {
-		const { doc, optional, check } = passingMember("ordinary");
-		const { start } = queueMember(doc);
-		const link = doc.forms[start].formLinks?.[0];
-		if (!link) throw new Error("Expected the link to Review.");
-		const middle = addMemberVisit(doc, chosen.households, "Middle");
-		middle.formLinks = [{ ...link, uuid: testUuid("to-review") }];
-		link.target = {
-			type: "form",
-			moduleUuid: chosen.households,
-			formUuid: middle.uuid,
-		};
-		doc.refIndex = buildReferenceIndex(doc);
+		const { doc: passing, optional, check } = passingMember("ordinary");
+		const { doc: queued, start } = queueMember(passing);
+		const doc = withIndex(
+			editDoc(queued, (doc) => {
+				const link = doc.forms[start].formLinks?.[0];
+				if (!link) throw new Error("Expected the link to Review.");
+				const middle = addMemberVisit(doc, chosen.households, "Middle");
+				middle.formLinks = [{ ...link, uuid: testUuid("to-review") }];
+				link.target = {
+					type: "form",
+					moduleUuid: chosen.households,
+					formUuid: middle.uuid,
+				};
+			}),
+		);
 		check(doc, false);
 		check(
 			edit(doc, {
@@ -2360,13 +2458,25 @@ describe("incremental maintenance", () => {
 	});
 
 	it("rechecks a queued answer when an intervening group can change the case type", () => {
-		const { doc, source, optional, change, own } = guardedObservation("date");
-		delete own.links;
-		const { start } = queueMember(doc);
-		const group = doc.fields[optional];
-		if (group.kind !== "group") throw new Error("Expected the optional group.");
-		group.relevant = { kind: "match-none" };
-		doc.refIndex = buildReferenceIndex(doc);
+		const {
+			doc: observed,
+			source,
+			optional,
+			change,
+		} = guardedObservation("date");
+		const { doc: queued, start } = queueMember(
+			editDoc(observed, (doc) => {
+				delete memberOwn(doc).links;
+			}),
+		);
+		const doc = withIndex(
+			editDoc(queued, (doc) => {
+				const group = doc.fields[optional];
+				if (group.kind !== "group")
+					throw new Error("Expected the optional group.");
+				group.relevant = { kind: "match-none" };
+			}),
+		);
 		assertAdmittedDoc(doc);
 		const next = edit(doc, change);
 		expect(incrementalValidationScope(doc, [change], next)?.formUuids).toEqual(
@@ -2394,21 +2504,26 @@ describe("incremental maintenance", () => {
 	});
 
 	it("refreshes a linked column when Back keeps a different case from Home on Android", () => {
-		const { doc, parent, own, check } = memberUpdate("link");
-		doc.appSettings.runsOnlyOn = "android";
-		delete parent.caseSelections;
-		delete own.writes;
-		own.placement = {
-			kind: "save-to-case",
-			path: ["nova_operations", "save_guardian"],
-			noImplicitUpdate: true,
-		};
-		for (const form of Object.values(doc.forms)) form.postSubmit = "app_home";
-		// Members saves the link. The first choice at Home can supply its
-		// ID after Back even though Members still has a separate screen.
-		doc.moduleOrder = [chosen.households, chosen.villages, chosen.members];
-		doc.modules[chosen.villages].formsInMenuAbove = true;
-		doc.refIndex = buildReferenceIndex(doc);
+		const { doc: updated, check } = memberUpdate("link");
+		const doc = withIndex(
+			editDoc(updated, (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+				delete doc.forms[chosen.memberForm].caseSelections;
+				const own = memberOwn(doc);
+				delete own.writes;
+				own.placement = {
+					kind: "save-to-case",
+					path: ["nova_operations", "save_guardian"],
+					noImplicitUpdate: true,
+				};
+				for (const form of Object.values(doc.forms))
+					form.postSubmit = "app_home";
+				// Members saves the link. The first choice at Home can supply its
+				// ID after Back even though Members still has a separate screen.
+				doc.moduleOrder = [chosen.households, chosen.villages, chosen.members];
+				doc.modules[chosen.villages].formsInMenuAbove = true;
+			}),
+		);
 		check(doc, false);
 		const changed = edit(doc, {
 			kind: "updateModule",
@@ -2442,27 +2557,33 @@ describe("incremental maintenance", () => {
 	});
 
 	it("refreshes a linked column when Previous can keep a choice across sibling forms", () => {
-		const { doc, source, check } = passingMember("ordinary");
-		const finish = doc.forms[chosen.memberForm];
-		const choice = finish.caseSelections?.[0];
-		const link = source.formLinks?.[0];
-		if (!choice || !link)
+		const { doc: passing, source, check } = passingMember("ordinary");
+		const choice = passing.forms[chosen.memberForm].caseSelections?.[0];
+		if (!choice || !source.formLinks?.[0])
 			throw new Error("Expected the member choice and link.");
-		finish.postSubmit = "app_home";
-		const review = addMemberVisit(doc, chosen.members, "Review");
-		link.target = {
-			type: "form",
-			moduleUuid: chosen.members,
-			formUuid: review.uuid,
-		};
-		review.postSubmit = "previous";
-		review.caseSelections = [{ ...choice, uuid: testUuid("review-member") }];
-		doc.refIndex = buildReferenceIndex(doc);
+		const reviewUuid = memberVisitUuid("Review");
+		const doc = withIndex(
+			editDoc(passing, (doc) => {
+				doc.forms[chosen.memberForm].postSubmit = "app_home";
+				const review = addMemberVisit(doc, chosen.members, "Review");
+				const link = doc.forms[chosen.householdForm].formLinks?.[0];
+				if (!link) throw new Error("Expected the member link.");
+				link.target = {
+					type: "form",
+					moduleUuid: chosen.members,
+					formUuid: review.uuid,
+				};
+				review.postSubmit = "previous";
+				review.caseSelections = [
+					{ ...choice, uuid: testUuid("review-member") },
+				];
+			}),
+		);
 		check(doc, false);
 		check(
 			edit(doc, {
 				kind: "updateForm",
-				uuid: review.uuid,
+				uuid: reviewUuid,
 				patch: { postSubmit: "app_home" },
 			}),
 			true,
@@ -2510,21 +2631,29 @@ describe("incremental maintenance", () => {
 	] as const)(
 		"checks the incoming property for a lone write after an Android form link (%s)",
 		async (declaration) => {
-			const { doc, own, change } = guardedObservation("int");
-			if (declaration === "without index" || declaration === "changed writer")
-				delete own.links;
-			if (declaration === "column")
-				doc.modules[chosen.villages].caseListConfig = caseListConfig([
-					{ field: "observation", header: "Observation" },
-				]);
-			if (declaration === "undeclared") {
-				const village = doc.caseTypes?.find((type) => type.name === "village");
-				if (!village) throw new Error("Expected a village case.");
-				village.properties = village.properties.filter(
-					(property) => property.name !== "observation",
-				);
-			}
-			doc.refIndex = buildReferenceIndex(doc);
+			const { doc: observed, own, change } = guardedObservation("int");
+			const doc = withIndex(
+				editDoc(observed, (doc) => {
+					if (
+						declaration === "without index" ||
+						declaration === "changed writer"
+					)
+						delete memberOwn(doc).links;
+					if (declaration === "column")
+						doc.modules[chosen.villages].caseListConfig = caseListConfig([
+							{ field: "observation", header: "Observation" },
+						]);
+					if (declaration === "undeclared") {
+						const village = doc.caseTypes?.find(
+							(type) => type.name === "village",
+						);
+						if (!village) throw new Error("Expected a village case.");
+						village.properties = village.properties.filter(
+							(property) => property.name !== "observation",
+						);
+					}
+				}),
+			);
 			assertAdmittedDoc(doc);
 			const after = edit(doc, change);
 			const held = (app: BlueprintDoc) => [
@@ -2584,22 +2713,19 @@ describe("incremental maintenance", () => {
 		allowed: boolean,
 		dateType = "reviewed",
 	) {
-		// A verdict freezes the candidate, including its shared declarations.
-		// Give each side of the comparison its own property catalog.
-		const doc: BlueprintDoc = {
-			...source,
-			caseTypes: structuredClone(source.caseTypes),
-			appSettings: { ...source.appSettings, runsOnlyOn: "web-apps" },
-		};
-		for (const type of doc.caseTypes ?? []) {
-			if (type.name === "household" && dateType === type.name)
-				type.properties.push({ name: "note", label: proseText("Note") });
-			const note = type.properties.find((item) => item.name === "note");
-			if (note) note.data_type = type.name === dateType ? "date" : "text";
-		}
 		// Web Apps rechecks the episode choice. Android carries the ID of
 		// the reviewed case allocated by the preceding form.
-		doc.refIndex = buildReferenceIndex(doc);
+		const doc = withIndex(
+			editDoc(source, (doc) => {
+				doc.appSettings.runsOnlyOn = "web-apps";
+				for (const type of doc.caseTypes ?? []) {
+					if (type.name === "household" && dateType === type.name)
+						type.properties.push({ name: "note", label: proseText("Note") });
+					const note = type.properties.find((item) => item.name === "note");
+					if (note) note.data_type = type.name === dateType ? "date" : "text";
+				}
+			}),
+		);
 		assertAdmittedDoc(doc);
 		const result = mutationCommitVerdict(
 			doc,
@@ -2620,26 +2746,33 @@ describe("incremental maintenance", () => {
 	}
 
 	it("checks the saved answer on a retyped child even when Finish writes no index", () => {
-		const { doc, finish } = allocatedChildDoc(testUuid("reviewed-child"));
-		const own = doc.forms[finish].caseOperations?.find(
+		const { doc: allocated, finish } = allocatedChildDoc(
+			testUuid("reviewed-child"),
+		);
+		const own = allocated.forms[finish].caseOperations?.find(
 			(op) => op.action === "own",
 		);
 		if (!own?.writes?.length || own.links?.length)
 			throw new Error("Expected a saved note without a connection.");
-		own.placement = {
-			kind: "save-to-case",
-			path: ["nova_operations", "finish_episode"],
-		};
+		const doc = editDoc(allocated, (doc) => {
+			operationOf(doc, finish, own.uuid).placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", "finish_episode"],
+			};
+		});
 		checkReviewedNote(doc, finish, false);
 	});
 
 	it("refreshes the linked column when Hidden Values pass a new child's ID to a type change", () => {
-		const { doc, start, finish } = allocatedChildDoc(testUuid("hidden-child"));
-		doc.appSettings.runsOnlyOn = "android";
-		const review = doc.forms[start].caseOperations?.find(
+		const {
+			doc: allocated,
+			start,
+			finish,
+		} = allocatedChildDoc(testUuid("hidden-child"));
+		const review = allocated.forms[start].caseOperations?.find(
 			(op) => op.id === "review",
 		);
-		const save = doc.forms[finish].caseOperations?.find(
+		const save = allocated.forms[finish].caseOperations?.find(
 			(op) => op.action === "own",
 		);
 		if (
@@ -2656,61 +2789,66 @@ describe("incremental maintenance", () => {
 			calculate: review.target.expr,
 		};
 		const copy = testUuid("copied-id");
-		addFixtureField(doc, start, original);
-		addFixtureField(doc, start, {
-			uuid: copy,
-			kind: "hidden",
-			id: "copied_id",
-			calculate: term(formField(original.uuid)),
-		});
-		// The create captures the ID on open. The later update can use
-		// the Hidden Values after their calculations have run.
-		delete review.retype;
-		doc.forms[start].caseOperations?.push({
-			uuid: testUuid("convert-child"),
-			id: "convert",
-			action: "update",
-			caseType: "episode",
-			target: { kind: "expression", expr: term(formField(copy)) },
-			retype: "reviewed",
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "convert"],
-				keepTargetId: true,
-			},
-		});
-		save.placement = {
-			kind: "save-to-case",
-			path: ["nova_operations", "finish_episode"],
-		};
-		save.links = [
-			{
-				identifier: "prior",
-				relationship: "child",
-				targetType: "episode",
-				target: { kind: "expression", expr: term(literal("prior-id")) },
-				nativeIndex: "lookup",
-			},
-		];
 		const menu = testUuid("reviewed-menu");
-		doc.modules[menu] = {
-			uuid: menu,
-			name: "Reviewed",
-			id: "reviewed",
-			caseType: "reviewed",
-			caseListMenuItem: {},
-			caseListConfig: resolveCaseListConfig({
-				columns: [
-					plainColumn(testUuid("prior-note"), "note", "Prior note", {
-						via: [{ identifier: "prior" }],
+		const doc = withIndex(
+			editDoc(allocated, (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+				addFixtureField(doc, start, original);
+				addFixtureField(doc, start, {
+					uuid: copy,
+					kind: "hidden",
+					id: "copied_id",
+					calculate: term(formField(original.uuid)),
+				});
+				// The create captures the ID on open. The later update can use
+				// the Hidden Values after their calculations have run.
+				delete operationOf(doc, start, review.uuid).retype;
+				doc.forms[start].caseOperations?.push({
+					uuid: testUuid("convert-child"),
+					id: "convert",
+					action: "update",
+					caseType: "episode",
+					target: { kind: "expression", expr: term(formField(copy)) },
+					retype: "reviewed",
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "convert"],
+						keepTargetId: true,
+					},
+				});
+				const saved = operationOf(doc, finish, save.uuid);
+				saved.placement = {
+					kind: "save-to-case",
+					path: ["nova_operations", "finish_episode"],
+				};
+				saved.links = [
+					{
+						identifier: "prior",
+						relationship: "child",
+						targetType: "episode",
+						target: { kind: "expression", expr: term(literal("prior-id")) },
+						nativeIndex: "lookup",
+					},
+				];
+				doc.modules[menu] = {
+					uuid: menu,
+					name: "Reviewed",
+					id: "reviewed",
+					caseType: "reviewed",
+					caseListMenuItem: {},
+					caseListConfig: resolveCaseListConfig({
+						columns: [
+							plainColumn(testUuid("prior-note"), "note", "Prior note", {
+								via: [{ identifier: "prior" }],
+							}),
+						],
+						searchInputs: [],
 					}),
-				],
-				searchInputs: [],
+				};
+				doc.moduleOrder.push(menu);
+				doc.formOrder[menu] = [];
 			}),
-		};
-		doc.moduleOrder.push(menu);
-		doc.formOrder[menu] = [];
-		doc.refIndex = buildReferenceIndex(doc);
+		);
 		const check = (current: BlueprintDoc, open: boolean) => {
 			// Only a reviewed child with a prior episode narrows the column
 			// to episode notes. An open link can also read reviewed notes.
@@ -2759,14 +2897,17 @@ describe("incremental maintenance", () => {
 		"typed unlink",
 		"raw unlink",
 	] as const)("checks a calculated carried ID (%s)", (mode) => {
-		const { doc, episodes, finish, note } = allocatedChildDoc(
-			testUuid("calculated-child"),
+		const {
+			doc: allocated,
+			episodes,
+			finish,
+			note,
+		} = allocatedChildDoc(testUuid("calculated-child"));
+		const own = allocated.forms[finish].caseOperations?.find(
+			(op) => op.action === "own",
 		);
-		const form = doc.forms[finish];
-		const own = form.caseOperations?.find((op) => op.action === "own");
 		if (!own?.writes?.length) throw new Error("Expected a saved note.");
 		const writes = own.writes;
-		delete own.writes;
 		const choice = (tag: string) => ({
 			uuid: testUuid(tag),
 			name: tag,
@@ -2776,7 +2917,6 @@ describe("incremental maintenance", () => {
 		});
 		const first = choice("prior");
 		const second = choice("current");
-		form.caseSelections = [first, second];
 		const id = (selection: Uuid) =>
 			term({
 				kind: "session-datum",
@@ -2829,68 +2969,73 @@ describe("incremental maintenance", () => {
 		if (mode === "literal alternative")
 			expr = ifExpr(usePrior, prior, term(literal("other")));
 		const unlink = mode === "typed unlink" || mode === "raw unlink";
-		if (
-			mode === "calculated choice" ||
-			mode === "calculated prefix" ||
-			unlink
-		) {
-			const calculated = choice("calculated");
-			form.caseSelections.push({
-				...calculated,
-				source: {
-					kind: "expression",
-					value:
-						mode === "calculated prefix"
-							? concat(term(literal("x")), prior)
-							: ifExpr(eq(prior, literal("one")), prior, current),
-				},
-			});
+		const calculated = {
+			...choice("calculated"),
+			source: {
+				kind: "expression" as const,
+				value:
+					mode === "calculated prefix"
+						? concat(term(literal("x")), prior)
+						: ifExpr(eq(prior, literal("one")), prior, current),
+			},
+		};
+		const carriesCalculated =
+			mode === "calculated choice" || mode === "calculated prefix" || unlink;
+		if (carriesCalculated) {
 			expr = id(calculated.uuid);
 			if (mode === "calculated prefix") expr = tail(expr, 1);
 		}
-		if (unlink) {
-			// Keep the carried write check active for both variants. Only
-			// the second change writes the property with unlike declarations.
-			for (const type of doc.caseTypes ?? [])
-				if (type.name === "episode" || type.name === "reviewed")
-					type.properties.push({
-						name: "comment",
-						label: proseText("Comment"),
-						data_type: "text",
-					});
-			own.placement = {
-				kind: "save-to-case",
-				path: ["nova_operations", "save_comment"],
-			};
-			own.writes = [{ property: "comment", value: term(literal("seen")) }];
-		}
 		const typed = mode === "typed lookup" || mode === "typed unlink";
-		form.caseOperations = [
-			own,
-			{
-				uuid: testUuid("save-note"),
-				id: "save_note",
-				action: "update",
-				caseType: "episode",
-				target: { kind: "expression", expr },
-				writes,
-				...(unlink && {
-					links: [
-						{
-							identifier: "parent",
-							relationship: "child" as const,
-							targetType: "household",
-							target: null,
-						},
-					],
-				}),
-				placement: {
+		const doc = editDoc(allocated, (doc) => {
+			const form = doc.forms[finish];
+			const saved = operationOf(doc, finish, own.uuid);
+			delete saved.writes;
+			form.caseSelections = carriesCalculated
+				? [first, second, calculated]
+				: [first, second];
+			if (unlink) {
+				// Keep the carried write check active for both variants. Only
+				// the second change writes the property with unlike declarations.
+				for (const type of doc.caseTypes ?? [])
+					if (type.name === "episode" || type.name === "reviewed")
+						type.properties.push({
+							name: "comment",
+							label: proseText("Comment"),
+							data_type: "text",
+						});
+				saved.placement = {
 					kind: "save-to-case",
-					path: ["nova_operations", "save_note"],
-					...(!typed && { keepTargetId: true as const }),
+					path: ["nova_operations", "save_comment"],
+				};
+				saved.writes = [{ property: "comment", value: term(literal("seen")) }];
+			}
+			form.caseOperations = [
+				saved,
+				{
+					uuid: testUuid("save-note"),
+					id: "save_note",
+					action: "update",
+					caseType: "episode",
+					target: { kind: "expression", expr },
+					writes,
+					...(unlink && {
+						links: [
+							{
+								identifier: "parent",
+								relationship: "child" as const,
+								targetType: "household",
+								target: null,
+							},
+						],
+					}),
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "save_note"],
+						...(!typed && { keepTargetId: true as const }),
+					},
 				},
-			},
-		];
+			];
+		});
 		const allowed =
 			typed ||
 			mode === "substring condition" ||
@@ -2912,14 +3057,11 @@ describe("incremental maintenance", () => {
 	});
 
 	it("checks the carried village when a numeric cast returns its ID as text", () => {
-		const { doc, own, change } = guardedObservation("date");
-		const form = doc.forms[chosen.memberForm];
-		const member = form.caseSelections?.[0];
+		const { doc: observed, own, change } = guardedObservation("date");
+		const member = observed.forms[chosen.memberForm].caseSelections?.[0];
 		if (!member || !own.writes)
 			throw new Error("Expected the member and its update.");
 		const writes = own.writes;
-		delete own.writes;
-		delete own.links;
 		const id = (selection: Uuid) =>
 			term({
 				kind: "session-datum",
@@ -2928,41 +3070,48 @@ describe("incremental maintenance", () => {
 		// A selected village can have the ID "42". Converting its ID to a
 		// number and back can still reach that village in the next form.
 		const calculated = testUuid("numeric-member");
-		form.caseSelections = [
-			member,
-			{
-				uuid: calculated,
-				caseType: "member",
-				name: "Calculated",
-				tag: "calculated",
-				source: {
-					kind: "expression",
-					value: {
-						kind: "call",
-						fn: "string",
-						args: [{ kind: "call", fn: "number", args: [id(member.uuid)] }],
+		const doc = withIndex(
+			editDoc(observed, (doc) => {
+				const form = doc.forms[chosen.memberForm];
+				const saved = memberOwn(doc);
+				delete saved.writes;
+				delete saved.links;
+				form.caseSelections = [
+					member,
+					{
+						uuid: calculated,
+						caseType: "member",
+						name: "Calculated",
+						tag: "calculated",
+						source: {
+							kind: "expression",
+							value: {
+								kind: "call",
+								fn: "string",
+								args: [{ kind: "call", fn: "number", args: [id(member.uuid)] }],
+							},
+						},
 					},
-				},
-			},
-		];
-		form.caseOperations = [
-			own,
-			{
-				uuid: testUuid("save-observation"),
-				id: "save_observation",
-				action: "update",
-				caseType: "member",
-				writes,
-				target: { kind: "expression", expr: id(calculated) },
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "save_observation"],
-					keepTargetId: true,
-				},
-			},
-		];
-		doc.appSettings.runsOnlyOn = "web-apps";
-		doc.refIndex = buildReferenceIndex(doc);
+				];
+				form.caseOperations = [
+					saved,
+					{
+						uuid: testUuid("save-observation"),
+						id: "save_observation",
+						action: "update",
+						caseType: "member",
+						writes,
+						target: { kind: "expression", expr: id(calculated) },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "save_observation"],
+							keepTargetId: true,
+						},
+					},
+				];
+				doc.appSettings.runsOnlyOn = "web-apps";
+			}),
+		);
 		const before = edit(doc, change);
 		assertAdmittedDoc(before);
 		const result = mutationCommitVerdict(
@@ -2980,9 +3129,12 @@ describe("incremental maintenance", () => {
 	});
 
 	function checkReceivingForm(guarded: boolean) {
-		const { doc, source, own, change } = guardedObservation("date");
-		if (!guarded) delete own.links;
-		doc.refIndex = buildReferenceIndex(doc);
+		const { doc: observed, source, change } = guardedObservation("date");
+		const doc = withIndex(
+			editDoc(observed, (doc) => {
+				if (!guarded) delete memberOwn(doc).links;
+			}),
+		);
 		assertAdmittedDoc(doc);
 		const full = mutationCommitVerdict(
 			doc,
@@ -3029,10 +3181,13 @@ describe("incremental maintenance", () => {
 	it.each(["ordinary", "shared"] as const)(
 		"rechecks a village picker when moving a type change in the %s entry passing a case on Android",
 		(entry) => {
-			const { doc, source, group } = passingMember(entry);
+			const { doc: passing, source, group } = passingMember(entry);
 			const picker = villagePicker("village");
-			addFixtureField(doc, group, picker);
-			doc.refIndex = buildReferenceIndex(doc);
+			const doc = withIndex(
+				editDoc(passing, (doc) => {
+					addFixtureField(doc, group, picker);
+				}),
+			);
 			// At the root the update always runs. The next form can no longer
 			// receive a village, so the picker loses its only guardian link.
 			expectLostGuardian(doc, group, source.uuid, picker.uuid);
@@ -3449,7 +3604,7 @@ describe("incremental maintenance", () => {
 				label: proseText("Skip"),
 			};
 			const types = ["visit", "reviewed", "village"];
-			const doc = buildDoc({
+			const built = buildDoc({
 				caseTypes: types.map((name) => ({
 					name,
 					properties: [{ name: "region", label: "Region" }],
@@ -3480,13 +3635,6 @@ describe("incremental maintenance", () => {
 						},
 					},
 				],
-			});
-			addFixtureField(doc, formUuid, {
-				uuid: fieldUuid,
-				id: "decision",
-				kind: "single_select",
-				label: proseText("Decision"),
-				optionsSource: { kind: "inline", options: [option, skip] },
 			});
 			const decision = formField(fieldUuid);
 			const whenChosen = eq(decision, {
@@ -3519,69 +3667,79 @@ describe("incremental maintenance", () => {
 					path: ["nova_operations", "nova_condition_connect", "connect"],
 				} satisfies SaveToCasePlacement,
 			};
-			const form = doc.forms[formUuid];
-			if (type === "followup") {
-				form.caseOperations?.push(
-					{
-						...connect,
-						action: "update",
-						target: { kind: "session" },
-						placement: { ...connect.placement, noImplicitUpdate: true },
-					},
-					{
-						uuid: testUuid("review"),
-						id: "review",
-						action: "update",
-						target: { kind: "session" },
-						caseType: "visit",
-						retype: "reviewed",
-						retypeCondition: whenChosen,
-						placement: {
-							kind: "save-to-case",
-							path: ["nova_operations", "review"],
-						},
-					},
-				);
-			} else {
-				// The connection uses the ID allocated on entry. Case Management
-				// opens that same ID as a visit after the saved block runs.
-				const name = testUuid("visit-name");
-				addFixtureField(doc, formUuid, {
-					uuid: name,
-					kind: "text",
-					id: "visit_name",
-					label: proseText("Visit name"),
-					required: { kind: "match-all" },
-				});
-				form.openCondition = whenChosen;
-				form.caseOperations = [
-					{
-						uuid: testUuid("register"),
-						id: "register",
-						action: "own",
-						name: term(formField(name)),
-					},
-					{
-						...connect,
-						action: "create",
-						// A create carries its condition on the block itself.
-						placement: {
-							kind: "save-to-case",
-							path: ["nova_operations", "connect"],
-						},
-						name: term(formField(name)),
-						target: {
-							kind: "new",
-							expr: term({
-								kind: "session-datum",
-								datum: { kind: "new-case" },
-							}),
-						},
-						retype: "reviewed",
-					},
-				];
-			}
-			doc.refIndex = buildReferenceIndex(doc);
+			const doc = withIndex(
+				editDoc(built, (doc) => {
+					addFixtureField(doc, formUuid, {
+						uuid: fieldUuid,
+						id: "decision",
+						kind: "single_select",
+						label: proseText("Decision"),
+						optionsSource: { kind: "inline", options: [option, skip] },
+					});
+					const form = doc.forms[formUuid];
+					if (type === "followup") {
+						form.caseOperations?.push(
+							{
+								...connect,
+								action: "update",
+								target: { kind: "session" },
+								placement: { ...connect.placement, noImplicitUpdate: true },
+							},
+							{
+								uuid: testUuid("review"),
+								id: "review",
+								action: "update",
+								target: { kind: "session" },
+								caseType: "visit",
+								retype: "reviewed",
+								retypeCondition: whenChosen,
+								placement: {
+									kind: "save-to-case",
+									path: ["nova_operations", "review"],
+								},
+							},
+						);
+					} else {
+						// The connection uses the ID allocated on entry. Case Management
+						// opens that same ID as a visit after the saved block runs.
+						const name = testUuid("visit-name");
+						addFixtureField(doc, formUuid, {
+							uuid: name,
+							kind: "text",
+							id: "visit_name",
+							label: proseText("Visit name"),
+							required: { kind: "match-all" },
+						});
+						form.openCondition = whenChosen;
+						form.caseOperations = [
+							{
+								uuid: testUuid("register"),
+								id: "register",
+								action: "own",
+								name: term(formField(name)),
+							},
+							{
+								...connect,
+								action: "create",
+								// A create carries its condition on the block itself.
+								placement: {
+									kind: "save-to-case",
+									path: ["nova_operations", "connect"],
+								},
+								name: term(formField(name)),
+								target: {
+									kind: "new",
+									expr: term({
+										kind: "session-datum",
+										datum: { kind: "new-case" },
+									}),
+								},
+								retype: "reviewed",
+							},
+						];
+					}
+				}),
+			);
 			const check = (current: BlueprintDoc, onReviewed: boolean) => {
 				assertAdmittedDoc(current);
 				const graph = appCaseRelationCatalog(current);
@@ -3614,19 +3772,7 @@ describe("incremental maintenance", () => {
 	);
 
 	it("checks a parent selection only when a new question can change how a case is carried", () => {
-		const doc = chosenCaseDoc();
-		const household = doc.caseTypes?.find((type) => type.name === "household");
-		if (!household) throw new Error("Expected a household case type.");
-		delete household.parent_type;
-		household.properties.push({ name: "region", label: proseText("Region") });
-		doc.modules[chosen.households].caseListConfig = resolveCaseListConfig({
-			columns: [
-				plainColumn(testUuid("village-region"), "region", "Region", {
-					via: [{ identifier: "parent" }],
-				}),
-			],
-			searchInputs: [],
-		});
+		const base = chosenCaseDoc();
 		const question = (id: string) => ({
 			kind: "text" as const,
 			id,
@@ -3636,38 +3782,58 @@ describe("incremental maintenance", () => {
 		// During a form diff the operations and after-submit link arrive
 		// before the question supplying the new member's name.
 		const name = question("member_name");
-		const note = uuidByFieldId(doc, "village_note");
-		for (const [form, caseType, targetType, identifier, answer] of [
-			[chosen.villageForm, "household", "village", "home", note],
-			[chosen.householdForm, "member", "household", "parent", name.uuid],
-		] as const)
-			doc.forms[form].caseOperations?.push({
-				uuid: testUuid(`new-${caseType}`),
-				id: `new_${caseType}`,
-				action: "create",
-				caseType,
-				target: { kind: "new" },
-				name: term(formField(answer)),
-				links: [
+		const note = uuidByFieldId(base, "village_note");
+		const doc = withIndex(
+			editDoc(base, (doc) => {
+				const household = doc.caseTypes?.find(
+					(type) => type.name === "household",
+				);
+				if (!household) throw new Error("Expected a household case type.");
+				delete household.parent_type;
+				household.properties.push({
+					name: "region",
+					label: proseText("Region"),
+				});
+				doc.modules[chosen.households].caseListConfig = resolveCaseListConfig({
+					columns: [
+						plainColumn(testUuid("village-region"), "region", "Region", {
+							via: [{ identifier: "parent" }],
+						}),
+					],
+					searchInputs: [],
+				});
+				for (const [form, caseType, targetType, identifier, answer] of [
+					[chosen.villageForm, "household", "village", "home", note],
+					[chosen.householdForm, "member", "household", "parent", name.uuid],
+				] as const)
+					doc.forms[form].caseOperations?.push({
+						uuid: testUuid(`new-${caseType}`),
+						id: `new_${caseType}`,
+						action: "create",
+						caseType,
+						target: { kind: "new" },
+						name: term(formField(answer)),
+						links: [
+							{
+								identifier,
+								targetType,
+								target: { kind: "session" },
+								relationship: "child",
+							},
+						],
+					});
+				doc.forms[chosen.householdForm].formLinks = [
 					{
-						identifier,
-						targetType,
-						target: { kind: "session" },
-						relationship: "child",
+						uuid: testUuid("open-member"),
+						target: {
+							type: "form",
+							moduleUuid: chosen.members,
+							formUuid: chosen.memberForm,
+						},
 					},
-				],
-			});
-		doc.forms[chosen.householdForm].formLinks = [
-			{
-				uuid: testUuid("open-member"),
-				target: {
-					type: "form",
-					moduleUuid: chosen.members,
-					formUuid: chosen.memberForm,
-				},
-			},
-		];
-		doc.refIndex = buildReferenceIndex(doc);
+				];
+			}),
+		);
 		const readsHousehold = (current: BlueprintDoc) =>
 			referencingCarrierUuids(
 				current,
@@ -3732,7 +3898,7 @@ describe("incremental maintenance", () => {
 		const convert = position("convert");
 		const link = position("assign");
 		const target = { kind: "op", opUuid: testUuid("new-member") } as const;
-		const doc = buildDoc(
+		const built = buildDoc(
 			{
 				caseTypes: [
 					{ name: "member", properties: [] },
@@ -3832,7 +3998,7 @@ describe("incremental maintenance", () => {
 				];
 			},
 		);
-		doc.refIndex = buildReferenceIndex(doc);
+		const doc = withIndex(built);
 		return { doc, form, members, group, answer, link, convert };
 	}
 
@@ -4096,13 +4262,14 @@ describe("incremental maintenance", () => {
 	});
 
 	it("rebuilds an ordinary-object cache before queries and incremental edits", () => {
-		const doc = richDoc();
-		const inner = uuidByFieldId(doc, "inner");
-		const watcher = uuidByFieldId(doc, "watcher");
-		doc.refIndex = structuredClone(buildReferenceIndex(doc));
-		doc.refIndex.in[entityTargetKey(inner)] = {
-			[watcher]: { stale_slot: true },
-		};
+		const rich = richDoc();
+		const inner = uuidByFieldId(rich, "inner");
+		const watcher = uuidByFieldId(rich, "watcher");
+		const stale = structuredClone(buildReferenceIndex(rich));
+		stale.in[entityTargetKey(inner)] = { [watcher]: { stale_slot: true } };
+		const doc = editDoc(rich, (doc) => {
+			doc.refIndex = stale;
+		});
 		expect(
 			new Set(referencingSlotsOf(doc, entityTargetKey(inner)).get(watcher)),
 		).toEqual(new Set(["relevant", "label"]));
@@ -4134,7 +4301,7 @@ describe("incremental maintenance", () => {
 
 	it("rekeys parent and host automation edges when source ancestry changes", () => {
 		const automationUuid = testUuid("automation-meta-reference");
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Survey",
@@ -4200,9 +4367,12 @@ describe("incremental maintenance", () => {
 			],
 			closeCase: false,
 		});
-		doc.automations = { [automationUuid]: automation };
-		doc.automationOrder = [automationUuid];
-		doc.refIndex = buildReferenceIndex(doc);
+		const doc = withIndex(
+			editDoc(built, (doc) => {
+				doc.automations = { [automationUuid]: automation };
+				doc.automationOrder = [automationUuid];
+			}),
+		);
 
 		const next = apply(doc, [
 			{ kind: "setCaseTypeMeta", caseType: "visit", parent_type: "patient" },

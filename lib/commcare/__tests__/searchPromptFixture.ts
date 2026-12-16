@@ -4,6 +4,7 @@ import {
 	buildDoc,
 	caseListConfig,
 	declareWorkerProperties,
+	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { fixedSearchRangeExpression } from "@/lib/commcare/searchRangeStartingValue";
@@ -143,7 +144,18 @@ export const promptScenarios = [
 ] as const;
 export type PromptScenario = (typeof promptScenarios)[number];
 export function searchPromptFixture(scenario: PromptScenario) {
-	const doc = searchEmissionFixture("remote");
+	const doc = editDoc(searchEmissionFixture("remote"), (doc) =>
+		addPromptScenario(doc, scenario),
+	);
+	blueprintDocSchema.parse(toPersistableDoc(doc));
+	const findings = runValidation(doc, promptLookupContext);
+	if (findings.length) throw new Error(JSON.stringify({ scenario, findings }));
+	return doc;
+}
+
+/** Writes `scenario`'s properties, Search fields and filter onto the remote
+ * Search fixture. */
+function addPromptScenario(doc: BlueprintDoc, scenario: PromptScenario): void {
 	const module = doc.modules[doc.moduleOrder[0]];
 	const config = module.caseListConfig;
 	if (!config || !doc.caseTypes?.[0])
@@ -471,10 +483,6 @@ export function searchPromptFixture(scenario: PromptScenario) {
 		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
 	// Each declared field is read by its identity, as the gate asks.
 	bindDeclaredWorkerReads(doc);
-	blueprintDocSchema.parse(toPersistableDoc(doc));
-	const findings = runValidation(doc, promptLookupContext);
-	if (findings.length) throw new Error(JSON.stringify({ scenario, findings }));
-	return doc;
 }
 
 /**

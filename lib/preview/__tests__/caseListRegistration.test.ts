@@ -9,7 +9,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	actionRoleIds,
 	caseListActionRolesFixture,
@@ -558,19 +563,20 @@ function offeringDoc(
 			},
 		],
 	});
-	doc.modules[HOST].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: OFFERED,
-		label: "New patient",
-		icon: ICON,
-		afterSubmit,
-	};
-	if (options.formsFirst === true) {
-		const surveys = testUuid("host-surveys");
-		doc.modules[surveys].parentModuleUuid = HOST;
-		doc.modules[surveys].formsInMenuAbove = true;
-	}
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.modules[HOST].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: OFFERED,
+			label: "New patient",
+			icon: ICON,
+			afterSubmit,
+		};
+		if (options.formsFirst === true) {
+			const surveys = testUuid("host-surveys");
+			doc.modules[surveys].parentModuleUuid = HOST;
+			doc.modules[surveys].formsInMenuAbove = true;
+		}
+	});
 }
 
 /** Where a module route opens in the running app, as `ModuleScreen` asks

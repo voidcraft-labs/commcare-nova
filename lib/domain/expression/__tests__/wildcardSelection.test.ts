@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FieldSpec, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -48,7 +53,7 @@ function selection(
 	children: FieldSpec[],
 	options: { writer?: CaseOperation; inferType?: boolean } = {},
 ): BlueprintDoc {
-	const doc = survey([
+	const built = survey([
 		f({ kind: "group", id: "amounts", children }),
 		f({
 			kind: "hidden",
@@ -58,18 +63,20 @@ function selection(
 			calculate,
 		}),
 	]);
-	doc.forms[form].caseOperations = [
-		...(options.writer ? [options.writer] : []),
-		{
-			uuid: testUuid("wildcard-consumer"),
-			id: "create_visit",
-			action: "create",
-			caseType: "visit",
-			target: { kind: "new" },
-			name: term(literal("Visit")),
-			condition,
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[form].caseOperations = [
+			...(options.writer ? [options.writer] : []),
+			{
+				uuid: testUuid("wildcard-consumer"),
+				id: "create_visit",
+				action: "create",
+				caseType: "visit",
+				target: { kind: "new" },
+				name: term(literal("Visit")),
+				condition,
+			},
+		];
+	});
 	return { ...doc };
 }
 

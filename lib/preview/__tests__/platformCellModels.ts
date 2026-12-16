@@ -9,7 +9,12 @@
 import { expect, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { rowsMatchingFilterText } from "@/components/preview/shared/listFilter";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { CaseIndexRow, CaseRow } from "@/lib/case-store";
 import {
 	ENDPOINT_MODULE,
@@ -189,7 +194,7 @@ const ENTRY_MODULE = testUuid("module"),
 	ENTRY_POINT = testUuid("entry");
 
 function entryPointArgs(platform: Platform) {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Links",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -211,8 +216,10 @@ function entryPointArgs(platform: Platform) {
 			},
 		],
 	});
-	doc.forms[ENTRY_FORM].entryPoint = { uuid: ENTRY_POINT, id: "visit" };
-	doc.forms[ENTRY_FORM].hiddenFromMenu = true;
+	const doc = editDoc(built, (doc) => {
+		doc.forms[ENTRY_FORM].entryPoint = { uuid: ENTRY_POINT, id: "visit" };
+		doc.forms[ENTRY_FORM].hiddenFromMenu = true;
+	});
 	assertAdmittedPreviewDoc(doc);
 	const caseRow = (id: string, properties = {}): CaseRow => ({
 		case_id: id,
@@ -252,7 +259,7 @@ const REGISTER_AUDIO = asMediaAssetId(testUuid("cell-model-register-audio"));
 /** A case list that always offers another menu's registration form, its
  *  Register button holding an icon and a spoken label. */
 function registerActionDoc() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
 			{
@@ -294,13 +301,15 @@ function registerActionDoc() {
 			},
 		],
 	});
-	doc.modules[REGISTER_HOST].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: REGISTER_FORM,
-		icon: REGISTER_ICON,
-		audioLabel: REGISTER_AUDIO,
-		afterSubmit: "case-list",
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.modules[REGISTER_HOST].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: REGISTER_FORM,
+			icon: REGISTER_ICON,
+			audioLabel: REGISTER_AUDIO,
+			afterSubmit: "case-list",
+		};
+	});
 	assertAdmittedPreviewDoc(doc);
 	return doc;
 }
@@ -386,7 +395,7 @@ const FIRST_MENU_REGISTER = testUuid("cell-model-first-menu-register");
 /** Visits lists its patient follow-up on the first menu; Reviews, under it,
  *  always offers another menu's registration and returns to the new case. */
 function firstMenuRegistrationDoc() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
 			...["Visits", "Reviews"].map((name) => ({
@@ -428,13 +437,15 @@ function firstMenuRegistrationDoc() {
 			},
 		],
 	});
-	doc.modules[FIRST_MENU_ABOVE].formsInMenuAbove = true;
-	doc.modules[FIRST_MENU_HOST].parentModuleUuid = FIRST_MENU_ABOVE;
-	doc.modules[FIRST_MENU_HOST].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: FIRST_MENU_REGISTER,
-		afterSubmit: "new-case",
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.modules[FIRST_MENU_ABOVE].formsInMenuAbove = true;
+		doc.modules[FIRST_MENU_HOST].parentModuleUuid = FIRST_MENU_ABOVE;
+		doc.modules[FIRST_MENU_HOST].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: FIRST_MENU_REGISTER,
+			afterSubmit: "new-case",
+		};
+	});
 	assertAdmittedPreviewDoc(doc);
 	return doc;
 }
@@ -721,8 +732,13 @@ export const PLATFORM_MODEL_CHECKS = {
 		expect(prepareEntryPointLaunch(entryPointArgs("web-apps")).kind).toBe(
 			"refused",
 		);
-		const args = entryPointArgs("web-apps");
-		args.doc.forms[ENTRY_FORM].hiddenFromMenu = undefined;
+		const listed = entryPointArgs("web-apps");
+		const args = {
+			...listed,
+			doc: editDoc(listed.doc, (doc) => {
+				doc.forms[ENTRY_FORM].hiddenFromMenu = undefined;
+			}),
+		};
 		const result = prepareEntryPointLaunch(args);
 		if (result.kind !== "ready") throw new Error(result.message);
 		expect(result.claimCaseIds).toEqual(["outside"]);

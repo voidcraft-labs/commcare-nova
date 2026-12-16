@@ -43,7 +43,7 @@ import {
 	retainedReadingRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	LOCATION_FORM,
 	locationOwnerFixture,
@@ -271,13 +271,14 @@ describe("check 2, the export's carrier rules", () => {
 	 * its first publish. */
 
 	it("refuses a case owner fixed to one place, as a direct upload does", async () => {
-		const owned = locationOwnerFixture("plain");
-		const operation = owned.forms[LOCATION_FORM]?.caseOperations?.find(
-			(candidate) => candidate.id === "transfer",
-		);
-		if (operation === undefined)
-			throw new Error("The fixture holds the transfer operation.");
-		operation.owner = term(fixedLocation(testUuid("fixed-clinic")));
+		const owned = editDoc(locationOwnerFixture("plain"), (doc) => {
+			const operation = doc.forms[LOCATION_FORM]?.caseOperations?.find(
+				(candidate) => candidate.id === "transfer",
+			);
+			if (operation === undefined)
+				throw new Error("The fixture holds the transfer operation.");
+			operation.owner = term(fixedLocation(testUuid("fixed-clinic")));
+		});
 		const input = withDocument(await navigationBase(), () => owned);
 		const accepted = refused(acceptReading(input));
 		expect(accepted.check).toBe("gate");

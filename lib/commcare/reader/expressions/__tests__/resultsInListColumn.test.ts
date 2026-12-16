@@ -4,7 +4,12 @@ import { isTag } from "domhandler";
 import { findAll } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { describe, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -182,20 +187,21 @@ describe("a list column that reads a search's results", () => {
 	])(
 		"reads a column over an inline Search's answer, sorted %s, back as %s",
 		async (sorted) => {
-			const written = app(true);
-			const menu = written.modules[written.moduleOrder[0] as Uuid];
-			const config = menu?.caseListConfig;
-			if (!config) throw new Error("The menu lost its case list.");
-			config.columns.push(
-				calculatedColumn(
-					COLUMN_UUID,
-					"Found in",
-					term(input(VILLAGE)),
-					sorted ? { sort: { direction: "asc", priority: 0 } } : {},
-				),
-			);
-			config.listColumnOrder.push(COLUMN_UUID);
-			config.detailColumnOrder.push(COLUMN_UUID);
+			const written = editDoc(app(true), (doc) => {
+				const menu = doc.modules[doc.moduleOrder[0] as Uuid];
+				const config = menu?.caseListConfig;
+				if (!config) throw new Error("The menu lost its case list.");
+				config.columns.push(
+					calculatedColumn(
+						COLUMN_UUID,
+						"Found in",
+						term(input(VILLAGE)),
+						sorted ? { sort: { direction: "asc", priority: 0 } } : {},
+					),
+				);
+				config.listColumnOrder.push(COLUMN_UUID);
+				config.detailColumnOrder.push(COLUMN_UUID);
+			});
 			const body = exportedBody(written);
 			body.cloudcare_enabled = true;
 			const outcome = readHqApp(

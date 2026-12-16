@@ -32,7 +32,7 @@
  * (`./echo.ts`).
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { proseText, type Uuid } from "@/lib/domain";
 import { eq, literal, not, sessionUserProperty } from "@/lib/domain/expression";
 import { targetedDocument, targetedUuid } from "../build";
@@ -72,7 +72,7 @@ export function hiddenFromMenu() {
 	const hiddenRest = uuid("form-hidden-rest");
 	const inside = uuid("form-inside");
 	const source = uuid("form-to-hidden-form");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Hidden menus",
 		modules: [
@@ -117,46 +117,48 @@ export function hiddenFromMenu() {
 			},
 		],
 	});
-	// The condition reads the worker's role, a worker property the app
-	// declares, which the setup list a publish shows names for someone to add
-	// on CommCare HQ.
-	const roleProperty = uuid("worker-role");
-	doc.userProperties = {
-		[roleProperty]: { uuid: roleProperty, slug: "role", label: "Role" },
-	};
-	doc.userPropertyOrder = [roleProperty];
-	const form = (formUuid: Uuid) => {
-		const found = doc.forms[formUuid];
-		if (found === undefined) throw new Error(`No form ${formUuid}.`);
-		return found;
-	};
-	const module = doc.modules[offTheMenu];
-	if (module === undefined) throw new Error("No module Off the menu.");
-	module.hiddenFromMenu = true;
-	form(hiddenRest).hiddenFromMenu = true;
-	form(uuid("form-hidden-plain")).hiddenFromMenu = true;
-	form(uuid("form-shown")).entryPoint = {
-		uuid: uuid("entry-shown-form"),
-		id: "shown_form",
-	};
-	form(hiddenRest).entryPoint = {
-		uuid: uuid("entry-hidden-rest"),
-		id: "hidden_rest",
-		ignoreDisplayConditions: true,
-	};
-	form(uuid("form-hidden-plain")).entryPoint = {
-		uuid: uuid("entry-hidden-plain"),
-		id: "hidden_plain",
-	};
-	form(inside).entryPoint = {
-		uuid: uuid("entry-inside"),
-		id: "inside",
-		ignoreDisplayConditions: true,
-	};
-	form(uuid("form-inside-plain")).entryPoint = {
-		uuid: uuid("entry-inside-plain"),
-		id: "inside_plain",
-	};
+	const doc = editDoc(built, (doc) => {
+		// The condition reads the worker's role, a worker property the app
+		// declares, which the setup list a publish shows names for someone to add
+		// on CommCare HQ.
+		const roleProperty = uuid("worker-role");
+		doc.userProperties = {
+			[roleProperty]: { uuid: roleProperty, slug: "role", label: "Role" },
+		};
+		doc.userPropertyOrder = [roleProperty];
+		const form = (formUuid: Uuid) => {
+			const found = doc.forms[formUuid];
+			if (found === undefined) throw new Error(`No form ${formUuid}.`);
+			return found;
+		};
+		const module = doc.modules[offTheMenu];
+		if (module === undefined) throw new Error("No module Off the menu.");
+		module.hiddenFromMenu = true;
+		form(hiddenRest).hiddenFromMenu = true;
+		form(uuid("form-hidden-plain")).hiddenFromMenu = true;
+		form(uuid("form-shown")).entryPoint = {
+			uuid: uuid("entry-shown-form"),
+			id: "shown_form",
+		};
+		form(hiddenRest).entryPoint = {
+			uuid: uuid("entry-hidden-rest"),
+			id: "hidden_rest",
+			ignoreDisplayConditions: true,
+		};
+		form(uuid("form-hidden-plain")).entryPoint = {
+			uuid: uuid("entry-hidden-plain"),
+			id: "hidden_plain",
+		};
+		form(inside).entryPoint = {
+			uuid: uuid("entry-inside"),
+			id: "inside",
+			ignoreDisplayConditions: true,
+		};
+		form(uuid("form-inside-plain")).entryPoint = {
+			uuid: uuid("entry-inside-plain"),
+			id: "inside_plain",
+		};
+	});
 	return targetedDocument({
 		id: ID,
 		rows: ["hiddenFromMenu, a menu and forms off the menu"],

@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { sql } from "kysely";
 import { v7 } from "uuid";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { decrypt } from "@/lib/commcare/encryption";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { loadApp, repairLookupReferenceEdges } from "@/lib/db/apps";
@@ -1156,8 +1156,8 @@ describe("Create a separate table", () => {
 	it("keeps reviewed translated lookup prose current on the separate table", async () => {
 		await members();
 		const source = await makeNovaTable(facilities);
-		const doc = readerOf([source]);
-		const field = Object.values(doc.fields).find(
+		const reader = readerOf([source]);
+		const field = Object.values(reader.fields).find(
 			(field) => field.kind === "single_select",
 		);
 		if (!field) throw new Error("The app has no lookup question");
@@ -1173,26 +1173,33 @@ describe("Create a separate table", () => {
 				},
 			],
 		});
-		field.label = wording("Selected facility: ");
-		const unit = translationUnitsById(doc).get(unitId);
+		const labelled = editDoc(reader, (doc) => {
+			const question = doc.fields[field.uuid];
+			if (question.kind !== "single_select")
+				throw new Error("The app has no lookup question");
+			question.label = wording("Selected facility: ");
+		});
+		const unit = translationUnitsById(labelled).get(unitId);
 		if (!unit) throw new Error("The question has no label");
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "fra"],
-			wireCodes: { eng: "en", fra: "fr" },
-			translations: {
-				fra: {
-					[unitId]: {
-						value: wording("Établissement : "),
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
+		const doc = editDoc(labelled, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "fra"],
+				wireCodes: { eng: "en", fra: "fr" },
+				translations: {
+					fra: {
+						[unitId]: {
+							value: wording("Établissement : "),
+							sourceFingerprint: unit.sourceFingerprint,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+						},
 					},
 				},
-			},
-		};
+			};
+		});
 		await seedReader(doc, APP);
 		const review = await reviewSeparateTable(EDITOR_LOOKUP, source.tableId);
 		if (!review.ok) throw new Error(review.message);
@@ -1275,26 +1282,32 @@ describe("Create a separate table", () => {
 	it("rebinds a table-supplied case choice in an ordinary entry and its shared entry", async () => {
 		await members();
 		const source = await makeNovaTable(facilities);
-		const doc = sharedVisitsBlueprint(APP);
+		const blueprint = sharedVisitsBlueprint(APP);
 		const [visit, referral] = ["Visit", "Follow a referral"].map((name) =>
-			Object.values(doc.forms).find((form) => form.name === name),
+			Object.values(blueprint.forms).find((form) => form.name === name),
 		);
-		const original = visit?.caseSelections?.[0];
-		const shared = referral?.shadowOf?.selections[0];
-		if (!visit || !referral || !original || !shared)
+		if (!visit || !referral)
 			throw new Error(
 				"Expected the retained entries with separate case choices",
 			);
-		original.source = {
-			kind: "table",
-			table: source.tableId,
-			column: source.columns.code,
-		};
-		shared.source = {
-			kind: "table",
-			table: source.tableId,
-			column: source.columns.name,
-		};
+		const doc = editDoc(blueprint, (doc) => {
+			const original = doc.forms[visit.uuid].caseSelections?.[0];
+			const shared = doc.forms[referral.uuid].shadowOf?.selections[0];
+			if (!original || !shared)
+				throw new Error(
+					"Expected the retained entries with separate case choices",
+				);
+			original.source = {
+				kind: "table",
+				table: source.tableId,
+				column: source.columns.code,
+			};
+			shared.source = {
+				kind: "table",
+				table: source.tableId,
+				column: source.columns.name,
+			};
+		});
 		await seedReader(doc, APP);
 		const review = await reviewSeparateTable(EDITOR_LOOKUP, source.tableId);
 		if (!review.ok) throw new Error(review.message);

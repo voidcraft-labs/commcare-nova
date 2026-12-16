@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	mediaIds,
 	mediaManifest,
@@ -28,7 +28,7 @@ export function menuLayouts() {
 			}),
 		],
 	});
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Community visits",
 		appSettings: {
@@ -55,16 +55,19 @@ export function menuLayouts() {
 			},
 		],
 	});
-	doc.modules[key("outreach")].parentModuleUuid = key("services");
-	doc.modules[key("outreach")].formsInMenuAbove = true;
-	doc.modules[key("outreach")].menuLayout = "grid";
-	doc.modules[key("services")].audioLabel = mediaIds.audio;
-	for (const name of ["Record visit", "Request help"])
-		doc.forms[key(name)].audioLabel = mediaIds.audio;
+	const doc = editDoc(built, (doc) => {
+		doc.modules[key("outreach")].parentModuleUuid = key("services");
+		doc.modules[key("outreach")].formsInMenuAbove = true;
+		doc.modules[key("outreach")].menuLayout = "grid";
+		doc.modules[key("services")].audioLabel = mediaIds.audio;
+		for (const name of ["Record visit", "Request help"])
+			doc.forms[key(name)].audioLabel = mediaIds.audio;
+	});
 	const media = uploadedMedia(mediaManifest());
-	const edit = structuredClone(doc);
-	delete edit.appSettings.firstMenuLayout;
-	edit.appSettings.formMenuLayout = "grid";
+	const edit = editDoc(doc, (edit) => {
+		delete edit.appSettings.firstMenuLayout;
+		edit.appSettings.formMenuLayout = "grid";
+	});
 	return targetedDocument({
 		id,
 		doc,

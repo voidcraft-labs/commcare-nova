@@ -5,7 +5,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildPreviousSharedCaseBlueprint } from "@/e2e/lib/previousTaskSeed";
-import { buildDoc, withUserSequences } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	withUserSequences,
+} from "@/lib/__tests__/docHelpers";
 import { lookupTypeIndexFromNaming } from "@/lib/commcare/lookup/naming";
 import { emitFormDisplayConditionForSuite } from "@/lib/commcare/suite/displayConditions";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
@@ -505,18 +509,20 @@ describe("formDisplayVisibility", () => {
 	});
 
 	it("keeps a shared menu's first visit separate from a later picker", () => {
-		const doc = buildPreviousSharedCaseBlueprint("app-1", "Another note");
-		const visits = doc.moduleOrder[1];
-		const [first, later] = doc.formOrder[visits];
+		const built = buildPreviousSharedCaseBlueprint("app-1", "Another note");
+		const visits = built.moduleOrder[1];
+		const [first, later] = built.formOrder[visits];
 		const shortcut = testUuid("visit-shortcut");
-		doc.modules[shortcut] = {
-			uuid: shortcut,
-			id: "shortcut",
-			name: "Shortcut",
-			formsFromMenu: { menuUuid: visits },
-		};
-		doc.formOrder[shortcut] = [];
-		doc.moduleOrder.push(shortcut);
+		const doc = editDoc(built, (doc) => {
+			doc.modules[shortcut] = {
+				uuid: shortcut,
+				id: "shortcut",
+				name: "Shortcut",
+				formsFromMenu: { menuUuid: visits },
+			};
+			doc.formOrder[shortcut] = [];
+			doc.moduleOrder.push(shortcut);
+		});
 		const cases = deviceCase(
 			{ note: "Finished" },
 			"visit",

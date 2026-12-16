@@ -11,7 +11,12 @@ import {
 	choiceUuid,
 } from "@/lib/__tests__/caseChoiceFixture";
 import { connectSectionForm } from "@/lib/__tests__/connectSectionForm";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	listIconSearchRejection,
 	listIconVisits,
@@ -291,8 +296,9 @@ export async function createSmokeBuilders(
 				},
 			],
 		});
-		doc.appId = appId;
-		return doc;
+		return editDoc(doc, (doc) => {
+			doc.appId = appId;
+		});
 	}
 
 	/** A tall, realistic transcript makes the smoke fixture exercise the initial
@@ -778,7 +784,7 @@ export async function createSmokeBuilders(
 	 */
 	async function seedIdentityMoves() {
 		const appId = randomUUID();
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: IDENTITY_MOVES_SEED.appName,
 			caseTypes: [
 				{
@@ -813,21 +819,28 @@ export async function createSmokeBuilders(
 				},
 			],
 		});
-		doc.appId = appId;
-		const moduleUuid = doc.moduleOrder[0];
+		const moduleUuid = built.moduleOrder[0];
 		const formUuid =
-			moduleUuid === undefined ? undefined : doc.formOrder[moduleUuid]?.[0];
+			moduleUuid === undefined ? undefined : built.formOrder[moduleUuid]?.[0];
 		const own =
 			formUuid === undefined
 				? undefined
-				: doc.forms[formUuid]?.caseOperations?.find(
+				: built.forms[formUuid]?.caseOperations?.find(
 						(operation) => operation.action === "own",
 					);
 		if (moduleUuid === undefined || formUuid === undefined || own === undefined)
 			throw new Error(
 				"The identity-moves fixture needs a follow-up form with its own case.",
 			);
-		own.placement = { kind: "basic", slot: "own" };
+		const doc = editDoc(built, (doc) => {
+			doc.appId = appId;
+			const held = doc.forms[formUuid]?.caseOperations?.find(
+				(operation) => operation.uuid === own.uuid,
+			);
+			if (held === undefined)
+				throw new Error("The identity-moves fixture lost its own case.");
+			held.placement = { kind: "basic", slot: "own" };
+		});
 		const candidate = prepareGenesisCandidate({
 			appId,
 			projectId: seedProjectId,
@@ -933,13 +946,13 @@ export async function createSmokeBuilders(
 	async function seedAllocatedChild(menu: "shared list" | "separate Browse") {
 		const appId = await seedRuntimeApp("Episode review", (id) => {
 			const { doc, episodes } = allocatedChildDoc(id);
-			if (menu === "separate Browse") {
-				// In a Basic menu, Browse and the forms share their first
-				// case. Here the form command precedes its own case list.
+			if (menu !== "separate Browse") return doc;
+			// In a Basic menu, Browse and the forms share their first
+			// case. Here the form command precedes its own case list.
+			return editDoc(doc, (doc) => {
 				doc.modules[episodes].heldKind = "advanced";
 				doc.modules[episodes].caseListMenuItem = { label: "Browse" };
-			}
-			return doc;
+			});
 		});
 		await caseStore.insert({
 			appId,
@@ -1077,7 +1090,7 @@ export async function createSmokeBuilders(
 			const property = asUuid(randomUUID()),
 				role = asUuid(randomUUID()),
 				worker = asUuid(randomUUID());
-			const doc = buildDoc({
+			const built = buildDoc({
 				appId,
 				appName: "Worker visits",
 				modules: [
@@ -1100,49 +1113,51 @@ export async function createSmokeBuilders(
 					},
 				],
 			});
-			doc.userProperties = {
-				[property]: {
-					uuid: property,
-					slug: "role_code",
-					label: "Role",
-					required: true,
-				},
-			};
-			doc.userPropertyOrder = [property];
-			doc.userTypes = {
-				[role]: {
-					uuid: role,
-					name: "Visitor",
-					values: { [property]: "visitor" },
-				},
-			};
-			doc.userTypeOrder = [role];
-			doc.personas = {
-				[worker]: { uuid: worker, name: "Visit worker", userTypeUuid: role },
-			};
-			doc.personaOrder = [worker];
-			// Authored assignment structure without invented deployment places.
-			// The worker can enter its role menu, while Preview explains the gap.
-			const level = asUuid(randomUUID());
-			doc.organizationLevels = {
-				[level]: organizationLevelSchema.parse({
-					uuid: level,
-					code: "clinic",
-					name: "Clinic",
-					caseFlow: {
-						workers: "assigned",
-						ownsCases: true,
-						descendantCases: { kind: "none" },
+			const moduleUuid = built.moduleOrder[0];
+			const doc = editDoc(built, (doc) => {
+				doc.userProperties = {
+					[property]: {
+						uuid: property,
+						slug: "role_code",
+						label: "Role",
+						required: true,
 					},
-					addressBook: { reach: "own-branch" },
-				}),
-			};
-			doc.organizationLevelOrder = [level];
-			const moduleUuid = doc.moduleOrder[0];
-			doc.modules[moduleUuid].displayCondition = eq(
-				term(sessionUserProperty(property)),
-				literal("visitor"),
-			);
+				};
+				doc.userPropertyOrder = [property];
+				doc.userTypes = {
+					[role]: {
+						uuid: role,
+						name: "Visitor",
+						values: { [property]: "visitor" },
+					},
+				};
+				doc.userTypeOrder = [role];
+				doc.personas = {
+					[worker]: { uuid: worker, name: "Visit worker", userTypeUuid: role },
+				};
+				doc.personaOrder = [worker];
+				// Authored assignment structure without invented deployment places.
+				// The worker can enter its role menu, while Preview explains the gap.
+				const level = asUuid(randomUUID());
+				doc.organizationLevels = {
+					[level]: organizationLevelSchema.parse({
+						uuid: level,
+						code: "clinic",
+						name: "Clinic",
+						caseFlow: {
+							workers: "assigned",
+							ownsCases: true,
+							descendantCases: { kind: "none" },
+						},
+						addressBook: { reach: "own-branch" },
+					}),
+				};
+				doc.organizationLevelOrder = [level];
+				doc.modules[moduleUuid].displayCondition = eq(
+					term(sessionUserProperty(property)),
+					literal("visitor"),
+				);
+			});
 			await appendSyntheticBatch({
 				appId,
 				expectedBaseSeq: baseSeq,
@@ -1491,8 +1506,9 @@ export async function createSmokeBuilders(
 				randomUUID(),
 				{ name: "Clinic attendance", status: "complete" },
 			);
-			const doc = caseChoiceDoc();
-			doc.appId = appId;
+			const doc = editDoc(caseChoiceDoc(), (doc) => {
+				doc.appId = appId;
+			});
 			const blueprint = toPersistableDoc(doc);
 			await appendSyntheticBatch({
 				appId,

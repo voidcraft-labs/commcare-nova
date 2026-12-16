@@ -17,7 +17,7 @@
  * (`./echo.ts`).
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { proseText } from "@/lib/domain";
 import { eq, literal, sessionUserProperty } from "@/lib/domain/expression";
 import { targetedDocument, targetedUuid } from "../build";
@@ -48,7 +48,7 @@ function note(name: string) {
 
 export function formLinkHiddenTarget() {
 	const source = uuid("form-to-shown-form");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Linked surveys",
 		modules: [
@@ -139,14 +139,16 @@ export function formLinkHiddenTarget() {
 			},
 		],
 	});
-	// The condition reads the worker's role, a worker property the app
-	// declares, which the setup list a publish shows names for someone to add
-	// on CommCare HQ.
-	const roleProperty = uuid("worker-role");
-	doc.userProperties = {
-		[roleProperty]: { uuid: roleProperty, slug: "role", label: "Role" },
-	};
-	doc.userPropertyOrder = [roleProperty];
+	const doc = editDoc(built, (doc) => {
+		// The condition reads the worker's role, a worker property the app
+		// declares, which the setup list a publish shows names for someone to add
+		// on CommCare HQ.
+		const roleProperty = uuid("worker-role");
+		doc.userProperties = {
+			[roleProperty]: { uuid: roleProperty, slug: "role", label: "Role" },
+		};
+		doc.userPropertyOrder = [roleProperty];
+	});
 	return targetedDocument({
 		id: ID,
 		rows: ["58, a form link to a target its menu does not show"],

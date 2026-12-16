@@ -42,7 +42,7 @@ import {
 	retainedPublishRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { decrypt } from "@/lib/commcare/encryption";
 import { mediaUploadBatches } from "@/lib/commcare/multimedia/uploadBatches";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
@@ -155,11 +155,12 @@ function withImage(
 	doc: BlueprintDoc,
 	image: MediaAssetId = IMAGE,
 ): BlueprintDoc {
-	const field = Object.values(doc.fields)[0];
-	if (field === undefined || !("label" in field))
-		throw new Error("Expected a field that shows a label");
-	(field as { label_media?: unknown }).label_media = { image };
-	return doc;
+	return editDoc(doc, (doc) => {
+		const field = Object.values(doc.fields)[0];
+		if (field === undefined || !("label" in field))
+			throw new Error("Expected a field that shows a label");
+		(field as { label_media?: unknown }).label_media = { image };
+	});
 }
 
 async function seed(doc: BlueprintDoc) {

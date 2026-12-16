@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { requireExpressionContext } from "@/lib/commcare/expressionContext";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { w } from "@/lib/commcare/xpath/wire/builders";
@@ -68,7 +73,7 @@ function contextFor(
 	expression: Parameters<typeof toWire>[0],
 	target: "xform" | "suite",
 ) {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "patient",
@@ -105,17 +110,19 @@ function contextFor(
 		],
 	});
 	// After the own case `buildDoc` gives the follow-up.
-	doc.forms[FORM].caseOperations = [
-		...(doc.forms[FORM].caseOperations ?? []),
-		{
-			uuid: OPERATION,
-			id: "update_village",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			writes: [{ property: "village", value: expression }],
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[FORM].caseOperations = [
+			...(doc.forms[FORM].caseOperations ?? []),
+			{
+				uuid: OPERATION,
+				id: "update_village",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [{ property: "village", value: expression }],
+			},
+		];
+	});
 	return requireExpressionContext(
 		doc,
 		target === "suite"

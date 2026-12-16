@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import {
 	setFormDisplayConditionMutation,
@@ -169,7 +169,7 @@ describe("hiddenFromMenu mutations", () => {
 	});
 
 	function linkedToModule(): BlueprintDoc {
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Start",
@@ -193,13 +193,15 @@ describe("hiddenFromMenu mutations", () => {
 				},
 			],
 		});
-		const [start, targets] = doc.moduleOrder;
-		doc.forms[doc.formOrder[start][0]].formLinks = [
-			{
-				uuid: testUuid("display-link"),
-				target: { type: "module", moduleUuid: targets },
-			},
-		];
+		const [start, targets] = built.moduleOrder;
+		const doc = editDoc(built, (doc) => {
+			doc.forms[doc.formOrder[start][0]].formLinks = [
+				{
+					uuid: testUuid("display-link"),
+					target: { type: "module", moduleUuid: targets },
+				},
+			];
+		});
 		assertAdmittedDoc(doc);
 		return doc;
 	}
@@ -217,12 +219,14 @@ describe("hiddenFromMenu mutations", () => {
 	});
 
 	it("refuses to take a module off the menu while it holds an entry point", () => {
-		const doc = docWithModuleAndForm();
-		const moduleUuid = doc.moduleOrder[0];
-		doc.modules[moduleUuid].entryPoint = {
-			uuid: testUuid("display-entry"),
-			id: "mothers",
-		};
+		const fixture = docWithModuleAndForm();
+		const moduleUuid = fixture.moduleOrder[0];
+		const doc = editDoc(fixture, (doc) => {
+			doc.modules[moduleUuid].entryPoint = {
+				uuid: testUuid("display-entry"),
+				id: "mothers",
+			};
+		});
 		assertAdmittedDoc(doc);
 		const verdict = mutationCommitVerdict(
 			doc,

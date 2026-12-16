@@ -7,7 +7,12 @@
 import { Immer } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planExplicitPreloads } from "@/lib/doc/explicitPreloads";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -30,65 +35,70 @@ const formCase = (property: string): Expression => ({
 /** A follow-up as the old shape stored it: its writers open with no
  *  starting value of their own, but `stage`'s, which the step replaces. */
 function fixture(): BlueprintDoc {
-	const doc = buildDoc({
-		caseTypes: [
-			{
-				name: "patient",
-				properties: [
-					{ name: "note", label: "Note" },
-					{ name: "stage", label: "Stage" },
-					{ name: "total", label: "Total", data_type: "int" },
-				],
-			},
-		],
-		modules: [
-			{
-				name: "Patients",
-				caseType: "patient",
-				caseListConfig: caseListConfig([
-					{ field: "case_name", header: "Name" },
-				]),
-				forms: [
-					{
-						uuid: FUP,
-						name: "Visit",
-						type: "followup",
-						fields: [
-							f({
-								uuid: NOTE,
-								kind: "text",
-								id: "note",
-								caseWrite: { caseType: "patient", property: "note" },
-							}),
-							f({
-								uuid: STAGE,
-								kind: "text",
-								id: "stage",
-								default_value: "'new'",
-								caseWrite: { caseType: "patient", property: "stage" },
-							}),
-							f({
-								uuid: TOTAL,
-								kind: "hidden",
-								id: "total",
-								calculate: "1 + 1",
-								caseWrite: { caseType: "patient", property: "total" },
-							}),
-							f({
-								uuid: NAME,
-								kind: "text",
-								id: "renamed",
-								caseWrite: { caseType: "patient", property: "case_name" },
-							}),
-							f({ uuid: UNSAVED, kind: "text", id: "unsaved" }),
-						],
-					},
-				],
-			},
-		],
-	});
-	for (const uuid of [NOTE, NAME])
-		delete (doc.fields[uuid] as { default_value?: Expression }).default_value;
+	const doc = editDoc(
+		buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "note", label: "Note" },
+						{ name: "stage", label: "Stage" },
+						{ name: "total", label: "Total", data_type: "int" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: FUP,
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									uuid: NOTE,
+									kind: "text",
+									id: "note",
+									caseWrite: { caseType: "patient", property: "note" },
+								}),
+								f({
+									uuid: STAGE,
+									kind: "text",
+									id: "stage",
+									default_value: "'new'",
+									caseWrite: { caseType: "patient", property: "stage" },
+								}),
+								f({
+									uuid: TOTAL,
+									kind: "hidden",
+									id: "total",
+									calculate: "1 + 1",
+									caseWrite: { caseType: "patient", property: "total" },
+								}),
+								f({
+									uuid: NAME,
+									kind: "text",
+									id: "renamed",
+									caseWrite: { caseType: "patient", property: "case_name" },
+								}),
+								f({ uuid: UNSAVED, kind: "text", id: "unsaved" }),
+							],
+						},
+					],
+				},
+			],
+		}),
+		(doc) => {
+			for (const uuid of [NOTE, NAME])
+				delete (doc.fields[uuid] as { default_value?: Expression })
+					.default_value;
+		},
+	);
 	return doc;
 }
 

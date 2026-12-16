@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { retainedBase } from "@/__tests__/helpers/retainedHqApps";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { connectSectionForm } from "@/lib/__tests__/connectSectionForm";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import type { TextField } from "@/lib/domain";
 import { connectActivitySites } from "@/lib/domain/connectActivitySites";
 import { connectRecipientRule } from "@/lib/domain/connectRecipientRule";
 import { connectSubmissionConflicts } from "@/lib/domain/connectSubmission";
@@ -14,7 +15,7 @@ import { readHqApp } from "../../index";
 describe("Connect activities across a form submission", () => {
 	it("refuses an ancestor HQ forwards under a Connect receiver key", async () => {
 		const enclosing = testUuid("lesson-enclosing-group");
-		const doc = buildDoc({
+		let doc = buildDoc({
 			connectRoles: ["learn"],
 			appSettings: {
 				showSavedForms: false,
@@ -53,9 +54,10 @@ describe("Connect activities across a form submission", () => {
 				},
 			],
 		});
-		const group = doc.fields[enclosing];
 		for (const name of ["Module", "deliver", "practice"]) {
-			group.id = name;
+			doc = editDoc(doc, (doc) => {
+				doc.fields[enclosing].id = name;
+			});
 			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		}
 		const body = exportedBody(doc);
@@ -66,7 +68,9 @@ describe("Connect activities across a form submission", () => {
 			.replaceAll("#form/practice", "#form/module")
 			.replaceAll("<practice>", "<module>")
 			.replaceAll("</practice>", "</module>");
-		group.id = "module";
+		doc = editDoc(doc, (doc) => {
+			doc.fields[enclosing].id = "module";
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toMatchObject([
 			{
 				code: "CONNECT_FORWARDED_ANCESTOR_ID",
@@ -283,7 +287,7 @@ describe("Connect activities across a form submission", () => {
 		const repeat = testUuid("worker-visit-rows");
 		const recipient = testUuid("worker-visit-recipient");
 		const form = testUuid("worker-visit-form");
-		const doc = buildDoc({
+		let doc = buildDoc({
 			connectRoles: ["deliver"],
 			appSettings: {
 				showSavedForms: false,
@@ -345,25 +349,36 @@ describe("Connect activities across a form submission", () => {
 		expect(read.defects).toEqual([]);
 		expect(read.kind === "account" ? read.findings : []).toEqual([]);
 		expect(read.kind).toBe("read");
-		const answer = doc.fields[recipient];
-		if (answer.kind !== "text") throw new Error("Expected the ID question");
-		answer.required = undefined;
-		expect(
-			connectSubmissionConflicts(doc, form).map((finding) => finding.reason),
-		).toEqual(["duplicate-delivery"]);
-		answer.required = { kind: "match-all" };
-		answer.default_value = {
-			kind: "term",
-			term: { kind: "literal", value: "previous" },
+		const editAnswer = (edit: (answer: TextField) => void) => {
+			doc = editDoc(doc, (doc) => {
+				const answer = doc.fields[recipient];
+				if (answer.kind !== "text") throw new Error("Expected the ID question");
+				edit(answer);
+			});
 		};
+		editAnswer((answer) => {
+			answer.required = undefined;
+		});
 		expect(
 			connectSubmissionConflicts(doc, form).map((finding) => finding.reason),
 		).toEqual(["duplicate-delivery"]);
-		delete answer.default_value;
-		answer.validate = connectRecipientRule(
-			repeat,
-			testUuid("different-recipient"),
-		);
+		editAnswer((answer) => {
+			answer.required = { kind: "match-all" };
+			answer.default_value = {
+				kind: "term",
+				term: { kind: "literal", value: "previous" },
+			};
+		});
+		expect(
+			connectSubmissionConflicts(doc, form).map((finding) => finding.reason),
+		).toEqual(["duplicate-delivery"]);
+		editAnswer((answer) => {
+			delete answer.default_value;
+			answer.validate = connectRecipientRule(
+				repeat,
+				testUuid("different-recipient"),
+			);
+		});
 		expect(
 			connectSubmissionConflicts(doc, form).map((finding) => finding.reason),
 		).toEqual(["duplicate-delivery"]);

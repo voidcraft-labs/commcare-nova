@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { chosenCase } from "@/lib/commcare/__tests__/csqlCompositionFixture";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { type ProsePart, proseText } from "@/lib/domain";
@@ -104,7 +109,7 @@ describe("caseDatabaseRequirements", () => {
 	});
 
 	it("loads device cases when the only read is a menu badge", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [{ name: "household", properties: [] }],
 			modules: [
 				{
@@ -120,21 +125,25 @@ describe("caseDatabaseRequirements", () => {
 				},
 			],
 		});
-		const [menu] = Object.values(doc.modules);
-		menu.badge = { kind: "text", text: "New" };
+		const [menu] = Object.values(built.modules);
+		let doc = editDoc(built, (doc) => {
+			doc.modules[menu.uuid].badge = { kind: "text", text: "New" };
+		});
 		expect(caseDatabaseRequirements(doc).required).toBe(false);
-		menu.badge = {
-			kind: "calculation",
-			expression: {
-				kind: "count",
-				via: { kind: "cases", source: "casedb", where: [] },
-			},
-		};
+		doc = editDoc(doc, (doc) => {
+			doc.modules[menu.uuid].badge = {
+				kind: "calculation",
+				expression: {
+					kind: "count",
+					via: { kind: "cases", source: "casedb", where: [] },
+				},
+			};
+		});
 		expect(caseDatabaseRequirements(doc).required).toBe(true);
 	});
 
 	it("captures the entry world for a static previous task without an authored casedb reference", () => {
-		const doc = buildDoc({
+		let doc = buildDoc({
 			caseTypes: [{ name: "patient", properties: [] }],
 			modules: [
 				{
@@ -158,7 +167,9 @@ describe("caseDatabaseRequirements", () => {
 			caseTypes: ["commcare-user", "patient"],
 			places: false,
 		});
-		doc.forms[doc.formOrder[doc.moduleOrder[0]][0]].postSubmit = "app_home";
+		doc = editDoc(doc, (doc) => {
+			doc.forms[doc.formOrder[doc.moduleOrder[0]][0]].postSubmit = "app_home";
+		});
 		expect(caseDatabaseRequirements(doc)).toEqual({
 			required: false,
 			caseTypes: [],
@@ -198,7 +209,7 @@ describe("caseDatabaseRequirements", () => {
 		"loads only structural record references in prose: $slot $part.kind",
 		({ slot, part, required }) => {
 			const template = { parts: [part] };
-			const doc = buildDoc({
+			const built = buildDoc({
 				caseTypes: [{ name: "patient", properties: [] }],
 				modules: [
 					{
@@ -247,14 +258,16 @@ describe("caseDatabaseRequirements", () => {
 					},
 				],
 			});
-			doc.userProperties = {
-				[PROPERTY_UUID]: {
-					uuid: PROPERTY_UUID,
-					slug: "region",
-					label: "Region",
-				},
-			};
-			doc.userPropertyOrder = [PROPERTY_UUID];
+			const doc = editDoc(built, (doc) => {
+				doc.userProperties = {
+					[PROPERTY_UUID]: {
+						uuid: PROPERTY_UUID,
+						slug: "region",
+						label: "Region",
+					},
+				};
+				doc.userPropertyOrder = [PROPERTY_UUID];
+			});
 			assertAdmittedPreviewDoc(doc);
 			expect(caseDatabaseRequirements(doc)).toEqual({
 				required,
@@ -529,20 +542,20 @@ describe("a search's device reads and the device's cases", () => {
 	/** The chosen-case scenario with only the named search module, so no
 	 * other module's forms decide whether the device's cases load. */
 	const searchOnly = (name: string) => {
-		const doc = chosenCase.doc();
-		for (const mod of Object.values(doc.modules)) {
-			if (mod.name === name) continue;
-			delete doc.modules[mod.uuid];
-		}
-		doc.moduleOrder = doc.moduleOrder.filter((uuid) => uuid in doc.modules);
-		for (const form of Object.values(doc.forms)) delete doc.forms[form.uuid];
-		for (const field of Object.values(doc.fields))
-			delete doc.fields[field.uuid];
-		for (const mod of Object.values(doc.modules)) {
-			doc.formOrder[mod.uuid] = [];
-			mod.caseSearchConfig = {};
-		}
-		return doc;
+		return editDoc(chosenCase.doc(), (doc) => {
+			for (const mod of Object.values(doc.modules)) {
+				if (mod.name === name) continue;
+				delete doc.modules[mod.uuid];
+			}
+			doc.moduleOrder = doc.moduleOrder.filter((uuid) => uuid in doc.modules);
+			for (const form of Object.values(doc.forms)) delete doc.forms[form.uuid];
+			for (const field of Object.values(doc.fields))
+				delete doc.fields[field.uuid];
+			for (const mod of Object.values(doc.modules)) {
+				doc.formOrder[mod.uuid] = [];
+				mod.caseSearchConfig = {};
+			}
+		});
 	};
 
 	it("loads them for a search whose device piece reads a chosen case's property", () => {
@@ -565,10 +578,13 @@ describe("a search's device reads and the device's cases", () => {
 		// The filter reads the chosen case's property, but with no input and
 		// no Search settings the module is a browse list: Postgres reads that
 		// case's row itself, so neither side waits on the device's cases.
-		const doc = searchOnly("Members by village");
+		const doc = editDoc(searchOnly("Members by village"), (doc) => {
+			const [mod] = Object.values(doc.modules);
+			if (mod?.caseListConfig === undefined) throw new Error("No case list.");
+			mod.caseSearchConfig = undefined;
+		});
 		const [mod] = Object.values(doc.modules);
 		if (mod?.caseListConfig === undefined) throw new Error("No case list.");
-		mod.caseSearchConfig = undefined;
 		expect(searchCsqlReadsCaseDatabase(mod.caseListConfig)).toBe(true);
 		expect(moduleSearchReadsCaseDatabase(mod)).toBe(false);
 		expect(caseDatabaseRequirements(doc).required).toBe(false);
@@ -596,13 +612,17 @@ describe("a search's device reads and the device's cases", () => {
 		// Owner-only availability beside Search inputs is refused by the
 		// blueprint schema; the requirements walk still answers rather than
 		// take Preview's case database down with it.
-		const doc = searchOnly("Members by household and village");
-		const [mod] = Object.values(doc.modules);
-		if (mod?.caseListConfig === undefined) throw new Error("No case list.");
-		mod.caseSearchConfig = {
-			searchActionEnabled: false,
-			excludedOwnerIds: term(literal("someone")),
-		} as unknown as typeof mod.caseSearchConfig;
+		const doc = editDoc(
+			searchOnly("Members by household and village"),
+			(doc) => {
+				const [mod] = Object.values(doc.modules);
+				if (mod?.caseListConfig === undefined) throw new Error("No case list.");
+				mod.caseSearchConfig = {
+					searchActionEnabled: false,
+					excludedOwnerIds: term(literal("someone")),
+				} as unknown as typeof mod.caseSearchConfig;
+			},
+		);
 		expect(() => caseDatabaseRequirements(doc)).not.toThrow();
 		expect(caseDatabaseRequirements(doc).required).toBe(true);
 	});

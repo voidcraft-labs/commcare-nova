@@ -14,7 +14,7 @@
  * Fixed values: the form holds the place the worker gives.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { proseText } from "@/lib/domain";
 import { targetedDocument, targetedUuid } from "../build";
 import { answerHeld } from "./echo";
@@ -48,8 +48,9 @@ export function gpsQuestion() {
 			},
 		],
 	});
-	const edit = structuredClone(doc);
-	edit.forms[form].captureLocation = true;
+	const edit = editDoc(doc, (edit) => {
+		edit.forms[form].captureLocation = true;
+	});
 	return targetedDocument({
 		id,
 		edit,

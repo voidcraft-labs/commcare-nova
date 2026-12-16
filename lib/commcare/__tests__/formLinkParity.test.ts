@@ -4,6 +4,7 @@ import AdmZip from "adm-zip";
 import { isTag } from "domhandler";
 import { DomUtils, parseDocument } from "htmlparser2";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import type { HqApplication } from "@/lib/commcare";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -278,10 +279,11 @@ describe("form-link local wire structure (native HQ/Core proof owns compatibilit
 	});
 
 	it("a firstMenu destination is HQ's root: one empty frame", () => {
-		const doc = followupNestedDoc({ sameCaseType: true });
-		const { root } = nestSecondModule(doc);
-		const form = doc.formOrder[root][0];
-		doc.forms[form].postSubmit = "firstMenu";
+		const doc = editDoc(followupNestedDoc({ sameCaseType: true }), (doc) => {
+			const { root } = nestSecondModule(doc);
+			const form = doc.formOrder[root][0];
+			doc.forms[form].postSubmit = "firstMenu";
+		});
 		admitNestedDoc(doc);
 		const { hq, suite } = compile(doc);
 		expect(hq.modules[0].forms[0].post_form_workflow).toBe("root");
@@ -291,10 +293,11 @@ describe("form-link local wire structure (native HQ/Core proof owns compatibilit
 	});
 
 	it("a parentMenu destination is HQ's parent_module: the parent's frame with its selection", () => {
-		const doc = followupNestedDoc({ sameCaseType: true });
-		const { childForm } = nestSecondModule(doc);
-		if (childForm === undefined) throw new Error("fixture child has no form");
-		doc.forms[childForm].postSubmit = "parentMenu";
+		const doc = editDoc(followupNestedDoc({ sameCaseType: true }), (doc) => {
+			const { childForm } = nestSecondModule(doc);
+			if (childForm === undefined) throw new Error("fixture child has no form");
+			doc.forms[childForm].postSubmit = "parentMenu";
+		});
 		admitNestedDoc(doc);
 		const { hq, suite } = compile(doc);
 		expect(hq.modules[1].root_module_id).toBe(hq.modules[0].unique_id);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
 	formFixture,
@@ -66,8 +67,9 @@ describe("stored expression profile admission", () => {
 		);
 	});
 	it("refuses a removed static choice default and accepts its current value", () => {
-		const web = formFixture();
-		web.appSettings = { ...web.appSettings, runsOnlyOn: "web-apps" };
+		const web = editDoc(formFixture(), (doc) => {
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		});
 		const defaults = requireContext(web, {
 			entity: "field",
 			uuid: ids.choice,
@@ -89,11 +91,15 @@ describe("stored expression profile admission", () => {
 		).toEqual([]);
 	});
 	it("names a removed choice without claiming its question disappeared", () => {
-		const doc = formFixture();
-		const field = doc.fields[ids.choice];
-		if (field.kind !== "single_select" || field.optionsSource.kind !== "inline")
-			throw new Error("The choice fixture is missing.");
-		field.optionsSource.options[0].uuid = testUuid("replacement-choice");
+		const doc = editDoc(formFixture(), (doc) => {
+			const field = doc.fields[ids.choice];
+			if (
+				field.kind !== "single_select" ||
+				field.optionsSource.kind !== "inline"
+			)
+				throw new Error("The choice fixture is missing.");
+			field.optionsSource.options[0].uuid = testUuid("replacement-choice");
+		});
 		const findings = checkFormLogicSlot(
 			doc,
 			{

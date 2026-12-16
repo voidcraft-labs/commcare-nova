@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	isValidLocation,
 	parsePathToLocation,
@@ -20,7 +20,7 @@ describe("deep link authoring routes", () => {
 	it.each(["module", "case-list", "form"])(
 		"retains a %s entry identity through rename, then recovers its removed owner",
 		(carrier) => {
-			const doc = buildDoc({
+			const built = buildDoc({
 				modules: [
 					{
 						name: "Visits",
@@ -35,22 +35,30 @@ describe("deep link authoring routes", () => {
 					},
 				],
 			});
-			const module = doc.modules[doc.moduleOrder[0]];
-			const form = doc.forms[doc.formOrder[module.uuid][0]];
-			const point = { uuid: entry, id: "start" };
-			if (carrier === "module") module.entryPoint = point;
-			else if (carrier === "case-list") module.caseListEntryPoint = point;
-			else form.entryPoint = point;
+			const moduleUuid = built.moduleOrder[0];
+			const formUuid = built.formOrder[moduleUuid][0];
+			/** The entry point on its carrier, as `id` names it. */
+			const withPoint = (doc: typeof built, id: string) =>
+				editDoc(doc, (doc) => {
+					const point = { uuid: entry, id };
+					if (carrier === "module") doc.modules[moduleUuid].entryPoint = point;
+					else if (carrier === "case-list")
+						doc.modules[moduleUuid].caseListEntryPoint = point;
+					else doc.forms[formUuid].entryPoint = point;
+				});
+			let doc = withPoint(built, "start");
 			expect(serializePath(location)).toEqual(["setup", "deep-links", entry]);
 			expect(parsePathToLocation(["setup", "deep-links", entry], doc)).toEqual(
 				location,
 			);
 			expect(isValidLocation(location, doc)).toBe(true);
-			point.id = "renamed";
+			doc = withPoint(doc, "renamed");
 			expect(recoverLocation(location, doc)).toBe(location);
 			expect(serializePath(location)).toEqual(["setup", "deep-links", entry]);
-			if (carrier === "form") delete doc.forms[form.uuid];
-			else delete doc.modules[module.uuid];
+			doc = editDoc(doc, (doc) => {
+				if (carrier === "form") delete doc.forms[formUuid];
+				else delete doc.modules[moduleUuid];
+			});
 			expect(isValidLocation(location, doc)).toBe(false);
 			expect(recoverLocation(location, doc)).toEqual({
 				kind: "app-setup",

@@ -13,7 +13,12 @@
 import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	listIconVisits,
 	visitActionForm,
@@ -170,7 +175,7 @@ function storeAs(ownerId: string): CaseStore {
 }
 
 function entryPointDoc() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: APP_ID,
 		appName: "Visits",
 		caseTypes: [{ name: "patient", properties: [] }],
@@ -193,7 +198,9 @@ function entryPointDoc() {
 			},
 		],
 	});
-	doc.forms[F].entryPoint = { uuid: E, id: "visit" };
+	const doc = editDoc(built, (doc) => {
+		doc.forms[F].entryPoint = { uuid: E, id: "visit" };
+	});
 	return assertAdmittedPreviewDoc(doc);
 }
 
@@ -304,24 +311,27 @@ describe("an entry point's launch and the worker's claims", () => {
 		"evaluates form visibility after the Web Apps claim ($rule, visible $matched)",
 		async ({ rule, matched }) => {
 			const device = webAppsDevice();
-			const doc = entryPointDoc();
+			const built = entryPointDoc();
 			const worker =
 				rule === "worker day" ? endpointWorkerCalendar() : undefined;
 			const wanted = worker || matched ? THEIRS : "outside-the-app";
 			const condition = parseFormExpressionForSlot(
-				doc,
+				built,
 				{ entity: "form", uuid: F, slot: "form_display_condition" },
 				`count(instance('casedb')/casedb/case[@case_type='patient' and @case_id='${wanted}']) > 0`,
 				"unavailable",
 			);
 			if (!condition.ok || condition.expression === undefined)
 				throw new Error(JSON.stringify(condition));
-			doc.forms[F].displayCondition = worker
-				? and(
-						condition.expression,
-						matched ? worker.onWorkerDay() : not(worker.onWorkerDay()),
-					)
-				: condition.expression;
+			const expression = condition.expression;
+			const doc = editDoc(built, (doc) => {
+				doc.forms[F].displayCondition = worker
+					? and(
+							expression,
+							matched ? worker.onWorkerDay() : not(worker.onWorkerDay()),
+						)
+					: expression;
+			});
 			authorize.mockResolvedValue({
 				...readyContext(device),
 				blueprint: toPersistableDoc(assertAdmittedPreviewDoc(doc)),
@@ -372,18 +382,19 @@ describe("an entry point's launch and the worker's claims", () => {
 		"keeps the claim and opens the browse list when its filter excludes the selected case (ignore visibility: %s)",
 		async (ignoreDisplayConditions) => {
 			const device = webAppsDevice();
-			const doc = entryPointDoc();
-			const list = doc.modules[M].caseListConfig;
-			const entryPoint = doc.forms[F].entryPoint;
-			if (!list || !entryPoint)
-				throw new Error("The fixture needs an endpoint and a case list.");
-			list.filter = eq(prop("patient", "case_name"), literal("Mine"));
-			doc.forms[F].entryPoint = {
-				...entryPoint,
-				...(ignoreDisplayConditions && {
-					ignoreDisplayConditions: true as const,
-				}),
-			};
+			const doc = editDoc(entryPointDoc(), (doc) => {
+				const list = doc.modules[M].caseListConfig;
+				const entryPoint = doc.forms[F].entryPoint;
+				if (!list || !entryPoint)
+					throw new Error("The fixture needs an endpoint and a case list.");
+				list.filter = eq(prop("patient", "case_name"), literal("Mine"));
+				doc.forms[F].entryPoint = {
+					...entryPoint,
+					...(ignoreDisplayConditions && {
+						ignoreDisplayConditions: true as const,
+					}),
+				};
+			});
 			authorize.mockResolvedValue({
 				...readyContext(device),
 				blueprint: toPersistableDoc(assertAdmittedPreviewDoc(doc)),

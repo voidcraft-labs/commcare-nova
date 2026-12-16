@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
@@ -189,8 +189,9 @@ describe("committed capture paths", () => {
 	});
 
 	it("checks an attachment against its form's actual submitted answer root", () => {
-		const doc = captureDoc();
-		doc.forms[FORM].dataRootName = "survey";
+		const doc = editDoc(captureDoc(), (doc) => {
+			doc.forms[FORM].dataRootName = "survey";
+		});
 		const path = committedCapturePath(doc, PHOTO);
 		expect(path?.instancePathTemplate).toBe("/survey/visits[0]/details/photo");
 		if (!path) throw new Error("The form contains the photo.");
@@ -209,14 +210,16 @@ describe("committed capture paths", () => {
 	});
 
 	it("authorizes a capture in its submitted group and repeat row when the screen groups it elsewhere", () => {
-		const doc = captureDoc();
-		const visits = Object.values(doc.fields).find(
+		const captured = captureDoc();
+		const visits = Object.values(captured.fields).find(
 			(field) => field.id === "visits",
 		);
 		if (!visits) throw new Error("The form contains the visits repeat");
-		doc.fields[PHOTO].submissionPlacement = {
-			parent: visits.uuid,
-		};
+		const doc = editDoc(captured, (doc) => {
+			doc.fields[PHOTO].submissionPlacement = {
+				parent: visits.uuid,
+			};
+		});
 		const path = committedCapturePath(doc, PHOTO);
 		expect(path?.instancePathTemplate).toBe("/data/visits[0]/photo");
 		if (!path) throw new Error("The form contains the photo");

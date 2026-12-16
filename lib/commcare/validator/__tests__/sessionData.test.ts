@@ -1,9 +1,11 @@
 /** Session names bind at parse time; saved reads retain domain entry identity. */
+import { current } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	addFixtureField,
 	caseListConfig,
+	editDoc,
 	lowerFixtureCaseWrites,
 } from "@/lib/__tests__/docHelpers";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
@@ -23,7 +25,7 @@ import {
 import {
 	instanceReadsDoc,
 	reads,
-	setCalculate,
+	withCalculate,
 } from "@/lib/domain/expression/__tests__/instanceReadsFixture";
 import { eq, literal, prop, term } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
@@ -44,12 +46,12 @@ const newCase: Expression = {
 };
 const slot = { entity: "field", uuid: ids.hidden, slot: "calculate" } as const;
 function readDoc(expression: Expression) {
-	const doc = formFixture();
-	const hidden = doc.fields[ids.hidden];
-	if (hidden.kind !== "hidden")
-		throw new Error("The calculated fixture is missing.");
-	hidden.calculate = expression;
-	return doc;
+	return editDoc(formFixture(), (doc) => {
+		const hidden = doc.fields[ids.hidden];
+		if (hidden.kind !== "hidden")
+			throw new Error("The calculated fixture is missing.");
+		hidden.calculate = expression;
+	});
 }
 
 describe("session datum admission", () => {
@@ -82,13 +84,15 @@ describe("session datum admission", () => {
 		).toEqual([]);
 	});
 	it("refuses a saved selection when the form no longer opens with one", () => {
-		const doc = readDoc(selectedCase);
-		doc.forms[ids.form].type = "survey";
-		delete doc.forms[ids.form].formLinks;
-		// A survey holds no own case: the type change takes it with it.
-		doc.forms[ids.form].caseOperations = doc.forms[
-			ids.form
-		].caseOperations?.filter((operation) => operation.action !== "own");
+		const doc = editDoc(readDoc(selectedCase), (doc) => {
+			const form = doc.forms[ids.form];
+			form.type = "survey";
+			delete form.formLinks;
+			// A survey holds no own case: the type change takes it with it.
+			form.caseOperations = form.caseOperations?.filter(
+				(operation) => operation.action !== "own",
+			);
+		});
 		const findings = runValidation(
 			structuredClone(doc),
 			LOOKUP_CONTEXT_UNAVAILABLE,
@@ -110,11 +114,12 @@ describe("session datum admission", () => {
 		expect(userFacingError(findings[0])).not.toContain(ids.module);
 	});
 	it("does not mistake a several-case datum for one selected value", () => {
-		const doc = formFixture();
-		const config = doc.modules[ids.module].caseListConfig;
-		if (config === undefined)
-			throw new Error("The case list fixture is missing.");
-		config.selection = { kind: "multiple", maximum: 10 };
+		const doc = editDoc(formFixture(), (doc) => {
+			const config = doc.modules[ids.module].caseListConfig;
+			if (config === undefined)
+				throw new Error("The case list fixture is missing.");
+			config.selection = { kind: "multiple", maximum: 10 };
+		});
 		const parsed = parseFormExpression(
 			"instance('commcaresession')/session/data/selected_cases",
 			{ doc, slot, lookup: "unavailable" },
@@ -125,14 +130,15 @@ describe("session datum admission", () => {
 		});
 	});
 	it("locates a link's absent datum and offers values the link can read", () => {
-		const doc = formFixture();
-		const link = doc.forms[ids.form].formLinks?.[0];
-		if (link === undefined) throw new Error("The link fixture is missing.");
-		link.condition = {
-			kind: "eq",
-			left: newCase,
-			right: { kind: "term", term: { kind: "literal", value: "case-1" } },
-		};
+		const doc = editDoc(formFixture(), (doc) => {
+			const link = doc.forms[ids.form].formLinks?.[0];
+			if (link === undefined) throw new Error("The link fixture is missing.");
+			link.condition = {
+				kind: "eq",
+				left: newCase,
+				right: { kind: "term", term: { kind: "literal", value: "case-1" } },
+			};
+		});
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(finding) => finding.code === "SESSION_DATUM_NOT_SUPPLIED",
 		);
@@ -146,14 +152,15 @@ describe("session datum admission", () => {
 		expect(userFacingError(findings[0])).not.toContain("question");
 	});
 	it("locates an absent datum in a Connect setting", () => {
-		const doc = formFixture();
-		doc.connectRoles = ["deliver"];
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
-		addFixtureField(doc, ids.form, {
-			kind: "connect_activity",
-			uuid: testUuid("missing-session-activity"),
-			id: "home_visit",
-			activity: { kind: "delivery", name: "Home visit", entityId: newCase },
+		const doc = editDoc(formFixture(), (doc) => {
+			doc.connectRoles = ["deliver"];
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+			addFixtureField(doc, ids.form, {
+				kind: "connect_activity",
+				uuid: testUuid("missing-session-activity"),
+				id: "home_visit",
+				activity: { kind: "delivery", name: "Home visit", entityId: newCase },
+			});
 		});
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(finding) => finding.code === "SESSION_DATUM_NOT_SUPPLIED",
@@ -175,14 +182,14 @@ describe("session datum admission", () => {
 			kind: "count",
 			via: { kind: "selected-cases", module: reads.batch },
 		};
-		const doc = instanceReadsDoc();
-		setCalculate(doc, reads.closeProbe, chosen);
+		const doc = withCalculate(instanceReadsDoc(), reads.closeProbe, chosen);
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-		const single = structuredClone(doc);
-		const config = single.modules[reads.batch].caseListConfig;
-		if (config === undefined)
-			throw new Error("The case list fixture is missing.");
-		delete config.selection;
+		const single = editDoc(doc, (doc) => {
+			const config = doc.modules[reads.batch].caseListConfig;
+			if (config === undefined)
+				throw new Error("The case list fixture is missing.");
+			delete config.selection;
+		});
 		const findings = runValidation(single, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(findings).toMatchObject([
 			{
@@ -201,22 +208,23 @@ describe("session datum admission", () => {
 		);
 	});
 	it("refuses a link that reads the chosen cases, which only the form's questions read", () => {
-		const doc = instanceReadsDoc();
 		const link = testUuid("session-data-batch-link");
-		doc.forms[reads.close].formLinks = [
-			{
-				uuid: link,
-				target: { type: "module", moduleUuid: reads.batch },
-				condition: {
-					kind: "gt",
-					left: {
-						kind: "count",
-						via: { kind: "selected-cases", module: reads.batch },
+		const doc = editDoc(instanceReadsDoc(), (doc) => {
+			doc.forms[reads.close].formLinks = [
+				{
+					uuid: link,
+					target: { type: "module", moduleUuid: reads.batch },
+					condition: {
+						kind: "gt",
+						left: {
+							kind: "count",
+							via: { kind: "selected-cases", module: reads.batch },
+						},
+						right: { kind: "term", term: { kind: "literal", value: 1 } },
 					},
-					right: { kind: "term", term: { kind: "literal", value: 1 } },
 				},
-			},
-		];
+			];
+		});
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(finding) => finding.code === "SESSION_DATUM_NOT_SUPPLIED",
 		);
@@ -236,33 +244,38 @@ describe("session datum admission", () => {
 	});
 
 	it("admits the link's suggested next step: the count saved to a worker detail, read with #user/", () => {
-		const doc = instanceReadsDoc();
 		const detail = testUuid("session-data-closed-count");
-		doc.userProperties = {
-			[detail]: { uuid: detail, slug: "closed_count", label: "Closed count" },
-		};
-		doc.userPropertyOrder = [detail];
-		const probe = doc.fields[reads.closeProbe];
-		if (probe.kind !== "hidden") throw new Error("The probe is missing.");
-		probe.calculate = {
-			kind: "count",
-			via: { kind: "selected-cases", module: reads.batch },
-		};
-		lowerFixtureCaseWrites(
-			doc,
-			new Map([
-				[
-					reads.closeProbe,
-					{ caseType: "commcare-user", property: "closed_count" },
-				],
-			]),
-		);
 		const link = testUuid("session-data-batch-link");
-		doc.forms[reads.close].formLinks = [
-			{ uuid: link, target: { type: "module", moduleUuid: reads.batch } },
-		];
+		const linked = editDoc(instanceReadsDoc(), (doc) => {
+			doc.userProperties = {
+				[detail]: { uuid: detail, slug: "closed_count", label: "Closed count" },
+			};
+			doc.userPropertyOrder = [detail];
+			const probe = doc.fields[reads.closeProbe];
+			if (probe.kind !== "hidden") throw new Error("The probe is missing.");
+			probe.calculate = {
+				kind: "count",
+				via: { kind: "selected-cases", module: reads.batch },
+			};
+			// The lowering writes the document it is given; it lowers a copy of
+			// the document as it stands, whose forms and fields this one takes.
+			const lowered = lowerFixtureCaseWrites(
+				structuredClone(current(doc)),
+				new Map([
+					[
+						reads.closeProbe,
+						{ caseType: "commcare-user", property: "closed_count" },
+					],
+				]),
+			);
+			doc.forms = lowered.forms;
+			doc.fields = lowered.fields;
+			doc.forms[reads.close].formLinks = [
+				{ uuid: link, target: { type: "module", moduleUuid: reads.batch } },
+			];
+		});
 		const read = parseFormExpression("#user/closed_count > 1", {
-			doc,
+			doc: linked,
 			lookup: new Map(),
 			slot: {
 				entity: "form",
@@ -273,9 +286,12 @@ describe("session datum admission", () => {
 		});
 		if (!read.ok || read.expression === undefined)
 			throw new Error("The #user/ read did not parse.");
-		const [added] = doc.forms[reads.close].formLinks ?? [];
-		if (added === undefined) throw new Error("The link is missing.");
-		added.condition = read.expression;
+		const { expression } = read;
+		const doc = editDoc(linked, (doc) => {
+			const [added] = doc.forms[reads.close].formLinks ?? [];
+			if (added === undefined) throw new Error("The link is missing.");
+			added.condition = expression;
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 });
@@ -291,14 +307,15 @@ describe("the case chosen in an earlier menu, read by a record slot", () => {
 		filter: Expression,
 	): BlueprintDoc => {
 		const mod = doc.modules[module];
-		doc.modules[module] = {
-			...mod,
-			caseListConfig: {
-				...(mod.caseListConfig ?? caseListConfig([])),
-				filter,
-			},
-		};
-		return doc;
+		return editDoc(doc, (doc) => {
+			doc.modules[module] = {
+				...mod,
+				caseListConfig: {
+					...(mod.caseListConfig ?? caseListConfig([])),
+					filter,
+				},
+			};
+		});
 	};
 	const validate = (doc: BlueprintDoc) =>
 		runValidation(structuredClone(doc), LOOKUP_CONTEXT_UNAVAILABLE);
@@ -310,8 +327,12 @@ describe("the case chosen in an earlier menu, read by a record slot", () => {
 		).toEqual([]);
 	});
 	it("refuses the read once the module stops choosing its household first", () => {
-		const doc = withFilter(chosenCaseDoc(), chosen.members, villageOfHousehold);
-		doc.modules[chosen.members].parentCaseModuleUuid = undefined;
+		const doc = editDoc(
+			withFilter(chosenCaseDoc(), chosen.members, villageOfHousehold),
+			(doc) => {
+				doc.modules[chosen.members].parentCaseModuleUuid = undefined;
+			},
+		);
 		const [finding, ...rest] = validate(doc);
 		expect(rest).toEqual([]);
 		expect(finding).toMatchObject({
@@ -344,47 +365,54 @@ describe("the case chosen in an earlier menu, read by a record slot", () => {
 		);
 		// Without a module choosing through it, Households' list runs in its
 		// own entries alone.
-		doc.modules[chosen.members].parentCaseModuleUuid = undefined;
-		expect(validate(doc)).toEqual([]);
+		const ownEntries = editDoc(doc, (doc) => {
+			doc.modules[chosen.members].parentCaseModuleUuid = undefined;
+		});
+		expect(validate(ownEntries)).toEqual([]);
 	});
 	it("admits the read in an advanced search field's condition", () => {
-		const doc = chosenCaseDoc();
-		const members = doc.modules[chosen.members];
-		doc.modules[chosen.members] = {
-			...members,
-			caseSearchConfig: {},
-			caseListConfig: {
-				...(members.caseListConfig ?? caseListConfig([])),
-				searchInputs: [
-					advancedSearchInputDef(
-						testUuid("chosen-search-input"),
-						"same_village",
-						"Same village",
-						"text",
-						villageOfHousehold,
-					),
-				],
-			},
-		};
+		const chosenDoc = chosenCaseDoc();
+		const members = chosenDoc.modules[chosen.members];
+		const doc = editDoc(chosenDoc, (doc) => {
+			doc.modules[chosen.members] = {
+				...members,
+				caseSearchConfig: {},
+				caseListConfig: {
+					...(members.caseListConfig ?? caseListConfig([])),
+					searchInputs: [
+						advancedSearchInputDef(
+							testUuid("chosen-search-input"),
+							"same_village",
+							"Same village",
+							"text",
+							villageOfHousehold,
+						),
+					],
+				},
+			};
+		});
 		expect(validate(doc)).toEqual([]);
 	});
 	it("admits a case-first form's display condition and refuses it once the module lists forms first", () => {
-		const doc = chosenCaseDoc();
-		doc.forms[chosen.memberForm].displayCondition = villageOfHousehold;
+		const doc = editDoc(chosenCaseDoc(), (doc) => {
+			doc.forms[chosen.memberForm].displayCondition = villageOfHousehold;
+		});
 		expect(validate(doc)).toEqual([]);
 		const registration = testUuid("chosen-member-registration");
-		doc.forms[registration] = {
-			uuid: registration,
-			id: "register_member",
-			name: "Register member",
-			type: "registration",
-		};
-		doc.formOrder[chosen.members] = [
-			...doc.formOrder[chosen.members],
-			registration,
-		];
-		doc.fieldOrder[registration] = [];
-		const findings = validate(doc).filter(
+		const formsFirst = editDoc(doc, (doc) => {
+			doc.forms[registration] = {
+				uuid: registration,
+				id: "register_member",
+				name: "Register member",
+				type: "registration",
+			};
+			doc.formOrder[chosen.members] = [
+				...doc.formOrder[chosen.members],
+				registration,
+			];
+			doc.fieldOrder[registration] = [];
+		});
+		const findings = validate(formsFirst).filter(
 			(finding) => finding.code === "SESSION_DATUM_NOT_SUPPLIED",
 		);
 		expect(findings).toMatchObject([
@@ -397,23 +425,24 @@ describe("the case chosen in an earlier menu, read by a record slot", () => {
 		);
 	});
 	it("refuses a module's display condition and a several-case menu", () => {
-		const menu = chosenCaseDoc();
-		menu.modules[chosen.members].displayCondition = villageOfHousehold;
+		const menu = editDoc(chosenCaseDoc(), (doc) => {
+			doc.modules[chosen.members].displayCondition = villageOfHousehold;
+		});
 		expect(validate(menu).map((finding) => finding.code)).toContain(
 			"MODULE_DISPLAY_CONDITION_CASE_DATA_UNAVAILABLE",
 		);
-		const several = withFilter(
-			chosenCaseDoc(),
-			chosen.members,
-			villageOfHousehold,
-		);
-		several.modules[chosen.households] = {
-			...several.modules[chosen.households],
-			caseListConfig: {
-				...caseListConfig([{ field: "case_name", header: "Name" }]),
-				selection: { kind: "multiple", maximum: 3 },
+		const several = editDoc(
+			withFilter(chosenCaseDoc(), chosen.members, villageOfHousehold),
+			(doc) => {
+				doc.modules[chosen.households] = {
+					...doc.modules[chosen.households],
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						selection: { kind: "multiple", maximum: 3 },
+					},
+				};
 			},
-		};
+		);
 		expect(
 			validate(several).find(
 				(finding) => finding.code === "SESSION_DATUM_NOT_SUPPLIED",

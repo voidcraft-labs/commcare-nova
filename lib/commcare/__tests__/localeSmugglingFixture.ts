@@ -12,20 +12,21 @@
  * Core's own `LocalizationUtils.parseLocaleInput`.
  */
 
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import { usercaseWriteFixture } from "./usercaseWriteFixture";
 
 /** A survey that writes the worker's record, in English and French. */
 export function bilingualSurveyDoc(): BlueprintDoc {
-	const doc = usercaseWriteFixture("survey");
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fra" },
-		translations: {},
-	};
-	return doc;
+	return editDoc(usercaseWriteFixture("survey"), (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fra" },
+			translations: {},
+		};
+	});
 }
 
 /** When the project space's source was read. */

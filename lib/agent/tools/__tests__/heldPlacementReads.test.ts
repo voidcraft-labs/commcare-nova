@@ -13,23 +13,22 @@ import { projectAuthoringRead } from "@/lib/agent/authoring/output";
 import {
 	DISCHARGE,
 	FOLLOWUP,
-	holdPlanned,
 	holdVisits,
 	moveFixture,
 	PATIENTS,
 	U,
+	withPlannedHolds,
 } from "@/lib/doc/__tests__/placementMoveFixture";
 import type { BlueprintDoc } from "@/lib/domain";
 import { getCaseOperationsTool } from "../case-operations/getCaseOperations";
 import { getFieldTool } from "../getField";
 
-/** The app as a publish recorded it. The fixture holds placements by
- *  changing the document it planned them over, so the held app is a new
- *  document object: the placement plans are memoized per document. */
+/** The app as a publish recorded it: every follow-up and close placement
+ *  held, and the query repeat held to model iteration. */
 function published(): BlueprintDoc {
-	const doc = holdVisits(moveFixture(), "model-iteration");
-	for (const form of [FOLLOWUP, DISCHARGE]) holdPlanned(doc, form);
-	return expectAdmittedDoc({ ...doc });
+	let doc = holdVisits(moveFixture(), "model-iteration");
+	for (const form of [FOLLOWUP, DISCHARGE]) doc = withPlannedHolds(doc, form);
+	return expectAdmittedDoc(doc);
 }
 
 async function caseOperationsRead(doc: BlueprintDoc, formUuid: string) {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { DERIVED_WIRE_IDENTITY } from "@/lib/commcare/wireIdentity";
 import { normalizeHqAppSource } from "@/lib/deployment/hqSourceBaseline";
 import { servedExport } from "@/lib/deployment/reading/__tests__/novaReading";
@@ -13,7 +18,7 @@ import {
 } from "../formOpeningSelectionMigration";
 
 function sourceSnapshot() {
-	const published = buildDoc({
+	const built = buildDoc({
 		appId: "visit-app",
 		caseTypes: [{ name: "person", properties: [] }],
 		modules: [
@@ -33,8 +38,10 @@ function sourceSnapshot() {
 			},
 		],
 	});
-	const menu = published.moduleOrder[0];
-	published.modules[menu].heldKind = "advanced";
+	const menu = built.moduleOrder[0];
+	const published = editDoc(built, (doc) => {
+		doc.modules[menu].heldKind = "advanced";
+	});
 	const form = published.formOrder[menu][0];
 	const body = servedExport(published).body;
 	const normalized = normalizeHqAppSource(body);

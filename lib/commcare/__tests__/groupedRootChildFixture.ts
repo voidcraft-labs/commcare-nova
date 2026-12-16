@@ -1,4 +1,9 @@
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { proseText, tileCell } from "@/lib/domain";
 
 /**
@@ -175,7 +180,7 @@ export function groupedRootChildFixture(scenario: GroupedRootChildScenario) {
 	visits.tile = { grouping: { identifier: "parent", headerRows: 1 } };
 	if (several.has(scenario))
 		visits.selection = { kind: "multiple", maximum: 10 };
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: `Grouped root child ${scenario}`,
 		modules: [
 			{
@@ -203,8 +208,9 @@ export function groupedRootChildFixture(scenario: GroupedRootChildScenario) {
 			},
 		],
 	});
-	const [root, child] = doc.moduleOrder;
-	doc.modules[child].parentModuleUuid = root;
-	if (shownAbove.has(scenario)) doc.modules[child].formsInMenuAbove = true;
-	return doc;
+	const [root, child] = built.moduleOrder;
+	return editDoc(built, (doc) => {
+		doc.modules[child].parentModuleUuid = root;
+		if (shownAbove.has(scenario)) doc.modules[child].formsInMenuAbove = true;
+	});
 }

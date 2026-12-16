@@ -7,6 +7,7 @@
  * kernel would refuse kept in a history step.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
 import {
 	documentHoldsIdentity,
@@ -36,7 +37,6 @@ import {
 import {
 	DISCHARGE,
 	FOLLOWUP,
-	holdPlanned,
 	holds,
 	holdVisits,
 	isCreate,
@@ -52,14 +52,15 @@ import {
 	republishedRegistration,
 	U,
 	verdict,
+	withPlannedHolds,
 	withSecondKid,
 } from "./placementMoveFixture";
 
 const VISITS = U("visits");
 
 function published(): BlueprintDoc {
-	const doc = holdVisits(moveFixture(), "model-iteration");
-	for (const form of [FOLLOWUP, DISCHARGE]) holdPlanned(doc, form);
+	let doc = holdVisits(moveFixture(), "model-iteration");
+	for (const form of [FOLLOWUP, DISCHARGE]) doc = withPlannedHolds(doc, form);
 	return doc;
 }
 
@@ -289,11 +290,12 @@ describe("withIdentityMoves", () => {
 	it("counts a menu's held kind as a held identity", () => {
 		const doc = kindFixture();
 		expect(documentHoldsIdentity(doc)).toBe(false);
-		const held = kindFixture();
-		held.modules[DIRECTORY] = {
-			...held.modules[DIRECTORY],
-			heldKind: "advanced",
-		};
+		const held = editDoc(kindFixture(), (doc) => {
+			doc.modules[DIRECTORY] = {
+				...doc.modules[DIRECTORY],
+				heldKind: "advanced",
+			};
+		});
 		expect(documentHoldsIdentity(held)).toBe(true);
 	});
 
@@ -324,7 +326,7 @@ describe("identityMovesBetween", () => {
 	it("states no move for a hold change back to the recorded hold, which reads as one without the recording", () => {
 		// The registration's two new cases hold indices 0 and 1; removing the
 		// first renumbers the second, and the undo puts both back.
-		const base = holdPlanned(withSecondKid(moveFixture()), REGISTRATION);
+		const base = withPlannedHolds(withSecondKid(moveFixture()), REGISTRATION);
 		const recorded = recordedOf(base);
 		const [first, second] = (
 			base.forms[REGISTRATION].caseOperations ?? []

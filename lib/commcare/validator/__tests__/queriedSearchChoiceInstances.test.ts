@@ -1,7 +1,7 @@
 import AdmZip from "adm-zip";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { declareWorkerProperties } from "@/lib/__tests__/docHelpers";
+import { declareWorkerProperties, editDoc } from "@/lib/__tests__/docHelpers";
 import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
 import { searchEmissionFixture } from "@/lib/commcare/__tests__/searchEmissionFixture";
 import {
@@ -48,56 +48,56 @@ function sessionLabelDoc(
 		| "session-unreached"
 		| "answer" = "session",
 ) {
-	const base = searchEmissionFixture(scenario);
-	declareWorkerProperties(base, ["region_group"]);
-	base.caseTypes?.[0]?.properties.push({
-		name: "region",
-		label: proseText("Region"),
-		data_type: "text",
-	});
-	const config = base.modules[base.moduleOrder[0]].caseListConfig;
-	if (!config) throw new Error("Fixture has a case list");
-	const rowLabel: Expression = {
-		kind: "filtered-nodes",
-		of: term(tableColumn(table.id, label.id)),
-		where: [
-			reads === "answer"
-				? eq(input(config.searchInputs[0].uuid), literal("A"))
-				: reads === "session-branch"
-					? ifExpr(
-							eq(input(config.searchInputs[0].uuid), literal("A")),
-							eq(sessionUser("region_group"), literal("A")),
-							term(literal(true)),
-						)
-					: reads === "session-unreached"
+	return editDoc(searchEmissionFixture(scenario), (base) => {
+		declareWorkerProperties(base, ["region_group"]);
+		base.caseTypes?.[0]?.properties.push({
+			name: "region",
+			label: proseText("Region"),
+			data_type: "text",
+		});
+		const config = base.modules[base.moduleOrder[0]].caseListConfig;
+		if (!config) throw new Error("Fixture has a case list");
+		const rowLabel: Expression = {
+			kind: "filtered-nodes",
+			of: term(tableColumn(table.id, label.id)),
+			where: [
+				reads === "answer"
+					? eq(input(config.searchInputs[0].uuid), literal("A"))
+					: reads === "session-branch"
 						? ifExpr(
-								term(literal(true)),
-								term(literal(true)),
+								eq(input(config.searchInputs[0].uuid), literal("A")),
 								eq(sessionUser("region_group"), literal("A")),
+								term(literal(true)),
 							)
-						: eq(sessionUser("region_group"), literal("A")),
-		],
-	};
-	config.searchInputs = [
-		...config.searchInputs,
-		simpleSearchInputDef(
-			testUuid("session-label-region"),
-			"region",
-			"Region",
-			"select",
-			"region",
-			{
-				options: {
-					kind: "query",
-					tableId: table.id,
-					rows: { kind: "table-rows", tableId: table.id, where: [] },
-					rowLabel,
-					rowValue: term(tableColumn(table.id, code.id)),
+						: reads === "session-unreached"
+							? ifExpr(
+									term(literal(true)),
+									term(literal(true)),
+									eq(sessionUser("region_group"), literal("A")),
+								)
+							: eq(sessionUser("region_group"), literal("A")),
+			],
+		};
+		config.searchInputs = [
+			...config.searchInputs,
+			simpleSearchInputDef(
+				testUuid("session-label-region"),
+				"region",
+				"Region",
+				"select",
+				"region",
+				{
+					options: {
+						kind: "query",
+						tableId: table.id,
+						rows: { kind: "table-rows", tableId: table.id, where: [] },
+						rowLabel,
+						rowValue: term(tableColumn(table.id, code.id)),
+					},
 				},
-			},
-		),
-	];
-	return structuredClone(base);
+			),
+		];
+	});
 }
 
 function compiledSuite(doc: ReturnType<typeof sessionLabelDoc>) {

@@ -11,6 +11,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FormSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -97,15 +98,18 @@ function registry(register: Partial<FormSpec> = {}): BlueprintDoc {
 	});
 }
 
+/** `doc` with the menu `host` offering `slot` on its case list. */
 function offer(
 	doc: BlueprintDoc,
 	host: string,
 	slot: CaseListRegistrationForm,
-): void {
-	doc.modules[testUuid(host)] = {
-		...doc.modules[testUuid(host)],
-		caseListRegistrationForm: slot,
-	};
+): BlueprintDoc {
+	return editDoc(doc, (doc) => {
+		doc.modules[testUuid(host)] = {
+			...doc.modules[testUuid(host)],
+			caseListRegistrationForm: slot,
+		};
+	});
 }
 
 const always = (
@@ -115,16 +119,17 @@ const always = (
 
 describe("the case list registration readers", () => {
 	it("read the always arm apart from the form on no menu", () => {
-		const doc = registry();
-		offer(doc, PATIENTS, always("new-case"));
+		const doc = offer(registry(), PATIENTS, always("new-case"));
 		expect(afterEmptySearchRegistrationFormOf(doc, PATIENTS)).toBeUndefined();
 		expect(alwaysOfferedRegistrationOf(doc, PATIENTS)).toEqual(
 			always("new-case"),
 		);
 		expect(offeredRegistrationFormOf(doc, PATIENTS)).toBe(REGISTER);
 
-		const own = registry();
-		offer(own, INTAKE, { kind: "after-empty-search", formUuid: REGISTER });
+		const own = offer(registry(), INTAKE, {
+			kind: "after-empty-search",
+			formUuid: REGISTER,
+		});
 		expect(afterEmptySearchRegistrationFormOf(own, INTAKE)).toBe(REGISTER);
 		expect(alwaysOfferedRegistrationOf(own, INTAKE)).toBeUndefined();
 		expect(offeredRegistrationFormOf(own, INTAKE)).toBe(REGISTER);
@@ -132,40 +137,48 @@ describe("the case list registration readers", () => {
 	});
 
 	it("keep the always arm's form on its own menu, and the host's menu as it was", () => {
-		const doc = registry();
-		const hostForms = menuFormUuidsOf(doc, PATIENTS);
-		const hostCaseFirst = moduleIsCaseFirst(doc, PATIENTS);
-		offer(doc, PATIENTS, always());
+		const host = registry();
+		const hostForms = menuFormUuidsOf(host, PATIENTS);
+		const hostCaseFirst = moduleIsCaseFirst(host, PATIENTS);
+		const doc = offer(host, PATIENTS, always());
 		expect(menuFormUuidsOf(doc, INTAKE)).toEqual([REGISTER]);
 		expect(menuFormUuidsOf(doc, PATIENTS)).toEqual(hostForms);
 		expect(moduleIsCaseFirst(doc, PATIENTS)).toBe(hostCaseFirst);
 
-		const own = registry();
-		offer(own, INTAKE, { kind: "after-empty-search", formUuid: REGISTER });
+		const own = offer(registry(), INTAKE, {
+			kind: "after-empty-search",
+			formUuid: REGISTER,
+		});
 		expect(menuFormUuidsOf(own, INTAKE)).toEqual([]);
 	});
 
 	it("list every case list offering a form, in module order, and no after-empty-search host", () => {
-		const doc = registry();
-		offer(doc, CLINIC, always());
-		offer(doc, PATIENTS, always("new-case"));
+		const doc = offer(
+			offer(registry(), CLINIC, always()),
+			PATIENTS,
+			always("new-case"),
+		);
 		expect(caseListsOffering(doc, REGISTER)).toEqual([PATIENTS, CLINIC]);
 		expect(caseListsOffering(doc, VISIT)).toEqual([]);
 
-		const own = registry();
-		offer(own, INTAKE, { kind: "after-empty-search", formUuid: REGISTER });
+		const own = offer(registry(), INTAKE, {
+			kind: "after-empty-search",
+			formUuid: REGISTER,
+		});
 		expect(caseListsOffering(own, REGISTER)).toEqual([]);
 	});
 
 	it("return by the arm while the form goes home after submit", () => {
 		for (const afterSubmit of ["case-list", "new-case"] as const) {
-			const doc = registry();
-			offer(doc, PATIENTS, always(afterSubmit));
+			const doc = offer(registry(), PATIENTS, always(afterSubmit));
 			expect(caseListRegistrationReturnOf(doc, PATIENTS)).toEqual({
 				kind: afterSubmit,
 			});
-			const home = registry({ postSubmit: "app_home" });
-			offer(home, PATIENTS, always(afterSubmit));
+			const home = offer(
+				registry({ postSubmit: "app_home" }),
+				PATIENTS,
+				always(afterSubmit),
+			);
 			expect(caseListRegistrationReturnOf(home, PATIENTS)).toEqual({
 				kind: afterSubmit,
 			});
@@ -173,21 +186,27 @@ describe("the case list registration readers", () => {
 	});
 
 	it("follow the form's own after-submit where it has a destination or links", () => {
-		const elsewhere = registry({ postSubmit: "firstMenu" });
-		offer(elsewhere, PATIENTS, always("new-case"));
+		const elsewhere = offer(
+			registry({ postSubmit: "firstMenu" }),
+			PATIENTS,
+			always("new-case"),
+		);
 		expect(caseListRegistrationReturnOf(elsewhere, PATIENTS)).toEqual({
 			kind: "own",
 		});
 
-		const linked = registry({
-			formLinks: [
-				{
-					uuid: testUuid("menu-forms-link"),
-					target: { type: "form", moduleUuid: PATIENTS, formUuid: VISIT },
-				},
-			],
-		});
-		offer(linked, PATIENTS, always("case-list"));
+		const linked = offer(
+			registry({
+				formLinks: [
+					{
+						uuid: testUuid("menu-forms-link"),
+						target: { type: "form", moduleUuid: PATIENTS, formUuid: VISIT },
+					},
+				],
+			}),
+			PATIENTS,
+			always("case-list"),
+		);
 		expect(caseListRegistrationReturnOf(linked, PATIENTS)).toEqual({
 			kind: "own",
 		});
@@ -198,13 +217,16 @@ describe("the case list registration readers", () => {
 	});
 
 	it("defaults an empty-search registration to the list and ignores missing forms", () => {
-		const doc = registry();
+		let doc = registry();
 		expect(caseListRegistrationReturnOf(doc, PATIENTS)).toBeUndefined();
-		offer(doc, INTAKE, { kind: "after-empty-search", formUuid: REGISTER });
+		doc = offer(doc, INTAKE, {
+			kind: "after-empty-search",
+			formUuid: REGISTER,
+		});
 		expect(caseListRegistrationReturnOf(doc, INTAKE)).toEqual({
 			kind: "case-list",
 		});
-		offer(doc, PATIENTS, always("case-list", GONE));
+		doc = offer(doc, PATIENTS, always("case-list", GONE));
 		expect(caseListRegistrationReturnOf(doc, PATIENTS)).toBeUndefined();
 	});
 });

@@ -34,7 +34,12 @@ import {
 	retainedPublishRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { connectWireFixtures } from "@/lib/commcare/__tests__/connectWireFixtures";
 import { childCreate, own } from "@/lib/commcare/__tests__/placementFixture";
 import { decrypt } from "@/lib/commcare/encryption";
@@ -1976,8 +1981,9 @@ describe("logos", () => {
 	it("offer the logo once per content, never upload a logo only the logo uses, and upload an image it shares", async () => {
 		const logo = testMediaAssetId("gates-logo");
 		const other = testMediaAssetId("gates-other-logo");
-		const doc = clinicVisitsDocument();
-		doc.logo = logo;
+		let doc = editDoc(clinicVisitsDocument(), (doc) => {
+			doc.logo = logo;
+		});
 		await seed(doc);
 		const first = await seedImage(logo, "public/nova-icons/household.png");
 		const second = await seedImage(other, "public/nova-icons/checklist.png");
@@ -2002,10 +2008,12 @@ describe("logos", () => {
 			expect(landed(await publish(doc)).logoStep?.changed).toBe(false);
 
 			/* The same image on a question uploads for that question. */
-			const field = Object.values(doc.fields)[0];
-			if (field.kind !== "text") throw new Error("Expected a text field");
-			field.label_media = { image: logo };
-			doc.logo = other;
+			doc = editDoc(doc, (doc) => {
+				const field = Object.values(doc.fields)[0];
+				if (field.kind !== "text") throw new Error("Expected a text field");
+				field.label_media = { image: logo };
+				doc.logo = other;
+			});
 			serve(peer, "source-live");
 			accepted(peer, 200);
 			serve(peer, "source-live");
@@ -2027,8 +2035,9 @@ describe("logos", () => {
 		const DESTINATION = "program-destination";
 		const logo = testMediaAssetId("gates-moving-logo");
 		const moved = testMediaAssetId("gates-moved-logo");
-		const doc = clinicVisitsDocument();
-		doc.logo = logo;
+		const doc = editDoc(clinicVisitsDocument(), (doc) => {
+			doc.logo = logo;
+		});
 		await seed(doc);
 		await h.seedProjectMember(ACTOR, PROJECT, "owner");
 		await h.seedProjectMember(ACTOR, DESTINATION, "owner");
@@ -2096,8 +2105,9 @@ describe("logos", () => {
 
 	it("work out the logo step before sending anything, so a logo the publish cannot offer stops it before HQ has an app to forget", async () => {
 		const logo = testMediaAssetId("gates-lost-logo");
-		const doc = clinicVisitsDocument();
-		doc.logo = logo;
+		const doc = editDoc(clinicVisitsDocument(), (doc) => {
+			doc.logo = logo;
+		});
 		await seed(doc);
 		const bytes = await seedImage(logo, "public/nova-icons/household.png");
 		vi.mocked(downloadAssetBytes).mockResolvedValue(bytes);
@@ -2161,15 +2171,15 @@ describe("logos", () => {
 
 /** The clinic app in English and French. */
 function bilingualDocument(): BlueprintDoc {
-	const doc = clinicVisitsDocument();
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fra" },
-		translations: { fra: {} },
-	};
-	return doc;
+	return editDoc(clinicVisitsDocument(), (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fra" },
+			translations: { fra: {} },
+		};
+	});
 }
 
 /** `doc` after `mutations`, through the production reducer. */

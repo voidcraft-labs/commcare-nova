@@ -6,6 +6,7 @@
 // document, the one whose case change carries a connection.
 
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
@@ -21,6 +22,21 @@ function linkDocument(): { doc: BlueprintDoc; operation: CaseOperation } {
 	return { doc, operation };
 }
 
+/** `doc` with `edit` applied to its case change `operation`. */
+function editOperation(
+	doc: BlueprintDoc,
+	operation: CaseOperation,
+	edit: (operation: CaseOperation, doc: BlueprintDoc) => void,
+): BlueprintDoc {
+	return editDoc(doc, (doc) => {
+		const draft = Object.values(doc.forms)
+			.flatMap((form) => form.caseOperations ?? [])
+			.find((candidate) => candidate.uuid === operation.uuid);
+		if (draft === undefined) throw new Error("Missing the linked change");
+		edit(draft, doc);
+	});
+}
+
 describe("names HQ's form builder reads as a case action", () => {
 	it("admits the document as it stands", () => {
 		expect(
@@ -32,10 +48,13 @@ describe("names HQ's form builder reads as a case action", () => {
 		["close", "closing the case"],
 		["create", "starting a new case"],
 	])("refuses a connection named %s, offering q_%s", (identifier, action) => {
-		const { doc, operation } = linkDocument();
-		const link = operation.links?.[0];
-		if (link === undefined) throw new Error("Missing the connection");
-		link.identifier = identifier;
+		const { doc: linked, operation } = linkDocument();
+		const rename = (name: string) => (operation: CaseOperation) => {
+			const link = operation.links?.[0];
+			if (link === undefined) throw new Error("Missing the connection");
+			link.identifier = name;
+		};
+		const doc = editOperation(linked, operation, rename(identifier));
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(findings.map((finding) => finding.code)).toEqual([
 			"CASE_OPERATION_LINK_INVALID",
@@ -48,23 +67,27 @@ describe("names HQ's form builder reads as a case action", () => {
 		expect(findings[0]?.message).toContain(
 			`"${identifier}" is a name CommCare HQ's form builder reads as ${action}. "q_${identifier}" is free here.`,
 		);
-		link.identifier = `q_${identifier}`;
-		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const renamed = editOperation(doc, operation, rename(`q_${identifier}`));
+		expect(runValidation(renamed, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 
 	it("refuses a case change that writes a property named close", () => {
-		const { doc, operation } = linkDocument();
-		const patient = doc.caseTypes?.find((type) => type.name === "patient");
+		const { doc: linked, operation } = linkDocument();
+		const patient = linked.caseTypes?.find((type) => type.name === "patient");
 		const nickname = patient?.properties.find(
 			(property) => property.name === "nickname",
 		);
 		if (patient === undefined || nickname === undefined)
 			throw new Error("Missing the patient catalog");
-		patient.properties.push({ ...nickname, name: "close" });
-		operation.writes = [
-			...(operation.writes ?? []),
-			{ property: "close", value: term(literal("closed")) },
-		];
+		const doc = editOperation(linked, operation, (operation, doc) => {
+			doc.caseTypes
+				?.find((type) => type.name === "patient")
+				?.properties.push({ ...nickname, name: "close" });
+			operation.writes = [
+				...(operation.writes ?? []),
+				{ property: "close", value: term(literal("closed")) },
+			];
+		});
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(findings.map((finding) => finding.code)).toEqual([
 			"CASE_PROPERTY_NAME_FORM_BUILDER_CANNOT_KEEP",

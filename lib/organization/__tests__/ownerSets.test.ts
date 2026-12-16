@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	asUuid,
 	type BlueprintDoc,
@@ -91,67 +91,72 @@ function orgDoc(options: DocOptions = {}): BlueprintDoc {
 	const book = (uuid: string): LevelAddressBook =>
 		options.addressBook?.[uuid] ?? { reach: "own-branch" };
 
-	doc.organizationLevels = {
-		[REGION]: level(
-			REGION,
-			"Region",
-			undefined,
-			flow(REGION, { workers: "none", ownsCases: false }),
-			book(REGION),
-		),
-		[DISTRICT]: level(
-			DISTRICT,
-			"District",
-			REGION,
-			flow(DISTRICT, {
-				workers: "assigned",
-				ownsCases: true,
-				descendantCases: { kind: "none" },
-			}),
-			book(DISTRICT),
-		),
-		[FACILITY]: level(
-			FACILITY,
-			"Facility",
-			DISTRICT,
-			flow(FACILITY, {
-				workers: "assigned",
-				ownsCases: true,
-				descendantCases: { kind: "none" },
-			}),
-			book(FACILITY),
-		),
-		[STORE]: level(
-			STORE,
-			"Store",
-			DISTRICT,
-			flow(STORE, { workers: "none", ownsCases: true }),
-			book(STORE),
-		),
-	};
-	doc.organizationLevelOrder = [REGION, DISTRICT, FACILITY, STORE].map(asUuid);
+	return editDoc(doc, (doc) => {
+		doc.organizationLevels = {
+			[REGION]: level(
+				REGION,
+				"Region",
+				undefined,
+				flow(REGION, { workers: "none", ownsCases: false }),
+				book(REGION),
+			),
+			[DISTRICT]: level(
+				DISTRICT,
+				"District",
+				REGION,
+				flow(DISTRICT, {
+					workers: "assigned",
+					ownsCases: true,
+					descendantCases: { kind: "none" },
+				}),
+				book(DISTRICT),
+			),
+			[FACILITY]: level(
+				FACILITY,
+				"Facility",
+				DISTRICT,
+				flow(FACILITY, {
+					workers: "assigned",
+					ownsCases: true,
+					descendantCases: { kind: "none" },
+				}),
+				book(FACILITY),
+			),
+			[STORE]: level(
+				STORE,
+				"Store",
+				DISTRICT,
+				flow(STORE, { workers: "none", ownsCases: true }),
+				book(STORE),
+			),
+		};
+		doc.organizationLevelOrder = [REGION, DISTRICT, FACILITY, STORE].map(
+			asUuid,
+		);
 
-	const assigned = options.assignedPlaces ?? [FACILITY_A1];
-	doc.personas = {
-		[PERSONA]: {
-			uuid: asUuid(PERSONA),
-			name: "Asha",
-			...(assigned.length === 0
-				? {}
-				: {
-						locations: {
-							primaryUuid: asUuid(assigned[0] as string),
-							...(assigned.length > 1
-								? {
-										additionalUuids: assigned.slice(1).map((id) => asUuid(id)),
-									}
-								: {}),
-						},
-					}),
-		},
-	};
-	doc.personaOrder = [asUuid(PERSONA)];
-	return doc;
+		const assigned = options.assignedPlaces ?? [FACILITY_A1];
+		doc.personas = {
+			[PERSONA]: {
+				uuid: asUuid(PERSONA),
+				name: "Asha",
+				...(assigned.length === 0
+					? {}
+					: {
+							locations: {
+								primaryUuid: asUuid(assigned[0] as string),
+								...(assigned.length > 1
+									? {
+											additionalUuids: assigned
+												.slice(1)
+												.map((id) => asUuid(id)),
+										}
+									: {}),
+							},
+						}),
+			},
+		};
+		doc.personaOrder = [asUuid(PERSONA)];
+	});
 }
 
 function persona(doc: BlueprintDoc): Persona {

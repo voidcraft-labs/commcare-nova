@@ -23,7 +23,7 @@
 import { produce } from "immer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { requiredPlanFeatures } from "@/lib/commcare/planPrivileges";
 import {
 	mutationCommitVerdict,
@@ -69,7 +69,7 @@ const noteOf = (index: number) => testUuid(`visit-note-${index}`);
 /** A stored app of `size` menus, each with one form that reads its case and
  * the case above it, and links the case it saves to a village. */
 function storedApp(size: number): BlueprintDoc {
-	const open = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "household",
@@ -106,24 +106,26 @@ function storedApp(size: number): BlueprintDoc {
 			],
 		})),
 	});
-	for (let index = 0; index < size; index++)
-		open.forms[formOf(index)].caseOperations = [
-			{
-				uuid: testUuid(`visit-save-${index}`),
-				id: "save",
-				action: "own",
-				writes: [{ property: "note", value: term(literal("visited")) }],
-				links: [
-					{
-						identifier: "referral",
-						targetType: "village",
-						relationship: "child",
-						target: { kind: "expression", expr: term(literal("village-1")) },
-						nativeIndex: "lookup",
-					},
-				],
-			},
-		];
+	const open = editDoc(built, (doc) => {
+		for (let index = 0; index < size; index++)
+			doc.forms[formOf(index)].caseOperations = [
+				{
+					uuid: testUuid(`visit-save-${index}`),
+					id: "save",
+					action: "own",
+					writes: [{ property: "note", value: term(literal("visited")) }],
+					links: [
+						{
+							identifier: "referral",
+							targetType: "village",
+							relationship: "child",
+							target: { kind: "expression", expr: term(literal("village-1")) },
+							nativeIndex: "lookup",
+						},
+					],
+				},
+			];
+	});
 	return hydratePersistedBlueprint(toPersistableDoc(open));
 }
 

@@ -8,6 +8,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -165,21 +166,23 @@ it("binds updates to the supplied selected-case identity, and writes no preload"
 });
 
 it("keeps a question-presence guard on a Save to Case create", () => {
-	const doc = caseOperationFixture("sequence");
-	const form = Object.values(doc.forms)[0];
-	const operation = form.caseOperations?.find(
-		({ action }) => action === "create",
-	);
-	const key = Object.values(doc.fields).find(({ id }) => id === "key");
-	if (!operation || !key)
-		throw new Error("The form needs a create and its optional answer.");
-	operation.writes = [
-		{
-			property: "source_id",
-			value: { kind: "term", term: { kind: "field", uuid: key.uuid } },
-			requiresPresentAnswer: true,
-		},
-	];
+	const fixture = caseOperationFixture("sequence");
+	const key = Object.values(fixture.fields).find(({ id }) => id === "key");
+	const doc = editDoc(fixture, (doc) => {
+		const form = Object.values(doc.forms)[0];
+		const operation = form.caseOperations?.find(
+			({ action }) => action === "create",
+		);
+		if (!operation || !key)
+			throw new Error("The form needs a create and its optional answer.");
+		operation.writes = [
+			{
+				property: "source_id",
+				value: { kind: "term", term: { kind: "field", uuid: key.uuid } },
+				requiresPresentAnswer: true,
+			},
+		];
+	});
 	const hq = expandDoc(doc);
 	const zip = new AdmZip(
 		compileCcz(hq, doc.appName, doc, { runtimeTarget: TEST_RUNTIME_TARGET }),
@@ -943,20 +946,22 @@ it("prints no form read of the case in a selected case's operation slot", () => 
 		],
 	});
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-	const own = Object.values(doc.forms)[0]?.caseOperations?.find(
-		(operation) => operation.action === "own",
-	);
-	const noteWrite = own?.writes?.[0];
-	if (noteWrite === undefined) throw new Error("The form saves no note.");
-	noteWrite.condition = {
-		kind: "eq",
-		left: {
-			kind: "term",
-			term: { kind: "form-case", caseType: "patient", property: "outcome" },
-		},
-		right: { kind: "term", term: { kind: "literal", value: "done" } },
-	};
-	expect(() => expandDoc(doc)).toThrow(
+	const conditioned = editDoc(doc, (doc) => {
+		const own = Object.values(doc.forms)[0]?.caseOperations?.find(
+			(operation) => operation.action === "own",
+		);
+		const noteWrite = own?.writes?.[0];
+		if (noteWrite === undefined) throw new Error("The form saves no note.");
+		noteWrite.condition = {
+			kind: "eq",
+			left: {
+				kind: "term",
+				term: { kind: "form-case", caseType: "patient", property: "outcome" },
+			},
+			right: { kind: "term", term: { kind: "literal", value: "done" } },
+		};
+	});
+	expect(() => expandDoc(conditioned)).toThrow(
 		"Selected form record is unavailable in this expression context.",
 	);
 });
@@ -993,33 +998,38 @@ it("keeps a statable close on HQ's close action", () => {
 });
 
 it("puts a repeat's single subcase block first in its item, before the item's Save to Case blocks", () => {
-	const doc = caseOperationFixture("repeat");
-	const answer = Object.values(doc.fields).find(
+	const fixture = caseOperationFixture("repeat");
+	const answer = Object.values(fixture.fields).find(
 		(field) => field.id === "answer",
 	);
-	const items = Object.values(doc.fields).find((field) => field.id === "items");
-	const form = Object.values(doc.forms)[0];
-	if (answer === undefined || items === undefined || form === undefined)
+	const items = Object.values(fixture.fields).find(
+		(field) => field.id === "items",
+	);
+	if (answer === undefined || items === undefined)
 		throw new Error("The fixture holds its repeat and its answer");
-	// A visit named by the row's answer, a child of the loaded patient: the
-	// repeat's one basic subcase.
-	form.caseOperations?.splice(1, 0, {
-		uuid: testUuid("basic-visit"),
-		id: "basic_visit",
-		action: "create",
-		caseType: "visit",
-		target: { kind: "new" },
-		name: { kind: "term", term: { kind: "field", uuid: answer.uuid } },
-		links: [
-			{
-				identifier: "parent",
-				targetType: "patient",
-				target: { kind: "session" },
-				relationship: "child",
-			},
-		],
-		forEach: { repeat: items.uuid },
-	} as CaseOperation);
+	const doc = editDoc(fixture, (doc) => {
+		// A visit named by the row's answer, a child of the loaded patient: the
+		// repeat's one basic subcase.
+		const form = Object.values(doc.forms)[0];
+		if (form === undefined) throw new Error("The fixture holds its form");
+		form.caseOperations?.splice(1, 0, {
+			uuid: testUuid("basic-visit"),
+			id: "basic_visit",
+			action: "create",
+			caseType: "visit",
+			target: { kind: "new" },
+			name: { kind: "term", term: { kind: "field", uuid: answer.uuid } },
+			links: [
+				{
+					identifier: "parent",
+					targetType: "patient",
+					target: { kind: "session" },
+					relationship: "child",
+				},
+			],
+			forEach: { repeat: items.uuid },
+		} as CaseOperation);
+	});
 	const hq = expandDoc(doc);
 	const zip = new AdmZip(
 		compileCcz(hq, doc.appName, doc, { runtimeTarget: TEST_RUNTIME_TARGET }),
@@ -1038,7 +1048,7 @@ it("puts a repeat's single subcase block first in its item, before the item's Sa
 });
 
 it("exports the one-group entry and its nonrepeated and repeated owner defaults", () => {
-	const doc = patientApp("registration", [
+	let doc = patientApp("registration", [
 		f({ kind: "text", id: "name", ...write("case_name") }),
 		f({
 			kind: "repeat",
@@ -1049,7 +1059,9 @@ it("exports the one-group entry and its nonrepeated and repeated owner defaults"
 			],
 		}),
 	]);
-	doc.appSettings.caseSharing = true;
+	doc = editDoc(doc, (doc) => {
+		doc.appSettings.caseSharing = true;
+	});
 	const hq = expandDoc(doc);
 	expect(hq.case_sharing).toBe(true);
 	const zip = new AdmZip(
@@ -1083,7 +1095,9 @@ it("exports the one-group entry and its nonrepeated and repeated owner defaults"
 				node.attribs.src === "jr://fixture/user-groups",
 		),
 	).toHaveLength(1);
-	doc.appSettings.caseSharing = false;
+	doc = editDoc(doc, (doc) => {
+		doc.appSettings.caseSharing = false;
+	});
 	const plain = expandDoc(doc);
 	const ordinary = new AdmZip(
 		compileCcz(plain, doc.appName, doc, { runtimeTarget: TEST_RUNTIME_TARGET }),

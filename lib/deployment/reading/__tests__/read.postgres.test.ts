@@ -29,6 +29,7 @@ import {
 	retainedReadingRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { decrypt } from "@/lib/commcare/encryption";
 import {
 	LOCATION_LEVELS,
@@ -358,22 +359,22 @@ function serveExport(
 function runsNowhereWhole(): BlueprintDoc {
 	const doc = PLATFORM_FEATURE_FIXTURES["case-list-here"].with();
 	const width = PLATFORM_FEATURE_FIXTURES["window-width"].with();
-	const module = doc.modules[FIXTURE_MODULE];
-	const list = module?.caseListConfig;
+	const list = doc.modules[FIXTURE_MODULE]?.caseListConfig;
 	const widthColumn = width.modules[
 		FIXTURE_MODULE
 	]?.caseListConfig?.columns.find((column) => column.header === "Width");
 	if (!list || !widthColumn)
 		throw new Error("The witness needs both case list columns.");
 	const extra = { ...widthColumn, uuid: testUuid("platform-width-column") };
-	module.caseListConfig = {
-		...list,
-		columns: [...list.columns, extra],
-		listColumnOrder: [...list.listColumnOrder, extra.uuid],
-		detailColumnOrder: [...list.detailColumnOrder, extra.uuid],
-	};
-	delete doc.appSettings.runsOnlyOn;
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.modules[FIXTURE_MODULE].caseListConfig = {
+			...list,
+			columns: [...list.columns, extra],
+			listColumnOrder: [...list.listColumnOrder, extra.uuid],
+			detailColumnOrder: [...list.detailColumnOrder, extra.uuid],
+		};
+		delete doc.appSettings.runsOnlyOn;
+	});
 }
 
 /** `doc` with the question `external` given its sibling's id, `name`. */

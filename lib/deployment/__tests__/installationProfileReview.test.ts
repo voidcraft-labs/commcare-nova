@@ -7,6 +7,7 @@ import {
 	retainedPublishRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
 import { compileCcz } from "@/lib/commcare/compiler";
@@ -269,25 +270,34 @@ it("allows only the file IDs reported for the uploaded content before recording 
 });
 
 it("pins the old visible XForm label when an old installation used fallback and the source label changes", () => {
-	const prior = localizationWireFixture("mandarin");
-	const field = Object.values(prior.fields).find((f) => f.id === "case_name");
-	const local = prior.localization;
-	if (!field || !local) throw new Error("Expected a multilingual field.");
+	const mandarin = localizationWireFixture("mandarin");
+	const field = Object.values(mandarin.fields).find(
+		(f) => f.id === "case_name",
+	);
+	if (!field || !mandarin.localization)
+		throw new Error("Expected a multilingual field.");
 	const dropped = "cmn-Hant";
 	const id = makeTranslationUnitId("field", field.uuid, "label");
-	local.translations[dropped][id].value = proseText("");
+	const prior = editDoc(mandarin, (doc) => {
+		const translation = doc.localization?.translations[dropped][id];
+		if (!translation) throw new Error("Expected a multilingual field.");
+		translation.value = proseText("");
+	});
+	const local = prior.localization;
+	if (!local) throw new Error("Expected a multilingual field.");
 	const { [dropped]: _text, ...translations } = local.translations;
 	const { [dropped]: code, ...wireCodes } = local.wireCodes;
-	const desired = structuredClone(prior);
-	const edited = desired.fields[field.uuid];
-	if (!("label" in edited)) throw new Error("Expected a labelled field.");
-	edited.label = proseText("Updated home visit");
-	desired.localization = {
-		...local,
-		translations,
-		wireCodes,
-		languageOrder: local.languageOrder.filter((tag) => tag !== dropped),
-	};
+	const desired = editDoc(prior, (desired) => {
+		const edited = desired.fields[field.uuid];
+		if (!("label" in edited)) throw new Error("Expected a labelled field.");
+		edited.label = proseText("Updated home visit");
+		desired.localization = {
+			...local,
+			translations,
+			wireCodes,
+			languageOrder: local.languageOrder.filter((tag) => tag !== dropped),
+		};
+	});
 	const intermediate = intermediateInstallationDoc(desired, prior, [code]);
 	if ("issue" in intermediate) throw new Error(intermediate.issue);
 	const xml = new AdmZip(
@@ -323,7 +333,6 @@ it("pins the old visible XForm label when an old installation used fallback and 
 });
 
 it("details each added, removed and renamed installation and the before/after languages and practice worker", () => {
-	const before = localizationWireFixture("bilingual");
 	const keep = testUuid("retained installation"),
 		remove = testUuid("removed installation"),
 		add = testUuid("new installation");
@@ -333,15 +342,18 @@ it("details each added, removed and renamed installation and the before/after la
 		languages: string[],
 		requiresPracticeWorker = false,
 	) => ({ uuid, name, languages, requiresPracticeWorker });
-	before.appSettings.installationProfiles = {
-		[keep]: profile(keep, "Old visits", ["eng", "spa"], true),
-		[remove]: profile(remove, "Training", ["eng"]),
-	};
-	const after = structuredClone(before);
-	after.appSettings.installationProfiles = {
-		[keep]: profile(keep, "New visits", ["spa", "eng"], true),
-		[add]: profile(add, "Outreach", ["spa"], true),
-	};
+	const before = editDoc(localizationWireFixture("bilingual"), (doc) => {
+		doc.appSettings.installationProfiles = {
+			[keep]: profile(keep, "Old visits", ["eng", "spa"], true),
+			[remove]: profile(remove, "Training", ["eng"]),
+		};
+	});
+	const after = editDoc(before, (doc) => {
+		doc.appSettings.installationProfiles = {
+			[keep]: profile(keep, "New visits", ["spa", "eng"], true),
+			[add]: profile(add, "Outreach", ["spa"], true),
+		};
+	});
 	const changed = targetIdentityChanges(
 		{
 			...EMPTY_TARGET_IDENTITY,

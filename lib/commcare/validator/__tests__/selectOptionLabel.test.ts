@@ -5,7 +5,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FieldSpec, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -79,30 +84,32 @@ function labelFindings(doc: BlueprintDoc) {
 	);
 }
 
-/** Give the blank option a Spanish label beside its blank English one. */
-function translateBlankOption(doc: BlueprintDoc, text: string): void {
+/** `doc` with the blank option given a Spanish label beside its blank English one. */
+function translateBlankOption(doc: BlueprintDoc, text: string): BlueprintDoc {
 	const unit = collectTranslationUnits(doc).find(
 		(candidate) =>
 			candidate.id === makeTranslationUnitId("field", FIELD, "option", BLANK),
 	);
 	if (unit === undefined) throw new Error("No unit for the blank option");
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: {
-				[unit.id]: {
-					value: proseText(text),
-					sourceFingerprint: unit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: {
+				spa: {
+					[unit.id]: {
+						value: proseText(text),
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
 				},
 			},
-		},
-	};
+		};
+	});
 }
 
 describe("SELECT_OPTION_LABEL_EMPTY", () => {
@@ -127,14 +134,12 @@ describe("SELECT_OPTION_LABEL_EMPTY", () => {
 	});
 
 	it("refuses a choice whose every translation is blank too", () => {
-		const doc = survey(select({}));
-		translateBlankOption(doc, "");
+		const doc = translateBlankOption(survey(select({})), "");
 		expect(labelFindings(doc)).toHaveLength(1);
 	});
 
 	it("admits a choice labelled in one language only", () => {
-		const doc = survey(select({}));
-		translateBlankOption(doc, "Sur");
+		const doc = translateBlankOption(survey(select({})), "Sur");
 		expect(labelFindings(doc)).toEqual([]);
 		expectAdmittedDoc(doc);
 	});

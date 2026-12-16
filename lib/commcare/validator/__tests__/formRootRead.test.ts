@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -47,58 +48,58 @@ const formCarriers = [
 ] satisfies readonly ExpressionSlotRef[];
 
 function carrierFixture(slot: ExpressionSlotRef) {
-	const doc = formFixture();
 	const literal: Expression = {
 		kind: "term",
 		term: { kind: "literal", value: 1 },
 	};
-	if (slot.slot === "repeat_count" || slot.slot === "ids_query") {
-		const repeat = doc.fields[ids.repeat];
-		if (repeat.kind !== "repeat")
-			throw new Error("The repeat fixture is missing.");
-		doc.fields[ids.repeat] =
-			slot.slot === "repeat_count"
-				? { ...repeat, repeat_mode: "count_bound", repeat_count: literal }
-				: {
-						...repeat,
-						repeat_mode: "query_bound",
-						data_source: { ids_query: literal },
-					};
-	} else if (slot.uuid === activityUuid) {
-		const learn = slot.slot === "assessment_user_score";
-		doc.connectRoles = [learn ? "learn" : "deliver"];
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
-		doc.fields[activityUuid] = {
-			kind: "connect_activity",
-			uuid: activityUuid,
-			id: learn ? "quiz" : "visit",
-			activity: learn
-				? { kind: "assessment", score: literal }
-				: {
-						kind: "delivery",
-						name: "Visit",
-						entityId: literal,
-						entityName: literal,
-						workAreaId: literal,
+	return editDoc(formFixture(), (doc) => {
+		if (slot.slot === "repeat_count" || slot.slot === "ids_query") {
+			const repeat = doc.fields[ids.repeat];
+			if (repeat.kind !== "repeat")
+				throw new Error("The repeat fixture is missing.");
+			doc.fields[ids.repeat] =
+				slot.slot === "repeat_count"
+					? { ...repeat, repeat_mode: "count_bound", repeat_count: literal }
+					: {
+							...repeat,
+							repeat_mode: "query_bound",
+							data_source: { ids_query: literal },
+						};
+		} else if (slot.uuid === activityUuid) {
+			const learn = slot.slot === "assessment_user_score";
+			doc.connectRoles = [learn ? "learn" : "deliver"];
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+			doc.fields[activityUuid] = {
+				kind: "connect_activity",
+				uuid: activityUuid,
+				id: learn ? "quiz" : "visit",
+				activity: learn
+					? { kind: "assessment", score: literal }
+					: {
+							kind: "delivery",
+							name: "Visit",
+							entityId: literal,
+							entityName: literal,
+							workAreaId: literal,
+						},
+			};
+			doc.fieldOrder[ids.form].push(activityUuid);
+			doc.fieldParent[activityUuid] = ids.form;
+		} else if (slot.slot === "form_link_datum_xpath") {
+			const link = doc.forms[ids.form].formLinks?.[0];
+			if (link === undefined)
+				throw new Error("The form link fixture is missing.");
+			link.datums = [
+				{
+					name: selectedCase,
+					xpath: {
+						kind: "term",
+						term: { kind: "session-datum", datum: selectedCase },
 					},
-		};
-		doc.fieldOrder[ids.form].push(activityUuid);
-		doc.fieldParent[activityUuid] = ids.form;
-	} else if (slot.slot === "form_link_datum_xpath") {
-		const link = doc.forms[ids.form].formLinks?.[0];
-		if (link === undefined)
-			throw new Error("The form link fixture is missing.");
-		link.datums = [
-			{
-				name: selectedCase,
-				xpath: {
-					kind: "term",
-					term: { kind: "session-datum", datum: selectedCase },
 				},
-			},
-		];
-	}
-	return doc;
+			];
+		}
+	});
 }
 
 describe("binding the primary root at each expression carrier", () => {

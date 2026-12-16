@@ -2,6 +2,7 @@ import { DOMParser } from "@xmldom/xmldom";
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { caseListModuleMutations } from "@/lib/doc/scaffolds";
@@ -184,10 +185,11 @@ describe("a form listed in a second menu", () => {
 		}
 	});
 	it("leaves a menu that lists no visible form out of the suite and the running screens, as HQ's build does", () => {
-		const doc = twoMenus();
-		const route = doc.modules[ROUTE].formsFromMenu;
-		if (!route) throw new Error("Missing the listed-forms source.");
-		route.excludedFormUuids = [REGISTER, VISIT];
+		const doc = editDoc(twoMenus(), (doc) => {
+			const route = doc.modules[ROUTE].formsFromMenu;
+			if (!route) throw new Error("Missing the listed-forms source.");
+			route.excludedFormUuids = [REGISTER, VISIT];
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const ctx = formLinkProjectionContext(doc);
 		const zip = new AdmZip(
@@ -254,14 +256,15 @@ describe("a form listed in a second menu", () => {
 				listedForm: { sourceUuid: SOURCE, formUuid: REGISTER, included: true },
 			},
 		]);
-		const doc = structuredClone(moved);
 		const child = sharedChildUuid(ROUTE, neighborhood.moduleUuid);
-		doc.forms[REGISTER].formLinks = [
-			{
-				uuid: testUuid("open-clinic-neighborhood"),
-				target: { type: "form", moduleUuid: child, formUuid: VISIT },
-			},
-		];
+		const doc = editDoc(moved, (doc) => {
+			doc.forms[REGISTER].formLinks = [
+				{
+					uuid: testUuid("open-clinic-neighborhood"),
+					target: { type: "form", moduleUuid: child, formUuid: VISIT },
+				},
+			];
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const ctx = formLinkProjectionContext(doc);
 		const route = `m${moduleIndexOf(ctx, ROUTE)}`;
@@ -416,31 +419,36 @@ describe("a form listed in a second menu", () => {
 			kind: "module",
 			moduleUuid: ROUTE,
 		});
-		delete doc.modules[ROUTE].entryPoint;
-		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const unlinked = editDoc(doc, (doc) => {
+			delete doc.modules[ROUTE].entryPoint;
+		});
+		expect(runValidation(unlinked, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		expect(
-			entryPointInventory(doc).some(
+			entryPointInventory(unlinked).some(
 				(row) => row.entryPoint.id === "clinic-visit",
 			),
 		).toBe(true);
-		const hq = expandDoc(doc);
+		const hq = expandDoc(unlinked);
 		const zip = new AdmZip(
-			compileCcz(hq, doc.appName, doc, { runtimeTarget: TEST_RUNTIME_TARGET }),
+			compileCcz(hq, unlinked.appName, unlinked, {
+				runtimeTarget: TEST_RUNTIME_TARGET,
+			}),
 		);
 		expect(zip.readAsText("suite.xml")).not.toContain('id="clinic-visit"');
 	});
 
 	it("keeps explicit and current form routes across a worker’s after-submit frame, publish and read-back", async () => {
-		const doc = twoMenus();
-		doc.forms[VISIT].formLinks = [
-			{ uuid: testUuid("visit-again"), target: { type: "this-form" } },
-		];
-		doc.forms[REGISTER].formLinks = [
-			{
-				uuid: testUuid("open-clinic"),
-				target: { type: "form", moduleUuid: ROUTE, formUuid: VISIT },
-			},
-		];
+		const doc = editDoc(twoMenus(), (doc) => {
+			doc.forms[VISIT].formLinks = [
+				{ uuid: testUuid("visit-again"), target: { type: "this-form" } },
+			];
+			doc.forms[REGISTER].formLinks = [
+				{
+					uuid: testUuid("open-clinic"),
+					target: { type: "form", moduleUuid: ROUTE, formUuid: VISIT },
+				},
+			];
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const ctx = formLinkProjectionContext(doc);
 		for (const [source, form, route, command] of [
@@ -548,8 +556,9 @@ describe("a form listed in a second menu", () => {
 
 describe("a badge on a form listed in a second menu", () => {
 	it("names one badge text, the source menu's, on each menu's command for the form", () => {
-		const doc = twoMenus();
-		doc.forms[VISIT].badge = { kind: "text", text: "Due" };
+		const doc = editDoc(twoMenus(), (doc) => {
+			doc.forms[VISIT].badge = { kind: "text", text: "Due" };
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const ctx = formLinkProjectionContext(doc);
 		const source = moduleIndexOf(ctx, SOURCE);

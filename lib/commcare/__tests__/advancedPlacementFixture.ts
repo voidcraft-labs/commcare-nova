@@ -10,7 +10,12 @@
  * memoization of the planners never sees a document change.
  */
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -112,7 +117,7 @@ export function advancedFixture(
 		type: "followup" as const,
 		fields: [f({ kind: "text", id: "remark" })],
 	});
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "household",
@@ -173,22 +178,24 @@ export function advancedFixture(
 	});
 	const moduleUuid =
 		menu === "households" ? HOUSEHOLDS : menu === "members" ? MEMBERS : VISITS;
-	if (options.heldKind !== false)
-		doc.modules[moduleUuid] = {
-			...doc.modules[moduleUuid],
-			heldKind: "advanced",
+	const doc = editDoc(built, (doc) => {
+		if (options.heldKind !== false)
+			doc.modules[moduleUuid] = {
+				...doc.modules[moduleUuid],
+				heldKind: "advanced",
+			};
+		if (options.nested === true)
+			doc.modules[MEMBERS] = {
+				...doc.modules[MEMBERS],
+				parentModuleUuid: HOUSEHOLDS,
+			};
+		doc.forms[UNDER_TEST] = {
+			...doc.forms[UNDER_TEST],
+			...(options.form ?? {}),
+			caseOperations: options.operations?.() ?? [],
 		};
-	if (options.nested === true)
-		doc.modules[MEMBERS] = {
-			...doc.modules[MEMBERS],
-			parentModuleUuid: HOUSEHOLDS,
-		};
-	doc.forms[UNDER_TEST] = {
-		...doc.forms[UNDER_TEST],
-		...(options.form ?? {}),
-		caseOperations: options.operations?.() ?? [],
-	};
-	options.configure?.(doc);
+		options.configure?.(doc);
+	});
 	return { doc, formUuid: UNDER_TEST, moduleUuid };
 }
 

@@ -16,7 +16,12 @@ import { findAll, getAttributeValue, getChildren } from "domutils";
 import * as fc from "fast-check";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	assertGenerated,
 	manifestFor,
@@ -180,11 +185,12 @@ function answers(doc: BlueprintDoc) {
 /** The document with every menu of a case type holding its case list
  *  entry, where the gate admits that; else the document as drawn. */
 function withEntries(doc: BlueprintDoc): BlueprintDoc {
-	const next = structuredClone(doc);
-	for (const mod of Object.values(next.modules))
-		if (mod.caseType !== undefined && mod.caseListMenuItem === undefined)
-			mod.caseListMenuItem = {};
-	rebuildFieldParent(next);
+	const next = editDoc(doc, (next) => {
+		for (const mod of Object.values(next.modules))
+			if (mod.caseType !== undefined && mod.caseListMenuItem === undefined)
+				mod.caseListMenuItem = {};
+		rebuildFieldParent(next);
+	});
 	return runValidation(next, LOOKUP_CONTEXT_UNAVAILABLE).length === 0
 		? next
 		: doc;
@@ -226,7 +232,7 @@ function households(peopleAbove: boolean, extras = false): BlueprintDoc {
 		type: "followup" as const,
 		fields: [f({ kind: "text", id: "note" })],
 	});
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Listing",
 		caseTypes: [
 			{ name: "household", properties: [] },
@@ -270,10 +276,12 @@ function households(peopleAbove: boolean, extras = false): BlueprintDoc {
 				: []),
 		],
 	});
-	doc.modules[PEOPLE].parentModuleUuid = HOUSEHOLDS;
-	if (peopleAbove) doc.modules[PEOPLE].formsInMenuAbove = true;
-	if (extras) doc.modules[EXTRAS].parentModuleUuid = HOUSEHOLDS;
-	rebuildFieldParent(doc);
+	const doc = editDoc(built, (doc) => {
+		doc.modules[PEOPLE].parentModuleUuid = HOUSEHOLDS;
+		if (peopleAbove) doc.modules[PEOPLE].formsInMenuAbove = true;
+		if (extras) doc.modules[EXTRAS].parentModuleUuid = HOUSEHOLDS;
+		rebuildFieldParent(doc);
+	});
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	return doc;
 }

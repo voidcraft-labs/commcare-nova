@@ -319,6 +319,14 @@ would distinguish the intended behavior from a plausible wrong implementation.
 For example, submission authority tests give the client and committed form
 conflicting destinations, then verify which one production code honors.
 
+A test document is the kind of document production holds. `buildDoc`
+(`lib/__tests__/docHelpers.ts`) returns one frozen all the way down, so what is
+derived from it is remembered as production remembers it, and a write to it
+throws. State a variant with `editDoc`, which returns a new frozen document.
+A test whose subject is a document that can still be written makes one on
+purpose and says so. A copy of a fixture made only to write to it hands
+production a kind of document it never holds.
+
 ## Own asynchronous work
 
 Every operation started by a test must finish or be cancelled and joined before

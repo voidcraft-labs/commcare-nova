@@ -4,6 +4,7 @@ import {
 	addFixtureField,
 	buildDoc,
 	caseListConfig,
+	editDoc,
 } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { planFormCaseWire } from "@/lib/commcare/casePlacementPlan";
@@ -76,7 +77,7 @@ function episodeDoc(
 	const repeated = scenario === "repeat" || scenario === "interleaved";
 	const withVisit = scenario === "closed-visit" || scenario === "extension";
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
 		caseTypes: [
 			{ name: "household", properties: [] },
@@ -154,131 +155,138 @@ function episodeDoc(
 			},
 		],
 	};
-	const source = doc.forms[SOURCE].caseOperations;
-	if (!source) throw new Error("Expected a household follow-up.");
-	if (withVisit) {
-		// Both this visit and the following episode need fresh placement.
-		source.push({
-			...child,
-			uuid: VISIT,
-			id: "visit",
-			caseType: "visit",
-			...(scenario === "closed-visit" && { closeAfter: true as const }),
-			links: [
-				{
-					identifier: "parent",
-					relationship: scenario === "extension" ? "extension" : "child",
-					targetType: "household",
-					target: { kind: "session" },
+	return editDoc(built, (doc) => {
+		const source = doc.forms[SOURCE].caseOperations;
+		if (!source) throw new Error("Expected a household follow-up.");
+		if (withVisit) {
+			// Both this visit and the following episode need fresh placement.
+			source.push({
+				...child,
+				uuid: VISIT,
+				id: "visit",
+				caseType: "visit",
+				...(scenario === "closed-visit" && { closeAfter: true as const }),
+				links: [
+					{
+						identifier: "parent",
+						relationship: scenario === "extension" ? "extension" : "child",
+						targetType: "household",
+						target: { kind: "session" },
+					},
+				],
+			});
+		} else {
+			child.placement = {
+				kind: "basic",
+				slot: "subcase",
+				index: scenario === 1 || repeated ? 1 : 0,
+			};
+		}
+		if (scenario === "block")
+			source.push({
+				uuid: testUuid("another-household"),
+				id: "another_household",
+				action: "create",
+				caseType: "household",
+				target: { kind: "new" },
+				name: term(formField(NAME)),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "another_household"],
 				},
-			],
-		});
-	} else {
-		child.placement = {
-			kind: "basic",
-			slot: "subcase",
-			index: scenario === 1 || repeated ? 1 : 0,
-		};
-	}
-	if (scenario === "block")
-		source.push({
-			uuid: testUuid("another-household"),
-			id: "another_household",
-			action: "create",
-			caseType: "household",
-			target: { kind: "new" },
-			name: term(formField(NAME)),
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "another_household"],
-			},
-		});
-	if (scenario === 1)
-		source.push({
-			...child,
-			uuid: testUuid("first-episode"),
-			id: "first_episode",
-			placement: { kind: "basic", slot: "subcase", index: 0 },
-		});
-	source.push(
-		copyId ? { ...child, condition: { kind: "match-none" as const } } : child,
-		{
-			uuid: REVIEW,
-			id: "review",
-			action: "create",
-			caseType: "episode",
-			target: copyId ? { kind: "new", expr: allocated } : { kind: "new" },
-			name: term(formField(NAME)),
-			...(!conversionId && { retype: "reviewed" }),
-			placement: { kind: "save-to-case", path: ["nova_operations", "review"] },
-		},
-	);
-	if (scenario === "interleaved")
-		source.push({
-			...child,
-			uuid: SECOND,
-			id: "second_episode",
-			placement: { kind: "basic", slot: "subcase", index: 2 },
-		});
-	if (repeated) {
-		const repeat = testUuid("past-episodes");
-		const name = testUuid("past-episode-name");
-		addFixtureField(doc, SOURCE, {
-			uuid: repeat,
-			id: "past_episodes",
-			kind: "repeat",
-			repeat_mode: "user_controlled",
-			label: proseText("Past episodes"),
-		});
-		addFixtureField(doc, repeat, {
-			uuid: name,
-			id: "past_name",
-			kind: "text",
-			label: proseText("Past episode name"),
-		});
-		// The root child holds index 1. This row takes index 0 even though
-		// the repeat's operations follow the root operations in the form.
-		source.push({
-			...child,
-			uuid: testUuid("past-episode"),
-			id: "past_episode",
-			forEach: { repeat },
-			name: term(formField(name)),
-			placement: { kind: "basic", slot: "subcase-row" },
-		});
-	}
-	if (conversionId)
-		source.push({
-			action: "update",
-			uuid: testUuid("retype-episode"),
-			id: "convert",
-			caseType: "episode",
-			target: { kind: "expression", expr: conversionId },
-			retype: "reviewed",
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "convert"],
-				keepTargetId: true,
-			},
-		});
-	// A populated update and an unguarded lookup leave the incoming type alone.
-	doc.forms[FOLLOWUP].caseOperations = [
-		{
-			uuid: testUuid("refer-episode"),
-			id: "episode",
-			action: "own",
-			writes: [{ property: "note", value: term(formField(NOTE)) }],
-			links: [
-				{
-					...referral,
-					target: { kind: "expression", expr: term(formField(REFERRAL)) },
-					nativeIndex: "lookup",
+			});
+		if (scenario === 1)
+			source.push({
+				...child,
+				uuid: testUuid("first-episode"),
+				id: "first_episode",
+				placement: { kind: "basic", slot: "subcase", index: 0 },
+			});
+		source.push(
+			copyId ? { ...child, condition: { kind: "match-none" as const } } : child,
+			{
+				uuid: REVIEW,
+				id: "review",
+				action: "create",
+				caseType: "episode",
+				target: copyId ? { kind: "new", expr: allocated } : { kind: "new" },
+				name: term(formField(NAME)),
+				...(!conversionId && { retype: "reviewed" }),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "review"],
 				},
-			],
-			placement: { kind: "save-to-case", path: ["nova_operations", "episode"] },
-		},
-	];
-	return doc;
+			},
+		);
+		if (scenario === "interleaved")
+			source.push({
+				...child,
+				uuid: SECOND,
+				id: "second_episode",
+				placement: { kind: "basic", slot: "subcase", index: 2 },
+			});
+		if (repeated) {
+			const repeat = testUuid("past-episodes");
+			const name = testUuid("past-episode-name");
+			addFixtureField(doc, SOURCE, {
+				uuid: repeat,
+				id: "past_episodes",
+				kind: "repeat",
+				repeat_mode: "user_controlled",
+				label: proseText("Past episodes"),
+			});
+			addFixtureField(doc, repeat, {
+				uuid: name,
+				id: "past_name",
+				kind: "text",
+				label: proseText("Past episode name"),
+			});
+			// The root child holds index 1. This row takes index 0 even though
+			// the repeat's operations follow the root operations in the form.
+			source.push({
+				...child,
+				uuid: testUuid("past-episode"),
+				id: "past_episode",
+				forEach: { repeat },
+				name: term(formField(name)),
+				placement: { kind: "basic", slot: "subcase-row" },
+			});
+		}
+		if (conversionId)
+			source.push({
+				action: "update",
+				uuid: testUuid("retype-episode"),
+				id: "convert",
+				caseType: "episode",
+				target: { kind: "expression", expr: conversionId },
+				retype: "reviewed",
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "convert"],
+					keepTargetId: true,
+				},
+			});
+		// A populated update and an unguarded lookup leave the incoming type alone.
+		doc.forms[FOLLOWUP].caseOperations = [
+			{
+				uuid: testUuid("refer-episode"),
+				id: "episode",
+				action: "own",
+				writes: [{ property: "note", value: term(formField(NOTE)) }],
+				links: [
+					{
+						...referral,
+						target: { kind: "expression", expr: term(formField(REFERRAL)) },
+						nativeIndex: "lookup",
+					},
+				],
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "episode"],
+				},
+			},
+		];
+	});
 }
 
 function projectedDatums(doc: ReturnType<typeof episodeDoc>) {
@@ -302,8 +310,9 @@ function linkedEpisodes(
 	conversionId?: Expression,
 	...fields: Field[]
 ) {
-	const doc = episodeDoc(slot, conversionId);
-	for (const field of fields) addFixtureField(doc, SOURCE, field);
+	const doc = editDoc(episodeDoc(slot, conversionId), (doc) => {
+		for (const field of fields) addFixtureField(doc, SOURCE, field);
+	});
 	expectFirstEpisode(doc);
 	return doc;
 }
@@ -410,31 +419,33 @@ it.each([
 	const suffix = testUuid("episode-suffix");
 	const outer = testUuid("episode-details");
 	const inner = testUuid("episode-codes");
-	const doc = episodeDoc(0, concat(allocated, term(formField(suffix))));
 	const optional = container !== "required group";
 	const show = eq(formField(NAME), literal("other"));
 	const mayHaveNoRow = container === "possibly empty repeat";
-	addFixtureField(doc, SOURCE, {
-		uuid: outer,
-		id: "details",
-		label: proseText("Details"),
-		...(optional && !mayHaveNoRow && { relevant: show }),
-		...(container === "conditional repeat" || mayHaveNoRow
-			? {
-					kind: "repeat" as const,
-					repeat_mode: "count_bound" as const,
-					repeat_count: mayHaveNoRow
-						? ifExpr(show, term(literal(1)), term(literal(0)))
-						: term(literal(1)),
-				}
-			: { kind: "group" as const }),
-	});
-	addFixtureField(doc, outer, { uuid: inner, id: "codes", kind: "group" });
-	addFixtureField(doc, inner, {
-		uuid: suffix,
-		id: "suffix",
-		kind: "hidden",
-		calculate: term(literal("-other")),
+	const built = episodeDoc(0, concat(allocated, term(formField(suffix))));
+	const doc = editDoc(built, (doc) => {
+		addFixtureField(doc, SOURCE, {
+			uuid: outer,
+			id: "details",
+			label: proseText("Details"),
+			...(optional && !mayHaveNoRow && { relevant: show }),
+			...(container === "conditional repeat" || mayHaveNoRow
+				? {
+						kind: "repeat" as const,
+						repeat_mode: "count_bound" as const,
+						repeat_count: mayHaveNoRow
+							? ifExpr(show, term(literal(1)), term(literal(0)))
+							: term(literal(1)),
+					}
+				: { kind: "group" as const }),
+		});
+		addFixtureField(doc, outer, { uuid: inner, id: "codes", kind: "group" });
+		addFixtureField(doc, inner, {
+			uuid: suffix,
+			id: "suffix",
+			kind: "hidden",
+			calculate: term(literal("-other")),
+		});
 	});
 	expectFirstEpisode(doc);
 	// The suffix is blank when Details is skipped. Only then can the
@@ -499,25 +510,26 @@ it("ignores an overwritten starting ID and an ID used only in a test", () => {
 });
 
 it("keeps the starting ID that a root create captures before the Hidden Value recalculates", () => {
-	const doc = episodeDoc(0);
-	addFixtureField(doc, SOURCE, {
-		...copiedId,
-		default_value: allocated,
-		calculate: term(formField(NAME)),
+	const doc = editDoc(episodeDoc(0), (doc) => {
+		addFixtureField(doc, SOURCE, {
+			...copiedId,
+			default_value: allocated,
+			calculate: term(formField(NAME)),
+		});
+		const form = doc.forms[SOURCE];
+		const create = form.caseOperations?.find((op) => op.uuid === REVIEW);
+		if (create?.target?.kind !== "new") throw new Error("Expected Review.");
+		create.target.expr = term(formField(COPIED));
+		// Core runs the Hidden Value's starting answer before Review captures
+		// the ID. The worker then enters the name and the calculation changes.
+		form.caseChangeGroups = [
+			{
+				group: "nova_operations",
+				defaultPosition: "first",
+				beforeDataField: "end",
+			},
+		];
 	});
-	const form = doc.forms[SOURCE];
-	const create = form.caseOperations?.find((op) => op.uuid === REVIEW);
-	if (create?.target?.kind !== "new") throw new Error("Expected Review.");
-	create.target.expr = term(formField(COPIED));
-	// Core runs the Hidden Value's starting answer before Review captures
-	// the ID. The worker then enters the name and the calculation changes.
-	form.caseChangeGroups = [
-		{
-			group: "nova_operations",
-			defaultPosition: "first",
-			beforeDataField: "end",
-		},
-	];
 	expectFirstEpisode(doc);
 	expect(appCaseRelationCatalog(doc).edges("reviewed", "referral")).toEqual([
 		referral,
@@ -534,15 +546,17 @@ function chooseTwoEpisodes(
 	doc: ReturnType<typeof episodeDoc>,
 	firstTag: string,
 ) {
-	doc.forms[FOLLOWUP].caseSelections = [firstTag, "current"].map(
-		(tag, index) => ({
-			uuid: testUuid(`episode-choice-${index}`),
-			name: index === 0 ? "Earlier episode" : "Current episode",
-			tag,
-			caseType: "episode",
-			source: { kind: "choose", module: EPISODES },
-		}),
-	);
+	return editDoc(doc, (doc) => {
+		doc.forms[FOLLOWUP].caseSelections = [firstTag, "current"].map(
+			(tag, index) => ({
+				uuid: testUuid(`episode-choice-${index}`),
+				name: index === 0 ? "Earlier episode" : "Current episode",
+				tag,
+				caseType: "episode",
+				source: { kind: "choose", module: EPISODES },
+			}),
+		);
+	});
 }
 
 // HQ removes the first generated ID only when the first choice has that
@@ -553,8 +567,7 @@ it.each([
 ])(
 	"carries episode $current into the second choice when the first tag is $firstTag",
 	async ({ firstTag, current, reviewed }) => {
-		const doc = episodeDoc(1);
-		chooseTwoEpisodes(doc, firstTag);
+		const doc = chooseTwoEpisodes(episodeDoc(1), firstTag);
 		expect(projectedDatums(doc)).toEqual([
 			{
 				type: "datum",
@@ -586,8 +599,7 @@ it.each([
 ] as const)(
 	"carries the same root episode into both choices with a preceding $before",
 	async ({ before, firstTag, slot }) => {
-		const doc = episodeDoc(before);
-		chooseTwoEpisodes(doc, firstTag);
+		const doc = chooseTwoEpisodes(episodeDoc(before), firstTag);
 		expect(projectedDatums(doc)).toEqual([
 			{
 				type: "datum",
@@ -645,8 +657,7 @@ describe("episode link placement", () => {
 	}
 
 	it("skips the retyped block between two Basic children after a repeat", () => {
-		const doc = episodeDoc("interleaved");
-		chooseTwoEpisodes(doc, "new_episode_1");
+		const doc = chooseTwoEpisodes(episodeDoc("interleaved"), "new_episode_1");
 		expect(projectedDatums(doc)).toEqual([
 			datum("new_episode_1", "episode_1"),
 			datum("current", "episode_2"),
@@ -659,8 +670,7 @@ describe("episode link placement", () => {
 	});
 
 	it("reuses the first Basic child after a visit created and closed in a block", () => {
-		const doc = episodeDoc("closed-visit");
-		chooseTwoEpisodes(doc, "new_episode_1");
+		const doc = chooseTwoEpisodes(episodeDoc("closed-visit"), "new_episode_1");
 		expect(projectedDatums(doc)).toEqual([
 			datum("new_episode_1", "episode_0"),
 			datum("current", "episode_0"),
@@ -676,14 +686,15 @@ describe("episode link placement", () => {
 	});
 
 	it("reuses the second Advanced open when a visit extension is carried first", () => {
-		const doc = episodeDoc("extension");
-		chooseTwoEpisodes(doc, "new_episode_0");
-		doc.forms[FOLLOWUP].caseSelections?.unshift({
-			uuid: testUuid("visit-choice"),
-			name: "Visit",
-			tag: "visit",
-			caseType: "visit",
-			source: { kind: "choose", module: VISITS },
+		const chosen = chooseTwoEpisodes(episodeDoc("extension"), "new_episode_0");
+		const doc = editDoc(chosen, (doc) => {
+			doc.forms[FOLLOWUP].caseSelections?.unshift({
+				uuid: testUuid("visit-choice"),
+				name: "Visit",
+				tag: "visit",
+				caseType: "visit",
+				source: { kind: "choose", module: VISITS },
+			});
 		});
 		expect(projectedDatums(doc)).toEqual([
 			datum("visit", "visit_0"),
@@ -698,18 +709,20 @@ describe("episode link placement", () => {
 	});
 
 	it("opens an episode extension when the first choice consumes the ordinary child", () => {
-		const doc = episodeDoc("extension");
-		const source = doc.forms[SOURCE].caseOperations;
+		const extended = episodeDoc("extension");
+		const source = extended.forms[SOURCE].caseOperations;
 		const child = source?.find((operation) => operation.uuid === CHILD);
 		const extension = source?.find((operation) => operation.uuid === VISIT);
 		if (!source || child?.action !== "create" || extension?.action !== "create")
 			throw new Error("Expected the child and its sibling extension.");
-		doc.forms[SOURCE].caseOperations = [
-			...source.filter((operation) => operation.action !== "create"),
-			child,
-			{ ...extension, caseType: "episode" },
-		];
-		chooseTwoEpisodes(doc, "new_episode_0");
+		const reordered = editDoc(extended, (doc) => {
+			doc.forms[SOURCE].caseOperations = [
+				...source.filter((operation) => operation.action !== "create"),
+				child,
+				{ ...extension, caseType: "episode" },
+			];
+		});
+		const doc = chooseTwoEpisodes(reordered, "new_episode_0");
 		expect(projectedDatums(doc)).toEqual([
 			datum("new_episode_0", "episode_0"),
 			datum("current", "episode_1"),

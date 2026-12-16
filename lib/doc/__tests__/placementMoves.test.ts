@@ -30,7 +30,6 @@ import { concat, eq, literal, term } from "@/lib/domain/expression/builders";
 import {
 	DISCHARGE,
 	FOLLOWUP,
-	holdPlanned,
 	holds,
 	isCreate,
 	isOwn,
@@ -42,15 +41,16 @@ import {
 	refusalCodes,
 	U,
 	verdict,
+	withPlannedHolds,
 	withSecondKid,
 } from "./placementMoveFixture";
 
 /** The fixture with every placement the planner gives held, as a publish
  *  records them. */
 function published(): BlueprintDoc {
-	const doc = withSecondKid(moveFixture());
+	let doc = withSecondKid(moveFixture());
 	for (const form of [REGISTRATION, FOLLOWUP, DISCHARGE])
-		holdPlanned(doc, form);
+		doc = withPlannedHolds(doc, form);
 	return doc;
 }
 

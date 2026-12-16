@@ -1,5 +1,10 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import { simpleSearchInputDef } from "@/lib/domain/modules";
 import type { OrganizationLevel } from "@/lib/domain/organization";
@@ -216,11 +221,11 @@ export function instanceReadsDoc(
 			},
 		],
 	});
-	if (options.organization === true) {
+	if (options.organization !== true) return doc;
+	return editDoc(doc, (doc) => {
 		doc.organizationLevels = { [reads.region]: regionLevel() };
 		doc.organizationLevelOrder = [reads.region];
-	}
-	return doc;
+	});
 }
 
 /** A Hidden Value's calculate. */
@@ -251,24 +256,30 @@ export function readsContext(
 export function searchResults(...where: Expression[]): Expression {
 	return { kind: "cases", source: "search-results", where };
 }
-/** Set a Hidden Value's calculate. */
-export function setCalculate(
+/** `doc` with a Hidden Value calculated by `expression`; `doc` itself is
+ *  unchanged. */
+export function withCalculate(
 	doc: BlueprintDoc,
 	uuid: (typeof reads)["found"],
 	expression: Expression,
-): void {
-	const field = doc.fields[uuid];
-	if (field?.kind !== "hidden")
-		throw new Error("The fixture's Hidden Value is missing.");
-	field.calculate = expression;
+): BlueprintDoc {
+	return editDoc(doc, (doc) => {
+		const field = doc.fields[uuid];
+		if (field?.kind !== "hidden")
+			throw new Error("The fixture's Hidden Value is missing.");
+		field.calculate = expression;
+	});
 }
-/** Set the after-submit destination's condition; with no otherwise, the
- * app home follows when it is false. */
-export function setLinkCondition(
+/** `doc` with the after-submit destination's condition `expression`; with
+ *  no otherwise, the app home follows when it is false. `doc` itself is
+ *  unchanged. */
+export function withLinkCondition(
 	doc: BlueprintDoc,
 	expression: Expression,
-): void {
-	const link = doc.forms[reads.checkIn].formLinks?.[0];
-	if (link === undefined) throw new Error("The link fixture is missing.");
-	link.condition = expression;
+): BlueprintDoc {
+	return editDoc(doc, (doc) => {
+		const link = doc.forms[reads.checkIn].formLinks?.[0];
+		if (link === undefined) throw new Error("The link fixture is missing.");
+		link.condition = expression;
+	});
 }

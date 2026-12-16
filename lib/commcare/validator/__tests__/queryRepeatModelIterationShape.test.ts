@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -155,10 +155,11 @@ describe("QUERY_REPEAT_MODEL_ITERATION_SHAPE", () => {
 					children: [{ kind: "text", id: "place" }],
 				},
 			]);
-			doc.fields[first].submissionPlacement = { parent: group };
-			if (!sameAnswer)
-				doc.fields[later].submissionPlacement = { parent: group };
-			return doc;
+			return editDoc(doc, (doc) => {
+				doc.fields[first].submissionPlacement = { parent: group };
+				if (!sameAnswer)
+					doc.fields[later].submissionPlacement = { parent: group };
+			});
 		};
 
 		it.each([false, true])(

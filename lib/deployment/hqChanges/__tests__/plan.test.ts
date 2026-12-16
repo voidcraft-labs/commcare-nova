@@ -27,6 +27,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -1290,7 +1291,7 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 it("brings in and replaces a direct datetime external ID save from HQ", async () => {
 	const seen = id("external-id-date-and-time");
 	const reference = id("external-id-text");
-	const ref = buildDoc({
+	const built = buildDoc({
 		appId: APP_ID,
 		caseTypes: [
 			{
@@ -1320,14 +1321,16 @@ it("brings in and replaces a direct datetime external ID save from HQ", async ()
 			},
 		],
 	});
-	ref.appSettings.runsOnlyOn = "android";
 	const ordinary: CaseOperation = {
 		uuid: id("external-id-own"),
 		id: "patient",
 		action: "own",
 		writes: [{ property: "external_id", value: term(formField(reference)) }],
 	};
-	ref.forms[id(VISIT)].caseOperations = [ordinary];
+	const ref = editDoc(built, (ref) => {
+		ref.appSettings.runsOnlyOn = "android";
+		ref.forms[id(VISIT)].caseOperations = [ordinary];
+	});
 	function externalIdPath(body: Record<string, unknown>) {
 		const menus = body.modules as {
 			forms: {

@@ -5,6 +5,7 @@ import {
 	addFixtureField,
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
@@ -102,11 +103,10 @@ function directCollectionLinkDoc(
 		],
 	});
 	expectAdmittedDoc({ ...doc });
-	doc.forms[SOURCE_FORM].caseOperations = [
-		...ownArms(doc.forms[SOURCE_FORM]),
-		...caseOperations,
-	];
-	return doc;
+	const own = ownArms(doc.forms[SOURCE_FORM]);
+	return editDoc(doc, (doc) => {
+		doc.forms[SOURCE_FORM].caseOperations = [...own, ...caseOperations];
+	});
 }
 
 function retypeSelected(condition?: CaseOperation["condition"]): CaseOperation {
@@ -274,14 +274,17 @@ function linkExpressionDoc(options: {
 		],
 	});
 	const childUuid = child.moduleOrder[0];
-	doc.moduleOrder.push(childUuid);
-	doc.modules[childUuid] = child.modules[childUuid];
-	doc.formOrder[childUuid] = [];
-	const baseline = structuredClone(doc);
-	delete baseline.forms[SOURCE_FORM].formLinks;
-	baseline.forms[SOURCE_FORM].postSubmit = "app_home";
+	const linked = editDoc(doc, (doc) => {
+		doc.moduleOrder.push(childUuid);
+		doc.modules[childUuid] = child.modules[childUuid];
+		doc.formOrder[childUuid] = [];
+	});
+	const baseline = editDoc(linked, (doc) => {
+		delete doc.forms[SOURCE_FORM].formLinks;
+		doc.forms[SOURCE_FORM].postSubmit = "app_home";
+	});
 	expectAdmittedDoc(baseline);
-	return doc;
+	return linked;
 }
 
 describe("multi-select absolute validation", () => {
@@ -368,9 +371,10 @@ describe("multi-select absolute validation", () => {
 				},
 			],
 		});
-		const scalar = structuredClone(doc);
-		delete scalar.modules[scalar.moduleOrder[0]].caseListConfig?.selection;
-		delete scalar.modules[scalar.moduleOrder[0]].caseListConfig?.tile;
+		const scalar = editDoc(doc, (doc) => {
+			delete doc.modules[doc.moduleOrder[0]].caseListConfig?.selection;
+			delete doc.modules[doc.moduleOrder[0]].caseListConfig?.tile;
+		});
 		expectAdmittedDoc(scalar);
 
 		expect(codes(doc)).toEqual(
@@ -379,7 +383,7 @@ describe("multi-select absolute validation", () => {
 	});
 
 	it("lets a form-less case-list parent hand the complete set to a compatible child", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [{ name: "patient", properties: [] }],
 			modules: [
 				{
@@ -403,13 +407,17 @@ describe("multi-select absolute validation", () => {
 				},
 			],
 		});
-		const [parentUuid, childUuid] = doc.moduleOrder;
-		doc.modules[childUuid].parentModuleUuid = parentUuid;
+		const [parentUuid, childUuid] = built.moduleOrder;
+		const doc = editDoc(built, (doc) => {
+			doc.modules[childUuid].parentModuleUuid = parentUuid;
+		});
 
 		expectAdmittedDoc({ ...doc });
 
-		doc.modules[childUuid].caseListConfig = multipleConfig(4);
-		expect(codes(doc)).toContain("MULTI_SELECT_NO_BATCH_CONSUMER");
+		const fewer = editDoc(doc, (doc) => {
+			doc.modules[childUuid].caseListConfig = multipleConfig(4);
+		});
+		expect(codes(fewer)).toContain("MULTI_SELECT_NO_BATCH_CONSUMER");
 	});
 
 	it("allows primary writes while rejecting shared selected-case expressions", () => {
@@ -449,14 +457,17 @@ describe("multi-select absolute validation", () => {
 		// Case name exists implicitly; shared expressions still cannot choose
 		// one record from a multi-selection.
 		expect(codes(doc)).toEqual(["MULTI_SELECT_SHARED_CASE_EXPRESSION"]);
-		const field = Object.values(doc.fields)[0];
-		if (field.kind !== "text") throw new Error("Fixture requires a text field");
-		delete field.default_value;
-		expectAdmittedDoc({ ...doc });
+		const plain = editDoc(doc, (doc) => {
+			const field = Object.values(doc.fields)[0];
+			if (field.kind !== "text")
+				throw new Error("Fixture requires a text field");
+			delete field.default_value;
+		});
+		expectAdmittedDoc({ ...plain });
 	});
 
 	it("rejects authored-key creates, session links, and scope-order reversals", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{
 					name: "patient",
@@ -479,45 +490,47 @@ describe("multi-select absolute validation", () => {
 				},
 			],
 		});
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
-		expectAdmittedDoc({ ...doc });
-		doc.forms[formUuid].caseOperations = [
-			...ownArms(doc.forms[formUuid]),
-			{
-				uuid: SESSION_UPDATE,
-				id: "update_selected",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-			},
-			{
-				uuid: CREATE,
-				id: "create_visit",
-				action: "create",
-				caseType: "visit",
-				target: { kind: "new", idFrom: KEY },
-				name: term(literal("Visit")),
-			},
-			{
-				uuid: SESSION_RESTORE,
-				id: "update_found",
-				action: "update",
-				caseType: "visit",
-				target: {
-					kind: "expression",
-					expr: term(literal("found-visit")),
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
+		expectAdmittedDoc({ ...built });
+		const doc = editDoc(built, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				...ownArms(doc.forms[formUuid]),
+				{
+					uuid: SESSION_UPDATE,
+					id: "update_selected",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
 				},
-				links: [
-					{
-						identifier: "parent",
-						targetType: "patient",
-						target: { kind: "session" },
-						relationship: "child",
+				{
+					uuid: CREATE,
+					id: "create_visit",
+					action: "create",
+					caseType: "visit",
+					target: { kind: "new", idFrom: KEY },
+					name: term(literal("Visit")),
+				},
+				{
+					uuid: SESSION_RESTORE,
+					id: "update_found",
+					action: "update",
+					caseType: "visit",
+					target: {
+						kind: "expression",
+						expr: term(literal("found-visit")),
 					},
-				],
-			},
-		] satisfies CaseOperation[];
+					links: [
+						{
+							identifier: "parent",
+							targetType: "patient",
+							target: { kind: "session" },
+							relationship: "child",
+						},
+					],
+				},
+			] satisfies CaseOperation[];
+		});
 
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(findings.map((finding) => finding.code)).toEqual(
@@ -586,50 +599,54 @@ describe("multi-select absolute validation", () => {
 			],
 		});
 		expect(codes(doc)).toEqual(["FORM_LINK_SELECTION_CARDINALITY"]);
-		doc.modules[TARGET_MODULE].caseListConfig = multipleConfig(10);
-		expectAdmittedDoc({ ...doc });
+		const matched = editDoc(doc, (doc) => {
+			doc.modules[TARGET_MODULE].caseListConfig = multipleConfig(10);
+		});
+		expectAdmittedDoc({ ...matched });
 	});
 
 	it("carries the full set of offered types to the next form", () => {
-		const doc = directCollectionLinkDoc();
-		for (const module of [SOURCE_MODULE, TARGET_MODULE]) {
-			const list = doc.modules[module].caseListConfig;
-			if (!list) throw new Error("Expected a case list.");
-			list.additionalCaseTypes = ["visit"];
-		}
+		const doc = editDoc(directCollectionLinkDoc(), (doc) => {
+			for (const module of [SOURCE_MODULE, TARGET_MODULE]) {
+				const list = doc.modules[module].caseListConfig;
+				if (!list) throw new Error("Expected a case list.");
+				list.additionalCaseTypes = ["visit"];
+			}
+		});
 		expectAdmittedDoc(doc);
 	});
 
 	it.each([false, true])(
 		"carries records into a menu listing shared forms (%s)",
 		(ownList) => {
-			const doc = directCollectionLinkDoc();
 			const listing = testUuid("linked-form-listing");
-			for (const module of [SOURCE_MODULE, TARGET_MODULE]) {
-				const list = doc.modules[module].caseListConfig;
-				if (!list) throw new Error("Expected a case list.");
-				list.additionalCaseTypes = ["visit"];
-			}
-			doc.modules[listing] = {
-				uuid: listing,
-				id: "visit_route",
-				name: "Visit route",
-				formsFromMenu: { menuUuid: TARGET_MODULE },
-				...(ownList && {
-					caseListConfig: caseListConfig([
-						{ field: "case_name", header: "Visit" },
-					]),
-				}),
-			};
-			doc.moduleOrder.push(listing);
-			doc.formOrder[listing] = [];
-			const link = doc.forms[SOURCE_FORM].formLinks?.[0];
-			if (!link) throw new Error("Expected the collection link.");
-			link.target = {
-				type: "form",
-				moduleUuid: listing,
-				formUuid: TARGET_FORM,
-			};
+			const doc = editDoc(directCollectionLinkDoc(), (doc) => {
+				for (const module of [SOURCE_MODULE, TARGET_MODULE]) {
+					const list = doc.modules[module].caseListConfig;
+					if (!list) throw new Error("Expected a case list.");
+					list.additionalCaseTypes = ["visit"];
+				}
+				doc.modules[listing] = {
+					uuid: listing,
+					id: "visit_route",
+					name: "Visit route",
+					formsFromMenu: { menuUuid: TARGET_MODULE },
+					...(ownList && {
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Visit" },
+						]),
+					}),
+				};
+				doc.moduleOrder.push(listing);
+				doc.formOrder[listing] = [];
+				const link = doc.forms[SOURCE_FORM].formLinks?.[0];
+				if (!link) throw new Error("Expected the collection link.");
+				link.target = {
+					type: "form",
+					moduleUuid: listing,
+					formUuid: TARGET_FORM,
+				};
+			});
 			if (ownList) expectAdmittedDoc(doc);
 			else expect(codes(doc)).toEqual(["MISSING_CASE_LIST_COLUMNS"]);
 			const datum = entrySessionDatums(
@@ -648,12 +665,16 @@ describe("multi-select absolute validation", () => {
 	);
 
 	it("allows a selected case to change to an additional type the next form opens", () => {
-		const doc = directCollectionLinkDoc([
-			retypeSelected(eq(formField(KEY), literal("change"))),
-		]);
-		const list = doc.modules[TARGET_MODULE].caseListConfig;
-		if (!list) throw new Error("Expected a case list.");
-		list.additionalCaseTypes = ["visit"];
+		const doc = editDoc(
+			directCollectionLinkDoc([
+				retypeSelected(eq(formField(KEY), literal("change"))),
+			]),
+			(doc) => {
+				const list = doc.modules[TARGET_MODULE].caseListConfig;
+				if (!list) throw new Error("Expected a case list.");
+				list.additionalCaseTypes = ["visit"];
+			},
+		);
 		expectAdmittedDoc(doc);
 	});
 
@@ -691,19 +712,20 @@ describe("multi-select absolute validation", () => {
 				noRetypeKeyGuard: true,
 			},
 		};
-		const doc = directCollectionLinkDoc();
-		addFixtureField(doc, SOURCE_FORM, {
-			kind: "repeat",
-			repeat_mode: "user_controlled",
-			uuid: repeat,
-			id: "rounds",
-			label: proseText("Rounds"),
-		});
-		addFixtureField(doc, repeat, {
-			kind: "case_change",
-			uuid: testUuid("retained-retype-position"),
-			id: operation.id,
-			operationUuid: operation.uuid,
+		const doc = editDoc(directCollectionLinkDoc(), (doc) => {
+			addFixtureField(doc, SOURCE_FORM, {
+				kind: "repeat",
+				repeat_mode: "user_controlled",
+				uuid: repeat,
+				id: "rounds",
+				label: proseText("Rounds"),
+			});
+			addFixtureField(doc, repeat, {
+				kind: "case_change",
+				uuid: testUuid("retained-retype-position"),
+				id: operation.id,
+				operationUuid: operation.uuid,
+			});
 		});
 		expect(
 			[...possibleFinalSessionCaseTypes(doc, SOURCE_FORM, [operation])].sort(),
@@ -918,9 +940,12 @@ describe("multi-select absolute validation", () => {
 		// be carried into the visit form, which opens one visit.
 		expect(codes(doc)).not.toContain("MULTI_SELECT_SESSION_OPERATION_LINK");
 		expect(codes(doc)).toContain("FORM_LINK_SELECTION_CARDINALITY");
-		delete doc.forms[SOURCE_FORM].formLinks;
-		doc.forms[SOURCE_FORM].postSubmit = "app_home";
-		expectAdmittedDoc(doc);
+		expectAdmittedDoc(
+			editDoc(doc, (doc) => {
+				delete doc.forms[SOURCE_FORM].formLinks;
+				doc.forms[SOURCE_FORM].postSubmit = "app_home";
+			}),
+		);
 	});
 
 	it.each([
@@ -990,10 +1015,12 @@ describe("multi-select absolute validation", () => {
 			condition: neq(sessionContext("userid"), literal("")),
 		});
 
-		const link = doc.forms[SOURCE_FORM].formLinks?.[0];
-		if (link === undefined) throw new Error("Fixture requires a form link");
-		link.target = { type: "module", moduleUuid: TARGET_MODULE };
-		expectAdmittedDoc({ ...doc });
+		const toModule = editDoc(doc, (doc) => {
+			const link = doc.forms[SOURCE_FORM].formLinks?.[0];
+			if (link === undefined) throw new Error("Fixture requires a form link");
+			link.target = { type: "module", moduleUuid: TARGET_MODULE };
+		});
+		expectAdmittedDoc({ ...toModule });
 	});
 
 	it("preserves ordinary one-case links between different case types", () => {
@@ -1126,13 +1153,15 @@ describe("a translation that shows values of its own in a form over a set of cas
 });
 
 it("refuses Search on clear on a list that chooses every match automatically", () => {
-	const doc = directCollectionLinkDoc();
-	const mod = doc.modules[SOURCE_MODULE];
-	mod.caseListConfig = {
-		...multipleConfig(),
-		selection: { kind: "multiple", maximum: 10, autoSelect: true },
-	};
+	const doc = editDoc(directCollectionLinkDoc(), (doc) => {
+		doc.modules[SOURCE_MODULE].caseListConfig = {
+			...multipleConfig(),
+			selection: { kind: "multiple", maximum: 10, autoSelect: true },
+		};
+	});
 	expect(codes(doc)).not.toContain("MULTI_SELECT_SEARCH_ON_CLEAR");
-	mod.caseSearchConfig = { searchOnClear: true };
-	expect(codes(doc)).toContain("MULTI_SELECT_SEARCH_ON_CLEAR");
+	const searched = editDoc(doc, (doc) => {
+		doc.modules[SOURCE_MODULE].caseSearchConfig = { searchOnClear: true };
+	});
+	expect(codes(searched)).toContain("MULTI_SELECT_SEARCH_ON_CLEAR");
 });

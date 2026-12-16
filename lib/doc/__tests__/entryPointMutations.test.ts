@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	ENDPOINT_FORM,
 	endpointWireFixture,
@@ -214,17 +214,19 @@ describe("owned entry-point mutations", () => {
 
 describe("a form's chosen creation IDs, as an editor read them", () => {
 	it("holds a brought-in list in HQ's typed order and repeats as the choice an editor read, and its edit writes frame order", () => {
-		const doc = endpointWireFixture("registration-supplied");
+		const fixture = endpointWireFixture("registration-supplied");
 		const target = {
 			kind: "form" as const,
-			moduleUuid: doc.moduleOrder[0],
+			moduleUuid: fixture.moduleOrder[0],
 			formUuid: ENDPOINT_FORM,
 		};
-		const own = doc.forms[ENDPOINT_FORM].entryCaseCreations?.[0];
+		const own = fixture.forms[ENDPOINT_FORM].entryCaseCreations?.[0];
 		if (own === undefined) throw new Error("Missing supplied creation");
 		// HQ saves `function_datum_endpoints` as typed (`views/forms.py`
 		// splits the comma list), so a repeat comes in as stored.
-		doc.forms[ENDPOINT_FORM].entryCaseCreations = [own, own];
+		const doc = editDoc(fixture, (doc) => {
+			doc.forms[ENDPOINT_FORM].entryCaseCreations = [own, own];
+		});
 		assertAdmittedDoc(doc);
 		const projection = entryPointRequirements(doc, target);
 		if (!projection.available) throw new Error(projection.message);

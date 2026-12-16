@@ -6,7 +6,7 @@
  */
 import * as fc from "fast-check";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { type BlueprintDoc, plainColumn } from "@/lib/domain";
 import { eq, literal, prop } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
@@ -67,7 +67,7 @@ export function endpoint(spec: Endpoint): BlueprintDoc {
 		(index) => (spec.forms & (1 << index)) !== 0,
 	);
 	if (spec.reverse) formIndices.reverse();
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: "independent-diff",
 		appName: `App ${spec.text}`,
 		caseTypes: [{ name: "patient", properties: [] }],
@@ -222,11 +222,12 @@ export function endpoint(spec: Endpoint): BlueprintDoc {
 			};
 		}),
 	});
-	if (spec.media) doc.logo = testMediaAssetId("independent-logo");
-	if (spec.keysReversed) {
-		const entries = Object.entries(doc.fields).reverse();
-		for (const [uuid] of entries) delete doc.fields[asUuid(uuid)];
-		for (const [uuid, field] of entries) doc.fields[asUuid(uuid)] = field;
-	}
-	return doc;
+	const entries = Object.entries(built.fields).reverse();
+	return editDoc(built, (doc) => {
+		if (spec.media) doc.logo = testMediaAssetId("independent-logo");
+		if (spec.keysReversed) {
+			for (const [uuid] of entries) delete doc.fields[asUuid(uuid)];
+			for (const [uuid, field] of entries) doc.fields[asUuid(uuid)] = field;
+		}
+	});
 }

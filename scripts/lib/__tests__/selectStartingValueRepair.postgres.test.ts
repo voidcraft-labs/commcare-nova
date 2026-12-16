@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { loadApp } from "@/lib/db/apps";
 import { createLookupTable } from "@/lib/lookup/service";
@@ -147,39 +147,43 @@ it("finds lookup-derived starting values and refuses missing definitions", async
 			columns: [{ wireName: "status", label: "Status", dataType: "text" }],
 		},
 	);
-	const doc = buildDoc({
-		modules: [
-			{
-				name: "Survey",
-				forms: [
-					{
-						name: "Survey",
-						type: "survey",
-						fields: [
-							f({
-								uuid: FIELD,
-								id: "stage",
-								kind: "single_select",
-								options: [
-									{ value: "yes", label: "Yes" },
-									{ value: "no", label: "No" },
-								],
-							}),
-						],
-					},
-				],
-			},
-		],
-	});
-	const field = doc.fields[FIELD];
-	if (field.kind !== "single_select")
-		throw new Error("Expected choice question");
-	field.default_value = {
-		kind: "table-lookup",
-		tableId: table.id,
-		resultColumnId: table.columns[0].id,
-		where: { kind: "match-all" },
-	};
+	const doc = editDoc(
+		buildDoc({
+			modules: [
+				{
+					name: "Survey",
+					forms: [
+						{
+							name: "Survey",
+							type: "survey",
+							fields: [
+								f({
+									uuid: FIELD,
+									id: "stage",
+									kind: "single_select",
+									options: [
+										{ value: "yes", label: "Yes" },
+										{ value: "no", label: "No" },
+									],
+								}),
+							],
+						},
+					],
+				},
+			],
+		}),
+		(doc) => {
+			const field = doc.fields[FIELD];
+			if (field.kind !== "single_select")
+				throw new Error("Expected choice question");
+			field.default_value = {
+				kind: "table-lookup",
+				tableId: table.id,
+				resultColumnId: table.columns[0].id,
+				where: { kind: "match-all" },
+			};
+		},
+	);
 	const appId = await h.seedAppWithBlueprint(doc, { projectId });
 	expect((await inspectSelectStartingValues(appId)).findings).toEqual([
 		expect.objectContaining({ code: "SELECT_DEFAULT_VALUES_UNBOUNDED" }),

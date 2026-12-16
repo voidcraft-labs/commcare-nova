@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { proseText } from "@/lib/domain";
 import { caseListRawText } from "@/lib/preview/columnDisplay";
 import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
@@ -72,7 +72,7 @@ describe("an uploaded image's path", () => {
 			testMediaAssetId("lowercase"),
 		];
 		const paths = ["jr://file/images/Sign.png", "jr://file/images/sign.png"];
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Visits",
@@ -93,19 +93,21 @@ describe("an uploaded image's path", () => {
 				},
 			],
 		});
-		doc.appSettings.retainedMediaPlacements = Object.values(doc.fields).map(
-			(field, index) => ({
-				asset: assets[index],
-				sourcePath: paths[index],
-				site: {
-					kind: "question",
-					owner: field.uuid,
-					role: "image",
-					slot: "label",
-					language: "en",
-				},
-			}),
-		);
+		const doc = editDoc(built, (doc) => {
+			doc.appSettings.retainedMediaPlacements = Object.values(doc.fields).map(
+				(field, index) => ({
+					asset: assets[index],
+					sourcePath: paths[index],
+					site: {
+						kind: "question",
+						owner: field.uuid,
+						role: "image",
+						slot: "label",
+						language: "en",
+					},
+				}),
+			);
+		});
 		const one = {
 			kind: "image",
 			status: "ready",

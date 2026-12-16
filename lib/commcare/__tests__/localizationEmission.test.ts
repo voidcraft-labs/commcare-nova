@@ -6,7 +6,7 @@ import { findAll, textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { orderedFormUuids } from "@/lib/doc/fieldWalk";
 import {
 	makeTranslationUnitId,
@@ -300,22 +300,24 @@ describe("the form's name in its own XForm", () => {
 	});
 
 	it("falls back to the source text where the default language has no name", () => {
-		const doc = localizationWireFixture("bilingual");
-		const formUuid = doc.formOrder[doc.moduleOrder[0]]?.[0];
+		const bilingual = localizationWireFixture("bilingual");
+		const formUuid = bilingual.formOrder[bilingual.moduleOrder[0]]?.[0];
 		if (formUuid === undefined) throw new Error("Missing form");
-		const localization = doc.localization;
+		const localization = bilingual.localization;
 		if (localization === undefined) throw new Error("Missing localization");
 		const formName = makeTranslationUnitId("form", formUuid, "name");
-		doc.localization = {
-			...localization,
-			translations: {
-				spa: Object.fromEntries(
-					Object.entries(localization.translations.spa ?? {}).filter(
-						([unitId]) => unitId !== formName,
+		const doc = editDoc(bilingual, (doc) => {
+			doc.localization = {
+				...localization,
+				translations: {
+					spa: Object.fromEntries(
+						Object.entries(localization.translations.spa ?? {}).filter(
+							([unitId]) => unitId !== formName,
+						),
 					),
-				),
-			},
-		};
+				},
+			};
+		});
 		const hq = expandDoc(doc);
 		expect(formWireName(doc, formUuid)).toBe(doc.forms[formUuid].name);
 		expect(titleAndName(formSource(hq))).toEqual({
@@ -476,7 +478,7 @@ describe("a translation blank beside text in another language", () => {
 	});
 
 	it("writes no hint and no item for a hint blank in every language", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Blank hints",
 			modules: [
 				{
@@ -493,13 +495,15 @@ describe("a translation blank beside text in another language", () => {
 				},
 			],
 		});
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "spa",
-			languageOrder: ["spa", "eng"],
-			wireCodes: { spa: "es", eng: "en" },
-			translations: {},
-		};
+		const doc = editDoc(built, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "spa",
+				languageOrder: ["spa", "eng"],
+				wireCodes: { spa: "es", eng: "en" },
+				translations: {},
+			};
+		});
 		const xml = formSource(expandDoc(doc));
 		const [input] = elements(xml, "input");
 		expect(input.children.filter(isTag).map((e) => e.name)).toEqual(["label"]);

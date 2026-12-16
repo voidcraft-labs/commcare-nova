@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { eq, literal, term } from "../expression/builders";
 import type { ExpressionSlotRef } from "../expression/types";
 import {
@@ -16,7 +16,7 @@ const LINK = testUuid("slot-link");
 const OPERATION = testUuid("slot-operation");
 
 function fixture() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				uuid: MODULE,
@@ -40,44 +40,48 @@ function fixture() {
 			},
 		],
 	});
-	doc.forms[FORM].formLinks = [
-		{
-			uuid: LINK,
-			target: { type: "form", moduleUuid: MODULE, formUuid: FORM },
-			datums: [
-				{
-					name: { kind: "selected-case", module: MODULE },
-					xpath: term(literal("case-id")),
-				},
-			],
-		},
-	];
-	doc.forms[FORM].caseOperations = [
-		{
-			uuid: OPERATION,
-			id: "save",
-			action: "update",
-			caseType: "record",
-			target: { kind: "session" },
-			writes: [
-				{ property: "first", value: term(literal("first-value")) },
-				{ property: "second", value: term(literal("second-value")) },
-			],
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[FORM].formLinks = [
+			{
+				uuid: LINK,
+				target: { type: "form", moduleUuid: MODULE, formUuid: FORM },
+				datums: [
+					{
+						name: { kind: "selected-case", module: MODULE },
+						xpath: term(literal("case-id")),
+					},
+				],
+			},
+		];
+		doc.forms[FORM].caseOperations = [
+			{
+				uuid: OPERATION,
+				id: "save",
+				action: "update",
+				caseType: "record",
+				target: { kind: "session" },
+				writes: [
+					{ property: "first", value: term(literal("first-value")) },
+					{ property: "second", value: term(literal("second-value")) },
+				],
+			},
+		];
+	});
 	return doc;
 }
 
 describe("expression slot addresses", () => {
 	it("reads a form's badge calculation by form identity without a selection or datum", () => {
-		const doc = fixture();
+		let doc = fixture();
 		const ref: ExpressionSlotRef = {
 			entity: "form",
 			uuid: FORM,
 			slot: "form_badge",
 		};
 		const expression = term(literal(3));
-		doc.forms[FORM].badge = { kind: "calculation", expression };
+		doc = editDoc(doc, (doc) => {
+			doc.forms[FORM].badge = { kind: "calculation", expression };
+		});
 		expect(
 			expressionSlotValues(doc, { entity: "form", uuid: FORM }),
 		).toContainEqual({
@@ -86,12 +90,14 @@ describe("expression slot addresses", () => {
 			path: ["badge", "expression"],
 		});
 		expect(expressionSlotValue(doc, ref)).toEqual(expression);
-		doc.forms[FORM].badge = { kind: "text", text: "Ready" };
+		doc = editDoc(doc, (doc) => {
+			doc.forms[FORM].badge = { kind: "text", text: "Ready" };
+		});
 		expect(expressionSlotValue(doc, ref)).toBeUndefined();
 	});
 
 	it("names nested members by identity and reads the same value after reordering", () => {
-		const doc = fixture();
+		let doc = fixture();
 		const first: ExpressionSlotRef = {
 			entity: "form",
 			uuid: FORM,
@@ -117,7 +123,9 @@ describe("expression slot addresses", () => {
 				(value) => expressionSlotKey(value.ref) === expressionSlotKey(ref),
 			)?.path;
 		expect(pathOf(second)).toEqual(["caseOperations", 0, "writes", 1, "value"]);
-		doc.forms[FORM].caseOperations?.[0].writes?.reverse();
+		doc = editDoc(doc, (doc) => {
+			doc.forms[FORM].caseOperations?.[0].writes?.reverse();
+		});
 		expect(pathOf(second)).toEqual(["caseOperations", 0, "writes", 0, "value"]);
 		expect(expressionSlotValue(doc, first)).toEqual(
 			term(literal("first-value")),

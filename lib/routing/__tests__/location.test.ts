@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	isValidLocation,
 	parsePathToLocation,
@@ -17,7 +17,7 @@ const op = testUuid("operation");
 const link = testUuid("link");
 const gone = testUuid("gone");
 function fixture() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				uuid: mod,
@@ -41,19 +41,20 @@ function fixture() {
 			},
 		],
 	});
-	doc.forms[form].caseOperations = [
-		{
-			uuid: op,
-			id: "finish",
-			action: "close",
-			caseType: "visit",
-			target: { kind: "session" },
-		},
-	];
-	doc.forms[form].formLinks = [
-		{ uuid: link, target: { type: "module", moduleUuid: mod } },
-	];
-	return doc;
+	return editDoc(built, (doc) => {
+		doc.forms[form].caseOperations = [
+			{
+				uuid: op,
+				id: "finish",
+				action: "close",
+				caseType: "visit",
+				target: { kind: "session" },
+			},
+		];
+		doc.forms[form].formLinks = [
+			{ uuid: link, target: { type: "module", moduleUuid: mod } },
+		];
+	});
 }
 const routes: { location: Location; path: string[] }[] = [
 	{ location: { kind: "home" }, path: [] },
@@ -177,7 +178,7 @@ describe("Builder location contract", () => {
 	});
 
 	it("rejects unknown and orphaned owners, including a broken field ancestry", () => {
-		const doc = fixture();
+		let doc = fixture();
 		for (const path of [
 			["bogus"],
 			[gone],
@@ -205,8 +206,10 @@ describe("Builder location contract", () => {
 				kind: "home",
 			});
 		}
-		doc.fieldOrder[group] = [group, field];
-		delete doc.fieldOrder[form];
+		doc = editDoc(doc, (doc) => {
+			doc.fieldOrder[group] = [group, field];
+			delete doc.fieldOrder[form];
+		});
 		expect(parsePathToLocation([field], doc)).toEqual({ kind: "home" });
 	});
 
@@ -216,7 +219,7 @@ describe("Builder location contract", () => {
 	] as const)(
 		"drops stale $kind selection while retaining its screen",
 		({ kind, token, selected }) => {
-			const doc = fixture();
+			let doc = fixture();
 			const list: Location = { kind, moduleUuid: mod, formUuid: form };
 			const stale = { ...list, [selected]: gone };
 			// Parsing admits a shaped identity; recovery checks that form's members.
@@ -226,29 +229,37 @@ describe("Builder location contract", () => {
 			expect(parsePathToLocation([form, token, "not-a-uuid"], doc)).toEqual(
 				list,
 			);
-			delete doc.forms[form].caseOperations;
-			delete doc.forms[form].formLinks;
+			doc = editDoc(doc, (doc) => {
+				delete doc.forms[form].caseOperations;
+				delete doc.forms[form].formLinks;
+			});
 			expect(parsePathToLocation([form, token], doc)).toEqual(list);
 			expect(recoverLocation(stale, doc)).toEqual(list);
-			delete doc.forms[form];
+			doc = editDoc(doc, (doc) => {
+				delete doc.forms[form];
+			});
 			expect(isValidLocation(stale, doc)).toBe(false);
 			expect(recoverLocation(stale, doc)).toEqual({
 				kind: "module",
 				moduleUuid: mod,
 			});
-			delete doc.modules[mod];
+			doc = editDoc(doc, (doc) => {
+				delete doc.modules[mod];
+			});
 			expect(recoverLocation(stale, doc)).toEqual({ kind: "home" });
 		},
 	);
 
 	it("keeps an otherwise link selected and drops it once the Otherwise is no link", () => {
-		const doc = fixture();
+		let doc = fixture();
 		const otherwiseUuid = testUuid("otherwise-link");
-		doc.forms[form].otherwise = {
-			kind: "link",
-			uuid: otherwiseUuid,
-			target: { type: "this-form" },
-		};
+		doc = editDoc(doc, (doc) => {
+			doc.forms[form].otherwise = {
+				kind: "link",
+				uuid: otherwiseUuid,
+				target: { type: "this-form" },
+			};
+		});
 		const list: Location = {
 			kind: "form-links",
 			moduleUuid: mod,
@@ -256,7 +267,12 @@ describe("Builder location contract", () => {
 		};
 		const selected: Location = { ...list, linkUuid: otherwiseUuid };
 		expect(recoverLocation(selected, doc)).toBe(selected);
-		doc.forms[form].otherwise = { kind: "destination", destination: "module" };
+		doc = editDoc(doc, (doc) => {
+			doc.forms[form].otherwise = {
+				kind: "destination",
+				destination: "module",
+			};
+		});
 		expect(recoverLocation(selected, doc)).toEqual(list);
 	});
 

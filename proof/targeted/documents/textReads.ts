@@ -27,7 +27,7 @@
  * answers.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	makeTranslationUnitId,
@@ -77,7 +77,7 @@ export function textReads() {
 		id: string,
 		calculate: Parameters<typeof f>[0]["calculate"],
 	) => f({ kind: "hidden", uuid: uuid(id), id, calculate });
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Paint orders",
 		modules: [
@@ -126,31 +126,29 @@ export function textReads() {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fr" },
-		translations: {
-			fra: entriesFor(
-				doc,
-				new Map([
-					[
-						makeTranslationUnitId("field", color, "label"),
-						proseText("Couleur"),
-					],
-					[
-						makeTranslationUnitId("field", color, "option", red),
-						proseText("Rouge"),
-					],
-					[
-						makeTranslationUnitId("field", color, "option", blue),
-						proseText("Bleu"),
-					],
-				]),
-			),
-		},
-	};
+	const fra = entriesFor(
+		built,
+		new Map([
+			[makeTranslationUnitId("field", color, "label"), proseText("Couleur")],
+			[
+				makeTranslationUnitId("field", color, "option", red),
+				proseText("Rouge"),
+			],
+			[
+				makeTranslationUnitId("field", color, "option", blue),
+				proseText("Bleu"),
+			],
+		]),
+	);
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: { fra },
+		};
+	});
 	const intent: Expectation[] = (["local", "A"] as const).flatMap(
 		(exportName) =>
 			(

@@ -1,7 +1,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	f,
+	resolveCaseListConfig,
+} from "@/lib/__tests__/docHelpers";
 import { columnSnapshotMutations } from "@/lib/doc/caseListColumnMutations";
 import { caseSearchConfigPatchMutations } from "@/lib/doc/caseSearchConfigPatchMutations";
 import { applyMutations } from "@/lib/doc/mutations";
@@ -103,7 +108,7 @@ function spanishValue(unit: TranslationUnit) {
 }
 
 function fixture(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: "localized-builder",
 		appName: "Clinic",
 		caseTypes: [
@@ -203,28 +208,29 @@ function fixture(): BlueprintDoc {
 			},
 		],
 	});
-	const units = collectTranslationUnits(doc);
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: Object.fromEntries(
-				units.map((unit) => [
-					unit.id,
-					{
-						value: spanishValue(unit),
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human" as const,
-						review: "reviewed" as const,
-						translatedFrom: "eng",
-					},
-				]),
-			),
-		},
-	};
-	return doc;
+	const units = collectTranslationUnits(built);
+	return editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: {
+				spa: Object.fromEntries(
+					units.map((unit) => [
+						unit.id,
+						{
+							value: spanishValue(unit),
+							sourceFingerprint: unit.sourceFingerprint,
+							origin: "human" as const,
+							review: "reviewed" as const,
+							translatedFrom: "eng",
+						},
+					]),
+				),
+			},
+		};
+	});
 }
 
 function project(doc: BlueprintDoc, mutations: Mutation[]): Mutation[] {
@@ -259,10 +265,11 @@ describe("projectBuilderLanguageMutations", () => {
 	});
 
 	it("honors a clear after creating a previously missing target in the same batch", () => {
-		const doc = fixture();
 		const id = makeTranslationUnitId("module", MODULE, "search-subtitle");
-		if (!doc.localization) throw new Error("Missing localization");
-		delete doc.localization.translations.spa[id];
+		const doc = editDoc(fixture(), (doc) => {
+			if (!doc.localization) throw new Error("Missing localization");
+			delete doc.localization.translations.spa[id];
+		});
 		const next = apply(
 			doc,
 			project(doc, [
@@ -767,42 +774,45 @@ describe("projectBuilderLanguageMutations", () => {
 	});
 
 	it("keeps a deliberate omission of a source reference in a target label", () => {
-		const doc = fixture();
-		const protectedField = doc.fields[FIELD];
-		if (!("label" in protectedField)) {
-			throw new Error("Expected a visible field.");
-		}
-		protectedField.label = {
-			parts: [
-				{ kind: "text", text: "Status for " },
-				{ kind: "case-ref", caseType: "patient", property: "case_name" },
-			],
-		};
-		const unit = collectTranslationUnits(doc).find(
+		const relabeled = editDoc(fixture(), (doc) => {
+			const protectedField = doc.fields[FIELD];
+			if (!("label" in protectedField)) {
+				throw new Error("Expected a visible field.");
+			}
+			protectedField.label = {
+				parts: [
+					{ kind: "text", text: "Status for " },
+					{ kind: "case-ref", caseType: "patient", property: "case_name" },
+				],
+			};
+		});
+		const unit = collectTranslationUnits(relabeled).find(
 			(candidate) =>
 				candidate.id === makeTranslationUnitId("field", FIELD, "label"),
 		);
 		if (unit === undefined) throw new Error("Expected the protected unit.");
-		const localization = structuredClone(doc.localization);
+		const localization = relabeled.localization;
 		if (localization === undefined) {
 			throw new Error("Expected persisted localization.");
 		}
-		doc.localization = {
-			...localization,
-			translations: {
-				...localization.translations,
-				spa: {
-					...localization.translations.spa,
-					[unit.id]: {
-						value: unit.source,
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
+		const doc = editDoc(relabeled, (doc) => {
+			doc.localization = {
+				...localization,
+				translations: {
+					...localization.translations,
+					spa: {
+						...localization.translations.spa,
+						[unit.id]: {
+							value: unit.source,
+							sourceFingerprint: unit.sourceFingerprint,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+						},
 					},
 				},
-			},
-		};
+			};
+		});
 
 		expect(
 			projectBuilderLanguageMutations(doc, "spa", [
@@ -822,11 +832,6 @@ describe("projectBuilderLanguageMutations", () => {
 	});
 
 	it("retains a target formula independently and keeps an ordinary translation of a moved value", () => {
-		const doc = fixture();
-		const protectedField = doc.fields[FIELD];
-		if (!("label" in protectedField)) {
-			throw new Error("Expected a visible field.");
-		}
 		const count = (value: number) => ({
 			kind: "value" as const,
 			expression: {
@@ -842,34 +847,42 @@ describe("projectBuilderLanguageMutations", () => {
 				},
 			},
 		});
-		protectedField.label = {
-			parts: [{ kind: "text", text: "Visits: " }, count(2)],
-		};
-		const unit = collectTranslationUnits(doc).find(
+		const relabeled = editDoc(fixture(), (doc) => {
+			const protectedField = doc.fields[FIELD];
+			if (!("label" in protectedField)) {
+				throw new Error("Expected a visible field.");
+			}
+			protectedField.label = {
+				parts: [{ kind: "text", text: "Visits: " }, count(2)],
+			};
+		});
+		const unit = collectTranslationUnits(relabeled).find(
 			(candidate) =>
 				candidate.id === makeTranslationUnitId("field", FIELD, "label"),
 		);
 		if (unit === undefined) throw new Error("Expected the protected unit.");
-		const localization = structuredClone(doc.localization);
+		const localization = relabeled.localization;
 		if (localization === undefined) {
 			throw new Error("Expected persisted localization.");
 		}
-		doc.localization = {
-			...localization,
-			translations: {
-				...localization.translations,
-				spa: {
-					...localization.translations.spa,
-					[unit.id]: {
-						value: unit.source,
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
+		const doc = editDoc(relabeled, (doc) => {
+			doc.localization = {
+				...localization,
+				translations: {
+					...localization.translations,
+					spa: {
+						...localization.translations.spa,
+						[unit.id]: {
+							value: unit.source,
+							sourceFingerprint: unit.sourceFingerprint,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+						},
 					},
 				},
-			},
-		};
+			};
+		});
 		const edit = (label: ProseTemplate) =>
 			projectBuilderLanguageMutations(doc, "spa", [
 				{

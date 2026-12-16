@@ -59,7 +59,7 @@
  * Fixed values: the form holds the note the worker enters (`./echo.ts`).
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	makeTranslationUnitId,
@@ -102,7 +102,7 @@ function entriesFor(
 export function hqSideState() {
 	const form = uuid("form");
 	const note = uuid("note");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "District visits",
 		modules: [
@@ -132,25 +132,29 @@ export function hqSideState() {
 			[makeTranslationUnitId("app", "name"), app],
 			[makeTranslationUnitId("field", note, "label"), proseText(noteLabel)],
 		]);
-	const simplified = entriesFor(doc, texts("地区走访", "备注"));
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "cmn-Hans"],
-		wireCodes: { eng: "en", "cmn-Hans": "zho" },
-		translations: { "cmn-Hans": simplified },
-	};
-	const edited = structuredClone(doc);
-	edited.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "cmn-Hans", "cmn-Hant"],
-		wireCodes: { eng: "en", "cmn-Hans": "zho", "cmn-Hant": "cmn-hant" },
-		translations: {
-			"cmn-Hans": simplified,
-			"cmn-Hant": entriesFor(doc, texts("地區走訪", "備註")),
-		},
-	};
+	const simplified = entriesFor(built, texts("地区走访", "备注"));
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "cmn-Hans"],
+			wireCodes: { eng: "en", "cmn-Hans": "zho" },
+			translations: { "cmn-Hans": simplified },
+		};
+	});
+	const traditional = entriesFor(doc, texts("地區走訪", "備註"));
+	const edited = editDoc(doc, (edited) => {
+		edited.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "cmn-Hans", "cmn-Hant"],
+			wireCodes: { eng: "en", "cmn-Hans": "zho", "cmn-Hant": "cmn-hant" },
+			translations: {
+				"cmn-Hans": simplified,
+				"cmn-Hant": traditional,
+			},
+		};
+	});
 	return targetedDocument({
 		id: ID,
 		rows: [

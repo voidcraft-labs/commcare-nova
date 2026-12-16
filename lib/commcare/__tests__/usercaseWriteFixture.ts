@@ -1,5 +1,10 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { proseText } from "@/lib/domain";
 
 export const workerVisitsUuid = testUuid("worker-property-visits");
@@ -65,13 +70,14 @@ export function usercaseWriteFixture(type: "survey" | "followup") {
 				: []),
 		],
 	});
-	doc.userProperties = {
-		[workerVisitsUuid]: {
-			uuid: workerVisitsUuid,
-			slug: "visits_done",
-			label: "Visits so far",
-		},
-	};
-	doc.userPropertyOrder = [workerVisitsUuid];
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.userProperties = {
+			[workerVisitsUuid]: {
+				uuid: workerVisitsUuid,
+				slug: "visits_done",
+				label: "Visits so far",
+			},
+		};
+		doc.userPropertyOrder = [workerVisitsUuid];
+	});
 }

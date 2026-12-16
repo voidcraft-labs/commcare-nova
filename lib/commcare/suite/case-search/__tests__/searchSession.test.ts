@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { searchEmissionFixture } from "@/lib/commcare/__tests__/searchEmissionFixture";
 import {
 	onlyXml,
@@ -13,7 +14,9 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	advancedSearchInputDef,
+	type BlueprintDoc,
 	blueprintDocSchema,
+	type CaseListConfig,
 	calculatedColumn,
 	contentRunsOn,
 	proseText,
@@ -54,39 +57,58 @@ import {
 const ID = testUuid("query-contract");
 const parent = ancestorPath(relationStep("parent", "patient"));
 function fixture() {
-	const doc = searchEmissionFixture("remote");
-	const module = doc.modules[doc.moduleOrder[0]];
-	const config = module.caseListConfig;
-	if (!config || !doc.caseTypes?.[0])
-		throw new Error("Fixture has a typed case list");
-	doc.caseTypes[0].properties.push(
-		{ name: "region", label: proseText("Region"), data_type: "text" },
-		{ name: "age", label: proseText("Age"), data_type: "int" },
-		{ name: "visit_date", label: proseText("Visit date"), data_type: "date" },
-		{ name: "last_seen", label: proseText("Last seen"), data_type: "datetime" },
-	);
-	config.searchInputs = [];
-	const args: SearchQueryArgs = {
-		caseListConfig: config,
+	const fixtureDoc = searchEmissionFixture("remote");
+	const moduleUuid = fixtureDoc.moduleOrder[0];
+	const configOf = (doc: BlueprintDoc) => {
+		const config = doc.modules[moduleUuid].caseListConfig;
+		if (!config || !doc.caseTypes?.[0])
+			throw new Error("Fixture has a typed case list");
+		return config;
+	};
+	configOf(fixtureDoc);
+	let doc = editDoc(fixtureDoc, (doc) => {
+		doc.caseTypes?.[0]?.properties.push(
+			{ name: "region", label: proseText("Region"), data_type: "text" },
+			{ name: "age", label: proseText("Age"), data_type: "int" },
+			{ name: "visit_date", label: proseText("Visit date"), data_type: "date" },
+			{
+				name: "last_seen",
+				label: proseText("Last seen"),
+				data_type: "datetime",
+			},
+		);
+		configOf(doc).searchInputs = [];
+	});
+	const args = (): SearchQueryArgs => ({
+		caseListConfig: configOf(doc),
 		caseSearchConfig: {},
 		caseType: "patient",
 		moduleIndex: 0,
 		wire: { autoLaunch: false, defaultSearch: false, inlineSearch: false },
-		expressions: moduleExpressionContexts(doc, module.uuid),
-	};
+		expressions: moduleExpressionContexts(doc, moduleUuid),
+	});
 	return {
-		doc,
-		config,
-		args,
+		get config() {
+			return configOf(doc);
+		},
+		get args() {
+			return args();
+		},
+		/** The document with `edit` applied to the menu's case list. */
+		edit(edit: (config: CaseListConfig) => void) {
+			doc = editDoc(doc, (doc) => edit(configOf(doc)));
+		},
 		admitted() {
 			// The document declares the platform its Search fields run on, as
 			// `buildDoc` declares a fixture's.
 			const [only, ...others] = contentRunsOn(doc);
 			if (only !== undefined && others.length === 0)
-				doc.appSettings = { ...doc.appSettings, runsOnlyOn: only };
+				doc = editDoc(doc, (doc) => {
+					doc.appSettings = { ...doc.appSettings, runsOnlyOn: only };
+				});
 			blueprintDocSchema.parse(toPersistableDoc(doc));
 			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-			return args;
+			return args();
 		},
 	};
 }
@@ -105,10 +127,12 @@ it("splits top-level conjunctions while preserving an OR as one complete clause"
 		eq(prop("patient", "region"), literal("South")),
 	);
 	const name = eq(prop("patient", "first_name"), literal("Ada"));
-	f.config.filter = and(matchAll(), regions);
-	f.config.searchInputs = [
-		advancedSearchInputDef(ID, "name_query", "Name", "text", name),
-	];
+	f.edit((config) => {
+		config.filter = and(matchAll(), regions);
+		config.searchInputs = [
+			advancedSearchInputDef(ID, "name_query", "Name", "text", name),
+		];
+	});
 	const args = f.admitted();
 	expect(
 		composeXPathQueryPredicate(
@@ -125,16 +149,20 @@ it("splits top-level conjunctions while preserving an OR as one complete clause"
 });
 it("removes an identity without changing the complete remaining fuzzy query and validation", () => {
 	const f = fixture();
-	f.config.searchInputs = [
-		simpleSearchInputDef(ID, "name_query", "Name", "text", "first_name", {
-			mode: { kind: "fuzzy" },
-		}),
-	];
+	f.edit((config) => {
+		config.searchInputs = [
+			simpleSearchInputDef(ID, "name_query", "Name", "text", "first_name", {
+				mode: { kind: "fuzzy" },
+			}),
+		];
+	});
 	const without = buildSearchQuery(f.admitted());
-	f.config.filter = and(
-		matchAll(),
-		or(matchAll(), eq(prop("patient", "region"), literal("North"))),
-	);
+	f.edit((config) => {
+		config.filter = and(
+			matchAll(),
+			or(matchAll(), eq(prop("patient", "region"), literal("North"))),
+		);
+	});
 	const withIdentity = buildSearchQuery(f.admitted());
 	expect(serializeXml(withIdentity.element)).toBe(
 		serializeXml(without.element),
@@ -160,16 +188,18 @@ it.each(["exact", "fuzzy", "starts-with", "phonetic", "fuzzy-date"] as const)(
 	(mode) => {
 		const f = fixture();
 		const property = mode === "fuzzy-date" ? "visit_date" : "first_name";
-		f.config.searchInputs = [
-			simpleSearchInputDef(
-				ID,
-				"query_value",
-				"Value",
-				mode === "fuzzy-date" ? "date" : "text",
-				property,
-				{ mode: { kind: mode } },
-			),
-		];
+		f.edit((config) => {
+			config.searchInputs = [
+				simpleSearchInputDef(
+					ID,
+					"query_value",
+					"Value",
+					mode === "fuzzy-date" ? "date" : "text",
+					property,
+					{ mode: { kind: mode } },
+				),
+			];
+		});
 		f.admitted();
 		expect(
 			composeXPathQueryPredicate(
@@ -197,15 +227,17 @@ it.each(["first_name", "visit_date"] as const)(
 	"keeps the faithful bare-prompt route for %s",
 	(property) => {
 		const f = fixture();
-		f.config.searchInputs = [
-			simpleSearchInputDef(
-				ID,
-				property,
-				"Value",
-				property === "visit_date" ? "date-range" : "text",
-				property,
-			),
-		];
+		f.edit((config) => {
+			config.searchInputs = [
+				simpleSearchInputDef(
+					ID,
+					property,
+					"Value",
+					property === "visit_date" ? "date-range" : "text",
+					property,
+				),
+			];
+		});
 		f.admitted();
 		expect(
 			composeXPathQueryPredicate(
@@ -232,11 +264,13 @@ it.each(["visit_date", "last_seen"] as const)(
 	"keeps both bounds of a related %s day under one quantifier",
 	(property) => {
 		const f = fixture();
-		f.config.searchInputs = [
-			simpleSearchInputDef(ID, "parent_day", "Parent day", "date", property, {
-				via: parent,
-			}),
-		];
+		f.edit((config) => {
+			config.searchInputs = [
+				simpleSearchInputDef(ID, "parent_day", "Parent day", "date", property, {
+					via: parent,
+				}),
+			];
+		});
 		f.admitted();
 		const day = term(input(ID));
 		const next = dateAdd(dateCoerce(day), "days", term(literal(1)));
@@ -265,16 +299,18 @@ it.each(["visit_date", "last_seen"] as const)(
 );
 it("collects the input dependency inside a computed query value", () => {
 	const f = fixture();
-	f.config.filter = whenInput(
-		input(ID),
-		eq(
-			prop("patient", "age"),
-			arith("+", double(term(input(ID))), term(literal(1))),
-		),
-	);
-	f.config.searchInputs = [
-		advancedSearchInputDef(ID, "trigger", "Trigger", "text", matchAll()),
-	];
+	f.edit((config) => {
+		config.filter = whenInput(
+			input(ID),
+			eq(
+				prop("patient", "age"),
+				arith("+", double(term(input(ID))), term(literal(1))),
+			),
+		);
+		config.searchInputs = [
+			advancedSearchInputDef(ID, "trigger", "Trigger", "text", matchAll()),
+		];
+	});
 	f.admitted();
 	const query = buildSearchQuery(f.args);
 	expect(query.instances.map(({ id }) => id)).toEqual(["search-input:results"]);
@@ -304,9 +340,11 @@ it.each([false, true])(
 				...(sorted ? { sort: { direction: "asc" as const, priority: 0 } } : {}),
 			},
 		);
-		f.config.columns.push(hidden);
-		f.config.listColumnOrder.push(hidden.uuid);
-		f.config.detailColumnOrder.push(hidden.uuid);
+		f.edit((config) => {
+			config.columns.push(hidden);
+			config.listColumnOrder.push(hidden.uuid);
+			config.detailColumnOrder.push(hidden.uuid);
+		});
 		f.admitted();
 		// A calculation hidden from both screens is still a field of the
 		// short detail, evaluated for every row, order rule or not.
@@ -322,15 +360,17 @@ it.each([false, true])(
 );
 it("joins authored title/subtitle and prompt labels to their locale references", () => {
 	const f = fixture();
-	f.config.searchInputs = [
-		simpleSearchInputDef(
-			ID,
-			"first_name",
-			"Patient name",
-			"text",
-			"first_name",
-		),
-	];
+	f.edit((config) => {
+		config.searchInputs = [
+			simpleSearchInputDef(
+				ID,
+				"first_name",
+				"Patient name",
+				"text",
+				"first_name",
+			),
+		];
+	});
 	const args = {
 		...f.admitted(),
 		caseSearchConfig: {
@@ -402,11 +442,15 @@ it.each([false, true])(
 );
 it("refuses bare input references and property-to-property CSQL after an explicit validator bypass", () => {
 	const f = fixture();
-	f.config.searchInputs = [
-		advancedSearchInputDef(ID, "query_value", "Value", "text", matchAll()),
-	];
+	f.edit((config) => {
+		config.searchInputs = [
+			advancedSearchInputDef(ID, "query_value", "Value", "text", matchAll()),
+		];
+	});
 	f.admitted();
-	f.config.filter = eq(prop("patient", "first_name"), input(ID));
+	f.edit((config) => {
+		config.filter = eq(prop("patient", "first_name"), input(ID));
+	});
 	expect(() =>
 		composeXPathQueryEmission(
 			f.config,
@@ -416,10 +460,12 @@ it("refuses bare input references and property-to-property CSQL after an explici
 	).toThrow(
 		/search-input reference .* outside its when-input-present envelope/,
 	);
-	f.config.filter = eq(
-		prop("patient", "first_name"),
-		prop("patient", "region"),
-	);
+	f.edit((config) => {
+		config.filter = eq(
+			prop("patient", "first_name"),
+			prop("patient", "region"),
+		);
+	});
 	expect(() =>
 		composeXPathQueryEmission(
 			f.config,

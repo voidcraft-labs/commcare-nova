@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
+	editDoc,
 	f,
 	parseFixtureExpression,
 } from "@/lib/__tests__/docHelpers";
@@ -28,7 +29,7 @@ function surveyWith(
 	probe: string,
 	extra: Parameters<typeof f>[0][] = [],
 ): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "Survey",
@@ -47,12 +48,12 @@ function surveyWith(
 		],
 	});
 	const slot = { entity: "field", uuid: PROBE, slot: "calculate" } as const;
-	const probeField = doc.fields[PROBE];
+	const probeField = built.fields[PROBE];
 	if (probeField?.kind !== "hidden") throw new Error("The probe is hidden.");
-	doc.fields[PROBE] = {
-		...probeField,
-		calculate: parseFixtureExpression(doc, slot, probe),
-	};
+	const calculate = parseFixtureExpression(built, slot, probe);
+	const doc = editDoc(built, (doc) => {
+		doc.fields[PROBE] = { ...probeField, calculate };
+	});
 	assertAdmittedDoc(doc);
 	return doc;
 }

@@ -4,7 +4,7 @@ import { isTag } from "domhandler";
 import { textContent } from "domutils";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	mutationCommitVerdict,
 	mutationCommitVerdictWithPrevalidation,
@@ -178,23 +178,25 @@ describe("XML admission and consumer boundaries", () => {
 	);
 
 	it("preserves prose across translated slots, typed references, Preview and editor round trips", async () => {
-		const doc = authoredDoc();
-		const answer = Object.values(doc.fields)[0];
-		if (answer.kind !== "text") throw new Error("Wrong fixture kind");
+		const authored = Object.values(authoredDoc().fields)[0];
+		if (authored.kind !== "text") throw new Error("Wrong fixture kind");
 		const literalText =
 			// biome-ignore lint/suspicious/noTemplateCurlyInString: Core alert markers are literal prose.
 			"**Café 雪 😀** &amp; &amp;lt; &#65; &#x1; &#xB; &#xFFFF; &#x80; &#x9; &#36;{0} ${0} <output/> #form/answer: ";
 		const template: ProseTemplate = {
 			parts: [
 				{ kind: "text", text: literalText },
-				{ kind: "field-ref", uuid: answer.uuid },
+				{ kind: "field-ref", uuid: authored.uuid },
 			],
 		};
-		answer.label = template;
-		answer.hint = template;
-		answer.help = template;
-		answer.validate = and();
-		answer.validate_msg = template;
+		const answer = {
+			...authored,
+			label: template,
+			hint: template,
+			help: template,
+			validate: and(),
+			validate_msg: template,
+		};
 		const choice = f({
 			kind: "single_select",
 			id: "choice",
@@ -205,7 +207,7 @@ describe("XML admission and consumer boundaries", () => {
 			],
 		});
 		// The fixture builder supplies the form membership for the extra choice.
-		const complete = buildDoc({
+		const built = buildDoc({
 			appName: "Prose",
 			modules: [
 				{
@@ -216,37 +218,39 @@ describe("XML admission and consumer boundaries", () => {
 				},
 			],
 		});
-		const units = collectTranslationUnits(complete).filter(
+		const units = collectTranslationUnits(built).filter(
 			(unit) =>
 				unit.valueKind === "prose" &&
 				typeof unit.source !== "string" &&
 				unit.source.parts.some((part) => part.kind === "field-ref"),
 		);
-		complete.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: {
-				spa: Object.fromEntries(
-					units.map((unit) => [
-						unit.id,
-						{
-							value: {
-								parts: [
-									{ kind: "text", text: `Español ${literalText}` },
-									{ kind: "field-ref", uuid: answer.uuid },
-								],
+		const complete = editDoc(built, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: {
+					spa: Object.fromEntries(
+						units.map((unit) => [
+							unit.id,
+							{
+								value: {
+									parts: [
+										{ kind: "text", text: `Español ${literalText}` },
+										{ kind: "field-ref", uuid: answer.uuid },
+									],
+								},
+								sourceFingerprint: unit.sourceFingerprint,
+								origin: "human",
+								review: "reviewed",
+								translatedFrom: "eng",
 							},
-							sourceFingerprint: unit.sourceFingerprint,
-							origin: "human",
-							review: "reviewed",
-							translatedFrom: "eng",
-						},
-					]),
-				),
-			},
-		};
+						]),
+					),
+				},
+			};
+		});
 		blueprintDocSchema.parse(toPersistableDoc(complete));
 		expect(runValidation(complete, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		expect(
@@ -367,28 +371,30 @@ describe("XML admission and consumer boundaries", () => {
 	);
 
 	it("refuses a stale translated value before it can become active", () => {
-		const doc = authoredDoc();
-		const unit = collectTranslationUnits(doc).find(
+		const authored = authoredDoc();
+		const unit = collectTranslationUnits(authored).find(
 			(unit) => unit.role === "app-name",
 		);
 		if (!unit) throw new Error("Missing app-name translation unit");
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: {
-				spa: {
-					[unit.id]: {
-						value: "Encuesta \u0001",
-						sourceFingerprint: "stale",
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
+		const doc = editDoc(authored, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: {
+					spa: {
+						[unit.id]: {
+							value: "Encuesta \u0001",
+							sourceFingerprint: "stale",
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+						},
 					},
 				},
-			},
-		};
+			};
+		});
 		blueprintDocSchema.parse(toPersistableDoc(doc));
 		expect(
 			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((finding) => ({
@@ -408,13 +414,14 @@ describe("XML admission and consumer boundaries", () => {
 	});
 
 	it("accepts multilingual Unicode and keeps author-only purpose notes outside the wire restriction", () => {
-		const doc = authoredDoc();
-		doc.appName = "Café 雪 😀";
-		doc.modules[doc.moduleOrder[0]].purpose = "Internal \u0001 note";
-		const field = Object.values(doc.fields)[0];
-		if (field.kind !== "text") throw new Error("Wrong fixture kind");
-		field.label = proseText("é é العربية 汉字 😀 \u007f\u0085\u009f");
-		field.default_value = term(literal("A\tB\nC\rD"));
+		const doc = editDoc(authoredDoc(), (doc) => {
+			doc.appName = "Café 雪 😀";
+			doc.modules[doc.moduleOrder[0]].purpose = "Internal \u0001 note";
+			const field = Object.values(doc.fields)[0];
+			if (field.kind !== "text") throw new Error("Wrong fixture kind");
+			field.label = proseText("é é العربية 汉字 😀 \u007f\u0085\u009f");
+			field.default_value = term(literal("A\tB\nC\rD"));
+		});
 		blueprintDocSchema.parse(toPersistableDoc(doc));
 		expect(
 			evaluateCommit({

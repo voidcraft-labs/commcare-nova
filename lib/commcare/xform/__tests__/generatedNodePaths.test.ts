@@ -17,6 +17,7 @@
 import type { Element } from "domhandler";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	caseCaptureFixture,
 	caseCaptureScenarios,
@@ -109,10 +110,12 @@ function dataTree(xml: string): ReadonlyMap<string, boolean> {
 }
 
 function placesEveryNode(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	seen: Set<GeneratedNodePurpose>,
 ): void {
-	rebuildFieldParent(doc);
+	const doc = editDoc(given, (doc) => {
+		rebuildFieldParent(doc);
+	});
 	for (const attachmentTarget of [null, TARGET]) {
 		const hq = expandDoc(doc, { assets: manifestFor(doc), attachmentTarget });
 		for (const form of Object.values(doc.forms)) {

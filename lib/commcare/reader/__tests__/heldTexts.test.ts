@@ -26,7 +26,7 @@ import AdmZip from "adm-zip";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -816,17 +816,19 @@ describe("the app's name read from CommCare HQ", () => {
 	// display name is the app name's own wording there, never the app's name: a respelling of the
 	// name is CommCare HQ's `name`, the one path that holds it.
 	it("beside the source language's own display name records the name's respelling at `name`, never at a display name", async () => {
-		const doc = localizationWireFixture("prompts");
-		const localization = doc.localization;
+		const prompts = localizationWireFixture("prompts");
+		const localization = prompts.localization;
 		if (localization === undefined)
 			throw new Error("The prompts fixture holds two languages.");
 		/* English first and the source, Spanish translating Nova's sentences, so Spanish never
 		 * reads as the source, and an English display name other than `name` is its own wording. */
-		doc.localization = {
-			...localization,
-			defaultLanguage: "eng" as LanguageTag,
-			languageOrder: ["eng", "spa"] as LanguageTag[],
-		};
+		const doc = editDoc(prompts, (doc) => {
+			doc.localization = {
+				...localization,
+				defaultLanguage: "eng" as LanguageTag,
+				languageOrder: ["eng", "spa"] as LanguageTag[],
+			};
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const { draft } = await read(doc, (body) => {
 			body.name = "Health app  ";

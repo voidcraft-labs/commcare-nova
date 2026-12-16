@@ -9,6 +9,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -99,24 +100,25 @@ function withFollowUpWrites(
 	built: BlueprintDoc,
 	writes: CaseOperation["writes"],
 ): BlueprintDoc {
-	built.forms[FOLLOW_UP].caseOperations = [
-		...(built.forms[FOLLOW_UP].caseOperations ?? []),
-		{
-			uuid: uuid("operation"),
-			id: "update_patient",
-			action: "update",
-			caseType: "patient",
-			target: {
-				kind: "expression",
-				expr: {
-					kind: "term",
-					term: { kind: "literal", value: "other-patient" },
+	return editDoc(built, (doc) => {
+		doc.forms[FOLLOW_UP].caseOperations = [
+			...(doc.forms[FOLLOW_UP].caseOperations ?? []),
+			{
+				uuid: uuid("operation"),
+				id: "update_patient",
+				action: "update",
+				caseType: "patient",
+				target: {
+					kind: "expression",
+					expr: {
+						kind: "term",
+						term: { kind: "literal", value: "other-patient" },
+					},
 				},
+				writes,
 			},
-			writes,
-		},
-	];
-	return built;
+		];
+	});
 }
 const literalValue = (value: string | number) =>
 	({ kind: "term", term: { kind: "literal", value } }) as const;
@@ -252,7 +254,7 @@ describe("Hidden Value data types", () => {
 	it.each([false, true])(
 		"uses the emitted bind for a hidden clock with a calendar projection first: %s",
 		(clockFirst) => {
-			const built = doc({
+			const stamped = doc({
 				properties: [
 					{ name: "visit_day", label: "Visit day", data_type: "date" },
 					{ name: "visit_time", label: "Visit time", data_type: "datetime" },
@@ -268,7 +270,10 @@ describe("Hidden Value data types", () => {
 				value: { kind: "date-coerce", value: fieldValue("stamp") },
 			} as const;
 			const instant = { property: "visit_time", value: fieldValue("stamp") };
-			withFollowUpWrites(built, clockFirst ? [instant, day] : [day, instant]);
+			const built = withFollowUpWrites(
+				stamped,
+				clockFirst ? [instant, day] : [day, instant],
+			);
 			const inference = inferExpressionTypes(built);
 			const uuidOfStamp = uuid("stamp");
 			const field = built.fields[uuidOfStamp];

@@ -1,7 +1,12 @@
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap } from "@/lib/case-store/store";
 import {
 	promptLookupContext,
@@ -130,7 +135,7 @@ it.each([
 it("keeps the search draft and validation between bounded calls, and submits hidden values only after correction", async () => {
 	const name = testUuid("11111111-1111-4111-8111-111111111111");
 	const phone = testUuid("22222222-2222-4222-8222-222222222222");
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "People",
@@ -166,8 +171,10 @@ it("keeps the search draft and validation between bounded calls, and submits hid
 			},
 		],
 	});
-	const moduleUuid = doc.moduleOrder[0];
-	doc.modules[moduleUuid].caseSearchConfig = { formsReadSearch: true };
+	const moduleUuid = built.moduleOrder[0];
+	const doc = editDoc(built, (doc) => {
+		doc.modules[moduleUuid].caseSearchConfig = { formsReadSearch: true };
+	});
 	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
 	if (!identity) throw new Error("Missing identity");
 	const context = {
@@ -1274,7 +1281,7 @@ it("evaluates a child Search choice against its completed named parent query", (
 			rowSort: term({ kind: "choice-row-node" }),
 		},
 	};
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{ name: "household", properties: [] },
 			{ name: "member", parent_type: "household", properties: [] },
@@ -1313,8 +1320,10 @@ it("evaluates a child Search choice against its completed named parent query", (
 			},
 		],
 	});
-	doc.modules[parent].searchResultsName = "parent_results";
-	doc.modules[child].searchResultsName = "child_results";
+	const doc = editDoc(built, (doc) => {
+		doc.modules[parent].searchResultsName = "parent_results";
+		doc.modules[child].searchResultsName = "child_results";
+	});
 	const slot = {
 		entity: "module",
 		uuid: child,

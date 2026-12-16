@@ -9,7 +9,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	afterEmptySearchOfferBlocked,
 	alwaysOfferedRegistrationChoices,
@@ -179,11 +184,12 @@ describe("alwaysOfferedRegistrationMutations", () => {
 	});
 
 	it("never replaces a form the host offers after an empty search", () => {
-		const doc = patientsDoc();
-		doc.modules[PATIENTS].caseListRegistrationForm = {
-			kind: "after-empty-search",
-			formUuid: testUuid("patients-visit"),
-		};
+		const doc = editDoc(patientsDoc(), (doc) => {
+			doc.modules[PATIENTS].caseListRegistrationForm = {
+				kind: "after-empty-search",
+				formUuid: testUuid("patients-visit"),
+			};
+		});
 		const plan = alwaysOfferedRegistrationMutations(doc, PATIENTS, OFFER);
 		expect(plan).toMatchObject({
 			kind: "blocked",

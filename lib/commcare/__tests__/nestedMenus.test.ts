@@ -4,7 +4,12 @@ import { findAll, getAttributeValue, getChildren } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import {
@@ -53,6 +58,21 @@ const lookupFixtures = buildLookupFixtures(
 	lookupNaming,
 	new Map([[REGIONS, []]]),
 );
+
+/** A nested fixture's root and child menus and the child's first form, the
+ * menus `nestSecondModule` nested. */
+function nestedIds(doc: BlueprintDoc): {
+	root: Uuid;
+	child: Uuid;
+	childForm?: Uuid;
+} {
+	const [root, child] = doc.moduleOrder;
+	if (root === undefined || child === undefined)
+		throw new Error("nested-menu fixture needs two modules");
+	if (doc.modules[child].parentModuleUuid !== root)
+		throw new Error("the fixture's second menu is not nested");
+	return { root, child, childForm: doc.formOrder[child]?.[0] };
+}
 
 function directChildren(element: Element, name: string): Element[] {
 	return getChildren(element).filter(
@@ -140,7 +160,7 @@ function rootRegistrationPlaceholderDoc(): {
 	const child = testUuid("mod-placeholder-child");
 	const rootFollowup = testUuid("frm-placeholder-target");
 	const sourceForm = testUuid("frm-placeholder-source");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Placeholder matching",
 		caseTypes: [
 			{
@@ -212,25 +232,29 @@ function rootRegistrationPlaceholderDoc(): {
 			},
 		],
 	});
-	doc.modules[child].parentModuleUuid = root;
-	admitNestedDoc(doc);
-	doc.forms[sourceForm].formLinks = [
-		{
-			uuid: testUuid("lnk-placeholder-target"),
-			target: {
-				type: "form",
-				moduleUuid: root,
-				formUuid: rootFollowup,
+	const nested = editDoc(built, (doc) => {
+		doc.modules[child].parentModuleUuid = root;
+	});
+	admitNestedDoc(nested);
+	const doc = editDoc(nested, (doc) => {
+		doc.forms[sourceForm].formLinks = [
+			{
+				uuid: testUuid("lnk-placeholder-target"),
+				target: {
+					type: "form",
+					moduleUuid: root,
+					formUuid: rootFollowup,
+				},
 			},
-		},
-	];
+		];
+	});
 	return { doc, root, child, sourceForm };
 }
 
 describe("ordinary nested-menu wire projection", () => {
 	it("emits root identity while preserving the child's own filter", () => {
 		const doc = followupNestedDoc();
-		const { root, child, childForm } = nestSecondModule(doc);
+		const { root, child, childForm } = nestedIds(doc);
 		if (childForm === undefined) throw new Error("missing child form");
 		admitNestedDoc(doc);
 		const hq = expandDoc(doc);
@@ -277,7 +301,7 @@ describe("ordinary nested-menu wire projection", () => {
 
 	it("reuses case_id when root and child select the same case type", () => {
 		const doc = followupNestedDoc({ sameCaseType: true });
-		const { child, childForm } = nestSecondModule(doc);
+		const { child, childForm } = nestedIds(doc);
 		if (childForm === undefined) throw new Error("missing child form");
 		admitNestedDoc(doc);
 		const ctx = formLinkProjectionContext(doc);
@@ -289,7 +313,7 @@ describe("ordinary nested-menu wire projection", () => {
 
 	it("emits a same-type child under a form-less case-list-only root", () => {
 		const doc = sameTypeFormlessRootDoc();
-		const { child, childForm } = nestSecondModule(doc);
+		const { child, childForm } = nestedIds(doc);
 		if (childForm === undefined) throw new Error("missing child form");
 		admitNestedDoc(doc);
 		const ctx = formLinkProjectionContext(doc);
@@ -317,7 +341,7 @@ describe("ordinary nested-menu wire projection", () => {
 	// built suite holds `case_id` (and `parent_id` for a parent selection) and
 	// the form Nova sends must read those, not ids renamed by case type.
 	function crossTypeFormlessRootDoc(parentSelect: boolean): BlueprintDoc {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Households and members",
 			caseTypes: [
 				{
@@ -363,9 +387,10 @@ describe("ordinary nested-menu wire projection", () => {
 				},
 			],
 		});
-		const { root, child } = nestSecondModule(doc);
-		if (parentSelect) doc.modules[child].parentCaseModuleUuid = root;
-		return doc;
+		return editDoc(built, (doc) => {
+			const { root, child } = nestSecondModule(doc);
+			if (parentSelect) doc.modules[child].parentCaseModuleUuid = root;
+		});
 	}
 
 	it.each([
@@ -375,7 +400,7 @@ describe("ordinary nested-menu wire projection", () => {
 		"keeps a child's own datum ids under a form-less root of another case type (parent selection: $parentSelect)",
 		({ parentSelect, ids }) => {
 			const doc = crossTypeFormlessRootDoc(parentSelect);
-			const { child, childForm } = nestSecondModule(doc);
+			const { child, childForm } = nestedIds(doc);
 			if (childForm === undefined) throw new Error("missing child form");
 			admitNestedDoc(doc);
 			const ctx = formLinkProjectionContext(doc);
@@ -420,19 +445,21 @@ describe("ordinary nested-menu wire projection", () => {
 	);
 
 	it("carries a form-less root's complete set into a compatible same-type child", () => {
-		const doc = sameTypeFormlessRootDoc();
-		const { root, child, childForm } = nestSecondModule(doc);
+		const formless = sameTypeFormlessRootDoc();
+		const { root, child, childForm } = nestedIds(formless);
 		if (childForm === undefined) throw new Error("missing child form");
-		const rootConfig = doc.modules[root].caseListConfig;
-		const childConfig = doc.modules[child].caseListConfig;
-		if (rootConfig === undefined || childConfig === undefined) {
-			throw new Error("missing case list config");
-		}
-		rootConfig.selection = { kind: "multiple", maximum: 5 };
-		// Choosing several cases runs in Web Apps alone.
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
-		childConfig.selection = { kind: "multiple", maximum: 8 };
-		setSharedFormAnswers(doc, child);
+		const doc = editDoc(formless, (doc) => {
+			const rootConfig = doc.modules[root].caseListConfig;
+			const childConfig = doc.modules[child].caseListConfig;
+			if (rootConfig === undefined || childConfig === undefined) {
+				throw new Error("missing case list config");
+			}
+			rootConfig.selection = { kind: "multiple", maximum: 5 };
+			// Choosing several cases runs in Web Apps alone.
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+			childConfig.selection = { kind: "multiple", maximum: 8 };
+			setSharedFormAnswers(doc, child);
+		});
 
 		admitNestedDoc(doc);
 		const ctx = formLinkProjectionContext(doc);
@@ -459,21 +486,23 @@ describe("ordinary nested-menu wire projection", () => {
 	});
 
 	it("does not reinterpret a larger authored parent set as a smaller child set", () => {
-		let doc = followupNestedDoc({ sameCaseType: true });
-		const { root, child, childForm } = nestSecondModule(doc);
+		const nested = followupNestedDoc({ sameCaseType: true });
+		const { root, child, childForm } = nestedIds(nested);
 		if (childForm === undefined) throw new Error("missing child form");
-		const rootConfig = doc.modules[root].caseListConfig;
-		const childConfig = doc.modules[child].caseListConfig;
-		if (rootConfig === undefined || childConfig === undefined) {
-			throw new Error("missing case list config");
-		}
-		rootConfig.selection = { kind: "multiple", maximum: 5 };
-		// Choosing several cases runs in Web Apps alone.
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
-		childConfig.selection = { kind: "multiple", maximum: 4 };
-		setSharedFormAnswers(doc, child);
-
-		doc = admitNestedDoc(doc);
+		const doc = admitNestedDoc(
+			editDoc(nested, (doc) => {
+				const rootConfig = doc.modules[root].caseListConfig;
+				const childConfig = doc.modules[child].caseListConfig;
+				if (rootConfig === undefined || childConfig === undefined) {
+					throw new Error("missing case list config");
+				}
+				rootConfig.selection = { kind: "multiple", maximum: 5 };
+				// Choosing several cases runs in Web Apps alone.
+				doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+				childConfig.selection = { kind: "multiple", maximum: 4 };
+				setSharedFormAnswers(doc, child);
+			}),
+		);
 		const datums = entrySessionDatums(
 			doc,
 			formLinkProjectionContext(doc),
@@ -487,7 +516,7 @@ describe("ordinary nested-menu wire projection", () => {
 
 	it("aligns against the root's first form, not a later mixed-type form", () => {
 		const doc = followupNestedDoc({ parentFirstSurvey: true });
-		const { child, childForm } = nestSecondModule(doc);
+		const { child, childForm } = nestedIds(doc);
 		if (childForm === undefined) throw new Error("missing child form");
 		admitNestedDoc(doc);
 		const ctx = formLinkProjectionContext(doc);
@@ -498,7 +527,7 @@ describe("ordinary nested-menu wire projection", () => {
 
 	it("aligns the parent-select chain and refreshes the child relation filter", () => {
 		const doc = followupNestedDoc({ parentSelect: true });
-		const { child, childForm } = nestSecondModule(doc);
+		const { child, childForm } = nestedIds(doc);
 		if (childForm === undefined) throw new Error("missing child form");
 		admitNestedDoc(doc);
 		const ctx = formLinkProjectionContext(doc);
@@ -527,14 +556,16 @@ describe("ordinary nested-menu wire projection", () => {
 	});
 
 	it("filters a different-type child through the root's complete selected set", () => {
-		const doc = followupNestedDoc({ parentSelect: true });
-		const { root, child, childForm } = nestSecondModule(doc);
+		const nested = followupNestedDoc({ parentSelect: true });
+		const { root, child, childForm } = nestedIds(nested);
 		if (childForm === undefined) throw new Error("missing child form");
-		const rootConfig = doc.modules[root].caseListConfig;
-		if (rootConfig === undefined) throw new Error("missing root case list");
-		rootConfig.selection = { kind: "multiple", maximum: 5 };
-		// Choosing several cases runs in Web Apps alone.
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		const doc = editDoc(nested, (doc) => {
+			const rootConfig = doc.modules[root].caseListConfig;
+			if (rootConfig === undefined) throw new Error("missing root case list");
+			rootConfig.selection = { kind: "multiple", maximum: 5 };
+			// Choosing several cases runs in Web Apps alone.
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		});
 
 		admitNestedDoc(doc);
 		const datums = entrySessionDatums(
@@ -573,39 +604,39 @@ describe("ordinary nested-menu wire projection", () => {
 	});
 
 	it("declares each selected-entities source where its values are read", () => {
-		// A copy: the emitters' plans are made once per document object, and
-		// this test edits the document it builds.
-		const doc = structuredClone(followupNestedDoc({ parentSelect: true }));
-		const { root, child, childForm } = nestSecondModule(doc);
+		const nested = followupNestedDoc({ parentSelect: true });
+		const { root, child, childForm } = nestedIds(nested);
 		if (childForm === undefined) throw new Error("missing child form");
-		const rootConfig = doc.modules[root].caseListConfig;
-		const childConfig = doc.modules[child].caseListConfig;
-		if (rootConfig === undefined || childConfig === undefined) {
-			throw new Error("missing case list config");
-		}
-		rootConfig.selection = { kind: "multiple", maximum: 5 };
-		// Choosing several cases runs in Web Apps alone.
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
-		childConfig.selection = { kind: "multiple", maximum: 5 };
-		setSharedFormAnswers(doc, child);
-		const sharedAnswer = doc.fields[doc.fieldOrder[childForm][0]];
-		if (sharedAnswer?.kind !== "hidden")
-			throw new Error("Missing shared answer");
-		// The form's own guppy case saves the shared answer.
-		const own = doc.forms[childForm]?.caseOperations?.find(
-			(operation) => operation.action === "own",
-		);
-		if (own === undefined) throw new Error("Missing the form's own case");
-		own.writes = [
-			...(own.writes ?? []),
-			{
-				property: "care_status",
-				value: {
-					kind: "term",
-					term: { kind: "field", uuid: sharedAnswer.uuid },
+		const doc = editDoc(nested, (doc) => {
+			const rootConfig = doc.modules[root].caseListConfig;
+			const childConfig = doc.modules[child].caseListConfig;
+			if (rootConfig === undefined || childConfig === undefined) {
+				throw new Error("missing case list config");
+			}
+			rootConfig.selection = { kind: "multiple", maximum: 5 };
+			// Choosing several cases runs in Web Apps alone.
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+			childConfig.selection = { kind: "multiple", maximum: 5 };
+			setSharedFormAnswers(doc, child);
+			const sharedAnswer = doc.fields[doc.fieldOrder[childForm][0]];
+			if (sharedAnswer?.kind !== "hidden")
+				throw new Error("Missing shared answer");
+			// The form's own guppy case saves the shared answer.
+			const own = doc.forms[childForm]?.caseOperations?.find(
+				(operation) => operation.action === "own",
+			);
+			if (own === undefined) throw new Error("Missing the form's own case");
+			own.writes = [
+				...(own.writes ?? []),
+				{
+					property: "care_status",
+					value: {
+						kind: "term",
+						term: { kind: "field", uuid: sharedAnswer.uuid },
+					},
 				},
-			},
-		];
+			];
+		});
 
 		admitNestedDoc(doc);
 		const datums = entrySessionDatums(
@@ -663,15 +694,18 @@ describe("ordinary nested-menu wire projection", () => {
 	});
 
 	it("carries ancestor lookup dependencies into the child CCZ entry", () => {
-		const doc = followupNestedDoc({ parentSelect: true });
-		const { root, childForm } = nestSecondModule(doc);
+		const nested = followupNestedDoc({ parentSelect: true });
+		const { root, childForm } = nestedIds(nested);
 		if (childForm === undefined) throw new Error("missing child form");
-		const parentConfig = doc.modules[root].caseListConfig;
-		if (parentConfig === undefined) throw new Error("missing parent case list");
-		parentConfig.filter = eq(
-			tableLookup(REGIONS, REGION_NAME, matchAll()),
-			literal("North"),
-		);
+		const doc = editDoc(nested, (doc) => {
+			const parentConfig = doc.modules[root].caseListConfig;
+			if (parentConfig === undefined)
+				throw new Error("missing parent case list");
+			parentConfig.filter = eq(
+				tableLookup(REGIONS, REGION_NAME, matchAll()),
+				literal("North"),
+			);
+		});
 
 		admitNestedDoc(doc, lookupContext);
 
@@ -711,11 +745,15 @@ describe("ordinary nested-menu wire projection", () => {
 	});
 
 	it("omits detail-confirm for a nested case list with no Details fields", () => {
-		const doc = followupNestedDoc({ parentSelect: true, bareCaseList: true });
-		const child = doc.moduleOrder[1];
-		const config = doc.modules[child].caseListConfig;
-		if (config === undefined) throw new Error("missing child case list");
-		for (const column of config.columns) column.visibleInDetail = false;
+		const doc = editDoc(
+			followupNestedDoc({ parentSelect: true, bareCaseList: true }),
+			(doc) => {
+				const child = doc.moduleOrder[1];
+				const config = doc.modules[child].caseListConfig;
+				if (config === undefined) throw new Error("missing child case list");
+				for (const column of config.columns) column.visibleInDetail = false;
+			},
+		);
 		admitNestedDoc(doc);
 		const hq = expandDoc(doc);
 		const suite = new AdmZip(
@@ -760,7 +798,7 @@ describe("nested-menu navigation frames", () => {
 			childPostSubmitPrevious: true,
 			childFilter: false,
 		});
-		const { childForm } = nestSecondModule(doc);
+		const { childForm } = nestedIds(doc);
 		if (childForm === undefined) throw new Error("missing child form");
 		admitNestedDoc(doc);
 		const hq = expandDoc(doc);
@@ -810,7 +848,7 @@ describe("nested-menu navigation frames", () => {
 
 	it("matches HQ's root-aware previous, module, and form-target shapes", () => {
 		const doc = registrationNestedDoc();
-		const { child, childForm } = nestSecondModule(doc);
+		const { child, childForm } = nestedIds(doc);
 		if (childForm === undefined) throw new Error("missing child form");
 		admitNestedDoc(doc);
 		const ctx = formLinkProjectionContext(doc);
@@ -862,18 +900,20 @@ describe("nested-menu navigation frames", () => {
 	});
 
 	it("projects a form link through the root frame and matches its parent datum", () => {
-		const doc = registrationNestedDoc();
-		const { root, child, childForm } = nestSecondModule(doc);
-		const sourceForm = doc.formOrder[root]?.[0];
+		const nested = registrationNestedDoc();
+		const { root, child, childForm } = nestedIds(nested);
+		const sourceForm = nested.formOrder[root]?.[0];
 		if (sourceForm === undefined || childForm === undefined) {
 			throw new Error("missing nested form-link fixture forms");
 		}
-		doc.forms[sourceForm].formLinks = [
-			{
-				uuid: testUuid("nested-form-link"),
-				target: { type: "form", moduleUuid: child, formUuid: childForm },
-			},
-		];
+		const doc = editDoc(nested, (doc) => {
+			doc.forms[sourceForm].formLinks = [
+				{
+					uuid: testUuid("nested-form-link"),
+					target: { type: "form", moduleUuid: child, formUuid: childForm },
+				},
+			];
+		});
 		admitNestedDoc(doc);
 		const suite = new AdmZip(
 			compileCcz(expandDoc(doc), doc.appName, doc, {
@@ -924,7 +964,7 @@ describe("a submenu's new case and its root menu's first form", () => {
 				label: proseText("Name"),
 				caseWrite: { caseType, property: "case_name" },
 			});
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Nested intake",
 			caseTypes: [
 				{
@@ -973,7 +1013,10 @@ describe("a submenu's new case and its root menu's first form", () => {
 				},
 			],
 		});
-		const { childForm } = nestSecondModule(doc);
+		const doc = editDoc(built, (doc) => {
+			nestSecondModule(doc);
+		});
+		const { childForm } = nestedIds(doc);
 		if (childForm === undefined) throw new Error("missing child form");
 		return { doc, childForm };
 	};

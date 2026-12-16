@@ -12,7 +12,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc, CaseOperation, Form } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression";
 import { formChangesSessionCase } from "../unheldCaseSubmit";
@@ -89,43 +89,47 @@ describe("formChangesSessionCase", () => {
 	});
 
 	it("does not count a follow-up whose own case saves only to the case above it", () => {
-		const doc = visitDoc("followup", [
-			{ kind: "text", id: "note", label: "Note" },
-		]);
-		const form = doc.forms[FORM];
-		doc.forms[FORM] = {
-			...form,
-			caseOperations: form.caseOperations?.map((operation) =>
-				operation.action === "own"
-					? {
-							...operation,
-							writes: [
-								{
-									property: "status",
-									value: term(literal("seen")),
-									via: [{ identifier: "parent" }],
-								},
-							],
-						}
-					: operation,
-			),
-		};
+		const doc = editDoc(
+			visitDoc("followup", [{ kind: "text", id: "note", label: "Note" }]),
+			(doc) => {
+				const form = doc.forms[FORM];
+				doc.forms[FORM] = {
+					...form,
+					caseOperations: form.caseOperations?.map((operation) =>
+						operation.action === "own"
+							? {
+									...operation,
+									writes: [
+										{
+											property: "status",
+											value: term(literal("seen")),
+											via: [{ identifier: "parent" }],
+										},
+									],
+								}
+							: operation,
+					),
+				};
+			},
+		);
 		expect(formChangesSessionCase(doc, FORM, false)).toBe(false);
 	});
 
 	it("counts a follow-up whose own case renames the case it loaded", () => {
-		const doc = visitDoc("followup", [
-			{ kind: "text", id: "note", label: "Note" },
-		]);
-		const form = doc.forms[FORM];
-		doc.forms[FORM] = {
-			...form,
-			caseOperations: form.caseOperations?.map((operation) =>
-				operation.action === "own"
-					? { ...operation, name: term(literal("Renamed")) }
-					: operation,
-			),
-		};
+		const doc = editDoc(
+			visitDoc("followup", [{ kind: "text", id: "note", label: "Note" }]),
+			(doc) => {
+				const form = doc.forms[FORM];
+				doc.forms[FORM] = {
+					...form,
+					caseOperations: form.caseOperations?.map((operation) =>
+						operation.action === "own"
+							? { ...operation, name: term(literal("Renamed")) }
+							: operation,
+					),
+				};
+			},
+		);
 		expect(formChangesSessionCase(doc, FORM, false)).toBe(true);
 	});
 

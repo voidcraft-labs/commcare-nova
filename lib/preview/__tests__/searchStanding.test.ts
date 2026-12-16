@@ -13,7 +13,12 @@ import {
 	buildSearchStandingBlueprint,
 	SEARCH_STANDING_SEED,
 } from "@/e2e/lib/searchStandingSeed";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { hiddenSearchInputDef, screenChoosesCaseFirst } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression";
 import { previewMenuSelectionsLetGo } from "@/lib/preview/menuProjection";
@@ -342,8 +347,10 @@ describe("a search that chose a submenu's parent case stands as that case does",
 				},
 			],
 		});
-		built.modules[MEMBERS].parentModuleUuid = HOUSEHOLDS;
-		return { ...built, caseTypes };
+		const nested = editDoc(built, (doc) => {
+			doc.modules[MEMBERS].parentModuleUuid = HOUSEHOLDS;
+		});
+		return { ...nested, caseTypes };
 	};
 	const householdSearch: PreviewSearchState = {
 		kind: "completed",

@@ -37,7 +37,7 @@
  * Fixed values: the form holds the note the worker enters (`./echo.ts`).
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	makeTranslationUnitId,
@@ -105,7 +105,7 @@ const SETTINGS = {
 export function keptValues() {
 	const form = uuid("form");
 	const note = uuid("note");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Field visits",
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
@@ -131,22 +131,23 @@ export function keptValues() {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fra" },
-		translations: {
-			fra: frenchEntries(
-				doc,
-				new Map<TranslationUnitId, string | ReturnType<typeof proseText>>([
-					[makeTranslationUnitId("app", "name"), "Visites de terrain"],
-					[makeTranslationUnitId("field", note, "label"), proseText("Note")],
-				]),
-			),
-		},
-	};
-	doc.appSettings.captureLocation = true;
+	const fra = frenchEntries(
+		built,
+		new Map<TranslationUnitId, string | ReturnType<typeof proseText>>([
+			[makeTranslationUnitId("app", "name"), "Visites de terrain"],
+			[makeTranslationUnitId("field", note, "label"), proseText("Note")],
+		]),
+	);
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fra" },
+			translations: { fra },
+		};
+		doc.appSettings.captureLocation = true;
+	});
 	return targetedDocument({
 		id: ID,
 		rows: [

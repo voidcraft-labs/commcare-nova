@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	afterSubmitCanGoHome,
 	type BlueprintDoc,
@@ -129,90 +129,104 @@ describe("formLinkMayNotRun", () => {
 
 describe("afterSubmitCanGoHome", () => {
 	it("goes home from a form without destinations whose after-submit is the app home", () => {
-		const doc = afterSubmitDoc();
+		let doc = afterSubmitDoc();
 		expect(afterSubmitCanGoHome(doc, SURVEY)).toBe(true);
 		expect(afterSubmitCanGoHome(doc, VISIT)).toBe(false);
-		doc.forms[VISIT].postSubmit = "app_home";
+		doc = editDoc(doc, (doc) => {
+			doc.forms[VISIT].postSubmit = "app_home";
+		});
 		expect(afterSubmitCanGoHome(doc, VISIT)).toBe(true);
 	});
 
 	it("never goes home when every destination runs every time", () => {
-		const doc = afterSubmitDoc();
-		doc.forms[VISIT].formLinks = [
-			{ uuid: testUuid("after-submit-link-1"), target: toRefer },
-		];
+		const doc = editDoc(afterSubmitDoc(), (doc) => {
+			doc.forms[VISIT].formLinks = [
+				{ uuid: testUuid("after-submit-link-1"), target: toRefer },
+			];
+		});
 		expect(formOtherwiseReachable(doc, VISIT)).toBe(false);
 		expect(afterSubmitCanGoHome(doc, VISIT)).toBe(false);
 	});
 
 	it("goes home when a destination may not run and no otherwise is set", () => {
-		const doc = afterSubmitDoc();
-		doc.forms[VISIT].formLinks = [
-			{
-				uuid: testUuid("after-submit-link-1"),
-				target: toRefer,
-				condition: term(literal("true")),
-			},
-		];
+		const doc = editDoc(afterSubmitDoc(), (doc) => {
+			doc.forms[VISIT].formLinks = [
+				{
+					uuid: testUuid("after-submit-link-1"),
+					target: toRefer,
+					condition: term(literal("true")),
+				},
+			];
+		});
 		expect(formOtherwiseReachable(doc, VISIT)).toBe(true);
 		expect(afterSubmitCanGoHome(doc, VISIT)).toBe(true);
 	});
 
 	it("does not go home when a built-in otherwise or an every-time link otherwise runs in their place", () => {
-		const doc = afterSubmitDoc();
-		doc.forms[VISIT].formLinks = [
-			{
-				uuid: testUuid("after-submit-link-1"),
-				target: toRefer,
-				condition: term(literal("true")),
-			},
-		];
-		doc.forms[VISIT].otherwise = { kind: "destination", destination: "module" };
+		let doc = editDoc(afterSubmitDoc(), (doc) => {
+			doc.forms[VISIT].formLinks = [
+				{
+					uuid: testUuid("after-submit-link-1"),
+					target: toRefer,
+					condition: term(literal("true")),
+				},
+			];
+			doc.forms[VISIT].otherwise = {
+				kind: "destination",
+				destination: "module",
+			};
+		});
 		expect(afterSubmitCanGoHome(doc, VISIT)).toBe(false);
-		doc.forms[VISIT].otherwise = {
-			kind: "link",
-			uuid: testUuid("after-submit-otherwise"),
-			target: { type: "this-form" },
-		};
+		doc = editDoc(doc, (doc) => {
+			doc.forms[VISIT].otherwise = {
+				kind: "link",
+				uuid: testUuid("after-submit-otherwise"),
+				target: { type: "this-form" },
+			};
+		});
 		expect(afterSubmitCanGoHome(doc, VISIT)).toBe(false);
 	});
 
 	it("never goes home beside a destination that runs every time, whatever else may not run", () => {
-		const doc = afterSubmitDoc();
-		doc.forms[VISIT].formLinks = [
-			{ uuid: testUuid("after-submit-link-1"), target: toRefer },
-			{
-				uuid: testUuid("after-submit-link-2"),
-				target: toRefer,
-				condition: term(literal("true")),
-			},
-		];
+		let doc = editDoc(afterSubmitDoc(), (doc) => {
+			doc.forms[VISIT].formLinks = [
+				{ uuid: testUuid("after-submit-link-1"), target: toRefer },
+				{
+					uuid: testUuid("after-submit-link-2"),
+					target: toRefer,
+					condition: term(literal("true")),
+				},
+			];
+		});
 		expect(formOtherwiseReachable(doc, VISIT)).toBe(true);
 		expect(afterSubmitCanGoHome(doc, VISIT)).toBe(false);
-		doc.forms[VISIT].otherwise = {
-			kind: "link",
-			uuid: testUuid("after-submit-otherwise"),
-			target: toRefer,
-			datums: [carried(REFERRALS)],
-		};
+		doc = editDoc(doc, (doc) => {
+			doc.forms[VISIT].otherwise = {
+				kind: "link",
+				uuid: testUuid("after-submit-otherwise"),
+				target: toRefer,
+				datums: [carried(REFERRALS)],
+			};
+		});
 		expect(afterSubmitCanGoHome(doc, VISIT)).toBe(false);
 	});
 
 	it("goes home when the otherwise link's own carried case may be missing", () => {
-		const doc = afterSubmitDoc();
-		doc.forms[VISIT].formLinks = [
-			{
-				uuid: testUuid("after-submit-link-1"),
+		const doc = editDoc(afterSubmitDoc(), (doc) => {
+			doc.forms[VISIT].formLinks = [
+				{
+					uuid: testUuid("after-submit-link-1"),
+					target: toRefer,
+					condition: term(literal("true")),
+				},
+			];
+			doc.forms[VISIT].otherwise = {
+				kind: "link",
+				uuid: testUuid("after-submit-otherwise"),
 				target: toRefer,
-				condition: term(literal("true")),
-			},
-		];
-		doc.forms[VISIT].otherwise = {
-			kind: "link",
-			uuid: testUuid("after-submit-otherwise"),
-			target: toRefer,
-			datums: [carried(REFERRALS)],
-		};
+				datums: [carried(REFERRALS)],
+			};
+		});
 		expect(afterSubmitCanGoHome(doc, VISIT)).toBe(true);
 	});
 });

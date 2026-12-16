@@ -24,7 +24,7 @@
  * two members print different exports.
  */
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
 import {
@@ -219,9 +219,10 @@ describe("a tile list's column shown nowhere", () => {
 	/** The tile fixture, its fourth column (hidden from both screens) ordered where `sorted`. */
 	const tile = (sorted: boolean) => {
 		const doc = tileFixture("tile");
-		if (!sorted)
+		if (sorted) return doc;
+		return editDoc(doc, (doc) => {
 			for (const column of firstList(doc).columns) delete column.sort;
-		return doc;
+		});
 	};
 
 	it("prints what it prints with no header, or as no column where it has no rule", () => {
@@ -470,14 +471,15 @@ describe("a menu that lists no cases", () => {
 				translatedFrom: "eng",
 			};
 		}
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: { spa: spanish },
-		};
-		return doc;
+		return editDoc(doc, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: { spa: spanish },
+			};
+		});
 	};
 	const name = plainColumn(uuid(1), "case_name", "Household");
 	const village = plainColumn(uuid(2), "village", "Village", {

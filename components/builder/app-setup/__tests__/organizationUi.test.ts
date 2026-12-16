@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	asUuid,
 	LEVEL_CODE_MAX_LENGTH,
@@ -176,7 +176,7 @@ describe("organization authoring projections", () => {
 
 	it("plans branched and chained reverse-owner destinations in authored order without duplicate requests", () => {
 		const formUuid = testUuid("plan-form");
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [{ name: "patient", properties: [] }],
 			modules: [
 				{
@@ -193,48 +193,50 @@ describe("organization authoring projections", () => {
 				},
 			],
 		});
-		doc.organizationLevels = {
-			[region]: level(region, "region"),
-			[facility]: level(facility, "facility", region),
-			[queue]: level(queue, "queue", facility),
-			[room]: level(room, "room", queue),
-			[bay]: level(bay, "bay", facility),
-		};
-		doc.organizationLevelOrder = [region, facility, bay, queue, room];
-		doc.forms[formUuid].caseOperations = [queue, room, bay, queue].map(
-			(uuid, index) => ({
-				uuid: testUuid(`plan-owner-${index}`),
-				id: `route_${index}`,
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				owner: {
-					kind: "term",
-					term: {
-						kind: "owner-location-at-level",
-						levelUuid: uuid,
-						ownerCaseType: "patient",
+		const doc = editDoc(built, (doc) => {
+			doc.organizationLevels = {
+				[region]: level(region, "region"),
+				[facility]: level(facility, "facility", region),
+				[queue]: level(queue, "queue", facility),
+				[room]: level(room, "room", queue),
+				[bay]: level(bay, "bay", facility),
+			};
+			doc.organizationLevelOrder = [region, facility, bay, queue, room];
+			doc.forms[formUuid].caseOperations = [queue, room, bay, queue].map(
+				(uuid, index) => ({
+					uuid: testUuid(`plan-owner-${index}`),
+					id: `route_${index}`,
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					owner: {
+						kind: "term",
+						term: {
+							kind: "owner-location-at-level",
+							levelUuid: uuid,
+							ownerCaseType: "patient",
+						},
 					},
-				},
-			}),
-		);
+				}),
+			);
+		});
 		const before = structuredClone(doc);
 		const branch = requiredReverseHopDescendants(doc, facility);
 		expect(branch).toEqual([
 			{
 				uiPath: "0",
-				level: doc.organizationLevels[bay],
+				level: doc.organizationLevels?.[bay],
 				depth: 0,
 				descendants: [],
 			},
 			{
 				uiPath: "1",
-				level: doc.organizationLevels[queue],
+				level: doc.organizationLevels?.[queue],
 				depth: 0,
 				descendants: [
 					{
 						uiPath: "1.0",
-						level: doc.organizationLevels[room],
+						level: doc.organizationLevels?.[room],
 						depth: 1,
 						descendants: [],
 					},

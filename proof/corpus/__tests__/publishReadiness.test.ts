@@ -25,7 +25,12 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it, vi } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	wireRow,
 	wireTable,
@@ -122,7 +127,7 @@ function searchApp(
 
 /** A follow-up form whose case operation sets the owner to one particular place. */
 function fixedPlaceOwnerApp(): PublishDocument {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Fixed owner",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -142,23 +147,26 @@ function fixedPlaceOwnerApp(): PublishDocument {
 			},
 		],
 	});
-	const [moduleUuid] = doc.moduleOrder;
+	const [moduleUuid] = built.moduleOrder;
 	const formUuid =
-		moduleUuid === undefined ? undefined : doc.formOrder[moduleUuid]?.[0];
-	const form = formUuid === undefined ? undefined : doc.forms[formUuid];
-	if (form === undefined) throw new Error("The app lost its form.");
-	// After the form's own case, which `buildDoc` gives it.
-	form.caseOperations = [
-		...(form.caseOperations ?? []),
-		{
-			uuid: testUuid("readiness-owner-operation"),
-			id: "set_owner",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			owner: term(fixedLocation(testUuid("readiness-place"))),
-		},
-	];
+		moduleUuid === undefined ? undefined : built.formOrder[moduleUuid]?.[0];
+	if (formUuid === undefined || built.forms[formUuid] === undefined)
+		throw new Error("The app lost its form.");
+	const doc = editDoc(built, (doc) => {
+		const form = doc.forms[formUuid];
+		// After the form's own case, which `buildDoc` gives it.
+		form.caseOperations = [
+			...(form.caseOperations ?? []),
+			{
+				uuid: testUuid("readiness-owner-operation"),
+				id: "set_owner",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				owner: term(fixedLocation(testUuid("readiness-place"))),
+			},
+		];
+	});
 	return {
 		id: "fixed-place-owner",
 		doc: toPersistableDoc(doc),

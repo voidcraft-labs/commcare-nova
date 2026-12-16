@@ -5,7 +5,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { makeToolWorkspaceHarness } from "@/lib/agent/__tests__/fixtures";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -70,8 +75,9 @@ function doc(): BlueprintDoc {
 			},
 		],
 	});
-	built.modules[ROUNDS].parentModuleUuid = CLINIC;
-	return built;
+	return editDoc(built, (doc) => {
+		doc.modules[ROUNDS].parentModuleUuid = CLINIC;
+	});
 }
 
 async function read(
@@ -128,8 +134,9 @@ describe("forms_in_menu_above through the module tools", () => {
 	});
 
 	it("refuses a menu an entry point opens with the gate's sentence, and changes nothing", async () => {
-		const start = doc();
-		start.modules[INTAKE].entryPoint = { uuid: ENTRY, id: "intake" };
+		const start = editDoc(doc(), (doc) => {
+			doc.modules[INTAKE].entryPoint = { uuid: ENTRY, id: "intake" };
+		});
 		const h = makeToolWorkspaceHarness(expectAdmittedDoc(start));
 		const refused = await h.runTool(updateModuleTool, {
 			moduleUuid: INTAKE,

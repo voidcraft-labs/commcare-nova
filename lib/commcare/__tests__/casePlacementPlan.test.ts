@@ -8,6 +8,7 @@
  */
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	type AdvancedFormCaseWirePlan,
 	type BasicFormCaseWirePlan,
@@ -277,11 +278,12 @@ describe("planFormCaseWire", () => {
 			),
 		).toEqual([]);
 
-		const edited = structuredClone(doc);
-		const operation = edited.forms[formUuid].caseOperations?.[0];
-		if (operation?.writes === undefined)
-			throw new Error("Missing both case writes");
-		operation.writes = operation.writes.slice(1);
+		const edited = editDoc(doc, (doc) => {
+			const operation = doc.forms[formUuid].caseOperations?.[0];
+			if (operation?.writes === undefined)
+				throw new Error("Missing both case writes");
+			operation.writes = operation.writes.slice(1);
+		});
 		expect(checkFormLogicSlot(edited, slot, counted)).toEqual([]);
 		expect(checkFormLogicSlot(edited, slot, many)).toEqual([]);
 	});
@@ -307,11 +309,12 @@ describe("planFormCaseWire", () => {
 		});
 		if (!parsed.ok || parsed.expression === undefined)
 			throw new Error(JSON.stringify(parsed));
-		const edited = structuredClone(doc);
-		edited.fields[field.uuid] = { ...field, calculate: parsed.expression };
-		rewriteCasePropertyCarriers(edited, (type, property) =>
-			type === "patient" && property === "age" ? "age_at_visit" : undefined,
-		);
+		const edited = editDoc(doc, (doc) => {
+			doc.fields[field.uuid] = { ...field, calculate: parsed.expression };
+			rewriteCasePropertyCarriers(doc, (type, property) =>
+				type === "patient" && property === "age" ? "age_at_visit" : undefined,
+			);
+		});
 		const updated = edited.fields[field.uuid];
 		if (updated.kind !== "hidden" || updated.calculate === undefined)
 			throw new Error("Missing the rewritten formula");
@@ -333,7 +336,7 @@ describe("planFormCaseWire", () => {
 	});
 
 	it("reports the missing name when a candidate registration's formula still reads its case ID", () => {
-		const { doc } = placementFixture("registration", {
+		const { doc: candidate } = placementFixture("registration", {
 			operations: () => [own()],
 		});
 		const expression: Expression = {
@@ -353,14 +356,16 @@ describe("planFormCaseWire", () => {
 			right: { kind: "term", term: { kind: "literal", value: "" } },
 		};
 		const slot = { entity: "field", uuid: U("age"), slot: "relevant" } as const;
-		expect(checkFormLogicSlot(doc, slot, expression)).toEqual(
+		expect(checkFormLogicSlot(candidate, slot, expression)).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ code: "INVALID_REF" }),
 			]),
 		);
-		const field = doc.fields[slot.uuid];
+		const field = candidate.fields[slot.uuid];
 		if (field.kind !== "int") throw new Error("Missing the age question");
-		doc.fields[slot.uuid] = { ...field, relevant: expression };
+		const doc = editDoc(candidate, (doc) => {
+			doc.fields[slot.uuid] = { ...field, relevant: expression };
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ code: "CASE_CREATE_NAME_MISSING" }),
@@ -369,21 +374,23 @@ describe("planFormCaseWire", () => {
 	});
 
 	it("detects a question's trigger loop through its generated case update", () => {
-		const { doc, formUuid } = placementFixture("followup", {
+		const { doc: fixture, formUuid } = placementFixture("followup", {
 			operations: () => [
 				own({ writes: [{ property: "age", value: read("age") }] }),
 			],
 		});
-		const field = doc.fields[U("age")];
+		const field = fixture.fields[U("age")];
 		if (field.kind !== "int") throw new Error("Missing the age question");
 		const formula = parseFormExpression("count(/data/case/update/age) > 0", {
-			doc,
+			doc: fixture,
 			slot: { entity: "field", uuid: field.uuid, slot: "relevant" },
 			lookup: new Map(),
 		});
 		if (!formula.ok || formula.expression === undefined)
 			throw new Error(JSON.stringify(formula));
-		doc.fields[field.uuid] = { ...field, relevant: formula.expression };
+		const doc = editDoc(fixture, (doc) => {
+			doc.fields[field.uuid] = { ...field, relevant: formula.expression };
+		});
 		expect(new TriggerDag().reportCycles([], doc, formUuid)).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({

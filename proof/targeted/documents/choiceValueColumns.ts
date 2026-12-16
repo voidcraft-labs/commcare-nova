@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	calculatedColumn,
 	caseMappingTextUnit,
@@ -51,7 +51,7 @@ export function choiceValueColumns() {
 		),
 		texts: [word],
 	};
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Village visits",
 		caseTypes: [
@@ -121,41 +121,48 @@ export function choiceValueColumns() {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fr" },
-		translations: { fra: {} },
-	};
-	const units = translationUnitsById(doc);
-	for (const [index, row] of firstMatch.mapping.entries()) {
-		const id = caseMappingTextUnit(firstMatch.uuid, row, "mapping");
-		const unit = units.get(id);
-		if (!unit) throw new Error(`No translation unit for rule ${index + 1}.`);
-		doc.localization.translations.fra[id] = {
-			value: index === 0 ? "Urgent" : "Normal",
+	const localized = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: { fra: {} },
+		};
+	});
+	const units = translationUnitsById(localized);
+	const doc = editDoc(localized, (doc) => {
+		const { localization } = doc;
+		if (localization === undefined)
+			throw new Error("The choice-value document lost its languages.");
+		for (const [index, row] of firstMatch.mapping.entries()) {
+			const id = caseMappingTextUnit(firstMatch.uuid, row, "mapping");
+			const unit = units.get(id);
+			if (!unit) throw new Error(`No translation unit for rule ${index + 1}.`);
+			localization.translations.fra[id] = {
+				value: index === 0 ? "Urgent" : "Normal",
+				sourceFingerprint: unit.sourceFingerprint,
+				origin: "human",
+				review: "reviewed",
+				translatedFrom: "eng",
+			};
+		}
+		const wordUnit = makeTranslationUnitId(
+			"column",
+			visitLabel.uuid,
+			"calculation-text",
+			word.uuid,
+		);
+		const unit = units.get(wordUnit);
+		if (!unit) throw new Error("No translation unit for the visit label.");
+		localization.translations.fra[wordUnit] = {
+			value: "Visite",
 			sourceFingerprint: unit.sourceFingerprint,
 			origin: "human",
 			review: "reviewed",
 			translatedFrom: "eng",
 		};
-	}
-	const wordUnit = makeTranslationUnitId(
-		"column",
-		visitLabel.uuid,
-		"calculation-text",
-		word.uuid,
-	);
-	const unit = units.get(wordUnit);
-	if (!unit) throw new Error("No translation unit for the visit label.");
-	doc.localization.translations.fra[wordUnit] = {
-		value: "Visite",
-		sourceFingerprint: unit.sourceFingerprint,
-		origin: "human",
-		review: "reviewed",
-		translatedFrom: "eng",
-	};
+	});
 	const restore = restoreXml({
 		cases: [
 			{

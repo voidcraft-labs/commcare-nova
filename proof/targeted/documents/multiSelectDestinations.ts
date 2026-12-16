@@ -28,7 +28,7 @@
  * Fixed values: each form's note holds the text the worker enters.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	NEW_APP_SETTINGS,
 	type PostSubmitDestination,
@@ -68,7 +68,7 @@ function list(name: string, multiple: boolean) {
 }
 
 export function multiSelectDestinations() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Batch reviews",
 		// Choosing several cases runs in Web Apps alone.
@@ -117,14 +117,16 @@ export function multiSelectDestinations() {
 			},
 		],
 	});
-	const nest = (child: string, parent: string) => {
-		const module = doc.modules[uuid(child)];
-		if (module === undefined) throw new Error(`No module ${child}.`);
-		module.parentModuleUuid = uuid(parent);
-	};
-	nest("single-under-batches", "batches");
-	nest("batch-under-samples", "samples");
-	nest("single-under-samples", "samples");
+	const doc = editDoc(built, (doc) => {
+		const nest = (child: string, parent: string) => {
+			const module = doc.modules[uuid(child)];
+			if (module === undefined) throw new Error(`No module ${child}.`);
+			module.parentModuleUuid = uuid(parent);
+		};
+		nest("single-under-batches", "batches");
+		nest("batch-under-samples", "samples");
+		nest("single-under-samples", "samples");
+	});
 	return targetedDocument({
 		id: ID,
 		rows: ["14, multi-select destinations"],

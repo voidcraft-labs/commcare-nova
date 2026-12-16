@@ -15,7 +15,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FormSpec, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	type FormSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	advancedSearchInputDef,
 	contentRunsOn,
@@ -75,14 +80,16 @@ describe("a map location in a Results tile", () => {
 	// custom tile and Android draws its stored value at its cell, the same
 	// difference as a raw field.
 	it("is a raw tile field read differently on Android", () => {
-		const doc = PLATFORM_FEATURE_FIXTURES["case-map-location"].with();
-		const config = doc.modules[FIXTURE_MODULE]?.caseListConfig;
-		if (config === undefined) throw new Error("The fixture has no list.");
-		config.tile = {};
-		config.columns = config.columns.map((column, index) => ({
-			...column,
-			tile: tileCell(0, index, 4, 1),
-		}));
+		const fixture = PLATFORM_FEATURE_FIXTURES["case-map-location"].with();
+		const doc = editDoc(fixture, (doc) => {
+			const config = doc.modules[FIXTURE_MODULE]?.caseListConfig;
+			if (config === undefined) throw new Error("The fixture has no list.");
+			config.tile = {};
+			config.columns = config.columns.map((column, index) => ({
+				...column,
+				tile: tileCell(0, index, 4, 1),
+			}));
+		});
 		expect(platformFeatureUses(doc, only("raw-custom-tile-field"))).toEqual([
 			expect.objectContaining({
 				feature: "raw-custom-tile-field",
@@ -152,10 +159,12 @@ describe("a search title in another language", () => {
 
 describe("the search workflow and the case list menu entry", () => {
 	it("finds a case list menu entry beside the menu's forms", () => {
-		const doc = PLATFORM_FEATURE_FIXTURES["case-list-menu-item"].without();
-		const module = doc.modules[FIXTURE_MODULE];
-		if (module === undefined) throw new Error("The fixture has no module.");
-		module.caseListMenuItem = {};
+		const fixture = PLATFORM_FEATURE_FIXTURES["case-list-menu-item"].without();
+		const doc = editDoc(fixture, (doc) => {
+			const module = doc.modules[FIXTURE_MODULE];
+			if (module === undefined) throw new Error("The fixture has no module.");
+			module.caseListMenuItem = {};
+		});
 		expect(doc.formOrder[FIXTURE_MODULE]?.length).toBeGreaterThan(0);
 		expect(platformFeatureUses(doc, only("case-list-menu-item"))).toEqual([
 			{
@@ -167,14 +176,16 @@ describe("the search workflow and the case list menu entry", () => {
 	});
 
 	it("names one feature for a menu whose forms read the search, never search, search first or results first", () => {
-		const doc = PLATFORM_FEATURE_FIXTURES["forms-read-search"].with();
+		let doc = PLATFORM_FEATURE_FIXTURES["forms-read-search"].with();
 		for (const workflow of [undefined, "skipToResults"] as const) {
-			const module = doc.modules[FIXTURE_MODULE];
-			if (module === undefined) throw new Error("The fixture has no module.");
-			module.caseSearchConfig = {
-				formsReadSearch: true,
-				...(workflow !== undefined && { workflow }),
-			};
+			doc = editDoc(doc, (doc) => {
+				const module = doc.modules[FIXTURE_MODULE];
+				if (module === undefined) throw new Error("The fixture has no module.");
+				module.caseSearchConfig = {
+					formsReadSearch: true,
+					...(workflow !== undefined && { workflow }),
+				};
+			});
 			const features = platformFeatureUses(doc)
 				.filter((use) => use.owner.kind === "module")
 				.map((use) => use.feature);
@@ -186,15 +197,17 @@ describe("the search workflow and the case list menu entry", () => {
 	});
 
 	it("reads list first, search first and results first from the authored workflow alone", () => {
-		const doc = PLATFORM_FEATURE_FIXTURES["skip-to-results"].without();
-		const module = doc.modules[FIXTURE_MODULE];
-		if (module === undefined) throw new Error("The fixture has no module.");
+		let doc = PLATFORM_FEATURE_FIXTURES["skip-to-results"].without();
+		if (doc.modules[FIXTURE_MODULE] === undefined)
+			throw new Error("The fixture has no module.");
 		// A filter and no visible field: results first only when authored.
 		expect(platformFeatureUses(doc, only("skip-to-results"))).toEqual([]);
 		expect(
 			platformFeatureUses(doc, only("search-first")).map((use) => use.feature),
 		).toEqual(["search-first"]);
-		module.caseSearchConfig = { workflow: "listFirst" };
+		doc = editDoc(doc, (doc) => {
+			doc.modules[FIXTURE_MODULE].caseSearchConfig = { workflow: "listFirst" };
+		});
 		expect(
 			platformFeatureUses(doc, {
 				features: new Set(["list-first", "search-first", "search"]),
@@ -215,20 +228,20 @@ function nodeAt(expression: Expression, path: readonly (string | number)[]) {
 
 describe("a server search condition", () => {
 	const conditionDoc = (predicate: Expression) => {
-		const doc = PLATFORM_FEATURE_FIXTURES.search.with();
-		const module = doc.modules[FIXTURE_MODULE];
-		if (module?.caseListConfig === undefined)
-			throw new Error("The search fixture has no case list.");
-		module.caseListConfig.searchInputs = [
-			advancedSearchInputDef(
-				FIXTURE_INPUT,
-				"dob",
-				"Date of birth",
-				"text",
-				predicate,
-			),
-		];
-		return doc;
+		return editDoc(PLATFORM_FEATURE_FIXTURES.search.with(), (doc) => {
+			const module = doc.modules[FIXTURE_MODULE];
+			if (module?.caseListConfig === undefined)
+				throw new Error("The search fixture has no case list.");
+			module.caseListConfig.searchInputs = [
+				advancedSearchInputDef(
+					FIXTURE_INPUT,
+					"dob",
+					"Date of birth",
+					"text",
+					predicate,
+				),
+			];
+		});
 	};
 
 	it("walks a value the device works out before the search runs", () => {
@@ -609,13 +622,15 @@ describe("contentRunsOn", () => {
 		expect(
 			contentRunsOn(PLATFORM_FEATURE_FIXTURES["connect-app"].with()),
 		).toEqual(["android"]);
-		const both = PLATFORM_FEATURE_FIXTURES["several-cases"].with();
-		const form = both.formOrder[FIXTURE_MODULE]?.[0];
+		const several = PLATFORM_FEATURE_FIXTURES["several-cases"].with();
+		const form = several.formOrder[FIXTURE_MODULE]?.[0];
 		if (form === undefined) throw new Error("No form.");
-		const question = both.fieldOrder[form]?.[0];
-		const field = question === undefined ? undefined : both.fields[question];
+		const question = several.fieldOrder[form]?.[0];
+		const field = question === undefined ? undefined : several.fields[question];
 		if (field === undefined) throw new Error("No question.");
-		both.fields[field.uuid] = { ...field, kind: "datetime" } as typeof field;
+		const both = editDoc(several, (doc) => {
+			doc.fields[field.uuid] = { ...field, kind: "datetime" } as typeof field;
+		});
 		expect(contentRunsOn(both)).toEqual([]);
 	});
 

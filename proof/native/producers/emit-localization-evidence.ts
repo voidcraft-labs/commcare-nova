@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import AdmZip from "adm-zip";
 import { testUuid } from "../../../__tests__/helpers/uuid";
+import { editDoc } from "../../../lib/__tests__/docHelpers";
 import { manifestFor } from "../../../lib/commcare/__tests__/fixtureMediaManifest";
 import {
 	bilingualSurveyDoc,
@@ -57,25 +58,26 @@ function imageWordingDoc() {
 	);
 	const unit = snapshotTranslationUnits(doc).get(id);
 	if (!unit) throw Error("Expected an image description for the Results cell");
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra", "spa"],
-		wireCodes: { eng: "en", fra: "fr", spa: "es" },
-		translations: {
-			fra: {
-				[id]: {
-					value: "Dossier visible",
-					sourceFingerprint: unit.sourceFingerprint,
-					translatedFrom: "eng",
-					origin: "human",
-					review: "reviewed",
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra", "spa"],
+			wireCodes: { eng: "en", fra: "fr", spa: "es" },
+			translations: {
+				fra: {
+					[id]: {
+						value: "Dossier visible",
+						sourceFingerprint: unit.sourceFingerprint,
+						translatedFrom: "eng",
+						origin: "human",
+						review: "reviewed",
+					},
 				},
+				spa: {},
 			},
-			spa: {},
-		},
-	};
-	return doc;
+		};
+	});
 }
 for (const scenario of [...localizationScenarios, "image-wording"] as const) {
 	const doc =
@@ -167,22 +169,25 @@ async function selectedArchive(directory: string) {
 		domain: "nova-installation-proof",
 		appId: "nova-installation-proof-app",
 	};
-	const doc = localizationWireFixture("bilingual");
-	if (!doc.localization) throw new Error("Expected a bilingual installation.");
-	doc.localization = {
-		...doc.localization,
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-	};
+	const bilingual = localizationWireFixture("bilingual");
+	const localization = bilingual.localization;
+	if (!localization) throw new Error("Expected a bilingual installation.");
 	const uuid = testUuid("native selected installation");
-	doc.appSettings.installationProfiles = {
-		[uuid]: {
-			uuid,
-			name: "Equipo",
-			languages: ["spa"],
-			requiresPracticeWorker: false,
-		},
-	};
+	const doc = editDoc(bilingual, (doc) => {
+		doc.localization = {
+			...localization,
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+		};
+		doc.appSettings.installationProfiles = {
+			[uuid]: {
+				uuid,
+				name: "Equipo",
+				languages: ["spa"],
+				requiresPracticeWorker: false,
+			},
+		};
+	});
 	const result = await prepareExportBoundaryWithReads(
 		{
 			doc,

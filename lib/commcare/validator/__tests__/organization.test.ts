@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { makeCanonicalGenesisDoc } from "@/lib/agent/__tests__/fixtures";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -166,7 +166,7 @@ describe("organization reverse-hop construction bounds", () => {
 			),
 		};
 		value.organizationLevelOrder = [REGION, ...destinationUuids];
-		const workflows = buildDoc({
+		const built = buildDoc({
 			caseTypes: [{ name: "patient", properties: [] }],
 			modules: [
 				{
@@ -198,27 +198,30 @@ describe("organization reverse-hop construction bounds", () => {
 				},
 			],
 		});
-		for (const [index, levelUuid] of destinationUuids.entries()) {
-			const formUuid = workflows.formOrder[workflows.moduleOrder[0]][index + 1];
-			workflows.forms[formUuid].caseOperations = [
-				...ownArms(workflows.forms[formUuid]),
-				{
-					uuid: testUuid(`reverse-operation-${index}`),
-					id: `route_${index}`,
-					action: "update",
-					caseType: "patient",
-					target: { kind: "session" },
-					owner: {
-						kind: "term",
-						term: {
-							kind: "owner-location-at-level",
-							levelUuid,
-							ownerCaseType: "patient",
+		const workflows = editDoc(built, (workflows) => {
+			for (const [index, levelUuid] of destinationUuids.entries()) {
+				const formUuid =
+					workflows.formOrder[workflows.moduleOrder[0]][index + 1];
+				workflows.forms[formUuid].caseOperations = [
+					...ownArms(workflows.forms[formUuid]),
+					{
+						uuid: testUuid(`reverse-operation-${index}`),
+						id: `route_${index}`,
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						owner: {
+							kind: "term",
+							term: {
+								kind: "owner-location-at-level",
+								levelUuid,
+								ownerCaseType: "patient",
+							},
 						},
 					},
-				},
-			];
-		}
+				];
+			}
+		});
 		value = {
 			...value,
 			caseTypes: workflows.caseTypes,
@@ -232,11 +235,10 @@ describe("organization reverse-hop construction bounds", () => {
 		};
 		const lastFormUuid = value.formOrder[value.moduleOrder[0]].at(-1);
 		if (!lastFormUuid) throw new Error("Missing final routing form");
-		const accepted = structuredClone(value);
 		// The last route keeps only its own case.
-		accepted.forms[lastFormUuid].caseOperations = ownArms(
-			accepted.forms[lastFormUuid],
-		);
+		const accepted = editDoc(value, (doc) => {
+			doc.forms[lastFormUuid].caseOperations = ownArms(doc.forms[lastFormUuid]);
+		});
 		expectAdmittedDoc(accepted);
 		expect(findings(value).map((finding) => finding.code)).toEqual([
 			"ORGANIZATION_REVERSE_OWNER_DESTINATION_LIMIT",

@@ -22,6 +22,7 @@
  * re-sources; a re-sourcing that changes some language's text of some unit.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -106,25 +107,27 @@ function sharedTexts(
 	};
 }
 
-/** `doc` with French between its two languages, untranslated: every text prints in French as
+/** `fixture` with French between its two languages, untranslated: every text prints in French as
  *  in English, the source. */
-function withFrench(doc: BlueprintDoc): BlueprintDoc {
-	const localization = doc.localization;
+function withFrench(fixture: BlueprintDoc): BlueprintDoc {
+	const localization = fixture.localization;
 	if (localization === undefined)
 		throw new Error("The localization fixtures hold two languages.");
 	const fra = "fra" as LanguageTag;
-	doc.localization = {
-		...localization,
-		languageOrder: ["spa", fra, "eng"] as LanguageTag[],
-		translations: { ...localization.translations, [fra]: {} },
-		wireCodes: {
-			...localization.wireCodes,
-			[fra]: mintLanguageWireCode(
-				new Set(Object.values(localization.wireCodes)),
-				{ language: "fra" },
-			),
-		},
-	};
+	const doc = editDoc(fixture, (doc) => {
+		doc.localization = {
+			...localization,
+			languageOrder: ["spa", fra, "eng"] as LanguageTag[],
+			translations: { ...localization.translations, [fra]: {} },
+			wireCodes: {
+				...localization.wireCodes,
+				[fra]: mintLanguageWireCode(
+					new Set(Object.values(localization.wireCodes)),
+					{ language: "fra" },
+				),
+			},
+		};
+	});
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	return doc;
 }
@@ -184,11 +187,13 @@ describe("the source language a reading takes", () => {
 	});
 
 	it("is the first language where its first language translates none of Nova's sentences, the two printing one export", async () => {
-		const doc = localizationWireFixture("prompts");
-		const spanish = doc.localization?.translations.spa ?? {};
-		for (const unit of snapshotTranslationUnits(doc).values())
-			if (unit.role === "search-runtime-validation-message")
-				delete spanish[unit.id];
+		const prompts = localizationWireFixture("prompts");
+		const doc = editDoc(prompts, (doc) => {
+			const spanish = doc.localization?.translations.spa ?? {};
+			for (const unit of snapshotTranslationUnits(prompts).values())
+				if (unit.role === "search-runtime-validation-message")
+					delete spanish[unit.id];
+		});
 		const read = await readBack(doc);
 		expect(read.localization?.sourceLanguage).toBe("spa");
 		const want = canonical(doc);

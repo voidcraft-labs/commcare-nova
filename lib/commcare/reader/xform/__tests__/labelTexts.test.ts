@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
+	editDoc,
 	f,
 	parseFixtureExpression,
 } from "@/lib/__tests__/docHelpers";
@@ -91,21 +92,22 @@ function labelTexts(): BlueprintDoc {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: {
-				[makeTranslationUnitId("field", CARD, "extended_text")]: translation(
-					withName("Show the card to "),
-					withName("Muestre la tarjeta a "),
-				),
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: {
+				spa: {
+					[makeTranslationUnitId("field", CARD, "extended_text")]: translation(
+						withName("Show the card to "),
+						withName("Muestre la tarjeta a "),
+					),
+				},
 			},
-		},
-	};
-	return doc;
+		};
+	});
 }
 
 function fieldById(doc: BlueprintDoc, id: string): Record<string, unknown> {
@@ -303,24 +305,27 @@ describe("a question label's other texts", () => {
 	});
 
 	it("round trips a protected validation message and its translated extended reference", async () => {
-		const original = labelTexts();
-		const answer = original.fields[NAME];
+		const labelled = labelTexts();
+		const answer = labelled.fields[NAME];
 		if (answer?.kind !== "text") throw new Error("Expected a text question.");
-		original.fields[NAME] = {
-			...answer,
-			validate: parseFixtureExpression(
-				original,
-				{ entity: "field", uuid: NAME, slot: "validate" },
-				". != 'x'",
-			),
-			validate_msg: proseText("Check the name"),
-			extended_validate_msg: withName("Please check "),
-		};
-		const locale = original.localization?.translations.spa;
-		if (locale === undefined)
-			throw new Error("Expected a Spanish translation.");
-		locale[makeTranslationUnitId("field", NAME, "extended_validate_msg")] =
-			translation(withName("Please check "), withName("Compruebe "));
+		const validate = parseFixtureExpression(
+			labelled,
+			{ entity: "field", uuid: NAME, slot: "validate" },
+			". != 'x'",
+		);
+		const original = editDoc(labelled, (doc) => {
+			doc.fields[NAME] = {
+				...answer,
+				validate,
+				validate_msg: proseText("Check the name"),
+				extended_validate_msg: withName("Please check "),
+			};
+			const locale = doc.localization?.translations.spa;
+			if (locale === undefined)
+				throw new Error("Expected a Spanish translation.");
+			locale[makeTranslationUnitId("field", NAME, "extended_validate_msg")] =
+				translation(withName("Please check "), withName("Compruebe "));
+		});
 		expect(runValidation(original, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const written = Object.values(
 			exportedBody(original)._attachments as Record<string, string>,
@@ -355,10 +360,12 @@ describe("a question label's other texts", () => {
 	});
 
 	it("reports video-only inline help as broken and reads ordinary videos and neighboring help", async () => {
-		const original = labelTexts();
-		const question = original.fields[NAME];
+		const labelled = labelTexts();
+		const question = labelled.fields[NAME];
 		if (question?.kind !== "text") throw new Error("Expected a text question.");
-		original.fields[NAME] = { ...question, help: proseText("Ordinary help") };
+		const original = editDoc(labelled, (doc) => {
+			doc.fields[NAME] = { ...question, help: proseText("Ordinary help") };
+		});
 		const path = "jr://file/commcare/explanation.mp4";
 		const assetId = "00000000-0000-4000-8000-000000000040";
 		const code = "questions/video-inline-as-the-only-content-of-a-help-text";

@@ -6,7 +6,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	inspectSelectStartingValueRisks,
 	runValidation,
@@ -32,25 +37,26 @@ describe("selectAnswerTokens", () => {
 });
 
 function multiDefault(value: string): BlueprintDoc {
-	const doc = formFixture();
-	const field = doc.fields[ids.choice];
+	const fixture = formFixture();
+	const field = fixture.fields[ids.choice];
 	if (field.kind !== "single_select")
 		throw new Error("The choice fixture is missing.");
-	doc.fields[ids.choice] = {
-		...field,
-		choiceLayout: undefined,
-		kind: "multi_select",
-		optionsSource: {
-			kind: "inline",
-			options: ["a", "b"].map((option) => ({
-				uuid: testUuid(`tokens-option-${option}`),
-				value: option,
-				label: proseText(option),
-			})),
-		},
-		default_value: { kind: "term", term: { kind: "literal", value } },
-	};
-	return doc;
+	return editDoc(fixture, (doc) => {
+		doc.fields[ids.choice] = {
+			...field,
+			choiceLayout: undefined,
+			kind: "multi_select",
+			optionsSource: {
+				kind: "inline",
+				options: ["a", "b"].map((option) => ({
+					uuid: testUuid(`tokens-option-${option}`),
+					value: option,
+					label: proseText(option),
+				})),
+			},
+			default_value: { kind: "term", term: { kind: "literal", value } },
+		};
+	});
 }
 
 function preloadWrite(value: string): BlueprintDoc {

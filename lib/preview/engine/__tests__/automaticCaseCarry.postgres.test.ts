@@ -4,7 +4,12 @@ import {
 	buildPreviousTaskBlueprint,
 	PREVIOUS_TASK_SEED,
 } from "@/e2e/lib/previousTaskSeed";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { previousTaskFrame } from "@/lib/commcare";
 import {
 	onlyXml,
@@ -920,19 +925,20 @@ async function seedVisits(
 		visitFilter,
 	}: { fallback?: boolean; visitFilter?: Expression } = {},
 ) {
-	const doc = linkedVisits(route, visitFilter);
-	if (fallback) {
-		const form = doc.forms[review];
-		delete form.postSubmit;
-		form.formLinks = [
-			{
-				uuid: testUuid("review-elsewhere"),
-				target: { type: "module", moduleUuid: visits },
-				condition: matchNone(),
-			},
-		];
-		form.otherwise = { kind: "destination", destination: "previous" };
-	}
+	const doc = editDoc(linkedVisits(route, visitFilter), (doc) => {
+		if (fallback) {
+			const form = doc.forms[review];
+			delete form.postSubmit;
+			form.formLinks = [
+				{
+					uuid: testUuid("review-elsewhere"),
+					target: { type: "module", moduleUuid: visits },
+					condition: matchNone(),
+				},
+			];
+			form.otherwise = { kind: "destination", destination: "previous" };
+		}
+	});
 	const fixture = await seedOpening(device, route, doc);
 	await fixture.pool.query(
 		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
@@ -2315,48 +2321,53 @@ it.each([
 ])(
 	"retains the closed ticket only on the preceding Android menu ($device.platform, $route)",
 	async ({ device, route }) => {
-		const doc = buildPreviousTaskBlueprint(app);
+		const built = buildPreviousTaskBlueprint(app);
 		const {
 			moduleUuid: module,
 			closeFormUuid,
 			inspectFormUuid,
 		} = PREVIOUS_TASK_SEED.caseFirst;
-		if (route !== "direct") {
-			const close = doc.forms[closeFormUuid];
-			delete close.postSubmit;
-			close.formLinks = [
-				{
-					uuid: testUuid("send-open-ticket"),
-					condition: neq(
-						{ kind: "session-datum", datum: { kind: "selected-case", module } },
-						literal(route === "otherwise" ? "ticket-a" : "ticket-b"),
-					),
-					target: {
-						type: "module",
-						moduleUuid: PREVIOUS_TASK_SEED.formsFirst.moduleUuid,
+		const doc = editDoc(built, (doc) => {
+			if (route !== "direct") {
+				const close = doc.forms[closeFormUuid];
+				delete close.postSubmit;
+				close.formLinks = [
+					{
+						uuid: testUuid("send-open-ticket"),
+						condition: neq(
+							{
+								kind: "session-datum",
+								datum: { kind: "selected-case", module },
+							},
+							literal(route === "otherwise" ? "ticket-a" : "ticket-b"),
+						),
+						target: {
+							type: "module",
+							moduleUuid: PREVIOUS_TASK_SEED.formsFirst.moduleUuid,
+						},
 					},
-				},
-			];
-			if (route === "otherwise over an unguarded link") {
-				// Only the second destination contributes to the fallback's
-				// condition. Both the first link and Previous are pushed.
-				delete close.formLinks[0].condition;
-				close.formLinks.push({
-					uuid: testUuid("skip-ticket-menu"),
-					condition: matchNone(),
-					target: { type: "module", moduleUuid: module },
-				});
+				];
+				if (route === "otherwise over an unguarded link") {
+					// Only the second destination contributes to the fallback's
+					// condition. Both the first link and Previous are pushed.
+					delete close.formLinks[0].condition;
+					close.formLinks.push({
+						uuid: testUuid("skip-ticket-menu"),
+						condition: matchNone(),
+						target: { type: "module", moduleUuid: module },
+					});
+				}
+				close.otherwise = { kind: "destination", destination: "previous" };
 			}
-			close.otherwise = { kind: "destination", destination: "previous" };
-		}
-		doc.forms[closeFormUuid].displayCondition = eq(
-			prop("ticket", "condition"),
-			literal("Open"),
-		);
-		doc.forms[inspectFormUuid].displayCondition = eq(
-			prop("ticket", "condition"),
-			literal("Closed with note"),
-		);
+			doc.forms[closeFormUuid].displayCondition = eq(
+				prop("ticket", "condition"),
+				literal("Open"),
+			);
+			doc.forms[inspectFormUuid].displayCondition = eq(
+				prop("ticket", "condition"),
+				literal("Closed with note"),
+			);
+		});
 		const { pool, blueprintDigest, run, generation } = await seedOpening(
 			device,
 			"closed ticket",
@@ -3098,105 +3109,120 @@ async function linkAllocatedChild(
 	const caseId = entryDatumCaseId(app, last, "new-child-case:episode");
 	const manual = source === "manual child ID" || source === "literal link ID";
 	const underHousehold = target === "under household";
-	const { doc, households, episodes, start, name, finish, inspect, note } =
-		allocatedChildDoc(app, {
-			autoSelectSingle: target === "automatic",
-			underHousehold,
-			skipCreate: source === "skipped create",
-			createId: (id) => {
-				if (source === "whole substring") return wholeChildId(id);
-				if (source === "nested substring") return nestedChildId(id);
-				if (source === "literal ID") return term(literal(caseId));
-				// The result matches, but this slice discards the entire child ID.
-				if (source === "literal suffix")
-					return {
-						kind: "call",
-						fn: "substr",
-						args: [
-							concat(id, term(literal(caseId))),
-							term(literal(caseId.length)),
-						],
-					};
-				return id;
-			},
-			manualLink: manual
-				? { literalId: source === "literal link ID" ? caseId : undefined }
-				: undefined,
-		});
+	const {
+		doc: allocated,
+		households,
+		episodes,
+		start,
+		name,
+		finish,
+		inspect,
+		note,
+	} = allocatedChildDoc(app, {
+		autoSelectSingle: target === "automatic",
+		underHousehold,
+		skipCreate: source === "skipped create",
+		createId: (id) => {
+			if (source === "whole substring") return wholeChildId(id);
+			if (source === "nested substring") return nestedChildId(id);
+			if (source === "literal ID") return term(literal(caseId));
+			// The result matches, but this slice discards the entire child ID.
+			if (source === "literal suffix")
+				return {
+					kind: "call",
+					fn: "substr",
+					args: [
+						concat(id, term(literal(caseId))),
+						term(literal(caseId.length)),
+					],
+				};
+			return id;
+		},
+		manualLink: manual
+			? { literalId: source === "literal link ID" ? caseId : undefined }
+			: undefined,
+	});
 	const listing = testUuid("household-shortcut");
-	if (route) {
-		doc.modules[listing] = {
-			uuid: listing,
-			id: "household_shortcut",
-			name: "Household shortcut",
-			formsFromMenu: { menuUuid: households },
-			caseListConfig: caseListConfig([{ field: "case_name", header: "Home" }]),
-		};
-		doc.moduleOrder.push(listing);
-		doc.formOrder[listing] = [];
-	}
 	const routeMenu = route === "listing" ? listing : households;
-	if (target === "closed household first") {
-		doc.forms[start].caseOperations?.push({
-			uuid: testUuid("close-household"),
-			id: "close_home",
-			action: "close",
-			caseType: "household",
-			target: { kind: "session" },
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "close_home"],
-				noImplicitUpdate: true,
-			},
-		});
-	}
 	const named = target !== "ordinary" && target !== "automatic";
-	if (named) {
-		// The last episode choice supplies the form's own case. A link
-		// can supply the same child ID to both independent episode choices.
-		doc.forms[finish].caseSelections = [
-			{
-				uuid: priorRecord,
-				name: "Prior record",
-				tag: "prior",
-				caseType: target === "two episodes" ? "episode" : "household",
-				source: {
-					kind: "choose",
-					module: target === "two episodes" ? episodes : households,
-				},
-			},
-			{
-				uuid: currentEpisode,
-				name: "Current episode",
-				tag: "current",
-				caseType: "episode",
-				source: {
-					kind: "choose",
-					module: episodes,
-					...(underHousehold && {
-						under: { selection: priorRecord, identifier: "parent" },
-					}),
-				},
-			},
-		];
-		const [link] = doc.forms[start].formLinks ?? [];
-		if (link.datums) {
-			const [{ xpath }] = link.datums;
-			link.datums = [
-				{
-					name: { kind: "form-selection", selection: priorRecord },
-					xpath:
-						target === "two episodes"
-							? xpath
-							: term({
-									kind: "session-datum",
-									datum: { kind: "selected-case", module: households },
-								}),
-				},
-				{ name: { kind: "form-selection", selection: currentEpisode }, xpath },
-			];
+	const doc = editDoc(allocated, (doc) => {
+		if (route) {
+			doc.modules[listing] = {
+				uuid: listing,
+				id: "household_shortcut",
+				name: "Household shortcut",
+				formsFromMenu: { menuUuid: households },
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Home" },
+				]),
+			};
+			doc.moduleOrder.push(listing);
+			doc.formOrder[listing] = [];
 		}
-	}
+		if (target === "closed household first") {
+			doc.forms[start].caseOperations?.push({
+				uuid: testUuid("close-household"),
+				id: "close_home",
+				action: "close",
+				caseType: "household",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "close_home"],
+					noImplicitUpdate: true,
+				},
+			});
+		}
+		if (named) {
+			// The last episode choice supplies the form's own case. A link
+			// can supply the same child ID to both independent episode choices.
+			doc.forms[finish].caseSelections = [
+				{
+					uuid: priorRecord,
+					name: "Prior record",
+					tag: "prior",
+					caseType: target === "two episodes" ? "episode" : "household",
+					source: {
+						kind: "choose",
+						module: target === "two episodes" ? episodes : households,
+					},
+				},
+				{
+					uuid: currentEpisode,
+					name: "Current episode",
+					tag: "current",
+					caseType: "episode",
+					source: {
+						kind: "choose",
+						module: episodes,
+						...(underHousehold && {
+							under: { selection: priorRecord, identifier: "parent" },
+						}),
+					},
+				},
+			];
+			const [link] = doc.forms[start].formLinks ?? [];
+			if (link.datums) {
+				const [{ xpath }] = link.datums;
+				link.datums = [
+					{
+						name: { kind: "form-selection", selection: priorRecord },
+						xpath:
+							target === "two episodes"
+								? xpath
+								: term({
+										kind: "session-datum",
+										datum: { kind: "selected-case", module: households },
+									}),
+					},
+					{
+						name: { kind: "form-selection", selection: currentEpisode },
+						xpath,
+					},
+				];
+			}
+		}
+	});
 	const { pool, blueprintDigest, run, generation, submit } = await seedOpening(
 		device,
 		source,

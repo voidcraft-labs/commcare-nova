@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import type { PersistableDoc, Uuid } from "@/lib/domain";
 import {
@@ -21,7 +21,7 @@ const GONE = testUuid("worker-property-gone");
 function doc(
 	properties: ReadonlyArray<{ uuid: Uuid; slug: string; label: string }>,
 ): PersistableDoc {
-	const value = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "Survey",
@@ -35,10 +35,12 @@ function doc(
 			},
 		],
 	});
-	value.userProperties = Object.fromEntries(
-		properties.map((property) => [property.uuid, property]),
-	);
-	value.userPropertyOrder = properties.map((property) => property.uuid);
+	const value = editDoc(built, (value) => {
+		value.userProperties = Object.fromEntries(
+			properties.map((property) => [property.uuid, property]),
+		);
+		value.userPropertyOrder = properties.map((property) => property.uuid);
+	});
 	expectAdmittedDoc(value);
 	return value;
 }
@@ -87,22 +89,26 @@ describe("usercaseCaseType", () => {
 	});
 
 	it("stores exact case-only keys without seeding them from the worker profile", () => {
-		const source = doc([{ uuid: U1, slug: "region", label: "Profile region" }]);
-		const [module] = source.moduleOrder;
-		const [form] = source.formOrder[module];
-		source.forms[form].caseOperations = [
-			{
-				uuid: testUuid("worker-case-only-keys"),
-				id: "worker_values",
-				action: "update",
-				caseType: "commcare-user",
-				target: { kind: "worker-record" },
-				writes: ["Region", "notaЖ"].map((property) => ({
-					property,
-					value: term(literal("From the form")),
-				})),
-			},
-		];
+		const profiled = doc([
+			{ uuid: U1, slug: "region", label: "Profile region" },
+		]);
+		const [module] = profiled.moduleOrder;
+		const [form] = profiled.formOrder[module];
+		const source = editDoc(profiled, (source) => {
+			source.forms[form].caseOperations = [
+				{
+					uuid: testUuid("worker-case-only-keys"),
+					id: "worker_values",
+					action: "update",
+					caseType: "commcare-user",
+					target: { kind: "worker-record" },
+					writes: ["Region", "notaЖ"].map((property) => ({
+						property,
+						value: term(literal("From the form")),
+					})),
+				},
+			];
+		});
 		expect(names(source)).toEqual(
 			expect.arrayContaining(["region", "Region", "notaЖ"]),
 		);

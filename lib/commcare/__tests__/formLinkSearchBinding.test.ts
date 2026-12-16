@@ -1,5 +1,6 @@
 import AdmZip from "adm-zip";
 import { expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	mutationCommitVerdict,
 	mutationCommitVerdictWithPrevalidation,
@@ -117,15 +118,16 @@ it.each([
 	},
 );
 it("keeps manual case selection available for a destination that opens on a list", () => {
-	const doc = searchEmissionFixture("hidden-link");
-	doc.modules[doc.moduleOrder[0]].caseSearchConfig = {};
-	const { link, targetModule } = source(doc);
-	link.datums = [
-		{
-			name: { kind: "selected-case", module: targetModule },
-			xpath: term(literal("other-patient")),
-		},
-	];
+	const doc = editDoc(searchEmissionFixture("hidden-link"), (doc) => {
+		doc.modules[doc.moduleOrder[0]].caseSearchConfig = {};
+		const { link, targetModule } = source(doc);
+		link.datums = [
+			{
+				name: { kind: "selected-case", module: targetModule },
+				xpath: term(literal("other-patient")),
+			},
+		];
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	expect(expandDoc(doc).modules[1].forms[0].form_links[0].datums).toEqual([
@@ -133,18 +135,19 @@ it("keeps manual case selection available for a destination that opens on a list
 	]);
 });
 it("keeps an existing selected case when the source has that selection", () => {
-	const doc = searchEmissionFixture("hidden-link");
-	const { form, link, targetModule } = source(doc);
-	form.type = "followup";
-	link.datums = [
-		{
-			name: { kind: "selected-case", module: targetModule },
-			xpath: term({
-				kind: "session-datum",
-				datum: { kind: "selected-case", module: doc.moduleOrder[1] },
-			}),
-		},
-	];
+	const doc = editDoc(searchEmissionFixture("hidden-link"), (doc) => {
+		const { form, link, targetModule } = source(doc);
+		form.type = "followup";
+		link.datums = [
+			{
+				name: { kind: "selected-case", module: targetModule },
+				xpath: term({
+					kind: "session-datum",
+					datum: { kind: "selected-case", module: doc.moduleOrder[1] },
+				}),
+			},
+		];
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	expect(expandDoc(doc).modules[1].forms[0].form_links[0].datums).toEqual([]);

@@ -4,7 +4,12 @@ import { findAll } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { derivedProfileProperties } from "@/lib/commcare/derivedProfile";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -140,8 +145,9 @@ describe("derived CommCare profile", () => {
 	);
 
 	it("preserves unindexed Search results on the exported app and its profile", () => {
-		const doc = appWithSearch("explicit");
-		doc.appSettings.searchResultMode = "unindexed";
+		const doc = editDoc(appWithSearch("explicit"), (doc) => {
+			doc.appSettings.searchResultMode = "unindexed";
+		});
 		expect(remoteRequests(doc)).toHaveLength(1);
 		expect(derivedProfileProperties(doc)).toEqual({});
 		expect(expandDoc(doc).profile?.custom_properties).toBeUndefined();
@@ -151,8 +157,9 @@ describe("derived CommCare profile", () => {
 	});
 
 	it("keeps the HQ request when indexing is unavailable and exports the effective local profile", () => {
-		const doc = appWithSearch("explicit");
-		doc.appSettings.searchResultMode = "indexing-unavailable";
+		const doc = editDoc(appWithSearch("explicit"), (doc) => {
+			doc.appSettings.searchResultMode = "indexing-unavailable";
+		});
 		expect(expandDoc(doc).profile?.custom_properties).toEqual({
 			"cc-index-case-search-results": "yes",
 		});

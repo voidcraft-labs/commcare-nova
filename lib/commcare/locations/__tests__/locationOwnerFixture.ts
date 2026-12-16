@@ -1,5 +1,10 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -38,7 +43,7 @@ export function locationOwnerFixture(
 		readonly inRepeat?: "user_controlled" | "count_bound";
 	} = {},
 ) {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Location owner evidence",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -109,32 +114,34 @@ export function locationOwnerFixture(
 			? { ...level, caseFlow: { workers: "none" as const, ownsCases: true } }
 			: level,
 	);
-	doc.organizationLevels = Object.fromEntries(
-		levels.map((level) => [level.uuid, level]),
-	);
-	doc.organizationLevelOrder = levels.map((level) => level.uuid);
-	// After the own case `buildDoc` gives the follow-up.
-	doc.forms[LOCATION_FORM].caseOperations = [
-		...(doc.forms[LOCATION_FORM].caseOperations ?? []),
-		{
-			uuid: testUuid("location-owner-operation"),
-			id: "transfer",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			...(options.inRepeat === undefined
-				? {}
-				: { forEach: { repeat: LOCATION_REPEAT } }),
-			owner:
-				scenario === "plain"
-					? { kind: "acting-user" }
-					: term({
-							kind: "owner-location-at-level",
-							levelUuid: LOCATION_LEVELS[2].uuid,
-							ownerCaseType: "patient",
-						}),
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		doc.organizationLevels = Object.fromEntries(
+			levels.map((level) => [level.uuid, level]),
+		);
+		doc.organizationLevelOrder = levels.map((level) => level.uuid);
+		// After the own case `buildDoc` gives the follow-up.
+		doc.forms[LOCATION_FORM].caseOperations = [
+			...(doc.forms[LOCATION_FORM].caseOperations ?? []),
+			{
+				uuid: testUuid("location-owner-operation"),
+				id: "transfer",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				...(options.inRepeat === undefined
+					? {}
+					: { forEach: { repeat: LOCATION_REPEAT } }),
+				owner:
+					scenario === "plain"
+						? { kind: "acting-user" }
+						: term({
+								kind: "owner-location-at-level",
+								levelUuid: LOCATION_LEVELS[2].uuid,
+								ownerCaseType: "patient",
+							}),
+			},
+		];
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 	if (findings.length) throw new Error(JSON.stringify(findings));

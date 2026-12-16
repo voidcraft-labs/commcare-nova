@@ -8,7 +8,7 @@ import { __resetAttachmentCoordinatorForTests } from "@/components/preview/form/
 import { FormScreen } from "@/components/preview/screens/FormScreen";
 import { HomeScreen } from "@/components/preview/screens/HomeScreen";
 import { ToastContainer } from "@/components/ui/ToastContainer";
-import { buildDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
 import { planDatetimeSplit } from "@/lib/doc/datetimeSplit";
 import { BlueprintDocContext } from "@/lib/doc/provider";
 import { createBlueprintDocStore } from "@/lib/doc/store";
@@ -602,7 +602,7 @@ function fieldsOf(fixture: PreviewPlatformFixture): FieldSpec[] {
 	}
 }
 
-const built = buildDoc({
+const fixture = buildDoc({
 	appId: "native-platforms",
 	appName: "Platforms",
 	...(scenario.fixture.startsWith("android-app") && {
@@ -623,20 +623,25 @@ const built = buildDoc({
 		},
 	],
 });
-if (scenario.fixture === "home") built.logo = IDS.logo;
-if (scenarioId === "menu-grid-android" || scenarioId === "menu-grid-web-apps") {
-	built.appSettings.firstMenuLayout = "grid";
-	built.modules[IDS.module].audioLabel = IDS.menuSound;
-}
-/* A group's label is optional and the fixture builder gives every group one;
- * the screens fixture's `rest` and `extras` are unlabeled. */
-if (scenario.fixture === "screens")
-	for (const field of Object.values(built.fields))
-		if (
-			field.kind === "group" &&
-			(field.id === "rest" || field.id === "extras")
-		)
-			delete field.label;
+const built = editDoc(fixture, (built) => {
+	if (scenario.fixture === "home") built.logo = IDS.logo;
+	if (
+		scenarioId === "menu-grid-android" ||
+		scenarioId === "menu-grid-web-apps"
+	) {
+		built.appSettings.firstMenuLayout = "grid";
+		built.modules[IDS.module].audioLabel = IDS.menuSound;
+	}
+	/* A group's label is optional and the fixture builder gives every group
+	 * one; the screens fixture's `rest` and `extras` are unlabeled. */
+	if (scenario.fixture === "screens")
+		for (const field of Object.values(built.fields))
+			if (
+				field.kind === "group" &&
+				(field.id === "rest" || field.id === "extras")
+			)
+				delete field.label;
+});
 const doc = admittedControllerDoc(built);
 const docStore = createBlueprintDocStore();
 docStore.getState().load(doc);

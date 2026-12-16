@@ -23,7 +23,7 @@
 import { readFileSync } from "node:fs";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	placementFixture,
 	own as placementOwn,
@@ -43,8 +43,10 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import type {
 	BlueprintDoc,
+	CaseOperation,
 	CaseOperationWrite,
 	CasePropertyDataType,
+	Uuid,
 } from "@/lib/domain";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
@@ -100,6 +102,28 @@ function visits(declared: CasePropertyDataType, forms = 1): BlueprintDoc {
 				})),
 			},
 		],
+	});
+}
+
+/** `doc` with its form's own write saving the day of the answer to `question`. */
+function savedDay(doc: BlueprintDoc, formUuid: Uuid, question: Uuid) {
+	return editDoc(doc, (doc) => {
+		const write = doc.forms[formUuid].caseOperations?.[0]?.writes?.[0];
+		if (!write) throw new Error("The form saves seen_on.");
+		write.value = dateCoerce(term(formField(question)));
+	});
+}
+
+/** `doc` with its form's own case change held at `placement`. */
+function placed(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	placement: CaseOperation["placement"],
+) {
+	return editDoc(doc, (doc) => {
+		const operation = doc.forms[formUuid].caseOperations?.[0];
+		if (!operation) throw new Error("The form saves seen_on.");
+		operation.placement = placement;
 	});
 }
 
@@ -942,7 +966,7 @@ describe("a date-and-time question saved straight to a case", () => {
 	])(
 		"reconciles a later HQ Hidden Value writing $type to a number (alongside a count: $keepsCount)",
 		async ({ calculation, type, keepsCount }) => {
-			const baseline = buildDoc({
+			const built = buildDoc({
 				caseTypes: [
 					{
 						name: "patient",
@@ -992,11 +1016,13 @@ describe("a date-and-time question saved straight to a case", () => {
 			});
 			// This question writes a new count without first loading the
 			// individual's last answer as an integer starting value.
-			const count = Object.values(baseline.fields).find(
-				({ id }) => id === "count",
-			);
-			if (count?.kind !== "int") throw new Error("Missing count question");
-			delete count.default_value;
+			const baseline = editDoc(built, (doc) => {
+				const count = Object.values(doc.fields).find(
+					({ id }) => id === "count",
+				);
+				if (count?.kind !== "int") throw new Error("Missing count question");
+				delete count.default_value;
+			});
 			const held = heldAppOf(baseline);
 			const unchanged = await readHqApp(
 				await inputFor(exportedBody(baseline), { held }),
@@ -1176,16 +1202,17 @@ describe("a date-and-time question saved straight to a case", () => {
 	});
 
 	it("keeps a standalone date calculation in Save to Case and lets its question split", () => {
-		const doc = visits("text");
-		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-		const source = doc.fieldOrder[formUuid][0];
-		const operation = doc.forms[formUuid].caseOperations?.[0];
-		const write = operation?.writes?.[0];
-		if (!operation || !write) throw new Error("The form saves seen_on.");
-		write.value = dateCoerce(term(formField(source)));
-		const plan = planPlacements(doc, formUuid).placements.get(operation.uuid);
+		const visited = visits("text");
+		const formUuid = visited.formOrder[visited.moduleOrder[0]][0];
+		const source = visited.fieldOrder[formUuid][0];
+		const written = savedDay(visited, formUuid, source);
+		const operation = written.forms[formUuid].caseOperations?.[0];
+		if (!operation) throw new Error("The form saves seen_on.");
+		const plan = planPlacements(written, formUuid).placements.get(
+			operation.uuid,
+		);
 		expect(plan?.placement.kind).toBe("save-to-case");
-		operation.placement = plan?.placement;
+		const doc = placed(written, formUuid, plan?.placement);
 		expect(update(exportedBody(doc).modules)).not.toHaveProperty("seen_on");
 		expect(planDatetimeSplit(doc, source)).toMatchObject({ ok: true });
 	});
@@ -1195,17 +1222,21 @@ describe("a date-and-time question saved straight to a case", () => {
 		// leaves, bound `xsd:dateTime`, and the export names it bare in the
 		// row's untyped leaf, where Core keeps its day. Reading that leaf back
 		// gives the same day write, not the Hidden Value's moment.
-		const doc = visits("text");
-		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-		const question = doc.fieldOrder[formUuid][0];
-		const operation = doc.forms[formUuid].caseOperations?.[0];
-		const write = operation?.writes?.[0];
-		if (!operation || !write) throw new Error("The form saves seen_on.");
-		write.value = dateCoerce(term(formField(question)));
-		operation.placement = planPlacements(doc, formUuid).placements.get(
-			operation.uuid,
-		)?.placement;
-		expect(operation.placement?.kind).toBe("save-to-case");
+		const visited = visits("text");
+		const formUuid = visited.formOrder[visited.moduleOrder[0]][0];
+		const question = visited.fieldOrder[formUuid][0];
+		const written = savedDay(visited, formUuid, question);
+		const operation = written.forms[formUuid].caseOperations?.[0];
+		if (!operation) throw new Error("The form saves seen_on.");
+		const doc = placed(
+			written,
+			formUuid,
+			planPlacements(written, formUuid).placements.get(operation.uuid)
+				?.placement,
+		);
+		expect(doc.forms[formUuid].caseOperations?.[0]?.placement?.kind).toBe(
+			"save-to-case",
+		);
 		const plan = planDatetimeSplit(doc, question);
 		if (!plan.ok) throw new Error(plan.message);
 		const split = produce(doc, (draft) => {

@@ -7,7 +7,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	carrySearchAnswersMutations,
 	caseListRegistrationFormMutations,
@@ -483,32 +488,36 @@ describe("caseListRegistrationFormMutations", () => {
 	});
 
 	it("keeps an option token out of the name writer and skips a duplicate property writer", () => {
-		const doc = fixture({ formsReadSearch: false, register: false });
-		const config = doc.modules[MODULE].caseListConfig;
-		if (config === undefined) throw new Error("no case list");
-		config.searchInputs = [
-			{
-				kind: "simple",
-				uuid: NAME_INPUT,
-				name: "patient_name",
-				label: "Patient name",
-				type: "select",
-				property: "case_name",
-				mode: { kind: "exact" },
-				options: {
-					kind: "lookup",
-					tableId: lookupTableIdSchema.parse(
-						"01912d68-783e-7000-8000-00000000a001",
-					),
-					valueColumnId: lookupColumnIdSchema.parse(
-						"01912d68-783e-7000-8000-00000000c001",
-					),
-					labelColumnId: lookupColumnIdSchema.parse(
-						"01912d68-783e-7000-8000-00000000c002",
-					),
-				},
+		const doc = editDoc(
+			fixture({ formsReadSearch: false, register: false }),
+			(doc) => {
+				const config = doc.modules[MODULE].caseListConfig;
+				if (config === undefined) throw new Error("no case list");
+				config.searchInputs = [
+					{
+						kind: "simple",
+						uuid: NAME_INPUT,
+						name: "patient_name",
+						label: "Patient name",
+						type: "select",
+						property: "case_name",
+						mode: { kind: "exact" },
+						options: {
+							kind: "lookup",
+							tableId: lookupTableIdSchema.parse(
+								"01912d68-783e-7000-8000-00000000a001",
+							),
+							valueColumnId: lookupColumnIdSchema.parse(
+								"01912d68-783e-7000-8000-00000000c001",
+							),
+							labelColumnId: lookupColumnIdSchema.parse(
+								"01912d68-783e-7000-8000-00000000c002",
+							),
+						},
+					},
+				];
 			},
-		];
+		);
 		const lookupContext: LookupValidationContext = {
 			kind: "available",
 			projectId: "project",
@@ -638,19 +647,20 @@ describe("searchAnswerFields", () => {
 	});
 
 	it("keeps a hidden value off the case when its name cannot be a property", () => {
-		const doc = fixture({ register: false });
-		const mod = doc.modules[MODULE];
-		const config = mod.caseListConfig;
-		if (config === undefined) throw new Error("no case list");
-		config.searchInputs = [
-			{
-				kind: "hidden",
-				uuid: TIME_INPUT,
-				name: "case_id",
-				label: "Case id",
-				value: now(),
-			},
-		];
+		const doc = editDoc(fixture({ register: false }), (doc) => {
+			const mod = doc.modules[MODULE];
+			const config = mod.caseListConfig;
+			if (config === undefined) throw new Error("no case list");
+			config.searchInputs = [
+				{
+					kind: "hidden",
+					uuid: TIME_INPUT,
+					name: "case_id",
+					label: "Case id",
+					value: now(),
+				},
+			];
+		});
 		assertAdmittedDoc(doc);
 		const [answer] = searchAnswerFields(doc, MODULE, new Set());
 		expect(answer?.field).toMatchObject({ kind: "hidden", id: "case_id" });
@@ -658,25 +668,26 @@ describe("searchAnswerFields", () => {
 	});
 
 	it("gives two prompts on one property a single writer", () => {
-		const doc = fixture();
-		const config = doc.modules[MODULE].caseListConfig;
-		if (config === undefined) throw new Error("no case list");
-		config.searchInputs = [
-			simpleSearchInputDef(
-				NAME_INPUT,
-				"patient_name",
-				"Patient name",
-				"text",
-				"case_name",
-			),
-			simpleSearchInputDef(
-				TIME_INPUT,
-				"scanned_name",
-				"Scanned name",
-				"barcode",
-				"case_name",
-			),
-		];
+		const doc = editDoc(fixture(), (doc) => {
+			const config = doc.modules[MODULE].caseListConfig;
+			if (config === undefined) throw new Error("no case list");
+			config.searchInputs = [
+				simpleSearchInputDef(
+					NAME_INPUT,
+					"patient_name",
+					"Patient name",
+					"text",
+					"case_name",
+				),
+				simpleSearchInputDef(
+					TIME_INPUT,
+					"scanned_name",
+					"Scanned name",
+					"barcode",
+					"case_name",
+				),
+			];
+		});
 		assertAdmittedDoc(doc);
 		const occupiedProperties = new Set<string>();
 		const fields = searchAnswerFields(
@@ -700,13 +711,17 @@ describe("searchAnswerFields", () => {
 });
 
 it("creates a multiple-selection case list registration form only with explicit First menu", () => {
-	const doc = fixture({ register: false, formsReadSearch: true });
-	const config = doc.modules[MODULE].caseListConfig;
-	if (!config) throw new Error("Missing case list");
-	doc.modules[MODULE].caseListConfig = {
-		...config,
-		selection: { kind: "multiple", maximum: 5 },
-	};
+	const doc = editDoc(
+		fixture({ register: false, formsReadSearch: true }),
+		(doc) => {
+			const config = doc.modules[MODULE].caseListConfig;
+			if (!config) throw new Error("Missing case list");
+			doc.modules[MODULE].caseListConfig = {
+				...config,
+				selection: { kind: "multiple", maximum: 5 },
+			};
+		},
+	);
 	assertAdmittedDoc(doc);
 	const implicit = caseListRegistrationFormMutations(doc, MODULE);
 	const explicit = caseListRegistrationFormMutations(doc, MODULE, {

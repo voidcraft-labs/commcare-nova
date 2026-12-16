@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildJobNoteBlueprint } from "@/e2e/lib/previousTaskSeed";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -32,17 +33,19 @@ it("reopens only the linked Basic picker for the job the worker just closed", as
 	const app = "linked-job";
 	const project = "job-project";
 	const device = webAppsDevice();
-	const doc = buildJobNoteBlueprint(app);
-	const [jobs, notes] = doc.moduleOrder;
-	const [check, inspect] = doc.formOrder[jobs];
-	const [note] = doc.formOrder[notes];
-	const list = doc.modules[notes].caseListConfig;
-	if (!list) throw new Error("Expected a Notes list");
-	doc.caseTypes?.push({
-		name: "repair",
-		properties: [{ name: "note", label: proseText("Note") }],
+	const built = buildJobNoteBlueprint(app);
+	const [jobs, notes] = built.moduleOrder;
+	const [check, inspect] = built.formOrder[jobs];
+	const [note] = built.formOrder[notes];
+	const doc = editDoc(built, (doc) => {
+		const list = doc.modules[notes].caseListConfig;
+		if (!list) throw new Error("Expected a Notes list");
+		doc.caseTypes?.push({
+			name: "repair",
+			properties: [{ name: "note", label: proseText("Note") }],
+		});
+		list.additionalCaseTypes = ["repair"];
 	});
-	list.additionalCaseTypes = ["repair"];
 	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 	await h.seedAppWithBlueprint(doc, {

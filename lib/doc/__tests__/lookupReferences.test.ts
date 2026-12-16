@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import {
 	canonicalLookupReferenceSubpath,
@@ -184,154 +184,157 @@ describe("lookup reference extraction", () => {
 		const sourceTable = tableId("1");
 		const choiceTable = tableId("3");
 
-		const doc = buildDoc({
-			appName: "All lookup carriers",
-			caseTypes: [
-				{
-					name: "patient",
-					properties: [
-						{ name: "region", label: "Region", data_type: "text" },
-						{ name: "visit_status", label: "Status", data_type: "text" },
-					],
-					parent_type: "household",
-				},
-				{ name: "household", properties: [] },
-			],
-			modules: [
-				{
-					uuid: moduleUuid,
-					name: "Cases",
-					caseType: "patient",
-					displayCondition: lookupPredicate(3),
-					caseListConfig: {
-						columns: [
-							calculatedColumn(columnUuid, "Calculated", lookupExpression(4)),
+		const doc = editDoc(
+			buildDoc({
+				appName: "All lookup carriers",
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "region", label: "Region", data_type: "text" },
+							{ name: "visit_status", label: "Status", data_type: "text" },
 						],
-						filter: eq(prop("patient", "region"), lookupExpression(5)),
-						searchInputs: [
-							simpleSearchInputDef(
-								simpleInputUuid,
-								"simple",
-								"Simple",
-								"text",
-								"case_name",
-								{ default: lookupExpression(6) },
-							),
-							advancedSearchInputDef(
-								advancedInputUuid,
-								"advanced",
-								"Advanced",
-								"text",
-								eq(prop("patient", "region"), lookupExpression(8)),
-								{
-									default: lookupExpression(7),
-									required: { when: lookupPredicate(20) },
-									validation: {
-										rule: lookupPredicate(21),
-										message: "Pick a listed value.",
-									},
-								},
-							),
-							simpleSearchInputDef(
-								selectInputUuid,
-								"region",
-								"Region",
-								"select",
-								"region",
-								{
-									options: {
-										kind: "lookup",
-										tableId: choiceTable,
-										valueColumnId: columnId("31"),
-										labelColumnId: columnId("32"),
-										filter: eq(
-											tableColumn(choiceTable, columnId("33")),
-											literal("enabled"),
-										),
-									},
-								},
-							),
-							hiddenSearchInputDef(
-								hiddenInputUuid,
-								"site",
-								"Site",
-								lookupExpression(23),
-							),
-						],
+						parent_type: "household",
 					},
-					caseSearchConfig: {
-						excludedOwnerIds: lookupExpression(9),
-						// The owner list's table is on the case list's selection, so the
-						// Search button may read it there.
-						searchButtonDisplayCondition: lookupPredicate(9),
-					},
-					forms: [
-						{
-							uuid: formUuid,
-							name: "Visit",
-							type: "survey",
-							displayCondition: lookupPredicate(11),
-							fields: [
-								{
-									uuid: fieldUuid,
-									kind: "single_select",
-									id: "choice",
-									optionsSource: {
-										kind: "lookup",
-										tableId: sourceTable,
-										valueColumnId: columnId("11"),
-										labelColumnId: columnId("12"),
-										filter: eq(
-											tableColumn(sourceTable, columnId("13")),
-											literal("enabled"),
-										),
+					{ name: "household", properties: [] },
+				],
+				modules: [
+					{
+						uuid: moduleUuid,
+						name: "Cases",
+						caseType: "patient",
+						displayCondition: lookupPredicate(3),
+						caseListConfig: {
+							columns: [
+								calculatedColumn(columnUuid, "Calculated", lookupExpression(4)),
+							],
+							filter: eq(prop("patient", "region"), lookupExpression(5)),
+							searchInputs: [
+								simpleSearchInputDef(
+									simpleInputUuid,
+									"simple",
+									"Simple",
+									"text",
+									"case_name",
+									{ default: lookupExpression(6) },
+								),
+								advancedSearchInputDef(
+									advancedInputUuid,
+									"advanced",
+									"Advanced",
+									"text",
+									eq(prop("patient", "region"), lookupExpression(8)),
+									{
+										default: lookupExpression(7),
+										required: { when: lookupPredicate(20) },
+										validation: {
+											rule: lookupPredicate(21),
+											message: "Pick a listed value.",
+										},
 									},
-								},
+								),
+								simpleSearchInputDef(
+									selectInputUuid,
+									"region",
+									"Region",
+									"select",
+									"region",
+									{
+										options: {
+											kind: "lookup",
+											tableId: choiceTable,
+											valueColumnId: columnId("31"),
+											labelColumnId: columnId("32"),
+											filter: eq(
+												tableColumn(choiceTable, columnId("33")),
+												literal("enabled"),
+											),
+										},
+									},
+								),
+								hiddenSearchInputDef(
+									hiddenInputUuid,
+									"site",
+									"Site",
+									lookupExpression(23),
+								),
 							],
 						},
-					],
-				},
-			],
-		});
-
-		doc.forms[formUuid].caseOperations = [
-			{
-				uuid: operationUuid,
-				id: "lookup_operation",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "expression", expr: lookupExpression(12) },
-				condition: lookupPredicate(13),
-				owner: lookupExpression(15),
-				rename: lookupExpression(16),
-				writes: [
-					{
-						property: "visit_status",
-						value: lookupExpression(17),
-						condition: lookupPredicate(18),
-					},
-				],
-				links: [
-					{
-						identifier: "parent",
-						targetType: "household",
-						target: {
-							kind: "expression",
-							expr: lookupExpression(19),
+						caseSearchConfig: {
+							excludedOwnerIds: lookupExpression(9),
+							// The owner list's table is on the case list's selection, so the
+							// Search button may read it there.
+							searchButtonDisplayCondition: lookupPredicate(9),
 						},
-						relationship: "child",
+						forms: [
+							{
+								uuid: formUuid,
+								name: "Visit",
+								type: "survey",
+								displayCondition: lookupPredicate(11),
+								fields: [
+									{
+										uuid: fieldUuid,
+										kind: "single_select",
+										id: "choice",
+										optionsSource: {
+											kind: "lookup",
+											tableId: sourceTable,
+											valueColumnId: columnId("11"),
+											labelColumnId: columnId("12"),
+											filter: eq(
+												tableColumn(sourceTable, columnId("13")),
+												literal("enabled"),
+											),
+										},
+									},
+								],
+							},
+						],
 					},
 				],
+			}),
+			(doc) => {
+				doc.forms[formUuid].caseOperations = [
+					{
+						uuid: operationUuid,
+						id: "lookup_operation",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "expression", expr: lookupExpression(12) },
+						condition: lookupPredicate(13),
+						owner: lookupExpression(15),
+						rename: lookupExpression(16),
+						writes: [
+							{
+								property: "visit_status",
+								value: lookupExpression(17),
+								condition: lookupPredicate(18),
+							},
+						],
+						links: [
+							{
+								identifier: "parent",
+								targetType: "household",
+								target: {
+									kind: "expression",
+									expr: lookupExpression(19),
+								},
+								relationship: "child",
+							},
+						],
+					},
+					{
+						uuid: createUuid,
+						id: "create_lookup",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						name: lookupExpression(14),
+					},
+				];
 			},
-			{
-				uuid: createUuid,
-				id: "create_lookup",
-				action: "create",
-				caseType: "patient",
-				target: { kind: "new" },
-				name: lookupExpression(14),
-			},
-		];
+		);
 
 		assertAdmittedDoc(doc, lookupContext);
 		const occurrences = extractLookupReferenceOccurrences(

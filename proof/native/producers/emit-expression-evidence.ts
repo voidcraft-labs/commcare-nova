@@ -3,7 +3,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import AdmZip from "adm-zip";
 import { testUuid } from "../../../__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "../../../lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "../../../lib/__tests__/docHelpers";
 import {
 	type InstantOperand,
 	type InstantOperator,
@@ -207,7 +212,7 @@ function loweredText(
 	right: OperandClass,
 ): string {
 	const probe = testUuid("native-instant-probe");
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "visit",
@@ -236,18 +241,20 @@ function loweredText(
 			},
 		],
 	});
-	const form = doc.forms[LOWERED_FORM as Uuid];
-	if (form === undefined) throw new Error("The lowering form is missing.");
-	form.caseOperations = [
-		...(form.caseOperations ?? []),
-		{
-			uuid: LOWERED_OPERATION as Uuid,
-			id: "native_instant_update",
-			action: "update",
-			caseType: "visit",
-			target: { kind: "session" },
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		const form = doc.forms[LOWERED_FORM as Uuid];
+		if (form === undefined) throw new Error("The lowering form is missing.");
+		form.caseOperations = [
+			...(form.caseOperations ?? []),
+			{
+				uuid: LOWERED_OPERATION as Uuid,
+				id: "native_instant_update",
+				action: "update",
+				caseType: "visit",
+				target: { kind: "session" },
+			},
+		];
+	});
 	const coerced = [left, right].some((kind) => kind.startsWith("coerced-"));
 	const types = requireExpressionContext(
 		doc,

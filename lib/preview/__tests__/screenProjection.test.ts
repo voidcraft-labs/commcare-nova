@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { Uuid } from "@/lib/domain";
 import type { NavigationItemVisibility } from "@/lib/preview/engine/displayConditionEvaluation";
 import type { Location } from "@/lib/routing/types";
@@ -16,7 +21,7 @@ const parent = testUuid("screen-parent");
 const child = testUuid("screen-child");
 const parentForm = testUuid("screen-parent-form");
 const childForm = testUuid("screen-child-form");
-const source = buildDoc({
+const built = buildDoc({
 	caseTypes: [
 		{ name: "household", properties: [] },
 		{ name: "person", parent_type: "household", properties: [] },
@@ -41,8 +46,11 @@ const source = buildDoc({
 		],
 	})),
 });
-source.modules[child].parentModuleUuid = parent;
-const doc = admittedControllerDoc(source);
+const doc = admittedControllerDoc(
+	editDoc(built, (doc) => {
+		doc.modules[child].parentModuleUuid = parent;
+	}),
+);
 function project(
 	location: Location,
 	parentState: NavigationItemVisibility = "shown",
@@ -198,9 +206,10 @@ describe("A parent case selector whose forms show in the menu above", () => {
 					],
 				})),
 			});
-			built.modules[parent].formsInMenuAbove = true;
-			built.modules[child].parentCaseModuleUuid = parent;
-			return built;
+			return editDoc(built, (doc) => {
+				doc.modules[parent].formsInMenuAbove = true;
+				doc.modules[child].parentCaseModuleUuid = parent;
+			});
 		})(),
 	);
 	const shown = new Map<Uuid, NavigationItemVisibility>([

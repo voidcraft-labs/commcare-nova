@@ -10,6 +10,7 @@
  * Nova's; a source moved off the first language where nothing is translated.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import type { BlueprintDoc, TranslationUnitId } from "@/lib/domain";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
@@ -55,10 +56,12 @@ function untranslated(
 	doc: BlueprintDoc,
 	units: readonly TranslationUnitId[],
 ): BlueprintDoc {
-	const spanish = doc.localization?.translations.spa;
-	if (spanish === undefined) throw new Error("The fixture holds no Spanish.");
-	for (const unit of units) delete spanish[unit];
-	return doc;
+	if (doc.localization?.translations.spa === undefined)
+		throw new Error("The fixture holds no Spanish.");
+	return editDoc(doc, (doc) => {
+		const spanish = doc.localization?.translations.spa ?? {};
+		for (const unit of units) delete spanish[unit];
+	});
 }
 
 /** `doc` with French between Spanish and English, translating `units` as Spanish does. */
@@ -77,13 +80,14 @@ function withFrench(
 				: [[unit, { ...entry, value: `fr ${String(entry.value)}` }]];
 		}),
 	);
-	doc.localization = {
-		...localization,
-		languageOrder: ["spa", "fra", "eng"],
-		wireCodes: { ...localization.wireCodes, fra: "fra" },
-		translations: { ...localization.translations, fra: french },
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			...localization,
+			languageOrder: ["spa", "fra", "eng"],
+			wireCodes: { ...localization.wireCodes, fra: "fra" },
+			translations: { ...localization.translations, fra: french },
+		};
+	});
 }
 
 describe("the source language of a reading", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { caseOperationWriteValueType } from "@/lib/doc/caseOperationWriteTypes";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -41,7 +41,7 @@ function fixture(): {
 	formUuid: Uuid;
 	otherFormUuid: Uuid;
 } {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "patient",
@@ -94,8 +94,8 @@ function fixture(): {
 			},
 		],
 	});
-	const moduleUuid = doc.moduleOrder[0];
-	const [formUuid, otherFormUuid] = doc.formOrder[moduleUuid];
+	const moduleUuid = built.moduleOrder[0];
+	const [formUuid, otherFormUuid] = built.formOrder[moduleUuid];
 
 	const subject: CaseOperation = {
 		uuid: SUBJECT,
@@ -129,14 +129,16 @@ function fixture(): {
 	};
 	// Each follow-up keeps its own case's change first.
 	const ownOf = (uuid: typeof formUuid) =>
-		(doc.forms[uuid].caseOperations ?? []).filter(
+		(built.forms[uuid].caseOperations ?? []).filter(
 			(operation) => operation.action === "own",
 		);
-	doc.forms[formUuid].caseOperations = [...ownOf(formUuid), subject, sibling];
-	doc.forms[otherFormUuid].caseOperations = [
-		...ownOf(otherFormUuid),
-		elsewhere,
-	];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[formUuid].caseOperations = [...ownOf(formUuid), subject, sibling];
+		doc.forms[otherFormUuid].caseOperations = [
+			...ownOf(otherFormUuid),
+			elsewhere,
+		];
+	});
 
 	assertAdmittedDoc(doc);
 	return { doc, formUuid, otherFormUuid };

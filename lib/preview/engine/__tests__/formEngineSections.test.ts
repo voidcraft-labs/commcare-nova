@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import type { FieldSpec } from "@/lib/__tests__/docHelpers";
+import { editDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
 import type { Uuid } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import { FormEngine, type FormEngineInput } from "../formEngine";
@@ -208,12 +208,14 @@ describe("FormEngine.formScreens", () => {
 		const built = input(fields);
 		/* A group's label is optional, and the fixture gives every group
 		 * one; these lose theirs. */
-		for (const path of unlabeled) {
-			const field = built.doc.fields[u(path)];
-			if (field !== undefined && "label" in field) delete field.label;
-		}
+		const doc = editDoc(built.doc, (doc) => {
+			for (const path of unlabeled) {
+				const field = doc.fields[u(path)];
+				if (field !== undefined && "label" in field) delete field.label;
+			}
+		});
 		return new FormEngine(
-			built,
+			{ ...built, doc },
 			undefined,
 			undefined,
 			undefined,

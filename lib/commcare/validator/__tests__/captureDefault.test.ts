@@ -14,6 +14,7 @@
  * questions, whose starting values work on both platforms.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	formFixture,
@@ -29,16 +30,16 @@ function withDefault(
 	kind: "image" | "file" | "signature" | "label" | "text",
 	value: Expression,
 ) {
-	const doc = formFixture();
-	const field = doc.fields[ids.text];
-	doc.fields[ids.text] = {
-		uuid: field.uuid,
-		id: field.id,
-		kind,
-		label: proseText("Attachment"),
-		default_value: value,
-	} as Field;
-	return doc;
+	return editDoc(formFixture(), (doc) => {
+		const field = doc.fields[ids.text];
+		doc.fields[ids.text] = {
+			uuid: field.uuid,
+			id: field.id,
+			kind,
+			label: proseText("Attachment"),
+			default_value: value,
+		} as Field;
+	});
 }
 
 const fileName = term(literal("carry-forward.pdf"));

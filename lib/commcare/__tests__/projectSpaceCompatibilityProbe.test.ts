@@ -2,6 +2,7 @@ import * as fc from "fast-check";
 import type { MockAgent } from "undici";
 import { expect, it } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc, Module } from "@/lib/domain";
 import {
@@ -467,8 +468,8 @@ function flagsOf(doc: BlueprintDoc): Set<string> {
 	);
 }
 
-function holdsWire(doc: BlueprintDoc): void {
-	rebuildFieldParent(doc);
+function holdsWire(input: BlueprintDoc): void {
+	const doc = editDoc(input, rebuildFieldParent);
 	const hq = expandDoc(doc, { assets: manifestFor(doc) });
 	const flags = flagsOf(doc);
 	const searched = hq.modules.filter(
@@ -658,9 +659,11 @@ it("probes the capabilities required by each case layout on the wire", () => {
 		"persistent-external",
 	] as const)
 		holdsWire(tileFixture(scenario));
-	const doc = tileFixture("detail-tabs");
-	const first = doc.modules[doc.moduleOrder[0]].caseListConfig?.detailTabs?.[0];
-	if (!first) throw new Error("The detail-tabs fixture has no first tab.");
-	first.rowSource = { kind: "children", caseType: "visit" };
+	const doc = editDoc(tileFixture("detail-tabs"), (doc) => {
+		const first =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.detailTabs?.[0];
+		if (!first) throw new Error("The detail-tabs fixture has no first tab.");
+		first.rowSource = { kind: "children", caseType: "visit" };
+	});
 	holdsWire(doc);
 });

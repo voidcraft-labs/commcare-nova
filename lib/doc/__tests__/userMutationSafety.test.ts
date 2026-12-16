@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f, withUserSequences } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	f,
+	withUserSequences,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -243,7 +248,7 @@ describe("user collection mutations", () => {
 
 	it("refuses removal before cleanup when expression ASTs keep the identity", () => {
 		const propertyUuid = testUuid("worker-region");
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Patients",
@@ -267,32 +272,34 @@ describe("user collection mutations", () => {
 				},
 			],
 		});
-		doc.userProperties = {
-			[propertyUuid]: {
-				uuid: propertyUuid,
-				slug: "region",
-				label: "Region",
-			},
-		};
-		doc.userPropertyOrder = [propertyUuid];
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
-		const fieldUuid = doc.fieldOrder[formUuid][0];
-		if (doc.fields[fieldUuid].kind !== "text")
-			throw new Error("Expected text field");
-		doc.fields[fieldUuid].relevant = eq(
-			sessionUserProperty(propertyUuid),
-			literal("north"),
-		);
-		doc.userTypes = {
-			[TYPE]: {
-				uuid: TYPE,
-				name: "CHW",
-				values: { [propertyUuid]: "north" },
-			},
-		};
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
+		const fieldUuid = built.fieldOrder[formUuid][0];
+		const doc = editDoc(built, (doc) => {
+			doc.userProperties = {
+				[propertyUuid]: {
+					uuid: propertyUuid,
+					slug: "region",
+					label: "Region",
+				},
+			};
+			doc.userPropertyOrder = [propertyUuid];
+			if (doc.fields[fieldUuid].kind !== "text")
+				throw new Error("Expected text field");
+			doc.fields[fieldUuid].relevant = eq(
+				sessionUserProperty(propertyUuid),
+				literal("north"),
+			);
+			doc.userTypes = {
+				[TYPE]: {
+					uuid: TYPE,
+					name: "CHW",
+					values: { [propertyUuid]: "north" },
+				},
+			};
 
-		doc.userTypeOrder = [TYPE];
+			doc.userTypeOrder = [TYPE];
+		});
 		assertAdmittedDoc(doc);
 		const plan = removeUserPropertyPlan(doc, propertyUuid);
 
@@ -313,7 +320,7 @@ describe("user collection mutations", () => {
 
 	it("reports distinct relevant and required slots on the same field", () => {
 		const propertyUuid = testUuid("worker-region");
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Patients",
@@ -333,23 +340,25 @@ describe("user collection mutations", () => {
 				},
 			],
 		});
-		doc.userProperties = {
-			[propertyUuid]: {
-				uuid: propertyUuid,
-				slug: "region",
-				label: "Region",
-			},
-		};
-		doc.userPropertyOrder = [propertyUuid];
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
-		const fieldUuid = doc.fieldOrder[formUuid][0];
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
+		const fieldUuid = built.fieldOrder[formUuid][0];
 		const reference = eq(sessionUserProperty(propertyUuid), literal("north"));
-		if (doc.fields[fieldUuid].kind !== "text") {
-			throw new Error("fixture field must be text");
-		}
-		doc.fields[fieldUuid].relevant = reference;
-		doc.fields[fieldUuid].required = reference;
+		const doc = editDoc(built, (doc) => {
+			doc.userProperties = {
+				[propertyUuid]: {
+					uuid: propertyUuid,
+					slug: "region",
+					label: "Region",
+				},
+			};
+			doc.userPropertyOrder = [propertyUuid];
+			if (doc.fields[fieldUuid].kind !== "text") {
+				throw new Error("fixture field must be text");
+			}
+			doc.fields[fieldUuid].relevant = reference;
+			doc.fields[fieldUuid].required = reference;
+		});
 
 		assertAdmittedDoc(doc);
 		expect(removeUserPropertyPlan(doc, propertyUuid)).toMatchObject({
@@ -400,24 +409,25 @@ describe("diff refuses unrepresentable user collection reorders", () => {
 	it.each(["userPropertyOrder", "userTypeOrder", "personaOrder"] as const)(
 		"does not silently discard %s edits",
 		(orderKey) => {
-			const before = userDoc();
 			const role2 = testUuid("second-user-role");
 			const persona2 = testUuid("second-persona");
-			before.userTypes = {
-				...before.userTypes,
-				[role2]: { uuid: role2, name: "Second role", values: {} },
-			};
-			before.userTypeOrder = [TYPE, role2];
-			before.personas = {
-				...before.personas,
-				[persona2]: {
-					uuid: persona2,
-					name: "Second person",
-					values: {},
-					userTypeUuid: role2,
-				},
-			};
-			before.personaOrder = [PERSONA, persona2];
+			const before = editDoc(userDoc(), (doc) => {
+				doc.userTypes = {
+					...doc.userTypes,
+					[role2]: { uuid: role2, name: "Second role", values: {} },
+				};
+				doc.userTypeOrder = [TYPE, role2];
+				doc.personas = {
+					...doc.personas,
+					[persona2]: {
+						uuid: persona2,
+						name: "Second person",
+						values: {},
+						userTypeUuid: role2,
+					},
+				};
+				doc.personaOrder = [PERSONA, persona2];
+			});
 			assertAdmittedDoc(before);
 			const after = {
 				...before,

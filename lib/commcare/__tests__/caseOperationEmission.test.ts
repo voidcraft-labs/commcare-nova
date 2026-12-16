@@ -6,6 +6,7 @@ import { textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { SaxesParser } from "saxes";
 import { expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { runValidation } from "@/lib/commcare/validator/runner";
@@ -550,15 +551,17 @@ it.each(operationScenarios)(
 );
 
 it("admits the repeated-key update fixture for emission", () => {
-	const doc = caseOperationFixture("query");
-	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-	const form = Object.values(doc.forms).find((form) => form.caseOperations);
-	const create = form?.caseOperations?.find(
-		(operation) => operation.action !== "own",
-	);
-	const key = Object.values(doc.fields).find((field) => field.id === "key");
-	if (!create || !key) throw new Error("Missing operation fixture identity");
-	create.target = { kind: "new", idFrom: key.uuid };
+	const fixture = caseOperationFixture("query");
+	expect(runValidation(fixture, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const key = Object.values(fixture.fields).find((field) => field.id === "key");
+	const doc = editDoc(fixture, (doc) => {
+		const form = Object.values(doc.forms).find((form) => form.caseOperations);
+		const create = form?.caseOperations?.find(
+			(operation) => operation.action !== "own",
+		);
+		if (!create || !key) throw new Error("Missing operation fixture identity");
+		create.target = { kind: "new", idFrom: key.uuid };
+	});
 	expect(blueprintDocSchema.safeParse(toPersistableDoc(doc)).success).toBe(
 		true,
 	);
@@ -655,21 +658,25 @@ function locationPaths(source: string): string[] {
 }
 
 it("writes one update-only guard of each kind after its operation's block, reading the block through current()", () => {
-	const doc = caseOperationFixture("expression-retype");
-	const promote = Object.values(doc.forms)
-		.find((form) => form.caseOperations !== undefined)
-		?.caseOperations?.find((operation) => operation.action !== "own");
-	if (promote === undefined) throw new Error("Missing promote");
-	promote.rename = term(formField(fieldUuid(doc, "answer")));
-	promote.links = ["first", "second"].map((identifier) => ({
-		identifier,
-		targetType: "patient",
-		relationship: "child" as const,
-		target: {
-			kind: "expression" as const,
-			expr: term(formField(fieldUuid(doc, "destination"))),
-		},
-	}));
+	const fixture = caseOperationFixture("expression-retype");
+	const answer = fieldUuid(fixture, "answer");
+	const destination = fieldUuid(fixture, "destination");
+	const doc = editDoc(fixture, (doc) => {
+		const promote = Object.values(doc.forms)
+			.find((form) => form.caseOperations !== undefined)
+			?.caseOperations?.find((operation) => operation.action !== "own");
+		if (promote === undefined) throw new Error("Missing promote");
+		promote.rename = term(formField(answer));
+		promote.links = ["first", "second"].map((identifier) => ({
+			identifier,
+			targetType: "patient",
+			relationship: "child" as const,
+			target: {
+				kind: "expression" as const,
+				expr: term(formField(destination)),
+			},
+		}));
+	});
 	const { model, data } = sourceOf(doc);
 	const group = child(child(data, "nova_operations"), "nova_condition_promote");
 	const base = "/data/nova_operations/nova_condition_promote";
@@ -730,24 +737,27 @@ it("writes one update-only guard of each kind after its operation's block, readi
 });
 
 it("checks an external_id write declared datetime in its text guard", () => {
-	const doc = caseOperationFixture("scalar");
-	const operation = Object.values(doc.forms)
-		.find((form) => form.caseOperations !== undefined)
-		?.caseOperations?.find((operation) => operation.action !== "own");
-	const patient = doc.caseTypes?.find((type) => type.name === "patient");
-	if (operation === undefined || patient === undefined)
-		throw new Error("Missing scalar fixture identity");
-	// The external_id write is the operation's only text-guarded value.
-	operation.rename = undefined;
-	operation.owner = undefined;
-	patient.properties = [
-		...patient.properties.filter((property) => property.name !== "external_id"),
-		{
-			name: "external_id",
-			label: proseText("External ID"),
-			data_type: "datetime",
-		},
-	];
+	const doc = editDoc(caseOperationFixture("scalar"), (doc) => {
+		const operation = Object.values(doc.forms)
+			.find((form) => form.caseOperations !== undefined)
+			?.caseOperations?.find((operation) => operation.action !== "own");
+		const patient = doc.caseTypes?.find((type) => type.name === "patient");
+		if (operation === undefined || patient === undefined)
+			throw new Error("Missing scalar fixture identity");
+		// The external_id write is the operation's only text-guarded value.
+		operation.rename = undefined;
+		operation.owner = undefined;
+		patient.properties = [
+			...patient.properties.filter(
+				(property) => property.name !== "external_id",
+			),
+			{
+				name: "external_id",
+				label: proseText("External ID"),
+				data_type: "datetime",
+			},
+		];
+	});
 	const { model } = sourceOf(doc);
 	const calculate = (nodeset: string) =>
 		bindsOf(model).find((bind) => bind.attribs.nodeset === nodeset)?.attribs

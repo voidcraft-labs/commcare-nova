@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import type { CaseRow } from "@/lib/case-store/store";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
@@ -71,14 +72,16 @@ it("retains the early default, applies two selections to one destination in orde
 	// question even when its earlier authored starting value was nonempty.
 	const shared = form.openingAssignments.at(-1);
 	if (!shared) throw new Error("Missing last assignment");
-	form.openingAssignments = [
-		{
-			...shared,
-			uuid: testUuid("missing-link"),
-			via: [{ identifier: "home" }],
-		},
-	];
-	const missing = openingCaseAssignments(doc, form.uuid, reached, {
+	const unlinked = editDoc(doc, (doc) => {
+		doc.forms[form.uuid].openingAssignments = [
+			{
+				...shared,
+				uuid: testUuid("missing-link"),
+				via: [{ identifier: "home" }],
+			},
+		];
+	});
+	const missing = openingCaseAssignments(unlinked, form.uuid, reached, {
 		rows: [person("second", "Second person")],
 		indices: [],
 	});
@@ -87,6 +90,8 @@ it("retains the early default, applies two selections to one destination in orde
 		new Map(
 			new FormEngine({
 				...input,
+				doc: unlinked,
+				form: unlinked.forms[form.uuid],
 				openingAssignments: missing,
 			}).entryCheckpoint().instance.values,
 		).get("/data/starting_record"),
@@ -124,23 +129,25 @@ it("runs dependent calculations and relevance before the next load, then inserts
 });
 
 it("gives a second entry its parent's starting values from the record it chose", () => {
-	const doc = sharedVisitsBlueprint("shared");
-	const visit = Object.values(doc.forms).find((row) => row.name === "Visit");
-	const callback = Object.values(doc.forms).find(
+	const built = sharedVisitsBlueprint("shared");
+	const visit = Object.values(built.forms).find((row) => row.name === "Visit");
+	const callback = Object.values(built.forms).find(
 		(row) => row.name === "Return a call",
 	);
 	const patient = visit?.caseSelections?.find((row) => row.tag === "patient");
 	if (!visit || !callback?.shadowOf || !patient)
 		throw new Error("The shared visits fixture lacks its entries");
-	const note = doc.fieldOrder[visit.uuid][0];
-	visit.openingAssignments = [
-		{
-			uuid: testUuid("patient-name"),
-			field: note,
-			source: { kind: "selection", selection: patient.uuid },
-			property: "case_name",
-		},
-	];
+	const note = built.fieldOrder[visit.uuid][0];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[visit.uuid].openingAssignments = [
+			{
+				uuid: testUuid("patient-name"),
+				field: note,
+				source: { kind: "selection", selection: patient.uuid },
+				property: "case_name",
+			},
+		];
+	});
 	const opening = openingCaseAssignments(
 		doc,
 		callback.uuid,

@@ -5,6 +5,7 @@ import {
 	buildDoc,
 	caseListConfig,
 	declareWorkerProperties,
+	editDoc,
 	type FormSpec,
 	f,
 	workerPropertyUuid,
@@ -341,7 +342,7 @@ async function readGuardianVillage(connect: "same" | "always") {
 		},
 		value: prop("clinic", "village"),
 	});
-	const doc = visitForm({ type: "registration", connect }, false, {
+	const visited = visitForm({ type: "registration", connect }, false, {
 		uuid: form,
 		name: "Assign clinic",
 		type: "followup",
@@ -349,29 +350,31 @@ async function readGuardianVillage(connect: "same" | "always") {
 			f({ kind: "text", id: "note", relevant: gt(villages, literal(0)) }),
 		],
 	});
-	doc.caseTypes?.push({
-		name: "clinic",
-		properties: [{ name: "village", label: proseText("Village") }],
-	});
-	doc.forms[form].caseOperations = [
-		{
-			uuid: testUuid("assign-clinic"),
-			id: "member",
-			action: "own",
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "member"],
-				noImplicitUpdate: true,
-			},
-			links: [
-				{
-					...clinic,
-					target: { kind: "expression", expr: term(literal("clinic-1")) },
-					keepTargetId: true,
+	const doc = editDoc(visited, (doc) => {
+		doc.caseTypes?.push({
+			name: "clinic",
+			properties: [{ name: "village", label: proseText("Village") }],
+		});
+		doc.forms[form].caseOperations = [
+			{
+				uuid: testUuid("assign-clinic"),
+				id: "member",
+				action: "own",
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "member"],
+					noImplicitUpdate: true,
 				},
-			],
-		},
-	];
+				links: [
+					{
+						...clinic,
+						target: { kind: "expression", expr: term(literal("clinic-1")) },
+						keepTargetId: true,
+					},
+				],
+			},
+		];
+	});
 	return readHqApp(await inputFor(exportedBody(doc)));
 }
 
@@ -464,70 +467,75 @@ function memberConversion(
 		false,
 		followup,
 	);
-	if (positioned) {
-		const visits = doc.fields[fieldNamed(doc, "visits")];
-		if (visits.kind !== "group") throw new Error("Expected the visits group.");
-		if (site === "group condition") visits.relevant = conversion;
-		else delete visits.relevant;
-	}
-	if (site !== "group condition") {
-		const form = testUuid("visit-form");
-		const visit = doc.forms[form];
-		const [member, convert, connect] = visit.caseOperations ?? [];
-		if (
-			member?.action !== "own" ||
-			!member.name ||
-			convert?.action !== "update"
-		)
-			throw new Error("Expected a registration and conversion.");
-		// The case change can read this Hidden Value as a condition only
-		// after its calculation binds and supplies a yes or no.
-		const flag = testUuid("convert-member");
-		addFixtureField(doc, form, {
-			kind: "hidden",
-			uuid: flag,
-			id: "convert_member",
-			calculate: conversion,
-		});
-		const condition = term(formField(flag));
-		if (site === "create condition") {
-			// In a survey the create can change its own type. The later link
-			// still names that same case whether or not the change ran.
-			visit.type = "survey";
-			visit.caseOperations = [
-				{
-					uuid: member.uuid,
-					id: member.id,
-					action: "create",
-					caseType: "member",
-					target: { kind: "new" },
-					name: member.name,
-					placement: member.placement,
-					retype: "visit",
-					retypeCondition: condition,
-				},
-				connect,
-			];
-		} else if (site === "retype condition") convert.retypeCondition = condition;
-		else convert.condition = condition;
-	}
-	doc.caseTypes
-		?.find((type) => type.name === "household")
-		?.properties.push({ name: "village", label: proseText("Village") });
-	return doc;
+	return editDoc(doc, (doc) => {
+		if (positioned) {
+			const visits = doc.fields[fieldNamed(doc, "visits")];
+			if (visits.kind !== "group")
+				throw new Error("Expected the visits group.");
+			if (site === "group condition") visits.relevant = conversion;
+			else delete visits.relevant;
+		}
+		if (site !== "group condition") {
+			const form = testUuid("visit-form");
+			const visit = doc.forms[form];
+			const [member, convert, connect] = visit.caseOperations ?? [];
+			if (
+				member?.action !== "own" ||
+				!member.name ||
+				convert?.action !== "update"
+			)
+				throw new Error("Expected a registration and conversion.");
+			// The case change can read this Hidden Value as a condition only
+			// after its calculation binds and supplies a yes or no.
+			const flag = testUuid("convert-member");
+			addFixtureField(doc, form, {
+				kind: "hidden",
+				uuid: flag,
+				id: "convert_member",
+				calculate: conversion,
+			});
+			const condition = term(formField(flag));
+			if (site === "create condition") {
+				// In a survey the create can change its own type. The later link
+				// still names that same case whether or not the change ran.
+				visit.type = "survey";
+				visit.caseOperations = [
+					{
+						uuid: member.uuid,
+						id: member.id,
+						action: "create",
+						caseType: "member",
+						target: { kind: "new" },
+						name: member.name,
+						placement: member.placement,
+						retype: "visit",
+						retypeCondition: condition,
+					},
+					connect,
+				];
+			} else if (site === "retype condition")
+				convert.retypeCondition = condition;
+			else convert.condition = condition;
+		}
+		doc.caseTypes
+			?.find((type) => type.name === "household")
+			?.properties.push({ name: "village", label: proseText("Village") });
+	});
 }
 
 it("keeps both guardian owners when the worker condition also reads the guardian’s village", async () => {
 	// This group is the only place the app reads the worker’s role. The
 	// member can keep its guardian when the worker skips the conversion.
 	const village = hasProperty("member", guardian, "village");
-	const doc = memberConversion(
+	const converted = memberConversion(
 		and(
 			village,
 			eq(sessionUserProperty(workerPropertyUuid("role")), literal("chw")),
 		),
 	);
-	declareWorkerProperties(doc, ["role"]);
+	const doc = editDoc(converted, (doc) => {
+		declareWorkerProperties(doc, ["role"]);
+	});
 	const reading = readHqApp(await inputFor(exportedBody(doc)));
 	if (reading.kind !== "read")
 		throw new Error(JSON.stringify(reading.findings));
@@ -568,7 +576,7 @@ it.each([
 		const conversion = both ? and(district, village) : district;
 		const followup = testUuid("add-companion");
 		const record = testUuid("record-id");
-		const doc = memberConversion(
+		const converted = memberConversion(
 			conversion,
 			{
 				uuid: followup,
@@ -582,36 +590,38 @@ it.each([
 			},
 			site,
 		);
-		doc.caseTypes?.push({
-			name: "pet",
-			properties: [{ name: "district", label: proseText("District") }],
-		});
-		// The ID can name a visit despite the member label. Until that link
-		// resolves, the conversion looks unconditional and the reader can lose
-		// the link that a member keeps when the group is skipped.
-		doc.forms[followup].caseOperations = [
-			...(doc.forms[followup].caseOperations ?? []),
-			{
-				uuid: testUuid("link-companion"),
-				id: "link_companion",
-				action: "update",
-				caseType: "member",
-				target: { kind: "expression", expr: term(formField(record)) },
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "link_companion"],
-					keepTargetId: true,
-					noImplicitUpdate: true,
-				},
-				links: [
-					{
-						...companion,
-						target: { kind: "expression", expr: term(literal("pet-1")) },
+		const doc = editDoc(converted, (doc) => {
+			doc.caseTypes?.push({
+				name: "pet",
+				properties: [{ name: "district", label: proseText("District") }],
+			});
+			// The ID can name a visit despite the member label. Until that link
+			// resolves, the conversion looks unconditional and the reader can lose
+			// the link that a member keeps when the group is skipped.
+			doc.forms[followup].caseOperations = [
+				...(doc.forms[followup].caseOperations ?? []),
+				{
+					uuid: testUuid("link-companion"),
+					id: "link_companion",
+					action: "update",
+					caseType: "member",
+					target: { kind: "expression", expr: term(formField(record)) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "link_companion"],
 						keepTargetId: true,
+						noImplicitUpdate: true,
 					},
-				],
-			},
-		];
+					links: [
+						{
+							...companion,
+							target: { kind: "expression", expr: term(literal("pet-1")) },
+							keepTargetId: true,
+						},
+					],
+				},
+			];
+		});
 		if (site !== "group condition") {
 			const verdict = mutationCommitVerdict(
 				doc,

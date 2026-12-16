@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { targetedDocument, targetedUuid } from "../build";
 import { answerHeld } from "./echo";
 
@@ -74,7 +74,7 @@ export function formBehaviorPragmas() {
 			],
 		};
 	};
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Form behavior visits",
 		modules: [
@@ -144,15 +144,17 @@ export function formBehaviorPragmas() {
 			},
 		],
 	});
-	doc.forms[uuid("automatic")].automaticSubmissionText = {
-		carrier: { field: uuid("automatic-note"), role: "field-label" },
-	};
-	doc.forms[uuid("sync-suppressed")].skipAutomaticSyncText = {
-		carrier: { field: uuid("no-sync"), role: "field-label" },
-	};
-	doc.forms[uuid("changed")].validateChangedAnswersText = {
-		carrier: { field: uuid("changed-note"), role: "field-label" },
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.forms[uuid("automatic")].automaticSubmissionText = {
+			carrier: { field: uuid("automatic-note"), role: "field-label" },
+		};
+		doc.forms[uuid("sync-suppressed")].skipAutomaticSyncText = {
+			carrier: { field: uuid("no-sync"), role: "field-label" },
+		};
+		doc.forms[uuid("changed")].validateChangedAnswersText = {
+			carrier: { field: uuid("changed-note"), role: "field-label" },
+		};
+	});
 	return targetedDocument({
 		id,
 		doc,

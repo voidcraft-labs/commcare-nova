@@ -8,7 +8,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
@@ -30,7 +35,7 @@ function ownerReadsPlace(
 	field: string,
 	placement: "form" | "repeat",
 ): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Case block worker keys",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -60,18 +65,20 @@ function ownerReadsPlace(
 			},
 		],
 	});
-	doc.forms[FORM].caseOperations = [
-		...(doc.forms[FORM].caseOperations ?? []),
-		{
-			uuid: testUuid("case-block-transfer"),
-			id: "transfer",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			...(placement === "repeat" ? { forEach: { repeat: REPEAT } } : {}),
-			owner: term(sessionUser(field)),
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[FORM].caseOperations = [
+			...(doc.forms[FORM].caseOperations ?? []),
+			{
+				uuid: testUuid("case-block-transfer"),
+				id: "transfer",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				...(placement === "repeat" ? { forEach: { repeat: REPEAT } } : {}),
+				owner: term(sessionUser(field)),
+			},
+		];
+	});
 	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 	if (findings.length) throw new Error(JSON.stringify(findings));
 	return doc;

@@ -9,6 +9,7 @@
  * advanced the same way they read it basic.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { planFormCaseWire } from "@/lib/commcare/casePlacementPlan";
 import {
 	caseListSessionDatums,
@@ -429,15 +430,17 @@ describe("an advanced form's entry", () => {
 
 describe("an advanced menu's case list entry", () => {
 	it("lists every open case of its type under one datum named for the type", () => {
-		const doc = advancedFixture({ formType: "followup", menu: "members" }).doc;
-		doc.formOrder[MEMBERS] = [];
-		delete doc.forms[UNDER_TEST];
-		delete doc.fieldOrder[UNDER_TEST];
-		doc.modules[MEMBERS] = {
-			...doc.modules[MEMBERS],
-			caseListMenuItem: {},
-			parentCaseModuleUuid: undefined,
-		};
+		const fixture = advancedFixture({ formType: "followup", menu: "members" });
+		const doc = editDoc(fixture.doc, (doc) => {
+			doc.formOrder[MEMBERS] = [];
+			delete doc.forms[UNDER_TEST];
+			delete doc.fieldOrder[UNDER_TEST];
+			doc.modules[MEMBERS] = {
+				...doc.modules[MEMBERS],
+				caseListMenuItem: {},
+				parentCaseModuleUuid: undefined,
+			};
+		});
 		expect(emittedModuleKind(doc, MEMBERS)).toBe("advanced");
 		const ctx = formLinkProjectionContext(doc);
 		const datums = caseListSessionDatums(doc, ctx, MEMBERS);

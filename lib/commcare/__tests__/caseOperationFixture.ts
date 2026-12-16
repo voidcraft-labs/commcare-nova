@@ -1,5 +1,10 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	type CaseOperation,
 	NEW_APP_SETTINGS,
@@ -275,7 +280,7 @@ export function caseOperationFixture(scenario: OperationScenario) {
 				],
 			}),
 		);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Case operation evidence",
 		// The sequence's date-and-time question runs on Android alone.
 		...(scenario === "sequence"
@@ -479,15 +484,16 @@ export function caseOperationFixture(scenario: OperationScenario) {
 			},
 		],
 	});
-	if (scenario === "nested") {
-		doc.modules[doc.moduleOrder[1]].parentModuleUuid = doc.moduleOrder[0];
-		doc.modules[doc.moduleOrder[1]].parentCaseModuleUuid = doc.moduleOrder[0];
-	}
-	// After the own case `buildDoc` gives the follow-up, which holds every
-	// write the form's questions save to the loaded patient.
-	doc.forms[FORM].caseOperations = [
-		...(doc.forms[FORM].caseOperations ?? []),
-		...operations,
-	];
-	return doc;
+	return editDoc(built, (doc) => {
+		if (scenario === "nested") {
+			doc.modules[doc.moduleOrder[1]].parentModuleUuid = doc.moduleOrder[0];
+			doc.modules[doc.moduleOrder[1]].parentCaseModuleUuid = doc.moduleOrder[0];
+		}
+		// After the own case `buildDoc` gives the follow-up, which holds every
+		// write the form's questions save to the loaded patient.
+		doc.forms[FORM].caseOperations = [
+			...(doc.forms[FORM].caseOperations ?? []),
+			...operations,
+		];
+	});
 }

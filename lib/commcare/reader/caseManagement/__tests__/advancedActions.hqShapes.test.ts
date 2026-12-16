@@ -13,7 +13,7 @@ import { findOne } from "domutils";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	addCaseOperationMutations,
 	updateCaseOperationMutations,
@@ -747,9 +747,12 @@ describe("an advanced form's loads and open actions", () => {
 	])(
 		"retains the %s open index through import and advanced Case Management emission",
 		async (identifier) => {
-			const { doc } = registration([kid]);
-			if (/[^\x20-\x7e]/.test(identifier))
-				doc.appSettings.runsOnlyOn = "android";
+			const { doc: registered } = registration([kid]);
+			const doc = /[^\x20-\x7e]/.test(identifier)
+				? editDoc(registered, (doc) => {
+						doc.appSettings.runsOnlyOn = "android";
+					})
+				: registered;
 			const reading = await readCases(doc, {
 				edit: (app) => {
 					const opens = actionsOf(app).open_cases;
@@ -886,8 +889,13 @@ describe("an advanced form's loads and open actions", () => {
 	] as const)(
 		"offers the runtime reason for the top-level connection with platform %s and condition %j and relationship %s",
 		async (runsOnlyOn, openCondition, relationship) => {
-			const { doc } = memberFollowup();
-			if (runsOnlyOn !== undefined) doc.appSettings.runsOnlyOn = runsOnlyOn;
+			const { doc: followup } = memberFollowup();
+			const doc =
+				runsOnlyOn === undefined
+					? followup
+					: editDoc(followup, (doc) => {
+							doc.appSettings.runsOnlyOn = runsOnlyOn;
+						});
 			const reading = await readCases(doc, {
 				edit: (app) => {
 					const actions = actionsOf(app);
@@ -980,8 +988,13 @@ describe("an advanced form's loads and open actions", () => {
 	it.each([undefined, "web-apps", "android"] as const)(
 		"refuses writing the Web-lexical Georgian connection with platform %s",
 		async (runsOnlyOn) => {
-			const { doc } = registration([kid]);
-			if (runsOnlyOn !== undefined) doc.appSettings.runsOnlyOn = runsOnlyOn;
+			const { doc: registered } = registration([kid]);
+			const doc =
+				runsOnlyOn === undefined
+					? registered
+					: editDoc(registered, (doc) => {
+							doc.appSettings.runsOnlyOn = runsOnlyOn;
+						});
 			const reading = await readCases(doc, {
 				edit: (app) => {
 					const opened = actionsOf(app).open_cases[1] as {
@@ -1138,15 +1151,21 @@ describe("an advanced form's loads and open actions", () => {
 	});
 
 	it("writes a load's and an open action's name and owner saved only when changed as `edit` and reads them back as the facets' flags", async () => {
-		const followup = memberFollowup();
-		const own = followup.doc.forms[followup.formUuid]?.caseOperations?.[0];
-		if (own === undefined) throw new Error("The fixture holds the own load.");
-		Object.assign(own, {
-			name: read("name"),
-			nameOnlyIfChanged: true,
-			owner: read("name"),
-			ownerOnlyIfChanged: true,
-		});
+		const fixture = memberFollowup();
+		const followup = {
+			...fixture,
+			doc: editDoc(fixture.doc, (doc) => {
+				const own = doc.forms[fixture.formUuid]?.caseOperations?.[0];
+				if (own === undefined)
+					throw new Error("The fixture holds the own load.");
+				Object.assign(own, {
+					name: read("name"),
+					nameOnlyIfChanged: true,
+					owner: read("name"),
+					ownerOnlyIfChanged: true,
+				});
+			}),
+		};
 		const withKid = registration([
 			{ ...kid, owner: read("kid_name"), ownerOnlyIfChanged: true },
 		]);
@@ -2095,11 +2114,13 @@ describe("an advanced form's loads and open actions", () => {
 	});
 
 	it("keeps a separately declared relationship kind that the menu does not test", async () => {
-		const { doc, formUuid } = memberFollowup();
-		doc.modules[MEMBERS].parentCaseLink = {
-			parentUuid: HOUSEHOLDS,
-			identifier: "parent",
-		};
+		const { doc: followup, formUuid } = memberFollowup();
+		const doc = editDoc(followup, (doc) => {
+			doc.modules[MEMBERS].parentCaseLink = {
+				parentUuid: HOUSEHOLDS,
+				identifier: "parent",
+			};
+		});
 		const known = knownCaseTypesOf(doc);
 		expect(known.targetOf("member", "parent")).toEqual({
 			caseType: "household",

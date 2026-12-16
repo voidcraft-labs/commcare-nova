@@ -9,6 +9,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 } from "@/lib/__tests__/docHelpers";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
@@ -1411,7 +1412,7 @@ it.each([
 		if (where === "later label") children.push(note);
 		if (revealed) children.unshift({ kind: "text", id: "gate" });
 		const single = where === "own label";
-		const visit = flagVisit([
+		const built = flagVisit([
 			single
 				? meter
 				: {
@@ -1423,7 +1424,9 @@ it.each([
 					},
 			scoreField,
 		]);
-		visit.appSettings = { ...visit.appSettings, runsOnlyOn: "android" };
+		const visit = editDoc(built, (doc) => {
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+		});
 		const device = androidDevice();
 		const path = single
 			? "/data/meter"
@@ -1480,11 +1483,13 @@ async function checkAndroidFieldList(
 	expected: string,
 	edit = false,
 ) {
-	const visit = flagVisit([
+	const built = flagVisit([
 		{ kind: "group", id: "check", fieldList: true, children },
 		scoreField,
 	]);
-	visit.appSettings = { ...visit.appSettings, runsOnlyOn: "android" };
+	const visit = editDoc(built, (doc) => {
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+	});
 	const device = androidDevice();
 	const path = "/data/check/meter";
 	const engine = flagEngine(visit, device);
@@ -1676,7 +1681,7 @@ it("preserves a drawn Android section on mount and Next, then redraws after a re
 });
 
 it("adds the first Android row before the following app question reads a missing flag", async () => {
-	const visit = flagVisit([
+	const built = flagVisit([
 		{
 			kind: "repeat",
 			id: "visit",
@@ -1694,7 +1699,9 @@ it("adds the first Android row before the following app question reads a missing
 			},
 		},
 	]);
-	visit.appSettings = { ...visit.appSettings, runsOnlyOn: "android" };
+	const visit = editDoc(built, (doc) => {
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+	});
 	const device = androidDevice();
 	const cases = restoreOpeningCases(selectedOpening.cases);
 	const added = await evaluateForm(
@@ -3002,9 +3009,10 @@ it("replays a value read from the phone's location fix with the fix the submissi
 });
 
 it("replays the latitude a visit saves after bringing in app-wide automatic location", async () => {
-	const app = structuredClone(locatedDoc);
-	delete app.forms[locatedForm].captureLocation;
-	app.appSettings.captureLocation = true;
+	const app = editDoc(locatedDoc, (doc) => {
+		delete doc.forms[locatedForm].captureLocation;
+		doc.appSettings.captureLocation = true;
+	});
 	const result = readHqApp(await inputFor(exportedBody(app)));
 	expect(result.defects).toEqual([]);
 	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));

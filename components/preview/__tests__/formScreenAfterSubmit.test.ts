@@ -12,6 +12,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc as buildFixtureDoc,
 	caseListConfig,
+	editDoc,
 } from "@/lib/__tests__/docHelpers";
 import type { FormLink, ResolvedFormLinkTarget } from "@/lib/domain";
 import { moduleLanding } from "@/lib/domain";
@@ -429,7 +430,7 @@ describe("afterSubmitRoute", () => {
 
 describe("prospective after-submit menu selections", () => {
 	function sameTypeNestedDoc(): PreviewMenuSource {
-		const nested = buildDoc({
+		const built = buildDoc({
 			caseTypes: [{ name: "patient", properties: [] }],
 			modules: [
 				{
@@ -450,7 +451,9 @@ describe("prospective after-submit menu selections", () => {
 				},
 			],
 		});
-		nested.modules[SAME_TYPE_CHILD].parentModuleUuid = SAME_TYPE_ROOT;
+		const nested = editDoc(built, (doc) => {
+			doc.modules[SAME_TYPE_CHILD].parentModuleUuid = SAME_TYPE_ROOT;
+		});
 		assertAdmittedPreviewDoc(nested);
 		return { ...nested, caseTypes: nested.caseTypes ?? [] };
 	}

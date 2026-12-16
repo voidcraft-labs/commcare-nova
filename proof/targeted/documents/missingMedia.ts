@@ -23,7 +23,7 @@
  * Fixed values: the survey holds the answer a worker gives `remarks`.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	mediaIds,
 	mediaManifest,
@@ -43,7 +43,7 @@ export function missingMedia() {
 	const uuid = (name: string) => targetedUuid(id, name);
 	const visit = uuid("visit");
 	const register = uuid("register");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Missing media",
 		caseTypes: [
@@ -153,20 +153,22 @@ export function missingMedia() {
 			},
 		],
 	});
-	const visits = doc.modules[uuid("visits")];
-	const patients = doc.modules[uuid("patients")];
-	const form = doc.forms[visit];
-	if (visits === undefined || patients === undefined || form === undefined) {
-		throw new Error("The missing-media document lost a menu or its survey.");
-	}
-	visits.icon = mediaIds.icon;
-	form.audioLabel = mediaIds.audio;
-	patients.caseListRegistrationForm = {
-		kind: "always",
-		formUuid: register,
-		icon: mediaIds.icon,
-		afterSubmit: "case-list",
-	};
+	const doc = editDoc(built, (doc) => {
+		const visits = doc.modules[uuid("visits")];
+		const patients = doc.modules[uuid("patients")];
+		const form = doc.forms[visit];
+		if (visits === undefined || patients === undefined || form === undefined) {
+			throw new Error("The missing-media document lost a menu or its survey.");
+		}
+		visits.icon = mediaIds.icon;
+		form.audioLabel = mediaIds.audio;
+		patients.caseListRegistrationForm = {
+			kind: "always",
+			formUuid: register,
+			icon: mediaIds.icon,
+			afterSubmit: "case-list",
+		};
+	});
 	const media = uploadedMedia(mediaManifest());
 	return targetedDocument({
 		id,

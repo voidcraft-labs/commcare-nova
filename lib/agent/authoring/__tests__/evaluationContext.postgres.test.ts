@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import { beforeEach, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { makeToolWorkspaceHarness } from "@/lib/agent/__tests__/fixtures";
 import { evaluateFormTool } from "@/lib/agent/tools/evaluateForm";
 import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
@@ -58,26 +58,26 @@ function mcpRequest<Context extends object>(
 // before the work ended, so that is no ceiling. 15 s is about three times
 // the longest finish measured.
 it("checks shared opening choices against the worker's filtered lists in real and scenario data", async () => {
-	const source = independentChoicesBlueprint("opening-choices");
-	const parent = Object.values(source.forms).find(
+	const choices = independentChoicesBlueprint("opening-choices");
+	const parent = Object.values(choices.forms).find(
 		(form) => form.name === "Visit with assigned contact",
 	);
 	if (!parent?.caseSelections)
 		throw new Error("The fixture needs the shared form’s opening choices.");
+	const selections = parent.caseSelections.map(replacementFormSelection);
 	const formUuid = testUuid("evaluation-shared-opening-filter");
-	const moduleUuid = source.moduleOrder[0];
-	source.forms[formUuid] = {
-		uuid: formUuid,
-		name: "Shared visit",
-		id: "shared_visit",
-		type: parent.type,
-		shadowOf: {
-			form: parent.uuid,
-			selections: parent.caseSelections.map(replacementFormSelection),
-		},
-	};
-	source.formOrder[moduleUuid].push(formUuid);
-	source.fieldOrder[formUuid] = [];
+	const moduleUuid = choices.moduleOrder[0];
+	const source = editDoc(choices, (doc) => {
+		doc.forms[formUuid] = {
+			uuid: formUuid,
+			name: "Shared visit",
+			id: "shared_visit",
+			type: parent.type,
+			shadowOf: { form: parent.uuid, selections },
+		};
+		doc.formOrder[moduleUuid].push(formUuid);
+		doc.fieldOrder[formUuid] = [];
+	});
 	const appId = await h.seedAppWithBlueprint(source, {
 		owner: actor,
 		projectId,
@@ -648,8 +648,9 @@ it("runs a check on the platform it names, with that platform's session values a
 });
 
 it("refuses a check on a platform the app does not run on", async () => {
-	const source = structuredClone(sectionEntryDoc());
-	source.appSettings = { ...source.appSettings, runsOnlyOn: "web-apps" };
+	const source = editDoc(sectionEntryDoc(), (doc) => {
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+	});
 	const appId = await h.seedAppWithBlueprint(source, {
 		owner: actor,
 		projectId,

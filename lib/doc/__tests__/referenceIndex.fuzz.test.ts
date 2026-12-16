@@ -10,7 +10,7 @@ import * as fc from "fast-check";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
@@ -64,7 +64,7 @@ function readingValue(fieldUuid: Uuid, property: string): ProsePart {
 }
 
 function seedDoc(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "household",
@@ -128,25 +128,29 @@ function seedDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.forms[FORM].caseOperations = [
-		{
-			uuid: OWN,
-			id: "patient",
-			action: "own",
-			writes: [{ property: "metric_a", value: term(formField(A)) }],
-		},
-		{
-			uuid: OPERATION,
-			id: "record_metric",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			writes: [{ property: "metric_out", value: term(formField(A)) }],
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[FORM].caseOperations = [
+			{
+				uuid: OWN,
+				id: "patient",
+				action: "own",
+				writes: [{ property: "metric_a", value: term(formField(A)) }],
+			},
+			{
+				uuid: OPERATION,
+				id: "record_metric",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [{ property: "metric_out", value: term(formField(A)) }],
+			},
+		];
+	});
 	assertAdmittedDoc(doc);
-	doc.refIndex = buildReferenceIndex(doc);
-	return doc;
+	const refIndex = buildReferenceIndex(doc);
+	return editDoc(doc, (doc) => {
+		doc.refIndex = refIndex;
+	});
 }
 
 const kinds = [

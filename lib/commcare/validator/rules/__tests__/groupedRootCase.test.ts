@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { setModuleFormsInMenuAboveMutation } from "@/lib/doc/displayConditionMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -102,29 +103,31 @@ describe("a submenu under a grouped root menu", () => {
 	});
 
 	it("leaves a menu shown in the root's screen that the projection cannot build to its own finding", () => {
-		const doc = groupedRootChildFixture("two-forms");
-		const { root, child } = parts(doc);
-		const [childForm] = doc.formOrder[child];
+		const built = groupedRootChildFixture("two-forms");
+		const { root, child } = parts(built);
+		const [childForm] = built.formOrder[child];
 		const sibling = testUuid("grouped-root-bad-sibling");
 		const form = testUuid("grouped-root-bad-sibling-form");
-		doc.modules[sibling] = {
-			...doc.modules[child],
-			uuid: sibling,
-			id: "bad_sibling",
-			name: "Bad sibling",
-			caseType: "bad type",
-			parentModuleUuid: root,
-			formsInMenuAbove: true,
-		};
-		doc.moduleOrder.push(sibling);
-		doc.forms[form] = {
-			...doc.forms[childForm],
-			uuid: form,
-			id: "bad_check",
-			name: "Bad check",
-		};
-		doc.formOrder[sibling] = [form];
-		doc.fieldOrder[form] = [];
+		const doc = editDoc(built, (doc) => {
+			doc.modules[sibling] = {
+				...doc.modules[child],
+				uuid: sibling,
+				id: "bad_sibling",
+				name: "Bad sibling",
+				caseType: "bad type",
+				parentModuleUuid: root,
+				formsInMenuAbove: true,
+			};
+			doc.moduleOrder.push(sibling);
+			doc.forms[form] = {
+				...doc.forms[childForm],
+				uuid: form,
+				id: "bad_check",
+				name: "Bad check",
+			};
+			doc.formOrder[sibling] = [form];
+			doc.fieldOrder[form] = [];
+		});
 		// The walk for "Households" reads every entry of the root's screen,
 		// "Bad sibling"'s form among them, which the projection cannot build.
 		expect(codes(doc)).toContain("INVALID_CASE_TYPE_FORMAT");
@@ -137,9 +140,11 @@ describe("the edits that make the shape, at the commit gate", () => {
 			["two-forms", [CODE]],
 			["one-form", []],
 		] as const) {
-			const doc = groupedRootChildFixture(scenario);
-			const { child, root } = parts(doc);
-			delete doc.modules[child].parentModuleUuid;
+			const built = groupedRootChildFixture(scenario);
+			const { child, root } = parts(built);
+			const doc = editDoc(built, (doc) => {
+				delete doc.modules[child].parentModuleUuid;
+			});
 			expect(codes(doc)).toEqual([]);
 			expect(
 				refusedCodes(doc, [
@@ -159,17 +164,19 @@ describe("the edits that make the shape, at the commit gate", () => {
 			["two-forms", [CODE]],
 			["same-type-child", []],
 		] as const) {
-			const doc = groupedRootChildFixture(scenario);
-			const { root } = parts(doc);
-			const tile = doc.modules[root].caseListConfig?.tile;
+			const built = groupedRootChildFixture(scenario);
+			const { root } = parts(built);
+			const tile = built.modules[root].caseListConfig?.tile;
 			if (tile?.grouping === undefined) throw new Error("expected grouping");
 			const { grouping, ...ungrouped } = tile;
-			const config = doc.modules[root].caseListConfig;
+			const config = built.modules[root].caseListConfig;
 			if (config === undefined) throw new Error("expected a case list");
-			doc.modules[root] = {
-				...doc.modules[root],
-				caseListConfig: { ...config, tile: ungrouped },
-			};
+			const doc = editDoc(built, (doc) => {
+				doc.modules[root] = {
+					...doc.modules[root],
+					caseListConfig: { ...config, tile: ungrouped },
+				};
+			});
 			expect(codes(doc)).toEqual([]);
 			expect(
 				refusedCodes(doc, [
@@ -250,17 +257,19 @@ describe("the edits that make the shape, at the commit gate", () => {
 	});
 
 	it("refuses grouping a root that chooses several cases beside a registration, and admits several cases chosen in a root of one follow-up", () => {
-		const beside = groupedRootChildFixture("several-two-forms");
-		const { root } = parts(beside);
-		const config = beside.modules[root].caseListConfig;
+		const grouped = groupedRootChildFixture("several-two-forms");
+		const { root } = parts(grouped);
+		const config = grouped.modules[root].caseListConfig;
 		const tile = config?.tile;
 		if (config === undefined || tile?.grouping === undefined)
 			throw new Error("expected a grouped list");
 		const { grouping, ...ungrouped } = tile;
-		beside.modules[root] = {
-			...beside.modules[root],
-			caseListConfig: { ...config, tile: ungrouped },
-		};
+		const beside = editDoc(grouped, (doc) => {
+			doc.modules[root] = {
+				...doc.modules[root],
+				caseListConfig: { ...config, tile: ungrouped },
+			};
+		});
 		expect(codes(beside)).toEqual([]);
 		expect(
 			refusedCodes(beside, [

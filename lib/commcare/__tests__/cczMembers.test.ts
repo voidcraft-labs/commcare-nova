@@ -14,6 +14,7 @@
 
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	appStringsMemberPath,
 	formMemberPath,
@@ -140,16 +141,26 @@ function heldAt(
 	);
 }
 
+/** The media fixture, in English and French. */
+function bilingualMediaFixture() {
+	const { doc, assets } = mediaWireFixture();
+	return {
+		assets,
+		doc: editDoc(doc, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "fra"],
+				wireCodes: { eng: "en", fra: "fra" },
+				translations: {},
+			};
+		}),
+	};
+}
+
 describe("a .ccz whose media stand at paths a project space keeps", () => {
 	it("holds every generated member as the compiler writes it, beside each media file, and nothing else", () => {
-		const { doc, assets } = mediaWireFixture();
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "fra"],
-			wireCodes: { eng: "en", fra: "fra" },
-			translations: {},
-		};
+		const { doc, assets } = bilingualMediaFixture();
 		/* Paths in the directories the compiler writes into, each beside a member
 		 * of its own and none of one: a language's directory, a form's menu. */
 		const held = heldAt(assets, {
@@ -188,14 +199,7 @@ describe("a .ccz whose media stand at paths a project space keeps", () => {
 	])(
 		"refuses to write a media file over the compiler's own file %s",
 		(path) => {
-			const { doc, assets } = mediaWireFixture();
-			doc.localization = {
-				sourceLanguage: "eng",
-				defaultLanguage: "eng",
-				languageOrder: ["eng", "fra"],
-				wireCodes: { eng: "en", fra: "fra" },
-				translations: {},
-			};
+			const { doc, assets } = bilingualMediaFixture();
 			const held = heldAt(assets, { [mediaIds.label]: path });
 			expect(() =>
 				compileCcz(expandDoc(doc, { assets: held }), doc.appName, doc, {

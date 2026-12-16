@@ -2,7 +2,11 @@
 // candidates are not claimed to have passed schema or persistence admission.
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, withUserSequences } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	withUserSequences,
+} from "@/lib/__tests__/docHelpers";
 import {
 	expectAdmittedDoc,
 	surveyFixture,
@@ -334,15 +338,17 @@ describe("user finding identity and scoping", () => {
 	});
 
 	it("reports every entity participating in one app-global uuid collision", () => {
-		const doc = buildDoc({ modules: [{ name: "Patients" }] });
-		const moduleUuid = doc.moduleOrder[0];
-		doc.userProperties = {
-			[moduleUuid]: {
-				uuid: moduleUuid,
-				slug: "region",
-				label: "Region",
-			},
-		};
+		const built = buildDoc({ modules: [{ name: "Patients" }] });
+		const moduleUuid = built.moduleOrder[0];
+		const doc = editDoc(built, (doc) => {
+			doc.userProperties = {
+				[moduleUuid]: {
+					uuid: moduleUuid,
+					slug: "region",
+					label: "Region",
+				},
+			};
+		});
 
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(finding) => finding.code === "BLUEPRINT_ENTITY_UUID_DUPLICATE",

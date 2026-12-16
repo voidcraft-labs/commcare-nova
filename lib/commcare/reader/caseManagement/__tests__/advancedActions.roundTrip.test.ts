@@ -14,7 +14,12 @@ import fc from "fast-check";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { matchAll } from "@/lib/domain/expression/builders";
 import { projectedModulePreorder } from "@/lib/domain/moduleHierarchy";
@@ -375,7 +380,7 @@ describe("an advanced form read back from Nova's own emission", () => {
 				},
 			];
 			const remark = { name: "remark", label: "Remark" };
-			const doc = buildDoc({
+			const built = buildDoc({
 				caseTypes: [
 					{ name: "household", properties: [remark] },
 					{ name: "member", parent_type: "household", properties: [remark] },
@@ -383,11 +388,13 @@ describe("an advanced form read back from Nova's own emission", () => {
 				],
 				modules: leafFirst ? [menus[0], menus[2], menus[1]] : menus,
 			});
-			for (const key of ["chain-members", "chain-checks"])
-				doc.modules[testUuid(key)] = {
-					...doc.modules[testUuid(key)],
-					heldKind: "advanced",
-				};
+			const doc = editDoc(built, (doc) => {
+				for (const key of ["chain-members", "chain-checks"])
+					doc.modules[testUuid(key)] = {
+						...doc.modules[testUuid(key)],
+						heldKind: "advanced",
+					};
+			});
 			const reading = await readCases(doc);
 			expect(
 				reading.findings.filter((one) =>
