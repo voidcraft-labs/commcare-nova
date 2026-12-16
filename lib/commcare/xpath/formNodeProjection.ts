@@ -8,7 +8,7 @@ import {
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import type { FormNodeRef } from "@/lib/domain/expression/types";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
-import { isDeeplySettled } from "@/lib/domain/settled";
+import { documentValue, isDeeplySettled } from "@/lib/domain/settled";
 import type { Uuid } from "@/lib/domain/uuid";
 import { rethrowWorkStop } from "../workMeter";
 import { FormPath } from "../xform/formPath";
@@ -100,10 +100,11 @@ const settledProjections = new WeakMap<
  * canonical one. The graph's coordinates are the same on both surfaces; only
  * the names of a count-placement query repeat's generated nodes differ. */
 export function formNodeProjection(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	form: FormStructure,
 	options: FormNodeProjectionOptions,
 ): FormNodeProjection {
+	const doc = documentValue(given);
 	if (!isDeeplySettled(doc)) return projectFormNodes(doc, form, options);
 	let byForm = settledProjections.get(doc);
 	if (byForm === undefined) {

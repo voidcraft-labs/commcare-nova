@@ -31,7 +31,7 @@ import {
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 } from "./modules";
-import { heldCopyOf, isDeeplySettled } from "./settled";
+import { documentValue, isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -235,7 +235,8 @@ const parentChoices = new WeakMap<BlueprintDoc, Map<string, ParentChoices>>();
 
 /** Derive the choices after the writer facts. Computing the effective
  * catalog of a shared form can itself ask which link a menu follows. */
-function choicesByPair(doc: BlueprintDoc) {
+function choicesByPair(given: BlueprintDoc) {
+	const doc = documentValue(given);
 	const known = parentChoices.get(doc);
 	if (known) return known;
 	const result = new Map<string, ParentChoices>();
@@ -279,13 +280,10 @@ function choicesByPair(doc: BlueprintDoc) {
 	return result;
 }
 
-function linkFactsOf(doc: BlueprintDoc): LinkFacts {
+function linkFactsOf(given: BlueprintDoc): LinkFacts {
+	const doc = documentValue(given);
 	const cached = linkFacts.get(doc);
 	if (cached !== undefined) return cached;
-	// A walk of the whole app over a draft asks this once per form: it holds
-	// the draft's reads, and is answered from their one settled copy.
-	const held = heldCopyOf(doc);
-	if (held !== undefined) return linkFactsOf(held);
 	const pairs = new Map<
 		string,
 		{

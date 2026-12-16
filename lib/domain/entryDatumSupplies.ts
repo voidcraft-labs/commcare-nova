@@ -36,7 +36,7 @@ import {
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 } from "./modules";
-import { isDeeplySettled, isSettled } from "./settled";
+import { documentValue, isDeeplySettled, isSettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /** A physical entry. A browse entry includes its own selection; a case-list
@@ -162,10 +162,11 @@ function selectionModules(
  * parent values do not consume a child selection; wire naming and their
  * placement remain with the entry projector. */
 export function rootSelectionAlignment(
-	doc: EntrySelectionSource,
+	given: EntrySelectionSource,
 	entry: DatumEntry,
 	prepared?: FormStructure,
 ): RootSelectionAlignment {
+	const doc = documentValue(given);
 	const key = entryKey(entry);
 	const cached =
 		prepared === undefined ? alignments.get(doc)?.get(key) : undefined;
@@ -912,10 +913,11 @@ export function sharedFormDatumSupplies(
 
 /** Domain identities available at the evaluating slot, without session names. */
 export function entryDatumSupplies(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	point: EntryDatumPoint,
 	prepared?: FormStructure,
 ): EntryDatumSupplies {
+	const doc = documentValue(given);
 	const key = JSON.stringify(point);
 	const cached =
 		prepared === undefined ? supplies.get(doc)?.get(key) : undefined;

@@ -9,20 +9,20 @@
 import { freeze, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import {
-	heldCopyOf,
+	documentValue,
 	isDeeplySettled,
 	settledCopyOf,
 	withHeldDraftReads,
 } from "../settled";
 
 interface Sample {
-	name: string;
+	appName: string;
 	forms: Record<string, { label: string; fields: string[] }>;
 	refIndex?: object;
 }
 
 const sample = (): Sample => ({
-	name: "Visits",
+	appName: "Visits",
 	forms: {
 		first: { label: "First visit", fields: ["weight"] },
 		second: { label: "Second visit", fields: ["height"] },
@@ -42,9 +42,9 @@ describe("settledCopyOf", () => {
 		expect(copy).toEqual(open);
 		expect(isDeeplySettled(copy)).toBe(true);
 		open.forms.first.fields.push("muac");
-		open.name = "Home visits";
+		open.appName = "Home visits";
 		expect(copy.forms.first.fields).toEqual(["weight"]);
-		expect(copy.name).toBe("Visits");
+		expect(copy.appName).toBe("Visits");
 	});
 
 	it("shares the settled parts of a document and copies a frozen part that holds an open one", () => {
@@ -58,7 +58,7 @@ describe("settledCopyOf", () => {
 			fields: openFields,
 		});
 		const doc: Sample = {
-			name: "Visits",
+			appName: "Visits",
 			forms: { first: settledForm, second: frozenAroundOpen },
 		};
 		const copy = settledCopyOf(doc);
@@ -86,27 +86,86 @@ describe("settledCopyOf", () => {
 		expect(next.forms.first.label).toBe("Registration");
 	});
 
-	it("keeps the reference index and leaves out what is no document data", () => {
+	it("keeps the reference index and leaves out what is no key of a document", () => {
 		const held = new Map([["k", 1]]);
 		const store = {
 			...sample(),
 			refIndex: { out: {} },
 			apply: () => undefined,
 			held,
+			canUndo: true,
+			commandQueueRevision: 3,
 		};
 		const copy = settledCopyOf(store);
-		expect(Object.keys(copy).sort()).toEqual(["forms", "name", "refIndex"]);
+		expect(Object.keys(copy).sort()).toEqual(["appName", "forms", "refIndex"]);
 		expect(copy.refIndex).toEqual({ out: {} });
 		expect(isDeeplySettled(copy)).toBe(true);
 		held.set("later", 2);
 	});
 
-	it("gives one copy of a frozen holder whose document can no longer change", () => {
+	it("gives every holder of the same settled parts one value, the first asked for", () => {
 		const settled = freeze(sample(), true);
-		const holder = Object.freeze({ ...settled, held: new Map() });
-		expect(settledCopyOf(holder)).toBe(settledCopyOf(holder));
-		const open = { ...settled, held: new Map() };
+		expect(settledCopyOf(settled)).toBe(settled);
+		const frozenHolder = Object.freeze({ ...settled, held: new Map() });
+		const openHolder = { ...settled, apply: () => undefined, canUndo: true };
+		expect(settledCopyOf(frozenHolder)).toBe(settled);
+		expect(settledCopyOf(openHolder)).toBe(settled);
+		expect(settledCopyOf({ ...settled })).toBe(settled);
+		expect(settledCopyOf({ ...openHolder, canUndo: false })).toBe(settled);
+	});
+
+	it("answers a settled document met after a holder of its parts with the holder's value", () => {
+		const parts = freeze(sample(), true);
+		const value = settledCopyOf({ ...parts, apply: () => undefined });
+		expect(isDeeplySettled(value)).toBe(true);
+		const settled = Object.freeze({ ...parts });
+		expect(settledCopyOf(settled)).toBe(value);
+		expect(documentValue(settled)).toBe(value);
+	});
+
+	it("gives the holders of parts no settled document holds one value between them", () => {
+		const settled = freeze(sample(), true);
+		const renamed = () => ({ ...settled, appName: "Follow-ups" });
+		const value = settledCopyOf(renamed());
+		expect(value).not.toBe(settled);
+		expect(value.appName).toBe("Follow-ups");
+		expect(value.forms).toBe(settled.forms);
+		expect(isDeeplySettled(value)).toBe(true);
+		expect(settledCopyOf(renamed())).toBe(value);
+		expect(settledCopyOf({ ...renamed(), held: new Set() })).toBe(value);
+	});
+
+	it("follows an open holder to the value it stands at after a write", () => {
+		const settled = freeze(sample(), true);
+		expect(settledCopyOf(settled)).toBe(settled);
+		const holder: Sample = { ...settled };
+		expect(settledCopyOf(holder)).toBe(settled);
+		holder.appName = "Follow-ups";
+		const later = settledCopyOf(holder);
+		expect(later.appName).toBe("Follow-ups");
+		holder.appName = settled.appName;
+		expect(settledCopyOf(holder)).toBe(settled);
+		expect(later.appName).toBe("Follow-ups");
+	});
+
+	it("tells documents that hold different keys apart, and reads a key held as undefined as not held", () => {
+		const settled = freeze(sample(), true);
+		expect(settledCopyOf(settled)).toBe(settled);
+		const indexed = settledCopyOf({ ...settled, refIndex: { out: {} } });
+		expect(indexed).not.toBe(settled);
+		expect(Object.keys(indexed)).toContain("refIndex");
+		expect(settledCopyOf({ ...settled, refIndex: undefined })).toBe(settled);
+	});
+
+	it("keeps a document with a part still open as the value it is asked by, and copies it afresh", () => {
+		const open = sample();
+		expect(documentValue(open)).toBe(open);
 		expect(settledCopyOf(open)).not.toBe(settledCopyOf(open));
+		const settled = freeze(sample(), true);
+		expect(documentValue(settled)).toBe(settled);
+		expect(documentValue({ ...settled, held: new Map() })).toBe(settled);
+		const partly = { ...settled, forms: { ...settled.forms } };
+		expect(documentValue(partly)).toBe(partly);
 	});
 
 	it("gives a draft one copy while its reads are held, and a new one after", () => {
@@ -122,9 +181,9 @@ describe("settledCopyOf", () => {
 			draft.forms.first.label = "Registration";
 			expect(held.forms.first.label).toBe("Intake");
 			expect(settledCopyOf(doc).forms.first.label).toBe("Registration");
-			expect(heldCopyOf(doc)).toBeUndefined();
+			expect(documentValue(doc)).toBe(doc);
 			withHeldDraftReads(doc, () => {
-				expect(heldCopyOf(doc)).toBe(settledCopyOf(doc));
+				expect(documentValue(doc)).toBe(settledCopyOf(doc));
 			});
 		});
 	});
@@ -139,8 +198,8 @@ describe("settledCopyOf", () => {
 					throw new Error("stopped");
 				}),
 			).toThrow("stopped");
-			draft.name = "Home visits";
-			expect(settledCopyOf(doc).name).toBe("Home visits");
+			draft.appName = "Home visits";
+			expect(settledCopyOf(doc).appName).toBe("Home visits");
 		});
 	});
 });

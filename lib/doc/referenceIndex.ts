@@ -148,7 +148,11 @@ import {
 	expressionSlotValues,
 	translatedFieldProse,
 } from "@/lib/domain/referenceSlots";
-import { isDeeplySettled, settledCopyOf } from "@/lib/domain/settled";
+import {
+	documentValue,
+	isDeeplySettled,
+	settledCopyOf,
+} from "@/lib/domain/settled";
 import { submitsWithoutQuestion } from "@/lib/domain/submissionLayout";
 import { translationUnitsById } from "@/lib/domain/translationUnits";
 import { findContainingForm, walkFormFieldUuids } from "./mutations/helpers";
@@ -1634,10 +1638,11 @@ const settledIndexes = new WeakMap<BlueprintDoc, ReferenceIndex>();
 /** The index `doc` holds or the one already derived for it; none where it
  * has neither. Never builds one, so the build itself can ask. */
 function heldIndex(doc: BlueprintDoc): ReferenceIndex | undefined {
-	return doc.refIndex ?? settledIndexes.get(doc);
+	return doc.refIndex ?? settledIndexes.get(documentValue(doc));
 }
 
-function derivedReferenceIndex(doc: BlueprintDoc): ReferenceIndex {
+function derivedReferenceIndex(given: BlueprintDoc): ReferenceIndex {
+	const doc = documentValue(given);
 	const known = settledIndexes.get(doc);
 	if (known !== undefined) return known;
 	const index = buildReferenceIndex(doc);

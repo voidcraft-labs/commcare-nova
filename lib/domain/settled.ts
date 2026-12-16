@@ -19,19 +19,28 @@
 // reader's working documents
 // (`lib/commcare/reader/expressions/index.ts::cloned`, frozen whole).
 // Documents made with Immer's freezing turned off are not. Acceptance's
-// document under a declaration choice (`acceptance.ts`, `gather.ts::docUnder`)
-// and `lib/doc/platformDeclaration.ts`'s keep an open root and open copies of
-// what the choice changed, so a question about the whole document always
-// takes the scan, while a part shared unchanged with a settled document keeps
-// that part's remembered answer. The reader's candidates
+// document under a declaration choice (`acceptance.ts::underDeclaration`) and
+// `lib/doc/platformDeclaration.ts`'s keep an open root and open copies of
+// what the choice changed. The reader's candidates
 // (`lib/commcare/reader/candidate.ts`) freeze only what they made: a
 // candidate of a settled document is settled, one of an open document is not.
 //
+// Many holders keep settled parts on an object that is not settled itself:
+// the doc store's state (its document's keys beside its actions and
+// bookkeeping), the candidate the commit gate checks before it, a copy that
+// changes one key. Such a document stands at a settled value all the same,
+// one value for every holder of the same parts, and every derivation that
+// remembers an answer by document reads that value first (`documentValue`).
+// So an answer derived for the gate's candidate is the answer the builder's
+// hooks read after the commit, and a question asked once per form or slot is
+// derived once whichever of them asks.
+//
 // A derivation that walks the whole app never takes the scan for it: handed a
-// document that can still be written, it reads `settledCopyOf` it, where each
+// document with a part still open, it reads `settledCopyOf` it, where each
 // answer is derived once.
 
 import { current, freeze, isDraft } from "immer";
+import { documentKeys } from "./documentKeys";
 
 /** An object no write can reach directly: frozen, and no Immer draft. */
 export function isSettled(value: object): boolean {
@@ -108,20 +117,129 @@ function detached(value: unknown): unknown {
 	return copy;
 }
 
-/** Document data is JSON: a function, a `Map` or a `Set` on the object a
- * document is drafted on is its holder's own state (the doc store keeps its
- * actions and bookkeeping there). */
-function isDocumentData(value: unknown): boolean {
-	return (
-		typeof value !== "function" &&
-		!(value instanceof Map) &&
-		!(value instanceof Set)
-	);
+/** The document `doc` holds, by key (`documentKeys`), whatever else its
+ * holder keeps beside it. A key held as `undefined` is a key not held: the
+ * doc store blanks a key its next document drops. */
+function documentParts(doc: object): Map<string, unknown> {
+	const parts = new Map<string, unknown>();
+	for (const key of documentKeys) {
+		const held = (doc as Record<string, unknown>)[key];
+		if (held !== undefined) parts.set(key, held);
+	}
+	return parts;
+}
+
+/** Whether `value` holds exactly the document `parts`: under each key the
+ * same object or the same primitive, and nothing under any other. */
+function holdsParts(value: object, parts: Map<string, unknown>): boolean {
+	for (const key of documentKeys)
+		if (!Object.is((value as Record<string, unknown>)[key], parts.get(key)))
+			return false;
+	return true;
 }
 
 /**
- * The document `doc` stands at, settled: `doc` itself where it is settled,
- * and otherwise a frozen copy that shares every settled part of it.
+ * Where the document values that hold a run of parts are kept: under each
+ * part in turn, and at the end the values themselves.
+ */
+interface ValueShelf {
+	under?: WeakMap<object, ValueShelf>;
+	values?: object[];
+}
+
+/**
+ * Every document value, found by the objects it holds. A part settled all
+ * the way down can never change, so two documents that hold the same parts
+ * are the same document, whatever object each is held on: the doc store's
+ * state and the candidate the commit gate checked before it, a copy made to
+ * narrow a type, a document beside its holder's bookkeeping. They share one
+ * value here, the first of them asked for, so what is remembered for one is
+ * remembered for all of them.
+ *
+ * A value is kept only as long as its parts are: each shelf hangs from the
+ * part above it. The values at one shelf differ only in their primitives
+ * (an app's name), and the oldest gives way.
+ */
+const valueShelves: ValueShelf = {};
+
+/** How many document values that differ only in primitives are kept. */
+const VALUES_PER_SHELF = 4;
+
+/** The value of each settled document. It can never change, so neither can
+ * its value. */
+const settledValues = new WeakMap<object, object>();
+
+/** The value each open document was last found to stand at. The document
+ * can be written again, so the value is compared before it is believed. */
+const lastValues = new WeakMap<object, object>();
+
+/** The shelf for `parts`: under each object among them, in key order. */
+function shelfOf(parts: Map<string, unknown>): ValueShelf {
+	let shelf = valueShelves;
+	for (const part of parts.values()) {
+		if (typeof part !== "object" || part === null) continue;
+		shelf.under ??= new WeakMap();
+		let next = shelf.under.get(part);
+		if (next === undefined) {
+			next = {};
+			shelf.under.set(part, next);
+		}
+		shelf = next;
+	}
+	return shelf;
+}
+
+/**
+ * The settled document `doc` stands at, where it stands at one that needs
+ * no copying: every part it holds is settled all the way down, whether or
+ * not the object that holds them is. One value answers for every object
+ * that holds the same parts. Nothing for a document with a part still open,
+ * or a draft: what such a document stands at is known only by copying it.
+ */
+function settledValueOf<T extends object>(doc: T): T | undefined {
+	if (isDraft(doc)) return undefined;
+	const known = settledValues.get(doc);
+	if (known !== undefined) return known as T;
+	const settled = isDeeplySettled(doc);
+	const parts = documentParts(doc);
+	if (!settled) {
+		const last = lastValues.get(doc);
+		if (last !== undefined && holdsParts(last, parts)) return last as T;
+		for (const part of parts.values())
+			if (!isDeeplySettled(part)) return undefined;
+	}
+	const shelf = shelfOf(parts);
+	let value = shelf.values?.find((held) => holdsParts(held, parts));
+	if (value === undefined) {
+		value = settled ? doc : Object.freeze(Object.fromEntries(parts));
+		shelf.values ??= [];
+		shelf.values.push(value);
+		if (shelf.values.length > VALUES_PER_SHELF) shelf.values.shift();
+	}
+	(settled ? settledValues : lastValues).set(doc, value);
+	return value as T;
+}
+
+/**
+ * `doc` as the value a remembered answer is kept for: the settled document
+ * it stands at where there is one without copying (`settledValueOf`), and
+ * `doc` itself otherwise.
+ *
+ * Every derivation that remembers its answer by document reads this first,
+ * so the answer is derived from, and kept for, a document nothing can
+ * write. A document with a part still open, and a draft outside a hold,
+ * come back as they are and get no remembered answer.
+ */
+export function documentValue<T extends object>(doc: T): T {
+	if (isDraft(doc)) return heldReads.has(doc) ? settledCopyOf(doc) : doc;
+	return settledValueOf(doc) ?? doc;
+}
+
+/**
+ * The document `doc` stands at, settled: the value every holder of its
+ * parts shares where they are all settled, and otherwise a frozen copy that
+ * shares every settled part of it. Either holds the document's keys alone
+ * (`documentKeys`): whatever else `doc` carries is its holder's own state.
  *
  * A derivation that walks the whole app asks its remembered questions once
  * per form, field or slot. Asked of a document that can still be written (a
@@ -134,37 +252,23 @@ function isDocumentData(value: unknown): boolean {
  * included. A later write to `doc` does not reach it, so each call of a
  * document that can still be written makes a new copy, with nothing yet
  * remembered for it, and a caller that asks once per mutation of a long
- * batch pays the batch's whole writes each time. Two kinds of document get
- * one copy for many calls: a frozen object around settled parts (the doc
- * store's document beside its bookkeeping), which can never differ from its
- * copy, and a draft while its reads are held (`withHeldDraftReads`).
+ * batch pays the batch's whole writes each time. Two kinds of document need
+ * no new copy: one whose parts are all settled, which stands at the value
+ * every holder of those parts shares (`settledValueOf`), and a draft while
+ * its reads are held (`withHeldDraftReads`).
  */
 export function settledCopyOf<T extends object>(doc: T): T {
-	if (isDeeplySettled(doc)) return doc;
+	const value = settledValueOf(doc);
+	if (value !== undefined) return value;
 	const draft = isDraft(doc);
-	const known = draft ? heldReads.get(doc) : stableCopies.get(doc);
-	if (known !== undefined) return known as T;
+	const held = draft ? heldReads.get(doc) : undefined;
+	if (held !== undefined) return held as T;
 	const copy: Record<string, unknown> = {};
-	// Whether the copy can never differ from `doc`: nothing can be written to
-	// a frozen object whose every part is settled all the way down.
-	let stable = !draft && Object.isFrozen(doc);
-	for (const key of Object.keys(doc)) {
-		const held = Object.getOwnPropertyDescriptor(doc, key)?.value;
-		if (!isDocumentData(held)) continue;
-		const part = detached(held);
-		stable &&= part === held;
-		copy[key] = part;
-	}
+	for (const [key, part] of documentParts(doc)) copy[key] = detached(part);
 	const settled = freeze(copy, true) as T;
-	if (draft) {
-		if (heldReads.has(doc)) heldReads.set(doc, settled);
-	} else if (stable) stableCopies.set(doc, settled);
+	if (draft && heldReads.has(doc)) heldReads.set(doc, settled);
 	return settled;
 }
-
-/** The copy of each document no write can reach: frozen itself, its parts
- * settled, and open only in what it holds beside the document. */
-const stableCopies = new WeakMap<object, object>();
 
 /** The drafts whose reads are held, each with its copy once one is made. */
 const heldReads = new WeakMap<object, object | undefined>();
@@ -172,8 +276,9 @@ const heldReads = new WeakMap<object, object | undefined>();
 /**
  * Runs `work`, one derivation that walks the whole app over `draft` and
  * writes nothing to it: every settled copy asked of the draft meanwhile is
- * one copy. Outside it each `settledCopyOf(draft)` is a new copy, because
- * nothing says whether the draft was written since the last one.
+ * one copy, and it is the value every remembered answer is kept for
+ * (`documentValue`). Outside it each `settledCopyOf(draft)` is a new copy,
+ * because nothing says whether the draft was written since the last one.
  */
 export function withHeldDraftReads<T>(draft: object, work: () => T): T {
 	if (!isDraft(draft) || heldReads.has(draft)) return work();
@@ -183,14 +288,4 @@ export function withHeldDraftReads<T>(draft: object, work: () => T): T {
 	} finally {
 		heldReads.delete(draft);
 	}
-}
-
-/**
- * The settled copy of `doc` where it is a draft whose reads are held, and
- * nothing otherwise: for a question asked once per form or slot, which a
- * held walk asks many times and anything else asks too rarely to be worth a
- * copy.
- */
-export function heldCopyOf<T extends object>(doc: T): T | undefined {
-	return isDraft(doc) && heldReads.has(doc) ? settledCopyOf(doc) : undefined;
 }

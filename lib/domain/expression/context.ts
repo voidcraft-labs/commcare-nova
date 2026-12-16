@@ -105,7 +105,7 @@ import {
 	FORM_REFERENCE_SLOTS,
 	type FormReferenceSlot,
 } from "../referenceSlots";
-import { isDeeplySettled } from "../settled";
+import { documentValue, isDeeplySettled } from "../settled";
 import {
 	CASE_DEVICE_NAME_PROPERTY,
 	CASE_OPENED_DAY_PROPERTY,
@@ -642,8 +642,9 @@ const countReferences = new WeakMap<
 >();
 
 export function untypedExpressionFacts(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 ): UntypedExpressionFacts {
+	const doc = documentValue(given);
 	const cached = untypedFacts.get(doc);
 	if (cached !== undefined) return cached;
 	const options = new Map<Uuid, readonly SelectOption[]>();
@@ -741,7 +742,8 @@ export function searchResultTypesFor(ctx: ExpressionContext, supplier?: Uuid) {
 	);
 }
 
-export function expressionFacts(doc: BlueprintDoc): ExpressionFacts {
+export function expressionFacts(given: BlueprintDoc): ExpressionFacts {
+	const doc = documentValue(given);
 	const cached = documentFacts.get(doc);
 	if (cached !== undefined) return cached;
 	const inference = inferExpressionTypes(doc);
@@ -1329,9 +1331,10 @@ function buildFormFacts(
 	return result;
 }
 export function formExpressionFacts(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	formUuid: Uuid,
 ): FormExpressionFacts | undefined {
+	const doc = documentValue(given);
 	const cached = formFacts.get(doc)?.get(formUuid);
 	if (cached !== undefined) return cached;
 	const structure = formStructure(doc, formUuid);
@@ -1367,9 +1370,10 @@ function provisionalFormExpressionFacts(
 /** Only the final immutable document is scanned. A pending parser never needs
  * count carrier materialization to bind its potential coordinate. */
 export function referencedCountResults(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	formUuid: Uuid,
 ): ReadonlySet<Uuid> {
+	const doc = documentValue(given);
 	const cached = countReferences.get(doc)?.get(formUuid);
 	if (cached !== undefined) return cached;
 	const result = new Set<Uuid>();
@@ -1448,7 +1452,7 @@ export function inferenceFieldContext(doc: BlueprintDoc) {
 }
 
 function resolveSlotContext(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	slot: SlotContextRef,
 	lookupTables: LookupTypeIndex,
 	options: {
@@ -1458,6 +1462,7 @@ function resolveSlotContext(
 	},
 	producerForm?: FormExpressionFacts,
 ): ExpressionContext | undefined {
+	const doc = documentValue(given);
 	const facts = options.facts ?? expressionFacts(doc);
 	const formUuid = options.form?.formUuid ?? ownerForm(doc, slot);
 	// The emitter passes the saved structure to every printed slot. A

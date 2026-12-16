@@ -96,7 +96,7 @@ import { uniqueSlug } from "./idSlug";
 import { asWalkableDoc } from "./mediaRefs";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
 import type { AdvancedIneligibility, CasePlacement } from "./placements";
-import { isDeeplySettled } from "./settled";
+import { documentValue, isDeeplySettled } from "./settled";
 import {
 	isHeldOnlyCaseWriteName,
 	isReservedCaseOperationWrite,
@@ -133,9 +133,10 @@ const chains = new WeakMap<BlueprintDoc, Map<Uuid, readonly ChainLoad[]>>();
  * CommCare does not accept.
  */
 export function advancedLoadChain(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	formUuid: Uuid,
 ): readonly ChainLoad[] {
+	const doc = documentValue(given);
 	let forms = chains.get(doc);
 	if (forms === undefined) {
 		forms = new Map();
@@ -1029,9 +1030,10 @@ const carried = new WeakMap<BlueprintDoc, Map<Uuid, ReadonlyMap<Uuid, Uuid>>>();
  * does: selections alone, whose ids `entrySelections`' keys stand for.
  */
 export function carriedCreates(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	formUuid: Uuid,
 ): ReadonlyMap<Uuid, Uuid> {
+	const doc = documentValue(given);
 	let forms = carried.get(doc);
 	if (forms === undefined) {
 		forms = new Map();
@@ -1221,9 +1223,10 @@ const triggers = new WeakMap<
  * and, within a form, in candidate order.
  */
 export function advancedKindTriggers(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	moduleUuid: Uuid,
 ): readonly AdvancedKindReason[] {
+	const doc = documentValue(given);
 	let modules = triggers.get(doc);
 	if (modules === undefined) {
 		modules = new Map();
@@ -1283,9 +1286,10 @@ const kinds = new WeakMap<BlueprintDoc, Map<Uuid, boolean>>();
  * holds a carried create a basic form gives no session datum.
  */
 export function menuEmittedAdvanced(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	moduleUuid: Uuid,
 ): boolean {
+	const doc = documentValue(given);
 	let modules = kinds.get(doc);
 	if (modules === undefined) {
 		modules = new Map();
@@ -1406,7 +1410,8 @@ export function advancedEntryActions(
 	return entryActionPlan(doc, formUuid).actions;
 }
 
-function entryActionPlan(doc: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
+function entryActionPlan(given: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
+	const doc = documentValue(given);
 	let forms = actions.get(doc);
 	if (forms === undefined) {
 		forms = new Map();
@@ -1545,9 +1550,10 @@ const tagsByDoc = new WeakMap<BlueprintDoc, Map<Uuid, readonly string[]>>();
  * open action counts only by the held tag it takes.
  */
 export function advancedLoadTags(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	formUuid: Uuid,
 ): readonly string[] {
+	const doc = documentValue(given);
 	const explicit = explicitFormCaseSelections(doc, formUuid);
 	if (explicit) return explicit.map((row) => row.tag);
 	let forms = tagsByDoc.get(doc);
