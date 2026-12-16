@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { z } from "zod";
 import {
 	buildCaseTypeMap,
@@ -24,6 +23,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import { settledEditOf } from "@/lib/domain/settled";
 import type { CasePropertyRename } from "@/lib/publish/hqChangesKinds";
 import { activeCasePropertyRenames } from "./renameLineage";
 export type ReferenceDocument =
@@ -139,7 +139,7 @@ function reduced(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): BlueprintDoc {
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		applyMutations(draft, mutations);
 	});
 }

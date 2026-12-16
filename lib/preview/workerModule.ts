@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import {
 	generatedSearchChecks,
 	searchRowsWire,
@@ -37,6 +36,7 @@ import {
 	searchHeadingWordingKeys,
 } from "@/lib/domain/modules";
 import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
+import { settledEditOf } from "@/lib/domain/settled";
 import {
 	localizeTranslationUnit,
 	snapshotTranslationUnits,
@@ -395,7 +395,7 @@ export function workerListDocument(
 		purpose,
 		searchResults,
 	);
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		draft.modules[moduleUuid] = { ...module, caseListConfig };
 	});
 }

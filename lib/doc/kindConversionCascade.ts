@@ -63,7 +63,6 @@
  * editors cannot drift on what a conversion means.
  */
 
-import { produce } from "immer";
 import { v4 as uuidv4 } from "uuid";
 import {
 	asUuid,
@@ -81,6 +80,7 @@ import {
 	type SelectOptionsSource,
 } from "@/lib/domain";
 import type { Term } from "@/lib/domain/expression/types";
+import { settledEditOf } from "@/lib/domain/settled";
 import { planFieldCaseWrite } from "./fieldCaseWriteMutations";
 import { applyMutations } from "./mutations";
 import { propertyWrites } from "./propertyWrites";
@@ -498,7 +498,7 @@ export function choicePreservationFor(
 		)
 	)
 		return { mutations: [], preservedChoiceCount: 0 };
-	const candidate = produce(before, (draft) => {
+	const candidate = settledEditOf(before, (draft) => {
 		applyMutations(draft, [...mutations]);
 	});
 	return planChoicePreservation(before, candidate, changedFieldUuids);

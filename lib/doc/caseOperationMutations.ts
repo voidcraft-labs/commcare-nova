@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -17,6 +16,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { documentAnswerBy } from "@/lib/domain/answers";
+import { settledEditOf } from "@/lib/domain/settled";
 import { caseOperationScalarSlots } from "./caseOperationArms";
 import {
 	analyzeCaseOperationTargetOrder,
@@ -1281,7 +1281,7 @@ export function moveCaseOperationMutation(
 		};
 	}
 	const wireOrderBroken = caseOperationWireOrderViolations(
-		produce(doc, (draft) => {
+		settledEditOf(doc, (draft) => {
 			draft.forms[formUuid] = prospective;
 		}),
 		formUuid,
@@ -1336,7 +1336,7 @@ function targetTypeViolations(doc: BlueprintDoc, formUuid: Uuid, form: Form) {
 	const candidate =
 		doc.forms[formUuid] === form
 			? doc
-			: produce(doc, (draft) => {
+			: settledEditOf(doc, (draft) => {
 					draft.forms[formUuid] = form;
 				});
 	const placements = new Map(

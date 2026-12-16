@@ -15,11 +15,11 @@
  * the ones a person's edit makes.
  */
 
-import { produce } from "immer";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import { applyMutations } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import { type BlueprintDoc, proseText, type Uuid } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 
 /** The question the edit adds. */
 export const ANTENATAL_VISITS = "3b8e6c1d-2f4a-4b5c-9d6e-7f8a9b0c1d51" as Uuid;
@@ -50,7 +50,7 @@ export function edit(doc: BlueprintDoc): readonly Mutation[] {
 			plainLabel: true,
 		},
 	} as Mutation;
-	const withQuestion = produce(doc, (draft) => {
+	const withQuestion = settledEditOf(doc, (draft) => {
 		applyMutations(draft, [add]);
 	});
 	const saves = planFieldCaseWrite(withQuestion, ANTENATAL_VISITS, {

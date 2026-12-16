@@ -17,7 +17,6 @@
  * loop turn between them.
  */
 
-import { produce } from "immer";
 import { expandDocSteps } from "@/lib/commcare/expander";
 import {
 	effectiveWordingValue,
@@ -91,6 +90,7 @@ import {
 	expressionSlotKey,
 	expressionSlotValues,
 } from "@/lib/domain/referenceSlots";
+import { settledEditOf } from "@/lib/domain/settled";
 import {
 	calculatedSortForLabel,
 	hasGeneratedWording,
@@ -206,7 +206,7 @@ function under(
 	mutations: readonly Mutation[],
 ): BlueprintDoc {
 	if (mutations.length === 0) return doc;
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		applyMutations(draft, mutations);
 	});
 }
@@ -1497,7 +1497,7 @@ function* plannedFromDocuments(
 	// reference may still contain its stale copy. Only its wire reading,
 	// already checked above, can become the new canonical source.
 	if (unpublished && sourceChanged && staleSourceTranslation(ref, newSource)) {
-		D = produce(ref, (draft) => {
+		D = settledEditOf(ref, (draft) => {
 			for (const [id, entry] of Object.entries(
 				ref.localization?.translations[newSource] ?? {},
 			)) {
@@ -1897,7 +1897,7 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 		unheldSearches.length ||
 		unheldInactiveSearches.length ||
 		unheldListedWording.length
-			? produce(B, (draft) => {
+			? settledEditOf(B, (draft) => {
 					const loc = draft.localization;
 					for (const { tag, id } of unheldListedWording) {
 						const entries =
@@ -1935,7 +1935,7 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 		const retained = Object.entries(
 			claimedBase.appSettings.installationProfiles ?? {},
 		).filter(([, profile]) => !omitted.has(profile.uuid));
-		claimedBase = produce(claimedBase, (draft) => {
+		claimedBase = settledEditOf(claimedBase, (draft) => {
 			delete draft.appSettings.installationProfiles;
 			if (retained.length)
 				draft.appSettings.installationProfiles = recordFromEntries(retained);

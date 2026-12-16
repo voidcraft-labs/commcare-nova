@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	effectiveAppLocalization,
@@ -9,6 +8,7 @@ import {
 	type TranslationEntry,
 	translationValueIntegrityIssue,
 } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 
 /** The prior published revision is what the destination's old installations
  * run. Keep each selected language's effective text for surviving UUIDs while
@@ -60,7 +60,7 @@ export function intermediateInstallationDoc(
 		}
 		localization.translations[tag] = entries;
 	}
-	return produce(desired, (draft) => {
+	return settledEditOf(desired, (draft) => {
 		draft.localization = localization;
 	});
 }

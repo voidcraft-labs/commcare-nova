@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import {
 	hydratePersistedBlueprint,
@@ -7,6 +6,7 @@ import {
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
+import { settledEditOf } from "@/lib/domain/settled";
 import {
 	nextPersistedSequence,
 	safePersistedSequence,
@@ -189,7 +189,7 @@ function reduceAdmittedChange(
 		foldedProjectId = change.toProjectId;
 	}
 	if (change.mutations.length > 0) {
-		folded = produce(folded, (draft) => {
+		folded = settledEditOf(folded, (draft) => {
 			applyMutations(draft, change.mutations);
 		});
 	}

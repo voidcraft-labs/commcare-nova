@@ -22,7 +22,6 @@
  * advanced is `lib/commcare/moduleKind.ts`'s.
  */
 
-import { produce } from "immer";
 import { z } from "zod";
 import {
 	placementIneligibility,
@@ -84,6 +83,7 @@ import type {
 	QueryRepeatNeed,
 	RowTiming,
 } from "@/lib/domain/queryRepeatPlacement";
+import { settledEditOf } from "@/lib/domain/settled";
 
 export { documentHoldsIdentity };
 
@@ -315,7 +315,7 @@ function withHolds(
 	holds: readonly PlacementHoldEntry[],
 ): BlueprintDoc {
 	if (holds.length === 0) return doc;
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		applyHoldPlacements(draft, { kind: "holdPlacements", holds: [...holds] });
 	});
 }

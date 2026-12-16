@@ -285,15 +285,25 @@ that reads structure only takes.
 spread, `Omit`, `Readonly`, a draft and a clone are all refused where one is
 wanted (`__tests__/settledDocument.types.ts` holds each refusal and each
 door). A `BlueprintDoc` comes only through a door: `settled.ts::settledCopyOf`
-(the one place the mark is given), Immer's default `produce` over a
-`BlueprintDoc`, and what is built on them (`hydratePersistedBlueprint`,
-`emptyBlueprintDoc`, the doc store, the test helpers `buildDoc`, `editDoc`
-and `withUserSequences`). A function that remembers an answer for a document,
-or calls one that does, takes `BlueprintDoc`; that includes every function
-here that derives a whole-app answer, whatever it reads, so a `PersistableDoc`
-is hydrated before one is asked of it. A what-if document is a `produce` of
-the document it varies, never a spread. No code casts to `BlueprintDoc` but
-`settled.ts`, and none turns Immer's freezing off:
+(the one place the mark is given), `settled.ts::settledEditOf` (a settled
+document edited by a recipe), and what is built on them
+(`hydratePersistedBlueprint`, `emptyBlueprintDoc`, the doc store, the test
+helpers `buildDoc`, `editDoc` and `withUserSequences`). Immer freezes what a
+`produce` writes only where no other recipe is running: inside one, the
+result is open. So `settledEditOf` settles what Immer left open, copying
+only the open parts and freezing only the copy, and production code imports
+`produce` from `produce.ts`, Immer's own function typed so that its result
+over a `BlueprintDoc` is a `BlueprintDocShape` (`lib/lint/immerProduce.grit`
+refuses Immer's `produce`, `produceWithPatches`, `createDraft` and
+`finishDraft` everywhere but that module and test code). A document that
+crosses a thread boundary arrives as a structured clone and is typed as a
+`BlueprintDocShape` on both sides (`lib/preview/engine/evaluationJob.ts`).
+A function that remembers an answer for a document, or calls one that does,
+takes `BlueprintDoc`; that includes every function here that derives a
+whole-app answer, whatever it reads, so a `PersistableDoc` is hydrated before
+one is asked of it. A what-if document is a `settledEditOf` of the document
+it varies, never a spread. No code casts to `BlueprintDoc` but `settled.ts`,
+and none turns Immer's freezing off:
 `lib/lint/settledDocumentCast.grit` and `lib/lint/immerAutoFreeze.grit`
 refuse both everywhere, tests included.
 

@@ -35,7 +35,6 @@
 // The optional lookup button image is also a Project asset, carried by the
 // Android companion lookup on the short case-list detail.
 
-import { produce } from "immer";
 import type { PersistableDoc } from "./blueprint";
 import { type IconRef, isBuiltinIconRef } from "./builtinIcons";
 import { type Field, isContainer } from "./fields";
@@ -55,6 +54,7 @@ import {
 	retainedFormMediaRoleSchema,
 } from "./multimedia";
 import type { NavigationMedia } from "./navigationMedia";
+import { produce } from "./produce";
 import type { Uuid } from "./uuid";
 
 /**

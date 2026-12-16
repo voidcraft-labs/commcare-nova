@@ -26,7 +26,6 @@
 // L1 to L3 read each form's original destinations. The held-case guard
 // changes no stored link: it is a property of emission.
 
-import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	type Form,
@@ -43,6 +42,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
+import { settledEditOf } from "@/lib/domain/settled";
 import { deepEqual } from "./deepEqual";
 
 export type FormLinkSemanticsChange =
@@ -225,7 +225,7 @@ function withSlots(
 
 /** `doc` with each form `forms` holds in its place. */
 function withForms(doc: BlueprintDoc, forms: Record<Uuid, Form>): BlueprintDoc {
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		for (const [formUuid, form] of Object.entries(forms))
 			if (doc.forms[formUuid] !== form) draft.forms[formUuid] = form;
 	});

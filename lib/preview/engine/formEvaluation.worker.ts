@@ -15,6 +15,7 @@ import {
 	evaluateAuthorizedFormOpeningSnapshot,
 	evaluateFormSnapshot,
 } from "./evaluateFormSnapshot";
+import type { EvaluationJob } from "./evaluationJob";
 import {
 	FormEvaluationInputError,
 	FormRefusedError,
@@ -66,53 +67,66 @@ const evaluateWorkerSearch: typeof evaluateSearchSnapshot = (
 
 /**
  * A document reaches this thread as a structured clone: an open copy only
- * this thread holds, whatever type its sender gave it. It is frozen where it
- * arrives, so it is the settled document every derivation here takes, and
- * the answers derived from it are kept for the length of the evaluation
- * (`lib/domain/answers.ts`).
+ * this thread holds, which the job types as the `BlueprintDocShape` it is
+ * (`evaluationJob.ts`). It is frozen where it arrives, so it is the settled
+ * document every derivation here takes, and the answers derived from it are
+ * kept for the length of the evaluation (`lib/domain/answers.ts`).
  */
 function arrived(doc: BlueprintDocShape): BlueprintDoc {
 	return settledCopyOf(freeze(doc, true));
 }
 
+/** What `job` asks for, over its document settled where it arrives. */
+async function evaluated(job: EvaluationJob): Promise<unknown> {
+	switch (job.kind) {
+		case "verify-submission":
+			return verifiedCalculationIndexes(
+				{ ...job.input, doc: arrived(job.input.doc) },
+				job.allowance,
+			);
+		case "opening-search-answers": {
+			const doc = arrived(job.input.doc);
+			return evaluateInDeviceZone(
+				resolveDeviceTimeZone(job.input.viewerTimeZone) ?? "UTC",
+				() =>
+					openingSearchAnswers({
+						...job.input,
+						doc,
+						lookup: previewLookupData(job.input.lookup),
+					}),
+			);
+		}
+		case "authorized-opening": {
+			const doc = arrived(job.doc);
+			return evaluateInIsolatedDeviceZone(
+				resolveDeviceTimeZone(job.authorized.viewerTimeZone) ?? "UTC",
+				() =>
+					evaluateAuthorizedFormOpeningSnapshot(
+						doc,
+						job.input,
+						job.context,
+						job.authorized,
+					),
+			);
+		}
+		case "search":
+			return evaluateWorkerSearch(arrived(job.doc), job.input, job.context);
+		case "after-submit":
+			return evaluatePostSubmissionSnapshot(
+				arrived(job.doc),
+				job.input,
+				job.context,
+			);
+		case "form":
+			return evaluateFormSnapshot(arrived(job.doc), job.input, job.context);
+	}
+}
+
+/* `workerData` is what `evaluateForm.ts::runEvaluationWorker` sent. */
+const job: EvaluationJob = workerData;
+
 try {
-	// A job carries its document beside its input, or inside it.
-	const doc: BlueprintDoc = arrived(workerData.doc ?? workerData.input.doc);
-	const evaluate =
-		workerData.kind === "search"
-			? evaluateWorkerSearch
-			: workerData.kind === "after-submit"
-				? evaluatePostSubmissionSnapshot
-				: evaluateFormSnapshot;
-	const result =
-		workerData.kind === "verify-submission"
-			? await verifiedCalculationIndexes(
-					{ ...workerData.input, doc },
-					workerData.allowance,
-				)
-			: workerData.kind === "opening-search-answers"
-				? evaluateInDeviceZone(
-						resolveDeviceTimeZone(workerData.input.viewerTimeZone) ?? "UTC",
-						() =>
-							openingSearchAnswers({
-								...workerData.input,
-								doc,
-								lookup: previewLookupData(workerData.input.lookup),
-							}),
-					)
-				: workerData.kind === "authorized-opening"
-					? await evaluateInIsolatedDeviceZone(
-							resolveDeviceTimeZone(workerData.authorized.viewerTimeZone) ??
-								"UTC",
-							() =>
-								evaluateAuthorizedFormOpeningSnapshot(
-									doc,
-									workerData.input,
-									workerData.context,
-									workerData.authorized,
-								),
-						)
-					: await evaluate(doc, workerData.input, workerData.context);
+	const result = await evaluated(job);
 	parentPort?.postMessage({ ok: true, result });
 } catch (error) {
 	/* A refusal of data the device lacks crosses as its reason, since a
@@ -120,7 +134,7 @@ try {
 	 * evaluation reads is the links after the saved form. */
 	const dataRefusal = dataRefusalTransfer(
 		error,
-		workerData.kind === "after-submit" ? "links" : undefined,
+		job.kind === "after-submit" ? "links" : undefined,
 	);
 	parentPort?.postMessage({
 		ok: false,

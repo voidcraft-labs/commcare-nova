@@ -14,7 +14,6 @@
 // batch directly and meet the commit gate's refusal instead. The commit gate
 // stays the authority for every editor.
 
-import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	entityTargetKey,
@@ -51,6 +50,7 @@ import {
 	expressionSlotKey,
 	expressionSlotValues,
 } from "@/lib/domain/referenceSlots";
+import { settledEditOf } from "@/lib/domain/settled";
 import { projectFormExpression } from "./expressionText";
 import { planFieldMoveCaseWrites } from "./fieldCaseWriteMutations";
 import { orderedFieldUuids } from "./fieldWalk";
@@ -447,7 +447,7 @@ function deriveSameFormMoveVerdict(
 			message: rehoming.message,
 		};
 	const rehomed = rehoming.mutations;
-	const candidate = produce(doc, (draft) => {
+	const candidate = settledEditOf(doc, (draft) => {
 		applyMutations(draft, [
 			{ kind: "moveField", uuid, toParentUuid, after: null },
 			...rehomed,

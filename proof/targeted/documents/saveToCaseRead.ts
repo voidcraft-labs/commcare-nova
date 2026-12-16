@@ -23,10 +23,10 @@
  * "low" and takes one that says "high".
  */
 
-import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { type CaseOperation, plainColumn, proseText } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression";
+import { settledEditOf } from "@/lib/domain/settled";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
 import { restoreXml } from "../restore";
 
@@ -122,7 +122,7 @@ export function saveToCaseRead() {
 		target: { kind: "session" },
 		writes: [{ property: "risk_level", value: term(formField(level)) }],
 	};
-	const doc = produce(built, (draft) => {
+	const doc = settledEditOf(built, (draft) => {
 		const form = draft.forms[assess];
 		form.caseOperations = [...(form.caseOperations ?? []), operation];
 	});

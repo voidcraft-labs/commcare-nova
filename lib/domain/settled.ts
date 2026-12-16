@@ -1,7 +1,7 @@
 // lib/domain/settled.ts
 //
-// Whether a part of a document can still change, and the one door that gives
-// a document the settled type.
+// Whether a part of a document can still change, and the doors that give a
+// document the settled type.
 //
 // The answer table (`lib/domain/answers.ts`) keeps an answer only for a
 // subject no write can reach any more: frozen all the way down, no Immer
@@ -12,21 +12,29 @@
 //
 // Which documents are settled: every document read from storage
 // (`lib/doc/fieldParent.ts::hydratePersistedBlueprint`, frozen whole), every
-// result of Immer's default `produce` over a settled document, which
-// deep-freezes what it writes (the doc store's documents, the commit gate's
-// candidates, the reader's candidates), and every copy `settledCopyOf`
-// makes. The compiler holds this: `BlueprintDoc` carries a mark no literal,
-// spread, clone or draft has (`lib/domain/blueprint.ts`), and `settledCopyOf`
-// is the one function that gives the mark to a `BlueprintDocShape`. No Immer
-// with freezing turned off makes a document anywhere.
+// copy `settledCopyOf` makes, and every edit `settledEditOf` makes of a
+// settled document (the doc store's documents, the commit gate's candidates,
+// the reader's candidates). The compiler holds this: `BlueprintDoc` carries a
+// mark no literal, spread, clone or draft has (`lib/domain/blueprint.ts`),
+// and `settledCopyOf` is the one function that gives the mark to a
+// `BlueprintDocShape`.
+//
+// Immer's `produce` is no door. It deep-freezes what it writes only where no
+// other recipe is running; called inside one, it hands back an open document.
+// So production code takes `produce` from `./produce.ts`, which types its
+// result over a document as a `BlueprintDocShape`, and edits a settled
+// document into a settled one with `settledEditOf`
+// (`lib/lint/immerProduce.grit`). No Immer with freezing turned off makes a
+// document anywhere.
 //
 // The checks below still look at the value itself, so a document the types
 // call settled and is not costs a derivation at each ask, never a wrong
 // answer.
 
-import { current, freeze, isDraft } from "immer";
+import { current, type Draft, freeze, isDraft } from "immer";
 import type { BlueprintDoc, BlueprintDocShape } from "./blueprint";
 import { documentKeys } from "./documentKeys";
+import { produce } from "./produce";
 
 /** An object no write can reach directly: frozen, and no Immer draft. */
 export function isSettled(value: object): boolean {
@@ -144,6 +152,32 @@ export function settledCopyOf(doc: BlueprintDocShape): BlueprintDoc {
 		if (part !== undefined) copy[key] = detached(part);
 	}
 	return asSettled(freeze(copy, true));
+}
+
+/**
+ * `doc` as `recipe` edits it, settled wherever the edit runs.
+ *
+ * Immer's `produce` freezes what it writes only where no other recipe is
+ * running. Called at the outermost level, its result is settled all the way
+ * down (Immer deep-freezes what the recipe wrote, and every other part is
+ * `doc`'s own), and `settledCopyOf` hands it back as it is. Called while
+ * another recipe is on the stack, its result is open, and `settledCopyOf`
+ * copies only the open parts and freezes only the copy: a draft of the outer
+ * recipe that `recipe` put into the result is read as it stands and never
+ * frozen, so the outer recipe goes on writing it. A recipe that changes
+ * nothing hands back `doc` itself. The walk that finds a result settled is
+ * the one the table of answers makes before it keeps an answer, remembered
+ * per object (`isDeeplySettled`), so it is paid once.
+ *
+ * A function that edits a settled document and wants a settled one calls
+ * this; `produce` (`./produce.ts`) types its result over a document as an
+ * open `BlueprintDocShape`.
+ */
+export function settledEditOf(
+	doc: BlueprintDoc,
+	recipe: (draft: Draft<BlueprintDoc>) => void,
+): BlueprintDoc {
+	return settledCopyOf(produce(doc, recipe));
 }
 
 /** The one place a document is given the settled type: `value` is frozen

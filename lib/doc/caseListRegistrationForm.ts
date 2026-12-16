@@ -13,7 +13,6 @@
 // field per Search field, seeded from `#search/<name>` and saved to the
 // field's property where it has one.
 
-import { produce } from "immer";
 import { v4 as uuidv4 } from "uuid";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -35,6 +34,7 @@ import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import { input, term } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import { suffixUntilFree } from "@/lib/domain/idSlug";
+import { settledEditOf } from "@/lib/domain/settled";
 import { FORBIDDEN_CASE_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { planFieldCaseWrite } from "./fieldCaseWriteMutations";
 import { applyMutations } from "./mutations";
@@ -393,7 +393,7 @@ function searchAnswerFieldMutations(
 		field,
 	}));
 	if (answers.every((answer) => answer.savesTo === undefined)) return mutations;
-	let candidate = produce(doc, (draft) => {
+	let candidate = settledEditOf(doc, (draft) => {
 		applyMutations(draft, [...prior, ...mutations]);
 	});
 	for (const { field, savesTo } of answers) {
@@ -401,7 +401,7 @@ function searchAnswerFieldMutations(
 		const plan = planFieldCaseWrite(candidate, field.uuid, savesTo);
 		if (!plan.ok) continue;
 		mutations.push(...plan.mutations);
-		candidate = produce(candidate, (draft) => {
+		candidate = settledEditOf(candidate, (draft) => {
 			applyMutations(draft, plan.mutations);
 		});
 	}

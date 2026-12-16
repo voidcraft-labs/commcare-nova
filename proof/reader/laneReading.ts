@@ -20,7 +20,6 @@ import type { InstallationProfileBinding } from "@/lib/commcare/wireIdentity";
  */
 
 import { createHash } from "node:crypto";
-import { produce } from "immer";
 import { v7 } from "uuid";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { createHqSourceFlagReader } from "@/lib/commcare/client";
@@ -99,6 +98,7 @@ import {
 } from "@/lib/domain";
 import type { LookupRowId } from "@/lib/domain/lookupIds";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
+import { settledEditOf } from "@/lib/domain/settled";
 import { lookupRevisionSchema } from "@/lib/lookup/schema";
 import type {
 	LookupFixtureDataSnapshot,
@@ -524,7 +524,7 @@ function docUnder(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): BlueprintDoc {
-	return produce(doc, (working) => {
+	return settledEditOf(doc, (working) => {
 		applyMutations(working, mutations);
 	});
 }

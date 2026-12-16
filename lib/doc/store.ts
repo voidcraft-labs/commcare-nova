@@ -69,7 +69,7 @@
  * the author's, and its own step.
  */
 
-import { type Draft, freeze, produce } from "immer";
+import { type Draft, freeze } from "immer";
 import { create } from "zustand";
 import { devtools, subscribeWithSelector } from "zustand/middleware";
 import { invertCasePropertyRenameMutation } from "@/lib/doc/casePropertyRenames";
@@ -107,7 +107,11 @@ import {
 	NEW_APP_SETTINGS,
 	type PersistableDoc,
 } from "@/lib/domain/blueprint";
-import { isDeeplySettled, settledCopyOf } from "@/lib/domain/settled";
+import {
+	isDeeplySettled,
+	settledCopyOf,
+	settledEditOf,
+} from "@/lib/domain/settled";
 
 export { rebuildFieldParent };
 
@@ -852,7 +856,7 @@ export function createBlueprintDocStore() {
 	function publishBesideBlueprint(
 		recipe: (draft: Draft<BlueprintDocShape>) => void,
 	) {
-		publishDocument(produce(store.getState().doc, recipe), false, false);
+		publishDocument(settledEditOf(store.getState().doc, recipe), false, false);
 	}
 
 	const store = create<BlueprintDocState>()(
@@ -889,7 +893,7 @@ export function createBlueprintDocStore() {
 							admitted,
 						);
 						let results: MutationResult[] = [];
-						const after = produce(before, (draft) => {
+						const after = settledEditOf(before, (draft) => {
 							results = applyMutations(draft, admitted);
 						});
 						publishDocument(after, queued, caseWriteProjectionChanged);

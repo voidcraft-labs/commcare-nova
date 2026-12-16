@@ -37,7 +37,6 @@
  * reverse, so the dependency arrow points one way: apps → kernel.
  */
 
-import { produce } from "immer";
 import { type Selectable, sql, type Transaction } from "kysely";
 import { greatestFoldBaselineSeq } from "@/lib/agent/change-set/baseLoader";
 import { type AppCapability, roleAllowsApp } from "@/lib/auth/projectRoles";
@@ -84,12 +83,16 @@ import { NO_RECORDED_HOLDS } from "../doc/placementHolds";
 import type { Mutation } from "../doc/types";
 import type {
 	BlueprintDoc,
+	BlueprintDocShape,
+	CaseProperty,
 	PersistableDoc,
 	PersistedBlueprint,
 } from "../domain/blueprint";
 import { walkAuthoredAssetRefs } from "../domain/mediaRefs";
 import { asMediaAssetId } from "../domain/multimedia";
 import { declaredPlatforms } from "../domain/platforms";
+import { produce } from "../domain/produce";
+import { settledEditOf } from "../domain/settled";
 import {
 	describeUnplayableReferences,
 	unplayableReferences,
@@ -581,13 +584,13 @@ export async function admitExactMediaReferences(
  * The document the batch's mutation at `index` is applied to: `fresh` with
  * the mutations before it. A property's removal changes no declaration of
  * another property, so where only removals come before it, that is `fresh`
- * itself.
+ * itself. Only its case types are read.
  */
 function documentBeforeRemoval(
 	fresh: BlueprintDoc,
 	mutations: readonly Mutation[],
 	index: number,
-): BlueprintDoc {
+): BlueprintDocShape {
 	const before = mutations.slice(0, index);
 	if (before.every((mutation) => mutation.kind === "removeCaseProperty"))
 		return fresh;
@@ -605,28 +608,45 @@ function documentBeforeRemoval(
  * drops, before or after the removal, does not count. And it counts a reader
  * the removal itself unmakes, as a tile grouping reads only a declared
  * property. A case type the batch leaves without is given nothing back.
+ *
+ * Each declaration is read before `result` is edited, so the document each
+ * removal found is produced at the outermost level, never inside the edit.
  */
 function resultWithRemovedPropertiesDeclared(
 	fresh: BlueprintDoc,
 	result: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): BlueprintDoc {
-	return produce(result, (draft) => {
-		for (const [index, mutation] of mutations.entries()) {
-			if (mutation.kind !== "removeCaseProperty") continue;
-			const left = draft.caseTypes?.find(
-				(caseType) => caseType.name === mutation.caseType,
-			);
-			if (
-				left === undefined ||
-				left.properties.some((property) => property.name === mutation.property)
+	const restored: {
+		readonly caseType: string;
+		readonly declared: CaseProperty;
+	}[] = [];
+	for (const [index, mutation] of mutations.entries()) {
+		if (mutation.kind !== "removeCaseProperty") continue;
+		const left = result.caseTypes?.find(
+			(caseType) => caseType.name === mutation.caseType,
+		);
+		if (
+			left === undefined ||
+			left.properties.some((property) => property.name === mutation.property) ||
+			restored.some(
+				({ caseType, declared }) =>
+					caseType === mutation.caseType && declared.name === mutation.property,
 			)
-				continue;
-			const declared = documentBeforeRemoval(fresh, mutations, index)
-				.caseTypes?.find((caseType) => caseType.name === mutation.caseType)
-				?.properties.find((property) => property.name === mutation.property);
-			if (declared !== undefined) left.properties.push(declared);
-		}
+		)
+			continue;
+		const declared = documentBeforeRemoval(fresh, mutations, index)
+			.caseTypes?.find((caseType) => caseType.name === mutation.caseType)
+			?.properties.find((property) => property.name === mutation.property);
+		if (declared !== undefined)
+			restored.push({ caseType: mutation.caseType, declared });
+	}
+	if (restored.length === 0) return result;
+	return settledEditOf(result, (draft) => {
+		for (const { caseType, declared } of restored)
+			draft.caseTypes
+				?.find((left) => left.name === caseType)
+				?.properties.push(declared);
 	});
 }
 

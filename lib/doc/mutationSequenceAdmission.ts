@@ -1,8 +1,8 @@
-import { produce } from "immer";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import { isContainer } from "@/lib/domain";
 import { formOfField } from "@/lib/domain/fieldForm";
+import { settledEditOf } from "@/lib/domain/settled";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { assertNever } from "@/lib/utils/assertNever";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
@@ -403,7 +403,7 @@ export function mutationSequenceAdmissionIssue(
 				const refused = mutationSequenceAdmissionIssue(current, [mutation]);
 				if (refused !== undefined) return { ...refused, mutationIndex: index };
 			}
-			current = produce(current, (draft) => {
+			current = settledEditOf(current, (draft) => {
 				applyMutations(draft, [mutation]);
 			});
 		}

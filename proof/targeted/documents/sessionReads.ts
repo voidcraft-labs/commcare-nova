@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	SESSION_READS,
@@ -7,6 +6,7 @@ import {
 import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { type BlueprintDoc, plainColumn } from "@/lib/domain";
 import { count } from "@/lib/domain/expression";
+import { settledEditOf } from "@/lib/domain/settled";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
 import type { Expectation } from "../expected";
 import { RESTORE_USER_ID, restoreXml } from "../restore";
@@ -55,7 +55,7 @@ function withBatch(doc: BlueprintDoc): BlueprintDoc {
 			},
 		],
 	});
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		// Choosing several cases runs in Web Apps alone.
 		draft.appSettings.runsOnlyOn = "web-apps";
 		Object.assign(draft.modules, batch.modules);

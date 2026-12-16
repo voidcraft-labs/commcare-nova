@@ -1,6 +1,5 @@
 "use server";
 
-import { produce } from "immer";
 import { z } from "zod";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
@@ -61,6 +60,7 @@ import {
 	routeContainsForm,
 } from "@/lib/domain/listedForms";
 import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
+import { settledEditOf } from "@/lib/domain/settled";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { getLookupDefinitions } from "@/lib/lookup/service";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
@@ -2089,7 +2089,7 @@ function withoutListFilter(doc: BlueprintDoc, module: Uuid): BlueprintDoc {
 	const config = menu?.caseListConfig;
 	if (menu === undefined || config?.filter === undefined) return doc;
 	const { filter: _filter, ...unfiltered } = config;
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		draft.modules[module] = { ...menu, caseListConfig: unfiltered };
 	});
 }

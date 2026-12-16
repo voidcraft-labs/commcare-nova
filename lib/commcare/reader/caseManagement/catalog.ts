@@ -9,7 +9,7 @@
  * app Nova holds, where its document declares one (`ReaderInput.held.caseTypes`).
  */
 
-import { type Draft, produce } from "immer";
+import type { Draft } from "immer";
 import { caseTypeSourcesAtCaseChanges } from "@/lib/doc/caseOperationOrder";
 import {
 	type CasePropertyDataType,
@@ -77,12 +77,14 @@ import {
 	skippedRetypeGuardType,
 } from "@/lib/domain/forms";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { produce } from "@/lib/domain/produce";
 import { type ProseTemplate, proseText } from "@/lib/domain/prose";
 import {
 	type ExpressionCarrierRef,
 	type ExpressionSlotValue,
 	expressionSlotValues,
 } from "@/lib/domain/referenceSlots";
+import { settledEditOf } from "@/lib/domain/settled";
 import {
 	CASE_SCALAR_PROPERTY_NAMES,
 	isStandardCaseListProperty,
@@ -704,7 +706,7 @@ function withoutTextHeldBesideNumber(doc: BlueprintDoc): BlueprintDoc {
 		if (writes.size > 0) held.set(formUuid, writes);
 	}
 	if (held.size === 0) return doc;
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		for (const [formUuid, writes] of held)
 			for (const operation of draft.forms[formUuid]?.caseOperations ?? []) {
 				const properties = writes.get(operation.uuid);
@@ -2196,7 +2198,7 @@ export function catalogAsRead(
 	// A property the record slots compare, still untyped, takes the type
 	// the comparison gives it.
 	const withRead = (catalog: Catalog): BlueprintDoc =>
-		produce(doc, (draft) => {
+		settledEditOf(doc, (draft) => {
 			draft.caseTypes = catalog;
 		});
 	const asRead = effectiveCaseTypes(withRead(readCatalog));

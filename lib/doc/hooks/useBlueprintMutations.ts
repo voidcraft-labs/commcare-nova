@@ -40,7 +40,6 @@
 
 "use client";
 
-import { produce } from "immer";
 import { useContext, useMemo } from "react";
 import { v4 as uuidv4 } from "uuid";
 import type { CaseDisplaySurface } from "@/components/builder/case-list-config/workspaceProjection";
@@ -189,6 +188,7 @@ import {
 import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { freeQuestionId } from "@/lib/domain/questionId";
+import { settledEditOf } from "@/lib/domain/settled";
 import { BuilderSessionContext } from "@/lib/session/provider";
 import { pendingIdentityMoveSlot } from "@/lib/session/store";
 import {
@@ -1631,7 +1631,7 @@ export function createBlueprintMutations(
 				};
 				// The planner reads the inserted question, so it plans over a
 				// working copy that holds it; the gate then sees the one batch.
-				const working = produce(doc, (draft) => {
+				const working = settledEditOf(doc, (draft) => {
 					applyMutations(draft, [insert]);
 				});
 				const plan = planDatetimeSplit(working, uuid);

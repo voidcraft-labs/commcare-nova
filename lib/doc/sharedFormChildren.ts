@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { v5 as uuidv5 } from "uuid";
 import {
 	asUuid,
@@ -17,6 +16,7 @@ import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import { isExpression } from "@/lib/domain/expression/types";
 import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
 import { rewriteExpressionSlotValues } from "@/lib/domain/referenceSlots";
+import { settledEditOf } from "@/lib/domain/settled";
 import { wordingSourceUnit } from "./localizationWorkspace";
 import type { Mutation } from "./types";
 
@@ -182,8 +182,8 @@ export function initialSharedChild(
 			);
 	}
 	// The route goes on to its `addModule` as the caller built it, so the
-	// document holds a copy of it, which `produce` freezes.
-	const copied = produce(doc, (draft) => {
+	// document holds a copy of it, which `settledEditOf` freezes.
+	const copied = settledEditOf(doc, (draft) => {
 		draft.modules[route.uuid] = structuredClone(route);
 		draft.moduleOrder.push(route.uuid);
 		draft.formOrder[route.uuid] = [];
@@ -211,7 +211,7 @@ export function initialSharedChild(
 				(base !== undefined && copiedSinceRead.has(base)) ||
 				held.generated?.role === "promptValidation"
 			) {
-				snapshot = produce(copied, (draft) => {
+				snapshot = settledEditOf(copied, (draft) => {
 					if (draft.localization === undefined) return;
 					draft.localization.generatedSourceWording = {
 						...(localization.generatedSourceWording ?? {}),

@@ -21,7 +21,6 @@
  * each translation's review state and its source's new fingerprint.
  */
 
-import { produce } from "immer";
 import type { Uuid } from "@/lib/domain";
 import {
 	collectTranslationUnits,
@@ -41,6 +40,7 @@ import {
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import { isExpression, type Term } from "@/lib/domain/expression/types";
 import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
+import { settledEditOf } from "@/lib/domain/settled";
 import { authoredTranslationValueMode } from "@/lib/domain/translationUnits";
 import { caseOperationChangesForUpdate } from "./caseOperationMutations";
 import { deepEqual } from "./deepEqual";
@@ -359,7 +359,7 @@ function currentTranslationRewrites(
 			? before
 			: new Map(
 					collectTranslationUnits(
-						produce(doc, (draft) => {
+						settledEditOf(doc, (draft) => {
 							applyMutations(draft, [...proseMutations]);
 						}),
 					).map((unit) => [unit.id, unit]),

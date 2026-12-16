@@ -16,7 +16,6 @@
 // Conditionality is the presence of an Expression; an empty source never
 // persists.
 
-import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	defaultPostSubmit,
@@ -37,6 +36,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { datumRefKey } from "@/lib/domain/expression/types";
+import { settledEditOf } from "@/lib/domain/settled";
 import { deepEqual } from "./deepEqual";
 import {
 	formLinkRequiredDatums,
@@ -178,7 +178,7 @@ function withAfterSubmit(
 		...(slots.formLinks.length > 0 && { formLinks: [...slots.formLinks] }),
 		...(slots.otherwise !== undefined && { otherwise: slots.otherwise }),
 	};
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		draft.forms[formUuid] = next;
 	});
 }

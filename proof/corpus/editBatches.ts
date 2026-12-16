@@ -33,7 +33,6 @@
  */
 
 import { isDeepStrictEqual } from "node:util";
-import { produce } from "immer";
 import { hqNestedSelectionFindings } from "@/lib/commcare/hqNestedSelection";
 import { lookupHqCellTextFindings } from "@/lib/commcare/lookup/hqCellText";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
@@ -72,6 +71,7 @@ import {
 } from "@/lib/domain";
 import { type MediaSlotKind, walkAssetRefs } from "@/lib/domain/mediaRefs";
 import type { MediaFormatKey } from "@/lib/domain/multimedia";
+import { settledEditOf } from "@/lib/domain/settled";
 import { assignedLookupStaysAtSource } from "@/lib/export/boundaryFindings";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
 import { changedCarriers } from "./changedCarriers";
@@ -583,7 +583,7 @@ function touchedEntities(
 	const touched = new Set<Uuid>();
 	let state = doc;
 	for (const mutation of mutations) {
-		const next = produce(state, (draft) => {
+		const next = settledEditOf(state, (draft) => {
 			applyMutations(draft, [mutation]);
 		});
 		for (const carrier of changedCarriers(state, next)) touched.add(carrier);

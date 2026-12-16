@@ -1,7 +1,6 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { produce } from "immer";
 import { z } from "zod";
 import {
 	buildCaseTypeMap,
@@ -47,6 +46,7 @@ import {
 import { CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { settledEditOf } from "@/lib/domain/settled";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { parentCaseConstraint } from "./caseSelectionNavigation";
 import { readCaseDatabaseSnapshot } from "./engine/caseDataBindingHelpers";
@@ -669,7 +669,7 @@ export async function launchEntryPointAction(input: {
 				/* The records read below reads the case database through the
 				 * app's effective case-type catalog, so it is asked of the
 				 * document carrying that catalog. */
-				const caseScope = produce(doc, (draft) => {
+				const caseScope = settledEditOf(doc, (draft) => {
 					draft.caseTypes = [...effectiveCaseTypes(doc)];
 				});
 				const schemas = buildCaseTypeMap(doc);

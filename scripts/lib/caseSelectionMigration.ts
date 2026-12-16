@@ -1,7 +1,6 @@
 /** Frozen, one-time conversion of the former inferred parent selectors.
  * Runtime code never calls this inference. Resume the original manifest; a
  * newly scanned app may already contain intentionally flat selection routes. */
-import { produce } from "immer";
 import type { Transaction } from "kysely";
 import { z } from "zod";
 import { loadCanonicalBlueprintAtSequence } from "@/lib/agent/change-set/baseLoader";
@@ -31,6 +30,7 @@ import {
 	uuidSchema,
 } from "@/lib/domain";
 import { caseParentSelectionVerdict } from "@/lib/domain/caseParentSelection";
+import { settledEditOf } from "@/lib/domain/settled";
 import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
@@ -95,7 +95,7 @@ export function legacyCaseSelection(doc: BlueprintDoc) {
 		}
 		routes.push({ moduleUuid, parentModuleUuid });
 	}
-	const target = produce(doc, (draft) => {
+	const target = settledEditOf(doc, (draft) => {
 		for (const route of routes)
 			draft.modules[route.moduleUuid].parentCaseModuleUuid =
 				route.parentModuleUuid;

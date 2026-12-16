@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import {
 	authoredBlueprintIdentities,
 	type BlueprintDoc,
@@ -12,6 +11,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { routeContainsForm } from "@/lib/domain/listedForms";
+import { settledEditOf } from "@/lib/domain/settled";
 import { entryPointRequirements } from "./entryPointProjection";
 import type { Mutation } from "./types";
 export type EntryPointCommitPlan =
@@ -57,7 +57,7 @@ export function planFormEntryCaseCreations(
 	const availableDoc =
 		form.entryCaseCreations === undefined
 			? doc
-			: produce(doc, (draft) => {
+			: settledEditOf(doc, (draft) => {
 					delete draft.forms[form.uuid].entryCaseCreations;
 				});
 	const required = entryPointRequirements(availableDoc, target);

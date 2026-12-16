@@ -38,7 +38,6 @@
  * Amani, Chiku, Baraka, the order of the moments.
  */
 
-import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type CaseOperation,
@@ -56,6 +55,7 @@ import {
 	prop,
 	term,
 } from "@/lib/domain/expression";
+import { settledEditOf } from "@/lib/domain/settled";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
 import { restoreXml } from "../restore";
 
@@ -197,7 +197,7 @@ export function datetimeSaved() {
 			},
 		],
 	};
-	const doc = produce(built, (draft) => {
+	const doc = settledEditOf(built, (draft) => {
 		const form = draft.forms[check];
 		form.caseOperations = [...(form.caseOperations ?? []), operation];
 	});

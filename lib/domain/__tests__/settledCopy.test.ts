@@ -7,12 +7,16 @@
  *
  * It reads a draft with Immer's `current`, so the first block pins what
  * `current` does: the module's comment relies on each of these.
+ *
+ * `settledEditOf` is the door that edits a settled document: its result is
+ * settled wherever it runs, at the outermost level or while another recipe
+ * is on the stack, and the outer recipe goes on writing its draft after it.
  */
 import { createDraft, current, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc, BlueprintDocShape } from "../blueprint";
-import { isDeeplySettled, settledCopyOf } from "../settled";
+import { isDeeplySettled, settledCopyOf, settledEditOf } from "../settled";
 import type { Uuid } from "../uuid";
 
 function visits(): BlueprintDoc {
@@ -231,5 +235,100 @@ describe("settledCopyOf", () => {
 		expect(copy.formOrder).not.toBe(formOrder);
 		expect(copy.formOrder).toEqual(formOrder);
 		expect(Object.isFrozen(openOrder)).toBe(false);
+	});
+});
+
+describe("settledEditOf", () => {
+	it("is needed because Immer leaves what a produce inside another recipe writes open", () => {
+		const doc = visits();
+		produce(visits(), () => {
+			const inner = produce(doc, (draft) => {
+				draft.appName = "Inner";
+			});
+			expect(isDeeplySettled(inner)).toBe(false);
+		});
+	});
+
+	it("hands back a settled edit at the outermost level", () => {
+		const doc = visits();
+		const [first, second] = modulesOf(doc);
+		const next = settledEditOf(doc, (draft) => {
+			draft.modules[first].name = "Intake";
+		});
+		expect(isDeeplySettled(next)).toBe(true);
+		expect(next.modules[first].name).toBe("Intake");
+		expect(next.modules[second]).toBe(doc.modules[second]);
+		expect(doc.modules[first].name).toBe("Registration");
+	});
+
+	it("hands back a settled edit inside a recipe over another document, and the outer recipe goes on writing", () => {
+		const doc = visits();
+		const other = visits();
+		let inner: BlueprintDoc | undefined;
+		const outer = produce(other, (draft) => {
+			draft.appName = "Outer before";
+			inner = settledEditOf(doc, (edit) => {
+				edit.appName = "Inner";
+			});
+			draft.appName = "Outer after";
+		});
+		if (inner === undefined) throw new Error("The recipe ran.");
+		expect(isDeeplySettled(inner)).toBe(true);
+		expect(inner.appName).toBe("Inner");
+		expect(inner.forms).toBe(doc.forms);
+		expect(outer.appName).toBe("Outer after");
+		expect(isDeeplySettled(outer)).toBe(true);
+	});
+
+	it("hands back a settled edit inside a recipe over the same document's draft, and the outer recipe goes on writing", () => {
+		const doc = visits();
+		const [first] = modulesOf(doc);
+		let inner: BlueprintDoc | undefined;
+		const outer = produce(doc, (draft) => {
+			draft.modules[first].name = "Outer before";
+			inner = settledEditOf(doc, (edit) => {
+				edit.appName = "Inner";
+			});
+			draft.modules[first].name = "Outer after";
+		});
+		if (inner === undefined) throw new Error("The recipe ran.");
+		expect(isDeeplySettled(inner)).toBe(true);
+		expect(inner.appName).toBe("Inner");
+		expect(inner.modules).toBe(doc.modules);
+		expect(outer.appName).toBe(doc.appName);
+		expect(outer.modules[first].name).toBe("Outer after");
+		expect(isDeeplySettled(outer)).toBe(true);
+	});
+
+	it("reads a part of the outer draft the inner recipe assigns as it stands, and never freezes it", () => {
+		const doc = visits();
+		const [first, second] = modulesOf(doc);
+		let inner: BlueprintDoc | undefined;
+		const outer = produce(doc, (draft) => {
+			draft.modules[first].name = "Outer before";
+			inner = settledEditOf(doc, (edit) => {
+				edit.modules = draft.modules;
+			});
+			draft.modules[first].name = "Outer after";
+			draft.modules[second].name = "Written after";
+		});
+		if (inner === undefined) throw new Error("The recipe ran.");
+		expect(isDeeplySettled(inner)).toBe(true);
+		expect(inner.modules[first].name).toBe("Outer before");
+		expect(inner.modules[second]).toBe(doc.modules[second]);
+		expect(outer.modules[first].name).toBe("Outer after");
+		expect(outer.modules[second].name).toBe("Written after");
+		expect(isDeeplySettled(outer)).toBe(true);
+	});
+
+	it("hands back the document itself where the recipe changes nothing, at the outermost level and inside a recipe", () => {
+		const doc = visits();
+		expect(settledEditOf(doc, () => {})).toBe(doc);
+		let inner: BlueprintDoc | undefined;
+		produce(visits(), (draft) => {
+			inner = settledEditOf(doc, () => {});
+			draft.appName = "Outer";
+		});
+		expect(inner).toBe(doc);
 	});
 });

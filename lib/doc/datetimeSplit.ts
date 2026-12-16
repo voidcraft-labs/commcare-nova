@@ -16,7 +16,6 @@
  *
  * The planner never runs the validator: each caller gates the candidate.
  */
-import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	collectTranslationUnits,
@@ -53,6 +52,7 @@ import type { Expression, Term } from "@/lib/domain/expression/types";
 import type { DateField } from "@/lib/domain/fields/date";
 import type { TimeField } from "@/lib/domain/fields/time";
 import { suffixUntilFree } from "@/lib/domain/idSlug";
+import { settledEditOf } from "@/lib/domain/settled";
 import { formCasePlacementView } from "./casePlacements";
 import { planKindConversion } from "./kindConversionCascade";
 import { applyMutations } from "./mutations";
@@ -612,7 +612,7 @@ export function planDatetimeSplits(doc: BlueprintDoc): DatetimeSplitsPlan {
 		const { ok: _ok, mutations: planned, ...split } = plan;
 		mutations.push(...planned);
 		splits.push(split);
-		working = produce(working, (draft) => {
+		working = settledEditOf(working, (draft) => {
 			applyMutations(draft, planned);
 		});
 	}

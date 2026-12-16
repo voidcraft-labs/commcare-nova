@@ -4,7 +4,6 @@
  * reading by and the reducer settles every batch by, so a document never
  * holds a mark the reading of its own publish would not.
  */
-import { produce } from "immer";
 import type { BlueprintDoc } from "./blueprint";
 import { declaredTypeHolds } from "./casePropertyTypes";
 import { caseDataTypeForFieldKind } from "./caseTypes";
@@ -28,6 +27,7 @@ import {
 	caseWriteKeyOf,
 	sameCaseWriteKey,
 } from "./forms";
+import { settledEditOf } from "./settled";
 import {
 	CASE_OPENED_DAY_PROPERTY,
 	isHeldOnlyCaseWriteName,
@@ -111,7 +111,7 @@ export function openingDayWriteNeedsMark(
 						}),
 					},
 		);
-		const judged = produce(doc, (draft) => {
+		const judged = settledEditOf(doc, (draft) => {
 			draft.forms[formUuid].caseOperations = caseOperations;
 		});
 		const typeContext = slotContext(

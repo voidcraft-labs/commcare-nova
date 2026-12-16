@@ -13,6 +13,7 @@ import {
 	EvaluationDeadlineError,
 	remainingEvaluationTime,
 } from "./evaluationDeadline";
+import type { EvaluationJob } from "./evaluationJob";
 import {
 	type FormEvaluationContext,
 	type FormEvaluationFault,
@@ -75,7 +76,12 @@ export async function evaluateForm(
 	input: FormEvaluationInput,
 	context: FormEvaluationContext,
 ): Promise<EvaluationResult> {
-	return evaluateInWorker<EvaluationResult>("form", doc, input, context);
+	return runEvaluationWorker<EvaluationResult>({
+		kind: "form",
+		doc,
+		input,
+		context: transferableContext(context),
+	});
 }
 
 export async function evaluateAuthorizedFormOpening(
@@ -84,9 +90,15 @@ export async function evaluateAuthorizedFormOpening(
 	context: FormEvaluationContext,
 	authorized: AuthorizedOpening,
 ) {
-	return evaluateInWorker<
+	return runEvaluationWorker<
 		Awaited<ReturnType<typeof evaluateAuthorizedFormOpeningSnapshot>>
-	>("authorized-opening", doc, input, context, authorized);
+	>({
+		kind: "authorized-opening",
+		doc,
+		input,
+		context: transferableContext(context),
+		authorized,
+	});
 }
 
 export async function evaluateSearch(
@@ -94,12 +106,9 @@ export async function evaluateSearch(
 	input: SearchEvaluationInput,
 	context: FormEvaluationContext,
 ) {
-	return evaluateInWorker<Awaited<ReturnType<typeof evaluateSearchSnapshot>>>(
-		"search",
-		doc,
-		input,
-		context,
-	);
+	return runEvaluationWorker<
+		Awaited<ReturnType<typeof evaluateSearchSnapshot>>
+	>({ kind: "search", doc, input, context: transferableContext(context) });
 }
 
 export async function evaluateOpeningSearchAnswers(
@@ -116,9 +125,14 @@ export async function evaluatePostSubmission(
 	input: PostSubmissionEvaluationInput,
 	context: FormEvaluationContext,
 ) {
-	return evaluateInWorker<
+	return runEvaluationWorker<
 		Awaited<ReturnType<typeof evaluatePostSubmissionSnapshot>>
-	>("after-submit", doc, input, context);
+	>({
+		kind: "after-submit",
+		doc,
+		input,
+		context: transferableContext(context),
+	});
 }
 
 /** Signed calculation assertions also run off the request thread. A Java
@@ -140,26 +154,12 @@ export async function verifySubmissionCaseCalculations(
 	return new Map(matched.map(([index, value]) => [entries[index], value]));
 }
 
-function evaluateInWorker<T>(
-	kind: "form" | "search" | "after-submit" | "authorized-opening",
-	doc: BlueprintDoc,
-	input:
-		| FormEvaluationInput
-		| SearchEvaluationInput
-		| PostSubmissionEvaluationInput,
+/** `context` as it crosses to the worker: its lookup data as the fixture
+ *  snapshot alone. */
+function transferableContext(
 	context: FormEvaluationContext,
-	authorized?: AuthorizedOpening,
-): Promise<T> {
-	return runEvaluationWorker<T>({
-		kind,
-		doc,
-		input,
-		authorized,
-		context: {
-			...context,
-			lookup: transferableLookupData(context.lookup),
-		},
-	});
+): FormEvaluationContext {
+	return { ...context, lookup: transferableLookupData(context.lookup) };
 }
 
 function transferableLookupData(lookup: FormEvaluationContext["lookup"]) {
@@ -189,7 +189,7 @@ const ORDINARY_LIMIT: EvaluationLimit = {
 };
 
 async function runEvaluationWorker<T>(
-	workerData: unknown,
+	workerData: EvaluationJob,
 	limit: EvaluationLimit = ORDINARY_LIMIT,
 ): Promise<T> {
 	remainingEvaluationTime();

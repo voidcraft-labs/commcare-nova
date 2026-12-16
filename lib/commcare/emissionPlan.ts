@@ -20,7 +20,6 @@
  * plan is deterministic and the HQ-JSON oracle can name it.
  */
 
-import { produce } from "immer";
 import { v5 as uuidv5 } from "uuid";
 import {
 	afterEmptySearchRegistrationFormOf,
@@ -40,6 +39,7 @@ import {
 	loadedSearchModules,
 } from "@/lib/domain/entryDatumSupplies";
 import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
+import { settledEditOf } from "@/lib/domain/settled";
 import {
 	type InlineSearchInstance,
 	inlineSearchInstance,
@@ -175,9 +175,13 @@ function derivePlan(doc: BlueprintDoc): EmissionPlan {
 			moduleUuid,
 		]),
 	);
-	/* The plan's document is born settled: `produce` freezes the modules, orders
-	 * and settings it writes, and the rest are `doc`'s own settled parts. */
-	const planned = produce(doc, (draft) => {
+	/* The plan's document is settled wherever the plan is first asked
+	 * (`settledEditOf`). Asked at the outermost level, Immer freezes the
+	 * modules, orders and settings written here in place. Asked while another
+	 * recipe runs (a reducer reading the app's wording, the reader's catalog,
+	 * a comparison printing a slot), Immer leaves them open, and they are
+	 * copied and the copy frozen. The rest are `doc`'s own settled parts. */
+	const planned = settledEditOf(doc, (draft) => {
 		draft.modules = modules;
 		draft.moduleOrder = [...doc.moduleOrder, ...appended];
 		draft.formOrder = formOrder;

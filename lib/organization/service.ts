@@ -1,7 +1,6 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
-import { produce } from "immer";
 import { type Selectable, sql, type Transaction } from "kysely";
 import {
 	AppAccessError,
@@ -34,6 +33,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
+import { settledEditOf } from "@/lib/domain/settled";
 import { normalizedKey } from "@/lib/lookup/orderKeys";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
@@ -1431,7 +1431,7 @@ async function buildArchivePlan(
 	const candidateDoc =
 		planned.mutations.length === 0
 			? args.doc
-			: produce(args.doc, (draft) => {
+			: settledEditOf(args.doc, (draft) => {
 					applyMutations(draft, admitMutationBatch(planned.mutations));
 				});
 	const blockingForms = await archiveBlockingOwnerRuleForms(

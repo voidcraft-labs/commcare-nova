@@ -1,6 +1,5 @@
 import "server-only";
 
-import { produce } from "immer";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
 import {
 	appPlacements,
@@ -20,6 +19,7 @@ import {
 	ownRecordValue,
 	type Uuid,
 } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 import {
 	forcedPlacementMoveSentence,
 	movedToCaseManagementSentence,
@@ -196,7 +196,7 @@ function saveToCaseOffer(doc: BlueprintDoc): PlacementMoveOffer | null {
 	const targets = heldSaveToCaseTargets(doc);
 	if (targets === null || targets.length === 0) return null;
 
-	const cleared = produce(doc, (draft) => {
+	const cleared = settledEditOf(doc, (draft) => {
 		applyHoldPlacements(draft, {
 			kind: "holdPlacements",
 			holds: targets.map((target) => ({ ...target, placement: null })),

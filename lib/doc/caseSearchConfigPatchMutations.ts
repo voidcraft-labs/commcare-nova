@@ -1,6 +1,5 @@
 /** Fresh-state, per-setting planners for the enabled Search settings bag. */
 
-import { produce } from "immer";
 import {
 	enableCaseSearchMutation,
 	removeCaseSearchConfigIfNoAuthoredSettingsMutation,
@@ -18,6 +17,7 @@ import {
 	type Uuid,
 	visibleSearchInputs,
 } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 
 type UpdateModuleMutation = Extract<Mutation, { kind: "updateModule" }>;
 type CaseSearchConfigPatch = NonNullable<
@@ -180,7 +180,7 @@ export function withWorkflowAfterInputChange(
 		if (moduleUuid !== undefined) moduleUuids.add(moduleUuid);
 	}
 	if (moduleUuids.size === 0) return [...mutations];
-	const after = produce(doc, (draft) => {
+	const after = settledEditOf(doc, (draft) => {
 		applyMutations(draft, [...mutations]);
 	});
 	return [

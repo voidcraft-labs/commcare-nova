@@ -6,7 +6,6 @@
  * search written back by the production projection (`settings.ts`).
  */
 
-import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	type BlueprintDocShape,
@@ -24,6 +23,7 @@ import type {
 	OrdinaryCaseSearchConfig,
 	SearchFilter,
 } from "@/lib/domain/modules";
+import { produce } from "@/lib/domain/produce";
 import { recordFromEntries } from "@/lib/domain/records";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,

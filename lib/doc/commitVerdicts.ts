@@ -31,7 +31,6 @@
  * candidate is about doing the work once, not about avoiding a divergence.
  */
 
-import { produce } from "immer";
 import { matchModeRunsOnDevice } from "@/lib/commcare/csql/matchModes";
 import {
 	type CsqlRepresentabilityIssue,
@@ -115,6 +114,7 @@ import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression, MatchMode } from "@/lib/domain/expression/types";
 import type { Platform, PlatformFeatureId } from "@/lib/domain/platforms";
+import { settledEditOf } from "@/lib/domain/settled";
 
 /** Where a refused edit names a platform the app runs on: the checker's
  * `CheckError.platform`, which a picker turns into its picker line. */
@@ -656,7 +656,7 @@ export function* prepareMutationCandidateSteps(
 	yield;
 
 	let results: MutationResult[] = [];
-	const nextDoc = produce(prevDoc, (draft) => {
+	const nextDoc = settledEditOf(prevDoc, (draft) => {
 		results = applyMutations(draft, mutations);
 	});
 	const refusedAt = results.findIndex((result) => result !== undefined);

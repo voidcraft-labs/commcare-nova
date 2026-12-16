@@ -11,7 +11,7 @@
  * changed in place. Pure; it never throws for an app's content.
  */
 
-import { type Draft, produce } from "immer";
+import type { Draft } from "immer";
 import { documentWorkspace } from "@/lib/domain/answers";
 import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
@@ -63,6 +63,7 @@ import {
 	FORM_REFERENCE_SLOTS,
 	MODULE_REFERENCE_SLOTS,
 } from "@/lib/domain/referenceSlots";
+import { settledEditOf } from "@/lib/domain/settled";
 import { USERCASE_BUILT_IN_KEYS } from "@/lib/domain/usercase";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { FindingDetail, HqPlace } from "@/lib/publish/hqFindings";
@@ -309,7 +310,7 @@ export function cloned(
 	doc: BlueprintDoc,
 	change: (draft: Draft<BlueprintDocShape>) => void,
 ): BlueprintDoc {
-	return produce(doc, change);
+	return settledEditOf(doc, change);
 }
 
 type Holder = Record<string, unknown>;
@@ -1142,7 +1143,7 @@ export function* readExpressionsSteps(
 	const base =
 		layout === doc
 			? forBinding
-			: produce(doc, (draft) => {
+			: settledEditOf(doc, (draft) => {
 					draft.caseTypes = forBinding.caseTypes;
 				});
 	yield;
