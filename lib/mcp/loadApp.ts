@@ -42,7 +42,6 @@ import { getAppDb } from "@/lib/db/pg";
 import type { AppDoc } from "@/lib/db/types";
 import { publishedQuestions } from "@/lib/deployment/publishedQuestions";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import type { BlueprintDoc, PersistableDoc } from "@/lib/domain";
 import { McpAccessError, rethrowAsMcpAccess } from "./ownership";
 
@@ -99,26 +98,22 @@ export async function loadAppBlueprint(
 	 * rebuilds derived in-memory indexes on a clone of the canonical stored
 	 * document, so `loaded.blueprint` is untouched. The document is frozen,
 	 * the published questions set as it is hydrated, so every expression
-	 * fact a tool derives from it is derived once and remembered. It carries
-	 * its reference index, so every reference lookup the tool layer makes
-	 * (retirement planning, the rename verdict's peer scan, the rename
-	 * cascade itself) is O(1) from the first call. */
+	 * fact a tool derives from it, its reference index included, is derived
+	 * once and remembered. */
 	const { blueprint, ...appRest } = loaded;
-	const doc: BlueprintDoc = withReferenceIndex(
-		hydratePersistedBlueprint(
-			blueprint as PersistableDoc,
-			required === "edit"
-				? {
-						publishedQuestions: await publishedQuestions(
-							await getAppDb(),
-							appId,
-							resolvedAccess.projectId,
-							loaded.mutation_seq,
-							blueprint,
-						),
-					}
-				: {},
-		),
+	const doc: BlueprintDoc = hydratePersistedBlueprint(
+		blueprint as PersistableDoc,
+		required === "edit"
+			? {
+					publishedQuestions: await publishedQuestions(
+						await getAppDb(),
+						appId,
+						resolvedAccess.projectId,
+						loaded.mutation_seq,
+						blueprint,
+					),
+				}
+			: {},
 	);
 	return {
 		doc,

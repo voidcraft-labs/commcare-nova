@@ -1,6 +1,12 @@
 import { type Kysely, sql } from "kysely";
 import { describe, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	buildCaseTypeMap,
 	withProjectContext,
@@ -8,8 +14,10 @@ import {
 } from "@/lib/case-store";
 import type { Database } from "@/lib/case-store/sql/database";
 import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
+import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { Mutation } from "@/lib/doc/types";
+import { plainColumn, tileCell } from "@/lib/domain";
 import { commitGuardedBatchProposal } from "./admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "./appStateTestDb";
 
@@ -17,7 +25,31 @@ const OWNER = "cleanup-owner";
 const PROJECT = "cleanup-project";
 const h = setupAppStateTestDb("property_removal_", { poolMax: 4 });
 
-async function fixture(withWriter = false) {
+/** A case list drawn as tiles, grouped by whether each item's `unused`
+ *  reads "review": the property's only reader. */
+const groupedByUnused = {
+	columns: [
+		{
+			...plainColumn(testUuid("grouped-name-column"), "case_name", "Name"),
+			tile: tileCell(0, 0, 6, 1),
+		},
+	],
+	searchInputs: [],
+	tile: {
+		grouping: {
+			identifier: "parent",
+			headerRows: 1,
+			test: {
+				kind: "match-text" as const,
+				operation: "=" as const,
+				value: { kind: "case-leaf" as const, leaf: { name: "unused" } },
+				pattern: { kind: "text" as const, value: "review" },
+			},
+		},
+	},
+};
+
+async function fixture(withWriter = false, groupedTiles = false) {
 	const doc = buildDoc({
 		caseTypes: [
 			{
@@ -34,9 +66,9 @@ async function fixture(withWriter = false) {
 			{
 				name: "Items",
 				caseType: "item",
-				caseListConfig: caseListConfig([
-					{ field: "case_name", header: "Name" },
-				]),
+				caseListConfig: groupedTiles
+					? groupedByUnused
+					: caseListConfig([{ field: "case_name", header: "Name" }]),
 				forms: [
 					{
 						name: "Add item",
@@ -74,8 +106,14 @@ async function fixture(withWriter = false) {
 	});
 	const store = await withProjectContext(PROJECT, OWNER, OWNER);
 	const db = h.db() as unknown as Kysely<Database>;
+	const removal: Mutation = {
+		kind: "removeCaseProperty",
+		caseType: "item",
+		property: "unused",
+	};
 	const remove = (
 		hooks: Parameters<typeof commitGuardedBatchProposal>[1] = {},
+		then: readonly Mutation[] = [],
 	) =>
 		commitGuardedBatchProposal(
 			{
@@ -84,9 +122,7 @@ async function fixture(withWriter = false) {
 				actorUserId: OWNER,
 				batchId: crypto.randomUUID(),
 				kind: "autosave",
-				mutations: [
-					{ kind: "removeCaseProperty", caseType: "item", property: "unused" },
-				],
+				mutations: [removal, ...then],
 			},
 			hooks,
 		);
@@ -234,6 +270,45 @@ describe("unused property removal at the canonical transaction", () => {
 		).toEqual({
 			unused: "Collected before another author removes its annotation",
 		});
+	});
+
+	it("refuses removing a property a tile grouping reads, without changing the document or schema", async () => {
+		const x = await fixture(false, true);
+		const before = await x.db
+			.selectFrom("case_type_schemas")
+			.selectAll()
+			.where("app_id", "=", x.appId)
+			.execute();
+		await expect(x.remove()).rejects.toThrow(
+			"item.unused is still used by the app",
+		);
+		expect((await h.readAppRow(x.appId))?.case_types).toEqual(x.doc.caseTypes);
+		expect(
+			await x.db
+				.selectFrom("case_type_schemas")
+				.selectAll()
+				.where("app_id", "=", x.appId)
+				.execute(),
+		).toEqual(before);
+	});
+
+	it("removes a property whose only reader the same batch drops after the removal", async () => {
+		const x = await fixture(false, true);
+		const [items] = x.doc.moduleOrder;
+		const ungrouped = editDoc(x.doc, (doc) => {
+			doc.modules[items].caseListConfig = caseListConfig([
+				{ field: "case_name", header: "Name" },
+			]);
+		});
+		await x.remove({}, diffDocsToMutations(x.doc, ungrouped));
+		const saved = (await h.readAppRow(x.appId))?.case_types as
+			| { name: string; properties: { name: string }[] }[]
+			| undefined;
+		expect(
+			saved
+				?.find((caseType) => caseType.name === "item")
+				?.properties.map((property) => property.name),
+		).toEqual(["case_name", "date_opened", "keep"]);
 	});
 
 	it("allows removing a built-in catalog annotation while retaining lifecycle metadata", async () => {

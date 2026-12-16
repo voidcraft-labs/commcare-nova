@@ -78,6 +78,7 @@ import {
 	expressionSlotValue,
 	rewriteExpressionSlotValues,
 } from "@/lib/domain/referenceSlots";
+import { settledCopyOf } from "@/lib/domain/settled";
 
 /** Parse source only in the actual slot that will store it. */
 export function parseFixtureExpression(
@@ -933,8 +934,8 @@ export function resolveDocExpressions(doc: BlueprintDoc): BlueprintDoc {
 	// The dependency walk visits every case operation expression, even
 	// a condition on a single property. Omit pending conditions and use
 	// empty text for pending values while binding the original sources.
-	// Each resolved slot takes its place in a fresh copy so a memoized
-	// answer cannot go stale. Never cache on a mutable fixture.
+	// Each resolved slot takes its place in a fresh settled copy: the parser
+	// derives its answers once for the copy, and the fixture stays writable.
 	const isConnectionSlot = (ref: SlotContextRef): ref is ExpressionSlotRef =>
 		(ref.entity === "field" &&
 			ref.slot === "relevant" &&
@@ -968,7 +969,7 @@ export function resolveDocExpressions(doc: BlueprintDoc): BlueprintDoc {
 					: term(literal(""));
 			});
 		}
-		return snapshot;
+		return settledCopyOf(snapshot);
 	};
 	let parsingDoc = linkSlotsAsResolved();
 	let structures = new Map<Uuid, FormStructure>();

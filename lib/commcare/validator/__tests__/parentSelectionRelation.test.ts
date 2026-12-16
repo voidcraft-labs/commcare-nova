@@ -15,7 +15,6 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
 import type { Mutation } from "@/lib/doc/types";
 import { advancedLoadChain } from "@/lib/domain/advancedEntryDatums";
 import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
@@ -64,8 +63,6 @@ function memberVisitsReading(identifier: string): BlueprintDoc {
 			if (config) config.filter = filter;
 			const member = draft.caseTypes?.find((type) => type.name === "member");
 			if (member) delete member.parent_type;
-			// Edited outside a mutation: the next apply indexes it afresh.
-			delete draft.refIndex;
 		}),
 		[],
 	);
@@ -105,7 +102,6 @@ describe("an advanced menu's parent selection", () => {
 		]);
 		expect(memberIndexes(basic)).toEqual(["home", "parent"]);
 		expect(runValidation(basic, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-		expect(basic.refIndex).toEqual(buildReferenceIndex(basic));
 
 		const link = doc.forms[uuid("visit-member")]?.formLinks?.[0];
 		if (link === undefined) throw new Error("the form's link is missing");
@@ -113,6 +109,5 @@ describe("an advanced menu's parent selection", () => {
 			{ kind: "addFormLink", formUuid: uuid("visit-member"), link },
 		]);
 		expect(memberIndexes(advanced)).toEqual(["home"]);
-		expect(advanced.refIndex).toEqual(buildReferenceIndex(advanced));
 	});
 });

@@ -12,10 +12,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { workerWording } from "@/lib/doc/localizationWorkspace";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import {
-	buildReferenceIndex,
-	referencingSlotsOf,
-} from "@/lib/doc/referenceIndex";
+import { referencingSlotsOf } from "@/lib/doc/referenceIndex";
 import {
 	caseListModuleMutations,
 	listedFormMenuMutations,
@@ -94,7 +91,6 @@ it("indexes and rewrites a shared form route’s own Android lookup against its 
 	expect(readByRoute(doc, "scan_id")).toEqual([
 		"case_list_lookup_result_property",
 	]);
-	expect(doc.refIndex).toEqual(buildReferenceIndex(doc));
 
 	const renamed = apply(doc, [
 		{
@@ -108,7 +104,6 @@ it("indexes and rewrites a shared form route’s own Android lookup against its 
 	]);
 	expect(lookupOf(renamed, ROUTE)?.resultProperty).toBe("card_id");
 	expect(lookupOf(renamed, SOURCE)).toBeUndefined();
-	expect(renamed.refIndex).toEqual(buildReferenceIndex(renamed));
 
 	const remove: Mutation = {
 		kind: "removeCaseProperty",
@@ -142,7 +137,6 @@ it("indexes and rewrites a shared form route’s own Android lookup against its 
 	]);
 	expect(readByRoute(removed, "card_id")).toBeUndefined();
 	expect(lookupOf(removed, ROUTE)).toBeUndefined();
-	expect(removed.refIndex).toEqual(buildReferenceIndex(removed));
 });
 
 it("replays per-form changes to a listed menu while preserving an unrelated form link and a concurrent exclusion", () => {

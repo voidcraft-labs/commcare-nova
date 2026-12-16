@@ -30,7 +30,6 @@ import { manifestFor } from "@/lib/commcare/__tests__/compilerEvidence";
 import { readingAppStrings } from "@/lib/deployment/reading/appStrings";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type BlueprintDoc, blueprintDocSchema, type Uuid } from "@/lib/domain";
 import { rewriteExpressionSlotValues } from "@/lib/domain/referenceSlots";
 import { type CorpusDocument, lookupContextOf } from "@/proof/corpus/documents";
@@ -234,7 +233,6 @@ it("reads every targeted and producer document back to its own case changes, int
 		const doc = hydratePersistedBlueprint(
 			blueprintDocSchema.parse(document.doc),
 		);
-		ensureReferenceIndex(doc);
 		if (publishFindings(doc, document.lookup).length > 0) continue;
 		read++;
 		try {

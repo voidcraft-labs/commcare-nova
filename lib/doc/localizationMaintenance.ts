@@ -2,7 +2,7 @@
 
 import type { Draft } from "immer";
 import type { BlueprintDoc } from "@/lib/domain";
-import { collectTranslationUnits } from "@/lib/domain";
+import { snapshotTranslationUnits } from "@/lib/domain";
 import {
 	isEnglishOnlyLocalization,
 	translationSourceFingerprintsEqual,
@@ -21,35 +21,38 @@ import {
  * had before translates nothing the unit now holds, and nothing can bring it
  * up to date (there is no source to translate), so turning the title off
  * removes it, as removing the title removed its unit.
+ *
+ * The units are read from `batchEnd`, one settled copy of the batch's end
+ * that the batch's other closing pass shares.
  */
 export function pruneOrphanTranslationEntries(
 	draft: Draft<BlueprintDoc>,
+	batchEnd: () => BlueprintDoc,
 ): void {
 	if (draft.localization === undefined) return;
-	const units = new Map(
-		collectTranslationUnits(draft as unknown as BlueprintDoc).map((unit) => [
-			unit.id,
-			unit,
-		]),
-	);
-	for (const translations of [
+	const held = [
 		...Object.values(draft.localization.translations),
 		draft.localization.generatedSourceWording,
-	]) {
-		if (!translations) continue;
-		for (const [unitId, entry] of Object.entries(translations)) {
-			const unit = units.get(unitId);
-			if (
-				unit === undefined ||
-				(translations !== draft.localization.generatedSourceWording &&
-					unit.role === "search-screen-title" &&
-					unit.source === "" &&
-					!translationSourceFingerprintsEqual(
-						entry.sourceFingerprint,
-						unit.sourceFingerprint,
-					))
-			)
-				delete translations[unitId];
+	];
+	// A document that holds no entry has none to remove, and reads no unit.
+	if (held.some((translations) => Object.keys(translations ?? {}).length > 0)) {
+		const units = snapshotTranslationUnits(batchEnd());
+		for (const translations of held) {
+			if (!translations) continue;
+			for (const [unitId, entry] of Object.entries(translations)) {
+				const unit = units.get(unitId);
+				if (
+					unit === undefined ||
+					(translations !== draft.localization.generatedSourceWording &&
+						unit.role === "search-screen-title" &&
+						unit.source === "" &&
+						!translationSourceFingerprintsEqual(
+							entry.sourceFingerprint,
+							unit.sourceFingerprint,
+						))
+				)
+					delete translations[unitId];
+			}
 		}
 	}
 	if (!Object.keys(draft.localization.generatedSourceWording ?? {}).length)

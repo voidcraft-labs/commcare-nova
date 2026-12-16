@@ -4,10 +4,7 @@ import { planCasePropertyRenames } from "@/lib/doc/casePropertyRenames";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import {
-	buildReferenceIndex,
-	referencingSlotsOf,
-} from "@/lib/doc/referenceIndex";
+import { referencingSlotsOf } from "@/lib/doc/referenceIndex";
 import { casePropertyTargetKey, proseText } from "@/lib/domain";
 import {
 	fieldCaseWriteViewKey,
@@ -131,7 +128,6 @@ it("keeps the saved property key when a literal parent link can reach beyond the
 				{ name: property, label: proseText("Members"), data_type: "int" },
 			],
 		});
-	doc.refIndex = buildReferenceIndex(doc);
 	for (const type of [...types, "other-record"])
 		expect(
 			referencingSlotsOf(doc, casePropertyTargetKey(type, property)).get(

@@ -241,7 +241,7 @@ def test_hq_vellum_and_core_keep_nested_ordering_after_a_same_app_nova_edit(
         assert republished["kind"] == "read", republished.get("findings")
         baseline = {
             key: value for key, value in republished["held"][0]["found"].items()
-            if key not in {"fieldParent", "refIndex"}
+            if key != "fieldParent"
         }
         later = "Visit classification reference"
         saved = ops.builder_save(author, app_id, 0, 0, edit={

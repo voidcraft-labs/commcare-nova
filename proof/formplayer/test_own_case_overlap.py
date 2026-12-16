@@ -178,7 +178,7 @@ def _republish_overlap(unit, app_id, stage, editor_driver, evidence, *, base=BAS
             return current
 
         baseline = read_current("review-baseline")["held"][0]["found"]
-        expected = {key: value for key, value in baseline.items() if key not in {"fieldParent", "refIndex"}}
+        expected = {key: value for key, value in baseline.items() if key != "fieldParent"}
         (field,) = [uuid for uuid in expected["fieldOrder"][form]
                     if expected["fields"][uuid]["id"] == review_question.removeprefix("/data/")]
         later_label = "Record what happened at this visit"

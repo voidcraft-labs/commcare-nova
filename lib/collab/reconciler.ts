@@ -93,7 +93,6 @@ import {
 	type RecordedPlacementHolds,
 	readPlacementHolds,
 } from "@/lib/doc/placementHolds";
-import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type BlueprintDocStoreApi, isDocDataKey } from "@/lib/doc/store";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import type { PersistableDoc, Uuid } from "@/lib/domain";
@@ -518,9 +517,8 @@ export interface Reconciler {
 
 /** Apply one batch to an Immer draft. `applyMutations` is typed for the
  *  concrete `BlueprintDoc`; the draft is structurally identical (Immer tracks
- *  the same shape), so the cast lives in this one place. It also maintains
- *  `fieldParent` + `refIndex` incrementally, so a folded doc stays a fully
- *  hydrated working doc. */
+ *  the same shape), so the cast lives in this one place. It also keeps
+ *  `fieldParent` current, so a folded doc stays a hydrated working doc. */
 function applyBatch(draft: BlueprintDoc, batch: AdmittedMutationBatch): void {
 	applyMutations(draft as Parameters<typeof applyMutations>[0], batch);
 }
@@ -542,19 +540,19 @@ function foldBatches(
 	return acc;
 }
 
-/** Hydrate a raw persisted blueprint into a fully-indexed working doc — the
- *  reload GET returns a `PersistableDoc` with no `fieldParent`/`refIndex`, and
- *  `commitDoc` overlays exactly the keys the target carries, so a target
- *  missing those would drop them from the store. */
+/** Hydrate a raw persisted blueprint into a working doc: the reload GET
+ *  returns a `PersistableDoc` with no `fieldParent`, and `commitDoc` overlays
+ *  exactly the keys the target carries, so a target missing it would drop it
+ *  from the store. */
 function hydrateConfirmed(persisted: PersistableDoc): BlueprintDoc {
-	return withReferenceIndex(hydratePersistedBlueprint(persisted));
+	return hydratePersistedBlueprint(persisted);
 }
 
 /** Normalize a `baseDoc` seed into a clean working doc. The provider passes
  *  `docStore.getState()`, which carries the store's action closures +
  *  `remoteFrameApplyInProgress` alongside the doc data; those must not become
  *  part of `confirmedDoc` (a later `structuredClone` on it would throw). Keep
- *  `fieldParent`/`refIndex` if present (the seed is already hydrated). */
+ *  `fieldParent` (the seed is already hydrated). */
 function normalizeConfirmed(doc: BlueprintDoc): BlueprintDoc {
 	const clean: Record<string, unknown> = {};
 	for (const [k, v] of Object.entries(
@@ -1569,7 +1567,7 @@ export function createReconciler(
 		rejectedCausalBatchId = undefined;
 
 		// Reseed confirmed at M from the fresh blueprint (hydrated so it carries
-		// fieldParent + refIndex — commitDoc overlays exactly the target's keys),
+		// fieldParent: commitDoc overlays exactly the target's keys),
 		// re-fold the remaining un-acked batches + the captured human delta, clear
 		// undo, and resubscribe at M. Reseed via a suppressed commitDoc — NOT
 		// `load()`, which would trip the open-bracket assert if a reload lands

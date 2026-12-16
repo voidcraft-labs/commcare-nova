@@ -24,9 +24,6 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
@@ -74,17 +71,6 @@ function wireDiff(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 	return wire.map((mutation) => mutationSchema.parse(mutation));
 }
 
-/** The reference index the replay of `diff` maintains, and a rebuild of it. */
-function indexes(prev: BlueprintDoc, diff: readonly Mutation[]) {
-	const replayed = produce(stored(prev), (draft) => {
-		applyMutations(draft, admitMutationBatch(diff));
-	});
-	return {
-		kept: replayed.refIndex,
-		rebuilt: buildReferenceIndex(replayed),
-	};
-}
-
 /** The diff of two admitted documents commits to the second exactly, reads intact. */
 function assertRebornCommits(prevRaw: BlueprintDoc, nextRaw: BlueprintDoc) {
 	const prev = stored(prevRaw);
@@ -99,8 +85,6 @@ function assertRebornCommits(prevRaw: BlueprintDoc, nextRaw: BlueprintDoc) {
 	);
 	if (!verdict.ok) return diff;
 	expect(toPersistableDoc(verdict.nextDoc)).toEqual(toPersistableDoc(next));
-	const { kept, rebuilt } = indexes(prev, diff);
-	expect(kept).toEqual(rebuilt);
 	return diff;
 }
 

@@ -16,7 +16,6 @@
  */
 import { describe, expect, it } from "vitest";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import {
 	type BlueprintDoc,
 	blueprintDocSchema,
@@ -41,7 +40,6 @@ function searchLinkDoc(): BlueprintDoc {
 	if (document === undefined)
 		throw new Error("The corpus holds the document search-hidden-link.");
 	const doc = hydratePersistedBlueprint(blueprintDocSchema.parse(document.doc));
-	ensureReferenceIndex(doc);
 	return doc;
 }
 

@@ -293,7 +293,7 @@ def test_search_heading_wording_that_the_hq_editor_keeps_and_web_apps_shows(
                 }])
                 assert result["kind"] == "read", result.get("findings")
                 raw = result["held"][0]["found"]
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in raw.items() if key != "fieldParent"}, result
 
             original, _ = read("search-heading-before")
             menu = original["moduleOrder"][0]
@@ -433,7 +433,7 @@ def test_search_editor_keeps_a_field_name_that_shares_a_generated_message_key(
                 }])
                 assert result["kind"] == "read", result.get("findings")
                 doc = result["held"][0]["found"]
-                return {key: value for key, value in doc.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in doc.items() if key != "fieldParent"}, result
 
             original, _ = read("search-message-key-order:source")
             menu_uuid = original["moduleOrder"][0]
@@ -587,7 +587,7 @@ def test_hq_and_web_apps_keep_repeated_headings_with_the_same_key(
                 }])
                 assert result["kind"] == "read", result.get("findings")
                 raw = result["held"][0]["found"]
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in raw.items() if key != "fieldParent"}, result
 
             original, _ = read("source")
             module = original["moduleOrder"][0]
@@ -849,7 +849,7 @@ def test_hq_build_uses_the_saved_search_group_keys(
                     }])
                     assert result["kind"] == "read", result.get("findings")
                     raw = result["held"][0]["found"]
-                    return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+                    return {key: value for key, value in raw.items() if key != "fieldParent"}, result
 
                 original, _ = read("source")
                 module = original["moduleOrder"][0]

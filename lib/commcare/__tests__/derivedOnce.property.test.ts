@@ -530,9 +530,11 @@ describe("answers held by a reading", () => {
 					/* Frozen at the root around parts still open, as a reader's
 					 * candidate of an open document is. */
 					const mixed = Object.freeze({ ...settled, forms: open.forms });
+					/* A frozen holder beside the document's parts keeps a `Map`,
+					 * which freezing leaves writable. */
 					const holdsMap = Object.freeze({
 						...settled,
-						refIndex: new Map(),
+						heldMap: new Map(),
 					}) as unknown as BlueprintDoc;
 					for (const doc of [settled, open, mixed, holdsMap, settled, mixed])
 						expect(isDeeplySettled(doc)).toBe(settledThroughout(doc));

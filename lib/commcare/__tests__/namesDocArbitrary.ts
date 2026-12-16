@@ -383,13 +383,7 @@ function withFormCore(doc: BlueprintDoc, core: FormCoreDraw): BlueprintDoc {
 		taken.add(id);
 		buildField(ctx, formUuid, id, spec);
 	}
-	return runsWhereDrawn(
-		withoutReferenceIndex(
-			mappedAsTheCutoverMaps(
-				resolveArbitraryDocument(withoutReferenceIndex(doc)),
-			),
-		),
-	);
+	return runsWhereDrawn(mappedAsTheCutoverMaps(resolveArbitraryDocument(doc)));
 }
 
 /** Page the first form as `xformDocArbitrary` pages a form, after every
@@ -414,13 +408,6 @@ function pageFirstForm(doc: BlueprintDoc, core: FormCoreDraw): void {
 	);
 }
 
-/** `doc` without its reference index, which edits made in place leave
- *  behind; the next reader builds it again. */
-function withoutReferenceIndex(doc: BlueprintDoc): BlueprintDoc {
-	const { refIndex: _refIndex, ...rest } = doc;
-	return rest as BlueprintDoc;
-}
-
 /** The drawn document with the drawn form core joined and the drawn names
  *  applied. */
 export function withNames(
@@ -429,13 +416,13 @@ export function withNames(
 	draws: NameDraws,
 ): BlueprintDoc {
 	const grafted = withFormCore(structuredClone(drawn), core);
-	const doc = renameCaseTypes(withoutReferenceIndex(grafted), draws.caseTypes);
+	const doc = renameCaseTypes(grafted, draws.caseTypes);
 	renameFields(doc, draws.fieldIds);
 	addChoicesAndWrites(doc, draws.choiceValues, draws.writtenProperties);
 	renameSearchField(doc);
 	pageFirstForm(doc, core);
 	rebuildFieldParent(doc);
-	return withoutReferenceIndex(doc);
+	return doc;
 }
 
 /**

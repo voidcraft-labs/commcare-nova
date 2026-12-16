@@ -8,7 +8,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -103,16 +102,6 @@ function app(
 	);
 }
 
-/** Both ways a document is read: from its reference index, and without one. */
-function bothReads(doc: BlueprintDoc) {
-	const indexed: BlueprintDoc = { ...doc };
-	ensureReferenceIndex(indexed);
-	return [
-		{ read: "without an index", doc },
-		{ read: "from the index", doc: indexed },
-	];
-}
-
 describe("which writes are in a field's view", () => {
 	it("takes a bare read in each spelling, and a capture link, in the name, owner and write slots", () => {
 		const doc = app("followup", [
@@ -129,26 +118,22 @@ describe("which writes are in a field's view", () => {
 				],
 			},
 		]);
-		for (const { read: how, doc: reading } of bothReads(doc)) {
-			const views = fieldCaseWriteViews(reading, NAME);
-			expect(
-				views.map(({ slot, property, link }) => ({ slot, property, link })),
-				how,
-			).toEqual([
-				{ slot: "name", property: "case_name", link: false },
-				{ slot: "owner", property: "owner_id", link: false },
-				{ slot: "write", property: "phone", link: false },
-				{ slot: "write", property: "village", link: false },
-			]);
-			expect(
-				fieldCaseWriteViews(reading, PHOTO).map(({ slot, property, link }) => ({
-					slot,
-					property,
-					link,
-				})),
-				how,
-			).toEqual([{ slot: "write", property: "photo_link", link: true }]);
-		}
+		const views = fieldCaseWriteViews(doc, NAME);
+		expect(
+			views.map(({ slot, property, link }) => ({ slot, property, link })),
+		).toEqual([
+			{ slot: "name", property: "case_name", link: false },
+			{ slot: "owner", property: "owner_id", link: false },
+			{ slot: "write", property: "phone", link: false },
+			{ slot: "write", property: "village", link: false },
+		]);
+		expect(
+			fieldCaseWriteViews(doc, PHOTO).map(({ slot, property, link }) => ({
+				slot,
+				property,
+				link,
+			})),
+		).toEqual([{ slot: "write", property: "photo_link", link: true }]);
 	});
 
 	it("leaves out a filtered read, a read inside an expression and a query-wrapper read", () => {
@@ -184,8 +169,7 @@ describe("which writes are in a field's view", () => {
 				],
 			},
 		]);
-		for (const { read: how, doc: reading } of bothReads(doc))
-			expect(fieldCaseWriteViews(reading, PHONE), how).toEqual([]);
+		expect(fieldCaseWriteViews(doc, PHONE)).toEqual([]);
 	});
 });
 
@@ -361,23 +345,18 @@ describe("the order of a field's views", () => {
 				name: read(NAME),
 			},
 		]);
-		for (const { read: how, doc: reading } of bothReads(doc)) {
-			expect(
-				fieldCaseWriteViews(reading, NAME).map(
-					({ operationUuid, slot, property }) =>
-						`${operationUuid === OWN ? "own" : "visit"} ${slot} ${property}`,
-				),
-				how,
-			).toEqual([
-				"own name case_name",
-				"own owner owner_id",
-				"own write village",
-				"own write phone",
-				"visit name case_name",
-			]);
-			expect([...formCaseWriteViews(reading, FORM).keys()], how).toEqual([
-				NAME,
-			]);
-		}
+		expect(
+			fieldCaseWriteViews(doc, NAME).map(
+				({ operationUuid, slot, property }) =>
+					`${operationUuid === OWN ? "own" : "visit"} ${slot} ${property}`,
+			),
+		).toEqual([
+			"own name case_name",
+			"own owner owner_id",
+			"own write village",
+			"own write phone",
+			"visit name case_name",
+		]);
+		expect([...formCaseWriteViews(doc, FORM).keys()]).toEqual([NAME]);
 	});
 });

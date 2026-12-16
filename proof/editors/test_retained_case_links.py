@@ -441,7 +441,7 @@ def test_vellum_keeps_the_saved_link_action_after_adoption_and_a_later_nova_edit
             }])
             assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
             _assert_link_claims(source, reading, "record_visit", *links)
-            doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
+            doc = {k: v for k, v in reading["held"][0]["found"].items() if k != "fieldParent"}
             _assert_read(doc, mode, links)
             changes = reading["firstPublish"]
             places = reading["firstPublishPlaces"]

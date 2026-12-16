@@ -22,7 +22,6 @@ import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
@@ -136,9 +135,6 @@ function commit(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
 	);
 	expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 	if (!verdict.ok) throw new Error("Refused.");
-	expect(verdict.nextDoc.refIndex).toEqual(
-		buildReferenceIndex(verdict.nextDoc),
-	);
 	return verdict.nextDoc;
 }
 

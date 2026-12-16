@@ -325,7 +325,7 @@ def test_an_inactive_register_button_can_carry_an_active_menu_picture(
         assert baseline["kind"] == "read", baseline.get("findings")
         expected = {
             key: value for key, value in baseline["held"][0]["found"].items()
-            if key not in {"fieldParent", "refIndex"}
+            if key != "fieldParent"
         }
         _pages.save_module_attributes(author, app_id, 0, [("name", "New patients")], "rename the active menu")
         [later] = retain.run_bundle([{**request, "input": read_source(), "expected": expected, "reviewChanges": True}])

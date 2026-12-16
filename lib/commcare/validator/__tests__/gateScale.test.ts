@@ -104,9 +104,6 @@ function largeDoc(): BlueprintDoc {
 				);
 			}
 		}
-		// The writes were made after the reference index was built; leave it to
-		// be built again from the document as it now stands.
-		delete doc.refIndex;
 	});
 }
 

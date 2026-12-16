@@ -23,9 +23,10 @@ import {
 } from "@/lib/domain/localization";
 import { recordFromEntries } from "@/lib/domain/records";
 import {
+	fieldTranslationUnit,
 	reviewedTranslationValueMode,
-	translationUnitsById,
 } from "@/lib/domain/translationUnits";
+import { findContainingForm } from "./helpers";
 
 /**
  * App-level mutations: name, connect mode, case-type catalog, logo, app
@@ -380,10 +381,15 @@ export function applyAppMutation(
 			// entry may remain a frozen shared value until this exact key is
 			// replaced, so never mutate its nested fields in place.
 			if (translations === undefined) return;
+			// Only a unit a field owns holds a prose slot, the one place a
+			// value mode means anything; its field alone gives it, as it stands
+			// before this mutation.
 			const unit =
 				entry.valueMode === undefined
 					? undefined
-					: translationUnitsById(draft).get(mut.unitId);
+					: fieldTranslationUnit(draft, mut.unitId, (fieldUuid) =>
+							findContainingForm(draft, fieldUuid),
+						);
 			translations[mut.unitId] = {
 				...(unit === undefined
 					? {}

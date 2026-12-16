@@ -245,7 +245,7 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
         [adopted] = retain.run_bundle([request])
         assert adopted["kind"] == "read", adopted
         previous = {key: value for key, value in adopted["held"][0]["found"].items()
-                    if key not in {"fieldParent", "refIndex"}}
+                    if key != "fieldParent"}
         [position] = [index for index, column in enumerate(saved_app.modules[menu_index].case_details.long.columns)
                       if column.header.get("en") == review_case_column]
         updated_label = "Calculated result edited in HQ"
@@ -276,7 +276,7 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
         [adopted] = retain.run_bundle([request])
         assert adopted["kind"] == "read", adopted
         previous = {key: value for key, value in adopted["held"][0]["found"].items()
-                    if key not in {"fieldParent", "refIndex"}}
+                    if key != "fieldParent"}
         updated_label = "Members edited in HQ"
         ops.set_json(authoring, app_id, f"/modules/{menu_index}/case_details/long/tabs/{position}/header/en",
                      updated_label)
@@ -301,7 +301,7 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
         [adopted] = retain.run_bundle([request])
         assert adopted["kind"] == "read", adopted
         previous = {key: value for key, value in adopted["held"][0]["found"].items()
-                    if key not in {"fieldParent", "refIndex"}}
+                    if key != "fieldParent"}
         updated = "worker-zone-reviewed-in-hq"
         ops.set_json(authoring, app_id, "/translations/fr/lang.current", updated)
         [incoming] = retain.run_bundle([{
@@ -328,7 +328,7 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
         [adopted] = retain.run_bundle([request])
         assert adopted["kind"] == "read", adopted
         previous = {key: value for key, value in adopted["held"][0]["found"].items()
-                    if key not in {"fieldParent", "refIndex"}}
+                    if key != "fieldParent"}
         updated_label = "District edited in HQ"
         ops.set_json(authoring, app_id, f"/modules/{menu_index}/search_config/properties/{position}/label/en",
                      updated_label)

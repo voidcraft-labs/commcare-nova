@@ -13,11 +13,9 @@ import { entryOperationCaseType } from "./advancedEntryDatums";
 // value that reads the field inside a larger expression saves something
 // computed from the answer, not the answer, and is not in the view.
 //
-// The candidate forms come from the reference index the document carries
-// (the form carriers whose name, owner or write-value slot reads the
-// field); a document without one is read from the field's own form. Views
-// are derived once per document object: documents are replaced, never
-// changed in place.
+// A form's case operations save only that form's own answers, so a field's
+// views are read from the field's own form. Views are derived once per
+// document object: documents are replaced, never changed in place.
 
 import type { BlueprintDoc, CaseType } from "./blueprint";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
@@ -49,8 +47,7 @@ import {
 	sameCaseWriteKey,
 } from "./forms";
 import { caseSelectionCardinality } from "./modules";
-import { entityTargetKey, indexedReferencingSlots } from "./referenceIndex";
-import { documentValue } from "./settled";
+import { settledCopyOf } from "./settled";
 import type { Uuid } from "./uuid";
 
 /** HQ follows this literal path on the worker's restored case. The app's
@@ -253,22 +250,9 @@ export function isViewAt(
 	);
 }
 
-/** The slots an operation's view-bearing values sit in, by registry id. */
-const VIEW_SLOT_IDS: ReadonlySet<string> = new Set([
-	"case_operation_name",
-	"case_operation_owner",
-	"case_operation_write_value",
-]);
-
 type ViewDoc = Pick<
 	BlueprintDoc,
-	| "forms"
-	| "fields"
-	| "formOrder"
-	| "modules"
-	| "caseTypes"
-	| "fieldParent"
-	| "refIndex"
+	"forms" | "fields" | "formOrder" | "modules" | "caseTypes" | "fieldParent"
 >;
 
 const NO_VIEWS: readonly FieldCaseWriteView[] = [];
@@ -285,35 +269,18 @@ export function fieldCaseWriteViews(
 	doc: ViewDoc,
 	fieldUuid: Uuid,
 ): readonly FieldCaseWriteView[] {
-	const indexed = indexedReferencingSlots(
-		doc.refIndex,
-		entityTargetKey(fieldUuid),
-	);
-	const formUuids =
-		indexed === undefined
-			? [formOfField(doc, fieldUuid)].filter(
-					(uuid): uuid is Uuid => uuid !== undefined,
-				)
-			: [...indexed]
-					.filter(
-						([carrier, slots]) =>
-							Object.hasOwn(doc.forms, carrier) &&
-							slots.some((slot) => VIEW_SLOT_IDS.has(slot)),
-					)
-					.map(([carrier]) => carrier as Uuid);
-	const views: FieldCaseWriteView[] = [];
-	for (const formUuid of formUuids) {
-		views.push(...(formCaseWriteViews(doc, formUuid).get(fieldUuid) ?? []));
-	}
-	return views.length === 0 ? NO_VIEWS : views;
+	const formUuid = formOfField(doc, fieldUuid);
+	if (formUuid === undefined) return NO_VIEWS;
+	return formCaseWriteViews(doc, formUuid).get(fieldUuid) ?? NO_VIEWS;
 }
 
-/** Every field's view in one form, keyed by the field's uuid. */
+/** Every field's view in one form, keyed by the field's uuid. Derived from,
+ * and kept for, a document nothing can write (`settled.ts::settledCopyOf`). */
 export function formCaseWriteViews(
 	given: ViewDoc,
 	formUuid: Uuid,
 ): ReadonlyMap<Uuid, readonly FieldCaseWriteView[]> {
-	const doc = documentValue(given);
+	const doc = settledCopyOf(given);
 	let forms = derived.get(doc);
 	if (forms === undefined) {
 		forms = new Map();

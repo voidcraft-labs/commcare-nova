@@ -10,7 +10,6 @@ import {
 import { loadAppInTransaction } from "@/lib/db/apps";
 import { withAppTx } from "@/lib/db/pg";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { documentNoticeNames } from "@/lib/notices/documentNames";
 import {
@@ -87,7 +86,7 @@ async function loadAppWithNotices(appId: string, userId: string) {
 		const notices = await readAppNoticesInTransaction(tx, { appId, userId });
 		return { projectId: scope.projectId, blueprint: app.blueprint, notices };
 	});
-	const doc = withReferenceIndex(hydratePersistedBlueprint(loaded.blueprint));
+	const doc = hydratePersistedBlueprint(loaded.blueprint);
 	return { projectId: loaded.projectId, doc, notices: loaded.notices };
 }
 

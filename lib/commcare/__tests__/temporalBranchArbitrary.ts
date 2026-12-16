@@ -179,8 +179,7 @@ function placed(
 	doc: BlueprintDoc,
 	places: readonly ((draft: BlueprintDoc) => void)[],
 ): BlueprintDoc {
-	const { refIndex: _derived, ...persisted } = doc;
-	const next = structuredClone(persisted) as BlueprintDoc;
+	const next = structuredClone(doc);
 	for (const place of places) place(next);
 	return next;
 }

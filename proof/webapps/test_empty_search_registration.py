@@ -218,7 +218,7 @@ def test_hq_build_keeps_media_for_registration_after_an_empty_search(
         [published] = retain.run_bundle([{**request, "input": read_source("reopened")}])
         assert published["kind"] == "read", published.get("findings") or published.get("offered")
         baseline = {key: val for key, val in published["held"][0]["found"].items()
-                    if key not in {"fieldParent", "refIndex"}}
+                    if key != "fieldParent"}
         later_label = "Patient name in the register"
         later = vellum.fresh_open_and_save(editor_driver, unit, app_id, registration_id, edit={
             "way": "builder-model", "path": "/data/case_name", "label": later_label,

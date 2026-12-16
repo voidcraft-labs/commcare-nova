@@ -46,7 +46,6 @@ import {
 } from "@/__tests__/helpers/retainedHqReads";
 import { readBackDifferences } from "@/lib/deployment/reading/readBack";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type BlueprintDoc, blueprintDocSchema } from "@/lib/domain";
 import { collectAssetRefs, remapAssetRefs } from "@/lib/domain/mediaRefs";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
@@ -311,7 +310,6 @@ it(
 					new Map([[from as MediaAssetId, to as MediaAssetId]]),
 				),
 			);
-			ensureReferenceIndex(remapped);
 			return remapped;
 		};
 

@@ -29,7 +29,6 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import {
 	type BlueprintDoc,
 	blueprintDocSchema,
@@ -404,7 +403,6 @@ const UPDATES_BESIDE_A_BARE_OWN: Record<string, () => BlueprintDoc> = {
 /** A targeted document as Nova's load boundary hydrates it. */
 function hydrated(document: CorpusDocument): BlueprintDoc {
 	const doc = hydratePersistedBlueprint(blueprintDocSchema.parse(document.doc));
-	ensureReferenceIndex(doc);
 	return doc;
 }
 

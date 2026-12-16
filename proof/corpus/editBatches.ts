@@ -57,11 +57,7 @@ import {
 } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import { readPlacementHolds } from "@/lib/doc/placementHolds";
-import {
-	planReferenceIndexMaintenance,
-	referencingCarrierUuids,
-	withReferenceIndex,
-} from "@/lib/doc/referenceIndex";
+import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
@@ -78,6 +74,7 @@ import { type MediaSlotKind, walkAssetRefs } from "@/lib/domain/mediaRefs";
 import type { MediaFormatKey } from "@/lib/domain/multimedia";
 import { assignedLookupStaysAtSource } from "@/lib/export/boundaryFindings";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
+import { changedCarriers } from "./changedCarriers";
 import { PROOF_DOMAIN, PROOF_SERVER } from "./defaults";
 import { lookupContextOf, storedDocument } from "./documents";
 import {
@@ -125,11 +122,11 @@ export interface KeptEditBatch {
 	/** Each mutation's kind, in batch order. */
 	readonly kinds: readonly MutationKind[];
 	/**
-	 * The entities the batch's mutations touch, each mutation read on the
-	 * state just before it: the carriers the reference index re-extracts for
-	 * it (`planReferenceIndexMaintenance`: modules, forms, fields,
-	 * automations, personas, organization levels and place properties), plus
-	 * what the index keeps no carrier for: an entry point with the module or
+	 * The entities the batch's mutations touch, each mutation read between
+	 * the state just before it and the state just after it: the modules,
+	 * forms, fields, automations, personas, organization levels and place
+	 * properties whose records it changes (`changedCarriers`), plus what the
+	 * index keeps no carrier for: an entry point with the module or
 	 * form that hosts it, and a worker-information property or role.
 	 *
 	 * The kinds that change app-level state (the app's name, logo and Connect
@@ -337,7 +334,7 @@ export function hydrateAdmittedDocument(
 			`Corpus document ${input.id} does not parse under Nova's strict blueprint schema, so it cannot be edited: ${parsed.error.message}`,
 		);
 	}
-	const doc = withReferenceIndex(hydratePersistedBlueprint(parsed.data));
+	const doc = hydratePersistedBlueprint(parsed.data);
 	const findings = runValidation(doc, lookupContextOf(input.lookup));
 	if (findings.length > 0) {
 		throw new Error(
@@ -586,13 +583,10 @@ function touchedEntities(
 	const touched = new Set<Uuid>();
 	let state = doc;
 	for (const mutation of mutations) {
-		for (const carrier of planReferenceIndexMaintenance(state, mutation)
-			.carriers) {
-			touched.add(carrier as Uuid);
-		}
 		const next = produce(state, (draft) => {
 			applyMutations(draft, [mutation]);
 		});
+		for (const carrier of changedCarriers(state, next)) touched.add(carrier);
 		for (const uuid of uncarriedSubjects(mutation, state, next)) {
 			touched.add(uuid);
 		}

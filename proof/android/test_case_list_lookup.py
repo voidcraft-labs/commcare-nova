@@ -1530,7 +1530,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, headings, visi
                 }])
                 assert read["kind"] == "read", read.get("findings")
                 doc = read["held"][0]["found"]
-                return {key: value for key, value in doc.items() if key not in {"fieldParent", "refIndex"}}, read
+                return {key: value for key, value in doc.items() if key != "fieldParent"}, read
 
             doc, _ = read("computed-lookup-key-source")
             module_uuid = doc["moduleOrder"][0]
@@ -2125,7 +2125,7 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
                     return result
 
                 saved = current("child-lookup-before-later-edit")["held"][0]["found"]
-                expected = {key: value for key, value in saved.items() if key not in {"fieldParent", "refIndex"}}
+                expected = {key: value for key, value in saved.items() if key != "fieldParent"}
                 later_title = "Record the member visit"
                 form_id = before[1][1][0][0]
                 later = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id, edit={

@@ -18,10 +18,7 @@ import { mutationIdentityAdmissionIssue } from "@/lib/doc/mutationIdentityAdmiss
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
-import {
-	buildReferenceIndex,
-	referencingCarrierUuids,
-} from "@/lib/doc/referenceIndex";
+import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import {
@@ -682,7 +679,6 @@ describe("setFormOtherwise", () => {
 		expect(referencingCarrierUuids(moved, entityTargetKey(M0))).toContain(
 			SOURCE,
 		);
-		expect(moved.refIndex).toEqual(buildReferenceIndex(moved));
 	});
 });
 
@@ -897,7 +893,7 @@ function destinationToOtherwiseBatch(): Mutation[] {
 }
 
 describe("otherwise in the reference index", () => {
-	it("indexes the otherwise link's target and carried values, and the incremental index equals a rebuild", () => {
+	it("indexes the otherwise link's target and carried values", () => {
 		const doc = fixture();
 		const linked = apply(doc, [
 			setOtherwise({
@@ -909,15 +905,10 @@ describe("otherwise in the reference index", () => {
 		expect(referencingCarrierUuids(linked, entityTargetKey(M0))).toContain(
 			SOURCE,
 		);
-		expect(linked.refIndex).toEqual(buildReferenceIndex(linked));
 
 		const builtInOnly = apply(linked, [setOtherwise(builtIn)]);
 		expect(
 			referencingCarrierUuids(builtInOnly, entityTargetKey(M0)),
 		).not.toContain(SOURCE);
-		expect(builtInOnly.refIndex).toEqual(buildReferenceIndex(builtInOnly));
-
-		const converted = apply(doc, destinationToOtherwiseBatch());
-		expect(converted.refIndex).toEqual(buildReferenceIndex(converted));
 	});
 });

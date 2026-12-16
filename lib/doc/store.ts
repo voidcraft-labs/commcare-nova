@@ -83,7 +83,6 @@ import {
 	placementTargetKey,
 	type RecordedPlacementHolds,
 } from "@/lib/doc/placementHolds";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
 import type {
 	BlueprintDoc,
 	Mutation,
@@ -351,7 +350,7 @@ const EMPTY_ADMITTED_MUTATIONS = admitMutationBatch([]);
 
 /**
  * Overlay a whole target doc onto the state draft, BLANKING every data key the
- * target no longer carries (a cleared `logo`, a dropped `refIndex`).
+ * target no longer carries (a cleared `logo`).
  *
  * The blank is `= undefined`, deliberately NOT `delete`: the produced state is
  * shallow-MERGED over the previous one by zustand's top-level `setState`
@@ -1164,15 +1163,6 @@ export function createBlueprintDocStore() {
 							// top-level slot it omits; the overlay can't forget a field.
 							overlayDoc(draft as unknown as Record<string, unknown>, hydrated);
 							draft.caseWriteProjectionRevision += 1;
-							// The reference index is assigned (not merged) — the
-							// reference index stays per-boundary: `hydrated` carries no
-							// `refIndex` key, so the overlay above just blanked any prior
-							// app's stale index.
-							// Built over the hydrated document, which is settled and
-							// reads the same as the draft now does: the build over a
-							// draft derives every fact again at each question.
-							(draft as unknown as BlueprintDoc).refIndex =
-								buildReferenceIndex(hydrated);
 						});
 						// A load is a fresh baseline: nothing before it is a step the
 						// author can take back, and the depth returns to its paused base

@@ -43,13 +43,15 @@
 // COMPATIBILITY verdicts (column-kind applicability, pickers) treat
 // absent as "no opinion" — missing metadata is not a fact.
 //
-// This is a derived view, memoized per doc reference like
-// `fieldParent` / `refIndex` — never persisted, no migration.
+// This is a derived view, never persisted, no migration. Like every other
+// whole-app answer it is derived from, and kept for, a document nothing can
+// write (`settled.ts::settledCopyOf`): a draft or a document with an open
+// part is asked afresh each time.
 
 import type { CaseType, PersistableDoc } from "./blueprint";
 import type { CasePropertyDataType } from "./casePropertyTypes";
 import { inferExpressionTypes } from "./expression/inference";
-import { documentValue } from "./settled";
+import { settledCopyOf } from "./settled";
 import { isStandardCaseListProperty } from "./standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "./usercase";
 
@@ -63,8 +65,8 @@ const MATERIALIZABLE_CASE_TYPES_CACHE = new WeakMap<
  * writer-derived `data_type` filled where the declaration is silent,
  * plus the standard properties, plus writer-derived entries for
  * properties no declaration lists. See the module header for the
- * full model. Memoized per doc reference (the doc store replaces the
- * reference on every mutation, so staleness is unreachable).
+ * full model. Read from `inferExpressionTypes`, so it is kept exactly where
+ * inference is.
  *
  * Only DECLARED case types appear — a field writing to an undeclared
  * type is a validator finding (`CASE_WRITE_UNKNOWN_TYPE`), not
@@ -93,7 +95,7 @@ export function effectiveWorkerCaseType(doc: PersistableDoc): CaseType {
 export function materializableCaseTypes(
 	given: PersistableDoc,
 ): readonly CaseType[] {
-	const doc = documentValue(given);
+	const doc = settledCopyOf(given);
 	const cached = MATERIALIZABLE_CASE_TYPES_CACHE.get(doc);
 	if (cached !== undefined) return cached;
 	// A projection over the one memoized build — an entry is
@@ -127,7 +129,7 @@ const entryTypes = new WeakMap<PersistableDoc, readonly CaseType[]>();
  * system-defined schema, while sample-data creation only offers authored
  * types through materializableCaseTypes. */
 export function entryCaseTypes(given: PersistableDoc): readonly CaseType[] {
-	const doc = documentValue(given);
+	const doc = settledCopyOf(given);
 	const cached = entryTypes.get(doc);
 	if (cached) return cached;
 	const catalog = materializableCaseTypes(doc);

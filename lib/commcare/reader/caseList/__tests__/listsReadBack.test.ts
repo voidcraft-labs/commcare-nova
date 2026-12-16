@@ -18,7 +18,6 @@ import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { manifestFor } from "@/lib/commcare/__tests__/compilerEvidence";
 import { readingAppStrings } from "@/lib/deployment/reading/appStrings";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import {
 	type BlueprintDoc,
 	blueprintDocSchema,
@@ -224,7 +223,6 @@ it("reads back every menu's list and search in each document the proof lane publ
 		const doc = hydratePersistedBlueprint(
 			blueprintDocSchema.parse(document.doc),
 		);
-		ensureReferenceIndex(doc);
 		// A document Nova's publish refuses never reaches CommCare HQ.
 		if (publishFindings(doc, document.lookup).length > 0) continue;
 		read++;

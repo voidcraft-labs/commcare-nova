@@ -1631,10 +1631,10 @@ function* diffGranularSteps(
 /**
  * A menu-shape write reconciles its forms' after-submit destinations and
  * built-in otherwise as it replays, and the form patches in the batch can run
- * before it (the `setCaseListMeta` and module-order kinds run late). Any write
- * of a menu or a form can reconcile, through whether every form listed from
- * a menu above opens one chosen case
- * (`mutations/modules.ts::reconcileFirstMenuCaseChange`). So every form whose
+ * before it (the `setCaseListMeta` and module-order kinds run late). A batch
+ * that writes a menu or a form reconciles at its end too, where it turns
+ * whether every form listed from a menu above opens one chosen case
+ * (`mutations/modules.ts::reconcileFirstMenuCaseAtBatchEnd`). So every form whose
  * destination differs, in the batch's replay (`replayed`), from the target
  * gets one final `updateForm`, and every form whose otherwise differs one
  * final `setFormOtherwise`, which land the target's slots exactly. A slot no

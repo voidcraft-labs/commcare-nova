@@ -11,15 +11,17 @@ entry routes and the case types carried along them, the relation catalog,
 expression types, the reference index. Since the work that brings CommCare HQ
 apps in, a question about one form needs those whole-app answers.
 
-Three things were wrong with how they are derived. The first is fixed.
+Three things were wrong with how they are derived. The first two are fixed.
 
 1. **An answer was remembered for one exact frozen object.** Fixed: an answer
    is remembered for the document's value, which every holder of the same
    settled parts shares (`lib/domain/settled.ts::documentValue`). A document
    with a part still open, and a draft, still get none.
-2. **A mutation batch asks whole-app questions of the draft it is writing.**
-   They exist only to keep the reference index current between mutations,
-   which no reducer reads. Each costs a pass over everything written so far.
+2. **A mutation batch asked whole-app questions of the draft it was
+   writing.** Fixed: the reference index is an answer of the document, built
+   once per document value, and no batch keeps it current. No answer is kept
+   under a draft anywhere in `lib/domain`, and a batch reads its whole app a
+   fixed number of times whatever its length (`lib/doc/CLAUDE.md`).
 3. **The analysis is question-driven.** A narrow question re-enters whole-app
    work, the same per-form walk runs from four callers, and nothing carries
    from one version of a document to the next, so every edit derives every
@@ -35,8 +37,9 @@ document.
 
 Counts of the app's route derivation (`retainedCaseChoices.ts::caseFrames`) at
 6, 12 and 24 menus of one 20-question form each. A flat count is in step with
-the app. `lib/doc/__tests__/wholeAppDerivationCost.test.ts` holds the first
-four rows at two sizes.
+the app. `lib/doc/__tests__/wholeAppDerivationCost.test.ts` holds each row at
+two sizes (4 and 16 menus, one question a form), where the counts below
+marked "now" are the same.
 
 | What runs | Before | Now |
 | --- | --- | --- |
@@ -44,11 +47,15 @@ four rows at two sizes.
 | The same after one edit | 145, 577, 2,305 | 1, 1, 1 |
 | The link a parent read follows, once per question, live document | 2,880, 11,520, 46,080 | 0, 0, 0 |
 | The plan features of a document copied at its root | 6,198, 24,780, 99,096 | 0, 0, 0 |
-| The commit gate on a batch that removes half the forms, app with a write to a parent case | 29, 56, 110 | unchanged |
-| The birth batch of a bring-in (139, 271, 535 mutations) | 52, 106, 214 | unchanged |
+| The commit gate on a batch that removes half the forms, app with a write to a parent case | 29, 56, 110 | 2, 2, 2 |
+| The birth batch of a bring-in (139, 271, 535 mutations), prepared for the gate | 52, 106, 214 | 0, 0, 0 |
 
-The last two rows grow with the batch, and each derivation walks the app, so
-their time is the square of the app. Stage 2 removes them.
+Two counts of other work, at 4 and 16 menus with a batch as long as the app:
+
+| What runs | Before | Now |
+| --- | --- | --- |
+| Reference index builds while the gate judges a batch, asking the index of its base and its result | a maintenance pass at every mutation of the batch | 2, 2 (one for each document value) |
+| Reads of whether every form listed from a menu above opens one chosen case, in a batch of menu and form writes | 2 at every mutation (8, 32 at 4 and 16 mutations) | 2, 2 |
 
 ## Where it is going
 
@@ -69,37 +76,6 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
    of the analysis.
 
 ## Stages
-
-**Stage 2. The reference index is an answer of the document, and a batch asks
-nothing whole-app of its draft.**
-
-Run on the code as it stands, each accepted by the commit gate: a bring-in's
-birth batch drops a second-language translation of a case property's choice;
-renaming a case property declared without a data type deletes its choice's
-translation; and the stored index lacks a tile grouping's edge after a batch
-that adds the property it names. Two causes. Expression types asked of a draft
-are kept under the draft while it goes on changing. And the index is kept
-current per mutation by maintenance that models its own dependencies by hand.
-A whole build of the index, with the document's other answers already
-remembered, takes 7, 10 and 19 ms at 480, 960 and 1,920 questions, where the
-gate on the same documents takes 74 to 130 ms, and nothing but the maintenance
-reads the index between a batch's first reducer and its end.
-
-- The index is a function of the document, built once per document value on
-  request. No document holds one: `refIndex` leaves `BlueprintDoc`, and
-  `applyOne`'s maintenance bracket, the relation evidence and its watchers,
-  the parity check and every boundary that seeded an index go.
-- `fieldCaseWriteViews` finds a field's views in the field's own form. With
-  and without the index it answers the same on every document the validator
-  admits (486 documents, 3,689 fields).
-- No answer is kept under a draft or an open document, anywhere in
-  `lib/domain`. Asked of one, a derivation runs over a settled copy.
-- A batch reads the whole app a bounded number of times, whatever its length:
-  the rename, which is the only mutation of its batch and plans from the
-  base; the translation prune and the write-mark drop, on the result.
-  `applyMutations` holds the rename's exclusivity itself.
-- Check: tests of what a person loses in each case above, seen failing first;
-  the two rows above go flat; one index build per document value.
 
 **Stage 3. One document value everywhere, one table of answers.**
 - The doc store holds `{ doc, ...bookkeeping }`; the overlay merge and its
@@ -140,3 +116,7 @@ reads the index between a batch's first reducer and its end.
 
 - Each stage of the analysis on an app the size of the largest brought in.
 - How often the reader rebuilds a whole-app answer per read.
+- What one edit of an app with a second language costs. A batch's closing
+  prune reads the translation units of the batch's end, and the commit gate
+  reads them again for its candidate: two inventories of the whole app for
+  one edit, where a field's units could carry from the version before.

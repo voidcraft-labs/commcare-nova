@@ -458,6 +458,33 @@ export function makeTranslationUnitId(
 	);
 }
 
+/** The segments `makeTranslationUnitId` joined into `id`, read back in
+ *  order; nothing for a string it could not have made. */
+export function translationUnitIdSegments(
+	id: string,
+): readonly string[] | undefined {
+	if (!id.startsWith("tu1:")) return undefined;
+	const segments: string[] = [];
+	let at = "tu1:".length;
+	while (at < id.length) {
+		const colon = id.indexOf(":", at);
+		if (colon === -1) return undefined;
+		const counted = id.slice(at, colon);
+		const length = Number(counted);
+		if (
+			counted.length === 0 ||
+			!Number.isSafeInteger(length) ||
+			String(length) !== counted
+		)
+			return undefined;
+		const end = colon + 1 + length;
+		if (end > id.length) return undefined;
+		segments.push(id.slice(colon + 1, end));
+		at = end;
+	}
+	return segments;
+}
+
 /** A renamed code or exchange of codes keeps the corresponding language tags and
  * their text. Verify every previous binding before changing any of them. */
 export function reboundLanguageCodes(

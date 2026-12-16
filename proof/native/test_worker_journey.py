@@ -171,7 +171,7 @@ def _read_from_hq(unit, app_id, credential, label, english, french, previous=Non
     assert all(item["named"] for item in answer["held"]), answer
     held = {item["pointer"]: item["found"] for item in answer["held"]}
     assert {path: held[path] for path in expected} == expected, answer
-    persisted = {key: value for key, value in held[""].items() if key not in {"fieldParent", "refIndex"}}
+    persisted = {key: value for key, value in held[""].items() if key != "fieldParent"}
     return persisted, held[options_slot], answer.get("review")
 
 

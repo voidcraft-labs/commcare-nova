@@ -1751,9 +1751,8 @@ Every production migration invocation finishes with the rollback-only runtime
 database probe in `lib/db/runtimeDatabaseProbe.ts`: it assumes the runtime role
 inside the migration transaction, assembles every app's exact text carriers
 through the production persisted decoder without a sample cap, reruns the
-complete empty-batch absolute gate, and compares incremental and rebuilt local
-reference indexes plus stored and structural Project lookup edges even for a
-gate-failed parsed document. It strictly loads a gate-clean candidate,
+complete empty-batch absolute gate, and compares stored and structural Project
+lookup edges even for a gate-failed parsed document. It strictly loads a gate-clean candidate,
 reauthorizes an existing editable Project member, and exercises the real
 guarded writer before rolling the synthetic batch back. Its report carries
 actual parser, gate, and reference-index finding counts. This is an in-image serving-schema proof before

@@ -23,7 +23,6 @@ import {
 	NEW_APP_SETTINGS,
 } from "@/lib/domain";
 import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
-import { automaticCarryInputs } from "@/lib/domain/caseLinkOwners";
 import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import {
 	concat,
@@ -363,10 +362,11 @@ it("keeps the referral on both the listed episode and the reviewed case Android 
 	expect(stored.edges("reviewed", "referral")).toEqual([referral]);
 });
 
-function carriedEpisodeTypes(doc: ReturnType<typeof episodeDoc>) {
-	return automaticCarryInputs(doc, SOURCE)
-		?.choices.find((choice) => choice.uuid === CHILD)
-		?.types.sort();
+/** The referrals the app's relation catalog gives the reviewed episode: the
+ *  link Refer carries reaches it only where the episode it chose can be the
+ *  reviewed one. */
+function reviewedReferrals(doc: ReturnType<typeof episodeDoc>) {
+	return appCaseRelationCatalog(doc).edges("reviewed", "referral");
 }
 
 const copiedId = {
@@ -383,7 +383,6 @@ it.each([
 	"follows a raw update that reads the child ID through $via",
 	async ({ id, fields }) => {
 		const doc = linkedEpisodes(0, id, ...fields);
-		expect(carriedEpisodeTypes(doc)).toEqual(["reviewed"]);
 		const graph = appCaseRelationCatalog(doc);
 		expect(graph.edges("reviewed", "referral")).toEqual([referral]);
 		const read = await readEpisodes(doc);
@@ -404,7 +403,7 @@ it("keeps both episode types when a second Hidden Value can choose another ID", 
 			term(formField(NAME)),
 		),
 	});
-	expect(carriedEpisodeTypes(doc)).toEqual(["episode", "reviewed"]);
+	expect(reviewedReferrals(doc)).toEqual([referral]);
 	const read = await readEpisodes(doc);
 	const stored = new CaseRelationCatalog(read.caseTypes ?? []);
 	expect(stored.edges("reviewed", "referral")).toEqual([referral]);
@@ -450,13 +449,7 @@ it.each([
 	expectFirstEpisode(doc);
 	// The suffix is blank when Details is skipped. Only then can the
 	// raw update reach the original episode passed to Refer.
-	expect(carriedEpisodeTypes(doc)).toEqual(
-		optional ? ["episode", "reviewed"] : ["episode"],
-	);
-	const graph = appCaseRelationCatalog(doc);
-	expect(graph.edges("reviewed", "referral")).toEqual(
-		optional ? [referral] : [],
-	);
+	expect(reviewedReferrals(doc)).toEqual(optional ? [referral] : []);
 });
 
 it("allows the worker to replace a Text question’s starting episode ID", () => {
@@ -467,7 +460,7 @@ it("allows the worker to replace a Text question’s starting episode ID", () =>
 		label: proseText("Episode ID"),
 		default_value: allocated,
 	});
-	expect(carriedEpisodeTypes(doc)).toEqual(["episode", "reviewed"]);
+	expect(reviewedReferrals(doc)).toEqual([referral]);
 });
 
 it("refuses a date property that Refer can reach with a text answer after conversion", () => {
@@ -505,8 +498,7 @@ it("ignores an overwritten starting ID and an ID used only in a test", () => {
 			term(formField(NAME)),
 		),
 	});
-	expect(carriedEpisodeTypes(doc)).toEqual(["episode"]);
-	expect(appCaseRelationCatalog(doc).edges("reviewed", "referral")).toEqual([]);
+	expect(reviewedReferrals(doc)).toEqual([]);
 });
 
 it("keeps the starting ID that a root create captures before the Hidden Value recalculates", () => {

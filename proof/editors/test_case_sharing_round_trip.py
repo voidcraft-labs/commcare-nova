@@ -141,7 +141,7 @@ def test_group_owned_registration_round_trips_to_the_same_hq_app(
                 assert result["kind"] == "read", result.get("findings")
                 raw = result["held"][0]["found"]
                 assert raw["appSettings"]["caseSharing"] is True
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in raw.items() if key != "fieldParent"}, result
 
             original_doc, _ = read("source")
             [question] = [key for key, field in original_doc["fields"].items() if field["id"] == "name"]

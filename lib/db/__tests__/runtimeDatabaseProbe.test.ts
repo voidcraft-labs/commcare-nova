@@ -62,7 +62,6 @@ describe("summarizeRuntimeProbeAppAudits", () => {
 		const audits = Array.from({ length: 1_501 }, () => ({
 			parsed: true,
 			gateFindingCount: 0,
-			localReferenceIndexFindingCount: 0,
 			projectReferenceIndexFindingCount: 0,
 			mediaReferenceProjectionFindingCount: 0,
 		}));
@@ -71,34 +70,30 @@ describe("summarizeRuntimeProbeAppAudits", () => {
 			parsedAppCount: 1_501,
 			parserFindingCount: 0,
 			gateFindingCount: 0,
-			localReferenceIndexFindingCount: 0,
 			projectReferenceIndexFindingCount: 0,
 			mediaReferenceProjectionFindingCount: 0,
 			findingCount: 0,
 		});
 	});
 
-	it("reports the actual parser, gate, and both reference-index findings", () => {
+	it("reports the actual parser, gate, Project reference-index and media findings", () => {
 		expect(
 			summarizeRuntimeProbeAppAudits(3, [
 				{
 					parsed: true,
 					gateFindingCount: 2,
-					localReferenceIndexFindingCount: 1,
 					projectReferenceIndexFindingCount: 0,
 					mediaReferenceProjectionFindingCount: 2,
 				},
 				{
 					parsed: false,
 					gateFindingCount: 0,
-					localReferenceIndexFindingCount: 0,
 					projectReferenceIndexFindingCount: 0,
 					mediaReferenceProjectionFindingCount: 0,
 				},
 				{
 					parsed: true,
 					gateFindingCount: 0,
-					localReferenceIndexFindingCount: 0,
 					projectReferenceIndexFindingCount: 3,
 					mediaReferenceProjectionFindingCount: 1,
 				},
@@ -108,10 +103,9 @@ describe("summarizeRuntimeProbeAppAudits", () => {
 			parsedAppCount: 2,
 			parserFindingCount: 1,
 			gateFindingCount: 2,
-			localReferenceIndexFindingCount: 1,
 			projectReferenceIndexFindingCount: 3,
 			mediaReferenceProjectionFindingCount: 3,
-			findingCount: 10,
+			findingCount: 9,
 		});
 	});
 
@@ -123,7 +117,7 @@ describe("summarizeRuntimeProbeAppAudits", () => {
 });
 
 describe("auditRuntimeProbeParsedBlueprint", () => {
-	it("counts every real gate finding and still executes both reference-index proofs", () => {
+	it("counts every real gate finding and still executes the Project reference-index proof", () => {
 		const invalidDoc = buildDoc({ appName: "", modules: [] });
 		const verdict = mutationCommitVerdict(invalidDoc, [], LOOKUP_CONTEXT);
 		if (verdict.ok)
@@ -131,7 +125,6 @@ describe("auditRuntimeProbeParsedBlueprint", () => {
 
 		const audit = auditRuntimeProbeParsedBlueprint({
 			doc: invalidDoc,
-			appName: invalidDoc.appName,
 			projectId: "project-probe",
 			lookupContext: LOOKUP_CONTEXT,
 			storedProjectLookupReferences: [],
@@ -140,7 +133,6 @@ describe("auditRuntimeProbeParsedBlueprint", () => {
 		expect(audit).toEqual({
 			parsed: true,
 			gateFindingCount: verdict.findings.length,
-			localReferenceIndexFindingCount: 0,
 			projectReferenceIndexFindingCount: 0,
 			mediaReferenceProjectionFindingCount: 0,
 		});
@@ -149,7 +141,6 @@ describe("auditRuntimeProbeParsedBlueprint", () => {
 		expect(
 			auditRuntimeProbeParsedBlueprint({
 				doc: invalidDoc,
-				appName: invalidDoc.appName,
 				projectId: "project-probe",
 				lookupContext: LOOKUP_CONTEXT,
 				storedProjectLookupReferences: [

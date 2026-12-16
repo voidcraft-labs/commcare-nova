@@ -472,7 +472,6 @@ describe("Nova's own document reading a property and its slug in other letters b
 			applyMutations(draft, [
 				{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
 			]);
-			delete draft.refIndex;
 		});
 		const unit = labelUnit(sourced);
 		const doc = produce(sourced, (draft) => {
@@ -496,7 +495,6 @@ describe("Nova's own document reading a property and its slug in other letters b
 					},
 				},
 			]);
-			delete draft.refIndex;
 		});
 		expect(gateFindings(doc)).toEqual([]);
 

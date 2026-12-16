@@ -44,7 +44,6 @@
  * Memoised per document reference; never persisted.
  */
 
-import { isDraft } from "immer";
 import {
 	advancedLoadTags,
 	entryOperationCaseType,
@@ -79,7 +78,7 @@ import { openingAssignmentPropertyType } from "../formOpeningAssignments";
 import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
 import { declaresAndroid } from "../platforms";
 import { proseText } from "../prose";
-import { settledCopyOf, withHeldDraftReads } from "../settled";
+import { documentValue, isDeeplySettled, settledCopyOf } from "../settled";
 import {
 	CASE_LOCATION_PROPERTY,
 	isStandardCaseListProperty,
@@ -271,34 +270,27 @@ export interface HiddenWriterVerdict {
 const INFERENCE_CACHE = new WeakMap<PersistableDoc, ExpressionInference>();
 const IN_PROGRESS = new WeakSet<PersistableDoc>();
 
-export function inferExpressionTypes(doc: PersistableDoc): ExpressionInference {
+/**
+ * Every fact inference decides for `given`. The answer is derived from, and
+ * kept for, a document nothing can write (`settled.ts::settledCopyOf`): the
+ * value `given` stands at where its parts are all settled, and otherwise a
+ * copy of it as it stands, so a draft or a document with an open part keeps
+ * nothing and is asked afresh each time.
+ */
+export function inferExpressionTypes(
+	given: PersistableDoc,
+): ExpressionInference {
+	const doc = settledCopyOf(given);
 	const cached = INFERENCE_CACHE.get(doc);
 	if (cached !== undefined) return cached;
 	if (IN_PROGRESS.has(doc))
 		throw new Error(
 			"Expression inference read the document's own inferred facts while computing them. Inference must type each Hidden Value over its provisional facts.",
 		);
-	const live = withFieldParent(doc);
-	if (isDraft(live)) {
-		// A batch's draft is read as it stands and remembered for the batch,
-		// which reads the types it began with. The pass writes nothing, so
-		// the per-form answers it asks for come from one settled copy.
-		IN_PROGRESS.add(doc);
-		IN_PROGRESS.add(live);
-		try {
-			const built = withHeldDraftReads(live, () => new Inference(live).run());
-			INFERENCE_CACHE.set(doc, built);
-			return built;
-		} finally {
-			IN_PROGRESS.delete(doc);
-			IN_PROGRESS.delete(live);
-		}
-	}
-	// Settled, so every per-form and per-slot answer the pass asks for is
-	// derived once (`settled.ts::settledCopyOf`). The copy cannot change, so
-	// the answer is remembered for it as well as for `doc`: the next
-	// derivation that settles `doc` to the same copy finds it.
-	const view = settledCopyOf(live);
+	// A document without its field parents reads them from a copy that holds
+	// them; the copy's answer is kept for it too, so a derivation that
+	// settles to that copy finds it.
+	const view = settledCopyOf(withFieldParent(doc));
 	const viewed = INFERENCE_CACHE.get(view);
 	if (viewed !== undefined) {
 		INFERENCE_CACHE.set(doc, viewed);
@@ -322,7 +314,8 @@ const NAMED_BY_INFERENCE = new WeakMap<PersistableDoc, ReadonlySet<string>>();
 /** Every string a Hidden Value's value or a case operation holds anywhere in
  * its tree: a superset of every field uuid inference reads a position of. */
 const EVERY_FIELD = "\u0000every-field";
-function namedByInference(doc: PersistableDoc): ReadonlySet<string> {
+function namedByInference(given: PersistableDoc): ReadonlySet<string> {
+	const doc = documentValue(given);
 	const cached = NAMED_BY_INFERENCE.get(doc);
 	if (cached !== undefined) return cached;
 	const named = new Set<string>();
@@ -349,7 +342,7 @@ function namedByInference(doc: PersistableDoc): ReadonlySet<string> {
 			visit(field.default_value);
 		}
 	for (const form of Object.values(doc.forms)) visit(form.caseOperations);
-	NAMED_BY_INFERENCE.set(doc, named);
+	if (isDeeplySettled(doc)) NAMED_BY_INFERENCE.set(doc, named);
 	return named;
 }
 
@@ -366,7 +359,9 @@ export function shareInferenceAcrossMove(
 	candidate: PersistableDoc,
 	subtree: ReadonlySet<Uuid>,
 ): boolean {
-	if (INFERENCE_CACHE.has(candidate)) return false;
+	// Only a document nothing can write keeps an answer.
+	const kept = documentValue(candidate);
+	if (!isDeeplySettled(kept) || INFERENCE_CACHE.has(kept)) return false;
 	const [first] = subtree;
 	if (first !== undefined) {
 		const source = withFieldParent(moved);
@@ -409,7 +404,7 @@ export function shareInferenceAcrossMove(
 		)
 			return false;
 	}
-	INFERENCE_CACHE.set(candidate, inferExpressionTypes(moved));
+	INFERENCE_CACHE.set(kept, inferExpressionTypes(moved));
 	return true;
 }
 
@@ -422,7 +417,8 @@ const FINGERPRINT_CACHE = new WeakMap<PersistableDoc, string>();
  * data type, held class and clock, and every writer opinion. A change to any
  * of them needs a whole-app check.
  */
-export function inferenceFingerprint(doc: PersistableDoc): string {
+export function inferenceFingerprint(given: PersistableDoc): string {
+	const doc = documentValue(given);
 	const cached = FINGERPRINT_CACHE.get(doc);
 	if (cached !== undefined) return cached;
 	const inference = inferExpressionTypes(doc);
@@ -480,7 +476,7 @@ export function inferenceFingerprint(doc: PersistableDoc): string {
 			]),
 		]),
 	]);
-	FINGERPRINT_CACHE.set(doc, fingerprint);
+	if (isDeeplySettled(doc)) FINGERPRINT_CACHE.set(doc, fingerprint);
 	return fingerprint;
 }
 

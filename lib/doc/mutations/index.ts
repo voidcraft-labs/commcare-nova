@@ -17,7 +17,7 @@ import { applyEntryPointMutation } from "./entryPoints";
  * mutation log.
  */
 
-import { type Draft, current as draftState, isDraft, original } from "immer";
+import { type Draft, isDraft, original } from "immer";
 import {
 	applyCasePropertyRenamePlan,
 	applyReservedNameWrites,
@@ -29,19 +29,18 @@ import {
 	dematerializeEnglishOnlyLocalization,
 	pruneOrphanTranslationEntries,
 } from "@/lib/doc/localizationMaintenance";
-import {
-	applyReferenceIndexMaintenance,
-	devAssertReferenceIndexParity,
-	ensureReferenceIndex,
-	planReferenceIndexMaintenance,
-	ReferenceIndexBatch,
-} from "@/lib/doc/referenceIndex";
 import type { BlueprintDoc, Mutation, MutationResult } from "@/lib/doc/types";
-import { ownRecordValue, savedFieldSortId, type Uuid } from "@/lib/domain";
+import {
+	type Form,
+	ownRecordValue,
+	savedFieldSortId,
+	type Uuid,
+} from "@/lib/domain";
 import {
 	applyCaseWriteMarkFlips,
 	caseWriteMarkFlips,
 } from "@/lib/domain/caseWriteMark";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	submissionLayout,
 	submitsWithoutQuestion,
@@ -54,15 +53,17 @@ import { applyAutomationMutation } from "./automations";
 import { applyFieldMutation } from "./fields";
 import { applyFormMutation } from "./forms";
 import { noteFieldParent } from "./helpers";
-import {
-	applyModuleMutation,
-	MenusAbove,
-	reconcileFirstMenuCaseChange,
-	watchFirstMenuCase,
-} from "./modules";
+import { applyModuleMutation, FirstMenuCaseBatch } from "./modules";
 import { applyOrganizationMutation } from "./organization";
 import { applyHoldPlacements } from "./placements";
 import { applyUserMutation } from "./users";
+
+/** The document `draft` was drawn from, or the document itself where the
+ * batch is applied to one that is no draft, read before its first write: the
+ * document a batch begins with wherever one batch is applied to one draft. */
+function batchBase(draft: Draft<BlueprintDoc>): BlueprintDoc {
+	return (isDraft(draft) ? original(draft) : draft) as BlueprintDoc;
+}
 
 /**
  * Internal: dispatch a single mutation to the appropriate sub-reducer
@@ -77,7 +78,6 @@ import { applyUserMutation } from "./users";
 function dispatchMutation(
 	draft: Draft<BlueprintDoc>,
 	mut: Mutation,
-	above: MenusAbove,
 ): MutationResult {
 	switch (mut.kind) {
 		case "addEntryPoint":
@@ -109,12 +109,14 @@ function dispatchMutation(
 			applyAppMutation(draft, mut);
 			return;
 		case "renameCaseProperties": {
-			const plan = planCasePropertyRenames(
-				draft as unknown as BlueprintDoc,
-				mut,
-			);
+			// The rename is the only mutation of its batch (`applyMutations`),
+			// so the document it plans from is the draft as it stands here. A
+			// draft no write has reached stands at the value of the document
+			// it was drawn from, whose answers are derived once and kept.
+			const before = settledCopyOf(draft as BlueprintDoc);
+			const plan = planCasePropertyRenames(before, mut);
 			if (!plan.ok) throw new CasePropertyRenamePlanError(plan.issue);
-			applyCasePropertyRenamePlan(draft, plan.plan);
+			applyCasePropertyRenamePlan(draft, plan.plan, before);
 			applyReservedNameWrites(draft, mut);
 			return;
 		}
@@ -136,15 +138,9 @@ function dispatchMutation(
 		case "removeSearchInput":
 		case "moveSearchInput":
 		case "setCaseListMeta":
-		case "setCaseListMenuItem": {
-			// A write of a menu or a form can turn whether every form listed
-			// from a menu above opens one chosen case, which the after-submit
-			// destinations of the submenus under those menus read.
-			const watch = watchFirstMenuCase(draft, above);
+		case "setCaseListMenuItem":
 			applyModuleMutation(draft, mut);
-			reconcileFirstMenuCaseChange(draft, watch);
 			return;
-		}
 		case "addForm":
 		case "removeForm":
 		case "moveForm":
@@ -155,13 +151,8 @@ function dispatchMutation(
 		case "removeFormLink":
 		case "moveFormLink":
 		case "setFormOtherwise":
-		case "setFormMedia": {
-			// As for a menu's write above.
-			const watch = watchFirstMenuCase(draft, above);
-			const result = applyFormMutation(draft, mut);
-			reconcileFirstMenuCaseChange(draft, watch);
-			return result;
-		}
+		case "setFormMedia":
+			return applyFormMutation(draft, mut);
 		case "addField":
 		case "removeField":
 		case "moveField":
@@ -209,37 +200,18 @@ function dispatchMutation(
 	}
 }
 
-/**
- * Internal: one mutation's full application — the reference-index
- * maintenance bracketing the reducer. The plan captures pre-state facts
- * only the doc-before-the-reducer can answer (removed subtrees, the
- * carriers a rename re-keys); the apply step re-derives those carriers
- * from post-reducer state. The index is therefore CURRENT after every
- * mutation, not just at batch end — reducers later in the same batch
- * (a rename following an add that referenced it) read fresh lookups,
- * which is what lets them be lookup-driven at all.
- */
-function applyOne(
-	draft: Draft<BlueprintDoc>,
-	mut: Mutation,
-	batch: ReferenceIndexBatch,
-	above: MenusAbove,
-): MutationResult {
-	const doc = draft as unknown as BlueprintDoc;
-	const plan = planReferenceIndexMaintenance(doc, mut, batch);
+/** Internal: one mutation's application, with the bookkeeping the rest of
+ * the batch reads: the parent hint of each field the batch placed. */
+function applyOne(draft: Draft<BlueprintDoc>, mut: Mutation): MutationResult {
 	const born =
 		mut.kind === "addField" &&
-		ownRecordValue(doc.fields, mut.field.uuid) === undefined;
-	batch.before(doc, mut);
-	const result = dispatchMutation(draft, mut, above);
-	above.after(draft, mut);
-	batch.after(doc, mut);
+		ownRecordValue(draft.fields, mut.field.uuid) === undefined;
+	const result = dispatchMutation(draft, mut);
 	/* A field this batch placed is found through its hint for the rest of the
 	 * batch, rather than by a scan of every membership array. */
 	if (born) noteFieldParent(draft, mut.field.uuid, mut.parentUuid);
 	else if (mut.kind === "moveField")
 		noteFieldParent(draft, mut.uuid, mut.toParentUuid);
-	applyReferenceIndexMaintenance(doc, plan, batch);
 	return result;
 }
 
@@ -247,9 +219,8 @@ function applyOne(
  * Apply a single mutation to an Immer draft and return its result:
  * `undefined`, or the refusal of a mutation the stored shape cannot hold.
  *
- * The reference index is seeded (built from the full doc) on first contact and
- * maintained incrementally by the mutation's application. The batch entry
- * point also rebuilds `fieldParent` when this mutation changes field topology.
+ * The batch entry point rebuilds `fieldParent` when this mutation changes
+ * field topology.
  */
 export function applyMutation(
 	draft: Draft<BlueprintDoc>,
@@ -269,7 +240,6 @@ export function applyMutation(
 function dropUncheckedGuardTypeExpressions(
 	draft: Draft<BlueprintDoc>,
 	muts: readonly Mutation[],
-	batch: ReferenceIndexBatch,
 ): void {
 	const touched = new Set<Uuid>();
 	for (const mut of muts)
@@ -288,7 +258,6 @@ function dropUncheckedGuardTypeExpressions(
 			if (kept.length === formulas.length) continue;
 			if (operation.action !== "create" && operation.action !== "update")
 				continue;
-			batch.beforeFormSettlement(draft as unknown as BlueprintDoc, formUuid);
 			if (kept.length === 0) delete operation.guardTypeExpressions;
 			else operation.guardTypeExpressions = kept;
 		}
@@ -311,20 +280,17 @@ function dropUncheckedGuardTypeExpressions(
 function dropUnneededCaseWriteMarks(
 	draft: Draft<BlueprintDoc>,
 	muts: readonly Mutation[],
+	batchEnd: () => BlueprintDoc,
 ): void {
 	// Only a form that held a mark before the batch, or one the batch edits
 	// or an undone rename gives a mark back to (where a mark can arrive), can
-	// hold one after it, so a batch over an app with no mark reads nothing
-	// more.
-	const before = (isDraft(draft) ? original(draft) : draft) as BlueprintDoc;
+	// hold one after it; and only a marked write can lose its mark. So a batch
+	// that leaves no marked write in such a form reads nothing more, and takes
+	// no copy of its end.
+	const before = batchBase(draft);
 	const candidates = new Set<Uuid>();
 	for (const [formUuid, form] of Object.entries(before.forms))
-		if (
-			(form.caseOperations ?? []).some((operation) =>
-				(operation.writes ?? []).some((write) => write.reservedName === true),
-			)
-		)
-			candidates.add(formUuid as Uuid);
+		if (holdsMarkedWrite(form)) candidates.add(formUuid as Uuid);
 	for (const mut of muts)
 		if (mut.kind === "updateForm" && mut.caseOperationPatch !== undefined)
 			candidates.add(mut.uuid);
@@ -332,10 +298,12 @@ function dropUnneededCaseWriteMarks(
 		else if (mut.kind === "renameCaseProperties")
 			for (const entry of mut.reservedNameWrites ?? [])
 				candidates.add(entry.formUuid);
+	for (const formUuid of candidates)
+		if (!holdsMarkedWrite(ownRecordValue(draft.forms, formUuid)))
+			candidates.delete(formUuid);
 	if (candidates.size === 0) return;
-	const doc = (isDraft(draft) ? draftState(draft) : draft) as BlueprintDoc;
+	const doc = batchEnd();
 	for (const formUuid of candidates) {
-		if (ownRecordValue(doc.forms, formUuid) === undefined) continue;
 		const flips = caseWriteMarkFlips(doc, formUuid, () => false);
 		if (flips.length > 0)
 			applyCaseWriteMarkFlips(
@@ -343,6 +311,13 @@ function dropUnneededCaseWriteMarks(
 				flips,
 			);
 	}
+}
+
+/** Whether `form` holds a write with the reading's mark. */
+function holdsMarkedWrite(form: Form | undefined): boolean {
+	return (form?.caseOperations ?? []).some((operation) =>
+		(operation.writes ?? []).some((write) => write.reservedName === true),
+	);
 }
 
 function caseChangeGroupNeighbors(doc: BlueprintDoc, form: Uuid) {
@@ -394,15 +369,25 @@ function rebaseCaseChangeGroupAnchor(
  * `fieldOrder` before trusting it, so a stale entry costs a scan, never a
  * wrong parent.
  *
- * The reference index is the opposite: maintained PER MUTATION (see
- * `applyOne`), because reducers inside the batch read it — its
- * increments are scoped to what each mutation touched, so the batch
- * cost stays proportional to the batch's own changes.
+ * Nothing here reads or writes the reference index: it is an answer of the
+ * document (`lib/doc/referenceIndex.ts`), asked of the batch's result by
+ * whoever needs it.
  */
 export function applyMutations(
 	draft: Draft<BlueprintDoc>,
 	muts: readonly Mutation[],
 ): MutationResult[] {
+	if (
+		muts.length > 1 &&
+		muts.some((mutation) => mutation.kind === "renameCaseProperties")
+	)
+		throw new Error(
+			`A case-property rename was applied beside ${muts.length - 1} other mutation${muts.length === 2 ? "" : "s"} in one batch. A rename plans every rewrite from the document its batch begins with, so it must be the only mutation of its batch: apply it in a batch of its own, before or after the others.`,
+		);
+	// Whether every form listed from a menu above opens one chosen case, as
+	// the batch finds it: the batch's end carries each form that reads it
+	// across what the batch did to it.
+	const firstMenuCase = new FirstMenuCaseBatch(draft, muts);
 	const fieldTopologyChanged = muts.some((mutation) => {
 		switch (mutation.kind) {
 			case "removeModule":
@@ -416,7 +401,6 @@ export function applyMutations(
 		}
 	});
 	normalizeBlueprintOwnRecords(draft as unknown as BlueprintDoc);
-	ensureReferenceIndex(draft as unknown as BlueprintDoc);
 	const results: MutationResult[] = [];
 	// A reducer may retain nested payload values in the candidate document.
 	// Always reduce a detached copy so the candidate never aliases the admitted
@@ -443,12 +427,12 @@ export function applyMutations(
 					form.uuid,
 					caseChangeGroupNeighbors(draft, form.uuid),
 				);
-	const batch = new ReferenceIndexBatch();
-	const above = new MenusAbove();
 	for (const mut of reductionMutations) {
-		results.push(applyOne(draft, mut, batch, above));
+		results.push(applyOne(draft, mut));
+		firstMenuCase.after(draft, mut);
 	}
-	dropUncheckedGuardTypeExpressions(draft, muts, batch);
+	firstMenuCase.end(draft);
+	dropUncheckedGuardTypeExpressions(draft, muts);
 	if (draft.appSettings.retainedMenuOrder !== undefined) {
 		const saved = draft.appSettings.retainedMenuOrder;
 		const folded = new Set(
@@ -546,7 +530,6 @@ export function applyMutations(
 				next.every((position, index) => position === held[index])
 			)
 				continue;
-			batch.beforeFormSettlement(draft as unknown as BlueprintDoc, form.uuid);
 			if (next.length === 0) delete form.caseChangeGroups;
 			else form.caseChangeGroups = next;
 		}
@@ -586,14 +569,11 @@ export function applyMutations(
 			delete config.savedNamedTileSortRows;
 		else config.savedNamedTileSortRows = remaining;
 	}
-	batch.finish(draft as unknown as BlueprintDoc);
 	// Translation overlays are dependent state of the final structural
 	// endpoint, not an invariant any mid-batch reducer reads. Prune and collapse
 	// once after the complete batch: initial localization may contain one entry
 	// mutation per unit per target, so rebuilding the whole inventory after each
 	// one would turn a linear commit into quadratic work.
-	pruneOrphanTranslationEntries(draft);
-	dematerializeEnglishOnlyLocalization(draft);
 	normalizeBlueprintOwnRecords(draft as unknown as BlueprintDoc);
 	/* Parent relations depend only on the five topology-changing families
 	 * above. Scalar field/form/module edits, media, logic, catalogs, ordering
@@ -601,7 +581,19 @@ export function applyMutations(
 	if (fieldTopologyChanged) {
 		rebuildFieldParent(draft as unknown as BlueprintDoc);
 	}
-	dropUnneededCaseWriteMarks(draft, muts);
-	devAssertReferenceIndexParity(draft as unknown as BlueprintDoc);
+	// The two closing passes read the batch's end as one settled copy, taken
+	// by the first pass that has something to do. Neither changes what the
+	// other reads: the prune removes translation entries, which no write's
+	// mark reads, and the mark drop changes marks, which no translation unit
+	// reads. The localization root dropped between them is a second spelling
+	// of English only, and no write's mark reads it either.
+	let end: BlueprintDoc | undefined;
+	const batchEnd = () => {
+		end ??= settledCopyOf(draft as unknown as BlueprintDoc);
+		return end;
+	};
+	pruneOrphanTranslationEntries(draft, batchEnd);
+	dematerializeEnglishOnlyLocalization(draft);
+	dropUnneededCaseWriteMarks(draft, muts, batchEnd);
 	return results;
 }

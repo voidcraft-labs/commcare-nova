@@ -7,7 +7,6 @@
 import { createHash } from "node:crypto";
 import { manifestFor } from "@/lib/commcare/__tests__/compilerEvidence";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type BlueprintDoc, blueprintDocSchema } from "@/lib/domain";
 import type { CorpusDocument } from "@/proof/corpus/documents";
 import { publishFindings } from "@/proof/corpus/editBatches";
@@ -28,9 +27,7 @@ export function publishedCorpus(): CorpusDocument[] {
 
 /** The stored document as Nova's load boundary hydrates it. */
 export function hydrated(document: CorpusDocument): BlueprintDoc {
-	const doc = hydratePersistedBlueprint(blueprintDocSchema.parse(document.doc));
-	ensureReferenceIndex(doc);
-	return doc;
+	return hydratePersistedBlueprint(blueprintDocSchema.parse(document.doc));
 }
 
 /** Whether Nova's publish refuses the document, so it never reaches CommCare HQ. */

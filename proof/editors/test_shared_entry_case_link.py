@@ -289,7 +289,7 @@ def _publish_twice(author, app_id, journey, observe, check_doc, *, web_apps=True
         }])
         assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
         links._assert_link_claims(source, reading, "nova_operations/save", "companion")
-        doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
+        doc = {k: v for k, v in reading["held"][0]["found"].items() if k != "fieldParent"}
         if not web_apps:
             assert doc["appSettings"]["runsOnlyOn"] == "android"
         check_doc(doc)

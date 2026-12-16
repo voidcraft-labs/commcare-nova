@@ -36,7 +36,7 @@ import {
 	caseListsOffering,
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
-import { entityTargetKey } from "@/lib/domain/referenceIndex";
+import { entityTargetKey } from "@/lib/domain/referenceKeys";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const PATIENTS = testUuid("patients");

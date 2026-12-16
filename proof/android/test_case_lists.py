@@ -1106,7 +1106,7 @@ def test_published_android_search_keeps_the_saved_keys_when_web_apps_cannot_open
                 }])
                 assert result["kind"] == "read", result.get("findings")
                 raw = result["held"][0]["found"]
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in raw.items() if key != "fieldParent"}, result
 
             imported, _ = read("source")
             menu = imported["moduleOrder"][0]

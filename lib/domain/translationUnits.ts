@@ -13,6 +13,7 @@ import { columnPropertyCaseType } from "./columnRelation";
 import { effectiveCaseTypes } from "./effectiveCaseTypes";
 import type { ItextUnit, ProseSlotRef } from "./expression/types";
 import { FIELD_ITEXT_SLOTS } from "./expression/types";
+import { formOfField } from "./fieldForm";
 import type { Field } from "./fields";
 import { isContainer, isDeviceCaseOptionsSource } from "./fields";
 import { DEFAULT_FORM_SUBMIT_LABEL } from "./formSubmitLabel";
@@ -36,6 +37,7 @@ import {
 	type TranslationUnitId,
 	translationSourceFingerprint,
 	translationSourceFingerprintsEqual,
+	translationUnitIdSegments,
 } from "./localization";
 import { collectAssetRefs } from "./mediaRefs";
 import {
@@ -54,8 +56,9 @@ import {
 	type ProseTemplate,
 	projectProseTemplate,
 } from "./prose";
+import { ownRecordValue } from "./records";
 import { SEARCH_RUNTIME_VALIDATION_MESSAGES } from "./searchRuntimeValidationMessages";
-import { documentValue } from "./settled";
+import { settledCopyOf } from "./settled";
 import { translationFillSource } from "./translationFill";
 import type { Uuid } from "./uuid";
 
@@ -441,128 +444,172 @@ function fieldUnits(
 	for (const fieldUuid of doc.fieldOrder[parentUuid] ?? []) {
 		const field = doc.fields[fieldUuid];
 		if (field === undefined) continue;
-		const label = proseLabel(field, doc);
-		const breadcrumb = [
-			...moduleMenuBreadcrumb(doc, context.module),
-			context.formName,
-			...ancestorLabels,
-			label,
-		];
-		const owner = {
-			kind: "field" as const,
-			moduleUuid: context.module.uuid,
-			formUuid: context.formUuid,
-			fieldUuid,
-		};
-		const baseContext: TranslationUnitContext = {
-			moduleName: context.module.name,
-			formName: context.formName,
-			fieldId: field.id,
-			fieldKind: field.kind,
-		};
-		const addProse = (
-			role: Extract<
-				TranslationUnitRole,
-				| "field-label"
-				| "field-hint"
-				| "field-help"
-				| "field-validation-message"
-				| "field-first-add-label"
-				| "field-add-label"
-				| LabelTextRole
-				| ExtendedFieldTextRole
-			>,
-			slot: string,
-			value: ProseTemplate | undefined,
-		): void => {
-			if (value === undefined) return;
-			out.push(
-				unit({
-					id: makeTranslationUnitId("field", fieldUuid, slot),
-					valueKind: "prose",
-					role,
-					source: value,
-					owner,
-					breadcrumb,
-					context: baseContext,
-				}),
-			);
-		};
-
-		addProse(
-			"field-label",
-			"label",
-			"label" in field ? field.label : undefined,
-		);
-		for (const slot of LABEL_TEXT_SLOTS)
-			addProse(LABEL_TEXT_ROLES[slot], slot, labelTextOf(field, slot));
-		addProse("field-hint", "hint", "hint" in field ? field.hint : undefined);
-		addProse("field-help", "help", "help" in field ? field.help : undefined);
-		addProse(
-			"field-extended-hint",
-			"extended_hint",
-			"extended_hint" in field ? field.extended_hint : undefined,
-		);
-		addProse(
-			"field-extended-help",
-			"extended_help",
-			"extended_help" in field ? field.extended_help : undefined,
-		);
-		addProse(
-			"field-extended-validation-message",
-			"extended_validate_msg",
-			"extended_validate_msg" in field
-				? field.extended_validate_msg
-				: undefined,
-		);
-		addProse(
-			"field-validation-message",
-			"validate_msg",
-			"validate_msg" in field ? field.validate_msg : undefined,
-		);
-
-		if (field.kind === "repeat") {
-			addProse("field-first-add-label", "addFirstLabel", field.addFirstLabel);
-			addProse("field-add-label", "addLabel", field.addLabel);
-		}
-
-		if ("optionsSource" in field && field.optionsSource.kind === "inline") {
-			for (const option of field.optionsSource.options) {
-				const terms = [
-					["option", "select-option-label", option.label],
-					[
-						"option_extended_text",
-						"select-option-extended-text",
-						option.extended_text,
-					],
-				] as const;
-				for (const [slot, role, source] of terms) {
-					if (source === undefined) continue;
-					out.push(
-						unit({
-							id: makeTranslationUnitId("field", fieldUuid, slot, option.uuid),
-							valueKind: "prose",
-							role,
-							source,
-							owner: {
-								kind: "select-option",
-								moduleUuid: context.module.uuid,
-								formUuid: context.formUuid,
-								fieldUuid,
-								optionUuid: option.uuid,
-							},
-							breadcrumb: [...breadcrumb, option.value],
-							context: { ...baseContext, optionValue: option.value },
-						}),
-					);
-				}
-			}
-		}
-
+		const label = ownFieldUnits(doc, context, field, ancestorLabels, out);
 		if (isContainer(field)) {
 			fieldUnits(doc, context, fieldUuid, [...ancestorLabels, label], out);
 		}
 	}
+}
+
+/** The units `field` owns itself: its prose and its written choices'. Its
+ *  children own their own. Returns the field's label, the breadcrumb its
+ *  children's units carry. */
+function ownFieldUnits(
+	doc: BlueprintDoc,
+	context: FormWalkContext,
+	field: Field,
+	ancestorLabels: readonly string[],
+	out: TranslationUnit[],
+): string {
+	const fieldUuid = field.uuid;
+	const label = proseLabel(field, doc);
+	const breadcrumb = [
+		...moduleMenuBreadcrumb(doc, context.module),
+		context.formName,
+		...ancestorLabels,
+		label,
+	];
+	const owner = {
+		kind: "field" as const,
+		moduleUuid: context.module.uuid,
+		formUuid: context.formUuid,
+		fieldUuid,
+	};
+	const baseContext: TranslationUnitContext = {
+		moduleName: context.module.name,
+		formName: context.formName,
+		fieldId: field.id,
+		fieldKind: field.kind,
+	};
+	const addProse = (
+		role: Extract<
+			TranslationUnitRole,
+			| "field-label"
+			| "field-hint"
+			| "field-help"
+			| "field-validation-message"
+			| "field-first-add-label"
+			| "field-add-label"
+			| LabelTextRole
+			| ExtendedFieldTextRole
+		>,
+		slot: string,
+		value: ProseTemplate | undefined,
+	): void => {
+		if (value === undefined) return;
+		out.push(
+			unit({
+				id: makeTranslationUnitId("field", fieldUuid, slot),
+				valueKind: "prose",
+				role,
+				source: value,
+				owner,
+				breadcrumb,
+				context: baseContext,
+			}),
+		);
+	};
+
+	addProse("field-label", "label", "label" in field ? field.label : undefined);
+	for (const slot of LABEL_TEXT_SLOTS)
+		addProse(LABEL_TEXT_ROLES[slot], slot, labelTextOf(field, slot));
+	addProse("field-hint", "hint", "hint" in field ? field.hint : undefined);
+	addProse("field-help", "help", "help" in field ? field.help : undefined);
+	addProse(
+		"field-extended-hint",
+		"extended_hint",
+		"extended_hint" in field ? field.extended_hint : undefined,
+	);
+	addProse(
+		"field-extended-help",
+		"extended_help",
+		"extended_help" in field ? field.extended_help : undefined,
+	);
+	addProse(
+		"field-extended-validation-message",
+		"extended_validate_msg",
+		"extended_validate_msg" in field ? field.extended_validate_msg : undefined,
+	);
+	addProse(
+		"field-validation-message",
+		"validate_msg",
+		"validate_msg" in field ? field.validate_msg : undefined,
+	);
+
+	if (field.kind === "repeat") {
+		addProse("field-first-add-label", "addFirstLabel", field.addFirstLabel);
+		addProse("field-add-label", "addLabel", field.addLabel);
+	}
+
+	if ("optionsSource" in field && field.optionsSource.kind === "inline") {
+		for (const option of field.optionsSource.options) {
+			const terms = [
+				["option", "select-option-label", option.label],
+				[
+					"option_extended_text",
+					"select-option-extended-text",
+					option.extended_text,
+				],
+			] as const;
+			for (const [slot, role, source] of terms) {
+				if (source === undefined) continue;
+				out.push(
+					unit({
+						id: makeTranslationUnitId("field", fieldUuid, slot, option.uuid),
+						valueKind: "prose",
+						role,
+						source,
+						owner: {
+							kind: "select-option",
+							moduleUuid: context.module.uuid,
+							formUuid: context.formUuid,
+							fieldUuid,
+							optionUuid: option.uuid,
+						},
+						breadcrumb: [...breadcrumb, option.value],
+						context: { ...baseContext, optionValue: option.value },
+					}),
+				);
+			}
+		}
+	}
+	return label;
+}
+
+/**
+ * The unit `unitId` names where it is one a field owns itself (its prose, or
+ * a written choice's), derived from that one field as `doc` holds it, never
+ * from the app's inventory. These are the only units with a prose slot
+ * (`translationUnitProseSlot`). Nothing for any other unit, and nothing for
+ * a field no form holds, which owns no unit. `formOf` finds the form that
+ * holds a field; inside a mutation batch it is the batch's own lookup, since
+ * `fieldParent` is rebuilt only at the batch's end.
+ */
+export function fieldTranslationUnit(
+	doc: BlueprintDoc,
+	unitId: TranslationUnitId,
+	formOf: (fieldUuid: Uuid) => Uuid | undefined = (fieldUuid) =>
+		formOfField(doc, fieldUuid),
+): TranslationUnit | undefined {
+	const segments = translationUnitIdSegments(unitId);
+	const fieldUuid = segments?.[0] === "field" ? segments[1] : undefined;
+	if (fieldUuid === undefined) return undefined;
+	const field = ownRecordValue(doc.fields, fieldUuid as Uuid);
+	const formUuid = formOf(fieldUuid as Uuid);
+	const form =
+		formUuid === undefined ? undefined : ownRecordValue(doc.forms, formUuid);
+	if (field === undefined || formUuid === undefined || form === undefined)
+		return undefined;
+	// The inventory walks every menu listing the form and keeps the last
+	// one's units: a unit's owner names that menu.
+	let module: Module | undefined;
+	for (const moduleUuid of doc.moduleOrder)
+		if (doc.formOrder[moduleUuid]?.includes(formUuid))
+			module = doc.modules[moduleUuid] ?? module;
+	if (module === undefined) return undefined;
+	const out: TranslationUnit[] = [];
+	ownFieldUnits(doc, { module, formUuid, formName: form.name }, field, [], out);
+	return out.find((unit) => unit.id === unitId);
 }
 
 /** A case property with its effective type: declared, else its writers' (`effectiveCaseTypes`),
@@ -671,10 +718,13 @@ function addCasePropertyOptionUnits(
 	}
 }
 
-/** Deterministic source-order inventory of every localizable static string. */
+/** Deterministic source-order inventory of every localizable static string,
+ * read from `doc` as it stands (`settled.ts::settledCopyOf`), so every
+ * per-form answer the walk asks is derived once. */
 export function collectTranslationUnits(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 ): readonly TranslationUnit[] {
+	const doc = settledCopyOf(given);
 	const out: TranslationUnit[] = [
 		unit({
 			id: makeTranslationUnitId("app", "name"),
@@ -1305,18 +1355,16 @@ const snapshotTranslationUnitsByDoc = new WeakMap<
 >();
 
 /**
- * `translationUnitsById` for one document snapshot, built once and shared by
- * every reader of that snapshot: the builder's hooks, the commit gate's
- * validator, an emission run and a Preview rebuild. A `BlueprintDoc` is an
- * immutable snapshot (each edit produces a new one), so the inventory keyed
- * by its identity never goes stale, and a superseded snapshot's inventory is
- * discarded with it. A caller holding a document it changes in place reads
- * `translationUnitsById` instead.
+ * `translationUnitsById`, built once for each document value and shared by
+ * every reader of it: the builder's hooks, the commit gate's validator, an
+ * emission run and a Preview rebuild. It is derived from, and kept for, a
+ * document nothing can write (`settled.ts::settledCopyOf`), so a draft or a
+ * document with an open part is asked afresh each time.
  */
 export function snapshotTranslationUnits(
 	given: BlueprintDoc,
 ): ReadonlyMap<TranslationUnitId, TranslationUnit> {
-	const doc = documentValue(given);
+	const doc = settledCopyOf(given);
 	const cached = snapshotTranslationUnitsByDoc.get(doc);
 	if (cached !== undefined) return cached;
 	const units = translationUnitsById(doc);
@@ -1379,7 +1427,7 @@ export function formTranslationUnits(
 	given: BlueprintDoc,
 	formUuid: Uuid,
 ): ReadonlyMap<TranslationUnitId, { readonly showsAnswer: boolean }> {
-	const doc = documentValue(given);
+	const doc = settledCopyOf(given);
 	let byForm = formUnitsByDoc.get(doc);
 	if (byForm === undefined) {
 		const built = new Map<

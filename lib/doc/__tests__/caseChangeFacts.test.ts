@@ -20,7 +20,6 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import type {
 	BlueprintDoc,
@@ -398,7 +397,6 @@ describe("a case-change edit commits whole or is refused", () => {
 		const operation = operationOf(next, formUuid);
 		expect(operation.action === "update" && operation.rename).toBe(undefined);
 		expect(operation.guardTypeExpressions).toBeUndefined();
-		expect(next.refIndex).toEqual(buildReferenceIndex(next));
 	});
 
 	it("refuses the whole batch when a change would leave a required slot empty", () => {
