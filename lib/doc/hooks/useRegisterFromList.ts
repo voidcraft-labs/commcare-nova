@@ -209,7 +209,7 @@ export function useSetAlwaysOfferedRegistration(
 	return useCallback(
 		(slot) => {
 			const planned = alwaysOfferedRegistrationMutations(
-				docApi.getState(),
+				docApi.getState().doc,
 				hostUuid,
 				slot,
 			);

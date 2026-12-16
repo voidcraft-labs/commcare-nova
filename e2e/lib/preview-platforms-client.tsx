@@ -646,7 +646,7 @@ const doc = admittedControllerDoc(built);
 const docStore = createBlueprintDocStore();
 docStore.getState().load(doc);
 if (scenarioId === "datetime-picker-web-apps") {
-	const split = planDatetimeSplit(docStore.getState(), IDS.datetime);
+	const split = planDatetimeSplit(docStore.getState().doc, IDS.datetime);
 	if (!split.ok) throw new Error(split.message);
 	applyControllerEdit(docStore, [
 		...split.mutations,

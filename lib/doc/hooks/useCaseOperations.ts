@@ -119,7 +119,7 @@ export function useCaseOperations(formUuid: Uuid): CaseOperationsView {
 	const docApi = useBlueprintDocApi();
 	/* The whole doc: every planner takes it, and the operation graph spans
 	 * the form's fields (repeat scopes) as well as its operations. */
-	const doc = useBlueprintDoc((state) => state);
+	const doc = useBlueprintDoc((doc) => doc);
 
 	const operations = useMemo(
 		() => orderedCaseOperations(doc.forms[formUuid] ?? {}),
@@ -232,7 +232,7 @@ export function useCaseOperations(formUuid: Uuid): CaseOperationsView {
 	 * and these surfaces all have somewhere to put it. */
 	const add = useCallback(
 		(operation: CaseOperation, index?: number) => {
-			const fresh = docApi.getState();
+			const fresh = docApi.getState().doc;
 			const form = fresh.forms[formUuid];
 			if (form === undefined) {
 				return refused("This form is no longer part of the app.");
@@ -261,7 +261,7 @@ export function useCaseOperations(formUuid: Uuid): CaseOperationsView {
 			if (base === undefined) {
 				return refused("This case change is no longer part of the form.");
 			}
-			const fresh = docApi.getState();
+			const fresh = docApi.getState().doc;
 			const plan = planCaseOperationUpdate(fresh, formUuid, operation, base);
 			if (!plan.ok) return refused(plan.reason);
 			return mutations.inline.commitMany([...plan.mutations]);
@@ -272,7 +272,7 @@ export function useCaseOperations(formUuid: Uuid): CaseOperationsView {
 	const remove = useCallback(
 		(uuid: Uuid) => {
 			const plan = removeCaseOperationMutation(
-				docApi.getState(),
+				docApi.getState().doc,
 				formUuid,
 				uuid,
 			);
@@ -288,7 +288,7 @@ export function useCaseOperations(formUuid: Uuid): CaseOperationsView {
 	const move = useCallback(
 		(uuid: Uuid, index: number) => {
 			const plan = moveCaseOperationMutation(
-				docApi.getState(),
+				docApi.getState().doc,
 				formUuid,
 				uuid,
 				index,
@@ -296,7 +296,7 @@ export function useCaseOperations(formUuid: Uuid): CaseOperationsView {
 			if (!plan.ok) return undefined;
 			if (plan.mutations.length === 0) {
 				const ordered = orderedCaseOperations(
-					docApi.getState().forms[formUuid] ?? {},
+					docApi.getState().doc.forms[formUuid] ?? {},
 				);
 				const currentIndex = ordered.findIndex(
 					(operation) => operation.uuid === uuid,
@@ -312,7 +312,7 @@ export function useCaseOperations(formUuid: Uuid): CaseOperationsView {
 			const outcome = mutations.inline.commitMany([...plan.mutations]);
 			if (!outcome.ok) return outcome;
 			const committed = orderedCaseOperations(
-				docApi.getState().forms[formUuid] ?? {},
+				docApi.getState().doc.forms[formUuid] ?? {},
 			);
 			const committedIndex = committed.findIndex(
 				(operation) => operation.uuid === uuid,

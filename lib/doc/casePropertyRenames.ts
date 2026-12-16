@@ -736,9 +736,9 @@ export interface CasePropertyCarrierName {
 export function casePropertyCarrierNames(
 	doc: BlueprintDoc,
 ): readonly CasePropertyCarrierName[] {
-	// Callers may pass the Zustand store object, whose data slots form a
-	// BlueprintDoc but which also carries action functions and bookkeeping.
-	// Select the canonical persistence keys from the schema before cloning.
+	// A caller's document may carry keys the schema does not persist
+	// (`fieldParent`). Select the canonical persistence keys from the schema
+	// before cloning.
 	// We deliberately do not parse here: carrier inventory is also used by
 	// commit diagnostics while a candidate is being evaluated, and diagnostics
 	// must inventory that exact candidate rather than reject or normalize it.

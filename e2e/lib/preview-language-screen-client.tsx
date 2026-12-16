@@ -181,12 +181,15 @@ window.previewLanguageScreen = {
 		]);
 	},
 	unwrap() {
-		const plan = removeSectionKeepingQuestions(docStore.getState(), SECTION);
+		const plan = removeSectionKeepingQuestions(
+			docStore.getState().doc,
+			SECTION,
+		);
 		if (!plan.ok) throw new Error(plan.reason);
 		applyControllerEdit(docStore, plan.mutations);
 	},
 	wrap() {
-		const plan = splitIntoSections(docStore.getState(), FORM, {
+		const plan = splitIntoSections(docStore.getState().doc, FORM, {
 			sectionUuids: [testUuid("language-screen-rewrapped-section")],
 			titles: [proseText("Wrapped visit")],
 		});

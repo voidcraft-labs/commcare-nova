@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { useBlueprintDocShallow } from "@/lib/doc/hooks/useBlueprintDoc";
+import { useBlueprintDoc } from "@/lib/doc/hooks/useBlueprintDoc";
 import type {
 	BlueprintDoc,
 	LanguageTag,
@@ -11,7 +11,6 @@ import type {
 import type { NavigationMedia } from "@/lib/domain/navigationMedia";
 import { recordFromEntries } from "@/lib/domain/records";
 import { usePreviewPlatform } from "@/lib/session/hooks";
-import { pickBlueprintDoc } from "../engine/caseDataBindingClient";
 import { previewNavigationMedia } from "../engine/navigationMedia";
 import type { PreviewMenuSource } from "../menuProjection";
 
@@ -31,10 +30,10 @@ export function usePreviewMenuSource(
 		readonly audioAddress?: string;
 	};
 } {
-	// Results and Details send this document to a Server Action. Store methods,
-	// history flags and store-only indexes are not document fields; shallow selection also
-	// keeps their updates from restarting an unchanged case-data request.
-	const doc = useBlueprintDocShallow(pickBlueprintDoc);
+	// Results and Details send this document to a Server Action. The store's
+	// document is a new object only when it changes, so a flag write (undo,
+	// a remote frame's bracket) never restarts an unchanged case-data request.
+	const doc = useBlueprintDoc((document) => document);
 	const platform = usePreviewPlatform();
 	return useMemo(() => {
 		const { projected, iconAddressAt, audioAt } = previewNavigationMedia(

@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	mutationCommitVerdict,
 	prepareMutationCandidate,
 } from "@/lib/doc/commitVerdicts";
 import { planDatetimeSplits } from "@/lib/doc/datetimeSplit";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { createBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
+import type { LookupCommitState } from "@/lib/doc/lookupCommitContext";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import type { PendingIdentityMove } from "@/lib/doc/pendingIdentityMove";
 import { placementTargetKey } from "@/lib/doc/placementHolds";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type {
@@ -20,6 +23,7 @@ import { blueprintDocSchema } from "@/lib/domain";
 import { APP_GENESIS_FALLBACK_NAME } from "@/lib/domain/blueprint";
 import { literal, term, today } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
+import { runHistoryStep } from "@/lib/routing/historyStep";
 import { assertAdmittedDoc } from "./admittedDoc";
 import { datetimeSplitOriginal } from "./datetimeSplitFixture";
 import {
@@ -35,6 +39,7 @@ import {
 	setRemark,
 } from "./heldHistoryFixture";
 import { DISCHARGE } from "./placementMoveFixture";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 
@@ -67,7 +72,7 @@ function apply(
 	mutations: readonly Mutation[],
 ) {
 	const verdict = mutationCommitVerdict(
-		store.getState(),
+		store.getState().doc,
 		mutations,
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
@@ -255,10 +260,9 @@ describe("the command queue is current when the write is announced", () => {
 	it("commitDoc records before it notifies", () => {
 		expect(
 			subscriberSeesQueue((store) => {
-				const next = {
-					...store.getState(),
-					appName: "Renamed",
-				};
+				const next = editDoc(store.getState().doc, (doc) => {
+					doc.appName = "Renamed";
+				});
 				store
 					.getState()
 					.commitDoc(
@@ -283,19 +287,19 @@ describe("the command queue is current when the write is announced", () => {
 				patch: { label: proseText("Updated answer") },
 			},
 		]);
-		const prepared = prepareMutationCandidate(store.getState(), mutations);
+		const prepared = prepareMutationCandidate(store.getState().doc, mutations);
 		expect(prepared.nextDoc).toBeDefined();
 		if (prepared.nextDoc === undefined) throw new Error("Expected candidate");
 		expect(Object.isFrozen(prepared.nextDoc)).toBe(true);
 
 		store.getState().commitDoc(prepared.nextDoc, mutations);
 
-		expect(store.getState().fields).toBe(prepared.nextDoc.fields);
+		expect(store.getState().doc.fields).toBe(prepared.nextDoc.fields);
 		expect(typeof store.getState().applyMany).toBe("function");
 		expect(store.getState().peekCommandBatches()).toEqual([mutations]);
 		expect(store.getState().canUndo).toBe(true);
-		store.getState().undo();
-		expect(store.getState().fields[fieldUuid]).toMatchObject({
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.fields[fieldUuid]).toMatchObject({
 			kind: "text",
 			label: proseText("Answer"),
 		});
@@ -305,7 +309,7 @@ describe("the command queue is current when the write is announced", () => {
 		const store = createBlueprintDocStore();
 		store.getState().load(makeCatalogDoc());
 		store.getState().startTracking();
-		const before = persistedSnapshot(store.getState());
+		const before = persistedSnapshot(store.getState().doc);
 		const rename = admitMutationBatch([
 			{
 				kind: "renameCaseProperties",
@@ -318,10 +322,10 @@ describe("the command queue is current when the write is announced", () => {
 		});
 
 		apply(store, rename);
-		store.getState().undo();
+		takeHistoryStep(store, "undo");
 		unsubscribe();
 
-		expect(persistedSnapshot(store.getState())).toEqual(before);
+		expect(persistedSnapshot(store.getState().doc)).toEqual(before);
 		expect(notifications).toBeGreaterThan(0);
 		expect(store.getState().peekCommandBatches()).toEqual([
 			rename,
@@ -427,7 +431,7 @@ describe("case-write projection watermark", () => {
 				},
 			]),
 		).not.toThrow();
-		expect(store.getState().fields[fieldUuid]).toBeUndefined();
+		expect(store.getState().doc.fields[fieldUuid]).toBeUndefined();
 		expect(store.getState().caseWriteProjectionRevision).toBe(baseline);
 	});
 
@@ -446,7 +450,7 @@ describe("case-write projection watermark", () => {
 describe("createBlueprintDocStore", () => {
 	it("starts with an empty doc that still carries a name", () => {
 		const store = createBlueprintDocStore();
-		const doc = store.getState();
+		const doc = store.getState().doc;
 		// The pre-load scaffold is intentionally incomplete until load/genesis.
 		expect(doc.appName).toBe(APP_GENESIS_FALLBACK_NAME);
 		expect(doc.moduleOrder).toEqual([]);
@@ -457,7 +461,7 @@ describe("createBlueprintDocStore", () => {
 		const doc = makeDoc({ appName: "Loaded" });
 		assertAdmittedDoc(doc);
 		store.getState().load(toPersistableDoc(doc));
-		const state = store.getState();
+		const state = store.getState().doc;
 		expect(state.appName).toBe("Loaded");
 		expect(state.appId).toBe("app-1");
 		expect(state.moduleOrder).toHaveLength(1);
@@ -475,7 +479,7 @@ describe("createBlueprintDocStore", () => {
 		};
 		assertAdmittedDoc(doc);
 		store.getState().load(toPersistableDoc(doc));
-		const state = store.getState();
+		const state = store.getState().doc;
 
 		expect(state.logo).toBe(testMediaAssetId("logo"));
 		for (const key of Object.keys(doc) as (keyof BlueprintDoc)[]) {
@@ -491,35 +495,10 @@ describe("createBlueprintDocStore", () => {
 		for (let i = 1; i <= 101; i++) {
 			apply(store, [{ kind: "setAppName", name: `n${i}` }]);
 		}
-		for (let i = 0; i < 100; i++) store.getState().undo();
+		for (let i = 0; i < 100; i++) takeHistoryStep(store, "undo");
 		// Back to the first RETAINED step's starting point, not to `n0`.
-		expect(store.getState().appName).toBe("n1");
+		expect(store.getState().doc.appName).toBe("n1");
 		expect(store.getState().canUndo).toBe(false);
-	});
-
-	it("an inbound frame's overlay leaves the history flags alone", () => {
-		// `overlayDoc` blanks every DOC key the incoming document does not carry,
-		// and an incoming document never carries bookkeeping. A bookkeeping field
-		// missing from `isDocDataKey` therefore reads as `undefined` the moment a
-		// peer's edit or the author's own echo arrives — the toolbar's Undo goes
-		// dead while the history behind it is intact.
-		const store = createBlueprintDocStore();
-		store.getState().load(makeDoc({ appName: "Base" }));
-		store.getState().startTracking();
-		apply(store, [{ kind: "setAppName", name: "Mine" }]);
-		expect(store.getState().canUndo).toBe(true);
-
-		// The reconciler folding a frame: a suppressed whole-document commit.
-		store.getState().beginRemoteApply();
-		store.getState().commitDoc({
-			...store.getState(),
-			appName: "Peer",
-		});
-		store.getState().endRemoteApply();
-
-		expect(store.getState().appName).toBe("Peer");
-		expect(store.getState().canUndo).toBe(true);
-		expect(store.getState().canRedo).toBe(false);
 	});
 
 	it("load() is not a step the author can take back", () => {
@@ -565,7 +544,7 @@ describe("createBlueprintDocStore", () => {
 		const store = createBlueprintDocStore();
 		store.getState().load(doc);
 		store.getState().startTracking();
-		const before = store.getState().fields[repeat];
+		const before = store.getState().doc.fields[repeat];
 		apply(store, [
 			{
 				kind: "updateField",
@@ -577,11 +556,11 @@ describe("createBlueprintDocStore", () => {
 				},
 			} as Mutation,
 		]);
-		expect(store.getState().fields[repeat]).toMatchObject({
+		expect(store.getState().doc.fields[repeat]).toMatchObject({
 			repeat_mode: "query_bound",
 		});
-		store.getState().undo();
-		expect(store.getState().fields[repeat]).toEqual(before);
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.fields[repeat]).toEqual(before);
 	});
 
 	it("applyMany() records a step, and undo returns the prior value", () => {
@@ -589,14 +568,14 @@ describe("createBlueprintDocStore", () => {
 		store.getState().load(makeDoc({ appName: "Before" }));
 		store.getState().startTracking();
 		apply(store, [{ kind: "setAppName", name: "After" }]);
-		expect(store.getState().appName).toBe("After");
+		expect(store.getState().doc.appName).toBe("After");
 		expect(store.getState().canUndo).toBe(true);
-		store.getState().undo();
-		expect(store.getState().appName).toBe("Before");
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.appName).toBe("Before");
 		expect(store.getState().canUndo).toBe(false);
 		expect(store.getState().canRedo).toBe(true);
-		store.getState().redo();
-		expect(store.getState().appName).toBe("After");
+		takeHistoryStep(store, "redo");
+		expect(store.getState().doc.appName).toBe("After");
 	});
 
 	it("undoes and redoes a retargeted write of the form's own case", () => {
@@ -611,15 +590,15 @@ describe("createBlueprintDocStore", () => {
 				retargetOwnWrite(formUuid, fieldUuid, "old_value", "new_value"),
 			),
 		);
-		expect(ownWrittenProperties(store.getState(), formUuid)).toEqual([
+		expect(ownWrittenProperties(store.getState().doc, formUuid)).toEqual([
 			"new_value",
 		]);
-		store.getState().undo();
-		expect(ownWrittenProperties(store.getState(), formUuid)).toEqual([
+		takeHistoryStep(store, "undo");
+		expect(ownWrittenProperties(store.getState().doc, formUuid)).toEqual([
 			"old_value",
 		]);
-		store.getState().redo();
-		expect(ownWrittenProperties(store.getState(), formUuid)).toEqual([
+		takeHistoryStep(store, "redo");
+		expect(ownWrittenProperties(store.getState().doc, formUuid)).toEqual([
 			"new_value",
 		]);
 	});
@@ -641,17 +620,21 @@ describe("createBlueprintDocStore", () => {
 		expect(
 			store
 				.getState()
-				.caseTypes?.[0]?.properties.some(({ name }) => name === "brand_new"),
+				.doc.caseTypes?.[0]?.properties.some(
+					({ name }) => name === "brand_new",
+				),
 		).toBe(true);
 
-		store.getState().undo();
-		expect(ownWrittenProperties(store.getState(), formUuid)).toEqual([
+		takeHistoryStep(store, "undo");
+		expect(ownWrittenProperties(store.getState().doc, formUuid)).toEqual([
 			"old_value",
 		]);
 		expect(
 			store
 				.getState()
-				.caseTypes?.[0]?.properties.some(({ name }) => name === "brand_new"),
+				.doc.caseTypes?.[0]?.properties.some(
+					({ name }) => name === "brand_new",
+				),
 		).toBe(false);
 	});
 
@@ -697,22 +680,22 @@ describe("createBlueprintDocStore", () => {
 				after: null,
 			},
 		]);
-		expect(store.getState().modules[childUuid]?.parentModuleUuid).toBe(
+		expect(store.getState().doc.modules[childUuid]?.parentModuleUuid).toBe(
 			parentUuid,
 		);
-		expect(store.getState().moduleOrder).toEqual([parentUuid, childUuid]);
+		expect(store.getState().doc.moduleOrder).toEqual([parentUuid, childUuid]);
 
-		store.getState().undo();
+		takeHistoryStep(store, "undo");
 		expect(
-			store.getState().modules[childUuid]?.parentModuleUuid,
+			store.getState().doc.modules[childUuid]?.parentModuleUuid,
 		).toBeUndefined();
-		expect(store.getState().moduleOrder).toEqual([parentUuid, childUuid]);
+		expect(store.getState().doc.moduleOrder).toEqual([parentUuid, childUuid]);
 
-		store.getState().redo();
-		expect(store.getState().modules[childUuid]?.parentModuleUuid).toBe(
+		takeHistoryStep(store, "redo");
+		expect(store.getState().doc.modules[childUuid]?.parentModuleUuid).toBe(
 			parentUuid,
 		);
-		expect(store.getState().moduleOrder).toEqual([parentUuid, childUuid]);
+		expect(store.getState().doc.moduleOrder).toEqual([parentUuid, childUuid]);
 	});
 
 	it("applyMany() batches multiple mutations into ONE step", () => {
@@ -723,18 +706,22 @@ describe("createBlueprintDocStore", () => {
 			{ kind: "setAppName", name: "B" },
 			{
 				kind: "updateForm",
-				uuid: store.getState().formOrder[store.getState().moduleOrder[0]][0],
+				uuid: store.getState().doc.formOrder[
+					store.getState().doc.moduleOrder[0]
+				][0],
 				patch: { purpose: "Edited purpose" },
 			},
 		]);
-		expect(store.getState().appName).toBe("B");
-		expect(Object.values(store.getState().forms)[0].purpose).toBe(
+		expect(store.getState().doc.appName).toBe("B");
+		expect(Object.values(store.getState().doc.forms)[0].purpose).toBe(
 			"Edited purpose",
 		);
 		// One undo takes back the whole batch, and there is nothing behind it.
-		store.getState().undo();
-		expect(store.getState().appName).toBe("A");
-		expect(Object.values(store.getState().forms)[0].purpose).toBeUndefined();
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.appName).toBe("A");
+		expect(
+			Object.values(store.getState().doc.forms)[0].purpose,
+		).toBeUndefined();
 		expect(store.getState().canUndo).toBe(false);
 	});
 
@@ -748,7 +735,7 @@ describe("createBlueprintDocStore", () => {
 			const store = createBlueprintDocStore();
 			store.getState().load(makeCatalogDoc());
 			store.getState().startTracking();
-			const initial = persistedSnapshot(store.getState());
+			const initial = persistedSnapshot(store.getState().doc);
 			const forward = admitMutationBatch([
 				{
 					kind: "removeCaseProperty",
@@ -764,20 +751,20 @@ describe("createBlueprintDocStore", () => {
 
 			apply(store, forward);
 			expect(
-				store.getState().caseTypes?.[0]?.properties.map(({ name }) => name),
+				store.getState().doc.caseTypes?.[0]?.properties.map(({ name }) => name),
 			).toEqual(replacedOrder);
-			const replaced = persistedSnapshot(store.getState());
+			const replaced = persistedSnapshot(store.getState().doc);
 			expect(store.getState().takeCommandBatches()).toEqual([forward]);
 
-			store.getState().undo();
-			expect(persistedSnapshot(store.getState())).toEqual(initial);
+			takeHistoryStep(store, "undo");
+			expect(persistedSnapshot(store.getState().doc)).toEqual(initial);
 			const [inverse] = store.getState().takeCommandBatches();
 			expect(inverse).not.toContainEqual(
 				expect.objectContaining({ kind: "renameCaseProperties" }),
 			);
 
-			store.getState().redo();
-			expect(persistedSnapshot(store.getState())).toEqual(replaced);
+			takeHistoryStep(store, "redo");
+			expect(persistedSnapshot(store.getState().doc)).toEqual(replaced);
 			expect(store.getState().takeCommandBatches()).toEqual([forward]);
 		},
 	);
@@ -792,8 +779,8 @@ describe("createBlueprintDocStore", () => {
 		store.getState().endAgentWrite();
 		apply(store, [{ kind: "setAppName", name: "After Agent" }]);
 		// Undo takes back the author's edit, not the run's.
-		store.getState().undo();
-		expect(store.getState().appName).toBe("During Agent");
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.appName).toBe("During Agent");
 		expect(store.getState().canUndo).toBe(false);
 	});
 
@@ -809,10 +796,10 @@ describe("createBlueprintDocStore", () => {
 		store.getState().startTracking();
 		apply(store, [{ kind: "setAppName", name: "D" }]);
 		// Both post-release edits are their own step; the pre-release one is not.
-		store.getState().undo();
-		expect(store.getState().appName).toBe("C");
-		store.getState().undo();
-		expect(store.getState().appName).toBe("B");
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.appName).toBe("C");
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.appName).toBe("B");
 		expect(store.getState().canUndo).toBe(false);
 	});
 
@@ -835,8 +822,8 @@ describe("createBlueprintDocStore", () => {
 		// A subsequent human edit IS recorded — undo works, no page reload needed.
 		apply(store, [{ kind: "setAppName", name: "HumanEdit" }]);
 		expect(store.getState().canUndo).toBe(true);
-		store.getState().undo();
-		expect(store.getState().appName).toBe("Generated");
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.appName).toBe("Generated");
 	});
 
 	it("startTracking() DURING an open bracket defers the birth-pause release to the bracket close", () => {
@@ -852,8 +839,8 @@ describe("createBlueprintDocStore", () => {
 		store.getState().endAgentWrite(); // bracket closes → deferred release fires
 		apply(store, [{ kind: "setAppName", name: "After" }]);
 		expect(store.getState().canUndo).toBe(true);
-		store.getState().undo();
-		expect(store.getState().appName).toBe("InBracket");
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.appName).toBe("InBracket");
 	});
 });
 
@@ -879,8 +866,8 @@ describe("nested suppression ownership", () => {
 		store.getState().endAgentWrite();
 		apply(store, [{ kind: "setAppName", name: "Author" }]);
 		expect(store.getState().canUndo).toBe(true);
-		store.getState().undo();
-		expect(store.getState().appName).toBe("Base");
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.appName).toBe("Base");
 	});
 });
 
@@ -917,7 +904,7 @@ describe("undo of a conversion to a hidden value", () => {
 		const store = createBlueprintDocStore();
 		store.getState().load(toPersistableDoc(doc));
 		store.getState().startTracking();
-		const before = persistedSnapshot(store.getState());
+		const before = persistedSnapshot(store.getState().doc);
 		apply(store, [
 			{
 				kind: "convertField",
@@ -925,11 +912,11 @@ describe("undo of a conversion to a hidden value", () => {
 				toKind: "hidden",
 			},
 		]);
-		expect(store.getState().fields[testUuid("undo-hidden-name")]?.kind).toBe(
-			"hidden",
-		);
-		store.getState().undo();
-		expect(persistedSnapshot(store.getState())).toEqual(before);
+		expect(
+			store.getState().doc.fields[testUuid("undo-hidden-name")]?.kind,
+		).toBe("hidden");
+		takeHistoryStep(store, "undo");
+		expect(persistedSnapshot(store.getState().doc)).toEqual(before);
 	});
 
 	it("restores a split date-and-time question exactly", () => {
@@ -938,22 +925,22 @@ describe("undo of a conversion to a hidden value", () => {
 		const store = createBlueprintDocStore();
 		store.getState().load(toPersistableDoc(doc));
 		store.getState().startTracking();
-		const before = persistedSnapshot(store.getState());
-		const plan = planDatetimeSplits(store.getState());
+		const before = persistedSnapshot(store.getState().doc);
+		const plan = planDatetimeSplits(store.getState().doc);
 		if (!plan.ok) throw new Error(plan.message);
 		apply(store, plan.mutations);
-		expect(persistedSnapshot(store.getState())).not.toEqual(before);
-		store.getState().undo();
-		expect(persistedSnapshot(store.getState())).toEqual(before);
+		expect(persistedSnapshot(store.getState().doc)).not.toEqual(before);
+		takeHistoryStep(store, "undo");
+		expect(persistedSnapshot(store.getState().doc)).toEqual(before);
 	});
 });
 
 describe("history steps over held placements", () => {
 	it("keeps the undo's restore of the recorded hold, and the redo replays the recorded step", () => {
 		const store = heldStore();
-		const published = ownHold(store.getState());
-		commitWithMoves(store, [setRemark(store.getState(), COMPUTED_REMARK)]);
-		const moved = toPersistableDoc(store.getState());
+		const published = ownHold(store.getState().doc);
+		commitWithMoves(store, [setRemark(store.getState().doc, COMPUTED_REMARK)]);
+		const moved = toPersistableDoc(store.getState().doc);
 		const forward = store.getState().peekCommandBatches().at(-1);
 
 		const step = store.getState().historyStepBatch("undo");
@@ -961,34 +948,65 @@ describe("history steps over held placements", () => {
 		expect(holdEntries(step?.batch ?? [])).toEqual([
 			expect.objectContaining({ placement: published }),
 		]);
-		if (step === undefined) return;
-		expect(store.getState().applyHistoryStep("undo", step.batch)).toEqual({
+		expect(takeHistoryStep(store, "undo")).toEqual({
+			kind: "applied",
 			restoredHold: true,
 			droppedHoldChange: false,
 		});
-		expect(ownHold(store.getState())).toEqual(published);
+		expect(ownHold(store.getState().doc)).toEqual(published);
 		// The step applied the recorded batch, so the redo is the recorded
 		// forward.
-		expect(store.getState().redoBatch()).toEqual(forward);
+		expect(store.getState().historyStepBatch("redo")?.batch).toEqual(forward);
 
-		const redo = store.getState().historyStepBatch("redo");
-		if (redo === undefined) throw new Error("The undo is redoable.");
-		store.getState().applyHistoryStep("redo", redo.batch);
-		expect(toPersistableDoc(store.getState())).toEqual(moved);
+		// The redo moves the held identity again, so it waits for the
+		// identity-move dialog and commits when the person makes it.
+		let pending: PendingIdentityMove | null = null;
+		const identityMoves = {
+			read: () => pending,
+			set: (next: PendingIdentityMove) => {
+				pending = next;
+			},
+			clear: () => {
+				pending = null;
+			},
+		};
+		const lookupCommitState: LookupCommitState = {
+			kind: "unmanaged",
+			lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+		};
+		expect(
+			runHistoryStep(store.getState(), "redo", {
+				canEdit: true,
+				lookupCommitState,
+				identityMoves,
+			}).kind,
+		).toBe("deferred");
+		const stated = identityMoves.read();
+		if (stated === null) throw new Error("The redo waits for the dialog.");
+		expect(
+			createBlueprintMutations(store, {
+				canEdit: true,
+				authoringLanguage: null,
+				lookupCommitState,
+				identityMoves,
+			}).inline.commitStated(stated.batch, stated.origin),
+		).toEqual({ ok: true });
+		expect(toPersistableDoc(store.getState().doc)).toEqual(moved);
 	});
 
 	it("drops a hold change a later publish replaced, keeps the content, and records the inverse of what it applied", () => {
 		const store = heldStore();
-		commitWithMoves(store, [setRemark(store.getState(), COMPUTED_REMARK)]);
-		const moved = toPersistableDoc(store.getState());
-		const movedHold = ownHold(store.getState());
+		commitWithMoves(store, [setRemark(store.getState().doc, COMPUTED_REMARK)]);
+		const moved = toPersistableDoc(store.getState().doc);
+		const movedHold = ownHold(store.getState().doc);
 		recordCurrentHolds(store);
 
 		const step = store.getState().historyStepBatch("undo");
 		if (step === undefined) throw new Error("The move is undoable.");
 		expect(step.droppedHoldChange).toBe(true);
 		expect(holdEntries(step.batch)).toEqual([]);
-		expect(store.getState().applyHistoryStep("undo", step.batch)).toEqual({
+		expect(takeHistoryStep(store, "undo")).toEqual({
+			kind: "applied",
 			restoredHold: false,
 			droppedHoldChange: true,
 		});
@@ -996,46 +1014,32 @@ describe("history steps over held placements", () => {
 		expect(
 			store
 				.getState()
-				.forms[FOLLOWUP].caseOperations?.find((op) => op.action === "own")
+				.doc.forms[FOLLOWUP].caseOperations?.find((op) => op.action === "own")
 				?.writes?.find((write) => write.property === "remark")?.value,
 		).toEqual(read("remark"));
-		expect(ownHold(store.getState())).toEqual(movedHold);
+		expect(ownHold(store.getState().doc)).toEqual(movedHold);
 
 		// The redo replays exactly what the undo took back: the content alone.
 		const redo = store.getState().historyStepBatch("redo");
 		if (redo === undefined) throw new Error("The undo is redoable.");
 		expect(holdEntries(redo.batch)).toEqual([]);
 		expect(redo.droppedHoldChange).toBe(false);
-		store.getState().applyHistoryStep("redo", redo.batch);
-		expect(toPersistableDoc(store.getState())).toEqual(moved);
+		takeHistoryStep(store, "redo");
+		expect(toPersistableDoc(store.getState().doc)).toEqual(moved);
 		// And its undo is the batch the first undo applied.
-		expect(store.getState().undoBatch()).toEqual(step.batch);
+		expect(store.getState().historyStepBatch("undo")?.batch).toEqual(
+			step.batch,
+		);
 	});
 
 	it("applies nothing when that history is empty", () => {
 		const store = heldStore();
 		expect(store.getState().historyStepBatch("undo")).toBeUndefined();
 		expect(
-			store.getState().applyHistoryStep("redo", admitMutationBatch([])),
-		).toBeUndefined();
-	});
-
-	it("keeps the recorded holds out of the document a reseed overlays", () => {
-		const store = heldStore();
-		const recorded = store.getState().recordedHolds;
-		expect(recorded.size).toBeGreaterThan(0);
-		store.getState().beginRemoteApply();
-		try {
 			store
 				.getState()
-				.commitDoc(toPersistableDoc(store.getState()) as BlueprintDoc);
-		} finally {
-			store.getState().endRemoteApply();
-		}
-		expect(store.getState().recordedHolds).toBe(recorded);
-		expect(Object.keys(toPersistableDoc(store.getState()))).not.toContain(
-			"recordedHolds",
-		);
+				.applyHistoryStep("redo", admitMutationBatch([]), store.getState().doc),
+		).toBeUndefined();
 	});
 });
 
@@ -1046,7 +1050,7 @@ describe("the recorded holds a folded publish advances", () => {
 		const ownKey = placementTargetKey({
 			target: "case-operation",
 			formUuid: FOLLOWUP,
-			operationUuid: ownOf(store.getState()),
+			operationUuid: ownOf(store.getState().doc),
 		});
 		const closeKey = placementTargetKey({
 			target: "own-close",
@@ -1057,7 +1061,7 @@ describe("the recorded holds a folded publish advances", () => {
 		const moved: PlacementHoldEntry = {
 			target: "case-operation",
 			formUuid: FOLLOWUP,
-			operationUuid: ownOf(store.getState()),
+			operationUuid: ownOf(store.getState().doc),
 			placement: {
 				kind: "save-to-case",
 				path: ["nova_operations", "nova_own"],
@@ -1087,9 +1091,9 @@ describe("the recorded holds a folded publish advances", () => {
 describe("the queued commands a placement conflict hands back", () => {
 	it("are the queue's mutations in the order they were made, and stay queued", () => {
 		const store = heldStore();
-		const first = setRemark(store.getState(), read("age"));
+		const first = setRemark(store.getState().doc, read("age"));
 		apply(store, [first]);
-		const second = setRemark(store.getState(), read("status"));
+		const second = setRemark(store.getState().doc, read("status"));
 		apply(store, [second]);
 		const queued = store.getState().peekCommandBatches();
 		expect(queued).toHaveLength(2);

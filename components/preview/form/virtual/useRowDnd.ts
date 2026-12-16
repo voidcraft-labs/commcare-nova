@@ -245,7 +245,7 @@ export function useRowDnd(options: UseRowDndOptions): UseRowDndReturn {
 					// this row's landings must be one the gate accepts for
 					// the dragged field (`landingAllowed`, shared with
 					// `useDragIntent`, which re-asks on the resolved edge).
-					const doc = docStore?.getState();
+					const doc = docStore?.getState().doc;
 					if (!doc) return true;
 					const dragUuid = source.data.uuid;
 					const landings = landingContainerUuids ?? [cycleTargetContainerUuid];
@@ -258,7 +258,7 @@ export function useRowDnd(options: UseRowDndOptions): UseRowDndReturn {
 					setIsDragOver(true);
 					if (isDraggableFieldData(source.data)) {
 						setDragOverKind(
-							docStore?.getState().fields[asUuid(source.data.uuid)]?.kind ??
+							docStore?.getState().doc.fields[asUuid(source.data.uuid)]?.kind ??
 								null,
 						);
 					}

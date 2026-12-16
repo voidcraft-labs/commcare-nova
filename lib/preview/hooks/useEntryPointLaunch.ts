@@ -87,7 +87,7 @@ export function useEntryPointLaunch() {
 				};
 			if (!ownsList())
 				return { kind: "refused", message: "This list is no longer open." };
-			const capturedDoc = doc.getState();
+			const capturedDoc = doc.getState().doc;
 			const expectedSeq = reconciler.getSnapshot().baseSeq;
 			const result = await launchEntryPointAction({
 				appId: before.appId,
@@ -110,7 +110,7 @@ export function useEntryPointLaunch() {
 				current.scopeEpoch !== before.scopeEpoch ||
 				current.accessPhase !== "authorized" ||
 				current.previewPersonaUuid !== before.previewPersonaUuid ||
-				doc.getState() !== capturedDoc ||
+				doc.getState().doc !== capturedDoc ||
 				reconciler.getSnapshot().baseSeq !== expectedSeq
 			)
 				return {
@@ -243,7 +243,8 @@ export function useEntryPointLaunchLifecycle() {
 	const navigate = useNavigate();
 	useEffect(
 		() =>
-			doc.subscribe(() => {
+			doc.subscribe((state, previous) => {
+				if (state.doc === previous.doc) return;
 				const active = session.getState().previewEntryPointLaunch;
 				if (!active) return;
 				if (active.listIconReturn) {
@@ -281,7 +282,7 @@ export function useEntryPointLaunchLifecycle() {
 
 /** Read model for the local launch picker; components never subscribe to raw document state. */
 export function useEntryPointPreviewSetup(uuid: Uuid) {
-	const doc = useBlueprintDoc((s) => s);
+	const doc = useBlueprintDoc((document) => document);
 	return useMemo(() => {
 		const item = entryPointInventory(doc).find(
 			(item) => item.entryPoint.uuid === uuid,

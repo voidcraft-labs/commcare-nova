@@ -837,7 +837,7 @@ function AddLanguageDialog({
 			setError("Choose a language to copy text from");
 			return;
 		}
-		const held = heldLanguageWireCodes(docApi.getState());
+		const held = heldLanguageWireCodes(docApi.getState().doc);
 		if (
 			selection.identity.kind === "project" &&
 			held.has(selection.identity.language)

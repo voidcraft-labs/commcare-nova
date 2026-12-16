@@ -992,7 +992,7 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 	 * reaches and the author's choice; never stored. Without a document an
 	 * app reads as running on both. */
 	const previewRunsOnAndroid = (choice: Platform | undefined): boolean => {
-		const doc = docStoreRef?.getState();
+		const doc = docStoreRef?.getState().doc;
 		if (doc === undefined) return choice === "android";
 		return (
 			effectivePreviewPlatform(declaredPlatforms(doc), choice) === "android"
@@ -1124,7 +1124,7 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 						runCompletedAt: undefined,
 						runStartedWithData:
 							opts?.startedWithData ??
-							(docState ? docHasData(docState) : false),
+							(docState ? docHasData(docState.doc) : false),
 					});
 				},
 

@@ -23,6 +23,7 @@ import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
 import { proseText } from "@/lib/domain";
 import { assertAdmittedDoc } from "./admittedDoc";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 const MOD = testUuid("selector-module");
 const FORM = testUuid("selector-form");
@@ -75,7 +76,7 @@ function setup() {
 	);
 	function commit(mutations: Mutation[]): void {
 		const verdict = mutationCommitVerdict(
-			store.getState(),
+			store.getState().doc,
 			mutations,
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
@@ -103,19 +104,19 @@ describe("named document subscriptions", () => {
 			undo: true,
 			redo: false,
 		});
-		act(() => store.getState().undo());
+		act(() => takeHistoryStep(store, "undo"));
 		expect(result.current).toEqual({
 			name: "Interview",
 			undo: false,
 			redo: true,
 		});
-		act(() => store.getState().redo());
+		act(() => takeHistoryStep(store, "redo"));
 		expect(result.current).toEqual({
 			name: "Follow up",
 			undo: true,
 			redo: false,
 		});
-		act(() => store.getState().undo());
+		act(() => takeHistoryStep(store, "undo"));
 		act(() => commit([{ kind: "setAppName", name: "New branch" }]));
 		expect(result.current).toEqual({
 			name: "New branch",

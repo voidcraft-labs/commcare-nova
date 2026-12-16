@@ -184,7 +184,7 @@ export function useCaseWriteChoiceVerdicts(
 				)?.[1];
 				const liveLookupState = lookupCommitStateRef.current;
 				const snapshotStillCurrent =
-					docApi.getState() === capturedDoc &&
+					docApi.getState().doc === capturedDoc &&
 					liveLookupState.kind !== "loading" &&
 					liveLookupState.kind !== "error" &&
 					liveLookupState.lookupContext === capturedLookupContext;

@@ -147,7 +147,7 @@ export function FormEntryScreen({
 	const session = useBuilderSessionApi();
 	const device = usePreviewDevice();
 	const access = useAccessPhase();
-	const documentState = useBlueprintDocApi().getState();
+	const documentState = useBlueprintDocApi().getState().doc;
 	const target = usePreviewCaseTarget();
 	const continuation = usePreviewTaskContinuation();
 	const menus = usePreviewMenuCaseSelections();
@@ -1204,7 +1204,7 @@ function ConfiguredFormEntry({
 					// The command is still ahead of this choice. Search may have
 					// claimed the case, but it still has to be on the browse list.
 					const journal = session.getState().previewUnsyncedEntries;
-					const documentState = docApi.getState();
+					const documentState = docApi.getState().doc;
 					const checked = await readSharedMenuCase({
 						appId: app,
 						doc,
@@ -1218,7 +1218,7 @@ function ConfiguredFormEntry({
 					});
 					if (
 						!isCurrent() ||
-						docApi.getState() !== documentState ||
+						docApi.getState().doc !== documentState ||
 						session.getState().accessPhase !== "authorized" ||
 						session.getState().previewUnsyncedEntries !== journal
 					)

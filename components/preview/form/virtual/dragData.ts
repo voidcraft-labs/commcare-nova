@@ -158,7 +158,7 @@ export function readDropTargetData(
  *
  * Pure traversal with a visited set: safe against cyclic `fieldOrder`
  * (which shouldn't happen but can during a mutation-replay race). Works
- * on the plain-object snapshot the doc store hands out via `getState()`.
+ * on the document the doc store holds (`getState().doc`).
  */
 export function isUuidInSubtree(
 	fieldOrder: Record<string, readonly string[]>,

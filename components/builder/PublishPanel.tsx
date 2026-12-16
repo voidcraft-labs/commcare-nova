@@ -323,7 +323,7 @@ export const PublishPanel = memo(function PublishPanel() {
 	 * than fabricate an empty doc that would push a zero-module app.
 	 */
 	const getAppId = useCallback((): string => {
-		const s = docStore?.getState();
+		const s = docStore?.getState().doc;
 		if (!s?.appId) {
 			throw new Error(
 				"PublishPanel.getAppId called before the app was persisted",
@@ -338,7 +338,7 @@ export const PublishPanel = memo(function PublishPanel() {
 			readonly server: CommCareServer;
 			readonly domain: string;
 		}): Promise<PublishDownloadOutcome> => {
-			const s = docStore?.getState();
+			const s = docStore?.getState().doc;
 			if (!s || s.moduleOrder.length === 0 || !s.appId) return { ok: false };
 			// The compile endpoint returns the `.ccz` bytes inline: one request, no
 			// separate download round-trip. The archive is made for the project
@@ -362,7 +362,7 @@ export const PublishPanel = memo(function PublishPanel() {
 			domain?: string,
 			privateData?: boolean,
 		): Promise<PublishDownloadOutcome> => {
-			const s = docStore?.getState();
+			const s = docStore?.getState().doc;
 			if (!s || s.moduleOrder.length === 0 || !s.appId) return { ok: false };
 			return runDownload({
 				appId: s.appId,
@@ -386,7 +386,7 @@ export const PublishPanel = memo(function PublishPanel() {
 			signal: AbortSignal,
 		): Promise<PublishProjectSpaceCompatibilityOutcome> => {
 			const start = session.getState();
-			const appId = docStore?.getState().appId;
+			const appId = docStore?.getState().doc.appId;
 			if (start.accessPhase !== "authorized" || !appId) {
 				return {
 					ok: false,

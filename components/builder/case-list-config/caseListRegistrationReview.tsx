@@ -223,7 +223,7 @@ export function useCaseListRegistration(moduleUuid: Uuid | undefined) {
 			if (moduleUuid === undefined) return;
 			originRef.current = origin ?? null;
 			setRefusal(undefined);
-			const doc = docApi.getState();
+			const doc = docApi.getState().doc;
 			const planned = planCaseListRegistrationChoice(doc, moduleUuid, choice);
 			if (planned === null) return;
 			const armBlocked = offerArmBlocked(doc, moduleUuid, choice);
@@ -252,7 +252,7 @@ export function useCaseListRegistration(moduleUuid: Uuid | undefined) {
 			moduleUuid === undefined
 		)
 			return;
-		const doc = docApi.getState();
+		const doc = docApi.getState().doc;
 		const planned = planCaseListRegistrationChoice(
 			doc,
 			moduleUuid,

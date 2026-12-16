@@ -63,7 +63,10 @@ const UNSTATED_MOVE_MESSAGE =
 
 /** Execute history under the same admission and current-document verdict as
  * other edits. The browser supplies flushSync so restored nodes exist before
- * its scroll and highlight effects; ordinary state consumers commit directly. */
+ * its scroll and highlight effects; ordinary state consumers commit directly.
+ *
+ * The step publishes the candidate the verdict checked (`verdict.nextDoc`), so
+ * the document after the step is the one the gate derived its answers for. */
 export function runHistoryStep(
 	state: BlueprintDocState,
 	action: HistoryAction,
@@ -84,14 +87,14 @@ export function runHistoryStep(
 	if (!admission.ok)
 		return { kind: "refused", message: admission.messages.join(" ") };
 	const lookupContext = access.lookupCommitState.lookupContext;
-	const plan = withIdentityMoves(state, step.batch, {
+	const plan = withIdentityMoves(state.doc, step.batch, {
 		recorded: state.recordedHolds,
 	});
 	const verdict =
 		plan.prepared === undefined
-			? mutationCommitVerdict(state, plan.batch, lookupContext)
+			? mutationCommitVerdict(state.doc, plan.batch, lookupContext)
 			: preparedCommitVerdictWithPrevalidation(
-					state,
+					state.doc,
 					plan.prepared,
 					lookupContext,
 				);
@@ -112,7 +115,11 @@ export function runHistoryStep(
 	}
 	let outcome: ReturnType<BlueprintDocState["applyHistoryStep"]>;
 	commit(() => {
-		outcome = state.applyHistoryStep(action, verdict.mutations);
+		outcome = state.applyHistoryStep(
+			action,
+			verdict.mutations,
+			verdict.nextDoc,
+		);
 	});
 	return {
 		kind: "applied",

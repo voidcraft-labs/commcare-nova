@@ -9,8 +9,7 @@
 // shapes (`CaseRow` / `CaseRowWithCalculated` / `JsonValue` /
 // `CalculatedValue` / `BlueprintDoc`) without touching `CaseStore`
 // or any Postgres surface, so `"use client"` components that render
-// a row's display value or project a doc-store snapshot down to the
-// `BlueprintDoc` data shape can value-import from here
+// a row's display value or digest the document can value-import from here
 // without dragging `lib/case-store/index.ts` (which transitively
 // pulls in the Cloud SQL connector + `google-auth-library`) into
 // their bundle.
@@ -48,9 +47,8 @@ import {
 	restoredCaseValue,
 } from "@/lib/case-store/restoredCaseValue";
 import { RESERVED_SCALAR_COLUMN_BY_PROPERTY } from "@/lib/case-store/sql/dataTypeTokens";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
-import { pickByKeys } from "@/lib/domain";
-import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import type {
@@ -62,60 +60,6 @@ import type {
 } from "./caseDataBindingTypes";
 import { deviceCaseDate } from "./deviceCaseDate";
 
-/**
- * The keys `blueprintDocSchema` declares — the persisted shape Server
- * Actions accept. Computed once at module load by reading
- * `blueprintDocSchema.shape` so `pickBlueprintDoc` (called from React
- * render paths on every state change) doesn't re-walk the schema each
- * call.
- *
- * Single source of truth: the Zod schema. Add a property to
- * `blueprintDocSchema` and it surfaces in this set automatically.
- */
-const BLUEPRINT_DOC_KEYS: ReadonlySet<string> = new Set(
-	Object.keys(blueprintDocSchema.shape),
-);
-
-/**
- * Project a `BlueprintDoc` (or superset like the doc store's
- * `BlueprintDocState`) down to the data shape Server
- * Actions accept — every schema field plus `fieldParent`, nothing
- * else. The doc store carries action methods (`applyMany`,
- * `beginAgentWrite`, `endAgentWrite`, `load`) alongside data fields;
- * passing raw state into a Server Action would throw at React's RSC
- * serializer.
- *
- * Filters the source by the keys the schema declares, then re-attaches
- * `fieldParent` from the input — `fieldParent` is the in-memory reverse
- * index, rebuilt from `fieldOrder` on load and never persisted, so the
- * schema doesn't declare it. The explicit per-key filter is what makes
- * this projection (rather than a tolerant strip-via-parse): every
- * unknown key is dropped at the boundary, every known key is preserved
- * verbatim, and the doc-store invariants guarantee the remaining values
- * are already valid for the schema.
- *
- * This preserves nested identity for React subscriptions. The identity-keyed
- * records still have null prototypes: call `toRscSerializableDoc` at the actual
- * Server Action dispatch to copy them into Flight-compatible plain objects.
- */
-export function pickBlueprintDoc<T extends BlueprintDoc>(
-	state: T,
-): BlueprintDoc {
-	// `state` may carry doc-store-only extras (action methods, the
-	// action methods) on top of the persisted shape. The
-	// generic narrows to `T extends BlueprintDoc`, so `pickByKeys`
-	// returns `Partial<T>` — every persisted slot is preserved by
-	// value but typed as optional after the projection. We re-assert
-	// the persisted-slot shape on the spread, then re-attach the
-	// in-memory `fieldParent` reverse index (rebuilt from `fieldOrder`
-	// on load, not part of the persisted schema).
-	const picked = pickByKeys(state, BLUEPRINT_DOC_KEYS);
-	return {
-		...(picked as Omit<BlueprintDoc, "fieldParent">),
-		fieldParent: state.fieldParent,
-	};
-}
-
 /** Browser-side identity of the exact persistable blueprint a submission was
  * evaluated against. The server hashes its committed document with the same
  * canonical JSON bytes before it derives operations, so a save or collaborator
@@ -123,7 +67,7 @@ export function pickBlueprintDoc<T extends BlueprintDoc>(
 export async function blueprintRevisionDigest(
 	doc: BlueprintDoc,
 ): Promise<string> {
-	const { fieldParent: _fieldParent, ...persistable } = pickBlueprintDoc(doc);
+	const persistable = toPersistableDoc(doc);
 	const subtle = globalThis.crypto?.subtle;
 	if (subtle === undefined) {
 		throw new Error(

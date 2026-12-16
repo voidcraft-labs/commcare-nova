@@ -120,12 +120,12 @@ export function FormEntrySection({
 			candidate.uuid !== formUuid && candidate.uuid === slot?.formUuid,
 	);
 	const hostKeepsMenuForms =
-		menuFormUuidsOf(docApi.getState(), moduleUuid).length > 0;
+		menuFormUuidsOf(docApi.getState().doc, moduleUuid).length > 0;
 
 	const setLabel = (value: string) =>
 		inline.commitMany(
 			caseListRegistrationMutations(
-				docApi.getState(),
+				docApi.getState().doc,
 				moduleUuid,
 				formUuid,
 				value.trim().length > 0 ? { label: value.trim() } : {},
@@ -134,7 +134,7 @@ export function FormEntrySection({
 	const carryAnswers = () => {
 		setCarryRefusal(undefined);
 		const mutations = carrySearchAnswersMutations(
-			docApi.getState(),
+			docApi.getState().doc,
 			moduleUuid,
 			formUuid,
 		);

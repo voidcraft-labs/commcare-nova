@@ -45,6 +45,7 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { inlineSearchReads } from "@/proof/targeted/documents/inlineSearchReads";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 const NEW_COLUMN = "6d0f7c1e-4a8b-4c2d-9e3f-5a6b7c8d9e0f" as Uuid;
 
@@ -339,7 +340,7 @@ describe("the stored shape of a column over the Search answers follows its menu 
 		const store = createBlueprintDocStore();
 		store.getState().load(toPersistableDoc(doc));
 		store.getState().startTracking();
-		const current = () => store.getState() as unknown as BlueprintDoc;
+		const current = () => store.getState().doc;
 		const verdict = commit(current(), [
 			{ kind: "updateColumn", moduleUuid, uuid: column.uuid, sortPatch: SORT },
 		]);
@@ -347,9 +348,9 @@ describe("the stored shape of a column over the Search answers follows its menu 
 		store.getState().applyMany(verdict.mutations);
 		const sorted = { ...ordinaryOf(column), sort: SORT };
 		expect(columnIn(current(), column.uuid)).toEqual(sorted);
-		store.getState().undo();
+		takeHistoryStep(store, "undo");
 		expect(columnIn(current(), column.uuid)).toEqual(column);
-		store.getState().redo();
+		takeHistoryStep(store, "redo");
 		expect(columnIn(current(), column.uuid)).toEqual(sorted);
 	});
 

@@ -58,8 +58,10 @@ describe("Back and Forward onto a form chosen from a list's form menu", () => {
 		session.getState().setPreviewing(true);
 		const doc = {
 			getState: () => ({
-				modules: { [PATIENTS]: {} },
-				forms: { [CHECK]: {} },
+				doc: {
+					modules: { [PATIENTS]: {} },
+					forms: { [CHECK]: {} },
+				},
 			}),
 		};
 		/* What the render the framework's listener starts shows of the entry,

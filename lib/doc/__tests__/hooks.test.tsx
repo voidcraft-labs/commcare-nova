@@ -113,9 +113,9 @@ function setup() {
 	};
 	assertAdmittedDoc(doc);
 	store.getState().load(doc);
-	const moduleUuid = store.getState().moduleOrder[0];
-	const formUuid = store.getState().formOrder[moduleUuid][0];
-	const fieldUuid = store.getState().fieldOrder[formUuid][0];
+	const moduleUuid = store.getState().doc.moduleOrder[0];
+	const formUuid = store.getState().doc.formOrder[moduleUuid][0];
+	const fieldUuid = store.getState().doc.fieldOrder[formUuid][0];
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<BlueprintDocContext value={store}>{children}</BlueprintDocContext>
 	);
@@ -132,7 +132,7 @@ function applyAdmitted(
 	mutations: Mutation[],
 ): void {
 	const verdict = mutationCommitVerdict(
-		store.getState(),
+		store.getState().doc,
 		mutations,
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);

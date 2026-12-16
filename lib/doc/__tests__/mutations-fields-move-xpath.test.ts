@@ -20,6 +20,7 @@ import {
 	proseText,
 } from "@/lib/domain";
 import { assertAdmittedDoc } from "./admittedDoc";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 const Q = (key: string) => testUuid(`move-reference-${key}`);
 function fixture(): BlueprintDoc {
@@ -147,7 +148,7 @@ describe("field moves project stable references", () => {
 			mutationCommitVerdict(before, [mutation], LOOKUP_CONTEXT_UNAVAILABLE).ok,
 		).toBe(true);
 		store.getState().applyMany([mutation]);
-		const moved = store.getState();
+		const moved = store.getState().doc;
 		assertAdmittedDoc({
 			...toPersistableDoc(moved),
 			fieldParent: moved.fieldParent,
@@ -160,12 +161,12 @@ describe("field moves project stable references", () => {
 		);
 		expect(moved.fields[Q("watch")]).toEqual(originalExpression);
 		expect(moved.fields[Q("label")]).toEqual(originalLabel);
-		store.getState().undo();
-		expect(calculateText(store.getState())).toBe(
+		takeHistoryStep(store, "undo");
+		expect(calculateText(store.getState().doc)).toBe(
 			"#form/group/child = '1' and /data/group/child != ''",
 		);
-		store.getState().redo();
-		expect(store.getState().fieldParent[Q("group")]).toBe(Q("outer"));
+		takeHistoryStep(store, "redo");
+		expect(store.getState().doc.fieldParent[Q("group")]).toBe(Q("outer"));
 	});
 	it.each(["other-form", "other-group", "group", "inner", "child"] as const)(
 		"refuses move into %s and unguarded replay preserves topology",

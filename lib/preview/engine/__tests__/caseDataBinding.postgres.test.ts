@@ -72,7 +72,6 @@ import {
 	caseRowToFormPreload,
 	mapPopulateSampleCasesError,
 	mapSubmitFormError,
-	pickBlueprintDoc,
 } from "../caseDataBindingClient";
 import {
 	buildCaseOperationProgramFromDoc,
@@ -3482,7 +3481,7 @@ describe("applySubmission — registration", () => {
 		if (identity === null) throw new Error("expected preview identity");
 		const built = buildCaseOperationProgramFromDoc({
 			device: webAppsDevice(),
-			blueprint: pickBlueprintDoc(blueprint),
+			blueprint,
 			mutation,
 			projection,
 			identity,

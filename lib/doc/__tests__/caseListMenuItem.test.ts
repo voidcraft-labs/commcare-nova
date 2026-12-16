@@ -184,8 +184,8 @@ describe("the planners keep an authored entry", () => {
 		});
 		const outcome = commands.removeForm(SURVEY);
 		expect(outcome).toMatchObject({ ok: true });
-		expect(store.getState().formOrder[SURVEYS]).toEqual([]);
-		expect(store.getState().modules[SURVEYS]?.caseListMenuItem).toEqual({});
+		expect(store.getState().doc.formOrder[SURVEYS]).toEqual([]);
+		expect(store.getState().doc.modules[SURVEYS]?.caseListMenuItem).toEqual({});
 	});
 
 	it("takes the entry off with the case type", () => {

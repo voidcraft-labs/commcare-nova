@@ -31,7 +31,7 @@ function fixture() {
 function referenceDoc(doc: BlueprintDoc) {
 	const store = createBlueprintDocStore();
 	store.getState().load(doc);
-	return store.getState();
+	return store.getState().doc;
 }
 
 describe("Builder reference-context invalidation", () => {

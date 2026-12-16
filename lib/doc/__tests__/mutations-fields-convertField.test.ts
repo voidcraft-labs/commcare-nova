@@ -21,6 +21,7 @@ import {
 } from "@/lib/domain";
 import { literal, matchAll, now, term } from "@/lib/domain/expression/builders";
 import { assertAdmittedDoc } from "./admittedDoc";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 const Q = testUuid("conversion-subject");
 const CHILD = testUuid("conversion-child");
@@ -546,9 +547,9 @@ describe("a group's one-screen layout across a conversion", () => {
 					{ kind: "convertField", uuid: Q, toKind: "group" },
 				]),
 			);
-		expect(store.getState().fields[Q]).toMatchObject({ fieldList: true });
-		store.getState().undo();
-		expect(toPersistableDoc(store.getState()).fields).toEqual(
+		expect(store.getState().doc.fields[Q]).toMatchObject({ fieldList: true });
+		takeHistoryStep(store, "undo");
+		expect(toPersistableDoc(store.getState().doc).fields).toEqual(
 			toPersistableDoc(before).fields,
 		);
 	});
@@ -573,20 +574,9 @@ describe("a group's one-screen layout across a conversion", () => {
 						{ kind: "convertField", uuid: Q, toKind: "repeat" },
 					]),
 				);
-			expect(store.getState().fields[Q]).not.toHaveProperty("fieldList");
-			const inverse = store.getState().undoBatch();
-			if (inverse === undefined) throw new Error("Expected an undo step.");
-			const verdict = mutationCommitVerdict(
-				{
-					...toPersistableDoc(store.getState()),
-					fieldParent: store.getState().fieldParent,
-				} as BlueprintDoc,
-				inverse,
-				LOOKUP_CONTEXT_UNAVAILABLE,
-			);
-			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
-			store.getState().undo();
-			expect(toPersistableDoc(store.getState()).fields).toEqual(
+			expect(store.getState().doc.fields[Q]).not.toHaveProperty("fieldList");
+			takeHistoryStep(store, "undo");
+			expect(toPersistableDoc(store.getState().doc).fields).toEqual(
 				toPersistableDoc(before).fields,
 			);
 		},

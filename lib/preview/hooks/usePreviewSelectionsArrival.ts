@@ -50,8 +50,10 @@ function sessionSelections(state: {
 /** The menus and forms the document holds, which a returned record keeps. */
 interface PreviewSelectionsDocument {
 	getState(): {
-		readonly modules: Readonly<Record<string, unknown>>;
-		readonly forms: Readonly<Record<string, unknown>>;
+		readonly doc: {
+			readonly modules: Readonly<Record<string, unknown>>;
+			readonly forms: Readonly<Record<string, unknown>>;
+		};
 	};
 }
 
@@ -78,7 +80,7 @@ export function returnPreviewSelectionsOnArrival(
 	if (arrival.kind === "keep") return;
 	const recorded = previewSelectionsInDocument(
 		arrival.recorded,
-		doc.getState(),
+		doc.getState().doc,
 	);
 	if (arrival.kind === "restore") state.restorePreviewSelections(recorded);
 	else state.replayPreviewSelections(recorded);

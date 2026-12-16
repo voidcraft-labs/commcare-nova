@@ -69,7 +69,7 @@ export function useOrganizationRuleInputs(): OrganizationRuleInputs {
 
 /** Removal also checks the app-wide reference index, beyond owner-rule inputs. */
 export function useOrganizationLevelRemovalPlan(uuid: Uuid, occupied: boolean) {
-	const doc = useBlueprintDoc((state) => state);
+	const doc = useBlueprintDoc((doc) => doc);
 	return useMemo(
 		() =>
 			removeOrganizationLevelPlan(

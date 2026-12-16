@@ -72,7 +72,7 @@ it("edits the own case's name in its own slot, through a committed snapshot chan
 	};
 	const commit = (mutations: Mutation[]) => {
 		const verdict = mutationCommitVerdict(
-			store.getState(),
+			store.getState().doc,
 			mutations,
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
@@ -82,7 +82,7 @@ it("edits the own case's name in its own slot, through a committed snapshot chan
 	const ownName = () =>
 		store
 			.getState()
-			.forms[FORM]?.caseOperations?.find(
+			.doc.forms[FORM]?.caseOperations?.find(
 				(operation) => operation.action === "own",
 			)?.name;
 	try {
@@ -93,24 +93,26 @@ it("edits the own case's name in its own slot, through a committed snapshot chan
 			slot: "case_operation_name",
 		});
 		expect(current().text).toBe("#form/name");
-		expect(fieldCaseWriteViews(store.getState(), NAME)).toMatchObject([
+		expect(fieldCaseWriteViews(store.getState().doc, NAME)).toMatchObject([
 			{ slot: "name", property: "case_name" },
 		]);
-		const fieldCount = Object.keys(store.getState().fields).length;
+		const fieldCount = Object.keys(store.getState().doc.fields).length;
 
 		const value = term(literal("Calculated name"));
-		commit(formRecordNameMutations(store.getState(), FORM, value, prepared));
+		commit(
+			formRecordNameMutations(store.getState().doc, FORM, value, prepared),
+		);
 		expect(ownName()).toEqual(value);
 		expect(current().text).toBe("'Calculated name'");
-		expect(Object.keys(store.getState().fields)).toHaveLength(fieldCount);
-		expect(fieldCaseWriteViews(store.getState(), NAME)).toEqual([]);
+		expect(Object.keys(store.getState().doc.fields)).toHaveLength(fieldCount);
+		expect(fieldCaseWriteViews(store.getState().doc, NAME)).toEqual([]);
 		// Setting the name it already has is no change.
 		expect(
-			formRecordNameMutations(store.getState(), FORM, value, prepared),
+			formRecordNameMutations(store.getState().doc, FORM, value, prepared),
 		).toEqual([]);
 
 		const parsed = parseFormExpressionForSlot(
-			store.getState(),
+			store.getState().doc,
 			current().prepared.slot,
 			"concat(#form/name, ' next')",
 			"unavailable",
@@ -120,7 +122,12 @@ it("edits the own case's name in its own slot, through a committed snapshot chan
 			throw new Error("The replacement record name did not parse.");
 		const replacement = parsed.expression;
 		commit(
-			formRecordNameMutations(store.getState(), FORM, replacement, prepared),
+			formRecordNameMutations(
+				store.getState().doc,
+				FORM,
+				replacement,
+				prepared,
+			),
 		);
 		expect(current().text).toBe("concat(#form/name, ' next')");
 		expect(ownName()).toEqual(replacement);
@@ -133,7 +140,7 @@ it("edits the own case's name in its own slot, through a committed snapshot chan
 			},
 		};
 		expect(() =>
-			formRecordNameMutations(store.getState(), FORM, value, stale),
+			formRecordNameMutations(store.getState().doc, FORM, value, stale),
 		).toThrow("The record this form names changed while you were editing.");
 	} finally {
 		unmount();

@@ -63,10 +63,7 @@ import {
 import { requestedRecordTypes } from "@/lib/domain/modules";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { loadFilterPreviewAction } from "@/lib/preview/engine/caseDataBinding";
-import {
-	pickBlueprintDoc,
-	viewerTimeZone,
-} from "@/lib/preview/engine/caseDataBindingClient";
+import { viewerTimeZone } from "@/lib/preview/engine/caseDataBindingClient";
 import { useCaseDataRevision } from "@/lib/preview/hooks/caseDataInvalidation";
 import {
 	useAccessPhase,
@@ -681,7 +678,7 @@ function MatchCount({
 						: null,
 			},
 		}));
-		const blueprint = toRscSerializableDoc(pickBlueprintDoc(docApi.getState()));
+		const blueprint = toRscSerializableDoc(docApi.getState().doc);
 		loadFilterPreviewAction({
 			appId,
 			caseType: currentCaseType,
@@ -723,7 +720,7 @@ function MatchCount({
 		moduleUuid,
 		retryKey,
 		scopeEpoch,
-		docApi.getState,
+		docApi,
 	]);
 
 	useEffect(() => {

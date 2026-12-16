@@ -100,7 +100,7 @@ describe("useBlueprintMutations.moveColumnOnSurface", () => {
 			surface: "list",
 			after: null,
 		});
-		const config = after.modules[moduleUuid].caseListConfig;
+		const config = after.doc.modules[moduleUuid].caseListConfig;
 		expect(config?.listColumnOrder[0]).toBe(movedUuid);
 		// Details did not move with Results.
 		expect(config?.detailColumnOrder).toEqual(
@@ -187,7 +187,8 @@ describe("useBlueprintMutations.moveSearchInputToIndex", () => {
 			uuid: first.uuid,
 			after: second.uuid,
 		});
-		const inputs = after.modules[moduleUuid].caseListConfig?.searchInputs ?? [];
+		const inputs =
+			after.doc.modules[moduleUuid].caseListConfig?.searchInputs ?? [];
 		expect(inputs.map((input) => input.uuid)).toEqual([
 			second.uuid,
 			first.uuid,

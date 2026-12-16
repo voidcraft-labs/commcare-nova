@@ -113,7 +113,6 @@ import {
 	blueprintRevisionDigest,
 	caseDatabaseToFormPreloads,
 	caseRowsToFormPreloads,
-	pickBlueprintDoc,
 	viewerTimeZone,
 } from "@/lib/preview/engine/caseDataBindingClient";
 import type { SubmissionResult } from "@/lib/preview/engine/caseDataBindingTypes";
@@ -3512,11 +3511,9 @@ function ReadyFormScreen({
 				caseTypes: materializableCaseTypesFromDoc(doc),
 			};
 		};
-		let submittedDocState = docApi.getState();
+		let submittedDocState = docApi.getState().doc;
 		let submissionRevisionFinal = false;
-		let submitted = submittedSnapshot(
-			structuredClone(pickBlueprintDoc(submittedDocState)),
-		);
+		let submitted = submittedSnapshot(structuredClone(submittedDocState));
 		/* The committed document no longer holds the form (a collaborator
 		 * removed it while the app saved, and location recovery is moving the
 		 * screen), or the entry is gone: stale, never a fault, since a form the
@@ -3551,7 +3548,8 @@ function ReadyFormScreen({
 				latest.formType === submitted.formType &&
 				latest.destination === submitted.destination &&
 				latest.moduleCaseType === submitted.moduleCaseType &&
-				(!submissionRevisionFinal || docApi.getState() === submittedDocState) &&
+				(!submissionRevisionFinal ||
+					docApi.getState().doc === submittedDocState) &&
 				controller.entryKey === submitted.entryKey &&
 				controller.formUuid === submitted.formUuid &&
 				/* Leaving the screen while a read is in flight means the person
@@ -3634,15 +3632,15 @@ function ReadyFormScreen({
 				);
 				if (submission === undefined) return "stale";
 				const { mutation, documentState: finalDocState } = submission;
-				/* The controller returns the exact Zustand state its reconciled engine
+				/* The controller returns the exact document its reconciled engine
 				 * consumed while constructing this mutation. Do not recapture here: a
 				 * queued collaborator publication can run between promise resolution and
 				 * this continuation. Require that paired revision through the save barrier,
 				 * digest, and action dispatch. A retained FormScreen may be hidden while an
 				 * author edits elsewhere, so route identity alone cannot fence this
 				 * boundary. */
-				if (docApi.getState() !== finalDocState) return "stale";
-				const finalDoc = structuredClone(pickBlueprintDoc(finalDocState));
+				if (docApi.getState().doc !== finalDocState) return "stale";
+				const finalDoc = structuredClone(finalDocState);
 				const finalSubmitted = submittedSnapshot(finalDoc);
 				if (mutation.formUuid !== finalSubmitted.formUuid) return "stale";
 				if (
@@ -3659,13 +3657,13 @@ function ReadyFormScreen({
 					return "save-failed";
 				}
 				if (
-					docApi.getState() !== finalDocState ||
+					docApi.getState().doc !== finalDocState ||
 					!controller.isValidationCurrent(validation)
 				)
 					return "stale";
 				const finalBlueprintDigest = await blueprintRevisionDigest(finalDoc);
 				if (
-					docApi.getState() !== finalDocState ||
+					docApi.getState().doc !== finalDocState ||
 					!controller.isValidationCurrent(validation)
 				)
 					return "stale";

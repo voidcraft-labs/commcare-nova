@@ -76,9 +76,9 @@ function fixture(lookup = false) {
 		}),
 	);
 	store.getState().startTracking();
-	const mod = store.getState().moduleOrder[0];
-	const form = store.getState().formOrder[mod][0];
-	const [first, second] = store.getState().fieldOrder[form];
+	const mod = store.getState().doc.moduleOrder[0];
+	const form = store.getState().doc.formOrder[mod][0];
+	const [first, second] = store.getState().doc.fieldOrder[form];
 	return { store, first, second };
 }
 
@@ -126,7 +126,7 @@ describe("Builder history commands", () => {
 			expect(runHistoryStep(h.store.getState(), action, ready)).toEqual(
 				APPLIED,
 			);
-			expect(h.store.getState().fields[h.second].id).toBe(id);
+			expect(h.store.getState().doc.fields[h.second].id).toBe(id);
 			expect([h.store.getState().canUndo, h.store.getState().canRedo]).toEqual([
 				canUndo,
 				canRedo,
@@ -156,7 +156,7 @@ describe("Builder history commands", () => {
 				h.store.getState().takeCommandBatches();
 			}
 			const before = h.store.getState();
-			const batch = action === "undo" ? before.undoBatch() : before.redoBatch();
+			const batch = before.historyStepBatch(action)?.batch;
 			for (const [canEdit, kind, reason] of [
 				[false, "ready", "view-only"],
 				[true, "loading", "still loading"],
@@ -176,9 +176,7 @@ describe("Builder history commands", () => {
 					message: expect.stringContaining(reason),
 				});
 				expect(h.store.getState()).toBe(before);
-				expect(
-					action === "undo" ? before.undoBatch() : before.redoBatch(),
-				).toEqual(batch);
+				expect(before.historyStepBatch(action)?.batch).toEqual(batch);
 				expect(before.takeCommandBatches()).toEqual([]);
 			}
 			expect(runHistoryStep(h.store.getState(), action, ready)).toEqual(
@@ -202,7 +200,7 @@ describe("Builder history commands", () => {
 		expect(runHistoryStep(before, "undo", ready).kind).toBe("refused");
 		expect(h.store.getState()).toBe(before);
 		expect(before.canUndo).toBe(true);
-		expect(before.fields[h.second].id).toBe("renamed");
+		expect(before.doc.fields[h.second].id).toBe("renamed");
 		expect(before.takeCommandBatches()).toEqual([]);
 		applyPeer(h, [
 			{
@@ -213,7 +211,7 @@ describe("Builder history commands", () => {
 			},
 		]);
 		expect(runHistoryStep(h.store.getState(), "undo", ready)).toEqual(APPLIED);
-		expect(h.store.getState().fields[h.second].id).toBe("b");
+		expect(h.store.getState().doc.fields[h.second].id).toBe("b");
 	});
 
 	it("requires the current lookup definitions even for an unrelated history step", () => {
@@ -234,7 +232,7 @@ describe("Builder history commands", () => {
 				APPLIED,
 			);
 		}
-		expect(h.store.getState().fields[h.second].id).toBe("renamed");
+		expect(h.store.getState().doc.fields[h.second].id).toBe("renamed");
 	});
 });
 
@@ -267,8 +265,8 @@ describe("history steps over held placements", () => {
 		if (result.kind === "applied")
 			expect(
 				placementChangeRefusal(
-					before,
-					store.getState(),
+					before.doc,
+					store.getState().doc,
 					"autosave",
 					before.recordedHolds,
 				),
@@ -278,8 +276,8 @@ describe("history steps over held placements", () => {
 
 	it("undoes a move with its recorded hold and no dialog, and states the move when it is redone", () => {
 		const store = heldStore();
-		const published = ownHold(store.getState());
-		commitWithMoves(store, [setRemark(store.getState(), COMPUTED_REMARK)]);
+		const published = ownHold(store.getState().doc);
+		commitWithMoves(store, [setRemark(store.getState().doc, COMPUTED_REMARK)]);
 		store.getState().takeCommandBatches();
 
 		const undo = step(store, "undo");
@@ -289,7 +287,7 @@ describe("history steps over held placements", () => {
 			droppedHoldChange: false,
 		});
 		expect(undo.identityMoves.read()).toBeNull();
-		expect(ownHold(store.getState())).toEqual(published);
+		expect(ownHold(store.getState().doc)).toEqual(published);
 		if (undo.result.kind !== "applied") return;
 		expect(historyStepHoldNote("undo", undo.result)).toEqual({
 			title: "Undone",
@@ -304,7 +302,7 @@ describe("history steps over held placements", () => {
 					subject: {
 						kind: "case-operation",
 						formUuid: FOLLOWUP,
-						operationUuid: ownOf(store.getState()),
+						operationUuid: ownOf(store.getState().doc),
 					},
 				}),
 			],
@@ -314,7 +312,7 @@ describe("history steps over held placements", () => {
 		expect(store.getState().canRedo).toBe(true);
 		expect(store.getState().peekCommandBatches()).toHaveLength(1);
 		expect(redo.identityMoves.read()).toEqual({
-			batch: store.getState().redoBatch(),
+			batch: store.getState().historyStepBatch("redo")?.batch,
 			moves: redo.result.kind === "deferred" ? redo.result.moves : [],
 			origin: "redo",
 		});
@@ -322,9 +320,9 @@ describe("history steps over held placements", () => {
 
 	it("keeps the place a later publish recorded, undoes the content, and says so", () => {
 		const store = heldStore();
-		commitWithMoves(store, [setRemark(store.getState(), COMPUTED_REMARK)]);
-		const moved = toPersistableDoc(store.getState());
-		const movedHold = ownHold(store.getState());
+		commitWithMoves(store, [setRemark(store.getState().doc, COMPUTED_REMARK)]);
+		const moved = toPersistableDoc(store.getState().doc);
+		const movedHold = ownHold(store.getState().doc);
 		recordCurrentHolds(store);
 
 		const undo = step(store, "undo");
@@ -333,7 +331,7 @@ describe("history steps over held placements", () => {
 			restoredHold: false,
 			droppedHoldChange: true,
 		});
-		expect(ownHold(store.getState())).toEqual(movedHold);
+		expect(ownHold(store.getState().doc)).toEqual(movedHold);
 		if (undo.result.kind !== "applied") return;
 		expect(historyStepHoldNote("undo", undo.result)).toEqual({
 			title: "Undone",
@@ -342,13 +340,13 @@ describe("history steps over held placements", () => {
 		});
 		// The redo replays exactly what the undo applied.
 		expect(step(store, "redo").result).toEqual(APPLIED);
-		expect(toPersistableDoc(store.getState())).toEqual(moved);
+		expect(toPersistableDoc(store.getState().doc)).toEqual(moved);
 	});
 
 	it("re-creates a removed held case change with its hold", () => {
 		const base = withPlannedHolds(withSecondKid(moveFixture()), REGISTRATION);
 		const store = heldStore(base);
-		const held = (store.getState().forms[REGISTRATION].caseOperations ?? [])
+		const held = (store.getState().doc.forms[REGISTRATION].caseOperations ?? [])
 			.filter(isCreate)
 			.map((op) => ({ uuid: op.uuid, placement: op.placement }));
 		commitWithMoves(store, [
@@ -363,7 +361,7 @@ describe("history steps over held placements", () => {
 		const undo = step(store, "undo");
 		expect(undo.result).toMatchObject({ kind: "applied" });
 		expect(
-			(store.getState().forms[REGISTRATION].caseOperations ?? [])
+			(store.getState().doc.forms[REGISTRATION].caseOperations ?? [])
 				.filter(isCreate)
 				.map((op) => ({ uuid: op.uuid, placement: op.placement })),
 		).toEqual(held);
@@ -371,15 +369,15 @@ describe("history steps over held placements", () => {
 
 	it("states the move an undo needs when its content strands a hold a later publish recorded", () => {
 		const store = heldStore();
-		const published = ownHold(store.getState());
-		commitWithMoves(store, [setRemark(store.getState(), COMPUTED_REMARK)]);
-		commitWithMoves(store, [setRemark(store.getState(), read("remark"))]);
+		const published = ownHold(store.getState().doc);
+		commitWithMoves(store, [setRemark(store.getState().doc, COMPUTED_REMARK)]);
+		commitWithMoves(store, [setRemark(store.getState().doc, read("remark"))]);
 		// The publish puts the change back in Case Management and records it.
 		foldPublish(store, [
 			{
 				target: "case-operation",
 				formUuid: FOLLOWUP,
-				operationUuid: ownOf(store.getState()),
+				operationUuid: ownOf(store.getState().doc),
 				placement: published as Extract<
 					PlacementHoldEntry,
 					{ target: "case-operation" }
@@ -402,7 +400,7 @@ describe("history steps over held placements", () => {
 
 	it("refuses every step while a change waits in the dialog, and a refusal stays a refusal", () => {
 		const store = heldStore();
-		commitWithMoves(store, [setRemark(store.getState(), COMPUTED_REMARK)]);
+		commitWithMoves(store, [setRemark(store.getState().doc, COMPUTED_REMARK)]);
 		const identityMoves = slot();
 		identityMoves.set({ batch: [], moves: [], origin: "edit" });
 		const before = store.getState();

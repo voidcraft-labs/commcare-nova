@@ -630,7 +630,7 @@ export function createReconcilerRuntime(
 	function invalidateDocCaseTypes(): void {
 		const id = appIdBox.current;
 		if (!id) return;
-		for (const caseType of docStore.getState().caseTypes ?? []) {
+		for (const caseType of docStore.getState().doc.caseTypes ?? []) {
 			invalidateCaseData(id, caseType.name);
 		}
 	}
@@ -1091,7 +1091,7 @@ export function createReconcilerRuntime(
 										// Resolve the destination at PRESS time from the live
 										// doc — a module bound to the first affected case type
 										// (the doc may have moved since the commit).
-										const doc = docStore.getState();
+										const doc = docStore.getState().doc;
 										const moduleEntry = Object.entries(doc.modules).find(
 											([, module]) =>
 												module.caseType !== undefined &&
@@ -1423,7 +1423,7 @@ export function createReconcilerRuntime(
 		{
 			appId: init.appId,
 			baseSeq: init.baseSeq,
-			baseDoc: docStore.getState(),
+			baseDoc: docStore.getState().doc,
 			recordedHolds: recordedPlacementHoldsOf(init.recordedHolds ?? []),
 			publishedQuestions: init.publishedQuestions,
 			userId: init.userId,
@@ -1442,7 +1442,7 @@ export function createReconcilerRuntime(
 		reconciler.activate({
 			appId: newAppId,
 			baseSeq,
-			baseDoc: docStore.getState(),
+			baseDoc: docStore.getState().doc,
 		});
 		openStream(baseSeq);
 	}

@@ -12,7 +12,7 @@ import { useBlueprintDoc } from "./useBlueprintDoc";
 export function useCasePropertyRenameReview(
 	renames: readonly CasePropertyRenamePlanEntry[],
 ): CasePropertyRenameReview {
-	const doc = useBlueprintDoc((state) => state);
+	const doc = useBlueprintDoc((doc) => doc);
 	const lookupCommitState = useLookupCommitState();
 	return useMemo(() => {
 		if (lookupCommitState.kind === "loading") {

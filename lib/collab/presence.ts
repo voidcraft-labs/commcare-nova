@@ -306,7 +306,10 @@ export function usePresence(
 	// resolved (non-empty) name — `canBeat` gates on it, so it's never blank here.
 	const readLocation = useCallback(
 		() =>
-			parsePathToLocation(getBuilderPathSegmentsSnapshot(), docApi.getState()),
+			parsePathToLocation(
+				getBuilderPathSegmentsSnapshot(),
+				docApi.getState().doc,
+			),
 		[docApi],
 	);
 	const beatInputRef = useRef({

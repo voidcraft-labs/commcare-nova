@@ -68,7 +68,7 @@ export function useUndoRedo(): { undo: () => void; redo: () => void } {
 		function run(action: "undo" | "redo"): void {
 			if (!docStore) return;
 			const state = docStore.getState();
-			const loc = readBuilderLocation(state);
+			const loc = readBuilderLocation(state.doc);
 			const result = runHistoryStep(
 				state,
 				action,
@@ -163,7 +163,7 @@ export function useDeleteSelectedField(): () => void {
 
 	return useMemo(
 		() => () => {
-			const before = docApi.getState();
+			const before = docApi.getState().doc;
 			const loc = readBuilderLocation(before);
 			if (loc.kind !== "form" || !loc.selectedUuid) return;
 			/* The commit gate can reject the removal (e.g. deleting a form's
@@ -175,7 +175,7 @@ export function useDeleteSelectedField(): () => void {
 			select(
 				selectionAfterFieldDeletion(
 					before,
-					docApi.getState(),
+					docApi.getState().doc,
 					loc.formUuid,
 					loc.selectedUuid,
 				),

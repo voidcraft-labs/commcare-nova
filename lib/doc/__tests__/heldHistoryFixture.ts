@@ -52,7 +52,9 @@ export function heldStore(doc: BlueprintDoc = publishedDoc()) {
 export function recordCurrentHolds(store: BlueprintDocStoreApi): void {
 	store
 		.getState()
-		.setRecordedPlacementHolds(new Map(readPlacementHolds(store.getState())));
+		.setRecordedPlacementHolds(
+			new Map(readPlacementHolds(store.getState().doc)),
+		);
 }
 
 /** The follow-up's own case change. */
@@ -98,11 +100,11 @@ export function commitWithMoves(
 	edit: readonly Mutation[],
 ): void {
 	const state = store.getState();
-	const plan = withIdentityMoves(state, edit, {
+	const plan = withIdentityMoves(state.doc, edit, {
 		recorded: state.recordedHolds,
 	});
 	const verdict = mutationCommitVerdict(
-		state,
+		state.doc,
 		plan.batch,
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);

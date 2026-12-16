@@ -194,7 +194,7 @@ export function useFormLinks(formUuid: Uuid): FormLinksView {
 	const mutations = useBlueprintMutations();
 	const docApi = useBlueprintDocApi();
 	/* The whole doc: every planner takes it. */
-	const doc = useBlueprintDoc((state) => state);
+	const doc = useBlueprintDoc((doc) => doc);
 
 	const links = useMemo(
 		() => doc.forms[formUuid]?.formLinks ?? [],
@@ -253,7 +253,7 @@ export function useFormLinks(formUuid: Uuid): FormLinksView {
 	 * rule's own remedy, so elsewhere it never fires and no review runs. */
 	const newCaseRefusal = useCallback(
 		(next: FormLink, base?: FormLink): string | undefined => {
-			const current = docApi.getState();
+			const current = docApi.getState().doc;
 			const form = current.forms[formUuid];
 			if (
 				next.target.type === "module" ||
@@ -286,7 +286,7 @@ export function useFormLinks(formUuid: Uuid): FormLinksView {
 				return refused(
 					refusalMessage(
 						planned.reason,
-						(moduleUuid) => docApi.getState().modules[moduleUuid]?.name,
+						(moduleUuid) => docApi.getState().doc.modules[moduleUuid]?.name,
 					),
 				);
 			if (planned.mutations.length === 0) return { ok: true };
@@ -298,21 +298,23 @@ export function useFormLinks(formUuid: Uuid): FormLinksView {
 
 	const add = useCallback(
 		(link: FormLink, after?: Uuid | null) =>
-			commitPlanned(planFormLinkAdd(docApi.getState(), formUuid, link, after)),
+			commitPlanned(
+				planFormLinkAdd(docApi.getState().doc, formUuid, link, after),
+			),
 		[commitPlanned, docApi, formUuid],
 	);
 
 	const update = useCallback(
 		(next: FormLink, base: FormLink) =>
 			commitPlanned(
-				planFormLinkUpdate(docApi.getState(), formUuid, next, base),
+				planFormLinkUpdate(docApi.getState().doc, formUuid, next, base),
 			),
 		[commitPlanned, docApi, formUuid],
 	);
 
 	const remove = useCallback(
 		(uuid: Uuid) => {
-			const planned = planFormLinkRemove(docApi.getState(), formUuid, uuid);
+			const planned = planFormLinkRemove(docApi.getState().doc, formUuid, uuid);
 			// A refused plan never reaches the store: the link is already gone.
 			return planned.ok ? commitPlanned(planned) : undefined;
 		},
@@ -322,14 +324,14 @@ export function useFormLinks(formUuid: Uuid): FormLinksView {
 	const move = useCallback(
 		(uuid: Uuid, index: number) => {
 			const planned = planFormLinkMove(
-				docApi.getState(),
+				docApi.getState().doc,
 				formUuid,
 				uuid,
 				index,
 			);
 			if (!planned.ok) return undefined;
 			const position = (): FormLinkMoveCommitOutcome | undefined => {
-				const current = docApi.getState().forms[formUuid]?.formLinks ?? [];
+				const current = docApi.getState().doc.forms[formUuid]?.formLinks ?? [];
 				const at = current.findIndex((link) => link.uuid === uuid);
 				return at < 0
 					? undefined
@@ -344,18 +346,18 @@ export function useFormLinks(formUuid: Uuid): FormLinksView {
 
 	const setOtherwise = useCallback(
 		(next: FormOtherwise | null) =>
-			commitPlanned(planSetOtherwise(docApi.getState(), formUuid, next)),
+			commitPlanned(planSetOtherwise(docApi.getState().doc, formUuid, next)),
 		[commitPlanned, docApi, formUuid],
 	);
 
 	const makeOtherwise = useCallback(
 		(uuid: Uuid) =>
-			commitPlanned(planMakeOtherwise(docApi.getState(), formUuid, uuid)),
+			commitPlanned(planMakeOtherwise(docApi.getState().doc, formUuid, uuid)),
 		[commitPlanned, docApi, formUuid],
 	);
 
 	const makeDestination = useCallback(
-		() => commitPlanned(planMakeDestination(docApi.getState(), formUuid)),
+		() => commitPlanned(planMakeDestination(docApi.getState().doc, formUuid)),
 		[commitPlanned, docApi, formUuid],
 	);
 

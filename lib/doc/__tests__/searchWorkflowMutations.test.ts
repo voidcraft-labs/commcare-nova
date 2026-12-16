@@ -284,7 +284,7 @@ describe("list first and forms that read the search", () => {
 				{ kind: "setAppSettings", settings: { runsOnlyOn: "web-apps" } },
 				...mutations,
 			]);
-		expect(store.getState().modules[MODULE]?.caseSearchConfig).toEqual({
+		expect(store.getState().doc.modules[MODULE]?.caseSearchConfig).toEqual({
 			formsReadSearch: true,
 		});
 		admitted(doc, [
@@ -321,9 +321,12 @@ describe("the case list registration slot follows its form", () => {
 			},
 		]);
 		expect(
-			store.getState().modules[MODULE]?.caseListRegistrationForm,
+			store.getState().doc.modules[MODULE]?.caseListRegistrationForm,
 		).toBeUndefined();
-		expect(store.getState().formOrder[OTHER]).toEqual([OTHER_VISIT, REGISTER]);
+		expect(store.getState().doc.formOrder[OTHER]).toEqual([
+			OTHER_VISIT,
+			REGISTER,
+		]);
 	});
 
 	it("stays through a reorder within its module", () => {

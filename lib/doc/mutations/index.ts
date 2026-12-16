@@ -6,9 +6,9 @@ import { applyEntryPointMutation } from "./entryPoints";
  * handle a related family of mutations. This top-level switch routes
  * on `kind` and delegates.
  *
- * `applyMutation` operates on an Immer draft — call sites wrap it in
- * `produce()` or let the Zustand store's Immer middleware handle the
- * drafting. Reducers return no side-channel metadata.
+ * `applyMutation` operates on an Immer draft: every call site wraps it in
+ * `produce()`, the doc store's included. Reducers return no side-channel
+ * metadata.
  *
  * `applyMutations` is the batched variant — it runs the same dispatch
  * loop and returns a parallel `MutationResult[]` (one entry per input

@@ -5,8 +5,7 @@ import {
 	useBlueprintDocApi,
 	useBlueprintDocEq,
 } from "@/lib/doc/hooks/useBlueprintDoc";
-import type { BlueprintDocState } from "@/lib/doc/store";
-import type { Uuid } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formIsSectioned } from "@/lib/domain/fieldForm";
 import { useEngineController } from "./useEngineController";
 
@@ -14,7 +13,7 @@ import { useEngineController } from "./useEngineController";
  * The authored document stays live; only pending replacement controls retain
  * their last settled IDs, order and container membership. */
 export function usePresentationSelector<T>(
-	selector: (document: BlueprintDocState) => T,
+	selector: (document: BlueprintDoc) => T,
 	equalityFn: (left: T, right: T) => boolean = Object.is,
 ): T {
 	const controller = useEngineController();
@@ -25,7 +24,8 @@ export function usePresentationSelector<T>(
 	);
 	return useStoreWithEqualityFn(
 		controller.store,
-		() => selector(controller.presentationDocument ?? documentStore.getState()),
+		() =>
+			selector(controller.presentationDocument ?? documentStore.getState().doc),
 		equalityFn,
 	);
 }

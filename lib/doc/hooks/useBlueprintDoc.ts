@@ -1,13 +1,19 @@
 /**
  * Low-level store subscription hooks.
  *
- * These three hooks are the ONLY place components can talk to the
- * BlueprintDoc store. Everything else in the codebase imports a named
+ * These hooks are the ONLY place components can talk to the BlueprintDoc
+ * store. Everything else in the codebase imports a named
  * domain hook from `lib/doc/hooks/**` and lets it handle the subscription
  * shape and memoization.
  *
  * A Biome `noRestrictedImports` lint rule enforces this boundary: imports
  * of `@/lib/doc/store` from `components/` or `app/` code fail the build.
+ *
+ * The document hooks subscribe to the document the store holds (`state.doc`),
+ * never the state around it (`documentViewOf`): a selector is handed the
+ * document alone, and a publication of the store's own flags (the undo
+ * flags, a remote frame's bracket) wakes no document hook. The store's own
+ * flags are read through `useBlueprintDocFlags`.
  *
  * The store instance comes from `BlueprintDocContext`. Calling any of
  * these hooks outside a `<BlueprintDocProvider>` throws.
@@ -16,14 +22,14 @@
 "use client";
 
 import { useContext } from "react";
-import { useStore } from "zustand";
+import { type StoreApi, useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import {
 	BlueprintDocContext,
 	type BlueprintDocStore,
 } from "@/lib/doc/provider";
-import type { BlueprintDocState } from "@/lib/doc/store";
+import type { BlueprintDoc } from "@/lib/domain";
 
 /** Throw with a helpful message if the provider is missing. */
 function useStoreInstance(): BlueprintDocStore {
@@ -36,13 +42,44 @@ function useStoreInstance(): BlueprintDocStore {
 	return store;
 }
 
+/** A store read as its document alone. */
+type DocumentView = Pick<
+	StoreApi<BlueprintDoc>,
+	"getState" | "getInitialState" | "subscribe"
+>;
+
+const documentViews = new WeakMap<BlueprintDocStore, DocumentView>();
+
 /**
- * Subscribe to a slice of the BlueprintDoc via a selector. Re-renders only
- * when the selected value changes (reference equality via `Object.is`).
+ * The store as the document it holds: its state is `state.doc`, and it tells
+ * a listener only of a publication that replaced the document. One view per
+ * store, so a hook's selector reaches zustand as the caller wrote it and a
+ * selector the caller keeps stable is run once per document, however often
+ * its component renders.
  */
-export function useBlueprintDoc<T>(selector: (s: BlueprintDocState) => T): T {
-	const store = useStoreInstance();
-	return useStore(store, selector);
+function documentViewOf(store: BlueprintDocStore): DocumentView {
+	let view = documentViews.get(store);
+	if (view === undefined) {
+		view = {
+			getState: () => store.getState().doc,
+			getInitialState: () => store.getInitialState().doc,
+			subscribe: (listener) =>
+				store.subscribe((state, previous) => {
+					if (state.doc !== previous.doc) listener(state.doc, previous.doc);
+				}),
+		};
+		documentViews.set(store, view);
+	}
+	return view;
+}
+
+/**
+ * Subscribe to a slice of the BlueprintDoc via a selector over the document.
+ * Re-renders only when the selected value changes (reference equality via
+ * `Object.is`).
+ */
+export function useBlueprintDoc<T>(selector: (doc: BlueprintDoc) => T): T {
+	return useStore(documentViewOf(useStoreInstance()), selector);
 }
 
 /**
@@ -51,10 +88,9 @@ export function useBlueprintDoc<T>(selector: (s: BlueprintDocState) => T): T {
  * re-render on identity changes that don't affect any selected field.
  */
 export function useBlueprintDocShallow<T>(
-	selector: (s: BlueprintDocState) => T,
+	selector: (doc: BlueprintDoc) => T,
 ): T {
-	const store = useStoreInstance();
-	return useStore(store, useShallow(selector));
+	return useStore(documentViewOf(useStoreInstance()), useShallow(selector));
 }
 
 /**
@@ -68,16 +104,40 @@ export function useBlueprintDocShallow<T>(
  * comparator through the subscription.
  */
 export function useBlueprintDocEq<T>(
-	selector: (s: BlueprintDocState) => T,
+	selector: (doc: BlueprintDoc) => T,
 	equalityFn: (a: T, b: T) => boolean,
 ): T {
-	const store = useStoreInstance();
-	return useStoreWithEqualityFn(store, selector, equalityFn);
+	return useStoreWithEqualityFn(
+		documentViewOf(useStoreInstance()),
+		selector,
+		equalityFn,
+	);
+}
+
+/** The store's own state beside the document: its undo flags. */
+export interface BlueprintDocFlags {
+	/** There is a step the author can take back. */
+	readonly canUndo: boolean;
+	/** A taken-back step can be made again. */
+	readonly canRedo: boolean;
 }
 
 /**
- * Imperative access to the raw doc store API — read/write via
- * `storeApi.getState()` without subscribing to re-renders. Use in
+ * Subscribe to one of the store's own flags (`BlueprintDocFlags`), which sit
+ * beside the document rather than in it. Re-renders only when the selected
+ * value changes.
+ */
+export function useBlueprintDocFlags<T>(
+	selector: (flags: BlueprintDocFlags) => T,
+): T {
+	const store = useStoreInstance();
+	return useStore(store, selector);
+}
+
+/**
+ * Imperative access to the raw doc store API: read the document via
+ * `storeApi.getState().doc`, and call actions via `storeApi.getState()`,
+ * without subscribing to re-renders. Use in
  * effect-time snapshots, callback closures, test harness setup, and
  * non-React callers that need the store reference.
  */

@@ -39,7 +39,7 @@ export function useSearchBlueprint(): (query: string) => SearchResult[] {
 
 	return useCallback(
 		(query: string): SearchResult[] => {
-			const doc = store.getState();
+			const doc = store.getState().doc;
 			if (doc.moduleOrder.length === 0) return [];
 			return searchDoc(doc, query);
 		},

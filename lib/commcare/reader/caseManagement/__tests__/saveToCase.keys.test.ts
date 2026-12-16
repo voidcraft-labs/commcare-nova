@@ -17,6 +17,7 @@ import {
 	servedExport,
 } from "@/lib/deployment/reading/__tests__/novaReading";
 import { readBackDifferences } from "@/lib/deployment/reading/readBack";
+import { takeHistoryStep } from "@/lib/doc/__tests__/takeHistoryStep";
 import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -734,23 +735,14 @@ describe("a held opening day after an edit", () => {
 		store.getState().load(doc);
 		store.getState().startTracking();
 		store.getState().applyMany(admitMutationBatch([...toDate(doc)]));
-		expect(openingDays(store.getState())[0]).not.toHaveProperty("reservedName");
-		const inverse = store.getState().undoBatch();
-		if (inverse === undefined) throw new Error("Expected an undo step.");
-		const verdict = mutationCommitVerdict(
-			{
-				...toPersistableDoc(store.getState()),
-				fieldParent: store.getState().fieldParent,
-			} as BlueprintDoc,
-			inverse,
-			LOOKUP_CONTEXT_UNAVAILABLE,
+		expect(openingDays(store.getState().doc)[0]).not.toHaveProperty(
+			"reservedName",
 		);
-		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
-		store.getState().undo();
-		expect(toPersistableDoc(store.getState()).forms).toEqual(
+		takeHistoryStep(store, "undo");
+		expect(toPersistableDoc(store.getState().doc).forms).toEqual(
 			toPersistableDoc(doc).forms,
 		);
-		expect(toPersistableDoc(store.getState()).fields).toEqual(
+		expect(toPersistableDoc(store.getState().doc).fields).toEqual(
 			toPersistableDoc(doc).fields,
 		);
 	});
@@ -882,23 +874,14 @@ describe("a held opening day after an edit", () => {
 				},
 			]),
 		);
-		expect(openingDays(store.getState())[0]).not.toHaveProperty("reservedName");
-		const inverse = store.getState().undoBatch();
-		if (inverse === undefined) throw new Error("Expected an undo step.");
-		const verdict = mutationCommitVerdict(
-			{
-				...toPersistableDoc(store.getState()),
-				fieldParent: store.getState().fieldParent,
-			} as BlueprintDoc,
-			inverse,
-			LOOKUP_CONTEXT_UNAVAILABLE,
+		expect(openingDays(store.getState().doc)[0]).not.toHaveProperty(
+			"reservedName",
 		);
-		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
-		store.getState().undo();
-		expect(toPersistableDoc(store.getState()).forms).toEqual(
+		takeHistoryStep(store, "undo");
+		expect(toPersistableDoc(store.getState().doc).forms).toEqual(
 			toPersistableDoc(doc).forms,
 		);
-		expect(toPersistableDoc(store.getState()).fields).toEqual(
+		expect(toPersistableDoc(store.getState().doc).fields).toEqual(
 			toPersistableDoc(doc).fields,
 		);
 	});

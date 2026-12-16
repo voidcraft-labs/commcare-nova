@@ -1001,10 +1001,13 @@ function createGenerationTestStores(withData = false) {
 				],
 			}),
 		);
-		blueprintDocSchema.parse(toPersistableDoc(docStore.getState()));
+		blueprintDocSchema.parse(toPersistableDoc(docStore.getState().doc));
 		expect(
-			mutationCommitVerdict(docStore.getState(), [], LOOKUP_CONTEXT_UNAVAILABLE)
-				.ok,
+			mutationCommitVerdict(
+				docStore.getState().doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			).ok,
 		).toBe(true);
 		docStore.getState().startTracking();
 	}

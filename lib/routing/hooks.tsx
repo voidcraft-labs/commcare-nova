@@ -359,7 +359,7 @@ function navigationPort(docApi: BlueprintDocStore): NavigationPort {
 	return {
 		getPathname: () => window.location.pathname,
 		getSegments: getBuilderPathSegmentsSnapshot,
-		getDoc: docApi.getState,
+		getDoc: () => docApi.getState().doc,
 		write: pushBuilderHistory,
 		reopenHeldMenu: reopenPreviewHeldMenu,
 		stepBackTo: stepBackToBuilderEntry,

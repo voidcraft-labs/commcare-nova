@@ -1,7 +1,10 @@
 /** Shared semantic snapshots of the URL against each live document store.
- * Multiple projections share one parse; scalar edits do not invalidate it. */
+ * A location is a function of the path and the store's document, and many
+ * projections share one parse of each. */
+
 import type { BlueprintDocStore } from "@/lib/doc/provider";
 import type { BlueprintDoc, Uuid } from "@/lib/doc/types";
+import { deepEqual } from "@/lib/domain/deepEqual";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { parsePathToLocation } from "./location";
 import type { Location } from "./types";
@@ -12,60 +15,65 @@ export function createBuilderLocationSource(path: {
 }) {
 	interface CachedBuilderLocation {
 		readonly pathKey: string;
-		readonly moduleOrder: BlueprintDoc["moduleOrder"];
-		readonly formOrder: BlueprintDoc["formOrder"];
-		readonly fieldOrder: BlueprintDoc["fieldOrder"];
+		readonly doc: BlueprintDoc;
 		readonly location: Location;
 	}
 
-	/** One parsed location per Builder store/path/topology snapshot. Route
-	 * projections are intentionally numerous; without this shared cache every
-	 * subscriber independently scans `fieldOrder` to resolve the same selected
-	 * field on one navigation. */
+	/** One parsed location per Builder store, path and document. Route
+	 * projections are numerous; without this shared cache every subscriber
+	 * would parse the same path again, scanning `fieldOrder` to resolve the
+	 * same selected field. */
 	const builderLocationCache = new WeakMap<
 		BlueprintDocStore,
 		CachedBuilderLocation
 	>();
 
+	/** The location of the current path in the store's current document. A
+	 * parse that comes out equal to the location held before returns that same
+	 * object, so an edit that moves nothing the location reads (a label, a
+	 * value, a case write) changes no snapshot. */
 	function getSnapshot(docApi: BlueprintDocStore): Location {
 		const segments = path.getSegments();
 		const pathKey = segments.join("/");
-		const doc = docApi.getState();
+		const doc = docApi.getState().doc;
 		const cached = builderLocationCache.get(docApi);
 		if (
 			cached !== undefined &&
 			cached.pathKey === pathKey &&
-			cached.moduleOrder === doc.moduleOrder &&
-			cached.formOrder === doc.formOrder &&
-			cached.fieldOrder === doc.fieldOrder
+			cached.doc === doc
 		) {
 			return cached.location;
 		}
-		const location = parsePathToLocation(segments, doc);
-		builderLocationCache.set(docApi, {
-			pathKey,
-			moduleOrder: doc.moduleOrder,
-			formOrder: doc.formOrder,
-			fieldOrder: doc.fieldOrder,
-			location,
-		});
+		const parsed = parsePathToLocation(segments, doc);
+		const location =
+			cached !== undefined && deepEqual(cached.location, parsed)
+				? cached.location
+				: parsed;
+		builderLocationCache.set(docApi, { pathKey, doc, location });
 		return location;
 	}
 
-	/** Location semantics depend on entity topology, not on field labels, values,
-	 * case writes, or any other scalar document content. All structural mutations
-	 * replace at least one of these three immutable collections. */
+	/** Notify on every path change, and on a document change only where the
+	 * location it leaves differs from the last one this subscriber saw. Every
+	 * part of the document the parse reads can move it: the three orders, an
+	 * entity's presence, and which forms a menu lists from another
+	 * (`formsFromMenu`, the source menu's `caseListRegistrationForm`). */
 	function subscribe(
 		docApi: BlueprintDocStore,
 		onStoreChange: () => void,
 	): () => void {
-		const unsubscribePath = path.subscribe(onStoreChange);
+		let seen = getSnapshot(docApi);
+		const unsubscribePath = path.subscribe(() => {
+			seen = getSnapshot(docApi);
+			onStoreChange();
+		});
 		const unsubscribeDoc = docApi.subscribe(
-			(doc) => [doc.moduleOrder, doc.formOrder, doc.fieldOrder] as const,
-			onStoreChange,
-			{
-				equalityFn: (left, right) =>
-					left[0] === right[0] && left[1] === right[1] && left[2] === right[2],
+			(state) => state.doc,
+			() => {
+				const location = getSnapshot(docApi);
+				if (location === seen) return;
+				seen = location;
+				onStoreChange();
 			},
 		);
 		return () => {

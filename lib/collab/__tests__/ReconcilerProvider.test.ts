@@ -201,7 +201,7 @@ describe("ReconcilerProvider EventSource ownership", () => {
 			appId: "app-created",
 			baseSeq: 7,
 		});
-		expect(docStore.getState().appName).toBe("Built locally");
+		expect(docStore.getState().doc.appName).toBe("Built locally");
 		expect(FakeEventSource.instances[0]?.url).toBe(
 			"/api/apps/app-created/stream?since=7",
 		);
@@ -429,7 +429,7 @@ describe("ReconcilerProvider EventSource ownership", () => {
 
 			expect(sourceStream.readyState).toBe(FakeEventSource.CLOSED);
 			expect(runtime.reconciler.getSnapshot().baseSeq).toBe(0);
-			expect(docStore.getState().appName).toBe("App");
+			expect(docStore.getState().doc.appName).toBe("App");
 			expect(reloadFetch).toHaveBeenCalledTimes(1);
 			if (reportsClientError) {
 				if (event === "mutation") {
@@ -687,7 +687,7 @@ describe("ReconcilerProvider EventSource ownership", () => {
 		const snapshot = runtime.reconciler.getSnapshot();
 		expect(snapshot.revoked).toBe(false);
 		expect(snapshot.sentPending).toHaveLength(1);
-		expect(docStore.getState().appName).toBe("Still local");
+		expect(docStore.getState().doc.appName).toBe("Still local");
 		expect(observed).not.toContain("permanent");
 		runtime.suspend();
 	});
@@ -1387,7 +1387,7 @@ describe("native fetch cancellation and resumable state", () => {
 								baseSeq: 21,
 							}),
 						);
-						expect(docStore.getState().appName).toBe("My retained edit");
+						expect(docStore.getState().doc.appName).toBe("My retained edit");
 						expect(reportClientError).not.toHaveBeenCalled();
 						expect(sessionStore.getState().canEdit).toBe(false);
 						if (stage === "body") runtime.start();
@@ -1407,7 +1407,7 @@ describe("native fetch cancellation and resumable state", () => {
 								"GET /api/apps/app-1",
 							]),
 						);
-						expect(docStore.getState().appName).toBe("My retained edit");
+						expect(docStore.getState().doc.appName).toBe("My retained edit");
 						expect(sessionStore.getState()).toMatchObject({
 							role: "viewer",
 							canEdit: false,
@@ -1513,7 +1513,7 @@ describe("a save whose 200 is cut off before its body is read", () => {
 					const pending = runtime.reconciler.getSnapshot().sentPending;
 					expect(pending).toHaveLength(1);
 					expect(pending[0].ackedSeq).toBeUndefined();
-					expect(docStore.getState().appName).toBe("Committed edit");
+					expect(docStore.getState().doc.appName).toBe("Committed edit");
 					if (departFirst) {
 						// Nothing failed that a person or an operator should hear about.
 						expect(signals).toEqual(["saving"]);
@@ -1643,7 +1643,7 @@ describe("a save the transport cuts off is an outage only on a page that stays",
 			expect(pending).toHaveLength(1);
 			expect(pending[0]).toMatchObject({ putInFlight: false });
 			expect(pending[0].ackedSeq).toBeUndefined();
-			expect(docStore.getState().appName).toBe("Kept edit");
+			expect(docStore.getState().doc.appName).toBe("Kept edit");
 		};
 		return {
 			runtime,
@@ -1879,7 +1879,7 @@ describe("HTTP outcomes cannot retire unrelated state", () => {
 			);
 			await vi.advanceTimersByTimeAsync(0);
 			expect(outcomes).toEqual(["saving", "error"]);
-			expect(docStore.getState().appName).toBe("Must survive");
+			expect(docStore.getState().doc.appName).toBe("Must survive");
 			expect(runtime.reconciler.getSnapshot().sentPending).toHaveLength(1);
 			expect(
 				runtime.reconciler.getSnapshot().sentPending[0].ackedSeq,

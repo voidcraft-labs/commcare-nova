@@ -31,6 +31,7 @@ import {
 import { eq, literal, sessionContext } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedDoc } from "./admittedDoc";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 const M0 = testUuid("mod-0");
 const M1 = testUuid("mod-1");
@@ -873,11 +874,15 @@ describe("otherwise diff and undo", () => {
 		store
 			.getState()
 			.applyMany(admitMutationBatch([setOtherwise(otherwiseLink())]));
-		expect(store.getState().forms[SOURCE]?.otherwise).toEqual(otherwiseLink());
-		store.getState().undo();
-		expect(store.getState().forms[SOURCE]?.otherwise).toEqual(builtIn);
-		store.getState().redo();
-		expect(store.getState().forms[SOURCE]?.otherwise).toEqual(otherwiseLink());
+		expect(store.getState().doc.forms[SOURCE]?.otherwise).toEqual(
+			otherwiseLink(),
+		);
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.forms[SOURCE]?.otherwise).toEqual(builtIn);
+		takeHistoryStep(store, "redo");
+		expect(store.getState().doc.forms[SOURCE]?.otherwise).toEqual(
+			otherwiseLink(),
+		);
 	});
 });
 

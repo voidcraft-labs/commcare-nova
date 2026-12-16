@@ -518,7 +518,7 @@ describe("choice preservation during field edits", () => {
 		});
 		try {
 			expect(api.inline.convertField(SELECT, "text")).toEqual({ ok: true });
-			expectTextChoicesKept(store.getState(), unit.id);
+			expectTextChoicesKept(store.getState().doc, unit.id);
 		} finally {
 			toastStore.clear();
 		}

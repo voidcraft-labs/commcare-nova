@@ -43,6 +43,7 @@ import { removeUserPropertyPlan } from "@/lib/doc/userMutations";
 import type { BlueprintDoc, Module } from "@/lib/domain";
 import { sessionUserProperty, term } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 type Verdict = ReturnType<typeof mutationCommitVerdict>;
 
@@ -60,7 +61,7 @@ function storeOf(doc: BlueprintDoc) {
 
 /** The store's document as the gate reads it. */
 function current(store: ReturnType<typeof storeOf>): BlueprintDoc {
-	return store.getState() as unknown as BlueprintDoc;
+	return store.getState().doc;
 }
 
 /** Commit `mutations` to the store through the gate, or return the refusal. */
@@ -129,11 +130,11 @@ describe("a list action naming a case another change creates", () => {
 		expect(
 			current(store).modules[id.registerList]?.caseListRegistrationForm,
 		).toEqual(created);
-		store.getState().undo();
+		takeHistoryStep(store, "undo");
 		expect(
 			current(store).modules[id.registerList]?.caseListRegistrationForm,
 		).toBeUndefined();
-		store.getState().redo();
+		takeHistoryStep(store, "redo");
 		expect(
 			current(store).modules[id.registerList]?.caseListRegistrationForm,
 		).toEqual(created);
@@ -249,12 +250,12 @@ describe("a menu's badge", () => {
 	it("comes back exactly with undo and goes again with redo", () => {
 		const store = storeOf(badgedMenu({ kind: "text", text: "New" }));
 		expect(commit(store, [setBadge(districtBadge)]).ok).toBe(true);
-		store.getState().undo();
+		takeHistoryStep(store, "undo");
 		expect(current(store).modules[BADGED]?.badge).toEqual({
 			kind: "text",
 			text: "New",
 		});
-		store.getState().redo();
+		takeHistoryStep(store, "redo");
 		expect(current(store).modules[BADGED]?.badge).toEqual(districtBadge);
 	});
 
@@ -314,11 +315,11 @@ describe("a form's deep link argument supplied by a case it creates", () => {
 		expect(current(store).forms[id.register]?.entryCaseCreations).toEqual([
 			id.newPerson,
 		]);
-		store.getState().undo();
+		takeHistoryStep(store, "undo");
 		expect(
 			current(store).forms[id.register]?.entryCaseCreations,
 		).toBeUndefined();
-		store.getState().redo();
+		takeHistoryStep(store, "redo");
 		expect(current(store).forms[id.register]?.entryCaseCreations).toEqual([
 			id.newPerson,
 		]);

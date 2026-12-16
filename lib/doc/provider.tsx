@@ -93,9 +93,7 @@ export function BlueprintDocProvider({
 			// an empty string before any blueprint arrives. This is the path
 			// taken during the `Idle` phase — the provider mounts before the SA
 			// has produced a scaffold, and we need `appId` from the URL immediately.
-			store.setState((s) => {
-				s.appId = effectiveAppId;
-			});
+			store.getState().setAppId(effectiveAppId);
 		}
 		// Start tracking unless explicitly disabled. The store owns undo
 		// tracking through a suppression-depth counter (see store.ts): the

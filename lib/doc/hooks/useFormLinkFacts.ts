@@ -96,7 +96,7 @@ export function useAfterSubmitPlan(
 	const api = useBlueprintDocApi();
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the narrow slots are the memo key; the doc is read whole at memo time.
 	return useMemo(
-		() => afterSubmitPlan(api.getState(), formUuid),
+		() => afterSubmitPlan(api.getState().doc, formUuid),
 		[api, form, modules, formOrder, formUuid],
 	);
 }

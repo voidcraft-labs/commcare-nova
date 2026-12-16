@@ -17,6 +17,7 @@ import {
 	type BlueprintDoc,
 } from "@/lib/domain";
 import { assertAdmittedDoc } from "./admittedDoc";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 const AUTOMATION_UUID = testUuid("doc-automation");
 const CONDITION_ONE = testUuid("doc-automation-condition-one");
@@ -497,7 +498,7 @@ describe("automation mutation replay", () => {
 		commit(base, add);
 		store.getState().applyMany(add);
 		expect(store.getState().takeCommandBatches()).toEqual([add]);
-		store.getState().undo();
+		takeHistoryStep(store, "undo");
 		expect(store.getState().takeCommandBatches()).toEqual([
 			admitMutationBatch([
 				{
@@ -508,7 +509,7 @@ describe("automation mutation replay", () => {
 			]),
 		]);
 
-		store.getState().redo();
+		takeHistoryStep(store, "redo");
 		store.getState().takeCommandBatches();
 		const move = admitMutationBatch([
 			{
@@ -520,14 +521,14 @@ describe("automation mutation replay", () => {
 		]);
 		commit(
 			{
-				...toPersistableDoc(store.getState()),
-				fieldParent: store.getState().fieldParent,
+				...toPersistableDoc(store.getState().doc),
+				fieldParent: store.getState().doc.fieldParent,
 			},
 			move,
 		);
 		store.getState().applyMany(move);
 		store.getState().takeCommandBatches();
-		store.getState().undo();
+		takeHistoryStep(store, "undo");
 		expect(store.getState().takeCommandBatches()).toEqual([
 			admitMutationBatch([
 				{

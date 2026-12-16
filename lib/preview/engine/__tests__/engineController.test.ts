@@ -453,7 +453,7 @@ describe("EngineController", () => {
 			});
 			const store = createLoadedStore(doc);
 			const unitId = makeTranslationUnitId("field", Q2_UUID, "label");
-			const unit = collectTranslationUnits(store.getState()).find(
+			const unit = collectTranslationUnits(store.getState().doc).find(
 				(candidate) => candidate.id === unitId,
 			);
 			expect(unit).toBeDefined();
@@ -516,7 +516,7 @@ describe("EngineController", () => {
 			);
 
 			const remote = prepareMutationCandidate(
-				store.getState(),
+				store.getState().doc,
 				admitMutationBatch([{ kind: "removeLanguage", code: "spa" }]),
 			);
 			store.getState().beginRemoteApply();
@@ -2260,7 +2260,7 @@ describe("EngineController", () => {
 			ctrl.setDocStore(store);
 			ctrl.setPreviewIdentity(identity);
 			ctrl.activateForm(FORM_UUID);
-			const storedField = store.getState().fields[WHO_UUID];
+			const storedField = store.getState().doc.fields[WHO_UUID];
 			if (storedField.kind !== "hidden") {
 				throw new Error("test fixture must remain a hidden field");
 			}
@@ -2275,7 +2275,7 @@ describe("EngineController", () => {
 				},
 			]);
 
-			const renamedField = store.getState().fields[WHO_UUID];
+			const renamedField = store.getState().doc.fields[WHO_UUID];
 			if (renamedField.kind !== "hidden") {
 				throw new Error("worker-property rename must not retype the field");
 			}
@@ -2346,7 +2346,7 @@ describe("count node names", () => {
 				after: null,
 			},
 		]);
-		expect(store.getState().fieldOrder[FORM_UUID]).toEqual([
+		expect(store.getState().doc.fieldOrder[FORM_UUID]).toEqual([
 			secondUuid,
 			takenUuid,
 			firstUuid,

@@ -12,7 +12,7 @@ export function useListIconChoices(
 	moduleUuid: Uuid,
 	column: Column,
 ): readonly ListIconChoice[] {
-	const doc = useBlueprintDoc((state) => state);
+	const doc = useBlueprintDoc((doc) => doc);
 	return useMemo(
 		() => listIconChoices(doc, moduleUuid, column),
 		[doc, moduleUuid, column],

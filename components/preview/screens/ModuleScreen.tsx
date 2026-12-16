@@ -722,7 +722,7 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 							const entryChoices =
 								form.shadowOf || form.caseSelections !== undefined
 									? previousTaskFormChoices(
-											docApi.getState(),
+											docApi.getState().doc,
 											form.uuid,
 											menuCaseSelections,
 											shared?.formUuid ??
@@ -732,7 +732,7 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 									: [];
 							if (continuedWorld || entryChoices.length > 0) {
 								const selectingModuleUuids = previousTaskFormSelectors(
-									docApi.getState(),
+									docApi.getState().doc,
 									form.uuid,
 									menuCaseSelections,
 									formModuleUuid,

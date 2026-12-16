@@ -78,8 +78,6 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
 ## Stages
 
 **Stage 3. One document value everywhere, one table of answers.**
-- The doc store holds `{ doc, ...bookkeeping }`; the overlay merge and its
-  list of bookkeeping keys go.
 - Every birth is frozen (`emptyBlueprintDoc`, the writable hydration's
   callers, the test documents still made by copying a fixture and writing to
   the copy); the six private Immers with freezing off go.

@@ -223,7 +223,7 @@ function DeviceFormList({
 						);
 						const resume = () => {
 							if (record.kind !== "incomplete") return;
-							if (doc.getState() !== record.opened.documentState) {
+							if (doc.getState().doc !== record.opened.documentState) {
 								setNotice(runtimeMessage(language, "deviceHomeDraftChanged"));
 								return;
 							}

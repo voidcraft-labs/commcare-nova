@@ -174,7 +174,7 @@ export function FieldIdentitySection({ field }: FieldIdentitySectionProps) {
 	 * to the selected field entity AND receives `parentUuid` + `siblingIndex`
 	 * props, so every reorder of the selected field changes at least one
 	 * prop and propagates a re-render down to this section. Reading the live
-	 * doc with `docApi.getState()` in the render body then picks up fresh
+	 * doc with `docApi.getState().doc` in the render body then picks up fresh
 	 * adjacency on every relevant render without forcing a reactive
 	 * subscription that would also fire on unrelated field edits (label,
 	 * hint, calculate). */
@@ -206,7 +206,7 @@ export function FieldIdentitySection({ field }: FieldIdentitySectionProps) {
 			 * aside". A blocked plan dispatches anyway: the mutation hook
 			 * surfaces the blocker message, and nothing commits. */
 			const plan = planKindConversion({
-				doc: docApi.getState(),
+				doc: docApi.getState().doc,
 				field,
 				toKind: target,
 			});
@@ -263,7 +263,7 @@ export function FieldIdentitySection({ field }: FieldIdentitySectionProps) {
 			if (!selectedUuid) return undefined;
 
 			const verdict = renameFieldIdVerdict({
-				doc: docApi.getState(),
+				doc: docApi.getState().doc,
 				fieldUuid: asUuid(selectedUuid),
 				newId,
 			});
@@ -348,7 +348,7 @@ export function FieldIdentitySection({ field }: FieldIdentitySectionProps) {
 	const handleMoveUp = useCallback(() => {
 		if (!selectedUuid) return;
 		const { beforeUuid } = getFieldMoveTargets(
-			docApi.getState(),
+			docApi.getState().doc,
 			asUuid(selectedUuid),
 		);
 		if (beforeUuid) moveField(asUuid(selectedUuid), { beforeUuid });
@@ -357,7 +357,7 @@ export function FieldIdentitySection({ field }: FieldIdentitySectionProps) {
 	const handleMoveDown = useCallback(() => {
 		if (!selectedUuid) return;
 		const { afterUuid } = getFieldMoveTargets(
-			docApi.getState(),
+			docApi.getState().doc,
 			asUuid(selectedUuid),
 		);
 		if (afterUuid) moveField(asUuid(selectedUuid), { afterUuid });
@@ -392,7 +392,7 @@ export function FieldIdentitySection({ field }: FieldIdentitySectionProps) {
 	/* Compute adjacency inline so isFirst/isLast always reflect the current
 	 * state. This runs on every render: see the comment on `docApi` above
 	 * for why parent re-renders always cover the cases we care about. */
-	const liveDoc = docApi.getState();
+	const liveDoc = docApi.getState().doc;
 	const selectedUuidBranded = asUuid(selectedUuid);
 	const { beforeUuid, afterUuid } = getFieldMoveTargets(
 		liveDoc,

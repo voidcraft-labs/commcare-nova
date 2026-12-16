@@ -13,6 +13,6 @@ import { useBlueprintDoc } from "./useBlueprintDoc";
 export function useFormBehaviorTextChoices(
 	formUuid: Uuid,
 ): readonly FormBehaviorTextChoice[] {
-	const doc = useBlueprintDoc((state) => state);
+	const doc = useBlueprintDoc((doc) => doc);
 	return useMemo(() => formBehaviorTextChoices(doc, formUuid), [doc, formUuid]);
 }

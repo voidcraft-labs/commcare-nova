@@ -9,14 +9,14 @@
  * method signature below for the contract.
  *
  * Internally, each method:
- *   1. Reads the CURRENT doc snapshot via `store.getState()` (not the
+ *   1. Reads the CURRENT doc via `store.getState().doc` (not the
  *      snapshot at hook construction) so uuid validation always targets
  *      the freshest state, even after intervening mutations.
  *   2. Validates the uuid exists in the current doc (form, field, or
  *      module entity map).
  *   3. Dispatches a `Mutation` through the gated store write path, which
- *      the reducer in `lib/doc/mutations/index.ts` translates into draft
- *      edits on the Immer-backed store. `moveField` is the sole builder
+ *      the reducer in `lib/doc/mutations/index.ts` applies to an Immer
+ *      draft of the document. `moveField` is the sole builder
  *      action that consumes reducer metadata.
  *
  * Missing references (unknown uuid) are silently swallowed with a
@@ -1000,10 +1000,12 @@ export function createBlueprintMutations(
 		readonly identityMoves?: PendingIdentityMoveSlot;
 	},
 ): GatedBlueprintMutations {
-	// Lazy snapshot accessor — reads the freshest state at dispatch time,
+	// Lazy document accessor: reads the freshest document at dispatch time,
 	// never at hook construction. This is critical: without it, a mutation
-	// made immediately after another would validate against stale state.
-	const get = () => store.getState();
+	// made immediately after another would validate against a stale document.
+	// It hands every verdict `state.doc`, so the gate's candidate is a
+	// document and nothing else.
+	const get = () => store.getState().doc;
 
 	/* Two flavors of the same dispatch, differing only in who PRESENTS
 	 * a rejection. The default (`announce: true`) shows the findings as
@@ -1095,7 +1097,7 @@ export function createBlueprintMutations(
 			 * Over a document that holds one it prepares the candidate, and the
 			 * verdict evaluates that candidate rather than preparing again. */
 			const plan = withIdentityMoves(doc, mutations, {
-				recorded: doc.recordedHolds,
+				recorded: store.getState().recordedHolds,
 			});
 			const verdict =
 				plan.prepared === undefined
@@ -1195,9 +1197,9 @@ export function createBlueprintMutations(
 				if (announce) notifyRejectedCommit(admission.messages);
 				return { ok: false, messages: admission.messages };
 			}
-			const state = get();
+			const state = store.getState();
 			const verdict = mutationCommitVerdict(
-				state,
+				state.doc,
 				mutations,
 				lookupCommitState.lookupContext,
 			);
@@ -1206,7 +1208,10 @@ export function createBlueprintMutations(
 				if (announce) notifyRejectedCommit(lines);
 				return { ok: false, messages: lines };
 			}
-			if (state.applyHistoryStep(action, verdict.mutations) === undefined) {
+			if (
+				state.applyHistoryStep(action, verdict.mutations, verdict.nextDoc) ===
+				undefined
+			) {
 				const lines = [
 					action === "undo"
 						? "There is nothing left to undo, so nothing changed."

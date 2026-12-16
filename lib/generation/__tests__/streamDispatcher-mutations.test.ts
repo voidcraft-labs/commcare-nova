@@ -123,7 +123,7 @@ function admitted(
 	mutations: readonly Mutation[],
 ) {
 	const verdict = mutationCommitVerdict(
-		stores.docStore.getState(),
+		stores.docStore.getState().doc,
 		mutations,
 		catalog,
 	);
@@ -150,12 +150,12 @@ it("commits one atomic receiver notification and preserves server event envelope
 	const notifications: unknown[] = [];
 	const unsubscribe = stores.docStore.subscribe((state, previous) => {
 		if (
-			state.appName !== previous.appName ||
-			state.fieldOrder[FORM] !== previous.fieldOrder[FORM]
+			state.doc.appName !== previous.doc.appName ||
+			state.doc.fieldOrder[FORM] !== previous.doc.fieldOrder[FORM]
 		) {
 			notifications.push({
-				name: state.appName,
-				order: state.fieldOrder[FORM],
+				name: state.doc.appName,
+				order: state.doc.fieldOrder[FORM],
 			});
 		}
 	});
@@ -224,7 +224,7 @@ it("receives admitted inline-to-lookup, table replacement and return-to-inline J
 			null,
 			"run",
 		);
-		const field = stores.docStore.getState().fields[FIELD];
+		const field = stores.docStore.getState().doc.fields[FIELD];
 		expect(field.kind).toBe("single_select");
 		if (field.kind !== "single_select")
 			throw new Error("Receiver changed field kind");
@@ -254,7 +254,7 @@ it.each(["echo-first", "chat-first"] as const)(
 			{
 				appId: "receiver",
 				baseSeq: 1,
-				baseDoc: stores.docStore.getState(),
+				baseDoc: stores.docStore.getState().doc,
 				userId: "actor",
 			},
 			{
@@ -295,7 +295,7 @@ it.each(["echo-first", "chat-first"] as const)(
 			? [echo, chat]
 			: [chat, echo]) {
 			deliver();
-			expect(stores.docStore.getState().fieldOrder[FORM]).toEqual([
+			expect(stores.docStore.getState().doc.fieldOrder[FORM]).toEqual([
 				FIELD,
 				EXTRA,
 			]);

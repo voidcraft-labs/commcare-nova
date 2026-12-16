@@ -40,6 +40,7 @@ import {
 	read,
 	setRemark,
 } from "./heldHistoryFixture";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 // Exercise the production Builder command owner directly. React supplies its
 // context and memo lifetime separately; no render is needed to run commands.
@@ -150,11 +151,11 @@ function setup(doc: BlueprintDoc = bp) {
 	};
 }
 function children(store: BlueprintDocStoreApi, parentUuid: Uuid) {
-	const doc = store.getState();
+	const doc = store.getState().doc;
 	return (doc.fieldOrder[parentUuid] ?? []).map((uuid) => doc.fields[uuid]);
 }
 function getFormUuid(store: BlueprintDocStoreApi) {
-	const doc = store.getState();
+	const doc = store.getState().doc;
 	return doc.formOrder[doc.moduleOrder[0]][0];
 }
 afterEach(() => {
@@ -181,7 +182,9 @@ describe("Builder mutation commands", () => {
 		if (!renamed?.label || !store) {
 			throw new Error("expected renamed field label and initialized store");
 		}
-		expect(printProseTemplate(renamed.label, store.getState())).toBe("Renamed");
+		expect(printProseTemplate(renamed.label, store.getState().doc)).toBe(
+			"Renamed",
+		);
 	});
 	it("normalizes an explicit undefined field clear to JSON-stable null", () => {
 		const { mutations, store } = setup(bp);
@@ -195,7 +198,7 @@ describe("Builder mutation commands", () => {
 		});
 		expect(
 			(
-				store.getState().fields[Q_A] as {
+				store.getState().doc.fields[Q_A] as {
 					hint?: unknown;
 				}
 			).hint,
@@ -245,7 +248,7 @@ describe("Builder mutation commands", () => {
 		mutations.updateApp({
 			app_name: "New",
 		});
-		expect(store.getState().appName).toBe("New");
+		expect(store.getState().doc.appName).toBe("New");
 	});
 
 	// ── addField ────────────────────────────────────────────────────────
@@ -507,13 +510,13 @@ describe("Builder mutation commands", () => {
 		// Only the selected field's local id changes.
 		const state = store.getState();
 		assert(state);
-		expect(state.fields[CP_PRIMARY]?.id).toBe("age_new");
-		expect(state.fields[CP_PEER]?.id).toBe("age");
-		expect(state.fields[CP_BLOCKER]?.id).toBe("age_new");
+		expect(state.doc.fields[CP_PRIMARY]?.id).toBe("age_new");
+		expect(state.doc.fields[CP_PEER]?.id).toBe("age");
+		expect(state.doc.fields[CP_BLOCKER]?.id).toBe("age_new");
 		// Both saves still read their questions.
 		expect(
 			[CP_PRIMARY, CP_PEER].map((uuid) =>
-				fieldCaseWriteViews(state, uuid).map((view) => view.property),
+				fieldCaseWriteViews(state.doc, uuid).map((view) => view.property),
 			),
 		).toEqual([["age"], ["age"]]);
 	});
@@ -529,8 +532,8 @@ describe("Builder mutation commands", () => {
 
 		// ONE step: a single undo takes back the rename.
 		expect(store.getState().canUndo).toBe(true);
-		store.getState().undo();
-		expect(store.getState().appName).not.toBe("Combo");
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.appName).not.toBe("Combo");
 		expect(store.getState().canUndo).toBe(false);
 	});
 
@@ -545,7 +548,7 @@ describe("Builder mutation commands", () => {
 		{
 			const s = store.getState();
 			assert(s);
-			const moduleUuid = s.moduleOrder[0];
+			const moduleUuid = s.doc.moduleOrder[0];
 			returned = mutations.addForm(moduleUuid, {
 				uuid: testUuid("form-3-uuid"),
 				id: "f2",
@@ -557,14 +560,14 @@ describe("Builder mutation commands", () => {
 		expect(returned.messages.length).toBeGreaterThan(0);
 		const s = store.getState();
 		assert(s);
-		expect(s.forms[testUuid("form-3-uuid")]).toBeUndefined();
+		expect(s.doc.forms[testUuid("form-3-uuid")]).toBeUndefined();
 	});
 	it("applyMany lands a new form together with its first field in one gated batch", () => {
 		const { mutations, store } = setup(bp);
 		{
 			const s = store.getState();
 			assert(s);
-			const moduleUuid = s.moduleOrder[0];
+			const moduleUuid = s.doc.moduleOrder[0];
 			mutations.applyMany([
 				{
 					kind: "addForm",
@@ -590,8 +593,8 @@ describe("Builder mutation commands", () => {
 		}
 		const s = store.getState();
 		assert(s);
-		expect(s.forms[testUuid("form-3-uuid")]).toBeDefined();
-		expect(s.forms[testUuid("form-3-uuid")].name).toBe("F2");
+		expect(s.doc.forms[testUuid("form-3-uuid")]).toBeDefined();
+		expect(s.doc.forms[testUuid("form-3-uuid")].name).toBe("F2");
 	});
 
 	// ── addModule returns uuid ────────────────────────────────────────────
@@ -612,9 +615,9 @@ describe("Builder mutation commands", () => {
 		uuidSchema.parse(returned.uuid);
 		const s = store.getState();
 		assert(s);
-		expect(s.modules[returned.uuid]).toBeDefined();
-		expect(s.modules[returned.uuid].name).toBe("M1");
-		expect(s.formOrder[returned.uuid]).toHaveLength(1);
+		expect(s.doc.modules[returned.uuid]).toBeDefined();
+		expect(s.doc.modules[returned.uuid].name).toBe("M1");
+		expect(s.doc.formOrder[returned.uuid]).toHaveLength(1);
 	});
 
 	// ── updateForm ────────────────────────────────────────────────────────
@@ -629,7 +632,7 @@ describe("Builder mutation commands", () => {
 		}
 		const s = store.getState();
 		const formUuid = getFormUuid(store);
-		expect(s?.forms[formUuid].name).toBe("Renamed Form");
+		expect(s?.doc.forms[formUuid].name).toBe("Renamed Form");
 		expect(s?.peekCommandBatches()).toEqual([
 			[
 				{
@@ -651,7 +654,7 @@ describe("Builder mutation commands", () => {
 		mutations.updateForm(formUuid, {
 			purpose: undefined,
 		});
-		expect(store.getState().forms[formUuid].purpose).toBeUndefined();
+		expect(store.getState().doc.forms[formUuid].purpose).toBeUndefined();
 		const commands = store.getState().peekCommandBatches();
 		expect(commands).toEqual([
 			[
@@ -710,13 +713,13 @@ describe("Builder mutation commands", () => {
 				.peekCommandBatches()
 				.map((batch) => batch.map((command) => command.kind)),
 		).toEqual([["addField", "addField"]]);
-		store.getState().undo();
+		takeHistoryStep(store, "undo");
 		expect(children(store, Q_G)).toEqual([initial.fields[Q_C]]);
-		store.getState().redo();
+		takeHistoryStep(store, "redo");
 		mutations.renameField(recipient.uuid, "person");
-		expect(store.getState().fields[recipient.uuid].id).toBe("person");
+		expect(store.getState().doc.fields[recipient.uuid].id).toBe("person");
 
-		const input = buildEngineInput(store.getState(), FORM1, null);
+		const input = buildEngineInput(store.getState().doc, FORM1, null);
 		assert(input);
 		const engine = new FormEngine(input);
 		// A worker-added repeat opens with no rows; the worker adds each one.
@@ -765,11 +768,11 @@ describe("Builder mutation commands", () => {
 		expect(
 			mutations.inline.updateField(LESSON, "connect_activity", { activity }),
 		).toEqual({ ok: true });
-		expect(store.getState().fields[LESSON]).toMatchObject({
+		expect(store.getState().doc.fields[LESSON]).toMatchObject({
 			id: "intro",
 			activity,
 		});
-		expect(store.getState().fieldOrder[FORM1]).toEqual(
+		expect(store.getState().doc.fieldOrder[FORM1]).toEqual(
 			connectBp.fieldOrder[FORM1],
 		);
 		expect(store.getState().peekCommandBatches()).toEqual([
@@ -790,7 +793,7 @@ describe("Builder mutation commands", () => {
 			icon: testMediaAssetId("image-asset"),
 			audioLabel: testMediaAssetId("audio-asset"),
 		});
-		expect(store.getState().forms[formUuid]).toMatchObject({
+		expect(store.getState().doc.forms[formUuid]).toMatchObject({
 			icon: testMediaAssetId("image-asset"),
 			audioLabel: testMediaAssetId("audio-asset"),
 		});
@@ -798,7 +801,7 @@ describe("Builder mutation commands", () => {
 			icon: null,
 			audioLabel: testMediaAssetId("audio-asset"),
 		});
-		const form = store.getState().forms[formUuid];
+		const form = store.getState().doc.forms[formUuid];
 		expect(form?.icon).toBeUndefined();
 		expect(form?.audioLabel).toBe(testMediaAssetId("audio-asset"));
 	});
@@ -813,7 +816,7 @@ describe("Builder mutation commands", () => {
 			icon: testMediaAssetId("image-asset"),
 			audioLabel: testMediaAssetId("audio-asset"),
 		});
-		expect(store.getState().modules[MOD1]).toMatchObject({
+		expect(store.getState().doc.modules[MOD1]).toMatchObject({
 			icon: testMediaAssetId("image-asset"),
 			audioLabel: testMediaAssetId("audio-asset"),
 		});
@@ -821,7 +824,7 @@ describe("Builder mutation commands", () => {
 			icon: null,
 			audioLabel: testMediaAssetId("audio-asset"),
 		});
-		const mod = store.getState().modules[MOD1];
+		const mod = store.getState().doc.modules[MOD1];
 		expect(mod?.icon).toBeUndefined();
 		expect(mod?.audioLabel).toBe(testMediaAssetId("audio-asset"));
 	});
@@ -834,9 +837,9 @@ describe("Builder mutation commands", () => {
 		// unresolved-uuid guard to exercise.
 		const { mutations, store } = setup(bp);
 		mutations.setAppLogo(testMediaAssetId("logo-asset"));
-		expect(store.getState().logo).toBe(testMediaAssetId("logo-asset"));
+		expect(store.getState().doc.logo).toBe(testMediaAssetId("logo-asset"));
 		mutations.setAppLogo(null);
-		expect(store.getState().logo).toBeUndefined();
+		expect(store.getState().doc.logo).toBeUndefined();
 	});
 
 	// ── removeForm ────────────────────────────────────────────────────────
@@ -916,7 +919,7 @@ describe("Builder mutation commands", () => {
 							},
 						]);
 			expect(change).toEqual({ ok: true });
-			const edited = toPersistableDoc(store.getState());
+			const edited = toPersistableDoc(store.getState().doc);
 			const access = {
 				canEdit: true,
 				lookupCommitState: {
@@ -927,7 +930,7 @@ describe("Builder mutation commands", () => {
 			expect(runHistoryStep(store.getState(), "undo", access)).toMatchObject({
 				kind: "applied",
 			});
-			const restored = toPersistableDoc(store.getState());
+			const restored = toPersistableDoc(store.getState().doc);
 			expect(restored.forms[FORM1].caseOperations?.[0]?.links).toEqual([
 				{ ...link, identifier: "home", nativeIndex: "lookup" },
 				{
@@ -939,7 +942,7 @@ describe("Builder mutation commands", () => {
 			expect(runHistoryStep(store.getState(), "redo", access)).toMatchObject({
 				kind: "applied",
 			});
-			expect(toPersistableDoc(store.getState())).toEqual(edited);
+			expect(toPersistableDoc(store.getState().doc)).toEqual(edited);
 
 			// The same batches have to replay from storage without a local
 			// history stack or a special allowance for Undo.
@@ -965,10 +968,10 @@ describe("Builder mutation commands", () => {
 		formUuid = getFormUuid(store);
 		mutations.removeForm(formUuid);
 		const s = store.getState();
-		expect(s?.forms[formUuid]).toBeUndefined();
+		expect(s?.doc.forms[formUuid]).toBeUndefined();
 		// The module's formOrder should no longer reference the removed form.
-		const moduleUuid = s?.moduleOrder[0] ?? ("" as Uuid);
-		expect(s?.formOrder[moduleUuid]).not.toContain(formUuid);
+		const moduleUuid = s?.doc.moduleOrder[0] ?? ("" as Uuid);
+		expect(s?.doc.formOrder[moduleUuid]).not.toContain(formUuid);
 	});
 
 	// ── updateModule ──────────────────────────────────────────────────────
@@ -977,15 +980,15 @@ describe("Builder mutation commands", () => {
 		const { mutations, store } = setup(bp);
 		{
 			const s = store.getState();
-			const moduleUuid = s?.moduleOrder[0];
+			const moduleUuid = s?.doc.moduleOrder[0];
 			if (!moduleUuid) return;
 			mutations.updateModule(moduleUuid, {
 				name: "Renamed Module",
 			});
 		}
 		const s = store.getState();
-		const moduleUuid = s?.moduleOrder[0] ?? ("" as Uuid);
-		expect(s?.modules[moduleUuid].name).toBe("Renamed Module");
+		const moduleUuid = s?.doc.moduleOrder[0] ?? ("" as Uuid);
+		expect(s?.doc.modules[moduleUuid].name).toBe("Renamed Module");
 	});
 	it("creates and reorders submenus with stable sibling anchors", () => {
 		const { mutations, store } = setup(bp);
@@ -1011,12 +1014,12 @@ describe("Builder mutation commands", () => {
 			after: null,
 		});
 		const state = store.getState();
-		expect(state?.moduleOrder.slice(0, 3)).toEqual([
+		expect(state?.doc.moduleOrder.slice(0, 3)).toEqual([
 			MOD1,
 			secondChild,
 			firstChild,
 		]);
-		expect(state?.modules[secondChild].parentModuleUuid).toBe(MOD1);
+		expect(state?.doc.modules[secondChild].parentModuleUuid).toBe(MOD1);
 	});
 	it("names child menus before refusing parent removal", () => {
 		const { mutations, store } = setup(bp);
@@ -1037,8 +1040,8 @@ describe("Builder mutation commands", () => {
 		}
 		expect(outcome.messages.join(" ")).toContain('"Follow-up menu"');
 		expect(outcome.messages.join(" ")).toContain("Move or remove");
-		expect(store.getState().modules[childUuid]).toBeDefined();
-		expect(store.getState().modules[MOD1]).toBeDefined();
+		expect(store.getState().doc.modules[childUuid]).toBeDefined();
+		expect(store.getState().doc.modules[MOD1]).toBeDefined();
 	});
 
 	// ── removeModule ──────────────────────────────────────────────────────
@@ -1059,8 +1062,8 @@ describe("Builder mutation commands", () => {
 		}
 		mutations.removeModule(secondUuid);
 		const s = store.getState();
-		expect(s?.modules[secondUuid]).toBeUndefined();
-		expect(s?.moduleOrder).not.toContain(secondUuid);
+		expect(s?.doc.modules[secondUuid]).toBeUndefined();
+		expect(s?.doc.moduleOrder).not.toContain(secondUuid);
 	});
 	it("removeModule of the app's ONLY module is rejected — it would re-introduce NO_MODULES", () => {
 		const { mutations, store } = setup(bp);
@@ -1071,14 +1074,14 @@ describe("Builder mutation commands", () => {
 			ok: true,
 		};
 		{
-			const firstUuid = store.getState().moduleOrder[0];
+			const firstUuid = store.getState().doc.moduleOrder[0];
 			if (!firstUuid) return;
 			moduleUuid = firstUuid;
 			outcome = mutations.removeModule(moduleUuid);
 		}
 		expect(outcome.ok).toBe(false);
 		const s = store.getState();
-		expect(s?.modules[moduleUuid]).toBeDefined();
+		expect(s?.doc.modules[moduleUuid]).toBeDefined();
 	});
 
 	// ── Granular case-type catalog ────────────────────────────────────────
@@ -1096,7 +1099,7 @@ describe("Builder mutation commands", () => {
 			},
 		]);
 		const s = store.getState();
-		expect(s?.caseTypes).toEqual([
+		expect(s?.doc.caseTypes).toEqual([
 			{
 				name: "patient",
 				properties: [],
@@ -1116,7 +1119,7 @@ describe("Builder mutation commands", () => {
 				caseType: "visit",
 			},
 		]);
-		expect(store.getState().caseTypes).toBeNull();
+		expect(store.getState().doc.caseTypes).toBeNull();
 	});
 
 	// ── updateCaseProperty ───────────────────────────────────────────────
@@ -1151,7 +1154,7 @@ describe("Builder mutation commands", () => {
 			data_type: "date",
 		});
 		const s = store.getState();
-		const personType = s?.caseTypes?.find((ct) => ct.name === "person");
+		const personType = s?.doc.caseTypes?.find((ct) => ct.name === "person");
 		const dob = personType?.properties.find((p) => p.name === "dob");
 		expect(dob?.data_type).toBe("date");
 		// Ensure the other property is untouched.
@@ -1185,7 +1188,7 @@ describe("Builder mutation commands", () => {
 
 		// Case types should be unchanged.
 		const s = store.getState();
-		expect(s?.caseTypes).toEqual([
+		expect(s?.doc.caseTypes).toEqual([
 			{
 				name: "person",
 				properties: [
@@ -1225,7 +1228,7 @@ describe("Builder mutation commands", () => {
 
 		// Case types should be unchanged.
 		const s = store.getState();
-		expect(s?.caseTypes).toEqual([
+		expect(s?.doc.caseTypes).toEqual([
 			{
 				name: "person",
 				properties: [
@@ -1260,13 +1263,13 @@ describe("Builder mutation commands", () => {
 			},
 		]);
 		const s = store.getState();
-		expect(s?.appName).toBe("Batched");
-		expect(s?.fields[Q_A]).toMatchObject({
+		expect(s?.doc.appName).toBe("Batched");
+		expect(s?.doc.fields[Q_A]).toMatchObject({
 			label: proseText("Batched field"),
 		});
-		store.getState().undo();
-		expect(store.getState().appName).toBe("Test");
-		expect(store.getState().fields[Q_A]).toMatchObject({
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.appName).toBe("Test");
+		expect(store.getState().doc.fields[Q_A]).toMatchObject({
 			label: proseText("A"),
 		});
 		expect(store.getState().canUndo).toBe(false);
@@ -1293,8 +1296,8 @@ describe("Builder mutation commands", () => {
 		});
 		expect(captured.value).toBeDefined();
 		expect(captured.value?.ok).toBe(false);
-		expect(store.getState().fields[Q_A].id).toBe("a");
-		expect(store.getState().fieldParent[Q_A]).toBe(FORM1);
+		expect(store.getState().doc.fields[Q_A].id).toBe("a");
+		expect(store.getState().doc.fieldParent[Q_A]).toBe(FORM1);
 	});
 
 	// ── moveField — extra options ─────────────────────────────────────────
@@ -1324,19 +1327,19 @@ describe("Builder mutation commands", () => {
 			// a no-op short-circuit inside the reducer — `convertField` returns
 			// early when source kind already equals target kind.
 			const { mutations, store } = setup(bp);
-			const before = store.getState().fields[Q_A]?.kind;
+			const before = store.getState().doc.fields[Q_A]?.kind;
 			// Pin the fixture invariant — if this fails the test below doesn't
 			// prove anything meaningful about the dispatch.
 			expect(before).toBe("text");
 			mutations.convertField(Q_A, "secret");
-			const after = store.getState().fields[Q_A]?.kind;
+			const after = store.getState().doc.fields[Q_A]?.kind;
 			expect(after).toBe("secret");
 			// Guard against the reducer no-op path masking a successful dispatch —
 			// the kind MUST have changed, not merely equal the target by accident.
 			expect(after).not.toBe(before);
 
 			// The field's semantic id should be preserved across the kind swap.
-			const converted = store.getState().fields[Q_A];
+			const converted = store.getState().doc.fields[Q_A];
 			expect(converted?.id).toBe("a");
 		});
 		it("seeds the starter option pair on text → single_select", () => {
@@ -1346,9 +1349,9 @@ describe("Builder mutation commands", () => {
 			// gets, fully minted (uuid + order) at dispatch so the reducer
 			// never invents identity.
 			const { mutations, store } = setup(bp);
-			expect(store.getState().fields[Q_A]?.kind).toBe("text");
+			expect(store.getState().doc.fields[Q_A]?.kind).toBe("text");
 			mutations.convertField(Q_A, "single_select");
-			const converted = store.getState().fields[Q_A];
+			const converted = store.getState().doc.fields[Q_A];
 			expect(converted?.kind).toBe("single_select");
 			const options =
 				converted?.kind === "single_select" &&
@@ -1367,7 +1370,7 @@ describe("Builder mutation commands", () => {
 			const { mutations, store } = setup(bp);
 			const outcome = mutations.convertField(Q_A, "hidden");
 			expect(outcome.ok).toBe(true);
-			const converted = store.getState().fields[Q_A];
+			const converted = store.getState().doc.fields[Q_A];
 			expect(converted?.kind).toBe("hidden");
 			expect(converted).not.toHaveProperty("default_value");
 			expect(converted).not.toHaveProperty("calculate");
@@ -1405,7 +1408,7 @@ describe("Builder mutation commands", () => {
 			});
 			const { mutations, store } = setup(withDefault);
 			mutations.convertField(Q_A, "hidden");
-			const converted = store.getState().fields[Q_A];
+			const converted = store.getState().doc.fields[Q_A];
 			expect(converted?.kind).toBe("hidden");
 			expect(
 				converted && "default_value" in converted
@@ -1428,13 +1431,13 @@ describe("Builder mutation commands", () => {
 			// `warnUnresolved` call.
 			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 			const { mutations, store } = setup(bp);
-			const before = store.getState().fields[Q_A]?.kind;
+			const before = store.getState().doc.fields[Q_A]?.kind;
 			expect(() => {
 				mutations.convertField(testUuid("bogus-uuid-convert"), "secret");
 			}).not.toThrow();
 
 			// Existing field is untouched.
-			const after = store.getState().fields[Q_A]?.kind;
+			const after = store.getState().doc.fields[Q_A]?.kind;
 			expect(after).toBe(before);
 			// Order is also unchanged.
 			expect(children(store, FORM1).map((q) => q.id)).toEqual([
@@ -1523,7 +1526,7 @@ describe("Builder command admission", () => {
 			assert(s);
 			// The resulting candidate has an empty survey form, so the absolute
 			// gate rejects its EMPTY_FORM finding.
-			returned = mutations.addForm(s.moduleOrder[0], {
+			returned = mutations.addForm(s.doc.moduleOrder[0], {
 				uuid: testUuid("form-gated-uuid"),
 				id: "gated",
 				name: "Gated",
@@ -1536,7 +1539,7 @@ describe("Builder command admission", () => {
 		assert(!returned.ok);
 		expect(returned.messages[0]).toContain("doesn't have any fields");
 		const s = store.getState();
-		expect(s?.forms[testUuid("form-gated-uuid")]).toBeUndefined();
+		expect(s?.doc.forms[testUuid("form-gated-uuid")]).toBeUndefined();
 		// The rejection surfaced person-to-person, not silently — each
 		// finding rides the toast's structured lines.
 		const toast = toastStore.toasts.at(-1);
@@ -1555,7 +1558,7 @@ describe("Builder command admission", () => {
 		{
 			const s = store.getState();
 			assert(s);
-			returned = mutations.inline.addForm(s.moduleOrder[0], {
+			returned = mutations.inline.addForm(s.doc.moduleOrder[0], {
 				uuid: testUuid("form-gated-inline-uuid"),
 				id: "gated_inline",
 				name: "Gated Inline",
@@ -1568,7 +1571,7 @@ describe("Builder command admission", () => {
 		assert(!returned.ok);
 		expect(returned.messages[0]).toContain("doesn't have any fields");
 		const s = store.getState();
-		expect(s?.forms[testUuid("form-gated-inline-uuid")]).toBeUndefined();
+		expect(s?.doc.forms[testUuid("form-gated-inline-uuid")]).toBeUndefined();
 		// …and the toast stays quiet: one rejection, one presentation.
 		expect(toastStore.toasts).toHaveLength(0);
 	});
@@ -1581,7 +1584,7 @@ describe("Builder command admission", () => {
 		const outcome = mutations.inline.reviewMany([
 			{
 				kind: "addForm",
-				moduleUuid: state.moduleOrder[0],
+				moduleUuid: state.doc.moduleOrder[0],
 				form: {
 					uuid: formUuid,
 					id: "reviewed",
@@ -1600,7 +1603,7 @@ describe("Builder command admission", () => {
 				formUuid,
 			},
 		});
-		expect(store.getState().forms[formUuid]).toBeUndefined();
+		expect(store.getState().doc.forms[formUuid]).toBeUndefined();
 		expect(toastStore.toasts).toHaveLength(0);
 	});
 	it("returns a passing review without changing the live document", () => {
@@ -1614,7 +1617,7 @@ describe("Builder command admission", () => {
 		expect(outcome).toEqual({
 			ok: true,
 		});
-		expect(store.getState().appName).toBe("Test");
+		expect(store.getState().doc.appName).toBe("Test");
 	});
 	it("dispatches a clean edit unchanged (the gate is transparent on pass)", () => {
 		toastStore.clear();
@@ -1622,13 +1625,13 @@ describe("Builder command admission", () => {
 		{
 			const s = store.getState();
 			assert(s);
-			mutations.updateModule(s.moduleOrder[0], {
+			mutations.updateModule(s.doc.moduleOrder[0], {
 				name: "Renamed Module",
 			});
 		}
 		const s = store.getState();
 		assert(s);
-		expect(s.modules[s.moduleOrder[0]]?.name).toBe("Renamed Module");
+		expect(s.doc.modules[s.doc.moduleOrder[0]]?.name).toBe("Renamed Module");
 		expect(toastStore.toasts).toHaveLength(0);
 	});
 	it("retains structured automation findings for an inline gate refusal", () => {
@@ -1700,7 +1703,7 @@ describe("Builder command admission", () => {
 				}),
 			]),
 		);
-		expect(store.getState().automations?.[duplicateUuid]).toBeUndefined();
+		expect(store.getState().doc.automations?.[duplicateUuid]).toBeUndefined();
 	});
 	it("atomically refuses stale full automation replacement and removal", () => {
 		const automationUuid = testUuid("hook-automation");
@@ -1775,7 +1778,7 @@ describe("Builder command admission", () => {
 			ok: false,
 			messages: [expect.stringContaining("changed while you were editing")],
 		});
-		expect(store.getState().automations?.[automationUuid]?.name).toBe(
+		expect(store.getState().doc.automations?.[automationUuid]?.name).toBe(
 			"Peer rename",
 		);
 	});
@@ -1825,7 +1828,7 @@ describe("Builder command admission", () => {
 		};
 		const { mutations, store } = setup(automationDoc);
 		mutations.removeAutomation(automationUuid, JSON.stringify(automation));
-		expect(store.getState().automations).toBeUndefined();
+		expect(store.getState().doc.automations).toBeUndefined();
 		expect(store.getState().takeCommandBatches()).toEqual([
 			[
 				{
@@ -1898,7 +1901,7 @@ describe("Builder choice preservation", () => {
 							},
 						});
 			expect(outcome).toEqual({ ok: true });
-			expect(store.getState().fields[Q_B]).toMatchObject({
+			expect(store.getState().doc.fields[Q_B]).toMatchObject({
 				default_value: term(literal("yes")),
 				relevant: eq(literal("yes"), literal("yes")),
 			});
@@ -1906,9 +1909,9 @@ describe("Builder choice preservation", () => {
 				{ severity: "info", title: "Kept 2 choice values in your rules." },
 			]);
 			expect(store.getState().peekCommandBatches()).toHaveLength(1);
-			store.getState().undo();
-			expect(store.getState().fields[Q_A]).toEqual(original.fields[Q_A]);
-			expect(store.getState().fields[Q_B]).toEqual(original.fields[Q_B]);
+			takeHistoryStep(store, "undo");
+			expect(store.getState().doc.fields[Q_A]).toEqual(original.fields[Q_A]);
+			expect(store.getState().doc.fields[Q_B]).toEqual(original.fields[Q_B]);
 			expect(store.getState().canUndo).toBe(false);
 		},
 	);
@@ -1924,8 +1927,8 @@ describe("Builder choice preservation", () => {
 			},
 		});
 		expect(outcome.ok).toBe(false);
-		expect(store.getState().fields[Q_A]).toEqual(original.fields[Q_A]);
-		expect(store.getState().fields[Q_B]).toEqual(original.fields[Q_B]);
+		expect(store.getState().doc.fields[Q_A]).toEqual(original.fields[Q_A]);
+		expect(store.getState().doc.fields[Q_B]).toEqual(original.fields[Q_B]);
 		expect(store.getState().peekCommandBatches()).toEqual([]);
 		expect(toastStore.toasts.map((toast) => toast.severity)).toEqual(["error"]);
 	});
@@ -2040,7 +2043,7 @@ describe("Builder field commands carry the case writes their fields hold", () =>
 	}
 
 	const createsOf = (store: BlueprintDocStoreApi) =>
-		(store.getState().forms[REGISTER]?.caseOperations ?? []).filter(
+		(store.getState().doc.forms[REGISTER]?.caseOperations ?? []).filter(
 			(operation) => operation.action === "create",
 		);
 
@@ -2050,7 +2053,7 @@ describe("Builder field commands carry the case writes their fields hold", () =>
 		expect(mutations.removeField(NOTE).ok).toBe(true);
 		const own = store
 			.getState()
-			.forms[REGISTER]?.caseOperations?.find(
+			.doc.forms[REGISTER]?.caseOperations?.find(
 				(operation) => operation.action === "own",
 			);
 		expect(own?.writes ?? []).toEqual([]);
@@ -2058,7 +2061,7 @@ describe("Builder field commands carry the case writes their fields hold", () =>
 		// The repeat goes with the question that names its visits, so the
 		// create it fed goes too.
 		expect(mutations.removeField(VISITS).ok).toBe(true);
-		expect(store.getState().fields[VISIT_NAME]).toBeUndefined();
+		expect(store.getState().doc.fields[VISIT_NAME]).toBeUndefined();
 		expect(createsOf(store)).toEqual([]);
 		expect(store.getState().peekCommandBatches()).toHaveLength(2);
 	});
@@ -2071,7 +2074,7 @@ describe("Builder field commands carry the case writes their fields hold", () =>
 				"A new case needs a name. Choose another question to name it first.",
 			],
 		});
-		expect(store.getState().fields[NAME]).toBeDefined();
+		expect(store.getState().doc.fields[NAME]).toBeDefined();
 		expect(store.getState().peekCommandBatches()).toEqual([]);
 	});
 
@@ -2087,7 +2090,7 @@ describe("Builder field commands carry the case writes their fields hold", () =>
 			FOLLOWUPS,
 		]);
 		expect(
-			fieldCaseWriteViews(store.getState(), VISIT_NAME).map((view) => [
+			fieldCaseWriteViews(store.getState().doc, VISIT_NAME).map((view) => [
 				view.slot,
 				view.caseType,
 				view.destination,
@@ -2100,13 +2103,13 @@ describe("Builder field commands carry the case writes their fields hold", () =>
 		const ownOf = () =>
 			store
 				.getState()
-				.forms[CHECK]?.caseOperations?.filter(
+				.doc.forms[CHECK]?.caseOperations?.filter(
 					(operation) => operation.action === "own",
 				) ?? [];
 		expect(ownOf()).toHaveLength(1);
 		// A survey has no case, so its own case leaves with the type.
 		expect(mutations.updateForm(CHECK, { type: "survey" }).ok).toBe(true);
-		expect(store.getState().forms[CHECK]?.type).toBe("survey");
+		expect(store.getState().doc.forms[CHECK]?.type).toBe("survey");
 		expect(ownOf()).toEqual([]);
 		// And a follow-up gains one again.
 		expect(mutations.updateForm(CHECK, { type: "followup" }).ok).toBe(true);
@@ -2133,7 +2136,7 @@ describe("Builder commands that move a held identity", () => {
 	it("commits nothing for a dispatch with moves, and waits for the dialog", () => {
 		const { store, session, mutations } = heldSetup();
 		const before = store.getState();
-		const edit = setRemark(before, COMPUTED_REMARK);
+		const edit = setRemark(before.doc, COMPUTED_REMARK);
 		expect(mutations.commitMany([edit])).toEqual({
 			ok: false,
 			messages: [],
@@ -2154,34 +2157,34 @@ describe("Builder commands that move a held identity", () => {
 
 	it("refuses a second dispatch while one waits, and commits the stated batch as one undo step", () => {
 		const { store, session, mutations } = heldSetup();
-		const published = ownHold(store.getState());
-		mutations.commitMany([setRemark(store.getState(), COMPUTED_REMARK)]);
+		const published = ownHold(store.getState().doc);
+		mutations.commitMany([setRemark(store.getState().doc, COMPUTED_REMARK)]);
 		const pending = session.getState().pendingIdentityMove;
 		if (pending === null) throw new Error("The move waits.");
 
 		const waiting = store.getState();
 		expect(
-			mutations.inline.commitMany([setRemark(waiting, read("age"))]),
+			mutations.inline.commitMany([setRemark(waiting.doc, read("age"))]),
 		).toEqual({ ok: false, messages: [IDENTITY_MOVE_PENDING_MESSAGE] });
 		expect(store.getState()).toBe(waiting);
 
 		expect(mutations.commitStated(pending.batch)).toEqual({ ok: true });
 		expect(session.getState().pendingIdentityMove).toBeNull();
 		expect(store.getState().peekCommandBatches()).toEqual([pending.batch]);
-		expect(ownHold(store.getState())).not.toEqual(published);
+		expect(ownHold(store.getState().doc)).not.toEqual(published);
 		expect(store.getState().canUndo).toBe(true);
-		store.getState().undo();
-		expect(ownHold(store.getState())).toEqual(published);
+		takeHistoryStep(store, "undo");
+		expect(ownHold(store.getState().doc)).toEqual(published);
 		expect(store.getState().canUndo).toBe(false);
 	});
 
 	it("commits a stated redo as that history step", () => {
 		const { store, session, mutations } = heldSetup();
-		mutations.commitMany([setRemark(store.getState(), COMPUTED_REMARK)]);
+		mutations.commitMany([setRemark(store.getState().doc, COMPUTED_REMARK)]);
 		const edit = session.getState().pendingIdentityMove;
 		if (edit === null) throw new Error("The move waits.");
 		mutations.commitStated(edit.batch);
-		const moved = toPersistableDoc(store.getState());
+		const moved = toPersistableDoc(store.getState().doc);
 		const slot = pendingIdentityMoveSlot(session);
 		const access = {
 			canEdit: true,
@@ -2203,7 +2206,7 @@ describe("Builder commands that move a held identity", () => {
 			ok: true,
 		});
 		expect(session.getState().pendingIdentityMove).toBeNull();
-		expect(toPersistableDoc(store.getState())).toEqual(moved);
+		expect(toPersistableDoc(store.getState().doc)).toEqual(moved);
 		expect([store.getState().canUndo, store.getState().canRedo]).toEqual([
 			true,
 			false,
@@ -2213,7 +2216,9 @@ describe("Builder commands that move a held identity", () => {
 	it("commits a dispatch without moves as before, and a review names the moves without committing", () => {
 		const { store, session, mutations } = heldSetup();
 		const before = store.getState();
-		const reviewed = mutations.reviewMany([setRemark(before, COMPUTED_REMARK)]);
+		const reviewed = mutations.reviewMany([
+			setRemark(before.doc, COMPUTED_REMARK),
+		]);
 		expect(reviewed).toMatchObject({
 			ok: true,
 			identityMoves: [expect.objectContaining({ from: "case-management" })],
@@ -2223,8 +2228,8 @@ describe("Builder commands that move a held identity", () => {
 
 		const hint: Mutation = {
 			kind: "updateField",
-			uuid: before.fieldOrder[FOLLOWUP][0],
-			targetKind: before.fields[before.fieldOrder[FOLLOWUP][0]].kind,
+			uuid: before.doc.fieldOrder[FOLLOWUP][0],
+			targetKind: before.doc.fields[before.doc.fieldOrder[FOLLOWUP][0]].kind,
 			patch: { hint: proseText("In years") },
 		} as Mutation;
 		expect(mutations.commitMany([hint])).toEqual({ ok: true });

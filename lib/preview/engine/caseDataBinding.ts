@@ -353,11 +353,10 @@ import {
 // down Next's RSC tree.
 
 /**
- * Strip the in-memory `fieldParent` reverse index a doc-store snapshot
- * carries — `pickBlueprintDoc` re-attaches it on the wire, but the
- * persisted `blueprintDocSchema` is strict and would reject the
- * undeclared key. A non-object input (a malformed wire payload — `null`,
- * `undefined`, a bare string) passes through untouched so the caller's
+ * Strip the in-memory `fieldParent` reverse index a document carries
+ * on the wire: the persisted `blueprintDocSchema` is strict and would
+ * reject the undeclared key. A non-object input (a malformed wire payload:
+ * `null`, `undefined`, a bare string) passes through untouched so the caller's
  * strict `safeParse` reports it as the typed `invalid-blueprint` arm
  * rather than `toPersistableDoc`'s destructure throwing on it. The
  * action re-attaches `fieldParent` from the original value after a

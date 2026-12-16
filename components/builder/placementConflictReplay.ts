@@ -48,7 +48,9 @@ import {
 	useLookupCommitState,
 } from "@/lib/doc/lookupCommitContext";
 import type { PendingIdentityMove } from "@/lib/doc/pendingIdentityMove";
+import type { RecordedPlacementHolds } from "@/lib/doc/placementHolds";
 import { BlueprintEditableContext } from "@/lib/doc/provider";
+import type { BlueprintDoc } from "@/lib/domain";
 import { useBuilderSessionApi } from "@/lib/session/provider";
 import type { ToastSeverity } from "@/lib/ui/toastStore";
 
@@ -59,10 +61,10 @@ export const PLACEMENT_CONFLICT_TOAST_BODY =
 
 /** What the handler reads at the moment the replay arrives. */
 export interface PlacementConflictReplayDeps {
-	/** The reloaded document, with the holds its latest recordings wrote. */
-	readonly doc: () => ReturnType<
-		ReturnType<typeof useBlueprintDocApi>["getState"]
-	>;
+	/** The reloaded document. */
+	readonly doc: () => BlueprintDoc;
+	/** The holds the reloaded document's latest recordings wrote. */
+	readonly recordedHolds: () => RecordedPlacementHolds;
 	readonly canEdit: () => boolean;
 	readonly lookupCommitState: () => LookupCommitState;
 	/** The change already waiting in the identity-move dialog, if any. */
@@ -86,7 +88,7 @@ export function replayAfterPlacementConflict(
 	deps: PlacementConflictReplayDeps,
 ): void {
 	const doc = deps.doc();
-	const plan = planConflictReplay(doc, replay, doc.recordedHolds);
+	const plan = planConflictReplay(doc, replay, deps.recordedHolds());
 	if (plan.batch.length === 0) return;
 	const offer = gatedOffer(doc, plan, deps);
 	if (offer === null) {
@@ -103,7 +105,7 @@ export function replayAfterPlacementConflict(
 /** The planned batch as the dialog offers it, or null where it moves
  *  nothing or the builder's gate refuses it. */
 function gatedOffer(
-	doc: ReturnType<PlacementConflictReplayDeps["doc"]>,
+	doc: BlueprintDoc,
 	plan: IdentityMovePlan,
 	deps: PlacementConflictReplayDeps,
 ): PendingIdentityMove | null {
@@ -165,7 +167,8 @@ export function useRegisterPlacementConflictReplay(): void {
 		if (waiting === null || !canEdit || lookupLoading) return;
 		setWaiting(null);
 		replayAfterPlacementConflict(waiting, {
-			doc: () => docStore.getState(),
+			doc: () => docStore.getState().doc,
+			recordedHolds: () => docStore.getState().recordedHolds,
 			canEdit: () => live.current.canEdit,
 			lookupCommitState: () => live.current.lookupCommitState,
 			pending: () => session.getState().pendingIdentityMove,
