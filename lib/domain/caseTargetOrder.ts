@@ -1,4 +1,7 @@
-import { unplacedSessionGuardBlocks } from "./advancedEntryDatums";
+import {
+	unplacedSessionGuardBlocks,
+	unplacedSessionGuardBlocksUnder,
+} from "./advancedEntryDatums";
 import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import {
 	type CaseEffectLayoutNode,
@@ -45,6 +48,7 @@ import {
 	type TargetedCaseOperation,
 	targetsCaseIdWithoutTypeAssertion,
 } from "./forms";
+import { documentScope, type LinkScope } from "./linkScope";
 import type { CasePlacement } from "./placements";
 import { submissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
@@ -725,8 +729,8 @@ function typesEnteringCaseChanges(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
-	retainOrigins = false,
-	sessionGuardBlocks = unplacedSessionGuardBlocks(doc, formUuid, operations),
+	retainOrigins: boolean,
+	sessionGuardBlocks: ReadonlySet<Uuid>,
 ): ReadonlyMap<Uuid, CaseTypeFlow> {
 	const incoming = new Map<Uuid, CaseTypeFlow>();
 	if (
@@ -879,7 +883,13 @@ export function caseTypeSourcesAtCaseChanges(
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 ): ReadonlyMap<Uuid, CaseTypeFlow> {
-	return typesEnteringCaseChanges(doc, formUuid, operations, true);
+	return typesEnteringCaseChanges(
+		doc,
+		formUuid,
+		operations,
+		true,
+		unplacedSessionGuardBlocks(doc, formUuid, operations),
+	);
 }
 
 export function analyzeCaseOperationTargetOrder(
@@ -890,7 +900,17 @@ export function analyzeCaseOperationTargetOrder(
 		Uuid | "own-close",
 		{ readonly placement: NonNullable<CaseOperation["placement"]> }
 	>,
-): {
+): CaseOperationTargetOrder {
+	return analyzeCaseOperationTargetOrderUnder(
+		documentScope(doc),
+		formUuid,
+		operations,
+		placements,
+	);
+}
+
+/** What `analyzeCaseOperationTargetOrder` finds. */
+export interface CaseOperationTargetOrder {
 	readonly violations: CaseOperationTargetTypeOrderViolation[];
 	readonly guards: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
 	readonly directTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>>;
@@ -899,14 +919,26 @@ export function analyzeCaseOperationTargetOrder(
 		Uuid,
 		CaseOperationExpressionSnapshotTypes
 	>;
-} {
+}
+
+/** `analyzeCaseOperationTargetOrder` under `scope`. */
+export function analyzeCaseOperationTargetOrderUnder(
+	scope: LinkScope,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+	placements?: ReadonlyMap<
+		Uuid | "own-close",
+		{ readonly placement: NonNullable<CaseOperation["placement"]> }
+	>,
+): CaseOperationTargetOrder {
+	const { doc } = scope;
 	const physical = caseOperationsInSubmissionOrder(doc, formUuid, operations);
 	const physicalInputs = typesEnteringCaseChanges(
 		doc,
 		formUuid,
 		operations,
 		false,
-		unplacedSessionGuardBlocks(doc, formUuid, operations, placements),
+		unplacedSessionGuardBlocksUnder(scope, formUuid, operations, placements),
 	);
 	// A placed native change retains the case ID even when a preceding change
 	// was skipped. A generated typed change still inherits the condition that

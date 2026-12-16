@@ -499,6 +499,63 @@ checker's cycle placeholder). Nothing derived while a stand-in stood is kept,
 except the answer it stood for, and a derivation that throws leaves nothing
 behind.
 
+**The link scope.** The case link analysis passes through itself: what the
+app's case operations link (`advancedModule.ts::linkFactsUnder`) depends on
+the routes between forms (`caseLinkOwners.ts`, `retainedCaseChoices.ts`), the
+routes on a target menu's kind and a shared entry's loads, and those on the
+index names the links use (`advancedChainIndex`). The one fact that goes all
+the way round is the chain indexes: for each pair of case types, the
+identifiers of the child links the app writes between them
+(`linkScope.ts::ChainIndexes`). So every derivation between the link facts
+and the index names takes a `LinkScope` in place of the document and reads
+the indexes only through `linkScope.ts::chainIndexesIn`; a menu's kind under
+a scope is its own kind, held or triggered, where no blocker holds, its
+`chain-index` blocker read through it
+(`advancedEntryDatums.ts::menuEmittedAdvancedUnder`). The analysis reads an
+index name only for a menu that chooses its case under a parent and holds no
+saved parent link, in its blockers and its forms' loads
+(`advancedModule.ts::readsChainIndexes`, an answer of the `modules` part).
+
+A scope is one of three, each one kept object per document (and indexes).
+An assumed scope takes given indexes; the solve's rounds run under it. The
+document scope takes the indexes the solve settles on, and every public form
+answers in it (`f(doc) = fUnder(documentScope(doc))`); making it solves
+nothing, and the solve (`advancedModule.ts::linkSolution`) runs the first
+time a derivation under it reads the indexes. The unassumed scope takes
+none: a read under it throws one private signal, caught only by
+`linkScope.ts::scopeAnswerBy`.
+
+An answer derived without reading the indexes is the same under every scope
+of its document, so each kept answer of the analysis (`scopeAnswer`,
+`scopeAnswerBy`) is first derived under the unassumed scope and kept for the
+document. Where that derivation reads the indexes, the answer is derived
+again under the assumed scope of the asking scope's indexes and kept for the
+document and those indexes. So an ask that reads no index runs no solve, on a
+settled document or an open one, and the solve's rounds share every answer
+that reads none; the document scope's indexes are the very object the last
+round assumed, so every answer of that round that reads them is the
+document's. A document with no such menu settles on no indexes
+(`linkScope.ts::NO_CHAIN`) in no round. Any other starts from the indexes of
+every operation typed with nothing carried into its form
+(`caseLinkOwners.ts::uncarriedLinkTypes`), which reads no route; each round
+derives the link facts under its assumption, and the solve stops at the
+round whose facts give back the indexes it assumed, by value
+(`linkScope.ts::settleChainIndexes`). A second round comes only where a type
+carried along a form link adds an index name. Where rounds alternate, or pass
+the number of linked pairs plus two, the solve joins the readings until a
+round adds no name, so a pair the readings disagree on holds every name any
+gave it, its menu keeps the `chain-index` blocker, and the validator says the
+cases link to their parent under more than one name; the solve never throws.
+The public `advancedChainIndex(doc)` gives the document scope's indexes where
+the analysis reads them, so it and every read under the scope agree, and the
+link facts' where it reads none; the other public readers of the link facts
+(`ancestorWalk`, `stableTargetsOf`) read the facts in the document scope.
+Inside a scope a derivation calls only the scope forms (`...Under`, or a
+helper that takes the scope), so no derivation of the analysis can ask for
+its own answer: `lib/domain/__tests__/linkScopeFixedPoint.test.ts` holds the
+three app shapes whose data closes the loop, and counts what each kind of ask
+derives.
+
 **The lint rule.** `lib/lint/documentKeyedWeakMap.grit` refuses a `WeakMap`
 whose key type names `BlueprintDoc`, `BlueprintDocShape` or `PersistableDoc`
 (an indexed access such as `BlueprintDoc["forms"]` included) outside

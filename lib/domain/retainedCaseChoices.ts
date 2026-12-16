@@ -1,12 +1,14 @@
 // The cases an Android frame can keep when the worker goes back. Match
 // choices by the physical keys the entries share, never by form-local UUID.
-import { advancedKindTriggers, advancedLoadTags } from "./advancedEntryDatums";
-import { otherwiseMayRun } from "./afterSubmit";
-import { documentAnswerBy } from "./answers";
-import type { BlueprintDoc } from "./blueprint";
+import {
+	advancedLoadTagsUnder,
+	menuEmittedAdvancedUnder,
+} from "./advancedEntryDatums";
+import { otherwiseMayRunUnder } from "./afterSubmit";
 import { orderCaseSelections } from "./caseSelectionIdentity";
 import { entrySelections } from "./entryDatumSupplies";
 import { firstModuleListingForm } from "./formMembership";
+import { type LinkScope, scopeAnswerBy } from "./linkScope";
 import { menuFormUuidsOf } from "./listedForms";
 import { menuScreenKey, menuScreenOf } from "./menuScreens";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
@@ -26,7 +28,8 @@ interface Frame {
 	readonly choices: readonly FrameChoice[];
 }
 
-function frameOf(doc: BlueprintDoc, entry: Uuid): Frame {
+function frameOf(scope: LinkScope, entry: Uuid): Frame {
+	const { doc } = scope;
 	const owner = firstModuleListingForm(doc.formOrder, entry);
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu || !doc.forms[entry]) return { keys: [], choices: [] };
@@ -34,8 +37,8 @@ function frameOf(doc: BlueprintDoc, entry: Uuid): Frame {
 		doc,
 		{ kind: "form", module: menu.uuid, form: entry },
 		(form, owner) =>
-			advancedKindTriggers(doc, owner).length > 0
-				? advancedLoadTags(doc, form)
+			menuEmittedAdvancedUnder(scope, owner)
+				? advancedLoadTagsUnder(scope, form)
 				: undefined,
 	);
 	// The list for an earlier choice can be missing during an edit.
@@ -51,7 +54,9 @@ function frameOf(doc: BlueprintDoc, entry: Uuid): Frame {
 		// A calculated load has a position in the common prefix but
 		// supplies no case to the automatic link matcher.
 		if (choice.source.kind !== "choose") {
-			keys.push(JSON.stringify(["tag", advancedLoadTags(doc, entry)[index]]));
+			keys.push(
+				JSON.stringify(["tag", advancedLoadTagsUnder(scope, entry)[index]]),
+			);
 			continue;
 		}
 		const key = names.get(choice.uuid) ?? names.get(choice.source.module);
@@ -80,19 +85,20 @@ export interface KeptCase {
 	readonly opening: boolean;
 }
 
-/** One entry's frame: one answer per document and entry (`answers.ts`). */
-const frame = documentAnswerBy(
+/** One entry's frame: kept per document and entry, and the chain indexes
+ *  it reads where it reads them (`linkScope.ts::scopeAnswerBy`). */
+const frame = scopeAnswerBy(
 	"case frame",
 	(entry: Uuid) => entry,
-	(doc, entry: Uuid) => frameOf(doc, entry),
+	(scope: LinkScope, entry: Uuid) => frameOf(scope, entry),
 );
 
 /** The choices of `entry`'s frame, in frame order. */
 export function frameChoices(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	entry: Uuid,
 ): readonly FrameChoice[] {
-	return frame(doc, entry).choices;
+	return frame(scope, entry).choices;
 }
 
 /** Where Previous takes a worker after each form, and which forms supply
@@ -117,11 +123,12 @@ export interface FrameWalk {
  * walk is asked for (an app that does not run on Android).
  */
 export function caseFrames(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	walk: FrameWalk | undefined,
 ): ReturnIndex {
 	if (walk === undefined)
 		return { root: undefined, previous: new Map(), homeSuppliers: new Set() };
+	const { doc } = scope;
 	const { considerAll, linked, add } = walk;
 	const previous = new Map<Uuid, ReturnRoute[]>();
 	const homeSuppliers = new Set<Uuid>();
@@ -188,7 +195,7 @@ export function caseFrames(
 				!(
 					form.otherwise?.kind === "destination" &&
 					form.otherwise.destination === "previous" &&
-					otherwiseMayRun(doc, form)
+					otherwiseMayRunUnder(scope, form)
 				) &&
 				effectivePostSubmit(doc, id) !== "previous"
 			)
@@ -215,17 +222,18 @@ export function firstSupplier(index: ReturnIndex): Uuid | undefined {
 /**
  * The keys the route's forms share from the start: a frame keeps the common
  * prefix up to the first mismatch, even where later positions once again ask
- * for exactly the same ID. One answer per document and route (`answers.ts`).
- * The route is keyed by identity: it is a route of the document's own return
- * index (`caseFrames`, kept with the document's case link routes), which is
- * never written once made.
+ * for exactly the same ID. Kept per document and route, and the chain
+ * indexes it reads where it reads them (`linkScope.ts::scopeAnswerBy`). The
+ * route is keyed by identity: it is a route of a kept return index
+ * (`caseFrames`, kept with the case link routes), which is never written
+ * once made.
  */
-const prefix = documentAnswerBy(
+const prefix = scopeAnswerBy(
 	"return route prefix",
 	(route: ReturnRoute) => route,
-	(doc, route: ReturnRoute): ReadonlySet<string> => {
+	(scope: LinkScope, route: ReturnRoute): ReadonlySet<string> => {
 		const keys = new Set<string>();
-		const entries = route.common.map((entry) => frame(doc, entry));
+		const entries = route.common.map((entry) => frame(scope, entry));
 		for (const [i, key] of (entries[0]?.keys ?? []).entries()) {
 			if (!entries.every((row) => row.keys[i] === key)) break;
 			keys.add(key);
@@ -236,15 +244,15 @@ const prefix = documentAnswerBy(
 
 /** The cases `entry`'s choices stay kept as when the worker goes back. */
 export function keptCases(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	index: ReturnIndex,
 	entry: Uuid,
 ): KeptCase[] {
 	const links: KeptCase[] = [];
-	const selected = frame(doc, entry).choices;
+	const selected = frame(scope, entry).choices;
 	if (!selected.length) return links;
 	const supply = (route: ReturnRoute, opening: boolean) => {
-		const common = prefix(doc, route);
+		const common = prefix(scope, route);
 		// Previous drops the last step. If it is a choice, the worker
 		// stays inside the form, with just its earlier choices. If it
 		// is the command, a sibling can use the retained cases too.
@@ -254,7 +262,7 @@ export function keptCases(
 				links.push({ source, target: entry, choice: source.uuid, opening });
 			if (!common.has(source.key) || (inside && !route.home)) continue;
 			for (const target of route.destinations) {
-				const match = frame(doc, target).choices.find(
+				const match = frame(scope, target).choices.find(
 					(other) => other.key === source.key,
 				);
 				if (match) links.push({ source, target, choice: match.uuid, opening });

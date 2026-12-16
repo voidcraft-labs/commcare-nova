@@ -1,7 +1,8 @@
 import {
-	advancedEntryActions,
-	advancedLoadChain,
+	advancedEntryActionsUnder,
+	advancedLoadChainUnder,
 	menuEmittedAdvanced,
+	menuEmittedAdvancedUnder,
 } from "./advancedEntryDatums";
 import {
 	type AnswerKey,
@@ -26,6 +27,7 @@ import {
 } from "./formEntryCases";
 import type { ResolvedFormLinkTarget } from "./formLinkTargets";
 import { CASE_LOADING_FORM_TYPES } from "./forms";
+import { documentScope, type LinkScope } from "./linkScope";
 import {
 	basicMenuSelectionPath,
 	formRouteUuids,
@@ -293,19 +295,22 @@ function addNewChildCaseSupplies(
 }
 
 function suppliedAtEntry(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	entry: DatumEntry,
 	visiting: ReadonlySet<Uuid>,
 	prepared?: FormStructure,
 ): EntryDatumSupplies {
+	const { doc } = scope;
 	const mod = menuWithInheritedCaseSettings(doc, entry.module);
 	if (mod === undefined || visiting.has(entry.module)) return EMPTY_SUPPLIES;
 	const refs = new Map<string, { ref: DatumRef; scalar: boolean }>();
 	const add = (ref: DatumRef, scalar = true): void => {
 		refs.set(datumRefKey(ref), { ref, scalar });
 	};
-	if (menuEmittedAdvanced(doc, mod.formsFromMenu?.menuUuid ?? entry.module)) {
-		const advanced = suppliedAtAdvancedEntry(doc, entry, visiting, prepared);
+	if (
+		menuEmittedAdvancedUnder(scope, mod.formsFromMenu?.menuUuid ?? entry.module)
+	) {
+		const advanced = suppliedAtAdvancedEntry(scope, entry, visiting, prepared);
 		if (advanced !== undefined) return advanced;
 	}
 	const selected = selectionModules(doc, entry, prepared);
@@ -341,7 +346,7 @@ function suppliedAtEntry(
 	}
 	if (alignment.parentEntry !== undefined) {
 		const parent = suppliedAtEntry(
-			doc,
+			scope,
 			alignment.parentEntry,
 			new Set([...visiting, entry.module]),
 		);
@@ -448,11 +453,12 @@ function suppliedAtEntry(
  * the change is saved.
  */
 function suppliedAtAdvancedEntry(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	entry: DatumEntry,
 	visiting: ReadonlySet<Uuid>,
 	prepared?: FormStructure,
 ): EntryDatumSupplies | undefined {
+	const { doc } = scope;
 	const refs = new Map<string, { ref: DatumRef; scalar: boolean }>();
 	const add = (ref: DatumRef): void => {
 		refs.set(datumRefKey(ref), { ref, scalar: true });
@@ -481,7 +487,7 @@ function suppliedAtAdvancedEntry(
 		add({ kind: "entry-value", datum: datum.uuid });
 	const menus =
 		explicit === undefined
-			? advancedLoadChain(doc, entry.form).map((row) => row.moduleUuid)
+			? advancedLoadChainUnder(scope, entry.form).map((row) => row.moduleUuid)
 			: explicit.flatMap((row) =>
 					row.source.kind === "choose" ? [row.source.module] : [],
 				);
@@ -501,7 +507,7 @@ function suppliedAtAdvancedEntry(
 	}
 	if (alignment.parentEntry !== undefined) {
 		const parent = suppliedAtEntry(
-			doc,
+			scope,
 			alignment.parentEntry,
 			new Set([...visiting, entry.module]),
 		);
@@ -512,7 +518,7 @@ function suppliedAtAdvancedEntry(
 			)
 				refs.set(datumRefKey(supplied.ref), supplied);
 	}
-	const actions = advancedEntryActions(doc, entry.form);
+	const actions = advancedEntryActionsUnder(scope, entry.form);
 	if (actions.workerLoad) {
 		add({ kind: "worker-record" });
 		if (explicit === undefined)
@@ -540,12 +546,21 @@ export function formLinkTargetSupplies(
 	doc: BlueprintDoc,
 	target: ResolvedFormLinkTarget,
 ): EntryDatumSupplies {
+	return formLinkTargetSuppliesUnder(documentScope(doc), target);
+}
+
+/** `formLinkTargetSupplies` under `scope`. */
+export function formLinkTargetSuppliesUnder(
+	scope: LinkScope,
+	target: ResolvedFormLinkTarget,
+): EntryDatumSupplies {
+	const { doc } = scope;
 	const refs = new Map<string, EntryDatumSupplies["refs"][number]>();
 	const addSelections = (
 		entry: DatumEntry,
 		choices?: ReadonlySet<Uuid>,
 	): void => {
-		for (const row of suppliedAtEntry(doc, entry, new Set()).refs) {
+		for (const row of suppliedAtEntry(scope, entry, new Set()).refs) {
 			if (
 				row.ref.kind === "selected-case" ||
 				(row.ref.kind === "form-selection" && choices?.has(row.ref.selection))
@@ -932,7 +947,7 @@ function deriveEntryDatumSupplies(
 ): EntryDatumSupplies {
 	let result: EntryDatumSupplies = EMPTY_SUPPLIES;
 	if (point.kind === "form") {
-		result = suppliedAtEntry(doc, point, new Set(), prepared);
+		result = suppliedAtEntry(documentScope(doc), point, new Set(), prepared);
 	} else if (point.kind === "form-menu") {
 		// A case is chosen before the form is listed only where the screen
 		// that lists it chooses one first, which every entry there decides.
@@ -940,7 +955,7 @@ function deriveEntryDatumSupplies(
 			screenChoosesCaseFirst(doc, menuScreenOf(doc, point.module), prepared)
 		) {
 			const entry = suppliedAtEntry(
-				doc,
+				documentScope(doc),
 				{ ...point, kind: "form" },
 				new Set(),
 				prepared,

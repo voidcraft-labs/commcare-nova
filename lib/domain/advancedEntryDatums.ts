@@ -30,10 +30,15 @@
 // to the wire's datums, and the load tags to the planner's, over every
 // admitted fuzz document.
 //
-// Pure. Each answer is kept per document in the table of answers
-// (`answers.ts`), for a document no write can reach.
+// Pure. Each answer is kept in the table of answers (`answers.ts`), for a
+// document no write can reach: per document, or, for the answers the case
+// link analysis reaches (each `...Under`), per document and, where the
+// answer reads them, chain indexes (`linkScope.ts`).
 
-import { advancedKindBlockers, advancedMenuChainIndex } from "./advancedModule";
+import {
+	advancedKindBlockersUnder,
+	advancedMenuChainIndexUnder,
+} from "./advancedModule";
 import { allocateAdvancedTags } from "./advancedTags";
 import { documentAnswerBy } from "./answers";
 import {
@@ -94,6 +99,7 @@ import {
 	usesFormEntryActions,
 } from "./forms";
 import { uniqueSlug } from "./idSlug";
+import { documentScope, type LinkScope, scopeAnswerBy } from "./linkScope";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
 import type { AdvancedIneligibility, CasePlacement } from "./placements";
 import {
@@ -129,22 +135,31 @@ export interface ChainLoad {
  * registration, a survey, a form in no module, and a chain whose case types
  * CommCare does not accept.
  */
-export const advancedLoadChain: (
+export function advancedLoadChain(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-) => readonly ChainLoad[] = documentAnswerBy(
+): readonly ChainLoad[] {
+	return advancedLoadChainUnder(documentScope(doc), formUuid);
+}
+
+/** `advancedLoadChain` under `scope`. Kept per document and form, and the
+ *  chain indexes it reads (`linkScope.ts::scopeAnswerBy`). */
+export const advancedLoadChainUnder: (
+	scope: LinkScope,
+	formUuid: Uuid,
+) => readonly ChainLoad[] = scopeAnswerBy(
 	"advanced load chain",
 	(formUuid: Uuid) => formUuid,
-	(doc, formUuid) => computeChain(doc, formUuid),
+	(scope: LinkScope, formUuid: Uuid) => computeChain(scope, formUuid),
 );
 
-function computeChain(doc: BlueprintDoc, formUuid: Uuid): readonly ChainLoad[] {
-	const typed = implicitSelectionChain(doc, formUuid);
+function computeChain(scope: LinkScope, formUuid: Uuid): readonly ChainLoad[] {
+	const typed = implicitSelectionChain(scope.doc, formUuid);
 	return typed.map((load, index) => {
 		const parent = typed[index - 1];
 		if (parent === undefined) return load;
-		const chainIndex = advancedMenuChainIndex(
-			doc,
+		const chainIndex = advancedMenuChainIndexUnder(
+			scope,
 			load.moduleUuid,
 			load.caseType,
 			parent.caseType,
@@ -219,12 +234,21 @@ export function explicitFormCaseSelections(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): readonly FormCaseSelection[] | undefined {
+	return explicitFormCaseSelectionsUnder(documentScope(doc), formUuid);
+}
+
+/** `explicitFormCaseSelections` under `scope`. */
+export function explicitFormCaseSelectionsUnder(
+	scope: LinkScope,
+	formUuid: Uuid,
+): readonly FormCaseSelection[] | undefined {
+	const { doc } = scope;
 	const form = doc.forms[formUuid];
 	if (!form?.shadowOf) return form?.caseSelections;
 	const parent = doc.forms[form.shadowOf.form];
 	if (!parent || parent.shadowOf) return [];
 	const rows = new Map(
-		formCaseSelections(doc, parent.uuid).map((row) => [row.uuid, row]),
+		formCaseSelectionsUnder(scope, parent.uuid).map((row) => [row.uuid, row]),
 	);
 	return form.shadowOf.selections.flatMap((row) => {
 		if (row.kind === "add") {
@@ -255,12 +279,21 @@ export function formCaseSelections(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): readonly FormCaseSelection[] {
+	return formCaseSelectionsUnder(documentScope(doc), formUuid);
+}
+
+/** `formCaseSelections` under `scope`. */
+export function formCaseSelectionsUnder(
+	scope: LinkScope,
+	formUuid: Uuid,
+): readonly FormCaseSelection[] {
+	const { doc } = scope;
 	const form = doc.forms[formUuid];
 	if (!form) return [];
-	const explicit = explicitFormCaseSelections(doc, formUuid);
+	const explicit = explicitFormCaseSelectionsUnder(scope, formUuid);
 	if (explicit !== undefined) return explicit;
-	const chain = advancedLoadChain(doc, formUuid);
-	const tags = advancedLoadTags(doc, formUuid);
+	const chain = advancedLoadChainUnder(scope, formUuid);
+	const tags = advancedLoadTagsUnder(scope, formUuid);
 	const result: FormCaseSelection[] = chain.map((row, index) => {
 		const previous = chain[index - 1];
 		const tag = tags[index];
@@ -654,9 +687,7 @@ export function isUnplacedSessionGuard(op: CaseOperation): boolean {
 }
 
 /** A guarded update of the selected case needs Save to Case unless an
- * Advanced load can carry it. The link catalog needs this answer before
- * checking the chain's index names. Every trigger requires Advanced on a
- * valid menu, so the decision can precede that check. */
+ * Advanced load can carry it: where the form's menu is emitted advanced. */
 export function unplacedSessionGuardBlocks(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -666,6 +697,25 @@ export function unplacedSessionGuardBlocks(
 		{ readonly placement: CasePlacement }
 	>,
 ): ReadonlySet<Uuid> {
+	return unplacedSessionGuardBlocksUnder(
+		documentScope(doc),
+		formUuid,
+		operations,
+		placements,
+	);
+}
+
+/** `unplacedSessionGuardBlocks` under `scope`. */
+export function unplacedSessionGuardBlocksUnder(
+	scope: LinkScope,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+	placements?: ReadonlyMap<
+		Uuid | "own-close",
+		{ readonly placement: CasePlacement }
+	>,
+): ReadonlySet<Uuid> {
+	const { doc } = scope;
 	const blocks = new Set<Uuid>();
 	let facts: CaseSlotFacts | undefined;
 	let advanced: boolean | undefined;
@@ -695,7 +745,7 @@ export function unplacedSessionGuardBlocks(
 			continue;
 		advanced ??=
 			facts.moduleUuid !== undefined &&
-			advancedKindTriggers(facts.doc, facts.moduleUuid).length > 0;
+			menuEmittedAdvancedUnder(scope, facts.moduleUuid);
 		const load = advanced ? advancedLoadOf(facts, op) : undefined;
 		if (
 			facts.positionedOperations.has(op.uuid) ||
@@ -1246,17 +1296,29 @@ function computeKindTriggers(
  * reads this): nothing blocks it, and its kind is held or one of its forms
  * holds a carried create a basic form gives no session datum.
  */
-export const menuEmittedAdvanced: (
+export function menuEmittedAdvanced(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
-) => boolean = documentAnswerBy(
+): boolean {
+	return menuEmittedAdvancedUnder(documentScope(doc), moduleUuid);
+}
+
+/** `menuEmittedAdvanced` under `scope`: the menu's own kind, held or
+ *  triggered, where no blocker holds, its `chain-index` blocker read off the
+ *  chain indexes the scope takes as given. Kept per document and menu, and
+ *  the chain indexes it reads where it reads them
+ *  (`linkScope.ts::scopeAnswerBy`). */
+export const menuEmittedAdvancedUnder: (
+	scope: LinkScope,
+	moduleUuid: Uuid,
+) => boolean = scopeAnswerBy(
 	"menu emitted advanced",
 	(moduleUuid: Uuid) => moduleUuid,
-	(doc, moduleUuid) =>
+	(scope: LinkScope, moduleUuid: Uuid) =>
 		// A blocked menu reads no link and a held one needs none.
-		advancedKindBlockers(doc, moduleUuid).length === 0 &&
-		(doc.modules[moduleUuid]?.heldKind === "advanced" ||
-			advancedKindTriggers(doc, moduleUuid).length > 0),
+		advancedKindBlockersUnder(scope, moduleUuid).length === 0 &&
+		(scope.doc.modules[moduleUuid]?.heldKind === "advanced" ||
+			advancedKindTriggers(scope.doc, moduleUuid).length > 0),
 );
 
 /** A mirror runs the physical form kind of its source menu. */
@@ -1348,12 +1410,21 @@ export function advancedEntryActions(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): AdvancedEntryActions {
+	return advancedEntryActionsUnder(documentScope(doc), formUuid);
+}
+
+/** `advancedEntryActions` under `scope`. */
+export function advancedEntryActionsUnder(
+	scope: LinkScope,
+	formUuid: Uuid,
+): AdvancedEntryActions {
+	const { doc } = scope;
 	const shared = doc.forms[formUuid]?.shadowOf;
 	if (shared && doc.forms[shared.form] && !doc.forms[shared.form].shadowOf) {
 		return {
 			opens: entryActionPlan(doc, shared.form).actions.opens,
 			workerLoad:
-				explicitFormCaseSelections(doc, formUuid)?.some(
+				explicitFormCaseSelectionsUnder(scope, formUuid)?.some(
 					(row) => row.source.kind === "worker-record",
 				) ?? false,
 		};
@@ -1491,24 +1562,34 @@ function advancedRootNames(
  * aligned with a root menu's. Loads are tagged before every open action, so an
  * open action counts only by the held tag it takes.
  */
-export const advancedLoadTags: (
+export function advancedLoadTags(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-) => readonly string[] = documentAnswerBy(
+): readonly string[] {
+	return advancedLoadTagsUnder(documentScope(doc), formUuid);
+}
+
+/** `advancedLoadTags` under `scope`. Kept per document and form, and the
+ *  chain indexes it reads where it reads them
+ *  (`linkScope.ts::scopeAnswerBy`). */
+export const advancedLoadTagsUnder: (
+	scope: LinkScope,
+	formUuid: Uuid,
+) => readonly string[] = scopeAnswerBy(
 	"advanced load tags",
 	(formUuid: Uuid) => formUuid,
 	deriveAdvancedLoadTags,
 );
 
 function deriveAdvancedLoadTags(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	formUuid: Uuid,
 ): readonly string[] {
-	const explicit = explicitFormCaseSelections(doc, formUuid);
+	const { doc } = scope;
+	const explicit = explicitFormCaseSelectionsUnder(scope, formUuid);
 	if (explicit) return explicit.map((row) => row.tag);
 	const plan = entryActionPlan(doc, formUuid);
-	// Tags precede case links. Resolving an index name here would ask which
-	// types receive those links while their opening choices are still matching.
+	// A tag reads only each load's case type, never the index name it follows.
 	const chain = implicitSelectionChain(doc, formUuid);
 	const tags = allocateAdvancedTags({
 		loads: [
