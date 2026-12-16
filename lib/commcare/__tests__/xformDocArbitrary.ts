@@ -33,7 +33,7 @@ import {
 	operationsFromFieldWrites,
 } from "@/lib/doc/fieldWriteOperations";
 import { planGroupFieldLists } from "@/lib/doc/groupFieldLists";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { declaredForContent } from "@/lib/doc/platformDeclaration";
 import { planRepeatCountWraps } from "@/lib/doc/repeatCountWraps";
 import type { Mutation } from "@/lib/doc/types";
@@ -1556,9 +1556,7 @@ export function mappedAsTheCutoverMaps(
 	let mapped = doc;
 	const apply = (mutations: readonly Mutation[]) => {
 		if (mutations.length === 0) return;
-		mapped = produce(mapped, (draft) => {
-			applyMutations(draft, [...mutations]);
-		});
+		mapped = appliedBatch(mapped, [...mutations]).doc;
 	};
 	apply(planRepeatCountWraps(mapped));
 	apply(planGroupFieldLists(mapped, frozenGroupLabelShows));

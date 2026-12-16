@@ -22,7 +22,7 @@ import { createBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations"
 import { incrementalValidationScope } from "@/lib/doc/incrementalValidationScope";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { modulePatchMutations } from "@/lib/doc/modulePatchMutations";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { caseTypeClearPatch, formScaffoldMutations } from "@/lib/doc/scaffolds";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
@@ -233,9 +233,7 @@ describe("diffDocsToMutations", () => {
 					Object.hasOwn(mutation.patch, "caseListMenuItem"),
 			),
 		).toBe(false);
-		const replayed = produce(prev, (draft) => {
-			applyMutations(draft, mutations);
-		});
+		const replayed = appliedBatch(prev, mutations).doc;
 		expect(toPersistableDoc(replayed)).toEqual(toPersistableDoc(next));
 	});
 
@@ -259,9 +257,7 @@ describe("incrementalValidationScope", () => {
 		const mutations: Mutation[] = [
 			{ kind: "setCaseListMenuItem", uuid: PATIENTS, item: {} },
 		];
-		const nextDoc = produce(doc, (draft) => {
-			applyMutations(draft, mutations);
-		});
+		const nextDoc = appliedBatch(doc, mutations).doc;
 		expect(incrementalValidationScope(doc, mutations, nextDoc)).toEqual({
 			moduleUuids: new Set([PATIENTS, CHILD]),
 			formUuids: new Set([VISIT, CHILD_VISIT]),

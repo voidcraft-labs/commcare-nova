@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -11,7 +10,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { createBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { withChoicePreservation } from "@/lib/doc/kindConversionCascade";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -88,9 +87,7 @@ function fixture(): BlueprintDoc {
 }
 function change(doc: BlueprintDoc, authored: Mutation[]) {
 	const planned = withChoicePreservation(doc, authored);
-	const next = produce(doc, (draft) => {
-		applyMutations(draft, planned.mutations);
-	});
+	const next = appliedBatch(doc, planned.mutations).doc;
 	return { ...planned, next };
 }
 const convert: Mutation = {
@@ -139,33 +136,31 @@ function shown(lead: string): ProseTemplate {
  *  label, a choice label of another select, and a current Spanish
  *  translation of the reader's label. */
 function choiceReadingTexts() {
-	const doc = produce(fixture(), (draft) => {
-		applyMutations(draft, [
-			{
-				kind: "updateField",
-				uuid: READER,
-				targetKind: "text",
-				patch: { label: shown("Status ") },
-			},
-			{
-				kind: "addField",
-				parentUuid: FORM,
-				field: {
-					uuid: OTHER,
-					id: "follow_up",
-					kind: "single_select",
-					label: { parts: [{ kind: "text", text: "Follow up" }] },
-					optionsSource: {
-						kind: "inline",
-						options: [
-							{ uuid: OTHER_OPTION, value: "soon", label: shown("Soon ") },
-						],
-					},
+	const doc = appliedBatch(fixture(), [
+		{
+			kind: "updateField",
+			uuid: READER,
+			targetKind: "text",
+			patch: { label: shown("Status ") },
+		},
+		{
+			kind: "addField",
+			parentUuid: FORM,
+			field: {
+				uuid: OTHER,
+				id: "follow_up",
+				kind: "single_select",
+				label: { parts: [{ kind: "text", text: "Follow up" }] },
+				optionsSource: {
+					kind: "inline",
+					options: [
+						{ uuid: OTHER_OPTION, value: "soon", label: shown("Soon ") },
+					],
 				},
 			},
-			{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
-		]);
-	});
+		},
+		{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
+	]).doc;
 	const unit = collectTranslationUnits(doc).find(
 		(each) =>
 			each.role === "field-label" &&
@@ -173,27 +168,25 @@ function choiceReadingTexts() {
 			each.owner.fieldUuid === READER,
 	);
 	if (unit === undefined) throw new Error("The label has no translation unit.");
-	const translated = produce(doc, (draft) => {
-		applyMutations(draft, [
-			{
-				kind: "setTranslation",
-				language: "spa",
-				unitId: unit.id,
-				entry: {
-					value: {
-						parts: [
-							{ kind: "value", expression: condition },
-							{ kind: "text", text: " estado" },
-						],
-					},
-					sourceFingerprint: unit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
+	const translated = appliedBatch(doc, [
+		{
+			kind: "setTranslation",
+			language: "spa",
+			unitId: unit.id,
+			entry: {
+				value: {
+					parts: [
+						{ kind: "value", expression: condition },
+						{ kind: "text", text: " estado" },
+					],
 				},
+				sourceFingerprint: unit.sourceFingerprint,
+				origin: "human",
+				review: "reviewed",
+				translatedFrom: "eng",
 			},
-		]);
-	});
+		},
+	]).doc;
 	assertAdmittedDoc(translated);
 	return { translated, unit };
 }
@@ -239,11 +232,9 @@ function expectTextChoicesKept(doc: BlueprintDoc, unitId: TranslationUnitId) {
 
 describe("choice preservation during field edits", () => {
 	it("admits a target-only choice read at its own field, protects the option, and refuses a different form's answer", () => {
-		const doc = produce(fixture(), (draft) => {
-			applyMutations(draft, [
-				{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
-			]);
-		});
+		const doc = appliedBatch(fixture(), [
+			{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
+		]).doc;
 		const unit = collectTranslationUnits(doc).find(
 			(unit) =>
 				unit.owner.kind === "field" &&

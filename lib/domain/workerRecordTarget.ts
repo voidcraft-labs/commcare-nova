@@ -53,7 +53,7 @@ export function addressesWorkerRecord(
  * stand in: the change is held in Save to Case, saves to a case rather than
  * the worker's record, and its block carries that check. The commit gate
  * refuses a calculation with none, and an edit that takes the check away
- * drops the calculation with it (`applyMutations`).
+ * drops the calculation with it (`appliedBatch`).
  */
 export function guardTypeExpressionHasCheck(
 	form: Pick<Form, "caseSelections">,

@@ -10,10 +10,9 @@
 // field, all in one batch.
 
 import { fieldCaseWriteViews, type Uuid } from "@/lib/domain";
-import { settledEditOf } from "@/lib/domain/settled";
 import { planFieldCaseWrite } from "./fieldCaseWriteMutations";
 import { descendantFieldUuids } from "./fieldWalk";
-import { applyMutations } from "./mutations";
+import { appliedBatch } from "./mutations";
 import { sharedQuestionRemovalRefusal } from "./sharedFormDependents";
 import type { BlueprintDoc, Mutation } from "./types";
 
@@ -40,9 +39,7 @@ export function planFieldRemoval(
 		const plan = planFieldCaseWrite(candidate, uuid, null);
 		if (!plan.ok) return { ok: false, message: plan.message };
 		mutations.push(...plan.mutations);
-		candidate = settledEditOf(candidate, (draft) => {
-			applyMutations(draft, plan.mutations);
-		});
+		candidate = appliedBatch(candidate, plan.mutations).doc;
 	}
 	mutations.push({ kind: "removeField", uuid: fieldUuid });
 	return { ok: true, mutations };

@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
 import { blueprintDocArbitrary } from "@/lib/commcare/__tests__/xformDocArbitrary";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type DeclarationChoice,
 	planContentDeclaration,
@@ -118,9 +118,7 @@ function declaredPlatforms(choice: DeclarationChoice): readonly Platform[] {
 }
 
 function applied(doc: BlueprintDoc, choice: DeclarationChoice): BlueprintDoc {
-	return produce(doc, (draft) => {
-		applyMutations(draft, choice.mutations);
-	});
+	return appliedBatch(doc, choice.mutations).doc;
 }
 
 function plan(doc: BlueprintDoc, webAppsOnInHq: boolean) {

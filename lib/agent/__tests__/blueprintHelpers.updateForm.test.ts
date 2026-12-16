@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { caseListConfig } from "@/lib/__tests__/docHelpers";
@@ -6,7 +5,7 @@ import { runValidation } from "@/lib/commcare/validator/runner";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import { eq, formField, literal } from "@/lib/domain/expression";
@@ -113,9 +112,7 @@ describe("form metadata and Connect helper ownership", () => {
 		);
 		expect(roundTripped).toEqual(admitted);
 
-		const next = produce(doc, (draft) => {
-			applyMutations(draft, roundTripped);
-		});
+		const next = appliedBatch(doc, roundTripped).doc;
 		expect(runValidation(next, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const form = next.forms[FORM_UUID];
 		expect(form).toBeDefined();
@@ -129,22 +126,18 @@ describe("form metadata and Connect helper ownership", () => {
 	it("turns a form's text formatting off and on again through admission and JSON", () => {
 		const doc = docWithEveryHelperClearableSlot();
 		const off = updateFormMutations(doc, FORM_UUID, { plainText: true });
-		const offDoc = produce(doc, (draft) => {
-			applyMutations(
-				draft,
-				admitMutationBatch(JSON.parse(JSON.stringify(off)) as unknown),
-			);
-		});
+		const offDoc = appliedBatch(
+			doc,
+			admitMutationBatch(JSON.parse(JSON.stringify(off)) as unknown),
+		).doc;
 		expect(runValidation(offDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		expect(offDoc.forms[FORM_UUID]).toMatchObject({ plainText: true });
 
 		const on = updateFormMutations(offDoc, FORM_UUID, { plainText: null });
-		const onDoc = produce(offDoc, (draft) => {
-			applyMutations(
-				draft,
-				admitMutationBatch(JSON.parse(JSON.stringify(on)) as unknown),
-			);
-		});
+		const onDoc = appliedBatch(
+			offDoc,
+			admitMutationBatch(JSON.parse(JSON.stringify(on)) as unknown),
+		).doc;
 		expect(Object.hasOwn(onDoc.forms[FORM_UUID] ?? {}, "plainText")).toBe(
 			false,
 		);
@@ -187,24 +180,22 @@ describe("form metadata and Connect helper ownership", () => {
 			type: "survey" as const,
 			connect: proposedConnect,
 		};
-		const added = produce(doc, (draft) => {
-			applyMutations(
-				draft,
-				admitMutationBatch([
-					...addFormMutations(doc, MODULE_UUID, input),
-					{
-						kind: "addField",
-						parentUuid: uuid,
-						field: {
-							uuid: testUuid("auxiliary-question"),
-							id: "notes",
-							kind: "text",
-							label: proseText("Notes"),
-						},
+		const added = appliedBatch(
+			doc,
+			admitMutationBatch([
+				...addFormMutations(doc, MODULE_UUID, input),
+				{
+					kind: "addField",
+					parentUuid: uuid,
+					field: {
+						uuid: testUuid("auxiliary-question"),
+						id: "notes",
+						kind: "text",
+						label: proseText("Notes"),
 					},
-				]),
-			);
-		});
+				},
+			]),
+		).doc;
 		expect(added.forms[uuid]).toMatchObject({
 			uuid,
 			name: "Auxiliary",
@@ -213,12 +204,10 @@ describe("form metadata and Connect helper ownership", () => {
 		expect(Object.hasOwn(added.forms[uuid], "connect")).toBe(false);
 		expect(runValidation(added, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const patch = { purpose: "Revised purpose", connect: proposedConnect };
-		const updated = produce(added, (draft) => {
-			applyMutations(
-				draft,
-				admitMutationBatch(updateFormMutations(added, uuid, patch)),
-			);
-		});
+		const updated = appliedBatch(
+			added,
+			admitMutationBatch(updateFormMutations(added, uuid, patch)),
+		).doc;
 		expect(updated.forms[uuid].purpose).toBe("Revised purpose");
 		expect(runValidation(updated, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		expect(Object.hasOwn(updated.forms[uuid], "connect")).toBe(false);

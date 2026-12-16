@@ -1,23 +1,17 @@
-import { applyEntryPointMutation } from "./entryPoints";
 /**
  * Mutation dispatcher. Every way the doc can change flows through here.
  *
- * Sub-files (`app.ts`, `modules.ts`, `forms.ts`, `fields.ts`) each
- * handle a related family of mutations. This top-level switch routes
- * on `kind` and delegates.
+ * Sub-files (`app.ts`, `modules.ts`, `forms.ts`, `fields.ts`, ...) each
+ * handle a related family of mutations. This top-level switch routes on
+ * `kind` and delegates.
  *
- * `applyMutation` operates on an Immer draft: every call site wraps it in
- * `produce()`, the doc store's included. Reducers return no side-channel
- * metadata.
- *
- * `applyMutations` is the batched variant — it runs the same dispatch
- * loop and returns a parallel `MutationResult[]` (one entry per input
- * mutation). This is what backs the store's sole public write entry point,
- * `applyMany`, used by the agent stream and for restoring a doc from a
- * mutation log.
+ * `appliedBatch` is the one way a batch is applied: to a settled document,
+ * giving the settled document every reader of the batch's result reads (the
+ * commit gate, the doc store, the server's commit, the agent's workspaces,
+ * the reader, the diff's replays) and one `MutationResult` per mutation.
  */
 
-import { type Draft, isDraft, original } from "immer";
+import type { Draft } from "immer";
 import {
 	applyCasePropertyRenamePlan,
 	applyReservedNameWrites,
@@ -26,8 +20,9 @@ import {
 } from "@/lib/doc/casePropertyRenames";
 import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import {
-	dematerializeEnglishOnlyLocalization,
-	pruneOrphanTranslationEntries,
+	applyLocalizationClosing,
+	type LocalizationClosing,
+	localizationClosing,
 } from "@/lib/doc/localizationMaintenance";
 import type {
 	BlueprintDoc,
@@ -43,9 +38,10 @@ import {
 } from "@/lib/domain";
 import {
 	applyCaseWriteMarkFlips,
+	type CaseWriteMarkFlip,
 	caseWriteMarkFlips,
 } from "@/lib/domain/caseWriteMark";
-import { settledCopyOf } from "@/lib/domain/settled";
+import { settledCopyOf, settledEditOf } from "@/lib/domain/settled";
 import {
 	submissionLayout,
 	submitsWithoutQuestion,
@@ -55,6 +51,7 @@ import { assertNever } from "@/lib/utils/assertNever";
 import { normalizeBlueprintOwnRecords } from "../ownRecords";
 import { applyAppMutation } from "./app";
 import { applyAutomationMutation } from "./automations";
+import { applyEntryPointMutation } from "./entryPoints";
 import { applyFieldMutation } from "./fields";
 import { applyFormMutation } from "./forms";
 import { noteFieldParent } from "./helpers";
@@ -62,13 +59,6 @@ import { applyModuleMutation, FirstMenuCaseBatch } from "./modules";
 import { applyOrganizationMutation } from "./organization";
 import { applyHoldPlacements } from "./placements";
 import { applyUserMutation } from "./users";
-
-/** The document `draft` was drawn from, or the document itself where the
- * batch is applied to one that is no draft, read before its first write: the
- * document a batch begins with wherever one batch is applied to one draft. */
-function batchBase(draft: Draft<BlueprintDocShape>): BlueprintDocShape {
-	return isDraft(draft) ? (original(draft) ?? draft) : draft;
-}
 
 /**
  * Internal: dispatch a single mutation to the appropriate sub-reducer
@@ -114,7 +104,7 @@ function dispatchMutation(
 			applyAppMutation(draft, mut);
 			return;
 		case "renameCaseProperties": {
-			// The rename is the only mutation of its batch (`applyMutations`),
+			// The rename is the only mutation of its batch (`appliedBatch`),
 			// so the document it plans from is the draft as it stands here. A
 			// draft no write has reached stands at the value of the document
 			// it was drawn from, whose answers are derived once and kept.
@@ -201,7 +191,7 @@ function dispatchMutation(
 			applyHoldPlacements(draft, mut);
 			return;
 		default:
-			assertNever(mut, "applyMutation");
+			assertNever(mut, "dispatchMutation");
 	}
 }
 
@@ -221,20 +211,6 @@ function applyOne(
 	else if (mut.kind === "moveField")
 		noteFieldParent(draft, mut.uuid, mut.toParentUuid);
 	return result;
-}
-
-/**
- * Apply a single mutation to an Immer draft and return its result:
- * `undefined`, or the refusal of a mutation the stored shape cannot hold.
- *
- * The batch entry point rebuilds `fieldParent` when this mutation changes
- * field topology.
- */
-export function applyMutation(
-	draft: Draft<BlueprintDocShape>,
-	mut: Mutation,
-): MutationResult {
-	return applyMutations(draft, [mut])[0];
 }
 
 /**
@@ -284,20 +260,21 @@ function dropUncheckedGuardTypeExpressions(
  * mark. The reducer holds no Project's data tables, so a write whose verdict
  * rests on a column's type keeps the mark it has: the gate, which types the
  * column, never finds a mark it needs gone.
+ *
+ * The flips each form's marked writes take, read from `end`, the settled
+ * end of the batch `muts` applied to `base`. Only a form that held a mark
+ * before the batch, or one the batch edits or an undone rename gives a mark
+ * back to (where a mark can arrive), can hold one after it; and only a marked
+ * write can lose its mark. So a batch that leaves no marked write in such a
+ * form reads nothing more.
  */
-function dropUnneededCaseWriteMarks(
-	draft: Draft<BlueprintDocShape>,
+function caseWriteMarkClosing(
+	base: BlueprintDoc,
 	muts: readonly Mutation[],
-	batchEnd: () => BlueprintDoc,
-): void {
-	// Only a form that held a mark before the batch, or one the batch edits
-	// or an undone rename gives a mark back to (where a mark can arrive), can
-	// hold one after it; and only a marked write can lose its mark. So a batch
-	// that leaves no marked write in such a form reads nothing more, and takes
-	// no copy of its end.
-	const before = batchBase(draft);
+	end: BlueprintDoc,
+): ReadonlyMap<Uuid, readonly CaseWriteMarkFlip[]> {
 	const candidates = new Set<Uuid>();
-	for (const [formUuid, form] of Object.entries(before.forms))
+	for (const [formUuid, form] of Object.entries(base.forms))
 		if (holdsMarkedWrite(form)) candidates.add(formUuid as Uuid);
 	for (const mut of muts)
 		if (mut.kind === "updateForm" && mut.caseOperationPatch !== undefined)
@@ -306,19 +283,13 @@ function dropUnneededCaseWriteMarks(
 		else if (mut.kind === "renameCaseProperties")
 			for (const entry of mut.reservedNameWrites ?? [])
 				candidates.add(entry.formUuid);
-	for (const formUuid of candidates)
-		if (!holdsMarkedWrite(ownRecordValue(draft.forms, formUuid)))
-			candidates.delete(formUuid);
-	if (candidates.size === 0) return;
-	const doc = batchEnd();
+	const flipsByForm = new Map<Uuid, readonly CaseWriteMarkFlip[]>();
 	for (const formUuid of candidates) {
-		const flips = caseWriteMarkFlips(doc, formUuid, () => false);
-		if (flips.length > 0)
-			applyCaseWriteMarkFlips(
-				ownRecordValue(draft.forms, formUuid)?.caseOperations,
-				flips,
-			);
+		if (!holdsMarkedWrite(ownRecordValue(end.forms, formUuid))) continue;
+		const flips = caseWriteMarkFlips(end, formUuid, () => false);
+		if (flips.length > 0) flipsByForm.set(formUuid, flips);
 	}
+	return flipsByForm;
 }
 
 /** Whether `form` holds a write with the reading's mark. */
@@ -365,10 +336,11 @@ function rebaseCaseChangeGroupAnchor(
 }
 
 /**
- * Apply a batch of mutations to a single Immer draft.
+ * Step one of a batch (`appliedBatch`): everything the batch does to its
+ * draft that reads the draft alone and asks no whole-app answer.
  *
  * When the batch changes field topology, the `fieldParent` reverse index is
- * rebuilt EXACTLY ONCE at the end — not per mutation. This collapses an
+ * rebuilt EXACTLY ONCE at the end, not per mutation. This collapses an
  * O(N × M) rebuild cost (N = fields, M = mutations) into one O(N) pass when
  * agent streams land hundreds of mutations. Batches that cannot change field
  * ancestry retain the index by reference and pay no document-wide walk.
@@ -381,7 +353,7 @@ function rebaseCaseChangeGroupAnchor(
  * document (`lib/doc/referenceIndex.ts`), asked of the batch's result by
  * whoever needs it.
  */
-export function applyMutations(
+function reduceBatch(
 	draft: Draft<BlueprintDocShape>,
 	muts: readonly Mutation[],
 ): MutationResult[] {
@@ -577,11 +549,6 @@ export function applyMutations(
 			delete config.savedNamedTileSortRows;
 		else config.savedNamedTileSortRows = remaining;
 	}
-	// Translation overlays are dependent state of the final structural
-	// endpoint, not an invariant any mid-batch reducer reads. Prune and collapse
-	// once after the complete batch: initial localization may contain one entry
-	// mutation per unit per target, so rebuilding the whole inventory after each
-	// one would turn a linear commit into quadratic work.
 	normalizeBlueprintOwnRecords(draft);
 	/* Parent relations depend only on the five topology-changing families
 	 * above. Scalar field/form/module edits, media, logic, catalogs, ordering
@@ -589,19 +556,94 @@ export function applyMutations(
 	if (fieldTopologyChanged) {
 		rebuildFieldParent(draft);
 	}
-	// The two closing passes read the batch's end as one settled copy, taken
-	// by the first pass that has something to do. Neither changes what the
-	// other reads: the prune removes translation entries, which no write's
-	// mark reads, and the mark drop changes marks, which no translation unit
-	// reads. The localization root dropped between them is a second spelling
-	// of English only, and no write's mark reads it either.
-	let end: BlueprintDoc | undefined;
-	const batchEnd = () => {
-		end ??= settledCopyOf(draft);
-		return end;
-	};
-	pruneOrphanTranslationEntries(draft, batchEnd);
-	dematerializeEnglishOnlyLocalization(draft);
-	dropUnneededCaseWriteMarks(draft, muts, batchEnd);
 	return results;
+}
+
+/** A batch applied: the settled document it gives, and one result per
+ *  mutation, `undefined` or the refusal of a mutation the stored shape
+ *  cannot hold. */
+export interface AppliedBatch {
+	readonly doc: BlueprintDoc;
+	readonly results: MutationResult[];
+}
+
+/** What the end of a batch changes that a whole-app answer of the end
+ *  decides, as data read from the end. */
+interface ClosingChanges {
+	readonly localization: LocalizationClosing | undefined;
+	readonly markFlips: ReadonlyMap<Uuid, readonly CaseWriteMarkFlip[]>;
+}
+
+/**
+ * The closing changes of the batch `muts` applied to `base`, read from its
+ * settled end `end`; nothing where it changes nothing.
+ *
+ * Translation overlays are dependent state of the final structural endpoint,
+ * not an invariant any mid-batch reducer reads, so they are pruned once after
+ * the complete batch: initial localization may contain one entry mutation per
+ * unit per target, so rebuilding the whole inventory after each one would
+ * turn a linear commit into quadratic work. The English-only collapse is
+ * decided on the localization as the prune leaves it
+ * (`localizationClosing`). Neither reads what the mark drop writes, nor it
+ * what they write: the prune removes translation entries, which no write's
+ * mark reads, and the mark drop changes marks, which no translation unit
+ * reads. So all three are read from the one end.
+ */
+function closingChanges(
+	base: BlueprintDoc,
+	muts: readonly Mutation[],
+	end: BlueprintDoc,
+): ClosingChanges | undefined {
+	const localization = localizationClosing(end);
+	const markFlips = caseWriteMarkClosing(base, muts, end);
+	return localization === undefined && markFlips.size === 0
+		? undefined
+		: { localization, markFlips };
+}
+
+/**
+ * `doc` with the batch `mutations` applied, settled, and the batch's results.
+ *
+ * Named for what it gives, the batch applied, as `settledEditOf` is named for
+ * the edit it gives; it is that edit for a batch, in two steps:
+ *
+ * 1. One `settledEditOf(doc, …)` runs everything the batch does that reads
+ *    its draft alone (`reduceBatch`): the mutations and the bookkeeping at
+ *    the batch's end that asks no whole-app answer. It gives a settled
+ *    document, the batch's end.
+ * 2. The closing changes a whole-app answer decides (translation entries no
+ *    unit owns, the English-only collapse, write marks no longer needed) are
+ *    read from that end as data, asking their answers of the end itself, and
+ *    applied in a second `settledEditOf` only where there is something to
+ *    apply. Where there is nothing, the result is the end, the very object,
+ *    so every answer the closing changes asked is the result's own and the
+ *    commit gate that judges it derives none of them again.
+ *
+ * The closing changes read no draft, and step one asks no whole-app answer
+ * of its own; the reducers that plan from a settled copy of the draft as it
+ * stands mid-batch (the case property rename, `rebaseSourceLanguage`,
+ * `updateForm`'s entry change) are the exceptions.
+ */
+export function appliedBatch(
+	doc: BlueprintDoc,
+	mutations: readonly Mutation[],
+): AppliedBatch {
+	let results: MutationResult[] = [];
+	const end = settledEditOf(doc, (draft) => {
+		results = reduceBatch(draft, mutations);
+	});
+	const closing = closingChanges(doc, mutations, end);
+	if (closing === undefined) return { doc: end, results };
+	return {
+		doc: settledEditOf(end, (draft) => {
+			if (closing.localization !== undefined)
+				applyLocalizationClosing(draft, closing.localization);
+			for (const [formUuid, flips] of closing.markFlips)
+				applyCaseWriteMarkFlips(
+					ownRecordValue(draft.forms, formUuid)?.caseOperations,
+					flips,
+				);
+		}),
+		results,
+	};
 }

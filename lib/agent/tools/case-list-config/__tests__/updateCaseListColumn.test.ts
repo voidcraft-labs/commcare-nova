@@ -4,7 +4,7 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDocShape,
 	type Column,
@@ -151,11 +151,9 @@ describe("updateCaseListColumn", () => {
 		// A row saved before rows carried identities is keyed by its value, so a new value moves
 		// its label to another unit; the row is the same row, and so are its words in every
 		// language, as the Builder's column editor keeps them (`mappingRowTranslationCarry`).
-		const base = produce(settledCopyOf(fixtureWithMapping()), (draft) => {
-			applyMutations(draft, [
-				{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
-			]);
-		});
+		const base = appliedBatch(settledCopyOf(fixtureWithMapping()), [
+			{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
+		]).doc;
 		const work = mappingOf(base).mapping[1];
 		const from = caseMappingTextUnit(SIBLING_UUID, work ?? {}, "mapping");
 		const unit = collectTranslationUnits(base).find((one) => one.id === from);
@@ -169,22 +167,20 @@ describe("updateCaseListColumn", () => {
 		});
 		const view = (id: string) =>
 			generatedWordingId(SIBLING_UUID, "caseRows", id);
-		const doc = produce(base, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "setTranslation",
-					language: "spa",
-					unitId: from,
-					entry: entry("Trabajo"),
-				},
-				{
-					kind: "setTranslation",
-					language: "spa",
-					unitId: view(from),
-					entry: entry("Oficina"),
-				},
-			]);
-		});
+		const doc = appliedBatch(base, [
+			{
+				kind: "setTranslation",
+				language: "spa",
+				unitId: from,
+				entry: entry("Trabajo"),
+			},
+			{
+				kind: "setTranslation",
+				language: "spa",
+				unitId: view(from),
+				entry: entry("Oficina"),
+			},
+		]).doc;
 		const h = makeCaseListFixture(doc);
 		const result = await h.runTool(updateCaseListColumnTool, {
 			moduleUuid: MOD_A,
@@ -227,15 +223,13 @@ describe("updateCaseListColumn", () => {
 		},
 	])
 		it(`commits ${name}, carrying the row's words as an out-of-date draft`, async () => {
-			const base = produce(settledCopyOf(fixtureWithMapping()), (draft) => {
-				applyMutations(draft, [
-					{
-						kind: "addLanguage",
-						language: { language: "spa" },
-						wireCode: "es",
-					},
-				]);
-			});
+			const base = appliedBatch(settledCopyOf(fixtureWithMapping()), [
+				{
+					kind: "addLanguage",
+					language: { language: "spa" },
+					wireCode: "es",
+				},
+			]).doc;
 			const work = mappingOf(base).mapping[1];
 			const from = caseMappingTextUnit(SIBLING_UUID, work ?? {}, "mapping");
 			const unit = collectTranslationUnits(base).find((one) => one.id === from);

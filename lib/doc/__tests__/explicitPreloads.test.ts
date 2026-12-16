@@ -4,7 +4,6 @@
 // Value given a starting value beside its calculation, and a batch the gate
 // would refuse.
 
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -16,7 +15,7 @@ import {
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planExplicitPreloads } from "@/lib/doc/explicitPreloads";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { type BlueprintDoc, mutationSchema } from "@/lib/doc/types";
 import type { Expression } from "@/lib/domain";
 
@@ -105,12 +104,10 @@ function fixture(): BlueprintDoc {
 describe("planExplicitPreloads", () => {
 	it("gives each listed own-case writer the case's value, replacing its default", () => {
 		const doc = fixture();
-		const next = produce(doc, (draft) => {
-			applyMutations(
-				draft,
-				planExplicitPreloads(doc, FUP, [NOTE, STAGE, NAME]),
-			);
-		});
+		const next = appliedBatch(
+			doc,
+			planExplicitPreloads(doc, FUP, [NOTE, STAGE, NAME]),
+		).doc;
 		expect(next.fields[NOTE]).toMatchObject({
 			default_value: formCase("note"),
 		});
@@ -129,9 +126,7 @@ describe("planExplicitPreloads", () => {
 
 	it("plans nothing for a writer that already opens with the case's value", () => {
 		const doc = fixture();
-		const next = produce(doc, (draft) => {
-			applyMutations(draft, planExplicitPreloads(doc, FUP, [STAGE]));
-		});
+		const next = appliedBatch(doc, planExplicitPreloads(doc, FUP, [STAGE])).doc;
 		expect(planExplicitPreloads(next, FUP, [STAGE, STAGE])).toEqual([]);
 	});
 

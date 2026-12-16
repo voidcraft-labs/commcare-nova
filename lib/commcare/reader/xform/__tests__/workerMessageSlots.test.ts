@@ -1,9 +1,8 @@
-import { produce } from "immer";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { DERIVED_WIRE_IDENTITY } from "@/lib/commcare/wireIdentity";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { type BlueprintDoc, proseText } from "@/lib/domain";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { matchingResolver } from "../../identity";
@@ -77,16 +76,14 @@ it("keeps the entered message, capture starting answers and each constraint afte
 		return result.draft.doc;
 	};
 	const first = await read(doc);
-	const edited = produce(first, (draft) => {
-		applyMutations(draft, [
-			{
-				kind: "updateField",
-				targetKind: "text",
-				uuid: note,
-				patch: { label: proseText("What happened at the visit?") },
-			},
-		]);
-	});
+	const edited = appliedBatch(first, [
+		{
+			kind: "updateField",
+			targetKind: "text",
+			uuid: note,
+			patch: { label: proseText("What happened at the visit?") },
+		},
+	]).doc;
 	for (const actual of [first, await read(edited)]) {
 		for (const id of [confirmation, image, report]) {
 			const original = doc.fields[id];

@@ -78,7 +78,7 @@ import {
 	type AdmittedMutationBatch,
 	encodeAdmittedMutationEnvelope,
 } from "../doc/mutationAdmission";
-import { applyMutations } from "../doc/mutations";
+import { appliedBatch } from "../doc/mutations";
 import { NO_RECORDED_HOLDS } from "../doc/placementHolds";
 import type { Mutation } from "../doc/types";
 import type {
@@ -91,7 +91,6 @@ import type {
 import { walkAuthoredAssetRefs } from "../domain/mediaRefs";
 import { asMediaAssetId } from "../domain/multimedia";
 import { declaredPlatforms } from "../domain/platforms";
-import { produce } from "../domain/produce";
 import { settledEditOf } from "../domain/settled";
 import {
 	describeUnplayableReferences,
@@ -594,9 +593,7 @@ function documentBeforeRemoval(
 	const before = mutations.slice(0, index);
 	if (before.every((mutation) => mutation.kind === "removeCaseProperty"))
 		return fresh;
-	return produce(fresh, (draft) => {
-		applyMutations(draft, before);
-	});
+	return appliedBatch(fresh, before).doc;
 }
 
 /**

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { sharedWorkerEntry } from "@/lib/__tests__/sharedWorkerEntry";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { sharedFormMutations } from "@/lib/doc/scaffolds";
 import { caseEntryTypes } from "@/lib/domain/caseLinkOwners";
 import {
@@ -50,9 +50,7 @@ function sharedRegistration() {
 	});
 	const entry = sharedFormMutations(doc, VISITS, REGISTER, { uuid: ENTRY });
 	if (!entry) throw new Error("Expected a shared registration in Visits.");
-	return produce(doc, (draft) => {
-		applyMutations(draft, entry.mutations);
-	});
+	return appliedBatch(doc, entry.mutations).doc;
 }
 
 function workerVisit(

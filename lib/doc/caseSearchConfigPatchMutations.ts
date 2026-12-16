@@ -6,7 +6,7 @@ import {
 	setOwnerOnlyCaseSearchMutation,
 } from "@/lib/doc/caseSearchConfigMutations";
 import { deepEqual } from "@/lib/doc/deepEqual";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
 	type CaseSearchConfig,
@@ -17,7 +17,6 @@ import {
 	type Uuid,
 	visibleSearchInputs,
 } from "@/lib/domain";
-import { settledEditOf } from "@/lib/domain/settled";
 
 type UpdateModuleMutation = Extract<Mutation, { kind: "updateModule" }>;
 type CaseSearchConfigPatch = NonNullable<
@@ -180,9 +179,7 @@ export function withWorkflowAfterInputChange(
 		if (moduleUuid !== undefined) moduleUuids.add(moduleUuid);
 	}
 	if (moduleUuids.size === 0) return [...mutations];
-	const after = settledEditOf(doc, (draft) => {
-		applyMutations(draft, [...mutations]);
-	});
+	const after = appliedBatch(doc, [...mutations]).doc;
 	return [
 		...mutations,
 		...[...moduleUuids].flatMap((moduleUuid) =>

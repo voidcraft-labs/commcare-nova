@@ -16,7 +16,6 @@
  * changes no wording.
  */
 
-import { produce } from "immer";
 import { afterEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -33,7 +32,7 @@ import {
 	heldLanguageWireCodes,
 } from "@/lib/doc/languageMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -154,9 +153,7 @@ function fixture(options: { declareDistrict?: boolean } = {}): BlueprintDoc {
 	const spanish = addLanguageMutation(heldLanguageWireCodes(doc), {
 		language: "spa",
 	});
-	const withSpanish = produce(doc, (draft) => {
-		applyMutations(draft, [spanish]);
-	});
+	const withSpanish = appliedBatch(doc, [spanish]).doc;
 	const unit = labelUnit(withSpanish);
 	const entry: TranslationEntry = {
 		value: regionLabel("Región"),
@@ -165,11 +162,9 @@ function fixture(options: { declareDistrict?: boolean } = {}): BlueprintDoc {
 		review: "reviewed",
 		translatedFrom: "eng",
 	};
-	const translated = produce(withSpanish, (draft) => {
-		applyMutations(draft, [
-			{ kind: "setTranslation", language: "spa", unitId: unit.id, entry },
-		]);
-	});
+	const translated = appliedBatch(withSpanish, [
+		{ kind: "setTranslation", language: "spa", unitId: unit.id, entry },
+	]).doc;
 	const result = options.declareDistrict
 		? withUserSequences({
 				...translated,

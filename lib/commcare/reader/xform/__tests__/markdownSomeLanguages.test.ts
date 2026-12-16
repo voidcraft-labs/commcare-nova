@@ -18,9 +18,8 @@
 
 import { type Element, isTag, isText } from "domhandler";
 import { findAll } from "domutils";
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, LanguageTag } from "@/lib/domain";
 import { constraintMessageFixture } from "../../../__tests__/constraintMessageFixture";
 import { serializeXml } from "../../../serializeXml";
@@ -30,15 +29,13 @@ import { readHqApp } from "../../index";
 
 /** An app of labels with markdown on, in English and in French with no translation of its own. */
 function twoLanguageApp(): BlueprintDoc {
-	return produce(constraintMessageFixture("plain").doc, (draft) => {
-		applyMutations(draft, [
-			{
-				kind: "addLanguage",
-				language: { language: "fra" as LanguageTag },
-				wireCode: "fr",
-			},
-		]);
-	});
+	return appliedBatch(constraintMessageFixture("plain").doc, [
+		{
+			kind: "addLanguage",
+			language: { language: "fra" as LanguageTag },
+			wireCode: "fr",
+		},
+	]).doc;
 }
 
 /** Each `text` of `lang`'s translation in a form source. */

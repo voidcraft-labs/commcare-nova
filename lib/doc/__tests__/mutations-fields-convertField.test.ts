@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -6,7 +5,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
@@ -348,13 +347,9 @@ describe("admitted field conversion", () => {
 		// Structural conversions and missing seeds have reducer guards.
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 		try {
-			expect(
-				toPersistableDoc(
-					produce(before, (draft) => {
-						applyMutations(draft, [mutation]);
-					}),
-				),
-			).toEqual(toPersistableDoc(before));
+			expect(toPersistableDoc(appliedBatch(before, [mutation]).doc)).toEqual(
+				toPersistableDoc(before),
+			);
 		} finally {
 			warn.mockRestore();
 		}
@@ -436,13 +431,9 @@ describe("admitted field conversion", () => {
 			).toBe(false);
 			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 			try {
-				expect(
-					toPersistableDoc(
-						produce(before, (draft) => {
-							applyMutations(draft, [mutation]);
-						}),
-					),
-				).toEqual(toPersistableDoc(before));
+				expect(toPersistableDoc(appliedBatch(before, [mutation]).doc)).toEqual(
+					toPersistableDoc(before),
+				);
 			} finally {
 				warn.mockRestore();
 			}
@@ -452,11 +443,9 @@ describe("admitted field conversion", () => {
 		const before = fixture({ id: "answer", kind: "text" });
 		expect(
 			toPersistableDoc(
-				produce(before, (draft) => {
-					applyMutations(draft, [
-						{ kind: "convertField", uuid: testUuid("gone"), toKind: "secret" },
-					]);
-				}),
+				appliedBatch(before, [
+					{ kind: "convertField", uuid: testUuid("gone"), toKind: "secret" },
+				]).doc,
 			),
 		).toEqual(toPersistableDoc(before));
 	});

@@ -6,14 +6,14 @@ import { proseText } from "@/lib/domain/prose";
 // pass the SAME gate the builder UI uses (`mutationCommitVerdict`) — an empty
 // shell would be rejected, so these prove the atomic defaults are load-bearing.
 
-import { freeze, produce } from "immer";
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { editDoc } from "@/lib/__tests__/docHelpers";
 import { evaluateBoundary } from "@/lib/commcare/validator/gate";
 import { planCaseTypeRetirementOnRetype } from "@/lib/doc/caseTypeRetirement";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { modulePatchMutations } from "@/lib/doc/modulePatchMutations";
-import { applyMutation, applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	APP_GENESIS_FALLBACK_NAME,
 	canonicalAppGenesis,
@@ -66,12 +66,14 @@ function emptyDoc(): BlueprintDoc {
  * the shared absolute-gate assertions below prove the born shape itself.
  */
 function baseDoc(): BlueprintDoc {
-	const doc = produce(emptyDoc(), (d) => {
-		applyMutation(d, {
+	const withModule = appliedBatch(emptyDoc(), [
+		{
 			kind: "addModule",
 			module: { uuid: M("base"), id: "base", name: "Base" },
-		});
-		applyMutation(d, {
+		},
+	]).doc;
+	const withForm = appliedBatch(withModule, [
+		{
 			kind: "addForm",
 			moduleUuid: M("base"),
 			form: {
@@ -80,8 +82,10 @@ function baseDoc(): BlueprintDoc {
 				name: "Base form",
 				type: "survey",
 			},
-		});
-		applyMutation(d, {
+		},
+	]).doc;
+	const doc = appliedBatch(withForm, [
+		{
 			kind: "addField",
 			parentUuid: F("base"),
 			field: {
@@ -90,8 +94,8 @@ function baseDoc(): BlueprintDoc {
 				kind: "text",
 				label: proseText("Note"),
 			},
-		});
-	});
+		},
+	]).doc;
 	assertAdmittedDoc(doc);
 	return doc;
 }
@@ -277,9 +281,7 @@ describe("surveyModuleMutations", () => {
 		// not tell the user to "add a form" to the thing they're removing.
 		const base = baseDoc();
 		const scaffold = surveyModuleMutations(base);
-		const doc = produce(base, (d) => {
-			applyMutations(d, scaffold.mutations);
-		});
+		const doc = appliedBatch(base, scaffold.mutations).doc;
 		const verdict = mutationCommitVerdict(
 			doc,
 			[{ kind: "removeForm", uuid: scaffold.formUuid }],
@@ -324,9 +326,7 @@ describe("canonical app genesis", () => {
 			draft.appName = "";
 		});
 		const genesis = canonicalAppGenesis(base, requestedName);
-		const doc = produce(base, (draft) => {
-			applyMutations(draft, genesis.mutations);
-		});
+		const doc = appliedBatch(base, genesis.mutations).doc;
 		return { doc, genesis };
 	};
 
@@ -521,12 +521,12 @@ describe("caseTypeSetPatch", () => {
 		// Mirror the hook: updateModule declares a brand-new type BEFORE the patch,
 		// so the seeded Name column resolves. Without the declaration this rejects
 		// (CASE_LIST_COLUMN_UNKNOWN_FIELD).
-		const doc = produce(emptyDoc(), (d) => {
-			applyMutation(d, {
+		const doc = appliedBatch(emptyDoc(), [
+			{
 				kind: "addModule",
 				module: { uuid: M("s"), id: "s", name: "S" },
-			});
-		});
+			},
+		]).doc;
 		expect(
 			evaluateBoundary(doc, new Map(), LOOKUP_CONTEXT_UNAVAILABLE).map(
 				(finding) => finding.code,
@@ -554,9 +554,10 @@ describe("caseTypeSetPatch", () => {
 		const { mutations, moduleUuid } = caseListModuleMutations(emptyDoc(), {
 			caseType: "a",
 		});
-		const doc = produce(emptyDoc(), (d) => {
-			for (const m of mutations) applyMutation(d, m);
-		});
+		const doc = mutations.reduce(
+			(doc, m) => appliedBatch(doc, [m]).doc,
+			emptyDoc(),
+		);
 		const mod = doc.modules[moduleUuid];
 		if (!mod) throw new Error("expected module");
 		const retirement = planCaseTypeRetirementOnRetype(doc, moduleUuid, "b");
@@ -600,14 +601,16 @@ describe("caseTypeClearPatch", () => {
 		const { mutations, moduleUuid } = caseListModuleMutations(base, {
 			caseType: "thing",
 		});
-		const withViewer = produce(base, (d) => {
-			for (const m of mutations) applyMutation(d, m);
-		});
+		const withViewer = mutations.reduce(
+			(doc, m) => appliedBatch(doc, [m]).doc,
+			base,
+		);
 		const form = formScaffoldMutations(withViewer, moduleUuid, "survey");
 		if (!form) throw new Error("form scaffold failed");
-		const doc = produce(withViewer, (d) => {
-			for (const m of form.mutations) applyMutation(d, m);
-		});
+		const doc = form.mutations.reduce(
+			(doc, m) => appliedBatch(doc, [m]).doc,
+			withViewer,
+		);
 		const verdict = mutationCommitVerdict(
 			doc,
 			modulePatchMutations(doc.modules[moduleUuid], caseTypeClearPatch()),
@@ -630,9 +633,10 @@ describe("caseTypeClearPatch", () => {
 		const { mutations, moduleUuid } = caseListModuleMutations(emptyDoc(), {
 			caseType: "thing",
 		});
-		const doc = produce(emptyDoc(), (d) => {
-			for (const m of mutations) applyMutation(d, m);
-		});
+		const doc = mutations.reduce(
+			(doc, m) => appliedBatch(doc, [m]).doc,
+			emptyDoc(),
+		);
 		const verdict = mutationCommitVerdict(
 			doc,
 			modulePatchMutations(doc.modules[moduleUuid], caseTypeClearPatch()),

@@ -14,7 +14,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import type { FormEntryChange } from "@/lib/doc/formEntryMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
@@ -264,9 +264,7 @@ describe("starting values between two documents", () => {
 		);
 		expect(forms.some((m) => "openingAssignments" in m.patch)).toBe(false);
 		expect(mutationTargetsInvalid(doc, diff)).toBe(false);
-		const replayed = produce(doc, (draft) => {
-			applyMutations(draft, diff);
-		});
+		const replayed = appliedBatch(doc, diff).doc;
 		expect(replayed.forms[VISIT].openingAssignments).toEqual(
 			edited.forms[VISIT].openingAssignments,
 		);
@@ -280,9 +278,7 @@ describe("starting values between two documents", () => {
 				property: "case_name",
 			});
 		});
-		const merged = produce(theirs, (draft) => {
-			applyMutations(draft, diff);
-		});
+		const merged = appliedBatch(theirs, diff).doc;
 		expect(order(merged)).toContain(concurrent);
 	});
 

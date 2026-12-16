@@ -4,7 +4,6 @@ import type {
 	FormEntryPoint,
 } from "@/lib/domain/entryPoints";
 import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
-import { produce } from "@/lib/domain/produce";
 import { settledEditOf } from "@/lib/domain/settled";
 import { snapshotTranslationUnits } from "@/lib/domain/translationUnits";
 import { wordingSourceUnit } from "./localizationWorkspace";
@@ -122,7 +121,7 @@ import {
 	type AdmittedMutationBatch,
 	admitMutationBatch,
 } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { sequenceMovesTo, spliceAfter } from "@/lib/doc/mutations/sequence";
 import { searchInputUpdateMutation } from "@/lib/doc/searchInputMutations";
 import {
@@ -225,12 +224,25 @@ export class CasePropertySemanticProvenanceRequiredError extends Error {
 
 export interface CasePropertyRenameProvenance {
 	readonly casePropertyRename: AdmittedMutationBatch;
-	readonly recordedNonRenameForward?: never;
+	readonly nonRenameBatchThatMadePrev?: never;
 	readonly movesNoSavedRows?: never;
 }
 
-export interface RecordedNonRenameProvenance {
-	readonly recordedNonRenameForward: AdmittedMutationBatch;
+/**
+ * `prev` is the document its caller holds as the result of applying this
+ * batch to `next` (`mutations/index.ts::appliedBatch`), the very object, and
+ * the batch names no case property rename, so no saved rows move: a
+ * rename-shaped difference of the two is a removed and an added property.
+ *
+ * Only the doc store holds such a pair, for the inverse of a step it
+ * records: `applyMany` publishes the batch's result, and `commitDoc`
+ * publishes the commit gate's candidate of the batch it is given. The batch
+ * is the claim's evidence, so a batch with a rename in it is refused here
+ * (it takes `CasePropertyRenameProvenance`); the pair is the caller's own,
+ * so nothing applies the batch again to check it.
+ */
+export interface HeldBatchResultProvenance {
+	readonly nonRenameBatchThatMadePrev: AdmittedMutationBatch;
 	readonly casePropertyRename?: never;
 	readonly movesNoSavedRows?: never;
 }
@@ -246,7 +258,7 @@ export interface RecordedNonRenameProvenance {
 export interface NoSavedRowsMoveProvenance {
 	readonly movesNoSavedRows: "hq-reading";
 	readonly casePropertyRename?: never;
-	readonly recordedNonRenameForward?: never;
+	readonly nonRenameBatchThatMadePrev?: never;
 }
 
 /** The provenance of a delta between two readings of CommCare HQ's app. */
@@ -256,7 +268,7 @@ export const HQ_READING_DELTA = {
 
 export type DiffSemanticProvenance =
 	| CasePropertyRenameProvenance
-	| RecordedNonRenameProvenance
+	| HeldBatchResultProvenance
 	| NoSavedRowsMoveProvenance;
 
 function isNoSavedRowsMoveProvenance(
@@ -265,10 +277,10 @@ function isNoSavedRowsMoveProvenance(
 	return provenance.movesNoSavedRows === "hq-reading";
 }
 
-function isRecordedNonRenameProvenance(
+function isHeldBatchResultProvenance(
 	provenance: DiffSemanticProvenance,
-): provenance is RecordedNonRenameProvenance {
-	return provenance.recordedNonRenameForward !== undefined;
+): provenance is HeldBatchResultProvenance {
+	return provenance.nonRenameBatchThatMadePrev !== undefined;
 }
 
 function renameFromProvenance(
@@ -284,39 +296,11 @@ function renameFromProvenance(
 	if (command === undefined) {
 		throw new CasePropertySemanticProvenanceRequiredError();
 	}
-	const replayed = produce(prev, (draft) => {
-		applyMutations(draft, batch);
-	});
+	const replayed = appliedBatch(prev, batch).doc;
 	if (!deepEqual(toPersistableDoc(replayed), toPersistableDoc(next))) {
 		throw new CasePropertySemanticProvenanceRequiredError();
 	}
 	return [structuredClone(command satisfies RenameCasePropertiesMutation)];
-}
-
-/**
- * Prove the exact ordinary command batch that produced `prev` from `next`.
- *
- * This branch exists for command-history inverse construction only. An
- * ordinary remove+add can have the same endpoint shape as a rename, but its
- * recorded admitted commands prove that no saved-row move was authored.
- * Replay equality is mandatory, and an explicit rename is categorically
- * excluded, so this cannot become a generic endpoint bypass.
- */
-function proveRecordedNonRenameForward(
-	prev: BlueprintDoc,
-	next: BlueprintDoc,
-	provenance: RecordedNonRenameProvenance,
-): void {
-	const forward = provenance.recordedNonRenameForward;
-	if (forward.some((mutation) => mutation.kind === "renameCaseProperties")) {
-		throw new CasePropertySemanticProvenanceRequiredError();
-	}
-	const replayed = produce(next, (draft) => {
-		applyMutations(draft, forward);
-	});
-	if (!deepEqual(toPersistableDoc(replayed), toPersistableDoc(prev))) {
-		throw new CasePropertySemanticProvenanceRequiredError();
-	}
 }
 
 /** A shared update can predate the explicit lookup marker. Once its
@@ -790,10 +774,14 @@ export function* diffDocsToMutationsSteps(
 	if (provenance !== undefined && isNoSavedRowsMoveProvenance(provenance)) {
 		return yield* diffGranularSteps(prev, next);
 	}
-	const renameShapedDelta = isCasePropertyRenameShapedEndpointDelta(prev, next);
 	if (provenance !== undefined) {
-		if (isRecordedNonRenameProvenance(provenance)) {
-			proveRecordedNonRenameForward(prev, next, provenance);
+		if (isHeldBatchResultProvenance(provenance)) {
+			if (
+				provenance.nonRenameBatchThatMadePrev.some(
+					(mutation) => mutation.kind === "renameCaseProperties",
+				)
+			)
+				throw new CasePropertySemanticProvenanceRequiredError();
 			return yield* diffGranularSteps(
 				prev,
 				withRestoredSharedLookups(prev, next),
@@ -802,7 +790,7 @@ export function* diffDocsToMutationsSteps(
 			return renameFromProvenance(prev, next, provenance);
 		}
 	}
-	if (provenance === undefined && renameShapedDelta) {
+	if (isCasePropertyRenameShapedEndpointDelta(prev, next)) {
 		throw new CasePropertySemanticProvenanceRequiredError();
 	}
 	return yield* diffGranularSteps(prev, next);
@@ -859,9 +847,7 @@ function* diffGranularSteps(
 			from: beforeLanguages.sourceLanguage,
 			to: target,
 		});
-		const rebased = settledEditOf(prev, (draft) => {
-			applyMutations(draft, prefix);
-		});
+		const rebased = appliedBatch(prev, prefix).doc;
 		if (
 			effectiveAppLocalization(rebased.localization).sourceLanguage !== target
 		)
@@ -1549,9 +1535,7 @@ function* diffGranularSteps(
 	const structuralReplay =
 		admittedStructural === undefined
 			? undefined
-			: settledEditOf(prev, (draft) => {
-					applyMutations(draft, admittedStructural);
-				});
+			: appliedBatch(prev, admittedStructural).doc;
 	const fromCatalog =
 		structuralReplay === undefined
 			? prev.caseTypes
@@ -1578,21 +1562,15 @@ function* diffGranularSteps(
 			: structuralReplay !== undefined && catalogDelta.length === 0
 				? structuralReplay
 				: structuralReplay !== undefined && !holdsTranslation(prev)
-					? settledEditOf(structuralReplay, (draft) => {
-							applyMutations(draft, admitMutationBatch(catalogDelta));
-						})
-					: settledEditOf(prev, (draft) => {
-							applyMutations(draft, admitMutationBatch(structural));
-						});
+					? appliedBatch(structuralReplay, admitMutationBatch(catalogDelta)).doc
+					: appliedBatch(prev, admitMutationBatch(structural)).doc;
 	yield;
 	const residual = postSubmitResidual(replayed, next);
 	structural.push(...residual);
 	const localizationBase =
 		residual.length === 0
 			? replayed
-			: settledEditOf(replayed, (draft) => {
-					applyMutations(draft, admitMutationBatch(residual));
-				});
+			: appliedBatch(replayed, admitMutationBatch(residual)).doc;
 	const localization = diffLocalization(localizationBase, next);
 	structural.push(...localization, ...awaitingLanguage);
 	// A source relabel also remaps existing profiles. Diff their settings from
@@ -1604,9 +1582,7 @@ function* diffGranularSteps(
 		relabel === undefined ||
 		localizationBase.appSettings.installationProfiles === undefined
 			? localizationBase
-			: produce(localizationBase, (draft) => {
-					applyMutations(draft, [relabel]);
-				});
+			: appliedBatch(localizationBase, [relabel]).doc;
 	structural.push(
 		...diffInstallationProfiles(profileBase.appSettings, next.appSettings),
 	);
@@ -1714,9 +1690,7 @@ function diffLocalization(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 		});
 	}
 
-	let working = produce(prev, (draft) => {
-		applyMutations(draft, out);
-	});
+	let working = appliedBatch(prev, out).doc;
 	let current = effectiveAppLocalization(working.localization);
 	// A language the target drops whose wire code a language it adds carries
 	// leaves first, so the add does not meet its own code held; every other
@@ -1746,9 +1720,7 @@ function diffLocalization(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 			out.push({ kind: "removeLanguage", code: tag });
 		}
 	}
-	working = produce(prev, (draft) => {
-		applyMutations(draft, out);
-	});
+	working = appliedBatch(prev, out).doc;
 	current = effectiveAppLocalization(working.localization);
 	const changes = current.languageOrder.flatMap((language) => {
 		const from = storedWireCode(current, language);
@@ -1765,9 +1737,7 @@ function diffLocalization(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 			});
 		}
 	}
-	working = produce(prev, (draft) => {
-		applyMutations(draft, out);
-	});
+	working = appliedBatch(prev, out).doc;
 	current = effectiveAppLocalization(working.localization);
 	// Install the new default before removing a language that currently starts
 	// the app. Then move only the surviving languages whose anchors differ.
@@ -1788,9 +1758,7 @@ function diffLocalization(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 		}
 	}
 
-	const languaged = settledEditOf(prev, (draft) => {
-		applyMutations(draft, out);
-	});
+	const languaged = appliedBatch(prev, out).doc;
 	current = effectiveAppLocalization(languaged.localization);
 	if (
 		!deepEqual(current.languageOrder, after.languageOrder) ||
@@ -1825,9 +1793,7 @@ function diffLocalization(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 				if (code === source && changedSharedWording) {
 					// A search message may include a shared guard that an earlier
 					// edit in this batch has already changed.
-					original = settledEditOf(prev, (draft) => {
-						applyMutations(draft, out);
-					});
+					original = appliedBatch(prev, out).doc;
 					changedSharedWording = false;
 				}
 				const snapshot = code === source ? original : next;
@@ -1871,9 +1837,7 @@ function diffLocalization(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 		}
 	}
 
-	const replayed = produce(prev, (draft) => {
-		applyMutations(draft, out);
-	});
+	const replayed = appliedBatch(prev, out).doc;
 	if (!deepEqual(replayed.localization, next.localization)) {
 		throw new LocalizationEndpointNotRepresentableError();
 	}

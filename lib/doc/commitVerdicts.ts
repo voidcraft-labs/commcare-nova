@@ -21,8 +21,8 @@
  * absolute gate. Reducers do not validate; every lifecycle path must prepare
  * and evaluate before accepting a state.
  *
- * Pure — the candidate `nextDoc` is computed via Immer `produce` over
- * the same `applyMutations` reducer every committed batch runs through.
+ * Pure — the candidate `nextDoc` is the batch applied by the same
+ * `appliedBatch` every committed batch runs through.
  * Accepting callers commit the candidate itself (the builder's `commitDoc`,
  * the MCP transactional write), so the doc the gate validated IS the doc that
  * lands, at one reducer run per dispatch. Every reducer is deterministic —
@@ -93,7 +93,7 @@ import {
 	type MutationSequenceAdmissionIssue,
 	mutationSequenceAdmissionIssue,
 } from "@/lib/doc/mutationSequenceAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import type {
 	Mutation,
@@ -114,7 +114,6 @@ import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression, MatchMode } from "@/lib/domain/expression/types";
 import type { Platform, PlatformFeatureId } from "@/lib/domain/platforms";
-import { settledEditOf } from "@/lib/domain/settled";
 
 /** Where a refused edit names a platform the app runs on: the checker's
  * `CheckError.platform`, which a picker turns into its picker line. */
@@ -655,10 +654,7 @@ export function* prepareMutationCandidateSteps(
 	}
 	yield;
 
-	let results: MutationResult[] = [];
-	const nextDoc = settledEditOf(prevDoc, (draft) => {
-		results = applyMutations(draft, mutations);
-	});
+	const { doc: nextDoc, results } = appliedBatch(prevDoc, mutations);
 	const refusedAt = results.findIndex((result) => result !== undefined);
 	const refusal = results[refusedAt];
 	if (refusal !== undefined)

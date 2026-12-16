@@ -31,7 +31,7 @@ import {
 } from "@/lib/doc/formLinkReview";
 import { formLinkTargetChoices } from "@/lib/doc/formLinkTargetChoices";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type FormLink,
@@ -83,9 +83,7 @@ function commit(doc: BlueprintDoc, plan: FormLinkCommitPlan): BlueprintDoc {
 			`gate refused: ${verdict.findings.map((e) => e.code).join(", ")}`,
 		);
 	}
-	const next = produce(doc, (draft) => {
-		applyMutations(draft, [...plan.mutations]);
-	});
+	const next = appliedBatch(doc, [...plan.mutations]).doc;
 	assertAdmittedDoc(next);
 	return next;
 }

@@ -40,12 +40,11 @@ import {
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import { isExpression, type Term } from "@/lib/domain/expression/types";
 import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
-import { settledEditOf } from "@/lib/domain/settled";
 import { authoredTranslationValueMode } from "@/lib/domain/translationUnits";
 import { caseOperationChangesForUpdate } from "./caseOperationMutations";
 import { deepEqual } from "./deepEqual";
 import { diffModuleConfigMutations } from "./diffDocsToMutations";
-import { applyMutations } from "./mutations";
+import { appliedBatch } from "./mutations";
 import type { BlueprintDoc, Mutation } from "./types";
 
 /** What a rewrite changes: an expression leaf, a prose reference part, or
@@ -359,9 +358,7 @@ function currentTranslationRewrites(
 			? before
 			: new Map(
 					collectTranslationUnits(
-						settledEditOf(doc, (draft) => {
-							applyMutations(draft, [...proseMutations]);
-						}),
+						appliedBatch(doc, [...proseMutations]).doc,
 					).map((unit) => [unit.id, unit]),
 				);
 	const out: Mutation[] = [];

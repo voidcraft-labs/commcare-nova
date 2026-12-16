@@ -54,7 +54,7 @@ import {
 	extractLookupReferenceTargets,
 	PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
 } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { readPlacementHolds } from "@/lib/doc/placementHolds";
 import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
 import type { Mutation } from "@/lib/doc/types";
@@ -71,7 +71,6 @@ import {
 } from "@/lib/domain";
 import { type MediaSlotKind, walkAssetRefs } from "@/lib/domain/mediaRefs";
 import type { MediaFormatKey } from "@/lib/domain/multimedia";
-import { settledEditOf } from "@/lib/domain/settled";
 import { assignedLookupStaysAtSource } from "@/lib/export/boundaryFindings";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
 import { changedCarriers } from "./changedCarriers";
@@ -583,9 +582,7 @@ function touchedEntities(
 	const touched = new Set<Uuid>();
 	let state = doc;
 	for (const mutation of mutations) {
-		const next = settledEditOf(state, (draft) => {
-			applyMutations(draft, [mutation]);
-		});
+		const next = appliedBatch(state, [mutation]).doc;
 		for (const carrier of changedCarriers(state, next)) touched.add(carrier);
 		for (const uuid of uncarriedSubjects(mutation, state, next)) {
 			touched.add(uuid);

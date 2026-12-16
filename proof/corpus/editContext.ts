@@ -13,7 +13,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	asMediaAssetId,
@@ -25,7 +25,6 @@ import {
 	type MediaAssetId,
 	type Uuid,
 } from "@/lib/domain";
-import { settledEditOf } from "@/lib/domain/settled";
 
 /** A seeded pseudo-random source (sfc32, seeded from SHA-256 of the key). */
 export class Rng {
@@ -204,9 +203,7 @@ export function docAfter(
 	mutations: readonly Mutation[],
 ): BlueprintDoc {
 	if (mutations.length === 0) return doc;
-	return settledEditOf(doc, (draft) => {
-		applyMutations(draft, mutations);
-	});
+	return appliedBatch(doc, mutations).doc;
 }
 
 export interface FormAt {

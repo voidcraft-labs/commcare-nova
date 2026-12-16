@@ -35,14 +35,13 @@ import {
 	unavailablePlatform,
 	unavailableUses,
 } from "@/lib/domain";
-import { settledEditOf } from "@/lib/domain/settled";
 import {
 	DATETIME_SPLIT_REFUSAL_MESSAGES,
 	type DatetimeSplit,
 	type DatetimeSplitRefusal,
 	planDatetimeSplits,
 } from "./datetimeSplit";
-import { applyMutations } from "./mutations";
+import { appliedBatch } from "./mutations";
 import type { Mutation } from "./types";
 
 export type ContentDeclarationPlan =
@@ -167,16 +166,14 @@ export class PlatformDeclarationBlocked extends Error {
 }
 
 /** `doc` with `planContentDeclaration(doc)`'s mutations applied
- *  (`applyMutations` in one draft); throws `PlatformDeclarationBlocked`,
+ *  (`appliedBatch`, one batch); throws `PlatformDeclarationBlocked`,
  *  naming the plan's kind and its blocking feature ids or field, on any kind
  *  but `declared`. Deterministic and idempotent. */
 export function declaredForContent(doc: BlueprintDoc): BlueprintDoc {
 	const plan = planContentDeclaration(doc);
 	if (plan.kind !== "declared") throw new PlatformDeclarationBlocked(plan);
 	if (plan.mutations.length === 0) return doc;
-	return settledEditOf(doc, (draft) => {
-		applyMutations(draft, plan.mutations);
-	});
+	return appliedBatch(doc, plan.mutations).doc;
 }
 
 /** One declaration a document's content runs on, with the mutations that write it. */
@@ -252,9 +249,7 @@ export function planDeclarationChoices(
 			? {
 					mutations: splitPlan.mutations,
 					splits: splitPlan.splits,
-					doc: settledEditOf(doc, (draft) => {
-						applyMutations(draft, splitPlan.mutations);
-					}),
+					doc: appliedBatch(doc, splitPlan.mutations).doc,
 				}
 			: undefined;
 	const candidate = (

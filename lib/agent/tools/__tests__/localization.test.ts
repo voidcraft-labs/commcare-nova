@@ -1,7 +1,6 @@
 /** Actual localization commands, schema admission and workspace state. Writer
  * receipts are controlled; sequential stale-state checks do not prove SQL
  * races, and this suite neither invokes a model nor tests MCP transport. */
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -20,7 +19,7 @@ import {
 } from "@/lib/doc/commitVerdicts";
 import { workerWording } from "@/lib/doc/localizationWorkspace";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutation } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	collectLocalizedTranslationUnits,
 	collectTranslationUnits,
@@ -447,8 +446,8 @@ describe("shared localization tools", () => {
 		const form = Object.values(genesis.forms)[0];
 		expect(form).toBeDefined();
 		if (form === undefined) throw new Error("missing fixture form");
-		const initial = produce(genesis, (draft) => {
-			applyMutation(draft, {
+		const initial = appliedBatch(genesis, [
+			{
 				kind: "addField",
 				parentUuid: form.uuid,
 				field: {
@@ -457,8 +456,8 @@ describe("shared localization tools", () => {
 					id: "second_question",
 					label: proseText("Second question"),
 				},
-			});
-		});
+			},
+		]).doc;
 		const firstHarness = makeToolWorkspaceHarness(initial);
 		await firstHarness.runTool(addLanguageTool, {
 			language: { language: "spa" },

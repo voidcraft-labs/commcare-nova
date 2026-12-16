@@ -80,9 +80,8 @@ import {
 	type SelectOptionsSource,
 } from "@/lib/domain";
 import type { Term } from "@/lib/domain/expression/types";
-import { settledEditOf } from "@/lib/domain/settled";
 import { planFieldCaseWrite } from "./fieldCaseWriteMutations";
-import { applyMutations } from "./mutations";
+import { appliedBatch } from "./mutations";
 import { propertyWrites } from "./propertyWrites";
 import { referencingCarrierUuids } from "./referenceIndex";
 import { slotReadRewriteMutations } from "./slotReadRewrites";
@@ -498,9 +497,7 @@ export function choicePreservationFor(
 		)
 	)
 		return { mutations: [], preservedChoiceCount: 0 };
-	const candidate = settledEditOf(before, (draft) => {
-		applyMutations(draft, [...mutations]);
-	});
+	const candidate = appliedBatch(before, [...mutations]).doc;
 	return planChoicePreservation(before, candidate, changedFieldUuids);
 }
 

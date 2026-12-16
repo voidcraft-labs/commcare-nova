@@ -1,6 +1,5 @@
 /** Planner-to-reducer boundary and private case-action projection.
  * These tests make no agent-loop or external CommCare runtime claim. */
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
@@ -8,7 +7,7 @@ import { addFieldMutations } from "@/lib/agent/blueprintHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	blueprintDocSchema,
@@ -86,9 +85,7 @@ describe("field planner position and identity", () => {
 					...(after === undefined ? {} : { after }),
 				},
 			]);
-			const changed = produce(doc, (draft) => {
-				applyMutations(draft, mutations);
-			});
+			const changed = appliedBatch(doc, mutations).doc;
 			admitted(changed);
 			expect(changed.fieldOrder[FORM]).toEqual(order);
 			expect(changed.fieldParent[ADDED]).toBe(FORM);
@@ -108,9 +105,7 @@ describe("field planner position and identity", () => {
 		const mutations = admitMutationBatch(
 			addFieldMutations(doc, { parentUuid: GROUP, field }),
 		);
-		const changed = produce(doc, (draft) => {
-			applyMutations(draft, mutations);
-		});
+		const changed = appliedBatch(doc, mutations).doc;
 		admitted(changed);
 		expect(changed.fieldParent[ADDED]).toBe(GROUP);
 		expect(changed.fieldOrder[GROUP].at(-1)).toBe(ADDED);

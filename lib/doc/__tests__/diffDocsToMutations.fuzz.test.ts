@@ -23,7 +23,7 @@ import {
 import { orderedFieldUuids } from "@/lib/doc/fieldWalk";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import {
@@ -354,27 +354,25 @@ describe("diffDocsToMutations — explicit cases", () => {
 		);
 		if (group === undefined || outcome === undefined)
 			throw new Error("fixture targets missing");
-		const next = produce(prev, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveField",
-					uuid: outcome.uuid,
-					toParentUuid: group.uuid,
-					after: null,
+		const next = appliedBatch(prev, [
+			{
+				kind: "moveField",
+				uuid: outcome.uuid,
+				toParentUuid: group.uuid,
+				after: null,
+			},
+			{
+				kind: "addField",
+				parentUuid: group.uuid,
+				after: outcome.uuid,
+				field: {
+					uuid: testUuid("beside-moved"),
+					id: "beside",
+					kind: "text",
+					label: proseText("Beside"),
 				},
-				{
-					kind: "addField",
-					parentUuid: group.uuid,
-					after: outcome.uuid,
-					field: {
-						uuid: testUuid("beside-moved"),
-						id: "beside",
-						kind: "text",
-						label: proseText("Beside"),
-					},
-				},
-			]);
-		});
+			},
+		]).doc;
 		assertRoundTrip(prev, next);
 	});
 
@@ -919,27 +917,23 @@ describe("diffDocsToMutations — explicit cases", () => {
 	it("evacuates a retained child before removing its parent", () => {
 		const roots = richDoc();
 		const [parentUuid, childUuid] = roots.moduleOrder;
-		const prev = produce(roots, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveModule",
-					uuid: childUuid,
-					parentModuleUuid: parentUuid,
-					after: null,
-				},
-			]);
-		});
-		const next = produce(prev, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveModule",
-					uuid: childUuid,
-					parentModuleUuid: null,
-					after: parentUuid,
-				},
-				{ kind: "removeModule", uuid: parentUuid },
-			]);
-		});
+		const prev = appliedBatch(roots, [
+			{
+				kind: "moveModule",
+				uuid: childUuid,
+				parentModuleUuid: parentUuid,
+				after: null,
+			},
+		]).doc;
+		const next = appliedBatch(prev, [
+			{
+				kind: "moveModule",
+				uuid: childUuid,
+				parentModuleUuid: null,
+				after: parentUuid,
+			},
+			{ kind: "removeModule", uuid: parentUuid },
+		]).doc;
 		const diff = diffDocsToMutations(prev, next);
 		const evacuation = diff.findIndex(
 			(mutation) =>
@@ -960,28 +954,24 @@ describe("diffDocsToMutations — explicit cases", () => {
 	it("promotes an existing parent before adding its new child", () => {
 		const roots = richDoc();
 		const [firstRoot, promotedParent] = roots.moduleOrder;
-		const prev = produce(roots, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveModule",
-					uuid: promotedParent,
-					parentModuleUuid: firstRoot,
-					after: null,
-				},
-			]);
-		});
+		const prev = appliedBatch(roots, [
+			{
+				kind: "moveModule",
+				uuid: promotedParent,
+				parentModuleUuid: firstRoot,
+				after: null,
+			},
+		]).doc;
 		const newborn = testUuid("diff-new-child-of-promoted-parent");
-		const next = produce(prev, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveModule",
-					uuid: promotedParent,
-					parentModuleUuid: null,
-					after: firstRoot,
-				},
-				...completeModule(newborn, "newborn", "Newborn", promotedParent),
-			]);
-		});
+		const next = appliedBatch(prev, [
+			{
+				kind: "moveModule",
+				uuid: promotedParent,
+				parentModuleUuid: null,
+				after: firstRoot,
+			},
+			...completeModule(newborn, "newborn", "Newborn", promotedParent),
+		]).doc;
 		const diff = diffDocsToMutations(prev, next);
 		expect(diff.map((mutation) => mutation.kind)).toEqual(
 			expect.arrayContaining(["moveModule", "addModule"]),
@@ -1004,17 +994,15 @@ describe("diffDocsToMutations — explicit cases", () => {
 		const prev = richDoc();
 		const existing = prev.moduleOrder[0];
 		const newRoot = testUuid("diff-new-root-parent");
-		const next = produce(prev, (draft) => {
-			applyMutations(draft, [
-				...completeModule(newRoot, "new_root", "New root"),
-				{
-					kind: "moveModule",
-					uuid: existing,
-					parentModuleUuid: newRoot,
-					after: null,
-				},
-			]);
-		});
+		const next = appliedBatch(prev, [
+			...completeModule(newRoot, "new_root", "New root"),
+			{
+				kind: "moveModule",
+				uuid: existing,
+				parentModuleUuid: newRoot,
+				after: null,
+			},
+		]).doc;
 		const diff = diffDocsToMutations(prev, next);
 		expect(
 			diff.findIndex(
@@ -1051,32 +1039,28 @@ describe("diffDocsToMutations — explicit cases", () => {
 			})),
 		});
 		const [parentA, siblingB, parentC, movingX] = base.moduleOrder;
-		const prev = produce(base, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveModule",
-					uuid: movingX,
-					parentModuleUuid: parentC,
-					after: null,
-				},
-			]);
-		});
-		const next = produce(prev, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveModule",
-					uuid: siblingB,
-					parentModuleUuid: parentA,
-					after: null,
-				},
-				{
-					kind: "moveModule",
-					uuid: movingX,
-					parentModuleUuid: parentA,
-					after: siblingB,
-				},
-			]);
-		});
+		const prev = appliedBatch(base, [
+			{
+				kind: "moveModule",
+				uuid: movingX,
+				parentModuleUuid: parentC,
+				after: null,
+			},
+		]).doc;
+		const next = appliedBatch(prev, [
+			{
+				kind: "moveModule",
+				uuid: siblingB,
+				parentModuleUuid: parentA,
+				after: null,
+			},
+			{
+				kind: "moveModule",
+				uuid: movingX,
+				parentModuleUuid: parentA,
+				after: siblingB,
+			},
+		]).doc;
 
 		const diff = diffDocsToMutations(prev, next);
 		const relocations = diff.filter(
@@ -1115,32 +1099,28 @@ describe("diffDocsToMutations — explicit cases", () => {
 			})),
 		});
 		const [demotedRoot, oldChild, newParent] = base.moduleOrder;
-		const prev = produce(base, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveModule",
-					uuid: oldChild,
-					parentModuleUuid: demotedRoot,
-					after: null,
-				},
-			]);
-		});
-		const next = produce(prev, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveModule",
-					uuid: oldChild,
-					parentModuleUuid: newParent,
-					after: null,
-				},
-				{
-					kind: "moveModule",
-					uuid: demotedRoot,
-					parentModuleUuid: newParent,
-					after: null,
-				},
-			]);
-		});
+		const prev = appliedBatch(base, [
+			{
+				kind: "moveModule",
+				uuid: oldChild,
+				parentModuleUuid: demotedRoot,
+				after: null,
+			},
+		]).doc;
+		const next = appliedBatch(prev, [
+			{
+				kind: "moveModule",
+				uuid: oldChild,
+				parentModuleUuid: newParent,
+				after: null,
+			},
+			{
+				kind: "moveModule",
+				uuid: demotedRoot,
+				parentModuleUuid: newParent,
+				after: null,
+			},
+		]).doc;
 
 		const diff = diffDocsToMutations(prev, next);
 		const relocations = diff.filter(
@@ -1178,34 +1158,30 @@ describe("diffDocsToMutations — explicit cases", () => {
 			})),
 		});
 		const [demotedRoot, childB, childC, newParent] = base.moduleOrder;
-		const prev = produce(base, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveModule",
-					uuid: childB,
-					parentModuleUuid: demotedRoot,
-					after: null,
-				},
-				{
-					kind: "moveModule",
-					uuid: childC,
-					parentModuleUuid: demotedRoot,
-					after: childB,
-				},
-			]);
-		});
-		const next = produce(prev, (draft) => {
-			applyMutations(draft, [
-				{ kind: "removeModule", uuid: childB },
-				{ kind: "removeModule", uuid: childC },
-				{
-					kind: "moveModule",
-					uuid: demotedRoot,
-					parentModuleUuid: newParent,
-					after: null,
-				},
-			]);
-		});
+		const prev = appliedBatch(base, [
+			{
+				kind: "moveModule",
+				uuid: childB,
+				parentModuleUuid: demotedRoot,
+				after: null,
+			},
+			{
+				kind: "moveModule",
+				uuid: childC,
+				parentModuleUuid: demotedRoot,
+				after: childB,
+			},
+		]).doc;
+		const next = appliedBatch(prev, [
+			{ kind: "removeModule", uuid: childB },
+			{ kind: "removeModule", uuid: childC },
+			{
+				kind: "moveModule",
+				uuid: demotedRoot,
+				parentModuleUuid: newParent,
+				after: null,
+			},
+		]).doc;
 
 		const diff = diffDocsToMutations(prev, next);
 		const demotionAt = diff.findIndex(
@@ -1247,39 +1223,35 @@ describe("diffDocsToMutations — explicit cases", () => {
 		});
 		const [demotedRoot, removedChild, relocatedChild, newParent] =
 			base.moduleOrder;
-		const prev = produce(base, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveModule",
-					uuid: removedChild,
-					parentModuleUuid: demotedRoot,
-					after: null,
-				},
-				{
-					kind: "moveModule",
-					uuid: relocatedChild,
-					parentModuleUuid: demotedRoot,
-					after: removedChild,
-				},
-			]);
-		});
-		const next = produce(prev, (draft) => {
-			applyMutations(draft, [
-				{ kind: "removeModule", uuid: removedChild },
-				{
-					kind: "moveModule",
-					uuid: relocatedChild,
-					parentModuleUuid: newParent,
-					after: null,
-				},
-				{
-					kind: "moveModule",
-					uuid: demotedRoot,
-					parentModuleUuid: newParent,
-					after: relocatedChild,
-				},
-			]);
-		});
+		const prev = appliedBatch(base, [
+			{
+				kind: "moveModule",
+				uuid: removedChild,
+				parentModuleUuid: demotedRoot,
+				after: null,
+			},
+			{
+				kind: "moveModule",
+				uuid: relocatedChild,
+				parentModuleUuid: demotedRoot,
+				after: removedChild,
+			},
+		]).doc;
+		const next = appliedBatch(prev, [
+			{ kind: "removeModule", uuid: removedChild },
+			{
+				kind: "moveModule",
+				uuid: relocatedChild,
+				parentModuleUuid: newParent,
+				after: null,
+			},
+			{
+				kind: "moveModule",
+				uuid: demotedRoot,
+				parentModuleUuid: newParent,
+				after: relocatedChild,
+			},
+		]).doc;
 
 		const diff = diffDocsToMutations(prev, next);
 		const removeAt = diff.findIndex(
@@ -1304,22 +1276,18 @@ describe("diffDocsToMutations — explicit cases", () => {
 	it("removes children before their parent", () => {
 		const roots = richDoc();
 		const [parentUuid, childUuid] = roots.moduleOrder;
-		const prev = produce(roots, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveModule",
-					uuid: childUuid,
-					parentModuleUuid: parentUuid,
-					after: null,
-				},
-			]);
-		});
-		const next = produce(prev, (draft) => {
-			applyMutations(draft, [
-				{ kind: "removeModule", uuid: childUuid },
-				{ kind: "removeModule", uuid: parentUuid },
-			]);
-		});
+		const prev = appliedBatch(roots, [
+			{
+				kind: "moveModule",
+				uuid: childUuid,
+				parentModuleUuid: parentUuid,
+				after: null,
+			},
+		]).doc;
+		const next = appliedBatch(prev, [
+			{ kind: "removeModule", uuid: childUuid },
+			{ kind: "removeModule", uuid: parentUuid },
+		]).doc;
 		const removals = diffDocsToMutations(prev, next).filter(
 			(mutation): mutation is Extract<Mutation, { kind: "removeModule" }> =>
 				mutation.kind === "removeModule",

@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
@@ -6,7 +5,7 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { countFieldsUnder } from "@/lib/doc/fieldWalk";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	buildReactProfileBlueprint,
 	REACT_PROFILE_SEED,
@@ -60,9 +59,7 @@ describe("React profile seed", () => {
 		).toEqual({ ok: true });
 		const baseline = buildDoc({ appId: doc.appId, appName: doc.appName });
 		const mutations = diffDocsToMutations(baseline, doc);
-		const materialized = produce(baseline, (draft) => {
-			applyMutations(draft, mutations);
-		});
+		const materialized = appliedBatch(baseline, mutations).doc;
 		expect(toPersistableDoc(materialized)).toEqual(toPersistableDoc(doc));
 	});
 

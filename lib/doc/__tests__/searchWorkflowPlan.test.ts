@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { expandDoc } from "@/lib/commcare/expander";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -10,7 +9,7 @@ import {
 	operationsFromFieldWrites,
 } from "@/lib/doc/fieldWriteOperations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	blueprintDocSchema,
@@ -20,7 +19,6 @@ import {
 } from "@/lib/domain";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
-import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	type AuthoredSearchWorkflow,
 	authoredSearchWorkflow,
@@ -426,16 +424,14 @@ function liftedDoc(raw: RawDoc): BlueprintDoc {
 	const parsed = hydratePersistedBlueprint(blueprintDocSchema.parse(lifted));
 	// Every case form holds its own case's operation, a form that writes
 	// nothing too.
-	return produce(parsed, (draft) => {
-		for (const formUuid of Object.keys(raw.forms) as Uuid[])
-			applyMutations(draft, [
-				...operationsFromFieldWrites(
-					settledCopyOf(draft),
-					formUuid,
-					writes.get(formUuid) ?? [],
-				),
-			]);
-	});
+	return (Object.keys(raw.forms) as Uuid[]).reduce(
+		(doc, formUuid) =>
+			appliedBatch(
+				doc,
+				operationsFromFieldWrites(doc, formUuid, writes.get(formUuid) ?? []),
+			).doc,
+		parsed,
+	);
 }
 
 /** The `search_config` flags of each named module of an HQ application. */

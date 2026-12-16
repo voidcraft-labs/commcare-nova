@@ -50,11 +50,10 @@ import {
 	expressionSlotKey,
 	expressionSlotValues,
 } from "@/lib/domain/referenceSlots";
-import { settledEditOf } from "@/lib/domain/settled";
 import { projectFormExpression } from "./expressionText";
 import { planFieldMoveCaseWrites } from "./fieldCaseWriteMutations";
 import { orderedFieldUuids } from "./fieldWalk";
-import { applyMutations } from "./mutations";
+import { appliedBatch } from "./mutations";
 import { referencingCarrierUuids } from "./referenceIndex";
 
 /** The root sections of `formUuid`, in page order. */
@@ -447,12 +446,10 @@ function deriveSameFormMoveVerdict(
 			message: rehoming.message,
 		};
 	const rehomed = rehoming.mutations;
-	const candidate = settledEditOf(doc, (draft) => {
-		applyMutations(draft, [
-			{ kind: "moveField", uuid, toParentUuid, after: null },
-			...rehomed,
-		]);
-	});
+	const candidate = appliedBatch(doc, [
+		{ kind: "moveField", uuid, toParentUuid, after: null },
+		...rehomed,
+	]).doc;
 	// A move no inferred fact reads the position of keeps the document's
 	// inference, so the candidate's slots skip deriving it again. A move
 	// that re-homes writes changes operations too, so its candidate derives

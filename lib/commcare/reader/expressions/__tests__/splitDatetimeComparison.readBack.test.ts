@@ -16,12 +16,11 @@
  * refuses it as a date against a date and time, and `date()` of it gains a
  * device reading the document never held.
  */
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { serializeXmlValue } from "@/lib/commcare/serializeXml";
 import { planDatetimeSplit } from "@/lib/doc/datetimeSplit";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc } from "@/lib/domain";
 import { type Expression, literal, term } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
@@ -133,9 +132,7 @@ describe("a date and time compared with a date, after its question is split", ()
 		if (started === undefined) throw Error("The reading holds started_at.");
 		const plan = planDatetimeSplit(reading, started.uuid);
 		if (!plan.ok) throw Error(plan.message);
-		const split = produce(reading, (draft) => {
-			applyMutations(draft, plan.mutations);
-		});
+		const split = appliedBatch(reading, plan.mutations).doc;
 		expect(
 			Object.values(split.fields).find(({ id }) => id === "started_at")?.kind,
 		).toBe("hidden");
@@ -295,9 +292,7 @@ describe("a choice query ordering a date and time against a date, after its ques
 		if (started === undefined) throw Error("The reading holds started_at.");
 		const plan = planDatetimeSplit(reading, started.uuid);
 		if (!plan.ok) throw Error(plan.message);
-		const split = produce(reading, (draft) => {
-			applyMutations(draft, plan.mutations);
-		});
+		const split = appliedBatch(reading, plan.mutations).doc;
 		const held = queries(split);
 		// Each ordering prints as the bare operator Core runs, as written.
 		const exported = exportedBody(split, { expand });

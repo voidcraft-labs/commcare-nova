@@ -22,7 +22,7 @@ import {
 } from "@/lib/db/appGenesis";
 import { loadApp } from "@/lib/db/apps";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import type { BlueprintDoc } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
@@ -1094,11 +1094,9 @@ function heldReservedDoc(): {
 		});
 	});
 	const holds = placementsToHold(withUpdate);
-	const doc = produce(withUpdate, (draft) => {
-		applyMutations(draft, [
-			{ kind: "holdPlacements", holds: structuredClone([...holds]) },
-		]);
-	});
+	const doc = appliedBatch(withUpdate, [
+		{ kind: "holdPlacements", holds: structuredClone([...holds]) },
+	]).doc;
 	return { doc, moduleUuid, formUuid, operationUuid, answer };
 }
 

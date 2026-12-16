@@ -4,9 +4,8 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
-import { settledEditOf } from "@/lib/domain/settled";
 import {
 	nextPersistedSequence,
 	safePersistedSequence,
@@ -189,9 +188,7 @@ function reduceAdmittedChange(
 		foldedProjectId = change.toProjectId;
 	}
 	if (change.mutations.length > 0) {
-		folded = settledEditOf(folded, (draft) => {
-			applyMutations(draft, change.mutations);
-		});
+		folded = appliedBatch(folded, change.mutations).doc;
 	}
 	return { folded, foldedProjectId };
 }

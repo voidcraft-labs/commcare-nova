@@ -6,7 +6,6 @@
  * to remove a form a list offers (`caseListRegistrationDependents.ts`), and
  * what a committed removal or a move does to another menu's slot.
  */
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -26,7 +25,7 @@ import {
 } from "@/lib/doc/caseListRegistrationDependents";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import {
@@ -128,9 +127,7 @@ function patientsDoc(): BlueprintDoc {
 
 /** The reducers alone, as a replay applies them. */
 function reduced(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
-	return produce(doc, (draft) => {
-		applyMutations(draft, mutations);
-	});
+	return appliedBatch(doc, mutations).doc;
 }
 
 function committed(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {

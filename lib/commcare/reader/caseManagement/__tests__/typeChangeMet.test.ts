@@ -39,7 +39,7 @@ import { addCaseOperationAfterMutations } from "@/lib/doc/caseOperationMutations
 import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
 import { caseChangeOrderNotes } from "@/lib/doc/casePlacements";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type {
 	BlueprintDoc,
 	CaseOperation,
@@ -400,12 +400,10 @@ describe("a change of the chosen case after a create that may name it as another
 			retype: "visit",
 			retypeCondition: eq(answer, literal("retype")),
 		});
-		const doc = produce(base, (draft) => {
-			applyMutations(
-				draft,
-				addCaseOperationAfterMutations(base, FORM, retyping),
-			);
-		});
+		const doc = appliedBatch(
+			base,
+			addCaseOperationAfterMutations(base, FORM, retyping),
+		).doc;
 		return { doc, retyping };
 	}
 
@@ -468,12 +466,10 @@ describe("a change of the chosen case after a create that may name it as another
 				retypeCondition: eq(answer, literal("retype")),
 				writes: [{ property: "outcome", value }],
 			});
-			const doc = produce(base, (draft) => {
-				applyMutations(
-					draft,
-					addCaseOperationAfterMutations(base, FORM, retyping),
-				);
-			});
+			const doc = appliedBatch(
+				base,
+				addCaseOperationAfterMutations(base, FORM, retyping),
+			).doc;
 			expect(
 				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
 			).toEqual([]);

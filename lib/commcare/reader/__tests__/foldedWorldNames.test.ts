@@ -31,7 +31,7 @@ import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type BlueprintDocShape,
@@ -459,7 +459,7 @@ describe("Nova's own document reading a property and its slug in other letters b
 			if (unit === undefined) throw new Error("The question has a label.");
 			return unit;
 		};
-		const sourced = produce(authored(), (draft) => {
+		const labelled = produce(authored(), (draft) => {
 			const place = placeLabel(draft);
 			if (place === undefined) throw new Error("The survey asks the place.");
 			(place as { label: ProseTemplate }).label = {
@@ -470,33 +470,31 @@ describe("Nova's own document reading a property and its slug in other letters b
 					{ kind: "user-ref", property: "Region" },
 				],
 			};
-			applyMutations(draft, [
-				{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
-			]);
 		});
+		const sourced = appliedBatch(labelled, [
+			{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
+		]).doc;
 		const unit = labelUnit(sourced);
-		const doc = produce(sourced, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "setTranslation",
-					language: "fra",
-					unitId: unit.id,
-					entry: {
-						value: {
-							parts: [
-								{ kind: "user-ref", property: "Region" },
-								{ kind: "text", text: " ou lieu à " },
-								{ kind: "user-property-ref", userPropertyUuid: uuid },
-							],
-						},
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
+		const doc = appliedBatch(sourced, [
+			{
+				kind: "setTranslation",
+				language: "fra",
+				unitId: unit.id,
+				entry: {
+					value: {
+						parts: [
+							{ kind: "user-ref", property: "Region" },
+							{ kind: "text", text: " ou lieu à " },
+							{ kind: "user-property-ref", userPropertyUuid: uuid },
+						],
 					},
+					sourceFingerprint: unit.sourceFingerprint,
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: "eng",
 				},
-			]);
-		});
+			},
+		]).doc;
 		expect(gateFindings(doc)).toEqual([]);
 
 		const canonical = worldPropertiesAsRead(namedWorkerReadsAreProperties(doc));

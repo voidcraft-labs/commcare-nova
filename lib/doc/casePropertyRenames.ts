@@ -122,7 +122,7 @@ function issue(
  * Validate the explicit app-wide rename against the batch-start Blueprint.
  *
  * The command is the only mutation of its batch, at wire admission and in
- * `applyMutations` itself, so the batch-start Blueprint is the document just
+ * `appliedBatch` itself, so the batch-start Blueprint is the document just
  * before it. This planner proves the remaining document-local facts: the
  * relation is a lossless partial bijection over materializable JSON
  * properties, and an occupied destination moves away in the same relation. Authoritative row and parked-value
@@ -381,7 +381,7 @@ function reservedNameWriteOf(
  * have removed a named write, its case change or its form since the rename,
  * and an entry naming no write is nothing to restore, so the undo still
  * renames back what remains. A mark given to a write that turns out not to
- * need it goes in the same batch (`mutations/index.ts::dropUnneededCaseWriteMarks`).
+ * need it goes in the same batch (`mutations/index.ts::caseWriteMarkClosing`).
  */
 export function applyReservedNameWrites(
 	draft: Draft<BlueprintDocShape>,

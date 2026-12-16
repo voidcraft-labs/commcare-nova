@@ -20,7 +20,7 @@ import { diffDocsToMutations } from "../diffDocsToMutations";
 import type { FormEntryChange } from "../formEntryMutations";
 import { withIdentityMoves } from "../identityMoves";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "../lookupReferences";
-import { applyMutations } from "../mutations";
+import { appliedBatch } from "../mutations";
 import { mutationTargetsInvalid } from "../mutationTargetAdmission";
 import type { Mutation } from "../types";
 
@@ -38,9 +38,7 @@ const supply = (form: Uuid, entryChange: FormEntryChange): Mutation => ({
 	entryChange,
 });
 const apply = (doc: BlueprintDoc, changes: Mutation[]) =>
-	produce(doc, (draft) => {
-		applyMutations(draft, changes);
-	});
+	appliedBatch(doc, changes).doc;
 
 describe("editing a form's incoming records and values", () => {
 	it("reviews changing or dropping a published no-write choice and preserves its neighbor and ordinary labels", () => {

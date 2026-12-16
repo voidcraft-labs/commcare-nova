@@ -18,7 +18,7 @@ import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
 } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
@@ -667,9 +667,7 @@ function mapFieldToCaseType(
 		property,
 	});
 	if (!plan.ok) throw new Error(plan.message);
-	const next = editDoc(renamed, (draft) => {
-		applyMutations(draft, [...plan.mutations]);
-	});
+	const next = appliedBatch(renamed, [...plan.mutations]).doc;
 	return {
 		...built,
 		doc: editDoc(renamed, (doc) => {
@@ -2621,11 +2619,9 @@ describe("a write to a name CommCare keeps for a case's own information", () => 
 	} {
 		const built = withOperations(fixture(), [operation]);
 		const holds = placementsToHold(built.doc);
-		const after = editDoc(built.doc, (draft) => {
-			applyMutations(draft, [
-				{ kind: "holdPlacements", holds: structuredClone([...holds]) },
-			]);
-		});
+		const after = appliedBatch(built.doc, [
+			{ kind: "holdPlacements", holds: structuredClone([...holds]) },
+		]).doc;
 		const recorded = after.forms[built.formUuid].caseOperations?.find(
 			(candidate) => candidate.uuid === operation.uuid,
 		);

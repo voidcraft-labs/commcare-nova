@@ -15,13 +15,12 @@
  * a Preview that evaluates the source label's references in every language.
  */
 
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
@@ -84,11 +83,9 @@ function fixture(): BlueprintDoc {
 			},
 		],
 	});
-	return produce(doc, (draft) => {
-		applyMutations(draft, [
-			{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
-		]);
-	});
+	return appliedBatch(doc, [
+		{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
+	]).doc;
 }
 
 function greetLabel(doc: BlueprintDoc): TranslationUnit {

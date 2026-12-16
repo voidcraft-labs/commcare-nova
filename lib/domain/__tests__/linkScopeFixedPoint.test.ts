@@ -18,7 +18,6 @@
  * call of each form's link types (`caseOperationsWithLinkTypesUnder`), and
  * the routes at their one call into another module (`caseFrames`).
  */
-import { produce } from "immer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
@@ -29,7 +28,7 @@ import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { caseOperationMoveVerdicts } from "@/lib/doc/caseOperationReview";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { sharedFormMutations } from "@/lib/doc/scaffolds";
 import { advancedLoadTags, menuEmittedAdvanced } from "../advancedEntryDatums";
 import {
@@ -346,11 +345,7 @@ function chainTwoThree(variant: "ii" | "iii"): BlueprintDoc {
 	const shared = sharedFormMutations(base, M, P, { name: "Shared", uuid: S });
 	if (!shared) throw new Error("Content could not be shared into Members.");
 	const mutations = shared.mutations;
-	const withShared = settledCopyOf(
-		produce(base, (d) => {
-			applyMutations(d, mutations);
-		}),
-	);
+	const withShared = settledCopyOf(appliedBatch(base, mutations).doc);
 	if (variant !== "iii") return withShared;
 	return editDoc(withShared, (doc) => {
 		const shadow = doc.forms[S].shadowOf;

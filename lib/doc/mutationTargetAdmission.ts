@@ -1,7 +1,7 @@
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { mutationIdentityAdmissionIssue } from "@/lib/doc/mutationIdentityAdmission";
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { spliceAfter } from "@/lib/doc/mutations/sequence";
 import { type Mutation, placementTargetKey } from "@/lib/doc/types";
 import {
@@ -28,8 +28,6 @@ import {
 	translationSourceFingerprintsEqual,
 } from "@/lib/domain/localization";
 import { projectSearchOf } from "@/lib/domain/modules";
-import { produce } from "@/lib/domain/produce";
-import { settledEditOf } from "@/lib/domain/settled";
 import { hasGeneratedWording } from "@/lib/domain/translationUnits";
 import { assertNever } from "@/lib/utils/assertNever";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
@@ -185,9 +183,7 @@ export function mutationTargetsInvalid(
 				)
 					return true;
 			} else if (mutationTargetsInvalid(current, [mutation])) return true;
-			current = settledEditOf(current, (draft) => {
-				applyMutations(draft, [mutation]);
-			});
+			current = appliedBatch(current, [mutation]).doc;
 		}
 		return false;
 	}
@@ -565,9 +561,7 @@ export function mutationTargetsInvalid(
 				translationUnitsDirty = true;
 		}
 		if (translationUnitsDirty) {
-			const projected = settledEditOf(doc, (draft) => {
-				applyMutations(draft, admittedPrefix);
-			});
+			const projected = appliedBatch(doc, admittedPrefix).doc;
 			translationDoc = projected;
 			translationUnits = new Map(
 				collectTranslationUnits(projected).map((unit) => [unit.id, unit]),
@@ -1487,9 +1481,7 @@ export function mutationTargetsInvalid(
 					!languages.includes(m.to)
 				)
 					return true;
-				const projected = produce(doc, (draft) => {
-					applyMutations(draft, [...admittedPrefix, m]);
-				});
+				const projected = appliedBatch(doc, [...admittedPrefix, m]).doc;
 				const localization = effectiveAppLocalization(projected.localization);
 				if (localization.sourceLanguage !== m.to) return true;
 				sourceLanguage = localization.sourceLanguage;
@@ -1619,9 +1611,7 @@ export function mutationTargetsInvalid(
 					(projected ??=
 						admittedPrefix.length === 0
 							? doc
-							: settledEditOf(doc, (draft) => {
-									applyMutations(draft, admittedPrefix);
-								}));
+							: appliedBatch(doc, admittedPrefix).doc);
 				const heldTargets = new Set<string>();
 				for (const hold of m.holds) {
 					const key = placementTargetKey(hold);

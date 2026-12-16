@@ -20,7 +20,7 @@ import {
 	type AdmittedMutationBatch,
 	admitMutationBatch,
 } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import { referencingSlotsOf } from "@/lib/doc/referenceIndex";
 import type {
@@ -944,11 +944,7 @@ describe("explicit app-wide case-property rename", () => {
 			// The reducer throws its structured planner issue; the outer gate returns a refusal.
 			const doc = fixture();
 			const command = admittedRename(...entries);
-			expect(() =>
-				produce(doc, (draft) => {
-					applyMutations(draft, command);
-				}),
-			).toThrow(
+			expect(() => appliedBatch(doc, command).doc).toThrow(
 				expect.objectContaining({
 					name: CasePropertyRenamePlanError.name,
 					issue: expect.objectContaining({ reason }),
@@ -1314,7 +1310,7 @@ describe("endpoint ambiguity and exact command provenance", () => {
 			CasePropertySemanticProvenanceRequiredError,
 		);
 		const inverse = diffDocsToMutations(replaced, start, {
-			recordedNonRenameForward: forward,
+			nonRenameBatchThatMadePrev: forward,
 		});
 		expect(inverse).not.toContainEqual(
 			expect.objectContaining({ kind: "renameCaseProperties" }),
@@ -1329,7 +1325,7 @@ describe("endpoint ambiguity and exact command provenance", () => {
 		const forward = admitMutationBatch([...savesTo(start, FIELD_A, "fresh")]);
 		const retargeted = apply(start, forward);
 		const inverse = diffDocsToMutations(retargeted, start, {
-			recordedNonRenameForward: forward,
+			nonRenameBatchThatMadePrev: forward,
 		});
 
 		expect(inverse).toContainEqual(
@@ -1351,7 +1347,7 @@ describe("endpoint ambiguity and exact command provenance", () => {
 		);
 	});
 
-	it("rejects an explicit rename or mismatched replay presented as ordinary provenance", () => {
+	it("rejects an explicit rename presented as ordinary provenance", () => {
 		const start = fixture();
 		const command = admittedRename({
 			caseType: "patient",
@@ -1361,14 +1357,7 @@ describe("endpoint ambiguity and exact command provenance", () => {
 		const renamed = apply(start, command);
 		expect(() =>
 			diffDocsToMutations(renamed, start, {
-				recordedNonRenameForward: command,
-			}),
-		).toThrow(CasePropertySemanticProvenanceRequiredError);
-		expect(() =>
-			diffDocsToMutations(renamed, start, {
-				recordedNonRenameForward: admitMutationBatch([
-					{ kind: "setAppName", name: "Wrong" },
-				]),
+				nonRenameBatchThatMadePrev: command,
 			}),
 		).toThrow(CasePropertySemanticProvenanceRequiredError);
 	});

@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc, Expression, Form, FormType } from "@/lib/domain";
 import { matchAll } from "@/lib/domain/expression";
@@ -103,9 +103,7 @@ function updateForm(form: Form, patch: Record<string, unknown>): Mutation {
 function commit(doc: BlueprintDoc, mutation: Mutation) {
 	return {
 		verdict: mutationCommitVerdict(doc, [mutation], LOOKUP_CONTEXT_UNAVAILABLE),
-		next: produce(doc, (draft) => {
-			applyMutations(draft, [mutation]);
-		}),
+		next: appliedBatch(doc, [mutation]).doc,
 	};
 }
 

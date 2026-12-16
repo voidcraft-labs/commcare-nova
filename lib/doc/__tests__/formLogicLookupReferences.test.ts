@@ -25,7 +25,7 @@ import {
 	extractLookupReferenceTargets,
 	PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
 } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDocShape, Uuid } from "@/lib/domain";
 import { eq, literal, tableColumn, tableLookup } from "@/lib/domain/expression";
 import { prepareExportBoundaryWithReads } from "@/lib/export/boundaryValidation";
@@ -201,13 +201,11 @@ describe("a data table read in form logic, Connect or a link", () => {
 			// alone and its Connect app on Android alone, so no export holds all
 			// three; the export of its Connect app keeps the menu that reads the
 			// table and runs on Android.
-			const doc = produce(fixture.doc, (draft) => {
-				applyMutations(draft, [
-					{ kind: "removeModule", uuid: INSTANCE_READS.batchModule },
-					{ kind: "removeModule", uuid: INSTANCE_READS.searchModule },
-					{ kind: "setAppSettings", settings: { runsOnlyOn: "android" } },
-				]);
-			});
+			const doc = appliedBatch(fixture.doc, [
+				{ kind: "removeModule", uuid: INSTANCE_READS.batchModule },
+				{ kind: "removeModule", uuid: INSTANCE_READS.searchModule },
+				{ kind: "setAppSettings", settings: { runsOnlyOn: "android" } },
+			]).doc;
 			const snapshot: LookupFixtureDataSnapshot = {
 				projectId: PROJECT,
 				projectRevision: parseLookupRevision("1"),

@@ -3,16 +3,16 @@ import { type Kysely, sql } from "kysely";
 import { Migrator } from "kysely/migration";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { makeCanonicalGenesisDoc } from "@/lib/agent/__tests__/fixtures";
 import { loadCanonicalBlueprintAtSequence } from "@/lib/agent/change-set/baseLoader";
 import { decomposeBlueprint } from "@/lib/db/blueprintRows";
 import type { AppDatabase } from "@/lib/db/pg";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { setFormSections } from "@/lib/doc/formSectionMutations";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { blueprintDocSchema, type PersistableDoc } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression/builders";
-import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	inspectAuthoringBaseline,
 	repairAuthoringBaselineInTransaction,
@@ -44,19 +44,19 @@ const database = setupPerTestDatabase({
 });
 
 function authoredApp(id: string): PersistableDoc {
-	const doc = structuredClone(makeCanonicalGenesisDoc("Visits", id));
+	const genesis = makeCanonicalGenesisDoc("Visits", id);
 	const property = testUuid("cutover-user-property");
 	const userType = testUuid("cutover-user-type");
 	const persona = testUuid("cutover-persona");
 	const level = testUuid("cutover-level");
 	const placeProperty = testUuid("cutover-place-property");
 	const automation = testUuid("cutover-automation");
-	const formUuid = Object.values(doc.forms)[0]?.uuid;
+	const formUuid = Object.values(genesis.forms)[0]?.uuid;
 	if (!formUuid) throw new Error("The canonical starter needs a form.");
 	const group = testUuid("cutover-group");
 	const repeat = testUuid("cutover-repeat");
 	const question = testUuid("cutover-question");
-	applyMutations(doc, [
+	const grouped = appliedBatch(genesis, [
 		{
 			kind: "addField",
 			parentUuid: formUuid,
@@ -83,25 +83,29 @@ function authoredApp(id: string): PersistableDoc {
 				label: { parts: [{ kind: "text", text: "Name" }] },
 			},
 		},
-	]);
-	const sections = setFormSections(settledCopyOf(doc), formUuid, [
-		{ fields: [...(doc.fieldOrder[formUuid] ?? [])] },
+	]).doc;
+	const sections = setFormSections(grouped, formUuid, [
+		{ fields: [...(grouped.fieldOrder[formUuid] ?? [])] },
 	]);
 	if (!sections.ok) throw new Error(sections.reason);
-	applyMutations(doc, sections.mutations);
-	doc.caseTypes = [
-		{
-			name: "visit",
-			properties: [
+	const sectioned = editDoc(
+		appliedBatch(grouped, sections.mutations).doc,
+		(doc) => {
+			doc.caseTypes = [
 				{
-					name: "state",
-					label: { parts: [{ kind: "text", text: "State" }] },
-					data_type: "text",
+					name: "visit",
+					properties: [
+						{
+							name: "state",
+							label: { parts: [{ kind: "text", text: "State" }] },
+							data_type: "text",
+						},
+					],
 				},
-			],
+			];
 		},
-	];
-	applyMutations(doc, [
+	);
+	const workers = appliedBatch(sectioned, [
 		{
 			kind: "addUserProperty",
 			property: {
@@ -129,45 +133,47 @@ function authoredApp(id: string): PersistableDoc {
 			},
 		},
 		{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fra" },
-	]);
-	doc.organizationLevels = {
-		[level]: {
-			uuid: level,
-			code: "region",
-			name: "Region",
-			caseFlow: { workers: "none", ownsCases: false },
-			addressBook: { reach: "own-branch" },
-		},
-	};
-	doc.organizationLevelOrder = [level];
-	doc.locationProperties = {
-		[placeProperty]: {
-			uuid: placeProperty,
-			slug: "code",
-			label: "Region code",
-		},
-	};
-	doc.locationPropertyOrder = [placeProperty];
-	doc.automations = {
-		[automation]: {
-			uuid: automation,
-			kind: "case-update",
-			name: "Resolve visits",
-			caseType: "visit",
-			criteriaOperator: "all",
-			criteria: [],
-			setupOnlyCriteria: [],
-			closeCase: false,
-			updates: [
-				{
-					uuid: testUuid("cutover-update"),
-					target: { scope: "case", property: "state" },
-					value: { kind: "literal", value: "resolved" },
-				},
-			],
-		},
-	};
-	doc.automationOrder = [automation];
+	]).doc;
+	const doc = editDoc(workers, (doc) => {
+		doc.organizationLevels = {
+			[level]: {
+				uuid: level,
+				code: "region",
+				name: "Region",
+				caseFlow: { workers: "none", ownsCases: false },
+				addressBook: { reach: "own-branch" },
+			},
+		};
+		doc.organizationLevelOrder = [level];
+		doc.locationProperties = {
+			[placeProperty]: {
+				uuid: placeProperty,
+				slug: "code",
+				label: "Region code",
+			},
+		};
+		doc.locationPropertyOrder = [placeProperty];
+		doc.automations = {
+			[automation]: {
+				uuid: automation,
+				kind: "case-update",
+				name: "Resolve visits",
+				caseType: "visit",
+				criteriaOperator: "all",
+				criteria: [],
+				setupOnlyCriteria: [],
+				closeCase: false,
+				updates: [
+					{
+						uuid: testUuid("cutover-update"),
+						target: { scope: "case", property: "state" },
+						value: { kind: "literal", value: "resolved" },
+					},
+				],
+			},
+		};
+		doc.automationOrder = [automation];
+	});
 	return blueprintDocSchema.parse(toPersistableDoc(doc));
 }
 

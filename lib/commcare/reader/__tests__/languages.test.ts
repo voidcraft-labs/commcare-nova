@@ -12,7 +12,6 @@
  * stands third in the app's order throwing at its construction batch.
  */
 
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
@@ -22,7 +21,7 @@ import {
 	addLanguageMutation,
 	heldLanguageWireCodes,
 } from "@/lib/doc/languageMutations";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -267,11 +266,9 @@ describe("readLanguages", () => {
 			region: "TW",
 		});
 		const bound = { language: "nan", script: "Hans" };
-		const doc = produce(survey(), (draft) => {
-			applyMutations(draft, [
-				{ kind: "addLanguage", language: bound, wireCode: code },
-			]);
-		});
+		const doc = appliedBatch(survey(), [
+			{ kind: "addLanguage", language: bound, wireCode: code },
+		]).doc;
 		const raw = exportedBody(doc);
 		const strings = raw.translations as Record<string, Record<string, string>>;
 		for (const texts of Object.values(strings)) texts[code] = "Field language";
@@ -347,9 +344,7 @@ describe("a re-read of an app Nova holds", () => {
 				heldLanguageWireCodes(doc),
 				identity,
 			);
-			doc = produce(doc, (draft) => {
-				applyMutations(draft, [mutation]);
-			});
+			doc = appliedBatch(doc, [mutation]).doc;
 		}
 		const expected = {
 			eng: "en",
@@ -374,11 +369,9 @@ describe("a re-read of an app Nova holds", () => {
 				),
 			).toBe("eng");
 		}
-		const onlyRegistered = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{ kind: "removeLanguage", code: "project:eng-gb" },
-			]);
-		});
+		const onlyRegistered = appliedBatch(doc, [
+			{ kind: "removeLanguage", code: "project:eng-gb" },
+		]).doc;
 		expect(
 			(await readExport(onlyRegistered)).draft.doc.localization?.wireCodes,
 		).toEqual({
@@ -387,25 +380,21 @@ describe("a re-read of an app Nova holds", () => {
 		});
 	});
 	it("reserves an existing code binding before a newly arrived canonical spelling", async () => {
-		const incumbent = produce(survey(), (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "relabelSourceLanguage",
-					language: { language: "eng" },
-					wireCode: "eng",
-				},
-			]);
-		});
-		const withBoth = produce(incumbent, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "addLanguage",
-					language: { kind: "project", language: "en" },
-					wireCode: "en",
-				},
-				{ kind: "moveLanguage", code: "project:en", after: null },
-			]);
-		});
+		const incumbent = appliedBatch(survey(), [
+			{
+				kind: "relabelSourceLanguage",
+				language: { language: "eng" },
+				wireCode: "eng",
+			},
+		]).doc;
+		const withBoth = appliedBatch(incumbent, [
+			{
+				kind: "addLanguage",
+				language: { kind: "project", language: "en" },
+				wireCode: "en",
+			},
+			{ kind: "moveLanguage", code: "project:en", after: null },
+		]).doc;
 		const read = await readExport(withBoth, {
 			held: heldAppOf(incumbent),
 		});
@@ -424,11 +413,9 @@ describe("a re-read of an app Nova holds", () => {
 		"reads %o, stored under the code %s before its spelling changed, back to it",
 		async (identity, code, holder) => {
 			const tag = languageTag(identity);
-			const doc = produce(survey(), (draft) => {
-				applyMutations(draft, [
-					{ kind: "addLanguage", language: identity, wireCode: code },
-				]);
-			});
+			const doc = appliedBatch(survey(), [
+				{ kind: "addLanguage", language: identity, wireCode: code },
+			]).doc;
 			expect(doc.localization?.wireCodes[tag]).toBe(code);
 			const told = await readExport(doc, {
 				held: heldAppOf(doc),
@@ -449,43 +436,39 @@ describe("a re-read of an app Nova holds", () => {
 
 describe("a reading whose source is not among its first two languages", () => {
 	it("returns a draft whose batch replays to its document", async () => {
-		const languages = produce(survey("Clínica"), (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "relabelSourceLanguage",
-					language: { language: "spa" },
-					wireCode: "es",
-				},
-				{ kind: "addLanguage", language: { language: "eng" }, wireCode: "en" },
-				{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
-				{ kind: "setDefaultLanguage", code: "fra" },
-				{ kind: "setDefaultLanguage", code: "eng" },
-			]);
-		});
+		const languages = appliedBatch(survey("Clínica"), [
+			{
+				kind: "relabelSourceLanguage",
+				language: { language: "spa" },
+				wireCode: "es",
+			},
+			{ kind: "addLanguage", language: { language: "eng" }, wireCode: "en" },
+			{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
+			{ kind: "setDefaultLanguage", code: "fra" },
+			{ kind: "setDefaultLanguage", code: "eng" },
+		]).doc;
 		const unit = collectTranslationUnits(languages).find(
 			(one) => one.owner.kind === "app",
 		);
 		if (unit === undefined) throw new Error("The app has a name to translate.");
 		/* English and French each name the app their own way, so neither is the source. */
-		const doc = produce(languages, (draft) => {
-			applyMutations(
-				draft,
-				(["eng", "fra"] as const).map(
-					(language): Mutation => ({
-						kind: "setTranslation",
-						language,
-						unitId: unit.id,
-						entry: {
-							value: language === "eng" ? "Clinic" : "Clinique",
-							sourceFingerprint: unit.sourceFingerprint,
-							origin: "human",
-							review: "reviewed",
-							translatedFrom: "spa",
-						},
-					}),
-				),
-			);
-		});
+		const doc = appliedBatch(
+			languages,
+			(["eng", "fra"] as const).map(
+				(language): Mutation => ({
+					kind: "setTranslation",
+					language,
+					unitId: unit.id,
+					entry: {
+						value: language === "eng" ? "Clinic" : "Clinique",
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "spa",
+					},
+				}),
+			),
+		).doc;
 		const read = await readExport(doc);
 		expect(read.draft.doc.localization).toMatchObject({
 			sourceLanguage: "spa",
@@ -498,9 +481,7 @@ describe("a reading whose source is not among its first two languages", () => {
 			emptyBlueprintDoc("app-1"),
 			read.draft.doc,
 		);
-		const replayed = produce(emptyBlueprintDoc("app-1"), (draft) => {
-			applyMutations(draft, mutations);
-		});
+		const replayed = appliedBatch(emptyBlueprintDoc("app-1"), mutations).doc;
 		expect(toPersistableDoc(replayed).localization).toEqual(
 			toPersistableDoc(read.draft.doc).localization,
 		);

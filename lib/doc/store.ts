@@ -83,7 +83,7 @@ import {
 	type AdmittedMutationBatch,
 	admitMutationBatch,
 } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	admittedHoldChanges,
 	holdChangeRestores,
@@ -129,10 +129,11 @@ export type BlueprintDocState = {
 	 *  actions alone. */
 	doc: BlueprintDoc;
 	/**
-	 * Reduce a batch over the current document and publish the result.
+	 * Apply a batch to the current document and publish the result.
 	 *
-	 * Applies every mutation in the array to one Immer draft of `doc` and
-	 * publishes the produced document in one write, so the whole batch is one
+	 * Applies every mutation in the array to `doc` as one batch
+	 * (`mutations/index.ts::appliedBatch`) and publishes the document it
+	 * gives in one write, so the whole batch is one
 	 * history entry regardless of length: a single user edit and a multi-step
 	 * agent write are each one step the author can take back.
 	 *
@@ -146,6 +147,13 @@ export type BlueprintDocState = {
 	 * candidate afterwards. A document that is not settled all the way down
 	 * (the reconciler's confirmed document, built by spreads) is published as
 	 * its settled copy (`settledCopyOf`).
+	 *
+	 * Outside a replay bracket `next` is `commands` applied to `doc` (the
+	 * gate's candidate of them), and the step it records takes that as given:
+	 * its inverse is the delta from `next` back, made with no replay of
+	 * `commands` (`diffDocsToMutations.ts::HeldBatchResultProvenance`). Inside
+	 * one (`beginRemoteApply`) nothing is recorded, and `commands` is only the
+	 * frame that caused the publish.
 	 */
 	commitDoc: (next: BlueprintDoc, commands?: AdmittedMutationBatch) => void;
 	/**
@@ -687,7 +695,7 @@ export function createBlueprintDocStore() {
 		if (mutation?.kind !== "updateField") return undefined;
 		/* A field patch writes no form, so a form it changed was settled by the
 		 * batch (a case write's mark the new answer no longer needs, dropped by
-		 * `mutations/index.ts::dropUnneededCaseWriteMarks`): only the complete
+		 * `mutations/index.ts::caseWriteMarkClosing`): only the complete
 		 * diff puts that back. */
 		if (after.forms !== before.forms) return undefined;
 		const patchKeys = Object.keys(mutation.patch);
@@ -821,10 +829,12 @@ export function createBlueprintDocStore() {
 	function deltaBetween(
 		from: BlueprintDoc,
 		to: BlueprintDoc,
-		recordedNonRenameForward: AdmittedMutationBatch,
+		nonRenameBatchThatMadeFrom: AdmittedMutationBatch,
 	): AdmittedMutationBatch {
 		return admitMutationBatch(
-			diffDocsToMutations(from, to, { recordedNonRenameForward }),
+			diffDocsToMutations(from, to, {
+				nonRenameBatchThatMadePrev: nonRenameBatchThatMadeFrom,
+			}),
 		);
 	}
 
@@ -876,11 +886,9 @@ export function createBlueprintDocStore() {
 					// ── Mutation actions ───────────────────────────────────────
 
 					/**
-					 * Reduce a batch over the current document with one Immer
-					 * `produce` and publish the result: one write, so the batch is
-					 * one history entry whatever its length. `produce` over a
-					 * settled document freezes what it writes, so the result is
-					 * settled all the way down.
+					 * Apply a batch to the current document (`appliedBatch`, which
+					 * gives a settled document) and publish the result: one write,
+					 * so the batch is one history entry whatever its length.
 					 *
 					 * Returns one `undefined` entry per input in the same order.
 					 */
@@ -892,10 +900,7 @@ export function createBlueprintDocStore() {
 							before,
 							admitted,
 						);
-						let results: MutationResult[] = [];
-						const after = settledEditOf(before, (draft) => {
-							results = applyMutations(draft, admitted);
-						});
+						const { doc: after, results } = appliedBatch(before, admitted);
 						publishDocument(after, queued, caseWriteProjectionChanged);
 						recordHistoryStep(before, admitted);
 						return results;

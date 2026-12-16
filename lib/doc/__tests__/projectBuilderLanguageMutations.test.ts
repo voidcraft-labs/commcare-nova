@@ -9,7 +9,7 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { columnSnapshotMutations } from "@/lib/doc/caseListColumnMutations";
 import { caseSearchConfigPatchMutations } from "@/lib/doc/caseSearchConfigPatchMutations";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { projectBuilderLanguageMutations } from "@/lib/doc/projectBuilderLanguageMutations";
 import { planSearchInputGroups } from "@/lib/doc/searchInputGroupMutations";
 import { searchInputUpdateMutation } from "@/lib/doc/searchInputMutations";
@@ -241,9 +241,7 @@ function project(doc: BlueprintDoc, mutations: Mutation[]): Mutation[] {
 }
 
 function apply(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
-	return produce(doc, (draft) => {
-		applyMutations(draft, mutations);
-	});
+	return appliedBatch(doc, mutations).doc;
 }
 
 describe("projectBuilderLanguageMutations", () => {

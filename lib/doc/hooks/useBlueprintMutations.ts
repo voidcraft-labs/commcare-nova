@@ -94,7 +94,7 @@ import {
 	type ModuleAuthoringPatch,
 	modulePatchMutations,
 } from "@/lib/doc/modulePatchMutations";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	notifyPreservedChoices,
 	notifyRefusedSplit,
@@ -188,7 +188,6 @@ import {
 import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { freeQuestionId } from "@/lib/domain/questionId";
-import { settledEditOf } from "@/lib/domain/settled";
 import { BuilderSessionContext } from "@/lib/session/provider";
 import { pendingIdentityMoveSlot } from "@/lib/session/store";
 import {
@@ -1631,9 +1630,7 @@ export function createBlueprintMutations(
 				};
 				// The planner reads the inserted question, so it plans over a
 				// working copy that holds it; the gate then sees the one batch.
-				const working = settledEditOf(doc, (draft) => {
-					applyMutations(draft, [insert]);
-				});
+				const working = appliedBatch(doc, [insert]).doc;
 				const plan = planDatetimeSplit(working, uuid);
 				if (!plan.ok) return refuse([plan.message]);
 				const applied = guardedApply(

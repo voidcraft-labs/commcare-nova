@@ -11,7 +11,6 @@
  * the moved row as the row it was (`mappingRowUnitMoves`) rather than as new source content.
  */
 
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
@@ -20,7 +19,7 @@ import {
 } from "@/lib/doc/caseListColumnMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { projectBuilderLanguageMutations } from "@/lib/doc/projectBuilderLanguageMutations";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -128,31 +127,27 @@ function waterColumn(doc: BlueprintDoc) {
 
 /** `app()` with Spanish, and the row's label translated. */
 function translated(): { doc: BlueprintDoc; unitId: string } {
-	const base = produce(app(), (draft) => {
-		applyMutations(draft, [
-			{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
-		]);
-	});
+	const base = appliedBatch(app(), [
+		{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
+	]).doc;
 	const [row] = waterColumn(base).mapping;
 	const unitId = caseMappingTextUnit(WATER, row ?? {}, "mapping");
 	const unit = collectTranslationUnits(base).find((one) => one.id === unitId);
 	if (unit === undefined) throw new Error("The row's label has no unit.");
-	const doc = produce(base, (draft) => {
-		applyMutations(draft, [
-			{
-				kind: "setTranslation",
-				language: "spa",
-				unitId: unit.id,
-				entry: {
-					value: "Grifo",
-					sourceFingerprint: unit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
-				},
+	const doc = appliedBatch(base, [
+		{
+			kind: "setTranslation",
+			language: "spa",
+			unitId: unit.id,
+			entry: {
+				value: "Grifo",
+				sourceFingerprint: unit.sourceFingerprint,
+				origin: "human",
+				review: "reviewed",
+				translatedFrom: "eng",
 			},
-		]);
-	});
+		},
+	]).doc;
 	return { doc, unitId };
 }
 

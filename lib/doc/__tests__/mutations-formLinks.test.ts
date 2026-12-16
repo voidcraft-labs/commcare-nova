@@ -16,7 +16,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { mutationIdentityAdmissionIssue } from "@/lib/doc/mutationIdentityAdmission";
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
 import { createBlueprintDocStore } from "@/lib/doc/store";
@@ -165,9 +165,9 @@ describe("reducers", () => {
 		const doc = fixture();
 		const link = newLink();
 		const once = apply(doc, [{ kind: "addFormLink", formUuid: SOURCE, link }]);
-		const twice = produce(once, (draft) => {
-			applyMutations(draft, [{ kind: "addFormLink", formUuid: SOURCE, link }]);
-		});
+		const twice = appliedBatch(once, [
+			{ kind: "addFormLink", formUuid: SOURCE, link },
+		]).doc;
 		expect(linkOrder(twice)).toEqual([L1, L2, L3]);
 		expect(once.forms[SOURCE]?.formLinks?.[2]).not.toBe(link);
 	});
@@ -279,9 +279,7 @@ describe("reducers", () => {
 		expect(
 			mutationCommitVerdict(doc, stale, LOOKUP_CONTEXT_UNAVAILABLE).ok,
 		).toBe(false);
-		const next = produce(doc, (draft) => {
-			applyMutations(draft, stale);
-		});
+		const next = appliedBatch(doc, stale).doc;
 		expect(linkOrder(next)).toEqual([L1, L2]);
 	});
 });

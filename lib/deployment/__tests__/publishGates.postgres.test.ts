@@ -18,7 +18,6 @@ import { publishFromSession as publishAppToHq } from "@/lib/deployment/__tests__
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { produce } from "immer";
 import type { MockAgent } from "undici";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -49,7 +48,7 @@ import { sameTypeBasicChildCases } from "@/lib/commcare/sameTypeChildCases";
 import { domainFeatureFlag } from "@/lib/commcare/surface/gates";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { commitAppProjectMoveInTransaction } from "@/lib/db/apps";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	asUuid,
@@ -2186,9 +2185,7 @@ function withMutations(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): BlueprintDoc {
-	return produce(doc, (draft) => {
-		applyMutations(draft, mutations);
-	});
+	return appliedBatch(doc, mutations).doc;
 }
 
 /** A source whose app lists `langs`, as HQ's Languages tab saves them. */

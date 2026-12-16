@@ -8,7 +8,6 @@
  * that disagrees with the placement every export reads.
  */
 
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -24,7 +23,7 @@ import {
 import { FIELD_PLACEMENT_MESSAGES } from "@/lib/doc/formSectionVerdicts";
 import { withIdentityMoves } from "@/lib/doc/identityMoves";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { readPlacementHolds } from "@/lib/doc/placementHolds";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
@@ -125,9 +124,7 @@ function gateFindings(doc: BlueprintDoc, mutation: Mutation): string[] {
 }
 
 function applied(doc: BlueprintDoc, mutation: Mutation): BlueprintDoc {
-	return produce(doc, (draft) => {
-		applyMutations(draft, [mutation]);
-	});
+	return appliedBatch(doc, [mutation]).doc;
 }
 
 function commitOf(doc: BlueprintDoc, next: RepeatField["repeat_mode"]) {

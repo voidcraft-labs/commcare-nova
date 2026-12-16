@@ -65,7 +65,7 @@ import {
 	concatAdmittedMutationBatches,
 	MutationWireCanonicalityError,
 } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { DeclarationChoices } from "@/lib/doc/platformDeclaration";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import type { Mutation } from "@/lib/doc/types";
@@ -929,10 +929,9 @@ function* fixedPointCheck(
 		try {
 			// The choice's mutations apply to a new document; the reading's
 			// document stays as it came.
-			const under = calling("applyMutations", () =>
-				settledEditOf(draft.doc, (working) => {
-					applyMutations(working, split.choice.mutations);
-				}),
+			const under = calling(
+				"appliedBatch",
+				() => appliedBatch(draft.doc, split.choice.mutations).doc,
 			);
 			// A question the split adds beside answers submitted apart from
 			// their screens prints where the reader slots it

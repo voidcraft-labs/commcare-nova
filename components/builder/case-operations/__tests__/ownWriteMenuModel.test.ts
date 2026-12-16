@@ -19,7 +19,7 @@ import {
 import { formCasePlacementView } from "@/lib/doc/casePlacements";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc } from "@/lib/doc/types";
 import {
 	effectiveCaseTypes,
@@ -134,9 +134,7 @@ function land(
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
 	expect(verdict.ok ? [] : verdict.findings).toEqual([]);
-	return produce(doc, (draft) => {
-		applyMutations(draft, [...plan.mutations]);
-	});
+	return appliedBatch(doc, [...plan.mutations]).doc;
 }
 
 describe("the own arm's write overflow", () => {

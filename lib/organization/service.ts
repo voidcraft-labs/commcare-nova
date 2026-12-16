@@ -20,7 +20,7 @@ import {
 	type AdmittedMutationBatch,
 	admitMutationBatch,
 } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	ancestorLevels,
@@ -33,7 +33,6 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
-import { settledEditOf } from "@/lib/domain/settled";
 import { normalizedKey } from "@/lib/lookup/orderKeys";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
@@ -1431,9 +1430,7 @@ async function buildArchivePlan(
 	const candidateDoc =
 		planned.mutations.length === 0
 			? args.doc
-			: settledEditOf(args.doc, (draft) => {
-					applyMutations(draft, admitMutationBatch(planned.mutations));
-				});
+			: appliedBatch(args.doc, admitMutationBatch(planned.mutations)).doc;
 	const blockingForms = await archiveBlockingOwnerRuleForms(
 		tx,
 		args.appId,

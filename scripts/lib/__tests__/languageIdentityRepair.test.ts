@@ -1,8 +1,7 @@
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { canonicalAppGenesis, emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
@@ -25,9 +24,7 @@ function baselineText(): string {
 	if (cachedBaselineText === undefined) {
 		const empty = emptyBlueprintDoc(APP_ID);
 		const { mutations } = canonicalAppGenesis(empty, "Language repair fixture");
-		const doc = produce(empty, (draft) => {
-			applyMutations(draft, mutations);
-		});
+		const doc = appliedBatch(empty, mutations).doc;
 		cachedBaselineText = JSON.stringify(toPersistableDoc(doc));
 	}
 	return cachedBaselineText;

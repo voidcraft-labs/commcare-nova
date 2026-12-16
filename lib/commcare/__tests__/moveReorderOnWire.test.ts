@@ -19,7 +19,7 @@ import { expandDoc } from "@/lib/commcare/expander";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc } from "@/lib/domain";
 import { blueprintDocSchema, plainColumn } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
@@ -96,14 +96,12 @@ describe("a move reflects on the wire", () => {
 		const [, , uc] = doc.fieldOrder[formUuid];
 		// Move qc to the FRONT.
 		admitted(doc);
-		const next = produce(doc, (d) => {
-			applyMutations(
-				d,
-				admitMutationBatch([
-					{ kind: "moveField", uuid: uc, toParentUuid: formUuid, after: null },
-				]),
-			);
-		});
+		const next = appliedBatch(
+			doc,
+			admitMutationBatch([
+				{ kind: "moveField", uuid: uc, toParentUuid: formUuid, after: null },
+			]),
+		).doc;
 		const xml = firstFormXml(next);
 		expect(
 			elements(xml, "bind")
@@ -154,14 +152,12 @@ describe("a move reflects on the wire", () => {
 		const blueUuid = field.optionsSource.options[2].uuid;
 		// Move "blue" to the FRONT.
 		admitted(doc);
-		const next = produce(doc, (d) => {
-			applyMutations(
-				d,
-				admitMutationBatch([
-					{ kind: "moveOption", fieldUuid, uuid: blueUuid, after: null },
-				]),
-			);
-		});
+		const next = appliedBatch(
+			doc,
+			admitMutationBatch([
+				{ kind: "moveOption", fieldUuid, uuid: blueUuid, after: null },
+			]),
+		).doc;
 		const xml = firstFormXml(next);
 		expect(
 			elements(xml, "item").map((item) =>
@@ -202,20 +198,18 @@ describe("a move reflects on the wire", () => {
 		const moduleUuid = doc.moduleOrder[0];
 		// Move "Age" (col-2) before "Name" (col-1) on Results.
 		admitted(doc);
-		const next = produce(doc, (d) => {
-			applyMutations(
-				d,
-				admitMutationBatch([
-					{
-						kind: "moveColumn",
-						moduleUuid,
-						uuid: c2,
-						surface: "list",
-						after: null,
-					},
-				]),
-			);
-		});
+		const next = appliedBatch(
+			doc,
+			admitMutationBatch([
+				{
+					kind: "moveColumn",
+					moduleUuid,
+					uuid: c2,
+					surface: "list",
+					after: null,
+				},
+			]),
+		).doc;
 		const hqMod = expandDoc(admitted(next)).modules[0];
 		const headers = hqMod.case_details.short.columns.map(
 			(col) => col.header.en,
@@ -273,12 +267,10 @@ describe("a move reflects on the wire", () => {
 		});
 
 		// Move Followup (m2) to the FRONT.
-		const reordered = produce(linked, (d) => {
-			applyMutations(
-				d,
-				admitMutationBatch([{ kind: "moveModule", uuid: m2, after: null }]),
-			);
-		});
+		const reordered = appliedBatch(
+			linked,
+			admitMutationBatch([{ kind: "moveModule", uuid: m2, after: null }]),
+		).doc;
 		expect(reordered.moduleOrder).toEqual([m2, m1]);
 
 		// The link target follows the move to index 0 — an emitter resolving the

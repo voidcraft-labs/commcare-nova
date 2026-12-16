@@ -7,7 +7,7 @@
 
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { wordingSourceUnit } from "@/lib/doc/localizationWorkspace";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation, Uuid } from "@/lib/doc/types";
 import type { BlueprintDoc, CaseListConfig, Column } from "@/lib/domain";
 import {
@@ -26,7 +26,6 @@ import {
 	type TranslationUnitId,
 	translationSourceFingerprintsEqual,
 } from "@/lib/domain/localization";
-import { settledEditOf } from "@/lib/domain/settled";
 import { snapshotTranslationUnits } from "@/lib/domain/translationUnits";
 
 type ColumnContent = NonNullable<
@@ -350,9 +349,7 @@ export function mappingRowTranslationCarry(
 			Number(left.language !== sourceLanguage) -
 			Number(right.language !== sourceLanguage),
 	);
-	let projected = settledEditOf(doc, (draft) => {
-		applyMutations(draft, [...before, ...columnMutations]);
-	});
+	let projected = appliedBatch(doc, [...before, ...columnMutations]).doc;
 	const written = new Set(
 		columnMutations.flatMap((mutation) =>
 			mutation.kind === "setTranslation"
@@ -390,9 +387,7 @@ export function mappingRowTranslationCarry(
 		};
 		after.push(write);
 		if (language === sourceLanguage)
-			projected = settledEditOf(projected, (draft) => {
-				applyMutations(draft, [write]);
-			});
+			projected = appliedBatch(projected, [write]).doc;
 	}
 	return { before, after };
 }

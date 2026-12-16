@@ -22,7 +22,7 @@ import { caseWriteChoiceVerdict } from "@/lib/doc/caseWriteChoices";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type Field,
@@ -193,7 +193,7 @@ function rowOf(
 function admitted(doc: BlueprintDoc, mutation: unknown): readonly string[] {
 	const verdict = mutationCommitVerdict(
 		doc,
-		[mutation as Parameters<typeof applyMutations>[1][number]],
+		[mutation as Parameters<typeof appliedBatch>[1][number]],
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
 	return verdict.ok
@@ -289,9 +289,8 @@ describe("the preload line", () => {
 	it("starts blank with no starting value, and Open with the case's current value sets the read", () => {
 		const opened = fixture("close");
 		const start = rowOf(opened, NICKNAME).preload?.action?.mutation;
-		const doc = produce(opened, (draft) => {
-			if (start !== undefined) applyMutations(draft, [start]);
-		});
+		const doc =
+			start === undefined ? opened : appliedBatch(opened, [start]).doc;
 		const row = rowOf(doc, NICKNAME);
 		expect(row.preload?.line).toBe(STARTS_BLANK_LINE);
 		expect(row.preload?.action?.label).toBe(
@@ -417,7 +416,7 @@ describe("the preload line", () => {
 							},
 						},
 					},
-				} as Parameters<typeof applyMutations>[1][number],
+				} as Parameters<typeof appliedBatch>[1][number],
 			],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
@@ -552,9 +551,7 @@ function switchVerdict(doc: BlueprintDoc, fieldUuid: Uuid) {
 }
 
 function committed(doc: BlueprintDoc, mutations: readonly unknown[]) {
-	return produce(doc, (draft) => {
-		applyMutations(draft, mutations as Parameters<typeof applyMutations>[1]);
-	});
+	return appliedBatch(doc, mutations as Parameters<typeof appliedBatch>[1]).doc;
 }
 
 describe("the cases above it", () => {

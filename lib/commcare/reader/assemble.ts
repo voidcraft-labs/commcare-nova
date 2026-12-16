@@ -14,7 +14,6 @@ import {
 	extractLookupReferenceOccurrences,
 	PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
 } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
 import { applyHoldPlacements } from "@/lib/doc/mutations/placements";
 import {
 	type DeclarationChoices,
@@ -113,7 +112,7 @@ import {
 } from "../suite/case-search/searchGroups";
 import { fieldBindType, hiddenAnswerTypeOf } from "../xform/bindType";
 import { applicationReading, type HeldTranslationKey } from "./appShell";
-import { withCandidate } from "./candidate";
+import { withBatchCandidate, withCandidate } from "./candidate";
 import {
 	calculatedAttributeColumnsArePlain,
 	flagIntervalThresholdsAsRead,
@@ -2004,9 +2003,7 @@ function underProposedDeclaration(
 	if (declaration.kind !== "choices") return doc;
 	const choice = declaration.choices[declaration.proposed];
 	if (choice === undefined || choice.mutations.length === 0) return doc;
-	return withCandidate(doc, (draft) => {
-		applyMutations(draft, choice.mutations);
-	});
+	return withBatchCandidate(doc, choice.mutations);
 }
 
 /**

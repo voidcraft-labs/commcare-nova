@@ -1,9 +1,8 @@
-import { produce } from "immer";
 import { expect, it } from "vitest";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
 import { resourcedDocument } from "@/lib/commcare/reader/languages";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	formSubmitWording,
 	localizeTranslationUnit,
@@ -63,11 +62,9 @@ it.each([
 			held,
 		);
 		const fromRead = resourcedDocument(read.doc, "spa");
-		const fromSaved = produce(read.doc, (draft) => {
-			applyMutations(draft, [
-				{ kind: "rebaseSourceLanguage", from: "eng", to: "spa" },
-			]);
-		});
+		const fromSaved = appliedBatch(read.doc, [
+			{ kind: "rebaseSourceLanguage", from: "eng", to: "spa" },
+		]).doc;
 		for (const rebased of [fromRead, fromSaved]) {
 			expect(rebased.localization?.sourceLanguage).toBe("spa");
 			expect(rebased.forms[form.uuid].submitLabel?.text).toBe(held.es);
@@ -128,26 +125,22 @@ it.each<[Record<string, string>, string | undefined]>([
 			expected,
 		);
 		const fromRead = resourcedDocument(read.doc, "spa");
-		const fromSaved = produce(read.doc, (draft) => {
-			applyMutations(draft, [
-				{ kind: "rebaseSourceLanguage", from: "eng", to: "spa" },
-			]);
-		});
-		const afterRemovingTranslationLanguage = produce(read.doc, (draft) => {
-			applyMutations(draft, [{ kind: "removeLanguage", code: "spa" }]);
-		});
-		const afterRestoringTranslationLanguage = produce(
+		const fromSaved = appliedBatch(read.doc, [
+			{ kind: "rebaseSourceLanguage", from: "eng", to: "spa" },
+		]).doc;
+		const afterRemovingTranslationLanguage = appliedBatch(read.doc, [
+			{ kind: "removeLanguage", code: "spa" },
+		]).doc;
+		const afterRestoringTranslationLanguage = appliedBatch(
 			afterRemovingTranslationLanguage,
-			(draft) => {
-				applyMutations(draft, [
-					{
-						kind: "addLanguage",
-						language: { language: "spa" },
-						wireCode: "es",
-					},
-				]);
-			},
-		);
+			[
+				{
+					kind: "addLanguage",
+					language: { language: "spa" },
+					wireCode: "es",
+				},
+			],
+		).doc;
 		expect(
 			afterRestoringTranslationLanguage.forms[formUuid].submissionConfirmation
 				?.otherAccountLanguages?.es,

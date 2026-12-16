@@ -8,16 +8,14 @@
  * reading's own function run over what a document's export gives it.
  */
 
-import type { Draft } from "immer";
-import { applyMutations } from "@/lib/doc/mutations";
 import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
 import {
 	type SlotReadRewrite,
 	slotReadRewriteMutations,
 } from "@/lib/doc/slotReadRewrites";
+import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
-	type BlueprintDocShape,
 	BUILT_IN_USER_PROPERTY_SLUGS,
 	type LocationProperty,
 	levelDescendantCases,
@@ -44,7 +42,7 @@ import {
 import { circumstanceFinding, type Finding } from "@/lib/publish/hqFindings";
 import type { HqLocationType } from "../hq/locations";
 import { userPropertySlugVerdict } from "../validator/userPropertySlug";
-import { withCandidate } from "./candidate";
+import { withBatchCandidate, withCandidate } from "./candidate";
 import {
 	claimsUnder,
 	externalKey,
@@ -543,24 +541,24 @@ export function namedWorkerReadsAreProperties(doc: BlueprintDoc): BlueprintDoc {
 	if (minted.length === 0) return doc;
 	const claims = claimsUnder(heldResolver(doc));
 	const bound = new Map<string, Uuid>();
-	return withCandidate(doc, (draft) => {
-		const properties = { ...(draft.userProperties ?? {}) };
-		const order = [...(draft.userPropertyOrder ?? [])];
-		for (const slug of minted) {
-			const claim = claims.claim(
-				externalKey.userProperty(slug),
-				whereText(APP),
-			);
-			if (!claim.ok) continue;
-			const uuid = claim.uuid;
-			properties[uuid] = { uuid, slug, label: slug };
-			order.push(uuid);
-			bound.set(slug, uuid);
-		}
-		draft.userProperties = properties as typeof draft.userProperties;
-		draft.userPropertyOrder = order;
-		rebindWorkerReads(doc, draft, new Map(), bound);
-	});
+	for (const slug of minted) {
+		const claim = claims.claim(externalKey.userProperty(slug), whereText(APP));
+		if (claim.ok) bound.set(slug, claim.uuid);
+	}
+	return withCandidate(
+		doc,
+		(draft) => {
+			const properties = { ...(draft.userProperties ?? {}) };
+			const order = [...(draft.userPropertyOrder ?? [])];
+			for (const [slug, uuid] of bound) {
+				properties[uuid] = { uuid, slug, label: slug };
+				order.push(uuid);
+			}
+			draft.userProperties = properties as typeof draft.userProperties;
+			draft.userPropertyOrder = order;
+		},
+		workerReadRebinds(doc, new Map(), bound),
+	);
 }
 
 /** Case Management can discover a worker property when it settles a
@@ -575,9 +573,7 @@ export function bindDeclaredWorkerReads(doc: BlueprintDoc): BlueprintDoc {
 		),
 	);
 	if (bound.size === 0) return doc;
-	return withCandidate(doc, (draft) =>
-		rebindWorkerReads(doc, draft, new Map(), bound),
-	);
+	return withBatchCandidate(doc, workerReadRebinds(doc, new Map(), bound));
 }
 
 /**
@@ -626,29 +622,32 @@ export function worldPropertiesAsRead(doc: BlueprintDoc): BlueprintDoc {
 		),
 	);
 	const bound = new Map(userProperties.map((one) => [one.slug, one.uuid]));
-	return withCandidate(doc, (draft) => {
-		rebindWorkerReads(doc, draft, named, bound);
-		delete draft.userProperties;
-		delete draft.userPropertyOrder;
-		delete draft.locationProperties;
-		delete draft.locationPropertyOrder;
-		if (userProperties.length > 0) {
-			draft.userProperties = recordFromEntries(
-				userProperties.map((one) => [one.uuid, one]),
-			) as BlueprintDoc["userProperties"];
-			draft.userPropertyOrder = userProperties.map((one) => one.uuid);
-		}
-		if (locationProperties.length > 0) {
-			draft.locationProperties = recordFromEntries(
-				locationProperties.map((one) => [one.uuid, one]),
-			) as BlueprintDoc["locationProperties"];
-			draft.locationPropertyOrder = locationProperties.map((one) => one.uuid);
-		}
-	});
+	return withBatchCandidate(
+		doc,
+		workerReadRebinds(doc, named, bound),
+		(draft) => {
+			delete draft.userProperties;
+			delete draft.userPropertyOrder;
+			delete draft.locationProperties;
+			delete draft.locationPropertyOrder;
+			if (userProperties.length > 0) {
+				draft.userProperties = recordFromEntries(
+					userProperties.map((one) => [one.uuid, one]),
+				) as BlueprintDoc["userProperties"];
+				draft.userPropertyOrder = userProperties.map((one) => one.uuid);
+			}
+			if (locationProperties.length > 0) {
+				draft.locationProperties = recordFromEntries(
+					locationProperties.map((one) => [one.uuid, one]),
+				) as BlueprintDoc["locationProperties"];
+				draft.locationPropertyOrder = locationProperties.map((one) => one.uuid);
+			}
+		},
+	);
 }
 
 /**
- * `draft`, a candidate of `doc`, with each worker read `doc` holds rebound:
+ * The batch that rebinds each worker read `doc` holds:
  * a read of a worker property `named` holds becomes the name-backed read of
  * its slug, keeping its source, and then a read by name of a slug `bound`
  * holds becomes the read of that property, as the parser binds a read of a
@@ -661,13 +660,12 @@ export function worldPropertiesAsRead(doc: BlueprintDoc): BlueprintDoc {
  * rewritten alike and kept current, as declaring the property does in an
  * editor (`lib/doc/userMutations.ts::rebindWorkerReadsByName`).
  */
-function rebindWorkerReads(
+function workerReadRebinds(
 	doc: BlueprintDoc,
-	draft: Draft<BlueprintDocShape>,
 	named: ReadonlyMap<Uuid, string>,
 	bound: ReadonlyMap<string, Uuid>,
-): void {
-	if (named.size === 0 && bound.size === 0) return;
+): readonly Mutation[] {
+	if (named.size === 0 && bound.size === 0) return [];
 	const carriers = new Set<string>();
 	for (const key of [
 		...[...named.keys()].map(userPropertyTargetKey),
@@ -675,7 +673,7 @@ function rebindWorkerReads(
 	])
 		for (const carrier of referencingCarrierUuids(doc, key))
 			carriers.add(carrier);
-	if (carriers.size === 0) return;
+	if (carriers.size === 0) return [];
 	const byName = (slug: string, source: unknown): Term => {
 		const uuid = bound.get(slug);
 		const kept = source === undefined ? {} : { source };
@@ -714,7 +712,5 @@ function rebindWorkerReads(
 				: { kind: "user-property-ref", userPropertyUuid: uuid };
 		},
 	};
-	const mutations = slotReadRewriteMutations(doc, carriers, rewrite);
-	if (mutations.length === 0) return;
-	applyMutations(draft, mutations);
+	return slotReadRewriteMutations(doc, carriers, rewrite);
 }

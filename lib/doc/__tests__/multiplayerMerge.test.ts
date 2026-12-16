@@ -33,7 +33,7 @@ import {
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations as diffDocs } from "@/lib/doc/diffDocsToMutations";
 import { orderedFieldUuids } from "@/lib/doc/fieldWalk";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { searchInputUpdateMutation } from "@/lib/doc/searchInputMutations";
 import type { Mutation, Uuid } from "@/lib/doc/types";
 import { mutationSchema } from "@/lib/doc/types";
@@ -1004,15 +1004,13 @@ describe("setCaseListMeta on a peer-removed config", () => {
 		// Apply B's setCaseListMeta directly (bypassing the guard): the reducer
 		// reads the config directly and no-ops — the removed case list stays
 		// removed rather than reappearing as an empty-but-present config.
-		const merged = produce(aCommitted, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "setCaseListMeta",
-					uuid: moduleUuid,
-					patch: { filter: { kind: "match-none" } },
-				},
-			]);
-		});
+		const merged = appliedBatch(aCommitted, [
+			{
+				kind: "setCaseListMeta",
+				uuid: moduleUuid,
+				patch: { filter: { kind: "match-none" } },
+			},
+		]).doc;
 		expect(merged.modules[moduleUuid].caseListConfig).toBeUndefined();
 	});
 

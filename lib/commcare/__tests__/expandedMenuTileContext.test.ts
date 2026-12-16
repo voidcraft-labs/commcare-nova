@@ -16,7 +16,7 @@ import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { retireCaseFormContextTile } from "@/lib/doc/caseFormContextMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import {
 	formContextPatch,
@@ -80,16 +80,14 @@ describe("another menu's tile expanded above the forms", () => {
 
 	it("keeps the menu's own tile expanded above its forms when the source's tile goes", () => {
 		const { doc, menu, source } = expandedMenuTile(false);
-		const retired = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "setCaseListMeta",
-					uuid: source as Uuid,
-					patch: { tile: null },
-				},
-				...retireCaseFormContextTile(doc, source as Uuid),
-			]);
-		});
+		const retired = appliedBatch(doc, [
+			{
+				kind: "setCaseListMeta",
+				uuid: source as Uuid,
+				patch: { tile: null },
+			},
+			...retireCaseFormContextTile(doc, source as Uuid),
+		]).doc;
 		const config = retired.modules[menu]?.caseListConfig;
 		expect(config?.contextAboveForm).toEqual({
 			kind: "own-tile",

@@ -7,13 +7,15 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	caseListModuleMutations,
 	surveyModuleMutations,
 } from "@/lib/doc/scaffolds";
 import {
+	type BlueprintDoc,
 	type BlueprintDocShape,
 	type LookupOptionsSource,
 	lookupColumnIdSchema,
@@ -31,11 +33,10 @@ import {
 	diffBlueprints,
 } from "../blueprintRows";
 
-/** An open document: each round trip below assembles its app by writing to
- * it, as the reducer would, and the subject is that written document's
- * persisted rows. A scaffold that plans from the whole app reads it settled. */
-function emptyDoc(appId: string): BlueprintDocShape {
-	return {
+/** An empty document: each round trip below assembles its app by applying
+ * batches to it, and the subject is that document's persisted rows. */
+function emptyDoc(appId: string): BlueprintDoc {
+	return settledCopyOf({
 		appId,
 		appName: "Round Trip",
 		connectRoles: [],
@@ -48,7 +49,7 @@ function emptyDoc(appId: string): BlueprintDocShape {
 		formOrder: {},
 		fieldOrder: {},
 		fieldParent: {},
-	};
+	});
 }
 
 function roundTrip(doc: BlueprintDocShape) {
@@ -66,12 +67,11 @@ function roundTrip(doc: BlueprintDocShape) {
 
 describe("blueprint entity-row round trip", () => {
 	it("reproduces a case-list-only module (formless — empty formOrder key survives)", () => {
-		const doc = emptyDoc("rt-app-1");
-		applyMutations(
+		let doc = emptyDoc("rt-app-1");
+		doc = appliedBatch(
 			doc,
-			caseListModuleMutations(settledCopyOf(doc), { caseType: "patient" })
-				.mutations,
-		);
+			caseListModuleMutations(doc, { caseType: "patient" }).mutations,
+		).doc;
 		const assembled = roundTrip(doc);
 		expect(assembled).toEqual(toPersistableDoc(doc));
 		// The load-bearing shape detail: the formless module still carries its
@@ -81,42 +81,42 @@ describe("blueprint entity-row round trip", () => {
 	});
 
 	it("reproduces a survey module (module → form → field chain)", () => {
-		const doc = emptyDoc("rt-app-2");
-		applyMutations(doc, surveyModuleMutations(settledCopyOf(doc)).mutations);
+		let doc = emptyDoc("rt-app-2");
+		doc = appliedBatch(doc, surveyModuleMutations(doc).mutations).doc;
 		const assembled = roundTrip(doc);
 		expect(assembled).toEqual(toPersistableDoc(doc));
 	});
 
 	it("restores sibling order from ordinals when rows arrive in reverse order", () => {
-		const doc = emptyDoc("rt-sibling-order");
+		let doc = emptyDoc("rt-sibling-order");
 		for (const name of ["First", "Second", "Third"]) {
-			applyMutations(
+			doc = appliedBatch(
 				doc,
-				surveyModuleMutations(settledCopyOf(doc), { name }).mutations,
-			);
+				surveyModuleMutations(doc, { name }).mutations,
+			).doc;
 		}
 		expect(roundTrip(doc)).toEqual(toPersistableDoc(doc));
 	});
 
 	it("round-trips one-tier menu parentage in module data and preorder", () => {
-		const doc = emptyDoc("rt-app-nested-menu");
-		applyMutations(
+		let doc = emptyDoc("rt-app-nested-menu");
+		doc = appliedBatch(
 			doc,
-			surveyModuleMutations(settledCopyOf(doc), { name: "Parent" }).mutations,
-		);
-		applyMutations(
+			surveyModuleMutations(doc, { name: "Parent" }).mutations,
+		).doc;
+		doc = appliedBatch(
 			doc,
-			surveyModuleMutations(settledCopyOf(doc), { name: "Child" }).mutations,
-		);
+			surveyModuleMutations(doc, { name: "Child" }).mutations,
+		).doc;
 		const [parentUuid, childUuid] = doc.moduleOrder;
-		applyMutations(doc, [
+		doc = appliedBatch(doc, [
 			{
 				kind: "moveModule",
 				uuid: childUuid,
 				parentModuleUuid: parentUuid,
 				after: null,
 			},
-		]);
+		]).doc;
 
 		const persistable = toPersistableDoc(doc);
 		const moduleRows = decomposeBlueprint(persistable).filter(
@@ -129,11 +129,11 @@ describe("blueprint entity-row round trip", () => {
 	});
 
 	it("refuses legacy row parentage for modules instead of splitting ownership", () => {
-		const doc = emptyDoc("rt-app-module-row-parent");
-		applyMutations(
+		let doc = emptyDoc("rt-app-module-row-parent");
+		doc = appliedBatch(
 			doc,
-			surveyModuleMutations(settledCopyOf(doc), { name: "Root" }).mutations,
-		);
+			surveyModuleMutations(doc, { name: "Root" }).mutations,
+		).doc;
 		const persistable = toPersistableDoc(doc);
 		const moduleUuid = doc.moduleOrder[0];
 		const rows = decomposeBlueprint(persistable).map((row) =>
@@ -145,14 +145,15 @@ describe("blueprint entity-row round trip", () => {
 	});
 
 	it("round-trips the app-level localization overlay outside entity rows", () => {
-		const doc = emptyDoc("rt-app-localization");
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: { spa: {} },
-		};
+		const doc = editDoc(emptyDoc("rt-app-localization"), (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: { spa: {} },
+			};
+		});
 		expect(roundTrip(doc)).toEqual(toPersistableDoc(doc));
 	});
 
@@ -226,8 +227,8 @@ describe("blueprint entity-row round trip", () => {
 	});
 
 	it("diff of an unchanged doc is empty", () => {
-		const doc = emptyDoc("rt-app-3");
-		applyMutations(doc, surveyModuleMutations(settledCopyOf(doc)).mutations);
+		let doc = emptyDoc("rt-app-3");
+		doc = appliedBatch(doc, surveyModuleMutations(doc).mutations).doc;
 		const persistable = toPersistableDoc(doc);
 		const { upserts, deletedUuids } = diffBlueprints(persistable, persistable);
 		expect(upserts).toEqual([]);
@@ -235,8 +236,8 @@ describe("blueprint entity-row round trip", () => {
 	});
 
 	it("diff is key-order-insensitive (a jsonb round-trip's reorder is not dirty)", () => {
-		const doc = emptyDoc("rt-app-4");
-		applyMutations(doc, surveyModuleMutations(settledCopyOf(doc)).mutations);
+		let doc = emptyDoc("rt-app-4");
+		doc = appliedBatch(doc, surveyModuleMutations(doc).mutations).doc;
 		const persistable = toPersistableDoc(doc);
 		// Simulate jsonb normalization: rebuild with reversed key order.
 		const reordered = JSON.parse(
@@ -252,8 +253,8 @@ describe("blueprint entity-row round trip", () => {
 	});
 
 	it("refuses to persist a doc whose form record is missing from every membership array", () => {
-		const doc = emptyDoc("rt-app-5");
-		applyMutations(doc, surveyModuleMutations(settledCopyOf(doc)).mutations);
+		let doc = emptyDoc("rt-app-5");
+		doc = appliedBatch(doc, surveyModuleMutations(doc).mutations).doc;
 		const persistable = toPersistableDoc(doc);
 		const broken = structuredClone(persistable);
 		broken.formOrder = Object.fromEntries(
@@ -267,17 +268,18 @@ describe("blueprint entity-row round trip", () => {
 	it("refuses a parent on a flat organization row instead of dropping it", () => {
 		const levelUuid = testUuid("11111111-1111-4111-8111-111111111111");
 		const parentUuid = testUuid("22222222-2222-4222-8222-222222222222");
-		const doc = emptyDoc("rt-flat-parent");
-		doc.organizationLevels = {
-			[levelUuid]: {
-				uuid: levelUuid,
-				code: "region",
-				name: "Region",
-				caseFlow: { workers: "none", ownsCases: false },
-				addressBook: { reach: "own-branch" },
-			},
-		};
-		doc.organizationLevelOrder = [levelUuid];
+		const doc = editDoc(emptyDoc("rt-flat-parent"), (doc) => {
+			doc.organizationLevels = {
+				[levelUuid]: {
+					uuid: levelUuid,
+					code: "region",
+					name: "Region",
+					caseFlow: { workers: "none", ownsCases: false },
+					addressBook: { reach: "own-branch" },
+				},
+			};
+			doc.organizationLevelOrder = [levelUuid];
+		});
 		const persistable = toPersistableDoc(doc);
 		const rows = decomposeBlueprint(persistable).map((row) =>
 			row.uuid === levelUuid ? { ...row, parent_uuid: parentUuid } : row,
@@ -302,10 +304,10 @@ describe("the user collections", () => {
 	const TYPE = testUuid("a2222222-2222-4222-8222-222222222222");
 	const PERSONA = testUuid("a3333333-3333-4333-8333-333333333333");
 
-	function docWithUsers(): BlueprintDocShape {
-		const doc = emptyDoc("rt-users");
-		applyMutations(doc, surveyModuleMutations(settledCopyOf(doc)).mutations);
-		applyMutations(doc, [
+	function docWithUsers(): BlueprintDoc {
+		let doc = emptyDoc("rt-users");
+		doc = appliedBatch(doc, surveyModuleMutations(doc).mutations).doc;
+		doc = appliedBatch(doc, [
 			{
 				kind: "addUserProperty",
 				property: {
@@ -332,7 +334,7 @@ describe("the user collections", () => {
 					values: { [PROPERTY]: "south" },
 				},
 			},
-		]);
+		]).doc;
 		return doc;
 	}
 
@@ -356,9 +358,9 @@ describe("the user collections", () => {
 		const propertyUuid = PROPERTY;
 		const typeUuid = TYPE;
 		const personaUuid = PERSONA;
-		const doc = emptyDoc("rt-users-hostile-keys");
-		applyMutations(doc, surveyModuleMutations(settledCopyOf(doc)).mutations);
-		applyMutations(doc, [
+		let doc = emptyDoc("rt-users-hostile-keys");
+		doc = appliedBatch(doc, surveyModuleMutations(doc).mutations).doc;
+		doc = appliedBatch(doc, [
 			{
 				kind: "addUserProperty",
 				property: {
@@ -383,7 +385,7 @@ describe("the user collections", () => {
 					userTypeUuid: typeUuid,
 				},
 			},
-		]);
+		]).doc;
 
 		const assembled = roundTrip(doc);
 		expect(Object.hasOwn(assembled.userProperties ?? {}, propertyUuid)).toBe(
@@ -401,8 +403,8 @@ describe("the user collections", () => {
 	});
 
 	it("omits an empty collection entirely rather than assembling an empty record", () => {
-		const doc = emptyDoc("rt-users-empty");
-		applyMutations(doc, surveyModuleMutations(settledCopyOf(doc)).mutations);
+		let doc = emptyDoc("rt-users-empty");
+		doc = appliedBatch(doc, surveyModuleMutations(doc).mutations).doc;
 		const assembled = roundTrip(doc);
 		expect(Object.hasOwn(assembled, "userProperties")).toBe(false);
 		expect(Object.hasOwn(assembled, "userTypes")).toBe(false);
@@ -419,12 +421,11 @@ describe("the user collections", () => {
 	});
 
 	it("gives the slot back when the last entry is removed", () => {
-		const doc = docWithUsers();
-		applyMutations(doc, [
+		const doc = appliedBatch(docWithUsers(), [
 			{ kind: "removePersona", uuid: PERSONA },
 			{ kind: "removeUserType", uuid: TYPE },
 			{ kind: "removeUserProperty", uuid: PROPERTY },
-		]);
+		]).doc;
 		const assembled = roundTrip(doc);
 		expect(Object.hasOwn(assembled, "userProperties")).toBe(false);
 		expect(Object.hasOwn(assembled, "userTypes")).toBe(false);
@@ -432,16 +433,18 @@ describe("the user collections", () => {
 	});
 
 	it("refuses a row-key collision even if persistence is called past the gate", () => {
-		const doc = emptyDoc("rt-users-collision");
-		applyMutations(doc, surveyModuleMutations(settledCopyOf(doc)).mutations);
+		let doc = emptyDoc("rt-users-collision");
+		doc = appliedBatch(doc, surveyModuleMutations(doc).mutations).doc;
 		const moduleUuid = doc.moduleOrder[0];
-		doc.userProperties = {
-			[moduleUuid]: {
-				uuid: moduleUuid,
-				slug: "region",
-				label: "Region",
-			},
-		};
+		doc = editDoc(doc, (draft) => {
+			draft.userProperties = {
+				[moduleUuid]: {
+					uuid: moduleUuid,
+					slug: "region",
+					label: "Region",
+				},
+			};
+		});
 
 		expect(() => decomposeBlueprint(toPersistableDoc(doc))).toThrow(
 			/appears in both modules and userProperties/i,
@@ -449,17 +452,19 @@ describe("the user collections", () => {
 	});
 
 	it("refuses an entity-identity collision hidden behind a different record key", () => {
-		const doc = emptyDoc("rt-users-identity-collision");
-		applyMutations(doc, surveyModuleMutations(settledCopyOf(doc)).mutations);
+		let doc = emptyDoc("rt-users-identity-collision");
+		doc = appliedBatch(doc, surveyModuleMutations(doc).mutations).doc;
 		const moduleUuid = doc.moduleOrder[0];
 		const aliasKey = testUuid("aliased-property-row-key");
-		doc.userProperties = {
-			[aliasKey]: {
-				uuid: moduleUuid,
-				slug: "region",
-				label: "Region",
-			},
-		};
+		doc = editDoc(doc, (draft) => {
+			draft.userProperties = {
+				[aliasKey]: {
+					uuid: moduleUuid,
+					slug: "region",
+					label: "Region",
+				},
+			};
+		});
 
 		expect(() => decomposeBlueprint(toPersistableDoc(doc))).toThrow(
 			/appears in both modules and userProperties/i,

@@ -1,11 +1,10 @@
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { projectFormExpression } from "@/lib/doc/expressionText";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
@@ -183,16 +182,14 @@ describe("removing a choice a formula names", () => {
 
 	it("keeps a reader connected when the choice's value changes, rewriting nothing", () => {
 		const doc = fixture();
-		const next = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "updateOption",
-					fieldUuid: SELECT,
-					uuid: NO,
-					option: { uuid: NO, value: "n", label: proseText("No") },
-				},
-			]);
-		});
+		const next = appliedBatch(doc, [
+			{
+				kind: "updateOption",
+				fieldUuid: SELECT,
+				uuid: NO,
+				option: { uuid: NO, value: "n", label: proseText("No") },
+			},
+		]).doc;
 		const relevant = (d: BlueprintDoc) => {
 			const reader = d.fields[READER];
 			if (reader?.kind !== "text" || reader.relevant === undefined)

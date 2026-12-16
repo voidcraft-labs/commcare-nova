@@ -1,6 +1,5 @@
 import { asSchema, type ToolSet } from "ai";
-import { produce } from "immer";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { createSolutionsArchitect } from "../solutionsArchitect";
@@ -36,11 +35,7 @@ export function receiptWriter(initialDoc: BlueprintDoc) {
 	return {
 		currentDoc: () => doc,
 		commit: (mutations: readonly Mutation[]) => {
-			doc = expectAdmittedDoc(
-				produce(doc, (draft) => {
-					applyMutations(draft, [...mutations]);
-				}),
-			);
+			doc = expectAdmittedDoc(appliedBatch(doc, [...mutations]).doc);
 			return { seq: ++seq, committedDoc: doc, deduped: false };
 		},
 	};

@@ -142,7 +142,7 @@ import type { WireTermBindings } from "@/lib/commcare/xpath/wire/fromExpression"
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import { InstanceSink } from "@/lib/commcare/xpath/wire/instances";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	declarersOf,
 	referencingCarrierUuids,
@@ -184,7 +184,6 @@ import {
 	substituteUnansweredSearchInputs,
 } from "@/lib/domain/expression";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
-import { settledEditOf } from "@/lib/domain/settled";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
 import { changedCarriers } from "./changedCarriers";
 
@@ -1342,9 +1341,7 @@ export function batchFootprint(
 			app = true;
 		}
 		if (APP_LEVEL_KINDS.has(mutation.kind)) app = true;
-		const next = settledEditOf(state, (draft) => {
-			applyMutations(draft, [mutation]);
-		});
+		const next = appliedBatch(state, [mutation]).doc;
 		for (const carrier of changedCarriers(state, next)) touched.add(carrier);
 		for (const uuid of subjectsOf(mutation, state, next)) touched.add(uuid);
 		// The app's menu layouts style every menu's screen

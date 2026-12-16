@@ -156,7 +156,7 @@ export function applyFieldMutation(
 			// Install only after the complete prospective field has passed its
 			// strict schema. UUID-backed field references need no rewrite: their
 			// text projection immediately resolves through this field's new id.
-			// `applyMutations` has already applied the batch's complete
+			// `appliedBatch` has already applied the batch's complete
 			// simultaneous case-property relation to every batch-start carrier;
 			// this scalar install must never launch a second sequential cascade.
 			draft.fields[mut.uuid] = nextField;

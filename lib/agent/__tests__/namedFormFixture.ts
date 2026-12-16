@@ -1,7 +1,6 @@
-import { produce } from "immer";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	caseListModuleMutations,
 	formScaffoldMutations,
@@ -29,9 +28,7 @@ export function namedFormFixture(
 	const mutations: Mutation[] = [];
 	const apply = (batch: Mutation[]) => {
 		mutations.push(...batch);
-		doc = produce(doc, (draft) => {
-			applyMutations(draft, batch);
-		});
+		doc = appliedBatch(doc, batch).doc;
 	};
 	if (options.runsOnlyOn !== undefined)
 		apply([

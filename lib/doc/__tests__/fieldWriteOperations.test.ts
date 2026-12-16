@@ -3,7 +3,6 @@
 // execution, or two fuzz mappings of one draw, naming different operations,
 // and a plan whose order the wire cannot run.
 
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -18,7 +17,7 @@ import {
 	operationsFromFieldWrites,
 } from "@/lib/doc/fieldWriteOperations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type Mutation,
@@ -220,9 +219,7 @@ const FACTS: readonly FieldWriteFact[] = [
 ];
 
 function applied(doc: BlueprintDoc, mutations: readonly Mutation[]) {
-	return produce(doc, (draft) => {
-		applyMutations(draft, mutations);
-	});
+	return appliedBatch(doc, mutations).doc;
 }
 
 const unit = (

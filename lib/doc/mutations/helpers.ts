@@ -109,7 +109,7 @@ export function findFieldParent(
 
 /**
  * Point `fieldParent`'s hint for `uuid` at `parentUuid`, where that parent
- * lists it. `applyMutations` calls it for a field a batch adds or moves, so a
+ * lists it. `appliedBatch` calls it for a field a batch adds or moves, so a
  * later lookup in the same batch finds the parent through the hint rather
  * than by scanning every membership array; the batch's end rebuilds
  * `fieldParent` whole. Where a field is listed under one parent, as every

@@ -4,8 +4,7 @@
  * neither SSE framing nor the client reconciler or commit gate; callers own
  * fixture and final-document admission for reachable app claims. */
 
-import { produce } from "immer";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type Mutation,
@@ -21,7 +20,5 @@ export function applyOverWire(
 	const parsed: unknown = JSON.parse(JSON.stringify(mutations));
 	if (!Array.isArray(parsed)) throw new Error("Expected a mutation batch");
 	const overWire = parsed.map((value) => mutationSchema.parse(value));
-	return produce(doc, (draft) => {
-		applyMutations(draft, overWire);
-	});
+	return appliedBatch(doc, overWire).doc;
 }

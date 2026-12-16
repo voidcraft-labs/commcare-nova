@@ -1,11 +1,10 @@
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
@@ -503,9 +502,7 @@ describe("language and translation commits", () => {
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			).ok,
 		).toBe(false);
-		const reduced = produce(before, (draft) => {
-			applyMutations(draft, [held]);
-		});
+		const reduced = appliedBatch(before, [held]).doc;
 		expect(reduced.localization).toEqual(before.localization);
 	});
 	it("removes a language's code with the language", () => {

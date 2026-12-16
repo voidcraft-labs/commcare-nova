@@ -1,7 +1,6 @@
-import { produce } from "immer";
 import { expect, it } from "vitest";
 import { DERIVED_WIRE_IDENTITY } from "@/lib/commcare/wireIdentity";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type LanguageTag,
@@ -39,16 +38,14 @@ it("retains each invitation and its translation when the question between visits
 	);
 	if (!repeat || !summary)
 		throw new Error("The visit or its summary is missing.");
-	const edited = produce(first, (draft) => {
-		applyMutations(draft, [
-			{
-				kind: "updateField",
-				targetKind: "text",
-				uuid: summary.uuid,
-				patch: { label: proseText("How did the visit go?") },
-			},
-		]);
-	});
+	const edited = appliedBatch(first, [
+		{
+			kind: "updateField",
+			targetKind: "text",
+			uuid: summary.uuid,
+			patch: { label: proseText("How did the visit go?") },
+		},
+	]).doc;
 	for (const document of [first, await read(edited)]) {
 		expect(document.fields[repeat.uuid]).toMatchObject({
 			addFirstLabel: proseText("Record the first visit"),

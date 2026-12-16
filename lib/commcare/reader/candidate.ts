@@ -11,6 +11,8 @@
  * made.
  */
 import type { Draft } from "immer";
+import { appliedBatch } from "@/lib/doc/mutations";
+import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import { settledEditOf } from "@/lib/domain/settled";
 import { chargeWork, metering } from "../workMeter";
@@ -39,13 +41,40 @@ function madeObjects(before: unknown, after: unknown): number {
 	return made;
 }
 
-/** `doc` with `patch` applied: `doc` itself where the patch changes nothing,
- *  else a new document sharing every part the patch left alone. */
+/** `doc` with `patch` applied, and then the batch `mutations` where one is
+ *  given (`appliedBatch`), as one proposal: `doc` itself where neither
+ *  changes anything, else a new document sharing every part they left
+ *  alone. An empty batch applies nothing. */
 export function withCandidate(
 	doc: BlueprintDoc,
 	patch: (draft: Draft<BlueprintDocShape>) => void,
+	mutations: readonly Mutation[] = [],
 ): BlueprintDoc {
-	const next = settledEditOf(doc, patch);
+	const patched = settledEditOf(doc, patch);
+	return charged(
+		doc,
+		mutations.length === 0 ? patched : appliedBatch(patched, mutations).doc,
+	);
+}
+
+/** `doc` with the batch `mutations` applied (`appliedBatch`), and then
+ *  `patch` where one is given, as one proposal: `doc` itself where neither
+ *  changes anything. An empty batch applies nothing. */
+export function withBatchCandidate(
+	doc: BlueprintDoc,
+	mutations: readonly Mutation[],
+	patch?: (draft: Draft<BlueprintDocShape>) => void,
+): BlueprintDoc {
+	const applied =
+		mutations.length === 0 ? doc : appliedBatch(doc, mutations).doc;
+	return charged(
+		doc,
+		patch === undefined ? applied : settledEditOf(applied, patch),
+	);
+}
+
+/** `next`, a proposal made from `doc`, charged to the work meter. */
+function charged(doc: BlueprintDoc, next: BlueprintDoc): BlueprintDoc {
 	if (metering()) chargeWork("propose", 1 + madeObjects(doc, next));
 	return next;
 }

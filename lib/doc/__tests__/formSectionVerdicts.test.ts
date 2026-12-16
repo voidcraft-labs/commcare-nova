@@ -1,6 +1,5 @@
 /** Section and expression prechecks agree with the real move's commit gate. */
 
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -28,7 +27,7 @@ import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
 } from "@/lib/doc/lookupReferences";
-import { applyMutation } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationSchema, type Uuid } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import { eq, formField, tableColumn, term } from "@/lib/domain/expression";
@@ -103,14 +102,14 @@ function expressionMoveFixture(source: string) {
 	if (!parsed.ok || parsed.expression === undefined)
 		throw new Error("The move fixture must parse.");
 	const expression = parsed.expression;
-	const saved = produce(doc, (draft) => {
-		applyMutation(draft, {
+	const saved = appliedBatch(doc, [
+		{
 			kind: "updateField",
 			uuid: SUMMARY,
 			targetKind: "hidden",
 			patch: { calculate: expression },
-		});
-	});
+		},
+	]).doc;
 	assertAdmittedDoc(saved);
 	return saved;
 }
@@ -616,14 +615,14 @@ describe("fieldPlacementVerdict and a group shown on one screen", () => {
 	});
 
 	it("speaks the page's sentence for a one-screen group on a page", () => {
-		const doc = produce(fixture(), (draft) => {
-			applyMutation(draft, {
+		const doc = appliedBatch(fixture(), [
+			{
 				kind: "updateField",
 				uuid: GROUP,
 				targetKind: "group",
 				patch: { label: proseText("Contact"), fieldList: true },
-			});
-		});
+			},
+		]).doc;
 		expect(
 			fieldPlacementVerdict(doc, {
 				uuid: FLAT_REPEAT,

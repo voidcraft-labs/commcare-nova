@@ -1,26 +1,18 @@
 /**
- * What a batch's draft is asked while the batch runs keeps nothing that a
- * later read of the same draft finds. An answer derived from a draft is
- * derived from it as it stands, so the batch's closing passes read the
- * batch's end whatever was asked before. And the reducer holds a case
- * property rename alone in its batch, whoever hands it the batch.
+ * The reducer holds a case property rename alone in its batch, whoever hands
+ * it the batch, and a rename follows the batch that declared its property.
  */
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
-import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
-import { applyMutations } from "@/lib/doc/mutations";
-import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
-import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { plainColumn } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
-import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	casePropertyOptionTranslationUnitId,
 	translationUnitsById,
@@ -105,28 +97,6 @@ function clinicApp(): BlueprintDoc {
 	);
 }
 
-describe("a question asked of a batch's draft", () => {
-	it("keeps no answer the batch's end reads, wherever in a birth batch it is asked", () => {
-		const read = clinicApp();
-		const empty = emptyBlueprintDoc(read.appId);
-		const birth = diffDocsToMutations(empty, read);
-		expect(birth.at(-1)?.kind).toBe("setTranslation");
-		for (let asked = 0; asked < birth.length; asked++) {
-			const born = produce(empty, (draft) => {
-				applyMutations(draft, birth.slice(0, asked));
-				// Expression types, which the effective catalog and so every case
-				// property's choice units are read from, asked midway.
-				inferExpressionTypes(settledCopyOf(draft));
-				applyMutations(draft, birth.slice(asked));
-			});
-			expect(
-				born.localization?.translations.fra?.[STAGE_A]?.value,
-				`Asking the draft's expression types after ${asked} of ${birth.length} mutations lost the French label.`,
-			).toEqual(EARLY_IN_FRENCH);
-		}
-	});
-});
-
 describe("a case property rename", () => {
 	it("is refused beside another mutation, by the reducer itself", () => {
 		const doc = clinicApp();
@@ -143,20 +113,16 @@ describe("a case property rename", () => {
 			[rename, renameMenu],
 			[renameMenu, rename],
 		])
-			expect(() =>
-				produce(doc, (draft) => {
-					applyMutations(draft, batch);
-				}),
-			).toThrow("must be the only mutation of its batch");
-		const renamed = produce(doc, (draft) => {
-			applyMutations(draft, [rename]);
-		});
+			expect(() => appliedBatch(doc, batch).doc).toThrow(
+				"must be the only mutation of its batch",
+			);
+		const renamed = appliedBatch(doc, [rename]).doc;
 		expect(renamed.localization?.translations.fra).toHaveProperty(
 			casePropertyOptionTranslationUnitId("patient", "phase", "a"),
 		);
 	});
 
-	it("plans from the draft as it stands, so it follows a batch applied to the same draft before it", () => {
+	it("renames a property the batch before it declared", () => {
 		const doc = clinicApp();
 		const declare: Mutation = {
 			kind: "addCaseProperty",
@@ -167,19 +133,10 @@ describe("a case property rename", () => {
 			kind: "renameCaseProperties",
 			renames: [{ caseType: "patient", from: "tier", to: "level" }],
 		};
-		const declared = produce(doc, (draft) => {
-			applyMutations(draft, [declare]);
-		});
-		const stepped = produce(declared, (draft) => {
-			applyMutations(draft, [rename]);
-		});
-		const together = produce(doc, (draft) => {
-			applyMutations(draft, [declare]);
-			applyMutations(draft, [rename]);
-		});
-		expect(together).toEqual(stepped);
+		const declared = appliedBatch(doc, [declare]).doc;
+		const renamed = appliedBatch(declared, [rename]).doc;
 		expect(
-			together.caseTypes
+			renamed.caseTypes
 				?.find((caseType) => caseType.name === "patient")
 				?.properties.map((property) => property.name),
 		).toContain("level");
