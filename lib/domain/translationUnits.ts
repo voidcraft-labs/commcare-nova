@@ -55,6 +55,7 @@ import {
 	projectProseTemplate,
 } from "./prose";
 import { SEARCH_RUNTIME_VALIDATION_MESSAGES } from "./searchRuntimeValidationMessages";
+import { documentValue } from "./settled";
 import { translationFillSource } from "./translationFill";
 import type { Uuid } from "./uuid";
 
@@ -1313,8 +1314,9 @@ const snapshotTranslationUnitsByDoc = new WeakMap<
  * `translationUnitsById` instead.
  */
 export function snapshotTranslationUnits(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 ): ReadonlyMap<TranslationUnitId, TranslationUnit> {
+	const doc = documentValue(given);
 	const cached = snapshotTranslationUnitsByDoc.get(doc);
 	if (cached !== undefined) return cached;
 	const units = translationUnitsById(doc);
@@ -1374,9 +1376,10 @@ const formUnitsByDoc = new WeakMap<
  * one document snapshot. A form whose questions own no unit is absent.
  */
 export function formTranslationUnits(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	formUuid: Uuid,
 ): ReadonlyMap<TranslationUnitId, { readonly showsAnswer: boolean }> {
+	const doc = documentValue(given);
 	let byForm = formUnitsByDoc.get(doc);
 	if (byForm === undefined) {
 		const built = new Map<

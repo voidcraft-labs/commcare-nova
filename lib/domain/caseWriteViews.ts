@@ -50,6 +50,7 @@ import {
 } from "./forms";
 import { caseSelectionCardinality } from "./modules";
 import { entityTargetKey, indexedReferencingSlots } from "./referenceIndex";
+import { documentValue } from "./settled";
 import type { Uuid } from "./uuid";
 
 /** HQ follows this literal path on the worker's restored case. The app's
@@ -309,9 +310,10 @@ export function fieldCaseWriteViews(
 
 /** Every field's view in one form, keyed by the field's uuid. */
 export function formCaseWriteViews(
-	doc: ViewDoc,
+	given: ViewDoc,
 	formUuid: Uuid,
 ): ReadonlyMap<Uuid, readonly FieldCaseWriteView[]> {
+	const doc = documentValue(given);
 	let forms = derived.get(doc);
 	if (forms === undefined) {
 		forms = new Map();

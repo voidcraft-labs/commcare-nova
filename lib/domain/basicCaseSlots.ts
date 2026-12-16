@@ -62,7 +62,7 @@ import type {
 	PlacementIneligibilityReason,
 	SaveToCasePlacement,
 } from "./placements";
-import { isDeeplySettled, isSettled } from "./settled";
+import { documentValue, isDeeplySettled, isSettled } from "./settled";
 import { isHeldOnlyCaseWriteName } from "./standardCaseProperties";
 import { submissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
@@ -132,9 +132,10 @@ function owningModule(doc: BlueprintDoc, formUuid: Uuid): Uuid | undefined {
 
 /** The facts of `formUuid` the slot eligibility reads. */
 export function caseSlotFacts(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	formUuid: Uuid,
 ): CaseSlotFacts {
+	const doc = documentValue(given);
 	let forms = facts.get(doc);
 	if (forms === undefined && isDeeplySettled(doc)) {
 		forms = new Map();
@@ -1182,10 +1183,11 @@ const slotPlans = new WeakMap<BlueprintDoc, Map<string, BasicCaseSlots>>();
  * so the choice runs until it settles.
  */
 export function basicCaseSlots(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	formUuid: Uuid,
 	options: BasicCaseSlotOptions = {},
 ): BasicCaseSlots {
+	const doc = documentValue(given);
 	const extra = [...(options.exclude ?? [])].sort();
 	const carried = options.carried ?? new Set<Uuid>();
 	const key = `${formUuid}\u0000${extra.join(",")}\u0000${options.forceBasic ?? ""}\u0000${[...carried].sort().join(",")}`;

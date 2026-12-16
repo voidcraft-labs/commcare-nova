@@ -2,7 +2,7 @@ import type { BlueprintDoc } from "./blueprint";
 import { type DatumEntry, entrySelections } from "./entryDatumSupplies";
 import { formRouteUuids } from "./listedForms";
 import { moduleUuidOfForm } from "./postSubmit";
-import { isSettled } from "./settled";
+import { documentValue, isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 const sources = new WeakMap<BlueprintDoc, Map<Uuid, Uuid | undefined>>();
@@ -11,10 +11,11 @@ const sources = new WeakMap<BlueprintDoc, Map<Uuid, Uuid | undefined>>();
  * the counts next to one another without tagging their suppliers. A
  * selection chain can identify a supplier only if one choice can use lookup. */
 export function caseListLookupCountSource(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	formUuid: Uuid,
 ): Uuid | undefined {
-	if (!isSettled(doc)) return soleLookupSelection(doc, formUuid);
+	const doc = documentValue(given);
+	if (!isDeeplySettled(doc)) return soleLookupSelection(doc, formUuid);
 	let byForm = sources.get(doc);
 	if (byForm === undefined) {
 		byForm = new Map();

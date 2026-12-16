@@ -77,7 +77,7 @@ import { declaresAndroid } from "./platforms";
 import { caseFrames, type FrameChoice } from "./retainedCaseChoices";
 import { generatedCaseTypes } from "./saveToCaseActions";
 import { searchConditionOf } from "./searchConditions";
-import { isDeeplySettled } from "./settled";
+import { documentValue, isDeeplySettled } from "./settled";
 import { submissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 import { USERCASE_CASE_TYPE } from "./workerRecordTarget";
@@ -157,7 +157,8 @@ const routesByDoc = new WeakMap<PersistableDoc, Routes>();
 
 /** Group entries once. The reader can ask before the reference index
  * exists, and an in-progress edit can still have its previous index. */
-function entryRoutes(doc: PersistableDoc): Routes {
+function entryRoutes(given: PersistableDoc): Routes {
+	const doc = documentValue(given);
 	const cached = routesByDoc.get(doc);
 	if (cached) return cached;
 	const routes: Routes = {
@@ -870,11 +871,12 @@ function interveningTypes(
 /** Find sources first, then propagate submitted types forward until
  * no new opening type reaches any choice in this part of the app. */
 function carriedTypes(
-	doc: PersistableDoc,
+	given: PersistableDoc,
 	entry: Uuid,
 	routes: Routes,
 	unbound?: UnboundCaseConditions,
 ) {
+	const doc = documentValue(given);
 	// An unresolved group in the source can change which type Android
 	// passes on. Only a settled walk is a function of the document alone.
 	const cached = unbound ? undefined : carriedByDoc.get(doc)?.get(entry);

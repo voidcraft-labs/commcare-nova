@@ -16,7 +16,7 @@ import {
 	moduleFormsReadSearch,
 	searchInputDefault,
 } from "./modules";
-import { isDeeplySettled } from "./settled";
+import { documentValue, isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 export {
@@ -249,9 +249,10 @@ function detailRouteFixtures(
 }
 
 export function detailConditionFixtures(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	owner: Module,
 ): ReadonlySet<DetailFixture> {
+	const doc = documentValue(given);
 	const known = conditionFixtures.get(doc)?.get(owner.uuid);
 	if (known) return known;
 	const common = detailRouteFixtures(doc, owner, owner, false);

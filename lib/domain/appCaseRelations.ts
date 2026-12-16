@@ -26,7 +26,7 @@ import {
 	type ExpressionCarrierRef,
 	expressionSlotValues,
 } from "./referenceSlots";
-import { isDeeplySettled, settledCopyOf } from "./settled";
+import { documentValue, isDeeplySettled, settledCopyOf } from "./settled";
 import type { Uuid } from "./uuid";
 
 interface OwnedRelation {
@@ -349,7 +349,8 @@ const readTypes = new WeakMap<PersistableDoc, readonly CaseType[]>();
 /** A default parent can come from the app's writers. The XForm and
  * its shared entries must use the same catalog as expression inference.
  * One settled document can supply many form reads. */
-export function formReadCaseTypes(doc: PersistableDoc): readonly CaseType[] {
+export function formReadCaseTypes(given: PersistableDoc): readonly CaseType[] {
+	const doc = documentValue(given);
 	if (!doc.caseTypes?.length) return [];
 	const known = readTypes.get(doc);
 	if (known) return known;

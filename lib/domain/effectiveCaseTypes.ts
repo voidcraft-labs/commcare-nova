@@ -49,6 +49,7 @@
 import type { CaseType, PersistableDoc } from "./blueprint";
 import type { CasePropertyDataType } from "./casePropertyTypes";
 import { inferExpressionTypes } from "./expression/inference";
+import { documentValue } from "./settled";
 import { isStandardCaseListProperty } from "./standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "./usercase";
 
@@ -90,8 +91,9 @@ export function effectiveWorkerCaseType(doc: PersistableDoc): CaseType {
  * still reads the first-class case column.
  */
 export function materializableCaseTypes(
-	doc: PersistableDoc,
+	given: PersistableDoc,
 ): readonly CaseType[] {
+	const doc = documentValue(given);
 	const cached = MATERIALIZABLE_CASE_TYPES_CACHE.get(doc);
 	if (cached !== undefined) return cached;
 	// A projection over the one memoized build — an entry is
@@ -124,7 +126,8 @@ const entryTypes = new WeakMap<PersistableDoc, readonly CaseType[]>();
 /** Case schemas a form or a worker's list reads. Worker records have their
  * system-defined schema, while sample-data creation only offers authored
  * types through materializableCaseTypes. */
-export function entryCaseTypes(doc: PersistableDoc): readonly CaseType[] {
+export function entryCaseTypes(given: PersistableDoc): readonly CaseType[] {
+	const doc = documentValue(given);
 	const cached = entryTypes.get(doc);
 	if (cached) return cached;
 	const catalog = materializableCaseTypes(doc);

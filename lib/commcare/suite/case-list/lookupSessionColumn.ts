@@ -53,7 +53,7 @@ import {
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
 import { workerModuleOrder } from "@/lib/domain/moduleHierarchy";
-import { isDeeplySettled } from "@/lib/domain/settled";
+import { documentValue, isDeeplySettled } from "@/lib/domain/settled";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { el } from "../../elementBuilders";
 import { emissionPlan } from "../../emissionPlan";
@@ -229,10 +229,11 @@ const remembered = {
  * (`reader/caseList/details.ts::lookupSessionIsMissing`).
  */
 export function unloadedLookupLists(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	generated: boolean,
 	build: LookupSessionBuild = theBuild(),
 ): UnloadedLookupLists {
+	const doc = documentValue(given);
 	const memory = generated ? remembered.generated : remembered.authored;
 	const known = memory.get(doc);
 	if (known !== undefined) return known;

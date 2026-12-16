@@ -9,6 +9,12 @@
  * app's size on an edit and its cube on a load, which held a production
  * instance for minutes.
  *
+ * The same holds for a document held on an object that is not settled
+ * itself: the doc store's live state, which every builder hook reads, and a
+ * copy that changes one key. Each stands at one settled value
+ * (`lib/domain/settled.ts::documentValue`), so a question the builder asks
+ * once per form is derived once.
+ *
  * The count here is how many times the routes of the whole app are derived
  * (`caseLinkOwners.ts::entryRoutes`, counted at the one call it makes into
  * another module), which no machine moves. It depends on what the work is
@@ -18,16 +24,23 @@ import { produce } from "immer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
-import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { requiredPlanFeatures } from "@/lib/commcare/planPrivileges";
+import {
+	mutationCommitVerdict,
+	prepareMutationCandidate,
+} from "@/lib/doc/commitVerdicts";
 import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
+import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import { literal, prop, term } from "@/lib/domain/expression/builders";
+import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { proseText } from "@/lib/domain/prose";
 import { settledCopyOf } from "@/lib/domain/settled";
@@ -53,12 +66,15 @@ afterEach(() => {
 const formOf = (index: number) => testUuid(`visit-form-${index}`);
 const noteOf = (index: number) => testUuid(`visit-note-${index}`);
 
-/** A stored app of `size` menus, each with one form that reads its case,
- * whose type has a parent, and links the case it saves to a village. */
+/** A stored app of `size` menus, each with one form that reads its case and
+ * the case above it, and links the case it saves to a village. */
 function storedApp(size: number): BlueprintDoc {
 	const open = buildDoc({
 		caseTypes: [
-			{ name: "household", properties: [] },
+			{
+				name: "household",
+				properties: [{ name: "zone", label: "Zone", data_type: "text" }],
+			},
 			{
 				name: "visit",
 				parent_type: "household",
@@ -83,6 +99,7 @@ function storedApp(size: number): BlueprintDoc {
 							id: "note",
 							label: "Note",
 							default_value: term(prop("visit", "note")),
+							relevant: term(prop("household", "zone")),
 						},
 					],
 				},
@@ -195,12 +212,89 @@ describe("whole-app derivations", () => {
 		},
 	);
 
-	// The gate asks a candidate for its inference, then validates a settled
-	// copy of it. The doc store's candidate is frozen around a document that
-	// is settled and bookkeeping that is not: one inference serves both.
-	it("infer once for a store's document and the settled copy of it", () => {
-		const held = Object.freeze({ ...storedApp(4), holds: new Map() });
-		const asked = inferExpressionTypes(held);
-		expect(inferExpressionTypes(settledCopyOf(held))).toBe(asked);
+	/** How many times the routes are derived while every form's expression
+	 * facts are asked of `doc`, as the builder's expression editors ask. */
+	const askingEveryForm = (doc: BlueprintDoc, size: number) =>
+		derivationsDuring(() => {
+			for (let index = 0; index < size; index++)
+				formExpressionFacts(doc, formOf(index));
+		});
+
+	function storeOf(size: number) {
+		const store = createBlueprintDocStore();
+		store.getState().load(toPersistableDoc(storedApp(size)));
+		return store;
+	}
+
+	it("run as often for the doc store's live document whatever the app's size", () => {
+		const [small, large] = SIZES.map((size) =>
+			askingEveryForm(storeOf(size).getState(), size),
+		);
+		expect(small).toBeGreaterThan(0);
+		expect(large).toBe(small);
+	});
+
+	it("run as often for the doc store's document after an edit whatever the app's size", () => {
+		const [small, large] = SIZES.map((size) => {
+			const store = storeOf(size);
+			askingEveryForm(store.getState(), size);
+			store.getState().applyMany([
+				{
+					kind: "updateField",
+					uuid: noteOf(0),
+					targetKind: "text",
+					patch: { hint: proseText("As the family said it") },
+				},
+			]);
+			return askingEveryForm(store.getState(), size);
+		});
+		expect(small).toBeGreaterThan(0);
+		expect(large).toBe(small);
+	});
+
+	it("run as often for copies of a document whatever the app's size", () => {
+		const [small, large] = SIZES.map((size) => {
+			const doc = storedApp(size);
+			return derivationsDuring(() => {
+				for (let index = 0; index < size; index++)
+					formExpressionFacts({ ...doc }, formOf(index));
+				requiredPlanFeatures(
+					{ ...doc },
+					{ lookupTables: false, places: false },
+					null,
+				);
+			});
+		});
+		expect(small).toBeGreaterThan(0);
+		expect(large).toBe(small);
+	});
+
+	// The gate derives a candidate's answers before the store holds it. The
+	// store then holds the candidate's keys on its own state object, beside
+	// its actions: the same document, so the same answers.
+	it("answer the doc store's document with what the gate derived for its candidate", () => {
+		const store = storeOf(4);
+		const candidate = prepareMutationCandidate(
+			store.getState(),
+			admitMutationBatch([
+				{
+					kind: "updateField",
+					uuid: noteOf(0),
+					targetKind: "text",
+					patch: { hint: proseText("As the family said it") },
+				},
+			]),
+		);
+		const forCandidate = inferExpressionTypes(candidate.nextDoc);
+		const facts = formExpressionFacts(candidate.nextDoc, formOf(0));
+		store.getState().commitDoc(candidate.nextDoc, candidate.mutations);
+		const live = store.getState();
+		expect(live).not.toBe(candidate.nextDoc);
+		expect(inferExpressionTypes(live)).toBe(forCandidate);
+		expect(inferExpressionTypes(settledCopyOf(live))).toBe(forCandidate);
+		expect(derivationsDuring(() => formExpressionFacts(live, formOf(0)))).toBe(
+			0,
+		);
+		expect(formExpressionFacts(live, formOf(0))).toBe(facts);
 	});
 });

@@ -52,7 +52,7 @@ import {
 	ordinaryNavigationIconAddress,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
-import { isDeeplySettled } from "@/lib/domain/settled";
+import { documentValue, isDeeplySettled } from "@/lib/domain/settled";
 import {
 	calculatedSortBaseWording,
 	calculatedSortLabelTexts,
@@ -200,9 +200,10 @@ const settledLocalizations = new WeakMap<
 >();
 
 export function commCareLocalization(
-	doc: BlueprintDoc,
+	given: BlueprintDoc,
 	profileUuid?: Uuid,
 ): CommCareLocalization {
+	const doc = documentValue(given);
 	if (!isDeeplySettled(doc)) return localizationOf(doc, profileUuid);
 	let byProfile = settledLocalizations.get(doc);
 	if (byProfile === undefined) {

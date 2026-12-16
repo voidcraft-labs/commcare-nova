@@ -275,22 +275,31 @@ that index derives from the whole app, the reference index compares each
 parent-selecting menu's relations when case order or link evidence changes.
 Adding an ordinary question leaves that order alone and needs a menu check
 only where the question could change how that menu carries a case.
-The advanced derivations remember an answer only for a settled document
-(`settled.ts`), so a document that can still be written gets none, and a
-derivation that walks the whole app would then derive each form's links at
-every question. Every stored app is therefore hydrated frozen, and a
-whole-app derivation handed a draft or an open document (the validator run,
-expression inference, the relation catalog, the reference index build, an
-emission) reads `settledCopyOf` it: a frozen copy that shares every settled
-part, at the cost of what the document holds open. A copy is the document
-at that moment, so a document that can still be written gets a new one at
-each call; only a frozen holder of settled parts (the doc store's document)
-keeps one. Expression inference is the exception for a draft: a batch
-infers its draft once, over the draft itself, and its pass holds the
-draft's reads (`withHeldDraftReads`) so the per-form questions it asks
-(`advancedModule.ts::linkFactsOf`, through `heldCopyOf`) come from one
+A derivation that remembers an answer by document remembers it for the
+document's value and never for the object it was handed
+(`settled.ts::documentValue`, read first by every such derivation in this
+directory). A document is the keys `documentKeys.ts` lists, so the doc store's
+state, which keeps its actions and counters beside them, the candidate the
+commit gate checked before it, and a copy that changes no part all stand at
+one value and share one set of answers. A new one keys its memo the same way:
+read `documentValue` first, and keep the answer only where the result
+`isDeeplySettled`. A document with a part still open, or a draft, has no
+value without copying, so it gets no remembered answer, and a derivation
+that walks the whole app would then derive each form's links at every
+question. Every stored app is therefore hydrated frozen, and a whole-app
+derivation handed a draft or an open document (the validator run, expression
+inference, the relation catalog, the reference index build, an emission)
+reads `settledCopyOf` it: a frozen copy that shares every settled part, at
+the cost of what the document holds open. A copy is the document at that
+moment, so a document with an open part gets a new one at each call.
+Expression inference is the exception for a draft: a batch infers its draft
+once, over the draft itself, and its pass holds the draft's reads
+(`withHeldDraftReads`), so every remembered question it asks comes from one
 copy. Copy where a measurement shows a walk needs it, and never once per
-mutation of a long batch, where each copy costs the batch's whole writes. `columnPropertyScope` returns every known
+mutation of a long batch, where each copy costs the batch's whole writes.
+`lib/doc/__tests__/wholeAppDerivationCost.test.ts` holds the count at two app
+sizes for each way a document is held, and `docs/plans/whole-app-answers.md`
+holds what is not built yet. `columnPropertyScope` returns every known
 destination and whether a hop can reach an unknown case. A unique destination
 supplies its property labels and options. An open link can read an existing
 property by its stored name. A missing row or property reads blank.
