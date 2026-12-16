@@ -230,17 +230,20 @@ export function previousTaskFrame(
 	};
 }
 
+/** Each context's selections by datum id. Held by the context (a workspace,
+ *  `answers.ts::documentWorkspace`), since they are the context's own
+ *  entries, and derived from the context's own document. */
 const formChoicesById = new WeakMap<
 	FormLinkProjectionContext,
-	Map<string, FrameDatum[]>
+	ReadonlyMap<string, readonly FrameDatum[]>
 >();
 
 function choicesWithId(
-	doc: BlueprintDoc,
 	ctx: FormLinkProjectionContext,
-): ReadonlyMap<string, FrameDatum[]> {
+): ReadonlyMap<string, readonly FrameDatum[]> {
 	const cached = formChoicesById.get(ctx);
 	if (cached) return cached;
+	const doc = ctx.doc;
 	const choices = new Map<string, FrameDatum[]>();
 	for (const menu of ctx.moduleOrder) {
 		const entries: (Uuid | undefined)[] = [...(ctx.formOrder[menu] ?? [])];
@@ -320,7 +323,7 @@ export function homeSelectionConsumers(
 		};
 		const reached = owners(destination);
 		consumers.set(root, {
-			modules: owners(choicesWithId(doc, context).get(root.id) ?? []).modules,
+			modules: owners(choicesWithId(context).get(root.id) ?? []).modules,
 			destinationModules: reached.modules,
 			destinationConflict: reached.conflict,
 		});
@@ -341,7 +344,7 @@ export function projectPreviousTask(
 		formUuid,
 		routeModuleUuid,
 	);
-	const doc = context.expressionDoc;
+	const doc = context.doc;
 	const moduleUuid = routeModuleUuid ?? moduleUuidOfForm(doc, formUuid);
 	if (!moduleUuid) throw new Error("The preceding task's form is unavailable.");
 	const ownSelectionId = selectedCaseDatumId(

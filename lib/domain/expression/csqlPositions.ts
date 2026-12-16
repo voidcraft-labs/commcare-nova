@@ -40,7 +40,7 @@
  * In a slot that is not CSQL no node has a position: callers ask only for a
  * CSQL slot's expression.
  */
-import { isDeeplySettled } from "../settled";
+import { partAnswer } from "../answers";
 import { expressionChildren } from "./children";
 import type { CheckPath, Expression, Term } from "./types";
 import { isConditionArm, isRelationPath } from "./types";
@@ -170,24 +170,28 @@ const COMPARISONS = new Set(["eq", "neq", "gt", "gte", "lt", "lte"]);
 /** Clauses that combine clauses and stay HQ's whatever their clauses read. */
 const LOGICAL = new Set(["and", "or", "not", "when-input-present"]);
 
+/** The analysis as it is built, by this module alone. */
 interface Analysis {
 	readonly positions: Map<string, CsqlPosition>;
 	readonly runtimeRoots: CsqlRuntimeRoot[];
 }
 
-/** Each settled expression's analysis. An expression that can still be
- * written keeps none. */
-const cache = new WeakMap<Expression, Analysis>();
-
-function analyse(root: Expression): Analysis {
-	const kept = isDeeplySettled(root);
-	const cached = kept ? cache.get(root) : undefined;
-	if (cached !== undefined) return cached;
-	const analysis: Analysis = { positions: new Map(), runtimeRoots: [] };
-	query(root, [], analysis);
-	if (kept) cache.set(root, analysis);
-	return analysis;
+/** An expression's analysis as every asker reads it. */
+interface CsqlAnalysis {
+	readonly positions: CsqlPositionMap;
+	readonly runtimeRoots: readonly CsqlRuntimeRoot[];
 }
+
+/** Each expression's analysis, kept for the expression where it is settled
+ * (`answers.ts::partAnswer`). */
+const analyse = partAnswer(
+	"CSQL positions",
+	(root: Expression): CsqlAnalysis => {
+		const analysis: Analysis = { positions: new Map(), runtimeRoots: [] };
+		query(root, [], analysis);
+		return analysis;
+	},
+);
 
 function set(
 	analysis: Analysis,

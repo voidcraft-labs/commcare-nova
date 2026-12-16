@@ -16,50 +16,27 @@
  * The index is an answer of the document, as any other whole-app answer
  * is. `referenceIndexDefinition.ts::buildReferenceIndex` is its definition,
  * and no document holds one. Every question goes through one accessor
- * (`referenceIndexOf`), which builds once per settled document value and
- * remembers the frozen result for that value; a draft or a document still
- * open gets a build over its settled copy, remembered nowhere. A mutation
- * batch asks no index question while it runs.
+ * (`referenceIndexOf`), an answer of the table (`lib/domain/answers.ts`):
+ * built once per settled document and kept frozen; a document still open
+ * gets a build of its own, kept nowhere. A mutation batch asks no index
+ * question while it runs.
  */
 
-import { freeze } from "immer";
 import {
 	type BlueprintDoc,
 	casePropertyDeclKey,
 	ownRecordValue,
 	USER_PROPERTY_TARGET_PREFIX,
 } from "@/lib/domain";
-import { documentValue, isDeeplySettled } from "@/lib/domain/settled";
-import {
-	buildReferenceIndex,
-	type ReferenceIndex,
-} from "./referenceIndexDefinition";
+import { documentAnswer } from "@/lib/domain/answers";
+import { buildReferenceIndex } from "./referenceIndexDefinition";
 
 // ── Accessor ────────────────────────────────────────────────────────
 
-/**
- * The index of each settled document value, built on its first question and
- * frozen. A settled value cannot change, so neither can its index.
- */
-const rememberedIndexes = new WeakMap<BlueprintDoc, ReferenceIndex>();
-
-/**
- * The index every question below reads. Asked of a document whose value
- * (`settled.ts::documentValue`) is settled all the way down, it is built once
- * and remembered for that value, whatever object holds it. Asked of a draft
- * or a document with a part still open, it is built over the settled copy of
- * the document as it stands (`buildReferenceIndex` reads `settledCopyOf`)
- * and remembered nowhere, because the document can still change under it.
- */
-function referenceIndexOf(given: BlueprintDoc): ReferenceIndex {
-	const doc = documentValue(given);
-	if (!isDeeplySettled(doc)) return buildReferenceIndex(doc);
-	const known = rememberedIndexes.get(doc);
-	if (known !== undefined) return known;
-	const index = freeze(buildReferenceIndex(doc), true);
-	rememberedIndexes.set(doc, index);
-	return index;
-}
+/** The index every question below reads, one per document. */
+const referenceIndexOf = documentAnswer("reference index", (doc) =>
+	buildReferenceIndex(doc),
+);
 
 // ── Queries ─────────────────────────────────────────────────────────
 

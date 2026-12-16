@@ -13,7 +13,11 @@ import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import { effectivePreviewPlatform } from "../platform";
 import { runtimeMessage } from "../runtimeMessages";
 import { workerFieldProseSlot } from "../workerProse";
-import { controlValuePath, type FieldTreeNode } from "./fieldTree";
+import {
+	controlValuePath,
+	type FieldTreeNode,
+	type ReadonlyFieldTreeNode,
+} from "./fieldTree";
 import { repeatAddCaption } from "./repeatAddCaption";
 import { type FieldState, repeatRowRelevantInState } from "./types";
 
@@ -83,7 +87,7 @@ function hasOwnPresentation(field: Field, state: FieldState): boolean {
  * User-controlled repeats retain their Add/Remove controls even without inputs;
  * authored headings and media remain content in their own right. */
 export function fieldHasWorkerPresentation(
-	node: FieldTreeNode,
+	node: ReadonlyFieldTreeNode,
 	path: string,
 	source: FormPresentationSource,
 ): boolean {
@@ -118,7 +122,7 @@ export function fieldHasWorkerPresentation(
 
 /** Concrete instance indices, never template children or store insertion order. */
 export function visibleRepeatInstances(
-	node: FieldTreeNode,
+	node: ReadonlyFieldTreeNode,
 	path: string,
 	source: FormPresentationSource,
 ): number[] {
@@ -143,8 +147,8 @@ export function visibleRepeatInstances(
 
 /** The authored tree is also the equality boundary for React subscriptions. */
 export function fieldTreesEqual(
-	left: readonly FieldTreeNode[],
-	right: readonly FieldTreeNode[],
+	left: readonly ReadonlyFieldTreeNode[],
+	right: readonly ReadonlyFieldTreeNode[],
 	fieldsEqual: (left: Field, right: Field) => boolean = Object.is,
 ): boolean {
 	return (

@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { appCaseRelationCatalog } from "../appCaseRelations";
 import type { CaseType } from "../blueprint";
+import { type CaseRelation, CaseRelationCatalog } from "../caseRelations";
 import {
 	columnPropertyBindings,
 	columnPropertyScope,
@@ -73,4 +76,42 @@ it("keeps a historical index open and includes matching declarations in rename a
 		"outreach",
 	]);
 	expect(reachedPropertyType(column, "visit", types)).toBe("text");
+});
+
+/**
+ * A catalog the table of answers keeps is shared by every reader of its
+ * document, and the table does not freeze a class instance, so the catalog
+ * seals itself. The failures: a later `note` changing the links every other
+ * reader sees, a list it hands out written in place, and sealing freezing an
+ * edge its caller still owns.
+ */
+it("refuses a link and every write to its lists once sealed, and freezes no edge a caller owns", () => {
+	const catalog = new CaseRelationCatalog(types);
+	const owned: CaseRelation = { identifier: "home", targetType: "clinic" };
+	catalog.note("visit", owned);
+	const sealed = catalog.seal();
+	expect(sealed).toBe(catalog);
+	expect(() =>
+		catalog.note("visit", { identifier: "next", targetType: "visit" }),
+	).toThrow(/already shared/);
+	const sites = sealed.edges("visit", "site");
+	expect(sites.map((edge) => edge.targetType)).toEqual(["clinic", "outreach"]);
+	expect(Object.isFrozen(sites)).toBe(true);
+	expect(sealed.edges("visit", "home")).toEqual([owned]);
+	expect(Object.isFrozen(sealed.edges("visit", "home")[0])).toBe(true);
+	expect(Object.isFrozen(owned)).toBe(false);
+});
+
+it("keeps one sealed catalog per document", () => {
+	const doc = buildDoc({
+		appName: "Clinic",
+		caseTypes: types,
+		modules: [{ name: "Visits", caseType: "visit", forms: [] }],
+	});
+	const catalog = appCaseRelationCatalog(doc);
+	expect(appCaseRelationCatalog(doc)).toBe(catalog);
+	expect(Object.isFrozen(catalog)).toBe(true);
+	expect(catalog.edges("visit", "site").map((edge) => edge.targetType)).toEqual(
+		["clinic", "outreach"],
+	);
 });

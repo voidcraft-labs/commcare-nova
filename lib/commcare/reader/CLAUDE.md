@@ -87,8 +87,9 @@ Every recognition is a proposal the production emitter prints back. A reader sta
 Nova content it believes a piece of the source is, builds the candidate document
 (`candidate.ts::withCandidate`, Immer's `produce` over the settled document it proposes against:
 a settled document of its own, sharing every part the proposal leaves alone, or that document
-itself when the proposal changes nothing, so the emitter's per-document memos never see a
-half-built draft and answer an unchanged proposal from what they already hold), prints the
+itself when the proposal changes nothing, so the answers the emitter reads
+(`lib/domain/answers.ts`, kept per settled document) never see a half-built draft and answer an
+unchanged proposal from what the table already holds), prints the
 candidate through the same function the export uses (the XForm builder, `planFormCaseWire`,
 `projectCaseListForHq`, `toWire` in the slot's own mode), and
 compares the parsed trees with the source's. A match is the reading; a mismatch is a finding or

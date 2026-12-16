@@ -40,25 +40,15 @@ import {
 	moduleHasOwnScreen,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import { routeContainsForm } from "@/lib/domain/listedForms";
 import { previewCaseSelectionPath } from "../caseSelectionNavigation";
 import {
 	collectedBefore,
 	collectSharedDatums,
+	ENTRY_METADATA_ONLY,
 	screenEntryDatums,
 } from "./menuDatumReplay";
-
-const contexts = new WeakMap<BlueprintDoc, FormLinkProjectionContext>();
-const askedFirst = new WeakMap<BlueprintDoc, Map<Uuid, boolean>>();
-
-function contextOf(doc: BlueprintDoc): FormLinkProjectionContext {
-	let ctx = contexts.get(doc);
-	if (ctx === undefined) {
-		ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
-		contexts.set(doc, ctx);
-	}
-	return ctx;
-}
 
 /** The modules whose cases the module's entries choose before its own, its
  *  `parentCaseModuleUuid` and that one's, and so on. */
@@ -91,37 +81,29 @@ function isParentDatum(
  * for no case, so the parent case is asked for after the follow-up's
  * command.
  */
-export function previewParentCaseBeforeMenu(
-	doc: BlueprintDoc,
-	moduleUuid: Uuid,
-): boolean {
-	let byModule = askedFirst.get(doc);
-	if (byModule === undefined) {
-		byModule = new Map();
-		askedFirst.set(doc, byModule);
-	}
-	const held = byModule.get(moduleUuid);
-	if (held !== undefined) return held;
+export const previewParentCaseBeforeMenu = documentAnswerBy(
+	"preview parent case before menu",
+	(moduleUuid: Uuid) => moduleUuid,
+	parentCaseBeforeMenu,
+);
+
+function parentCaseBeforeMenu(doc: BlueprintDoc, moduleUuid: Uuid): boolean {
 	const chain = parentChain(doc, moduleUuid);
-	let asks = false;
-	if (chain.size > 0 && moduleHasOwnScreen(doc, moduleUuid)) {
-		const ctx = contextOf(doc);
-		const screen: MenuScreen = { kind: "menu", moduleUuid };
-		const before = collectedBefore(doc, ctx, screen);
-		const collected = new Set(before);
-		const entries = screenEntryDatums(doc, ctx, screen);
-		collectSharedDatums(entries, collected);
-		asks = entries.some((datums) =>
-			datums.some(
-				(datum) =>
-					!before.has(datum.id) &&
-					collected.has(datum.id) &&
-					isParentDatum(ctx, chain, datum),
-			),
-		);
-	}
-	byModule.set(moduleUuid, asks);
-	return asks;
+	if (chain.size === 0 || !moduleHasOwnScreen(doc, moduleUuid)) return false;
+	const ctx = formLinkProjectionContext(doc, ENTRY_METADATA_ONLY);
+	const screen: MenuScreen = { kind: "menu", moduleUuid };
+	const before = collectedBefore(doc, ctx, screen);
+	const collected = new Set(before);
+	const entries = screenEntryDatums(doc, ctx, screen);
+	collectSharedDatums(entries, collected);
+	return entries.some((datums) =>
+		datums.some(
+			(datum) =>
+				!before.has(datum.id) &&
+				collected.has(datum.id) &&
+				isParentDatum(ctx, chain, datum),
+		),
+	);
 }
 
 /**
@@ -144,7 +126,7 @@ export function previewParentCaseListHasDetails(
 ): boolean {
 	const { selectorModuleUuid, requestingModuleUuid, formUuid } = request;
 	if (doc.modules[requestingModuleUuid] === undefined) return false;
-	const ctx = contextOf(doc);
+	const ctx = formLinkProjectionContext(doc, ENTRY_METADATA_ONLY);
 	const entries: (readonly SessionDatum[])[] =
 		formUuid !== undefined &&
 		routeContainsForm(doc, requestingModuleUuid, formUuid)
@@ -181,13 +163,13 @@ export function previewLeafAsksParentCase(
 	const chain = parentChain(doc, moduleUuid);
 	if (chain.size === 0) return false;
 	if (formUuid === undefined) {
-		const ctx = contextOf(doc);
+		const ctx = formLinkProjectionContext(doc, ENTRY_METADATA_ONLY);
 		return caseListSessionDatums(doc, ctx, moduleUuid).some((datum) =>
 			isParentDatum(ctx, chain, datum),
 		);
 	}
 	if (!routeContainsForm(doc, moduleUuid, formUuid)) return false;
-	const ctx = contextOf(doc);
+	const ctx = formLinkProjectionContext(doc, ENTRY_METADATA_ONLY);
 	return entrySessionDatums(doc, ctx, moduleUuid, formUuid).some((datum) =>
 		isParentDatum(ctx, chain, datum),
 	);

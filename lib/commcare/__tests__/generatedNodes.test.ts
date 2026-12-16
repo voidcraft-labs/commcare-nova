@@ -28,6 +28,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { FormPath } from "../xform/formPath";
 import { emissionFixtures } from "./emissionFixtures";
 import { basicForm } from "./hqBasicShape";
@@ -368,12 +369,21 @@ describe("planGeneratedNodes", () => {
 		).toEqual(["nova_constraint_message_x_0", "nova_constraint_message_x_1_1"]);
 	});
 
-	it("gives a copy of a document the plan the document has", () => {
+	it("refuses an open copy of a document, and gives its settled copy the plan the document has", () => {
 		const { doc, formUuid } = collisionDoc();
-		// An open copy, which no remembered plan serves.
+		// The plan records the clock nodes the emitter asks it for, and another
+		// asker lists them, so every asker must hold the one plan. An open copy
+		// has no plan to share: a new one at each ask would differ per asker.
 		const copy = mistypedAsSettled(structuredClone(doc));
-		expect(names(copy, formUuid, planGeneratedNodes(copy, formUuid))).toEqual(
-			names(doc, formUuid, planGeneratedNodes(doc, formUuid)),
+		expect(() => planGeneratedNodes(copy, formUuid)).toThrow(
+			/"generated node plan" was asked for a document that can still be written/,
+		);
+		const settled = settledCopyOf(copy);
+		expect(
+			names(settled, formUuid, planGeneratedNodes(settled, formUuid)),
+		).toEqual(names(doc, formUuid, planGeneratedNodes(doc, formUuid)));
+		expect(planGeneratedNodes(settled, formUuid)).toBe(
+			planGeneratedNodes(settled, formUuid),
 		);
 	});
 

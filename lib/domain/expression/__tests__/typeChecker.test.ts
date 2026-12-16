@@ -3811,6 +3811,72 @@ describe("a Hidden Value read", () => {
 		const kept = dateAdd(coalesce(now(), now()), "days", term(literal(1)));
 		expect(slotOutcome(write(kept), slot, kept).errors).toEqual([]);
 	});
+	it("checks a date-and-time write whose value selects from a Hidden Value that copies the write itself", () => {
+		// The write's moment tests a choice of the Hidden Value, and the Hidden
+		// Value copies the write's own case node. Checking the choice follows
+		// the copy to the write, which saves a formatted moment, so it asks
+		// for the write's instant operand (`checkSelectionOperand`); typing
+		// that operand's one leaf checks the whole moment, which tests the
+		// choice again and asks for the same operand while it is worked out.
+		const write: ExpressionSlotRef = {
+			entity: "form",
+			uuid: RULES.form,
+			slot: "case_operation_write_value",
+			member: { operationUuid: RULES.operation, property: "seen_at" },
+		};
+		const relevant = fieldSlot(RULES.n, "relevant");
+		const choice: Expression = {
+			kind: "multi-select-contains",
+			property: term(formField(RULES.probe)),
+			values: [literal("1")],
+			quantifier: "any",
+		};
+		const moment = dateAdd(
+			ifExpr(choice, now(), now()),
+			"days",
+			term(literal(1)),
+		);
+		const doc = () =>
+			editDoc(rulesDoc(), (draft) => {
+				const probe = draft.fields[RULES.probe];
+				if (probe.kind !== "hidden") throw new Error("The probe is hidden.");
+				probe.answerType = "multi_select";
+				probe.calculate = term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation: RULES.operation,
+						facet: { role: "property", name: "seen_at" },
+					},
+					spelling: "absolute",
+				});
+				draft.forms[RULES.form].caseOperations = [
+					{
+						uuid: RULES.operation,
+						id: "visit",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [{ property: "seen_at", value: moment }],
+					},
+				];
+			});
+		const outcomes = (first: ExpressionSlotRef) => {
+			const checked = doc();
+			const second = first === write ? relevant : write;
+			const value = (slot: ExpressionSlotRef) =>
+				slot === write ? moment : choice;
+			const firstOutcome = slotOutcome(checked, first, value(first));
+			const secondOutcome = slotOutcome(checked, second, value(second));
+			return first === write
+				? { write: firstOutcome, relevant: secondOutcome }
+				: { write: secondOutcome, relevant: firstOutcome };
+		};
+		const writeFirst = outcomes(write);
+		expect(codes(writeFirst.write.errors)).toEqual([]);
+		expect(codes(writeFirst.relevant.errors)).toEqual([]);
+		expect(outcomes(relevant)).toEqual(writeFirst);
+	});
 });
 
 function probeType(source: string) {

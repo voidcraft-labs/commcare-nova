@@ -56,6 +56,7 @@ import {
 	type PreviewLookupData,
 	predicateLookupsCovered,
 } from "./lookupEvaluation";
+import { ENTRY_METADATA_ONLY } from "./menuDatumReplay";
 import type { PreviewLookupStatus } from "./useLookupPreviewData";
 import {
 	type CaseDatabaseSnapshot,
@@ -183,11 +184,7 @@ export function navigationSelectedCase(
 	 * once its case is chosen. */
 	sessionData?: Readonly<Record<string, string>>,
 ): NavigationSelectedCase | undefined {
-	let context = projectionContexts.get(doc);
-	if (context === undefined) {
-		context = formLinkProjectionContext(doc, { entryMetadataOnly: true });
-		projectionContexts.set(doc, context);
-	}
+	const context = formLinkProjectionContext(doc, ENTRY_METADATA_ONLY);
 	const datum = selectedCaseSessionDatum(doc, context, moduleUuid, formUuid);
 	if (datum === undefined) return undefined;
 	const ids = entryDatumIds(doc, context, moduleUuid, formUuid);
@@ -210,12 +207,6 @@ export function navigationSelectedCase(
 		...(sessionData === undefined ? {} : { sessionData }),
 	};
 }
-
-/** One projection per document: a menu asks once per form it lists. */
-const projectionContexts = new WeakMap<
-	BlueprintDoc,
-	ReturnType<typeof formLinkProjectionContext>
->();
 
 function conditionVisibility(
 	args: VisibilityArgs,

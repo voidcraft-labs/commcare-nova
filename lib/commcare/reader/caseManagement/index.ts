@@ -18,11 +18,7 @@ import {
 } from "@/lib/doc/caseOperationOrder";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
-import {
-	caseCreateNameFields,
-	caseScalarTextGuardIsChecked,
-	caseScalarTextGuards,
-} from "@/lib/domain/caseScalarTextGuard";
+import { caseScalarTextGuardIsChecked } from "@/lib/domain/caseScalarTextGuard";
 import {
 	applyCaseWriteMarkFlips,
 	caseWriteMarkFlips,
@@ -56,7 +52,7 @@ import {
 	managedOwnPropertyOverlaps,
 	ownCaseChangesBesideOwn,
 	type PlacementSubject,
-	placedBasic,
+	placedCaseScalarText,
 	planPlacements,
 	readsTrimmedSibling,
 } from "../../placement";
@@ -638,9 +634,11 @@ export function settleScalarConstraints(ctx: ReadContext): void {
 			if (fields.length === 0) continue;
 			const nameSources = caseNameSources(doc, form);
 			const retargeted = new Set<string>();
-			const placement = { placedBasic: placedBasic(doc, form.uuid) };
-			const guards = caseScalarTextGuards(doc, form.uuid, placement);
-			const createNames = caseCreateNameFields(doc, form.uuid, placement);
+			const { guards, createNames } = placedCaseScalarText(
+				doc,
+				form.uuid,
+				false,
+			);
 			for (const field of fields) {
 				const uuid = field.uuid;
 				const held = field.scalarConstraint;

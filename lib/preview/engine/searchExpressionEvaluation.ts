@@ -42,6 +42,7 @@ import {
 	searchInputLookupSortColumnId,
 	searchPromptStartingExpression,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { substituteUnansweredSearchInputs } from "@/lib/domain/expression";
@@ -120,46 +121,62 @@ export interface PreviewSearchEnvironment {
 	>;
 }
 
-const searchProjectionDeclarations = new WeakMap<
-	BlueprintDoc,
-	WeakMap<
-		LookupWireNaming,
-		Map<string, ReadonlyMap<string, string | null> | undefined>
-	>
->();
 const identitySearchFixtureNaming = identityLookupWireNaming();
+
+/** What a Search's printed text asks of the module's choice declarations:
+ * the instances it needs, under which installation profile and form command. */
+interface DeclarationRequest {
+	readonly needed: ReadonlySet<string>;
+	readonly installationProfileUuid: Uuid | undefined;
+	readonly formCommand: PreviewSearchEnvironment["searchFormCommand"];
+}
+
+/** The choice declarations a Search's printed text reads, kept per settled
+ * document, lookup naming, module and request. The request is spelled by
+ * what `searchChoiceDeclarations` reads of it: the needed instances, the
+ * profile, and the form command's module and form. */
+const searchProjectionDeclarations = documentAnswerBy(
+	"preview search choice declarations",
+	(
+		// The held lookup snapshot's naming, or the identity naming above:
+		// neither is written while it is held.
+		naming: LookupWireNaming,
+		moduleUuid: Uuid,
+		request: DeclarationRequest,
+	) => [
+		naming,
+		moduleUuid,
+		request.installationProfileUuid,
+		request.formCommand?.module,
+		request.formCommand?.form,
+		[...request.needed].sort().join("\u0000"),
+	],
+	(doc, naming, moduleUuid, request) =>
+		searchChoiceDeclarations(
+			doc,
+			naming,
+			moduleUuid,
+			request.needed,
+			request.installationProfileUuid,
+			request.formCommand,
+		),
+);
 
 function projectionDeclarations(
 	environment: PreviewSearchEnvironment,
 	needed: ReadonlySet<string>,
 ): ReadonlyMap<string, string | null> | undefined {
 	if (!needed.size) return undefined;
-	const { doc, moduleUuid, installationProfileUuid, searchFormCommand } =
-		environment;
-	const naming = environment.lookup?.naming ?? identitySearchFixtureNaming;
-	const byNaming = searchProjectionDeclarations.get(doc) ?? new WeakMap();
-	searchProjectionDeclarations.set(doc, byNaming);
-	const answers = byNaming.get(naming) ?? new Map();
-	byNaming.set(naming, answers);
-	const key = JSON.stringify([
-		moduleUuid,
-		installationProfileUuid,
-		searchFormCommand,
-		[...needed].sort(),
-	]);
-	if (!answers.has(key))
-		answers.set(
-			key,
-			searchChoiceDeclarations(
-				doc,
-				naming,
-				moduleUuid,
-				needed,
-				installationProfileUuid,
-				searchFormCommand,
-			),
-		);
-	return answers.get(key);
+	return searchProjectionDeclarations(
+		environment.doc,
+		environment.lookup?.naming ?? identitySearchFixtureNaming,
+		environment.moduleUuid,
+		{
+			needed,
+			installationProfileUuid: environment.installationProfileUuid,
+			formCommand: environment.searchFormCommand,
+		},
+	);
 }
 
 /**

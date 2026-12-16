@@ -1,30 +1,22 @@
+import { documentAnswerBy } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import { type DatumEntry, entrySelections } from "./entryDatumSupplies";
 import { formRouteUuids } from "./listedForms";
 import { moduleUuidOfForm } from "./postSubmit";
-import { documentValue, isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
-
-const sources = new WeakMap<BlueprintDoc, Map<Uuid, Uuid | undefined>>();
 
 /** Identify the physical selection behind a scalar lookup count. Core puts
  * the counts next to one another without tagging their suppliers. A
- * selection chain can identify a supplier only if one choice can use lookup. */
-export function caseListLookupCountSource(
-	given: BlueprintDoc,
+ * selection chain can identify a supplier only if one choice can use lookup.
+ * One answer per document and form (`answers.ts`). */
+export const caseListLookupCountSource: (
+	doc: BlueprintDoc,
 	formUuid: Uuid,
-): Uuid | undefined {
-	const doc = documentValue(given);
-	if (!isDeeplySettled(doc)) return soleLookupSelection(doc, formUuid);
-	let byForm = sources.get(doc);
-	if (byForm === undefined) {
-		byForm = new Map();
-		sources.set(doc, byForm);
-	}
-	if (!byForm.has(formUuid))
-		byForm.set(formUuid, soleLookupSelection(doc, formUuid));
-	return byForm.get(formUuid);
-}
+) => Uuid | undefined = documentAnswerBy(
+	"case list lookup count source",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid) => soleLookupSelection(doc, formUuid),
+);
 
 /** Physical selections in frame order. Two visits to the same lookup
  * detail still occupy separate steps and can each return a count. */

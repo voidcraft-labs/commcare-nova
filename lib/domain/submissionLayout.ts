@@ -1,6 +1,6 @@
+import { partsAnswerBy } from "./answers";
 import type { Field, FieldKind } from "./fields";
 import { ownRecordValue } from "./records";
-import { isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -59,36 +59,28 @@ export const PLACEMENT_PROBLEMS = {
 	repeat: "Keep the submitted value and its question in the same repeat entry.",
 } as const;
 
-const layouts = new WeakMap<
-	Readonly<Record<string, Field>>,
-	WeakMap<
-		Readonly<Record<string, readonly Uuid[]>>,
-		Map<Uuid, SubmissionLayout>
-	>
->();
+/** The parts a form's submission layout reads. */
+interface LayoutParts {
+	readonly fields: Readonly<Record<string, Field>>;
+	readonly controlOrder: Readonly<Record<string, readonly Uuid[]>>;
+}
+
+/** One layout per form, an answer of the `fields` and `controlOrder` records
+ * it reads (`answers.ts`). */
+const layoutOf = partsAnswerBy(
+	"submission layout",
+	{ fields: true, controlOrder: true },
+	(form: Uuid) => form,
+	(parts: LayoutParts, form) =>
+		deriveSubmissionLayout(form, parts.fields, parts.controlOrder),
+);
 
 export function submissionLayout(
 	form: Uuid,
 	fields: Readonly<Record<string, Field>>,
 	controlOrder: Readonly<Record<string, readonly Uuid[]>>,
 ): SubmissionLayout {
-	if (!isDeeplySettled(fields) || !isDeeplySettled(controlOrder))
-		return deriveSubmissionLayout(form, fields, controlOrder);
-	let byOrder = layouts.get(fields);
-	if (!byOrder) {
-		byOrder = new WeakMap();
-		layouts.set(fields, byOrder);
-	}
-	let byForm = byOrder.get(controlOrder);
-	if (!byForm) {
-		byForm = new Map();
-		byOrder.set(controlOrder, byForm);
-	}
-	const existing = byForm.get(form);
-	if (existing) return existing;
-	const layout = deriveSubmissionLayout(form, fields, controlOrder);
-	byForm.set(form, layout);
-	return layout;
+	return layoutOf({ fields, controlOrder }, form);
 }
 
 function deriveSubmissionLayout(

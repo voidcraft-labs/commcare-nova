@@ -34,12 +34,12 @@ import {
 	type Uuid,
 	workerModuleOrder,
 } from "@/lib/domain";
+import { documentAnswer } from "@/lib/domain/answers";
 import {
 	entryDatumSupplies,
 	loadedSearchModules,
 } from "@/lib/domain/entryDatumSupplies";
 import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
-import { isDeeplySettled, isSettled } from "@/lib/domain/settled";
 import {
 	type InlineSearchInstance,
 	inlineSearchInstance,
@@ -105,44 +105,28 @@ export function hostLowersCaseListRegistration(
 }
 
 /**
- * The plan of each settled document (`lib/domain/settled.ts`): a whole-document
- * pass asks for it once per form, and every projection keyed by the plan's
- * document (`planGeneratedNodes`, `planFormCaseWire`) answers from one plan
- * only while the plan's document is the same object.
+ * The plan of a document, one per document (`answers.ts::documentAnswer`): a
+ * whole-document pass asks for it once per form, and every projection keyed
+ * by the plan's document (`planGeneratedNodes`, `planFormCaseWire`) answers
+ * from one plan only while the plan's document is the same object.
  */
-const plans = new WeakMap<BlueprintDoc, EmissionPlan>();
-
-/** Whether no write can reach the parts of `doc` a plan is made from. */
-function planInputsSettled(doc: BlueprintDoc): boolean {
-	return (
-		isSettled(doc) &&
-		isDeeplySettled(doc.modules) &&
-		isDeeplySettled(doc.moduleOrder) &&
-		isSettled(doc.appSettings) &&
-		isDeeplySettled(doc.appSettings.retainedMenuOrder) &&
-		isDeeplySettled(doc.formOrder) &&
-		isDeeplySettled(doc.forms)
-	);
-}
-
-export function emissionPlan(doc: BlueprintDoc): EmissionPlan {
-	const known = plans.get(doc);
-	if (known !== undefined) return known;
-	// The work meter's `print` door (`workMeter.ts`): a plan reads every menu, form and field of
-	// the document, one unit each, in a metered reading only.
-	if (metering())
-		chargeWork(
-			"print",
-			1 +
-				doc.moduleOrder.length +
-				Object.keys(doc.forms).length +
-				Object.keys(doc.fields).length,
-		);
-	const plan = derivePlan(doc);
-	if (!planInputsSettled(doc)) return plan;
-	plans.set(doc, plan);
-	return plan;
-}
+export const emissionPlan = documentAnswer(
+	"emission plan",
+	(doc): EmissionPlan => {
+		// The work meter's `print` door (`workMeter.ts`): a plan reads every
+		// menu, form and field of the document, one unit each, in a metered
+		// reading only.
+		if (metering())
+			chargeWork(
+				"print",
+				1 +
+					doc.moduleOrder.length +
+					Object.keys(doc.forms).length +
+					Object.keys(doc.fields).length,
+			);
+		return derivePlan(doc);
+	},
+);
 
 function derivePlan(doc: BlueprintDoc): EmissionPlan {
 	const synthetic = new Map<Uuid, SyntheticModule>();

@@ -1,4 +1,4 @@
-import { isDeeplySettled } from "../settled";
+import { partAnswer } from "../answers";
 import { expressionChildren } from "./children";
 import type { ExpressionContext } from "./context";
 import { type Expression, isRelationPath } from "./types";
@@ -358,30 +358,21 @@ export function alwaysUnpacksAbsentCompanionResult(expression: Expression) {
 	return unpack(withoutCompanion(expression)) === missingValue;
 }
 
-/** Each settled expression's answer. An expression that can still be
- * written keeps none. */
-const modes = new WeakMap<
-	Expression,
-	"optional" | "requires-result" | undefined
->();
-
 /** Ordered result nodes remain usable on a platform with no companion for
- * formulas that can run without unpacking a missing node on any branch. */
-export function orderedCompanionResultUse(
-	expression: Expression,
-): "optional" | "requires-result" | undefined {
-	const kept = isDeeplySettled(expression);
-	if (kept && modes.has(expression)) return modes.get(expression);
-	let reads = false;
-	walkExpressionNodes(expression, (node) => {
-		if (node.kind === "case-list-lookup-counts" && !node.includesOpeningValue)
-			reads = true;
-	});
-	const mode = reads
-		? missing(unpack(withoutCompanion(expression)))
-			? "requires-result"
-			: "optional"
-		: undefined;
-	if (kept) modes.set(expression, mode);
-	return mode;
-}
+ * formulas that can run without unpacking a missing node on any branch. Kept
+ * for the expression where it is settled (`answers.ts::partAnswer`). */
+export const orderedCompanionResultUse = partAnswer(
+	"ordered companion result use",
+	(expression: Expression): "optional" | "requires-result" | undefined => {
+		let reads = false;
+		walkExpressionNodes(expression, (node) => {
+			if (node.kind === "case-list-lookup-counts" && !node.includesOpeningValue)
+				reads = true;
+		});
+		return reads
+			? missing(unpack(withoutCompanion(expression)))
+				? "requires-result"
+				: "optional"
+			: undefined;
+	},
+);

@@ -41,6 +41,7 @@ import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
 //     They are classified `media` in the non-reference maps so the
 //     audit stays total without duplicating that registry.
 
+import { partAnswer, partAnswerBy } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import {
 	datumRefKey,
@@ -54,6 +55,7 @@ import type { Field } from "./fields";
 import { captureFieldKinds, type FieldKind, type RepeatMode } from "./fields";
 import {
 	FORM_TYPES,
+	type Form,
 	type FormBehaviorRole,
 	type FormType,
 	formBehaviorRoles,
@@ -67,12 +69,12 @@ import {
 } from "./localization";
 import {
 	type ColumnKind,
+	type Module,
 	projectSearchOf,
 	type SearchInputDef,
 } from "./modules";
 import type { ProseTemplate } from "./prose";
 import { ownRecordValue } from "./records";
-import { isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -2041,28 +2043,32 @@ interface TranslatedFieldProse {
 }
 
 type Translations = NonNullable<BlueprintDoc["localization"]>["translations"];
-type IndependentEntries = Map<
+type IndependentEntries = ReadonlyMap<
 	string,
-	{ language: string; entry: TranslationEntry }[]
+	readonly { readonly language: string; readonly entry: TranslationEntry }[]
 >;
-const independentByOverlay = new WeakMap<Translations, IndependentEntries>();
 
-function independentEntries(translations: Translations): IndependentEntries {
-	const cached = independentByOverlay.get(translations);
-	if (cached !== undefined) return cached;
-	const byUnit: IndependentEntries = new Map();
-	for (const [language, entries] of Object.entries(translations)) {
-		for (const [unitId, entry] of Object.entries(entries)) {
-			if (entry.valueMode !== "independent-values") continue;
-			const held = byUnit.get(unitId);
-			if (held === undefined) byUnit.set(unitId, [{ language, entry }]);
-			else held.push({ language, entry });
-		}
-	}
-	if (isDeeplySettled(translations))
-		independentByOverlay.set(translations, byUnit);
-	return byUnit;
-}
+/** Each unit's independent-value translations, an answer of the
+ * translations record (`answers.ts`). */
+const independentEntries: (translations: Translations) => IndependentEntries =
+	partAnswer(
+		"independent translation entries",
+		(translations: Translations) => {
+			const byUnit = new Map<
+				string,
+				{ language: string; entry: TranslationEntry }[]
+			>();
+			for (const [language, entries] of Object.entries(translations)) {
+				for (const [unitId, entry] of Object.entries(entries)) {
+					if (entry.valueMode !== "independent-values") continue;
+					const held = byUnit.get(unitId);
+					if (held === undefined) byUnit.set(unitId, [{ language, entry }]);
+					else held.push({ language, entry });
+				}
+			}
+			return byUnit;
+		},
+	);
 
 /** Translations with their own live references. The field supplies the
  * expression site even though the target text lives in the app overlay. */
@@ -2166,54 +2172,68 @@ function ownerExpressionSlotValues(
 	doc: ExpressionReadableDoc,
 	owner: ExpressionCarrierRef,
 ): readonly ExpressionSlotValue[] {
-	const entity =
-		owner.entity === "field"
-			? ownRecordValue(doc.fields, owner.uuid)
-			: owner.entity === "form"
-				? ownRecordValue(doc.forms, owner.uuid)
-				: ownRecordValue(doc.modules, owner.uuid);
-	const known =
-		entity === undefined ? undefined : slotValuesByEntity.get(entity);
-	if (
-		known !== undefined &&
-		known.entity === owner.entity &&
-		known.uuid === owner.uuid
-	)
-		return known.values;
+	if (owner.entity === "field") {
+		const field = ownRecordValue(doc.fields, owner.uuid);
+		return field === undefined ? [] : fieldSlotValues(field, owner.uuid);
+	}
+	if (owner.entity === "form") {
+		const form = ownRecordValue(doc.forms, owner.uuid);
+		return form === undefined ? [] : formSlotValues(form, owner.uuid);
+	}
+	const mod = ownRecordValue(doc.modules, owner.uuid);
+	return mod === undefined ? [] : moduleSlotValues(mod, owner.uuid);
+}
+
+/** The expression values of the owner `doc` holds, in walk order. */
+function collectSlotValues(
+	doc: ExpressionReadableDoc,
+	owner: ExpressionCarrierRef,
+): ExpressionSlotValue[] {
 	const values: ExpressionSlotValue[] = [];
 	visitExpressionSlots(doc, owner, (_holder, _key, value, ref, path) => {
 		if (isExpression(value)) values.push({ ref, expression: value, path });
 	});
-	if (entity !== undefined && isDeeplySettled(entity)) {
-		const held = Object.freeze(values.map((value) => Object.freeze(value)));
-		slotValuesByEntity.set(entity, {
-			entity: owner.entity,
-			uuid: owner.uuid,
-			values: held,
-		});
-		return held;
-	}
 	return values;
 }
 
-/**
- * Each settled owner's expression values. The walk reads the owner's own
- * record value alone (`visitExpressionSlots`, `expressionRefForEntry`), so its
- * answer is a projection of that object, remembered by the object's identity
- * only once it and everything it holds are frozen and no Immer draft
- * (`settled.ts::isDeeplySettled`): documents that share an unchanged module,
- * form or field, as a document under a declaration choice shares the
- * reading's, walk it once. The owner's kind and uuid are kept beside the
- * answer, since the slots a walk names carry them.
+/*
+ * Each owner's expression values. The walk reads the owner's own record
+ * value alone (`visitExpressionSlots`, `expressionRefForEntry`), so its
+ * answer is a part answer of that record (`answers.ts`), walked over a
+ * holder of the record alone: documents that share an unchanged module, form
+ * or field, as a document under a declaration choice shares the reading's,
+ * walk it once. The owner's uuid is a key part, since the slots a walk names
+ * carry it.
  */
-const slotValuesByEntity = new WeakMap<
-	object,
-	{
-		readonly entity: ExpressionCarrierRef["entity"];
-		readonly uuid: Uuid;
-		readonly values: readonly ExpressionSlotValue[];
-	}
->();
+const fieldSlotValues = partAnswerBy(
+	"field expression slot values",
+	(uuid: Uuid) => uuid,
+	(field: Field, uuid) =>
+		collectSlotValues(
+			{ fields: { [uuid]: field }, forms: {}, modules: {} },
+			{ entity: "field", uuid },
+		),
+);
+
+const formSlotValues = partAnswerBy(
+	"form expression slot values",
+	(uuid: Uuid) => uuid,
+	(form: Form, uuid) =>
+		collectSlotValues(
+			{ fields: {}, forms: { [uuid]: form }, modules: {} },
+			{ entity: "form", uuid },
+		),
+);
+
+const moduleSlotValues = partAnswerBy(
+	"module expression slot values",
+	(uuid: Uuid) => uuid,
+	(mod: Module, uuid) =>
+		collectSlotValues(
+			{ fields: {}, forms: {}, modules: { [uuid]: mod } },
+			{ entity: "module", uuid },
+		),
+);
 
 /** Read one stored expression without parsing or a second address vocabulary. */
 export function expressionSlotValue(

@@ -3,9 +3,9 @@
  * the platform table (`lib/domain/platforms.ts`) its uses reach, read from
  * the one use detector (`lib/domain/platformUses.ts::platformFeatureUses`).
  *
- * Pure. The detector walks the whole document, so one snapshot's uses are
- * computed once and shared by every mounted note row (a WeakMap keyed by the
- * document snapshot, which a commit replaces).
+ * Pure. The detector walks the whole document, so one document's uses are
+ * an answer of the table (`lib/domain/answers.ts`), derived once and shared
+ * by every mounted note row.
  */
 
 import {
@@ -13,6 +13,7 @@ import {
 	moduleFormsReadSearch,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswer } from "@/lib/domain/answers";
 import { walkExpressionTerms } from "@/lib/domain/expression";
 import { formOfField } from "@/lib/domain/fieldForm";
 import {
@@ -35,18 +36,11 @@ export const EXPRESSION_PLATFORM_FEATURES: readonly PlatformFeatureId[] =
 		(id) => PLATFORM_FEATURES[id].channel === "expression",
 	);
 
-const usesBySnapshot = new WeakMap<
-	BlueprintDoc,
-	readonly PlatformFeatureUse[]
->();
-
-function usesOf(doc: BlueprintDoc): readonly PlatformFeatureUse[] {
-	const held = usesBySnapshot.get(doc);
-	if (held !== undefined) return held;
-	const uses = platformFeatureUses(doc);
-	usesBySnapshot.set(doc, uses);
-	return uses;
-}
+/** Every use the document makes, with no options. */
+const usesOf = documentAnswer(
+	"platform feature uses",
+	(doc): readonly PlatformFeatureUse[] => platformFeatureUses(doc),
+);
 
 /** Whether a use's owner is `owner`; a field owner also holds its options. */
 function ownedBy(

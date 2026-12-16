@@ -26,7 +26,6 @@ import {
 	comparisonPlan,
 	type InstantComparisonKind,
 	type InstantOperand,
-	type InstantOperandMemo,
 	instantOperand,
 } from "@/lib/domain/expression/instantOperand";
 import {
@@ -209,10 +208,6 @@ type Context = WireBuildContext &
 		 * a day-aligned operand): a `datetime-coerce` there is Core's `date()`. It
 		 * reaches only the operand's own branches, never their conditions. */
 		readonly dayComparison?: true;
-		/** The operands this lowering has classified, per typing context, so an
-		 * expression met again (a `switch` subject, a side `in` or `between`
-		 * shares) is classified once. */
-		readonly instants: WeakMap<ExpressionContext, InstantOperandMemo>;
 	};
 const comparison: Record<
 	"eq" | "neq" | "lt" | "lte" | "gt" | "gte",
@@ -275,7 +270,7 @@ export function storedDatetimeWire(
 ): WireExpr {
 	const { normalized, context } = prepareWire(expr, ctx);
 	return storedDatetimeValue(
-		instantOperand(normalized, context.types, { memo: instantMemo(context) }),
+		instantOperand(normalized, context.types),
 		instantEmission(context),
 		clock,
 	);
@@ -337,7 +332,6 @@ function prepareWire(
 			sourceNode === undefined
 				? ctx.types
 				: { ...ctx.types, sourceNode, contextNode: sourceNode },
-		instants: new WeakMap(),
 		root: ctx.root ?? caseRow(ctx.types)?.root ?? DEFAULT_INSTANCE_ROOT,
 		anchor: ctx.anchor ?? ROOT_ON_DEVICE_CASE_ANCHOR,
 		bindings: {
@@ -391,22 +385,13 @@ function prepareWire(
  */
 function deviceTemporalValue(expr: Expression, ctx: Context): WireExpr {
 	const value = emitExpression(expr, ctx);
-	const operand = instantOperand(expr, ctx.types, {
-		memo: instantMemo(ctx),
-		...(ctx.types.ruleSet === "form" ? { literals: "shaped" as const } : {}),
-	});
+	const operand = instantOperand(
+		expr,
+		ctx.types,
+		ctx.types.ruleSet === "form" ? { literals: "shaped" } : {},
+	);
 	return mayHoldInstantText(operand) ? deviceInstantText(value) : value;
 }
-/** The classification memo of the context `ctx` types in. */
-function instantMemo(ctx: Context): InstantOperandMemo {
-	let memo = ctx.instants.get(ctx.types);
-	if (memo === undefined) {
-		memo = new WeakMap();
-		ctx.instants.set(ctx.types, memo);
-	}
-	return memo;
-}
-
 /** Legacy table lookups explicitly capture their one containing case row.
  * Other lexical rows never reach past the active frame. */
 function caseRow(types: ExpressionContext) {
@@ -1086,9 +1071,7 @@ interface ComparisonSide {
 function comparisonSide(
 	expression: Expression,
 	ctx: Context,
-	operand: InstantOperand = instantOperand(expression, ctx.types, {
-		memo: instantMemo(ctx),
-	}),
+	operand: InstantOperand = instantOperand(expression, ctx.types),
 ): ComparisonSide {
 	return { expression, operand };
 }
@@ -1596,10 +1579,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "datetime-coerce":
 			if (ctx.dayComparison === true)
 				return w.call("date", [emitExpression(expr.value, plain)]);
-			return coercedValue(
-				instantOperand(expr, ctx.types, { memo: instantMemo(ctx) }),
-				ctx,
-			);
+			return coercedValue(instantOperand(expr, ctx.types), ctx);
 		case "double":
 			return w.call("double", [emit(expr.value)]);
 		case "arith": {
@@ -1780,9 +1760,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				ctx.rewrites?.observeComparison?.(result, false, ctx);
 				return result;
 			}
-			const { left, right } = comparisonOperands(expr, ctx.types, {
-				memo: instantMemo(ctx),
-			});
+			const { left, right } = comparisonOperands(expr, ctx.types);
 			return compareSides(
 				expr.kind,
 				comparisonSide(expr.left, ctx, left),

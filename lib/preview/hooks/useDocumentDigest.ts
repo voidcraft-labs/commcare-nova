@@ -8,6 +8,7 @@
 
 import { useEffect, useState } from "react";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import { documentAnswer } from "@/lib/domain/answers";
 import { blueprintRevisionDigest } from "../engine/caseDataBindingClient";
 import {
 	type SearchDocumentDigests,
@@ -15,17 +16,11 @@ import {
 } from "../standingSearchRunAgain";
 import { searchResultsDocument } from "../workerModule";
 
-const digests = new WeakMap<BlueprintDoc, Promise<string>>();
-
-/** The digest of `doc`, worked out once for each document. */
-export function documentDigest(doc: BlueprintDoc): Promise<string> {
-	let digest = digests.get(doc);
-	if (digest === undefined) {
-		digest = blueprintRevisionDigest(doc);
-		digests.set(doc, digest);
-	}
-	return digest;
-}
+/** The digest of `doc`, worked out once for each settled document. */
+export const documentDigest = documentAnswer(
+	"preview document digest",
+	blueprintRevisionDigest,
+);
 
 /** The digest of `doc` once it is worked out, and `undefined` until then or
  *  where the browser cannot work one out (a page without WebCrypto). A

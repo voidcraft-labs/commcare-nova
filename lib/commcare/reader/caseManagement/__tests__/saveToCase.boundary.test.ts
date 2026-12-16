@@ -18,7 +18,10 @@ import {
 import { readBackDifferences } from "@/lib/deployment/reading/readBack";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
 import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
-import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
+import {
+	CaseRelationCatalog,
+	type ReadonlyCaseRelationCatalog,
+} from "@/lib/domain/caseRelations";
 import {
 	eq,
 	formField,
@@ -935,7 +938,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 			const adopted = read.draft.doc;
 			// The rename never writes an index. The connection the create
 			// supplied stays on that case through the later type assignment.
-			const check = (graph: CaseRelationCatalog) => ({
+			const check = (graph: ReadonlyCaseRelationCatalog) => ({
 				photo: graph.edges("photo"),
 				patient: graph.edges("patient"),
 			});
@@ -1039,7 +1042,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 					last === "separate" ? { text: "patient" } : undefined,
 				);
 			}
-			const links = (graph: CaseRelationCatalog) => ({
+			const links = (graph: ReadonlyCaseRelationCatalog) => ({
 				photo: graph.edges("photo").map((edge) => edge.identifier),
 				patient: graph.edges("patient").map((edge) => edge.identifier),
 			});

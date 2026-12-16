@@ -26,22 +26,13 @@ export interface ValidationContext {
 	readonly augmentedCaseTypes: readonly CaseType[];
 }
 
-const VALIDATION_CONTEXT_CACHE = new WeakMap<BlueprintDoc, ValidationContext>();
-
 /**
- * The `ValidationContext` for the doc. The admission set itself is
- * memoized per doc reference inside `effectiveCaseTypes`; this wrapper is
- * memoized on the same document identity.
+ * The `ValidationContext` for the doc: a view of `effectiveCaseTypes`, the
+ * document's answer (`lib/domain/answers.ts`), so asking it again costs one
+ * lookup.
  */
 export function validationContextFor(doc: BlueprintDoc): ValidationContext {
-	const cached = VALIDATION_CONTEXT_CACHE.get(doc);
-	if (cached !== undefined) return cached;
-
-	const context = {
-		augmentedCaseTypes: effectiveCaseTypes(doc),
-	};
-	VALIDATION_CONTEXT_CACHE.set(doc, context);
-	return context;
+	return { augmentedCaseTypes: effectiveCaseTypes(doc) };
 }
 
 /** A purpose-specific row projection for relation normalization; it never changes

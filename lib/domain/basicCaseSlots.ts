@@ -16,16 +16,13 @@
 // `case_config_utils.js` reads, and HQ's build writes them as
 // `xform.py::XForm._create_casexml` does.
 //
-// Pure. A form's facts and its slots are remembered per document object only
-// while no write can reach the document (`settled.ts::isDeeplySettled`: the
-// doc store's documents, the commit gate's candidates, the reader's working
-// documents); an Immer draft or a document still open to a write is asked
-// afresh each time, because a remembered answer for a document changed under
-// it would be a wrong commit verdict. The case types the modules name, one
-// answer for every form, are remembered by a settled `modules` record, so a
-// document under a declaration choice, whose root stays open, still shares
-// the answer of the modules it did not change.
+// Pure. A form's facts and its slots are answers of the document, per form
+// (`answers.ts`), kept only for a document no write can reach; a draft or a
+// document still open to a write is derived for each time. The case types
+// the modules name, one answer for every form, are an answer of the
+// `modules` record, so a document that shares the record shares the answer.
 
+import { documentAnswerBy, partAnswer } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import {
 	advancedCasePropertyNeedsAndroid,
@@ -62,7 +59,6 @@ import type {
 	PlacementIneligibilityReason,
 	SaveToCasePlacement,
 } from "./placements";
-import { documentValue, isDeeplySettled, isSettled } from "./settled";
 import { isHeldOnlyCaseWriteName } from "./standardCaseProperties";
 import { submissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
@@ -100,49 +96,34 @@ export interface CaseSlotFacts {
 	readonly moduleCaseTypes: ReadonlySet<string>;
 }
 
-const facts = new WeakMap<BlueprintDoc, Map<Uuid, CaseSlotFacts>>();
-
-/** The case types of each settled `modules` record: one answer for every
- *  form of a document, so a whole-document pass derives it once. */
-const caseTypesByModules = new WeakMap<object, ReadonlySet<string>>();
-
-/**
- * The case types `modules` names. Remembered only where the record and each
- * module in it are frozen and no Immer draft, because a module's `caseType`
- * is its own property and a record still open to a write could change it
- * under a remembered answer.
- */
-function moduleCaseTypesOf(
-	modules: BlueprintDoc["modules"],
-): ReadonlySet<string> {
-	const known = caseTypesByModules.get(modules);
-	if (known !== undefined) return known;
-	const all = Object.values(modules);
-	const types = new Set(
-		all.flatMap((mod) => (mod.caseType ? [mod.caseType] : [])),
-	);
-	if (isSettled(modules) && all.every((mod) => isSettled(mod)))
-		caseTypesByModules.set(modules, types);
-	return types;
-}
+/** The case types `modules` names: one answer of the `modules` record
+ *  (`answers.ts`) for every form of a document, so a whole-document pass
+ *  derives it once. */
+const moduleCaseTypesOf = partAnswer(
+	"module case types",
+	(modules: BlueprintDoc["modules"]): ReadonlySet<string> =>
+		new Set(
+			Object.values(modules).flatMap((mod) =>
+				mod.caseType ? [mod.caseType] : [],
+			),
+		),
+);
 
 function owningModule(doc: BlueprintDoc, formUuid: Uuid): Uuid | undefined {
 	return firstOrderedModuleListingForm(doc, formUuid) as Uuid | undefined;
 }
 
 /** The facts of `formUuid` the slot eligibility reads. */
-export function caseSlotFacts(
-	given: BlueprintDoc,
+export const caseSlotFacts: (
+	doc: BlueprintDoc,
 	formUuid: Uuid,
-): CaseSlotFacts {
-	const doc = documentValue(given);
-	let forms = facts.get(doc);
-	if (forms === undefined && isDeeplySettled(doc)) {
-		forms = new Map();
-		facts.set(doc, forms);
-	}
-	const known = forms?.get(formUuid);
-	if (known !== undefined) return known;
+) => CaseSlotFacts = documentAnswerBy(
+	"case slot facts",
+	(formUuid: Uuid) => formUuid,
+	deriveCaseSlotFacts,
+);
+
+function deriveCaseSlotFacts(doc: BlueprintDoc, formUuid: Uuid): CaseSlotFacts {
 	const form = doc.forms[formUuid];
 	if (form === undefined)
 		throw new Error(
@@ -190,7 +171,6 @@ export function caseSlotFacts(
 		positionedOperations,
 		moduleCaseTypes: moduleCaseTypesOf(doc.modules),
 	};
-	forms?.set(formUuid, built);
 	return built;
 }
 
@@ -1173,8 +1153,6 @@ export function listedFormLinksSavable(
 	return Boolean(doc.modules[route.formsFromMenu.menuUuid]?.caseType);
 }
 
-const slotPlans = new WeakMap<BlueprintDoc, Map<string, BasicCaseSlots>>();
-
 /**
  * Which of `formUuid`'s own arm and creates take a basic slot. A held basic
  * slot whose index or nesting no longer holds is chosen as if unheld, and an
@@ -1183,21 +1161,38 @@ const slotPlans = new WeakMap<BlueprintDoc, Map<string, BasicCaseSlots>>();
  * so the choice runs until it settles.
  */
 export function basicCaseSlots(
-	given: BlueprintDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	options: BasicCaseSlotOptions = {},
 ): BasicCaseSlots {
-	const doc = documentValue(given);
+	return slotPlanOf(doc, formUuid, options);
+}
+
+/** Every option a slot plan reads, as one key part: the exclusions and the
+ *  carried creates in sorted order, and the forced operation. */
+function slotPlanOptionsKey(options: BasicCaseSlotOptions): string {
+	const extra = [...(options.exclude ?? [])].sort();
+	const carried = [...(options.carried ?? [])].sort();
+	return `${extra.join(",")}\u0000${options.forceBasic ?? ""}\u0000${carried.join(",")}`;
+}
+
+/** One plan per document, form and options (`answers.ts`). */
+const slotPlanOf = documentAnswerBy(
+	"basic case slots",
+	(formUuid: Uuid, options: BasicCaseSlotOptions) => [
+		formUuid,
+		slotPlanOptionsKey(options),
+	],
+	deriveBasicCaseSlots,
+);
+
+function deriveBasicCaseSlots(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	options: BasicCaseSlotOptions,
+): BasicCaseSlots {
 	const extra = [...(options.exclude ?? [])].sort();
 	const carried = options.carried ?? new Set<Uuid>();
-	const key = `${formUuid}\u0000${extra.join(",")}\u0000${options.forceBasic ?? ""}\u0000${[...carried].sort().join(",")}`;
-	let byKey = slotPlans.get(doc);
-	if (byKey === undefined && isDeeplySettled(doc)) {
-		byKey = new Map();
-		slotPlans.set(doc, byKey);
-	}
-	const known = byKey?.get(key);
-	if (known !== undefined) return known;
 	const f = caseSlotFacts(doc, formUuid);
 	const exclude = new Set(extra);
 	// Entry projections ask directly for the slots, before a caller can
@@ -1383,7 +1378,6 @@ export function basicCaseSlots(
 		subcases,
 		sharers,
 	};
-	byKey?.set(key, result);
 	return result;
 }
 

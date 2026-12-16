@@ -12,12 +12,14 @@
  */
 
 import { type Draft, produce } from "immer";
+import { documentWorkspace } from "@/lib/domain/answers";
 import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import type {
 	ExpressionContext,
 	LookupDefinitionIndex,
+	LookupTypeIndex,
 } from "@/lib/domain/expression/context";
 import { slotContext } from "@/lib/domain/expression/context";
 import {
@@ -1026,22 +1028,22 @@ type SlotContextOf = (
 	ref: SlotContextRef,
 ) => ExpressionContext | undefined;
 
-function slotContexts(types: ReturnType<typeof lookupTypes>): SlotContextOf {
-	const byDoc = new WeakMap<
-		BlueprintDoc,
-		Map<SlotContextRef, ExpressionContext | undefined>
-	>();
-	return (doc, ref) => {
-		let known = byDoc.get(doc);
-		if (known === undefined) {
-			known = new Map();
-			byDoc.set(doc, known);
-		}
-		if (known.has(ref)) return known.get(ref);
-		const context = slotContext(doc, ref, types);
-		known.set(ref, context);
-		return context;
-	};
+/**
+ * `slotContext` per document, lookup index and slot reference. A context
+ * holds the reading's own lookup index (`lookupTypes`) and the registration's
+ * own reference, which a kept answer would freeze under their owners, so it
+ * is a workspace of the table (`lib/domain/answers.ts::documentWorkspace`):
+ * kept unfrozen for the document, and let go when the reading's index is.
+ */
+const keptSlotContext = documentWorkspace(
+	"reader slot context",
+	(types: LookupTypeIndex, ref: SlotContextRef) => [types, ref],
+	(doc, types, ref) => ({ context: slotContext(doc, ref, types) }),
+	"fresh",
+);
+
+function slotContexts(types: LookupTypeIndex): SlotContextOf {
+	return (doc, ref) => keptSlotContext(doc, types, ref).context;
 }
 
 export function readExpressions(

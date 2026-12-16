@@ -13,6 +13,7 @@ import {
 import { lookupExpressionDefinitions } from "@/lib/doc/lookupExpressionContext";
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
+import { documentWorkspace } from "@/lib/domain/answers";
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import type {
 	Expression,
@@ -169,49 +170,71 @@ export function useParseFormExpression(
 	);
 }
 
-interface CachedEditorContext {
-	readonly candidate: ExpressionSlotCandidate | undefined;
+/** The form view and calculated value an editor context binds against. */
+interface EditorContextOptions {
 	readonly form: FormStructure | undefined;
-	/** The calculated value a prose slot's editor binds against, compared by
-	 *  identity: two values of one text share a slot and differ here. */
 	readonly current: Expression | undefined;
-	readonly context: ExpressionEditorContext | undefined;
-}
-
-/** Built contexts by document snapshot, lookup definitions and slot. A
- * snapshot is immutable, so a context built from it never goes stale, and
- * the cache lets go of it with the snapshot. */
-const editorContexts = new WeakMap<
-	BlueprintDoc,
-	WeakMap<LookupValidationContext, Map<string, CachedEditorContext[]>>
->();
-/** Candidate and form variants kept per slot of one snapshot: an open editor
- * asks for one, a rerendered mount may briefly ask for another. */
-const VARIANTS_PER_SLOT = 4;
-
-function sameCandidate(
-	a: ExpressionSlotCandidate | undefined,
-	b: ExpressionSlotCandidate | undefined,
-): boolean {
-	return (
-		a === b ||
-		(a !== undefined &&
-			b !== undefined &&
-			a.entity === b.entity &&
-			a.value === b.value)
-	);
 }
 
 /**
- * The slot's editor context for one document snapshot, built once. Lint,
- * every completion source and the chips each ask for it on a keystroke, and
- * an idle display asks on every change to the document; each of those reads
- * the one context this snapshot, lookup definitions, slot, pending candidate,
- * form and, in a prose slot, the calculated value being edited produce. A
+ * The slot's editor context for one document, kept per lookup definitions,
+ * slot, form, calculated value and pending candidate. Lint, every completion
+ * source and the chips each ask for it on a keystroke, and an idle display
+ * asks on every change to the document; each reads the one context those
+ * produce, whichever mounted editor asks.
+ *
+ * It is a workspace of the table (`lib/domain/answers.ts::documentWorkspace`)
+ * and no answer: the context holds the Project's definition index
+ * (`scope.lookup`, and the lookup types its checker reads), which belongs to
+ * the lookup snapshot, and a kept answer is frozen all the way down, which
+ * would freeze that index under its owner.
+ *
+ * The lookup context, the form view, the calculated value and the
+ * candidate's value are keyed by identity: each is replaced, never changed,
+ * so one object always names the same definitions, structure or entity. A
  * candidate is the same when it substitutes the same entity value, since
  * mounts rebuild the wrapper object on every render; `current` is the same
  * object or both absent.
  */
+const keptEditorContext = documentWorkspace(
+	"expression editor context",
+	(
+		slot: SlotContextRef,
+		lookupContext: LookupValidationContext,
+		candidate: ExpressionSlotCandidate | undefined,
+		options: EditorContextOptions,
+	) => [
+		expressionSlotKey(slot),
+		lookupContext,
+		options.form,
+		options.current,
+		candidate?.entity,
+		candidate?.value,
+	],
+	(
+		doc,
+		slot: SlotContextRef,
+		lookupContext: LookupValidationContext,
+		candidate: ExpressionSlotCandidate | undefined,
+		options: EditorContextOptions,
+	): { readonly context: ExpressionEditorContext | undefined } => {
+		const candidateDoc = expressionCandidateDoc(doc, slot, candidate);
+		return {
+			context:
+				candidateDoc === undefined
+					? undefined
+					: buildExpressionEditorContext(candidateDoc, slot, lookupContext, {
+							form: options.form,
+							...(options.current === undefined
+								? {}
+								: { current: options.current }),
+						}),
+		};
+	},
+	"fresh",
+);
+
+/** The slot's editor context for one document (`keptEditorContext`). */
 export function expressionEditorContextFor(
 	doc: BlueprintDoc,
 	slot: SlotContextRef,
@@ -220,42 +243,14 @@ export function expressionEditorContextFor(
 	form?: FormStructure,
 	current?: Expression,
 ): ExpressionEditorContext | undefined {
-	let byLookup = editorContexts.get(doc);
-	if (byLookup === undefined) {
-		byLookup = new WeakMap();
-		editorContexts.set(doc, byLookup);
-	}
-	let bySlot = byLookup.get(lookupContext);
-	if (bySlot === undefined) {
-		bySlot = new Map();
-		byLookup.set(lookupContext, bySlot);
-	}
-	const key = expressionSlotKey(slot);
-	const variants = bySlot.get(key) ?? [];
-	const hit = variants.find(
-		(entry) =>
-			entry.form === form &&
-			entry.current === current &&
-			sameCandidate(entry.candidate, candidate),
-	);
-	if (hit !== undefined) return hit.context;
-	const candidateDoc = expressionCandidateDoc(doc, slot, candidate);
-	const context =
-		candidateDoc === undefined
-			? undefined
-			: buildExpressionEditorContext(candidateDoc, slot, lookupContext, {
-					form,
-					...(current === undefined ? {} : { current }),
-				});
-	bySlot.set(key, [
-		...variants.slice(-(VARIANTS_PER_SLOT - 1)),
-		{ candidate, form, current, context },
-	]);
-	return context;
+	return keptEditorContext(doc, slot, lookupContext, candidate, {
+		form,
+		current,
+	}).context;
 }
 
-/** The slot's editor context for the current document, built at most once
- * per document snapshot (`expressionEditorContextFor`). */
+/** The slot's editor context for the current document, the one every asker
+ * of this document shares (`expressionEditorContextFor`). */
 export function useExpressionEditorContext(
 	slot: SlotContextRef | undefined,
 	candidate?: ExpressionSlotCandidate,

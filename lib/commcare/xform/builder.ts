@@ -94,10 +94,7 @@ import { orderedFieldUuids } from "@/lib/doc/fieldWalk";
 import {
 	type BlueprintDoc,
 	type CaseScalarTextGuard,
-	caseCreateNameFields,
 	caseScalarTextGuardIsChecked,
-	caseScalarTextGuards,
-	caseScalarTextSiblings,
 	EMPTY_PROSE_TEMPLATE,
 	expressionSlotValue,
 	expressionSlotValues,
@@ -124,8 +121,9 @@ import {
 	type Uuid,
 	userPropertySlugsByUuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-import type { FormStructure } from "@/lib/domain/expression/formStructure";
+import { formStructure } from "@/lib/domain/expression/formStructure";
 import type {
 	DatumRef,
 	Expression,
@@ -149,7 +147,7 @@ import {
 } from "../formLinkProjection";
 import { instanceScanCuts } from "../hqInstanceScan";
 import { lookupOptionsNodeset } from "../lookupOptions";
-import { placedBasic, readsTrimmedSibling } from "../placement";
+import { placedCaseScalarText } from "../placement";
 import { w } from "../xpath/wire/builders";
 import { InstanceSink, sessionInstance } from "../xpath/wire/instances";
 import { casePropertyStep } from "../xpath/wire/rowScope";
@@ -621,24 +619,30 @@ export interface QueryRepeatNodeReads {
 	readonly positions: ReadonlySet<Uuid>;
 }
 
-const queryRepeatReads = new WeakMap<FormStructure, QueryRepeatNodeReads>();
-
 /**
  * Which query repeats have their position read, over every stored
  * expression of the form and its fields, as `referencedCountResults` finds
  * the read counts. The count placement writes the position node only while
- * it is read; every other node of a query repeat is always written.
- * `doc` holds the same form and fields `form` was built from
- * (`formExpressionEmission` refuses any other).
+ * it is read; every other node of a query repeat is always written. One per
+ * document and form, read from that document's own structure of the form.
  * `generatedNodes.ts::generatedNodePaths` reads it to say which of a form's
  * generated nodes the source holds.
  */
-export function queryRepeatNodeReads(
+export const queryRepeatNodeReads = documentAnswerBy(
+	"query repeat node reads",
+	(formUuid: Uuid) => formUuid,
+	deriveQueryRepeatNodeReads,
+);
+
+function deriveQueryRepeatNodeReads(
 	doc: BlueprintDoc,
-	form: FormStructure,
+	formUuid: Uuid,
 ): QueryRepeatNodeReads {
-	const cached = queryRepeatReads.get(form);
-	if (cached !== undefined) return cached;
+	const form = formStructure(doc, formUuid);
+	if (form === undefined)
+		throw new Error(
+			`Nova was asked which query repeats of form ${formUuid} have their position read, and the app holds no such form in a menu.`,
+		);
 	const positions = new Set<Uuid>();
 	const note = (node: FormNodeRef): void => {
 		if (node.kind === "repeat" && node.role === "query-position")
@@ -668,9 +672,7 @@ export function queryRepeatNodeReads(
 	for (const uuid of form.fields.keys())
 		for (const value of expressionSlotValues(doc, { entity: "field", uuid }))
 			visit(value.expression);
-	const reads = { positions };
-	queryRepeatReads.set(form, reads);
-	return reads;
+	return { positions };
 }
 
 /**
@@ -1000,14 +1002,11 @@ export function buildXFormTree(
 	// Every name the form's generated nodes carry, from the one allocator the
 	// case-operation emitter and `formActions.ts` read too.
 	const generatedNodes = planGeneratedNodes(doc, formUuid);
-	const basic = {
-		placedBasic: placedBasic(doc, formUuid),
-		readsSibling: readsTrimmedSibling(doc, formUuid),
-	};
+	const placed = placedCaseScalarText(doc, formUuid, true);
 	const caseScalarText: FormCaseScalarText = {
-		guards: caseScalarTextGuards(doc, formUuid, basic),
-		createNames: caseCreateNameFields(doc, formUuid, basic),
-		trimmed: caseScalarTextSiblings(doc, formUuid, basic),
+		guards: placed.guards,
+		createNames: placed.createNames,
+		trimmed: placed.siblings,
 		siblings: caseWriteSiblingPaths(
 			doc,
 			formUuid,
@@ -2679,7 +2678,7 @@ export function buildQueryRepeat(
 		);
 
 	if (effectiveQueryRepeatPlacement(expressions.form, field.uuid) === "count") {
-		const reads = queryRepeatNodeReads(doc, expressions.form);
+		const reads = queryRepeatNodeReads(doc, expressions.form.formUuid);
 		const idsName = generatedNodes.queryIds(field.uuid);
 		const countName = generatedNodes.queryCount(field.uuid);
 		const positionName = reads.positions.has(field.uuid)

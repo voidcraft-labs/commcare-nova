@@ -35,6 +35,7 @@ import {
 import { type BlueprintDoc, ownRecordValue, type Uuid } from "@/lib/domain";
 import { emittedSelectionTag } from "@/lib/domain/advancedEntryDatums";
 import { heldKindExpresses } from "@/lib/domain/advancedModule";
+import { documentAnswer } from "@/lib/domain/answers";
 import { retainedExternalIdDayRead } from "@/lib/domain/basicCaseSlots";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { formOfField } from "@/lib/domain/fieldForm";
@@ -273,22 +274,21 @@ export function heldPlacementOf(
 	}
 }
 
-const holdsByDoc = new WeakMap<
-	BlueprintDoc,
-	ReadonlyMap<string, PlacementHold>
->();
-
 /**
  * Every held slot of the document, keyed by target key, in document order:
  * modules in `moduleOrder`, each module's kind, then its forms in
  * `formOrder`, and for each form its operations in array order, its own
- * close, then its query repeats in field order. Memoized per document object.
+ * close, then its query repeats in field order. An answer of the document
+ * (`lib/domain/answers.ts`).
  */
-export function readPlacementHolds(
+export const readPlacementHolds = documentAnswer(
+	"placement holds",
+	(doc): ReadonlyMap<string, PlacementHold> => derivePlacementHolds(doc),
+);
+
+function derivePlacementHolds(
 	doc: BlueprintDoc,
 ): ReadonlyMap<string, PlacementHold> {
-	const cached = holdsByDoc.get(doc);
-	if (cached !== undefined) return cached;
 	const holds = new Map<string, PlacementHold>();
 	const add = (hold: PlacementHold) =>
 		holds.set(placementTargetKey(hold), hold);
@@ -356,7 +356,6 @@ export function readPlacementHolds(
 			walk(formUuid);
 		}
 	}
-	holdsByDoc.set(doc, holds);
 	return holds;
 }
 

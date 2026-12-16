@@ -22,8 +22,8 @@ import {
  * or sorted again.
  *
  * Property resolution routes through the shared `propertyExists`
- * helper, which reads the memoized `ValidationContext` augmented case-
- * type list — so this rule's admission set agrees with every other
+ * helper, which reads the `ValidationContext` augmented case-type
+ * list, so this rule's admission set agrees with every other
  * case-list-config rule by construction.
  */
 

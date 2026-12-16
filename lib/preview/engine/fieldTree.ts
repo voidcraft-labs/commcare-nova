@@ -26,6 +26,15 @@ export interface FieldTreeNode {
 	children?: FieldTreeNode[];
 }
 
+/** A node as a reader sees it, nothing in it writable: a kept presentation
+ * tree (`hooks/useVisibleFieldOrder.ts`) is frozen. Every `FieldTreeNode` is
+ * one. */
+export interface ReadonlyFieldTreeNode {
+	readonly field: Field;
+	readonly submittedPath?: string;
+	readonly children?: readonly ReadonlyFieldTreeNode[];
+}
+
 /**
  * Build the rose-tree of fields rooted at `parentUuid`.
  *
@@ -117,7 +126,10 @@ export function formFieldTrees(
 }
 
 /** Resolve a worker control against its containing live repeat entry. */
-export function controlValuePath(node: FieldTreeNode, context: string): string {
+export function controlValuePath(
+	node: ReadonlyFieldTreeNode,
+	context: string,
+): string {
 	return node.submittedPath === undefined
 		? `${context}/${node.field.id}`
 		: rebaseOntoContext(node.submittedPath, context);

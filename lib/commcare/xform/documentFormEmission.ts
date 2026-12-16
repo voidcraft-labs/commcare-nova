@@ -24,30 +24,18 @@ import {
 	formExpressionEmission,
 } from "./formExpressions";
 
-/** The entry projection the emitter reads datum ids and links through. */
-const linkContexts = new WeakMap<
-	BlueprintDoc,
-	WeakMap<LookupWireNaming, FormLinkProjectionContext>
->();
+/** The entry projection the emitter reads datum ids and links through: the
+ *  document's one context for entry metadata under `naming`
+ *  (`formLinkProjection.ts::formLinkProjectionContext`). */
 export function linkContextOf(
 	doc: BlueprintDoc,
 	naming: LookupWireNaming,
 ): FormLinkProjectionContext {
-	let byNaming = linkContexts.get(doc);
-	if (byNaming === undefined) {
-		byNaming = new WeakMap();
-		linkContexts.set(doc, byNaming);
-	}
-	let context = byNaming.get(naming);
-	if (context === undefined) {
-		context = formLinkProjectionContext(doc, {
-			entryMetadataOnly: true,
-			attachmentTarget: null,
-			lookupNaming: naming,
-		});
-		byNaming.set(naming, context);
-	}
-	return context;
+	return formLinkProjectionContext(doc, {
+		entryMetadataOnly: true,
+		attachmentTarget: null,
+		lookupNaming: naming,
+	});
 }
 
 /** A form's expression emission as the XForm builder builds it for the

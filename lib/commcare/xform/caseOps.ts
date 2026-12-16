@@ -80,6 +80,7 @@ import {
 	type Uuid,
 	userPropertySlugsByUuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import {
 	caseSlotFacts,
 	ownOrCreateBlockShape,
@@ -3494,30 +3495,21 @@ export function caseOperationPlaceKey(slot: FormExpressionSlotRef): string {
 	]);
 }
 
-const authoredChangePathsByDoc = new WeakMap<
-	BlueprintDoc,
-	Map<Uuid, ReadonlyMap<Uuid, FieldLocation>>
->();
-
-export function authoredCaseChangePaths(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-): ReadonlyMap<Uuid, FieldLocation> {
-	let forms = authoredChangePathsByDoc.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		authoredChangePathsByDoc.set(doc, forms);
-	}
-	const cached = forms.get(formUuid);
-	if (cached !== undefined) return cached;
-	const paths = new Map<Uuid, FieldLocation>();
-	for (const [uuid, location] of collectFieldLocations(doc, formUuid)) {
-		const field = doc.fields[uuid];
-		if (field?.kind === "case_change") paths.set(field.operationUuid, location);
-	}
-	forms.set(formUuid, paths);
-	return paths;
-}
+/** Where each case change question of `formUuid` stands, by the operation
+ *  it authors: one per document and form. */
+export const authoredCaseChangePaths = documentAnswerBy(
+	"authored case change paths",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid): ReadonlyMap<Uuid, FieldLocation> => {
+		const paths = new Map<Uuid, FieldLocation>();
+		for (const [uuid, location] of collectFieldLocations(doc, formUuid)) {
+			const field = doc.fields[uuid];
+			if (field?.kind === "case_change")
+				paths.set(field.operationUuid, location);
+		}
+		return paths;
+	},
+);
 
 /** Project the fields that have wire paths. The field rule owns invalid IDs,
  * and neither an invalid element nor its descendants have an XForm path. */

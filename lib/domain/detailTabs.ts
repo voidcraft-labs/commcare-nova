@@ -1,3 +1,4 @@
+import { documentAnswerBy, partAnswer } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import { caseContextLine, resolveCaseFormContext } from "./caseFormContext";
 import { type DetailTab, detailTabSpans } from "./detailTabSchema";
@@ -7,6 +8,7 @@ import {
 	substituteUnansweredSearchInputs,
 	walkExpression,
 } from "./expression/walk";
+import { menuWithInheritedCaseSettings } from "./listedForms";
 import type { LookupTableId } from "./lookupIds";
 import {
 	type CaseListConfig,
@@ -16,7 +18,6 @@ import {
 	moduleFormsReadSearch,
 	searchInputDefault,
 } from "./modules";
-import { documentValue, isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 export {
@@ -121,43 +122,37 @@ export function allowsDetailObservation(
 	);
 }
 
-const heldMembership = new WeakMap<
-	CaseListConfig,
-	ReadonlyMap<Uuid, DetailTab>
->();
-export function detailTabMembership(
+/** Each Details field's tab, an answer of the case list config
+ * (`answers.ts`). */
+export const detailTabMembership: (
 	config: CaseListConfig,
-): ReadonlyMap<Uuid, DetailTab> {
-	const held = heldMembership.get(config);
-	if (held) return held;
-	const starts = new Map(
-		config.detailTabs?.map((tab) => [tab.startColumnUuid, tab]),
-	);
-	const shown = new Set(
-		config.columns
-			.filter((column) => column.visibleInDetail !== false)
-			.map((column) => column.uuid),
-	);
-	let owner: DetailTab | undefined;
-	const fields = new Map<Uuid, DetailTab>();
-	for (const uuid of config.detailColumnOrder) {
-		if (!shown.has(uuid)) continue;
-		owner = starts.get(uuid) ?? owner;
-		if (owner) fields.set(uuid, owner);
-	}
-	if (Object.isFrozen(config)) heldMembership.set(config, fields);
-	return fields;
-}
+) => ReadonlyMap<Uuid, DetailTab> = partAnswer(
+	"detail tab membership",
+	(config: CaseListConfig) => {
+		const starts = new Map(
+			config.detailTabs?.map((tab) => [tab.startColumnUuid, tab]),
+		);
+		const shown = new Set(
+			config.columns
+				.filter((column) => column.visibleInDetail !== false)
+				.map((column) => column.uuid),
+		);
+		let owner: DetailTab | undefined;
+		const fields = new Map<Uuid, DetailTab>();
+		for (const uuid of config.detailColumnOrder) {
+			if (!shown.has(uuid)) continue;
+			owner = starts.get(uuid) ?? owner;
+			if (owner) fields.set(uuid, owner);
+		}
+		return fields;
+	},
+);
 
 /** Native fixture reads of a tab's visibility rule. HQ collects the fields
  * and row sources in a detail and the selected datum and search query in an
  * entry; it omits the rule itself. The same long detail can appear on more
  * than one route, including another menu's form. */
 type DetailFixture = LookupTableId | "places";
-const conditionFixtures = new WeakMap<
-	BlueprintDoc,
-	Map<Uuid, ReadonlySet<DetailFixture>>
->();
 
 function readFixtures(into: Set<DetailFixture>, value: Expression | undefined) {
 	if (!value) return;
@@ -248,31 +243,43 @@ function detailRouteFixtures(
 	return found;
 }
 
+/**
+ * The fixtures a Details tab's visibility rule may read on every route that
+ * shows the menu's long detail: the menu as it shows its case list, with the
+ * case settings it inherits from the menu it lists forms of
+ * (`listedForms.ts::menuWithInheritedCaseSettings`). One answer per document
+ * and menu (`answers.ts`).
+ */
+const conditionFixtures = documentAnswerBy(
+	"detail condition fixtures",
+	(ownerUuid: Uuid) => ownerUuid,
+	(doc, ownerUuid): Set<DetailFixture> => {
+		const owner = menuWithInheritedCaseSettings(doc, ownerUuid);
+		if (owner === undefined) return new Set();
+		const common = detailRouteFixtures(doc, owner, owner, false);
+		const intersect = (other: ReadonlySet<DetailFixture>) => {
+			for (const item of common) if (!other.has(item)) common.delete(item);
+		};
+		if (effectiveCaseSearchConfig(owner) && !moduleFormsReadSearch(owner))
+			intersect(detailRouteFixtures(doc, owner, owner, true));
+		for (const choosing of Object.values(doc.modules)) {
+			if (
+				choosing.uuid !== owner.uuid &&
+				resolveCaseFormContext(doc.modules, choosing.uuid)?.inlineModuleUuid ===
+					owner.uuid
+			)
+				intersect(detailRouteFixtures(doc, owner, choosing, false));
+		}
+		return common;
+	},
+);
+
+/** `conditionFixtures` for the menu `owner` names: the answer is of the menu
+ * with its inherited case settings, whatever projection of it the caller
+ * holds. */
 export function detailConditionFixtures(
-	given: BlueprintDoc,
-	owner: Module,
+	doc: BlueprintDoc,
+	owner: Pick<Module, "uuid">,
 ): ReadonlySet<DetailFixture> {
-	const doc = documentValue(given);
-	const known = conditionFixtures.get(doc)?.get(owner.uuid);
-	if (known) return known;
-	const common = detailRouteFixtures(doc, owner, owner, false);
-	const intersect = (other: ReadonlySet<DetailFixture>) => {
-		for (const item of common) if (!other.has(item)) common.delete(item);
-	};
-	if (effectiveCaseSearchConfig(owner) && !moduleFormsReadSearch(owner))
-		intersect(detailRouteFixtures(doc, owner, owner, true));
-	for (const choosing of Object.values(doc.modules)) {
-		if (
-			choosing.uuid !== owner.uuid &&
-			resolveCaseFormContext(doc.modules, choosing.uuid)?.inlineModuleUuid ===
-				owner.uuid
-		)
-			intersect(detailRouteFixtures(doc, owner, choosing, false));
-	}
-	if (isDeeplySettled(doc)) {
-		const held = conditionFixtures.get(doc) ?? new Map();
-		held.set(owner.uuid, common);
-		conditionFixtures.set(doc, held);
-	}
-	return common;
+	return conditionFixtures(doc, owner.uuid);
 }

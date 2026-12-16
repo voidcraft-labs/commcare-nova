@@ -6,6 +6,7 @@
 // none independently walks display slots.
 
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
+import { documentAnswer } from "./answers";
 import { caseTypesWithRelations } from "./appCaseRelations";
 import type {
 	BlueprintDoc,
@@ -62,7 +63,6 @@ import {
 } from "./prose";
 import { ownRecordValue } from "./records";
 import { SEARCH_RUNTIME_VALIDATION_MESSAGES } from "./searchRuntimeValidationMessages";
-import { settledCopyOf } from "./settled";
 import { translationFillSource } from "./translationFill";
 import type { Uuid } from "./uuid";
 
@@ -722,13 +722,10 @@ function addCasePropertyOptionUnits(
 	}
 }
 
-/** Deterministic source-order inventory of every localizable static string,
- * read from `doc` as it stands (`settled.ts::settledCopyOf`), so every
- * per-form answer the walk asks is derived once. */
+/** Deterministic source-order inventory of every localizable static string. */
 export function collectTranslationUnits(
-	given: BlueprintDoc,
+	doc: BlueprintDoc,
 ): readonly TranslationUnit[] {
-	const doc = settledCopyOf(given);
 	const out: TranslationUnit[] = [
 		unit({
 			id: makeTranslationUnitId("app", "name"),
@@ -1353,28 +1350,18 @@ export function translationUnitsById(
 	);
 }
 
-const snapshotTranslationUnitsByDoc = new WeakMap<
-	BlueprintDoc,
-	ReadonlyMap<TranslationUnitId, TranslationUnit>
->();
-
 /**
- * `translationUnitsById`, built once for each document value and shared by
- * every reader of it: the builder's hooks, the commit gate's validator, an
- * emission run and a Preview rebuild. It is derived from, and kept for, a
- * document nothing can write (`settled.ts::settledCopyOf`), so a draft or a
- * document with an open part is asked afresh each time.
+ * `translationUnitsById`, built once for each document and shared by every
+ * reader of it: the builder's hooks, the commit gate's validator, an
+ * emission run and a Preview rebuild. One answer per document
+ * (`answers.ts`), so a document with an open part is derived for each time.
  */
-export function snapshotTranslationUnits(
-	given: BlueprintDoc,
-): ReadonlyMap<TranslationUnitId, TranslationUnit> {
-	const doc = settledCopyOf(given);
-	const cached = snapshotTranslationUnitsByDoc.get(doc);
-	if (cached !== undefined) return cached;
-	const units = translationUnitsById(doc);
-	snapshotTranslationUnitsByDoc.set(doc, units);
-	return units;
-}
+export const snapshotTranslationUnits: (
+	doc: BlueprintDoc,
+) => ReadonlyMap<TranslationUnitId, TranslationUnit> = documentAnswer(
+	"translation units",
+	translationUnitsById,
+);
 
 /** The translation unit an expression's `jr:itext` read names: a question's
  * label, hint, help or validation message, or one of its written choices. */
@@ -1414,13 +1401,13 @@ export function translationUnitShowsAnswer(
 	);
 }
 
-const formUnitsByDoc = new WeakMap<
-	BlueprintDoc,
-	ReadonlyMap<
-		Uuid,
-		ReadonlyMap<TranslationUnitId, { readonly showsAnswer: boolean }>
-	>
->();
+/** Whether a form-owned unit shows an answer. */
+type FormUnits = ReadonlyMap<
+	TranslationUnitId,
+	{ readonly showsAnswer: boolean }
+>;
+
+const NO_FORM_UNITS: FormUnits = new Map();
 
 /**
  * The translation units each form's questions and choices own, with whether
@@ -1428,52 +1415,52 @@ const formUnitsByDoc = new WeakMap<
  * one document snapshot. A form whose questions own no unit is absent.
  */
 export function formTranslationUnits(
-	given: BlueprintDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
-): ReadonlyMap<TranslationUnitId, { readonly showsAnswer: boolean }> {
-	const doc = settledCopyOf(given);
-	let byForm = formUnitsByDoc.get(doc);
-	if (byForm === undefined) {
-		const built = new Map<
-			Uuid,
-			Map<TranslationUnitId, { readonly showsAnswer: boolean }>
-		>();
-		// The questions' units are walked here form by form, never through the whole inventory:
-		// expression inference reads these, and the inventory's case-list units read the case
-		// types inference derives (`caseProperty`).
-		const formUnits: TranslationUnit[] = [];
-		for (const moduleUuid of doc.moduleOrder) {
-			const module = doc.modules[moduleUuid];
-			if (module === undefined) continue;
-			for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
-				const form = doc.forms[formUuid];
-				if (form === undefined) continue;
-				fieldUnits(
-					doc,
-					{ module, formUuid, formName: form.name },
-					formUuid,
-					[],
-					formUnits,
-				);
-			}
-		}
-		for (const unitValue of formUnits) {
-			const owner = unitValue.owner;
-			if (owner.kind !== "field" && owner.kind !== "select-option") continue;
-			let units = built.get(owner.formUuid);
-			if (units === undefined) {
-				units = new Map();
-				built.set(owner.formUuid, units);
-			}
-			units.set(unitValue.id, {
-				showsAnswer: translationUnitShowsAnswer(doc, unitValue),
-			});
-		}
-		byForm = built;
-		formUnitsByDoc.set(doc, byForm);
-	}
-	return byForm.get(formUuid) ?? new Map();
+): FormUnits {
+	return unitsByForm(doc).get(formUuid) ?? NO_FORM_UNITS;
 }
+
+/** Every form's units, derived at once: one answer per document
+ * (`answers.ts`). */
+const unitsByForm = documentAnswer("form translation units", (doc) => {
+	const built = new Map<
+		Uuid,
+		Map<TranslationUnitId, { readonly showsAnswer: boolean }>
+	>();
+	// The questions' units are walked here form by form, never through the whole inventory:
+	// expression inference reads these, and the inventory's case-list units read the case
+	// types inference derives (`caseProperty`).
+	const formUnits: TranslationUnit[] = [];
+	for (const moduleUuid of doc.moduleOrder) {
+		const module = doc.modules[moduleUuid];
+		if (module === undefined) continue;
+		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
+			const form = doc.forms[formUuid];
+			if (form === undefined) continue;
+			fieldUnits(
+				doc,
+				{ module, formUuid, formName: form.name },
+				formUuid,
+				[],
+				formUnits,
+			);
+		}
+	}
+	for (const unitValue of formUnits) {
+		const owner = unitValue.owner;
+		if (owner.kind !== "field" && owner.kind !== "select-option") continue;
+		let units = built.get(owner.formUuid);
+		if (units === undefined) {
+			units = new Map();
+			built.set(owner.formUuid, units);
+		}
+		units.set(unitValue.id, {
+			showsAnswer: translationUnitShowsAnswer(doc, unitValue),
+		});
+	}
+	return built;
+});
 
 function sameValueKind(unit: TranslationUnit, value: LocalizedValue): boolean {
 	return unit.valueKind === "text"

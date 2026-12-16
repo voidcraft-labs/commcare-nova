@@ -23,6 +23,12 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 
+/** The options every Preview reader of menu datums asks
+ *  `formLinkProjection.ts::formLinkProjectionContext` with: the entries'
+ *  datums alone, no rendered values. One object for every reader, so each
+ *  asks for the one context the document keeps. */
+export const ENTRY_METADATA_ONLY = { entryMetadataOnly: true } as const;
+
 /** The modules whose screens a worker opens to reach `screen`, top first,
  *  `screen`'s own last. The first menu collects nothing: Core asks for a
  *  command there before any entry is chosen. */

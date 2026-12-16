@@ -326,9 +326,10 @@ export function* structuralValidationSteps(
 	lookupContext: LookupValidationContext,
 	options?: Omit<RunValidationOptions, "mediaAssets">,
 ): Generator<void, StructuralValidation, void> {
-	// Every rule asks the document's remembered answers, which only a settled
-	// document has: a document that can still be written is read as a settled
-	// copy, so the run costs the app's size and not its square.
+	// Every rule asks the document's answers (`lib/domain/answers.ts`), which
+	// are kept only for a document settled all the way down. A `BlueprintDoc`
+	// is one, and is then its own settled copy; a document open all the same
+	// is copied here once, so the run costs the app's size and not its square.
 	const doc = settledCopyOf(given);
 	const errors: ValidationError[] = [];
 	let walked = 0;

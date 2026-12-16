@@ -1,3 +1,4 @@
+import { documentAnswerBy } from "@/lib/domain/answers";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import type { FormChild } from "@/lib/domain/expression/context";
 import {
@@ -8,7 +9,6 @@ import {
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import type { FormNodeRef } from "@/lib/domain/expression/types";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
-import { documentValue, isDeeplySettled } from "@/lib/domain/settled";
 import type { Uuid } from "@/lib/domain/uuid";
 import { rethrowWorkStop } from "../workMeter";
 import { FormPath } from "../xform/formPath";
@@ -81,48 +81,44 @@ export function formBindCoordinate(
 	return { sourceNode: node };
 }
 
-/** Each settled document's projections, by form structure and options. A
- * projection's case effects are the whole form emitted once, so a caller that
- * asks for a form's projection once per expression would otherwise emit the
- * form once per expression. A document settled all the way down (frozen, no
- * draft, nothing open beneath it) cannot change, so its projection is
- * remembered by its identity; a document with any part still open to a write
- * (a reader's candidate of an open document freezes only its root) gets a
- * fresh one. */
-const settledProjections = new WeakMap<
-	BlueprintDoc,
-	WeakMap<FormStructure, Map<string, FormNodeProjection>>
->();
-
 /** The only projection of the finite form graph to physical XForm names, on
  * the surface the caller names. The migration may supply an old physical
  * projection to parsing, but ordinary editing and emission always use this
  * canonical one. The graph's coordinates are the same on both surfaces; only
- * the names of a count-placement query repeat's generated nodes differ. */
+ * the names of a count-placement query repeat's generated nodes differ.
+ *
+ * One per document, form structure and options
+ * (`answers.ts::documentAnswerBy`). A projection's case effects are the whole
+ * form emitted once, so a caller that asks for a form's projection once per
+ * expression would otherwise emit the form once per expression. The form
+ * structure is a key part by identity: a structure is the table's own answer
+ * for a document and form, and never changes. */
 export function formNodeProjection(
-	given: BlueprintDoc,
+	doc: BlueprintDoc,
 	form: FormStructure,
 	options: FormNodeProjectionOptions,
 ): FormNodeProjection {
-	const doc = documentValue(given);
-	if (!isDeeplySettled(doc)) return projectFormNodes(doc, form, options);
-	let byForm = settledProjections.get(doc);
-	if (byForm === undefined) {
-		byForm = new WeakMap();
-		settledProjections.set(doc, byForm);
-	}
-	let byOptions = byForm.get(form);
-	if (byOptions === undefined) {
-		byOptions = new Map();
-		byForm.set(form, byOptions);
-	}
-	const key = `${options.surface}:${options.tolerateInvalidCaseLayout === true}`;
-	const known = byOptions.get(key);
-	if (known !== undefined) return known;
-	const projection = projectFormNodes(doc, form, options);
-	byOptions.set(key, projection);
-	return projection;
+	return keptProjection(
+		doc,
+		form,
+		options.surface,
+		options.tolerateInvalidCaseLayout === true,
+	);
 }
+
+const keptProjection = documentAnswerBy(
+	"form node projection",
+	(form: FormStructure, surface: FormNodeSurface, tolerate: boolean) => [
+		form,
+		surface,
+		tolerate,
+	],
+	(doc, form, surface, tolerate) =>
+		projectFormNodes(doc, form, {
+			surface,
+			...(tolerate && { tolerateInvalidCaseLayout: true }),
+		}),
+);
 
 function projectFormNodes(
 	doc: BlueprintDoc,

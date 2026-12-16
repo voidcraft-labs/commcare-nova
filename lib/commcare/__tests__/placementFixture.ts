@@ -177,6 +177,11 @@ export function placementFixture(
 	});
 	const formUuid = testUuid("form-under-test");
 	const moduleUuid = built.moduleOrder[0];
+	/* The operations are built before the edit, not inside it: a caller's
+	 * operations may read a document of their own, and a document built
+	 * inside another edit's recipe is left open (Immer freezes only what the
+	 * outermost recipe returns). */
+	const caseOperations = options.operations?.(formType) ?? [];
 	const doc = editDoc(built, (doc) => {
 		if (options.severalCases) {
 			const mod = doc.modules[moduleUuid];
@@ -193,7 +198,7 @@ export function placementFixture(
 		doc.forms[formUuid] = {
 			...doc.forms[formUuid],
 			...(options.form ?? {}),
-			caseOperations: options.operations?.(formType) ?? [],
+			caseOperations,
 		};
 	});
 	return { doc, formUuid, moduleUuid };

@@ -21,8 +21,8 @@ import {
  * list, the datum list and each block's path are decided together and every
  * emitter reads the same answer.
  *
- * Made once per document object (documents are replaced, never changed in
- * place), wire identity and attachment target.
+ * Made once per document, form, menu kind, wire identity and whether the
+ * target writes capture links (`answers.ts::documentAnswerBy`).
  */
 
 import {
@@ -45,6 +45,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { chainLoadOfTarget } from "@/lib/domain/advancedEntryDatums";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import {
 	caseNameCalendarDayRead,
 	caseWriteCalendarDayRead,
@@ -375,42 +376,35 @@ export interface PlanFormCaseWireOptions {
 	readonly identity?: WireIdentity;
 }
 
-const plans = new WeakMap<
-	BlueprintDoc,
-	Map<string, Map<WireIdentity, Map<boolean, FormCaseWirePlan>>>
->();
-
-/** The wire plan of `formUuid`'s case changes. */
+/** The wire plan of `formUuid`'s case changes. A plan reads of its
+ *  attachment target only whether there is one, so that is its key. */
 export function planFormCaseWire(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	options: PlanFormCaseWireOptions = {},
 ): FormCaseWirePlan {
-	const captures =
-		options.captures === true || options.attachmentTarget != null;
-	let forms = plans.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		plans.set(doc, forms);
-	}
-	const identity = options.identity ?? DERIVED_WIRE_IDENTITY;
-	const formKey = `${formUuid}\u0000${options.moduleKind ?? ""}`;
-	let byIdentity = forms.get(formKey);
-	if (byIdentity === undefined) {
-		byIdentity = new Map();
-		forms.set(formKey, byIdentity);
-	}
-	let byCaptureSetting = byIdentity.get(identity);
-	if (byCaptureSetting === undefined) {
-		byCaptureSetting = new Map();
-		byIdentity.set(identity, byCaptureSetting);
-	}
-	const known = byCaptureSetting.get(captures);
-	if (known !== undefined) return known;
-	const plan = buildPlan(doc, formUuid, captures, options.moduleKind, identity);
-	byCaptureSetting.set(captures, plan);
-	return plan;
+	return keptPlan(
+		doc,
+		formUuid,
+		options.captures === true || options.attachmentTarget != null,
+		options.moduleKind,
+		options.identity ?? DERIVED_WIRE_IDENTITY,
+	);
 }
+
+/** The wire identity is a key part by identity: an export's identity is made
+ *  once for it and never changes, and the derived one is one object. What is
+ *  kept under an identity goes when the identity does. */
+const keptPlan = documentAnswerBy(
+	"case changes on the wire",
+	(
+		formUuid: Uuid,
+		captures: boolean,
+		moduleKind: "basic" | undefined,
+		identity: WireIdentity,
+	) => [formUuid, captures, moduleKind, identity],
+	buildPlan,
+);
 
 function buildPlan(
 	doc: BlueprintDoc,

@@ -7,8 +7,8 @@
 // what the builder says is what the export writes. This is one of the
 // allowlisted `lib/doc` consumers of `lib/commcare` in `biome.json`.
 //
-// Derived once per document object and form: documents are replaced, never
-// changed in place.
+// Each is an answer of the document per form (`lib/domain/answers.ts`),
+// derived once and kept frozen.
 
 import {
 	appendedRootCaseOperations,
@@ -27,6 +27,7 @@ import {
 	placementLine,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import { severalTypesOfBlockWrites } from "@/lib/domain/caseTypeFormula";
 import { textWritesHeldBesideNumber } from "@/lib/domain/expression/textHeldBesideNumber";
@@ -69,8 +70,6 @@ export interface FormCasePlacementView {
 	readonly ownClose?: CasePlacementEntry;
 }
 
-const views = new WeakMap<BlueprintDoc, Map<Uuid, FormCasePlacementView>>();
-
 function entryOf(planned: PlannedPlacement): CasePlacementEntry {
 	return {
 		placement: planned.placement,
@@ -87,21 +86,11 @@ function entryOf(planned: PlannedPlacement): CasePlacementEntry {
 }
 
 /** Where CommCare HQ keeps each case change of `formUuid`. */
-export function formCasePlacementView(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-): FormCasePlacementView {
-	let forms = views.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		views.set(doc, forms);
-	}
-	const known = forms.get(formUuid);
-	if (known !== undefined) return known;
-	const view = deriveView(doc, formUuid);
-	forms.set(formUuid, view);
-	return view;
-}
+export const formCasePlacementView = documentAnswerBy(
+	"case placement view",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid: Uuid): FormCasePlacementView => deriveView(doc, formUuid),
+);
 
 function deriveView(doc: BlueprintDoc, formUuid: Uuid): FormCasePlacementView {
 	const form = Object.hasOwn(doc.forms, formUuid)
@@ -140,11 +129,6 @@ export interface CaseChangeOrderNote {
 	readonly kind: "after-sync" | "same-order" | "another-type";
 	readonly text: string;
 }
-
-const orderNotes = new WeakMap<
-	BlueprintDoc,
-	Map<Uuid, ReadonlyMap<Uuid, CaseChangeOrderNote>>
->();
 
 function facetPhrase(facet: string): string {
 	if (facet === "case_name") return "the case name";
@@ -256,13 +240,17 @@ function textBesideNumberNote(
  * order the form submits them, Case Management's root blocks after the
  * authored content as HQ's build appends them.
  */
-export function caseChangeOrderNotes(
+export const caseChangeOrderNotes = documentAnswerBy(
+	"case change order notes",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid: Uuid): ReadonlyMap<Uuid, CaseChangeOrderNote> =>
+		deriveOrderNotes(doc, formUuid),
+);
+
+function deriveOrderNotes(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): ReadonlyMap<Uuid, CaseChangeOrderNote> {
-	let forDoc = orderNotes.get(doc);
-	const cached = forDoc?.get(formUuid);
-	if (cached !== undefined) return cached;
 	const notes = new Map<Uuid, CaseChangeOrderNote>();
 	const form = doc.forms[formUuid];
 	const operations = form === undefined ? [] : orderedCaseOperations(form);
@@ -323,10 +311,5 @@ export function caseChangeOrderNotes(
 		const text = textBesideNumberNote(doc, formUuid, uuid, properties);
 		if (text !== undefined) notes.set(uuid, { kind: "another-type", text });
 	}
-	if (forDoc === undefined) {
-		forDoc = new Map();
-		orderNotes.set(doc, forDoc);
-	}
-	forDoc.set(formUuid, notes);
 	return notes;
 }

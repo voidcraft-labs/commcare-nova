@@ -13,6 +13,7 @@ import {
 	type TranslationEntry,
 	type TranslationUnitId,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import {
 	editableLanguageEntries,
 	languageEntries,
@@ -32,18 +33,17 @@ import {
 	translationEntryFor,
 } from "../translations";
 
-/* The last document each sink's texts were written over, at the sink's
- * revision then. Every list and search settle projects the same bound
+/* The document each sink's texts were written over, per document, sink and
+ * the sink's revision. Every list and search settle projects the same bound
  * document with the same texts, so they share one written document, and with
  * it one translation inventory, instead of writing it again for each list. */
-const lastWritten = new WeakMap<
-	TranslationSink,
-	{
-		readonly doc: BlueprintDoc;
-		readonly revision: number;
-		readonly written: BlueprintDoc;
-	}
->();
+const writtenOver = documentAnswerBy(
+	"document with a reading's texts written",
+	// The sink is the reading's own, whose every change counts a revision, so
+	// the sink with its revision names the texts it holds.
+	(sink: TranslationSink, revision: number) => [sink, revision],
+	(doc, sink: TranslationSink, _revision: number) => writtenTexts(doc, sink),
+);
 
 /** `doc` with every unit the sink holds written as a translation entry, in each language other
  *  than the source that holds one, against the unit's current source. */
@@ -51,12 +51,7 @@ export function withReadTexts(
 	doc: BlueprintDoc,
 	sink: TranslationSink,
 ): BlueprintDoc {
-	const revision = sink.revision();
-	const last = lastWritten.get(sink);
-	if (last?.doc === doc && last.revision === revision) return last.written;
-	const written = writtenTexts(doc, sink);
-	lastWritten.set(sink, { doc, revision, written });
-	return written;
+	return writtenOver(doc, sink, sink.revision());
 }
 
 function writtenTexts(doc: BlueprintDoc, sink: TranslationSink): BlueprintDoc {

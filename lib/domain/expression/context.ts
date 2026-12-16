@@ -5,6 +5,7 @@ import {
 	menuEntriesAreAdvanced,
 } from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
+import { answerOver, documentAnswer, documentAnswerBy } from "../answers";
 import {
 	basicCaseSlots,
 	basicCreatedNameCalendarDay,
@@ -105,7 +106,6 @@ import {
 	FORM_REFERENCE_SLOTS,
 	type FormReferenceSlot,
 } from "../referenceSlots";
-import { isDeeplySettled, settledCopyOf } from "../settled";
 import {
 	CASE_DEVICE_NAME_PROPERTY,
 	CASE_OPENED_DAY_PROPERTY,
@@ -627,26 +627,16 @@ export type UntypedExpressionFacts = Omit<
 	"caseTypes" | "hiddenTypes" | "hiddenHeld" | "clockLost" | "writerOpinions"
 >;
 
-const untypedFacts = new WeakMap<BlueprintDoc, UntypedExpressionFacts>();
-const documentFacts = new WeakMap<BlueprintDoc, ExpressionFacts>();
-const formFacts = new WeakMap<BlueprintDoc, Map<Uuid, FormExpressionFacts>>();
-/** Form facts built over provisional facts (inference's passes), keyed by
- * the facts object so the document's own form facts are never replaced. */
-const provisionalFormFacts = new WeakMap<
-	ExpressionFacts,
-	Map<Uuid, FormExpressionFacts>
->();
-const countReferences = new WeakMap<
-	BlueprintDoc,
-	Map<Uuid, ReadonlySet<Uuid>>
->();
+/** The facts no inference decides, kept for the document
+ * (`answers.ts::documentAnswer`). */
+export const untypedExpressionFacts = documentAnswer(
+	"untyped expression facts",
+	deriveUntypedExpressionFacts,
+);
 
-export function untypedExpressionFacts(
-	given: BlueprintDoc,
+function deriveUntypedExpressionFacts(
+	doc: BlueprintDoc,
 ): UntypedExpressionFacts {
-	const doc = settledCopyOf(given);
-	const cached = untypedFacts.get(doc);
-	if (cached !== undefined) return cached;
 	const options = new Map<Uuid, readonly SelectOption[]>();
 	for (const field of Object.values(doc.fields))
 		if ("optionsSource" in field && field.optionsSource.kind === "inline")
@@ -715,7 +705,6 @@ export function untypedExpressionFacts(
 			}),
 		),
 	};
-	untypedFacts.set(doc, result);
 	return result;
 }
 
@@ -742,22 +731,22 @@ export function searchResultTypesFor(ctx: ExpressionContext, supplier?: Uuid) {
 	);
 }
 
-export function expressionFacts(given: BlueprintDoc): ExpressionFacts {
-	const doc = settledCopyOf(given);
-	const cached = documentFacts.get(doc);
-	if (cached !== undefined) return cached;
-	const inference = inferExpressionTypes(doc);
-	const result: ExpressionFacts = {
-		...untypedExpressionFacts(doc),
-		caseTypes: inference.caseTypes,
-		writerOpinions: inference.writerOpinions,
-		hiddenTypes: inference.hiddenTypes,
-		hiddenHeld: inference.hiddenHeld,
-		clockLost: inference.clockLost,
-	};
-	documentFacts.set(doc, result);
-	return result;
-}
+/** Every fact an expression of the document is typed over, kept for the
+ * document (`answers.ts::documentAnswer`). */
+export const expressionFacts = documentAnswer(
+	"expression facts",
+	(doc: BlueprintDoc): ExpressionFacts => {
+		const inference = inferExpressionTypes(doc);
+		return {
+			...untypedExpressionFacts(doc),
+			caseTypes: inference.caseTypes,
+			writerOpinions: inference.writerOpinions,
+			hiddenTypes: inference.hiddenTypes,
+			hiddenHeld: inference.hiddenHeld,
+			clockLost: inference.clockLost,
+		};
+	},
+);
 
 /** Standard properties are the same typed catalog facts for authored slots and SQL. */
 export function withStandardCaseProperties(
@@ -842,78 +831,65 @@ function visibleHeld(type: CasePropertyDataType | undefined): ScalarHeld {
 			: "string";
 }
 /** Each field's enclosing repeats, outermost first: structure alone, so
- * kept per structure while inference's passes rebuild the typed facts. */
-const structureRepeats = new WeakMap<
-	FormStructure,
-	ReadonlyMap<Uuid, readonly Uuid[]>
->();
-function repeatsOf(
-	structure: FormStructure,
-): ReadonlyMap<Uuid, readonly Uuid[]> {
-	const cached = structureRepeats.get(structure);
-	if (cached !== undefined) return cached;
-	const result = new Map<Uuid, readonly Uuid[]>();
-	for (const [uuid, field] of structure.fields) {
-		const repeats: Uuid[] = [];
-		const seen = new Set<Uuid>();
-		let parent = field.parent;
-		while (!seen.has(parent)) {
-			seen.add(parent);
-			const ancestor = structure.fields.get(parent);
-			if (ancestor === undefined) break;
-			if (ancestor.kind === "repeat") repeats.unshift(parent);
-			parent = ancestor.parent;
+ * kept for a structure the table gave out (`answers.ts::answerOver`) while
+ * inference's passes rebuild the typed facts. */
+const repeatsOf = answerOver(
+	"enclosing repeats",
+	(structure: FormStructure): ReadonlyMap<Uuid, readonly Uuid[]> => {
+		const result = new Map<Uuid, readonly Uuid[]>();
+		for (const [uuid, field] of structure.fields) {
+			const repeats: Uuid[] = [];
+			const seen = new Set<Uuid>();
+			let parent = field.parent;
+			while (!seen.has(parent)) {
+				seen.add(parent);
+				const ancestor = structure.fields.get(parent);
+				if (ancestor === undefined) break;
+				if (ancestor.kind === "repeat") repeats.unshift(parent);
+				parent = ancestor.parent;
+			}
+			result.set(uuid, repeats);
 		}
-		result.set(uuid, repeats);
-	}
-	structureRepeats.set(structure, result);
-	return result;
-}
-/** The case types a form reads, per catalog: one catalog serves many
- * passes of inference and every form of a module. */
-const readableByCatalog = new WeakMap<
-	readonly CaseType[],
-	WeakMap<BlueprintDoc, Map<string, ReadonlyMap<string, ReadonlySet<string>>>>
->();
-function readableCaseTypesOf(
-	doc: BlueprintDoc,
-	caseTypes: readonly CaseType[],
-	moduleCaseType: string | undefined,
-	formType: FormStructure["type"],
-): ReadonlyMap<string, ReadonlySet<string>> {
-	let byDoc = readableByCatalog.get(caseTypes);
-	if (byDoc === undefined) {
-		byDoc = new WeakMap();
-		readableByCatalog.set(caseTypes, byDoc);
-	}
-	let byKey = byDoc.get(doc);
-	if (byKey === undefined) {
-		byKey = new Map();
-		// Only a document nothing can write keeps an answer.
-		if (isDeeplySettled(doc)) byDoc.set(doc, byKey);
-	}
-	const key = JSON.stringify([moduleCaseType ?? null, formType]);
-	const cached = byKey.get(key);
-	if (cached !== undefined) return cached;
-	const result = caseRefAcceptMap(
-		toReachableIndex(reachableCaseTypes(moduleCaseType, [...caseTypes]), doc),
-		formType,
-	);
-	byKey.set(key, result);
-	return result;
-}
+		return result;
+	},
+	{ heldWhileDeriving: true },
+);
+/** The case types a form reads, kept for the document, the catalog, the
+ * module's case type and the form's type (`answers.ts::documentAnswerBy`):
+ * one catalog serves many passes of inference and every form of a module.
+ * The catalog is an identity its maker (the document's facts, or one pass of
+ * inference) never writes after making it. */
+const readableCaseTypesOf = documentAnswerBy(
+	"readable case types",
+	(
+		caseTypes: readonly CaseType[],
+		moduleCaseType: string | undefined,
+		formType: FormStructure["type"],
+	) => [caseTypes, moduleCaseType, formType],
+	(
+		doc: BlueprintDoc,
+		caseTypes: readonly CaseType[],
+		moduleCaseType: string | undefined,
+		formType: FormStructure["type"],
+	): ReadonlyMap<string, ReadonlySet<string>> =>
+		caseRefAcceptMap(
+			toReachableIndex(reachableCaseTypes(moduleCaseType, [...caseTypes]), doc),
+			formType,
+		),
+);
 /** Before first publish, use the same action eligibility as the planner. */
 function managedCaseAction(
 	doc: BlueprintDoc,
-	form: FormStructure,
+	formUuid: Uuid,
+	moduleUuid: Uuid,
 	operation: CaseOperation,
 ): boolean {
 	if (needsCaseBlock(operation)) return false;
-	const id = form.formUuid;
+	const id = formUuid;
 	const facts = caseSlotFacts(doc, id);
 	if (facts.positionedOperations.has(operation.uuid)) return false;
 	if (operation.placement) return operation.placement.kind !== "save-to-case";
-	if (menuEntriesAreAdvanced(doc, form.moduleUuid)) {
+	if (menuEntriesAreAdvanced(doc, moduleUuid)) {
 		return (
 			advancedUpdateSources(doc, id, operation.uuid) !== undefined ||
 			advancedEntryActions(doc, id).opens.some(
@@ -976,7 +952,7 @@ function caseCalculationSlot(
 			(facet.role === "property" &&
 				!via.length &&
 				facet.name === "case_name")) &&
-		managedCaseAction(doc, form, source)
+		managedCaseAction(doc, form.formUuid, form.moduleUuid, source)
 	) {
 		const slots = caseSlotFacts(doc, uuid);
 		const answer =
@@ -1022,7 +998,10 @@ function caseCalculationSlot(
 		) {
 			if (shared && caseWriteValueField(source.name) === undefined)
 				return { slot: { ...base, slot: "case_operation_name" } };
-			if (source.rename && managedCaseAction(doc, form, source)) {
+			if (
+				source.rename &&
+				managedCaseAction(doc, form.formUuid, form.moduleUuid, source)
+			) {
 				const answer = caseWriteValueField(source.rename);
 				if (!answer || answer.link || hasTrimmedSibling(answer.field)) return;
 				const field = doc.fields[answer.field];
@@ -1053,7 +1032,8 @@ function caseCalculationSlot(
 			if (
 				placement?.nativeOwnerUpdate?.raw ||
 				shared ||
-				(source.owner && managedCaseAction(doc, form, source))
+				(source.owner &&
+					managedCaseAction(doc, form.formUuid, form.moduleUuid, source))
 			)
 				return { slot: { ...base, slot: "case_operation_owner" } };
 		}
@@ -1073,7 +1053,12 @@ function caseCalculationSlot(
 		slot: "case_operation_write_value",
 		member: { operationUuid: operation, ...caseWriteKeyOf(write) },
 	};
-	const managed = managedCaseAction(doc, form, source);
+	const managed = managedCaseAction(
+		doc,
+		form.formUuid,
+		form.moduleUuid,
+		source,
+	);
 	const day = caseWriteCalendarDayRead(doc, write.value);
 	if (day && managed) return { slot, answer: day };
 	const answer = caseWriteValueField(write.value);
@@ -1206,31 +1191,10 @@ function buildFormFacts(
 			}),
 		}));
 	});
-	let selections: ReadonlyMap<Uuid, string> | undefined;
-	// A worker update can read a name or fixed column from the answer
-	// itself. Another action can supply a trimmed sibling for both.
-	let trimmed: ReadonlySet<Uuid> | undefined;
-	function hasTrimmedSibling(field: Uuid): boolean {
-		if (!trimmed) {
-			const uuid = structure.formUuid;
-			const operations = new Map(
-				caseSlotFacts(doc, uuid).operations.map((op) => [op.uuid, op]),
-			);
-			trimmed = caseScalarTextSiblings(doc, uuid, {
-				placedBasic(id) {
-					const op = operations.get(id);
-					return !!op && managedCaseAction(doc, structure, op);
-				},
-			});
-		}
-		return trimmed.has(field);
-	}
-	// A producer always uses its own slot. Reuse its context so a cycle
-	// reaches inference's in-progress entry, even through another selection.
-	const producers = new WeakMap<
-		LookupTypeIndex,
-		Map<string, ExpressionContext>
-	>();
+	const hasTrimmedSibling = (field: Uuid): boolean =>
+		trimmedCaseTextSiblings(doc, structure.formUuid, structure.moduleUuid).has(
+			field,
+		);
 	const result: FormExpressionFacts = {
 		...structure,
 		fields,
@@ -1265,6 +1229,11 @@ function buildFormFacts(
 			if (!slot) return;
 			const value = answer ?? structure.expressionAt(slot);
 			if (!isExpression(value)) return;
+			let producers = producerContexts.get(result);
+			if (!producers) {
+				producers = new WeakMap();
+				producerContexts.set(result, producers);
+			}
 			let contexts = producers.get(lookupTables);
 			if (!contexts) {
 				contexts = new Map();
@@ -1285,15 +1254,8 @@ function buildFormFacts(
 			}
 			return { value, context, formatsInstant, castsDateToText };
 		},
-		selectionCaseType(selection) {
-			selections ??= new Map(
-				formCaseSelections(doc, structure.formUuid).map((row) => [
-					row.uuid,
-					row.caseType,
-				]),
-			);
-			return selections.get(selection);
-		},
+		selectionCaseType: (selection) =>
+			selectionCaseTypes(doc, structure.formUuid).get(selection),
 		searchResultsName: module?.searchResultsName,
 		searchSuppliers: supplied.map((uuid) => ({
 			module: uuid,
@@ -1331,91 +1293,127 @@ function buildFormFacts(
 	};
 	return result;
 }
-export function formExpressionFacts(
-	given: BlueprintDoc,
-	formUuid: Uuid,
-): FormExpressionFacts | undefined {
-	const doc = settledCopyOf(given);
-	const cached = formFacts.get(doc)?.get(formUuid);
-	if (cached !== undefined) return cached;
-	const structure = formStructure(doc, formUuid);
-	if (structure === undefined) return undefined;
-	const result = buildFormFacts(doc, structure, expressionFacts(doc));
-	let byForm = formFacts.get(doc);
-	if (byForm === undefined) {
-		byForm = new Map();
-		formFacts.set(doc, byForm);
-	}
-	byForm.set(formUuid, result);
-	return result;
-}
-function provisionalFormExpressionFacts(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	facts: ExpressionFacts,
-): FormExpressionFacts | undefined {
-	const cached = provisionalFormFacts.get(facts)?.get(formUuid);
-	if (cached !== undefined) return cached;
-	const structure = formStructure(doc, formUuid);
-	if (structure === undefined) return undefined;
-	const result = buildFormFacts(doc, structure, facts);
-	let byForm = provisionalFormFacts.get(facts);
-	if (byForm === undefined) {
-		byForm = new Map();
-		provisionalFormFacts.set(facts, byForm);
-	}
-	byForm.set(formUuid, result);
-	return result;
-}
+/**
+ * The case text siblings a form's case writes hold trimmed: a worker update
+ * can read a name or fixed column from the answer itself, and another action
+ * can supply a trimmed sibling for both. Kept for the document, the form and
+ * its menu (`answers.ts::documentAnswerBy`).
+ */
+const trimmedCaseTextSiblings = documentAnswerBy(
+	"trimmed case text siblings",
+	(formUuid: Uuid, moduleUuid: Uuid) => [formUuid, moduleUuid],
+	(doc: BlueprintDoc, formUuid: Uuid, moduleUuid: Uuid): ReadonlySet<Uuid> => {
+		const operations = new Map(
+			caseSlotFacts(doc, formUuid).operations.map((op) => [op.uuid, op]),
+		);
+		return caseScalarTextSiblings(doc, formUuid, {
+			placedBasic(id) {
+				const op = operations.get(id);
+				return !!op && managedCaseAction(doc, formUuid, moduleUuid, op);
+			},
+		});
+	},
+);
+
+/** The case type of each case a form selects, by selection, kept for the
+ * document and the form (`answers.ts::documentAnswerBy`). */
+const selectionCaseTypes = documentAnswerBy(
+	"form selection case types",
+	(formUuid: Uuid) => formUuid,
+	(doc: BlueprintDoc, formUuid: Uuid): ReadonlyMap<Uuid, string> =>
+		new Map(
+			formCaseSelections(doc, formUuid).map((row) => [row.uuid, row.caseType]),
+		),
+);
+
+/**
+ * The context each calculated slot of a form's facts is typed in, by the
+ * form facts and the lookup index the asker types against. A producer always
+ * uses its own slot, and its context keeps one identity, so a cycle reaches
+ * the type checker's in-progress answer (`typeChecker.ts::infer`), even
+ * through another selection. This is no answer of the table: a context holds
+ * the asker's own lookup index, which an answer would freeze under its owner,
+ * so it is kept here, by the identities it is made for, and goes with them.
+ */
+const producerContexts = new WeakMap<
+	FormExpressionFacts,
+	WeakMap<LookupTypeIndex, Map<string, ExpressionContext>>
+>();
+
+/** A saved form's typed facts, kept for the document and the form
+ * (`answers.ts::documentAnswerBy`). */
+export const formExpressionFacts = documentAnswerBy(
+	"form expression facts",
+	(formUuid: Uuid) => formUuid,
+	(doc: BlueprintDoc, formUuid: Uuid): FormExpressionFacts | undefined => {
+		const structure = formStructure(doc, formUuid);
+		if (structure === undefined) return undefined;
+		return buildFormFacts(doc, structure, expressionFacts(doc));
+	},
+);
+
+/** A saved form's facts over provisional facts (inference's passes), kept
+ * for the document, the form and the facts (`answers.ts::documentAnswerBy`),
+ * so the document's own form facts are never replaced. The facts are an
+ * identity one inference pass makes and never writes after. */
+const provisionalFormExpressionFacts = documentAnswerBy(
+	"provisional form expression facts",
+	(formUuid: Uuid, facts: ExpressionFacts) => [formUuid, facts],
+	(
+		doc: BlueprintDoc,
+		formUuid: Uuid,
+		facts: ExpressionFacts,
+	): FormExpressionFacts | undefined => {
+		const structure = formStructure(doc, formUuid);
+		if (structure === undefined) return undefined;
+		return buildFormFacts(doc, structure, facts);
+	},
+);
 
 /** Only the final immutable document is scanned. A pending parser never needs
- * count carrier materialization to bind its potential coordinate. */
-export function referencedCountResults(
-	given: BlueprintDoc,
-	formUuid: Uuid,
-): ReadonlySet<Uuid> {
-	const doc = settledCopyOf(given);
-	const cached = countReferences.get(doc)?.get(formUuid);
-	if (cached !== undefined) return cached;
-	const result = new Set<Uuid>();
-	const visit = (
-		node: import("./types").Expression | import("./types").Term,
-	): void => {
-		if (
-			node.kind === "form-node" &&
-			node.node.kind === "repeat" &&
-			node.node.role === "count-result"
-		)
-			result.add(node.node.repeat);
-		if ("filters" in node)
-			for (const filter of node.filters ?? [])
-				if (
-					filter.step.kind === "repeat" &&
-					filter.step.role === "count-result"
-				)
-					result.add(filter.step.repeat);
-		for (const child of expressionChildren(node))
-			if (child.kind !== "relation") visit(child.value);
-	};
-	const structure = formStructure(doc, formUuid);
-	if (structure !== undefined) {
-		for (const value of expressionSlotValues(doc, {
-			entity: "form",
-			uuid: formUuid,
-		}))
-			visit(value.expression);
-		for (const uuid of structure.fields.keys())
-			for (const value of expressionSlotValues(doc, { entity: "field", uuid }))
+ * count carrier materialization to bind its potential coordinate. Kept for
+ * the document and the form (`answers.ts::documentAnswerBy`). */
+export const referencedCountResults = documentAnswerBy(
+	"referenced count results",
+	(formUuid: Uuid) => formUuid,
+	(doc: BlueprintDoc, formUuid: Uuid): ReadonlySet<Uuid> => {
+		const result = new Set<Uuid>();
+		const visit = (
+			node: import("./types").Expression | import("./types").Term,
+		): void => {
+			if (
+				node.kind === "form-node" &&
+				node.node.kind === "repeat" &&
+				node.node.role === "count-result"
+			)
+				result.add(node.node.repeat);
+			if ("filters" in node)
+				for (const filter of node.filters ?? [])
+					if (
+						filter.step.kind === "repeat" &&
+						filter.step.role === "count-result"
+					)
+						result.add(filter.step.repeat);
+			for (const child of expressionChildren(node))
+				if (child.kind !== "relation") visit(child.value);
+		};
+		const structure = formStructure(doc, formUuid);
+		if (structure !== undefined) {
+			for (const value of expressionSlotValues(doc, {
+				entity: "form",
+				uuid: formUuid,
+			}))
 				visit(value.expression);
-	}
-	let byForm = countReferences.get(doc);
-	if (byForm === undefined) {
-		byForm = new Map();
-		countReferences.set(doc, byForm);
-	}
-	byForm.set(formUuid, result);
-	return result;
-}
+			for (const uuid of structure.fields.keys())
+				for (const value of expressionSlotValues(doc, {
+					entity: "field",
+					uuid,
+				}))
+					visit(value.expression);
+		}
+		return result;
+	},
+);
 
 function ownerForm(doc: BlueprintDoc, slot: SlotContextRef): Uuid | undefined {
 	if (slot.entity === "form")
@@ -1453,7 +1451,7 @@ export function inferenceFieldContext(doc: BlueprintDoc) {
 }
 
 function resolveSlotContext(
-	given: BlueprintDoc,
+	doc: BlueprintDoc,
 	slot: SlotContextRef,
 	lookupTables: LookupTypeIndex,
 	options: {
@@ -1463,7 +1461,6 @@ function resolveSlotContext(
 	},
 	producerForm?: FormExpressionFacts,
 ): ExpressionContext | undefined {
-	const doc = settledCopyOf(given);
 	const facts = options.facts ?? expressionFacts(doc);
 	const formUuid = options.form?.formUuid ?? ownerForm(doc, slot);
 	// The emitter passes the saved structure to every printed slot. A

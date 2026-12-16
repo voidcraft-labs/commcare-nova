@@ -2192,7 +2192,14 @@ never restarts an unchanged request. A menu source carries the settled document 
 made from (`doc`), and a reader that asks a whole-app question (the selection
 path of `previewMenuCaseContext`) asks it of that document, never of the menu
 source itself: `menuProjection.ts::previewMenuSourceOf` makes the one menu
-source of a document, and no caller spreads a document into one. At action dispatch, `toRscSerializableDoc` makes the plain-object copy
+source of a document (an answer of the table, `lib/domain/answers.ts`), and no
+caller spreads a document into one. Every other answer Preview derives from a
+document (presentation fields and trees, a case list's datum need, search
+declarations, the search results document, the document digest) is an answer
+of the same table, and Preview's sites that read the form link projection
+context ask for the document's one context
+(`formLinkProjection.ts::formLinkProjectionContext`) instead of keeping their
+own. At action dispatch, `toRscSerializableDoc` makes the plain-object copy
 React Flight accepts, including records the store holds with a null prototype.
 Raw identity reads need no candidate.
 

@@ -110,6 +110,7 @@ import {
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression, MatchMode } from "@/lib/domain/expression/types";
@@ -270,10 +271,42 @@ const CLEAN_CASE_WORKSPACE_BOUNDARY: CaseWorkspaceBoundaryVerdicts = {
 	brokenColumnUuids: [],
 };
 
-const CASE_WORKSPACE_VERDICT_CACHE = new WeakMap<
-	BlueprintDoc,
-	Map<LookupValidationContext, Map<Uuid, CaseWorkspaceBoundaryVerdicts>>
->();
+/**
+ * Every lookup reference finding of the document against one Project
+ * definition snapshot, an answer of the document per snapshot
+ * (`lib/domain/answers.ts`), so each case workspace filters the one
+ * extraction rather than running its own. The snapshot is keyed by identity:
+ * a context is a snapshot that never changes, and a new snapshot is a new
+ * context.
+ */
+const lookupReferenceFindings = documentAnswerBy(
+	"lookup reference findings",
+	(lookupContext: LookupValidationContext) => lookupContext,
+	(doc, lookupContext: LookupValidationContext) =>
+		validateLookupReferences(
+			doc,
+			lookupContext,
+			PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
+		),
+);
+
+/**
+ * The case workspace verdicts of one module, an answer of the document per
+ * lookup snapshot and module. The snapshot is keyed by identity, as above.
+ */
+const caseWorkspaceVerdictAnswer = documentAnswerBy(
+	"case workspace boundary verdicts",
+	(lookupContext: LookupValidationContext, moduleUuid: Uuid) => [
+		lookupContext,
+		moduleUuid,
+	],
+	(
+		doc,
+		lookupContext: LookupValidationContext,
+		moduleUuid: Uuid,
+	): CaseWorkspaceBoundaryVerdicts =>
+		deriveCaseWorkspaceBoundaryVerdicts(doc, moduleUuid, lookupContext),
+);
 
 /** Run the same module-rule inventory as the commit/export boundary and retain
  * only findings owned by a case-workspace AST slot.
@@ -281,24 +314,28 @@ const CASE_WORKSPACE_VERDICT_CACHE = new WeakMap<
  * The client workspace supplies its current rows-free Project definition
  * snapshot, matching the definition context used by its expression editors.
  *
- * Memoized per (doc reference, lookup-context identity, module uuid) — the
- * `validationContextFor` discipline. The inventory includes expensive rules
- * (CSQL representability) and the workspace hook re-runs its selector on every
- * doc-store notification; every committed batch produces a fresh doc
- * reference, while a changed lookup snapshot has a fresh context identity. */
+ * An answer of the document per lookup snapshot and module
+ * (`lib/domain/answers.ts`). The inventory includes expensive rules (CSQL
+ * representability) and the workspace hook re-runs its selector on every
+ * doc-store notification; every committed batch produces a new document,
+ * while a changed lookup snapshot has a fresh context identity. */
 export function caseWorkspaceBoundaryVerdicts(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	lookupContext: LookupValidationContext,
+): CaseWorkspaceBoundaryVerdicts {
+	if (doc.modules[moduleUuid] === undefined)
+		return CLEAN_CASE_WORKSPACE_BOUNDARY;
+	return caseWorkspaceVerdictAnswer(doc, lookupContext, moduleUuid);
+}
+
+function deriveCaseWorkspaceBoundaryVerdicts(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	lookupContext: LookupValidationContext,
 ): CaseWorkspaceBoundaryVerdicts {
 	const mod = doc.modules[moduleUuid];
 	if (mod === undefined) return CLEAN_CASE_WORKSPACE_BOUNDARY;
-
-	const cachedPerContext = CASE_WORKSPACE_VERDICT_CACHE.get(doc);
-	const cachedPerModule = cachedPerContext?.get(lookupContext);
-	const cached = cachedPerModule?.get(moduleUuid);
-	if (cached !== undefined) return cached;
-
 	let filterBroken = false;
 	let searchInputsBroken = false;
 	let searchButtonConditionBroken = false;
@@ -310,11 +347,9 @@ export function caseWorkspaceBoundaryVerdicts(
 		rule(mod, moduleUuid, doc, lookupTables),
 	);
 	findings.push(
-		...validateLookupReferences(
-			doc,
-			lookupContext,
-			PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
-		).filter((finding) => finding.location.moduleUuid === moduleUuid),
+		...lookupReferenceFindings(doc, lookupContext).filter(
+			(finding) => finding.location.moduleUuid === moduleUuid,
+		),
 	);
 
 	for (const finding of findings) {
@@ -366,29 +401,13 @@ export function caseWorkspaceBoundaryVerdicts(
 		if (parsedColumnUuid.success) brokenColumnUuids.add(parsedColumnUuid.data);
 	}
 
-	const verdicts: CaseWorkspaceBoundaryVerdicts = {
+	return {
 		filterBroken,
 		searchInputsBroken,
 		searchButtonConditionBroken,
 		excludedOwnerIdsBroken,
 		brokenColumnUuids: [...brokenColumnUuids],
 	};
-	const perContext =
-		cachedPerContext ??
-		new Map<
-			LookupValidationContext,
-			Map<Uuid, CaseWorkspaceBoundaryVerdicts>
-		>();
-	if (cachedPerContext === undefined) {
-		CASE_WORKSPACE_VERDICT_CACHE.set(doc, perContext);
-	}
-	const perModule =
-		cachedPerModule ?? new Map<Uuid, CaseWorkspaceBoundaryVerdicts>();
-	if (cachedPerModule === undefined) {
-		perContext.set(lookupContext, perModule);
-	}
-	perModule.set(moduleUuid, verdicts);
-	return verdicts;
 }
 
 /**

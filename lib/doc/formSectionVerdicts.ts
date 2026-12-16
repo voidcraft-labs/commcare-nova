@@ -24,6 +24,7 @@ import {
 	isContainer,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import {
 	type LookupTypeIndex,
 	slotContext,
@@ -274,11 +275,6 @@ function sectionPlacementVerdict(
 		: refuse("user-repeat-in-field-list");
 }
 
-const expressionPlacements = new WeakMap<
-	BlueprintDoc,
-	Map<Uuid, Map<Uuid, FieldPlacementVerdict>>
->();
-
 function expressionOwner(
 	doc: BlueprintDoc,
 	uuid: string,
@@ -399,8 +395,25 @@ function expressionPlacementVerdict(
 			: toParentUuid;
 	// Other move admission owns cross-form and malformed destinations.
 	if (home === undefined || destination !== home) return OK;
-	const cached = expressionPlacements.get(doc)?.get(uuid)?.get(toParentUuid);
-	if (cached !== undefined) return cached;
+	return sameFormMoveVerdict(doc, uuid, toParentUuid);
+}
+
+/** The verdict of moving `uuid` under `toParentUuid` in the same form, an
+ *  answer of the document per moved field and destination
+ *  (`lib/domain/answers.ts`): a dialog asks it once per destination it
+ *  offers. */
+const sameFormMoveVerdict = documentAnswerBy(
+	"expression placement verdict",
+	(uuid: Uuid, toParentUuid: Uuid) => [uuid, toParentUuid],
+	(doc, uuid: Uuid, toParentUuid: Uuid): FieldPlacementVerdict =>
+		deriveSameFormMoveVerdict(doc, uuid, toParentUuid),
+);
+
+function deriveSameFormMoveVerdict(
+	doc: BlueprintDoc,
+	uuid: Uuid,
+	toParentUuid: Uuid,
+): FieldPlacementVerdict {
 	const subtree = new Set<Uuid>();
 	const pending = [uuid];
 	while (pending.length > 0) {
@@ -450,19 +463,7 @@ function expressionPlacementVerdict(
 	// identical on both sides, and a lookup's own `where` goes unread here;
 	// the commit gate reads it with the real tables.
 	const lookup: LookupTypeIndex = new Map();
-	const verdict = firstRefusal(doc, candidate, uuid, carriers, lookup);
-	let byField = expressionPlacements.get(doc);
-	if (byField === undefined) {
-		byField = new Map();
-		expressionPlacements.set(doc, byField);
-	}
-	let byDestination = byField.get(uuid);
-	if (byDestination === undefined) {
-		byDestination = new Map();
-		byField.set(uuid, byDestination);
-	}
-	byDestination.set(toParentUuid, verdict);
-	return verdict;
+	return firstRefusal(doc, candidate, uuid, carriers, lookup);
 }
 
 /** A prose read's whole identity: its slot and every index of its place

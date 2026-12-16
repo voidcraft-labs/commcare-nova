@@ -146,6 +146,7 @@ import { hqMenuBadges, projectMenuBadge } from "./menuBadge";
 import { emittedModuleKind } from "./moduleKind";
 import { placedMediaRef, withPlacedMediaFiles } from "./multimedia/placedFiles";
 import {
+	type LookupSessionBuild,
 	lookupSessionColumnModules,
 	provideLookupSessionBuild,
 	withLookupSessionColumn,
@@ -390,10 +391,11 @@ export function* expandDocSteps(
 	given: BlueprintDoc,
 	opts: ExpandOptions = {},
 ): Generator<void, HqApplication, void> {
-	// Settled, so the app-wide answers every menu and form of the emission
-	// asks for (the case types its forms read, each form's links) are derived
-	// once: a document still open at its root, as a reading's is under a
-	// declaration, would derive them again per menu (`settled.ts`).
+	// One emission reads one settled document. A `BlueprintDoc` is its own
+	// settled copy; a document open all the same is copied here once, so
+	// every form of the emission shares one plan of generated nodes, which
+	// only a settled document has (`xform/generatedNodes.ts`), and the
+	// app-wide answers its menus and forms ask for are derived once.
 	const authoredDoc = settledCopyOf(given);
 	// The wire's module sequence: authored modules with their menu forms,
 	// then one hidden module per no-matches registration form
@@ -1382,12 +1384,19 @@ export function expandAppShell(
 	return shell as HqAppShell;
 }
 
-// Nova's build of a document, which the hidden column that loads a lookup's
-// session is decided by (`suite/case-list/lookupSessionColumn.ts`), the
-// local suite's compiler asking it too; `lookupSessionBuild.ts` is the same
-// build for callers outside the emitters.
-provideLookupSessionBuild((doc, options) => {
+/**
+ * Nova's build of a document, which the hidden column that loads a lookup's
+ * session is decided by (`suite/case-list/lookupSessionColumn.ts`). The
+ * column's module cannot import the emitters (they import it), so it is
+ * provided to that module as this one loads, and `lookupSessionBuild.ts`
+ * hands the same function to callers outside the emitters: one function, so
+ * the verdict kept for a document under the provided build answers them all.
+ */
+export const novaLookupSessionBuild: LookupSessionBuild = (given, options) => {
+	// One build reads one settled document, as every emission does.
+	const doc = settledCopyOf(given);
 	const build = { ...options, lookupNaming: identityLookupWireNaming() };
 	const app = expandDoc(doc, build);
 	return { app, navigation: compileSuiteNavigation(app, doc, build) };
-});
+};
+provideLookupSessionBuild(novaLookupSessionBuild);

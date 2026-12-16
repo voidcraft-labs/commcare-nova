@@ -1,7 +1,8 @@
 /**
  * A whole-document pass (the validator run, the emission plan, the HQ JSON
- * with every form's source) remembers structural answers by settled document
- * parts (`lib/domain/settled.ts`): which menus list a form, what each menu
+ * with every form's source) reads structural answers the table of answers
+ * keeps for settled documents and parts (`lib/domain/answers.ts`): which menus
+ * list a form, what each menu
  * screen lists, the case types the modules name, the emission plan. Over the
  * documents the oracle corpora draw, a settled copy must give every answer an
  * open copy gives, and a draft written between two questions must get the

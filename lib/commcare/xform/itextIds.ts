@@ -1,3 +1,4 @@
+import { answerOverBy } from "@/lib/domain/answers";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import {
 	type FormStructure,
@@ -133,15 +134,39 @@ export function fieldTextIds(form: FormStructure, field: Uuid) {
 	return (suffix: string): string => suffixes.get(suffix) ?? `${key}-${suffix}`;
 }
 
-const indexes = new WeakMap<FormStructure, ReadonlyMap<string, ItextUnit>>();
-
 /** Source-declared units only. Rendering still decides whether an entry has
  * text or media in an exported locale; this index does not change that gate. */
 export function formItextUnits(
 	form: FormStructure,
 ): ReadonlyMap<string, ItextUnit> {
-	const previous = indexes.get(form);
-	if (previous !== undefined) return previous;
+	return keptItextUnits(form, false);
+}
+
+/** Every ordinary field and option id, including all aliases of a shared behavior text. */
+export function ordinaryFormItextUnits(
+	form: FormStructure,
+): ReadonlyMap<string, ItextUnit> {
+	return keptItextUnits(form, true);
+}
+
+/** A form structure's itext units, with its behavior texts or, `ordinary`,
+ *  without them: one each per structure the table gave out
+ *  (`answers.ts::answerOverBy`). */
+const keptItextUnits = answerOverBy(
+	"form itext units",
+	(ordinary: boolean) => ordinary,
+	(form: FormStructure, ordinary: boolean) =>
+		itextUnitsOf(ordinary ? withoutBehaviorTexts(form) : form),
+);
+
+/** `form` with no behavior text selected. */
+function withoutBehaviorTexts(form: FormStructure): FormStructure {
+	const ordinary = { ...form };
+	for (const role of formBehaviorRoles) delete ordinary[role];
+	return ordinary;
+}
+
+function itextUnitsOf(form: FormStructure): ReadonlyMap<string, ItextUnit> {
 	const units = new Map<string, ItextUnit>();
 	for (const field of form.fields.values()) {
 		const key = fieldItextKey(form, field.uuid);
@@ -166,15 +191,7 @@ export function formItextUnits(
 		if (selected && units.has(behaviorWireIds[role]))
 			units.set(behaviorWireIds[role], selected.carrier);
 	}
-	indexes.set(form, units);
 	return units;
-}
-
-/** Every ordinary field and option id, including all aliases of a shared behavior text. */
-export function ordinaryFormItextUnits(form: FormStructure) {
-	const ordinary = { ...form };
-	for (const role of formBehaviorRoles) delete ordinary[role];
-	return formItextUnits(ordinary);
 }
 
 /** The translation unit an itext entry renders; the mapping is the domain's. */

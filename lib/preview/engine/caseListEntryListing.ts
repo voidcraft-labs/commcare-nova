@@ -23,13 +23,13 @@ import {
 	formLinkProjectionContext,
 } from "@/lib/commcare/formLinkProjection";
 import { type BlueprintDoc, menuScreenOf, type Uuid } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import {
 	collectSharedDatums,
+	ENTRY_METADATA_ONLY,
 	screenEntryDatums,
 	screensOnTheWay,
 } from "./menuDatumReplay";
-
-const listedByDoc = new WeakMap<BlueprintDoc, Map<Uuid, boolean>>();
 
 /**
  * Whether Core lists the module's case list entry on the screen that lists
@@ -37,18 +37,14 @@ const listedByDoc = new WeakMap<BlueprintDoc, Map<Uuid, boolean>>();
  * screen itself, having collected the datums all of its entries need first.
  * True where one of the entry's datums is still missing then.
  */
-export function caseListEntryStillNeedsDatum(
-	doc: BlueprintDoc,
-	moduleUuid: Uuid,
-): boolean {
-	let byModule = listedByDoc.get(doc);
-	if (byModule === undefined) {
-		byModule = new Map();
-		listedByDoc.set(doc, byModule);
-	}
-	const held = byModule.get(moduleUuid);
-	if (held !== undefined) return held;
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+export const caseListEntryStillNeedsDatum = documentAnswerBy(
+	"preview case list entry still needs a datum",
+	(moduleUuid: Uuid) => moduleUuid,
+	stillNeedsDatum,
+);
+
+function stillNeedsDatum(doc: BlueprintDoc, moduleUuid: Uuid): boolean {
+	const ctx = formLinkProjectionContext(doc, ENTRY_METADATA_ONLY);
 	const collected = new Set<string>();
 	for (const screenModuleUuid of screensOnTheWay(
 		doc,
@@ -61,9 +57,7 @@ export function caseListEntryStillNeedsDatum(
 			}),
 			collected,
 		);
-	const needs = caseListSessionDatums(doc, ctx, moduleUuid).some(
+	return caseListSessionDatums(doc, ctx, moduleUuid).some(
 		(datum) => !collected.has(datum.id),
 	);
-	byModule.set(moduleUuid, needs);
-	return needs;
 }

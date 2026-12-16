@@ -24,6 +24,7 @@ import {
 	type Uuid,
 	type WireStringSource,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import type { IconRef } from "@/lib/domain/builtinIcons";
 import {
 	activeRetainedMediaPlacements,
@@ -52,7 +53,6 @@ import {
 	ordinaryNavigationIconAddress,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
-import { documentValue, isDeeplySettled } from "@/lib/domain/settled";
 import {
 	calculatedSortBaseWording,
 	calculatedSortLabelTexts,
@@ -190,32 +190,19 @@ export interface CommCareLocalization {
  * (`lib/domain/translationFill.ts::filledProse`), so a save changes no value
  * Nova wrote; every method reads one unit the same way.
  */
-/** Each settled document's facade, by build profile. The facade only reads
- * the document, and an emitter builds one per form, so a document settled
- * all the way down (`isDeeplySettled`) keeps the one it was given; a document
- * with any part still open to a write gets a fresh one. */
-const settledLocalizations = new WeakMap<
-	BlueprintDoc,
-	Map<Uuid | undefined, CommCareLocalization>
->();
-
-export function commCareLocalization(
-	given: BlueprintDoc,
+/** Each document's facade, by build profile
+ * (`answers.ts::documentAnswerBy`). The facade only reads the document, and
+ * an emitter builds one per form, so a document settled all the way down
+ * keeps the one it was given; a document with any part still open to a
+ * write gets a fresh one. */
+export const commCareLocalization: (
+	doc: BlueprintDoc,
 	profileUuid?: Uuid,
-): CommCareLocalization {
-	const doc = documentValue(given);
-	if (!isDeeplySettled(doc)) return localizationOf(doc, profileUuid);
-	let byProfile = settledLocalizations.get(doc);
-	if (byProfile === undefined) {
-		byProfile = new Map();
-		settledLocalizations.set(doc, byProfile);
-	}
-	const known = byProfile.get(profileUuid);
-	if (known !== undefined) return known;
-	const localization = localizationOf(doc, profileUuid);
-	byProfile.set(profileUuid, localization);
-	return localization;
-}
+) => CommCareLocalization = documentAnswerBy(
+	"CommCare localization",
+	(profileUuid?: Uuid) => profileUuid,
+	localizationOf,
+);
 
 function localizationOf(
 	doc: BlueprintDoc,

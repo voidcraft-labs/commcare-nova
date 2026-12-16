@@ -12,6 +12,7 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { useLookupCommitState } from "@/lib/doc/lookupCommitContext";
 import { registerMutationPrevalidation } from "@/lib/doc/mutationPrevalidation";
 import type { Field } from "@/lib/domain";
+import { documentAnswer } from "@/lib/domain/answers";
 import { useBlueprintDoc, useBlueprintDocApi } from "./useBlueprintDoc";
 
 interface CaseWriteChoiceVerdictState {
@@ -48,18 +49,12 @@ function retireCaseWriteWorker(worker: Worker): void {
 }
 
 const EMPTY_VERDICTS = new Map<string, CaseWriteChoiceVerdict>();
-const PERSISTABLE_DOC_CACHE = new WeakMap<
-	object,
-	ReturnType<typeof toPersistableDoc>
->();
-
-function persistableDocFor(doc: Parameters<typeof toPersistableDoc>[0]) {
-	const cached = PERSISTABLE_DOC_CACHE.get(doc);
-	if (cached !== undefined) return cached;
-	const persistable = toPersistableDoc(doc);
-	PERSISTABLE_DOC_CACHE.set(doc, persistable);
-	return persistable;
-}
+/** The document as the verdict worker receives it, an answer of the
+ *  document (`lib/domain/answers.ts`): every highlighted row of one document
+ *  posts the same object. */
+const persistableDocFor = documentAnswer("persistable document", (doc) =>
+	toPersistableDoc(doc),
+);
 
 /**
  * Validate case destinations on demand, one at a time.

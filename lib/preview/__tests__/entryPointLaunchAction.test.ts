@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { webAppsDevice } from "../engine/__tests__/fixtures/previewDevices";
 import { assertAdmittedPreviewDoc } from "./fixtures/admittedDoc";
@@ -71,7 +74,8 @@ beforeEach(() => {
 		},
 		store: {},
 		scope: { projectId: "project", actorId: "member", role: "viewer" },
-		blueprint: toPersistableDoc(doc),
+		// The authorization hydrates the stored blueprint it loads.
+		blueprint: hydratePersistedBlueprint(toPersistableDoc(doc)),
 		baseSeq: 4,
 		restoreScope: { kind: "test-scope" },
 		device: webAppsDevice(),

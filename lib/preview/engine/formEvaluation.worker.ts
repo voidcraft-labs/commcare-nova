@@ -1,9 +1,12 @@
 import { parentPort, workerData } from "node:worker_threads";
+import { freeze } from "immer";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
 import {
 	resolveDeviceTimeZone,
 	unreadableViewerTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	evaluateInDeviceZone,
 	evaluateInIsolatedDeviceZone,
@@ -61,7 +64,20 @@ const evaluateWorkerSearch: typeof evaluateSearchSnapshot = (
 	return evaluateInIsolatedDeviceZone(zone, run);
 };
 
+/**
+ * A document reaches this thread as a structured clone: an open copy only
+ * this thread holds, whatever type its sender gave it. It is frozen where it
+ * arrives, so it is the settled document every derivation here takes, and
+ * the answers derived from it are kept for the length of the evaluation
+ * (`lib/domain/answers.ts`).
+ */
+function arrived(doc: BlueprintDocShape): BlueprintDoc {
+	return settledCopyOf(freeze(doc, true));
+}
+
 try {
+	// A job carries its document beside its input, or inside it.
+	const doc: BlueprintDoc = arrived(workerData.doc ?? workerData.input.doc);
 	const evaluate =
 		workerData.kind === "search"
 			? evaluateWorkerSearch
@@ -70,13 +86,17 @@ try {
 				: evaluateFormSnapshot;
 	const result =
 		workerData.kind === "verify-submission"
-			? await verifiedCalculationIndexes(workerData.input, workerData.allowance)
+			? await verifiedCalculationIndexes(
+					{ ...workerData.input, doc },
+					workerData.allowance,
+				)
 			: workerData.kind === "opening-search-answers"
 				? evaluateInDeviceZone(
 						resolveDeviceTimeZone(workerData.input.viewerTimeZone) ?? "UTC",
 						() =>
 							openingSearchAnswers({
 								...workerData.input,
+								doc,
 								lookup: previewLookupData(workerData.input.lookup),
 							}),
 					)
@@ -86,17 +106,13 @@ try {
 								"UTC",
 							() =>
 								evaluateAuthorizedFormOpeningSnapshot(
-									workerData.doc,
+									doc,
 									workerData.input,
 									workerData.context,
 									workerData.authorized,
 								),
 						)
-					: await evaluate(
-							workerData.doc,
-							workerData.input,
-							workerData.context,
-						);
+					: await evaluate(doc, workerData.input, workerData.context);
 	parentPort?.postMessage({ ok: true, result });
 } catch (error) {
 	/* A refusal of data the device lacks crosses as its reason, since a

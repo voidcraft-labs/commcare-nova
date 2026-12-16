@@ -1,3 +1,4 @@
+import { answerOver } from "@/lib/domain/answers";
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import type { Uuid } from "@/lib/domain/uuid";
 import { Namespace } from "./namespace";
@@ -31,8 +32,6 @@ export function queryRepeatBaseNames(repeatId: string): QueryRepeatNames {
 /** The one authored name of a query repeat's wrapper: its row. */
 const ROW = "item";
 
-const plans = new WeakMap<FormStructure, ReadonlyMap<Uuid, QueryRepeatNames>>();
-
 /**
  * Reserve the generated names of every query repeat, whatever its placement,
  * from the form's structure alone and before any expression is read, so no
@@ -41,11 +40,15 @@ const plans = new WeakMap<FormStructure, ReadonlyMap<Uuid, QueryRepeatNames>>();
  * `ids`, `count`, `position`; the row's holds the repeat's children and then
  * `id`, `index`. A taken base becomes `<base>_<n>`.
  */
-export function planQueryRepeatNames(
+export const planQueryRepeatNames = answerOver(
+	"query repeat names",
+	deriveQueryRepeatNames,
+	{ heldWhileDeriving: true },
+);
+
+function deriveQueryRepeatNames(
 	form: FormStructure,
 ): ReadonlyMap<Uuid, QueryRepeatNames> {
-	const previous = plans.get(form);
-	if (previous !== undefined) return previous;
 	const names = new Map<Uuid, QueryRepeatNames>();
 	const visited = new Set<Uuid>();
 	const walk = (parent: Uuid): void => {
@@ -75,6 +78,5 @@ export function planQueryRepeatNames(
 		}
 	};
 	walk(form.formUuid);
-	plans.set(form, names);
 	return names;
 }

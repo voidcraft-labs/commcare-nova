@@ -16,6 +16,7 @@ import {
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import { caseOperationScalarSlots } from "./caseOperationArms";
 import {
 	analyzeCaseOperationTargetOrder,
@@ -871,11 +872,6 @@ export function planCaseOperationUpdate(
 	};
 }
 
-const EDIT_VERDICT_CACHE = new WeakMap<
-	BlueprintDoc,
-	Map<string, CaseOperationEditVerdict>
->();
-
 /**
  * The shared builder-choice oracle for one complete operation candidate.
  *
@@ -884,53 +880,55 @@ const EDIT_VERDICT_CACHE = new WeakMap<
  * here means React never re-derives target-type, execution-order, reserved-name,
  * or facet rules.
  *
- * Memoized per (doc reference, form uuid, candidate operation) — the
- * `validationContextFor` discipline. A menu asks this once per OFFERED choice,
+ * An answer of the document (`lib/domain/answers.ts`) per form uuid, lookup
+ * snapshot and candidate operation. A menu asks this once per OFFERED choice,
  * so one open case-type picker runs a whole-document validation per case type,
  * and its surrounding component re-renders on every keystroke in the
- * create-new box. The candidate is the cache key because it is what varies
+ * create-new box. The candidate is part of the key because it is what varies
  * across those calls: a caller builds it by spreading the current operation, so
  * the same offered choice serializes identically every render, while any
- * committed batch mints a fresh doc reference and drops the whole map.
+ * committed batch makes a new document and asks afresh. The candidate is a
+ * value the caller builds, not a part of the document, so its text is the key.
+ *
+ * The lookup context is part of the answer, so it is part of the key: the same
+ * operation verdicts differently once the Project's definitions arrive. It is
+ * keyed by its Project and revision, which name one set of definitions.
  *
  * Deliberately NOT applied to `caseOperationAddVerdict`: its callers mint a
  * fresh operation uuid per probe (`seedCaseOperation`), so every call would be
- * a miss and the map would only grow. That path stabilizes its callback at the
- * React layer instead.
+ * a miss and the table would only grow. That path stabilizes its callback at
+ * the React layer instead.
  */
+const caseOperationEditAnswer = documentAnswerBy(
+	"case change edit verdict",
+	(
+		formUuid: Uuid,
+		operation: CaseOperation,
+		lookupContext: LookupValidationContext,
+	) =>
+		lookupContext.kind === "available"
+			? [
+					formUuid,
+					JSON.stringify(operation),
+					lookupContext.projectId,
+					lookupContext.projectRevision,
+				]
+			: [formUuid, JSON.stringify(operation)],
+	(
+		doc,
+		formUuid: Uuid,
+		operation: CaseOperation,
+		lookupContext: LookupValidationContext,
+	) => computeCaseOperationEditVerdict(doc, formUuid, operation, lookupContext),
+);
+
 export function caseOperationEditVerdict(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operation: CaseOperation,
 	lookupContext: LookupValidationContext = LOOKUP_CONTEXT_UNAVAILABLE,
 ): CaseOperationEditVerdict {
-	/* The context is part of the answer, so it is part of the key: the same
-	 * operation verdicts differently once the Project's definitions arrive. */
-	const cacheKey = `${formUuid}\u0000${lookupContextCacheKey(lookupContext)}\u0000${JSON.stringify(operation)}`;
-	let perCandidate = EDIT_VERDICT_CACHE.get(doc);
-	if (perCandidate === undefined) {
-		perCandidate = new Map();
-		EDIT_VERDICT_CACHE.set(doc, perCandidate);
-	}
-	const cached = perCandidate.get(cacheKey);
-	if (cached !== undefined) return cached;
-	const verdict = computeCaseOperationEditVerdict(
-		doc,
-		formUuid,
-		operation,
-		lookupContext,
-	);
-	perCandidate.set(cacheKey, verdict);
-	return verdict;
-}
-
-/** Distinguishes an unavailable context from each available snapshot, so a
- *  cached "cannot check the lookup" verdict is never reused after the
- *  definitions load. */
-function lookupContextCacheKey(context: LookupValidationContext): string {
-	return context.kind === "available"
-		? `${context.projectId}\u0000${context.projectRevision}`
-		: "unavailable";
+	return caseOperationEditAnswer(doc, formUuid, operation, lookupContext);
 }
 
 function computeCaseOperationEditVerdict(
@@ -1185,7 +1183,6 @@ export function removeCaseOperationMutation(
 	const typeDependents = introducedTargetTypeViolationUuids(
 		doc,
 		formUuid,
-		form,
 		prospective,
 	);
 	if (typeDependents.length > 0) {
@@ -1273,7 +1270,6 @@ export function moveCaseOperationMutation(
 	const typeDependents = introducedTargetTypeViolationUuids(
 		doc,
 		formUuid,
-		form,
 		prospective,
 	);
 	if (typeDependents.length > 0) {
@@ -1334,23 +1330,6 @@ export function moveCaseOperationAfterMutation(
 	return moveCaseOperationMutation(doc, formUuid, uuid, targetIndex);
 }
 
-/**
- * The BEFORE half of the introduced-violation diff, memoized per
- * (doc reference, form reference) — the `validationContextFor`
- * discipline this package already follows.
- *
- * `caseOperationMoveVerdicts` asks the move planner about every
- * destination at once, and each call re-derived this identical answer
- * from the same unmodified form: an N-operation form ran the whole-form
- * target-type analysis N times for one unchanging result, on every
- * render that opens a reorder handle. Both keys are immer products, so
- * any real change to either mints a new reference and misses the cache.
- */
-const BEFORE_TARGET_TYPE_KEYS = new WeakMap<
-	BlueprintDoc,
-	WeakMap<Form, ReadonlySet<string>>
->();
-
 /** A prospective mutation and the emitted form must classify native indexes
  * using the same placements, including those the planner derives for a change. */
 function targetTypeViolations(doc: BlueprintDoc, formUuid: Uuid, form: Form) {
@@ -1373,32 +1352,37 @@ function targetTypeViolations(doc: BlueprintDoc, formUuid: Uuid, form: Form) {
 	).violations;
 }
 
-function beforeTargetTypeViolationKeys(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	before: Form,
-): ReadonlySet<string> {
-	let perForm = BEFORE_TARGET_TYPE_KEYS.get(doc);
-	if (perForm === undefined) {
-		perForm = new WeakMap();
-		BEFORE_TARGET_TYPE_KEYS.set(doc, perForm);
-	}
-	const cached = perForm.get(before);
-	if (cached !== undefined) return cached;
-	const keys = new Set(
-		targetTypeViolations(doc, formUuid, before).map(targetTypeViolationKey),
-	);
-	perForm.set(before, keys);
-	return keys;
-}
+/**
+ * The BEFORE half of the introduced-violation diff: the violations of the
+ * form as `doc` holds it at `formUuid`, an answer of the document per form
+ * (`lib/domain/answers.ts`).
+ *
+ * `caseOperationMoveVerdicts` asks the move planner about every
+ * destination at once, and each call would re-derive this identical answer
+ * from the same unmodified form: an N-operation form ran the whole-form
+ * target-type analysis N times for one unchanging result, on every
+ * render that opens a reorder handle.
+ */
+const beforeTargetTypeViolationKeys = documentAnswerBy(
+	"target type violations before a case change edit",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid: Uuid): ReadonlySet<string> => {
+		const form = doc.forms[formUuid];
+		if (form === undefined) return new Set();
+		return new Set(
+			targetTypeViolations(doc, formUuid, form).map(targetTypeViolationKey),
+		);
+	},
+);
 
+/** The operations whose target type `after` breaks that the form `doc`
+ *  holds at `formUuid` does not. */
 function introducedTargetTypeViolationUuids(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-	before: Form,
 	after: Form,
 ): Uuid[] {
-	const beforeKeys = beforeTargetTypeViolationKeys(doc, formUuid, before);
+	const beforeKeys = beforeTargetTypeViolationKeys(doc, formUuid);
 	return [
 		...new Set(
 			targetTypeViolations(doc, formUuid, after)

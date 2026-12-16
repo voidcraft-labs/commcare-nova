@@ -9,6 +9,7 @@
  * matches text: the print proves every recognition.
  */
 
+import { documentAnswer } from "@/lib/domain/answers";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
@@ -72,7 +73,6 @@ import {
 	SYSTEM_DATETIME_CASE_PROPERTIES,
 } from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
-import type { LookupTableDefinition } from "@/lib/lookup/types";
 import type { FindingDetail } from "@/lib/publish/hqFindings";
 import { RESERVED_CASE_ATTRIBUTES } from "../../casePropertyWire";
 import {
@@ -94,7 +94,6 @@ import {
 	type EmissionRewriteId,
 } from "../../emissionRewrites";
 import { caseListStepDatumId } from "../../formLinkProjection";
-import { lookupWireNaming } from "../../lookup/naming";
 import { type SourceTable, tableOf } from "../../sourceKeys";
 import { searchWireShape } from "../../suite/case-search/searchWireShape";
 import {
@@ -133,7 +132,7 @@ import {
 } from "./findings";
 import { shapedLiteral, usesWrittenSystemDateBound } from "./folds";
 import type { ExpressionReadEnv } from "./index";
-import { bindSlot } from "./readExpression";
+import { bindSlot, catalogNaming } from "./readExpression";
 import { typedWhereRequired } from "./temporalLiterals";
 
 export type SearchRowReading =
@@ -828,36 +827,41 @@ function readsTableRow(value: Expression): boolean {
 	return found;
 }
 
-const deviceEnvs = new WeakMap<SearchRowEnv, ExpressionReadEnv>();
+/** The factories a device value of `doc` is read under where its search row
+ *  names none: the named result instances of every menu, and no report. */
+const documentFactories = documentAnswer(
+	"factories a search row's device value reads",
+	(doc): InstanceFactories => ({
+		namedResults: new Set(
+			Object.values(doc.modules).flatMap((menu) =>
+				menu.searchResultsName === undefined
+					? []
+					: [inlineSearchInstance(menu.searchResultsName)],
+			),
+		),
+		scrubbedReportSlugs: new Set(),
+	}),
+);
+
+/** The environment a device value inside a search row is bound in: no form's
+ *  maps, the row's catalog and factories. Made for each value: it is a few
+ *  empty maps, and the one walk of the menus it needs is
+ *  `documentFactories`'s. */
 function deviceEnv(env: SearchRowEnv): ExpressionReadEnv {
-	let made = deviceEnvs.get(env);
-	if (made === undefined) {
-		made = {
-			lookup: env.lookup,
-			sourceNames: new Map(),
-			itextUnits: new Map(),
-			instanceSources: new Map(),
-			factories: env.factories ?? {
-				namedResults: new Set(
-					Object.values(env.doc.modules).flatMap((menu) =>
-						menu.searchResultsName === undefined
-							? []
-							: [inlineSearchInstance(menu.searchResultsName)],
-					),
-				),
-				scrubbedReportSlugs: new Set(),
-			},
-			generatedValues: new Map(),
-			operationIdPaths: new Map(),
-			recordDialect: () => undefined,
-			entryFactsRefused: new Set(),
-			formPlaces: new Map(),
-			computedDatums: new Map(),
-			rowValues: true,
-		};
-		deviceEnvs.set(env, made);
-	}
-	return made;
+	return {
+		lookup: env.lookup,
+		sourceNames: new Map(),
+		itextUnits: new Map(),
+		instanceSources: new Map(),
+		factories: env.factories ?? documentFactories(env.doc),
+		generatedValues: new Map(),
+		operationIdPaths: new Map(),
+		recordDialect: () => undefined,
+		entryFactsRefused: new Set(),
+		formPlaces: new Map(),
+		computedDatums: new Map(),
+		rowValues: true,
+	};
 }
 
 /** One bound CSQL tree. */
@@ -2473,19 +2477,12 @@ function bindCsql(
 
 // ── Acceptance ───────────────────────────────────────────────────────
 
-const namings = new WeakMap<object, ReturnType<typeof lookupWireNaming>>();
 /** The emission context the module's search rows are written in. */
 function emissionContext(
 	context: ExpressionContext,
 	env: SearchRowEnv,
 ): CsqlEmissionContext {
-	let naming = namings.get(env.lookup);
-	if (naming === undefined) {
-		naming = lookupWireNaming([
-			...env.lookup.values(),
-		] as unknown as readonly LookupTableDefinition[]);
-		namings.set(env.lookup, naming);
-	}
+	const naming = catalogNaming(env.lookup);
 	const moduleUuid = context.slot.uuid as Uuid;
 	const mod = env.doc.modules[moduleUuid];
 	const config = mod === undefined ? undefined : effectiveCaseSearchConfig(mod);

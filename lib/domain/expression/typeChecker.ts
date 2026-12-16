@@ -12,6 +12,7 @@ import {
 /** One semantic walk over the stored expression tree. Slot admission, scalar
  * rules and native held classes share the same lexical contexts and cache. */
 
+import { partAnswerBy } from "../answers";
 import {
 	CASTING_PROPERTY_TYPES,
 	type CasePropertyDataType,
@@ -572,12 +573,9 @@ function relationWhereContext(
 	});
 }
 
-const cached = new WeakMap<
-	TypingContext,
-	WeakMap<Expression, Map<string | undefined, CheckOutcome>>
->();
 /** Each node's walk records its children's types by path, so the one
- * consumption rule below reads them without walking a second time. */
+ * consumption rule below reads them without walking a second time. Scratch
+ * of one walk, keyed by the walk's own errors array. */
 const childTypes = new WeakMap<
 	CheckError[],
 	Map<string, NodeType | undefined>
@@ -594,28 +592,62 @@ function infer(
 	whole = false,
 	copiedInto?: "int" | "decimal",
 ): CheckOutcome {
-	let byNode = cached.get(ctx);
-	if (byNode === undefined) {
-		byNode = new WeakMap();
-		cached.set(ctx, byNode);
-	}
-	let byPosition = byNode.get(expression);
-	if (byPosition === undefined) {
-		byPosition = new Map();
-		byNode.set(expression, byPosition);
-	}
-	const key = copiedInto
+	return checked(expression, ctx, position, whole, copiedInto);
+}
+
+/** Where a node is read: its record position, whether it is the slot's
+ * whole value, and the numeric destination a copy is read into. */
+function readingKey(
+	position: RecordPosition | undefined,
+	whole: boolean,
+	copiedInto: "int" | "decimal" | undefined,
+): string | undefined {
+	return copiedInto
 		? `copied-into-${copiedInto}:${position ?? ""}:${whole}`
 		: whole
 			? `whole:${position ?? ""}`
 			: position;
-	const present = byPosition.get(key);
-	if (present !== undefined) return present;
+}
+
+/**
+ * Each node's outcome in one context and reading, kept for the node where it
+ * is settled (`answers.ts::partAnswerBy`). The context is an identity its
+ * maker never writes once made. A calculated generated node can read its own
+ * source while a candidate is being validated: the dependency checker
+ * reports the cycle, and the read that comes back round to an outcome still
+ * being worked out is unknown rather than a recursively manufactured type.
+ * Nothing worked out while that stand-in stood is kept, so no outcome
+ * depends on which slot was checked first.
+ *
+ * An expression tree is a value: nothing writes one once it is made, frozen
+ * or not. So a tree the parser has just made, which keeps no outcome, has
+ * each node's outcome held for the length of one check
+ * (`heldWhileDeriving`), and a rule that asks for a child's type twice works
+ * it out once.
+ */
+const checked = partAnswerBy(
+	"expression check",
+	(
+		ctx: TypingContext,
+		position: RecordPosition | undefined,
+		whole: boolean,
+		copiedInto: "int" | "decimal" | undefined,
+	) => [ctx, readingKey(position, whole, copiedInto)],
+	deriveOutcome,
+	{
+		onReentry: (): CheckOutcome => ({ type: undefined, errors: [] }),
+		heldWhileDeriving: true,
+	},
+);
+
+function deriveOutcome(
+	expression: Expression,
+	ctx: TypingContext,
+	position: RecordPosition | undefined,
+	whole: boolean,
+	copiedInto: "int" | "decimal" | undefined,
+): CheckOutcome {
 	const errors: CheckError[] = [];
-	// A calculated generated node can read its own source while a candidate is
-	// being validated. The dependency checker reports the cycle; inference
-	// remains unknown rather than recursively manufacturing a type.
-	byPosition.set(key, { type: undefined, errors: [] });
 	// A property calculation over just this form's answers uses Core's
 	// form coercions. Keep the actual slot and node for scope, availability
 	// and scalar consumption, including answers nested inside number().
@@ -631,25 +663,19 @@ function infer(
 				!ctx.profile.expectation.identifierText)) &&
 		caseWriteNumberText(expression, (uuid) => ctx.form?.fields.get(uuid)?.type)
 	) {
-		const checked = infer(
+		const asForm = infer(
 			expression,
 			{ ...ctx, ruleSet: "form" },
 			position,
 			true,
 		);
-		const outcome = {
-			type: checked.type && scalar("text", "number"),
-			errors: checked.errors,
+		return {
+			type: asForm.type && scalar("text", "number"),
+			errors: asForm.errors,
 		};
-		byPosition.set(key, outcome);
-		return outcome;
 	}
 	const refusal = admission(expression, ctx, position, whole);
-	if (refusal !== undefined) {
-		const outcome = { type: undefined, errors: [refusal] };
-		byPosition.set(key, outcome);
-		return outcome;
-	}
+	if (refusal !== undefined) return { type: undefined, errors: [refusal] };
 	childTypes.set(errors, new Map());
 	const inferred = settle(
 		expression,
@@ -702,9 +728,7 @@ function infer(
 							: "This position takes a condition. Compare this value with something.",
 			});
 	}
-	const outcome = { type, errors };
-	byPosition.set(key, outcome);
-	return outcome;
+	return { type, errors };
 }
 function inferAt(
 	expression: Expression,
@@ -5743,37 +5767,27 @@ function structuralSeveral(
 		: { reason: "repeat", repeat: crossed };
 }
 
-const resolvingGenerated = new WeakMap<ExpressionContext, Set<string>>();
+/** A generated node's type, from the calculation that supplies it. A
+ * calculation that reads its own node comes back round to its outcome while
+ * that is still being worked out, and reads it as unknown (`checked`). */
 function generatedCalculation(
 	slot: import("./types").FieldExpressionSlotRef,
 	ctx: ExpressionContext,
 	several: StructuralSource | undefined,
 ): NodeType | undefined {
-	const key = `${slot.uuid}:${slot.slot}`;
-	let resolving = resolvingGenerated.get(ctx);
-	if (resolving === undefined) {
-		resolving = new Set();
-		resolvingGenerated.set(ctx, resolving);
-	}
-	if (resolving.has(key)) return undefined;
 	const expression = ctx.form?.expressionAt(slot);
 	// A document being assembled can still hold the slot's source text.
 	if (!isExpression(expression)) return undefined;
-	resolving.add(key);
-	try {
-		const type = infer(expression, ctx).type;
-		const data = scalarDataType(type?.data);
-		if (type === undefined || data === undefined) return undefined;
-		const held =
-			typeof type.held === "object"
-				? type.held.nodes
-				: type.held === "sequence"
-					? "string"
-					: type.held;
-		return severalNodes(nodes(data, held), several);
-	} finally {
-		resolving.delete(key);
-	}
+	const type = infer(expression, ctx).type;
+	const data = scalarDataType(type?.data);
+	if (type === undefined || data === undefined) return undefined;
+	const held =
+		typeof type.held === "object"
+			? type.held.nodes
+			: type.held === "sequence"
+				? "string"
+				: type.held;
+	return severalNodes(nodes(data, held), several);
 }
 function propertyType(
 	caseType: string,
@@ -6553,6 +6567,10 @@ function onDeviceContext(ctx: TypingContext): ExpressionContext | undefined {
 		? ctx
 		: undefined;
 }
+/** Each context as a device runs it: one object per context, so the outcomes
+ * `checked` keeps by context are found again. No answer of the table: a
+ * context holds its maker's own lookup index, which an answer would freeze,
+ * and it is kept here by the context it is made from. */
 const runningOnDevice = new WeakMap<ExpressionContext, ExpressionContext>();
 /**
  * The instant findings of the values of a server search condition that a

@@ -13,6 +13,7 @@
  * a device holds (a form rule set types `if(c, now(), #form/dt)` as nothing,
  * since `now()` is a scalar and the read a node).
  */
+import { partAnswerBy } from "../answers";
 import {
 	type ExpressionContext,
 	recordFieldHeld,
@@ -481,20 +482,11 @@ function literalInstant(
  *   its `data_type` names and no other.
  * - `typeOf`: the type of a leaf, where the caller already holds it; the
  *   checker's own inference otherwise.
- * - `memo`: operands already classified in this context, so a caller that
- *   meets one expression several times (a `switch` subject, a side shared by
- *   `in` or `between`) classifies it once.
  */
 export interface InstantOperandTyping {
 	readonly literals?: "shaped" | "text";
 	readonly typeOf?: (expression: Expression) => NodeType | undefined;
-	readonly memo?: InstantOperandMemo;
 }
-/** Operands classified in one context, by expression and literal typing. */
-export type InstantOperandMemo = WeakMap<
-	Expression,
-	Partial<Record<"shaped" | "text" | "record", InstantOperand>>
->;
 
 /** A leaf classified by its type and held representation. */
 function byType(
@@ -653,17 +645,57 @@ export function instantOperand(
 	ctx: TypingContext,
 	typing: InstantOperandTyping = {},
 ): InstantOperand {
-	const slot = typing.literals ?? "record";
-	const memoised = typing.memo?.get(expression)?.[slot];
-	if (memoised !== undefined) return memoised;
-	const operand = classifyOperand(expression, ctx, typing);
-	if (typing.memo !== undefined)
-		typing.memo.set(expression, {
-			...typing.memo.get(expression),
-			[slot]: operand,
-		});
-	return operand;
+	return typing.typeOf === undefined
+		? classifiedOperand(expression, ctx, typing.literals)
+		: classifyOperand(expression, ctx, typing);
 }
+
+/**
+ * An operand typed by the checker's own inference, kept for the expression
+ * where it is settled, by the context and the literal typing
+ * (`answers.ts::partAnswerBy`), so a caller that meets one expression several
+ * times (a `switch` subject, a side shared by `in` or `between`) classifies
+ * it once. The context is an identity its maker never writes once made. An
+ * operand typed by a caller's own `typeOf` is classified each time: a
+ * function is no key.
+ *
+ * Classifying asks the checker for a leaf's type, and the checker asks for a
+ * calculation's operand when a selection reads it
+ * (`typeChecker.ts::checkSelectionOperand`), so a calculation that reads
+ * itself asks for its own operand again. That ask classifies afresh and is
+ * not kept: its own ask of the checker meets the checker's cycle stand-in,
+ * which ends the loop and reports the cycle.
+ */
+const classifiedOperand = partAnswerBy(
+	"instant operand",
+	(ctx: TypingContext, literals: "shaped" | "text" | undefined) => [
+		ctx,
+		literals,
+	],
+	(
+		expression: Expression,
+		ctx: TypingContext,
+		literals: "shaped" | "text" | undefined,
+	): InstantOperand =>
+		classifyOperand(
+			expression,
+			ctx,
+			literals === undefined ? {} : { literals },
+		),
+	{
+		onReentry: (
+			expression: Expression,
+			ctx: TypingContext,
+			literals: "shaped" | "text" | undefined,
+		): InstantOperand =>
+			classifyOperand(
+				expression,
+				ctx,
+				literals === undefined ? {} : { literals },
+			),
+		heldWhileDeriving: true,
+	},
+);
 function classifyOperand(
 	expression: Expression,
 	ctx: TypingContext,
@@ -674,7 +706,7 @@ function classifyOperand(
 		((value: Expression) =>
 			"kind" in ctx ? inferRecordQuery(value, ctx).type : typeOf(value, ctx));
 	const branch = (value: Expression): InstantOperand =>
-		instantOperand(value, ctx, { ...typing, typeOf: typeOfLeaf });
+		instantOperand(value, ctx, typing);
 	switch (expression.kind) {
 		case "if":
 			return {
@@ -740,12 +772,10 @@ export function comparisonOperands(
 		left: instantOperand(expression.left, ctx, {
 			...typing,
 			literals: shaped.left ? "shaped" : "text",
-			typeOf: typeOfLeaf,
 		}),
 		right: instantOperand(expression.right, ctx, {
 			...typing,
 			literals: shaped.right ? "shaped" : "text",
-			typeOf: typeOfLeaf,
 		}),
 	};
 }
