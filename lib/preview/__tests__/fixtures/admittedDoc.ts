@@ -14,7 +14,7 @@ export function assertAdmittedPreviewDoc(
 ): BlueprintDoc {
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const verdict = mutationCommitVerdict(
-		structuredClone(doc),
+		doc,
 		[{ kind: "setAppName", name: doc.appName }],
 		lookupContext,
 	);

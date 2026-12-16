@@ -710,9 +710,8 @@ describe("Search fields over a table and over dates", () => {
 			// A date field searches a property typed a date.
 			const named: BlueprintDoc =
 				type === "date"
-					? {
-							...listed,
-							caseTypes: [
+					? produce(listed, (draft) => {
+							draft.caseTypes = [
 								{
 									name: "patient",
 									properties: [
@@ -723,8 +722,8 @@ describe("Search fields over a table and over dates", () => {
 										},
 									],
 								},
-							],
-						}
+							];
+						})
 					: listed;
 			const none = produce(named, (draft) => {
 				for (const module of Object.values(draft.modules))
@@ -767,9 +766,8 @@ describe("Search fields over a table and over dates", () => {
 				searchInputs: inputs,
 				search: {},
 			});
-			const typed: BlueprintDoc = {
-				...doc,
-				caseTypes: [
+			const typed: BlueprintDoc = produce(doc, (draft) => {
+				draft.caseTypes = [
 					{
 						name: "patient",
 						properties: [
@@ -780,8 +778,8 @@ describe("Search fields over a table and over dates", () => {
 							},
 						],
 					},
-				],
-			};
+				];
+			});
 			const reading = await readLists(typed);
 			expect(codes(reading)).toEqual([]);
 			const read = comparableList(listOf(reading)) as {

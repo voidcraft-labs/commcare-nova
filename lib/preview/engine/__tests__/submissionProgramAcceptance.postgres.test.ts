@@ -84,6 +84,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	type CaseOperation,
 	type CaseOperationWrite,
@@ -142,6 +143,7 @@ import {
 	CASEDB_READING,
 	SEARCH_READING,
 } from "@/lib/domain/expression/temporalType";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { readLookupFixtureDataInTransaction } from "@/lib/lookup/fixtureSnapshot";
@@ -591,7 +593,9 @@ describe("engine → builder → executor acceptance", () => {
 			) as LaneReadInput;
 			const reading = await readForLane({ ...source, claims: "counts" });
 			if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
-			const original = { ...reading.doc, appId: APP_ID };
+			const original = editDoc(reading.doc, (draft) => {
+				draft.appId = APP_ID;
+			});
 			const departure = Object.values(original.fields).find(
 				(field) => field.id === "departed" && field.kind === "text",
 			);
@@ -863,7 +867,9 @@ describe("engine → builder → executor acceptance", () => {
 				claims: "counts",
 			});
 			if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
-			const original = { ...reading.doc, appId: APP_ID };
+			const original = editDoc(reading.doc, (draft) => {
+				draft.appId = APP_ID;
+			});
 			const question = Object.values(original.fields).find(
 				(field) => field.id === "episode_name",
 			);
@@ -1834,13 +1840,12 @@ describe("engine → builder → executor acceptance", () => {
 			},
 		]);
 		const { formUuid } = source;
-		const doc = {
-			...source.doc,
-			caseTypes: [
+		const doc = editDoc(source.doc, (draft) => {
+			draft.caseTypes = [
 				...(source.doc.caseTypes ?? []),
 				{ name: "clinic", properties: [] },
-			],
-		};
+			];
+		});
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 		const store = makeStore(true);
@@ -3640,7 +3645,7 @@ describe("engine → builder → executor acceptance", () => {
 						relevant: eq(read("name"), literal("Show the reminder")),
 					};
 					doc.forms[UNDER_TEST].caseSelections = [
-						...formCaseSelections(doc, UNDER_TEST),
+						...formCaseSelections(settledCopyOf(doc), UNDER_TEST),
 					];
 					if (preloaded)
 						doc.forms[UNDER_TEST].openingAssignments = [
@@ -3675,20 +3680,16 @@ describe("engine → builder → executor acceptance", () => {
 			} satisfies NonNullable<CaseOperation["placement"]>;
 			if (held) {
 				const form = doc.forms[formUuid];
-				doc = {
-					...doc,
-					forms: {
-						...doc.forms,
-						[formUuid]: {
-							...form,
-							caseOperations: form.caseOperations?.map((candidate) =>
-								candidate.uuid === operation.uuid
-									? { ...candidate, placement: heldPlacement }
-									: candidate,
-							),
-						},
-					},
-				};
+				doc = editDoc(doc, (draft) => {
+					draft.forms[formUuid] = {
+						...form,
+						caseOperations: form.caseOperations?.map((candidate) =>
+							candidate.uuid === operation.uuid
+								? { ...candidate, placement: heldPlacement }
+								: candidate,
+						),
+					};
+				});
 			}
 			const selections = formCaseSelections(doc, formUuid);
 			const selected = selections[1];
@@ -3963,7 +3964,9 @@ describe("engine → builder → executor acceptance", () => {
 			) as LaneReadInput;
 			const reading = await readForLane({ ...input, claims: "counts" });
 			if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
-			const original = { ...reading.doc, appId: APP_ID };
+			const original = editDoc(reading.doc, (draft) => {
+				draft.appId = APP_ID;
+			});
 			const moduleUuid = original.moduleOrder[1];
 			const form = original.formOrder[moduleUuid][0];
 			const notes = Object.values(original.fields).find(
@@ -4343,7 +4346,7 @@ describe("engine → builder → executor acceptance", () => {
 					);
 				const { types } = options;
 				const { androidApp: _androidApp, ...convertedField } = sourceField;
-				const scopedDoc: BlueprintDoc = {
+				const scoped: BlueprintDocShape = {
 					...(options.source ?? doc),
 					...((options.omit ||
 						options.decimalAnswer !== undefined ||
@@ -4396,9 +4399,9 @@ describe("engine → builder → executor acceptance", () => {
 				};
 				const declaredRoute = options.declaredRoute;
 				if (declaredRoute !== undefined) {
-					const targetForm = scopedDoc.forms[form];
-					scopedDoc.forms = {
-						...scopedDoc.forms,
+					const targetForm = scoped.forms[form];
+					scoped.forms = {
+						...scoped.forms,
 						[form]: {
 							...targetForm,
 							caseOperations: targetForm.caseOperations?.map((op) => ({
@@ -4420,7 +4423,7 @@ describe("engine → builder → executor acceptance", () => {
 				}
 
 				if (options.edited)
-					scopedDoc.forms = {
+					scoped.forms = {
 						...doc.forms,
 						[form]: {
 							...doc.forms[form],
@@ -4435,10 +4438,10 @@ describe("engine → builder → executor acceptance", () => {
 						},
 					};
 				if (options.decimalAnswer !== undefined || options.copySavedDecimal)
-					scopedDoc.caseTypes = linkedDecimalSourceTypes();
+					scoped.caseTypes = linkedDecimalSourceTypes();
 				if (options.declaredType)
-					scopedDoc.caseTypes = [
-						...(scopedDoc.caseTypes ?? []),
+					scoped.caseTypes = [
+						...(scoped.caseTypes ?? []),
 						{
 							name: options.declaredType,
 							properties: [
@@ -4451,27 +4454,27 @@ describe("engine → builder → executor acceptance", () => {
 						},
 					];
 				if (options.selectCaseWithQuery) {
-					const field = scopedDoc.fields[sourceField.uuid];
+					const field = scoped.fields[sourceField.uuid];
 					if (field?.kind !== "hidden")
 						throw new Error("Expected a Hidden Value for the saved case copy.");
 					const parsed = parseFormExpressionForSlot(
-						scopedDoc,
+						settledCopyOf(scoped),
 						{ entity: "field", uuid: field.uuid, slot: "calculate" },
 						"if(#household/use_reference_weight = 'yes', 21.5, instance('casedb')/casedb/case[@case_type = 'household'][@case_id = #household/case_id]/retained_weight)",
 						"unavailable",
 					);
 					if (!parsed.ok || !parsed.expression)
 						throw new Error(JSON.stringify(parsed));
-					scopedDoc.fields = {
-						...scopedDoc.fields,
+					scoped.fields = {
+						...scoped.fields,
 						[field.uuid]: { ...field, calculate: parsed.expression },
 					};
 				}
 				if (options.selectUsingPattern) {
-					const field = scopedDoc.fields[sourceField.uuid];
+					const field = scoped.fields[sourceField.uuid];
 					if (field?.kind !== "hidden") throw new Error("Expected a case copy");
-					scopedDoc.fields = {
-						...scopedDoc.fields,
+					scoped.fields = {
+						...scoped.fields,
 						[field.uuid]: {
 							...field,
 							calculate: ifExpr(
@@ -4494,27 +4497,27 @@ describe("engine → builder → executor acceptance", () => {
 					};
 				}
 				if (options.selectUsingVolatile) {
-					const field = scopedDoc.fields[sourceField.uuid];
+					const field = scoped.fields[sourceField.uuid];
 					if (field?.kind !== "hidden") throw new Error("Expected a case copy");
 					const parsed = parseFormExpressionForSlot(
-						scopedDoc,
+						settledCopyOf(scoped),
 						{ entity: "field", uuid: field.uuid, slot: "calculate" },
 						"if(format-date(now(), '%Y') = '2046' and random() >= 0 and string-length(uuid(4)) = 4 and starts-with(encrypt-string('proof', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'AES'), 'D'), 21.5, #household/retained_weight)",
 						"unavailable",
 					);
 					if (!parsed.ok || !parsed.expression)
 						throw new Error(JSON.stringify(parsed));
-					scopedDoc.fields = {
-						...scopedDoc.fields,
+					scoped.fields = {
+						...scoped.fields,
 						[field.uuid]: { ...field, calculate: parsed.expression },
 					};
 				}
 				const prerequisite = testUuid("case-copy-reference-prerequisite");
 				if (options.omitCalculatedPrerequisite) {
-					const field = scopedDoc.fields[sourceField.uuid];
+					const field = scoped.fields[sourceField.uuid];
 					if (field?.kind !== "hidden") throw new Error("Expected a case copy");
-					scopedDoc.fields = {
-						...scopedDoc.fields,
+					scoped.fields = {
+						...scoped.fields,
 						[prerequisite]: {
 							uuid: prerequisite,
 							id: "reference_choice",
@@ -4538,15 +4541,16 @@ describe("engine → builder → executor acceptance", () => {
 							),
 						},
 					};
-					scopedDoc.fieldParent = {
-						...scopedDoc.fieldParent,
+					scoped.fieldParent = {
+						...scoped.fieldParent,
 						[prerequisite]: form,
 					};
-					scopedDoc.fieldOrder = {
-						...scopedDoc.fieldOrder,
-						[form]: [...(scopedDoc.fieldOrder[form] ?? []), prerequisite],
+					scoped.fieldOrder = {
+						...scoped.fieldOrder,
+						[form]: [...(scoped.fieldOrder[form] ?? []), prerequisite],
 					};
 				}
+				const scopedDoc = settledCopyOf(scoped);
 				if (options.copySavedDecimal)
 					expect(runValidation(scopedDoc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
 						[],
@@ -4979,15 +4983,18 @@ describe("engine → builder → executor acceptance", () => {
 					).properties,
 				).toEqual({ contact: "keep", [property]: answer });
 				expect(
-					await findCaseTypeSchemaRetirementFindings(db, APP_ID, {
-						...doc,
-						caseTypes: [
-							...(doc.caseTypes ?? []),
-							...(type === "outreach"
-								? [{ name: "district", properties: [] }]
-								: []),
-						],
-					}),
+					await findCaseTypeSchemaRetirementFindings(
+						db,
+						APP_ID,
+						editDoc(doc, (draft) => {
+							draft.caseTypes = [
+								...(doc.caseTypes ?? []),
+								...(type === "outreach"
+									? [{ name: "district", properties: [] }]
+									: []),
+							];
+						}),
+					),
 				).toEqual([]);
 				// Synchronize after this type joins the blueprint. Its previously
 				// learned declaration survives, and the normal drift scanner agrees.
@@ -5010,10 +5017,13 @@ describe("engine → builder → executor acceptance", () => {
 					linked_only: false,
 				});
 				expect(
-					await computeSchemaDrift(db, APP_ID, {
-						...doc,
-						caseTypes: [...(doc.caseTypes ?? []), adopted],
-					}),
+					await computeSchemaDrift(
+						db,
+						APP_ID,
+						editDoc(doc, (draft) => {
+							draft.caseTypes = [...(doc.caseTypes ?? []), adopted];
+						}),
+					),
 				).toEqual([]);
 				await expect(
 					sql`UPDATE case_type_schemas SET schema = jsonb_set(schema,'{properties}','{}'::jsonb) WHERE app_id=${APP_ID} AND case_type=${type}`.execute(
@@ -5281,10 +5291,11 @@ describe("engine → builder → executor acceptance", () => {
 				await store.applySchemaChange({
 					appId: APP_ID,
 					caseType: "household",
-					caseTypeSchemas: buildCaseTypeMap({
-						...doc,
-						caseTypes: decimalCaseTypes,
-					}),
+					caseTypeSchemas: buildCaseTypeMap(
+						editDoc(doc, (draft) => {
+							draft.caseTypes = decimalCaseTypes;
+						}),
+					),
 				});
 				const decimalTarget = "decimal-district";
 				await sql`insert into cases(app_id,project_id,case_id,case_type,case_name,status,opened_on,modified_on,owner_id,properties)
@@ -7597,7 +7608,7 @@ describe("engine → builder → executor acceptance", () => {
 				blueprintDocSchema.parse(toPersistableDoc(doc));
 				expect(
 					mutationCommitVerdict(
-						structuredClone(doc),
+						doc,
 						[{ kind: "setAppName", name: doc.appName }],
 						LOOKUP_CONTEXT_UNAVAILABLE,
 					),
@@ -8714,7 +8725,7 @@ describe("engine → builder → executor acceptance", () => {
 						};
 					}
 					doc.forms[UNDER_TEST].caseSelections = [
-						...formCaseSelections(doc, UNDER_TEST),
+						...formCaseSelections(settledCopyOf(doc), UNDER_TEST),
 					];
 					doc.forms[UNDER_TEST].caseOperations = [
 						{
@@ -8951,10 +8962,9 @@ describe("engine → builder → executor acceptance", () => {
 
 	it("refuses zero or multiple eligible groups and writes the single restored owner to the actual case rows", async () => {
 		const { doc, formUuid } = ordinaryAuthorityDoc();
-		const sharing = {
-			...doc,
-			appSettings: { ...doc.appSettings, caseSharing: true },
-		};
+		const sharing = editDoc(doc, (draft) => {
+			draft.appSettings.caseSharing = true;
+		});
 		const owners = [{ id: "north-circle", name: "North", details: [] }];
 		expect(() => ordinaryAuthorityMutation(sharing, formUuid, [])).toThrow();
 		expect(() =>
@@ -10759,49 +10769,42 @@ describe("engine → builder → executor acceptance", () => {
 		]);
 		const { formUuid } = built;
 		const form = built.doc.forms[formUuid];
-		const doc: BlueprintDoc = {
-			...built.doc,
-			caseTypes: (built.doc.caseTypes ?? []).map((caseType) =>
+		const doc: BlueprintDoc = editDoc(built.doc, (draft) => {
+			draft.caseTypes = (built.doc.caseTypes ?? []).map((caseType) =>
 				caseType.name === "patient"
 					? { ...caseType, parent_type: "patient" }
 					: caseType,
-			),
-			fields: {
-				...built.doc.fields,
-				[POSITION]: {
-					kind: "case_change",
-					id: "save_household",
-					uuid: POSITION,
-					operationUuid: OP_ROOT,
-				},
-			},
-			fieldParent: { ...built.doc.fieldParent, [POSITION]: formUuid },
-			fieldOrder: {
-				...built.doc.fieldOrder,
-				[formUuid]: [POSITION, ...(built.doc.fieldOrder[formUuid] ?? [])],
-			},
-			forms: {
-				...built.doc.forms,
-				[formUuid]: {
-					...form,
-					caseOperations: form.caseOperations?.map((operation) =>
-						operation.action === "own"
-							? {
-									...operation,
-									writes: [
-										...(operation.writes ?? []),
-										{
-											property: "op_status",
-											value: term(formField(built.uuids.note)),
-											via: [{ identifier: "parent" }],
-										},
-									],
-								}
-							: operation,
-					),
-				},
-			},
-		};
+			);
+			draft.fields[POSITION] = {
+				kind: "case_change",
+				id: "save_household",
+				uuid: POSITION,
+				operationUuid: OP_ROOT,
+			};
+			draft.fieldParent[POSITION] = formUuid;
+			draft.fieldOrder[formUuid] = [
+				POSITION,
+				...(built.doc.fieldOrder[formUuid] ?? []),
+			];
+			draft.forms[formUuid] = {
+				...form,
+				caseOperations: form.caseOperations?.map((operation) =>
+					operation.action === "own"
+						? {
+								...operation,
+								writes: [
+									...(operation.writes ?? []),
+									{
+										property: "op_status",
+										value: term(formField(built.uuids.note)),
+										via: [{ identifier: "parent" }],
+									},
+								],
+							}
+						: operation,
+				),
+			};
+		});
 		expect(
 			[...planPlacements(doc, formUuid).placements.values()].map(
 				({ placement }) => placement.kind,
@@ -11237,27 +11240,23 @@ describe("engine → builder → executor acceptance", () => {
 			]);
 			const { formUuid } = built;
 			const form = built.doc.forms[formUuid];
-			const doc: BlueprintDoc = {
-				...built.doc,
-				caseTypes: [
+			const doc: BlueprintDoc = editDoc(built.doc, (draft) => {
+				draft.caseTypes = [
 					...(built.doc.caseTypes ?? []),
 					{
 						name: "outreach",
 						properties: [{ name: "op_status", label: proseText("Op status") }],
 					},
-				],
-				forms: {
-					...built.doc.forms,
-					[formUuid]: {
-						...form,
-						caseOperations: form.caseOperations?.map((operation) =>
-							operation.action === "own"
-								? { ...operation, writes: [] }
-								: operation,
-						),
-					},
-				},
-			};
+				];
+				draft.forms[formUuid] = {
+					...form,
+					caseOperations: form.caseOperations?.map((operation) =>
+						operation.action === "own"
+							? { ...operation, writes: [] }
+							: operation,
+					),
+				};
+			});
 			expect(
 				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
 			).toEqual([]);
@@ -11332,9 +11331,8 @@ describe("engine → builder → executor acceptance", () => {
 			]);
 			const { formUuid } = built;
 			const form = built.doc.forms[formUuid];
-			const doc: BlueprintDoc = {
-				...built.doc,
-				caseTypes: [
+			const doc: BlueprintDoc = editDoc(built.doc, (draft) => {
+				draft.caseTypes = [
 					...(built.doc.caseTypes ?? []),
 					{
 						name: "outreach",
@@ -11346,19 +11344,16 @@ describe("engine → builder → executor acceptance", () => {
 							},
 						],
 					},
-				],
-				forms: {
-					...built.doc.forms,
-					[formUuid]: {
-						...form,
-						caseOperations: form.caseOperations?.map((operation) =>
-							operation.action === "own"
-								? { ...operation, writes: [] }
-								: operation,
-						),
-					},
-				},
-			};
+				];
+				draft.forms[formUuid] = {
+					...form,
+					caseOperations: form.caseOperations?.map((operation) =>
+						operation.action === "own"
+							? { ...operation, writes: [] }
+							: operation,
+					),
+				};
+			});
 			expect(
 				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
 			).toEqual([]);
@@ -11444,9 +11439,8 @@ describe("engine → builder → executor acceptance", () => {
 				},
 			]);
 			const { formUuid } = built;
-			const doc: BlueprintDoc = {
-				...built.doc,
-				caseTypes: [
+			const doc: BlueprintDoc = editDoc(built.doc, (draft) => {
+				draft.caseTypes = [
 					...(built.doc.caseTypes ?? []),
 					{
 						name: "outreach",
@@ -11458,8 +11452,8 @@ describe("engine → builder → executor acceptance", () => {
 							},
 						],
 					},
-				],
-			};
+				];
+			});
 			expect(
 				runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
 			).toEqual([]);

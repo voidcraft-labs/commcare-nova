@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import AdmZip from "adm-zip";
 import { type Element, isTag } from "domhandler";
 import fc from "fast-check";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { editDoc } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -207,10 +208,9 @@ describe("required Android app names in a multilingual destination", () => {
 
 describe("a CCZ made for a project space that keeps values", () => {
 	const original = bilingualDoc();
-	const doc = {
-		...original,
-		appSettings: { ...original.appSettings, captureLocation: true as const },
-	};
+	const doc = produce(original, (draft) => {
+		draft.appSettings.captureLocation = true;
+	});
 	const files = compiled(doc, keptFacts(true), true);
 	const profile = parseXml(text(files, "profile.ccpr"));
 	const root = only(elements(profile), "profile");
@@ -291,16 +291,9 @@ describe("a CCZ made for a project space that keeps values", () => {
 			);
 			if (!facts) throw new Error("Missing the project space's settings.");
 			const chosenId = disabled.formOrder[disabled.moduleOrder[0]][0];
-			const single = {
-				...disabled,
-				forms: {
-					...disabled.forms,
-					[chosenId]: {
-						...disabled.forms[chosenId],
-						captureLocation: true as const,
-					},
-				},
-			};
+			const single = produce(disabled, (draft) => {
+				draft.forms[chosenId].captureLocation = true;
+			});
 			for (const current of [connected, disabled, single]) {
 				const update = expandDoc(current);
 				expect(update.auto_gps_capture).toBe(current.connectRoles.length > 0);

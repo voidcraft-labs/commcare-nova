@@ -29,7 +29,12 @@ import {
 	dematerializeEnglishOnlyLocalization,
 	pruneOrphanTranslationEntries,
 } from "@/lib/doc/localizationMaintenance";
-import type { BlueprintDoc, Mutation, MutationResult } from "@/lib/doc/types";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	Mutation,
+	MutationResult,
+} from "@/lib/doc/types";
 import {
 	type Form,
 	ownRecordValue,
@@ -61,8 +66,8 @@ import { applyUserMutation } from "./users";
 /** The document `draft` was drawn from, or the document itself where the
  * batch is applied to one that is no draft, read before its first write: the
  * document a batch begins with wherever one batch is applied to one draft. */
-function batchBase(draft: Draft<BlueprintDoc>): BlueprintDoc {
-	return (isDraft(draft) ? original(draft) : draft) as BlueprintDoc;
+function batchBase(draft: Draft<BlueprintDocShape>): BlueprintDocShape {
+	return isDraft(draft) ? (original(draft) ?? draft) : draft;
 }
 
 /**
@@ -76,7 +81,7 @@ function batchBase(draft: Draft<BlueprintDoc>): BlueprintDoc {
  * parent-index maintenance.
  */
 function dispatchMutation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mut: Mutation,
 ): MutationResult {
 	switch (mut.kind) {
@@ -113,7 +118,7 @@ function dispatchMutation(
 			// so the document it plans from is the draft as it stands here. A
 			// draft no write has reached stands at the value of the document
 			// it was drawn from, whose answers are derived once and kept.
-			const before = settledCopyOf(draft as BlueprintDoc);
+			const before = settledCopyOf(draft);
 			const plan = planCasePropertyRenames(before, mut);
 			if (!plan.ok) throw new CasePropertyRenamePlanError(plan.issue);
 			applyCasePropertyRenamePlan(draft, plan.plan, before);
@@ -202,7 +207,10 @@ function dispatchMutation(
 
 /** Internal: one mutation's application, with the bookkeeping the rest of
  * the batch reads: the parent hint of each field the batch placed. */
-function applyOne(draft: Draft<BlueprintDoc>, mut: Mutation): MutationResult {
+function applyOne(
+	draft: Draft<BlueprintDocShape>,
+	mut: Mutation,
+): MutationResult {
 	const born =
 		mut.kind === "addField" &&
 		ownRecordValue(draft.fields, mut.field.uuid) === undefined;
@@ -223,7 +231,7 @@ function applyOne(draft: Draft<BlueprintDoc>, mut: Mutation): MutationResult {
  * field topology.
  */
 export function applyMutation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mut: Mutation,
 ): MutationResult {
 	return applyMutations(draft, [mut])[0];
@@ -238,7 +246,7 @@ export function applyMutation(
  * edits or holds can change either side.
  */
 function dropUncheckedGuardTypeExpressions(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	muts: readonly Mutation[],
 ): void {
 	const touched = new Set<Uuid>();
@@ -278,7 +286,7 @@ function dropUncheckedGuardTypeExpressions(
  * column, never finds a mark it needs gone.
  */
 function dropUnneededCaseWriteMarks(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	muts: readonly Mutation[],
 	batchEnd: () => BlueprintDoc,
 ): void {
@@ -320,7 +328,7 @@ function holdsMarkedWrite(form: Form | undefined): boolean {
 	);
 }
 
-function caseChangeGroupNeighbors(doc: BlueprintDoc, form: Uuid) {
+function caseChangeGroupNeighbors(doc: BlueprintDocShape, form: Uuid) {
 	const layout = submissionLayout(form, doc.fields, doc.fieldOrder);
 	const controls = new Map(
 		[...layout.children.keys()].map((parent) => [
@@ -374,7 +382,7 @@ function rebaseCaseChangeGroupAnchor(
  * whoever needs it.
  */
 export function applyMutations(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	muts: readonly Mutation[],
 ): MutationResult[] {
 	if (
@@ -400,7 +408,7 @@ export function applyMutations(
 				return false;
 		}
 	});
-	normalizeBlueprintOwnRecords(draft as unknown as BlueprintDoc);
+	normalizeBlueprintOwnRecords(draft);
 	const results: MutationResult[] = [];
 	// A reducer may retain nested payload values in the candidate document.
 	// Always reduce a detached copy so the candidate never aliases the admitted
@@ -574,12 +582,12 @@ export function applyMutations(
 	// once after the complete batch: initial localization may contain one entry
 	// mutation per unit per target, so rebuilding the whole inventory after each
 	// one would turn a linear commit into quadratic work.
-	normalizeBlueprintOwnRecords(draft as unknown as BlueprintDoc);
+	normalizeBlueprintOwnRecords(draft);
 	/* Parent relations depend only on the five topology-changing families
 	 * above. Scalar field/form/module edits, media, logic, catalogs, ordering
 	 * outside the field tree, and localization all retain the exact index. */
 	if (fieldTopologyChanged) {
-		rebuildFieldParent(draft as unknown as BlueprintDoc);
+		rebuildFieldParent(draft);
 	}
 	// The two closing passes read the batch's end as one settled copy, taken
 	// by the first pass that has something to do. Neither changes what the
@@ -589,7 +597,7 @@ export function applyMutations(
 	// of English only, and no write's mark reads it either.
 	let end: BlueprintDoc | undefined;
 	const batchEnd = () => {
-		end ??= settledCopyOf(draft as unknown as BlueprintDoc);
+		end ??= settledCopyOf(draft);
 		return end;
 	};
 	pruneOrphanTranslationEntries(draft, batchEnd);

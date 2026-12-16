@@ -28,7 +28,6 @@ import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmiss
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import type { Mutation } from "@/lib/doc/types";
-import type { BlueprintDoc } from "@/lib/domain/blueprint";
 
 const appScalarArbitrary: fc.Arbitrary<Mutation> = fc.oneof(
 	fc
@@ -79,7 +78,7 @@ describe("a batch of app-level scalars alone", () => {
 					fc.array(appScalarArbitrary, { minLength: 1, maxLength: 4 }),
 					(drawn, batch) => {
 						const frozen = produce(drawn, () => {});
-						for (const doc of [drawn, frozen] as BlueprintDoc[]) {
+						for (const doc of [drawn, frozen]) {
 							expect(
 								mutationIdentityAdmissionIssue(doc, batch),
 							).toBeUndefined();

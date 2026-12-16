@@ -20,10 +20,18 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { CasePropertyRenameStorageConflictError } from "@/lib/case-store";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { Mutation } from "@/lib/doc/types";
@@ -220,7 +228,9 @@ beforeEach(() => {
 describe("applyBlueprintChange — routes the guard through commitGuardedBatch", () => {
 	it("threads batchId + kind + runId + actorUserId + mutations to the writer and returns its seq + committedDoc", async () => {
 		const fresh = minDoc();
-		const committed: BlueprintDoc = { ...fresh, appName: "Renamed" };
+		const committed = editDoc(fresh, (draft) => {
+			draft.appName = "Renamed";
+		});
 		mockGuardedCommit({
 			seq: 7,
 			committedDoc: committed,
@@ -386,17 +396,16 @@ describe("applyBlueprintChange — routes the guard through commitGuardedBatch",
 describe("applyBlueprintChange — derived schema materialization", () => {
 	it("retires a removed case type inside the guarded Blueprint transaction", async () => {
 		const prior = minDoc();
-		const committed = {
-			...prior,
-			caseTypes: [],
-			modules: {},
-			forms: {},
-			fields: {},
-			moduleOrder: [],
-			formOrder: {},
-			fieldOrder: {},
-			fieldParent: {},
-		} satisfies BlueprintDoc;
+		const committed = editDoc(prior, (draft) => {
+			draft.caseTypes = [];
+			draft.modules = {};
+			draft.forms = {};
+			draft.fields = {};
+			draft.moduleOrder = [];
+			draft.formOrder = {};
+			draft.fieldOrder = {};
+			draft.fieldParent = {};
+		});
 		const tx = {};
 		commitGuardedBatchMock.mockImplementationOnce(async (_args, hooks) => {
 			await hooks?.beforeWrite?.({
@@ -435,17 +444,16 @@ describe("applyBlueprintChange — derived schema materialization", () => {
 
 	it("retries durable retirement index work on an exact dedup", async () => {
 		const prior = minDoc();
-		const committed = {
-			...prior,
-			caseTypes: [],
-			modules: {},
-			forms: {},
-			fields: {},
-			moduleOrder: [],
-			formOrder: {},
-			fieldOrder: {},
-			fieldParent: {},
-		} satisfies BlueprintDoc;
+		const committed = editDoc(prior, (draft) => {
+			draft.caseTypes = [];
+			draft.modules = {};
+			draft.forms = {};
+			draft.fields = {};
+			draft.moduleOrder = [];
+			draft.formOrder = {};
+			draft.fieldOrder = {};
+			draft.fieldParent = {};
+		});
 		commitGuardedBatchMock.mockResolvedValue({
 			seq: 11,
 			committedDoc: committed,
@@ -567,7 +575,7 @@ describe("applyBlueprintChange — derived schema materialization", () => {
 			},
 		];
 		// The committed doc carries BOTH types — the sweep re-derives its schema.
-		const committed = structuredClone(prospective) as unknown as BlueprintDoc;
+		const committed = hydratePersistedBlueprint(prospective);
 		mockGuardedCommit(
 			{
 				seq: 9,
@@ -619,7 +627,7 @@ describe("applyBlueprintChange — derived schema materialization", () => {
 					properties: [{ name: "case_name", label: proseText("N") }],
 				},
 			];
-			const committed = structuredClone(prospective) as unknown as BlueprintDoc;
+			const committed = hydratePersistedBlueprint(prospective);
 			mockGuardedCommit(
 				{
 					seq: 3,
@@ -703,7 +711,7 @@ describe("applyBlueprintChange — derived schema materialization", () => {
 		];
 		commitGuardedBatchMock.mockResolvedValue({
 			seq: 4, // the ORIGINAL commit seq
-			committedDoc: structuredClone(prospective) as unknown as BlueprintDoc,
+			committedDoc: hydratePersistedBlueprint(prospective),
 			deduped: true, // in-txn dedup hit
 		});
 
@@ -730,15 +738,14 @@ describe("applyBlueprintChange — worker sync orchestration", () => {
 	const WORKER_A = testUuid("1a2b3c4d-0000-4000-8000-00000000000a");
 	const WORKER_B = testUuid("1a2b3c4d-0000-4000-8000-00000000000b");
 	function withPersonas(personas: readonly Persona[]): BlueprintDoc {
-		const doc: BlueprintDoc = {
-			...minDoc(),
-			personas: Object.fromEntries(
+		const doc = editDoc(minDoc(), (draft) => {
+			draft.personas = Object.fromEntries(
 				personas.map((persona) => [persona.uuid, persona]),
-			),
-			personaOrder: personas.map((persona) => persona.uuid),
-			userProperties: {},
-			userTypes: {},
-		};
+			);
+			draft.personaOrder = personas.map((persona) => persona.uuid);
+			draft.userProperties = {};
+			draft.userTypes = {};
+		});
 		const admission = evaluateCommit({
 			nextDoc: doc,
 			lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
@@ -766,7 +773,9 @@ describe("applyBlueprintChange — worker sync orchestration", () => {
 			{ uuid: WORKER_A, name: "Amara" },
 			{ uuid: WORKER_B, name: "Bilal" },
 		]);
-		const next = { ...prior, appName: "Renamed app" };
+		const next = editDoc(prior, (draft) => {
+			draft.appName = "Renamed app";
+		});
 		await commit(prior, next, [{ kind: "setAppName", name: next.appName }]);
 		expect(commitGuardedBatchMock).toHaveBeenCalledTimes(1);
 		expect(withProjectContextMock).not.toHaveBeenCalled();

@@ -14,6 +14,7 @@ import {
 	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
+import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
 import { expandDoc } from "@/lib/commcare/expander";
 import {
 	type GeneratedNodePlan,
@@ -369,7 +370,8 @@ describe("planGeneratedNodes", () => {
 
 	it("gives a copy of a document the plan the document has", () => {
 		const { doc, formUuid } = collisionDoc();
-		const copy = structuredClone(doc);
+		// An open copy, which no remembered plan serves.
+		const copy = mistypedAsSettled(structuredClone(doc));
 		expect(names(copy, formUuid, planGeneratedNodes(copy, formUuid))).toEqual(
 			names(doc, formUuid, planGeneratedNodes(doc, formUuid)),
 		);

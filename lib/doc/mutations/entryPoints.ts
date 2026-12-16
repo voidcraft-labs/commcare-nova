@@ -1,8 +1,8 @@
 import type { Draft } from "immer";
-import { type BlueprintDoc, entryPointInventory } from "@/lib/domain";
+import { type BlueprintDocShape, entryPointInventory } from "@/lib/domain";
 import type { Mutation } from "../types";
 export function applyEntryPointMutation(
-	doc: Draft<BlueprintDoc>,
+	doc: Draft<BlueprintDocShape>,
 	mutation: Extract<
 		Mutation,
 		{ kind: "addEntryPoint" | "updateEntryPoint" | "removeEntryPoint" }

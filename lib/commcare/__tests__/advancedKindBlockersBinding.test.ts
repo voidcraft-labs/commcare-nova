@@ -9,6 +9,7 @@
  * projection narrows the list. Catches the reader the builder offers from
  * drifting from the wire.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import {
 	entryDatumIds,
@@ -47,12 +48,9 @@ function narrowedBlocker(doc: BlueprintDoc, moduleUuid: Uuid): boolean {
 
 /** `doc` with `moduleUuid`'s case list a menu item. */
 function asMenuItem(doc: BlueprintDoc, moduleUuid: Uuid): BlueprintDoc {
-	const copy = structuredClone(doc);
-	copy.modules[moduleUuid] = {
-		...copy.modules[moduleUuid],
-		caseListMenuItem: {},
-	};
-	return copy;
+	return produce(doc, (draft) => {
+		draft.modules[moduleUuid].caseListMenuItem = {};
+	});
 }
 
 describe("case-list-menu-item-narrowed", () => {

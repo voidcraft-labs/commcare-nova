@@ -76,11 +76,7 @@ import type {
 	PersistableDoc,
 	PersistedBlueprint,
 } from "../domain/blueprint";
-import {
-	asWalkableDoc,
-	collectRealAssetRefs,
-	remapAssetRefs,
-} from "../domain/mediaRefs";
+import { collectRealAssetRefs, remapAssetRefs } from "../domain/mediaRefs";
 import { asMediaAssetId, type MediaAssetId } from "../domain/multimedia";
 import {
 	lockActorGenerationGate,
@@ -1042,9 +1038,7 @@ export async function prepareAppProjectMoveInTransaction(
 	await assertMoveCaptureClosureEmpty(tx, args.appId);
 	return {
 		kind: "ready",
-		assetIds: [
-			...new Set([...collectRealAssetRefs(asWalkableDoc(doc))]),
-		].sort(),
+		assetIds: [...new Set([...collectRealAssetRefs(doc)])].sort(),
 	};
 }
 
@@ -1192,7 +1186,7 @@ export async function commitAppProjectMoveInTransaction(
 	await assertMoveCaptureClosureEmpty(tx, args.appId);
 	const threads = await lockProjectMoveThreads(tx, args.appId);
 	const freshClosure = [
-		...new Set([...collectRealAssetRefs(asWalkableDoc(previousDoc))]),
+		...new Set([...collectRealAssetRefs(previousDoc)]),
 	].sort();
 	const staleSources = new Set(
 		freshClosure.filter((assetId) => !args.assetIdMap.has(assetId)),

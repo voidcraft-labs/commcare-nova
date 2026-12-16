@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { v5 as uuidv5 } from "uuid";
 import {
 	asUuid,
@@ -180,12 +181,13 @@ export function initialSharedChild(
 				caseMappingTextUnit(copied.uuid, copied.mapping[position], role),
 			);
 	}
-	const copied: BlueprintDoc = {
-		...doc,
-		modules: { ...doc.modules, [route.uuid]: route },
-		moduleOrder: [...doc.moduleOrder, route.uuid],
-		formOrder: { ...doc.formOrder, [route.uuid]: [] },
-	};
+	// The route goes on to its `addModule` as the caller built it, so the
+	// document holds a copy of it, which `produce` freezes.
+	const copied = produce(doc, (draft) => {
+		draft.modules[route.uuid] = structuredClone(route);
+		draft.moduleOrder.push(route.uuid);
+		draft.formOrder[route.uuid] = [];
+	});
 	const original = localization.sourceLanguage;
 	// The copy's unit inventory, read again only when a source wording copied
 	// since it was read can change the unit asked for: its own wording, its
@@ -209,16 +211,13 @@ export function initialSharedChild(
 				(base !== undefined && copiedSinceRead.has(base)) ||
 				held.generated?.role === "promptValidation"
 			) {
-				snapshot = {
-					...copied,
-					localization: {
-						...localization,
-						generatedSourceWording: {
-							...(localization.generatedSourceWording ?? {}),
-							...copiedSourceWording,
-						},
-					},
-				};
+				snapshot = produce(copied, (draft) => {
+					if (draft.localization === undefined) return;
+					draft.localization.generatedSourceWording = {
+						...(localization.generatedSourceWording ?? {}),
+						...copiedSourceWording,
+					};
+				});
 				units = snapshotTranslationUnits(snapshot);
 				copiedSinceRead.clear();
 			}

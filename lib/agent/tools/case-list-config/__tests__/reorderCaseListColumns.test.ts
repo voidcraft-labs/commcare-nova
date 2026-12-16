@@ -2,7 +2,7 @@
  * the schema, planner, workspace gate, and reducer remain real. */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { type BlueprintDoc, plainColumn } from "@/lib/domain";
+import { type BlueprintDocShape, plainColumn } from "@/lib/domain";
 import { reorderCaseListColumnsTool } from "../reorderCaseListColumns";
 import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
 
@@ -10,7 +10,7 @@ const A = testUuid("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 const B = testUuid("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 const C = testUuid("cccccccc-cccc-cccc-cccc-cccccccccccc");
 
-function fixtureWithThreeColumns(): BlueprintDoc {
+function fixtureWithThreeColumns(): BlueprintDocShape {
 	const doc = makeCaseListDoc();
 	return {
 		...doc,

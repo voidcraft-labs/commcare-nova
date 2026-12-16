@@ -23,9 +23,10 @@
  */
 
 import * as fc from "fast-check";
+import { produce } from "immer";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import { calculatedColumn, simpleSearchInputDef } from "@/lib/domain";
 import {
 	ancestorPath,
@@ -289,8 +290,8 @@ const DEFAULT_INPUT_NAME = "nova_starting_day";
 function placements(
 	doc: BlueprintDoc,
 	draw: Draw,
-): ((draft: BlueprintDoc) => void)[] {
-	const out: ((draft: BlueprintDoc) => void)[] = [];
+): ((draft: BlueprintDocShape) => void)[] {
+	const out: ((draft: BlueprintDocShape) => void)[] = [];
 	for (const moduleUuid of doc.moduleOrder) {
 		const module = doc.modules[moduleUuid];
 		const caseType = module?.caseType;
@@ -370,15 +371,14 @@ function placements(
 	return out;
 }
 
-/** `doc`, a fresh copy, with `places` applied and its derived reference
- *  index left to be built again. */
+/** `doc` with `places` applied, a new settled document. */
 function placed(
 	doc: BlueprintDoc,
-	places: readonly ((draft: BlueprintDoc) => void)[],
+	places: readonly ((draft: BlueprintDocShape) => void)[],
 ): BlueprintDoc {
-	const next = structuredClone(doc);
-	for (const place of places) place(next);
-	return next;
+	return produce(doc, (draft) => {
+		for (const place of places) place(draft);
+	});
 }
 
 /** `doc` with the draw in each slot it can hold it: every placement at once
@@ -390,7 +390,7 @@ function withDraw(doc: BlueprintDoc, draw: Draw): BlueprintDoc {
 	const all = placements(doc, draw);
 	const whole = placed(doc, all);
 	if (admitted(whole)) return whole;
-	const kept: ((draft: BlueprintDoc) => void)[] = [];
+	const kept: ((draft: BlueprintDocShape) => void)[] = [];
 	for (const place of all)
 		if (admitted(placed(doc, [...kept, place]))) kept.push(place);
 	return placed(doc, kept);

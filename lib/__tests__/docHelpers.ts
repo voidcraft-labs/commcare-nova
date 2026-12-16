@@ -19,7 +19,7 @@
  * assembled, so a fixture keeps stating the content it means.
  */
 
-import { freeze, Immer, produce } from "immer";
+import { type Draft, freeze, produce } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { planExplicitPreloads } from "@/lib/doc/explicitPreloads";
@@ -35,6 +35,7 @@ import type { Mutation } from "@/lib/doc/types";
 import {
 	type AppSettings,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	BUILT_IN_USER_PROPERTY_SLUGS,
 	type CaseOperation,
 	type CaseProperty,
@@ -55,7 +56,6 @@ import {
 	plainColumn,
 	proseText,
 	startingValueMisfit,
-	type UserCollections,
 	type Uuid,
 	unavailableUses,
 	writerOffersPreload,
@@ -82,12 +82,12 @@ import { settledCopyOf } from "@/lib/domain/settled";
 
 /** Parse source only in the actual slot that will store it. */
 export function parseFixtureExpression(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	slot: ExpressionSlotRef,
 	text: string,
 ): Expression {
 	const parsed = parseFormExpression(text, {
-		doc: { ...doc },
+		doc: settledCopyOf(doc),
 		slot,
 		lookup: "unavailable",
 	});
@@ -124,7 +124,7 @@ export function f(spec: FieldSpec): FieldSpec {
 
 /** Place an additional authored node in a normalized fixture. */
 export function addFixtureField(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	parent: Uuid,
 	field: Field,
 ): void {
@@ -283,12 +283,13 @@ export function caseListConfig(
  * throws on exactly that — but a fixture assembles the doc by hand, so a
  * record written without its array reads back as an EMPTY collection and the
  * test silently exercises nothing. This is the one place to spell the pairing,
- * so a fixture can keep writing just the records.
+ * so a fixture can keep writing just the records. The document it returns is
+ * settled (`settledCopyOf`), as `buildDoc`'s is.
  */
-export function withUserSequences<T extends UserCollections>(doc: T): T {
+export function withUserSequences(doc: BlueprintDocShape): BlueprintDoc {
 	const sequenceOf = (record: Record<string, unknown> | undefined) =>
 		Object.keys(record ?? {}) as Uuid[];
-	return {
+	return settledCopyOf({
 		...doc,
 		...(doc.userProperties !== undefined && {
 			userPropertyOrder: sequenceOf(doc.userProperties),
@@ -299,7 +300,7 @@ export function withUserSequences<T extends UserCollections>(doc: T): T {
 		...(doc.personas !== undefined && {
 			personaOrder: sequenceOf(doc.personas),
 		}),
-	};
+	});
 }
 
 /** Top-level spec. Mirrors the `BlueprintDoc` shape minus ordering/entity maps. */
@@ -333,7 +334,7 @@ export function workerPropertyUuid(slug: string): Uuid {
  * `worker-property-read-by-name`). The worker's record and CommCare's
  * built-in keys need no declaration.
  */
-export function declareSessionWorkerFields(doc: BlueprintDoc): void {
+export function declareSessionWorkerFields(doc: BlueprintDocShape): void {
 	const declared = new Set(
 		Object.values(doc.userProperties ?? {}).map((property) => property.slug),
 	);
@@ -363,7 +364,7 @@ export function declareSessionWorkerFields(doc: BlueprintDoc): void {
 /** Declare each slug as a worker property of `doc` after the slugs it
  *  already declares, as `DocSpec.workerProperties` does at build. */
 export function declareWorkerProperties(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	slugs: readonly string[],
 ): void {
 	doc.userProperties = {
@@ -389,7 +390,7 @@ export function declareWorkerProperties(
  * the same text and as the gate asks (`worker-property-read-by-name`). Both
  * leaves print the same path.
  */
-export function bindDeclaredWorkerReads(doc: BlueprintDoc): void {
+export function bindDeclaredWorkerReads(doc: BlueprintDocShape): void {
 	const bySlug = new Map(
 		Object.values(doc.userProperties ?? {}).map((property) => [
 			property.slug,
@@ -462,7 +463,7 @@ type FixtureCaseType = Omit<CaseType, "properties"> & {
  */
 export function buildDoc(
 	spec: DocSpec = {},
-	configure?: (doc: BlueprintDoc) => void,
+	configure?: (doc: BlueprintDocShape) => void,
 ): BlueprintDoc {
 	const modules: BlueprintDoc["modules"] = {};
 	const forms: BlueprintDoc["forms"] = {};
@@ -553,7 +554,7 @@ export function buildDoc(
 		}
 	}
 
-	const doc: BlueprintDoc = {
+	const doc: BlueprintDocShape = {
 		appId: spec.appId ?? "test-app",
 		appName: spec.appName ?? "Test",
 		connectRoles: spec.connectRoles ?? [],
@@ -578,7 +579,8 @@ export function buildDoc(
 	resolveDocExpressions(doc);
 	bindDeclaredWorkerReads(doc);
 	if (spec.appSettings === undefined) declareContentPlatforms(doc);
-	return freeze(doc, true);
+	// Frozen whole first, so the settled document is this one, not a copy.
+	return settledCopyOf(freeze(doc, true));
 }
 
 /**
@@ -589,14 +591,26 @@ export function buildDoc(
  * needs a variant of one states the change here. The edit runs after
  * everything `buildDoc` settles (own cases, lowered writes, parsed
  * expressions, the platform declaration), where `buildDoc`'s `configure`
- * runs before it. Inside `edit` the document is an Immer draft: a value read
- * from it is a draft too, so copy one with `current` before handing it to
- * code that keeps or clones it.
+ * runs before it. Inside `edit` the document is an Immer draft, a
+ * `BlueprintDocShape`: a value read from it is a draft too, so copy one with
+ * `current` before handing it to code that keeps or clones it, and hand code
+ * that wants a `BlueprintDoc` the document `editDoc` returns, or
+ * `settledCopyOf(draft)` for the draft as it stands.
  */
-export function editDoc<T extends object>(doc: T, edit: (doc: T) => void): T {
-	return produce(doc, (draft) => {
-		edit(draft as T);
-	});
+export function editDoc(
+	doc: BlueprintDoc,
+	edit: (draft: Draft<BlueprintDocShape>) => void,
+): BlueprintDoc;
+/** The same for any other frozen value a test varies: a record, a form. */
+export function editDoc<T extends object>(
+	doc: T,
+	edit: (draft: Draft<T>) => void,
+): T;
+export function editDoc<T extends object>(
+	doc: T,
+	edit: (draft: Draft<T>) => void,
+): T {
+	return produce(doc, edit);
 }
 
 /** Where each fixture field's `caseWrite` sugar said its answer is saved. */
@@ -608,10 +622,10 @@ type FixtureCaseWrites = Map<Uuid, { caseType: string; property: string }>;
  * (`caseWrites`, by field uuid) into the form's case operations, exactly as
  * `buildDoc` does. Mutates `doc` in place and returns it.
  */
-export function lowerFixtureCaseWrites(
-	doc: BlueprintDoc,
+export function lowerFixtureCaseWrites<T extends BlueprintDocShape>(
+	doc: T,
 	caseWrites: ReadonlyMap<Uuid, { caseType: string; property: string }>,
-): BlueprintDoc {
+): T {
 	addOwnCases(doc);
 	lowerCaseWrites(doc, new Map(caseWrites));
 	return doc;
@@ -624,7 +638,7 @@ export function lowerFixtureCaseWrites(
  * Its uuid is the one `lib/doc/__tests__/ownCaseFixture.ts::ownCaseUuidFor`
  * names, so a test can address it.
  */
-function addOwnCases(doc: BlueprintDoc): void {
+function addOwnCases(doc: BlueprintDocShape): void {
 	for (const [moduleUuid, formUuids] of Object.entries(doc.formOrder)) {
 		const caseType = doc.modules[moduleUuid]?.caseType;
 		if (caseType === undefined) continue;
@@ -648,9 +662,6 @@ function addOwnCases(doc: BlueprintDoc): void {
 		}
 	}
 }
-
-/** Reduces fixture batches without freezing: tests edit fixtures in place. */
-const FIXTURE_IMMER = new Immer({ autoFreeze: false });
 
 const CATALOG_KINDS: ReadonlySet<Mutation["kind"]> = new Set([
 	"declareCaseType",
@@ -704,17 +715,18 @@ export function generatedStartingValueAdmitted(
  * refuses still states it.
  */
 function lowerCaseWrites(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	caseWrites: FixtureCaseWrites,
 ): void {
 	if (caseWrites.size === 0) return;
-	// Plan over a copy: the planners memoize per document object, and the
-	// fixture itself is written once the lowering is done.
-	let work: BlueprintDoc = structuredClone(doc);
+	// Plan over a settled copy: the planners remember their answers for a
+	// settled document, and the fixture itself is written once the lowering
+	// is done.
+	let work = settledCopyOf(doc);
 	const apply = (base: BlueprintDoc, mutations: readonly Mutation[]) =>
 		mutations.length === 0
 			? base
-			: FIXTURE_IMMER.produce(base, (draft) => {
+			: produce(base, (draft) => {
 					applyMutations(draft, mutations);
 				});
 	const touched = new Set<Uuid>();
@@ -836,7 +848,7 @@ function withFixtureOperationUuids(
 }
 
 /** Every field of `formUuid` in data-tree order: each before its children. */
-function dataTreeOrder(doc: BlueprintDoc, formUuid: Uuid): Uuid[] {
+function dataTreeOrder(doc: BlueprintDocShape, formUuid: Uuid): Uuid[] {
 	const order: Uuid[] = [];
 	const walk = (parentUuid: Uuid) => {
 		for (const uuid of doc.fieldOrder[parentUuid] ?? []) {
@@ -850,12 +862,13 @@ function dataTreeOrder(doc: BlueprintDoc, formUuid: Uuid): Uuid[] {
 }
 
 /** Set `runsOnlyOn` to the platform the content allows, or leave both. */
-function declareContentPlatforms(doc: BlueprintDoc): void {
-	const platforms = contentRunsOn(doc);
+function declareContentPlatforms(doc: BlueprintDocShape): void {
+	const settled = settledCopyOf(doc);
+	const platforms = contentRunsOn(settled);
 	if (platforms.length === 0)
 		throw new Error(
 			`This fixture's content runs on neither platform: ${unavailableUses(
-				doc,
+				settled,
 				PLATFORMS,
 			)
 				.map((use) => use.feature)
@@ -902,7 +915,7 @@ function fixtureProse(value: FixtureProse): ProseTemplate {
  * for tests that hand-assemble docs instead of using `buildDoc`;
  * mutates in place and returns the doc for inline wrapping.
  */
-export function resolveDocExpressions(doc: BlueprintDoc): BlueprintDoc {
+export function resolveDocExpressions<T extends BlueprintDocShape>(doc: T): T {
 	const owners: ExpressionCarrierRef[] = [
 		...Object.values(doc.fields).map(({ uuid }) => ({
 			entity: "field" as const,
@@ -950,7 +963,7 @@ export function resolveDocExpressions(doc: BlueprintDoc): BlueprintDoc {
 	for (const { ref } of pending.values())
 		if (isConnectionSlot(ref)) carriers.set(ref.uuid, ref);
 	const linkSlotsAsResolved = (): BlueprintDoc => {
-		const snapshot: BlueprintDoc = {
+		const snapshot: BlueprintDocShape = {
 			...doc,
 			forms: { ...doc.forms },
 			fields: { ...doc.fields },

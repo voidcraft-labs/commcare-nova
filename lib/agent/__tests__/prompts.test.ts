@@ -6,7 +6,8 @@
 import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	buildAppStateMessage,
 	isEditableDoc,
@@ -39,7 +40,7 @@ function fixtureDoc(appName: string, moduleName: string): BlueprintDoc {
 
 /** Defensive in-memory empty shape; persisted `createApp` never writes this. */
 function fixtureEmptyDoc(): BlueprintDoc {
-	return {
+	const shape: BlueprintDocShape = {
 		appId: "a-empty",
 		appName: "Untitled",
 		connectRoles: [],
@@ -53,6 +54,7 @@ function fixtureEmptyDoc(): BlueprintDoc {
 		fieldOrder: {},
 		fieldParent: {},
 	};
+	return settledCopyOf(shape);
 }
 
 describe("buildAppStateMessage", () => {

@@ -17,6 +17,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	advancedFixture,
 	HOUSEHOLDS,
@@ -109,7 +110,9 @@ const twin = (t: Form["type"], placement?: CasePlacement) =>
 	}) as CaseOperation;
 
 function renamed(doc: BlueprintDoc, appName: string): BlueprintDoc {
-	return { ...doc, appName };
+	return editDoc(doc, (draft) => {
+		draft.appName = appName;
+	});
 }
 
 describe("placementsToHold", () => {

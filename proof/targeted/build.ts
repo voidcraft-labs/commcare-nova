@@ -39,6 +39,7 @@
  */
 
 import { isDeepStrictEqual } from "node:util";
+import { produce } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { placementChangeRefusal } from "@/lib/db/placementAuthority";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -190,41 +191,25 @@ function holdsAnything(holds: Holds): boolean {
  * placement `holds` names, and the others holding none. */
 function withPlacements(doc: BlueprintDoc, holds: Holds): BlueprintDoc {
 	if (!holdsAnything(holds) && !holdsAnything(heldPlacements(doc))) return doc;
-	const fields = Object.create(null) as BlueprintDoc["fields"];
-	for (const [uuid, field] of Object.entries(doc.fields) as [
-		Uuid,
-		BlueprintDoc["fields"][Uuid],
-	][]) {
-		if (field.kind !== "repeat" || field.repeat_mode !== "query_bound") {
-			fields[uuid] = field;
-			continue;
+	return produce(doc, (draft) => {
+		for (const [uuid, field] of Object.entries(draft.fields)) {
+			if (field.kind !== "repeat" || field.repeat_mode !== "query_bound")
+				continue;
+			const placement = holds.repeats.get(uuid as Uuid);
+			if (placement === undefined) delete field.placement;
+			else field.placement = placement;
 		}
-		const { placement: _held, ...unheld } = field;
-		const placement = holds.repeats.get(uuid);
-		fields[uuid] = placement === undefined ? unheld : { ...unheld, placement };
-	}
-	const forms = Object.create(null) as BlueprintDoc["forms"];
-	for (const [uuid, form] of Object.entries(doc.forms) as [
-		Uuid,
-		BlueprintDoc["forms"][Uuid],
-	][]) {
-		const { ownClosePlacement: _heldClose, ...unheldForm } = form;
-		const ownClose = holds.ownCloses.get(uuid);
-		forms[uuid] = {
-			...unheldForm,
-			...(ownClose !== undefined && { ownClosePlacement: ownClose }),
-			...(form.caseOperations !== undefined && {
-				caseOperations: form.caseOperations.map((operation) => {
-					const { placement: _heldOperation, ...unheld } = operation;
-					const placement = holds.operations.get(operation.uuid);
-					return (
-						placement === undefined ? unheld : { ...unheld, placement }
-					) as typeof operation;
-				}),
-			}),
-		};
-	}
-	return { ...doc, fields, forms };
+		for (const [uuid, form] of Object.entries(draft.forms)) {
+			const ownClose = holds.ownCloses.get(uuid as Uuid);
+			if (ownClose === undefined) delete form.ownClosePlacement;
+			else form.ownClosePlacement = ownClose;
+			for (const operation of form.caseOperations ?? []) {
+				const placement = holds.operations.get(operation.uuid);
+				if (placement === undefined) delete operation.placement;
+				else operation.placement = placement;
+			}
+		}
+	});
 }
 
 /**

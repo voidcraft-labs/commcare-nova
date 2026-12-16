@@ -17,7 +17,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, BlueprintDocShape, Uuid } from "@/lib/domain";
 import { documentDifferences } from "../documentDifferences";
 
 function app(): BlueprintDoc {
@@ -49,18 +49,16 @@ function fieldUuid(doc: BlueprintDoc, id: string): Uuid {
 describe("documentDifferences", () => {
 	it("gives none for two equal documents, whatever order their keys were written in", () => {
 		const doc = app();
-		const reordered = JSON.parse(
+		const reordered: BlueprintDocShape = JSON.parse(
 			JSON.stringify(doc, (_key, value) =>
 				value !== null && typeof value === "object" && !Array.isArray(value)
 					? Object.fromEntries(Object.entries(value).reverse())
 					: value,
 			),
-		) as BlueprintDoc;
+		);
 		expect(documentDifferences(doc, reordered)).toEqual([]);
 		// A derived slot is no part of the document.
-		expect(
-			documentDifferences(doc, { ...doc, fieldParent: {} } as BlueprintDoc),
-		).toEqual([]);
+		expect(documentDifferences(doc, { ...doc, fieldParent: {} })).toEqual([]);
 	});
 
 	it("reports a changed value, a path the first document alone holds and one the second alone holds", () => {

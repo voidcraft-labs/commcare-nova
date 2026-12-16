@@ -34,7 +34,10 @@ import type {
 	AfterSubmitFrameChoice,
 	TargetCaseSelection,
 } from "@/lib/preview/engine/formLinkEvaluation";
-import type { PreviewMenuSource } from "@/lib/preview/menuProjection";
+import {
+	type PreviewMenuSource,
+	previewMenuSourceOf,
+} from "@/lib/preview/menuProjection";
 import { openModuleLanding } from "../screens/moduleLanding";
 
 const CARE = testUuid("mod-care");
@@ -367,9 +370,10 @@ describe("afterSubmitRoute", () => {
 	);
 
 	it("opens a form target that is off the menu, as Android does", () => {
-		const hidden = structuredClone(doc);
-		hidden.forms[NOTE].hiddenFromMenu = true;
-		hidden.modules[MENU].hiddenFromMenu = true;
+		const hidden = editDoc(doc, (draft) => {
+			draft.forms[NOTE].hiddenFromMenu = true;
+			draft.modules[MENU].hiddenFromMenu = true;
+		});
 		expect(
 			afterSubmitRoute({
 				sourceFormUuid: NOTE,
@@ -455,7 +459,7 @@ describe("prospective after-submit menu selections", () => {
 			doc.modules[SAME_TYPE_CHILD].parentModuleUuid = SAME_TYPE_ROOT;
 		});
 		assertAdmittedPreviewDoc(nested);
-		return { ...nested, caseTypes: nested.caseTypes ?? [] };
+		return previewMenuSourceOf(nested);
 	}
 
 	it("lets a same-type child inherit the frame's projected root selection", () => {
@@ -842,9 +846,10 @@ describe("afterSubmitRoute per platform", () => {
 	] as const)(
 		"stops a link to %s on its shown parent's menu on Web Apps",
 		(_name, targetKind) => {
-			const nested = structuredClone(doc);
-			nested.modules[MENU].parentModuleUuid = CARE;
-			nested.modules[MENU].displayCondition = eq(literal("a"), literal("b"));
+			const nested = editDoc(doc, (draft) => {
+				draft.modules[MENU].parentModuleUuid = CARE;
+				draft.modules[MENU].displayCondition = eq(literal("a"), literal("b"));
+			});
 			const link: FormLink = {
 				uuid: testUuid("lnk"),
 				target:
@@ -890,9 +895,10 @@ describe("afterSubmitRoute per platform", () => {
 	);
 
 	it("stops a link under a hidden parent on the app's first screen on Web Apps", () => {
-		const nested = structuredClone(doc);
-		nested.modules[MENU].parentModuleUuid = CARE;
-		nested.modules[CARE].displayCondition = eq(literal("a"), literal("b"));
+		const nested = editDoc(doc, (draft) => {
+			draft.modules[MENU].parentModuleUuid = CARE;
+			draft.modules[CARE].displayCondition = eq(literal("a"), literal("b"));
+		});
 		const visibility = afterSubmitTargetVisibility({
 			doc: nested,
 			target: { type: "form", moduleUuid: MENU, formUuid: NOTE },
@@ -918,8 +924,9 @@ describe("afterSubmitRoute per platform", () => {
 	});
 
 	it("reads a module whose display condition is false as hiding its form", () => {
-		const hidden = structuredClone(doc);
-		hidden.modules[MENU].displayCondition = eq(literal("a"), literal("b"));
+		const hidden = editDoc(doc, (draft) => {
+			draft.modules[MENU].displayCondition = eq(literal("a"), literal("b"));
+		});
 		const link: FormLink = {
 			uuid: testUuid("lnk"),
 			target: { type: "form", moduleUuid: MENU, formUuid: NOTE },

@@ -24,7 +24,6 @@ import {
 } from "@/lib/commcare/__tests__/csqlCompositionFixture";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { composeXPathQueryPredicate } from "@/lib/commcare/suite/case-search/xpathQuery";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { type BlueprintDoc, type CaseType, proseText } from "@/lib/domain";
 import {
 	dateAdd,
@@ -395,7 +394,7 @@ for (const scenario of csqlScenarios) {
 			for (const sending of search.sendings) {
 				test(`${search.id}: ${sending.id}`, async ({ db }) => {
 					const doc = scenario.doc();
-					const schemas = buildCaseTypeMap(toPersistableDoc(doc));
+					const schemas = buildCaseTypeMap(doc);
 					await seed(db, scenario, schemas);
 					const store = makeStore(db);
 					const { module, caseType, query } = composedQuery(doc, moduleIndex);

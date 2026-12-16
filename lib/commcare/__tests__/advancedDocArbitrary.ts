@@ -16,9 +16,9 @@
  * reads it.
  */
 import type * as fc from "fast-check";
+import { produce } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { runValidation } from "@/lib/commcare/validator/runner";
-import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
@@ -83,12 +83,11 @@ function linkSource(
 export function withCarriedCreate(
 	drawn: BlueprintDoc,
 ): BlueprintDoc | undefined {
-	const doc = structuredClone(drawn);
-	const target = linkTarget(doc);
+	const target = linkTarget(drawn);
 	if (target === undefined) return undefined;
-	const source = linkSource(doc, target.caseType);
+	const source = linkSource(drawn, target.caseType);
 	if (source === undefined) return undefined;
-	const form = doc.forms[source.formUuid];
+	const form = drawn.forms[source.formUuid];
 	if (form === undefined) return undefined;
 	const name = {
 		kind: "term",
@@ -110,13 +109,13 @@ export function withCarriedCreate(
 			formUuid: target.formUuid,
 		},
 	};
-	doc.forms[source.formUuid] = {
-		...form,
-		caseOperations: [...(form.caseOperations ?? []), create],
-		formLinks: [link],
-	};
-	rebuildFieldParent(doc);
-	return doc;
+	return produce(drawn, (doc) => {
+		doc.forms[source.formUuid] = {
+			...form,
+			caseOperations: [...(form.caseOperations ?? []), create],
+			formLinks: [link],
+		};
+	});
 }
 
 /** Whether the commit gate admits the document. */

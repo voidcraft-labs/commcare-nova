@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { makeCanonicalGenesisDoc } from "@/lib/agent/__tests__/fixtures";
-import type { BlueprintDoc, OrganizationLevel } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	OrganizationLevel,
+} from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { organizationLevelPatchIssue } from "../levelUpdateVerdicts";
 import type { StoredLocation } from "../types";
 
@@ -35,7 +41,7 @@ function fixture(): {
 	locations: readonly StoredLocation[];
 } {
 	const base = makeCanonicalGenesisDoc("Organization", "level-verdict-app");
-	const doc: BlueprintDoc = {
+	const docShape: BlueprintDocShape = {
 		...base,
 		organizationLevels: {
 			[REGION]: level(REGION, "Region"),
@@ -51,6 +57,7 @@ function fixture(): {
 		},
 		personaOrder: [PERSONA],
 	};
+	const doc = settledCopyOf(docShape);
 	const baseLocation = {
 		siteCode: "place",
 		externalId: null,
@@ -124,10 +131,9 @@ describe("organizationLevelPatchIssue", () => {
 				? { ...location, archivedAt: new Date("2026-08-03T00:00:00.000Z") }
 				: location,
 		);
-		const unassigned: BlueprintDoc = {
-			...doc,
-			personas: { [PERSONA]: { uuid: PERSONA, name: "Asha" } },
-		};
+		const unassigned = editDoc(doc, (draft) => {
+			draft.personas = { [PERSONA]: { uuid: PERSONA, name: "Asha" } };
+		});
 		expect(
 			organizationLevelPatchIssue(
 				unassigned,

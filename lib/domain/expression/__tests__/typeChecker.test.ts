@@ -202,26 +202,19 @@ function authoredSlot(
 			},
 		],
 	});
-	doc = {
-		...doc,
-		organizationLevels: { ...options.organizationLevels },
-		forms: {
-			...doc.forms,
-			[SLOT_FORM]: {
-				...doc.forms[SLOT_FORM],
-				caseOperations: [
-					{
-						uuid: SLOT_OPERATION,
-						id: "save",
-						action: "update",
-						caseType,
-						target: { kind: "session" },
-						writes: [{ property: "test_destination", value: expression }],
-					},
-				],
+	doc = editDoc(doc, (draft) => {
+		draft.organizationLevels = { ...options.organizationLevels };
+		draft.forms[SLOT_FORM].caseOperations = [
+			{
+				uuid: SLOT_OPERATION,
+				id: "save",
+				action: "update",
+				caseType,
+				target: { kind: "session" },
+				writes: [{ property: "test_destination", value: expression }],
 			},
-		},
-	};
+		];
+	});
 	const slot =
 		kind === "owner"
 			? {
@@ -3278,7 +3271,7 @@ describe("form comparisons", () => {
 			if (read.kind !== "lt") throw new Error("The ordering did not parse.");
 			const current: Expression = { ...read, heldCoreOrdering: true };
 			const parsed = parseFormExpression(text, {
-				doc: { ...doc },
+				doc,
 				slot,
 				lookup: "unavailable",
 				current,
@@ -3303,7 +3296,7 @@ describe("form comparisons", () => {
 		const read = parseFixtureExpression(doc, slot, "#form/dt < 5");
 		if (read.kind !== "lt") throw new Error("The ordering did not parse.");
 		const parsed = parseFormExpression("#form/dt < 5 or #form/dt < 6", {
-			doc: { ...doc },
+			doc,
 			slot,
 			lookup: "unavailable",
 			current: { ...read, heldCoreOrdering: true },
@@ -3477,23 +3470,22 @@ describe("several values where one is needed", () => {
 	] as const)(
 		"uses the bounded row count even when it comes from a Hidden Value (%j, %j)",
 		(calculate, initial, expected) => {
-			const base = rulesDoc();
-			const repeat = base.fields[RULES.rep];
-			const hidden = base.fields[RULES.intHidden];
-			if (repeat.kind !== "repeat" || hidden.kind !== "hidden")
-				throw new Error("The fixture needs a repeat and Hidden Value.");
-			const doc: BlueprintDoc = {
-				...base,
-				fields: {
-					...base.fields,
-					[RULES.rep]: {
-						...repeat,
-						repeat_mode: "count_bound",
-						repeat_count: term(formField(RULES.intHidden)),
-					},
-					[RULES.intHidden]: { ...hidden, calculate, default_value: initial },
-				},
-			};
+			const doc = editDoc(rulesDoc(), (draft) => {
+				const repeat = draft.fields[RULES.rep];
+				const hidden = draft.fields[RULES.intHidden];
+				if (repeat.kind !== "repeat" || hidden.kind !== "hidden")
+					throw new Error("The fixture needs a repeat and Hidden Value.");
+				draft.fields[RULES.rep] = {
+					...repeat,
+					repeat_mode: "count_bound",
+					repeat_count: term(formField(RULES.intHidden)),
+				};
+				draft.fields[RULES.intHidden] = {
+					...hidden,
+					calculate,
+					default_value: initial,
+				};
+			});
 			const slot = fieldSlot(RULES.probe);
 			const expression = parseFixtureExpression(
 				doc,
@@ -3527,31 +3519,25 @@ describe("several values where one is needed", () => {
 	});
 	it("reads a repeated case operation's own entry, and every entry without one", () => {
 		const base = rulesDoc();
-		const operation = (forEach: boolean): BlueprintDoc => ({
-			...base,
-			forms: {
-				...base.forms,
-				[RULES.form]: {
-					...base.forms[RULES.form],
-					caseOperations: [
-						{
-							uuid: RULES.operation,
-							id: "visit",
-							action: "update",
-							caseType: "patient",
-							target: { kind: "session" },
-							...(forEach ? { forEach: { repeat: RULES.rep } } : {}),
-							writes: [
-								{
-									property: "note",
-									value: term({ kind: "field", uuid: RULES.q }),
-								},
-							],
-						},
-					],
-				},
-			},
-		});
+		const operation = (forEach: boolean): BlueprintDoc =>
+			editDoc(base, (draft) => {
+				draft.forms[RULES.form].caseOperations = [
+					{
+						uuid: RULES.operation,
+						id: "visit",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						...(forEach ? { forEach: { repeat: RULES.rep } } : {}),
+						writes: [
+							{
+								property: "note",
+								value: term({ kind: "field", uuid: RULES.q }),
+							},
+						],
+					},
+				];
+			});
 		const slot: ExpressionSlotRef = {
 			entity: "form",
 			uuid: RULES.form,
@@ -3590,29 +3576,22 @@ describe("several values where one is needed", () => {
 
 it("keeps answer conversions inside a complete text property calculation", () => {
 	const base = rulesDoc();
-	const doc: BlueprintDoc = {
-		...base,
-		forms: {
-			...base.forms,
-			[RULES.form]: {
-				...base.forms[RULES.form],
-				caseOperations: [
-					{
-						uuid: RULES.operation,
-						id: "visit",
-						action: "update",
-						caseType: "patient",
-						target: { kind: "session" },
-						forEach: { repeat: RULES.rep },
-						writes: [
-							{ property: "note", value: term(formField(RULES.q)) },
-							{ property: "visits", value: term(formField(RULES.n)) },
-						],
-					},
+	const doc = editDoc(base, (draft) => {
+		draft.forms[RULES.form].caseOperations = [
+			{
+				uuid: RULES.operation,
+				id: "visit",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				forEach: { repeat: RULES.rep },
+				writes: [
+					{ property: "note", value: term(formField(RULES.q)) },
+					{ property: "visits", value: term(formField(RULES.n)) },
 				],
 			},
-		},
-	};
+		];
+	});
 	const slot = (property: string): ExpressionSlotRef => ({
 		entity: "form",
 		uuid: RULES.form,
@@ -3707,29 +3686,23 @@ it("checks writes against each known type a case-change formula can reach, holdi
 		}),
 	];
 	const base = rulesDoc();
-	const makeDoc = (condition?: Expression): BlueprintDoc => ({
-		...base,
-		caseTypes: [...(base.caseTypes ?? []), ...types],
-		forms: {
-			...base.forms,
-			[RULES.form]: {
-				...base.forms[RULES.form],
-				caseOperations: [
-					{
-						uuid: RULES.operation,
-						id: "visit",
-						action: "create",
-						caseType: "household",
-						target: { kind: "new" },
-						name: term(literal("Visit")),
-						retypeExpression: term(literal("visit")),
-						...(condition !== undefined && { retypeCondition: condition }),
-						writes: [{ property, value: numeric }],
-					},
-				],
-			},
-		},
-	});
+	const makeDoc = (condition?: Expression): BlueprintDoc =>
+		editDoc(base, (draft) => {
+			draft.caseTypes = [...(draft.caseTypes ?? []), ...types];
+			draft.forms[RULES.form].caseOperations = [
+				{
+					uuid: RULES.operation,
+					id: "visit",
+					action: "create",
+					caseType: "household",
+					target: { kind: "new" },
+					name: term(literal("Visit")),
+					retypeExpression: term(literal("visit")),
+					...(condition !== undefined && { retypeCondition: condition }),
+					writes: [{ property, value: numeric }],
+				},
+			];
+		});
 	const slot: ExpressionSlotRef = {
 		entity: "form",
 		uuid: RULES.form,
@@ -3805,25 +3778,19 @@ describe("a Hidden Value read", () => {
 	});
 	it("refuses a lost clock written into a date-and-time property", () => {
 		const base = rulesDoc();
-		const write = (value: Expression): BlueprintDoc => ({
-			...base,
-			forms: {
-				...base.forms,
-				[RULES.form]: {
-					...base.forms[RULES.form],
-					caseOperations: [
-						{
-							uuid: RULES.operation,
-							id: "visit",
-							action: "update",
-							caseType: "patient",
-							target: { kind: "session" },
-							writes: [{ property: "seen_at", value }],
-						},
-					],
-				},
-			},
-		});
+		const write = (value: Expression): BlueprintDoc =>
+			editDoc(base, (draft) => {
+				draft.forms[RULES.form].caseOperations = [
+					{
+						uuid: RULES.operation,
+						id: "visit",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [{ property: "seen_at", value }],
+					},
+				];
+			});
 		const slot: ExpressionSlotRef = {
 			entity: "form",
 			uuid: RULES.form,
@@ -4050,16 +4017,16 @@ describe("slot facts", () => {
 		expect(formErrors("format-date(today(), concat('%', 'Y'))")).toEqual([]);
 	});
 	it("splits a multiple choice default on spaces alone", () => {
-		const doc = rulesDoc();
-		const field = doc.fields[RULES.consent];
-		const multi = {
-			...doc,
-			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
-			fields: {
-				...doc.fields,
-				[RULES.consent]: { ...field, kind: "multi_select" },
-			},
-		} as BlueprintDoc;
+		const multi = editDoc(rulesDoc(), (draft) => {
+			const field = draft.fields[RULES.consent];
+			if (field.kind !== "single_select")
+				throw new Error("The fixture needs a single choice to widen.");
+			draft.appSettings.runsOnlyOn = "web-apps";
+			// A multiple choice holds neither a single choice's received value
+			// nor its layout.
+			const { receiveFrom: _received, choiceLayout: _layout, ...rest } = field;
+			draft.fields[RULES.consent] = { ...rest, kind: "multi_select" };
+		});
 		const slot = fieldSlot(RULES.consent, "default_value");
 		expect(
 			codes(slotOutcome(multi, slot, term(literal("yes\tno"))).errors),
@@ -4094,32 +4061,22 @@ describe("comparisons a device runs between two moments", () => {
 	/** The rules doc with an advanced Search field, whose predicate only
 	 * CommCare's server search and Nova's case store read. */
 	function searchDoc(): BlueprintDoc {
-		const doc = rulesDoc();
-		const module = doc.modules[RULES.module];
-		const config = module.caseListConfig;
-		if (config === undefined) throw new Error("The rules module has no list.");
-		return {
-			...doc,
-			modules: {
-				...doc.modules,
-				[RULES.module]: {
-					...module,
-					caseSearchConfig: {},
-					caseListConfig: {
-						...config,
-						searchInputs: [
-							advancedSearchInputDef(
-								SEARCH_INPUT,
-								"opened",
-								"Opened",
-								"text",
-								matchAll(),
-							),
-						],
-					},
-				},
-			},
-		};
+		return editDoc(rulesDoc(), (draft) => {
+			const module = draft.modules[RULES.module];
+			const config = module.caseListConfig;
+			if (config === undefined)
+				throw new Error("The rules module has no list.");
+			module.caseSearchConfig = {};
+			config.searchInputs = [
+				advancedSearchInputDef(
+					SEARCH_INPUT,
+					"opened",
+					"Opened",
+					"text",
+					matchAll(),
+				),
+			];
+		});
 	}
 	const opened = term(prop("patient", "date_opened"));
 	const changed = term(prop("patient", "last_modified"));

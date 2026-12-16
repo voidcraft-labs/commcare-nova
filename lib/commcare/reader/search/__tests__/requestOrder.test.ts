@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { expect, it } from "vitest";
 import { editDoc } from "@/lib/__tests__/docHelpers";
 import { requestOrderText } from "@/lib/commcare/suite/case-search/requestOrder";
@@ -844,7 +845,12 @@ it.each(["default filter", "dedicated setting"] as const)(
 					],
 				},
 			];
-			return runValidation({ ...doc, caseTypes }, LOOKUP_CONTEXT_UNAVAILABLE);
+			return runValidation(
+				produce(doc, (draft) => {
+					draft.caseTypes = caseTypes;
+				}),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
 		};
 		expect(authoredFindings("location_id")).toEqual([
 			expect.objectContaining({

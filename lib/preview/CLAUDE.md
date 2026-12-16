@@ -2188,7 +2188,11 @@ worker-property names come from the same candidate, preserving edits made
 before autosave. Localized display projections stay in the UI; requests carry
 the canonical module configuration. `usePreviewMenuSource` reads the store's document, which is a
 new object only when the document changes, so a write of the store's flags
-never restarts an unchanged request. At action dispatch, `toRscSerializableDoc` makes the plain-object copy
+never restarts an unchanged request. A menu source carries the settled document it was
+made from (`doc`), and a reader that asks a whole-app question (the selection
+path of `previewMenuCaseContext`) asks it of that document, never of the menu
+source itself: `menuProjection.ts::previewMenuSourceOf` makes the one menu
+source of a document, and no caller spreads a document into one. At action dispatch, `toRscSerializableDoc` makes the plain-object copy
 React Flight accepts, including records the store holds with a null prototype.
 Raw identity reads need no candidate.
 

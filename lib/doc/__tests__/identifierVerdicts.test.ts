@@ -14,17 +14,20 @@
  *     case destinations are independent and never widen an ID rename
  */
 
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	addFixtureField,
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { availableLookupContext } from "@/lib/__tests__/lookupFixtures";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type Field,
 	FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES,
 	type Form,
@@ -34,6 +37,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { mutationCommitVerdict } from "../commitVerdicts";
 import {
 	caseOperationIdVerdict,
@@ -119,7 +123,7 @@ function makeDoc(): BlueprintDoc {
 			label: proseText("Target"),
 		},
 	};
-	const doc: BlueprintDoc = {
+	const shape: BlueprintDocShape = {
 		appId: "test-app",
 		appName: "Clinic",
 		connectRoles: [],
@@ -144,6 +148,7 @@ function makeDoc(): BlueprintDoc {
 			[TARGET_F2]: F2,
 		},
 	};
+	const doc = settledCopyOf(freeze(shape, true));
 	assertAdmittedDoc(doc);
 	return doc;
 }
@@ -352,16 +357,16 @@ describe("a form's Connect blocks share its root's names", () => {
 	/* The Register form joins a deliver app with a deliver unit `visit`,
 	 * whose wrapper sits beside the form's top-level fields. */
 	function connectDoc(): BlueprintDoc {
-		const doc = makeDoc();
-		doc.connectRoles = ["deliver"];
-		doc.appSettings = { ...NEW_APP_SETTINGS, runsOnlyOn: "android" };
-		addFixtureField(doc, F1, {
-			kind: "connect_activity",
-			uuid: testUuid("visit-activity"),
-			id: "visit",
-			activity: { kind: "delivery", name: "Visit" },
+		return editDoc(makeDoc(), (doc) => {
+			doc.connectRoles = ["deliver"];
+			doc.appSettings = { ...NEW_APP_SETTINGS, runsOnlyOn: "android" };
+			addFixtureField(doc, F1, {
+				kind: "connect_activity",
+				uuid: testUuid("visit-activity"),
+				id: "visit",
+				activity: { kind: "delivery", name: "Visit" },
+			});
 		});
-		return doc;
 	}
 
 	it("refuses a top-level field named like the block, and admits it in a group or another form", () => {

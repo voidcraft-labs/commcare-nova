@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import {
 	eq,
@@ -74,28 +74,21 @@ function doc(condition: Expression): BlueprintDoc {
 			},
 		],
 	});
-	const form = built.forms[FORM];
-	return {
-		...built,
-		forms: {
-			...built.forms,
-			[FORM]: {
-				...form,
-				caseOperations: [
-					...(form.caseOperations ?? []),
-					{
-						uuid: REFERRAL,
-						id: "referral",
-						action: "create",
-						caseType: "referral",
-						target: { kind: "new" },
-						name: term(literal("Referral")),
-						condition,
-					},
-				],
+	return editDoc(built, (draft) => {
+		const form = draft.forms[FORM];
+		form.caseOperations = [
+			...(form.caseOperations ?? []),
+			{
+				uuid: REFERRAL,
+				id: "referral",
+				action: "create",
+				caseType: "referral",
+				target: { kind: "new" },
+				name: term(literal("Referral")),
+				condition: structuredClone(condition),
 			},
-		},
-	};
+		];
+	});
 }
 
 const SLOT: ExpressionSlotRef = {

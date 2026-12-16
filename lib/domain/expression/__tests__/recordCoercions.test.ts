@@ -23,7 +23,12 @@ import {
 } from "@/lib/commcare/__tests__/placementFixture";
 import { planFormCaseWire } from "@/lib/commcare/casePlacementPlan";
 import { planPlacements } from "@/lib/commcare/placement";
-import { type BlueprintDoc, calculatedColumn, type Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type BlueprintDocShape,
+	calculatedColumn,
+	type Uuid,
+} from "@/lib/domain";
 import type { CaseOperation } from "@/lib/domain/forms";
 import { advancedSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
@@ -178,28 +183,21 @@ function fixture(
 			},
 		],
 	});
-	const withOperation: BlueprintDoc = {
-		...doc,
-		forms: {
-			...doc.forms,
-			[FORM]: {
-				...doc.forms[FORM],
-				caseOperations: [
-					...(doc.forms[FORM].caseOperations ?? []),
-					{
-						uuid: OPERATION,
-						id: "referral",
-						action: "create",
-						caseType: "referral",
-						target: { kind: "new" },
-						name: term(literal("Referral")),
-						condition,
-					},
-				],
+	return editDoc(doc, (draft) => {
+		const form = draft.forms[FORM];
+		form.caseOperations = [
+			...(form.caseOperations ?? []),
+			{
+				uuid: OPERATION,
+				id: "referral",
+				action: "create",
+				caseType: "referral",
+				target: { kind: "new" },
+				name: term(literal("Referral")),
+				condition,
 			},
-		},
-	};
-	return withOperation;
+		];
+	});
 }
 
 const CONDITION_SLOT: ExpressionSlotRef = {
@@ -436,7 +434,7 @@ it("admits calculated dates held as choice text on both sides of a Save to Case 
 			},
 		];
 	});
-	expectAdmittedDoc({ ...doc });
+	expectAdmittedDoc(doc);
 });
 
 it("keeps numbers, Booleans and a second path to a date outside the choice cast", () => {
@@ -894,7 +892,7 @@ it.each([
 	const held = editDoc(doc, (doc) => {
 		if (mode === "advanced") doc.modules[moduleUuid].heldKind = "advanced";
 	});
-	const candidate = expectAdmittedDoc({ ...held });
+	const candidate = expectAdmittedDoc(held);
 	const plan = planFormCaseWire(candidate, formUuid);
 	const check = selectionCondition(candidate, formUuid);
 	const codes = (value: string) =>
@@ -971,7 +969,7 @@ const copied = testUuid("copied-total");
  *  case change and case changes in the document `edit` writes to. */
 function ownerFixture(
 	edit: (
-		doc: BlueprintDoc,
+		doc: BlueprintDocShape,
 		own: CaseOperation,
 		operations: CaseOperation[],
 	) => void = () => {},

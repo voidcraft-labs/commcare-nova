@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -31,38 +32,24 @@ describe("effective Search requires a case type", () => {
 			blueprintDocSchema.parse(toPersistableDoc(base));
 			expect(findings(base)).toEqual([]);
 			const id = base.moduleOrder[0];
-			const doc =
-				activation === "settings"
-					? {
-							...base,
-							modules: {
-								...base.modules,
-								[id]: { ...base.modules[id], caseSearchConfig: {} },
-							},
-						}
-					: {
-							...base,
-							modules: {
-								...base.modules,
-								[id]: {
-									...base.modules[id],
-									caseListConfig: {
-										columns: [],
-										listColumnOrder: [],
-										detailColumnOrder: [],
-										searchInputs: [
-											simpleSearchInputDef(
-												testUuid("q"),
-												"case_name",
-												"Name",
-												"text",
-												"case_name",
-											),
-										],
-									},
-								},
-							},
-						};
+			const doc = produce(base, (draft) => {
+				if (activation === "settings") draft.modules[id].caseSearchConfig = {};
+				else
+					draft.modules[id].caseListConfig = {
+						columns: [],
+						listColumnOrder: [],
+						detailColumnOrder: [],
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("q"),
+								"case_name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						],
+					};
+			});
 			blueprintDocSchema.parse(toPersistableDoc(doc));
 			expect(findings(doc).map((error) => error.code)).toEqual([
 				"CASE_SEARCH_CONFIG_REQUIRES_CASE_TYPE",

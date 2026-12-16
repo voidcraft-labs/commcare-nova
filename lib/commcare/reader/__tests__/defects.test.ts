@@ -22,12 +22,12 @@
 
 import { current, produce } from "immer";
 import { describe, expect, it } from "vitest";
-import type { BlueprintDoc } from "@/lib/domain";
 import { translationUnitRoles } from "@/lib/domain/translationUnits";
 import { type HqPlace, READ_STANDINGS } from "@/lib/publish/hqFindings";
 import { inventoryIndex } from "../../surface/inventory";
 import { Accounting } from "../accounting";
 import { defineClaims, drop, take } from "../claims";
+import { boundDoc } from "../context";
 import {
 	ADVANCED_KIND_BLOCKERS,
 	PLACED_GATE_REFUSALS,
@@ -468,7 +468,7 @@ describe("a defect the text stage raises", () => {
 				// The French text pairs its one output with the English one; the
 				// English label then holds the reference twice, so the French label,
 				// holding it once, shows values of its own.
-				ctx.doc = produce(ctx.doc as BlueprintDoc, (doc) => {
+				ctx.doc = produce(boundDoc(ctx), (doc) => {
 					for (const field of Object.values(doc.fields)) {
 						if (field.id !== "q" || !("label" in field)) continue;
 						const parts = field.label?.parts ?? [];
@@ -486,7 +486,7 @@ describe("a defect the text stage raises", () => {
 		expect(
 			findings.filter((finding) => finding.code === "unrecognized"),
 		).toEqual([]);
-		const doc = ctx.doc as BlueprintDoc;
+		const doc = boundDoc(ctx);
 		const french = Object.values(doc.localization?.translations.fra ?? {});
 		expect(french.map((entry) => entry.valueMode)).toEqual([
 			"independent-values",

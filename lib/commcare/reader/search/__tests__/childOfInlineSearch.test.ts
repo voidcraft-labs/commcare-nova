@@ -3,6 +3,7 @@
  * Read the actual queries the child's form entry loads, retain an inactive name
  * for HQ's comparison, and bind same-named prompts to distinct menu identities.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { namedParentSearchDoc } from "@/lib/commcare/__tests__/searchEmissionFixture";
@@ -174,17 +175,16 @@ describe("a menu under a menu whose forms read the search", () => {
 			[parent.caseListConfig?.searchInputs[0].uuid, parent.uuid],
 			[child.caseListConfig?.searchInputs[0].uuid, undefined],
 		]);
-		const changed = {
-			...doc,
-			modules: {
+		const changed = produce(doc, (draft) => {
+			draft.modules = {
 				...doc.modules,
 				[parent.uuid]: {
 					...parent,
 					name: "Family directory",
 					searchResultsName: "FamilyArchive",
 				},
-			},
-		};
+			};
+		});
 		const emitted = exportedBody(changed);
 		const forms = Object.values(
 			emitted._attachments as Record<string, string>,

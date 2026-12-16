@@ -16,6 +16,7 @@
  * `targeted-independent-form-choices` found the setvalues move), or Preview
  * and the export running them in different orders.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -66,42 +67,37 @@ describe("a record's starting values", () => {
 		const entry = testUuid("another way to open the visit");
 		const choices = form.caseSelections ?? [];
 		expect(choices).toHaveLength(4);
-		const reordered = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: {
-					...form,
-					openingAssignments: saved,
-					heldOpeningOrder: true as const,
+		const reordered = produce(doc, (draft) => {
+			draft.forms[formUuid] = {
+				...form,
+				openingAssignments: saved,
+				heldOpeningOrder: true,
+			};
+			draft.forms[entry] = {
+				...form,
+				uuid: entry,
+				name: "Shared visit",
+				type: form.type,
+				shadowOf: {
+					form: formUuid,
+					selections: choices.map((row) => ({
+						kind: "replace" as const,
+						selection: row.uuid,
+						caseType: row.caseType,
+						source: row.source,
+					})),
 				},
-				[entry]: {
-					...form,
-					uuid: entry,
-					name: "Shared visit",
-					type: form.type,
-					shadowOf: {
-						form: formUuid,
-						selections: choices.map((row) => ({
-							kind: "replace" as const,
-							selection: row.uuid,
-							caseType: row.caseType,
-							source: row.source,
-						})),
-					},
-				},
-			},
-			formOrder: Object.fromEntries(
+			};
+			draft.formOrder = Object.fromEntries(
 				Object.entries(doc.formOrder).map(([menu, forms]) => [
 					menu,
 					forms.includes(formUuid) ? [...forms, entry] : forms,
 				]),
-			),
-			fieldOrder: {
-				...doc.fieldOrder,
-				[formUuid]: [...(doc.fieldOrder[formUuid] ?? [])].reverse(),
-			},
-		};
+			);
+			draft.fieldOrder[formUuid] = [
+				...(doc.fieldOrder[formUuid] ?? []),
+			].reverse();
+		});
 		for (const invocation of [formUuid, entry]) {
 			expect(
 				openingAssignmentsInRunOrder(reordered, invocation, saved),

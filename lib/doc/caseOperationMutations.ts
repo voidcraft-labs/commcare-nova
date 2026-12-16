@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -1284,7 +1285,9 @@ export function moveCaseOperationMutation(
 		};
 	}
 	const wireOrderBroken = caseOperationWireOrderViolations(
-		{ ...doc, forms: { ...doc.forms, [formUuid]: prospective } },
+		produce(doc, (draft) => {
+			draft.forms[formUuid] = prospective;
+		}),
 		formUuid,
 		[...orderedCaseOperations(prospective)],
 	);
@@ -1354,7 +1357,9 @@ function targetTypeViolations(doc: BlueprintDoc, formUuid: Uuid, form: Form) {
 	const candidate =
 		doc.forms[formUuid] === form
 			? doc
-			: { ...doc, forms: { ...doc.forms, [formUuid]: form } };
+			: produce(doc, (draft) => {
+					draft.forms[formUuid] = form;
+				});
 	const placements = new Map(
 		formCasePlacementView(candidate, formUuid).operations.map(
 			({ operationUuid, entry }) => [operationUuid, entry],

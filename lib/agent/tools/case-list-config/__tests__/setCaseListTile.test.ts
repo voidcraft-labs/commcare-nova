@@ -5,11 +5,13 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type Column,
 	plainColumn,
 	tileCell,
 	type Uuid,
 } from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { setCaseListTileTool } from "../setCaseListTile";
 import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
 
@@ -17,7 +19,7 @@ const NAME_COLUMN = testUuid("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 const STATUS_COLUMN = testUuid("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 
 /** A doc whose module carries a two-field case list, laid out as rows. */
-function docWithColumns(columns: Column[]): BlueprintDoc {
+function docWithColumns(columns: Column[]): BlueprintDocShape {
 	const baseDoc = makeCaseListDoc();
 	return {
 		...baseDoc,
@@ -274,7 +276,7 @@ describe("setCaseListTile", () => {
 		// An author who tries a tile and goes back to columns must not lose the
 		// layout they drew — turning it back on has to be accepted with no rework.
 		const baseDoc = docWithColumns(placedColumns());
-		const doc: BlueprintDoc = {
+		const docShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -288,6 +290,7 @@ describe("setCaseListTile", () => {
 				},
 			},
 		};
+		const doc = settledCopyOf(docShape);
 
 		const h = makeCaseListFixture(doc);
 		const result = await h.runTool(setCaseListTileTool, {
@@ -337,7 +340,7 @@ describe("setCaseListTile", () => {
 
 	it("leaves the layout alone when `tile` is omitted", async () => {
 		const baseDoc = docWithColumns(placedColumns());
-		const doc: BlueprintDoc = {
+		const docShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -350,6 +353,7 @@ describe("setCaseListTile", () => {
 				},
 			},
 		};
+		const doc = settledCopyOf(docShape);
 
 		const h = makeCaseListFixture(doc);
 		const result = await h.runTool(setCaseListTileTool, {
@@ -393,7 +397,7 @@ describe("setCaseListTile", () => {
 
 	it("emits nothing when the layout and every named cell already match", async () => {
 		const baseDoc = docWithColumns(placedColumns());
-		const doc: BlueprintDoc = {
+		const docShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -406,6 +410,7 @@ describe("setCaseListTile", () => {
 				},
 			},
 		};
+		const doc = settledCopyOf(docShape);
 
 		const h = makeCaseListFixture(doc);
 		const result = await h.runTool(setCaseListTileTool, {
@@ -616,7 +621,7 @@ describe("setCaseListTile's Details placements", () => {
 		expect(result.result).toEqual({
 			error: expect.stringContaining(STATUS_COLUMN),
 		});
-		expect(h.currentDoc()).toBe(doc);
+		expect(h.currentDoc()).toBe(h.doc);
 	});
 
 	it("refuses a place for a field Details doesn't show, naming it", async () => {

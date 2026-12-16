@@ -26,6 +26,7 @@ import {
 	retainedBodyJson,
 	retainedGroupRead,
 } from "@/__tests__/helpers/retainedHqReads";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { decrypt } from "@/lib/commcare/encryption";
 import { sourceFromBody } from "@/lib/commcare/reader/__tests__/readerInput";
 import { claimsUnder, mintingResolver } from "@/lib/commcare/reader/identity";
@@ -375,13 +376,15 @@ function withPlaces(
 		data.gathered.hqLevels,
 		claimsUnder(mintingResolver(appId)),
 	).levels;
-	const doc: BlueprintDoc = {
-		...birth.candidate.prepared.nextDoc,
-		organizationLevels: Object.fromEntries(
-			levels.map((level) => [level.uuid, level]),
-		),
-		organizationLevelOrder: levels.map((level) => level.uuid),
-	};
+	const doc: BlueprintDoc = editDoc(
+		birth.candidate.prepared.nextDoc,
+		(draft) => {
+			draft.organizationLevels = Object.fromEntries(
+				levels.map((level) => [level.uuid, level]),
+			);
+			draft.organizationLevelOrder = levels.map((level) => level.uuid);
+		},
+	);
 	const plan = bornPlaces(data, doc, mintingResolver(appId));
 	return {
 		...withDocument(birth, doc),
@@ -615,10 +618,12 @@ describe("adoptHqAppInTransaction", () => {
 			{
 				seam: "a candidate the gate refuses",
 				change: async (birth) =>
-					withDocument(birth, {
-						...birth.candidate.prepared.nextDoc,
-						appName: "",
-					}),
+					withDocument(
+						birth,
+						editDoc(birth.candidate.prepared.nextDoc, (draft) => {
+							draft.appName = "";
+						}),
+					),
 				refusal: { check: "gate", findingCodes: ["EMPTY_APP_NAME"] },
 			},
 			{
@@ -732,11 +737,12 @@ describe("adoptHqAppInTransaction", () => {
 	it("answers a gate refusal check-failed, birth-gate, and logs its codes with no word of the app", async () => {
 		const SENTINEL = "Zqsentinelform";
 		const refusedOf = (birth: AdoptionBirth): AdoptionBirth => {
-			const doc = structuredClone(birth.candidate.prepared.nextDoc);
-			for (const form of Object.values(doc.forms)) {
-				form.name = SENTINEL;
-				form.type = "close";
-			}
+			const doc = editDoc(birth.candidate.prepared.nextDoc, (draft) => {
+				for (const form of Object.values(draft.forms)) {
+					form.name = SENTINEL;
+					form.type = "close";
+				}
+			});
 			return withDocument(birth, doc);
 		};
 		const { birth } = await preparedBirth();

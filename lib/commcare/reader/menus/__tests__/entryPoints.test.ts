@@ -12,7 +12,13 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import { validEntryPoints } from "../../../validator/rules/app";
-import { codesOf, formNamed, moduleNamed, readMenusOf } from "./menuReading";
+import {
+	codesOf,
+	formNamed,
+	moduleNamed,
+	readDoc,
+	readMenusOf,
+} from "./menuReading";
 
 function app(): BlueprintDoc {
 	const doc = buildDoc({
@@ -234,7 +240,7 @@ describe("deep links", () => {
 	it("reads each slot with its id, and a form's link that ignores display conditions", async () => {
 		const reading = await readMenusOf(app());
 		expect(codesOf(reading)).toEqual([]);
-		const doc = reading.doc as BlueprintDoc;
+		const doc = readDoc(reading);
 		const module = moduleNamed(doc, "Patients");
 		expect(module.entryPoint).toEqual({
 			uuid: expect.any(String),
@@ -300,17 +306,13 @@ describe("deep links", () => {
 			form.respect_relevancy = false;
 		});
 		expect(codesOf(reading)).toEqual([]);
-		expect(
-			formNamed(reading.doc as BlueprintDoc, "Visit").entryPoint,
-		).toBeUndefined();
+		expect(formNamed(readDoc(reading), "Visit").entryPoint).toBeUndefined();
 	});
 
 	for (const slot of ["entryPoint", "caseListEntryPoint"] as const)
 		it(`keeps a ${slot} with distinct first-menu patient and nested visit arguments`, async () => {
 			const reading = await sharedFirstMenuReading(slot);
 			expect(codesOf(reading)).toEqual([]);
-			expect(moduleNamed(reading.doc as BlueprintDoc, "Extra")[slot]?.id).toBe(
-				"extra",
-			);
+			expect(moduleNamed(readDoc(reading), "Extra")[slot]?.id).toBe("extra");
 		});
 });

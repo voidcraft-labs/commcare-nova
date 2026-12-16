@@ -17,6 +17,7 @@ import {
 	asMediaAssetId,
 	automationMessageText,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	type Field,
 	type LevelAddressBook,
@@ -172,7 +173,7 @@ function section(
 	if (!found) throw new Error(`Missing setup section: ${id}`);
 	return found;
 }
-function district(doc: BlueprintDoc) {
+function district(doc: BlueprintDocShape) {
 	const found = doc.organizationLevels?.[DISTRICT];
 	if (!found) throw new Error("Missing District");
 	return found;
@@ -998,7 +999,10 @@ it("identifies read-only worker forms in setup, without confusing menu session d
 	/** `doc` with `edit` applied to the form's text question. */
 	const editQuestion = (
 		doc: BlueprintDoc,
-		edit: (field: Extract<Field, { kind: "text" }>, doc: BlueprintDoc) => void,
+		edit: (
+			field: Extract<Field, { kind: "text" }>,
+			doc: BlueprintDocShape,
+		) => void,
 	) =>
 		editDoc(doc, (doc) => {
 			const field = doc.fields[fieldUuid];

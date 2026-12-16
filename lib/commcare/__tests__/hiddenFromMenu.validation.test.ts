@@ -5,12 +5,13 @@
  * reaches a form inside it or a module on the menu. What each runtime does
  * with these shapes is the proof lane's; these prove Nova's own gate.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import { buildDoc, caseListConfig } from "../../__tests__/docHelpers";
 import { runValidation } from "../validator/runner";
 
@@ -62,10 +63,8 @@ function base(): BlueprintDoc {
 	});
 }
 
-function variant(change: (doc: BlueprintDoc) => void): BlueprintDoc {
-	const doc = structuredClone(base());
-	change(doc);
-	return doc;
+function variant(change: (doc: BlueprintDocShape) => void): BlueprintDoc {
+	return produce(base(), change);
 }
 
 function refusals(doc: BlueprintDoc) {
@@ -74,10 +73,10 @@ function refusals(doc: BlueprintDoc) {
 	);
 }
 
-const hide = (doc: BlueprintDoc) => {
+const hide = (doc: BlueprintDocShape) => {
 	doc.modules[targets].hiddenFromMenu = true;
 };
-const linkTo = (target: "module" | "form") => (doc: BlueprintDoc) => {
+const linkTo = (target: "module" | "form") => (doc: BlueprintDocShape) => {
 	doc.forms[go].formLinks = [
 		{
 			uuid: testUuid("hidden-link"),

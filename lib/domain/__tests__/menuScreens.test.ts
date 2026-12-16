@@ -13,6 +13,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, type FormSpec } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	conditionModulesOf,
 	type MenuScreen,
 	type MenuScreenEntry,
@@ -69,7 +70,7 @@ const survey = (uuid: string): FormSpec => ({
  *  `parents` maps a child's label to its parent's, `above` lists the labels
  *  that show their forms in the menu above. Modules are given in preorder. */
 function arranged(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	parents: Readonly<Record<string, string>>,
 	above: readonly string[],
 ): void {
@@ -619,13 +620,12 @@ it("keeps the physical order of forms that share a worker screen", () => {
 		form("parent", "parent-form"),
 		form("child", "child-form"),
 	]);
-	const imported = {
-		...doc,
-		appSettings: {
-			...doc.appSettings,
-			retainedMenuOrder: [testUuid("child"), testUuid("parent")],
-		},
-	};
+	const imported = editDoc(doc, (draft) => {
+		draft.appSettings.retainedMenuOrder = [
+			testUuid("child"),
+			testUuid("parent"),
+		];
+	});
 	expect(menuScreenEntries(imported, screen)).toEqual([
 		form("child", "child-form"),
 		form("parent", "parent-form"),

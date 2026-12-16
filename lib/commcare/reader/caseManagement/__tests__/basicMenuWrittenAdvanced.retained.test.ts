@@ -76,6 +76,7 @@
  * failure: a trigger that does, which a reading would refuse with no entry
  * to say why.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -590,21 +591,14 @@ describe("an ordinary menu Nova's emission would write advanced", () => {
 		const look = photos === undefined ? undefined : doc.formOrder[photos]?.[0];
 		if (photos === undefined || look === undefined)
 			throw new Error("The document holds Photos' Look.");
-		const linked = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[VISIT]: {
-					...doc.forms[VISIT],
-					formLinks: [
-						{
-							uuid: testUuid("ordinary-menu-photo-link"),
-							target: { type: "form", moduleUuid: photos, formUuid: look },
-						},
-					],
+		const linked = produce(doc, (draft) => {
+			draft.forms[VISIT].formLinks = [
+				{
+					uuid: testUuid("ordinary-menu-photo-link"),
+					target: { type: "form", moduleUuid: photos, formUuid: look },
 				},
-			},
-		} as BlueprintDoc;
+			];
+		});
 		const body = exportedBody(linked, {
 			modules: (modules) => {
 				expect(modules.map((one) => one.doc_type)).toEqual([

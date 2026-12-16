@@ -47,6 +47,7 @@ import {
 	previewMenuScreenChoice,
 	previewMenuScreenLanding,
 	previewMenuSelectionsLetGo,
+	previewMenuSourceOf,
 	previewModuleOwnVisibility,
 	previewModuleVisibility,
 	previewRequestedForm,
@@ -91,9 +92,7 @@ function module(
 	};
 }
 
-function source(
-	childCaseType = "household",
-): BlueprintDoc & { caseTypes: NonNullable<BlueprintDoc["caseTypes"]> } {
+function source(childCaseType = "household"): BlueprintDoc {
 	const caseTypes = [
 		{ name: "household", properties: [] },
 		{ name: "person", parent_type: "household", properties: [] },
@@ -129,7 +128,7 @@ function source(
 			doc.modules[CHILD].parentCaseModuleUuid = ROOT;
 	});
 	assertAdmittedPreviewDoc(nested);
-	return { ...nested, caseTypes };
+	return nested;
 }
 
 describe("Preview menu projection", () => {
@@ -377,7 +376,9 @@ describe("Preview menu projection", () => {
 			cases: [{ caseId: "h1", caseName: "Household one" }],
 		};
 		expect(
-			previewMenuCaseContext(source(), CHILD, { [ROOT]: selected }),
+			previewMenuCaseContext(previewMenuSourceOf(source()), CHILD, {
+				[ROOT]: selected,
+			}),
 		).toEqual({
 			selectedCase: selected,
 			selectedByModuleUuid: ROOT,
@@ -404,42 +405,39 @@ describe("Preview menu projection", () => {
 			...caseListConfig([{ field: "case_name", header: "Name" }]),
 			selection: multiConfig.selection,
 		};
-		const compatible = {
-			...base,
+		const compatible = editDoc(base, (draft) => {
 			// Choosing several cases runs in Web Apps alone.
-			appSettings: { ...base.appSettings, runsOnlyOn: "web-apps" as const },
-			modules: {
-				...base.modules,
-				[ROOT]: { ...root, caseListConfig: multiConfig },
-				[CHILD]: {
-					...child,
-					caseListConfig: childConfig,
-				},
-			},
-		};
+			draft.appSettings = {
+				...base.appSettings,
+				runsOnlyOn: "web-apps" as const,
+			};
+			draft.modules[ROOT] = { ...root, caseListConfig: multiConfig };
+			draft.modules[CHILD] = {
+				...child,
+				caseListConfig: childConfig,
+			};
+		});
 		assertAdmittedPreviewDoc(compatible);
 		expect(
-			previewMenuCaseContext(compatible, CHILD, { [ROOT]: selection })
-				.selectedCase,
+			previewMenuCaseContext(previewMenuSourceOf(compatible), CHILD, {
+				[ROOT]: selection,
+			}).selectedCase,
 		).toEqual(selection);
 
-		const tooSmall = {
-			...compatible,
-			modules: {
-				...compatible.modules,
-				[CHILD]: {
-					...child,
-					caseListConfig: {
-						...childConfig,
-						selection: { kind: "multiple" as const, maximum: 2 },
-					},
+		const tooSmall = editDoc(compatible, (draft) => {
+			draft.modules[CHILD] = {
+				...child,
+				caseListConfig: {
+					...childConfig,
+					selection: { kind: "multiple" as const, maximum: 2 },
 				},
-			},
-		};
+			};
+		});
 		assertAdmittedPreviewDoc(tooSmall);
 		expect(
-			previewMenuCaseContext(tooSmall, CHILD, { [ROOT]: selection })
-				.selectedCase,
+			previewMenuCaseContext(previewMenuSourceOf(tooSmall), CHILD, {
+				[ROOT]: selection,
+			}).selectedCase,
 		).toBeUndefined();
 	});
 
@@ -452,7 +450,9 @@ describe("Preview menu projection", () => {
 			],
 		};
 		expect(
-			previewMenuCaseContext(source("person"), CHILD, { [ROOT]: selected }),
+			previewMenuCaseContext(previewMenuSourceOf(source("person")), CHILD, {
+				[ROOT]: selected,
+			}),
 		).toEqual({
 			selectedCase: undefined,
 			selectedByModuleUuid: undefined,
@@ -472,7 +472,7 @@ describe("Preview menu projection", () => {
 			cases: [{ caseId: "p1", caseName: "Person one" }],
 		};
 		expect(
-			previewMenuCaseContext(source("person"), CHILD, {
+			previewMenuCaseContext(previewMenuSourceOf(source("person")), CHILD, {
 				[ROOT]: parent,
 				[CHILD]: child,
 			}),
@@ -487,15 +487,14 @@ describe("Preview menu projection", () => {
 
 	it("finds case parentage independently of the structural menu parent", () => {
 		const base = source("person");
-		const doc = {
-			...base,
-			modules: {
-				...base.modules,
-				[ROOT]: module(ROOT, "household"),
-				[OTHER_ROOT]: module(OTHER_ROOT, "clinic"),
-				[CHILD]: { ...base.modules[CHILD], parentCaseModuleUuid: OTHER_ROOT },
-			},
-		};
+		const doc = editDoc(base, (draft) => {
+			draft.modules[ROOT] = module(ROOT, "household");
+			draft.modules[OTHER_ROOT] = module(OTHER_ROOT, "clinic");
+			draft.modules[CHILD] = {
+				...base.modules[CHILD],
+				parentCaseModuleUuid: OTHER_ROOT,
+			};
+		});
 		const selected = {
 			caseType: "clinic",
 			cases: [{ caseId: "h1", caseName: "North clinic" }],
@@ -503,7 +502,9 @@ describe("Preview menu projection", () => {
 
 		assertAdmittedPreviewDoc(doc);
 		expect(
-			previewMenuCaseContext(doc, CHILD, { [OTHER_ROOT]: selected }),
+			previewMenuCaseContext(previewMenuSourceOf(doc), CHILD, {
+				[OTHER_ROOT]: selected,
+			}),
 		).toEqual({
 			selectedCase: undefined,
 			selectedByModuleUuid: undefined,
@@ -511,16 +512,18 @@ describe("Preview menu projection", () => {
 			parentModuleUuid: OTHER_ROOT,
 			requiredParentCase: undefined,
 		});
-		expect(previewMenuCaseContext(doc, CHILD, {})).toEqual({
-			selectedCase: undefined,
-			selectedByModuleUuid: undefined,
-			parentCase: undefined,
-			parentModuleUuid: undefined,
-			requiredParentCase: {
-				caseType: "clinic",
-				moduleUuid: OTHER_ROOT,
+		expect(previewMenuCaseContext(previewMenuSourceOf(doc), CHILD, {})).toEqual(
+			{
+				selectedCase: undefined,
+				selectedByModuleUuid: undefined,
+				parentCase: undefined,
+				parentModuleUuid: undefined,
+				requiredParentCase: {
+					caseType: "clinic",
+					moduleUuid: OTHER_ROOT,
+				},
 			},
-		});
+		);
 		expect(dependentMenuSelectionUuids(doc, OTHER_ROOT)).toEqual([CHILD]);
 	});
 
@@ -529,23 +532,23 @@ describe("Preview menu projection", () => {
 		/* The person menu names another household menu as its parent case
 		 * selector, but its forms list on the household screen, where the wire
 		 * gives both selections one datum id. */
-		const doc = {
-			...base,
-			modules: {
-				...base.modules,
-				[OTHER_ROOT]: module(OTHER_ROOT, "household"),
-				[CHILD]: {
-					...base.modules[CHILD],
-					parentCaseModuleUuid: OTHER_ROOT,
-					formsInMenuAbove: true as const,
-				},
-			},
-		};
+		const doc = editDoc(base, (draft) => {
+			draft.modules[OTHER_ROOT] = module(OTHER_ROOT, "household");
+			draft.modules[CHILD] = {
+				...base.modules[CHILD],
+				parentCaseModuleUuid: OTHER_ROOT,
+				formsInMenuAbove: true as const,
+			};
+		});
 		const selected = {
 			caseType: "household",
 			cases: [{ caseId: "h1", caseName: "Household one" }],
 		};
-		expect(previewMenuCaseContext(doc, CHILD, { [ROOT]: selected })).toEqual({
+		expect(
+			previewMenuCaseContext(previewMenuSourceOf(doc), CHILD, {
+				[ROOT]: selected,
+			}),
+		).toEqual({
 			selectedCase: undefined,
 			selectedByModuleUuid: undefined,
 			parentCase: selected,
@@ -553,16 +556,16 @@ describe("Preview menu projection", () => {
 			requiredParentCase: undefined,
 		});
 		/* A submenu that keeps its own screen asks its own selector. */
-		const ownScreen = {
-			...doc,
-			modules: {
-				...doc.modules,
-				[CHILD]: { ...doc.modules[CHILD], formsInMenuAbove: undefined },
-			},
-		};
+		const ownScreen = editDoc(doc, (draft) => {
+			draft.modules[CHILD] = {
+				...doc.modules[CHILD],
+				formsInMenuAbove: undefined,
+			};
+		});
 		expect(
-			previewMenuCaseContext(ownScreen, CHILD, { [ROOT]: selected })
-				.requiredParentCase,
+			previewMenuCaseContext(previewMenuSourceOf(ownScreen), CHILD, {
+				[ROOT]: selected,
+			}).requiredParentCase,
 		).toEqual({ caseType: "household", moduleUuid: OTHER_ROOT });
 	});
 
@@ -574,36 +577,37 @@ describe("Preview menu projection", () => {
 			id: "survey_notes",
 			label: { parts: [{ kind: "text", text: "Notes" }] },
 		});
-		const doc = {
-			...base,
-			modules: {
-				...base.modules,
-				[ROOT]: module(ROOT, "clinic"),
-				[SURVEY_ROOT]: module(SURVEY_ROOT, "household"),
-				[OTHER_ROOT]: module(OTHER_ROOT, "household"),
-				[CHILD]: { ...base.modules[CHILD], parentCaseModuleUuid: OTHER_ROOT },
-			},
-			moduleOrder: [ROOT, CHILD, SURVEY_ROOT, OTHER_ROOT],
-			forms: {
-				...base.forms,
-				[SURVEY_FORM]: {
-					uuid: SURVEY_FORM,
-					id: "survey",
-					name: "Survey",
-					type: "survey" as const,
-				},
-			},
-			formOrder: {
-				...base.formOrder,
-				[SURVEY_ROOT]: [SURVEY_FORM],
-			},
-			fields: { ...base.fields, [surveyField.uuid]: surveyField },
-			fieldParent: { ...base.fieldParent, [surveyField.uuid]: SURVEY_FORM },
-			fieldOrder: { ...base.fieldOrder, [SURVEY_FORM]: [surveyField.uuid] },
-		};
+		const doc = editDoc(base, (draft) => {
+			draft.modules[ROOT] = module(ROOT, "clinic");
+			draft.modules[SURVEY_ROOT] = module(SURVEY_ROOT, "household");
+			draft.modules[OTHER_ROOT] = module(OTHER_ROOT, "household");
+			draft.modules[CHILD] = {
+				...base.modules[CHILD],
+				parentCaseModuleUuid: OTHER_ROOT,
+			};
+			draft.moduleOrder = [ROOT, CHILD, SURVEY_ROOT, OTHER_ROOT];
+			draft.forms[SURVEY_FORM] = {
+				uuid: SURVEY_FORM,
+				id: "survey",
+				name: "Survey",
+				type: "survey" as const,
+			};
+			draft.formOrder[SURVEY_ROOT] = [SURVEY_FORM];
+			draft.fields = { ...base.fields, [surveyField.uuid]: surveyField };
+			draft.fieldParent = {
+				...base.fieldParent,
+				[surveyField.uuid]: SURVEY_FORM,
+			};
+			draft.fieldOrder = {
+				...base.fieldOrder,
+				[SURVEY_FORM]: [surveyField.uuid],
+			};
+		});
 
 		assertAdmittedPreviewDoc(doc);
-		expect(previewMenuCaseContext(doc, CHILD, {})).toMatchObject({
+		expect(
+			previewMenuCaseContext(previewMenuSourceOf(doc), CHILD, {}),
+		).toMatchObject({
 			requiredParentCase: {
 				caseType: "household",
 				moduleUuid: OTHER_ROOT,
@@ -1299,7 +1303,7 @@ describe("what choosing a case goes on to", () => {
 
 	it("lands a case-first menu on its list until its case is chosen, then on its menu", () => {
 		const doc = source();
-		const menuSource = { ...doc, doc };
+		const menuSource = previewMenuSourceOf(doc);
 		expect(
 			previewMenuScreenLanding(menuSource, ROOT, {}, { mode: "preview" }).kind,
 		).toBe("open-case-list");
@@ -1318,10 +1322,16 @@ describe("what choosing a case goes on to", () => {
 
 	it("names the list that chose the case a menu screen's form goes on with", () => {
 		const doc = source();
-		expect(previewMenuScreenChoice(doc, CHILD, { [ROOT]: household })).toEqual({
+		expect(
+			previewMenuScreenChoice(previewMenuSourceOf(doc), CHILD, {
+				[ROOT]: household,
+			}),
+		).toEqual({
 			caseListModuleUuid: ROOT,
 		});
-		expect(previewMenuScreenChoice(doc, CHILD, {})).toEqual({
+		expect(
+			previewMenuScreenChoice(previewMenuSourceOf(doc), CHILD, {}),
+		).toEqual({
 			caseListModuleUuid: CHILD,
 		});
 		expect(previewCaseListMenuChoice(OTHER_ROOT)).toEqual({
@@ -1394,7 +1404,8 @@ describe("what choosing a case goes on to", () => {
 			),
 		);
 		expect(
-			previewMenuCaseContext(doc, CHILD, after).requiredParentCase,
+			previewMenuCaseContext(previewMenuSourceOf(doc), CHILD, after)
+				.requiredParentCase,
 		).toBeUndefined();
 		// The menu's own crumb cuts to its command, before the parent was
 		// chosen, so the menu asks for its parent case again.
@@ -1464,7 +1475,7 @@ describe("what choosing a case goes on to", () => {
 			doc.modules[CHILD].parentModuleUuid = ROOT;
 		});
 		assertAdmittedPreviewDoc(nested);
-		const doc = { ...nested, caseTypes };
+		const doc = nested;
 		expect(
 			screenChoosesCaseFirst(doc, { kind: "menu", moduleUuid: ROOT }),
 		).toBe(false);
@@ -1481,7 +1492,10 @@ describe("what choosing a case goes on to", () => {
 			moduleUuid: CHILD,
 		});
 		expect([...menuCut].sort()).toEqual([ROOT, CHILD].sort());
-		expect(previewMenuCaseContext(doc, CHILD, {}).requiredParentCase).toEqual({
+		expect(
+			previewMenuCaseContext(previewMenuSourceOf(doc), CHILD, {})
+				.requiredParentCase,
+		).toEqual({
 			caseType: "household",
 			moduleUuid: ROOT,
 		});
@@ -1596,15 +1610,18 @@ describe("a parent selection naming a menu that lists another menu's forms", () 
 	it("asks for the listing menu's case first, then holds the clinics to the chosen patient", () => {
 		const built = clinicsUnderRoute();
 		assertAdmittedPreviewDoc(built);
-		const doc = { ...built, caseTypes: built.caseTypes ?? [] };
-		expect(previewMenuCaseContext(doc, CLINICS, {}).requiredParentCase).toEqual(
-			{ caseType: "patient", moduleUuid: ROUTE },
-		);
+		const doc = built;
+		expect(
+			previewMenuCaseContext(previewMenuSourceOf(doc), CLINICS, {})
+				.requiredParentCase,
+		).toEqual({ caseType: "patient", moduleUuid: ROUTE });
 		const chosen = {
 			caseType: "patient",
 			cases: [{ caseId: "p1", caseName: "Ada" }],
 		};
-		const context = previewMenuCaseContext(doc, CLINICS, { [ROUTE]: chosen });
+		const context = previewMenuCaseContext(previewMenuSourceOf(doc), CLINICS, {
+			[ROUTE]: chosen,
+		});
 		expect(context).toMatchObject({
 			parentCase: chosen,
 			parentModuleUuid: ROUTE,

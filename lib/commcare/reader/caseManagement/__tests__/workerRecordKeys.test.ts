@@ -14,6 +14,10 @@ import {
 	planCaseOperationUpdate,
 } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { withIdentityMoves } from "@/lib/doc/identityMoves";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
@@ -256,9 +260,11 @@ describe("writing the worker's case", () => {
 			// The location is a fixed text column whose write carries the text
 			// guard Nova prints for it, so the source is one Nova printed writing
 			// `location_id`, not a respelled key.
-			const doc = JSON.parse(
-				JSON.stringify(app()).replaceAll(WRITTEN, "location_id"),
-			) as BlueprintDoc;
+			const doc = hydratePersistedBlueprint(
+				toPersistableDoc(
+					JSON.parse(JSON.stringify(app()).replaceAll(WRITTEN, "location_id")),
+				),
+			);
 			const outcome = await readWith(doc, "location_id");
 			expect(outcome.defects).toEqual([]);
 			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);

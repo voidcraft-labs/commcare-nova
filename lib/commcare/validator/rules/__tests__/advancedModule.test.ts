@@ -24,6 +24,7 @@ import type { Mutation } from "@/lib/doc/types";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseOperation,
 	type CaseOperationLink,
 	type Module,
@@ -123,7 +124,9 @@ function memberCreate(identifier: string): CaseOperation {
  * "Review visit" opens a visit, so a link from the first to the second
  * hands the new visit on.
  */
-function app(configure: (doc: BlueprintDoc) => void = () => {}): BlueprintDoc {
+function app(
+	configure: (doc: BlueprintDocShape) => void = () => {},
+): BlueprintDoc {
 	const columns = () =>
 		caseListConfig([{ field: "case_name", header: "Name" }]);
 	const spec: DocSpec = {
@@ -203,7 +206,7 @@ function app(configure: (doc: BlueprintDoc) => void = () => {}): BlueprintDoc {
 }
 
 function operations(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	formUuid: Uuid,
 	ops: CaseOperation[],
 ): void {
@@ -211,7 +214,7 @@ function operations(
 }
 
 function patchModule(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	uuid: Uuid,
 	patch: (module: Module) => Partial<Module>,
 ): void {
@@ -220,7 +223,7 @@ function patchModule(
 
 /** Members lists its cases on their own: a menu chosen under a menu whose
  *  forms read the search would read its search. */
-function flatMembers(doc: BlueprintDoc): void {
+function flatMembers(doc: BlueprintDocShape): void {
 	const { parentCaseModuleUuid: _, ...members } = doc.modules[MEMBERS];
 	doc.modules[MEMBERS] = members;
 }
@@ -285,7 +288,7 @@ function voices(
 
 describe("a menu something keeps from being advanced", () => {
 	it("refuses a link from a menu where workers choose several cases", () => {
-		const several = (doc: BlueprintDoc) =>
+		const several = (doc: BlueprintDocShape) =>
 			patchModule(doc, HOUSEHOLDS, (module) => ({
 				caseListConfig:
 					module.caseListConfig === undefined
@@ -311,7 +314,7 @@ describe("a menu something keeps from being advanced", () => {
 	});
 
 	it("refuses a link from a menu whose forms read the search", () => {
-		const formsReadSearch = (doc: BlueprintDoc) => {
+		const formsReadSearch = (doc: BlueprintDocShape) => {
 			flatMembers(doc);
 			patchModule(doc, HOUSEHOLDS, () => ({
 				caseSearchConfig: { formsReadSearch: true },

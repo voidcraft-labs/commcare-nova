@@ -8,7 +8,7 @@
  */
 
 import type {
-	BlueprintDoc,
+	BlueprintDocShape,
 	PersistableDoc,
 	Persona,
 	UserType,
@@ -38,7 +38,7 @@ function normalizeUserDataCollection<T extends UserDataCarrier>(
 	return changed ? recordFromEntries(entries) : record;
 }
 
-export function normalizeBlueprintOwnRecords(doc: BlueprintDoc): void {
+export function normalizeBlueprintOwnRecords(doc: BlueprintDocShape): void {
 	doc.modules = normalizeOwnRecord(doc.modules);
 	doc.forms = normalizeOwnRecord(doc.forms);
 	doc.fields = normalizeOwnRecord(doc.fields);
@@ -96,10 +96,15 @@ export function normalizeBlueprintOwnRecords(doc: BlueprintDoc): void {
  * only; the structured clone keeps every enumerable own key (including
  * `__proto__`) while rebuilding record objects with `Object.prototype`.
  *
- * Document consumers hydrate this transport copy back through
- * `normalizeBlueprintOwnRecords`. Keep immutable document references inside
- * React subscriptions and create this copy only when dispatching across Flight.
+ * The copy is open, not settled: a `BlueprintDoc` comes out as a
+ * `BlueprintDocShape` and a persisted document as a `PersistableDoc`. Its
+ * receiver hydrates it (`hydratePersistedBlueprint` on the server, the doc
+ * store on the client) before reading it as a document. Keep settled document
+ * references inside React subscriptions and create this copy only when
+ * dispatching across Flight.
  */
-export function toRscSerializableDoc<T extends PersistableDoc>(doc: T): T {
+export function toRscSerializableDoc(doc: BlueprintDocShape): BlueprintDocShape;
+export function toRscSerializableDoc(doc: PersistableDoc): PersistableDoc;
+export function toRscSerializableDoc(doc: PersistableDoc): PersistableDoc {
 	return structuredClone(doc);
 }

@@ -3700,10 +3700,9 @@ describe("each entry", () => {
 		expect(applies(id, stored)).toBe(true);
 		const android: FirstPublishFacts = {
 			...stored,
-			doc: {
-				...stored.doc,
-				appSettings: { ...stored.doc.appSettings, runsOnlyOn: "android" },
-			},
+			doc: produce(stored.doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "android";
+			}),
 		};
 		expect(applies(id, android)).toBe(false);
 	});

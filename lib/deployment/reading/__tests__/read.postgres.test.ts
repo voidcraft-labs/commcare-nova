@@ -381,10 +381,9 @@ function runsNowhereWhole(): BlueprintDoc {
 function withSiblingId(doc: BlueprintDoc): BlueprintDoc {
 	const field = Object.values(doc.fields).find((one) => one.id === "external");
 	if (field === undefined) throw new Error("The document holds `external`.");
-	return {
-		...doc,
-		fields: { ...doc.fields, [field.uuid]: { ...field, id: "name" } },
-	};
+	return editDoc(doc, (draft) => {
+		draft.fields[field.uuid].id = "name";
+	});
 }
 
 /** The fixture's table list, the fields of `district` changed. */

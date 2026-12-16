@@ -36,7 +36,7 @@
 // Android companion lookup on the short case-list detail.
 
 import { produce } from "immer";
-import type { BlueprintDoc, PersistableDoc } from "./blueprint";
+import type { PersistableDoc } from "./blueprint";
 import { type IconRef, isBuiltinIconRef } from "./builtinIcons";
 import { type Field, isContainer } from "./fields";
 import {
@@ -279,7 +279,7 @@ function* menuFiles(
  * walker in this package — partial-reducer states must not crash the
  * iterator).
  */
-export function* walkAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
+export function* walkAssetRefs(doc: PersistableDoc): Generator<AssetRef> {
 	if (doc.logo) {
 		yield {
 			assetId: doc.logo,
@@ -385,7 +385,7 @@ interface FormWalkContext {
  * order, descending into container kinds (group, repeat).
  */
 function* walkFormFieldRefs(
-	doc: BlueprintDoc,
+	doc: PersistableDoc,
 	ctx: FormWalkContext,
 ): Generator<AssetRef> {
 	const stack: Uuid[] = [...(doc.fieldOrder[ctx.formUuid] ?? [])];
@@ -550,7 +550,7 @@ function* walkFieldOptionMedia(
 }
 
 /** The files HQ's content import references, including a logo used in a form or menu. */
-export function bulkUploadAssetIds(doc: BlueprintDoc): Set<IconRef> {
+export function bulkUploadAssetIds(doc: PersistableDoc): Set<IconRef> {
 	const carried = new Set<IconRef>();
 	for (const ref of walkAssetRefs(doc))
 		if (carriesViaBulkUpload(ref.location)) carried.add(ref.assetId);
@@ -599,7 +599,7 @@ function* dormantRegistrationFileRefs(
  * string — the brand is compile-time only). The caller re-brands when
  * keying the resolved manifest.
  */
-export function collectAssetRefs(doc: BlueprintDoc): Set<IconRef> {
+export function collectAssetRefs(doc: PersistableDoc): Set<IconRef> {
 	const ids = new Set<IconRef>();
 	for (const ref of walkAssetRefs(doc)) {
 		ids.add(ref.assetId);
@@ -620,7 +620,7 @@ export function collectAssetRefs(doc: BlueprintDoc): Set<IconRef> {
  * index's) collection basis; the gated `collectAssetRefs` stays the emit and
  * validate basis.
  */
-export function collectAuthoredAssetRefs(doc: BlueprintDoc): Set<IconRef> {
+export function collectAuthoredAssetRefs(doc: PersistableDoc): Set<IconRef> {
 	const ids = new Set<IconRef>();
 	for (const ref of walkAuthoredAssetRefs(doc)) ids.add(ref.assetId);
 	return ids;
@@ -635,7 +635,7 @@ export function collectAuthoredAssetRefs(doc: BlueprintDoc): Set<IconRef> {
  * Built on {@link collectAuthoredAssetRefs} so a dormant-but-present ref is still
  * indexed (deletion guard) and carried by a move.
  */
-export function collectRealAssetRefs(doc: BlueprintDoc): MediaAssetId[] {
+export function collectRealAssetRefs(doc: PersistableDoc): MediaAssetId[] {
 	return [...collectAuthoredAssetRefs(doc)].filter(
 		(id): id is MediaAssetId => !isBuiltinIconRef(id),
 	);
@@ -648,7 +648,9 @@ export function collectRealAssetRefs(doc: BlueprintDoc): MediaAssetId[] {
  * moves. The emitted-only {@link walkAssetRefs} remains the manifest/validator
  * walk.
  */
-export function* walkAuthoredAssetRefs(doc: BlueprintDoc): Generator<AssetRef> {
+export function* walkAuthoredAssetRefs(
+	doc: PersistableDoc,
+): Generator<AssetRef> {
 	yield* walkAssetRefs(doc);
 	for (const moduleUuid of doc.moduleOrder) {
 		const mod = doc.modules[moduleUuid];
@@ -921,18 +923,4 @@ function bundleSlotLabel(bundleKey: FieldMediaBundleKey): string {
 		default:
 			return bundleKey;
 	}
-}
-
-/**
- * Adapt a `PersistableDoc` (the on-disk shape, no derived `fieldParent`) into
- * the `BlueprintDoc` the asset walk types against. `walkAssetRefs` traverses
- * only `logo` / `moduleOrder` / `modules` / `formOrder` / `forms` / `fields` /
- * case-list columns — never `fieldParent` — so an empty stand-in is sound, and
- * this avoids rebuilding the field-parent reverse index just to read media refs
- * off a persisted blueprint. The single home for that contract, so the two
- * server callers (the reverse-index sync on save, the delete guard's carrier
- * walk) can't each hand-cast it and drift on whether the cast is safe.
- */
-export function asWalkableDoc(doc: PersistableDoc): BlueprintDoc {
-	return { ...doc, fieldParent: {} } as BlueprintDoc;
 }

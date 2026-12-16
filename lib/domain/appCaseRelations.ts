@@ -1,6 +1,6 @@
 import { menuEmittedAdvanced } from "./advancedEntryDatums";
 import { advancedMenuChainIndex } from "./advancedModule";
-import type { BlueprintDoc, CaseType, PersistableDoc } from "./blueprint";
+import type { BlueprintDoc, CaseType } from "./blueprint";
 import { caseEntryTypes, caseOperationsWithLinkTypes } from "./caseLinkOwners";
 import {
 	type CaseRelation,
@@ -83,7 +83,7 @@ function parentSelectionIndex(
 /** Each observation names both ends of an index. A qualifier after an
  * unqualified hop names its result without proving which case wrote it. */
 function carrierCaseRelations(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	uuid: Uuid,
 	moduleCaseType?: string,
 	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
@@ -128,12 +128,7 @@ function carrierCaseRelations(
 			edges.push({
 				origin: module.caseType,
 				edge: {
-					identifier: parentSelectionIndex(
-						doc as BlueprintDoc,
-						uuid,
-						module.caseType,
-						parent,
-					),
+					identifier: parentSelectionIndex(doc, uuid, module.caseType, parent),
 					targetType: parent,
 					...(module.heldKind !== "advanced" && {
 						relationship: "child" as const,
@@ -203,7 +198,7 @@ export type DirectTargetTypesByForm = ReadonlyMap<
 >;
 
 function visitAppRelations(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	visit: (one: OwnedRelation) => void,
 	directTargetTypes?: DirectTargetTypesByForm,
 ): void {
@@ -224,7 +219,7 @@ function visitAppRelations(
 }
 
 export function appCaseRelationCatalog(
-	given: PersistableDoc,
+	given: BlueprintDoc,
 ): CaseRelationCatalog {
 	// Settled, so each form's links are derived once for the whole walk
 	// (`settled.ts::settledCopyOf`).
@@ -240,7 +235,7 @@ export function appCaseRelationCatalog(
  * earlier set of copies. Once a new owner has the link, a declaration on
  * the former owner is independent and must survive an HQ edit. */
 function declarationsForReadBack(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	directTargetTypes: DirectTargetTypesByForm | undefined,
 ): CaseRelationCatalog {
 	const stored = new CaseRelationCatalog(doc.caseTypes ?? []);
@@ -296,7 +291,7 @@ function declarationsForReadBack(
  * Carry only the destinations that the prior app could not tell HQ. This
  * also removes a prior catalog copy of a writer that has since disappeared. */
 export function caseRelationsForReadBack(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	directTargetTypes?: DirectTargetTypesByForm,
 ): CaseRelationCatalog {
 	const incoming = new CaseRelationCatalog([]);
@@ -327,7 +322,7 @@ export function caseRelationsForReadBack(
 	return result;
 }
 
-export function caseTypesWithRelations(doc: PersistableDoc) {
+export function caseTypesWithRelations(doc: BlueprintDoc) {
 	const graph = appCaseRelationCatalog(doc);
 	return (doc.caseTypes ?? []).map((type) => {
 		const { parent_type, relationship, relations, ...rest } = type;
@@ -344,12 +339,12 @@ export function caseTypesWithRelations(doc: PersistableDoc) {
 	});
 }
 
-const readTypes = new WeakMap<PersistableDoc, readonly CaseType[]>();
+const readTypes = new WeakMap<BlueprintDoc, readonly CaseType[]>();
 
 /** A default parent can come from the app's writers. The XForm and
  * its shared entries must use the same catalog as expression inference.
  * One settled document can supply many form reads. */
-export function formReadCaseTypes(given: PersistableDoc): readonly CaseType[] {
+export function formReadCaseTypes(given: BlueprintDoc): readonly CaseType[] {
 	const doc = documentValue(given);
 	if (!doc.caseTypes?.length) return [];
 	const known = readTypes.get(doc);

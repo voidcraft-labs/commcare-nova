@@ -54,6 +54,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { WireIdentityOverride } from "@/lib/commcare/wireIdentity";
 import {
@@ -341,24 +342,15 @@ function heldOwnChanges(doc: BlueprintDoc): BlueprintDoc {
 			{ property: "remark", value: answerOf("followUpRemark") },
 		],
 	};
-	const forms = Object.fromEntries(
-		Object.entries(doc.forms).map(([formUuid, form]) => [
-			formUuid,
-			{
-				...form,
-				caseOperations: (form.caseOperations ?? []).map((operation) =>
-					operation.action === "own"
-						? {
-								...operation,
-								...(writes[formUuid] !== undefined && {
-									writes: writes[formUuid],
-								}),
-								placement: { kind: "basic", slot: "own" } as const,
-							}
-						: operation,
-				),
-			},
-		]),
-	);
-	return { ...doc, forms };
+	return produce(doc, (draft) => {
+		for (const [formUuid, form] of Object.entries(draft.forms)) {
+			form.caseOperations ??= [];
+			for (const operation of form.caseOperations) {
+				if (operation.action !== "own") continue;
+				const own = writes[formUuid];
+				if (own !== undefined) operation.writes = own;
+				operation.placement = { kind: "basic", slot: "own" };
+			}
+		}
+	});
 }

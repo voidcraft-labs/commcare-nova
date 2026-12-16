@@ -5,6 +5,7 @@
 // or `false` a device reads as true. Plausible failure: the gate refusing
 // what a starter app made in CommCare HQ holds, or admitting a text answer.
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -54,28 +55,20 @@ function doc(conditionField: Uuid): BlueprintDoc {
 			},
 		],
 	});
-	const form = built.forms[FORM];
-	return {
-		...built,
-		forms: {
-			...built.forms,
-			[FORM]: {
-				...form,
-				caseOperations: [
-					...(form.caseOperations ?? []),
-					{
-						uuid: REFERRAL,
-						id: "referral",
-						action: "create",
-						caseType: "referral",
-						target: { kind: "new" },
-						name: term(literal("Referral")),
-						condition: term(formField(conditionField)),
-					},
-				],
+	return produce(built, (draft) => {
+		draft.forms[FORM].caseOperations = [
+			...(built.forms[FORM].caseOperations ?? []),
+			{
+				uuid: REFERRAL,
+				id: "referral",
+				action: "create",
+				caseType: "referral",
+				target: { kind: "new" },
+				name: term(literal("Referral")),
+				condition: term(formField(conditionField)),
 			},
-		},
-	};
+		];
+	});
 }
 
 const codes = (field: Uuid) =>

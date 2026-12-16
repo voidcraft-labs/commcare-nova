@@ -6,10 +6,11 @@ import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
 import type { Database } from "@/lib/case-store/sql/database";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
+	type BlueprintDoc,
 	CASE_CLAIM_CASE_TYPE,
 	type CaseType,
-	type PersistableDoc,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
@@ -68,8 +69,8 @@ beforeEach(() => {
 
 const APP_ID = "app-mat";
 
-function makeBlueprint(caseTypes: CaseType[] | null): PersistableDoc {
-	return {
+function makeBlueprint(caseTypes: CaseType[] | null): BlueprintDoc {
+	return hydratePersistedBlueprint({
 		appId: APP_ID,
 		appName: "Materialize Test",
 		connectRoles: [],
@@ -81,7 +82,7 @@ function makeBlueprint(caseTypes: CaseType[] | null): PersistableDoc {
 		moduleOrder: [],
 		formOrder: {},
 		fieldOrder: {},
-	};
+	});
 }
 
 // ── No-op paths — survey-only / empty case_types ─────────────────

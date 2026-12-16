@@ -6,6 +6,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type Form,
 	fieldSchema,
 	formSchema,
@@ -104,21 +105,21 @@ function patient(
 		],
 	});
 }
-function catalog(doc: BlueprintDoc) {
+function catalog(doc: BlueprintDocShape) {
 	if (doc.caseTypes === null) throw new Error("Fixture has no case catalog");
 	return doc.caseTypes;
 }
 /** A private invalid candidate, not a successful Builder/SA mutation. */
 function candidate(
 	base: BlueprintDoc,
-	change: (doc: BlueprintDoc) => void,
+	change: (doc: BlueprintDocShape) => void,
 ): BlueprintDoc {
 	assertAdmittedDoc(base);
 	return editDoc(base, change);
 }
 /** The write of the question `fieldUuid` saves, in whichever case change
  * of the doc holds it. */
-function writeOf(doc: BlueprintDoc, fieldUuid: string) {
+function writeOf(doc: BlueprintDocShape, fieldUuid: string) {
 	for (const form of Object.values(doc.forms))
 		for (const operation of form.caseOperations ?? [])
 			for (const write of operation.writes ?? [])
@@ -146,7 +147,7 @@ function findings(doc: BlueprintDoc, codes: string[]) {
 	}
 	return errors;
 }
-function fieldPatch(doc: BlueprintDoc, patch: Record<string, unknown>) {
+function fieldPatch(doc: BlueprintDocShape, patch: Record<string, unknown>) {
 	Object.assign(doc.fields[q], patch);
 }
 
@@ -960,7 +961,7 @@ describe("POST_SUBMIT_NOT_OFFERED", () => {
 	});
 
 	it("leaves a form with destinations to the otherwise's rules", () => {
-		const linked = (d: BlueprintDoc) => {
+		const linked = (d: BlueprintDocShape) => {
 			d.forms[a].formLinks = [
 				{
 					uuid: testUuid("rules-link"),
@@ -976,7 +977,7 @@ describe("POST_SUBMIT_NOT_OFFERED", () => {
 				},
 			];
 		};
-		const multi = (d: BlueprintDoc) => {
+		const multi = (d: BlueprintDocShape) => {
 			d.modules[m].caseListConfig = {
 				...(d.modules[m].caseListConfig ?? caseListConfig([])),
 				selection: several,

@@ -17,14 +17,14 @@
  */
 
 import { descendantFieldUuids, iterForms } from "./fieldWalk";
-import type { BlueprintDoc, Mutation, Uuid } from "./types";
+import type { BlueprintDoc, BlueprintDocShape, Mutation, Uuid } from "./types";
 
 /**
  * Whether any field under `containerUuid`, at any depth, is a repeat the
  * worker grows by hand. The container itself is not counted.
  */
 export function holdsUserRepeat(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	containerUuid: Uuid,
 ): boolean {
 	for (const uuid of descendantFieldUuids(doc, containerUuid)) {

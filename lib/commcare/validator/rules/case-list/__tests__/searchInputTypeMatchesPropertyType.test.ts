@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -54,10 +55,9 @@ function candidate(
 	const doc = withSearchInputs(base, [input]);
 	// A single-date or multiple-choice Search field runs in Web Apps alone.
 	return type === "date" || type === "multi-select"
-		? {
-				...doc,
-				appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" as const },
-			}
+		? produce(doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+			})
 		: doc;
 }
 describe("search widget admission", () => {
@@ -108,22 +108,18 @@ describe("search widget admission", () => {
 			const module = doc.modules[doc.moduleOrder[0]];
 			const config = module.caseListConfig;
 			if (config === undefined) throw new Error("The fixture lists cases.");
-			const native = {
-				...doc,
-				modules: {
-					...doc.modules,
-					[module.uuid]: {
-						...module,
-						caseListConfig: {
-							...config,
-							searchInputs: config.searchInputs.map((input) => ({
-								...input,
-								matching: "project-space" as const,
-							})),
-						},
+			const native = produce(doc, (draft) => {
+				draft.modules[module.uuid] = {
+					...module,
+					caseListConfig: {
+						...config,
+						searchInputs: config.searchInputs.map((input) => ({
+							...input,
+							matching: "project-space" as const,
+						})),
 					},
-				},
-			};
+				};
+			});
 			expect(findings(native)).toEqual([]);
 		},
 	);

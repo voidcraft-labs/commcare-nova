@@ -3,14 +3,14 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
-import { type BlueprintDoc, plainColumn } from "@/lib/domain";
+import { type BlueprintDocShape, plainColumn } from "@/lib/domain";
 import { removeCaseListColumnTool } from "../removeCaseListColumn";
 import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
 
 const TARGET_UUID = testUuid("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 const SIBLING_UUID = testUuid("cccccccc-cccc-cccc-cccc-cccccccccccc");
 
-function fixtureWithColumns(): BlueprintDoc {
+function fixtureWithColumns(): BlueprintDocShape {
 	const doc = makeCaseListDoc();
 	const target = plainColumn(TARGET_UUID, "case_name", "Patient");
 	const sibling = plainColumn(SIBLING_UUID, "phone", "Phone");

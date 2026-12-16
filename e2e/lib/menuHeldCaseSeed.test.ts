@@ -16,6 +16,7 @@ import {
 	previewCaseListContinuation,
 	previewCaseListReturn,
 	previewMenuScreenChoice,
+	previewMenuSourceOf,
 } from "@/lib/preview/menuProjection";
 import { previewPinnedCaseTile } from "@/lib/preview/pinnedCaseTile";
 import { previewPlatformRules } from "@/lib/preview/platform";
@@ -64,7 +65,7 @@ describe("the menu-holding-a-case smoke seed", () => {
 		expect(previewCaseListContinuation(doc, pregnancies.moduleUuid)).toBe(
 			"form-menu",
 		);
-		const source = { ...doc, doc, caseTypes: doc.caseTypes ?? [] };
+		const source = previewMenuSourceOf(doc);
 		const selections = {
 			[patients.moduleUuid]: {
 				caseType: MENU_HELD_CASE_SEED.caseType,

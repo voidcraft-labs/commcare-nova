@@ -13,12 +13,13 @@ import { freeze, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
 import {
 	hydrateWritableBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { caseSlotFacts } from "@/lib/domain/basicCaseSlots";
-import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
 import {
 	firstModuleListingForm,
 	firstModulesListingForms,
@@ -243,7 +244,7 @@ const menusArb = fc.record({
 function menusDoc(spec: {
 	menus: readonly MenuSpec[];
 	reorder: boolean;
-}): BlueprintDoc {
+}): BlueprintDocShape {
 	const uuidOf = (index: number) => testUuid(`screens-m${index}`);
 	const built = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
@@ -263,8 +264,9 @@ function menusDoc(spec: {
 			})),
 		})),
 	});
-	// An open working copy, as the reader's assembly holds one: the screens
-	// are asked of it while it can still change.
+	// An open working copy, as the reader's assembly holds one, and so a
+	// `BlueprintDocShape`: the screens, which read structure only, are asked
+	// of it while it can still change.
 	const doc = hydrateWritableBlueprint(toPersistableDoc(built));
 	/* Written after the build, which holds the document to the topology
 	 * the validator admits: a parent may be missing, or a child itself. */
@@ -294,13 +296,12 @@ describe("what each menu screen lists", () => {
 				// A draft written between two questions: the second answer is
 				// the draft's, never the settled document's.
 				produce(settled, (draft) => {
-					const doc = draft as unknown as BlueprintDoc;
-					expectScreensAgree(doc, doc);
+					expectScreensAgree(draft, draft);
 					const [first] = Object.values(draft.modules);
 					if (first?.formsInMenuAbove === true) delete first.formsInMenuAbove;
 					else if (first !== undefined) first.formsInMenuAbove = true;
 					draft.moduleOrder.reverse();
-					expectScreensAgree(doc, doc);
+					expectScreensAgree(draft, draft);
 				});
 			}),
 			{ numRuns: 200, seed: 20261116 },
@@ -338,18 +339,19 @@ describe("the case types a form's case slots read", () => {
 	const m1 = testUuid("slots-m1");
 
 	it("follows an open document's module changed in place after another form was asked", () => {
+		// An open working copy handed to the facts as if it were settled, as a
+		// value the compiler cannot rule out at run time reaches them: the
+		// answer must follow the copy, never one remembered for it.
 		const doc = hydrateWritableBlueprint(toPersistableDoc(twoMenus()));
-		expect([...caseSlotFacts(doc, f0).moduleCaseTypes].sort()).toEqual([
-			"household",
-			"patient",
-		]);
+		expect(
+			[...caseSlotFacts(mistypedAsSettled(doc), f0).moduleCaseTypes].sort(),
+		).toEqual(["household", "patient"]);
 		const changed = doc.modules[m1];
 		if (changed === undefined) throw new Error("fixture lost its menu");
 		changed.caseType = "visit";
-		expect([...caseSlotFacts(doc, f1).moduleCaseTypes].sort()).toEqual([
-			"patient",
-			"visit",
-		]);
+		expect(
+			[...caseSlotFacts(mistypedAsSettled(doc), f1).moduleCaseTypes].sort(),
+		).toEqual(["patient", "visit"]);
 	});
 
 	it("is one answer for every form of a settled document, and a draft's own", () => {
@@ -358,7 +360,7 @@ describe("the case types a form's case slots read", () => {
 		expect(caseSlotFacts(settled, f1).moduleCaseTypes).toBe(first);
 		expect([...first].sort()).toEqual(["household", "patient"]);
 		produce(settled, (draft) => {
-			const doc = draft as unknown as BlueprintDoc;
+			const doc = mistypedAsSettled(draft);
 			expect([...caseSlotFacts(doc, f0).moduleCaseTypes].sort()).toEqual([
 				"household",
 				"patient",

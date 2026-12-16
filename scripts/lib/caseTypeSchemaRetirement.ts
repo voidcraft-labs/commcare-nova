@@ -11,7 +11,7 @@
 import type { Kysely } from "kysely";
 import type { Database } from "../../lib/case-store/postgres/connection";
 import { buildCaseTypeMap } from "../../lib/case-store/store";
-import type { PersistableDoc } from "../../lib/domain";
+import type { BlueprintDoc } from "../../lib/domain";
 import { safePersistedSequence } from "../../lib/utils/persistedSequence";
 
 export type CaseTypeSchemaRetirementIssue =
@@ -31,7 +31,7 @@ export interface CaseTypeSchemaRetirementFinding {
 export async function findCaseTypeSchemaRetirementFindings(
 	db: Kysely<Database>,
 	appId: string,
-	blueprint: PersistableDoc,
+	blueprint: BlueprintDoc,
 ): Promise<readonly CaseTypeSchemaRetirementFinding[]> {
 	// Storage also includes Nova's derived worker case. It is deliberately
 	// absent from the authoring catalog, but must never be retired as an orphan.

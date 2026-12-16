@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	evaluatePreparedMutationCandidate,
 	prepareMutationCandidate,
@@ -1064,25 +1069,27 @@ it("reports a starting value CommCare refuses as a form refusal across the worke
 });
 
 it("evaluates questions in a private registration before its record name is authored", async () => {
-	const doc = structuredClone(
-		await createEvaluationApp(
-			[
-				{
-					name: "Patients",
-					caseType: "patient",
-					forms: [{ name: "Register", type: "registration" }],
-				},
-			],
-			[],
-		),
+	const created = await createEvaluationApp(
+		[
+			{
+				name: "Patients",
+				caseType: "patient",
+				forms: [{ name: "Register", type: "registration" }],
+			},
+		],
+		[],
 	);
-	const form = Object.values(doc.forms).find(
+	const form = Object.values(created.forms).find(
 		(form) => form.name === "Register",
 	);
 	if (!form) throw new Error("Missing registration");
-	const own = form.caseOperations?.find((op) => op.action === "own");
-	if (own?.action !== "own") throw new Error("Missing own operation");
-	delete own.name;
+	const doc = editDoc(created, (draft) => {
+		const own = draft.forms[form.uuid].caseOperations?.find(
+			(op) => op.action === "own",
+		);
+		if (own?.action !== "own") throw new Error("Missing own operation");
+		delete own.name;
+	});
 	const identity = previewAsMe({ id: "member" }, doc);
 	if (!identity) throw new Error("Missing worker");
 	const result = await evaluateForm(

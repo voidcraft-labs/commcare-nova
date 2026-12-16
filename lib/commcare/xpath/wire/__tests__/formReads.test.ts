@@ -205,7 +205,7 @@ describe("form reads use native identity coordinates", () => {
 			"count(/data/outer/item/*[1]/ns:*)",
 		]) {
 			const parsed = parseFormExpression(source, {
-				doc: { ...doc },
+				doc,
 				slot,
 				lookup: "unavailable",
 			});

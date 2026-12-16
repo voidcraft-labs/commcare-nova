@@ -470,11 +470,10 @@ async function lookupAndPlaceDocument(): Promise<BlueprintDoc> {
 		addressBook: { reach: "own-branch" },
 	};
 	const doc = await lookupDocument();
-	return {
-		...doc,
-		organizationLevels: { [REGION]: level },
-		organizationLevelOrder: [REGION],
-	};
+	return editDoc(doc, (draft) => {
+		draft.organizationLevels = { [REGION]: level };
+		draft.organizationLevelOrder = [REGION];
+	});
 }
 async function seedPlace() {
 	await createLocation(SCOPE, {
@@ -1019,10 +1018,9 @@ function searchReady(peer: MockAgent) {
 describe("sync on form entry", () => {
 	it("ask an Android app with a searching menu's case form for sync on form entry, ask a Web-Apps-only app nothing, and land once confirmed", async () => {
 		const both = await seed(searchingDocument());
-		const webAppsOnly: BlueprintDoc = {
-			...both,
-			appSettings: { ...both.appSettings, runsOnlyOn: "web-apps" },
-		};
+		const webAppsOnly = editDoc(both, (draft) => {
+			draft.appSettings.runsOnlyOn = "web-apps";
+		});
 		await withPeer(async (peer) => {
 			/* A Web-Apps-only app is asked only for Web Apps itself. */
 			expect(
@@ -1669,10 +1667,9 @@ describe("address search in Web Apps", () => {
 
 /** `doc` declared to run on Android only. */
 function androidOnly(doc: BlueprintDoc): BlueprintDoc {
-	return {
-		...doc,
-		appSettings: { ...doc.appSettings, runsOnlyOn: "android" },
-	};
+	return editDoc(doc, (draft) => {
+		draft.appSettings.runsOnlyOn = "android";
+	});
 }
 
 /** The Web App setting an import body writes. */
@@ -2071,7 +2068,9 @@ describe("logos", () => {
 					requireHqImport: null,
 					scope: { ...SCOPE, projectId: DESTINATION, role: "owner" },
 					...TARGET,
-					doc: { ...doc, logo: moved },
+					doc: editDoc(doc, (draft) => {
+						draft.logo = moved;
+					}),
 					compiledAtSeq: 0,
 					reloadHead: reloadHeadFor(APP, ACTOR),
 					appName: doc.appName,

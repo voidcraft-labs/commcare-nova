@@ -18,7 +18,7 @@ import {
 // and it's conventional for reducers to live in the same directory as
 // the types they consume.
 
-export type { BlueprintDoc, Uuid } from "@/lib/domain";
+export type { BlueprintDoc, BlueprintDocShape, Uuid } from "@/lib/domain";
 export { asUuid } from "@/lib/domain";
 
 import { z } from "zod";

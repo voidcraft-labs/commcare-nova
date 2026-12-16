@@ -20,7 +20,7 @@ import type { InstallationProfileBinding } from "@/lib/commcare/wireIdentity";
  */
 
 import { createHash } from "node:crypto";
-import { Immer } from "immer";
+import { produce } from "immer";
 import { v7 } from "uuid";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { createHqSourceFlagReader } from "@/lib/commcare/client";
@@ -519,14 +519,12 @@ function remoteAppIdOf(application: RetainedHqAnswer): string {
 	return "";
 }
 
-const UNFROZEN = new Immer({ autoFreeze: false });
-
-/** A copy of `doc` with `mutations` applied; `doc` stays as it came. */
+/** A new document: `doc` with `mutations` applied; `doc` stays as it came. */
 function docUnder(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): BlueprintDoc {
-	return UNFROZEN.produce(doc, (working) => {
+	return produce(doc, (working) => {
 		applyMutations(working, mutations);
 	});
 }

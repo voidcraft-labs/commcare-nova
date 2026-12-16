@@ -316,11 +316,9 @@ describe("the assembly", () => {
 		const question = doc.fieldOrder[
 			doc.formOrder[doc.moduleOrder[0] as Uuid]?.[0] as Uuid
 		]?.[0] as Uuid;
-		ctx.doc = Object.freeze(
-			produce(doc, (draft) => {
-				delete (draft.fields[question] as { label?: unknown }).label;
-			}),
-		);
+		ctx.doc = produce(doc, (draft) => {
+			delete (draft.fields[question] as { label?: unknown }).label;
+		});
 		assembleDocument(ctx);
 		expect(ctx.assembled).toBeUndefined();
 		const closed = ctx.close();
@@ -341,17 +339,15 @@ describe("the assembly", () => {
 		if (!width) throw new Error("The fixture has no width column.");
 		const extra = { ...width, uuid: testUuid("platform-width-column") };
 		const neither = (doc: BlueprintDoc) =>
-			Object.freeze(
-				produce(doc, (draft) => {
-					delete draft.appSettings.runsOnlyOn;
-					const [module] = Object.values(draft.modules);
-					const list = module.caseListConfig;
-					if (!list) throw new Error("The witness has no case list.");
-					list.columns.push(extra);
-					list.listColumnOrder.push(extra.uuid);
-					list.detailColumnOrder.push(extra.uuid);
-				}),
-			);
+			produce(doc, (draft) => {
+				delete draft.appSettings.runsOnlyOn;
+				const [module] = Object.values(draft.modules);
+				const list = module.caseListConfig;
+				if (!list) throw new Error("The witness has no case list.");
+				list.columns.push(extra);
+				list.listColumnOrder.push(extra.uuid);
+				list.detailColumnOrder.push(extra.uuid);
+			});
 		for (const other of [false, true]) {
 			const ctx = await beforeAssembly(
 				exportedBody(PLATFORM_FEATURE_FIXTURES["case-list-here"].with()),
@@ -2228,7 +2224,7 @@ describe("a date and time question Nova split", () => {
 				},
 			],
 		});
-		const plan = planDatetimeSplits(structuredClone(doc));
+		const plan = planDatetimeSplits(doc);
 		if (!plan.ok) throw new Error("The question splits.");
 		const split = produce(doc, (draft) => {
 			applyMutations(draft, plan.mutations);

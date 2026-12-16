@@ -14,7 +14,7 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	advancedSearchInputDef,
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	type CaseListConfig,
 	calculatedColumn,
@@ -59,7 +59,7 @@ const parent = ancestorPath(relationStep("parent", "patient"));
 function fixture() {
 	const fixtureDoc = searchEmissionFixture("remote");
 	const moduleUuid = fixtureDoc.moduleOrder[0];
-	const configOf = (doc: BlueprintDoc) => {
+	const configOf = (doc: BlueprintDocShape) => {
 		const config = doc.modules[moduleUuid].caseListConfig;
 		if (!config || !doc.caseTypes?.[0])
 			throw new Error("Fixture has a typed case list");

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -121,7 +126,9 @@ describe("NEW_FIELD_BUILDERS — every starter passes the commit gate", () => {
 		);
 		const doc =
 			kind === "connect_activity"
-				? { ...picked, connectRoles: ["learn" as const] }
+				? editDoc(picked, (draft) => {
+						draft.connectRoles = ["learn"];
+					})
 				: picked;
 		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
 		const built = NEW_FIELD_BUILDERS[kind](`new_${kind}`, "New Field");

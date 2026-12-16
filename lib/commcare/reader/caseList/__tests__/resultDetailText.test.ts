@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
@@ -339,10 +340,9 @@ describe("standalone Search result-detail text", () => {
 				},
 			],
 		});
-		const doc = {
-			...fixture,
-			appSettings: { ...fixture.appSettings, runsOnlyOn: "web-apps" as const },
-		};
+		const doc = produce(fixture, (draft) => {
+			draft.appSettings.runsOnlyOn = "web-apps";
+		});
 		const module = doc.modules[doc.moduleOrder[0]];
 		const hq = (screen: "results" | "details") =>
 			serializeWire(hqExpressionField(column, module, doc, screen), {

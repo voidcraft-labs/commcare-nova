@@ -67,6 +67,11 @@ import { searchSelectionSource } from "./workerModule";
 
 export interface PreviewMenuSource extends ModuleHierarchySource {
 	readonly doc?: BlueprintDoc;
+	/** A menu source is the menu slices, never a whole document: a document
+	 *  becomes one through `previewMenuSourceOf`, which carries it as `doc`
+	 *  so whole-app questions are asked of it. A document spread into a menu
+	 *  source would lose that and quietly take the menu-only path. */
+	readonly appSettings?: never;
 	readonly caseTypes: readonly CaseType[];
 	readonly forms: Readonly<Record<string, Form>>;
 	readonly formOrder: Readonly<Record<string, readonly Uuid[]>>;
@@ -84,12 +89,33 @@ function sessionDocument(source: PreviewSessionSource): BlueprintDoc {
 	return "doc" in source ? source.doc : source;
 }
 
-function sessionMenuSource(source: PreviewSessionSource): PreviewMenuSource {
+const documentMenuSources = new WeakMap<
+	BlueprintDoc,
+	PreviewMenuSource & { readonly doc: BlueprintDoc }
+>();
+
+/** The menu source of a session source: a menu source as it is, and a
+ *  document as its own menu slices carrying the document, so a reader that
+ *  asks a whole-app question (`previewMenuCaseContext`) asks it of the
+ *  document. One source per document, so every reader of one document is
+ *  handed the same object. */
+export function previewMenuSourceOf(
+	source: PreviewSessionSource,
+): PreviewMenuSource & { readonly doc: BlueprintDoc } {
 	if ("doc" in source) return source;
-	const caseTypes = source.caseTypes;
-	return caseTypes === null
-		? { ...source, caseTypes: [] }
-		: { ...source, caseTypes };
+	let menu = documentMenuSources.get(source);
+	if (menu === undefined) {
+		menu = {
+			doc: source,
+			modules: source.modules,
+			moduleOrder: source.moduleOrder,
+			forms: source.forms,
+			formOrder: source.formOrder,
+			caseTypes: source.caseTypes ?? [],
+		};
+		documentMenuSources.set(source, menu);
+	}
+	return menu;
 }
 
 /** Everything one running screen lists, in the order a worker meets it:
@@ -501,12 +527,12 @@ export function shownMenuBadge(text: string, platform: Platform): string {
 	for (let i = 0; i < body.length; i++) {
 		const unit = body.charCodeAt(i);
 		if (!/\p{Nd}/u.test(String.fromCharCode(unit)))
-			return text.slice(0, 3) + "..";
+			return `${text.slice(0, 3)}..`;
 		let start = unit;
 		while (start > 0 && /\p{Nd}/u.test(String.fromCharCode(start - 1))) start--;
 		integer = integer * 10 + ((unit - start) % 10);
 		if (integer > (text.startsWith("-") ? 2147483648 : 2147483647))
-			return text.slice(0, 3) + "..";
+			return `${text.slice(0, 3)}..`;
 	}
 	return "999+";
 }
@@ -762,8 +788,7 @@ export function previewMenuCaseContext(
 	if (!mod) return emptyCaseContext();
 	const listing = selectingForModuleUuid ?? moduleUuid;
 	const from = doc.modules[listing]?.formsFromMenu;
-	const whole =
-		doc.doc ?? ("appSettings" in doc ? (doc as BlueprintDoc) : undefined);
+	const whole = doc.doc;
 	const steps = from
 		? whole
 			? previewCaseSelectionPath(whole, listing)
@@ -1301,7 +1326,11 @@ export function previewSelectionsBefore(
 	);
 	return [
 		...held,
-		...previewParentCaseChain(sessionMenuSource(source), moduleUuid, selections)
+		...previewParentCaseChain(
+			previewMenuSourceOf(source),
+			moduleUuid,
+			selections,
+		)
 			.filter((selection) => !heldModules.has(selection.moduleUuid))
 			.map((selection) => ({ ...selection, askedForBy: moduleUuid })),
 	];
@@ -1345,7 +1374,7 @@ export function previewMenuHeldSelections(
 	selections: Readonly<Record<string, PreviewMenuCaseSelection>>,
 ): PreviewHeldCaseSelection[] {
 	const context = previewMenuCaseContext(
-		sessionMenuSource(source),
+		previewMenuSourceOf(source),
 		moduleUuid,
 		selections,
 	);

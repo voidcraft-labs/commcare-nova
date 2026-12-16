@@ -48,7 +48,7 @@ import {
 import { alwaysOfferedRegistrationMutations } from "@/lib/doc/alwaysOfferedRegistration";
 import {
 	type AlwaysOfferedRegistration,
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	NEW_APP_SETTINGS,
 	plainColumn,
 	proseText,
@@ -110,7 +110,7 @@ function nameList(key: Key, name: string) {
 /** Has `host`'s list always offer a registration; writes `doc` in place,
  *  so it runs inside an edit. */
 function offer(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	host: string,
 	slot: Omit<AlwaysOfferedRegistration, "kind">,
 ) {

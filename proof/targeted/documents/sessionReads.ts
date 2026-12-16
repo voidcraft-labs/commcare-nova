@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	SESSION_READS,
@@ -54,19 +55,17 @@ function withBatch(doc: BlueprintDoc): BlueprintDoc {
 			},
 		],
 	});
-	const merged: BlueprintDoc = {
-		...doc,
+	return produce(doc, (draft) => {
 		// Choosing several cases runs in Web Apps alone.
-		appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
-		modules: { ...doc.modules, ...batch.modules },
-		moduleOrder: [...doc.moduleOrder, ...batch.moduleOrder],
-		forms: { ...doc.forms, ...batch.forms },
-		formOrder: { ...doc.formOrder, ...batch.formOrder },
-		fields: { ...doc.fields, ...batch.fields },
-		fieldOrder: { ...doc.fieldOrder, ...batch.fieldOrder },
-	};
-	rebuildFieldParent(merged);
-	return merged;
+		draft.appSettings.runsOnlyOn = "web-apps";
+		Object.assign(draft.modules, batch.modules);
+		draft.moduleOrder.push(...batch.moduleOrder);
+		Object.assign(draft.forms, batch.forms);
+		Object.assign(draft.formOrder, batch.formOrder);
+		Object.assign(draft.fields, batch.fields);
+		Object.assign(draft.fieldOrder, batch.fieldOrder);
+		rebuildFieldParent(draft);
+	});
 }
 
 /** All five datum kinds and a several-case form's chosen cases, and an edit

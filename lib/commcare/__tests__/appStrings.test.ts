@@ -15,6 +15,7 @@
  */
 
 import AdmZip from "adm-zip";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { localAppStringTable } from "@/lib/commcare/appStrings";
 import {
@@ -357,7 +358,9 @@ describe("localAppStringTable", () => {
 		const [first] = corpus;
 		if (first === undefined) throw new Error("The corpus holds a document.");
 		const name = String.raw`Clinic\nvisits`;
-		const doc = { ...hydrated(first.document), appName: name };
+		const doc = produce(hydrated(first.document), (draft) => {
+			draft.appName = name;
+		});
 		const table = localAppStringTable(doc, definitionsOf(first.document));
 		const languages = Object.values(table.languages);
 		expect(languages.length).toBeGreaterThan(0);

@@ -100,12 +100,10 @@ function visibilityDoc(condition: Expression | undefined, form: boolean) {
 			},
 		],
 	});
-	return {
+	return withUserSequences({
 		...doc,
-		...withUserSequences({
-			userProperties: { [ROLE]: { uuid: ROLE, slug: "role", label: "Role" } },
-		}),
-	};
+		userProperties: { [ROLE]: { uuid: ROLE, slug: "role", label: "Role" } },
+	});
 }
 function visibilityContext(args: FormVisibilityArgs, form: boolean) {
 	const context = slotContext(

@@ -5,7 +5,7 @@
  * same reducer used for replay. Fixed identities make fast-check replayable.
  */
 import * as fc from "fast-check";
-import { produce } from "immer";
+import { freeze, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -28,12 +28,14 @@ import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	plainColumn,
 	type Uuid,
 } from "@/lib/domain";
 import { formField, isBlank, not } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
 import { type Endpoint, endpoint, endpointArb } from "./diffEndpoints";
 
@@ -208,7 +210,7 @@ function assertRoundTrip(prevRaw: BlueprintDoc, nextRaw: BlueprintDoc): void {
 	);
 	expect(toPersistableDoc(verdict.nextDoc)).toEqual(toPersistableDoc(next));
 }
-function reverseDisplayOrder(doc: BlueprintDoc, formUuid: Uuid): void {
+function reverseDisplayOrder(doc: BlueprintDocShape, formUuid: Uuid): void {
 	doc.fieldOrder[formUuid] = [...orderedFieldUuids(doc, formUuid)].reverse();
 }
 function completeModule(
@@ -333,7 +335,7 @@ describe("diff of independent admitted stored endpoints", () => {
 	}, 60_000);
 	it("returns no edits for independently cloned equal documents", () => {
 		const doc = richDoc();
-		const clone = structuredClone(doc);
+		const clone = settledCopyOf(freeze(structuredClone(doc), true));
 		expect(clone).not.toBe(doc);
 		expect(diffDocsToMutations(doc, clone)).toEqual([]);
 	});
@@ -402,7 +404,7 @@ describe("diffDocsToMutations — explicit cases", () => {
 			.at(0);
 		const next = produce(prev, (draft) => {
 			if (!formUuid) return;
-			reverseDisplayOrder(draft as unknown as BlueprintDoc, formUuid);
+			reverseDisplayOrder(draft, formUuid);
 		});
 		const diff = diffDocsToMutations(prev, next);
 		expect(diff.some((m) => m.kind === "moveField")).toBe(true);
@@ -467,7 +469,7 @@ describe("diffDocsToMutations — explicit cases", () => {
 			.at(0);
 		const next = produce(backfilled, (draft) => {
 			if (!formUuid) return;
-			reverseDisplayOrder(draft as unknown as BlueprintDoc, formUuid);
+			reverseDisplayOrder(draft, formUuid);
 		});
 		const diff = diffDocsToMutations(backfilled, next);
 		expect(diff.some((m) => m.kind === "moveField")).toBe(true);

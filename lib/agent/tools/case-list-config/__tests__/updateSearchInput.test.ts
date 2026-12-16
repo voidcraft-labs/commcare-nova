@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import {
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	plainColumn,
 	simpleSearchInputDef,
 } from "@/lib/domain";
@@ -16,7 +16,7 @@ import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
 const TARGET_UUID = testUuid("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 const SIBLING_UUID = testUuid("cccccccc-cccc-cccc-cccc-cccccccccccc");
 
-function fixtureWithInputs(): BlueprintDoc {
+function fixtureWithInputs(): BlueprintDocShape {
 	const doc = makeCaseListDoc();
 	const target = simpleSearchInputDef(
 		TARGET_UUID,

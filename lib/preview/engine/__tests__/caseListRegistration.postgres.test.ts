@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { sql } from "kysely";
 import { afterEach, expect, it, vi } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap, withProjectContext } from "@/lib/case-store";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -93,7 +94,9 @@ it.each([
 			throw new Error("Expected the original patient name question.");
 		const label = proseText("Patient’s name for follow-up");
 		const edit = mutationCommitVerdict(
-			{ ...reading.doc, appId: APP },
+			editDoc(reading.doc, (draft) => {
+				draft.appId = APP;
+			}),
 			[
 				{
 					kind: "updateField",

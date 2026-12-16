@@ -18,6 +18,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { expandDoc } from "@/lib/commcare/expander";
 import {
@@ -85,13 +86,16 @@ function tableAndPictures(): {
 	const questions = Object.values(doc.fields).filter(
 		(field) => field.kind !== "hidden" && !isContainer(field),
 	);
-	const pictured = structuredClone(doc);
-	for (const [index, assetId] of PICTURES.entries()) {
-		const question = questions[index];
-		if (question === undefined) throw new Error("The app holds two questions.");
-		(pictured.fields[question.uuid] as { label_media?: unknown }).label_media =
-			{ image: assetId };
-	}
+	const pictured = editDoc(doc, (draft) => {
+		for (const [index, assetId] of PICTURES.entries()) {
+			const question = questions[index];
+			if (question === undefined)
+				throw new Error("The app holds two questions.");
+			(draft.fields[question.uuid] as { label_media?: unknown }).label_media = {
+				image: assetId,
+			};
+		}
+	});
 	return { doc: pictured, lookup };
 }
 
@@ -113,7 +117,9 @@ describe("adoptionExportBoundary", () => {
 		(_, hashes, expected) => {
 			const source = tableAndPictures();
 			const logo = testMediaAssetId("logo-file");
-			const doc = { ...source.doc, logo };
+			const doc = editDoc(source.doc, (draft) => {
+				draft.logo = logo;
+			});
 			const files = [...PICTURES, logo].map((assetId, i) => ({
 				assetId,
 				hqPath: `jr://file/commcare/${["b", "c", "a"][i]}.png`,
@@ -150,37 +156,38 @@ describe("adoptionExportBoundary", () => {
 			testMediaAssetId("boundary-a"),
 		];
 		function projection(ids: readonly MediaAssetId[]) {
-			const placed = structuredClone(doc);
 			const files = ids.map((assetId, index) => ({
 				assetId,
 				extension: ".png",
 				contentHash: (index === 0 ? "a" : "b").repeat(64),
 				hqPath: index === 0 ? upper : lower,
 			}));
-			placed.appSettings.retainedMediaPlacements = files.map(
-				({ hqPath, assetId }, index) => {
-					const field = placed.fields[questions[index].uuid];
-					if (!field || !("label_media" in field))
-						throw new Error("A picture needs a question.");
-					field.label_media = { image: assetId };
-					return {
-						asset: assetId,
-						sourcePath: hqPath,
-						site: {
-							kind: "question",
-							owner: field.uuid,
-							role: "image",
-							slot: "label",
-							language: "en",
-						},
-					};
-				},
-			);
-			placed.logo = ids[0];
-			placed.appSettings.retainedMediaPlacements.push({
-				site: { kind: "logo" },
-				asset: ids[0],
-				sourcePath: canonical,
+			const placed = editDoc(doc, (draft) => {
+				draft.appSettings.retainedMediaPlacements = files.map(
+					({ hqPath, assetId }, index) => {
+						const field = draft.fields[questions[index].uuid];
+						if (!field || !("label_media" in field))
+							throw new Error("A picture needs a question.");
+						field.label_media = { image: assetId };
+						return {
+							asset: assetId,
+							sourcePath: hqPath,
+							site: {
+								kind: "question",
+								owner: field.uuid,
+								role: "image",
+								slot: "label",
+								language: "en",
+							},
+						};
+					},
+				);
+				draft.logo = ids[0];
+				draft.appSettings.retainedMediaPlacements.push({
+					site: { kind: "logo" },
+					asset: ids[0],
+					sourcePath: canonical,
+				});
 			});
 			const { assets } = adoptionExportBoundary(
 				placed,

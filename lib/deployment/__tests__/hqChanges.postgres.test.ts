@@ -86,6 +86,7 @@ import {
 import {
 	ASSET_SIZE_CAPS_BYTES,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	makeTranslationUnitId,
 	proseText,
 	simpleSearchInputDef,
@@ -8962,7 +8963,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		}
 
 		/** The first form of `doc`, by its menu's order. */
-		const firstForm = (doc: BlueprintDoc) => {
+		const firstForm = (doc: BlueprintDocShape) => {
 			const uuid = doc.formOrder[doc.moduleOrder[0] ?? ""]?.[0];
 			const form = uuid === undefined ? undefined : doc.forms[uuid];
 			if (uuid === undefined || form === undefined)

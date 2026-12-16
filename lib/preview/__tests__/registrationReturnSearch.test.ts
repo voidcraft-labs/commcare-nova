@@ -6,6 +6,7 @@
 // Tests record the same rule (`app-tests/submission.ts`).
 
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	FOLLOWUP_FORM,
 	HOST_MODULE,
@@ -56,16 +57,12 @@ const starting: Extract<RegistrationReturnSearch, { kind: "ready" }> = {
 
 function withWorkflow(doc: BlueprintDoc, workflow: "skipToResults") {
 	const host = doc.modules[HOST_MODULE];
-	return {
-		...doc,
-		modules: {
-			...doc.modules,
-			[HOST_MODULE]: {
-				...host,
-				caseSearchConfig: { ...host.caseSearchConfig, workflow },
-			},
-		},
-	};
+	return editDoc(doc, (draft) => {
+		draft.modules[HOST_MODULE] = {
+			...host,
+			caseSearchConfig: { ...host.caseSearchConfig, workflow },
+		};
+	});
 }
 
 function frames(
@@ -103,13 +100,12 @@ function visitReadsSearch(): BlueprintDoc {
 		(field) => field.id === "note" && field.kind === "text",
 	);
 	if (note?.kind !== "text") throw new Error("The fixture's note is missing.");
-	return {
-		...doc,
-		fields: {
-			...doc.fields,
-			[note.uuid]: { ...note, default_value: term(input(NAME_INPUT)) },
-		},
-	};
+	return editDoc(doc, (draft) => {
+		draft.fields[note.uuid] = {
+			...note,
+			default_value: term(input(NAME_INPUT)),
+		};
+	});
 }
 
 describe("a form opened past a Web Apps registration return", () => {
@@ -217,7 +213,9 @@ describe("the registration a menu offers after an empty Search", () => {
 		if (name?.kind !== "text")
 			throw new Error("The fixture's name is missing.");
 		const { default_value: _read, ...unread } = name;
-		return { ...doc, fields: { ...doc.fields, [NAME_FIELD]: unread } };
+		return editDoc(doc, (draft) => {
+			draft.fields[NAME_FIELD] = unread;
+		});
 	}
 
 	it("opens on its own menu's empty response whether or not it reads it", () => {

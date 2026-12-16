@@ -87,7 +87,7 @@
  * hold the rows their counts and queries give.
  */
 
-import { Immer } from "immer";
+import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { planExplicitPreloads } from "@/lib/doc/explicitPreloads";
 import {
@@ -146,9 +146,6 @@ function witness(spec: Parameters<typeof targetedDocument>[0]) {
 	return targetedDocument({ ...spec, migrationWitness: true });
 }
 
-/** Applies the cutover's planned batches without freezing the document. */
-const MIGRATION = new Immer({ autoFreeze: false });
-
 /**
  * `doc` with its field writes migrated as the cutover migrates a stored
  * app's: each case form's own case, its child creates and its update of the
@@ -165,7 +162,7 @@ function migrateFieldWrites(
 	writes: ReadonlyMap<Uuid, readonly FieldWriteFact[]>,
 	preloaded: ReadonlyMap<Uuid, readonly Uuid[]>,
 ): BlueprintDoc {
-	let migrated = MIGRATION.produce(doc, (draft) => {
+	let migrated = produce(doc, (draft) => {
 		for (const form of Object.values(draft.forms)) {
 			const operations = (form.caseOperations ?? []).filter(
 				(operation) => operation.action !== "own",
@@ -181,7 +178,7 @@ function migrateFieldWrites(
 				formUuid,
 				writes.get(formUuid) ?? [],
 			);
-			migrated = MIGRATION.produce(migrated, (draft) => {
+			migrated = produce(migrated, (draft) => {
 				applyMutations(draft, planned);
 			});
 			const preloads = planExplicitPreloads(
@@ -189,7 +186,7 @@ function migrateFieldWrites(
 				formUuid,
 				preloaded.get(formUuid) ?? [],
 			);
-			migrated = MIGRATION.produce(migrated, (draft) => {
+			migrated = produce(migrated, (draft) => {
 				applyMutations(draft, preloads);
 			});
 		}
@@ -215,7 +212,7 @@ function heldAt(
 		CasePlacement,
 	])[],
 ): BlueprintDoc {
-	return MIGRATION.produce(doc, (draft) => {
+	return produce(doc, (draft) => {
 		for (const [formUuid, pick, placement] of holds) {
 			const picked = (draft.forms[formUuid]?.caseOperations ?? []).filter(
 				(operation) => pick(operation),
@@ -633,7 +630,7 @@ export function migrationCaseWrites() {
 		operation.action === "create" && operation.caseType === caseType;
 	const named = (uuid: Uuid) => (operation: CaseOperation) =>
 		operation.uuid === uuid;
-	const doc = heldAt(migrated, [
+	const held = heldAt(migrated, [
 		[register, own, { kind: "basic", slot: "own" }],
 		[register, creates("head"), { kind: "basic", slot: "subcase", index: 0 }],
 		[register, creates("member"), { kind: "basic", slot: "subcase-row" }],
@@ -694,22 +691,18 @@ export function migrationCaseWrites() {
 	]);
 	// The own close each keeps in a Save to Case block of its own: Discharge's
 	// at the path its removed close operation had.
-	doc.forms[discharge] = {
-		...doc.forms[discharge],
-		ownClosePlacement: saveToCase([
+	const doc = produce(held, (draft) => {
+		draft.forms[discharge].ownClosePlacement = saveToCase([
 			"nova_operations",
 			"nova_condition_discharge_household",
 			"discharge_household",
-		]),
-	};
-	doc.forms[closeInRepeat] = {
-		...doc.forms[closeInRepeat],
-		ownClosePlacement: saveToCase([
+		]);
+		draft.forms[closeInRepeat].ownClosePlacement = saveToCase([
 			"nova_operations",
 			"nova_condition_close",
 			"nova_close",
-		]),
-	};
+		]);
+	});
 	return witness({
 		id,
 		rows: ["22"],

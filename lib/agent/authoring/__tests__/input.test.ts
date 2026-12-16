@@ -1321,10 +1321,9 @@ it("authors a meter and result mappings by question name in one add and a subseq
 	]);
 	const h = authoring(
 		{},
-		{
-			...fixture,
-			appSettings: { ...fixture.appSettings, runsOnlyOn: "android" },
-		},
+		editDoc(fixture, (draft) => {
+			draft.appSettings.runsOnlyOn = "android";
+		}),
 	);
 	await h.call("addFields", {
 		formUuid: "Read meter",

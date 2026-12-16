@@ -7,6 +7,7 @@
  * links under "turn on", or misses either step for an app that needs it.
  */
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import type { CaseOperation } from "@/lib/domain";
 import {
@@ -58,17 +59,10 @@ describe("hqImportFileGuide's settings that must be off", () => {
 		const { doc: fixture, moduleUuid } = placementFixture("followup", {
 			operations: (t) => [own(), childCreate("kid", t)],
 		});
-		const doc = {
-			...fixture,
-			modules: {
-				...fixture.modules,
-				[moduleUuid]: {
-					...fixture.modules[moduleUuid],
-					caseListMenuItem: {},
-					heldKind: "advanced" as const,
-				},
-			},
-		};
+		const doc = produce(fixture, (draft) => {
+			draft.modules[moduleUuid].caseListMenuItem = {};
+			draft.modules[moduleUuid].heldKind = "advanced";
+		});
 		const steps = guide(doc);
 		expect(steps.some((step) => step.kind === "commtrack-off")).toBe(true);
 		expect(steps.some((step) => step.kind === "same-type-child-links")).toBe(

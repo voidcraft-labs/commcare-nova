@@ -456,7 +456,7 @@ const source = editDoc(built, (source) => {
 		};
 });
 const gate = evaluateCommit({
-	nextDoc: structuredClone(source),
+	nextDoc: source,
 	lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 });
 if (!gate.ok) throw new Error(JSON.stringify(gate));

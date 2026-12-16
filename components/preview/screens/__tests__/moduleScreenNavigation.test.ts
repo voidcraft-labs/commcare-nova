@@ -168,9 +168,15 @@ it("retains the actual module-menu step for a bare module endpoint", () => {
 });
 
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { Uuid } from "@/lib/domain";
 import { previewParentCaseBeforeMenu } from "@/lib/preview/engine/parentCaseSelection";
+import { previewMenuSourceOf } from "@/lib/preview/menuProjection";
 import { searchSelectionSource } from "@/lib/preview/workerModule";
 import type { Location } from "@/lib/routing/types";
 import type { PreviewCaseTarget } from "@/lib/session/types";
@@ -426,7 +432,7 @@ describe("previewTargetKeptForParentCase", () => {
 			},
 		],
 	});
-	const source = { ...doc, caseTypes };
+	const source = previewMenuSourceOf(doc);
 	const requestFrom = (loc: Location) =>
 		previewParentCaseRequestFor({
 			loc,
@@ -542,7 +548,7 @@ describe("a menu that needs a parent case", () => {
 			},
 		],
 	});
-	const source = { ...doc, doc, caseTypes: doc.caseTypes ?? [] };
+	const source = previewMenuSourceOf(doc);
 
 	/** What one choice of a tile writes, in order. */
 	function chooseTile(
@@ -721,22 +727,18 @@ describe("previewEarlierListAgain", () => {
 				},
 			],
 		});
-		return {
-			...doc,
-			modules: {
-				...doc.modules,
-				[LISTED]: {
-					uuid: LISTED,
-					id: "listed_visits",
-					name: "Listed visits",
-					formsFromMenu: { menuUuid: MEMBERS },
-					parentCaseModuleUuid: VILLAGES,
-					caseListConfig: list(),
-				},
-			},
-			moduleOrder: [...doc.moduleOrder, LISTED],
-			formOrder: { ...doc.formOrder, [LISTED]: [] },
-		};
+		return editDoc(doc, (draft) => {
+			draft.modules[LISTED] = {
+				uuid: LISTED,
+				id: "listed_visits",
+				name: "Listed visits",
+				formsFromMenu: { menuUuid: MEMBERS },
+				parentCaseModuleUuid: VILLAGES,
+				caseListConfig: list(),
+			};
+			draft.moduleOrder = [...doc.moduleOrder, LISTED];
+			draft.formOrder = { ...doc.formOrder, [LISTED]: [] };
+		});
 	}
 
 	it("names the lists after an earlier list on the way to a form", () => {
@@ -782,7 +784,7 @@ describe("previewEarlierListAgain", () => {
 		expect(doc.formOrder[LISTED]).toEqual([]);
 		expect(
 			previewTargetKeptForParentCase(
-				{ ...doc, caseTypes: doc.caseTypes ?? [] },
+				previewMenuSourceOf(doc),
 				again.target,
 				again.request,
 			),

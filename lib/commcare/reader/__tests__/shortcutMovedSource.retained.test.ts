@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { produce } from "immer";
 import { expect, it } from "vitest";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
@@ -77,16 +78,18 @@ it("replays an HQ parent move without moving another menu in the saved sequence"
 	const result = await readForLane({ ...source, claims: "counts" });
 	if (result.kind !== "read") throw new Error(JSON.stringify(result));
 	const [patients, followups, shortcut, visits] = workerModuleOrder(result.doc);
-	const before = structuredClone(result.doc);
-	before.appSettings.retainedMenuOrder = [
-		patients,
-		followups,
-		visits,
-		shortcut,
-	];
-	const after = structuredClone(before);
-	after.modules[followups].parentModuleUuid = patients;
-	after.moduleOrder = [patients, followups, shortcut, visits];
+	const before = produce(result.doc, (draft) => {
+		draft.appSettings.retainedMenuOrder = [
+			patients,
+			followups,
+			visits,
+			shortcut,
+		];
+	});
+	const after = produce(before, (draft) => {
+		draft.modules[followups].parentModuleUuid = patients;
+		draft.moduleOrder = [patients, followups, shortcut, visits];
+	});
 
 	const reviewed = mutationCommitVerdict(
 		before,

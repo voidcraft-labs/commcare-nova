@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { summarizeBlueprint } from "@/lib/agent/summarizeBlueprint";
-import { type BlueprintDoc, plainColumn, tileCell } from "@/lib/domain";
+import { type BlueprintDocShape, plainColumn, tileCell } from "@/lib/domain";
 import { expectAdmittedDoc } from "../../../__tests__/admittedFixture";
 import { getModuleTool } from "../../getModule";
 import {
@@ -16,7 +16,7 @@ const A = testUuid("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 const B = testUuid("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 const C = testUuid("cccccccc-cccc-cccc-cccc-cccccccccccc");
 
-function independentlyArrangedDoc(): BlueprintDoc {
+function independentlyArrangedDoc(): BlueprintDocShape {
 	const doc = makeCaseListDoc();
 	return {
 		...doc,

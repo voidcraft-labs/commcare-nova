@@ -8,13 +8,13 @@ import { describe, expect, it } from "vitest";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
-import type { CasePropertyDataType, PersistableDoc } from "@/lib/domain";
+import type { BlueprintDoc, CasePropertyDataType } from "@/lib/domain";
 import { blueprintDocSchema, effectiveCaseTypes } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 
 /** Assert the entry exists separately from its possibly unknown type. */
 function resolveEffectivePropertyType(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	caseType: string,
 	property: string,
 ): CasePropertyDataType | undefined {

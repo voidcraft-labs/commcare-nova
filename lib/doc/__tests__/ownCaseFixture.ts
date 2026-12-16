@@ -4,7 +4,12 @@
 // one here, and reads or edits the one it holds through the helpers below.
 
 import { testUuid } from "@/__tests__/helpers/uuid";
-import type { BlueprintDoc, Mutation, Uuid } from "@/lib/doc/types";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	Mutation,
+	Uuid,
+} from "@/lib/doc/types";
 import type {
 	CaseOperationWrite,
 	CaseWriteKey,
@@ -13,7 +18,7 @@ import type {
 
 /** Give each case form that holds no own case one, first, writing nothing,
  *  its uuid derived from the form's so a test can address it. */
-export function addOwnCases(doc: BlueprintDoc): void {
+export function addOwnCases(doc: BlueprintDocShape): void {
 	for (const [moduleUuid, formUuids] of Object.entries(doc.formOrder)) {
 		const caseType = doc.modules[moduleUuid]?.caseType;
 		if (caseType === undefined) continue;

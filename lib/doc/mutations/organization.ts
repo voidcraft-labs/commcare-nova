@@ -1,6 +1,6 @@
 import type { Draft } from "immer";
 import { spliceAfter } from "@/lib/doc/mutations/sequence";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type { BlueprintDocShape, Mutation } from "@/lib/doc/types";
 import {
 	ownRecordValue,
 	recordWithoutKey,
@@ -37,7 +37,7 @@ import { assertNever } from "@/lib/utils/assertNever";
  * produced.
  */
 export function applyOrganizationMutation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mut: Extract<
 		Mutation,
 		{
@@ -124,7 +124,7 @@ function applyPatch(
  * every hydration boundary.
  */
 function dropEntry(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	slot: "organizationLevels" | "locationProperties",
 	uuid: string,
 ): void {

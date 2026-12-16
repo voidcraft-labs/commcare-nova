@@ -10,6 +10,7 @@
 import AdmZip from "adm-zip";
 import type { Element } from "domhandler";
 import { findAll, getAttributeValue, getChildren } from "domutils";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -490,15 +491,9 @@ describe("an advanced menu's list offering another advanced menu's registration 
 	 *  advanced, the follow-up menu's list offering the other's registration. */
 	function advancedDoc(afterSubmit: AlwaysOfferedRegistration["afterSubmit"]) {
 		const basic = registerFromListDoc({ afterSubmit });
-		const doc: BlueprintDoc = {
-			...basic,
-			modules: Object.fromEntries(
-				Object.entries(basic.modules).map(([uuid, mod]) => [
-					uuid,
-					{ ...mod, heldKind: "advanced" as const },
-				]),
-			),
-		};
+		const doc = produce(basic, (draft) => {
+			for (const mod of Object.values(draft.modules)) mod.heldKind = "advanced";
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		return doc;
 	}

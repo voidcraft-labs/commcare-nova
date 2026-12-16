@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import { prepareAuthoringInput } from "@/lib/agent/authoring/input";
-import { type BlueprintDoc, plainColumn } from "@/lib/domain";
+import { type BlueprintDocShape, plainColumn } from "@/lib/domain";
 import { literal, matchAll, term } from "@/lib/domain/expression";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { addSearchInputsTool } from "../addSearchInputs";
 import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
 
@@ -15,7 +16,7 @@ const RESULTS_COLUMN = plainColumn(
 	"Name",
 );
 
-function withCaseList(doc: BlueprintDoc): BlueprintDoc {
+function withCaseList(doc: BlueprintDocShape): BlueprintDocShape {
 	return {
 		...doc,
 		modules: {
@@ -226,7 +227,7 @@ describe("addSearchInputs", () => {
 			"Patient",
 		);
 		const seededFilter = matchAll();
-		const docWithConfig: BlueprintDoc = {
+		const docWithConfigShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -239,6 +240,7 @@ describe("addSearchInputs", () => {
 				},
 			},
 		};
+		const docWithConfig = settledCopyOf(docWithConfigShape);
 
 		const h = makeCaseListFixture(docWithConfig);
 		await h.runTool(addSearchInputsTool, {
@@ -262,7 +264,7 @@ describe("addSearchInputs", () => {
 	it("enables Search while preserving a fresh owner-only availability rule", async () => {
 		const owner = term(literal("owner-a"));
 		const caseListDoc = withCaseList(makeCaseListDoc());
-		const ownerOnlyDoc: BlueprintDoc = {
+		const ownerOnlyDocShape: BlueprintDocShape = {
 			...caseListDoc,
 			modules: {
 				[MOD_A]: {
@@ -274,6 +276,7 @@ describe("addSearchInputs", () => {
 				},
 			},
 		};
+		const ownerOnlyDoc = settledCopyOf(ownerOnlyDocShape);
 		const h = makeCaseListFixture(ownerOnlyDoc);
 		const result = await h.runTool(addSearchInputsTool, {
 			moduleUuid: MOD_A,

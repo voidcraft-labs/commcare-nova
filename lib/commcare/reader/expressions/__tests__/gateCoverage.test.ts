@@ -14,6 +14,7 @@
  * representability, the record dialect) do not stand for, so a held slot
  * fails the gate the reader holds every slot to.
  */
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { runValidation } from "@/lib/commcare/validator/runner";
@@ -24,6 +25,7 @@ import {
 	expressionSlotKey,
 	rewriteExpressionSlotValues,
 } from "@/lib/domain/referenceSlots";
+import { settledCopyOf } from "@/lib/domain/settled";
 import type { Uuid } from "@/lib/domain/uuid";
 import { pendingPlaceholder } from "../../pendingExpressions";
 import {
@@ -46,7 +48,7 @@ function withoutHeld(
 			.filter((slot) => slot.outcome.expression !== undefined)
 			.map((slot) => expressionSlotKey(slot.registration.ref)),
 	);
-	const bare = structuredClone(read) as BlueprintDoc;
+	const bare = structuredClone(read);
 	const owners = [
 		...Object.keys(bare.modules).map((uuid) => ({
 			entity: "module" as const,
@@ -71,7 +73,7 @@ function withoutHeld(
 					: "value",
 			);
 		});
-	return bare;
+	return settledCopyOf(freeze(bare, true));
 }
 
 function findingKeys(doc: BlueprintDoc): Map<string, string> {

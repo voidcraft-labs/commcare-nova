@@ -27,13 +27,14 @@
  * whether or not this arbitrary reads it.
  */
 import * as fc from "fast-check";
+import { produce } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { runValidation } from "@/lib/commcare/validator/runner";
-import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	alwaysOfferedRegistrationOf,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	CASE_LIST_REGISTRATION_RETURNS,
 	type CaseListRegistrationReturn,
 	moduleShowsFormsInMenuAbove,
@@ -85,7 +86,7 @@ const drawArbitrary: fc.Arbitrary<MenuScreenDraw> = fc.record({
 
 /** Every form with the module holding it, in module then form order. */
 function formsInOrder(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 ): readonly { readonly moduleUuid: Uuid; readonly formUuid: Uuid }[] {
 	return doc.moduleOrder.flatMap((moduleUuid) =>
 		(doc.formOrder[moduleUuid] ?? []).map((formUuid) => ({
@@ -98,7 +99,6 @@ function formsInOrder(
 /** The document the gate admits after the two repairs the slot needs, or
  *  `undefined` where it refuses something else. */
 function admittedWithRepairs(doc: BlueprintDoc): BlueprintDoc | undefined {
-	rebuildFieldParent(doc);
 	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 	if (findings.length === 0) return doc;
 	if (
@@ -109,13 +109,13 @@ function admittedWithRepairs(doc: BlueprintDoc): BlueprintDoc | undefined {
 		)
 	)
 		return undefined;
-	for (const finding of findings) {
-		const formUuid = finding.location.formUuid as Uuid;
-		const { displayCondition: _dropped, ...form } = doc.forms[formUuid];
-		doc.forms[formUuid] = form;
-	}
-	return runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).length === 0
-		? doc
+	const repaired = produce(doc, (draft) => {
+		for (const finding of findings) {
+			delete draft.forms[finding.location.formUuid as Uuid].displayCondition;
+		}
+	});
+	return runValidation(repaired, LOOKUP_CONTEXT_UNAVAILABLE).length === 0
+		? repaired
 		: undefined;
 }
 
@@ -136,7 +136,7 @@ interface Edits {
  *  offers it, under the first module where `nested` says so, else after
  *  every module. */
 function addRegisterHost(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	register: NonNullable<Edits["register"]>,
 ): void {
 	const { formUuid, nested, afterSubmit } = register;
@@ -178,19 +178,18 @@ function addRegisterHost(
 
 /** The nested draw with the edits applied. */
 function applied(base: BlueprintDoc, edits: Edits): BlueprintDoc {
-	const doc = structuredClone(base);
-	for (const moduleUuid of edits.above) {
-		const { caseSearchConfig: _search, ...mod } = doc.modules[moduleUuid];
-		doc.modules[moduleUuid] = { ...mod, formsInMenuAbove: true };
-	}
-	const forms = formsInOrder(doc);
-	if (edits.link !== undefined) {
-		const { source, target } = edits.link;
-		const targetModule = forms.find((f) => f.formUuid === target)?.moduleUuid;
-		if (targetModule !== undefined)
-			doc.forms[source] = {
-				...doc.forms[source],
-				formLinks: [
+	const forms = formsInOrder(base);
+	return produce(base, (doc) => {
+		for (const moduleUuid of edits.above) {
+			const mod = doc.modules[moduleUuid];
+			delete mod.caseSearchConfig;
+			mod.formsInMenuAbove = true;
+		}
+		if (edits.link !== undefined) {
+			const { source, target } = edits.link;
+			const targetModule = forms.find((f) => f.formUuid === target)?.moduleUuid;
+			if (targetModule !== undefined)
+				doc.forms[source].formLinks = [
 					{
 						uuid: MENU_SCREENS_LINK,
 						target: {
@@ -199,17 +198,15 @@ function applied(base: BlueprintDoc, edits: Edits): BlueprintDoc {
 							formUuid: target,
 						},
 					},
-				],
+				];
+		}
+		if (edits.entryPoint !== undefined)
+			doc.forms[edits.entryPoint].entryPoint = {
+				uuid: MENU_SCREENS_ENTRY_POINT,
+				id: "menu-screens-entry",
 			};
-	}
-	if (edits.entryPoint !== undefined)
-		doc.forms[edits.entryPoint] = {
-			...doc.forms[edits.entryPoint],
-			entryPoint: { uuid: MENU_SCREENS_ENTRY_POINT, id: "menu-screens-entry" },
-		};
-	if (edits.register !== undefined) addRegisterHost(doc, edits.register);
-	rebuildFieldParent(doc);
-	return doc;
+		if (edits.register !== undefined) addRegisterHost(doc, edits.register);
+	});
 }
 
 /** The drawn document with the edits the gate admits. */
@@ -217,11 +214,13 @@ export function withMenuScreens(
 	drawn: BlueprintDoc,
 	draw: MenuScreenDraw,
 ): BlueprintDoc {
-	const base = structuredClone(drawn);
-	const [root, child] = base.moduleOrder;
-	if (draw.nest && root !== undefined && child !== undefined)
-		base.modules[child] = { ...base.modules[child], parentModuleUuid: root };
-	rebuildFieldParent(base);
+	const [root, child] = drawn.moduleOrder;
+	const base =
+		draw.nest && root !== undefined && child !== undefined
+			? produce(drawn, (draft) => {
+					draft.modules[child].parentModuleUuid = root;
+				})
+			: drawn;
 	const forms = formsInOrder(base);
 	const pick = (index: number | undefined) =>
 		index === undefined || forms.length === 0

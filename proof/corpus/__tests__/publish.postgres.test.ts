@@ -96,6 +96,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import AdmZip from "adm-zip";
 import { isTag } from "domhandler";
+import { produce } from "immer";
 import { NextRequest } from "next/server";
 import type { MockAgent } from "undici";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -255,10 +256,12 @@ async function seedBorn(doc: BlueprintDoc): Promise<void> {
 	const candidate = prepareGenesisCandidate({
 		appId: APP,
 		projectId: PROJECT,
-		mutations: diffDocsToMutations(emptyBlueprintDoc(APP), {
-			...doc,
-			appId: APP,
-		}),
+		mutations: diffDocsToMutations(
+			emptyBlueprintDoc(APP),
+			produce(doc, (draft) => {
+				draft.appId = APP;
+			}),
+		),
 	});
 	await h.withTransaction((tx) =>
 		writePreparedGenesisInTransaction(tx, {

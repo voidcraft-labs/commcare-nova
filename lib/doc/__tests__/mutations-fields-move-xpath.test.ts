@@ -149,10 +149,7 @@ describe("field moves project stable references", () => {
 		).toBe(true);
 		store.getState().applyMany([mutation]);
 		const moved = store.getState().doc;
-		assertAdmittedDoc({
-			...toPersistableDoc(moved),
-			fieldParent: moved.fieldParent,
-		});
+		assertAdmittedDoc(moved);
 		expect(calculateText(moved)).toBe(
 			"#form/outer/group/child = '1' and /data/outer/group/child != ''",
 		);

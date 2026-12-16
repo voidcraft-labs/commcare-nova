@@ -39,6 +39,7 @@
  * (`validator/rules/case-list/caseListDeviceLookupSession.ts`).
  */
 import { type ChildNode, type Element, isTag } from "domhandler";
+import { produce } from "immer";
 import { v5 as uuidv5 } from "uuid";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import {
@@ -183,12 +184,12 @@ export function withLookupSessionColumns(
 	lists: ReadonlySet<Uuid>,
 ): BlueprintDoc {
 	if (lists.size === 0) return doc;
-	const modules = { ...doc.modules };
-	for (const uuid of lists) {
-		const mod = modules[uuid];
-		if (mod !== undefined) modules[uuid] = withLookupSessionColumn(mod);
-	}
-	return { ...doc, modules };
+	return produce(doc, (draft) => {
+		for (const uuid of lists) {
+			const mod = doc.modules[uuid];
+			if (mod !== undefined) draft.modules[uuid] = withLookupSessionColumn(mod);
+		}
+	});
 }
 
 /** `mod` with its generated column, the last of its Results and Details

@@ -16,6 +16,7 @@
 // the wirePortable retype subset, identifier-keyed link CRUD with authored
 // relationships, and whole-envelope rollback.
 
+import { produce } from "immer";
 import { Kysely, PostgresDialect, type PostgresPool, sql } from "kysely";
 import { Client, Pool } from "pg";
 import { describe, expect, it, vi } from "vitest";
@@ -7861,7 +7862,7 @@ describe("the form's own case", () => {
 
 	it("updates the acting worker's own record through the worker-record target", async () => {
 		const store = makeStore();
-		const usercaseBlueprint = buildSimpleBlueprint(
+		const usercaseBlueprintBase = buildSimpleBlueprint(
 			[
 				{
 					name: USERCASE_CASE_TYPE,
@@ -7873,10 +7874,12 @@ describe("the form's own case", () => {
 			APP_ID,
 		);
 		const visitsUuid = testUuid("worker-record-visits-property");
-		usercaseBlueprint.userProperties = {
-			[visitsUuid]: { uuid: visitsUuid, slug: "visits", label: "Visits" },
-		};
-		usercaseBlueprint.userPropertyOrder = [visitsUuid];
+		const usercaseBlueprint = produce(usercaseBlueprintBase, (draft) => {
+			draft.userProperties = {
+				[visitsUuid]: { uuid: visitsUuid, slug: "visits", label: "Visits" },
+			};
+			draft.userPropertyOrder = [visitsUuid];
+		});
 		const workerSchemas = buildCaseTypeMap(usercaseBlueprint);
 		await store.applySchemaChange({
 			appId: APP_ID,
@@ -8024,7 +8027,7 @@ describe("the form's own case", () => {
 
 	it("writes through a restored link to the acting worker's own record and refuses another worker's", async () => {
 		const store = makeStore();
-		const blueprint = buildSimpleBlueprint(
+		const blueprintBase = buildSimpleBlueprint(
 			[
 				...ALL_TYPES,
 				{
@@ -8037,10 +8040,12 @@ describe("the form's own case", () => {
 			APP_ID,
 		);
 		const visitsUuid = testUuid("linked-worker-visits-property");
-		blueprint.userProperties = {
-			[visitsUuid]: { uuid: visitsUuid, slug: "visits", label: "Visits" },
-		};
-		blueprint.userPropertyOrder = [visitsUuid];
+		const blueprint = produce(blueprintBase, (draft) => {
+			draft.userProperties = {
+				[visitsUuid]: { uuid: visitsUuid, slug: "visits", label: "Visits" },
+			};
+			draft.userPropertyOrder = [visitsUuid];
+		});
 		const schemas = buildCaseTypeMap(blueprint);
 		await store.applySchemaChange({
 			appId: APP_ID,
@@ -8220,16 +8225,18 @@ describe("transaction-captured case database patch", () => {
 				{ name: "role", label: proseText("Role"), data_type: "text" },
 			],
 		};
-		const usercaseBlueprint = buildSimpleBlueprint([usercaseType], APP_ID);
+		const usercaseBlueprintBase = buildSimpleBlueprint([usercaseType], APP_ID);
 		const roleUuid = testUuid("usercase-role-property");
-		usercaseBlueprint.userProperties = {
-			[roleUuid]: {
-				uuid: roleUuid,
-				slug: "role",
-				label: "Role",
-			},
-		};
-		usercaseBlueprint.userPropertyOrder = [roleUuid];
+		const usercaseBlueprint = produce(usercaseBlueprintBase, (draft) => {
+			draft.userProperties = {
+				[roleUuid]: {
+					uuid: roleUuid,
+					slug: "role",
+					label: "Role",
+				},
+			};
+			draft.userPropertyOrder = [roleUuid];
+		});
 		await store.applySchemaChange({
 			appId: APP_ID,
 			caseType: USERCASE_CASE_TYPE,

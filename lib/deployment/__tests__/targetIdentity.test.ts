@@ -271,7 +271,9 @@ describe("resolveTargetIdentity: keyed creates", () => {
 				EMPTY_TARGET_IDENTITY,
 				stored({ keyedCaseIds: [row(prefixA)] }),
 				doc,
-				{ ...doc, forms: {} },
+				editDoc(doc, (draft) => {
+					draft.forms = {};
+				}),
 			).keyedPrefixes,
 		).toEqual([]);
 	});
@@ -558,13 +560,17 @@ describe("resolveTargetIdentity: case list column words", () => {
 		).toEqual([]);
 		const before = patients([]);
 		expect(
-			targetIdentityChanges(EMPTY_TARGET_IDENTITY, record, doc, {
-				...before,
-				modules: {
-					[doc.moduleOrder[0] ?? ""]:
-						before.modules[before.moduleOrder[0] ?? ""],
-				},
-			} as BlueprintDoc).columnFields,
+			targetIdentityChanges(
+				EMPTY_TARGET_IDENTITY,
+				record,
+				doc,
+				editDoc(before, (draft) => {
+					draft.modules = {
+						[doc.moduleOrder[0] ?? ""]:
+							before.modules[before.moduleOrder[0] ?? ""],
+					};
+				}),
+			).columnFields,
 		).toEqual([]);
 	});
 });

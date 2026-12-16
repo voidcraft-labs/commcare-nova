@@ -28,7 +28,7 @@
  */
 import "server-only";
 
-import { Immer } from "immer";
+import { produce } from "immer";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { publishedCaseBlocks } from "@/lib/commcare/hq/publishedCaseBlocks";
@@ -113,9 +113,6 @@ export const ACCEPTANCE_CHECKS = [
 	"summary",
 ] as const;
 export type AcceptanceCheck = (typeof ACCEPTANCE_CHECKS)[number];
-
-/** Applies a choice's mutations to a copy of the reading's document, which stays as it came. */
-const UNFROZEN = new Immer({ autoFreeze: false });
 
 /** At most this many differences are kept, and at most this many findings given. */
 export const ACCEPTANCE_DIFFERENCES_KEPT = 20;
@@ -806,12 +803,10 @@ function underDeclaration(
 	doc: BlueprintDoc,
 	runsOnlyOn: Platform | undefined,
 ): BlueprintDoc {
-	const { runsOnlyOn: _declared, ...settings } = doc.appSettings;
-	return {
-		...doc,
-		appSettings:
-			runsOnlyOn === undefined ? settings : { ...settings, runsOnlyOn },
-	};
+	return produce(doc, (draft) => {
+		if (runsOnlyOn === undefined) delete draft.appSettings.runsOnlyOn;
+		else draft.appSettings.runsOnlyOn = runsOnlyOn;
+	});
 }
 
 /**
@@ -932,20 +927,18 @@ function* fixedPointCheck(
 	if (split !== undefined) {
 		yield;
 		try {
+			// The choice's mutations apply to a new document; the reading's
+			// document stays as it came.
 			const under = calling("applyMutations", () =>
-				UNFROZEN.produce(draft.doc, (working) => {
+				produce(draft.doc, (working) => {
 					applyMutations(working, split.choice.mutations);
 				}),
 			);
-			const { runsOnlyOn: _declared, ...settings } = under.appSettings;
 			// A question the split adds beside answers submitted apart from
 			// their screens prints where the reader slots it
 			// (`assemble.ts::placementsAsRead`), so the split's read is held
 			// to that member of the pair.
-			const expected: BlueprintDoc = placementsAsRead({
-				...under,
-				appSettings: settings,
-			});
+			const expected = placementsAsRead(underDeclaration(under, undefined));
 			const printed = underDeclaration(expected, split.choice.runsOnlyOn);
 			const options = calling("readingEmissionOptions", () =>
 				readingEmissionOptions(emitted(printed)),

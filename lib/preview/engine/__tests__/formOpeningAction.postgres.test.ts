@@ -1,7 +1,7 @@
 /** Real Project membership, worker restore, authenticated opening/submit and
  * entry receipt. The request session is the only external identity supplied. */
 import { readFileSync } from "node:fs";
-import { createDraft, finishDraft } from "immer";
+import { createDraft, type Draft, finishDraft } from "immer";
 import { v7 } from "uuid";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -58,6 +58,7 @@ import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseOperation,
 	type CaseOperationWrite,
 	type Expression,
@@ -99,6 +100,7 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { log } from "@/lib/logger";
@@ -115,7 +117,10 @@ import {
 	launchEntryPointAction,
 	updateEndpointCaseArgumentsAction,
 } from "../../entryPointLaunchAction";
-import { previewMenuCaseContext } from "../../menuProjection";
+import {
+	previewMenuCaseContext,
+	previewMenuSourceOf,
+} from "../../menuProjection";
 import { previewPlatformRules } from "../../platform";
 import { previewCaseChoiceOf } from "../../searchClaims";
 import { resolvePreviewSearchFacts } from "../../searchSettings";
@@ -241,7 +246,9 @@ it.each([
 		const imported = await readForLane({ ...retained, claims: "counts" });
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = `signed-generated-instance-${slug}`;
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
 		const roots = new Map(
@@ -462,7 +469,9 @@ it.each([false, true])(
 		const app = physicalReads
 			? "signed-claim-with-physical-reads"
 			: "signed-form-case-claim";
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
 		const question = source.fieldOrder[form].find(
@@ -719,7 +728,9 @@ it.each<{
 		const imported = await readForLane(source);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = `signed-${fixture}${reuseSelectedCase ? "-existing" : ""}`;
-		const original = { ...imported.doc, appId: app };
+		const original = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = original.moduleOrder;
 		const [form] = original.formOrder[module];
 		const field = original.fieldOrder[form].find(
@@ -932,7 +943,9 @@ it("runs the HQ-authored mixed case list filter after a Nova edit in signed Prev
 	const read = await readForLane(fixture);
 	if (read.kind !== "read") throw new Error(JSON.stringify(read));
 	const app = "signed-hq-mixed-case-list-filter";
-	const source = { ...read.doc, appId: app };
+	const source = editDoc(read.doc, (draft) => {
+		draft.appId = app;
+	});
 	const [module] = source.moduleOrder;
 	const [form] = source.formOrder[module];
 	const title = "Review the clinic visit";
@@ -1093,7 +1106,9 @@ it.each([
 		const imported = await readForLane(fixture);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = `signed-hq-${sourceName}-${existing ? "existing" : "fresh"}`;
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
 		const name = source.fieldOrder[form].find(
@@ -1362,7 +1377,9 @@ it.each([
 		const app = `signed-${fixture}`;
 		const computedTarget = fixture === "basic-calculated-case-id";
 		const hidesNote = fixture === "basic-computed-hidden-overlap";
-		const doc = { ...source.doc, appId: app };
+		const doc = editDoc(source.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = doc.moduleOrder;
 		const [, , form] = doc.formOrder[module];
 		const edited = mutationCommitVerdict(
@@ -1552,7 +1569,9 @@ it.each([
 		);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = `signed-hq-case-id-${kind}`;
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [, , form] = source.formOrder[module];
 		const edited = mutationCommitVerdict(
@@ -1764,7 +1783,9 @@ it.each([
 		);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = "signed-independent-case-type";
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [, form] = source.formOrder[module];
 		const decisionField = source.fieldOrder[form].find(
@@ -1926,7 +1947,9 @@ async function checkRepeatedCaseBlockOrder(makeDevice: typeof androidDevice) {
 	const imported = await readForLane(fixture);
 	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 	const app = "signed-repeated-native-case-order";
-	const source = { ...imported.doc, appId: app };
+	const source = editDoc(imported.doc, (draft) => {
+		draft.appId = app;
+	});
 	const [module] = source.moduleOrder;
 	const [, form] = source.formOrder[module];
 	const decision = source.fieldOrder[form].find(
@@ -2139,7 +2162,9 @@ it.each(["family", "member"])(
 		const imported = await readForLane(fixture);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = "signed-hq-datetime-case-ids";
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
 		const question = source.fieldOrder[form].find(
@@ -2309,7 +2334,9 @@ it.each([
 		const imported = await readForLane(sourceInput);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = `signed-worker-day-${mode}-${previous}-${relevant}`;
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const form = source.formOrder[module][3];
 		const question = source.fieldOrder[form].find(
@@ -2526,7 +2553,9 @@ it.each([
 		const imported = await readForLane(input);
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = "signed-native-hidden-scalar";
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const module = source.moduleOrder[linked ? 1 : 0];
 		const [form] = source.formOrder[module];
 		const field = (id: string) =>
@@ -3474,7 +3503,9 @@ it.each([
 		const read = await readForLane({ ...input, claims: "counts" });
 		if (read.kind !== "read") throw new Error(JSON.stringify(read));
 		const app = "signed-hq-catalog-owner";
-		const doc = { ...read.doc, appId: app };
+		const doc = editDoc(read.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = doc.moduleOrder;
 		const [form] = doc.formOrder[module];
 		const title = "Transfer ownership of a selected person";
@@ -3632,7 +3663,9 @@ it.each(typeFormulaCases)(
 		const imported = await readForLane({ ...input, claims: "counts" });
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = "signed-hq-computed-type";
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const form = source.formOrder[module][selected ? 1 : 0];
 		const fieldName = selected ? "visit_name" : "selection";
@@ -4010,7 +4043,9 @@ async function runMixedWriterForm(
 	});
 	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 	const app = "signed-mixed-writer-opening";
-	const doc = { ...reading.doc, appId: app };
+	const doc = editDoc(reading.doc, (draft) => {
+		draft.appId = app;
+	});
 	const module = doc.moduleOrder.find(
 		(id) => doc.modules[id].name === "Households",
 	);
@@ -4217,7 +4252,9 @@ it.each([
 		const reading = await readForLane({ ...input, claims: "counts" });
 		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 		const app = `signed-case-loaded-${platform}-${control}`;
-		const original = { ...reading.doc, appId: app };
+		const original = editDoc(reading.doc, (draft) => {
+			draft.appId = app;
+		});
 		const module = original.moduleOrder[0];
 		const form = original.formOrder[module][0];
 		const question = original.fieldOrder[form].find(
@@ -6321,7 +6358,7 @@ it("evaluates a ready activity title in the worker's calendar after the final ca
 		rebuildFieldParent(doc);
 		expect(
 			evaluateCommit({
-				nextDoc: doc,
+				nextDoc: settledCopyOf(doc),
 				lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 			}),
 		).toEqual({ ok: true });
@@ -6444,11 +6481,10 @@ it("opens assigned lookup choices for the signed Preview worker", async () => {
 			},
 		],
 	});
-	const doc = {
-		...blueprint,
-		personas: { [first.uuid]: first, [second.uuid]: second },
-		personaOrder: [first.uuid, second.uuid],
-	};
+	const doc = editDoc(blueprint, (draft) => {
+		draft.personas = { [first.uuid]: first, [second.uuid]: second };
+		draft.personaOrder = [first.uuid, second.uuid];
+	});
 	await h.seedAppWithBlueprint(doc, {
 		id: app,
 		owner: member.id,
@@ -6645,7 +6681,11 @@ it.each([
 			if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		}
 		const authored =
-			imported?.kind === "read" ? { ...imported.doc, appId: app } : undefined;
+			imported?.kind === "read"
+				? editDoc(imported.doc, (draft) => {
+						draft.appId = app;
+					})
+				: undefined;
 		const owner = authored?.moduleOrder[1] ?? testUuid("basic-listed-owner");
 		const ownerParent =
 			authored?.moduleOrder[0] ?? testUuid("basic-listed-original-parent");
@@ -6935,7 +6975,9 @@ it("keeps the opening value in the companion result slot during signed Preview",
 	const reading = await readForLane({ ...input, claims: "counts" });
 	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 	const app = "signed-companion-opening";
-	const adopted = { ...reading.doc, appId: app };
+	const adopted = editDoc(reading.doc, (draft) => {
+		draft.appId = app;
+	});
 	const module = adopted.moduleOrder.find(
 		(id) => adopted.modules[id].name === "Member visits",
 	);
@@ -7130,7 +7172,9 @@ async function checkGuardedCountVisit(
 	const response = "Reviewed during this visit";
 	const label = proseText("Record the household visit");
 	const edited = mutationCommitVerdict(
-		{ ...imported.doc, appId: app },
+		editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		}),
 		[
 			{
 				kind: "updateField",
@@ -7328,7 +7372,9 @@ it.each([
 		const imported = await readForLane({ ...input, claims: "counts" });
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = `signed-advanced-direct-selection-${variant.replace(" ", "-")}`;
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const module = source.moduleOrder[shadowed ? 2 : 1];
 		const form = source.formOrder[module][0];
 		const notes = source.fieldOrder[form].find(
@@ -7664,7 +7710,9 @@ it.each([
 		});
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = `signed-advanced-worker-guard-${scope}-${decision}`;
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const module = source.moduleOrder[1];
 		const form = source.formOrder[module][0];
 		const question = source.fieldOrder[form].find(
@@ -7842,7 +7890,9 @@ it("keeps a mixed standalone Search separate from typed Advanced case choices", 
 	const reading = await readForLane({ ...input, claims: "counts" });
 	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 	const app = "signed-mixed-search-advanced";
-	const doc = { ...reading.doc, appId: app };
+	const doc = editDoc(reading.doc, (draft) => {
+		draft.appId = app;
+	});
 	const [households, visits] = doc.moduleOrder;
 	const form = doc.formOrder[visits][0];
 	const lookup = doc.modules[households].caseListConfig?.deviceLookup;
@@ -7950,9 +8000,7 @@ it("keeps a mixed standalone Search separate from typed Advanced case choices", 
 
 async function openPracticeForm(
 	count: number,
-	configure?: (
-		blueprint: ReturnType<typeof independentChoicesBlueprint>,
-	) => void | Promise<void>,
+	configure?: (blueprint: Draft<BlueprintDocShape>) => void | Promise<void>,
 	withOpeningValues = false,
 	device = webAppsDevice(),
 	seedBeforeOpening?: (
@@ -7968,8 +8016,8 @@ async function openPracticeForm(
 	let blueprint = built;
 	if (configure !== undefined) {
 		const draft = createDraft(built);
-		await configure(draft as typeof built);
-		blueprint = finishDraft(draft) as typeof built;
+		await configure(draft);
+		blueprint = settledCopyOf(finishDraft(draft));
 	}
 	const app = await h.seedAppWithBlueprint(blueprint, {
 		id: "signed-opening-practice",
@@ -8080,7 +8128,9 @@ it("matches the native Android results for an HQ case-list lookup whose mapping 
 	const imported = await readForLane(input);
 	if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 	const app = "signed-cleared-android-lookup";
-	const source = { ...imported.doc, appId: app };
+	const source = editDoc(imported.doc, (draft) => {
+		draft.appId = app;
+	});
 	const [module] = source.moduleOrder;
 	const [form] = source.formOrder[module];
 	const field = source.fieldOrder[form].find(
@@ -8487,7 +8537,9 @@ it.each([
 		if (report?.kind !== "hidden" || !report.calculate)
 			throw Error("The HQ form is missing its companion summary.");
 		const edited = mutationCommitVerdict(
-			{ ...imported.doc, appId: app },
+			editDoc(imported.doc, (draft) => {
+				draft.appId = app;
+			}),
 			[
 				{
 					kind: "updateField",
@@ -9814,7 +9866,7 @@ it.each(["android", "web-apps"] as const)(
 		});
 		expect(task.destination).toEqual({ kind: "home" });
 		const selection = previewMenuCaseContext(
-			{ ...committed, caseTypes: committed.caseTypes ?? [] },
+			previewMenuSourceOf(committed),
 			visits,
 			task.selections,
 		).selectedCase;
@@ -9880,7 +9932,7 @@ it.each(["android", "web-apps"] as const)(
 		expect(await resume(bound)).toMatchObject(expected);
 		// The shortcut lists the same form using its own case list.
 		const listed = previewMenuCaseContext(
-			{ ...committed, caseTypes: committed.caseTypes ?? [] },
+			previewMenuSourceOf(committed),
 			listing,
 			task.selections,
 		).selectedCase;
@@ -10041,7 +10093,7 @@ it.each([
 			expect(await open(visits, caseIds.slice(), root)).toMatchObject(refused);
 			return;
 		}
-		const menus = { ...committed, caseTypes: committed.caseTypes ?? [] };
+		const menus = previewMenuSourceOf(committed);
 		let selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
 		if (route === "automatic link") {
 			const link = frame && frameChoiceEntry(frame);
@@ -10287,7 +10339,7 @@ async function signedRegisterReturn(route: "list" | "home") {
 			previewPlatformRules(device.platform),
 		);
 		const selected = previewMenuCaseContext(
-			{ ...committed, caseTypes: committed.caseTypes ?? [] },
+			previewMenuSourceOf(committed),
 			reviews,
 			home ?? {},
 		).selectedCase;
@@ -10409,7 +10461,7 @@ it("submits the case retained before the first command after Back on Android", a
 	);
 	expect(fresh).toEqual({});
 	const selection = previewMenuCaseContext(
-		{ ...doc, caseTypes: doc.caseTypes ?? [] },
+		previewMenuSourceOf(doc),
 		module,
 		carried ?? {},
 	).selectedCase;
@@ -10949,7 +11001,9 @@ it.each([
 		});
 		const otherApp = `another-project-selection-${maximum}`;
 		const otherProject = "other-selection-project";
-		const otherDoc = { ...doc, appId: otherApp };
+		const otherDoc = editDoc(doc, (draft) => {
+			draft.appId = otherApp;
+		});
 		await h.seedAppWithBlueprint(otherDoc, {
 			id: otherApp,
 			owner: member.id,
@@ -12103,7 +12157,7 @@ it("asks again for later choices when Web Apps stops replaying Previous at a fil
 			delete blueprint.forms[blueprint.formOrder[notes][1]].formLinks;
 			expect(
 				evaluateCommit({
-					nextDoc: blueprint,
+					nextDoc: settledCopyOf(blueprint),
 					lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 				}),
 			).toEqual({ ok: true });
@@ -12278,7 +12332,7 @@ it.each(["text", "calendar day"] as const)(
 				write.fromLinkedRecord = true;
 				expect(
 					evaluateCommit({
-						nextDoc: blueprint,
+						nextDoc: settledCopyOf(blueprint),
 						lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 					}),
 				).toEqual({ ok: true });
@@ -13587,10 +13641,9 @@ it("keeps a Unicode property through a signed Android opening and submission", a
 	).toEqual({ ok: true });
 	expect(
 		evaluateCommit({
-			nextDoc: {
-				...doc,
-				appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
-			},
+			nextDoc: editDoc(doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+			}),
 			lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 		}),
 	).toMatchObject({
@@ -13702,7 +13755,9 @@ it.each([
 		const reading = await readForLane({ ...input, claims: "counts" });
 		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 		const app = `signed-automatic-load-${variant}-${initialSeen}-${checked}`;
-		const source = { ...reading.doc, appId: app };
+		const source = editDoc(reading.doc, (draft) => {
+			draft.appId = app;
+		});
 		const confirmation = Object.values(source.fields).find(
 			(field) => field.id === "seen_label" && field.kind === "label",
 		);
@@ -13976,7 +14031,9 @@ it.each(submittedMixedValues)(
 		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 		const app = `signed-${source}`;
 		const caseId = "imported-person";
-		const blueprint = { ...reading.doc, appId: app };
+		const blueprint = editDoc(reading.doc, (draft) => {
+			draft.appId = app;
+		});
 		const module = blueprint.moduleOrder.find(
 			(id) => blueprint.modules[id].name === "People",
 		);
@@ -14132,7 +14189,9 @@ it.each([
 		const read = await readForLane(fixture);
 		if (read.kind !== "read") throw new Error(JSON.stringify(read));
 		const app = "signed-tile-group-key";
-		const source = { ...read.doc, appId: app };
+		const source = editDoc(read.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
 		const connection = readsCaseField ? "parent" : "my.parent";
@@ -14355,7 +14414,9 @@ it.each([
 		const app = "signed-scoped-case-changes";
 		const [module] = imported.doc.moduleOrder;
 		const [, form] = imported.doc.formOrder[module];
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		expect(source.modules[module].caseListConfig?.additionalCaseTypes).toEqual(
 			sourceType === "mixed-settings-hidden"
 				? ["facility", "household"]
@@ -14570,7 +14631,9 @@ it.each([
 		});
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 		const app = "signed-worker-owner";
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
 		const field = source.fieldOrder[form].find(
@@ -14883,7 +14946,9 @@ it.each(
 		const imported = await readForLane({ ...fixture, claims: "counts" });
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 		const app = `signed-conditional-worker-repeat-${repeatRows}-${facet ?? "id"}`;
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
 		const title = "Review today’s worker visits";
@@ -15133,7 +15198,9 @@ it.each([
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 		const app = "signed-hq-worker-case-only";
 		const rekeys = key === "hq_user_id";
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const form = source.formOrder[module][1];
 		const field = source.fieldOrder[form].find(
@@ -15319,29 +15386,25 @@ function withManagedWorkerLoad(doc: BlueprintDoc): BlueprintDoc {
 			)
 			.map((field) => field.uuid),
 	);
-	return {
-		...doc,
-		fields: Object.fromEntries(
+	return editDoc(doc, (draft) => {
+		draft.fields = Object.fromEntries(
 			Object.entries(doc.fields).filter(([uuid]) => !located.has(uuid)),
-		) as BlueprintDoc["fields"],
-		fieldOrder: Object.fromEntries(
+		) as BlueprintDoc["fields"];
+		draft.fieldOrder = Object.fromEntries(
 			Object.entries(doc.fieldOrder).map(([parent, order]) => [
 				parent,
 				order.filter((uuid) => !located.has(uuid)),
 			]),
-		) as BlueprintDoc["fieldOrder"],
-		forms: {
-			...doc.forms,
-			[form]: {
-				...doc.forms[form],
-				// Advanced actions stand in the form's root scope, ahead of the
-				// repeat's blocks; HQ's build appends their case blocks after.
-				caseOperations: operations.flatMap((op) =>
-					op === alias ? [] : op.id === "worker" ? [managed, op] : [op],
-				),
-			},
-		},
-	};
+		) as BlueprintDoc["fieldOrder"];
+		draft.forms[form] = {
+			...doc.forms[form],
+			// Advanced actions stand in the form's root scope, ahead of the
+			// repeat's blocks; HQ's build appends their case blocks after.
+			caseOperations: operations.flatMap((op) =>
+				op === alias ? [] : op.id === "worker" ? [managed, op] : [op],
+			),
+		};
+	});
 }
 
 it.each([
@@ -15403,7 +15466,9 @@ it.each([
 		expect(
 			runValidation(read, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
 		).toEqual([]);
-		const source = { ...read, appId: app };
+		const source = editDoc(read, (draft) => {
+			draft.appId = app;
+		});
 		const [households, module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
 		const field = source.fieldOrder[form].find(
@@ -15652,7 +15717,9 @@ it.each([
 		const imported = await readForLane(fixture);
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 		const app = "signed-worker-write-order";
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [, form] = source.formOrder[module];
 		const field = source.fieldOrder[form].find(
@@ -15824,7 +15891,9 @@ it.each([
 		const imported = await readForLane(fixture);
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 		const app = "signed-nested-worker-write-order";
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [form] = source.formOrder[module];
 		const field = source.fieldOrder[form].find(
@@ -15992,7 +16061,9 @@ it.each([
 		const observer = fields.find(({ id }) => id === "update_observed");
 		if (!note || !observer) throw Error("The HQ calculation did not import.");
 		const edited = mutationCommitVerdict(
-			{ ...imported.doc, appId: app },
+			editDoc(imported.doc, (draft) => {
+				draft.appId = app;
+			}),
 			[
 				{
 					kind: "updateField",
@@ -16142,7 +16213,9 @@ it.each([
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const fresh = witness.startsWith("batch-fresh-hidden-case-ids");
 		const app = `signed-hq-${witness}${delimiter ? `-${delimiter}` : ""}`;
-		const original = { ...imported.doc, appId: app };
+		const original = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = original.moduleOrder;
 		const [form] = original.formOrder[module];
 		if (editorCaseType !== undefined)
@@ -17390,7 +17463,9 @@ it.each([
 		const imported = await readForLane(fixture);
 		if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 		const app = "signed-selected-case-facets";
-		const source = { ...imported.doc, appId: app };
+		const source = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = source.moduleOrder;
 		const [, , form] = source.formOrder[module];
 		const edited = mutationCommitVerdict(
@@ -17526,7 +17601,9 @@ it("searches and saves through both routes of the same HQ-authored visit", async
 	const imported = await readForLane(fixture);
 	if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 	const app = "signed-searched-shared-visit";
-	const source = { ...imported.doc, appId: app };
+	const source = editDoc(imported.doc, (draft) => {
+		draft.appId = app;
+	});
 	const menus = new Map(
 		Object.values(source.modules).map((menu) => [menu.name, menu.uuid]),
 	);
@@ -17736,7 +17813,9 @@ it("reaches the new household through both authored registration blocks in signe
 	const imported = await readForLane(input);
 	if (imported.kind !== "read") throw Error(JSON.stringify(imported));
 	const app = "signed-authored-registration-order";
-	const source = { ...imported.doc, appId: app };
+	const source = editDoc(imported.doc, (draft) => {
+		draft.appId = app;
+	});
 	const [module] = source.moduleOrder;
 	const [form] = source.formOrder[module];
 	const edited = mutationCommitVerdict(

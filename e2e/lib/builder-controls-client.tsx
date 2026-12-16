@@ -83,7 +83,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/shadcn/select";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
@@ -899,8 +899,8 @@ const SETUP_PERSONA_ID = uuidSchema.parse(
 	"00000000-0000-7000-8000-000000000345",
 );
 const SETUP_ROLE_ID = uuidSchema.parse("00000000-0000-7000-8000-000000000346");
-const SETUP_SOURCE = {
-	...buildDoc({
+const SETUP_SOURCE = editDoc(
+	buildDoc({
 		modules: [
 			{
 				name: "Survey",
@@ -918,36 +918,38 @@ const SETUP_SOURCE = {
 			},
 		],
 	}),
-	userProperties: {
-		[SETUP_REGION_ID]: {
-			uuid: SETUP_REGION_ID,
-			slug: "region",
-			label: "Region",
-			choices: ["north", "south", "__nova_no_value"],
-		},
-		[SETUP_CADRE_ID]: { uuid: SETUP_CADRE_ID, slug: "cadre", label: "Cadre" },
+	(draft) => {
+		draft.userProperties = {
+			[SETUP_REGION_ID]: {
+				uuid: SETUP_REGION_ID,
+				slug: "region",
+				label: "Region",
+				choices: ["north", "south", "__nova_no_value"],
+			},
+			[SETUP_CADRE_ID]: { uuid: SETUP_CADRE_ID, slug: "cadre", label: "Cadre" },
+		};
+		draft.userPropertyOrder = [SETUP_REGION_ID, SETUP_CADRE_ID];
+		draft.userTypes = {
+			[SETUP_ROLE_ID]: {
+				uuid: SETUP_ROLE_ID,
+				name: "Field worker",
+				values: { [SETUP_REGION_ID]: "north", [SETUP_CADRE_ID]: "nurse" },
+			},
+		};
+		draft.userTypeOrder = [SETUP_ROLE_ID];
+		draft.personas = {
+			[SETUP_PERSONA_ID]: {
+				uuid: SETUP_PERSONA_ID,
+				name: "Asha",
+				userTypeUuid: SETUP_ROLE_ID,
+				values: { [SETUP_REGION_ID]: "south" },
+			},
+		};
+		draft.personaOrder = [SETUP_PERSONA_ID];
 	},
-	userPropertyOrder: [SETUP_REGION_ID, SETUP_CADRE_ID],
-	userTypes: {
-		[SETUP_ROLE_ID]: {
-			uuid: SETUP_ROLE_ID,
-			name: "Field worker",
-			values: { [SETUP_REGION_ID]: "north", [SETUP_CADRE_ID]: "nurse" },
-		},
-	},
-	userTypeOrder: [SETUP_ROLE_ID],
-	personas: {
-		[SETUP_PERSONA_ID]: {
-			uuid: SETUP_PERSONA_ID,
-			name: "Asha",
-			userTypeUuid: SETUP_ROLE_ID,
-			values: { [SETUP_REGION_ID]: "south" },
-		},
-	},
-	personaOrder: [SETUP_PERSONA_ID],
-};
+);
 const setupAdmission = evaluateCommit({
-	nextDoc: structuredClone(SETUP_SOURCE),
+	nextDoc: SETUP_SOURCE,
 	lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 });
 if (!setupAdmission.ok) throw new Error(JSON.stringify(setupAdmission));
@@ -1139,7 +1141,7 @@ const CASE_WRITE_SOURCE = buildDoc({
 	],
 });
 const caseWriteVerdict = evaluateCommit({
-	nextDoc: structuredClone(CASE_WRITE_SOURCE),
+	nextDoc: CASE_WRITE_SOURCE,
 	lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 });
 if (!caseWriteVerdict.ok) throw new Error(JSON.stringify(caseWriteVerdict));
@@ -1298,7 +1300,7 @@ const PRELOAD_SOURCE = buildDoc({
 	],
 });
 const preloadAdmission = evaluateCommit({
-	nextDoc: structuredClone(PRELOAD_SOURCE),
+	nextDoc: PRELOAD_SOURCE,
 	lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 });
 if (!preloadAdmission.ok) throw new Error(JSON.stringify(preloadAdmission));
@@ -1493,7 +1495,7 @@ const ROWS_SOURCE = buildDoc({
 	],
 });
 const rowsAdmission = evaluateCommit({
-	nextDoc: structuredClone(ROWS_SOURCE),
+	nextDoc: ROWS_SOURCE,
 	lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 });
 if (!rowsAdmission.ok) throw new Error(JSON.stringify(rowsAdmission));

@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { blueprintDocSchema } from "@/lib/domain";
@@ -27,22 +28,18 @@ function candidate(expression: Expression | undefined) {
 		],
 	});
 	const id = base.moduleOrder[0];
-	const doc = {
-		...base,
-		modules: {
-			...base.modules,
-			[id]: {
-				...base.modules[id],
-				caseSearchConfig:
-					expression === undefined
-						? undefined
-						: {
-								searchActionEnabled: false as const,
-								excludedOwnerIds: expression,
-							},
-			},
-		},
-	};
+	const doc = produce(base, (draft) => {
+		draft.modules[id] = {
+			...base.modules[id],
+			caseSearchConfig:
+				expression === undefined
+					? undefined
+					: {
+							searchActionEnabled: false as const,
+							excludedOwnerIds: expression,
+						},
+		};
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	return doc;
 }

@@ -8,14 +8,13 @@ import type {
 import {
 	type BlueprintDoc,
 	type EntrySelectionIdentity,
-	effectiveCaseTypes,
 	entrySelectionKey,
 } from "@/lib/domain";
 import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { parentCaseConstraint } from "../caseSelectionNavigation";
 import type { EntryPointPreviewLaunch } from "../entryPointLaunchTypes";
-import { previewMenuCaseContext } from "../menuProjection";
+import { previewMenuCaseContext, previewMenuSourceOf } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import { workerListExcludedOwners } from "../workerModule";
 import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
@@ -82,7 +81,6 @@ export async function firstUnavailableBrowseDatum(args: {
 		lookupBundle,
 		timeZone,
 	} = args;
-	const caseScope = { ...doc, caseTypes: [...effectiveCaseTypes(doc)] };
 	const schemas = buildCaseTypeMap(doc);
 	const session = previewSessionValues(context.identity, context.device);
 	const lookup = lookupBundle && previewLookupData(lookupBundle);
@@ -103,7 +101,8 @@ export async function firstUnavailableBrowseDatum(args: {
 		const parent = parentCaseConstraint(
 			doc,
 			moduleUuid,
-			previewMenuCaseContext(caseScope, moduleUuid, before).parentCase,
+			previewMenuCaseContext(previewMenuSourceOf(doc), moduleUuid, before)
+				.parentCase,
 		);
 		const step = caseListStepSession(doc, moduleUuid, {
 			menuSelections: before,

@@ -70,7 +70,13 @@ import {
 	refuse,
 	take,
 } from "../claims";
-import type { DraftApp, DraftForm, DraftModule, ReadContext } from "../context";
+import {
+	boundDoc,
+	type DraftApp,
+	type DraftForm,
+	type DraftModule,
+	type ReadContext,
+} from "../context";
 import { syntaxOf } from "../hqInterpolation";
 import { WORKFLOW_LABELS } from "../hqPageLabels";
 import { externalKey, type FormLinkTargetKey } from "../identity";
@@ -1504,7 +1510,7 @@ export function settleAfterSubmit(ctx: ReadContext, form: DraftForm): void {
 		);
 		reading.bound = false;
 		// No later reader takes a link Nova refused.
-		const current = ctx.doc as BlueprintDoc;
+		const current = boundDoc(ctx);
 		ctx.doc = withCandidate(current, (draft) => {
 			const target = draft.forms[form.uuid];
 			if (target === undefined) return;
@@ -1925,7 +1931,7 @@ function settleWord(
 	reading: ReadAfterSubmit,
 	word: Word,
 ): void {
-	const doc = ctx.doc as BlueprintDoc;
+	const doc = boundDoc(ctx);
 	const { form } = reading;
 	const destination = WORDS[word];
 	const facts = postSubmitModuleFacts(doc, reading.module.uuid);
@@ -2394,14 +2400,15 @@ export function searchLinkGuardsAreCarriedValues(
  * Both print one workflow word; the reader returns this one.
  */
 export function defaultPostSubmitAbsent(doc: BlueprintDoc): BlueprintDoc {
-	const forms = { ...doc.forms };
-	let changed = false;
-	for (const [uuid, form] of Object.entries(doc.forms)) {
-		if (form.formLinks !== undefined || form.postSubmit === undefined) continue;
-		if (form.postSubmit !== defaultPostSubmitOf(doc, uuid as Uuid)) continue;
-		const { postSubmit: _, ...rest } = form;
-		forms[uuid] = rest;
-		changed = true;
-	}
-	return changed ? { ...doc, forms } : doc;
+	const absent = Object.entries(doc.forms).flatMap(([uuid, form]) =>
+		form.formLinks === undefined &&
+		form.postSubmit !== undefined &&
+		form.postSubmit === defaultPostSubmitOf(doc, uuid as Uuid)
+			? [uuid]
+			: [],
+	);
+	if (absent.length === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const uuid of absent) delete draft.forms[uuid]?.postSubmit;
+	});
 }

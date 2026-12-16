@@ -73,7 +73,7 @@
  * tests exercise against a real store instance.
  */
 
-import { produce } from "immer";
+import { type Draft, produce } from "immer";
 import { v4 as uuidv4 } from "uuid";
 import { CasePropertyRenamePlanError } from "@/lib/doc/casePropertyRenames";
 import { deepEqual } from "@/lib/doc/deepEqual";
@@ -94,7 +94,11 @@ import {
 	readPlacementHolds,
 } from "@/lib/doc/placementHolds";
 import type { BlueprintDocStoreApi } from "@/lib/doc/store";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	Mutation,
+} from "@/lib/doc/types";
 import type { PersistableDoc, Uuid } from "@/lib/domain";
 import { documentKeys } from "@/lib/domain/documentKeys";
 import type { MutationFrame } from "./mutationFrame";
@@ -516,12 +520,13 @@ export interface Reconciler {
 	dispose(): void;
 }
 
-/** Apply one batch to an Immer draft. `applyMutations` is typed for the
- *  concrete `BlueprintDoc`; the draft is structurally identical (Immer tracks
- *  the same shape), so the cast lives in this one place. It also keeps
- *  `fieldParent` current, so a folded doc stays a hydrated working doc. */
-function applyBatch(draft: BlueprintDoc, batch: AdmittedMutationBatch): void {
-	applyMutations(draft as Parameters<typeof applyMutations>[0], batch);
+/** Apply one batch to an Immer draft. It also keeps `fieldParent` current,
+ *  so a folded doc stays a hydrated working doc. */
+function applyBatch(
+	draft: Draft<BlueprintDocShape>,
+	batch: AdmittedMutationBatch,
+): void {
+	applyMutations(draft, batch);
 }
 
 /** Fold a list of mutation batches onto a doc, left to right. Each fold is an
@@ -555,12 +560,12 @@ function hydrateConfirmed(persisted: PersistableDoc): BlueprintDoc {
  *  key held as `undefined` is a key not held. Keeps `fieldParent` (the seed
  *  is already hydrated). */
 function normalizeConfirmed(doc: BlueprintDoc): BlueprintDoc {
-	const clean: Record<string, unknown> = {};
-	for (const key of documentKeys) {
-		const value = doc[key];
-		if (value !== undefined) clean[key] = value;
-	}
-	return clean as unknown as BlueprintDoc;
+	const keys = new Set<string>(documentKeys);
+	return produce(doc, (draft) => {
+		for (const key of Object.keys(draft))
+			if (!keys.has(key) || Reflect.get(draft, key) === undefined)
+				Reflect.deleteProperty(draft, key);
+	});
 }
 
 /**
@@ -603,9 +608,10 @@ export function createReconciler(
 	}
 	let confirmedDoc = normalizeConfirmed(init.baseDoc);
 	const setPublishedQuestions = (questions: readonly Uuid[] = []) => {
-		const publishedQuestions = [...questions];
-		confirmedDoc = { ...confirmedDoc, publishedQuestions };
-		docStore.getState().setPublishedQuestions(publishedQuestions);
+		confirmedDoc = produce(confirmedDoc, (draft) => {
+			draft.publishedQuestions = [...questions];
+		});
+		docStore.getState().setPublishedQuestions(questions);
 	};
 	setPublishedQuestions(init.publishedQuestions);
 	/** The hold each target's latest recording wrote, as of the last
@@ -1776,10 +1782,9 @@ export function createReconciler(
 				awaitingEcho.delete(b.batchId);
 			}
 		}
-		confirmedDoc = {
-			...hydrateConfirmed(args.doc),
+		confirmedDoc = hydratePersistedBlueprint(args.doc, {
 			publishedQuestions: confirmedDoc.publishedQuestions,
-		};
+		});
 		setCanonicalRevision(M);
 		// Same suppressed reseed a reload runs (commitDoc + clear undo inside a
 		// remote-apply bracket) — NOT load(), which would trip the open-bracket

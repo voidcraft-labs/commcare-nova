@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
@@ -174,7 +175,9 @@ describe("lookup reference validation", () => {
 		// Web Apps reads it, and HQ's form builder keeps a column of any name.
 		expect(
 			issues(
-				{ ...doc, appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" } },
+				produce(doc, (draft) => {
+					draft.appSettings.runsOnlyOn = "web-apps";
+				}),
 				"sites",
 				"Ა",
 			),
@@ -480,7 +483,9 @@ describe("lookup-aware absolute commit gate", () => {
 		expect(
 			evaluateCommit({ nextDoc: doc, lookupContext: context }),
 		).toMatchObject({ ok: true });
-		const nextDoc = { ...doc, appName: "Renamed lookup app" };
+		const nextDoc = produce(doc, (draft) => {
+			draft.appName = "Renamed lookup app";
+		});
 		const verdict = evaluateCommit({
 			nextDoc,
 			lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,

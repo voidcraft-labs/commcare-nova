@@ -1,3 +1,4 @@
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -12,6 +13,7 @@ import {
 } from "@/lib/doc/mutationPrevalidation";
 import type { Mutation } from "@/lib/doc/types";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 function fixture() {
@@ -60,7 +62,8 @@ describe("mutation prevalidation", () => {
 			hasMutationPrevalidation(doc, LOOKUP_CONTEXT_UNAVAILABLE, mutations),
 		).toBe(true);
 
-		const changedDoc = { ...doc };
+		// An equal document of its own: a settled clone, never `doc` itself.
+		const changedDoc = settledCopyOf(freeze(structuredClone(doc), true));
 		const changedContext: LookupValidationContext = { kind: "unavailable" };
 		expect(
 			hasMutationPrevalidation(

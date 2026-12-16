@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	REGISTER,
 	ROUTE,
@@ -55,13 +55,14 @@ it("orients an edit without sending every question's content", () => {
 			},
 		],
 	});
-	const verbose = structuredClone(doc);
-	for (const field of Object.values(verbose.fields)) {
-		if (field.kind === "text")
-			field.label = proseText(
-				"Detailed clinical question guidance. ".repeat(100),
-			);
-	}
+	const verbose = editDoc(doc, (draft) => {
+		for (const field of Object.values(draft.fields)) {
+			if (field.kind === "text")
+				field.label = proseText(
+					"Detailed clinical question guidance. ".repeat(100),
+				);
+		}
+	});
 	expect(appOverview(verbose)).toEqual(overview);
 	expect(buildAppStateMessage(verbose)).toEqual(buildAppStateMessage(doc));
 	expect(JSON.stringify(buildAppStateMessage(doc))).not.toContain(

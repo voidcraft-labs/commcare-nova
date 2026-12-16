@@ -97,13 +97,9 @@ describe("entry datums at their evaluation points", () => {
 		});
 		const entry = { kind: "form", module: CHILD, form: CHILD_FORM } as const;
 		expect(loadedSearchModules(entryDatumSupplies(doc, entry))).toEqual([]);
-		const named = {
-			...doc,
-			modules: {
-				...doc.modules,
-				[CHILD]: { ...doc.modules[CHILD], searchResultsName: "Members" },
-			},
-		};
+		const named = editDoc(doc, (draft) => {
+			draft.modules[CHILD].searchResultsName = "Members";
+		});
 		expect(loadedSearchModules(entryDatumSupplies(named, entry))).toEqual([
 			ROOT,
 			CHILD,
@@ -235,8 +231,9 @@ describe("entry datums at their evaluation points", () => {
 		]);
 		// Without the slot the registration form is a menu form, so the menu
 		// is no longer case first and its entry chooses no case.
-		const { caseListRegistrationForm: _slot, ...root } = doc.modules[ROOT];
-		const cleared = { ...doc, modules: { ...doc.modules, [ROOT]: root } };
+		const cleared = editDoc(doc, (draft) => {
+			delete draft.modules[ROOT].caseListRegistrationForm;
+		});
 		expect(entryDatumSupplies(cleared, point).refs).toEqual([]);
 	});
 

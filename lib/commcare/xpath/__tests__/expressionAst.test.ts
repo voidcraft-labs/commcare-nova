@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
@@ -214,10 +215,9 @@ describe("form expression binding", () => {
 	it("projects a rename from identity without rewriting the expression", () => {
 		const doc = makeDoc();
 		const value = parse("../../age + /data/age", doc);
-		const renamed = {
-			...doc,
-			fields: { ...doc.fields, [AGE]: { ...doc.fields[AGE], id: "years" } },
-		};
+		const renamed = produce(doc, (draft) => {
+			draft.fields[AGE].id = "years";
+		});
 		expect(projectFormExpression(renamed, slot, value, new Map()).text).toBe(
 			"../../years + /data/years",
 		);

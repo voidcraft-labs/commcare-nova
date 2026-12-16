@@ -274,6 +274,31 @@ selection follows: for a menu emitted advanced, the one its loads follow
 index derives from the whole app, and so does the reference index of a
 document (`lib/doc/referenceIndex.ts`), which is built from the document
 whole and so follows every change of case order or link evidence.
+**A `BlueprintDoc` is settled; a `BlueprintDocShape` may not be.**
+`blueprint.ts` holds two types. `BlueprintDocShape` is the structure: what a
+reducer's draft is (`Draft<BlueprintDocShape>`), what a working copy still
+being written is (`lib/doc/fieldParent.ts::hydrateWritableBlueprint`, every
+`structuredClone` of a document and every `Object.assign` of one onto a new
+object, whose overloads `structuredClone.ts` declares), and what a function
+that reads structure only takes.
+`BlueprintDoc` is the shape plus a mark only a type carries, so a literal, a
+spread, `Omit`, `Readonly`, a draft and a clone are all refused where one is
+wanted (`__tests__/settledDocument.types.ts` holds each refusal and each
+door). A `BlueprintDoc` comes only through a door: `settled.ts::settledCopyOf`
+(the one place the mark is given; `settledHolderOf` is the same copy for a
+holder of some of a document's keys, and gives the mark to nothing), Immer's
+default `produce` over a
+`BlueprintDoc`, and what is built on them (`hydratePersistedBlueprint`,
+`emptyBlueprintDoc`, the doc store, the test helpers `buildDoc`, `editDoc`
+and `withUserSequences`). A function that remembers an answer for a document,
+or calls one that does, takes `BlueprintDoc`; that includes every function
+here that derives a whole-app answer, whatever it reads, so a `PersistableDoc`
+is hydrated before one is asked of it. A what-if document is a `produce` of
+the document it varies, never a spread. No code casts to `BlueprintDoc` but
+`settled.ts`, and none turns Immer's freezing off:
+`lib/lint/settledDocumentCast.grit` and `lib/lint/immerAutoFreeze.grit`
+refuse both everywhere, tests included.
+
 A derivation that remembers an answer by document remembers it for the
 document's value and never for the object it was handed
 (`settled.ts::documentValue`). A document is the keys `documentKeys.ts`

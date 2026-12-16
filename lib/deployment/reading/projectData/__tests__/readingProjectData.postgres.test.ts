@@ -16,7 +16,7 @@ import { sql } from "kysely";
 import type { MockAgent } from "undici";
 import { describe, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { readSelectedLookupDetails } from "@/lib/commcare/hq/lookupSource";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
@@ -459,14 +459,13 @@ function bornDoc(
 			},
 		],
 	});
-	return {
-		...doc,
-		appId,
-		organizationLevels: Object.fromEntries(
+	return editDoc(doc, (draft) => {
+		draft.appId = appId;
+		draft.organizationLevels = Object.fromEntries(
 			levels.map((level) => [level.uuid, level]),
-		),
-		organizationLevelOrder: levels.map((level) => level.uuid),
-	};
+		);
+		draft.organizationLevelOrder = levels.map((level) => level.uuid);
+	});
 }
 
 /** The Project's own `plain`: CommCare HQ's columns, another row. */

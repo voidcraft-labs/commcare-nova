@@ -15,11 +15,12 @@ import { lowerFixtureCaseWrites } from "@/lib/__tests__/docHelpers";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
 import { projectAuthoringRead } from "@/lib/agent/authoring/output";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDocShape } from "@/lib/domain";
 import { calculatedColumn, plainColumn } from "@/lib/domain";
 import { eq, literal, prop, term } from "@/lib/domain/expression";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { getModuleTool } from "../../getModule";
 import {
 	BASE_COLUMN,
@@ -48,7 +49,8 @@ const visitRows: Expression = {
 };
 const dueChildren = eq(term(prop("visit", "notes")), term(literal("due")));
 
-function tabbedDoc(): BlueprintDoc {
+/** An open document: a test may write its own variation before settling it. */
+function tabbedDoc(): BlueprintDocShape {
 	const doc = makeCaseListDoc();
 	doc.caseTypes = [
 		...(doc.caseTypes ?? []),
@@ -156,8 +158,8 @@ function tabbedDoc(): BlueprintDoc {
 
 describe("a Details tab's records in the record dialect", () => {
 	it("reads each tab's rows as text the judge prints and parses back unchanged", async () => {
-		const doc = tabbedDoc();
-		const h = makeCaseListFixture(doc);
+		const h = makeCaseListFixture(tabbedDoc());
+		const doc = h.doc;
 		const result = (await h.runTool(getModuleTool, { moduleUuid: MOD_A })) as {
 			data: unknown;
 		};
@@ -258,7 +260,7 @@ describe("a Details tab's records in the record dialect", () => {
 		config.listColumnOrder = [BASE_COLUMN];
 		config.detailColumnOrder = [BASE_COLUMN];
 		delete config.detailTabs;
-		const h = makeAuthoringHarness({}, doc);
+		const h = makeAuthoringHarness({}, settledCopyOf(doc));
 		const result = (await h.call("setCaseDetailTabs", {
 			moduleUuid: MOD_A,
 			tabs: [

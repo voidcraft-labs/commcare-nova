@@ -8,7 +8,12 @@
 
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
-import type { BlueprintDoc, FormLink, Uuid } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	FormLink,
+	Uuid,
+} from "@/lib/domain";
 import type { FormLinkDatumName } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 
@@ -157,7 +162,7 @@ export function fixture(
  * it once the menu chooses several cases.
  */
 export function withoutCaseValueStarts(
-	draft: BlueprintDoc,
+	draft: BlueprintDocShape,
 	formUuids: readonly Uuid[],
 ): void {
 	for (const formUuid of formUuids) {

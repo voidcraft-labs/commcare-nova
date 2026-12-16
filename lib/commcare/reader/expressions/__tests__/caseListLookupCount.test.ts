@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -311,7 +312,9 @@ it.each([
 		if (!parsed.ok || !parsed.expression)
 			throw new Error(JSON.stringify(parsed));
 		const ctx = slotContext(
-			{ ...doc, appSettings: NEW_APP_SETTINGS },
+			produce(doc, (draft) => {
+				draft.appSettings = structuredClone(NEW_APP_SETTINGS);
+			}),
 			slot,
 			new Map(),
 		);
@@ -531,7 +534,7 @@ const datumSlot: SlotContextRef = {
  * and an opening value, each reading the counts the entry's frame holds. */
 function frameReadingDocument(runsOnlyOnAndroid = true) {
 	const placeholders = editDoc(document(), (doc) => {
-		if (!runsOnlyOnAndroid) doc.appSettings = NEW_APP_SETTINGS;
+		if (!runsOnlyOnAndroid) doc.appSettings = structuredClone(NEW_APP_SETTINGS);
 		doc.forms[FORM].formLinks = [
 			{
 				uuid: LINK,

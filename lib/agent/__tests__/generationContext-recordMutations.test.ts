@@ -16,7 +16,12 @@
 import type { LanguageModelUsage } from "ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { ClassifiedError } from "@/lib/agent/errorClassifier";
 import type { RecordMutationsOptions } from "@/lib/agent/toolExecutionContext";
 import { applyBlueprintChange } from "@/lib/db/applyBlueprintChange";
@@ -157,11 +162,13 @@ const SECOND_MUTATION: Mutation = {
 /** Build a distinct committed doc the writer "returns" so tests can assert
  *  the SA adopts the writer's hydrated `nextDoc`, not its own candidate. */
 function committedDocFor(appName: string) {
-	return {
-		...preparedProposal(fixtureDoc(), [TEXT_FIELD_MUTATION, SECOND_MUTATION])
+	return editDoc(
+		preparedProposal(fixtureDoc(), [TEXT_FIELD_MUTATION, SECOND_MUTATION])
 			.nextDoc,
-		appName,
-	};
+		(draft) => {
+			draft.appName = appName;
+		},
+	);
 }
 
 function renameableDoc() {
@@ -338,10 +345,13 @@ describe("GenerationContext.recordMutations", () => {
 		};
 		const companion: Mutation = { kind: "setAppName", name: "After retire" };
 
-		const result = await recordProposal(ctx, [companion, retirement], {
-			...fixtureDoc(),
-			caseTypes: [{ name: "patient", properties: [] }],
-		});
+		const result = await recordProposal(
+			ctx,
+			[companion, retirement],
+			editDoc(fixtureDoc(), (draft) => {
+				draft.caseTypes = [{ name: "patient", properties: [] }];
+			}),
+		);
 
 		expect(vi.mocked(commitGuardedBatch)).not.toHaveBeenCalled();
 		expect(vi.mocked(applyBlueprintChange)).toHaveBeenCalledTimes(1);
@@ -702,7 +712,9 @@ describe("GenerationContext.recordMutationStages", () => {
 	});
 
 	it("no-ops when every stage is empty — the last stage's doc is the current state", async () => {
-		const currentDoc = { ...fixtureDoc(), appName: "unchanged" };
+		const currentDoc = editDoc(fixtureDoc(), (draft) => {
+			draft.appName = "unchanged";
+		});
 		const { events, committedDoc } = await recordStageProposals(
 			ctx,
 			currentDoc,

@@ -135,27 +135,20 @@ describe("formSwitchedTexts", () => {
 			pick.kind !== "single_select"
 		)
 			throw new Error("The fixture has no select.");
-		const source = pick.optionsSource;
-		if (source.kind !== "inline") throw new Error("The select is not inline.");
-		const plain = {
-			...doc,
-			fields: {
-				...doc.fields,
-				[pick.uuid]: {
-					...pick,
-					plainLabel: true,
-					plainHelp: true,
-					optionsSource: {
-						...source,
-						options: source.options.map((option) =>
-							option.value === "a"
-								? { ...option, plainLabel: true as const }
-								: option,
-						),
-					},
-				},
-			},
-		} as BlueprintDoc;
+		if (pick.optionsSource.kind !== "inline")
+			throw new Error("The select is not inline.");
+		const plain = editDoc(doc, (draft) => {
+			const field = draft.fields[pick.uuid];
+			if (
+				field.kind !== "single_select" ||
+				field.optionsSource.kind !== "inline"
+			)
+				throw new Error("The select is not inline.");
+			field.plainLabel = true;
+			field.plainHelp = true;
+			for (const option of field.optionsSource.options)
+				if (option.value === "a") option.plainLabel = true;
+		});
 		// Workers already see these three texts' symbols, so turning the form's
 		// formatting off changes only the choice that still formats.
 		expect(texts(formSwitchedTexts(plain, formUuid))).toEqual(
@@ -172,23 +165,21 @@ describe("formSwitchedTexts", () => {
 		const unitId = makeTranslationUnitId("field", pick.uuid, "help");
 		const unit = snapshotTranslationUnits(doc).get(unitId);
 		if (unit === undefined) throw new Error("The help has no unit.");
-		const translated = {
-			...doc,
-			localization: {
-				...doc.localization,
-				translations: {
-					spa: {
-						[unitId]: {
-							value: proseText("Una *ayuda*"),
-							sourceFingerprint: unit.sourceFingerprint,
-							origin: "human",
-							review: "reviewed",
-							translatedFrom: "eng",
-						},
+		const translated = editDoc(doc, (draft) => {
+			if (draft.localization === undefined)
+				throw new Error("The fixture has no languages.");
+			draft.localization.translations = {
+				spa: {
+					[unitId]: {
+						value: proseText("Una *ayuda*"),
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
 					},
 				},
-			},
-		} as unknown as BlueprintDoc;
+			};
+		});
 		expect(texts(formSwitchedTexts(translated, formUuid))).toContain(
 			"Una *ayuda*",
 		);

@@ -686,16 +686,9 @@ describe("mutationTargetsInvalid — granular collection kinds (item uuid)", () 
 		// Simulate a peer having cleared the whole case-list config: the same
 		// setCaseListMeta now targets a removed config → a conflict, not a silent
 		// resurrection.
-		const cleared = {
-			...doc,
-			modules: {
-				...doc.modules,
-				[moduleUuid]: {
-					...doc.modules[moduleUuid],
-					caseListConfig: undefined,
-				},
-			},
-		} as BlueprintDoc;
+		const cleared = editDoc(doc, (draft) => {
+			delete draft.modules[moduleUuid].caseListConfig;
+		});
 		expect(
 			mutationTargetsInvalid(cleared, [
 				{
@@ -709,16 +702,9 @@ describe("mutationTargetsInvalid — granular collection kinds (item uuid)", () 
 
 	it("does not reject a setCaseListMeta that follows a same-batch config birth", () => {
 		const { doc, moduleUuid } = fixture();
-		const cleared = {
-			...doc,
-			modules: {
-				...doc.modules,
-				[moduleUuid]: {
-					...doc.modules[moduleUuid],
-					caseListConfig: undefined,
-				},
-			},
-		} as BlueprintDoc;
+		const cleared = editDoc(doc, (draft) => {
+			delete draft.modules[moduleUuid].caseListConfig;
+		});
 		// The semantic config ensure followed by setCaseListMeta: the guard tracks
 		// the intra-batch birth without requiring a stale whole-config snapshot.
 		expect(

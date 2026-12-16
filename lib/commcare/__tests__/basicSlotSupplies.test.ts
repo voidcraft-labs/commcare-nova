@@ -10,6 +10,7 @@
 import AdmZip from "adm-zip";
 import { type Element, isTag } from "domhandler";
 import { parseDocument } from "htmlparser2";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -162,17 +163,14 @@ describe("a registration whose own arm takes Save to Case", () => {
 
 	it("is refused as a form opened after a search finds nothing", () => {
 		const { doc, formUuid, moduleUuid } = fixture();
-		const host = {
-			...doc.modules[moduleUuid],
-			caseListRegistrationForm: {
-				kind: "after-empty-search" as const,
-				formUuid,
-			},
-		};
-		const findings = caseListRegistrationApp({
-			...doc,
-			modules: { ...doc.modules, [moduleUuid]: host },
-		}).filter((f) => f.code === "CASE_LIST_REGISTRATION_NOT_REGISTRATION");
+		const findings = caseListRegistrationApp(
+			produce(doc, (draft) => {
+				draft.modules[moduleUuid].caseListRegistrationForm = {
+					kind: "after-empty-search",
+					formUuid,
+				};
+			}),
+		).filter((f) => f.code === "CASE_LIST_REGISTRATION_NOT_REGISTRATION");
 		expect(findings).toHaveLength(1);
 		expect(findings[0].details).toEqual({
 			formUuid,

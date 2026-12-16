@@ -35,6 +35,7 @@ import { produce } from "immer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
+import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
 import { requiredPlanFeatures } from "@/lib/commcare/planPrivileges";
 import {
 	mutationCommitVerdict,
@@ -465,11 +466,15 @@ describe("whole-app derivations", () => {
 	it("run as often for copies of a document whatever the app's size", () => {
 		const [small, large] = SIZES.map((size) => {
 			const doc = storedApp(size);
+			// A new root over the document's settled parts, handed in as if it
+			// were settled, as a value the compiler cannot rule out at run time
+			// reaches a derivation: the derivation finds the value its settled
+			// parts already have.
 			return derivationsDuring(() => {
 				for (let index = 0; index < size; index++)
-					formExpressionFacts({ ...doc }, formOf(index));
+					formExpressionFacts(mistypedAsSettled({ ...doc }), formOf(index));
 				requiredPlanFeatures(
-					{ ...doc },
+					mistypedAsSettled({ ...doc }),
 					{ lookupTables: false, places: false },
 					null,
 				);
@@ -514,7 +519,7 @@ describe("whole-app derivations", () => {
 				indexBuildsDuring(() => {
 					referencingCarrierUuids(doc, entityTargetKey(noteOf(0)));
 					referencingCarrierUuids(
-						{ ...settledNext },
+						mistypedAsSettled({ ...settledNext }),
 						entityTargetKey(noteOf(0)),
 					);
 				}),

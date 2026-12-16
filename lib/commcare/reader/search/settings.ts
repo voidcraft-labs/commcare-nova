@@ -2023,6 +2023,8 @@ export function projectedRuntimeGuards(
 		for (const one of draft.modules[mod.uuid]?.caseListConfig?.searchInputs ??
 			[])
 			if (uuids.has(one.uuid) && one.kind !== "hidden") delete one.validation;
+		// The projection is asked without the app's languages.
+		draft.localization = undefined;
 	});
 	const without = unchecked.modules[mod.uuid];
 	if (without === undefined) return guards;
@@ -2032,7 +2034,7 @@ export function projectedRuntimeGuards(
 		const ours = printed(
 			projectCaseListForHq(
 				without,
-				{ ...unchecked, localization: undefined },
+				unchecked,
 				inputs.assets,
 				inputs.lookupNaming,
 			).searchConfig,

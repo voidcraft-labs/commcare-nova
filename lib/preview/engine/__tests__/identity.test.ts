@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { withUserSequences } from "@/lib/__tests__/docHelpers";
+import { buildDoc, withUserSequences } from "@/lib/__tests__/docHelpers";
 import {
 	personaSchema,
 	type UserCollections,
@@ -50,6 +50,7 @@ const NORTH = testUuid("55555555-5555-4555-8555-555555555551");
 const CLINIC = testUuid("55555555-5555-4555-8555-555555555552");
 
 const DOC: UserCollections = withUserSequences({
+	...buildDoc({}),
 	userProperties: {
 		[REGION]: { uuid: REGION, slug: "region", label: "Region" },
 		[CADRE]: { uuid: CADRE, slug: "cadre", label: "Cadre" },

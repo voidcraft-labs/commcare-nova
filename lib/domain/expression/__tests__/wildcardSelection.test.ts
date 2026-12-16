@@ -77,7 +77,7 @@ function selection(
 			},
 		];
 	});
-	return { ...doc };
+	return doc;
 }
 
 function expectNonText(doc: BlueprintDoc) {

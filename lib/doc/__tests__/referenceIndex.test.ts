@@ -48,6 +48,7 @@ import type { Mutation } from "@/lib/doc/types";
 import {
 	automationSchema,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseOperation,
 	calculatedColumn,
 	canonicalProseTemplate,
@@ -1581,7 +1582,7 @@ describe("incremental maintenance", () => {
 	});
 
 	/** The member form's own case change in `doc`. */
-	function memberOwn(doc: BlueprintDoc) {
+	function memberOwn(doc: BlueprintDocShape) {
 		const own = doc.forms[chosen.memberForm].caseOperations?.find(
 			(op) => op.action === "own",
 		);
@@ -1590,7 +1591,7 @@ describe("incremental maintenance", () => {
 	}
 
 	/** The case change `uuid` of `formUuid` in `doc`. */
-	function operationOf(doc: BlueprintDoc, formUuid: Uuid, uuid: Uuid) {
+	function operationOf(doc: BlueprintDocShape, formUuid: Uuid, uuid: Uuid) {
 		const found = doc.forms[formUuid].caseOperations?.find(
 			(op) => op.uuid === uuid,
 		);
@@ -2362,7 +2363,7 @@ describe("incremental maintenance", () => {
 	const memberVisitUuid = (name: string) => testUuid(name.toLowerCase());
 
 	/** Add a member visit named `name` to `menu` of the writable `doc`. */
-	function addMemberVisit(doc: BlueprintDoc, menu: Uuid, name: string) {
+	function addMemberVisit(doc: BlueprintDocShape, menu: Uuid, name: string) {
 		const id = name.toLowerCase();
 		const uuid = memberVisitUuid(name);
 		doc.forms[uuid] = {

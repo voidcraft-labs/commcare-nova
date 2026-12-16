@@ -1,6 +1,7 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
+import { produce } from "immer";
 import { z } from "zod";
 import {
 	buildCaseTypeMap,
@@ -27,10 +28,7 @@ import {
 	entryPointRequirements,
 	listIconSelectionModule,
 } from "@/lib/doc/entryPointProjection";
-import {
-	hydratePersistedBlueprint,
-	toPersistableDoc,
-} from "@/lib/doc/fieldParent";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
@@ -96,7 +94,7 @@ import type {
 	EntryPointSelection,
 	ListIconSource,
 } from "./entryPointLaunchTypes";
-import { previewMenuCaseContext } from "./menuProjection";
+import { previewMenuCaseContext, previewMenuSourceOf } from "./menuProjection";
 import { evaluateInDeviceZone } from "./xpath/coreDays";
 
 const endpointArgumentEdit = z.strictObject({
@@ -193,7 +191,7 @@ export async function updateEndpointCaseArgumentsAction(
 			!previewPlatformRules(context.device.platform).severalCaseSelection
 		)
 			return endpointDraftChanged;
-		const doc = hydratePersistedBlueprint(context.blueprint);
+		const doc = context.blueprint;
 		const endpoint = entryPointInventory(doc).find(
 			(item) => item.entryPoint.uuid === args.entryPointUuid,
 		);
@@ -332,7 +330,7 @@ export async function launchEntryPointAction(input: {
 				kind: "refused",
 				message: "The app changed. Wait for it to finish saving and try again.",
 			};
-		const doc = hydratePersistedBlueprint(context.blueprint);
+		const doc = context.blueprint;
 		const icon = args.listIcon;
 		if (icon) {
 			const column = doc.modules[icon.moduleUuid]?.caseListConfig?.columns.find(
@@ -668,7 +666,12 @@ export async function launchEntryPointAction(input: {
 					requirements.requiredSelections,
 					fixture,
 				);
-				const caseScope = { ...doc, caseTypes: [...effectiveCaseTypes(doc)] };
+				/* The records read below reads the case database through the
+				 * app's effective case-type catalog, so it is asked of the
+				 * document carrying that catalog. */
+				const caseScope = produce(doc, (draft) => {
+					draft.caseTypes = [...effectiveCaseTypes(doc)];
+				});
 				const schemas = buildCaseTypeMap(doc);
 				const session = previewSessionValues(context.identity, context.device);
 				const step = caseListStepSession(doc, fixture.searchModuleUuid, {
@@ -759,7 +762,7 @@ export async function launchEntryPointAction(input: {
 								doc,
 								fixture.searchModuleUuid,
 								previewMenuCaseContext(
-									caseScope,
+									previewMenuSourceOf(doc),
 									fixture.searchModuleUuid,
 									before,
 								).parentCase,

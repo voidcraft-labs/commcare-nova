@@ -24,6 +24,7 @@ import {
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type {
+	BlueprintDocShape,
 	FormLink,
 	FormLinkDatum,
 	FormLinkEntry,
@@ -363,14 +364,14 @@ function nestedPatientDoc(): ReturnType<typeof buildDoc> {
 	return assertAdmittedPreviewDoc(doc);
 }
 
-function linksOf(doc: ReturnType<typeof buildDoc>, formUuid: string) {
+function linksOf(doc: BlueprintDocShape, formUuid: string) {
 	const links = doc.forms[testUuid(formUuid)]?.formLinks;
 	if (links === undefined) throw new Error(`${formUuid} has no links`);
 	return links;
 }
 
 function linkNamed(
-	doc: ReturnType<typeof buildDoc>,
+	doc: BlueprintDocShape,
 	formUuid: string,
 	linkUuid: string,
 ): FormLink {
@@ -1092,24 +1093,32 @@ describe("carriedCaseFor", () => {
 			sessionDatums: submittedSession(doc, REGISTER),
 		});
 		const link = linkNamed(doc, "frm-register", "lnk-visit");
-		const datum: FormLinkDatum = {
+		const placeholder: FormLinkDatum = {
 			name: { kind: "selected-case", module: PATIENTS },
 			xpath: term(literal("")),
+		};
+		// The datum's expression is read against the document holding it.
+		const holder = withFixtureLink(input, REGISTER, {
+			...link,
+			datums: [placeholder],
+		});
+		const datum: FormLinkDatum = {
+			...placeholder,
+			xpath: parseFixtureExpression(
+				holder.doc,
+				{
+					entity: "form",
+					uuid: REGISTER,
+					slot: "form_link_datum_xpath",
+					member: { linkUuid: link.uuid, datum: placeholder.name },
+				},
+				"instance('commcaresession')/session/data/case_id_new_patient_1",
+			),
 		};
 		const candidate = withFixtureLink(input, REGISTER, {
 			...link,
 			datums: [datum],
 		});
-		datum.xpath = parseFixtureExpression(
-			candidate.doc,
-			{
-				entity: "form",
-				uuid: REGISTER,
-				slot: "form_link_datum_xpath",
-				member: { linkUuid: link.uuid, datum: datum.name },
-			},
-			"instance('commcaresession')/session/data/case_id_new_patient_1",
-		);
 		expect(evaluateLinkDatum(datum, candidate, link.uuid)).toBe(
 			minted(doc, "new-child-case:patient"),
 		);
@@ -1124,24 +1133,32 @@ describe("carriedCaseFor", () => {
 			]),
 		});
 		const link = linkNamed(doc, "frm-register", "lnk-visit");
-		const datum: FormLinkDatum = {
+		const placeholder: FormLinkDatum = {
 			name: { kind: "selected-case", module: PATIENTS },
 			xpath: term(literal("")),
+		};
+		// The datum's expression is read against the document holding it.
+		const holder = withFixtureLink(input, REGISTER, {
+			...link,
+			datums: [placeholder],
+		});
+		const datum: FormLinkDatum = {
+			...placeholder,
+			xpath: parseFixtureExpression(
+				holder.doc,
+				{
+					entity: "form",
+					uuid: REGISTER,
+					slot: "form_link_datum_xpath",
+					member: { linkUuid: link.uuid, datum: placeholder.name },
+				},
+				"concat(instance('commcaresession')/session/data/case_id_new_household_0, '-', count(instance('commcaresession')/session/data/case_id_new_household_0) + count(instance('commcaresession')/session/data/case_id_new_patient_1))",
+			),
 		};
 		const candidate = withFixtureLink(input, REGISTER, {
 			...link,
 			datums: [datum],
 		});
-		datum.xpath = parseFixtureExpression(
-			candidate.doc,
-			{
-				entity: "form",
-				uuid: REGISTER,
-				slot: "form_link_datum_xpath",
-				member: { linkUuid: link.uuid, datum: datum.name },
-			},
-			"concat(instance('commcaresession')/session/data/case_id_new_household_0, '-', count(instance('commcaresession')/session/data/case_id_new_household_0) + count(instance('commcaresession')/session/data/case_id_new_patient_1))",
-		);
 		expect(evaluateLinkDatum(datum, candidate, link.uuid)).toBe("h9-2");
 	});
 });
@@ -1306,13 +1323,9 @@ function withFixtureLink(
 	formUuid: Uuid,
 	link: FormLink,
 ): FormLinkEvaluationInput {
-	const doc = {
-		...input.doc,
-		forms: {
-			...input.doc.forms,
-			[formUuid]: { ...input.doc.forms[formUuid], formLinks: [link] },
-		},
-	};
+	const doc = editDoc(input.doc, (draft) => {
+		draft.forms[formUuid] = { ...input.doc.forms[formUuid], formLinks: [link] };
+	});
 	return { ...input, doc, formUuid };
 }
 function destination(link: FormLink): FormLinkEntry {

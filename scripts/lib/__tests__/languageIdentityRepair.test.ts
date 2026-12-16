@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { foldCanonicalAppChangeSuffixBounded } from "@/lib/db/canonicalMutationFold";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -22,11 +23,11 @@ const UNIT_ID = "tu1:fixture-unit";
 let cachedBaselineText: string | undefined;
 function baselineText(): string {
 	if (cachedBaselineText === undefined) {
-		const doc = emptyBlueprintDoc(APP_ID);
-		applyMutations(
-			doc,
-			canonicalAppGenesis(doc, "Language repair fixture").mutations,
-		);
+		const empty = emptyBlueprintDoc(APP_ID);
+		const { mutations } = canonicalAppGenesis(empty, "Language repair fixture");
+		const doc = produce(empty, (draft) => {
+			applyMutations(draft, mutations);
+		});
 		cachedBaselineText = JSON.stringify(toPersistableDoc(doc));
 	}
 	return cachedBaselineText;

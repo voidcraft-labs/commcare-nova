@@ -9,7 +9,7 @@
 
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
-import type { BlueprintDoc, Module } from "@/lib/domain";
+import type { BlueprintDocShape, Module } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import {
 	type CaseListFixture,
@@ -31,7 +31,7 @@ export const MOD_A = testUuid("11111111-1111-1111-1111-111111111111");
  * search screen has something to fill in or a filter to apply
  * (the exact owner-only arm cannot carry Search action settings).
  */
-export function makeCaseSearchDoc(): BlueprintDoc {
+export function makeCaseSearchDoc(): BlueprintDocShape {
 	const mod: Module = {
 		uuid: MOD_A,
 		id: "patient",
@@ -86,7 +86,7 @@ export function makeCaseSearchDoc(): BlueprintDoc {
 /** Actual input/document admission and canonical workspace, with a controlled
  * commit receipt. Persistence and native MCP transport belong to their suites. */
 export function makeCaseSearchFixture(
-	doc: BlueprintDoc = makeCaseSearchDoc(),
+	doc: BlueprintDocShape = makeCaseSearchDoc(),
 ): CaseListFixture {
 	return makeCaseListFixture(doc);
 }

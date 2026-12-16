@@ -19,7 +19,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDocShape } from "@/lib/domain";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import {
 	describeMediaExpectationFailures,
@@ -75,7 +75,7 @@ function seed(
 }
 
 /** Empty doc — no existing refs. */
-function emptyDoc(): BlueprintDoc {
+function emptyDoc(): BlueprintDocShape {
 	return {
 		appId: "app-1",
 		appName: "App",

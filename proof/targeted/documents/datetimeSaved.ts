@@ -38,9 +38,9 @@
  * Amani, Chiku, Baraka, the order of the moments.
  */
 
+import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
-	type BlueprintDoc,
 	type CaseOperation,
 	columnSort,
 	NEW_APP_SETTINGS,
@@ -197,19 +197,10 @@ export function datetimeSaved() {
 			},
 		],
 	};
-	const doc: BlueprintDoc = {
-		...built,
-		forms: {
-			...built.forms,
-			[check]: {
-				...built.forms[check],
-				caseOperations: [
-					...(built.forms[check].caseOperations ?? []),
-					operation,
-				],
-			},
-		},
-	};
+	const doc = produce(built, (draft) => {
+		const form = draft.forms[check];
+		form.caseOperations = [...(form.caseOperations ?? []), operation];
+	});
 	const restore = restoreXml({
 		cases: [
 			{

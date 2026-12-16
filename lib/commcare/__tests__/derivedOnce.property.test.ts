@@ -42,12 +42,16 @@
  * copy another, so freezing is the one difference between them; a draft
  * written between two questions must get the draft's answers. Each plain path
  * is the code as it stood, written out here, or the production path taken
- * over an open document, which no memo serves.
+ * over an open document, which no memo serves. An open document or a draft
+ * handed to a derivation that takes a settled one is what the compiler cannot
+ * rule out at run time (a payload nobody hydrated, a value through `any`), so
+ * it reaches the derivation through `mistypedAsSettled`.
  */
 import { type AnyNode, isTag } from "domhandler";
 import * as fc from "fast-check";
 import { current, freeze, isDraft, produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
 import { addOnsNeededBy } from "@/lib/commcare/addOns";
 import { expandDoc, expandDocSteps } from "@/lib/commcare/expander";
 import {
@@ -75,7 +79,6 @@ import {
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import {
 	hydratePersistedBlueprint,
-	rebuildFieldParent,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import {
@@ -85,7 +88,7 @@ import {
 } from "@/lib/doc/lookupReferences";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import { scan } from "@/lib/domain/__tests__/structuralScans";
-import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
 import { modulesSelectingThrough } from "@/lib/domain/entryDatumSupplies";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { SlugsTaken, uniqueSlug } from "@/lib/domain/idSlug";
@@ -99,7 +102,7 @@ import {
 	type ExpressionCarrierRef,
 	expressionSlotValues,
 } from "@/lib/domain/referenceSlots";
-import { isDeeplySettled } from "@/lib/domain/settled";
+import { isDeeplySettled, settledCopyOf } from "@/lib/domain/settled";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { LookupRevision } from "@/lib/lookup/types";
 import { advancedDocArbitrary } from "./advancedDocArbitrary";
@@ -116,8 +119,17 @@ function outcome<T>(run: () => T): { value: T } | { threw: string } {
 	}
 }
 
+/** A settled copy of `doc` that shares no part with it, so nothing is
+ *  remembered for it yet. */
+function freshCopy(doc: BlueprintDoc): BlueprintDoc {
+	return settledCopyOf(freeze(structuredClone(doc), true));
+}
+
 /** `modulesSelectingThrough` as it was: every chain walked per question. */
-function selectingThroughScan(doc: BlueprintDoc, moduleUuid: Uuid): Uuid[] {
+function selectingThroughScan(
+	doc: BlueprintDocShape,
+	moduleUuid: Uuid,
+): Uuid[] {
 	const chain = (start: Uuid): Uuid[] => {
 		const reverse: Uuid[] = [];
 		const seen = new Set<Uuid>([start]);
@@ -137,7 +149,7 @@ function selectingThroughScan(doc: BlueprintDoc, moduleUuid: Uuid): Uuid[] {
 }
 
 /** Every owner of `doc`, and one it does not hold. */
-function ownersOf(doc: BlueprintDoc): ExpressionCarrierRef[] {
+function ownersOf(doc: BlueprintDocShape): ExpressionCarrierRef[] {
 	return [
 		...Object.keys(doc.modules).map((uuid) => ({
 			entity: "module" as const,
@@ -155,18 +167,15 @@ function ownersOf(doc: BlueprintDoc): ExpressionCarrierRef[] {
 	];
 }
 
-/** Every derived answer of `doc` equals the plain path's over `oracle`. */
-function expectDerivedAgree(doc: BlueprintDoc, oracle: BlueprintDoc): void {
+/** Every answer a draft may also be asked (the lookups that read structure)
+ *  equals the plain path's over `oracle`. */
+function expectStructureAgree(
+	doc: BlueprintDocShape,
+	oracle: BlueprintDocShape,
+): void {
 	expect([...projectedModuleSet(doc)]).toEqual([
 		...new Set(projectedModulePreorder(oracle)),
 	]);
-	for (const moduleUuid of [
-		...(Object.keys(oracle.modules) as Uuid[]),
-		"not-a-menu" as Uuid,
-	])
-		expect([...modulesSelectingThrough(doc, moduleUuid)]).toEqual(
-			selectingThroughScan(oracle, moduleUuid),
-		);
 	const open = structuredClone(oracle);
 	for (const owner of ownersOf(oracle))
 		expect(expressionSlotValues(doc, owner)).toEqual(
@@ -179,6 +188,21 @@ function expectDerivedAgree(doc: BlueprintDoc, oracle: BlueprintDoc): void {
 		"not-a-menu" as Uuid,
 	])
 		expect([...groups(parent)]).toEqual(moduleSiblingUuids(oracle, parent));
+}
+
+/** Every derived answer of `doc` equals the plain path's over `oracle`. */
+function expectDerivedAgree(
+	doc: BlueprintDoc,
+	oracle: BlueprintDocShape,
+): void {
+	expectStructureAgree(doc, oracle);
+	for (const moduleUuid of [
+		...(Object.keys(oracle.modules) as Uuid[]),
+		"not-a-menu" as Uuid,
+	])
+		expect([...modulesSelectingThrough(doc, moduleUuid)]).toEqual(
+			selectingThroughScan(oracle, moduleUuid),
+		);
 	const context = formLinkProjectionContext(doc);
 	for (const formUuid of [
 		...(Object.keys(oracle.forms) as Uuid[]),
@@ -204,7 +228,7 @@ function settledThroughout(value: unknown): boolean {
 
 /** Moves the first menu under a parent selection of the last, and the first
  *  form's display condition onto another form, where the draw holds them. */
-function rewire(draft: BlueprintDoc): void {
+function rewire(draft: BlueprintDocShape): void {
 	const [first] = draft.moduleOrder;
 	const last = draft.moduleOrder[draft.moduleOrder.length - 1];
 	if (first !== undefined && last !== undefined && first !== last) {
@@ -219,13 +243,14 @@ function rewire(draft: BlueprintDoc): void {
 	else if (held !== undefined) delete held.displayCondition;
 }
 
-/** The plain extraction: each registry entry asked of a copy no extraction
- *  in progress holds, so every slot walks the document on its own. */
-function plainOccurrences(doc: BlueprintDoc) {
-	const copy = structuredClone(doc);
+/** The plain extraction over an open document: each registry entry asked of
+ *  an open copy no extraction in progress holds, so every slot walks the
+ *  document on its own. */
+function plainOccurrences(doc: BlueprintDocShape) {
+	const copy = mistypedAsSettled(structuredClone(doc));
 	return outcome(() =>
 		extractLookupReferenceOccurrences(
-			doc,
+			mistypedAsSettled(doc),
 			PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS.map((extractor) => ({
 				registrySlot: extractor.registrySlot,
 				extract: () => extractor.extract(copy),
@@ -235,7 +260,7 @@ function plainOccurrences(doc: BlueprintDoc) {
 }
 
 /** A change of the kind the expression stage makes: the catalog, a slot. */
-function change(draft: BlueprintDoc): void {
+function change(draft: BlueprintDocShape): void {
 	draft.caseTypes = [
 		...(draft.caseTypes ?? []),
 		{
@@ -271,13 +296,12 @@ describe("an answer derived once per settled part", () => {
 		async (_name, arbitrary, numRuns) => {
 			await fc.assert(
 				fc.property(arbitrary, (draw) => {
-					rebuildFieldParent(draw);
 					const open = structuredClone(draw);
-					const settled = freeze(structuredClone(draw), true);
+					const settled = freshCopy(draw);
 
 					expectDerivedAgree(settled, open);
 					expectDerivedAgree(settled, open);
-					expectDerivedAgree(open, open);
+					expectDerivedAgree(mistypedAsSettled(open), open);
 					expect(
 						outcome(() =>
 							extractLookupReferenceOccurrences(
@@ -288,14 +312,11 @@ describe("an answer derived once per settled part", () => {
 					).toEqual(plainOccurrences(open));
 
 					produce(settled, (draft) => {
-						const doc = draft as unknown as BlueprintDoc;
-						expectDerivedAgree(doc, current(draft) as BlueprintDoc);
-						rewire(doc);
-						expectDerivedAgree(doc, current(draft) as BlueprintDoc);
+						expectDerivedAgree(mistypedAsSettled(draft), current(draft));
+						rewire(draft);
+						expectDerivedAgree(mistypedAsSettled(draft), current(draft));
 					});
-					const rewired = produce(settled, (draft) => {
-						rewire(draft as unknown as BlueprintDoc);
-					});
+					const rewired = produce(settled, rewire);
 					expectDerivedAgree(rewired, structuredClone(rewired));
 					expect(
 						outcome(() =>
@@ -317,12 +338,13 @@ describe("an answer derived once per settled part", () => {
 		async (_name, arbitrary, numRuns) => {
 			await fc.assert(
 				fc.property(arbitrary, (draw) => {
-					rebuildFieldParent(draw);
-					const open = structuredClone(draw);
-					const settled = freeze(structuredClone(draw), true);
+					const open = mistypedAsSettled(structuredClone(draw));
+					const settled = freshCopy(draw);
 					/* A reader's candidate of an open document: its root frozen
 					 * around parts a write can still reach. */
-					const rootOnly = Object.freeze(structuredClone(draw));
+					const rootOnly = mistypedAsSettled(
+						Object.freeze(structuredClone(draw)),
+					);
 					const assets = manifestFor(draw);
 					const emitted = outcome(() => expandDoc(open, { assets }));
 					expect(outcome(() => expandDoc(settled, { assets }))).toEqual(
@@ -367,23 +389,18 @@ describe("an answer derived once per settled part", () => {
 		async (_name, arbitrary, numRuns) => {
 			await fc.assert(
 				fc.property(arbitrary, (draw) => {
-					const open = hydratePersistedBlueprint(toPersistableDoc(draw));
-					const settled = freeze(
-						hydratePersistedBlueprint(toPersistableDoc(draw)),
-						true,
-					);
+					/* Two hydrations of the draw, which share no part: the change
+					 * makes equal documents of each and leaves each as it was. */
+					const other = hydratePersistedBlueprint(toPersistableDoc(draw));
+					const settled = hydratePersistedBlueprint(toPersistableDoc(draw));
 					const before = structuredClone(settled);
-					/* The open document takes the copy and the hydration, as every
-					 * document did before; the settled one shares what the change
-					 * leaves alone. */
-					const copied = cloned(open, change);
+					const copied = cloned(other, change);
 					const shared = cloned(settled, change);
 					expect(shared).toEqual(copied);
 					expect(Object.isFrozen(shared)).toBe(true);
 					expect(settled).toEqual(before);
-					const unchanged = cloned(settled, () => {});
-					expect(unchanged).not.toBe(settled);
-					expect(unchanged).toEqual(cloned(open, () => {}));
+					// A change that writes nothing gives the document itself.
+					expect(cloned(settled, () => {})).toBe(settled);
 				}),
 				{ numRuns, seed: 20261116 },
 			);
@@ -396,7 +413,6 @@ describe("an answer derived once per settled part", () => {
 		async (_name, arbitrary, numRuns) => {
 			await fc.assert(
 				fc.property(arbitrary, (draw) => {
-					rebuildFieldParent(draw);
 					const expanded = outcome(() =>
 						expandDoc(draw, { assets: manifestFor(draw) }),
 					);
@@ -524,7 +540,6 @@ describe("answers held by a reading", () => {
 		async (_name, arbitrary, numRuns) => {
 			await fc.assert(
 				fc.property(arbitrary, (draw) => {
-					rebuildFieldParent(draw);
 					const settled = freeze(structuredClone(draw), true);
 					const open = structuredClone(draw);
 					/* Frozen at the root around parts still open, as a reader's
@@ -532,10 +547,7 @@ describe("answers held by a reading", () => {
 					const mixed = Object.freeze({ ...settled, forms: open.forms });
 					/* A frozen holder beside the document's parts keeps a `Map`,
 					 * which freezing leaves writable. */
-					const holdsMap = Object.freeze({
-						...settled,
-						heldMap: new Map(),
-					}) as unknown as BlueprintDoc;
+					const holdsMap = Object.freeze({ ...settled, heldMap: new Map() });
 					for (const doc of [settled, open, mixed, holdsMap, settled, mixed])
 						expect(isDeeplySettled(doc)).toBe(settledThroughout(doc));
 					expect(isDeeplySettled(mixed.modules)).toBe(true);
@@ -569,7 +581,6 @@ describe("the gate's verdict and its candidate's export readiness from one run",
 		async (_name, arbitrary, numRuns) => {
 			await fc.assert(
 				fc.property(arbitrary, (draw) => {
-					rebuildFieldParent(draw);
 					const empty = emptyBlueprintDoc(draw.appId);
 					const batch = outcome(() => diffDocsToMutations(empty, draw));
 					if (!("value" in batch)) return;
@@ -642,7 +653,6 @@ describe("a request's parses and emissions, held", () => {
 		async (_name, arbitrary, numRuns) => {
 			await fc.assert(
 				fc.property(arbitrary, (draw) => {
-					rebuildFieldParent(draw);
 					const app = outcome(() => expandDoc(draw));
 					if (!("value" in app)) return;
 					const texts = Object.values(app.value._attachments).filter(
@@ -674,16 +684,15 @@ describe("a request's parses and emissions, held", () => {
 		async (_name, arbitrary, numRuns) => {
 			await fc.assert(
 				fc.property(arbitrary, (draw) => {
-					rebuildFieldParent(draw);
 					const fresh = outcome(() => expandDoc(draw));
 					if (!("value" in fresh)) return;
 					const held = new HeldExpansions();
 					const facts = { overrides: [{ uuid: "a" }], naming: [] };
-					const settled = freeze(structuredClone(draw), true);
+					const settled = freshCopy(draw);
 					const first = heldExpansion(held, settled, facts);
 					expect(first).toEqual(fresh.value);
 					/* Another settled copy, equal throughout, under equal facts: held. */
-					const again = freeze(structuredClone(draw), true);
+					const again = freshCopy(draw);
 					expect(heldExpansion(held, again, structuredClone(facts))).toBe(
 						first,
 					);
@@ -691,15 +700,14 @@ describe("a request's parses and emissions, held", () => {
 					expect(
 						heldExpansion(held, again, { ...facts, naming: [{ id: "t" }] }),
 					).not.toBe(first);
-					const renamed = freeze(
-						{ ...structuredClone(draw), appName: `${draw.appName} again` },
-						true,
-					);
+					const renamed = produce(freshCopy(draw), (draft) => {
+						draft.appName = `${draw.appName} again`;
+					});
 					const renamedEmission = heldExpansion(held, renamed, facts);
 					expect(renamedEmission).not.toBe(first);
 					expect(renamedEmission).toEqual(expandDoc(renamed));
 					/* An open document's emission is never held. */
-					const open = structuredClone(draw);
+					const open = mistypedAsSettled(structuredClone(draw));
 					const openHeld = new HeldExpansions();
 					const openFirst = heldExpansion(openHeld, open, facts);
 					expect(heldExpansion(openHeld, open, facts)).not.toBe(openFirst);

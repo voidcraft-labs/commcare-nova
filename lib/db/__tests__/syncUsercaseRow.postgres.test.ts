@@ -9,6 +9,7 @@ import {
 	withProjectContext,
 } from "@/lib/case-store";
 import { createExplicitBlankApp } from "@/lib/db/appGenesis";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { Mutation } from "@/lib/doc/types";
 import { USERCASE_CASE_TYPE } from "@/lib/domain";
 import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
@@ -234,7 +235,7 @@ it("ensure-only creates a missing worker with its login fallback and exposes it 
 	const query = {
 		appId,
 		caseType: USERCASE_CASE_TYPE,
-		caseTypeSchemas: buildCaseTypeMap(doc),
+		caseTypeSchemas: buildCaseTypeMap(hydratePersistedBlueprint(doc)),
 	};
 	expect(
 		(

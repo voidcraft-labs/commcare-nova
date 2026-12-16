@@ -93,8 +93,8 @@
 
 import { buildCaseTypeMap, withSchemaContext } from "@/lib/case-store";
 import {
+	type BlueprintDoc,
 	CASE_CLAIM_CASE_TYPE,
-	type PersistableDoc,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
 import { log } from "@/lib/logger";
@@ -102,8 +102,10 @@ import { isTransientDbError, withTransientRetry } from "./schemaSyncRetry";
 
 /**
  * Arguments for `materializeCaseStoreSchemas`. The blueprint is
- * the run's final persisted snapshot; it carries the canonical
- * `caseTypes` list the helper iterates. The route passes the same
+ * the run's final persisted snapshot, settled where it was read
+ * (`hydratePersistedBlueprint`), since the case types it derives are
+ * whole-app answers; it carries the canonical `caseTypes` list the
+ * helper iterates. The route passes the same
  * snapshot into the subsequent `data-done` SSE emit so the
  * client's reconciliation matches what Postgres just landed.
  *
@@ -117,7 +119,7 @@ import { isTransientDbError, withTransientRetry } from "./schemaSyncRetry";
  */
 export interface MaterializeCaseStoreSchemasArgs {
 	readonly appId: string;
-	readonly blueprint: PersistableDoc;
+	readonly blueprint: BlueprintDoc;
 	readonly syncedSeq?: number;
 }
 

@@ -1,6 +1,7 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: Native constraint markers must remain literal test data.
 
 import AdmZip from "adm-zip";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import {
 	buildDoc,
@@ -9,6 +10,7 @@ import {
 	parseFixtureExpression,
 } from "@/lib/__tests__/docHelpers";
 import {
+	type BlueprintDocShape,
 	makeTranslationUnitId,
 	type ProseTemplate,
 	proseText,
@@ -87,7 +89,7 @@ function routes(
 /** The fixture with `edit` applied to its document. */
 function edited(
 	fixture: ReturnType<typeof constraintMessageFixture>,
-	edit: (doc: ReturnType<typeof constraintMessageFixture>["doc"]) => void,
+	edit: (doc: BlueprintDocShape) => void,
 ): ReturnType<typeof constraintMessageFixture> {
 	return { ...fixture, doc: editDoc(fixture.doc, edit) };
 }
@@ -314,11 +316,12 @@ describe("constraint message emission", () => {
 			expect(expression).toContain("/data/checked");
 			expect(expression).not.toContain(CONSTRAINT_VALUE);
 		}
-		const missingReference = structuredClone(fixture.doc);
-		delete missingReference.fields[CONSTRAINT_VALUE];
-		missingReference.fieldOrder[fixture.formUuid] = missingReference.fieldOrder[
-			fixture.formUuid
-		].filter((uuid) => uuid !== CONSTRAINT_VALUE);
+		const missingReference = produce(fixture.doc, (draft) => {
+			delete draft.fields[CONSTRAINT_VALUE];
+			draft.fieldOrder[fixture.formUuid] = draft.fieldOrder[
+				fixture.formUuid
+			].filter((uuid) => uuid !== CONSTRAINT_VALUE);
+		});
 		expect(() =>
 			buildXForm(missingReference, fixture.formUuid, {
 				xmlns: "urn:constraint",

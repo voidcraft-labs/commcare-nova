@@ -228,7 +228,7 @@ describe("a search's population", () => {
 				}),
 			);
 			const { read } = await serverRecordsRead(
-				runningWorld({ ...doc, caseTypes: [PATIENT, VISIT] }),
+				runningWorld(doc),
 				{ moduleUuid: doc.moduleOrder[0], answers: [] },
 				(reason) => new Error(reason),
 			);
@@ -280,7 +280,7 @@ describe("a search's population", () => {
 		if (!identity) throw new Error("The app has no worker.");
 		const world: ServerSearchWorld = {
 			projectId: PROJECT,
-			doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+			doc: doc,
 			appId: APP_ID,
 			language: "eng",
 			identity,
@@ -339,7 +339,7 @@ describe("a search's population", () => {
 				}),
 			);
 			const { read } = await serverRecordsRead(
-				runningWorld({ ...doc, caseTypes: [PATIENT] }),
+				runningWorld(doc),
 				{
 					moduleUuid: doc.moduleOrder[0],
 					formEntry: { chosenCaseIds: {}, sessionData: {} },
@@ -387,7 +387,7 @@ describe("a search's population", () => {
 			doc.modules[visits].heldKind = "advanced";
 			doc.modules[visits].parentCaseModuleUuid = people;
 		});
-		const world = runningWorld({ ...doc, caseTypes: [PATIENT, VISIT] });
+		const world = runningWorld(doc);
 		const request = {
 			moduleUuid: visits,
 			listPurpose: "form-selection" as const,
@@ -425,7 +425,7 @@ describe("a search's population", () => {
 				},
 			};
 		});
-		const world = runningWorld({ ...doc, caseTypes: [PATIENT] });
+		const world = runningWorld(doc);
 		expect(
 			await recordIds(world, {
 				moduleUuid,
@@ -455,7 +455,7 @@ describe("a search's population", () => {
 				},
 			};
 		});
-		const world = runningWorld({ ...doc, caseTypes: [PATIENT] });
+		const world = runningWorld(doc);
 		expect(
 			await recordIds(world, { moduleUuid, listPurpose: "advanced-list-item" }),
 		).toEqual([MINE, THEIRS]);
@@ -487,7 +487,7 @@ describe("a search's population", () => {
 			};
 		});
 		const world = {
-			...runningWorld({ ...doc, caseTypes: [PATIENT] }),
+			...runningWorld(doc),
 			selections: {
 				[source]: {
 					caseType: "patient",

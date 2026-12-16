@@ -100,9 +100,8 @@ function inspection(): BlueprintDoc {
 		],
 	});
 	const form = built.forms[FORM];
-	return {
-		...built,
-		forms: {
+	return produce(built, (draft) => {
+		draft.forms = {
 			...built.forms,
 			[FORM]: {
 				...form,
@@ -127,8 +126,8 @@ function inspection(): BlueprintDoc {
 					},
 				],
 			},
-		},
-	};
+		};
+	});
 }
 
 type Modules = {

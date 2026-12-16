@@ -39,6 +39,7 @@ import { applyMutations } from "@/lib/doc/mutations";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { Module } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
 
 type Parent = Uuid | null;
@@ -260,7 +261,7 @@ function placementOf(
 		return {
 			kind: "addModule",
 			module: {
-				...(rest as BlueprintDoc["modules"][string]),
+				...(rest as Module),
 				uuid,
 				...(typeof parent === "string" ? { parentModuleUuid: parent } : {}),
 			},

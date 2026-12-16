@@ -6,7 +6,6 @@ import {
 import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	recordFromEntries,
 	type SearchInputDef,
@@ -108,20 +107,19 @@ export async function openSavedSearchRanges(
 		.filter(isRangeWithDefault)
 		.filter(needsRangeOpening);
 	if (fields.length === 0) return [];
-	const savedDoc = hydratePersistedBlueprint(saved);
 	const lookup = await loadExpressionLookupData(
 		context.scope,
 		fields.map((field) => field.default),
 	);
 	const session = {
 		...previewSessionValues(context.identity, context.device),
-		userPropertySlugs: recordFromEntries(userPropertySlugsByUuid(savedDoc)),
+		userPropertySlugs: recordFromEntries(userPropertySlugsByUuid(saved)),
 	};
 	const zone = resolveViewerTimeZone(args.viewerTimeZone);
 	const values = resolveSearchInputDefaults(
 		fields,
 		session,
-		{ doc: savedDoc, moduleUuid: mod.uuid, lookup },
+		{ doc: saved, moduleUuid: mod.uuid, lookup },
 		zone,
 	);
 	const opening = randomBytes(16).toString("hex");

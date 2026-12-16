@@ -22,7 +22,9 @@ import {
 	workerFromPersona,
 } from "@/lib/db/syncUsercaseRow";
 import { previewRestoreSettingsFor } from "@/lib/deployment/previewSpace";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
+	type BlueprintDoc,
 	ownRecordValue,
 	type PersistableDoc,
 	personasOf,
@@ -128,7 +130,7 @@ export type AuthorizedPreviewContext =
 			device: PreviewDevice;
 			store: CaseStore;
 			scope: PreviewLookupScope;
-			blueprint?: PersistableDoc;
+			blueprint?: BlueprintDoc;
 			baseSeq?: number;
 			/**
 			 * What this worker's device would hold — pass it to every RUNNING
@@ -206,7 +208,12 @@ export async function resolveAuthorizedPreviewContext(args: {
 			args.required,
 		));
 	assertAndroidPreviewProject(session, access.projectId);
-	const blueprint = snapshot?.app.blueprint;
+	/* The committed blueprint is hydrated here, where the action first holds
+	 * it, so every read of this context derives from one settled document. */
+	const blueprint =
+		snapshot === undefined
+			? undefined
+			: hydratePersistedBlueprint(snapshot.app.blueprint);
 	if (needsBlueprint && blueprint === undefined) {
 		throw new Error("The app changed while Preview was loading it.");
 	}

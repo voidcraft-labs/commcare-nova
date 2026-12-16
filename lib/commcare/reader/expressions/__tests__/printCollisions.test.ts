@@ -1748,9 +1748,8 @@ describe("choice-literal, case-type-literal, field-spelling, selection-per-value
 	const formUuid = built.formOrder[built.moduleOrder[0] as Uuid]?.[0] as Uuid;
 	// The own close kept in a Save to Case block of its own, which the case
 	// operation emitter prints with every question bound to its path.
-	const app: BlueprintDoc = {
-		...built,
-		forms: {
+	const app: BlueprintDoc = produce(built, (draft) => {
+		draft.forms = {
 			...built.forms,
 			[formUuid]: {
 				...(built.forms[formUuid] as BlueprintDoc["forms"][Uuid]),
@@ -1759,8 +1758,8 @@ describe("choice-literal, case-type-literal, field-spelling, selection-per-value
 					path: ["nova_operations", "nova_condition_close", "nova_close"],
 				},
 			},
-		},
-	};
+		};
+	});
 	const uuidOf = (id: string) => fieldNamed(app, id);
 	const optionOf = (id: string, value: string): Uuid => {
 		const field = app.fields[uuidOf(id)] as {
@@ -2493,13 +2492,12 @@ describe("csql-parenthesized-join and selection-per-value: a Search field's cond
 
 describe("a worker field read by name beside a worker property of its slug", () => {
 	const ROLE = testUuid("collision-worker-role");
-	const app: BlueprintDoc = {
-		...doc(),
-		userProperties: {
+	const app = produce(doc(), (draft) => {
+		draft.userProperties = {
 			[ROLE]: { uuid: ROLE, slug: "role", label: "Role" },
-		},
-		userPropertyOrder: [ROLE],
-	} as BlueprintDoc;
+		};
+		draft.userPropertyOrder = [ROLE];
+	});
 	const moduleUuid = app.moduleOrder[0] as Uuid;
 	const slots: readonly SlotContextRef[] = [
 		{

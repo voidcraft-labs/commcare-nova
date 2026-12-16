@@ -278,7 +278,9 @@ describe("a targeted document", () => {
 			targetedDocument({
 				id,
 				rows: [],
-				doc: { ...doc, caseTypes: [] },
+				doc: editDoc(doc, (draft) => {
+					draft.caseTypes = [];
+				}),
 				expected,
 			}),
 		).toThrow(/differ from the document written, first at \/caseTypes/);
@@ -384,7 +386,9 @@ describe("a targeted document", () => {
 
 	it("admits exact edit commands only when their replay makes the written document", () => {
 		const doc = survey();
-		const edit = { ...doc, appName: "Renamed" };
+		const edit = editDoc(doc, (draft) => {
+			draft.appName = "Renamed";
+		});
 		const editMutations = Object.freeze([
 			{ kind: "setAppName" as const, name: "Renamed" },
 		]);
@@ -501,7 +505,9 @@ describe("a query repeat's held placement", () => {
 			placement: "model-iteration",
 		});
 		// An edit that keeps the hold and renames the app is an editor's edit.
-		const renamed = { ...doc, appName: "Held again" };
+		const renamed = editDoc(doc, (draft) => {
+			draft.appName = "Held again";
+		});
 		expect(
 			targetedDocument({
 				id,

@@ -13,7 +13,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import { runValidation } from "../../../validator/runner";
-import { codesOf, moduleNamed, readMenusOf } from "./menuReading";
+import { codesOf, moduleNamed, readDoc, readMenusOf } from "./menuReading";
 
 const SURVEYS = testUuid("read-listed-surveys");
 const NOTES = testUuid("read-listed-surveys-notes");
@@ -69,7 +69,7 @@ describe("a listing menu's deep links to single forms, read from CommCare HQ", (
 	it("are held where the menu listed has a case type though its forms are all surveys, and pass the gate", async () => {
 		const reading = await readMenusOf(surveysListed("site"));
 		expect(codesOf(reading)).toEqual([]);
-		const doc = reading.doc as BlueprintDoc;
+		const doc = readDoc(reading);
 		expect(moduleNamed(doc, "Surveys").caseType).toBe("site");
 		expect(
 			moduleNamed(doc, "Clinic").formsFromMenu?.entryPoints?.map(

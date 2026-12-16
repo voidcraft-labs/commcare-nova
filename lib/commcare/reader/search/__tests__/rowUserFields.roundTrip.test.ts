@@ -8,6 +8,7 @@
  * `region` stays the name-backed `session-user` leaf and the read document holds no worker
  * property, a different document with no finding.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -83,13 +84,12 @@ function regionSearch(): BlueprintDoc {
 			},
 		],
 	});
-	return {
-		...built,
-		userProperties: {
+	return produce(built, (draft) => {
+		draft.userProperties = {
 			[REGION]: { uuid: REGION, slug: "region", label: "region" },
-		},
-		userPropertyOrder: [REGION],
-	};
+		};
+		draft.userPropertyOrder = [REGION];
+	});
 }
 
 describe("a worker property only a search filter row reads", () => {

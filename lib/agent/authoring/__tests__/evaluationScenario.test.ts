@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { makeCanonicalGenesisDoc } from "@/lib/agent/__tests__/fixtures";
-import { proseText, reachableCaseTypes } from "@/lib/domain";
+import { type CaseType, proseText, reachableCaseTypes } from "@/lib/domain";
 import { caseDatabaseToFormPreloads } from "@/lib/preview/engine/caseDataBindingClient";
 import {
 	type EvaluationScenario,
@@ -10,8 +11,7 @@ import { caseDatabaseXPathInstance } from "@/lib/preview/engine/xpathInstances";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
 
 it("makes linked test records available to real XPath and preloads, refusing unrepresentable rows", () => {
-	const doc = structuredClone(makeCanonicalGenesisDoc());
-	doc.caseTypes = [
+	const caseTypes: CaseType[] = [
 		{
 			name: "household",
 			properties: [{ name: "district", label: proseText("District") }],
@@ -24,6 +24,9 @@ it("makes linked test records available to real XPath and preloads, refusing unr
 			],
 		},
 	];
+	const doc = editDoc(makeCanonicalGenesisDoc(), (draft) => {
+		draft.caseTypes = caseTypes;
+	});
 	const records: EvaluationScenario["records"] = [
 		{ id: "home", caseType: "household", properties: { district: "North" } },
 		{
@@ -40,7 +43,7 @@ it("makes linked test records available to real XPath and preloads, refusing unr
 		},
 	];
 	const snapshot = evaluationScenarioCases(doc, "worker", { records });
-	const instance = caseDatabaseXPathInstance(snapshot, doc.caseTypes);
+	const instance = caseDatabaseXPathInstance(snapshot, caseTypes);
 	expect(
 		evaluate(
 			"sum(instance('casedb')/casedb/case[index/parent = 'home']/score)",
@@ -56,7 +59,7 @@ it("makes linked test records available to real XPath and preloads, refusing unr
 	const preloads = caseDatabaseToFormPreloads(
 		snapshot,
 		"first",
-		reachableCaseTypes("visit", doc.caseTypes),
+		reachableCaseTypes("visit", caseTypes),
 	);
 	expect(preloads?.get("visit")?.get("score")).toBe("4");
 	expect(preloads?.get("household")?.get("district")).toBe("North");

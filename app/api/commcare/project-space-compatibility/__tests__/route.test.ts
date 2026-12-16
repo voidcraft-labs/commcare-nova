@@ -8,7 +8,10 @@ import { resolveAppAccess } from "@/lib/db/appAccess";
 import { getHqCredentials } from "@/lib/db/settings";
 import { projectSpaceConfirmations } from "@/lib/deployment/service";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { blueprintDocSchema } from "@/lib/domain";
 import { projectSpaceCompatibilityForTarget } from "@/lib/publish/projectSpaceCompatibility";
@@ -158,7 +161,9 @@ describe("POST /api/commcare/project-space-compatibility", () => {
 			creds: { username: "agent", apiKey: "secret", server: "india" },
 			domain: { name: "clinic-space", displayName: "Clinic Space" },
 		} as never);
-		const plan = projectSpaceCompatibilityProbePlan(caseSearchDoc() as never);
+		const plan = projectSpaceCompatibilityProbePlan(
+			hydratePersistedBlueprint(caseSearchDoc()),
+		);
 		const capability = plan.capabilities[0]?.capability;
 		const advisory = plan.advisories[0]?.advisory;
 		if (!capability || !advisory) {

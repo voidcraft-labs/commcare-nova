@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	effectiveAppLocalization,
@@ -59,5 +60,7 @@ export function intermediateInstallationDoc(
 		}
 		localization.translations[tag] = entries;
 	}
-	return { ...desired, localization };
+	return produce(desired, (draft) => {
+		draft.localization = localization;
+	});
 }

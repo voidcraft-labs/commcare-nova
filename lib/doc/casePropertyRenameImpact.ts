@@ -1,4 +1,4 @@
-import type { Draft } from "immer";
+import { freeze } from "immer";
 import {
 	applyCasePropertyRenamePlan,
 	type CasePropertyRenamePlanEntry,
@@ -7,13 +7,14 @@ import {
 	planCasePropertyRenames,
 	rewriteCasePropertyCarriers,
 } from "@/lib/doc/casePropertyRenames";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseOperationWrite,
 	caseWriteValueField,
 	type Uuid,
 } from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 
 export type CasePropertyRenameImpactGroupKey =
 	| "field-writers"
@@ -163,22 +164,30 @@ function changedCarriers(
 	return changed;
 }
 
-function clonePersistableDoc(doc: BlueprintDoc): BlueprintDoc {
-	return structuredClone(toPersistableDoc(doc)) as BlueprintDoc;
+/** `doc` with `rewrite` applied to a working copy of it, settled. */
+function rewritten(
+	doc: BlueprintDoc,
+	rewrite: (next: BlueprintDocShape) => void,
+): BlueprintDoc {
+	const next = structuredClone(doc);
+	rewrite(next);
+	// Frozen whole first, so the settled document is this copy, not another.
+	return settledCopyOf(freeze(next, true));
 }
 
 function changedForEntry(
 	doc: BlueprintDoc,
 	entry: CasePropertyRenamePlanEntry,
 ): readonly ChangedCarrier[] {
-	const next = clonePersistableDoc(doc);
-	rewriteCasePropertyCarriers(
-		next,
-		(caseType, property) =>
-			caseType === entry.caseType && property === entry.from
-				? entry.to
-				: undefined,
-		doc,
+	const next = rewritten(doc, (working) =>
+		rewriteCasePropertyCarriers(
+			working,
+			(caseType, property) =>
+				caseType === entry.caseType && property === entry.from
+					? entry.to
+					: undefined,
+			doc,
+		),
 	);
 	return changedCarriers(doc, next);
 }
@@ -206,8 +215,9 @@ export function casePropertyRenameImpact(
 	});
 	if (!planned.ok) throw new CasePropertyRenamePlanError(planned.issue);
 
-	const next = clonePersistableDoc(doc);
-	applyCasePropertyRenamePlan(next as Draft<BlueprintDoc>, planned.plan, doc);
+	const next = rewritten(doc, (working) =>
+		applyCasePropertyRenamePlan(working, planned.plan, doc),
+	);
 	const changed = changedCarriers(doc, next);
 	const groupOccurrences = new Map<CasePropertyRenameImpactGroupKey, number>();
 	const groupCarriers = new Map<

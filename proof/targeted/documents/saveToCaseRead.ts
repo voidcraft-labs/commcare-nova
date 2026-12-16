@@ -23,13 +23,9 @@
  * "low" and takes one that says "high".
  */
 
+import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import {
-	type BlueprintDoc,
-	type CaseOperation,
-	plainColumn,
-	proseText,
-} from "@/lib/domain";
+import { type CaseOperation, plainColumn, proseText } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
 import { restoreXml } from "../restore";
@@ -126,19 +122,10 @@ export function saveToCaseRead() {
 		target: { kind: "session" },
 		writes: [{ property: "risk_level", value: term(formField(level)) }],
 	};
-	const doc: BlueprintDoc = {
-		...built,
-		forms: {
-			...built.forms,
-			[assess]: {
-				...built.forms[assess],
-				caseOperations: [
-					...(built.forms[assess].caseOperations ?? []),
-					operation,
-				],
-			},
-		},
-	};
+	const doc = produce(built, (draft) => {
+		const form = draft.forms[assess];
+		form.caseOperations = [...(form.caseOperations ?? []), operation];
+	});
 	const restore = restoreXml({
 		cases: [
 			{

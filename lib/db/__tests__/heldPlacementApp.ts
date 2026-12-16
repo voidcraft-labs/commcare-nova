@@ -15,6 +15,7 @@ import { placementCandidates } from "@/lib/commcare/placement";
 import type { Mutation, PlacementHoldEntry } from "@/lib/doc/types";
 import type {
 	BlueprintDoc,
+	BlueprintDocShape,
 	CaseOperation,
 	CasePlacement,
 	Uuid,
@@ -35,6 +36,11 @@ export interface HeldPlacementApp {
 	readonly kidSaveToCase: CasePlacement;
 }
 
+/** The app as `configure` is handed it: its document can still be written. */
+export type WritableHeldPlacementApp = Omit<HeldPlacementApp, "doc"> & {
+	readonly doc: BlueprintDocShape;
+};
+
 function candidates(doc: BlueprintDoc, formUuid: Uuid, operationUuid: Uuid) {
 	return placementCandidates(doc, formUuid, {
 		kind: "operation",
@@ -46,7 +52,7 @@ function candidates(doc: BlueprintDoc, formUuid: Uuid, operationUuid: Uuid) {
  *  is handed the document while it can still be written; the app returned
  *  holds it frozen. */
 export function heldPlacementApp(
-	configure: (app: HeldPlacementApp) => void = () => {},
+	configure: (app: WritableHeldPlacementApp) => void = () => {},
 ): HeldPlacementApp {
 	const doc = buildDoc({
 		appName: "Held placements",
@@ -133,7 +139,7 @@ export function heldPlacementApp(
 
 /** Writes `placement` onto the operation's held slot of `app.doc`. */
 export function holdOperation(
-	app: HeldPlacementApp,
+	app: WritableHeldPlacementApp,
 	operationUuid: Uuid,
 	placement: CasePlacement,
 ): void {

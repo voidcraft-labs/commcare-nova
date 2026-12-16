@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	advancedFixture,
 	HOUSEHOLDS,
@@ -84,7 +85,9 @@ function choicesFixture() {
 		caseSelections: selections,
 		computedDatums,
 	};
-	const app = { ...doc, forms: { ...doc.forms, [formUuid]: form } };
+	const app = editDoc(doc, (draft) => {
+		draft.forms[formUuid] = form;
+	});
 	const cases: CaseDatabaseSnapshot = {
 		rows: ["h-1", "h-2", "h-3", "h-4", "v-1"].map((id) => ({
 			case_id: id,
@@ -232,16 +235,12 @@ describe("a menu's own choice that opens its single match automatically", () => 
 			formType: "followup",
 			operations: () => [],
 		});
-		const app = {
-			...doc,
-			modules: {
-				...doc.modules,
-				[HOUSEHOLDS]: {
-					...doc.modules[HOUSEHOLDS],
-					...(on && { autoSelectSingle: true as const }),
-				},
-			},
-		};
+		const app = editDoc(doc, (draft) => {
+			draft.modules[HOUSEHOLDS] = {
+				...doc.modules[HOUSEHOLDS],
+				...(on && { autoSelectSingle: true as const }),
+			};
+		});
 		const [own] = formCaseSelections(app, formUuid);
 		const cases: CaseDatabaseSnapshot = {
 			rows: [

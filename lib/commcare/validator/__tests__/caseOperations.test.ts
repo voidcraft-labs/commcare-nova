@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -122,10 +123,8 @@ function validateCandidate(
 	doc: BlueprintDoc,
 	context: LookupValidationContext = LOOKUP_CONTEXT_UNAVAILABLE,
 ) {
-	// Tests assemble candidates imperatively; production documents have a new root per revision.
-	const candidate = { ...doc };
-	const errors = runValidation(candidate, context);
-	if (errors.length === 0) expectAdmittedDoc(candidate, context);
+	const errors = runValidation(doc, context);
+	if (errors.length === 0) expectAdmittedDoc(doc, context);
 	return errors;
 }
 
@@ -663,7 +662,7 @@ function mapFieldToCaseType(
 	const renamed = editDoc(built.doc, (doc) => {
 		doc.fields[fieldUuid].id = id;
 	});
-	const plan = planFieldCaseWrite({ ...renamed }, fieldUuid, {
+	const plan = planFieldCaseWrite(renamed, fieldUuid, {
 		caseType,
 		property,
 	});
@@ -2218,7 +2217,7 @@ describe("case-operation target and dependency safety", () => {
 			};
 			expect(validateCandidate(built.doc)).toEqual([]);
 			expect(
-				effectiveCaseTypes({ ...built.doc })
+				effectiveCaseTypes(built.doc)
 					.find((type) => type.name === "patient")
 					?.properties.find((property) => property.name === "stage")?.data_type,
 			).toBe("single_select");
@@ -2621,8 +2620,7 @@ describe("a write to a name CommCare keeps for a case's own information", () => 
 		readonly after: BlueprintDoc;
 	} {
 		const built = withOperations(fixture(), [operation]);
-		// A fresh object: the placement plans are memoized per document.
-		const holds = placementsToHold({ ...built.doc });
+		const holds = placementsToHold(built.doc);
 		const after = editDoc(built.doc, (draft) => {
 			applyMutations(draft, [
 				{ kind: "holdPlacements", holds: structuredClone([...holds]) },
@@ -2717,27 +2715,21 @@ describe("a write to a name CommCare keeps for a case's own information", () => 
 	it("plans the own case's held write as Save to Case and judges it by its mark alone", () => {
 		const built = fixture();
 		const [own] = ownArms(built.doc.forms[built.formUuid]);
-		const withOwn = (reservedName: boolean): BlueprintDoc => ({
-			...built.doc,
-			forms: {
-				...built.doc.forms,
-				[built.formUuid]: {
-					...built.doc.forms[built.formUuid],
-					caseOperations: [
-						{
-							...own,
-							writes: [
-								{
-									property: "status",
-									...(reservedName && { reservedName: true as const }),
-									value: term(formField(TEXT)),
-								},
-							],
-						} as CaseOperation,
-					],
-				},
-			},
-		});
+		const withOwn = (reservedName: boolean): BlueprintDoc =>
+			produce(built.doc, (draft) => {
+				draft.forms[built.formUuid].caseOperations = [
+					{
+						...own,
+						writes: [
+							{
+								property: "status",
+								...(reservedName && { reservedName: true as const }),
+								value: term(formField(TEXT)),
+							},
+						],
+					} as CaseOperation,
+				];
+			});
 		const held = withOwn(true);
 		expect(
 			held.forms[built.formUuid].caseOperations?.[0]?.placement,

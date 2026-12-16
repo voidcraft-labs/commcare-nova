@@ -9,6 +9,7 @@
 import { produce } from "immer";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseListConfig,
 	makeTranslationUnitId,
 	SEARCH_INPUT_TYPE_PROPERTY_TYPES,
@@ -1660,7 +1661,7 @@ function takeBackWriterTypedDeclarations(
 	const early = EARLY_DECLARATIONS.get(ctx) ?? [];
 	if (early.length === 0) return doc;
 	const removing = (
-		draft: BlueprintDoc,
+		draft: BlueprintDocShape,
 		keep: (one: (typeof early)[number]) => boolean,
 	) => {
 		for (const one of early) {
@@ -1671,12 +1672,10 @@ function takeBackWriterTypedDeclarations(
 			if (declared?.data_type === one.dataType) delete declared.data_type;
 		}
 	};
-	const without = withCandidate(doc, (draft) =>
-		removing(draft as BlueprintDoc, () => false),
-	);
+	const without = withCandidate(doc, (draft) => removing(draft, () => false));
 	return withCandidate(doc, (draft) =>
 		removing(
-			draft as BlueprintDoc,
+			draft,
 			(one) =>
 				propertyTypes(without, one.caseType).find(
 					(property) => property.name === one.property,

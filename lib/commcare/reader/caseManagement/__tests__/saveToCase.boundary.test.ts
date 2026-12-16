@@ -7,6 +7,7 @@
  */
 import { Element } from "domhandler";
 import { appendChild, removeElement } from "domutils";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
@@ -695,7 +696,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				if (result.kind !== "read")
 					throw new Error(JSON.stringify(result.findings));
 				expect(result.defects).toEqual([]);
-				const saved = structuredClone(result.draft.doc);
+				const saved = result.draft.doc;
 				const note = Object.values(saved.fields).find(
 					(field) => field.id === "note",
 				);
@@ -709,8 +710,15 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				expect(change.guardTypeExpressions).toBeUndefined();
 				return { saved, change, note };
 			};
-			const { saved, change, note } = await read(doc, "promote");
-			change.retypeCondition = when(note.uuid, change.uuid, "transfer");
+			const promoted = await read(doc, "promote");
+			const { change, note } = promoted;
+			const saved = produce(promoted.saved, (draft) => {
+				const op = Object.values(draft.forms)[0].caseOperations?.find(
+					(one) => one.uuid === change.uuid,
+				);
+				if (op !== undefined)
+					op.retypeCondition = when(note.uuid, change.uuid, "transfer");
+			});
 			const xml = Object.values(expandDoc(saved)._attachments).find(
 				(item): item is string =>
 					typeof item === "string" && item.includes("SaveToCase"),

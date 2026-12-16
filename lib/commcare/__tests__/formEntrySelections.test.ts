@@ -1,5 +1,7 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { literal, term } from "@/lib/domain/expression/builders";
 import type { FormCaseSelection } from "@/lib/domain/formEntryCases";
@@ -60,7 +62,9 @@ describe("the supplies a worker opens a form with", () => {
 				caseSelections: [{ ...choice, tag: "contact" }],
 			},
 		]) {
-			const current = { ...doc, forms: { ...doc.forms, [formUuid]: form } };
+			const current = produce(doc, (draft) => {
+				draft.forms[formUuid] = form;
+			});
 			const ctx = formLinkProjectionContext(current, {
 				entryMetadataOnly: true,
 			});
@@ -107,27 +111,11 @@ describe("the supplies a worker opens a form with", () => {
 				caseType: "member",
 				source: { kind: "index", selection: later.uuid, identifier: "member" },
 			};
-			const current = {
-				...doc,
-				modules: {
-					...doc.modules,
-					[HOUSEHOLDS]: {
-						...doc.modules[HOUSEHOLDS],
-						heldKind: "advanced" as const,
-					},
-				},
-				forms: {
-					...doc.forms,
-					[HOUSEHOLD_VISIT]: {
-						...doc.forms[HOUSEHOLD_VISIT],
-						caseSelections: [parent],
-					},
-					[formUuid]: {
-						...doc.forms[formUuid],
-						caseSelections: [later, reaches],
-					},
-				},
-			};
+			const current = produce(doc, (draft) => {
+				draft.modules[HOUSEHOLDS].heldKind = "advanced";
+				draft.forms[HOUSEHOLD_VISIT].caseSelections = [parent];
+				draft.forms[formUuid].caseSelections = [later, reaches];
+			});
 			for (const options of [{ entryMetadataOnly: true }, {}]) {
 				const ctx = formLinkProjectionContext(current, options);
 				const datums = entrySessionDatums(current, ctx, moduleUuid, formUuid);
@@ -182,7 +170,9 @@ describe("the supplies a worker opens a form with", () => {
 			caseSelections: [first, second, reached],
 			computedDatums: [computed],
 		};
-		const saved = { ...doc, forms: { ...doc.forms, [formUuid]: current } };
+		const saved = produce(doc, (draft) => {
+			draft.forms[formUuid] = current;
+		});
 		const ctx = formLinkProjectionContext(saved);
 		expect(validateFormEntryCases(saved, current)).toEqual([]);
 		const plan = planFormCaseWire(saved, formUuid);
@@ -229,24 +219,21 @@ describe("the supplies a worker opens a form with", () => {
 		});
 		const implicit = formCaseSelections(doc, formUuid);
 		expect(implicit).toHaveLength(1);
-		expect(formCaseSelections({ ...doc }, formUuid)).toEqual(implicit);
-		const saved = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: {
-					...doc.forms[formUuid],
-					caseSelections: [],
-					computedDatums: [
-						{
-							key: "at_entry",
-							uuid: testUuid("constant"),
-							value: term(literal("ready")),
-						},
-					],
+		// A new root over the same parts, which no remembered answer for the
+		// document serves, gives the same identities.
+		expect(formCaseSelections(mistypedAsSettled({ ...doc }), formUuid)).toEqual(
+			implicit,
+		);
+		const saved = produce(doc, (draft) => {
+			draft.forms[formUuid].caseSelections = [];
+			draft.forms[formUuid].computedDatums = [
+				{
+					key: "at_entry",
+					uuid: testUuid("constant"),
+					value: term(literal("ready")),
 				},
-			},
-		};
+			];
+		});
 		expect(formCaseSelections(saved, formUuid)).toEqual([]);
 	});
 	it("reads a calculated entry value and retains its expression", async () => {
@@ -320,13 +307,10 @@ describe("the supplies a worker opens a form with", () => {
 				under: { selection: household.uuid, identifier: "parent" },
 			},
 		};
-		const withRows = (caseSelections: FormCaseSelection[]) => ({
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: { ...doc.forms[formUuid], caseSelections },
-			},
-		});
+		const withRows = (caseSelections: FormCaseSelection[]) =>
+			produce(doc, (draft) => {
+				draft.forms[formUuid].caseSelections = caseSelections;
+			});
 		const past = withRows([household, worker, member]);
 		expect(validateFormEntryCases(past, past.forms[formUuid])).toEqual([
 			"In “Under test”, “Member” is narrowed by a record chosen before the one right above it. You can place “Household” right before it, or narrow it by the record right above it.",

@@ -46,7 +46,7 @@ import {
 	sharingCloses,
 	stateCondition,
 } from "./basicCaseSlots";
-import type { BlueprintDoc, PersistableDoc } from "./blueprint";
+import type { BlueprintDoc } from "./blueprint";
 import { hasSeveralCaseMapLocations } from "./caseMap";
 import {
 	orderSelectionIndex as chainLoadOfTarget,
@@ -93,7 +93,6 @@ import {
 	usesFormEntryActions,
 } from "./forms";
 import { uniqueSlug } from "./idSlug";
-import { asWalkableDoc } from "./mediaRefs";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
 import type { AdvancedIneligibility, CasePlacement } from "./placements";
 import { documentValue, isDeeplySettled } from "./settled";
@@ -669,7 +668,7 @@ export function isUnplacedSessionGuard(op: CaseOperation): boolean {
  * checking the chain's index names. Every trigger requires Advanced on a
  * valid menu, so the decision can precede that check. */
 export function unplacedSessionGuardBlocks(
-	doc: BlueprintDoc | PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 	placements?: ReadonlyMap<
@@ -699,10 +698,7 @@ export function unplacedSessionGuardBlocks(
 			if (planned.placement.kind === "save-to-case") blocks.add(op.uuid);
 			continue;
 		}
-		facts ??= caseSlotFacts(
-			"fieldParent" in doc ? doc : asWalkableDoc(doc),
-			formUuid,
-		);
+		facts ??= caseSlotFacts(doc, formUuid);
 		// A registration creates the case. An update of several selected
 		// cases uses one shared row without a separate text guard.
 		if (op.action === "own" && (facts.registration || facts.severalCases))

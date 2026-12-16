@@ -2,6 +2,7 @@ import AdmZip from "adm-zip";
 import { type Element, isTag } from "domhandler";
 import { findAll, textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
+import { produce } from "immer";
 import { SaxesParser } from "saxes";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -246,48 +247,49 @@ it("joins case-backed Connect calculations and HQ dependency paths to the select
 		(fixture) => fixture.name === "deliver-default",
 	);
 	if (!scenario) throw new Error("Missing deliver fixture");
-	const doc = structuredClone(scenario.doc);
-	const moduleUuid = doc.moduleOrder[0];
-	const formUuid = doc.formOrder[moduleUuid][0];
-	doc.caseTypes = [
-		{
-			name: "visit",
-			properties: [
-				{ name: "beneficiary_id", label: proseText("Beneficiary") },
-				{ name: "case_name", label: proseText("Name") },
-			],
-		},
-	];
-	doc.modules[moduleUuid].caseType = "visit";
-	doc.modules[moduleUuid].caseListConfig = caseListConfig([
-		{ field: "case_name", header: "Name" },
-	]);
-	doc.forms[formUuid].type = "followup";
-	// A follow-up holds its own case, first.
-	doc.forms[formUuid].caseOperations = [
-		{ uuid: testUuid("connect-own-visit"), id: "visit", action: "own" },
-	];
-	const delivery = Object.values(doc.fields).find(
-		(field) =>
-			field.kind === "connect_activity" && field.activity.kind === "delivery",
-	);
-	if (delivery?.kind !== "connect_activity")
-		throw new Error("Missing delivery activity.");
-	delivery.id = "vendor_visit";
-	delivery.activity = {
-		kind: "delivery",
-		name: "Visit",
-		entityId: term({
-			kind: "form-case",
-			caseType: "visit",
-			property: "beneficiary_id",
-		}),
-		entityName: term({
-			kind: "form-case",
-			caseType: "visit",
-			property: "case_name",
-		}),
-	};
+	const moduleUuid = scenario.doc.moduleOrder[0];
+	const formUuid = scenario.doc.formOrder[moduleUuid][0];
+	const doc = produce(scenario.doc, (draft) => {
+		draft.caseTypes = [
+			{
+				name: "visit",
+				properties: [
+					{ name: "beneficiary_id", label: proseText("Beneficiary") },
+					{ name: "case_name", label: proseText("Name") },
+				],
+			},
+		];
+		draft.modules[moduleUuid].caseType = "visit";
+		draft.modules[moduleUuid].caseListConfig = caseListConfig([
+			{ field: "case_name", header: "Name" },
+		]);
+		draft.forms[formUuid].type = "followup";
+		// A follow-up holds its own case, first.
+		draft.forms[formUuid].caseOperations = [
+			{ uuid: testUuid("connect-own-visit"), id: "visit", action: "own" },
+		];
+		const delivery = Object.values(draft.fields).find(
+			(field) =>
+				field.kind === "connect_activity" && field.activity.kind === "delivery",
+		);
+		if (delivery?.kind !== "connect_activity")
+			throw new Error("Missing delivery activity.");
+		delivery.id = "vendor_visit";
+		delivery.activity = {
+			kind: "delivery",
+			name: "Visit",
+			entityId: term({
+				kind: "form-case",
+				caseType: "visit",
+				property: "beneficiary_id",
+			}),
+			entityName: term({
+				kind: "form-case",
+				caseType: "visit",
+				property: "case_name",
+			}),
+		};
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	const hq = expandDoc(doc);

@@ -8,6 +8,7 @@
  * reserved-name finding, never the grammar one, and never held.
  */
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -1310,19 +1311,18 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 				chosen.optionsSource.kind !== "query"
 			)
 				throw new Error("The repeat supplies the question's choices.");
-			const changed = {
-				...imported,
-				fields: {
-					...imported.fields,
-					[chosen.uuid]: {
-						...chosen,
-						optionsSource: {
-							...chosen.optionsSource,
-							rows: { kind: "term", term: { kind: "field", uuid: code.uuid } },
-						},
-					},
-				},
-			} satisfies BlueprintDoc;
+			const changed = produce(imported, (draft) => {
+				const target = draft.fields[chosen.uuid];
+				if (
+					target?.kind !== "single_select" ||
+					target.optionsSource.kind !== "query"
+				)
+					throw new Error("The question takes its choices from the repeat.");
+				target.optionsSource.rows = {
+					kind: "term",
+					term: { kind: "field", uuid: code.uuid },
+				};
+			});
 			expect(runValidation(changed, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
 				expect.objectContaining({
 					code: "QUERY_CHOICE_BINDING_INVALID",

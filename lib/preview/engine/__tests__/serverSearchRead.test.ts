@@ -76,7 +76,7 @@ it("uses the Web Apps worker's day for both a hidden Search answer and the Resul
 			.slice(0, 10);
 		const { search, read } = await serverRecordsRead(
 			{
-				doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+				doc: doc,
 				language: "eng",
 				appId: doc.appId,
 				projectId: "project",

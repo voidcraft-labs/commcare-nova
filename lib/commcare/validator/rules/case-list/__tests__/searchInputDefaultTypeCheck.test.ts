@@ -1,6 +1,11 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { advancedSearchInputDef, simpleSearchInputDef } from "@/lib/domain";
+import {
+	advancedSearchInputDef,
+	type BlueprintDoc,
+	simpleSearchInputDef,
+} from "@/lib/domain";
 import {
 	concat,
 	dateCoerce,
@@ -17,6 +22,13 @@ import {
 	findings,
 	withSearchInputs,
 } from "./caseListRuleFixture";
+
+/** `doc` declared to run in Web Apps alone. */
+function inWebApps(doc: BlueprintDoc): BlueprintDoc {
+	return produce(doc, (draft) => {
+		draft.appSettings.runsOnlyOn = "web-apps";
+	});
+}
 
 describe("search starting-value admission", () => {
 	it.each(["simple", "advanced"] as const)(
@@ -77,14 +89,7 @@ describe("search starting-value admission", () => {
 		);
 		const doc = withSearchInputs(admittedCaseListDoc(), [input]);
 		// A single-date Search field runs in Web Apps alone.
-		const result = findings(
-			type === "date"
-				? {
-						...doc,
-						appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
-					}
-				: doc,
-		);
+		const result = findings(type === "date" ? inWebApps(doc) : doc);
 		expect(result.map((error) => error.code)).toEqual(
 			valid ? [] : ["CASE_LIST_SEARCH_INPUT_DEFAULT_TYPE_ERROR"],
 		);
@@ -98,10 +103,7 @@ describe("search starting-value admission", () => {
 		);
 		const doc = withSearchInputs(admittedCaseListDoc(), inputs);
 		// A single-date Search field runs in Web Apps alone.
-		const result = findings({
-			...doc,
-			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
-		});
+		const result = findings(inWebApps(doc));
 		expect(
 			result.map((error) => ({
 				code: error.code,

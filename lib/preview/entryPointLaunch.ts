@@ -43,6 +43,7 @@ import type {
 import {
 	previewContributorGatingModules,
 	previewMenuCaseContext,
+	previewMenuSourceOf,
 	previewScreenPath,
 } from "./menuProjection";
 import type { PreviewPlatformRules } from "./platform";
@@ -227,7 +228,7 @@ export function prepareEntryPointLaunch(args: {
 		)
 			continue;
 		const { parentCase } = previewMenuCaseContext(
-			{ ...args.doc, caseTypes: args.doc.caseTypes ?? [] },
+			previewMenuSourceOf(args.doc),
 			requirement.moduleUuid,
 			menuSelections,
 		);
@@ -334,7 +335,7 @@ export function prepareEntryPointLaunch(args: {
 		if (item.target.kind === "form") {
 			const { formUuid } = item.target;
 			const selection = previewMenuCaseContext(
-				{ ...args.doc, caseTypes: args.doc.caseTypes ?? [] },
+				previewMenuSourceOf(args.doc),
 				item.target.moduleUuid,
 				menuSelections,
 			).selectedCase;
@@ -440,7 +441,7 @@ export function prepareEntryPointLaunch(args: {
 									? [ownEntryChoice]
 									: []
 								: (previewMenuCaseContext(
-										{ ...args.doc, caseTypes: args.doc.caseTypes ?? [] },
+										previewMenuSourceOf(args.doc),
 										target.moduleUuid,
 										menuSelections,
 									).selectedCase?.cases ?? []),

@@ -18,6 +18,7 @@ import {
 import { retireCaseTypeSchemasInTransaction } from "../lib/case-store/postgres/schemaRetirement";
 import { buildCaseTypeMap } from "../lib/case-store/store";
 import { getAppDb, withAppTx } from "../lib/db/pg";
+import { hydratePersistedBlueprint } from "../lib/doc/fieldParent";
 import { safePersistedSequence } from "../lib/utils/persistedSequence";
 import { findCaseTypeSchemaRetirementFindings } from "./lib/caseTypeSchemaRetirement";
 import {
@@ -98,7 +99,7 @@ async function main() {
 						return findCaseTypeSchemaRetirementFindings(
 							tx as unknown as Transaction<Database>,
 							app.id,
-							blueprint,
+							hydratePersistedBlueprint(blueprint),
 						);
 					});
 				for (const candidate of findings) {
@@ -119,8 +120,9 @@ async function main() {
 					.forUpdate()
 					.executeTakeFirst();
 				if (locked === undefined) return undefined;
-				const blueprint = await loadPersistedBlueprintInTransaction(tx, app.id);
-				if (blueprint === null) return undefined;
+				const persisted = await loadPersistedBlueprintInTransaction(tx, app.id);
+				if (persisted === null) return undefined;
+				const blueprint = hydratePersistedBlueprint(persisted);
 				const caseTx = tx as unknown as Transaction<Database>;
 				const findings = await findCaseTypeSchemaRetirementFindings(
 					caseTx,
@@ -171,7 +173,7 @@ async function main() {
 					return findCaseTypeSchemaRetirementFindings(
 						tx as unknown as Transaction<Database>,
 						app.id,
-						blueprint,
+						hydratePersistedBlueprint(blueprint),
 					);
 				});
 				verificationFindingCount += findings.length;

@@ -42,7 +42,7 @@ import { moduleParent } from "@/lib/domain/moduleHierarchy";
 import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
-import { previewMenuCaseContext } from "../menuProjection";
+import { previewMenuCaseContext, previewMenuSourceOf } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import {
 	caseListActionReturns,
@@ -359,7 +359,7 @@ function registeredMenuCase(
 				)
 			: undefined;
 	const kept = previewMenuCaseContext(
-		{ ...doc, caseTypes: doc.caseTypes ?? [] },
+		previewMenuSourceOf(doc),
 		audience.module,
 		home ?? held,
 	).selectedCase;

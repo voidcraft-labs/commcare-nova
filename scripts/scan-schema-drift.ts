@@ -27,6 +27,7 @@ import {
 	type Database,
 } from "../lib/case-store/postgres/connection";
 import { getAppDb } from "../lib/db/pg";
+import { hydratePersistedBlueprint } from "../lib/doc/fieldParent";
 import { loadPersistedBlueprintReadOnly } from "./lib/loadPersistedBlueprint";
 import { runMain } from "./lib/main";
 import { targetProdDb } from "./lib/prodDb";
@@ -156,7 +157,7 @@ async function main() {
 				return computeSchemaDrift(
 					tx as unknown as Transaction<Database>,
 					app.id,
-					blueprint,
+					hydratePersistedBlueprint(blueprint),
 				);
 			})
 			.catch((err: unknown) => {

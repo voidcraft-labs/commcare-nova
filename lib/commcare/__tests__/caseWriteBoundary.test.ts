@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { expect, it } from "vitest";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { makeToolWorkspaceHarness } from "@/lib/agent/__tests__/fixtures";
@@ -14,6 +15,7 @@ import {
 	blueprintDocSchema,
 	type Field,
 	fieldCaseWriteViews,
+	type PersistableDoc,
 	proseText,
 	type Uuid,
 } from "@/lib/domain";
@@ -154,15 +156,15 @@ function rootAnswers(
 }
 
 /**
- * `next` with every operation uuid it holds beyond `before`'s replaced, in
- * order, by `reference`'s: a planner mints a new operation's uuid, so two
- * plans of one edit differ in that uuid alone.
+ * `next`, as stored, with every operation uuid it holds beyond `before`'s
+ * replaced, in order, by `reference`'s: a planner mints a new operation's
+ * uuid, so two plans of one edit differ in that uuid alone.
  */
 function withMintedOperationUuidsOf(
 	next: BlueprintDoc,
 	reference: BlueprintDoc,
 	before: BlueprintDoc,
-): BlueprintDoc {
+): PersistableDoc {
 	const known = new Set(
 		Object.values(before.forms).flatMap((form) =>
 			(form.caseOperations ?? []).map((operation) => operation.uuid),
@@ -181,7 +183,8 @@ function withMintedOperationUuidsOf(
 		const replacement = to[index];
 		if (replacement !== undefined) text = text.replaceAll(uuid, replacement);
 	});
-	return JSON.parse(text) as BlueprintDoc;
+	const stored: PersistableDoc = JSON.parse(text);
+	return stored;
 }
 
 // This is the shared tool body's admission boundary, used by SA and MCP. It
@@ -714,8 +717,9 @@ it("fails closed on a question id no XML element can carry", () => {
 	);
 	expect(verdict.ok).toBe(true);
 	valid(verdict.nextDoc);
-	const corrupted = structuredClone(verdict.nextDoc);
-	corrupted.fields[built.field.uuid].id = "bad id";
+	const corrupted = produce(verdict.nextDoc, (draft) => {
+		draft.fields[built.field.uuid].id = "bad id";
+	});
 	expect(
 		runValidation(corrupted, LOOKUP_CONTEXT_UNAVAILABLE).map(
 			(finding) => finding.code,

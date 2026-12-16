@@ -23,7 +23,12 @@ import {
 	type PredicateEditContext,
 	predicateCardSchemas,
 } from "@/components/builder/shared/editorSchemas";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import { type Expression, slotContext } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
@@ -162,11 +167,12 @@ describe("the Search button's placeholders read nothing its list must load", () 
 		expressionContext: context,
 	};
 	const admitted = (seed: Expression) => {
-		const next = structuredClone(doc);
-		next.modules[moduleUuid] = {
-			...next.modules[moduleUuid],
-			caseSearchConfig: { searchButtonDisplayCondition: seed },
-		};
+		const next = editDoc(doc, (draft) => {
+			draft.modules[moduleUuid] = {
+				...draft.modules[moduleUuid],
+				caseSearchConfig: { searchButtonDisplayCondition: seed },
+			};
+		});
 		assertAdmittedDoc(next);
 	};
 	const truth = (seed: Expression) =>

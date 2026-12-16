@@ -8,7 +8,7 @@
  */
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { caseListConfig } from "@/lib/__tests__/docHelpers";
+import { caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	ROUTE,
 	SOURCE,
@@ -52,16 +52,18 @@ function apply(doc: BlueprintDoc, mutations: readonly Mutation[]) {
 /** A menu whose child orders its list `sorts` ways, each with worker wording
  *  saved in English and French, ready to be listed. */
 function childWithWording(sorts: number) {
-	const before: BlueprintDoc = {
-		...apply(twoMenus(), [{ kind: "removeModule", uuid: ROUTE }]),
-		localization: {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "fra"],
-			wireCodes: { eng: "en", fra: "fr" },
-			translations: { fra: {} },
+	const before = editDoc(
+		apply(twoMenus(), [{ kind: "removeModule", uuid: ROUTE }]),
+		(draft) => {
+			draft.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "fra"],
+				wireCodes: { eng: "en", fra: "fr" },
+				translations: { fra: {} },
+			};
 		},
-	};
+	);
 	const scaffold = caseListModuleMutations(before, {
 		caseType: "patient",
 		name: "Neighborhood",

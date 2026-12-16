@@ -527,32 +527,21 @@ describe("planCaseSelectionTransition", () => {
 		const base = linkedDoc({
 			secondTarget: true,
 		});
-		const sourceForm = base.forms[SOURCE_FORM_UUID];
-		const targetForm = base.forms[TARGET_FORM_UUID];
-		const doc: BlueprintDoc = {
-			...base,
-			forms: {
-				...base.forms,
-				[SOURCE_FORM_UUID]: {
-					...sourceForm,
-					formLinks: (sourceForm.formLinks ?? []).slice(0, 1),
+		const doc = editDoc(base, (draft) => {
+			const sourceForm = draft.forms[SOURCE_FORM_UUID];
+			sourceForm.formLinks = (sourceForm.formLinks ?? []).slice(0, 1);
+			draft.forms[TARGET_FORM_UUID].formLinks = [
+				{
+					uuid: OTHER_LINK_UUID,
+					condition: matchAll(),
+					target: {
+						type: "form",
+						moduleUuid: OTHER_TARGET_MODULE_UUID,
+						formUuid: OTHER_TARGET_FORM_UUID,
+					},
 				},
-				[TARGET_FORM_UUID]: {
-					...targetForm,
-					formLinks: [
-						{
-							uuid: OTHER_LINK_UUID,
-							condition: matchAll(),
-							target: {
-								type: "form",
-								moduleUuid: OTHER_TARGET_MODULE_UUID,
-								formUuid: OTHER_TARGET_FORM_UUID,
-							},
-						},
-					],
-				},
-			},
-		};
+			];
+		});
 
 		const plan = planCaseSelectionTransition(doc, {
 			sourceModuleUuid: MODULE_UUID,
@@ -578,29 +567,20 @@ describe("planCaseSelectionTransition", () => {
 			sourceSelection: { kind: "multiple", maximum: 20 },
 			targetSelection: { kind: "multiple", maximum: 20 },
 		});
-		const sourceForm = base.forms[SOURCE_FORM_UUID];
-		const targetForm = base.forms[TARGET_FORM_UUID];
-		const doc: BlueprintDoc = {
-			...base,
-			forms: {
-				...base.forms,
-				[SOURCE_FORM_UUID]: { ...sourceForm, formLinks: undefined },
-				[TARGET_FORM_UUID]: {
-					...targetForm,
-					formLinks: [
-						{
-							uuid: OTHER_LINK_UUID,
-							condition: matchAll(),
-							target: {
-								type: "form",
-								moduleUuid: MODULE_UUID,
-								formUuid: SOURCE_FORM_UUID,
-							},
-						},
-					],
+		const doc = editDoc(base, (draft) => {
+			draft.forms[SOURCE_FORM_UUID].formLinks = undefined;
+			draft.forms[TARGET_FORM_UUID].formLinks = [
+				{
+					uuid: OTHER_LINK_UUID,
+					condition: matchAll(),
+					target: {
+						type: "form",
+						moduleUuid: MODULE_UUID,
+						formUuid: SOURCE_FORM_UUID,
+					},
 				},
-			},
-		};
+			];
+		});
 		const plan = planCaseSelectionTransition(doc, {
 			sourceModuleUuid: MODULE_UUID,
 			selection: { kind: "multiple", maximum: 5 },

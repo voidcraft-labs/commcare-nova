@@ -26,6 +26,7 @@
 // every consumer import the fixture without dragging the
 // contract harness into their test file.
 
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc, CaseType } from "@/lib/domain";
 
 // ---------------------------------------------------------------
@@ -46,7 +47,7 @@ export function buildSimpleBlueprint(
 	caseTypes: CaseType[],
 	appId: string,
 ): BlueprintDoc {
-	return {
+	return hydratePersistedBlueprint({
 		appId,
 		appName: `${appId}-test-app`,
 		connectRoles: [],
@@ -58,6 +59,5 @@ export function buildSimpleBlueprint(
 		moduleOrder: [],
 		formOrder: {},
 		fieldOrder: {},
-		fieldParent: {},
-	};
+	});
 }

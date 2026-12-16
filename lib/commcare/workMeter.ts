@@ -6,8 +6,9 @@
  *
  * The reader's method has few doors, and each charges by the size of what it
  * handles: a grammar read charges its text's characters (`parse`,
- * `reader/syntaxRead.ts`), a candidate document the objects it makes and
- * freezes (`propose`, `reader/candidate.ts::withCandidate`), a print the text
+ * `reader/syntaxRead.ts`), a candidate document one unit plus the objects
+ * its patch made (`propose`, `reader/candidate.ts::withCandidate`,
+ * `madeObjects`), a print the text
  * the XPath and XML serializers write (`print`, `xpath/wire/serialize.ts`,
  * `serializeXml.ts`) and the documents an emission plan reads, a comparison
  * the nodes it compares (`compare`, `reader/jsonCursor.ts::sameJson`,

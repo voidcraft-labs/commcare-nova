@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { Expression } from "@/lib/domain/expression/types";
@@ -118,17 +119,16 @@ function followupReading(
 			},
 		],
 	});
-	const doc = {
-		...original,
-		userProperties: {
+	const doc = produce(original, (draft) => {
+		draft.userProperties = {
 			[workerProperty]: {
 				uuid: workerProperty,
 				slug: "region",
 				label: "Region",
 			},
-		},
-		userPropertyOrder: [workerProperty],
-	};
+		};
+		draft.userPropertyOrder = [workerProperty];
+	});
 	return { doc, formUuid: doc.formOrder[doc.moduleOrder[0]][0] };
 }
 
@@ -241,17 +241,16 @@ it("derives HQ load metadata from typed case and worker-record reads only", () =
 			},
 		],
 	});
-	const doc = {
-		...original,
-		userProperties: {
+	const doc = produce(original, (draft) => {
+		draft.userProperties = {
 			[workerProperty]: {
 				uuid: workerProperty,
 				slug: "renamed_region",
 				label: "Region",
 			},
-		},
-		userPropertyOrder: [workerProperty],
-	};
+		};
+		draft.userPropertyOrder = [workerProperty];
+	});
 	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
 	expect(buildCaseReferencesLoad(doc, formUuid, "patient")).toEqual({
 		"/data/page/code": [

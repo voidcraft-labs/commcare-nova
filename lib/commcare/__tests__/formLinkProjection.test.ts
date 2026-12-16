@@ -41,6 +41,7 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	tileCell,
 	type Uuid,
@@ -928,7 +929,7 @@ describe("totality predicates", () => {
 });
 
 /** Take the name of the case `formUuid` creates off its own case. */
-function unname(doc: BlueprintDoc, formUuid: Uuid): void {
+function unname(doc: BlueprintDocShape, formUuid: Uuid): void {
 	const own = doc.forms[formUuid]?.caseOperations?.find(
 		(operation) => operation.action === "own",
 	);

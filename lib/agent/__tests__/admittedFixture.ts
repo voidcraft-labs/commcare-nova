@@ -10,13 +10,23 @@ import {
 	type LookupValidationContext,
 } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { type BlueprintDoc, blueprintDocSchema } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type BlueprintDocShape,
+	blueprintDocSchema,
+} from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 
-/** Assert reachability before a test describes a persisted application's behavior. */
+/**
+ * Assert reachability before a test describes a persisted application's
+ * behavior. The document a test assembled is born here: what comes back is
+ * the settled document (the one it was handed, when that is already settled).
+ */
 export function expectAdmittedDoc(
-	doc: BlueprintDoc,
+	shape: BlueprintDocShape,
 	lookupContext: LookupValidationContext = LOOKUP_CONTEXT_UNAVAILABLE,
 ): BlueprintDoc {
+	const doc = settledCopyOf(shape);
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const verdict = evaluatePreparedMutationCandidate(
 		prepareMutationCandidate(doc, admitMutationBatch([])),

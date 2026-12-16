@@ -7,10 +7,11 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import { eq, formField, literal } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { addFormMutations, updateFormMutations } from "../blueprintHelpers";
 
 const MODULE_UUID = testUuid("update-form-module");
@@ -21,7 +22,7 @@ const OWN_UUID = testUuid("update-form-own");
 const LESSON = testUuid("update-form-lesson");
 
 function docWithEveryHelperClearableSlot(): BlueprintDoc {
-	const doc: BlueprintDoc = {
+	const shape: BlueprintDocShape = {
 		appId: "update-form-wire",
 		appName: "Update form wire",
 		connectRoles: ["learn"],
@@ -79,6 +80,7 @@ function docWithEveryHelperClearableSlot(): BlueprintDoc {
 		fieldOrder: { [FORM_UUID]: [FIELD_UUID, LESSON] },
 		fieldParent: { [FIELD_UUID]: FORM_UUID, [LESSON]: FORM_UUID },
 	};
+	const doc = settledCopyOf(shape);
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	return doc;

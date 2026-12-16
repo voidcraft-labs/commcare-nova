@@ -1,8 +1,8 @@
-import { current, type Draft } from "immer";
+import type { Draft } from "immer";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { spliceAfter } from "@/lib/doc/mutations/sequence";
 import { rebaseSourceLanguage } from "@/lib/doc/sourceLanguage";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type { BlueprintDocShape, Mutation } from "@/lib/doc/types";
 import {
 	type AppLocalization,
 	type CaseType,
@@ -22,6 +22,7 @@ import {
 	translationSourceFingerprintsEqual,
 } from "@/lib/domain/localization";
 import { recordFromEntries } from "@/lib/domain/records";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	fieldTranslationUnit,
 	reviewedTranslationValueMode,
@@ -43,7 +44,7 @@ import { findContainingForm } from "./helpers";
  * concurrently-retired type).
  */
 export function applyAppMutation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mut: Extract<
 		Mutation,
 		{
@@ -309,7 +310,12 @@ export function applyAppMutation(
 			if (
 				effectiveAppLocalization(draft.localization).sourceLanguage === mut.from
 			)
-				rebaseSourceLanguage(draft, current(draft), mut.to, "saved-document");
+				rebaseSourceLanguage(
+					draft,
+					settledCopyOf(draft),
+					mut.to,
+					"saved-document",
+				);
 			return;
 		}
 		case "setProjectLanguageDirection": {
@@ -523,7 +529,7 @@ export function applyAppMutation(
  * spelling if the batch leaves the app exactly English-only.
  */
 function materializeLocalization(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 ): Draft<AppLocalization> {
 	if (draft.localization === undefined) {
 		const englishOnly = effectiveAppLocalization(undefined);
@@ -534,7 +540,7 @@ function materializeLocalization(
 
 /** Resolve a case-type record by name on the draft catalog. */
 function findCaseType(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	name: string,
 ): Draft<CaseType> | undefined {
 	return draft.caseTypes?.find((ct) => ct.name === name);

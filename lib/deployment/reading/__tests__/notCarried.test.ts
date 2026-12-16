@@ -16,6 +16,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	hydrated,
 	publishedCorpus,
@@ -77,10 +78,8 @@ function documents(): { readonly id: string; readonly doc: BlueprintDoc }[] {
 /** A survey whose home screen title has its own wording in the source language, fingerprinted
  *  against itself rather than against the app's name it overrides. */
 function sourceWordingDocument(): BlueprintDoc {
-	const doc = surveyListDocument();
-	return {
-		...doc,
-		localization: {
+	return editDoc(surveyListDocument(), (draft) => {
+		draft.localization = {
 			sourceLanguage: "eng",
 			defaultLanguage: "eng",
 			languageOrder: ["eng"],
@@ -95,8 +94,8 @@ function sourceWordingDocument(): BlueprintDoc {
 					translatedFrom: "eng",
 				},
 			},
-		} as BlueprintDoc["localization"],
-	};
+		} as BlueprintDoc["localization"];
+	});
 }
 
 describe("the content no export holds", () => {
@@ -139,17 +138,17 @@ describe("the content no export holds", () => {
 			blueprintDocSchema.shape,
 		) as (keyof BlueprintDoc)[];
 		for (const key of KEYS_WITH_NO_EXTERNAL_KEY) expect(keys).toContain(key);
+		const notCarried: ReadonlySet<string> = KEYS_WITH_NO_EXTERNAL_KEY;
 		for (const key of keys) {
-			const planted = {
-				...doc,
-				[key]: { planted: true },
-			} as unknown as BlueprintDoc;
+			// A value of no kind the document holds, written where it is not typed.
+			const planted = editDoc(doc, (draft) => {
+				Reflect.set(draft, key, { planted: true });
+			});
 			const differences = readBackDifferences(doc, {
 				doc: planted,
 				choices: null,
 			});
-			if (KEYS_WITH_NO_EXTERNAL_KEY.has(key))
-				expect(differences, key).toEqual([]);
+			if (notCarried.has(key)) expect(differences, key).toEqual([]);
 			else expect(differences.length, key).toBeGreaterThan(0);
 		}
 	});

@@ -267,16 +267,15 @@ function mappingDoc(): BlueprintDoc {
 		idMappingColumn(uuid(2), "notes", "Notes", [idMappingEntry("a", "Alpha")]),
 	]);
 	const fra = "fra" as LanguageTag;
-	return {
-		...doc,
-		localization: {
+	return produce(doc, (draft) => {
+		draft.localization = {
 			sourceLanguage: "eng" as LanguageTag,
 			defaultLanguage: "eng" as LanguageTag,
 			languageOrder: ["eng", fra] as LanguageTag[],
 			wireCodes: { eng: "en", [fra]: "fr" },
 			translations: { [fra]: {} },
-		},
-	};
+		};
+	});
 }
 
 /** The prompts fixture with its case list a menu item, so a case list label is stored. */
@@ -1799,16 +1798,15 @@ describe("an app translation over a choice's label", () => {
 				},
 			],
 		});
-		return {
-			...doc,
-			localization: {
+		return produce(doc, (draft) => {
+			draft.localization = {
 				sourceLanguage: "eng" as LanguageTag,
 				defaultLanguage: "eng" as LanguageTag,
 				languageOrder: ["eng", fra] as LanguageTag[],
 				wireCodes: { eng: "en", [fra]: "fr" },
 				translations: { [fra]: {} },
-			},
-		};
+			};
+		});
 	};
 	const fold = async (value: string) => {
 		const body = exportedBody(optionDoc());

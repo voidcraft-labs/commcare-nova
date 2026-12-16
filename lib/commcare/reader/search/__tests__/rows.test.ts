@@ -52,6 +52,7 @@ import {
 	listOf,
 	readLists,
 } from "../../caseList/__tests__/listReading";
+import { boundDoc } from "../../context";
 import { heldAppOf } from "../../held";
 import { readHqApp } from "../../index";
 import type { PromptReading } from "../prompts";
@@ -460,7 +461,7 @@ describe("the kinds of the conjuncts of `_xpath_query`", () => {
 			{ kind: "D", from: "field", input: SEEN },
 		]);
 		expect(
-			effectiveCaseTypes(reading.ctx.doc as BlueprintDoc)
+			effectiveCaseTypes(boundDoc(reading.ctx))
 				.find((type) => type.name === "patient")
 				?.properties.find((one) => one.name === "last_seen")?.data_type,
 		).toBe("datetime");
@@ -640,7 +641,7 @@ describe("the kinds of the conjuncts of `_xpath_query`", () => {
 				field,
 			]);
 			expect(
-				effectiveCaseTypes(reading.ctx.doc as BlueprintDoc)
+				effectiveCaseTypes(boundDoc(reading.ctx))
 					.find((type) => type.name === "patient")
 					?.properties.find((one) => one.name === property)?.data_type,
 			).toBe(dataType);
@@ -690,7 +691,7 @@ describe("the kinds of the conjuncts of `_xpath_query`", () => {
 			]);
 			expect(listOf(reading).filter).toEqual(filter);
 			expect(
-				effectiveCaseTypes(reading.ctx.doc as BlueprintDoc)
+				effectiveCaseTypes(boundDoc(reading.ctx))
 					.find((one) => one.name === "patient")
 					?.properties.find((one) => one.name === "seen")?.data_type,
 			).toBe(dataType);

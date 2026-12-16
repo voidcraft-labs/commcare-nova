@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { retainedMenuLayouts } from "@/lib/commcare/hq/menuLayout";
 import { readHqApp } from "@/lib/commcare/reader";
 import {
@@ -577,11 +577,12 @@ describe("menu layouts HQ holds that no baseline accounts for", () => {
 	});
 
 	it("lists nothing where the document already holds HQ's choices", () => {
-		const matched = structuredClone(doc);
-		matched.appSettings.firstMenuLayout = "grid";
-		matched.appSettings.formMenuLayout = "individual";
-		const menu = matched.modules[uuid];
-		if (menu) menu.menuLayout = "grid";
+		const matched = editDoc(doc, (draft) => {
+			draft.appSettings.firstMenuLayout = "grid";
+			draft.appSettings.formMenuLayout = "individual";
+			const menu = draft.modules[uuid];
+			if (menu) menu.menuLayout = "grid";
+		});
 		expect(
 			legacyMenuLayoutLines({
 				doc: matched,

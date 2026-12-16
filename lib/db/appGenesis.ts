@@ -365,7 +365,7 @@ async function admitGenesisRuntimeSchemas(
 	candidate: PreparedGenesisCandidate,
 ): Promise<void> {
 	const store = await withSchemaContext();
-	const caseTypeSchemas = buildCaseTypeMap(candidate.persistable);
+	const caseTypeSchemas = buildCaseTypeMap(candidate.prepared.nextDoc);
 	for (const caseType of caseTypeSchemas.keys()) {
 		await store.applySchemaChangeInTransaction(
 			tx as unknown as Parameters<

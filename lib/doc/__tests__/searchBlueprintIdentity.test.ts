@@ -1,3 +1,4 @@
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -5,10 +6,12 @@ import { searchBlueprint } from "@/lib/doc/searchBlueprint";
 import {
 	asUuid,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	plainColumn,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const MODULE = asUuid("11111111-1111-4111-8111-111111111111");
@@ -19,7 +22,7 @@ const INPUT = asUuid("55555555-5555-4555-8555-555555555555");
 const OWN = asUuid("66666666-6666-4666-8666-666666666666");
 
 function identityFixture(): BlueprintDoc {
-	const doc: BlueprintDoc = {
+	const shape: BlueprintDocShape = {
 		appId: "search-identity",
 		appName: "Search identity",
 		connectRoles: [],
@@ -74,6 +77,7 @@ function identityFixture(): BlueprintDoc {
 		fieldOrder: { [FORM]: [FIELD] },
 		fieldParent: { [FIELD]: FORM },
 	};
+	const doc = settledCopyOf(freeze(shape, true));
 	assertAdmittedDoc(doc);
 	return doc;
 }

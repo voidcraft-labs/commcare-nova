@@ -8,12 +8,9 @@
  * (printed bare, so Nova's own lowered text reads as unrecognized), and the
  * input document changed by the call.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import {
-	hydrateWritableBlueprint,
-	toPersistableDoc,
-} from "@/lib/doc/fieldParent";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
 import { readExpressions } from "../index";
 import { printSlot } from "../readExpression";
@@ -54,7 +51,6 @@ describe("a reading's typing is the whole document's", () => {
 		const start = fieldNamed(provisional, "start");
 		const hidden = fieldNamed(provisional, "h");
 		const q1 = fieldNamed(provisional, "q1");
-		const final = hydrateWritableBlueprint(toPersistableDoc(provisional));
 		// The clock-keeping date: a date and time Core holds with its clock.
 		const clockKeeping: Expression = {
 			kind: "date-coerce",
@@ -64,8 +60,10 @@ describe("a reading's typing is the whole document's", () => {
 				pattern: "%Y-%m-%dT%H:%M:%S.%3%Z",
 			},
 		};
-		(final.fields[hidden] as { calculate?: Expression }).calculate =
-			clockKeeping;
+		const final = produce(provisional, (draft) => {
+			(draft.fields[hidden] as { calculate?: Expression }).calculate =
+				clockKeeping;
+		});
 		const calculate: SlotContextRef = {
 			entity: "field",
 			uuid: hidden,

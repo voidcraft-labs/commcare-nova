@@ -1,7 +1,7 @@
 /** Dependent-state maintenance for translation overlays. */
 
 import type { Draft } from "immer";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import { snapshotTranslationUnits } from "@/lib/domain";
 import {
 	isEnglishOnlyLocalization,
@@ -26,7 +26,7 @@ import {
  * that the batch's other closing pass shares.
  */
 export function pruneOrphanTranslationEntries(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	batchEnd: () => BlueprintDoc,
 ): void {
 	if (draft.localization === undefined) return;
@@ -65,7 +65,7 @@ export function pruneOrphanTranslationEntries(
  * persisting a second spelling of the same document.
  */
 export function dematerializeEnglishOnlyLocalization(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 ): void {
 	if (isEnglishOnlyLocalization(draft.localization)) {
 		delete draft.localization;

@@ -65,6 +65,7 @@ import {
 } from "../localizedCaseProperties";
 import {
 	previewMenuCaseContext,
+	previewMenuSourceOf,
 	previewSelectionsBefore,
 } from "../menuProjection";
 import { previewPinnedCaseTile } from "../pinnedCaseTile";
@@ -100,7 +101,7 @@ export async function appTestDetails(
 		throw new AppTestActionError("This menu has no record type.");
 	const { caseListConfig } = mod;
 	const selected = previewMenuCaseContext(
-		context.doc,
+		previewMenuSourceOf(context.doc),
 		screen.moduleUuid,
 		state.selections,
 	);
@@ -425,7 +426,7 @@ export async function appTestFormCaseContext(
 	const screen = state.screen;
 	if (screen.kind !== "form") return;
 	const menuContext = previewMenuCaseContext(
-		context.doc,
+		previewMenuSourceOf(context.doc),
 		screen.moduleUuid,
 		state.selections,
 	);

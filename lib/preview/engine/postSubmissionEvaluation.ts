@@ -16,7 +16,10 @@ import {
 	previewMenuSelectionsAfterTargetCases,
 	previewTargetHasSelectedCase,
 } from "../afterSubmitRouting";
-import { previewCaseFirstModuleUuids } from "../menuProjection";
+import {
+	previewCaseFirstModuleUuids,
+	previewMenuSourceOf,
+} from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import { createInProcessXPathWorkerFactory } from "../xpath/inProcessWorkerClient";
 import { XPathRuntime } from "../xpath/workerClient";
@@ -112,7 +115,7 @@ export async function evaluatePostSubmissionSnapshot(
 			primaryCaseIds: ids,
 		}),
 	};
-	const menuSource = { ...doc, doc, caseTypes: doc.caseTypes ?? [] };
+	const menuSource = previewMenuSourceOf(doc);
 	/* The entry's own session map, rebuilt from its entry key: the device's
 	 * session does not change when the form closes, so a link reads the ids
 	 * the form read, created cases included. */

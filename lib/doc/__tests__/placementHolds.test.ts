@@ -26,7 +26,7 @@ import {
 } from "@/lib/doc/placementHolds";
 import type { Mutation, PlacementHoldEntry } from "@/lib/doc/types";
 import type {
-	BlueprintDoc,
+	BlueprintDocShape,
 	CaseOperation,
 	OwnClosePlacement,
 	Uuid,
@@ -49,7 +49,7 @@ import {
 } from "./placementHoldFixture";
 import { refusalCodes, republishedRegistration } from "./placementMoveFixture";
 
-function operation(doc: BlueprintDoc, formUuid: Uuid, uuid: Uuid) {
+function operation(doc: BlueprintDocShape, formUuid: Uuid, uuid: Uuid) {
 	const found = doc.forms[formUuid].caseOperations?.find(
 		(op) => op.uuid === uuid,
 	);
@@ -58,7 +58,7 @@ function operation(doc: BlueprintDoc, formUuid: Uuid, uuid: Uuid) {
 }
 
 function holdOn(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	formUuid: Uuid,
 	uuid: Uuid,
 	placement: CaseOperation["placement"],

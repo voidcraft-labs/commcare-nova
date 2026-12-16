@@ -27,6 +27,7 @@
 
 import type { Insertable, Selectable, Transaction } from "kysely";
 import {
+	type BlueprintDoc,
 	CASE_CLAIM_CASE_TYPE,
 	type CasePropertyDataType,
 	type CaseType,
@@ -35,7 +36,6 @@ import {
 	effectiveWorkerCaseType,
 	isStandardCaseListProperty,
 	materializableCaseTypes,
-	type PersistableDoc,
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
@@ -1826,14 +1826,13 @@ export function removalRetiresCaseProperty(
  *     projections separately exclude every scalar-backed name, so retaining
  *     the catalog entry cannot create a duplicate JSONB value or dead index.
  *
- * Reads `caseTypes` + `fields` only — never the in-memory
- * `fieldParent` index — so the parameter is the persisted shape
- * (`PersistableDoc`). A caller holding the fuller in-memory
- * `BlueprintDoc` passes it as-is (it's a subtype); a caller holding
- * only the persisted shape needs no cast.
+ * The writer-derived halves are whole-app answers remembered for a
+ * settled document, so the parameter is a `BlueprintDoc`: a caller
+ * holding a blueprint read from storage or a request settles it where
+ * it is born (`hydratePersistedBlueprint`), once.
  */
 export function buildCaseTypeMap(
-	blueprint: PersistableDoc | undefined,
+	blueprint: BlueprintDoc | undefined,
 ): ReadonlyMap<string, CaseType> {
 	if (blueprint === undefined) {
 		return new Map();

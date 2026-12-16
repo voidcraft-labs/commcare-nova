@@ -70,6 +70,7 @@ import {
 	previewEntryBadge,
 	previewHomeScreenEntries,
 	previewMenuCaseContext,
+	previewMenuSourceOf,
 	previewModuleOwnVisibility,
 	previewModuleVisibility,
 	previewRequestedForm,
@@ -322,8 +323,11 @@ export function appTestMenuSelection(
 		state.screen.moduleUuid === moduleUuid &&
 		state.screen.selection !== undefined
 		? state.screen.selection
-		: previewMenuCaseContext(context.doc, moduleUuid, state.selections)
-				.selectedCase;
+		: previewMenuCaseContext(
+				previewMenuSourceOf(context.doc),
+				moduleUuid,
+				state.selections,
+			).selectedCase;
 }
 
 export function appTestForms(
@@ -434,8 +438,12 @@ function appTestParentSelectors(
 				"This worker cannot open the required menu.",
 			);
 		if (current !== moduleUuid) selectors.unshift(current);
-		current = previewMenuCaseContext(doc, current, state.selections, moduleUuid)
-			.requiredParentCase?.moduleUuid;
+		current = previewMenuCaseContext(
+			previewMenuSourceOf(doc),
+			current,
+			state.selections,
+			moduleUuid,
+		).requiredParentCase?.moduleUuid;
 	}
 	return selectors;
 }
@@ -498,8 +506,11 @@ export function enterAppTestMenu(
 	const destination = moduleDestination(
 		doc,
 		moduleUuid,
-		previewMenuCaseContext(doc, moduleUuid, state.selections).selectedCase !==
-			undefined,
+		previewMenuCaseContext(
+			previewMenuSourceOf(doc),
+			moduleUuid,
+			state.selections,
+		).selectedCase !== undefined,
 	);
 	return destination.screen === "menu"
 		? { kind: "menu", moduleUuid }

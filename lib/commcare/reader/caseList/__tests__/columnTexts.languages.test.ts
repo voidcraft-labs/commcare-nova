@@ -11,6 +11,7 @@
  * Nova cannot write.
  */
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { editDoc } from "@/lib/__tests__/docHelpers";
@@ -633,10 +634,11 @@ it.each([
 		const doc = withReadTexts(bound, reading.ctx.translations);
 		const moduleUuid = doc.moduleOrder[0];
 		if (sparse) {
-			const previous = structuredClone(doc);
-			const priorList = previous.modules[moduleUuid]?.caseListConfig;
-			if (!priorList) throw new Error("Expected the case list");
-			delete priorList.lookupHeadingSources;
+			const previous = produce(doc, (draft) => {
+				const priorList = draft.modules[moduleUuid]?.caseListConfig;
+				if (!priorList) throw new Error("Expected the case list");
+				delete priorList.lookupHeadingSources;
+			});
 			const changes = diffDocsToMutations(previous, doc);
 			const persisted = changes.map((change) =>
 				mutationSchema.parse(JSON.parse(JSON.stringify(change))),
@@ -653,20 +655,16 @@ it.each([
 			).toEqual(stored);
 		}
 		const profile = testUuid("only-french-lookup");
-		const profiled = {
-			...doc,
-			appSettings: {
-				...doc.appSettings,
-				installationProfiles: {
-					[profile]: {
-						uuid: profile,
-						name: "French only",
-						languages: [fra],
-						requiresPracticeWorker: false,
-					},
+		const profiled = produce(doc, (draft) => {
+			draft.appSettings.installationProfiles = {
+				[profile]: {
+					uuid: profile,
+					name: "French only",
+					languages: [fra],
+					requiresPracticeWorker: false,
 				},
-			},
-		};
+			};
+		});
 		const runtimeHeading = (profileUuid?: typeof profile) =>
 			projectWorkerModule(profiled, fra, moduleUuid, profileUuid)
 				?.caseListConfig?.deviceLookup?.resultHeading;

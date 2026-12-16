@@ -7,7 +7,7 @@ import {
 	useBuilderLookupCatalog,
 } from "@/components/builder/lookup/BuilderLookupCatalogProvider";
 import { ToastContainer } from "@/components/ui/ToastContainer";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
@@ -24,8 +24,8 @@ const property = testUuid("users-readiness-property"),
 	role = testUuid("users-readiness-role"),
 	persona = testUuid("users-readiness-persona");
 const canEdit = new URLSearchParams(location.search).get("viewer") !== "1";
-const source = {
-	...buildDoc({
+const source = editDoc(
+	buildDoc({
 		appId: "native-users",
 		appName: "Users readiness",
 		modules: [
@@ -41,41 +41,43 @@ const source = {
 			},
 		],
 	}),
-	organizationLevels: {
-		[testUuid("users-clinic-level")]: organizationLevelSchema.parse({
-			uuid: testUuid("users-clinic-level"),
-			code: "clinic",
-			name: "Clinic",
-			caseFlow: {
-				workers: "assigned",
-				ownsCases: true,
-				descendantCases: { kind: "none" },
+	(draft) => {
+		draft.organizationLevels = {
+			[testUuid("users-clinic-level")]: organizationLevelSchema.parse({
+				uuid: testUuid("users-clinic-level"),
+				code: "clinic",
+				name: "Clinic",
+				caseFlow: {
+					workers: "assigned",
+					ownsCases: true,
+					descendantCases: { kind: "none" },
+				},
+				addressBook: { reach: "own-branch" },
+			}),
+		};
+		draft.organizationLevelOrder = [testUuid("users-clinic-level")];
+		draft.userProperties = {
+			[property]: { uuid: property, slug: "district", label: "District" },
+		};
+		draft.userPropertyOrder = [property];
+		draft.userTypes = {
+			[role]: { uuid: role, name: "Nurse", values: { [property]: "North" } },
+		};
+		draft.userTypeOrder = [role];
+		draft.personas = {
+			[persona]: {
+				uuid: persona,
+				name: "Asha",
+				userTypeUuid: role,
+				locations: {
+					primaryUuid: testUuid("users-place-north"),
+					additionalUuids: [testUuid("users-place-south")],
+				},
 			},
-			addressBook: { reach: "own-branch" },
-		}),
+		};
+		draft.personaOrder = [persona];
 	},
-	organizationLevelOrder: [testUuid("users-clinic-level")],
-	userProperties: {
-		[property]: { uuid: property, slug: "district", label: "District" },
-	},
-	userPropertyOrder: [property],
-	userTypes: {
-		[role]: { uuid: role, name: "Nurse", values: { [property]: "North" } },
-	},
-	userTypeOrder: [role],
-	personas: {
-		[persona]: {
-			uuid: persona,
-			name: "Asha",
-			userTypeUuid: role,
-			locations: {
-				primaryUuid: testUuid("users-place-north"),
-				additionalUuids: [testUuid("users-place-south")],
-			},
-		},
-	},
-	personaOrder: [persona],
-};
+);
 const doc = blueprintDocSchema.parse(toPersistableDoc(source));
 const admission = evaluateCommit({
 	nextDoc: source,

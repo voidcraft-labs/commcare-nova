@@ -23,6 +23,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingErrors } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseTileGrouping,
 	type Column,
 	entryPointByUuid,
@@ -167,7 +168,9 @@ function visits(
 	});
 }
 
-function iconOf(doc: BlueprintDoc): Extract<Column, { kind: "image-map" }> {
+function iconOf(
+	doc: BlueprintDocShape,
+): Extract<Column, { kind: "image-map" }> {
 	const column = doc.modules[VISITS].caseListConfig?.columns.find(
 		(candidate) => candidate.uuid === ICON,
 	);

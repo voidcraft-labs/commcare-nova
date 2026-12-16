@@ -3,7 +3,7 @@
 // execution, or two fuzz mappings of one draw, naming different operations,
 // and a plan whose order the wire cannot run.
 
-import { Immer } from "immer";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -219,10 +219,8 @@ const FACTS: readonly FieldWriteFact[] = [
 	},
 ];
 
-const UNFROZEN = new Immer({ autoFreeze: false });
-
 function applied(doc: BlueprintDoc, mutations: readonly Mutation[]) {
-	return UNFROZEN.produce(doc, (draft) => {
+	return produce(doc, (draft) => {
 		applyMutations(draft, mutations);
 	});
 }

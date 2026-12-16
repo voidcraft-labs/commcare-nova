@@ -30,7 +30,12 @@ import {
 import { USERCASE_ID_FUNCTION } from "@/lib/commcare/usercaseWire";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
-import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	CaseOperation,
+	Uuid,
+} from "@/lib/domain";
 import { isBlank, prop } from "@/lib/domain/expression/builders";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import {
@@ -82,7 +87,7 @@ const visitUnderHousehold = (): CaseOperation =>
 /** A follow-up in Members, chosen under its household, held advanced. */
 function memberFollowup(
 	operations: () => CaseOperation[],
-	configure?: (doc: BlueprintDoc) => void,
+	configure?: (doc: BlueprintDocShape) => void,
 	nested = false,
 ): BlueprintDoc {
 	return advancedFixture({

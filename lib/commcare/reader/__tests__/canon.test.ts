@@ -986,10 +986,9 @@ const PAIRS: readonly Pair[] = [
 				({ name }) => name === "deliver-default",
 			);
 			if (!fixture) throw new Error("Missing delivery app.");
-			return {
-				...fixture.doc,
-				appSettings: { ...fixture.doc.appSettings, captureLocation: true },
-			};
+			return produce(fixture.doc, (draft) => {
+				draft.appSettings.captureLocation = true;
+			});
 		},
 	},
 	{

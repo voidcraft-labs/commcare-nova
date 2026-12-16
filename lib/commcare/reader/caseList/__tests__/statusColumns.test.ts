@@ -26,6 +26,7 @@ import {
 	orderedColumns,
 	plainColumn,
 } from "@/lib/domain";
+import { boundDoc } from "../../context";
 import {
 	type AppJson,
 	codes,
@@ -136,9 +137,9 @@ describe("a column over status or owner_id", () => {
 			["plain", "status"],
 			["plain", "owner_id"],
 		]);
-		expect(
-			storedColumns(await emittedApp(reading.ctx.doc as BlueprintDoc)),
-		).toEqual(storedColumns(await emittedApp(doc)));
+		expect(storedColumns(await emittedApp(boundDoc(reading.ctx)))).toEqual(
+			storedColumns(await emittedApp(doc)),
+		);
 	});
 
 	it("reads a stored `@status` expression as the calculated column it is, and prints it back so", async () => {
@@ -158,9 +159,10 @@ describe("a column over status or owner_id", () => {
 			(column) => column.header === "Owner",
 		);
 		expect(read?.kind).toBe("calculated");
-		const printed = storedColumns(
-			await emittedApp(reading.ctx.doc as BlueprintDoc),
-		) as { short: unknown[]; long: unknown[] };
+		const printed = storedColumns(await emittedApp(boundDoc(reading.ctx))) as {
+			short: unknown[];
+			long: unknown[];
+		};
 		expect(printed.short[2]).toEqual(["@owner_id", true]);
 		expect(printed.long[2]).toEqual(["@owner_id", true]);
 	});

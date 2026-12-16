@@ -328,7 +328,7 @@ function withRestoredSharedLookups(
 	to: BlueprintDoc,
 ): BlueprintDoc {
 	if (from.forms === to.forms) return to;
-	let forms: BlueprintDoc["forms"] | undefined;
+	const restored = new Map<Uuid, BlueprintDoc["forms"][Uuid]>();
 	for (const form of Object.values(to.forms)) {
 		const current = from.forms[form.uuid];
 		if (current?.caseOperations === form.caseOperations) continue;
@@ -353,15 +353,17 @@ function withRestoredSharedLookups(
 			return { ...link, nativeIndex: "lookup" as const };
 		});
 		if (links.every((link, index) => link === own.links?.[index])) continue;
-		forms ??= { ...to.forms };
-		forms[form.uuid] = {
+		restored.set(form.uuid, {
 			...form,
 			caseOperations: form.caseOperations?.map((operation) =>
 				operation === own ? { ...own, links } : operation,
 			),
-		};
+		});
 	}
-	return forms === undefined ? to : { ...to, forms };
+	if (restored.size === 0) return to;
+	return produce(to, (draft) => {
+		for (const [uuid, form] of restored) draft.forms[uuid] = form;
+	});
 }
 
 function deepEqual(a: unknown, b: unknown): boolean {
@@ -723,11 +725,12 @@ function diffInstallationProfiles(
 
 // ── Parent reverse index ─────────────────────────────────────────────
 //
-// `BlueprintDoc.fieldParent` materializes child → parent, but the diff's
-// inputs are `toPersistableDoc` snapshots that strip it, so it's rebuilt
-// here from `fieldOrder`. Built ONCE per diff per doc and threaded to the
-// ancestor / evacuation helpers — a per-call scan of `fieldOrder` would be
-// O(fields) on every lookup, O(fields²) over a field-heavy doc.
+// The diff's child → parent map, built from `fieldOrder`, the slice it
+// compares. Its inputs are settled documents, which hold the same index as
+// `fieldParent`; this map is derived here from `fieldOrder` alone. Built ONCE
+// per diff per doc and threaded to the ancestor / evacuation helpers: a
+// per-call scan of `fieldOrder` would be O(fields) on every lookup,
+// O(fields²) over a field-heavy doc.
 
 function buildParentMap(doc: BlueprintDoc): Map<Uuid, Uuid> {
 	const parentByChild = new Map<Uuid, Uuid>();
@@ -959,9 +962,8 @@ function* diffGranularSteps(
 		),
 	);
 
-	// Child → parent reverse indexes, built once and threaded to the
-	// ancestor / evacuation helpers (the inputs are persistable snapshots
-	// with no derived `fieldParent`).
+	// Child → parent reverse indexes from each side's `fieldOrder`, built
+	// once and threaded to the ancestor / evacuation helpers.
 	const prevParentMap = buildParentMap(prev);
 	const nextParentMap = buildParentMap(next);
 

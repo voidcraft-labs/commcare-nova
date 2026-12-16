@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { f } from "@/lib/__tests__/docHelpers";
@@ -85,22 +86,17 @@ describe("search match mode admission", () => {
 		const config = module.caseListConfig;
 		if (config === undefined) throw new Error("The fixture lists cases.");
 		expect(
-			findings({
-				...doc,
-				modules: {
-					...doc.modules,
-					[module.uuid]: {
-						...module,
-						caseListConfig: {
-							...config,
-							searchInputs: config.searchInputs.map((input) => ({
-								...input,
-								matching: "project-space" as const,
-							})),
-						},
-					},
-				},
-			}),
+			findings(
+				produce(doc, (draft) => {
+					draft.modules[module.uuid].caseListConfig = {
+						...config,
+						searchInputs: config.searchInputs.map((input) => ({
+							...input,
+							matching: "project-space" as const,
+						})),
+					};
+				}),
+			),
 		).toEqual([]);
 	});
 	it("uses a writer-derived text property and standard datetime property", () => {

@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -5,7 +6,12 @@ import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, blueprintDocSchema } from "@/lib/domain";
-import { eq, formField, literal } from "@/lib/domain/expression";
+import {
+	type Expression,
+	eq,
+	formField,
+	literal,
+} from "@/lib/domain/expression";
 import {
 	formFixture,
 	ids,
@@ -699,6 +705,16 @@ describe("TriggerDag.reportCycles", () => {
 	});
 });
 
+/** The fixture with its calculated question's formula replaced by `calculate`. */
+function withHiddenCalculate(calculate: Expression) {
+	return produce(formFixture(), (draft) => {
+		const hidden = draft.fields[ids.hidden];
+		if (hidden.kind !== "hidden")
+			throw new Error("The calculated question fixture is missing.");
+		hidden.calculate = calculate;
+	});
+}
+
 // The parser owns text syntax and name binding. This boundary starts with a
 // stored tree and proves that the shared verdict reaches the exact doc slot.
 describe("typed deep validation", () => {
@@ -707,21 +723,11 @@ describe("typed deep validation", () => {
 		expect(validateBlueprintDeep(doc)).toEqual([]);
 	});
 	it("presents a dangling field identity at its actual calculate slot", () => {
-		const base = formFixture();
 		const missing = testUuid("removed-expression-field");
-		const doc = {
-			...base,
-			fields: {
-				...base.fields,
-				[ids.hidden]: {
-					...base.fields[ids.hidden],
-					calculate: {
-						kind: "term" as const,
-						term: { kind: "field" as const, uuid: missing },
-					},
-				},
-			},
-		};
+		const doc = withHiddenCalculate({
+			kind: "term",
+			term: { kind: "field", uuid: missing },
+		});
 		expect(validateBlueprintDeep(doc)).toContainEqual(
 			expect.objectContaining({
 				kind: "field-xpath",
@@ -749,24 +755,10 @@ describe("typed deep validation", () => {
 		);
 	});
 	it("checks direct form-case properties through the shared catalog", () => {
-		const base = formFixture();
-		const doc = {
-			...base,
-			fields: {
-				...base.fields,
-				[ids.hidden]: {
-					...base.fields[ids.hidden],
-					calculate: {
-						kind: "term" as const,
-						term: {
-							kind: "form-case" as const,
-							caseType: "patient",
-							property: "missing",
-						},
-					},
-				},
-			},
-		};
+		const doc = withHiddenCalculate({
+			kind: "term",
+			term: { kind: "form-case", caseType: "patient", property: "missing" },
+		});
 		expect(validateBlueprintDeep(doc)).toContainEqual(
 			expect.objectContaining({
 				kind: "field-xpath",
@@ -775,28 +767,20 @@ describe("typed deep validation", () => {
 		);
 	});
 	it("checks a form-link expression even when its source form has no questions", () => {
-		const base = formFixture();
-		const doc = {
-			...base,
-			forms: {
-				...base.forms,
-				[ids.form]: {
-					...base.forms[ids.form],
-					formLinks: [
-						{
-							uuid: ids.link,
-							condition: { kind: "here" as const },
-							target: {
-								type: "form" as const,
-								moduleUuid: ids.module,
-								formUuid: ids.target,
-							},
-						},
-					],
+		const doc = produce(formFixture(), (draft) => {
+			draft.forms[ids.form].formLinks = [
+				{
+					uuid: ids.link,
+					condition: { kind: "here" },
+					target: {
+						type: "form",
+						moduleUuid: ids.module,
+						formUuid: ids.target,
+					},
 				},
-			},
-			fieldOrder: { ...base.fieldOrder, [ids.form]: [] },
-		};
+			];
+			draft.fieldOrder[ids.form] = [];
+		});
 		expect(validateBlueprintDeep(doc)).toContainEqual(
 			expect.objectContaining({
 				kind: "form-link-xpath",
@@ -827,30 +811,19 @@ describe("typed deep validation", () => {
 		);
 	});
 	it("keeps a known question unavailable after its form has closed", () => {
-		const base = formFixture();
-		const doc = {
-			...base,
-			forms: {
-				...base.forms,
-				[ids.form]: {
-					...base.forms[ids.form],
-					formLinks: [
-						{
-							uuid: ids.link,
-							condition: {
-								kind: "term" as const,
-								term: { kind: "field" as const, uuid: ids.text },
-							},
-							target: {
-								type: "form" as const,
-								moduleUuid: ids.module,
-								formUuid: ids.target,
-							},
-						},
-					],
+		const doc = produce(formFixture(), (draft) => {
+			draft.forms[ids.form].formLinks = [
+				{
+					uuid: ids.link,
+					condition: { kind: "term", term: { kind: "field", uuid: ids.text } },
+					target: {
+						type: "form",
+						moduleUuid: ids.module,
+						formUuid: ids.target,
+					},
 				},
-			},
-		};
+			];
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
 			expect.objectContaining({
 				code: "INVALID_REF",

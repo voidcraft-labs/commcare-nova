@@ -22,6 +22,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	asUuid,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	calculatedColumn,
 	makeTranslationUnitId,
@@ -532,13 +533,12 @@ describe("the texts HQ's build writes for a list and a form", () => {
 		if (!form || !formUuid)
 			throw new Error("Expected a form in the first menu");
 		const localized = inSpanish(
-			{
-				...doc,
-				forms: {
-					...doc.forms,
-					[formUuid]: { ...form, submitLabel: { text: "Send visit" } },
-				},
-			},
+			produce(doc, (draft) => {
+				draft.forms[formUuid] = {
+					...form,
+					submitLabel: { text: "Send visit" },
+				};
+			}),
 			new Map([[makeTranslationUnitId("form", formUuid, "submit-label"), ""]]),
 		);
 		const { zip } = exported(localized);
@@ -556,13 +556,9 @@ describe("the texts HQ's build writes for a list and a form", () => {
 		if (!form || !formUuid)
 			throw new Error("Expected a form in the first menu");
 		const button = generatedWordingId(formUuid, "submitButton");
-		const labelled = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: { ...form, submitLabel: { text: "Send visit" } },
-			},
-		};
+		const labelled = produce(doc, (draft) => {
+			draft.forms[formUuid] = { ...form, submitLabel: { text: "Send visit" } };
+		});
 		// The form's own wording is the default its worker wording starts from.
 		const plain = inSpanish(
 			labelled,
@@ -750,7 +746,7 @@ describe("a module's display condition on the local path", () => {
 	const supervisor = eq(sessionUser("user_type"), literal("supervisor"));
 	const role =
 		"instance('commcaresession')/session/user/data/user_type = 'supervisor'";
-	function menuOf(change: (doc: BlueprintDoc) => void) {
+	function menuOf(change: (doc: BlueprintDocShape) => void) {
 		const built = buildDoc({
 			appName: "Conditions",
 			modules: [

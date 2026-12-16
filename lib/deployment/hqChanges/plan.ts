@@ -17,7 +17,7 @@
  * loop turn between them.
  */
 
-import { Immer } from "immer";
+import { produce } from "immer";
 import { expandDocSteps } from "@/lib/commcare/expander";
 import {
 	effectiveWordingValue,
@@ -200,15 +200,13 @@ const NO_REFERENCE = (kind: string) =>
 // Documents
 // ---------------------------------------------------------------------------
 
-const UNFROZEN = new Immer({ autoFreeze: false });
-
 /** `doc` with a declaration choice's mutations applied by the reducers, as a birth applies them. */
 function under(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): BlueprintDoc {
 	if (mutations.length === 0) return doc;
-	return UNFROZEN.produce(doc, (draft) => {
+	return produce(doc, (draft) => {
 		applyMutations(draft, mutations);
 	});
 }
@@ -1499,7 +1497,7 @@ function* plannedFromDocuments(
 	// reference may still contain its stale copy. Only its wire reading,
 	// already checked above, can become the new canonical source.
 	if (unpublished && sourceChanged && staleSourceTranslation(ref, newSource)) {
-		D = UNFROZEN.produce(ref, (draft) => {
+		D = produce(ref, (draft) => {
 			for (const [id, entry] of Object.entries(
 				ref.localization?.translations[newSource] ?? {},
 			)) {
@@ -1899,7 +1897,7 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 		unheldSearches.length ||
 		unheldInactiveSearches.length ||
 		unheldListedWording.length
-			? UNFROZEN.produce(B, (draft) => {
+			? produce(B, (draft) => {
 					const loc = draft.localization;
 					for (const { tag, id } of unheldListedWording) {
 						const entries =
@@ -1934,19 +1932,14 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 				})
 			: B;
 	if (omitted.size) {
-		const { installationProfiles, ...settings } = claimedBase.appSettings;
-		const retained = Object.entries(installationProfiles ?? {}).filter(
-			([, profile]) => !omitted.has(profile.uuid),
-		);
-		claimedBase = {
-			...claimedBase,
-			appSettings: {
-				...settings,
-				...(retained.length && {
-					installationProfiles: recordFromEntries(retained),
-				}),
-			},
-		};
+		const retained = Object.entries(
+			claimedBase.appSettings.installationProfiles ?? {},
+		).filter(([, profile]) => !omitted.has(profile.uuid));
+		claimedBase = produce(claimedBase, (draft) => {
+			delete draft.appSettings.installationProfiles;
+			if (retained.length)
+				draft.appSettings.installationProfiles = recordFromEntries(retained);
+		});
 	}
 	// The HQ edit cannot change Nova's platform selection. Compare both HQ
 	// readings on the current setting and keep it when other Nova edits give way.

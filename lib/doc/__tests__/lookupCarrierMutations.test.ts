@@ -1,5 +1,7 @@
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { duplicateFieldMutations } from "@/lib/doc/duplicateFieldMutations";
@@ -8,6 +10,7 @@ import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	fieldSchema,
 	type LookupOptionsSource,
 	lookupColumnIdSchema,
@@ -15,6 +18,7 @@ import {
 	proseText,
 	type SelectOptionsSource,
 } from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import { assertAdmittedDoc } from "./admittedDoc";
 
@@ -120,7 +124,7 @@ function selectField(optionsSource: SelectOptionsSource = inlineSource()) {
 }
 
 function baseDoc(field = selectField()): BlueprintDoc {
-	const doc: BlueprintDoc = {
+	const shape: BlueprintDocShape = {
 		appId: "lookup-carrier-test",
 		appName: "Lookup carrier test",
 		connectRoles: [],
@@ -151,20 +155,18 @@ function baseDoc(field = selectField()): BlueprintDoc {
 		fieldOrder: { [FORM]: [FIELD, testUuid("lookup-spare")] },
 		fieldParent: { [FIELD]: FORM, [testUuid("lookup-spare")]: FORM },
 	};
+	const doc = settledCopyOf(freeze(shape, true));
 	assertAdmittedDoc(doc, lookupContext);
 	return doc;
 }
 
 function emptyDoc(): BlueprintDoc {
-	const doc = baseDoc();
-	const empty: BlueprintDoc = {
-		...doc,
-		fields: {
-			[testUuid("lookup-spare")]: doc.fields[testUuid("lookup-spare")],
-		},
-		fieldOrder: { [FORM]: [testUuid("lookup-spare")] },
-		fieldParent: { [testUuid("lookup-spare")]: FORM },
-	};
+	const empty = editDoc(baseDoc(), (draft) => {
+		const spare = testUuid("lookup-spare");
+		draft.fields = { [spare]: draft.fields[spare] };
+		draft.fieldOrder = { [FORM]: [spare] };
+		draft.fieldParent = { [spare]: FORM };
+	});
 	assertAdmittedDoc(empty, lookupContext);
 	return empty;
 }

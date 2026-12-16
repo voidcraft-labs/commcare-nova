@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { isTag } from "domhandler";
 import { findOne } from "domutils";
 import { parseDocument } from "htmlparser2";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { applyToDoc } from "@/lib/agent/tools/common";
 import { buildXForm } from "@/lib/commcare/xform/builder";
@@ -145,12 +146,13 @@ describe("a control whose node lies under another group than the control", () =>
 		);
 		if (outcome.kind !== "read")
 			throw new Error(JSON.stringify(findingsOf(outcome)));
-		const doc = structuredClone(outcome.draft.doc);
-		const child = Object.values(doc.fields).find(
-			(field) => field.id === "child",
-		);
-		if (child?.kind !== "text") throw new Error("Missing text question");
-		child.label = { parts: [{ kind: "text", text: "New wording" }] };
+		const doc = produce(outcome.draft.doc, (draft) => {
+			const child = Object.values(draft.fields).find(
+				(field) => field.id === "child",
+			);
+			if (child?.kind !== "text") throw new Error("Missing text question");
+			child.label = { parts: [{ kind: "text", text: "New wording" }] };
+		});
 		const exported = exportedBody(doc);
 		const [xml] = Object.values(
 			exported._attachments as Record<string, string>,
@@ -462,7 +464,9 @@ it("gates an authored Unicode answer root before committing the edit", async () 
 	const change = (dataRootName: string) =>
 		[{ kind: "updateForm", uuid: form.uuid, patch: { dataRootName } }] as const;
 	for (const runsOnlyOn of [undefined, "web-apps", "android"] as const) {
-		const before = { ...doc, appSettings: { ...doc.appSettings, runsOnlyOn } };
+		const before = produce(doc, (draft) => {
+			draft.appSettings.runsOnlyOn = runsOnlyOn;
+		});
 		expect(
 			mutationCommitVerdict(
 				before,

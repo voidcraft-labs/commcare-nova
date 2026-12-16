@@ -194,6 +194,15 @@ export interface ReadContext {
 	close(): ClosedAccounting;
 }
 
+/** The bound document of a stage that runs after the expression stage. */
+export function boundDoc(ctx: ReadContext): BlueprintDoc {
+	if (ctx.doc === undefined)
+		throw new Error(
+			"The reader asked for the bound document before the expression stage made it. A stage that settles what the expressions bound runs only once `ctx.doc` is set.",
+		);
+	return ctx.doc;
+}
+
 function emptyFacts(input: ReaderInput): MutableReadFacts {
 	return {
 		webAppsOnInHq: input.source.cloudcareEnabled,

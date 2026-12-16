@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { freeze } from "immer";
 import { expect, it } from "vitest";
 import { planCasePropertyRenames } from "@/lib/doc/casePropertyRenames";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -10,6 +11,7 @@ import {
 	fieldCaseWriteViewKey,
 	formCaseWriteViews,
 } from "@/lib/domain/caseWriteViews";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { exportedBody } from "../../__tests__/novaExport";
 import { linkedExamples, readLinkedExample } from "./linkedRecordExamples";
 
@@ -108,13 +110,13 @@ it.each(linkedExamples)(
 
 it("keeps the saved property key when a literal parent link can reach beyond the app’s declared relationships", async () => {
 	const [id, menu, form, identifier, property] = linkedExamples[0];
-	const doc = structuredClone(await readLinkedExample(id, "linked-rename"));
-	const moduleUuid = doc.moduleOrder[menu];
-	const formUuid = doc.formOrder[moduleUuid][form];
-	const origin = doc.caseTypes?.find(
-		(type) => type.name === doc.modules[moduleUuid].caseType,
+	const open = structuredClone(await readLinkedExample(id, "linked-rename"));
+	const moduleUuid = open.moduleOrder[menu];
+	const formUuid = open.formOrder[moduleUuid][form];
+	const origin = open.caseTypes?.find(
+		(type) => type.name === open.modules[moduleUuid].caseType,
 	);
-	if (!doc.caseTypes || !origin) throw new Error("Missing original case type");
+	if (!open.caseTypes || !origin) throw new Error("Missing original case type");
 	const types = ["district", "outreach"];
 	origin.relations = types.map((targetType) => ({
 		identifier,
@@ -122,12 +124,13 @@ it("keeps the saved property key when a literal parent link can reach beyond the
 		relationship: "child",
 	}));
 	for (const name of [...types, "other-record"])
-		doc.caseTypes.push({
+		open.caseTypes.push({
 			name,
 			properties: [
 				{ name: property, label: proseText("Members"), data_type: "int" },
 			],
 		});
+	const doc = settledCopyOf(freeze(open, true));
 	for (const type of [...types, "other-record"])
 		expect(
 			referencingSlotsOf(doc, casePropertyTargetKey(type, property)).get(

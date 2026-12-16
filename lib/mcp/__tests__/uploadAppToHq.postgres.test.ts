@@ -88,7 +88,7 @@ import {
 } from "@/lib/deployment/store";
 import {
 	asUuid,
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	type OrganizationLevel,
 	type Uuid,
 } from "@/lib/domain";
@@ -647,7 +647,7 @@ it("discloses the complete installation review across bounded SDK responses befo
 	});
 }, 60_000);
 
-async function seed(doc: BlueprintDoc = document()) {
+async function seed(doc: BlueprintDocShape = document()) {
 	await h.seedAppWithBlueprint(doc, {
 		id: APP,
 		owner: "creator",

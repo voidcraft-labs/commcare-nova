@@ -17,6 +17,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { type Mutation, mutationSchema, type Uuid } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	collectTranslationUnits,
 	hiddenSearchInputDef,
 	simpleSearchInputDef,
@@ -185,7 +186,7 @@ function blocked(doc: BlueprintDoc, moduleUuid = VISIT) {
 	expect(plan.userMessage).toContain("Update or remove");
 	return plan;
 }
-function parent(doc: BlueprintDoc, child: string, parent: string) {
+function parent(doc: BlueprintDocShape, child: string, parent: string) {
 	const type = doc.caseTypes?.find((type) => type.name === child);
 	if (!type) throw new Error("missing case type");
 	type.parent_type = parent;

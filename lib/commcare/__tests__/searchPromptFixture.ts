@@ -13,6 +13,7 @@ import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import {
 	advancedSearchInputDef,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	hiddenSearchInputDef,
 	NEW_APP_SETTINGS,
@@ -155,7 +156,10 @@ export function searchPromptFixture(scenario: PromptScenario) {
 
 /** Writes `scenario`'s properties, Search fields and filter onto the remote
  * Search fixture. */
-function addPromptScenario(doc: BlueprintDoc, scenario: PromptScenario): void {
+function addPromptScenario(
+	doc: BlueprintDocShape,
+	scenario: PromptScenario,
+): void {
 	const module = doc.modules[doc.moduleOrder[0]];
 	const config = module.caseListConfig;
 	if (!config || !doc.caseTypes?.[0])

@@ -8,6 +8,7 @@
  */
 import type { Element } from "domhandler";
 import { isTag } from "domhandler";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -74,10 +75,9 @@ function withBehavior(
 	role: FormBehaviorRole,
 	text: BehaviorText,
 ): BlueprintDoc {
-	return {
-		...doc,
-		forms: { ...doc.forms, [form]: { ...doc.forms[form], [role]: text } },
-	};
+	return produce(doc, (draft) => {
+		draft.forms[form] = { ...doc.forms[form], [role]: text };
+	});
 }
 
 const label = (field: Uuid) => ({ field, role: "field-label" as const });
@@ -188,13 +188,10 @@ describe("the gate on a form behavior", () => {
 			"loses automatic submission",
 		);
 
-		const distinct = {
-			...held,
-			fields: {
-				...held.fields,
-				[fields[1]]: { ...held.fields[fields[1]], label: proseText("Name") },
-			},
-		} as BlueprintDoc;
+		const renamed = { ...held.fields[fields[1]], label: proseText("Name") };
+		const distinct = produce(held, (draft) => {
+			draft.fields[fields[1]] = renamed;
+		});
 		expect(formBehaviorTextIssue(distinct, form)).toBeUndefined();
 	});
 

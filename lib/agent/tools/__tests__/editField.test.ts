@@ -20,6 +20,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type Field,
 	fieldCaseWriteViews,
 	type Uuid,
@@ -32,6 +33,7 @@ import {
 	today,
 } from "@/lib/domain/expression";
 import { proseTemplateText, proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { expectAdmittedDoc } from "../../__tests__/admittedFixture";
 import { makeAuthoringHarness } from "../../__tests__/authoringHarness";
 import { makeToolWorkspaceHarness } from "../../__tests__/fixtures";
@@ -194,12 +196,13 @@ function makeTwoFieldDoc(): BlueprintDoc {
 		kind: "int",
 		label: proseText("Age"),
 	};
-	return {
+	const shape: BlueprintDocShape = {
 		...doc,
 		fields: { ...doc.fields, [AGE]: age },
 		fieldOrder: { [FORM]: [FIELD, AGE] },
 		fieldParent: { [FIELD]: FORM, [AGE]: FORM },
 	};
+	return settledCopyOf(shape);
 }
 
 describe("editField — rename identifier guard", () => {
@@ -514,12 +517,13 @@ function makeSelectDoc(): BlueprintDoc {
 			],
 		},
 	};
-	return {
+	const shape: BlueprintDocShape = {
 		...doc,
 		fields: { ...doc.fields, [SEL]: select },
 		fieldOrder: { [FORM]: [FIELD, SEL] },
 		fieldParent: { [FIELD]: FORM, [SEL]: FORM },
 	};
+	return settledCopyOf(shape);
 }
 
 describe("editField — wholesale option-source replacement keeps identity", () => {

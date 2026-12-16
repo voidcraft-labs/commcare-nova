@@ -509,15 +509,14 @@ describe("diffDocsToMutations localization", () => {
 	it("restores a removed language's exact code where a fresh mint would give another", () => {
 		const simplified = { language: "cmn", script: "Hans" };
 		const traditional = { language: "cmn", script: "Hant" };
-		const both = produce(doc(), (draft) => {
-			const first = addLanguageMutation(
-				heldLanguageWireCodes(draft),
-				simplified,
-			);
-			const second = addLanguageMutation(
-				new Set([...heldLanguageWireCodes(draft), first.wireCode]),
-				traditional,
-			);
+		const base = doc();
+		const held = heldLanguageWireCodes(base);
+		const first = addLanguageMutation(held, simplified);
+		const second = addLanguageMutation(
+			new Set([...held, first.wireCode]),
+			traditional,
+		);
+		const both = produce(base, (draft) => {
 			applyMutations(draft, [first, second]);
 		});
 		const traditionalOnly = produce(both, (draft) => {

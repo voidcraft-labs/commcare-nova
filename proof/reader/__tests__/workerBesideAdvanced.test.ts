@@ -22,7 +22,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { current, produce } from "immer";
+import { current, type Draft, produce } from "immer";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
 	exportedBody,
@@ -33,7 +33,12 @@ import { heldAppOf } from "@/lib/commcare/reader/held";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
 import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
 import { DERIVED_WIRE_IDENTITY } from "@/lib/commcare/wireIdentity";
-import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	CaseOperation,
+	Uuid,
+} from "@/lib/domain";
 import { eq, formField, literal, term } from "@/lib/domain/expression";
 import { type LaneReadInput, readForLane } from "../laneReading";
 
@@ -91,7 +96,11 @@ describe("a shape beside the Advanced worker load the exhibit does not walk", ()
 	}
 	/** `retained` with `change` applied to the form's worker updates. */
 	function changed(
-		change: (draft: BlueprintDoc, form: Uuid, ops: CaseOperation[]) => void,
+		change: (
+			draft: Draft<BlueprintDocShape>,
+			form: Uuid,
+			ops: CaseOperation[],
+		) => void,
 	): BlueprintDoc {
 		return produce(retained, (draft) => {
 			const form = Object.values(draft.forms).find((one) =>
@@ -99,7 +108,7 @@ describe("a shape beside the Advanced worker load the exhibit does not walk", ()
 			);
 			if (form?.caseOperations === undefined)
 				throw Error("The retained reading has no Advanced worker load.");
-			change(draft as BlueprintDoc, form.uuid, form.caseOperations);
+			change(draft, form.uuid, form.caseOperations);
 		});
 	}
 	const load = (ops: CaseOperation[]) => {
@@ -116,7 +125,7 @@ describe("a shape beside the Advanced worker load the exhibit does not walk", ()
 			throw Error("The retained reading's repeat block writes nothing.");
 		return op;
 	};
-	const notes = (doc: BlueprintDoc) => {
+	const notes = (doc: BlueprintDocShape) => {
 		const uuid = Object.values(doc.fields).find(
 			({ id }) => id === "notes",
 		)?.uuid;
@@ -137,7 +146,7 @@ describe("a shape beside the Advanced worker load the exhibit does not walk", ()
 
 	const shapes: readonly (readonly [
 		string,
-		(draft: BlueprintDoc, form: Uuid, ops: CaseOperation[]) => void,
+		(draft: Draft<BlueprintDocShape>, form: Uuid, ops: CaseOperation[]) => void,
 	])[] = [
 		[
 			"an Advanced load saved only if changed",

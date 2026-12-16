@@ -213,6 +213,7 @@ import {
 	previewCaseFirstModuleUuids,
 	previewCaseListReturn,
 	previewMenuCaseContext,
+	previewMenuSourceOf,
 	previewSelectionsBefore,
 	searchListParentCase,
 } from "@/lib/preview/menuProjection";
@@ -2475,14 +2476,7 @@ function ReadyFormScreen({
 		}
 		try {
 			const doc = submitted.doc;
-			const routeMenuSource = {
-				doc,
-				modules: doc.modules,
-				moduleOrder: doc.moduleOrder,
-				caseTypes: doc.caseTypes ?? [],
-				forms: doc.forms,
-				formOrder: doc.formOrder,
-			};
+			const routeMenuSource = previewMenuSourceOf(doc);
 			const caseFirstModules = previewCaseFirstModuleUuids(doc);
 			const submission: CarriedSubmission = {
 				...(resultCaseIds.length === 1 && { caseId: resultCaseIds[0] }),
@@ -3513,7 +3507,7 @@ function ReadyFormScreen({
 		};
 		let submittedDocState = docApi.getState().doc;
 		let submissionRevisionFinal = false;
-		let submitted = submittedSnapshot(structuredClone(submittedDocState));
+		let submitted = submittedSnapshot(submittedDocState);
 		/* The committed document no longer holds the form (a collaborator
 		 * removed it while the app saved, and location recovery is moving the
 		 * screen), or the entry is gone: stale, never a fault, since a form the
@@ -3640,8 +3634,7 @@ function ReadyFormScreen({
 				 * author edits elsewhere, so route identity alone cannot fence this
 				 * boundary. */
 				if (docApi.getState().doc !== finalDocState) return "stale";
-				const finalDoc = structuredClone(finalDocState);
-				const finalSubmitted = submittedSnapshot(finalDoc);
+				const finalSubmitted = submittedSnapshot(finalDocState);
 				if (mutation.formUuid !== finalSubmitted.formUuid) return "stale";
 				if (
 					finalSubmitted.links === undefined &&
@@ -3661,7 +3654,8 @@ function ReadyFormScreen({
 					!controller.isValidationCurrent(validation)
 				)
 					return "stale";
-				const finalBlueprintDigest = await blueprintRevisionDigest(finalDoc);
+				const finalBlueprintDigest =
+					await blueprintRevisionDigest(finalDocState);
 				if (
 					docApi.getState().doc !== finalDocState ||
 					!controller.isValidationCurrent(validation)

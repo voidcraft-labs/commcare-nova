@@ -12,7 +12,7 @@ import { validateMediaSuite } from "@/lib/commcare/validator/mediaSuiteOracle";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { validateSuite } from "@/lib/commcare/validator/suiteOracle";
 import { validateXForm } from "@/lib/commcare/validator/xformOracle";
-import { rebuildFieldParent, toPersistableDoc } from "@/lib/doc/fieldParent";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, blueprintDocSchema } from "@/lib/domain";
 
@@ -37,9 +37,6 @@ export const assertGenerated: <Ts>(
  * and verify complete resource cardinality and media bytes independently.
  */
 export function checkCompilerEvidence(doc: BlueprintDoc): void {
-	// A generated document arrives without its derived parent index; a
-	// hydrated one is frozen and already holds it.
-	if (!Object.isFrozen(doc)) rebuildFieldParent(doc);
 	const schema = blueprintDocSchema.safeParse(toPersistableDoc(doc));
 	if (!schema.success)
 		throw new Error(`Invalid generated schema: ${schema.error.message}`);

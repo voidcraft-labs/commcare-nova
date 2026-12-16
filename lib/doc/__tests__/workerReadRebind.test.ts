@@ -151,10 +151,11 @@ function fixture(options: { declareDistrict?: boolean } = {}): BlueprintDoc {
 			},
 		],
 	});
+	const spanish = addLanguageMutation(heldLanguageWireCodes(doc), {
+		language: "spa",
+	});
 	const withSpanish = produce(doc, (draft) => {
-		applyMutations(draft, [
-			addLanguageMutation(heldLanguageWireCodes(draft), { language: "spa" }),
-		]);
+		applyMutations(draft, [spanish]);
 	});
 	const unit = labelUnit(withSpanish);
 	const entry: TranslationEntry = {

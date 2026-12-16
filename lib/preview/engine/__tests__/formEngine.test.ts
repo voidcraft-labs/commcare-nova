@@ -6707,30 +6707,26 @@ describe("the case name and external id guard", () => {
 		const read = (id: string) =>
 			({ kind: "term", term: { kind: "field", uuid: uuidOf(id) } }) as const;
 		const form = doc.forms[FORM];
-		const swapped = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[FORM]: {
-					...form,
-					caseOperations: form.caseOperations?.map((operation) =>
-						operation.action !== "own"
-							? operation
-							: {
-									...operation,
-									name: read("notes"),
-									writes: operation.writes?.map((write) =>
-										write.property === "external_id"
-											? { ...write, value: read("notes") }
-											: write.property === "note"
-												? { ...write, value: read("code") }
-												: write,
-									),
-								},
-					),
-				},
-			},
-		} as typeof doc;
+		const swapped = editDoc(doc, (draft) => {
+			draft.forms[FORM] = {
+				...form,
+				caseOperations: form.caseOperations?.map((operation) =>
+					operation.action !== "own"
+						? operation
+						: {
+								...operation,
+								name: read("notes"),
+								writes: operation.writes?.map((write) =>
+									write.property === "external_id"
+										? { ...write, value: read("notes") }
+										: write.property === "note"
+											? { ...write, value: read("code") }
+											: write,
+								),
+							},
+				),
+			};
+		});
 		const next = buildEngineInput(swapped, FORM, null);
 		if (next === undefined) throw new Error("The form has no input.");
 		engine.refreshCaseWriteDoc(next);
@@ -6754,10 +6750,22 @@ describe("the case name and external id guard", () => {
 			},
 		} as typeof doc.fields;
 		engine.refreshCaseWriteDoc(input);
-		const requiredInput = buildEngineInput({ ...doc, fields }, FORM, null);
+		const requiredInput = buildEngineInput(
+			editDoc(doc, (draft) => {
+				draft.fields = fields;
+			}),
+			FORM,
+			null,
+		);
 		if (requiredInput === undefined) throw new Error("The form has no input.");
 		engine.updateSchema(requiredInput);
-		const movedInput = buildEngineInput({ ...swapped, fields }, FORM, null);
+		const movedInput = buildEngineInput(
+			editDoc(swapped, (draft) => {
+				draft.fields = fields;
+			}),
+			FORM,
+			null,
+		);
 		if (movedInput === undefined) throw new Error("The form has no input.");
 		engine.refreshCaseWriteDoc(movedInput);
 		expect(engine.getState("/data/full_name").required).toBe(true);
@@ -7424,15 +7432,17 @@ describe("form logic's Preview print", () => {
 
 	it("prints each slot once per runtime, and a new runtime prints the current tree", () => {
 		const input = printFixture("#form/count + 1");
-		const doc = structuredClone(input.doc);
+		const doc = input.doc;
 		const runtime = formExpressionRuntime(doc, input.formUuid, undefined, {});
 		expect(runtime.source(calculateSlot)).toBe("/data/count + 1");
 		const replacement = printFixture("#form/count + 2").doc.fields[CALC];
 		if (replacement?.kind !== "hidden") throw new Error("Expected a hidden.");
-		doc.fields[CALC] = replacement;
+		const next = editDoc(doc, (draft) => {
+			draft.fields[CALC] = replacement;
+		});
 		expect(runtime.source(calculateSlot)).toBe("/data/count + 1");
 		expect(
-			formExpressionRuntime(doc, input.formUuid, undefined, {}).source(
+			formExpressionRuntime(next, input.formUuid, undefined, {}).source(
 				calculateSlot,
 			),
 		).toBe("/data/count + 2");

@@ -10,6 +10,7 @@ import {
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
+	type BlueprintDoc,
 	blueprintDocSchema,
 	type ProseTemplate,
 	proseText,
@@ -180,18 +181,12 @@ export function constraintMessageFixture(scenario: ConstraintMessageScenario) {
 }
 
 export function admitConstraintMessageFixture(
-	doc: ReturnType<typeof buildDoc>,
+	doc: BlueprintDoc,
 	assets = mediaManifest(),
 ): void {
 	blueprintDocSchema.parse(toPersistableDoc(doc));
-	// Validated as a copy: the emitters' plans are made once per document
-	// object, and the tests edit the fixture in place after admitting it.
-	const findings = runValidation(
-		structuredClone(doc),
-		LOOKUP_CONTEXT_UNAVAILABLE,
-		{
-			mediaAssets: mediaRecords(assets),
-		},
-	);
+	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE, {
+		mediaAssets: mediaRecords(assets),
+	});
 	if (findings.length > 0) throw new Error(JSON.stringify(findings));
 }

@@ -62,6 +62,7 @@
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseOperation,
 	type CaseOperationLink,
 	type Expression,
@@ -164,7 +165,7 @@ function linkTo(
 
 /** A worker property the forms save to. */
 function workerProperty(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	uuid: Uuid,
 	slug: string,
 	label: string,

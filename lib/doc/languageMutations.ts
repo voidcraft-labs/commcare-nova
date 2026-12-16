@@ -20,14 +20,16 @@
  */
 
 import { mintLanguageWireCode } from "@/lib/commcare/languageWire";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type { BlueprintDocShape, Mutation } from "@/lib/doc/types";
 import {
 	type AppLanguageIdentity,
 	effectiveAppLocalization,
 } from "@/lib/domain";
 
 /** The codes the app's languages hold now. */
-export function heldLanguageWireCodes(doc: BlueprintDoc): Set<string> {
+export function heldLanguageWireCodes(
+	doc: Pick<BlueprintDocShape, "localization">,
+): Set<string> {
 	return new Set(
 		Object.values(effectiveAppLocalization(doc.localization).wireCodes),
 	);

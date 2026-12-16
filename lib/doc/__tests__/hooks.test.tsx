@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { act, renderHook } from "@testing-library/react";
+import { freeze } from "immer";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -18,9 +19,10 @@ import {
 	type BlueprintDocStoreApi,
 	createBlueprintDocStore,
 } from "@/lib/doc/store";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type { BlueprintDocShape, Mutation } from "@/lib/doc/types";
 import type { OrganizationLevel } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 // ── Fixed UUIDs ────────────────────────────────────────────────────────
@@ -67,7 +69,7 @@ function organizationLevel(
  */
 function setup() {
 	const store = createBlueprintDocStore();
-	const doc: BlueprintDoc = {
+	const shape: BlueprintDocShape = {
 		appId: "app-1",
 		appName: "Hooks Test",
 		connectRoles: [],
@@ -94,7 +96,7 @@ function setup() {
 				id: "name",
 				kind: "text",
 				label: proseText("Name"),
-			} as BlueprintDoc["fields"][typeof Q_UUID],
+			},
 		},
 		moduleOrder: [MOD_UUID],
 		formOrder: {
@@ -111,6 +113,7 @@ function setup() {
 		},
 		organizationLevelOrder: [CHILD_UUID, ROOT_B_UUID, ROOT_A_UUID],
 	};
+	const doc = settledCopyOf(freeze(shape, true));
 	assertAdmittedDoc(doc);
 	store.getState().load(doc);
 	const moduleUuid = store.getState().doc.moduleOrder[0];
@@ -239,7 +242,7 @@ describe("useOrderedFields", () => {
 						id: "age",
 						kind: "int",
 						label: proseText("Age"),
-					} as BlueprintDoc["fields"][string],
+					},
 				},
 			]);
 		});

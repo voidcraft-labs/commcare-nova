@@ -4,7 +4,7 @@
  * slot of that document, in the mode the emitter prints the slot in unless
  * the test names HQ's own.
  */
-import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
 import type { SlotContextRef } from "@/lib/domain/expression/types";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { PendingExpression, ReadMode } from "../../pendingExpressions";
@@ -40,13 +40,13 @@ export function registration(
 }
 
 /** The one form of the one menu of a document. */
-export function onlyForm(doc: BlueprintDoc): Uuid {
+export function onlyForm(doc: BlueprintDocShape): Uuid {
 	const moduleUuid = doc.moduleOrder[0] as Uuid;
 	return (doc.formOrder[moduleUuid] ?? [])[0] as Uuid;
 }
 
 /** A field of a form by its id. */
-export function fieldNamed(doc: BlueprintDoc, id: string): Uuid {
+export function fieldNamed(doc: BlueprintDocShape, id: string): Uuid {
 	const found = Object.values(doc.fields).find((field) => field.id === id);
 	if (found === undefined) throw new Error(`No field ${id} in the document.`);
 	return found.uuid;

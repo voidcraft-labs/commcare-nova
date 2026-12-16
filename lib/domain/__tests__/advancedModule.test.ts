@@ -20,7 +20,7 @@ import {
 	ancestorIndex,
 	heldKindExpresses,
 } from "@/lib/domain/advancedModule";
-import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
 import {
 	isBlank,
 	literal,
@@ -350,7 +350,7 @@ describe("advancedKindBlockers", () => {
 			searchInputs: [],
 			filter: isBlank(prop("member", "status")),
 		};
-		const blockers = (edit: (doc: BlueprintDoc) => void) =>
+		const blockers = (edit: (doc: BlueprintDocShape) => void) =>
 			advancedKindBlockers(
 				buildDoc(
 					{
@@ -375,16 +375,16 @@ describe("advancedKindBlockers", () => {
 			{ kind: "case-list-menu-item-narrowed", why: "filter" },
 		]);
 		for (const edit of [
-			(doc: BlueprintDoc) => {
+			(doc: BlueprintDocShape) => {
 				doc.modules[members].autoSelectSingle = true;
 			},
-			(doc: BlueprintDoc) => {
+			(doc: BlueprintDocShape) => {
 				doc.modules[members].caseType = "commcare-user";
 			},
-			(doc: BlueprintDoc) => {
+			(doc: BlueprintDocShape) => {
 				doc.forms[testUuid(FOLLOW_UP)].caseSelections = [];
 			},
-			(doc: BlueprintDoc) => {
+			(doc: BlueprintDocShape) => {
 				doc.modules[members].heldKind = "advanced";
 			},
 		])

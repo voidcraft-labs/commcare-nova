@@ -65,7 +65,12 @@ import {
 import { proseText } from "@/lib/domain/prose";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { buildDoc, caseListConfig, f } from "../../../__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "../../../__tests__/docHelpers";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
 import { validateCaptureSubmissionProjection } from "../captureSubmissionValidation";
 import {
@@ -1087,10 +1092,11 @@ describe("readCases", () => {
 			caseType: "patient",
 			caseListConfig: resultsConfig,
 		};
-		const candidate = assertAdmittedPreviewDoc({
-			...blueprint,
-			modules: { ...blueprint.modules, [moduleUuid]: mod },
-		});
+		const candidate = assertAdmittedPreviewDoc(
+			editDoc(blueprint, (draft) => {
+				draft.modules[moduleUuid] = mod;
+			}),
+		);
 		const result = await readCases(store, {
 			tileGrouping: "grouped",
 			reading: CASEDB_READING,
@@ -4080,10 +4086,11 @@ describe("readFilterPreview", () => {
 			caseType: "patient",
 			caseListConfig: config,
 		};
-		const candidate = assertAdmittedPreviewDoc({
-			...blueprint,
-			modules: { ...blueprint.modules, [moduleUuid]: mod },
-		});
+		const candidate = assertAdmittedPreviewDoc(
+			editDoc(blueprint, (draft) => {
+				draft.modules[moduleUuid] = mod;
+			}),
+		);
 		const result = await readFilterPreview(store, {
 			reading: CASEDB_READING,
 			appId: APP_ID,

@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as fc from "fast-check";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	calculatedColumn,
 	type Field,
 	fieldCaseWriteViews,
@@ -40,7 +41,7 @@ import {
 	expressionSlotValues,
 } from "@/lib/domain/referenceSlots";
 import { suiteDocArbitrary } from "./suiteDocArbitrary";
-import { mappedAsTheCutoverMaps } from "./xformDocArbitrary";
+import { mappedAsTheCutoverMaps, settledAssembly } from "./xformDocArbitrary";
 
 /** Whether the corpus draws a validation for the field. These are the kinds
  * that carried one when the corpus seeds were taken: a kind that has gained a
@@ -106,7 +107,7 @@ const landings = new WeakMap<BlueprintDoc, readonly Landing[]>();
 const pick = <T>(values: readonly T[], index: number): T | undefined =>
 	values[index % values.length];
 
-function formOf(doc: BlueprintDoc, field: Uuid): Uuid | undefined {
+function formOf(doc: BlueprintDocShape, field: Uuid): Uuid | undefined {
 	let at: Uuid | undefined = field;
 	while (at !== undefined) {
 		if (doc.forms[at]) return at;
@@ -114,7 +115,7 @@ function formOf(doc: BlueprintDoc, field: Uuid): Uuid | undefined {
 	}
 	return undefined;
 }
-function hasRepeat(doc: BlueprintDoc, field: Uuid): boolean {
+function hasRepeat(doc: BlueprintDocShape, field: Uuid): boolean {
 	let at = doc.fieldParent[field];
 	while (at !== undefined) {
 		if (doc.fields[at]?.kind === "repeat") return true;
@@ -151,7 +152,7 @@ function compare(plan: Plan, left: Expression, right: Expression): Expression {
  * Conditions accumulate plans and values keep the destination's scalar type.
  */
 function attachForm(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	plan: Plan,
 	form: Uuid,
 	value: Expression,
@@ -286,7 +287,7 @@ function attachForm(
 	};
 }
 
-function applyPlan(doc: BlueprintDoc, plan: Plan): Landing | undefined {
+function applyPlan(doc: BlueprintDocShape, plan: Plan): Landing | undefined {
 	const eligibleForms = (moduleId: Uuid) =>
 		(doc.formOrder[moduleId] ?? []).filter((form) => {
 			const fields = Object.values(doc.fields).filter(
@@ -655,12 +656,13 @@ export const expressionDocArbitrary: fc.Arbitrary<BlueprintDoc> = fc
 	})
 	.map(({ doc: drawn, plans }) => {
 		// A shrink may replay one drawn value: the mapper owns its copy.
-		const doc = structuredClone(drawn);
+		const open = structuredClone(drawn);
 		const applied: Landing[] = [];
 		for (const plan of plans) {
-			const landing = applyPlan(doc, plan);
+			const landing = applyPlan(open, plan);
 			if (landing) applied.push(landing);
 		}
+		const doc = settledAssembly(open);
 		// Each step 5 shape is mapped as the cutover maps a stored app, with no
 		// further draw. A mapped field is a new object, so each landing is found
 		// again in its slot of the mapped document: a wrapped count holds the

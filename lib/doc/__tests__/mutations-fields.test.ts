@@ -175,7 +175,9 @@ describe("field topology and identity", () => {
 
 	it("names each published answer whose address changes and keeps screen-only edits quiet", () => {
 		const fresh = fixture();
-		const doc = { ...fresh, publishedQuestions: [Q("group"), Q("child")] };
+		const doc = editDoc(fresh, (draft) => {
+			draft.publishedQuestions = [Q("group"), Q("child")];
+		});
 		const rename: Mutation = {
 			kind: "updateField",
 			uuid: Q("group"),

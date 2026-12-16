@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import {
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	plainColumn,
 	simpleSearchInputDef,
 	type Uuid,
@@ -24,7 +24,7 @@ const onProperty = (property: string) =>
 	({ kind: "property", property }) as const;
 
 /** The fixture with a second menu holding one filter of its own. */
-function withOtherMenu(): BlueprintDoc {
+function withOtherMenu(): BlueprintDocShape {
 	const doc = makeCaseListDoc();
 	const mod = doc.modules[MOD_A];
 	return {

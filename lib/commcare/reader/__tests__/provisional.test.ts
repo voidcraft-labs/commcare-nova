@@ -24,6 +24,7 @@
  * read reported twice.
  */
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -705,17 +706,16 @@ describe("applying the expression stage's answer", () => {
 				},
 			],
 		});
-		const doc = {
-			...built,
-			userProperties: {
+		const doc = produce(built, (draft) => {
+			draft.userProperties = {
 				[workerProperty]: {
 					uuid: workerProperty,
 					slug: "region",
 					label: "Region",
 				},
-			},
-			userPropertyOrder: [workerProperty],
-		} as BlueprintDoc;
+			};
+			draft.userPropertyOrder = [workerProperty];
+		});
 		const ctx = await readUpToBinding(doc);
 		expect(provisionalDocument(ctx).userProperties ?? {}).toEqual({});
 		bindExpressions(ctx);

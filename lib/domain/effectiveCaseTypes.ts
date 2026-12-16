@@ -48,7 +48,7 @@
 // write (`settled.ts::settledCopyOf`): a draft or a document with an open
 // part is asked afresh each time.
 
-import type { CaseType, PersistableDoc } from "./blueprint";
+import type { BlueprintDoc, CaseType } from "./blueprint";
 import type { CasePropertyDataType } from "./casePropertyTypes";
 import { inferExpressionTypes } from "./expression/inference";
 import { settledCopyOf } from "./settled";
@@ -56,7 +56,7 @@ import { isStandardCaseListProperty } from "./standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "./usercase";
 
 const MATERIALIZABLE_CASE_TYPES_CACHE = new WeakMap<
-	PersistableDoc,
+	BlueprintDoc,
 	readonly CaseType[]
 >();
 
@@ -72,12 +72,12 @@ const MATERIALIZABLE_CASE_TYPES_CACHE = new WeakMap<
  * type is a validator finding (`CASE_WRITE_UNKNOWN_TYPE`), not
  * a type this view invents.
  */
-export function effectiveCaseTypes(doc: PersistableDoc): readonly CaseType[] {
+export function effectiveCaseTypes(doc: BlueprintDoc): readonly CaseType[] {
 	return inferExpressionTypes(doc).caseTypes;
 }
 
 /** The worker case schema shared by storage and authoring. */
-export function effectiveWorkerCaseType(doc: PersistableDoc): CaseType {
+export function effectiveWorkerCaseType(doc: BlueprintDoc): CaseType {
 	return inferExpressionTypes(doc).workerCaseType;
 }
 
@@ -93,7 +93,7 @@ export function effectiveWorkerCaseType(doc: PersistableDoc): CaseType {
  * still reads the first-class case column.
  */
 export function materializableCaseTypes(
-	given: PersistableDoc,
+	given: BlueprintDoc,
 ): readonly CaseType[] {
 	const doc = settledCopyOf(given);
 	const cached = MATERIALIZABLE_CASE_TYPES_CACHE.get(doc);
@@ -123,12 +123,12 @@ export function materializableCaseTypes(
 	return built;
 }
 
-const entryTypes = new WeakMap<PersistableDoc, readonly CaseType[]>();
+const entryTypes = new WeakMap<BlueprintDoc, readonly CaseType[]>();
 
 /** Case schemas a form or a worker's list reads. Worker records have their
  * system-defined schema, while sample-data creation only offers authored
  * types through materializableCaseTypes. */
-export function entryCaseTypes(given: PersistableDoc): readonly CaseType[] {
+export function entryCaseTypes(given: BlueprintDoc): readonly CaseType[] {
 	const doc = settledCopyOf(given);
 	const cached = entryTypes.get(doc);
 	if (cached) return cached;
@@ -154,7 +154,7 @@ export function entryCaseTypes(given: PersistableDoc): readonly CaseType[] {
  * materialization.
  */
 export function concreteCasePropertyWriterTypes(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 ): ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<CasePropertyDataType>>> {
 	return inferExpressionTypes(doc).writerOpinions;
 }

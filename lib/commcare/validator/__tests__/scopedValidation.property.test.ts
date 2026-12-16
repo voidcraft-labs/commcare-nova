@@ -11,6 +11,7 @@
  */
 
 import * as fc from "fast-check";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -40,10 +41,9 @@ const docAndScopeArbitrary = fc
 				})),
 			}),
 		);
-		const doc = {
-			...admitted,
-			appName: "",
-			fields: Object.fromEntries(
+		const doc = produce(admitted, (draft) => {
+			draft.appName = "";
+			draft.fields = Object.fromEntries(
 				Object.entries(admitted.fields).map(([uuid, field]) => [
 					uuid,
 					{
@@ -51,8 +51,8 @@ const docAndScopeArbitrary = fc
 						relevant: eq(formField(testUuid("missing")), literal("yes")),
 					},
 				]),
-			),
-		};
+			);
+		});
 		const moduleUuids = [...doc.moduleOrder];
 		const formUuids = moduleUuids.flatMap((moduleUuid) => [
 			...(doc.formOrder[moduleUuid] ?? []),

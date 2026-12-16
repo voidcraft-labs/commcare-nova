@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
 import { namedFormFixture } from "@/lib/agent/__tests__/namedFormFixture";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { operationSemantics } from "../operationSemantics";
 
 // The real published grammar, shared dispatcher and document gate provide the
@@ -534,7 +535,7 @@ it("inventories a converging admitted answer graph without expanding every path"
 	// real. A broad linear budget allows other domain inventories while exposing
 	// exponential repeated traversal of this converging graph.
 	let fieldReads = 0;
-	const observed = {
+	const observed = settledCopyOf({
 		...doc,
 		fields: new Proxy(doc.fields, {
 			get(target, property, receiver) {
@@ -542,7 +543,9 @@ it("inventories a converging admitted answer graph without expanding every path"
 				return Reflect.get(target, property, receiver);
 			},
 		}),
-	};
+	});
+	// Settling the observed document reads its fields once; count from here.
+	fieldReads = 0;
 	const result = operationSemantics(observed, form.uuid).operations.filter(
 		(operation) => operation.action !== "own",
 	)[0];

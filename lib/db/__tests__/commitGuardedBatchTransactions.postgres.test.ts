@@ -51,6 +51,7 @@ import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type MediaAssetId,
 	proseTemplateText,
 	type Uuid,
@@ -154,7 +155,7 @@ function minDoc(appName = "Test"): BlueprintDoc {
 
 /** Persist the document and actual Project memberships used by the writer. */
 async function seedApp(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	opts: { projectId: string; owner?: string } = { projectId: PROJECT },
 ): Promise<string> {
 	const appId = await h.seedAppWithBlueprint(doc, {
@@ -1515,7 +1516,7 @@ describe("commitGuardedBatch (Postgres)", () => {
 				},
 			},
 		};
-		const historical: BlueprintDoc = {
+		const historical: BlueprintDocShape = {
 			...doc,
 			caseTypes: doc.caseTypes.map((caseType) => ({
 				...caseType,
@@ -1546,7 +1547,7 @@ describe("commitGuardedBatch (Postgres)", () => {
 		if (repairedModule?.caseListConfig === undefined) {
 			throw new Error("missing repaired module");
 		}
-		const repaired: BlueprintDoc = {
+		const repaired: BlueprintDocShape = {
 			...historical,
 			appId,
 			modules: {

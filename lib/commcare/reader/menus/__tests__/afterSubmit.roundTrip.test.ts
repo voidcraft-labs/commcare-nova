@@ -13,7 +13,7 @@ import {
 	mayNotRun,
 	shape,
 } from "../../../__tests__/formLinkDocArbitrary";
-import { codesOf, formNamed, readMenusOf } from "./menuReading";
+import { codesOf, formNamed, readDoc, readMenusOf } from "./menuReading";
 
 /** A target by the names of what it opens, so two documents' minted ids compare. */
 function named(doc: BlueprintDoc, target: FormLinkTarget): string {
@@ -61,7 +61,7 @@ describe("after-submit links read back from Nova's emission", () => {
 				const doc = buildShape(destinations, drawnOtherwise);
 				const reading = await readMenusOf(doc);
 				expect(codesOf(reading)).toEqual([]);
-				const read = reading.doc as BlueprintDoc;
+				const read = readDoc(reading);
 				expect(afterSubmitOf(read, "Check")).toEqual(
 					afterSubmitOf(doc, "Check"),
 				);

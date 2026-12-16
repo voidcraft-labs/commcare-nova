@@ -350,7 +350,7 @@ describe("a search that chose a submenu's parent case stands as that case does",
 		const nested = editDoc(built, (doc) => {
 			doc.modules[MEMBERS].parentModuleUuid = HOUSEHOLDS;
 		});
-		return { ...nested, caseTypes };
+		return nested;
 	};
 	const householdSearch: PreviewSearchState = {
 		kind: "completed",
@@ -679,22 +679,17 @@ describe("history gives a search back with the answers its platform runs it with
 		term(literal("worker")),
 	);
 	const patients = doc.modules[patientsModule];
-	const app = {
-		...doc,
-		modules: {
-			...doc.modules,
-			[patientsModule]: {
-				...patients,
-				caseListConfig: {
-					...patients.caseListConfig,
-					searchInputs: [
-						...(patients.caseListConfig?.searchInputs ?? []),
-						hidden,
-					],
-				},
+	const config = patients.caseListConfig;
+	if (config === undefined) throw new Error("Expected the patients' list.");
+	const app = editDoc(doc, (draft) => {
+		draft.modules[patientsModule] = {
+			...patients,
+			caseListConfig: {
+				...config,
+				searchInputs: [...config.searchInputs, hidden],
 			},
-		},
-	} as typeof doc;
+		};
+	});
 	const first: PreviewSearchState = {
 		kind: "completed",
 		attempt: 1,

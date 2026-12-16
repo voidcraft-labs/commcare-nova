@@ -1,8 +1,9 @@
 /**
- * A whole-app answer asked of a document that can still be written (a
- * mutation batch's draft) is the answer for the document as it stands at
- * that question. Nothing is kept under the draft, so a write after one
- * question is seen by the next, whichever derivation asks first.
+ * A whole-app answer about a document that can still be written (a mutation
+ * batch's draft) is asked of a settled copy of it (`settledCopyOf`), and is
+ * the answer for the document as it stands at that question. Nothing is kept
+ * under the draft, so a write after one question is seen by the next,
+ * whichever derivation asks first.
  */
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
@@ -27,6 +28,7 @@ import {
 	inferenceFingerprint,
 } from "../expression/inference";
 import { proseText } from "../prose";
+import { settledCopyOf } from "../settled";
 import {
 	collectTranslationUnits,
 	formTranslationUnits,
@@ -105,7 +107,7 @@ describe("a whole-app answer asked of a draft", () => {
 		const doc = clinic();
 		let asked: ReturnType<typeof answers> | undefined;
 		const written = produce(doc, (draft) => {
-			const before = answers(draft);
+			const before = answers(settledCopyOf(draft));
 			expect(before).toEqual(answers(doc));
 			// A choice question that saves `stage`: the property takes the
 			// choice's type, and its choice now owns a translation unit.
@@ -137,7 +139,7 @@ describe("a whole-app answer asked of a draft", () => {
 					},
 				},
 			];
-			asked = answers(draft);
+			asked = answers(settledCopyOf(draft));
 		});
 		expect(asked).toEqual(answers(written));
 		expect(asked).not.toEqual(answers(doc));

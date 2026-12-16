@@ -19,7 +19,12 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import { expectAdmittedDoc } from "../../__tests__/admittedFixture";
@@ -193,10 +198,9 @@ describe("editField — conversion consent", () => {
 		const base = makeCaseBoundDoc();
 		// The flip reaches a date-and-time question, which runs on Android
 		// alone.
-		const doc = {
-			...base,
-			appSettings: { ...base.appSettings, runsOnlyOn: "android" as const },
-		};
+		const doc = editDoc(base, (draft) => {
+			draft.appSettings.runsOnlyOn = "android";
+		});
 		const h = makeToolWorkspaceHarness(expectAdmittedDoc(doc), {
 			conversionImpact: async () => {
 				throw new Error("a total flip must not count impact");

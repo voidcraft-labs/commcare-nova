@@ -20,6 +20,7 @@ import {
 } from "@/lib/domain";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	type AuthoredSearchWorkflow,
 	authoredSearchWorkflow,
@@ -429,7 +430,7 @@ function liftedDoc(raw: RawDoc): BlueprintDoc {
 		for (const formUuid of Object.keys(raw.forms) as Uuid[])
 			applyMutations(draft, [
 				...operationsFromFieldWrites(
-					draft as BlueprintDoc,
+					settledCopyOf(draft),
 					formUuid,
 					writes.get(formUuid) ?? [],
 				),

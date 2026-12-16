@@ -78,7 +78,6 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import {
 	hydratePersistedBlueprint,
 	rebuildFieldParent,
-	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import {
 	type AdmittedMutationBatch,
@@ -97,6 +96,7 @@ import {
 } from "@/lib/doc/placementHolds";
 import type {
 	BlueprintDoc,
+	BlueprintDocShape,
 	Mutation,
 	MutationResult,
 	PlacementHoldEntry,
@@ -357,22 +357,24 @@ export interface HistoryStepOutcome {
  * and post-mutation invariant before the first write has happened. Frozen all
  * the way down, so the document of a store no write has reached is settled.
  */
-const EMPTY_DOC: BlueprintDoc = freeze<BlueprintDoc>(
-	{
-		appId: "",
-		appName: APP_GENESIS_FALLBACK_NAME,
-		connectRoles: [],
-		caseTypes: null,
-		appSettings: { ...NEW_APP_SETTINGS },
-		modules: recordFromEntries([]),
-		forms: recordFromEntries([]),
-		fields: recordFromEntries([]),
-		moduleOrder: [],
-		formOrder: recordFromEntries([]),
-		fieldOrder: recordFromEntries([]),
-		fieldParent: recordFromEntries([]),
-	},
-	true,
+const EMPTY_DOC: BlueprintDoc = settledCopyOf(
+	freeze<BlueprintDocShape>(
+		{
+			appId: "",
+			appName: APP_GENESIS_FALLBACK_NAME,
+			connectRoles: [],
+			caseTypes: null,
+			appSettings: { ...NEW_APP_SETTINGS },
+			modules: recordFromEntries([]),
+			forms: recordFromEntries([]),
+			fields: recordFromEntries([]),
+			moduleOrder: [],
+			formOrder: recordFromEntries([]),
+			fieldOrder: recordFromEntries([]),
+			fieldParent: recordFromEntries([]),
+		},
+		true,
+	),
 );
 const EMPTY_ADMITTED_MUTATIONS = admitMutationBatch([]);
 
@@ -818,11 +820,7 @@ export function createBlueprintDocStore() {
 		recordedNonRenameForward: AdmittedMutationBatch,
 	): AdmittedMutationBatch {
 		return admitMutationBatch(
-			diffDocsToMutations(
-				toPersistableDoc(from) as BlueprintDoc,
-				toPersistableDoc(to) as BlueprintDoc,
-				{ recordedNonRenameForward },
-			),
+			diffDocsToMutations(from, to, { recordedNonRenameForward }),
 		);
 	}
 
@@ -852,7 +850,7 @@ export function createBlueprintDocStore() {
 	 *  kept beside the blueprint (the app id, the questions a publish sent),
 	 *  which is no edit, so no history, no queue and no counter moves. */
 	function publishBesideBlueprint(
-		recipe: (draft: Draft<BlueprintDoc>) => void,
+		recipe: (draft: Draft<BlueprintDocShape>) => void,
 	) {
 		publishDocument(produce(store.getState().doc, recipe), false, false);
 	}

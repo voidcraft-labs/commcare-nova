@@ -10,6 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { duplicateFieldMutations } from "@/lib/doc/duplicateFieldMutations";
@@ -171,15 +172,16 @@ describe("held placement slots", () => {
 		const { doc } = holdFixture();
 		const moduleUuid = doc.moduleOrder[0];
 		const copyUuid = testUuid("module-copy");
-		const target = structuredClone(doc);
-		target.modules[copyUuid] = {
-			...doc.modules[moduleUuid],
-			uuid: copyUuid,
-			id: "module_copy",
-			heldKind: "advanced",
-		};
-		target.moduleOrder = [...doc.moduleOrder, copyUuid];
-		target.formOrder[copyUuid] = [];
+		const target = editDoc(doc, (draft) => {
+			draft.modules[copyUuid] = {
+				...doc.modules[moduleUuid],
+				uuid: copyUuid,
+				id: "module_copy",
+				heldKind: "advanced",
+			};
+			draft.moduleOrder.push(copyUuid);
+			draft.formOrder[copyUuid] = [];
+		});
 		const mutations = diffDocsToMutations(doc, target);
 		const added = mutations.find(
 			(m) => m.kind === "addModule" && m.module.uuid === copyUuid,

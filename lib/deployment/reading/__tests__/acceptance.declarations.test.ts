@@ -24,7 +24,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import type { ReaderInput, readHqApp } from "@/lib/commcare/reader";
 import { mintingResolver } from "@/lib/commcare/reader/identity";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -117,10 +117,12 @@ describe("acceptReading's declarations", () => {
 		const doc = read.outcome.draft.doc;
 		const field = Object.values(doc.fields)[0];
 		if (field === undefined) throw new Error("The reading holds a question.");
-		const refusedId = diffDocsToMutations(doc, {
-			...doc,
-			fields: { ...doc.fields, [field.uuid]: { ...field, id: "1seen" } },
-		});
+		const refusedId = diffDocsToMutations(
+			doc,
+			editDoc(doc, (draft) => {
+				draft.fields[field.uuid].id = "1seen";
+			}),
+		);
 		const choices = input.choices.choices.map((choice, index) =>
 			index === 0
 				? { ...choice, mutations: [...choice.mutations, ...refusedId] }

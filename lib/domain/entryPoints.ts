@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { BlueprintDoc } from "./blueprint";
+import type { BlueprintDoc, BlueprintDocShape } from "./blueprint";
 import { type FreeNameOffer, freeNameClause, uniqueSlug } from "./idSlug";
 import { listedMenuIsEmpty, menuFormUuidsOf } from "./listedForms";
 import { ownRecordValue } from "./records";
@@ -212,7 +212,7 @@ export function listedFormLinkPause(
 }
 
 export function entryPointInventory(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 ): EntryPointInventoryItem[] {
 	const items: EntryPointInventoryItem[] = [];
 	for (const moduleUuid of doc.moduleOrder) {

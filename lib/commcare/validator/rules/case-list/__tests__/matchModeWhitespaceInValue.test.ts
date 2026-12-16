@@ -2,6 +2,7 @@
 // This suite does not run HQ/Elasticsearch. Accepted neighbors also pass the
 // complete document admission gate, so a silent unrelated rule cannot stand
 // in for executable authoring support.
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
@@ -130,17 +131,14 @@ describe("matchModeWhitespaceInValue", () => {
 		const module = doc.modules[uuid];
 		if (!module.caseListConfig)
 			throw new Error("Missing fixture configuration");
-		const value = {
-			...doc,
-			modules: {
-				...doc.modules,
-				[uuid]: {
-					...module,
-					caseListConfig: { ...module.caseListConfig, filter: predicate },
-					caseSearchConfig: { searchButtonDisplayCondition: predicate },
-				},
-			},
-		};
+		const config = module.caseListConfig;
+		const value = produce(doc, (draft) => {
+			draft.modules[uuid] = {
+				...module,
+				caseListConfig: { ...config, filter: predicate },
+				caseSearchConfig: { searchButtonDisplayCondition: predicate },
+			};
+		});
 		// Fuzzy on the filter/button also has a separate device portability error;
 		// this candidate tests attribution, and does not claim admission there.
 		expect(

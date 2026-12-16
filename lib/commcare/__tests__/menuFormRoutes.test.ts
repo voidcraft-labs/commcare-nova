@@ -1,5 +1,6 @@
 import { DOMParser } from "@xmldom/xmldom";
 import AdmZip from "adm-zip";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { editDoc } from "@/lib/__tests__/docHelpers";
@@ -63,11 +64,12 @@ describe("a form listed in a second menu", () => {
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
 		if (!base.ok) throw new Error(JSON.stringify(base.findings));
-		const withCondition = structuredClone(base.nextDoc);
-		withCondition.forms[VISIT].displayCondition = eq(
-			prop("patient", "status"),
-			literal("open"),
-		);
+		const withCondition = produce(base.nextDoc, (draft) => {
+			draft.forms[VISIT].displayCondition = eq(
+				prop("patient", "status"),
+				literal("open"),
+			);
+		});
 		expect(runValidation(withCondition, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
 			[],
 		);
@@ -215,13 +217,14 @@ describe("a form listed in a second menu", () => {
 				endpoint.getAttribute("id"),
 			),
 		).toEqual(["visit"]);
-		const linked = structuredClone(doc);
-		linked.forms[VISIT].formLinks = [
-			{
-				uuid: testUuid("open-empty-clinic"),
-				target: { type: "module", moduleUuid: ROUTE },
-			},
-		];
+		const linked = produce(doc, (draft) => {
+			draft.forms[VISIT].formLinks = [
+				{
+					uuid: testUuid("open-empty-clinic"),
+					target: { type: "module", moduleUuid: ROUTE },
+				},
+			];
+		});
 		expect(
 			runValidation(linked, LOOKUP_CONTEXT_UNAVAILABLE).map(
 				(finding) => finding.message,

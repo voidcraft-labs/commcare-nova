@@ -1,5 +1,5 @@
 import { unplacedSessionGuardBlocks } from "./advancedEntryDatums";
-import type { PersistableDoc } from "./blueprint";
+import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import {
 	type CaseEffectLayoutNode,
 	type CaseTypeFlow,
@@ -151,7 +151,7 @@ export function caseOperationsInLayout(
 /** Legacy and authored forms expose one conservative operation sequence to
  * the compiler and validator. A malformed position is reported separately. */
 export function caseOperationsInSubmissionOrder(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[] = orderedCaseOperations(
 		doc.forms[formUuid] ?? {},
@@ -172,7 +172,7 @@ export function caseOperationsInSubmissionOrder(
 }
 
 export function fieldsOutsideRepeats(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): ReadonlySet<Uuid> {
 	const fields = new Set<Uuid>();
@@ -194,7 +194,7 @@ type ScalarTextField = Extract<
 >;
 
 export function scalarTextFields(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	fields: ReadonlySet<Uuid>,
 ): ScalarTextField[] {
 	return [...fields].flatMap((uuid) => {
@@ -353,7 +353,7 @@ export function disjointCaseOperationConditions(
  * an unknown clause is insufficient. A repeated answer must be in a
  * row that encloses both the condition and the fresh ID's creation.
  * That row stays fixed for this ID, including inside nested repeats. */
-export function caseConditionByAnswer(doc: PersistableDoc, formUuid: Uuid) {
+export function caseConditionByAnswer(doc: BlueprintDoc, formUuid: Uuid) {
 	let parents: ReadonlyMap<Uuid, Uuid> | undefined;
 	type Comparison = { key: string; scope: Uuid };
 	const comparisons = new Map<Expression, Comparison | undefined>();
@@ -412,7 +412,7 @@ export function caseConditionByAnswer(doc: PersistableDoc, formUuid: Uuid) {
  * pre-retype case type.
  */
 export function caseOperationConditionalGuardUuids(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[] = orderedCaseOperations(
 		doc.forms[formUuid] ?? {},
@@ -516,7 +516,7 @@ function sessionAliasFactsByOperation(
  * program, but it can never admit an unsafe automatic carry.
  */
 export function possibleFinalSessionCaseTypes(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[] = orderedCaseOperations(
 		doc.forms[formUuid] ?? {},
@@ -684,7 +684,7 @@ export function possibleFinalSessionCaseTypes(
  * the rolling type checked by `analyzeCaseOperationTargetOrder`.
  */
 export function caseOperationExpressionSnapshotTypes(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[] = orderedCaseOperations(
 		doc.forms[formUuid] ?? {},
@@ -706,7 +706,7 @@ export function targetsOpeningChoice(operation: CaseOperation): boolean {
 }
 
 function directOpeningSelection(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operation: TargetedCaseOperation,
 ) {
@@ -722,7 +722,7 @@ function directOpeningSelection(
  * executed and skipped branches only after its last submitted child.
  * Null denotes an open type calculation. */
 function typesEnteringCaseChanges(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 	retainOrigins = false,
@@ -875,7 +875,7 @@ function typesEnteringCaseChanges(
  * calculation can produce arbitrary type text, it still carries the incoming
  * record's properties to later changes on that ID. */
 export function caseTypeSourcesAtCaseChanges(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 ): ReadonlyMap<Uuid, CaseTypeFlow> {
@@ -883,7 +883,7 @@ export function caseTypeSourcesAtCaseChanges(
 }
 
 export function analyzeCaseOperationTargetOrder(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 	placements?: ReadonlyMap<
@@ -1419,7 +1419,7 @@ export function analyzeCaseOperationTargetOrder(
  * none of these only closes the case, which needs an id and no type.
  */
 export function ownOperationRequiresSessionType(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[] = orderedCaseOperations(
 		doc.forms[formUuid] ?? {},
@@ -1444,7 +1444,7 @@ export function ownOperationRequiresSessionType(
  * creates the form's new case under a generated id, keyed by its uuid.
  */
 function registrationOwnCreates(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 ): Map<Uuid, CaseOperation> {
@@ -1653,7 +1653,7 @@ function rememberTypeChangingTarget(
 /** A loading form can open on the primary case type or a type the menu also offers.
  * A registration continues to create the module's primary type. */
 function initialSessionCaseTypes(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): readonly string[] {
 	const moduleUuid = firstModuleListingForm(doc.formOrder, formUuid);

@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import {
 	authoredBlueprintIdentities,
 	type BlueprintDoc,
@@ -56,13 +57,9 @@ export function planFormEntryCaseCreations(
 	const availableDoc =
 		form.entryCaseCreations === undefined
 			? doc
-			: {
-					...doc,
-					forms: {
-						...doc.forms,
-						[form.uuid]: { ...form, entryCaseCreations: undefined },
-					},
-				};
+			: produce(doc, (draft) => {
+					delete draft.forms[form.uuid].entryCaseCreations;
+				});
 	const required = entryPointRequirements(availableDoc, target);
 	if (!required.available)
 		return refuse("unavailable-creation", required.message);

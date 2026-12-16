@@ -1,4 +1,4 @@
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 
 /** `buildFormReferenceContext` reads only these field slots. A scalar edit to case
  * storage, validation, defaults, media, or choice configuration cannot change
@@ -54,8 +54,8 @@ function referenceModulesChanged(
 }
 
 export function referenceContextChanged(
-	current: BlueprintDoc,
-	previous: BlueprintDoc,
+	current: BlueprintDocShape,
+	previous: BlueprintDocShape,
 ): boolean {
 	return (
 		current.fieldOrder !== previous.fieldOrder ||

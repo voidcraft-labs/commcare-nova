@@ -502,9 +502,7 @@ describe("a form's display condition reading the case chosen in a parent menu", 
 				chosenCaseProperty(chosen.households, "household", "village_name"),
 			);
 		});
-		expect(
-			runValidation(structuredClone(doc), LOOKUP_CONTEXT_UNAVAILABLE),
-		).toEqual([]);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const parent = entryDatumIds(
 			doc,
 			formLinkProjectionContext(doc),

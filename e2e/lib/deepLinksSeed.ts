@@ -1,5 +1,6 @@
 /** The deep-link journey owns a fresh app and two real cases per attempt.
  * A distractor sorts first, so falling back to the first case cannot pass. */
+import { produce } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { asUuid, NEW_APP_SETTINGS, simpleSearchInputDef } from "@/lib/domain";
@@ -57,17 +58,16 @@ export function buildDeepLinksBlueprint(appId: string) {
 			},
 		],
 	});
-	return {
-		...doc,
-		appName: DEEP_LINKS_SEED.appName,
-		moduleOrder: [...doc.moduleOrder, ...intake.moduleOrder],
-		modules: { ...doc.modules, ...intake.modules },
-		formOrder: { ...doc.formOrder, ...intake.formOrder },
-		forms: { ...doc.forms, ...intake.forms },
-		fields: { ...doc.fields, ...intake.fields },
-		fieldOrder: { ...doc.fieldOrder, ...intake.fieldOrder },
-		fieldParent: { ...doc.fieldParent, ...intake.fieldParent },
-	};
+	return produce(doc, (draft) => {
+		draft.appName = DEEP_LINKS_SEED.appName;
+		draft.moduleOrder.push(...intake.moduleOrder);
+		Object.assign(draft.modules, intake.modules);
+		Object.assign(draft.formOrder, intake.formOrder);
+		Object.assign(draft.forms, intake.forms);
+		Object.assign(draft.fields, intake.fields);
+		Object.assign(draft.fieldOrder, intake.fieldOrder);
+		Object.assign(draft.fieldParent, intake.fieldParent);
+	});
 }
 export function deepLinksRoute(appId: string) {
 	return buildUrl(`/build/${appId}`, {

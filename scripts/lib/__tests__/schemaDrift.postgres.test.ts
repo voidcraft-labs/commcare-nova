@@ -1,4 +1,5 @@
 import type { Kysely } from "kysely";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { buildSimpleBlueprint } from "@/lib/case-store/__tests__/fixtures/simpleBlueprint";
 import {
 	type Database,
@@ -283,16 +284,15 @@ test("compares the worker's own case against the schema storage writes for it", 
 		],
 	};
 	const propertyUuid = asUuid("0b6f4d55-6c1c-4c86-9a43-4f1d2e8a7b10");
-	const blueprint = {
-		...buildSimpleBlueprint([declared], APP),
-		userProperties: {
+	const blueprint = editDoc(buildSimpleBlueprint([declared], APP), (draft) => {
+		draft.userProperties = {
 			[propertyUuid]: {
 				uuid: propertyUuid,
 				slug: "learning_mode",
 				label: "Learning mode",
 			},
-		},
-	};
+		};
+	});
 
 	// No row yet: the first sync that touches the worker's case makes it.
 	expect(await computeSchemaDrift(db, APP, blueprint)).toEqual([]);

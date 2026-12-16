@@ -25,6 +25,7 @@ import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import {
 	advancedSearchInputDef,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseListConfig,
 	isSelectSearchInput,
 	makeTranslationUnitId,
@@ -82,7 +83,7 @@ function editedConfig(
 	edit: (config: CaseListConfig) => void,
 ) {
 	const moduleUuid = doc.moduleOrder[0];
-	const configOf = (doc: BlueprintDoc) => {
+	const configOf = (doc: BlueprintDocShape) => {
 		const config = doc.modules[moduleUuid].caseListConfig;
 		if (!config) throw new Error("Fixture has a case list");
 		return config;

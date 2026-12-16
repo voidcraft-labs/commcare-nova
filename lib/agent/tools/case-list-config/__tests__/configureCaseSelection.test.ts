@@ -4,7 +4,7 @@ import type { ToolUIPart } from "ai";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { toolDetail } from "@/lib/chat/toolSummary";
-import { type BlueprintDoc, plainColumn, tileCell } from "@/lib/domain";
+import { type BlueprintDocShape, plainColumn, tileCell } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import {
@@ -62,7 +62,7 @@ const FORM_LINK = testUuid("case-selection-tool-form-link");
 
 function linkedFollowupDoc(args?: {
 	readonly authoredDatums?: boolean;
-}): BlueprintDoc {
+}): BlueprintDocShape {
 	const doc = followupDoc();
 	return {
 		...doc,

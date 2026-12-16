@@ -34,6 +34,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	collectTranslationUnits,
 	type ProseTemplate,
 	type TranslationUnit,
@@ -445,7 +446,7 @@ describe("Nova's own document reading a property and its slug in other letters b
 	 * row's. */
 	it("keeps exact case reads and their translation current", async () => {
 		const uuid = "11111111-1111-4111-8111-111111111111" as Uuid;
-		const placeLabel = (draft: BlueprintDoc) =>
+		const placeLabel = (draft: BlueprintDocShape) =>
 			Object.values(draft.fields).find((field) => field.id === "place");
 		const labelUnit = (of: BlueprintDoc): TranslationUnit => {
 			const place = placeLabel(of);
@@ -459,7 +460,7 @@ describe("Nova's own document reading a property and its slug in other letters b
 			return unit;
 		};
 		const sourced = produce(authored(), (draft) => {
-			const place = placeLabel(draft as BlueprintDoc);
+			const place = placeLabel(draft);
 			if (place === undefined) throw new Error("The survey asks the place.");
 			(place as { label: ProseTemplate }).label = {
 				parts: [

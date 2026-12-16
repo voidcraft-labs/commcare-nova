@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import { deploymentSession } from "@/__tests__/helpers/deploymentSession";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { installationCredential } from "@/__tests__/helpers/installationCredential";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { getSession } from "@/lib/auth-utils";
 import { decrypt } from "@/lib/commcare/encryption";
 import {
@@ -218,12 +219,14 @@ it.each([
 	async ({ label, repeatMenu }) => {
 		const reading = await readDirectory();
 		const { menu, search } = reading;
-		const doc = structuredClone(reading.doc);
-		if (!doc.appSettings.projectSearches)
+		if (!reading.doc.appSettings.projectSearches)
 			throw new Error("The app has no directory.");
 		const menuName = repeatMenu ? "Clinic " + label : "Patients";
-		doc.appSettings.projectSearches[search.searchUuid] = { name: label };
-		doc.modules[menu.uuid].name = menuName;
+		const doc = editDoc(reading.doc, (draft) => {
+			const searches = draft.appSettings.projectSearches;
+			if (searches) searches[search.searchUuid] = { name: label };
+			draft.modules[menu.uuid].name = menuName;
+		});
 		await h.seedAppWithBlueprint(doc, {
 			id: scope.appId,
 			owner: scope.actorUserId,

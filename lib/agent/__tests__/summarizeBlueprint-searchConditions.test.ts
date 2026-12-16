@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseListConfig,
 	simpleSearchInputDef,
 } from "@/lib/domain";
@@ -23,7 +23,7 @@ function summaryWith(
 	const mod = doc.modules[MOD_A];
 	const config = mod.caseListConfig;
 	if (config === undefined) throw new Error("fixture config missing");
-	const next: BlueprintDoc = {
+	const next: BlueprintDocShape = {
 		...doc,
 		modules: {
 			[MOD_A]: {

@@ -47,12 +47,12 @@
  */
 
 import * as fc from "fast-check";
+import { produce } from "immer";
 import {
 	declareSessionWorkerFields,
 	resolveCaseListConfig,
 } from "@/lib/__tests__/docHelpers";
 import { groupedRootCaseNeverChosen } from "@/lib/commcare/validator/rules/groupedRootCase";
-import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { declaredForContent } from "@/lib/doc/platformDeclaration";
 import { authoredSearchWorkflow } from "@/lib/doc/searchWorkflowPlan";
@@ -125,6 +125,7 @@ import {
 	mappedAsTheCutoverMaps,
 	pickSiblingId,
 	resolveArbitraryDocument,
+	settledAssembly,
 } from "./xformDocArbitrary";
 
 // ── Typed case-property pool ───────────────────────────────────────
@@ -1035,7 +1036,10 @@ function lowerToDoc(spec: DocGenSpec): BlueprintDoc {
 	declareSessionWorkerFields(drawn);
 	return groupingTheNestedGateAdmits(
 		declaredForContent(
-			mappedAsTheCutoverMaps(orderRulesTheGateAdmits(drawn), caseWrites),
+			mappedAsTheCutoverMaps(
+				orderRulesTheGateAdmits(settledAssembly(drawn)),
+				caseWrites,
+			),
 		),
 	);
 }
@@ -1060,21 +1064,20 @@ function groupingTheNestedGateAdmits(doc: BlueprintDoc): BlueprintDoc {
 	const rootModule = doc.modules[root];
 	const config = rootModule?.caseListConfig;
 	if (config?.tile?.grouping === undefined) return doc;
-	const nested = structuredClone(doc);
-	nested.modules[child] = { ...nested.modules[child], parentModuleUuid: root };
-	rebuildFieldParent(nested);
+	const nested = produce(doc, (draft) => {
+		draft.modules[child] = { ...doc.modules[child], parentModuleUuid: root };
+	});
 	if (
 		groupedRootCaseNeverChosen(nested, LOOKUP_CONTEXT_UNAVAILABLE).length === 0
 	)
 		return doc;
 	const { grouping: _grouping, ...tile } = config.tile;
-	return {
-		...doc,
-		modules: {
-			...doc.modules,
-			[root]: { ...rootModule, caseListConfig: { ...config, tile } },
-		},
-	};
+	return produce(doc, (draft) => {
+		draft.modules[root] = {
+			...rootModule,
+			caseListConfig: { ...config, tile },
+		};
+	});
 }
 
 /** A copy of the module with each column's order rule set by `sortOf`. */
@@ -1112,10 +1115,16 @@ function withColumnSorts(
  *   another column whose key differs from its own moves to that column.
  */
 function orderRulesTheGateAdmits(doc: BlueprintDoc): BlueprintDoc {
-	const modules: Record<Uuid, Module> = { ...doc.modules };
-	const current = (): BlueprintDoc => ({ ...doc, modules });
+	// Each rewrite of a module makes the next document the plans read, so a
+	// later list's plan sees the earlier lists as rewritten.
+	let current = doc;
+	const write = (uuid: Uuid, module: Module) => {
+		current = produce(current, (draft) => {
+			draft.modules[uuid] = module;
+		});
+	};
 	for (const uuid of doc.moduleOrder) {
-		let module = modules[uuid];
+		let module = current.modules[uuid];
 		if (module?.caseListConfig === undefined) continue;
 
 		if (module.caseListConfig.tile !== undefined) {
@@ -1125,12 +1134,12 @@ function orderRulesTheGateAdmits(doc: BlueprintDoc): BlueprintDoc {
 					? undefined
 					: column.sort,
 			);
-			modules[uuid] = module;
+			write(uuid, module);
 		}
 
 		const removed = new Set<string>();
 		const keptJoinTexts = new Set<string>();
-		for (const rule of moduleCaseListOrderPlan(module, current(), true)
+		for (const rule of moduleCaseListOrderPlan(module, current, true)
 			.authored) {
 			if (keptJoinTexts.has(rule.joinText)) removed.add(rule.column);
 			else keptJoinTexts.add(rule.joinText);
@@ -1138,9 +1147,9 @@ function orderRulesTheGateAdmits(doc: BlueprintDoc): BlueprintDoc {
 		module = withColumnSorts(module, (column) =>
 			removed.has(column.uuid) ? undefined : column.sort,
 		);
-		modules[uuid] = module;
+		write(uuid, module);
 
-		const remaining = current();
+		const remaining = current;
 		const plan = moduleCaseListOrderPlan(module, remaining, true);
 		const options = caseListOrderOptions(module, remaining, true);
 		const columns = module.caseListConfig?.columns ?? [];
@@ -1170,19 +1179,21 @@ function orderRulesTheGateAdmits(doc: BlueprintDoc): BlueprintDoc {
 			columns.map((column) => [column.uuid, column.sort]),
 		);
 		const movedFrom = new Set(moves.values());
-		modules[uuid] = withColumnSorts(module, (column) => {
-			const from = moves.get(column.uuid);
-			if (from !== undefined) return sortOfUuid.get(from);
-			return movedFrom.has(column.uuid) ? undefined : column.sort;
-		});
+		write(
+			uuid,
+			withColumnSorts(module, (column) => {
+				const from = moves.get(column.uuid);
+				if (from !== undefined) return sortOfUuid.get(from);
+				return movedFrom.has(column.uuid) ? undefined : column.sort;
+			}),
+		);
 	}
-	return current();
+	return current;
 }
 
 /**
  * The public arbitrary: a normalized `BlueprintDoc` with rich module-level
- * configuration. `fieldParent` is left empty; the fuzz test calls
- * `rebuildFieldParent` before validating, the same bootstrap `buildDoc` runs.
+ * configuration, settled: its `fieldParent` is built while it is assembled.
  */
 export const suiteDocArbitrary: fc.Arbitrary<BlueprintDoc> =
 	docGenSpecArb.map(lowerToDoc);

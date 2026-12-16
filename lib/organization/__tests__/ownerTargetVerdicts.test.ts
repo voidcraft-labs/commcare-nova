@@ -69,7 +69,7 @@ const rows = [
 ];
 
 function depthDoc(): BlueprintDoc {
-	const doc = buildDoc() as BlueprintDoc;
+	const doc = buildDoc();
 	return editDoc(doc, (doc) => {
 		doc.organizationLevels = {
 			[ROOT]: level(ROOT, "Root", undefined, {

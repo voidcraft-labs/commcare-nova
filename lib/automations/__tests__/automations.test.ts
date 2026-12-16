@@ -13,7 +13,6 @@ import {
 	automationMessageText,
 	automationRecipientSupportsUserDataFilter,
 	automationSchema,
-	type BlueprintDoc,
 	isAutomationImplicitTextReadProperty,
 	isAutomationMessageShadowedCaseProperty,
 	isPortableAutomationRegex,
@@ -571,19 +570,16 @@ describe("automation domain and projections", () => {
 		const locationUuid = testUuid("criterion-location");
 		const childUuid = testUuid("criterion-location-child");
 		const personaUuid = testUuid("criterion-location-persona");
-		const doc = editDoc(
-			buildDoc({ appName: "Location criteria" }) as BlueprintDoc,
-			(doc) => {
-				doc.personas = {
-					[personaUuid]: {
-						uuid: personaUuid,
-						name: "Asha",
-						locations: { primaryUuid: childUuid },
-					},
-				};
-				doc.personaOrder = [personaUuid];
-			},
-		);
+		const doc = editDoc(buildDoc({ appName: "Location criteria" }), (doc) => {
+			doc.personas = {
+				[personaUuid]: {
+					uuid: personaUuid,
+					name: "Asha",
+					locations: { primaryUuid: childUuid },
+				},
+			};
+			doc.personaOrder = [personaUuid];
+		});
 		const locations: StoredLocation[] = [
 			{
 				id: locationUuid,
@@ -1348,7 +1344,7 @@ describe("automation domain and projections", () => {
 					forms: [{ name: "Follow up", type: "survey" }],
 				},
 			],
-		}) as BlueprintDoc;
+		});
 		const moduleUuid = built.moduleOrder[0];
 		const formUuid = built.formOrder[moduleUuid][0];
 		const levelUuid = testUuid("alert-level");
@@ -1597,7 +1593,7 @@ describe("automation domain and projections", () => {
 					],
 				},
 			],
-		}) as BlueprintDoc;
+		});
 		const roleUuid = testUuid("guide-filter-role");
 		const teamUuid = testUuid("guide-filter-team");
 		const doc = editDoc(built, (doc) => {

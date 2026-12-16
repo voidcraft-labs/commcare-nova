@@ -7,7 +7,7 @@ import {
 } from "@/components/preview/screens/MenuLayout";
 import { PreviewNavigationIcon } from "@/components/preview/screens/MenuScreenRows";
 import { AndroidScreenMediaScope } from "@/components/preview/shared/AndroidScreenMediaScope";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { BlueprintDocContext } from "@/lib/doc/provider";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { LanguageTag } from "@/lib/domain";
@@ -29,6 +29,9 @@ const carrier = {
 		spa: { iconAddressOverride: "https://menu-icons.example.test/visit.png" },
 	},
 };
+const gridDoc = editDoc(doc, (draft) => {
+	draft.appSettings.firstMenuLayout = "grid";
+});
 const docStore = createBlueprintDocStore();
 docStore.getState().load(doc);
 const session = createBuilderSessionStore({
@@ -118,17 +121,7 @@ function Menu() {
 						</button>
 						<div style={{ height: 700 }} aria-hidden="true" />
 						<PreviewMenuChoices
-							doc={
-								grid
-									? {
-											...doc,
-											appSettings: {
-												...doc.appSettings,
-												firstMenuLayout: "grid",
-											},
-										}
-									: doc
-							}
+							doc={grid ? gridDoc : doc}
 							screen={{ kind: "first-menu" }}
 						>
 							{showEarlierVisit && (

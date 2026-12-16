@@ -4,6 +4,7 @@
  * it, read by `readHqApp`. A test may change the emitted JSON first, at the
  * key HQ's page or model writes, as HQ would store it.
  */
+import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	type TranslationEntry,
@@ -84,6 +85,17 @@ export function codesOf(reading: MenuReading): string[] {
 	);
 }
 
+/** The read document of a reading that holds one. */
+export function readDoc(
+	reading: Pick<MenuReading, "doc" | "findings">,
+): BlueprintDoc {
+	if (reading.doc === undefined)
+		throw new Error(
+			`The reading holds no document: ${JSON.stringify(reading.findings)}`,
+		);
+	return reading.doc;
+}
+
 /** The read document's module of `name`. */
 export function moduleNamed(doc: BlueprintDoc, name: string) {
 	const module = Object.values(doc.modules).find((one) => one.name === name);
@@ -143,14 +155,13 @@ export function inSpanish(
 			translatedFrom: "eng",
 		};
 	}
-	return {
-		...doc,
-		localization: {
+	return produce(doc, (draft) => {
+		draft.localization = {
 			sourceLanguage: "eng",
 			defaultLanguage: "eng",
 			languageOrder: ["eng", "spa"],
 			wireCodes: { eng: "en", spa: "es" },
 			translations: { spa: entries },
-		},
-	};
+		};
+	});
 }

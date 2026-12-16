@@ -9,6 +9,7 @@
  * column reading the list's own case, a rename that leaves a column pointing nowhere, and a
  * related column that reads back as a plain one of the list's own type.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -145,23 +146,13 @@ function withMembersColumns(
 	columns: Column[],
 ): BlueprintDoc {
 	const { mod } = membersOf(doc);
-	const config = mod.caseListConfig;
-	if (config === undefined) throw new Error("The Members menu has no list.");
-	return {
-		...doc,
-		modules: {
-			...doc.modules,
-			[mod.uuid]: {
-				...mod,
-				caseListConfig: {
-					...config,
-					columns,
-					listColumnOrder: columns.map((column) => column.uuid),
-					detailColumnOrder: columns.map((column) => column.uuid),
-				},
-			},
-		},
-	};
+	return produce(doc, (draft) => {
+		const config = draft.modules[mod.uuid]?.caseListConfig;
+		if (config === undefined) throw new Error("The Members menu has no list.");
+		config.columns = columns;
+		config.listColumnOrder = columns.map((column) => column.uuid);
+		config.detailColumnOrder = columns.map((column) => column.uuid);
+	});
 }
 
 function relationFindings(doc: BlueprintDoc) {

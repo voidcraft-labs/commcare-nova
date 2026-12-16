@@ -1,4 +1,5 @@
 import * as fc from "fast-check";
+import { produce } from "immer";
 import { expect, it } from "vitest";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
 import { advancedDocArbitrary } from "./advancedDocArbitrary";
@@ -46,12 +47,15 @@ it("compiles 400 workflow samples with valid schema, HQ import, bindings, and ar
 		suiteMedia: 0,
 	};
 	assertGenerated(
-		fc.property(suiteDocArbitrary, (doc) => {
-			const [root, child] = doc.moduleOrder;
-			if (root !== undefined && child !== undefined) {
-				doc.modules[child].parentModuleUuid = root;
-				census.nestedMenu++;
-			}
+		fc.property(suiteDocArbitrary, (drawn) => {
+			const [root, child] = drawn.moduleOrder;
+			const nests = root !== undefined && child !== undefined;
+			const doc = nests
+				? produce(drawn, (draft) => {
+						draft.modules[child].parentModuleUuid = root;
+					})
+				: drawn;
+			if (nests) census.nestedMenu++;
 			checkCompilerEvidence(doc);
 			census.total++;
 			if (moduleCount(doc) > 1) census.multiModule++;

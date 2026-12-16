@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { PREVIEW_CAPTURE_NAME_ATTRIBUTE } from "@/lib/commcare/xform/captureUrlNode";
 import { moduleUuidOfForm } from "@/lib/domain";
 import {
@@ -493,7 +494,9 @@ export interface FormEngineInput {
 	doc: BlueprintDoc;
 	/** Active form language, used by locale-sensitive JavaRosa functions. */
 	language?: LanguageTag;
-	/** The form entity (no nested fields). */
+	/** The form entity (no nested fields). Frozen in place from the input's
+	 *  first print (`printableDocOf`): an engine input is never written after
+	 *  it is handed over. */
 	form: Form;
 	/**
 	 * The form's name as its XForm carries it (`lib/domain/formWireName.ts`),
@@ -530,9 +533,12 @@ export interface FormEngineInput {
 	entryUuid?: Uuid;
 	entryRecordType?: string;
 	requiresSelectedRecord?: boolean;
-	/** Flat uuid→field map (the `doc.fields` slice). */
+	/** Flat uuid→field map (the `doc.fields` slice). Frozen in place, every
+	 *  field included, from the input's first print (`printableDocOf`). */
 	fields: Record<string, Field>;
-	/** Adjacency list from parent uuid → ordered child uuids (`doc.fieldOrder`). */
+	/** Adjacency list from parent uuid → ordered child uuids (`doc.fieldOrder`).
+	 *  Frozen in place, every list included, from the input's first print
+	 *  (`printableDocOf`). */
 	fieldOrder: Record<string, Uuid[]>;
 	/** Complete case-type catalog used to admit own/direct-child writes. */
 	caseTypes: readonly CaseType[];
@@ -750,15 +756,29 @@ function groupDrawsAsFieldList(field: Field & { kind: "group" }): boolean {
 	return field.fieldList === true;
 }
 
+const printableDocs = new WeakMap<FormEngineInput, BlueprintDoc>();
+
 /** Keep the owning document and replace its active form's localized view.
- *  Runtime expression contexts retain every catalog and sibling identity. */
+ *  Runtime expression contexts retain every catalog and sibling identity.
+ *  One printable document per input, so the answers remembered for it serve
+ *  every reader of that input; where the input carries the document's own
+ *  form and fields it is the document itself.
+ *
+ *  The input's `form`, `fields` and `fieldOrder` become parts of a settled
+ *  document here, so the produce freezes them in place, all the way down:
+ *  from the first print they are frozen on the input too. An engine input is
+ *  never written after it is handed over. */
 function printableDocOf(input: FormEngineInput): BlueprintDoc {
-	return {
-		...input.doc,
-		forms: { ...input.doc.forms, [input.formUuid]: input.form },
-		fields: input.fields,
-		fieldOrder: input.fieldOrder,
-	};
+	let printable = printableDocs.get(input);
+	if (printable === undefined) {
+		printable = produce(input.doc, (draft) => {
+			draft.forms[input.formUuid] = input.form;
+			draft.fields = input.fields;
+			draft.fieldOrder = input.fieldOrder;
+		});
+		printableDocs.set(input, printable);
+	}
+	return printable;
 }
 
 /** The count node's name from the form's plan of generated nodes, or, for an

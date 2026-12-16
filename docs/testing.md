@@ -320,12 +320,27 @@ For example, submission authority tests give the client and committed form
 conflicting destinations, then verify which one production code honors.
 
 A test document is the kind of document production holds. `buildDoc`
-(`lib/__tests__/docHelpers.ts`) returns one frozen all the way down, so what is
-derived from it is remembered as production remembers it, and a write to it
-throws. State a variant with `editDoc`, which returns a new frozen document.
-A test whose subject is a document that can still be written makes one on
-purpose and says so. A copy of a fixture made only to write to it hands
-production a kind of document it never holds.
+(`lib/__tests__/docHelpers.ts`) returns a `BlueprintDoc`, frozen all the way
+down, so what is derived from it is remembered as production remembers it, and
+a write to it throws. Its `configure` callback writes the document while it is
+still a `BlueprintDocShape`, before it is settled. State a variant with
+`editDoc`, which hands its callback a draft and returns a new settled document;
+ask a function that wants a `BlueprintDoc` about the result, not the draft. A
+document assembled by hand is settled with `settledCopyOf`
+(`lib/domain/settled.ts`), never cast: the compiler refuses a literal, a
+spread, a clone or a draft where a `BlueprintDoc` is wanted, and the lint
+rules in `lib/lint` refuse a cast to one and an Immer with freezing turned
+off, in tests as in production. A test whose subject is a document that can
+still be written makes one on purpose, types it `BlueprintDocShape`, and says
+so. A copy of a fixture made only to write to it hands production a kind of
+document it never holds.
+
+A derivation that remembers answers still checks at run time that the document
+it is handed is settled, because a value can get past the compiler: a client
+payload nobody hydrated, or one that came through `any`. A test of that check
+builds its subject, an open copy, a draft or a root frozen around open parts,
+with `mistypedAsSettled` (`lib/__tests__/mistypedAsSettled.ts`), the one
+helper the cast rule exempts. It is for that test and nothing else.
 
 ## Own asynchronous work
 

@@ -24,6 +24,7 @@ import {
 import {
 	type AppSettings,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type Column,
 	type ConnectRole,
 	calculatedColumn,
@@ -107,7 +108,7 @@ function survey(
 	options: {
 		readonly role?: ConnectRole;
 		readonly appSettings?: AppSettings;
-		readonly configure?: (doc: BlueprintDoc) => void;
+		readonly configure?: (doc: BlueprintDocShape) => void;
 		readonly postSubmit?: "firstMenu";
 		readonly formLinks?: NonNullable<FormSpec["formLinks"]>;
 	} = {},

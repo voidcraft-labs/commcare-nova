@@ -1,5 +1,6 @@
 "use client";
 
+import { produce } from "immer";
 import { useCallback, useMemo } from "react";
 import type {
 	BlueprintDoc,
@@ -33,7 +34,9 @@ export type ExpressionSlotCandidate =
 	| { readonly entity: "form-link"; readonly value: FormLink };
 
 /** Keep the real owner and siblings while substituting one complete candidate.
- *  A prose slot's entity is its field, so the field arm substitutes for it. */
+ *  A prose slot's entity is its field, so the field arm substitutes for it.
+ *  The candidate document holds a copy of the candidate, which `produce`
+ *  freezes, so the editor's own value stays as the editor holds it. */
 export function expressionCandidateDoc(
 	doc: BlueprintDoc,
 	slot: SlotContextRef,
@@ -49,27 +52,17 @@ export function expressionCandidateDoc(
 			slot.member.tabUuid !== candidate.value.uuid
 		)
 			return undefined;
-		const module = doc.modules[slot.uuid];
-		const list = module?.caseListConfig;
+		const list = doc.modules[slot.uuid]?.caseListConfig;
 		if (!list) return undefined;
-		return {
-			...doc,
-			modules: {
-				...doc.modules,
-				[slot.uuid]: {
-					...module,
-					caseListConfig: {
-						...list,
-						detailTabs: [
-							...(list.detailTabs ?? []).filter(
-								(tab) => tab.uuid !== candidate.value.uuid,
-							),
-							candidate.value,
-						],
-					},
-				},
-			},
-		};
+		const tab = structuredClone(candidate.value);
+		return produce(doc, (draft) => {
+			const config = draft.modules[slot.uuid].caseListConfig;
+			if (config === undefined) return;
+			config.detailTabs = [
+				...(list.detailTabs ?? []).filter((held) => held.uuid !== tab.uuid),
+				tab,
+			];
+		});
 	}
 	if (candidate.entity === "field") {
 		if (
@@ -78,7 +71,10 @@ export function expressionCandidateDoc(
 			doc.fields[slot.uuid] === undefined
 		)
 			return undefined;
-		return { ...doc, fields: { ...doc.fields, [slot.uuid]: candidate.value } };
+		const field = structuredClone(candidate.value);
+		return produce(doc, (draft) => {
+			draft.fields[slot.uuid] = field;
+		});
 	}
 	if (candidate.entity === "case-sort") {
 		if (
@@ -87,31 +83,19 @@ export function expressionCandidateDoc(
 			slot.member.sortUuid !== candidate.value.uuid
 		)
 			return undefined;
-		const mod = doc.modules[slot.uuid];
-		const config = mod?.caseListConfig;
+		const config = doc.modules[slot.uuid]?.caseListConfig;
 		if (!config) return undefined;
+		const rule = structuredClone(candidate.value);
 		const other =
-			config.calculatedSorts?.filter(
-				(rule) => rule.uuid !== candidate.value.uuid,
-			) ?? [];
-		return {
-			...doc,
-			modules: {
-				...doc.modules,
-				[slot.uuid]: {
-					...mod,
-					caseListConfig: {
-						...config,
-						calculatedSorts: [...other, candidate.value],
-					},
-				},
-			},
-		};
+			config.calculatedSorts?.filter((held) => held.uuid !== rule.uuid) ?? [];
+		return produce(doc, (draft) => {
+			const held = draft.modules[slot.uuid].caseListConfig;
+			if (held !== undefined) held.calculatedSorts = [...other, rule];
+		});
 	}
 	if (candidate.entity === "column" || candidate.entity === "search-input") {
 		if (slot.entity !== "module" || !("member" in slot)) return undefined;
-		const module = doc.modules[slot.uuid];
-		const config = module?.caseListConfig;
+		const config = doc.modules[slot.uuid]?.caseListConfig;
 		if (config === undefined) return undefined;
 		if (candidate.entity === "column") {
 			if (
@@ -120,21 +104,14 @@ export function expressionCandidateDoc(
 				!config.columns.some((item) => item.uuid === value.uuid)
 			)
 				return undefined;
-			return {
-				...doc,
-				modules: {
-					...doc.modules,
-					[slot.uuid]: {
-						...module,
-						caseListConfig: {
-							...config,
-							columns: config.columns.map((item) =>
-								item.uuid === value.uuid ? candidate.value : item,
-							),
-						},
-					},
-				},
-			};
+			const column = structuredClone(candidate.value);
+			return produce(doc, (draft) => {
+				const held = draft.modules[slot.uuid].caseListConfig;
+				if (held === undefined) return;
+				held.columns = config.columns.map((item) =>
+					item.uuid === column.uuid ? column : item,
+				);
+			});
 		}
 		if (
 			!("searchInputUuid" in slot.member) ||
@@ -142,21 +119,15 @@ export function expressionCandidateDoc(
 			!config.searchInputs?.some((item) => item.uuid === value.uuid)
 		)
 			return undefined;
-		return {
-			...doc,
-			modules: {
-				...doc.modules,
-				[slot.uuid]: {
-					...module,
-					caseListConfig: {
-						...config,
-						searchInputs: config.searchInputs.map((item) =>
-							item.uuid === value.uuid ? candidate.value : item,
-						),
-					},
-				},
-			},
-		};
+		const input = structuredClone(candidate.value);
+		const inputs = config.searchInputs;
+		return produce(doc, (draft) => {
+			const held = draft.modules[slot.uuid].caseListConfig;
+			if (held === undefined) return;
+			held.searchInputs = inputs.map((item) =>
+				item.uuid === input.uuid ? input : item,
+			);
+		});
 	}
 	if (slot.entity !== "form" || !("member" in slot)) return undefined;
 	const form = doc.forms[slot.uuid];
@@ -168,18 +139,13 @@ export function expressionCandidateDoc(
 			!form.caseOperations?.some((item) => item.uuid === value.uuid)
 		)
 			return undefined;
-		return {
-			...doc,
-			forms: {
-				...doc.forms,
-				[slot.uuid]: {
-					...form,
-					caseOperations: form.caseOperations.map((item) =>
-						item.uuid === value.uuid ? candidate.value : item,
-					),
-				},
-			},
-		};
+		const operation = structuredClone(candidate.value);
+		const operations = form.caseOperations;
+		return produce(doc, (draft) => {
+			draft.forms[slot.uuid].caseOperations = operations.map((item) =>
+				item.uuid === operation.uuid ? operation : item,
+			);
+		});
 	}
 	if (
 		!("linkUuid" in slot.member) ||
@@ -187,18 +153,13 @@ export function expressionCandidateDoc(
 		!form.formLinks?.some((item) => item.uuid === value.uuid)
 	)
 		return undefined;
-	return {
-		...doc,
-		forms: {
-			...doc.forms,
-			[slot.uuid]: {
-				...form,
-				formLinks: form.formLinks.map((item) =>
-					item.uuid === value.uuid ? candidate.value : item,
-				),
-			},
-		},
-	};
+	const link = structuredClone(candidate.value);
+	const links = form.formLinks;
+	return produce(doc, (draft) => {
+		draft.forms[slot.uuid].formLinks = links.map((item) =>
+			item.uuid === link.uuid ? link : item,
+		);
+	});
 }
 
 /** Missing owners after a concurrent deletion render no editor context. */

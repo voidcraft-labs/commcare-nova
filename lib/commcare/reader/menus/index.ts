@@ -25,7 +25,12 @@ import { groupedRootCaseNeverChosen } from "../../validator/rules/groupedRootCas
 import { rootSelectionTakesNewCase } from "../../validator/rules/parentSelection";
 import { rethrowWorkStop } from "../../workMeter";
 import { type Claim, defineClaims, derived, refuse } from "../claims";
-import type { DraftApp, DraftForm, ReadContext } from "../context";
+import {
+	boundDoc,
+	type DraftApp,
+	type DraftForm,
+	type ReadContext,
+} from "../context";
 import { readerDefect } from "../defects";
 import { levelControl } from "../expressions/printLevel";
 import { printSlot, sameSlotText } from "../expressions/readExpression";
@@ -308,7 +313,7 @@ export function* settleMenusSteps(
 	for (const module of app.modules)
 		for (const form of module.forms) settleAfterSubmit(ctx, form);
 	yield;
-	const doc = ctx.doc as BlueprintDoc;
+	const doc = boundDoc(ctx);
 	let expansion: HqApplication;
 	try {
 		expansion = yield* readExpansionSteps(ctx, doc);
@@ -441,7 +446,7 @@ function acceptMenus(
 	moduleOf: (uniqueId: string) => JsonObject | undefined,
 	formOf: (form: DraftForm) => JsonObject | undefined,
 ): void {
-	const doc = ctx.doc as BlueprintDoc;
+	const doc = boundDoc(ctx);
 	const langs = appLanguageCodes(ctx);
 	const stored = rawModules(ctx);
 	const folded = new Set(app.foldedMenus.map((one) => one.menu));

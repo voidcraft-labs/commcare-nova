@@ -1,6 +1,6 @@
 import "server-only";
 
-import { freeze } from "immer";
+import { produce } from "immer";
 import { sql, type Transaction } from "kysely";
 import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
@@ -14,7 +14,7 @@ import { BlueprintCommitRejectedError } from "@/lib/db/commitGuard";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import {
-	hydrateWritableBlueprint,
+	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
@@ -534,14 +534,14 @@ async function createSeparateDefinition(
 	return { tableId, columns };
 }
 
-/** Rebind the identities in the document's lookup carriers, leaving literal
+/** `doc` with the identities in its lookup carriers rebound, leaving literal
  * text and unrelated objects alone even if they contain identical UUIDs. */
-function rebindLookupReferences(
+function reboundLookupReferences(
 	doc: BlueprintDoc,
 	oldTableId: LookupTableId,
 	newTableId: LookupTableId,
 	ids: ReadonlyMap<string, string>,
-) {
+): BlueprintDoc {
 	const replacement = (id: string) => ids.get(id) ?? id;
 	const read = (value: LookupRead): LookupRead =>
 		lookupReadSchema.parse(
@@ -576,34 +576,6 @@ function rebindLookupReferences(
 		source.labelColumnId = read(source.labelColumnId);
 		if (source.sortColumnId) source.sortColumnId = read(source.sortColumnId);
 	};
-	for (const field of Object.values(doc.fields)) {
-		if (
-			(field.kind === "single_select" || field.kind === "multi_select") &&
-			field.optionsSource.kind === "lookup"
-		)
-			rebindOptions(field.optionsSource);
-	}
-	for (const module of Object.values(doc.modules)) {
-		for (const input of module.caseListConfig?.searchInputs ?? []) {
-			if (
-				"options" in input &&
-				(input.options.kind === "restored-case-names" ||
-					input.options.kind === "query") &&
-				input.options.tableId === oldTableId
-			)
-				input.options.tableId = newTableId;
-			const source = searchInputOptions(input);
-			if (source) rebindOptions(source);
-		}
-	}
-	for (const form of Object.values(doc.forms)) {
-		for (const { source } of entrySelectionSettings(form) ?? []) {
-			if (source.kind === "table" && source.table === oldTableId) {
-				source.table = newTableId;
-				source.column = lookupColumnIdSchema.parse(replacement(source.column));
-			}
-		}
-	}
 	const rebindExpression = (expression: Expression) => {
 		walkExpression(expression, {
 			visitExpression(node) {
@@ -625,42 +597,81 @@ function rebindLookupReferences(
 	};
 	const translations = Object.values(doc.localization?.translations ?? {});
 	const before = translations.length ? translationUnitsById(doc) : undefined;
-	for (const [entity, owners] of [
-		["field", doc.fields],
-		["form", doc.forms],
-		["module", doc.modules],
-	] as const) {
-		for (const { uuid } of Object.values(owners))
-			for (const { expression } of expressionSlotValues(doc, { entity, uuid }))
-				rebindExpression(expression);
-	}
-	if (!before) return;
+	const rebound = produce(doc, (draft) => {
+		for (const field of Object.values(draft.fields)) {
+			if (
+				(field.kind === "single_select" || field.kind === "multi_select") &&
+				field.optionsSource.kind === "lookup"
+			)
+				rebindOptions(field.optionsSource);
+		}
+		for (const module of Object.values(draft.modules)) {
+			for (const input of module.caseListConfig?.searchInputs ?? []) {
+				if (
+					"options" in input &&
+					(input.options.kind === "restored-case-names" ||
+						input.options.kind === "query") &&
+					input.options.tableId === oldTableId
+				)
+					input.options.tableId = newTableId;
+				const source = searchInputOptions(input);
+				if (source) rebindOptions(source);
+			}
+		}
+		for (const form of Object.values(draft.forms)) {
+			for (const { source } of entrySelectionSettings(form) ?? []) {
+				if (source.kind === "table" && source.table === oldTableId) {
+					source.table = newTableId;
+					source.column = lookupColumnIdSchema.parse(
+						replacement(source.column),
+					);
+				}
+			}
+		}
+		for (const [entity, owners] of [
+			["field", draft.fields],
+			["form", draft.forms],
+			["module", draft.modules],
+		] as const) {
+			for (const { uuid } of Object.values(owners))
+				for (const { expression } of expressionSlotValues(draft, {
+					entity,
+					uuid,
+				}))
+					rebindExpression(expression);
+		}
+	});
+	if (!before) return rebound;
 	// The expression registry includes live independent translations. Update
 	// saved shared expressions and fallbacks too, so a later review cannot
 	// bring the original table back. Refresh only current source stamps.
-	const after = translationUnitsById(doc);
-	for (const language of translations) {
-		for (const [unitId, entry] of Object.entries(language)) {
-			const oldSource = before.get(unitId)?.sourceFingerprint;
-			const newSource = after.get(unitId)?.sourceFingerprint;
-			for (const wording of [entry, entry.workerFallback]) {
-				if (!wording) continue;
-				if (typeof wording.value !== "string")
-					for (const part of wording.value.parts)
-						if (part.kind === "value") rebindExpression(part.expression);
-				if (
-					oldSource &&
-					newSource &&
-					oldSource !== newSource &&
-					translationSourceFingerprintsEqual(
-						oldSource,
-						wording.sourceFingerprint,
+	const after = translationUnitsById(rebound);
+	return produce(rebound, (draft) => {
+		for (const language of Object.values(
+			draft.localization?.translations ?? {},
+		)) {
+			for (const [unitId, entry] of Object.entries(language)) {
+				const oldSource = before.get(unitId)?.sourceFingerprint;
+				const newSource = after.get(unitId)?.sourceFingerprint;
+				for (const wording of [entry, entry.workerFallback]) {
+					if (!wording) continue;
+					if (typeof wording.value !== "string")
+						for (const part of wording.value.parts)
+							if (part.kind === "value") rebindExpression(part.expression);
+					if (
+						oldSource &&
+						newSource &&
+						oldSource !== newSource &&
+						translationSourceFingerprintsEqual(
+							oldSource,
+							wording.sourceFingerprint,
+						)
 					)
-				)
-					wording.sourceFingerprint = newSource;
+						wording.sourceFingerprint = newSource;
+				}
 			}
 		}
-	}
+	});
 }
 
 /** The old ids of the table, its columns and its details to the new ones. */
@@ -899,9 +910,12 @@ export async function separateLookupTable(
 				const app = await loadAppInTransaction(tx, appId);
 				if (app === null || app.project_id !== scope.projectId)
 					throw new AppMovedError(names.get(appId) ?? appId);
-				const writable = hydrateWritableBlueprint(app.blueprint);
-				rebindLookupReferences(writable, table.id, created.tableId, ids);
-				const candidate = freeze(writable, true);
+				const candidate = reboundLookupReferences(
+					hydratePersistedBlueprint(app.blueprint),
+					table.id,
+					created.tableId,
+					ids,
+				);
 				const left = extractLookupReferenceTargets(candidate);
 				if (left.tableIds.includes(tableId))
 					throw new Error(

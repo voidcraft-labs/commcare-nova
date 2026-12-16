@@ -331,9 +331,8 @@ describe("the case catalog of a reading", () => {
 		const moduleUuid = base.moduleOrder[0] as Uuid;
 		const module = base.modules[moduleUuid];
 		if (module === undefined) throw new Error("The app holds a menu.");
-		const doc: BlueprintDoc = {
-			...base,
-			modules: {
+		const doc: BlueprintDoc = produce(base, (draft) => {
+			draft.modules = {
 				...base.modules,
 				[moduleUuid]: {
 					...module,
@@ -345,12 +344,16 @@ describe("the case catalog of a reading", () => {
 						),
 					]),
 				},
-			},
-		};
+			};
+		});
 		// The canonical catalog is one Nova emits: the column's choice labels
 		// are keyed by the property's declared select type.
 		expect(() =>
-			expandDoc({ ...doc, caseTypes: catalogAsRead(doc) }),
+			expandDoc(
+				produce(doc, (draft) => {
+					draft.caseTypes = catalogAsRead(doc);
+				}),
+			),
 		).not.toThrow();
 		// The reading's own emission of its catalog is total, and the column
 		// reads as the choices it shows: no finding at all (an emission that
@@ -531,7 +534,11 @@ describe("the case catalog of a reading", () => {
 			if (first.kind !== "read") throw new Error("The export did not read.");
 			expect(typeOf(first.draft.doc)).toBe("date");
 			expect(
-				expandDoc({ ...doc, caseTypes: first.draft.doc.caseTypes }),
+				expandDoc(
+					produce(doc, (draft) => {
+						draft.caseTypes = first.draft.doc.caseTypes;
+					}),
+				),
 			).toEqual(expandDoc(doc));
 			const told = readHqApp(
 				await inputFor(exportedBody(doc), {
@@ -794,9 +801,8 @@ describe("the choices a Save to Case write gives", () => {
 				eq(term(formField(STATUS)), literal("sick")),
 			),
 		};
-		const withBlock: BlueprintDoc = {
-			...doc,
-			forms: {
+		const withBlock: BlueprintDoc = produce(doc, (draft) => {
+			draft.forms = {
 				...doc.forms,
 				[visitForm]: {
 					...doc.forms[visitForm],
@@ -805,8 +811,8 @@ describe("the choices a Save to Case write gives", () => {
 						create,
 					],
 				} as never,
-			},
-		};
+			};
+		});
 		const reading = await readCases(withBlock);
 		const visit = (catalog: NonNullable<BlueprintDoc["caseTypes"]> | null) =>
 			plain(catalog).find((type) => type.name === "visit");
@@ -1096,47 +1102,32 @@ function hostWrite(alsoRead?: {
 			? { name: type.name, properties: type.properties }
 			: type,
 	);
-	return {
-		...doc,
-		caseTypes,
-		forms: {
-			...doc.forms,
-			[check.uuid]: {
-				...check,
-				caseOperations: [
+	return produce(doc, (draft) => {
+		draft.caseTypes = caseTypes;
+		draft.forms[check.uuid].caseOperations = [
+			{
+				uuid: testUuid("parent-write-own"),
+				id: "patient",
+				action: "own",
+				writes: [
 					{
-						uuid: testUuid("parent-write-own"),
-						id: "patient",
-						action: "own",
-						writes: [
-							{
-								property: "district",
-								value: term(formField(testUuid("district"))),
-								via: [relationStep("host", "household")],
-							},
-						],
+						property: "district",
+						value: term(formField(testUuid("district"))),
+						via: [relationStep("host", "household")],
 					},
 				],
 			},
-		},
-		...(alsoRead !== undefined && {
-			fields: {
-				...doc.fields,
-				[testUuid("district")]: {
-					...(doc.fields[
-						testUuid("district")
-					] as BlueprintDoc["fields"][string]),
-					default_value: term(
-						prop(
-							"patient",
-							"district",
-							ancestorPath(relationStep(alsoRead.identifier, alsoRead.reaches)),
-						),
-					),
-				} as BlueprintDoc["fields"][string],
-			},
-		}),
-	};
+		];
+		const district = draft.fields[testUuid("district")];
+		if (alsoRead !== undefined && district !== undefined)
+			(district as { default_value?: unknown }).default_value = term(
+				prop(
+					"patient",
+					"district",
+					ancestorPath(relationStep(alsoRead.identifier, alsoRead.reaches)),
+				),
+			);
+	});
 }
 
 describe("an index Nova types in a step that no export carries", () => {

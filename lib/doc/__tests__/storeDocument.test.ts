@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { shallow } from "zustand/shallow";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
 import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
 import { projectSaveSlice } from "@/lib/doc/hooks/useAutoSave";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
@@ -105,12 +106,15 @@ describe("the doc store's document", () => {
 		store.getState().commitDoc(candidate.nextDoc, candidate.mutations);
 		expect.soft(store.getState().doc).toBe(candidate.nextDoc);
 
-		// An open document is published as its settled copy.
-		const open = structuredClone(
-			prepareMutationCandidate(
-				store.getState().doc,
-				admitMutationBatch(relabel(store.getState().doc, "Open")),
-			).nextDoc,
+		// An open document is published as its settled copy: the store settles
+		// what it is handed at run time, whatever its declared type says.
+		const open = mistypedAsSettled(
+			structuredClone(
+				prepareMutationCandidate(
+					store.getState().doc,
+					admitMutationBatch(relabel(store.getState().doc, "Open")),
+				).nextDoc,
+			),
 		);
 		expect(isSettled(open)).toBe(false);
 		store.getState().commitDoc(open);

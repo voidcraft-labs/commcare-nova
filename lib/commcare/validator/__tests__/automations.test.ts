@@ -40,9 +40,8 @@ function automationDoc(spec: Parameters<typeof buildDoc>[0]) {
 	return expectAdmittedDoc(doc);
 }
 function validateCandidate(doc: BlueprintDoc) {
-	const candidate = { ...doc };
-	const findings = runValidation(candidate, LOOKUP_CONTEXT_UNAVAILABLE);
-	if (findings.length === 0) expectAdmittedDoc(candidate);
+	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
+	if (findings.length === 0) expectAdmittedDoc(doc);
 	return findings;
 }
 

@@ -20,6 +20,7 @@
 
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { KINDS_WITH_NO_EXTERNAL_KEY } from "@/lib/commcare/reader/identity";
 import type { BlueprintDoc } from "@/lib/domain";
 import { BLUEPRINT_AUTHORED_IDENTITY_KINDS } from "@/lib/domain/authoredIdentities";
@@ -38,12 +39,10 @@ function declared(
 	doc: BlueprintDoc,
 	runsOnlyOn: BlueprintDoc["appSettings"]["runsOnlyOn"],
 ): BlueprintDoc {
-	const { runsOnlyOn: _old, ...appSettings } = doc.appSettings;
-	return {
-		...doc,
-		appSettings:
-			runsOnlyOn === undefined ? appSettings : { ...appSettings, runsOnlyOn },
-	};
+	return editDoc(doc, (draft) => {
+		if (runsOnlyOn === undefined) delete draft.appSettings.runsOnlyOn;
+		else draft.appSettings.runsOnlyOn = runsOnlyOn;
+	});
 }
 
 describe("readBackDifferences", () => {

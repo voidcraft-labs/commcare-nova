@@ -27,6 +27,7 @@ import { collectLookupOptionsSourceCarriers } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import type {
 	BlueprintDoc,
+	BlueprintDocShape,
 	Field,
 	SingleSelectField,
 	Uuid,
@@ -127,7 +128,7 @@ async function verdicts(
 }
 
 /** The single choice question `id` of `doc`. */
-function choiceNamed(doc: BlueprintDoc, id: string): SingleSelectField {
+function choiceNamed(doc: BlueprintDocShape, id: string): SingleSelectField {
 	const question = Object.values(doc.fields).find((field) => field.id === id);
 	if (question?.kind !== "single_select")
 		throw new Error(`Missing the ${id} question.`);

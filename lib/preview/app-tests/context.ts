@@ -221,7 +221,7 @@ async function contextFor(
 		locations: snapshot.locations,
 		testPlaceIds: snapshot.testPlaceIds,
 		testAssignmentPersonaIds: snapshot.testAssignmentPersonaIds,
-		doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+		doc,
 		store,
 		identity:
 			workerRecords === false

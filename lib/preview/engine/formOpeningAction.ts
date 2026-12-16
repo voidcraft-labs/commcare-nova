@@ -1,5 +1,6 @@
 "use server";
 
+import { produce } from "immer";
 import { z } from "zod";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
@@ -14,10 +15,7 @@ import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
 import { entryPointRequirements } from "@/lib/doc/entryPointProjection";
-import {
-	hydratePersistedBlueprint,
-	toPersistableDoc,
-} from "@/lib/doc/fieldParent";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	afterEmptySearchRegistrationFormOf,
 	type BlueprintDoc,
@@ -394,7 +392,7 @@ async function readOpening(
 			context.baseSeq === undefined
 		)
 			return reopen;
-		const doc = hydratePersistedBlueprint(context.blueprint);
+		const doc = context.blueprint;
 		if (
 			!routeContainsForm(doc, args.module, args.form) ||
 			canonicalJsonDigest(toPersistableDoc(doc)) !== args.blueprintDigest
@@ -1641,7 +1639,7 @@ async function readOpening(
 				const { lookup } = prior;
 				const membership = await searchClaimSelection(
 					{
-						doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+						doc,
 						appId: args.app,
 						projectId: context.scope.projectId,
 						language,
@@ -2091,13 +2089,9 @@ function withoutListFilter(doc: BlueprintDoc, module: Uuid): BlueprintDoc {
 	const config = menu?.caseListConfig;
 	if (menu === undefined || config?.filter === undefined) return doc;
 	const { filter: _filter, ...unfiltered } = config;
-	return {
-		...doc,
-		modules: {
-			...doc.modules,
-			[module]: { ...menu, caseListConfig: unfiltered },
-		},
-	};
+	return produce(doc, (draft) => {
+		draft.modules[module] = { ...menu, caseListConfig: unfiltered };
+	});
 }
 
 /** Whether a list's filter draws a value anew on each check of a case

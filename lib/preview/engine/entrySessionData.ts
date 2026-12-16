@@ -59,7 +59,7 @@ import type {
 	PreviewEntryChoice,
 	PreviewMenuCaseSelection,
 } from "@/lib/session/types";
-import { previewMenuCaseContext } from "../menuProjection";
+import { previewMenuCaseContext, previewMenuSourceOf } from "../menuProjection";
 import { toBoolean, xpathToString } from "../xpath/coerce";
 import { evaluate } from "../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
@@ -215,7 +215,7 @@ export function entrySessionData(
 		throw new Error(
 			"The entry's datum identities disagree with its session datums. Both come from one projection; check `entryDatumIds`.",
 		);
-	const menuSource = { ...doc, caseTypes: doc.caseTypes ?? [] };
+	const menuSource = previewMenuSourceOf(doc);
 	const rowsById = new Map(
 		(args.caseDatabase?.rows ?? []).map((row) => [row.case_id, row] as const),
 	);
@@ -590,7 +590,7 @@ export function caseListStepSession(
 ): CaseListStepSession {
 	if (doc.modules[moduleUuid] === undefined)
 		return { data: {}, chosenCaseIds: {} };
-	const menuSource = { ...doc, caseTypes: doc.caseTypes ?? [] };
+	const menuSource = previewMenuSourceOf(doc);
 	const casedb = caseDatabaseXPathInstance(
 		args.caseDatabase,
 		entryCaseTypes(doc),

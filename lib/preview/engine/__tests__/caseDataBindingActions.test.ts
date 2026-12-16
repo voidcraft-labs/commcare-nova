@@ -555,10 +555,9 @@ function caseListCandidate(
 	};
 	return {
 		blueprint: assertAdmittedPreviewDoc(
-			{
-				...blueprint,
-				modules: { ...blueprint.modules, [module.uuid]: candidateModule },
-			},
+			editDoc(blueprint, (draft) => {
+				draft.modules[module.uuid] = candidateModule;
+			}),
 			lookup,
 		),
 		moduleUuid: module.uuid,
@@ -1459,13 +1458,9 @@ describe("submitFormAction", () => {
 			writes: [{ property: "visit_note", value: term(formField(noteUuid)) }],
 		} satisfies CaseOperation;
 		return {
-			doc: {
-				...doc,
-				forms: {
-					...doc.forms,
-					[formUuid]: { ...form, caseOperations: [operation] },
-				},
-			},
+			doc: editDoc(doc, (draft) => {
+				draft.forms[formUuid] = { ...form, caseOperations: [operation] };
+			}),
 			formUuid,
 			noteUuid,
 		};
@@ -3375,16 +3370,15 @@ describe("loadCasesAction", () => {
 				columns: [plainColumn(NAME_COLUMN_UUID, "case_name", "Name")],
 				searchInputs: fields,
 			}),
-			{
-				...buildBlueprint([FORMATTED_PROPS_CASE_TYPE]),
-				localization: {
+			editDoc(buildBlueprint([FORMATTED_PROPS_CASE_TYPE]), (draft) => {
+				draft.localization = {
 					sourceLanguage: "eng",
 					defaultLanguage: "eng",
 					languageOrder: ["eng", "fra"],
 					translations: { fra: {} },
 					wireCodes: { eng: "en", fra: "fr" },
-				},
-			},
+				};
+			}),
 			undefined,
 			{
 				kind: "available",
@@ -3985,7 +3979,7 @@ describe("claimSearchedCasesAction", () => {
 		const select = (values: Readonly<Record<string, string>>) =>
 			searchClaimSelection(
 				{
-					doc: { ...blueprint, caseTypes: blueprint.caseTypes ?? [] },
+					doc: blueprint,
 					language: "eng",
 					appId: APP_ID,
 					projectId: PROJECT_A,

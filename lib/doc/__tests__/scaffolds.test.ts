@@ -6,8 +6,9 @@ import { proseText } from "@/lib/domain/prose";
 // pass the SAME gate the builder UI uses (`mutationCommitVerdict`) — an empty
 // shell would be rejected, so these prove the atomic defaults are load-bearing.
 
-import { produce } from "immer";
+import { freeze, produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { evaluateBoundary } from "@/lib/commcare/validator/gate";
 import { planCaseTypeRetirementOnRetype } from "@/lib/doc/caseTypeRetirement";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -26,10 +27,11 @@ import {
 	formScaffoldMutations,
 	surveyModuleMutations,
 } from "@/lib/doc/scaffolds";
-import type { BlueprintDoc } from "@/lib/doc/types";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/doc/types";
 
 import { type CaseOperation, type Module, plainColumn } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression/builders";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const M = (s: string) => testUuid(`mod${s}-0000-0000-0000-000000000000`);
@@ -37,20 +39,25 @@ const F = (s: string) => testUuid(`frm${s}-0000-0000-0000-000000000000`);
 const Q = (s: string) => testUuid(`qst${s}-0000-0000-0000-000000000000`);
 
 function emptyDoc(): BlueprintDoc {
-	return {
-		appId: "test",
-		appName: "App",
-		connectRoles: [],
-		appSettings: { showSavedForms: false, showIncompleteForms: false },
-		caseTypes: null,
-		modules: {},
-		forms: {},
-		fields: {},
-		moduleOrder: [],
-		formOrder: {},
-		fieldOrder: {},
-		fieldParent: {},
-	};
+	return settledCopyOf(
+		freeze<BlueprintDocShape>(
+			{
+				appId: "test",
+				appName: "App",
+				connectRoles: [],
+				appSettings: { showSavedForms: false, showIncompleteForms: false },
+				caseTypes: null,
+				modules: {},
+				forms: {},
+				fields: {},
+				moduleOrder: [],
+				formOrder: {},
+				fieldOrder: {},
+				fieldParent: {},
+			},
+			true,
+		),
+	);
 }
 
 /**
@@ -138,10 +145,9 @@ describe("caseListModuleMutations", () => {
 
 describe("caseOperationCatalogMutations", () => {
 	it("declares only a custom property before committing writable scalar and custom writes", () => {
-		const doc = {
-			...baseDoc(),
-			caseTypes: [{ name: "patient", properties: [] }],
-		};
+		const doc = editDoc(baseDoc(), (draft) => {
+			draft.caseTypes = [{ name: "patient", properties: [] }];
+		});
 		const operation: CaseOperation = {
 			uuid: Q("scalar-op"),
 			id: "write_scalars",
@@ -190,18 +196,17 @@ describe("caseOperationCatalogMutations", () => {
 
 describe("catalogMutationsForOperations", () => {
 	it("declares an own case's writes on its module's type, and a via write on the case it reaches", () => {
-		const doc = {
-			...baseDoc(),
-			caseTypes: [
+		const doc = editDoc(baseDoc(), (draft) => {
+			draft.caseTypes = [
 				{ name: "household", properties: [] },
 				{
 					name: "patient",
 					parent_type: "household",
-					relationship: "child" as const,
+					relationship: "child",
 					properties: [],
 				},
-			],
-		};
+			];
+		});
 		const own: CaseOperation = {
 			uuid: Q("own-catalog"),
 			id: "patient",
@@ -315,7 +320,9 @@ describe("surveyModuleMutations", () => {
 
 describe("canonical app genesis", () => {
 	const born = (requestedName?: string) => {
-		const base = { ...emptyDoc(), appName: "" };
+		const base = editDoc(emptyDoc(), (draft) => {
+			draft.appName = "";
+		});
 		const genesis = canonicalAppGenesis(base, requestedName);
 		const doc = produce(base, (draft) => {
 			applyMutations(draft, genesis.mutations);

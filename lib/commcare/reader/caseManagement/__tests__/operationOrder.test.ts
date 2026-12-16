@@ -1256,22 +1256,21 @@ describe("the Save to Case questions beside a form's managed changes", () => {
 		});
 		const formUuid = testUuid("beside-own");
 		let reads = 0;
-		const counted: BlueprintDoc = {
-			...doc,
-			forms: {
+		const counted: BlueprintDoc = produce(doc, (draft) => {
+			draft.forms = {
 				...doc.forms,
 				[formUuid]: {
 					...doc.forms[formUuid],
 					caseOperations: [{ uuid: testUuid("beside-op") } as CaseOperation],
 				},
-			},
-			fields: new Proxy(doc.fields, {
+			};
+			draft.fields = new Proxy(doc.fields, {
 				get(target, key, receiver) {
 					if (typeof key === "string" && Object.hasOwn(target, key)) reads++;
 					return Reflect.get(target, key, receiver);
 				},
-			}),
-		};
+			});
+		});
 		expect(
 			positionedChangesBesideCaseManagement(counted, formUuid, []),
 		).toEqual(new Set());

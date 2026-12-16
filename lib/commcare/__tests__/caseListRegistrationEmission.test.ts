@@ -23,6 +23,7 @@ import AdmZip from "adm-zip";
 import { type ChildNode, type Element, isTag } from "domhandler";
 import { textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
+import { freeze, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import {
 	buildDoc,
@@ -36,7 +37,12 @@ import { expandDoc } from "@/lib/commcare/expander";
 import { runtimeUrls } from "@/lib/commcare/runtimeTarget";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { type BlueprintDoc, workerModuleOrder } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type BlueprintDocShape,
+	workerModuleOrder,
+} from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	admitNoMatchesDoc,
 	FOLLOWUP_FORM,
@@ -145,27 +151,32 @@ describe("case list registration form", () => {
 			],
 		});
 		const [team, schedule] = neighboring.moduleOrder;
-		const doc = {
-			...host,
-			modules: {
-				...host.modules,
-				...neighboring.modules,
-				[schedule]: {
-					...neighboring.modules[schedule],
-					parentModuleUuid: team,
+		const doc = settledCopyOf(
+			freeze<BlueprintDocShape>(
+				{
+					...host,
+					modules: {
+						...host.modules,
+						...neighboring.modules,
+						[schedule]: {
+							...neighboring.modules[schedule],
+							parentModuleUuid: team,
+						},
+					},
+					forms: { ...host.forms, ...neighboring.forms },
+					fields: { ...host.fields, ...neighboring.fields },
+					fieldParent: { ...host.fieldParent, ...neighboring.fieldParent },
+					formOrder: { ...host.formOrder, ...neighboring.formOrder },
+					fieldOrder: { ...host.fieldOrder, ...neighboring.fieldOrder },
+					moduleOrder: [HOST_MODULE, team, schedule],
+					appSettings: {
+						...host.appSettings,
+						retainedMenuOrder: [HOST_MODULE, schedule, team],
+					},
 				},
-			},
-			forms: { ...host.forms, ...neighboring.forms },
-			fields: { ...host.fields, ...neighboring.fields },
-			fieldParent: { ...host.fieldParent, ...neighboring.fieldParent },
-			formOrder: { ...host.formOrder, ...neighboring.formOrder },
-			fieldOrder: { ...host.fieldOrder, ...neighboring.fieldOrder },
-			moduleOrder: [HOST_MODULE, team, schedule],
-			appSettings: {
-				...host.appSettings,
-				retainedMenuOrder: [HOST_MODULE, schedule, team],
-			},
-		};
+				true,
+			),
+		);
 		const plan = emissionPlan(doc);
 		expect(workerModuleOrder(plan.doc)).toEqual([
 			HOST_MODULE,
@@ -173,13 +184,14 @@ describe("case list registration form", () => {
 			team,
 			syntheticModuleUuid(REGISTER_FORM),
 		]);
-		const imported = {
-			...doc,
-			appSettings: {
-				...doc.appSettings,
-				retainedMenuOrder: [HOST_MODULE, REGISTER_FORM, schedule, team],
-			},
-		};
+		const imported = produce(doc, (draft) => {
+			draft.appSettings.retainedMenuOrder = [
+				HOST_MODULE,
+				REGISTER_FORM,
+				schedule,
+				team,
+			];
+		});
 		expect(workerModuleOrder(emissionPlan(imported).doc)).toEqual([
 			HOST_MODULE,
 			syntheticModuleUuid(REGISTER_FORM),

@@ -287,27 +287,22 @@ function withPendingCaseListRegistration(
 	const moduleUuid = moduleUuidOfForm(doc, formUuid);
 	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
 	if (moduleUuid === undefined || module === undefined) return doc;
-	const { caseListRegistrationForm: current, ...rest } = module;
+	const current = module.caseListRegistrationForm;
 	if (input.case_list_registration === null)
 		return current?.kind === "after-empty-search" &&
 			current.formUuid === formUuid
-			? { ...doc, modules: { ...doc.modules, [moduleUuid]: rest } }
+			? produce(doc, (draft) => {
+					delete draft.modules[moduleUuid].caseListRegistrationForm;
+				})
 			: doc;
 	const label = object.parse(input.case_list_registration).label;
-	return {
-		...doc,
-		modules: {
-			...doc.modules,
-			[moduleUuid]: {
-				...rest,
-				caseListRegistrationForm: {
-					kind: "after-empty-search",
-					formUuid,
-					...(typeof label === "string" && { label }),
-				},
-			},
-		},
-	};
+	return produce(doc, (draft) => {
+		draft.modules[moduleUuid].caseListRegistrationForm = {
+			kind: "after-empty-search",
+			formUuid,
+			...(typeof label === "string" && { label }),
+		};
+	});
 }
 
 /** A Search field's `via` as the declaration holds it. The input is still
@@ -402,25 +397,18 @@ function pendingSearchChoiceSlots(
 			...(raw.kind === "parameter" && { sendAnswer: raw.sendAnswer }),
 		});
 	});
-	const config = module.caseListConfig ?? emptyCaseListConfig();
 	const edited = new Set(declarations.map(({ uuid }) => uuid));
 	return {
-		doc: {
-			...doc,
-			modules: {
-				...doc.modules,
-				[moduleUuid]: {
-					...module,
-					caseListConfig: {
-						...config,
-						searchInputs: [
-							...config.searchInputs.filter(({ uuid }) => !edited.has(uuid)),
-							...declarations,
-						],
-					},
-				},
-			},
-		},
+		doc: produce(doc, (draft) => {
+			const target = draft.modules[moduleUuid];
+			target.caseListConfig ??= emptyCaseListConfig();
+			target.caseListConfig.searchInputs = [
+				...target.caseListConfig.searchInputs.filter(
+					({ uuid }) => !edited.has(uuid),
+				),
+				...declarations,
+			];
+		}),
 		slots,
 	};
 }

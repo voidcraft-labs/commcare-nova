@@ -752,7 +752,7 @@ it.each(["day", "blank", "filter"])(
 		const claim = (submitted: typeof answers) =>
 			searchClaimMemberships(
 				{
-					doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+					doc: doc,
 					language: "eng",
 					appId: doc.appId,
 					projectId: "project",
@@ -858,7 +858,7 @@ it("rechecks cleared prompts and generated answers for both a parent choice and 
 	const check = (parentTeam: string, childTeam: string) =>
 		searchClaimMemberships(
 			{
-				doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+				doc: doc,
 				language: "eng",
 				appId: doc.appId,
 				projectId: "project",
@@ -1345,16 +1345,12 @@ it("evaluates a child Search choice against its completed named parent query", (
 			new Map([["cohort", "Different child answer"]]),
 		),
 	).toMatchObject([{ label: "cohort", value: "Pilot" }]);
-	const withoutInline: typeof doc = {
-		...doc,
-		modules: {
-			...doc.modules,
-			[parent]: {
-				...doc.modules[parent],
-				caseSearchConfig: {},
-			},
-		},
-	};
+	const withoutInline: typeof doc = editDoc(doc, (draft) => {
+		draft.modules[parent] = {
+			...doc.modules[parent],
+			caseSearchConfig: {},
+		};
+	});
 	expect(
 		slotContext(withoutInline, slot, new Map())?.searchChoiceSuppliers?.has(
 			parent,

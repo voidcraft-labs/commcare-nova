@@ -1,4 +1,5 @@
 import * as fc from "fast-check";
+import { produce } from "immer";
 import type { MockAgent } from "undici";
 import { expect, it } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
@@ -613,16 +614,16 @@ function withRelationFilters(
 	doc: BlueprintDoc,
 	shapes: readonly FilterShape[],
 ): BlueprintDoc {
-	const modules = { ...doc.modules };
-	doc.moduleOrder.forEach((uuid, index) => {
-		const module = modules[uuid];
-		const list = module.caseListConfig;
-		if (list?.filter === undefined) return;
-		const filter = relationFilter(doc, module, shapes[index % shapes.length]);
-		if (filter === undefined) return;
-		modules[uuid] = { ...module, caseListConfig: { ...list, filter } };
+	return produce(doc, (draft) => {
+		doc.moduleOrder.forEach((uuid, index) => {
+			const module = doc.modules[uuid];
+			const list = module.caseListConfig;
+			if (list?.filter === undefined) return;
+			const filter = relationFilter(doc, module, shapes[index % shapes.length]);
+			if (filter === undefined) return;
+			draft.modules[uuid] = { ...module, caseListConfig: { ...list, filter } };
+		});
 	});
-	return { ...doc, modules };
 }
 
 const relationFilterDocArbitrary = fc

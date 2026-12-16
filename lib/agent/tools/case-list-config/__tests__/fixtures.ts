@@ -14,6 +14,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { lowerFixtureCaseWrites } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type Field,
 	type Form,
 	type Module,
@@ -41,8 +42,11 @@ export const BASE_COLUMN = testUuid("case-list-fixture-base-column");
  * name declared case properties or the commit gate rejects the batch —
  * the same admission set `caseRefAcceptMap` reads), so the fixtures
  * exercise tool behavior with valid authoring inputs.
+ *
+ * It is an open document: a test writes its own variation into it, and
+ * `makeCaseListFixture` settles what the test hands it.
  */
-export function makeCaseListDoc(): BlueprintDoc {
+export function makeCaseListDoc(): BlueprintDocShape {
 	const mod: Module = {
 		uuid: MOD_A,
 		id: "patient",
@@ -73,7 +77,7 @@ export function makeCaseListDoc(): BlueprintDoc {
 		label: proseText("Full name"),
 	};
 	// The question names the patient: lowered into the form's own case.
-	return lowerFixtureCaseWrites(
+	return lowerFixtureCaseWrites<BlueprintDocShape>(
 		{
 			appId: "test-app",
 			appName: "Clinic Intake",
@@ -134,9 +138,10 @@ export interface CaseListFixture extends ToolWorkspaceHarness {
  * exact doc the tool will read.
  */
 export function makeCaseListFixture(
-	doc: BlueprintDoc = makeCaseListDoc(),
+	shape: BlueprintDocShape = makeCaseListDoc(),
 ): CaseListFixture {
-	const h = makeToolWorkspaceHarness(expectAdmittedDoc(doc));
+	const doc = expectAdmittedDoc(shape);
+	const h = makeToolWorkspaceHarness(doc);
 	return {
 		...h,
 		doc,

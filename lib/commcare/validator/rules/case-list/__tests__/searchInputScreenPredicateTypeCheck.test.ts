@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -186,16 +187,12 @@ describe("search-screen slot admission", () => {
 					throw new Error("Missing choice prompt");
 				return { ...prompt, options: { ...options, filter: predicate } };
 			});
-			const doc = {
-				...base,
-				modules: {
-					...base.modules,
-					[moduleId]: {
-						...module,
-						caseListConfig: { ...config, searchInputs },
-					},
-				},
-			};
+			const doc = produce(base, (draft) => {
+				draft.modules[moduleId] = {
+					...module,
+					caseListConfig: { ...config, searchInputs },
+				};
+			});
 			blueprintDocSchema.parse(toPersistableDoc(doc));
 			const errors = runValidation(doc, promptLookupContext);
 			expect(errors.map((error) => error.code)).toEqual([code]);

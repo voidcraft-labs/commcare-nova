@@ -11,13 +11,13 @@
  * there stays a column of the list, as it read before. A dropped column
  * prints back byte for byte, so the publish changes nothing in HQ.
  */
+import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	columnOnList,
 	orderedColumns,
 	type Uuid,
 } from "@/lib/domain";
-import { recordFromEntries } from "@/lib/domain/records";
 import { lookupSessionBuild } from "../../lookupSessionBuild";
 import {
 	isLookupSessionColumnShape,
@@ -45,50 +45,27 @@ function withoutColumns(
 	doc: BlueprintDoc,
 	columns: ReadonlyMap<Uuid, Uuid>,
 ): BlueprintDoc {
-	const modules = { ...doc.modules };
-	for (const [moduleUuid, columnUuid] of columns) {
-		const mod = modules[moduleUuid];
-		const config = mod?.caseListConfig;
-		if (mod === undefined || config === undefined) continue;
-		modules[moduleUuid] = {
-			...mod,
-			caseListConfig: {
-				...config,
-				columns: config.columns.filter((one) => one.uuid !== columnUuid),
-				listColumnOrder: config.listColumnOrder.filter(
-					(one) => one !== columnUuid,
-				),
-				detailColumnOrder: config.detailColumnOrder.filter(
-					(one) => one !== columnUuid,
-				),
-			},
-		};
-	}
-	const localization = doc.localization;
 	// A translation unit of a dropped column names the column's uuid among
 	// its segments (`makeTranslationUnitId("column", uuid, …)`).
 	const dropped = [...columns.values()];
 	const ofDropped = (unit: string) =>
 		dropped.some((uuid) => unit.includes(uuid));
-	if (
-		localization === undefined ||
-		!Object.values(localization.translations).some((units) =>
-			Object.keys(units).some(ofDropped),
-		)
-	)
-		return { ...doc, modules };
-	const translations = recordFromEntries(
-		Object.entries(localization.translations).map(
-			([language, units]) =>
-				[
-					language,
-					recordFromEntries(
-						Object.entries(units).filter(([unit]) => !ofDropped(unit)),
-					),
-				] as const,
-		),
-	) as typeof localization.translations;
-	return { ...doc, modules, localization: { ...localization, translations } };
+	return produce(doc, (draft) => {
+		for (const [moduleUuid, columnUuid] of columns) {
+			const config = draft.modules[moduleUuid]?.caseListConfig;
+			if (config === undefined) continue;
+			config.columns = config.columns.filter((one) => one.uuid !== columnUuid);
+			config.listColumnOrder = config.listColumnOrder.filter(
+				(one) => one !== columnUuid,
+			);
+			config.detailColumnOrder = config.detailColumnOrder.filter(
+				(one) => one !== columnUuid,
+			);
+		}
+		for (const units of Object.values(draft.localization?.translations ?? {}))
+			for (const unit of Object.keys(units))
+				if (ofDropped(unit)) delete units[unit as keyof typeof units];
+	});
 }
 
 /**

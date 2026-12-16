@@ -46,10 +46,13 @@ import {
 	type AppDatabase,
 } from "@/lib/db/pg";
 import type { AppReservation, AppRunLock } from "@/lib/db/types";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { applyMutations } from "@/lib/doc/mutations";
 import { canonicalAppGenesis } from "@/lib/doc/scaffolds";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import { APP_GENESIS_FALLBACK_NAME } from "@/lib/domain/blueprint";
 
 /** The reservation/run-lock column groups a test controls, in the same
@@ -128,7 +131,7 @@ export interface AppStateTestDb {
 	 * `status: complete`. Returns its id.
 	 */
 	seedAppWithBlueprint(
-		doc: BlueprintDoc,
+		doc: BlueprintDocShape,
 		opts?: {
 			id?: string;
 			owner?: string;
@@ -212,7 +215,7 @@ export function canonicalTestBlueprint(
 	appId: string,
 	requestedName?: string,
 ): BlueprintDoc {
-	const empty: BlueprintDoc = {
+	const empty = hydratePersistedBlueprint({
 		appId,
 		appName: APP_GENESIS_FALLBACK_NAME,
 		connectRoles: [],
@@ -224,8 +227,7 @@ export function canonicalTestBlueprint(
 		moduleOrder: [],
 		formOrder: {},
 		fieldOrder: {},
-		fieldParent: {},
-	};
+	});
 	const genesis = canonicalAppGenesis(empty, requestedName);
 	return produce(empty, (draft) => {
 		applyMutations(draft, genesis.mutations);
@@ -375,7 +377,7 @@ export function setupAppStateTestDb(
 
 	async function insertAppFixture(
 		opts: SeedAppOptions,
-		doc: BlueprintDoc | null,
+		doc: BlueprintDocShape | null,
 	): Promise<string> {
 		const id = opts.id ?? DEFAULT_APP_ID;
 		const appName = opts.app_name ?? "";
@@ -491,7 +493,7 @@ export function setupAppStateTestDb(
 	}
 
 	async function seedAppWithBlueprint(
-		doc: BlueprintDoc,
+		doc: BlueprintDocShape,
 		opts: { id?: string; owner?: string; projectId?: string } = {},
 	): Promise<string> {
 		const id = opts.id ?? crypto.randomUUID();

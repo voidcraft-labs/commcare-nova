@@ -25,7 +25,7 @@
  * a device; or the gate refusing a read every member's index serves.
  */
 import { findOne } from "domutils";
-import { current } from "immer";
+import { current, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -46,6 +46,7 @@ import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
 	advancedSearchInputDef,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	type CaseOperation,
 	calculatedColumn,
@@ -257,7 +258,9 @@ function members(
 				);
 				const { parentCaseModuleUuid: _flat, ...module } = doc.modules[
 					MEMBERS
-				] as BlueprintDoc["modules"][Uuid] & { parentCaseModuleUuid?: Uuid };
+				] as BlueprintDocShape["modules"][Uuid] & {
+					parentCaseModuleUuid?: Uuid;
+				};
 				doc.modules[MEMBERS] = module as never;
 			}
 		},
@@ -299,7 +302,9 @@ function withoutHouseholdRead(doc: BlueprintDoc): BlueprintDoc {
 	if (note.kind !== "label" || !note.relevant)
 		throw new Error("Missing the household read.");
 	const { relevant: _read, ...plain } = note;
-	return { ...doc, fields: { ...doc.fields, [note.uuid]: plain } };
+	return produce(doc, (draft) => {
+		draft.fields[note.uuid] = plain;
+	});
 }
 
 /** Inspect the declarations the reader saved. Deriving links again from the
@@ -493,7 +498,7 @@ describe("the index a read of the household walks", () => {
 	});
 
 	function shareMemberForm(
-		doc: BlueprintDoc,
+		doc: BlueprintDocShape,
 		selections: SharedFormSelection[],
 	) {
 		const entry = U("shared_visit");
@@ -532,15 +537,14 @@ describe("the index a read of the household walks", () => {
 		// Count whole inventories without replacing any fields. A fresh
 		// acceptance root cannot retain a catalog across separate reads.
 		let scans = 0;
-		const counted: BlueprintDoc = {
-			...doc,
-			fields: new Proxy(doc.fields, {
+		const counted = produce(doc, (draft) => {
+			draft.fields = new Proxy(doc.fields, {
 				ownKeys(target) {
 					scans++;
 					return Reflect.ownKeys(target);
 				},
-			}),
-		};
+			});
+		});
 		expect(ancestorWalk(counted, "member", "household")).toMatchObject({
 			kind: "one",
 			identifier: "home",
@@ -957,7 +961,7 @@ describe("the case Android keeps on Previous", () => {
 		doc: BlueprintDoc,
 		edit: (
 			own: Extract<CaseOperation, { action: "own" }>,
-			doc: BlueprintDoc,
+			doc: BlueprintDocShape,
 		) => void,
 	): BlueprintDoc {
 		return editDoc(doc, (doc) => {
@@ -1040,10 +1044,9 @@ describe("the case Android keeps on Previous", () => {
 				const own = unplaced.forms[inspect].caseOperations?.[0];
 				if (own?.action !== "own")
 					throw new Error("Inspect needs its own case.");
-				const choice = planPlacements(
-					structuredClone(unplaced),
-					inspect,
-				).placements.get(own.uuid)?.placement;
+				const choice = planPlacements(unplaced, inspect).placements.get(
+					own.uuid,
+				)?.placement;
 				expect(choice?.kind).toBe("advanced");
 				const changed =
 					mode === "held"
@@ -1422,7 +1425,7 @@ describe("a saved case ID beside another connection", () => {
 
 	type HouseholdLink = NonNullable<CaseOperation["links"]>[number];
 	interface HouseholdLookups {
-		readonly doc: BlueprintDoc;
+		readonly doc: BlueprintDocShape;
 		readonly update: TargetedCaseOperation;
 		readonly home: HouseholdLink;
 		readonly guardian: HouseholdLink;

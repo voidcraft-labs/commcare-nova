@@ -4,7 +4,12 @@ import { gzipSync } from "node:zlib";
 import { sql } from "kysely";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap, withProjectContext } from "@/lib/case-store";
 import { appTestNamespace } from "@/lib/case-store/appTestNamespace";
 import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
@@ -1893,17 +1898,16 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 			},
 		],
 	});
-	const doc = {
-		...fixture,
-		appSettings: { ...fixture.appSettings, runsOnlyOn: "web-apps" as const },
-		localization: {
+	const doc = editDoc(fixture, (draft) => {
+		draft.appSettings.runsOnlyOn = "web-apps" as const;
+		draft.localization = {
 			sourceLanguage: "eng" as const,
 			defaultLanguage: "eng" as const,
 			languageOrder: ["eng", "spa"] as ("eng" | "spa")[],
 			wireCodes: { eng: "en", spa: "es" },
 			translations: { spa: {} },
-		},
-	};
+		};
+	});
 	await h.seedAppWithBlueprint(doc, {
 		id: appId,
 		owner: actor,
@@ -2205,7 +2209,9 @@ it.each([
 		const reading = await readForLane({ ...input, claims: "counts" });
 		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 		const appId = `signed-${fixture}`;
-		const original = { ...reading.doc, appId };
+		const original = editDoc(reading.doc, (draft) => {
+			draft.appId = appId;
+		});
 		const [moduleUuid] = original.moduleOrder;
 		const config = original.modules[moduleUuid].caseListConfig;
 		const column = config?.columns.find(
@@ -2512,7 +2518,9 @@ it.each([
 		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 		const lookup = await seedRetainedDistricts(reading.lookup);
 		const appId = `signed-search-choice-${shape}`;
-		const original = { ...reading.doc, appId };
+		const original = editDoc(reading.doc, (draft) => {
+			draft.appId = appId;
+		});
 		const [moduleUuid] = original.moduleOrder;
 		const prompt = original.modules[
 			moduleUuid
@@ -2791,7 +2799,9 @@ it.each([
 		const lookup = await seedRetainedDistricts(reading.lookup);
 		const appId = `signed-compound-search-calculation-${pageSize}-${searchOnly}`;
 		const suffix = pageSize === 50 ? ` ${"x".repeat(6200)}` : "";
-		const original = { ...reading.doc, appId };
+		const original = editDoc(reading.doc, (draft) => {
+			draft.appId = appId;
+		});
 		const [moduleUuid] = original.moduleOrder;
 		const source = original.modules[moduleUuid].caseListConfig;
 		const detail = source?.columns.find(
@@ -2998,7 +3008,9 @@ it.each([
 		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 		const lookup = await seedRetainedDistricts(reading.lookup);
 		const appId = `signed-${scenario}-calculation`;
-		const original = { ...reading.doc, appId };
+		const original = editDoc(reading.doc, (draft) => {
+			draft.appId = appId;
+		});
 		const [moduleUuid] = original.moduleOrder;
 		const column = original.modules[moduleUuid].caseListConfig?.columns.find(
 			(candidate) =>
@@ -3414,7 +3426,9 @@ it("keeps HQ-authored case column calculations in the signed list and Details af
 	if (!moduleUuid)
 		throw new Error("Expected the household menu captured in HQ.");
 	const edit = mutationCommitVerdict(
-		{ ...imported.doc, appId },
+		editDoc(imported.doc, (draft) => {
+			draft.appId = appId;
+		}),
 		[
 			{
 				kind: "renameModule",
@@ -3543,7 +3557,9 @@ it("reads an HQ inline Search answer directly in the signed result list after re
 	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 	const lookup = await seedRetainedDistricts(reading.lookup);
 	const appId = "signed-inline-short-search-answer";
-	const original = { ...reading.doc, appId };
+	const original = editDoc(reading.doc, (draft) => {
+		draft.appId = appId;
+	});
 	const moduleUuid = original.moduleOrder.find(
 		(uuid) => original.modules[uuid].name === "Visits",
 	);
@@ -3651,7 +3667,9 @@ it.each([
 		const imported = await readForLane({ ...source, claims: "counts" });
 		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
 		const app = "signed-hq-android-inline-search";
-		const original = { ...imported.doc, appId: app };
+		const original = editDoc(imported.doc, (draft) => {
+			draft.appId = app;
+		});
 		const [module] = original.moduleOrder;
 		const form = original.formOrder[module].find(
 			(uuid) => original.forms[uuid].type === "followup",
@@ -4049,7 +4067,9 @@ it.each(["opening", "submission"])(
 		const reading = await readForLane({ ...input, claims: "counts" });
 		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 		const appId = `signed-hq-search-owner-rule-${journey}`;
-		const original = { ...reading.doc, appId };
+		const original = editDoc(reading.doc, (draft) => {
+			draft.appId = appId;
+		});
 		const moduleUuid = original.moduleOrder[1];
 		const form = original.formOrder[moduleUuid][0];
 		const question = original.fieldOrder[form].find(
@@ -4331,23 +4351,20 @@ it.each([
 		);
 		if (!usesPlaces && !ruleProperty)
 			throw new Error("Expected the worker’s matching rule from HQ.");
-		const original = {
-			...reading.doc,
-			appId,
-			personas: {
-				...reading.doc.personas,
-				[personaUuid]: {
-					uuid: personaUuid,
-					name: "District worker",
-					...(usesPlaces && { locations: { primaryUuid: location } }),
-					...(workerRule !== undefined &&
-						ruleProperty !== undefined && {
-							values: { [ruleProperty.uuid]: workerRule },
-						}),
-				},
-			},
-			personaOrder: [...(reading.doc.personaOrder ?? []), personaUuid],
-		};
+		const original = editDoc(reading.doc, (draft) => {
+			draft.appId = appId;
+			draft.personas ??= {};
+			draft.personas[personaUuid] = {
+				uuid: personaUuid,
+				name: "District worker",
+				...(usesPlaces && { locations: { primaryUuid: location } }),
+				...(workerRule !== undefined &&
+					ruleProperty !== undefined && {
+						values: { [ruleProperty.uuid]: workerRule },
+					}),
+			};
+			draft.personaOrder = [...(reading.doc.personaOrder ?? []), personaUuid];
+		});
 		const district = Object.values(original.organizationLevels ?? {}).find(
 			(level) => level.code === "district",
 		);
@@ -4604,7 +4621,9 @@ it("lets either imported address picker find and open the same signed Postgres c
 	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 	const lookup = await seedRetainedDistricts(reading.lookup);
 	const appId = "signed-shared-address-subscription";
-	const original = { ...reading.doc, appId };
+	const original = editDoc(reading.doc, (draft) => {
+		draft.appId = appId;
+	});
 	const [moduleUuid] = original.moduleOrder;
 	const [, form] = original.formOrder[moduleUuid];
 	const configBefore = original.modules[moduleUuid].caseListConfig;
@@ -4816,7 +4835,9 @@ it("shows the HQ-authored Date answer in signed Results and updates only the sel
 	const reading = await readForLane({ ...input, claims: "counts" });
 	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 	const appId = "signed-standalone-results-date";
-	const original = { ...reading.doc, appId };
+	const original = editDoc(reading.doc, (draft) => {
+		draft.appId = appId;
+	});
 	const [moduleUuid] = original.moduleOrder;
 	const [form] = original.formOrder[moduleUuid];
 	const [question] = original.fieldOrder[form];
@@ -5423,7 +5444,9 @@ it("records a signed visit after choosing from the HQ child Search’s named par
 	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 	const lookup = await seedRetainedDistricts(reading.lookup);
 	const appId = "named-parent-search-choice";
-	const original = { ...reading.doc, appId };
+	const original = editDoc(reading.doc, (draft) => {
+		draft.appId = appId;
+	});
 	const [parent, child] = original.moduleOrder;
 	const [parentForm] = original.formOrder[parent];
 	const [visit] = original.formOrder[child];
@@ -5576,7 +5599,9 @@ it("writes the visit chosen by a related case name in an HQ-authored Search", {
 	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 	const lookup = await seedRetainedDistricts(reading.lookup);
 	const appId = "signed-related-name-search";
-	const original = { ...reading.doc, appId };
+	const original = editDoc(reading.doc, (draft) => {
+		draft.appId = appId;
+	});
 	const [moduleUuid] = original.moduleOrder;
 	const form = original.formOrder[moduleUuid][1];
 	const prompt = original.modules[moduleUuid].caseListConfig?.searchInputs.find(
@@ -6224,13 +6249,16 @@ it("opens a form only on a Search run on the saved app", async () => {
 
 		/* A copy of the app whose Search answers under a name the saved app's
 		 * Search does not have: Preview runs it, and no form opens on it. */
-		const forged = structuredClone(doc);
+		const forged = editDoc(doc, (draft) => {
+			const searched = draft.modules[moduleUuid].caseListConfig;
+			if (!searched) throw new Error("Expected the Search settings.");
+			searched.searchInputs = searched.searchInputs.map((field) => ({
+				...field,
+				name: "nickname",
+			}));
+		});
 		const config = forged.modules[moduleUuid].caseListConfig;
 		if (!config) throw new Error("Expected the Search settings.");
-		config.searchInputs = config.searchInputs.map((field) => ({
-			...field,
-			name: "nickname",
-		}));
 		const copied = await search(forged, { nickname: "Old name" });
 		expect(copied.result).toMatchObject({
 			kind: "rows",
@@ -6430,13 +6458,14 @@ it("opens a form on the Search run again for the saved edit", async () => {
 		).toMatchObject({ kind: "search-unavailable", reason: "unavailable" });
 		// A run on a copy of the app the builder does not hold is kept for
 		// that copy, and opens nothing on the saved app.
-		const copy = structuredClone(saved);
-		const copied = copy.modules[moduleUuid].caseListConfig;
-		if (!copied) throw new Error("Expected the Search settings.");
-		copied.searchInputs = copied.searchInputs.map((field) => ({
-			...field,
-			name: "nickname",
-		}));
+		const copy = editDoc(saved, (draft) => {
+			const copied = draft.modules[moduleUuid].caseListConfig;
+			if (!copied) throw new Error("Expected the Search settings.");
+			copied.searchInputs = copied.searchInputs.map((field) => ({
+				...field,
+				name: "nickname",
+			}));
+		});
 		const onCopy = await runAgain(copy, honest.frame.submission, {
 			nickname: "Old name",
 		});

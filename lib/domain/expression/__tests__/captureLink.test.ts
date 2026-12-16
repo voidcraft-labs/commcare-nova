@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { projectFormExpression } from "@/lib/doc/expressionText";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -74,31 +74,24 @@ function docWith(value: Expression, condition?: Expression): BlueprintDoc {
 			},
 		],
 	});
-	return {
-		...doc,
-		forms: {
-			...doc.forms,
-			[ids.form]: {
-				...doc.forms[ids.form],
-				caseOperations: [
+	return editDoc(doc, (draft) => {
+		draft.forms[ids.form].caseOperations = [
+			{
+				uuid: ids.operation,
+				id: "save",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
 					{
-						uuid: ids.operation,
-						id: "save",
-						action: "update",
-						caseType: "patient",
-						target: { kind: "session" },
-						writes: [
-							{
-								property: "photo_link",
-								value,
-								...(condition === undefined ? {} : { condition }),
-							},
-						],
+						property: "photo_link",
+						value,
+						...(condition === undefined ? {} : { condition }),
 					},
 				],
 			},
-		},
-	} as BlueprintDoc;
+		];
+	});
 }
 
 const writeValue: ExpressionSlotRef = {

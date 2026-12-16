@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { f } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -31,16 +32,13 @@ function candidate(filter: Expression) {
 	const id = base.moduleOrder[0];
 	const module = base.modules[id];
 	if (!module.caseListConfig) throw new Error("Missing admitted config");
-	const doc = {
-		...base,
-		modules: {
-			...base.modules,
-			[id]: {
-				...module,
-				caseListConfig: { ...module.caseListConfig, searchInputs: [], filter },
-			},
-		},
-	};
+	const config = module.caseListConfig;
+	const doc = produce(base, (draft) => {
+		draft.modules[id] = {
+			...module,
+			caseListConfig: { ...config, searchInputs: [], filter },
+		};
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	return doc;
 }

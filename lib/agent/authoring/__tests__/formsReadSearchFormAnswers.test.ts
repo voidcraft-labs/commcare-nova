@@ -7,7 +7,7 @@
 
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	promptLookupContext,
 	promptLookupRows,
@@ -316,16 +316,9 @@ it("refuses a one-field Search screen whose starting choice its list doesn't off
 		];
 	const module = base.modules[moduleUuid];
 	if (module === undefined) throw new Error("The fixture has the menu.");
-	const doc = {
-		...base,
-		modules: {
-			...base.modules,
-			[moduleUuid]: {
-				...module,
-				caseSearchConfig: { formsReadSearch: true as const },
-			},
-		},
-	};
+	const doc = editDoc(base, (draft) => {
+		draft.modules[moduleUuid].caseSearchConfig = { formsReadSearch: true };
+	});
 	const formUuid = doc.formOrder[moduleUuid]?.[0];
 	if (formUuid === undefined) throw new Error("The menu has a form.");
 	const snapshot = {

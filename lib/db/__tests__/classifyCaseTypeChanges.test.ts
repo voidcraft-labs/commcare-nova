@@ -18,15 +18,17 @@
 // command carries its admitted relation directly into the guarded transaction.
 
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import type { BlueprintDoc, CaseType } from "@/lib/domain";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import type { BlueprintDoc, CaseType, Uuid } from "@/lib/domain";
 import { USERCASE_CASE_TYPE } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import { classifyCaseTypeChanges } from "../classifyCaseTypeChanges";
 
 // Minimal catalog fixture for changes without writer-derived properties.
 function makeDoc(caseTypes: CaseType[] | null): BlueprintDoc {
-	return {
+	return hydratePersistedBlueprint({
 		appId: "test-app",
 		appName: "Test",
 		connectRoles: [],
@@ -38,8 +40,7 @@ function makeDoc(caseTypes: CaseType[] | null): BlueprintDoc {
 		moduleOrder: [],
 		formOrder: {},
 		fieldOrder: {},
-		fieldParent: {},
-	};
+	});
 }
 
 const PATIENT: CaseType = {
@@ -210,17 +211,13 @@ describe("classifyCaseTypeChanges — property-surface diffs", () => {
 
 	it("does NOT emit an entry when only modules / forms / fields differ", () => {
 		const docA = makeDoc([PATIENT]);
-		const docB = makeDoc([PATIENT]);
-		// Add a stub module to docB — case_types unchanged. The
-		// branded `Uuid` type checks at the slot; the cast through
-		// `unknown` papers over the brand for this fixture, where
-		// the classifier reads `caseTypes` only and never inspects
-		// modules.
-		const modUuid =
-			"00000000-0000-7000-8000-000000000001" as unknown as import("@/lib/domain").Uuid;
-		docB.modules = {
-			[modUuid]: { uuid: modUuid, id: "patients", name: "Patients" },
-		};
+		// Add a stub module to docB — case_types unchanged.
+		const modUuid = testUuid("00000000-0000-7000-8000-000000000001");
+		const docB = editDoc(makeDoc([PATIENT]), (draft) => {
+			draft.modules = {
+				[modUuid]: { uuid: modUuid, id: "patients", name: "Patients" },
+			};
+		});
 		const result = classifyCaseTypeChanges({
 			prior: docA,
 			prospective: docB,
@@ -312,18 +309,21 @@ describe("classifyCaseTypeChanges — writer-derived type flips", () => {
 /** `makeDoc` plus a worker-property catalog. */
 function withWorkerProperties(
 	caseTypes: CaseType[] | null,
-	properties: ReadonlyArray<{ uuid: string; slug: string; label: string }>,
+	properties: ReadonlyArray<{ uuid: Uuid; slug: string; label: string }>,
 ): BlueprintDoc {
-	return {
-		...makeDoc(caseTypes),
-		userProperties: Object.fromEntries(
+	return editDoc(makeDoc(caseTypes), (draft) => {
+		draft.userProperties = Object.fromEntries(
 			properties.map((property) => [property.uuid, property]),
-		),
-	} as unknown as BlueprintDoc;
+		);
+	});
 }
 
 describe("classifyCaseTypeChanges — commcare-user", () => {
-	const CADRE = { uuid: "u-1", slug: "cadre", label: "Cadre" };
+	const CADRE = {
+		uuid: testUuid("worker-cadre"),
+		slug: "cadre",
+		label: "Cadre",
+	};
 
 	it("syncs the worker's case when a worker property is added", () => {
 		// The gap this closes: `commcare-user` is derived from the worker

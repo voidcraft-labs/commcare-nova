@@ -9,7 +9,7 @@
 
 import type { Draft } from "immer";
 import { v4 as uuidv4 } from "uuid";
-import type { BlueprintDoc, Uuid } from "@/lib/doc/types";
+import type { BlueprintDoc, BlueprintDocShape, Uuid } from "@/lib/doc/types";
 import { asUuid } from "@/lib/doc/types";
 import { type Field, ownRecordValue } from "@/lib/domain";
 import { referenceNames } from "@/lib/domain/referenceNames";
@@ -21,7 +21,7 @@ import { referenceNames } from "@/lib/domain/referenceNames";
  * a field from a specific parent's order should do that themselves.
  */
 export function cascadeDeleteField(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	uuid: Uuid,
 ): void {
 	const children = ownRecordValue(draft.fieldOrder, uuid);
@@ -42,7 +42,7 @@ export function cascadeDeleteField(
  * `removeModule` does not (the form order maps to the module directly).
  */
 export function cascadeDeleteForm(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	uuid: Uuid,
 ): void {
 	const topLevelFields = ownRecordValue(draft.fieldOrder, uuid) ?? [];
@@ -64,7 +64,7 @@ export function cascadeDeleteForm(
  * deletion guard would otherwise hold them with nothing an author can edit.
  */
 export function dropCaseListRegistrationsNaming(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	removedFormUuids: ReadonlySet<string>,
 ): void {
 	for (const mod of Object.values(draft.modules)) {
@@ -89,7 +89,7 @@ export function dropCaseListRegistrationsNaming(
  * correctness fallback.
  */
 export function findFieldParent(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	uuid: Uuid,
 ): { parentUuid: Uuid; index: number } | undefined {
 	const indexedParent = doc.fieldParent?.[uuid];
@@ -117,7 +117,7 @@ export function findFieldParent(
  * same parent.
  */
 export function noteFieldParent(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	uuid: Uuid,
 	parentUuid: Uuid,
 ): void {
@@ -136,7 +136,7 @@ export function noteFieldParent(
  * `fieldOrder` — but `draft.forms[uuid]` is the definitive check).
  */
 export function findContainingForm(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	fieldUuid: Uuid,
 ): Uuid | undefined {
 	let cursor: Uuid | undefined = fieldUuid;
@@ -159,7 +159,10 @@ export function findContainingForm(
  * Returns a flat array — no depth info. Used when the caller needs to
  * iterate every field in a form to rewrite references, etc.
  */
-export function walkFormFieldUuids(doc: BlueprintDoc, formUuid: Uuid): Uuid[] {
+export function walkFormFieldUuids(
+	doc: BlueprintDocShape,
+	formUuid: Uuid,
+): Uuid[] {
 	const result: Uuid[] = [];
 	const stack: Uuid[] = [formUuid];
 	while (stack.length > 0) {
@@ -185,7 +188,7 @@ export function walkFormFieldUuids(doc: BlueprintDoc, formUuid: Uuid): Uuid[] {
  * so no stored expression rewrite is needed.
  */
 export function dedupeSiblingId(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	parentUuid: Uuid,
 	desired: string,
 	excludeUuid: Uuid | undefined,
@@ -238,12 +241,12 @@ export function computeFieldPath(
  * clones don't collide with sibling ids (they live under the newly-cloned
  * parent, which is a different context from the originals).
  *
- * Reads from `doc` (a plain BlueprintDoc or an Immer draft cast back to
- * read-only). Immer drafts read through the original, so this traversal
- * is safe even when called inside a `produce` callback.
+ * Reads from `doc`, a settled document or an Immer draft. Immer drafts
+ * read through the original, so this traversal is safe even when called
+ * inside a `produce` callback.
  */
 export function cloneFieldSubtree(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	srcUuid: Uuid,
 ):
 	| {
