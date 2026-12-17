@@ -615,6 +615,19 @@ its own answer: `lib/domain/__tests__/linkScopeFixedPoint.test.ts` holds the
 three app shapes whose data closes the loop, and counts what each kind of ask
 derives.
 
+**Case routes.** A form's destinations and layout-independent operation
+types are answers of the form itself. Shared entries are an index of the
+forms record. The Android route graph takes the menu and form records and
+orders, app settings, case types and the identities of the forms whose
+Otherwise is unreachable. Resolve that last decision under the link scope
+before building the graph. A field edit can change that decision, but
+where it does not, the graph and its strongly connected components survive
+the edit. A source binds its choices once under the scope. Carry types
+through all entries of a component in one worklist, taking settled types
+from the components upstream of it. Include every member even when one of
+the routes binds no choice. For a reader with unresolved conditions the
+single-entry walk stays separate, since those conditions are inputs too.
+
 **The lint rule.** `lib/lint/documentKeyedWeakMap.grit` refuses a `WeakMap`
 whose key type names `BlueprintDoc`, `BlueprintDocShape` or `PersistableDoc`
 (an indexed access such as `BlueprintDoc["forms"]` included) outside

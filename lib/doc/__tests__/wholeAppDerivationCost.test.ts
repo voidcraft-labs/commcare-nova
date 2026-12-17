@@ -513,8 +513,9 @@ describe("whole-app derivations", () => {
 		expect(large).toBe(small);
 	});
 
-	it("run as often for the doc store's document after an edit whatever the app's size", () => {
-		const [small, large] = SIZES.map((size) => {
+	it.each(SIZES)(
+		"keeps the graph after editing a hint and rebuilds it for a new route across %i forms",
+		(size) => {
 			const store = storeOf(size);
 			askingEveryForm(store.getState().doc, size);
 			store.getState().applyMany([
@@ -525,11 +526,24 @@ describe("whole-app derivations", () => {
 					patch: { hint: proseText("As the family said it") },
 				},
 			]);
-			return askingEveryForm(store.getState().doc, size);
-		});
-		expect(small).toBeGreaterThan(0);
-		expect(large).toBe(small);
-	});
+			expect(askingEveryForm(store.getState().doc, size)).toBe(0);
+			store.getState().applyMany([
+				{
+					kind: "addFormLink",
+					formUuid: formOf(0),
+					link: {
+						uuid: testUuid("to-next"),
+						target: {
+							type: "form",
+							moduleUuid: testUuid("visit-menu-1"),
+							formUuid: formOf(1),
+						},
+					},
+				},
+			]);
+			expect(askingEveryForm(store.getState().doc, size)).toBe(1);
+		},
+	);
 
 	it("derive afresh for a root copy of a document, which is open, and answer it as the document", () => {
 		const doc = storedApp(4);

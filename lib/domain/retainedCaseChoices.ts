@@ -4,16 +4,17 @@ import {
 	advancedLoadTagsUnder,
 	menuEmittedAdvancedUnder,
 } from "./advancedEntryDatums";
-import { otherwiseMayRunUnder } from "./afterSubmit";
+import type { BlueprintDoc } from "./blueprint";
 import { orderCaseSelections } from "./caseSelectionIdentity";
 import { entrySelections } from "./entryDatumSupplies";
 import { firstModuleListingForm } from "./formMembership";
+import type { Form } from "./forms";
 import { type LinkScope, scopeAnswerBy } from "./linkScope";
 import { menuFormUuidsOf } from "./listedForms";
 import { menuScreenKey, menuScreenOf } from "./menuScreens";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
 import { moduleShowsFormsInMenuAbove } from "./modules";
-import { effectivePostSubmit } from "./postSubmit";
+import { effectivePostSubmit, firstMenuCaseRead } from "./postSubmit";
 import type { Uuid } from "./uuid";
 
 export interface FrameChoice {
@@ -109,10 +110,22 @@ export interface ReturnIndex {
 	readonly homeSuppliers: ReadonlySet<Uuid>;
 }
 
+/** Structural inputs to Android routes, after resolving the link guards. */
+export type RouteParts = Pick<
+	BlueprintDoc,
+	| "forms"
+	| "formOrder"
+	| "modules"
+	| "moduleOrder"
+	| "appSettings"
+	| "caseTypes"
+>;
+
 /** What the walk of the menus for Previous's frames is given: whether every
  * menu counts, the forms a link reaches, and where to report each target a
  * form can hand its choices to. */
 export interface FrameWalk {
+	readonly skipped: ReadonlySet<Form>;
 	readonly considerAll: boolean;
 	readonly linked: ReadonlySet<Uuid>;
 	readonly add: (target: Uuid, source: Uuid) => void;
@@ -123,12 +136,12 @@ export interface FrameWalk {
  * walk is asked for (an app that does not run on Android).
  */
 export function caseFrames(
-	scope: LinkScope,
+	doc: RouteParts,
 	walk: FrameWalk | undefined,
 ): ReturnIndex {
 	if (walk === undefined)
 		return { root: undefined, previous: new Map(), homeSuppliers: new Set() };
-	const { doc } = scope;
+	const firstCase = firstMenuCaseRead(doc);
 	const { considerAll, linked, add } = walk;
 	const previous = new Map<Uuid, ReturnRoute[]>();
 	const homeSuppliers = new Set<Uuid>();
@@ -195,9 +208,9 @@ export function caseFrames(
 				!(
 					form.otherwise?.kind === "destination" &&
 					form.otherwise.destination === "previous" &&
-					otherwiseMayRunUnder(scope, form)
+					!walk.skipped.has(form)
 				) &&
-				effectivePostSubmit(doc, id) !== "previous"
+				effectivePostSubmit(doc, id, firstCase) !== "previous"
 			)
 				continue;
 			const routes = previous.get(id) ?? [];

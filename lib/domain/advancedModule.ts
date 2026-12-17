@@ -10,7 +10,12 @@
 // builder and the commit gate read them, and both restate wire facts in
 // domain terms; `lib/commcare` reads them, never the reverse.
 
-import { documentAnswer, documentAnswerBy, partAnswer } from "./answers";
+import {
+	documentAnswer,
+	documentAnswerBy,
+	partAnswer,
+	partsAnswer,
+} from "./answers";
 import { formReadCaseTypes } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
 import {
@@ -39,6 +44,7 @@ import {
 	NO_CHAIN,
 	sameChainIndexes,
 	scopeAnswer,
+	scopeAnswerBy,
 	settleChainIndexes,
 } from "./linkScope";
 import { menuWithInheritedCaseSettings } from "./listedForms";
@@ -347,9 +353,44 @@ type OperationLinkTypes = (
 	readonly types: ReadonlySet<string>;
 }>;
 
-/** The link facts of `doc`'s case operations, each form's read by `typesOf`. */
+interface LinkSource {
+	readonly formUuid: Uuid;
+	readonly moduleType: string | undefined;
+	readonly implicitRegistration: boolean;
+}
+
+/** One ordered traversal for the uncarried start and every round. An
+ * implicit registration creates a case even without an own operation. */
+const linkSources = partsAnswer(
+	"forms contributing case links",
+	{ modules: true, forms: true, formOrder: true, moduleOrder: true },
+	(
+		doc: Pick<BlueprintDoc, "modules" | "forms" | "formOrder" | "moduleOrder">,
+	): readonly LinkSource[] => {
+		const sources: LinkSource[] = [];
+		for (const moduleUuid of doc.moduleOrder) {
+			const moduleType = doc.modules[moduleUuid]?.caseType;
+			for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
+				const form = doc.forms[formUuid];
+				if (!form) continue;
+				sources.push({
+					formUuid,
+					moduleType,
+					implicitRegistration:
+						form.type === "registration" &&
+						!form.caseOperations?.some(
+							(operation) => operation.action === "own",
+						),
+				});
+			}
+		}
+		return sources;
+	},
+);
+
+/** Link facts from the ordered sources and the rows of this round. */
 function linkFactsFrom(
-	doc: BlueprintDoc,
+	sources: readonly LinkSource[],
 	typesOf: OperationLinkTypes,
 ): LinkFacts {
 	const pairs = new Map<
@@ -376,64 +417,51 @@ function linkFactsFrom(
 		}
 		return pair;
 	};
-	for (const moduleUuid of doc.moduleOrder) {
-		const moduleType = doc.modules[moduleUuid]?.caseType;
-		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
-			const form = doc.forms[formUuid];
-			if (form === undefined) continue;
-			const registration = form.type === "registration";
-			// A registration creates its menu's case even where it holds no
-			// own arm, and that case carries no link.
-			if (
-				registration &&
-				moduleType !== undefined &&
-				!form.caseOperations?.some((operation) => operation.action === "own")
-			)
-				creates.set(moduleType, (creates.get(moduleType) ?? 0) + 1);
-			for (const { operation, creating, types } of typesOf(
-				formUuid,
-				moduleType,
-			)) {
-				for (const childType of types) {
-					if (creating)
-						creates.set(childType, (creates.get(childType) ?? 0) + 1);
-					// A disabled update still declares its links, but never
-					// supplies a stable target or clears one another change wrote.
-					const skippedUpdate =
-						operation.action === "update" &&
-						operation.condition?.kind === "match-none";
-					if (operation.links?.length && !skippedUpdate) {
-						const changes = writes.get(childType) ?? [];
-						changes.push({ formUuid, operation });
-						writes.set(childType, changes);
-					}
-					const byTarget = new Map<string, string[]>();
-					for (const link of operation.links ?? []) {
-						if (link.target === null) continue;
-						const pair = pairOf(pairKey(childType, link.targetType));
-						if (
-							link.relationship === "child" &&
-							link.relationshipQuestion === undefined
-						)
-							pair.childIdentifiers.add(link.identifier);
-						const order = creating ? pair.created : pair.relationships;
-						if (
-							link.relationshipQuestion === undefined &&
-							!order.has(link.identifier)
-						)
-							order.set(link.identifier, link.relationship);
-						const identifiers = byTarget.get(link.targetType);
-						if (identifiers === undefined)
-							byTarget.set(link.targetType, [link.identifier]);
-						else if (!identifiers.includes(link.identifier))
-							identifiers.push(link.identifier);
-					}
-					for (const [targetType, identifiers] of byTarget)
-						pairOf(pairKey(childType, targetType)).linkings.push({
-							identifiers,
-							creates: creating,
-						});
+	for (const { formUuid, moduleType, implicitRegistration } of sources) {
+		if (implicitRegistration && moduleType !== undefined)
+			creates.set(moduleType, (creates.get(moduleType) ?? 0) + 1);
+		for (const { operation, creating, types } of typesOf(
+			formUuid,
+			moduleType,
+		)) {
+			for (const childType of types) {
+				if (creating) creates.set(childType, (creates.get(childType) ?? 0) + 1);
+				// A disabled update still declares its links, but never
+				// supplies a stable target or clears one another change wrote.
+				const skippedUpdate =
+					operation.action === "update" &&
+					operation.condition?.kind === "match-none";
+				if (operation.links?.length && !skippedUpdate) {
+					const changes = writes.get(childType) ?? [];
+					changes.push({ formUuid, operation });
+					writes.set(childType, changes);
 				}
+				const byTarget = new Map<string, string[]>();
+				for (const link of operation.links ?? []) {
+					if (link.target === null) continue;
+					const pair = pairOf(pairKey(childType, link.targetType));
+					if (
+						link.relationship === "child" &&
+						link.relationshipQuestion === undefined
+					)
+						pair.childIdentifiers.add(link.identifier);
+					const order = creating ? pair.created : pair.relationships;
+					if (
+						link.relationshipQuestion === undefined &&
+						!order.has(link.identifier)
+					)
+						order.set(link.identifier, link.relationship);
+					const identifiers = byTarget.get(link.targetType);
+					if (identifiers === undefined)
+						byTarget.set(link.targetType, [link.identifier]);
+					else if (!identifiers.includes(link.identifier))
+						identifiers.push(link.identifier);
+				}
+				for (const [targetType, identifiers] of byTarget)
+					pairOf(pairKey(childType, targetType)).linkings.push({
+						identifiers,
+						creates: creating,
+					});
 			}
 		}
 	}
@@ -460,7 +488,7 @@ function linkFactsFrom(
 const linkFactsUnder = scopeAnswer(
 	"case link facts",
 	(scope: LinkScope): LinkFacts =>
-		linkFactsFrom(scope.doc, (formUuid, moduleType) =>
+		linkFactsFrom(linkSources(scope.doc), (formUuid, moduleType) =>
 			caseOperationsWithLinkTypesUnder(scope, formUuid, moduleType),
 		),
 );
@@ -522,13 +550,13 @@ const linkSolution = documentAnswer(
 	(doc): LinkSolution => {
 		if (!readsChainIndexes(doc.modules)) return { chain: NO_CHAIN, rounds: 0 };
 		const layoutFree = chainIndexesOf(
-			linkFactsFrom(doc, (formUuid, moduleType) =>
+			linkFactsFrom(linkSources(doc), (formUuid, moduleType) =>
 				layoutFreeLinkTypes(doc, formUuid, moduleType),
 			),
 		);
 		const startScope = assumedScope(doc, layoutFree);
 		const uncarried = chainIndexesOf(
-			linkFactsFrom(doc, (formUuid, moduleType) =>
+			linkFactsFrom(linkSources(doc), (formUuid, moduleType) =>
 				uncarriedLinkTypes(startScope, formUuid, moduleType),
 			),
 		);
@@ -792,7 +820,13 @@ export function advancedKindBlockers(
 
 /** `advancedKindBlockers` under `scope`: its `chain-index` blocker is read
  *  off the chain indexes the scope takes as given. */
-export function advancedKindBlockersUnder(
+export const advancedKindBlockersUnder = scopeAnswerBy(
+	"advanced menu blockers",
+	(module: Uuid) => module,
+	computeBlockers,
+);
+
+function computeBlockers(
 	scope: LinkScope,
 	moduleUuid: Uuid,
 ): readonly AdvancedKindBlocker[] {

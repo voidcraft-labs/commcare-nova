@@ -65,8 +65,6 @@ const counts = vi.hoisted(() => ({
 	solves: 0,
 	/** Link walks of each form, by the kind of scope they ran under. */
 	walks: [] as [string, string][],
-	/** The kind of scope each route derivation ran under, and its indexes. */
-	routeScopes: [] as [string, unknown][],
 }));
 
 vi.mock("@/lib/domain/linkScope", async (importOriginal) => {
@@ -105,11 +103,6 @@ vi.mock("@/lib/domain/retainedCaseChoices", async (importOriginal) => {
 		...actual,
 		caseFrames: (...args: Parameters<typeof actual.caseFrames>) => {
 			counts.routes++;
-			const [scope] = args;
-			counts.routeScopes.push([
-				scope.kind,
-				scope.kind === "assumed" ? scope.chain : undefined,
-			]);
 			return actual.caseFrames(...args);
 		},
 	};
@@ -120,7 +113,6 @@ afterEach(() => {
 	counts.routes = 0;
 	counts.solves = 0;
 	counts.walks = [];
-	counts.routeScopes = [];
 });
 
 const H = testUuid("oc-households");
@@ -598,10 +590,9 @@ describe("an ask that reads a chain index", () => {
 			[REG, "unassumed"],
 			[REG, "assumed"],
 		]);
-		// The routes: read without the indexes, they stop at Source's carried
-		// values, whose target menu's kind reads them, before they reach the
-		// frames; then derived once, under the one round's.
-		expect(counts.routeScopes.map(([kind]) => kind)).toEqual(["assumed"]);
+		// Source's carried values depend on its target menu's kind.
+		// The graph is built once, after that decision has settled.
+		expect(counts.routes).toBe(1);
 		// The same answer as a document whose solve ran first.
 		const solvedFirst = chainOne({ otherwise: "link" });
 		linkScopeRounds(solvedFirst);

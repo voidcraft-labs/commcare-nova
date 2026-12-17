@@ -19,7 +19,7 @@ import {
 	caseRelationsForReadBack,
 } from "../appCaseRelations";
 import type { BlueprintDoc, BlueprintDocShape } from "../blueprint";
-import { directLinkEffects } from "../caseLinkOwners";
+import { automaticCarriedTypes, directLinkEffects } from "../caseLinkOwners";
 import { analyzeCaseOperationTargetOrder } from "../caseTargetOrder";
 import {
 	concat,
@@ -48,24 +48,40 @@ import { proseText } from "../prose";
 import type { Uuid } from "../uuid";
 import { chosen, chosenCaseDoc } from "./chosenCaseFixture";
 
-/** Each route derivation's scope, and each form's link walk's, recorded at
- *  their one call into another module. */
+/** Counts of graph builds, component walks and source bindings. */
 const derived = vi.hoisted(() => ({
-	routes: [] as [string, unknown][],
+	routes: 0,
+	bindings: 0,
+	components: [] as number[],
 	walks: [] as [string, string, unknown][],
 }));
+
+vi.mock("@/lib/domain/linkScope", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/domain/linkScope")>();
+	const scopeAnswerBy: typeof actual.scopeAnswerBy = (name, keyOf, derive) =>
+		actual.scopeAnswerBy(name, keyOf, (scope, ...args) => {
+			if (
+				name === "carried case types by route component" &&
+				Array.isArray(args[0])
+			)
+				derived.components.push(args[0].length);
+			return derive(scope, ...args);
+		});
+	return { ...actual, scopeAnswerBy };
+});
 
 vi.mock("@/lib/domain/retainedCaseChoices", async (importOriginal) => {
 	const actual =
 		await importOriginal<typeof import("@/lib/domain/retainedCaseChoices")>();
 	return {
 		...actual,
+		keptCases: (...args: Parameters<typeof actual.keptCases>) => {
+			derived.bindings++;
+			return actual.keptCases(...args);
+		},
 		caseFrames: (...args: Parameters<typeof actual.caseFrames>) => {
-			const [scope] = args;
-			derived.routes.push([
-				scope.kind,
-				scope.kind === "assumed" ? scope.chain : undefined,
-			]);
+			derived.routes++;
 			return actual.caseFrames(...args);
 		},
 	};
@@ -91,7 +107,7 @@ vi.mock("@/lib/domain/caseLinkOwners", async (importOriginal) => {
 });
 
 afterEach(() => {
-	derived.routes = [];
+	derived.routes = 0;
 	derived.walks = [];
 });
 
@@ -128,6 +144,64 @@ function visitMenu(name: string) {
 		},
 	};
 }
+
+it.each([4, 16])(
+	"binds a ring of %i forms once and carries an upstream list type all the way around",
+	(size) => {
+		const ring = Array.from({ length: size }, (_, i) => visitMenu(`Stop ${i}`));
+		const start = visitMenu("Start");
+		start.menu.caseListConfig.additionalCaseTypes = ["clinic"];
+		const doc = editDoc(
+			buildDoc({
+				caseTypes: ["visit", "clinic"].map((name) => ({
+					name,
+					properties: [],
+				})),
+				modules: [start, ...ring].map((row) => row.menu),
+			}),
+			(draft) => {
+				draft.forms[start.formUuid].formLinks = [ring[0].link];
+				for (const [i, row] of ring.entries())
+					draft.forms[row.formUuid].formLinks = [ring[(i + 1) % size].link];
+			},
+		);
+		derived.bindings = 0;
+		derived.components = [];
+		derived.routes = 0;
+		for (const row of ring.toReversed()) {
+			const carried = automaticCarriedTypes(doc, row.formUuid);
+			expect([...(carried?.values() ?? [])]).toEqual([
+				new Set(["visit", "clinic"]),
+			]);
+		}
+		expect(derived.bindings).toBe(size + 1);
+		expect(derived.components).toEqual([size, 1]);
+		// With no unresolved groups the reader's independent single-entry
+		// walk must settle on the same types as the component worklist.
+		for (const row of ring)
+			expect(automaticCarriedTypes(doc, row.formUuid)).toEqual(
+				automaticCarriedTypes(doc, row.formUuid, { groups: new Set() }),
+			);
+		expect(derived.routes).toBe(1);
+		const changed = editDoc(doc, (draft) => {
+			const field = Object.values(draft.fields)[0];
+			if (field.kind !== "text") throw new Error("Expected a text question.");
+			field.label = proseText("Another label");
+		});
+		automaticCarriedTypes(changed, ring[0].formUuid);
+		expect(derived.routes).toBe(1);
+		// A different declared type keeps the route but binds no choice.
+		// Asking downstream first must not omit the rest of the component.
+		const cut = editDoc(changed, (draft) => {
+			draft.modules[ring[2].moduleUuid].caseType = "clinic";
+		});
+		expect(automaticCarriedTypes(cut, ring[2].formUuid)).toEqual(new Map());
+		expect(automaticCarriedTypes(cut, ring[1].formUuid)).toEqual(
+			automaticCarriedTypes(doc, ring[1].formUuid),
+		);
+		expect(derived.routes).toBe(2);
+	},
+);
 
 function linkedVisits() {
 	const first = visitMenu("Check");
@@ -852,12 +926,12 @@ it("solves the link scope in two rounds where a carried type change adds an inde
 		if (visit) visit.parent_type = "village";
 	});
 	assertAdmittedDoc(doc);
-	derived.routes = [];
+	derived.routes = 0;
 	derived.walks = [];
 	expect(linkScopeRounds(doc)).toBe(2);
 	// The link facts read no index, so both rounds share one derivation of
 	// them and of the routes, made without the indexes.
-	expect(derived.routes).toEqual([["unassumed", undefined]]);
+	expect(derived.routes).toBe(1);
 	expect(
 		derived.walks.map(([form, kind]) => [doc.forms[form]?.name, kind]),
 	).toEqual([
