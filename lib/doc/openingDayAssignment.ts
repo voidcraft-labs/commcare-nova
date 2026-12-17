@@ -137,7 +137,7 @@ function localAssignment(
 ) {
 	const properties = new Set<string>();
 	const add = (type: string, property: string) => {
-		properties.add(openingPropertyKey(type, property));
+		properties.add(openingPropertyKey(doc, type, property));
 	};
 	const { sources, fields, counts, connect } = openingDayInputs(
 		doc,
@@ -204,6 +204,101 @@ function digestOf(value: unknown) {
 	return bytesToHex(sha256(new TextEncoder().encode(canonicalJsonText(value))));
 }
 
+// Calculation chains share their sets of starting answers. Use a persistent
+// treap ordered by position, with a stable priority per answer. Inserting
+// another trigger rebuilds only the search path. The shape and digest
+// depend on relative order, never on gaps or the order of discovery.
+interface Trigger {
+	readonly key: string;
+	readonly at: number;
+	readonly priority: string;
+	readonly digest: string;
+	readonly left?: Trigger;
+	readonly right?: Trigger;
+}
+
+function withChildren(
+	node: Trigger,
+	left: Trigger | undefined,
+	right: Trigger | undefined,
+): Trigger {
+	if (node.left === left && node.right === right) return node;
+	return {
+		...node,
+		left,
+		right,
+		digest: digestOf([left?.digest, node.key, right?.digest]),
+	};
+}
+
+// Split around a position, leaving out the starting answer at that position.
+function split(
+	root: Trigger | undefined,
+	at: number,
+): [Trigger | undefined, Trigger | undefined] {
+	if (!root) return [undefined, undefined];
+	if (root.at === at) return [root.left, root.right];
+	if (root.at < at) {
+		const [left, right] = split(root.right, at);
+		return [withChildren(root, root.left, left), right];
+	}
+	const [left, right] = split(root.left, at);
+	return [left, withChildren(root, right, root.right)];
+}
+
+function union(
+	a: Trigger | undefined,
+	b: Trigger | undefined,
+): Trigger | undefined {
+	if (!a || a === b) return b;
+	if (!b) return a;
+	if (a.priority < b.priority) return union(b, a);
+	const [left, right] = split(b, a.at);
+	return withChildren(a, union(a.left, left), union(a.right, right));
+}
+
+/** A starting answer can capture only its own inputs. Follow calculations
+ * back to their triggers within the form. Do not cross into a case property
+ * writer or another default's inputs. Those have their own digests. */
+function precedingTriggers(
+	starts: ReadonlyMap<string, { at: number; inputs: string[] }>,
+	calculations: Map<string, string[]>,
+	record: (key: string, entry: string, value: unknown) => void,
+) {
+	if (!starts.size) return;
+	for (const key of starts.keys())
+		if (!calculations.has(key)) calculations.set(key, []);
+	const parts = dependencyComponents(calculations);
+	const triggers = new Map<string, Trigger | undefined>();
+	for (const [key, part] of parts) {
+		if (triggers.has(key)) continue;
+		let root: Trigger | undefined;
+		for (const member of part) {
+			const start = starts.get(member);
+			if (start) {
+				const digest = digestOf([undefined, member, undefined]);
+				root = union(root, {
+					key: member,
+					at: start.at,
+					priority: digest,
+					digest,
+				});
+			}
+			for (const input of calculations.get(member) ?? [])
+				if (parts.get(input) !== part) root = union(root, triggers.get(input));
+		}
+		for (const member of part) triggers.set(member, root);
+	}
+	for (const [key, { at, inputs }] of starts) {
+		// A read can see a field's own default or a calculation triggered
+		// by another default, whichever ran last.
+		let root: Trigger | undefined;
+		for (const input of inputs) root = union(root, triggers.get(input));
+		const [before] = split(root, at);
+		if (before) record(key, "preceding", before.digest);
+	}
+}
+
 /** A case property can receive the answers of several forms. Share the
  * digests of both the properties and the individual fields supplying them.
  * In particular, N writes along one chain of Hidden Values each name their
@@ -243,12 +338,12 @@ const propertyDigests = documentAnswer(
 			);
 			if (direct.readsProperty)
 				visitOpeningProperties(doc, value, (type, property) =>
-					links.push(openingPropertyKey(type, property)),
+					links.push(openingPropertyKey(doc, type, property)),
 				);
 		};
 		for (const writer of openingDayPropertyWriters(doc)) {
 			const { form, entry, caseType, property, value } = writer;
-			const key = openingPropertyKey(caseType, property);
+			const key = openingPropertyKey(doc, caseType, property);
 			const links: string[] = [];
 			inspect(form, links, value);
 			record(key, entry, { writer, links });
@@ -295,7 +390,7 @@ const propertyDigests = documentAnswer(
 			for (const { load } of loads ?? []) {
 				const type = openingAssignmentPropertyType(doc, form, load);
 				if (type !== undefined)
-					links.push(openingPropertyKey(type, load.property));
+					links.push(openingPropertyKey(doc, type, load.property));
 			}
 			record(key, form, {
 				scope,
@@ -306,29 +401,7 @@ const propertyDigests = documentAnswer(
 				links,
 			});
 		}
-		// A starting answer can capture only its own inputs. Follow
-		// calculations back to their triggers, stopping at other starting
-		// answers (each has its own capture). An unrelated question or
-		// downstream writer cannot change an earlier answer's digest.
-		for (const [key, { at, inputs }] of starts) {
-			if (!inputs.length) continue;
-			const sources = new Set(inputs);
-			const before: { input: string; at: number }[] = [];
-			for (const input of sources) {
-				const source = starts.get(input);
-				if (source && source.at < at) before.push({ input, at: source.at });
-				for (const dependency of calculations.get(input) ?? [])
-					sources.add(dependency);
-			}
-			// A read can see a field's own default or the calculation
-			// triggered by a different default, whichever ran last.
-			if (before.length)
-				record(
-					key,
-					"preceding",
-					before.sort((a, b) => a.at - b.at).map((item) => item.input),
-				);
-		}
+		precedingTriggers(starts, calculations, record);
 		// Sort entries by identity because hydration can reorder form keys.
 		// The order of the writes inside an entry stays significant.
 		const parts = dependencyComponents(reads);

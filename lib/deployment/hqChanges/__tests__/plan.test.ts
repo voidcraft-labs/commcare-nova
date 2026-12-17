@@ -482,6 +482,152 @@ it("keeps an old unmarked opening day until HQ changes its Hidden Value calculat
 	expect(unrelated.result.ok).toBe(false);
 });
 
+it("takes a changed opening day supplied by another form's unchanged authored lookup", async () => {
+	const { table, rows, context } = lookupAppFixture();
+	const lookup = { ...context, rowsByTable: new Map([[table.id, rows]]) };
+	const from = (column: number) =>
+		tableLookup(table.id, table.columns[column].id, matchAll());
+	const stamp = term({
+		kind: "form-case",
+		caseType: "patient",
+		property: "stamp",
+	});
+	const writer = testUuid("stamp-writer");
+	const readers = [testUuid("first-visit"), testUuid("second-visit")];
+	const forms = [writer, ...readers];
+	const answer = (form: Uuid) => testUuid(`answer-${form}`);
+	const save = (form: Uuid) => testUuid(`save-${form}`);
+	const initial = buildDoc(
+		{
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "stamp", label: "Stamp" }],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: forms.map((uuid, index) => ({
+						uuid,
+						name: uuid === writer ? "Start" : `Visit ${index}`,
+						type: "followup" as const,
+						fields: [
+							f({
+								kind: "hidden",
+								uuid: answer(uuid),
+								id: "answer",
+								answerType: "untyped",
+								calculate: uuid === writer ? from(0) : stamp,
+							}),
+						],
+					})),
+				},
+			],
+		},
+		(draft) => {
+			for (const uuid of forms) {
+				draft.forms[uuid].caseOperations = [
+					{
+						uuid: save(uuid),
+						id: "record_day",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "record_day"],
+						},
+						writes: [
+							{
+								property: uuid === writer ? "stamp" : "date_opened",
+								value: term(formField(answer(uuid))),
+							},
+						],
+					},
+				];
+			}
+		},
+	);
+	const read = async (source: BlueprintDoc) => {
+		const served = servedExport(source, { lookup });
+		const outcome = readHqApp(await readBackInput(source, served, { lookup }));
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		return outcome.draft.doc;
+	};
+	const opening = (doc: BlueprintDoc, uuid: Uuid) =>
+		doc.forms[uuid].caseOperations?.find((op) => op.uuid === save(uuid))
+			?.writes?.[0];
+	const base = await read(initial);
+	const theirs = await read(
+		editDoc(initial, (draft) => {
+			for (const uuid of readers) {
+				const field = draft.fields[answer(uuid)];
+				if (field.kind !== "hidden") throw new Error("Missing the copy.");
+				field.calculate = ifExpr(isBlank(stamp), stamp, stamp);
+			}
+		}),
+	);
+	for (const uuid of readers) {
+		expect(opening(base, uuid)?.reservedName).toBe("lookup");
+		expect(opening(theirs, uuid)?.reservedName).toBe("lookup");
+	}
+	const source = answer(writer);
+	expect(theirs.fields[source]).toEqual(base.fields[source]);
+
+	// The reader spells the unfiltered lookup as a first-row projection.
+	// The older app kept the authored lookup and had no opening-day mark.
+	const historical = (column: number) =>
+		editDoc(base, (draft) => {
+			const field = draft.fields[source];
+			if (field.kind !== "hidden") throw new Error("Missing the source.");
+			field.calculate = from(column);
+			for (const uuid of readers) {
+				const write = draft.forms[uuid].caseOperations?.find(
+					(op) => op.uuid === save(uuid),
+				)?.writes?.[0];
+				if (!write) throw new Error("Missing the opening day.");
+				delete write.reservedName;
+			}
+		});
+	const ref = historical(0);
+	expect(ref.fields[source]).not.toEqual(base.fields[source]);
+	const { batch, target } = changesOf(
+		planFromDocuments({
+			ref,
+			now: ref,
+			base,
+			theirs,
+			renamesSince: [],
+			lookupTables: lookupTypeIndex(context),
+		}),
+	);
+	expect(target.fields[source]).toEqual(ref.fields[source]);
+	for (const uuid of readers) {
+		expect(target.fields[answer(uuid)]).toEqual(theirs.fields[answer(uuid)]);
+		expect(opening(target, uuid)).toEqual(opening(theirs, uuid));
+	}
+	const replay = (doc: BlueprintDoc) =>
+		mutationCommitVerdict(
+			doc,
+			admitMutationBatch(JSON.parse(JSON.stringify(batch))),
+			context,
+		);
+	const result = replay(ref);
+	expect(result.ok ? [] : result.findings).toEqual([]);
+	expect(result.nextDoc).toEqual(target);
+	// A different source column is a different assignment.
+	expect(replay(historical(1))).toMatchObject({
+		ok: false,
+		findings: [{ code: "MUTATION_TARGET_INVALID" }],
+	});
+});
+
 /* Each case reads a retained CommCare HQ source through the production reader
  * twice and judges it with acceptance, seconds of work the first case also
  * pays the reader's warm-up for. */

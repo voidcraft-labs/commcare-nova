@@ -61,8 +61,9 @@ import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import {
-	openingAssignment,
+	guardOpeningMarkChanges,
 	openingAssignmentDigest,
+	openingAssignmentsIn,
 	openingWritesOf,
 } from "@/lib/doc/openingDayAssignment";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
@@ -797,6 +798,11 @@ export function narrowed(
 	return out;
 }
 
+interface OpeningDayChanges {
+	readonly changes: Mutation[];
+	readonly appendMarks?: (doc: BlueprintDoc, changes: Mutation[]) => void;
+}
+
 /**
  * An older document could save an opening day without knowing the Project
  * column type. Both current readings may agree on a mark the document never
@@ -811,9 +817,12 @@ function withOpeningDayMarks(
 	doc: BlueprintDoc,
 	tables: LookupTypeIndex,
 	withheld: (rewrite: WithheldRewrite) => void,
-): Mutation[] | undefined {
+): OpeningDayChanges | undefined {
 	const pending = [];
 	const forms = new Set<Uuid>();
+	const previous = openingAssignmentsIn(base);
+	const edited = openingAssignmentsIn(theirs);
+	const current = openingAssignmentsIn(doc);
 	for (const form of Object.values(doc.forms)) {
 		const held = openingWritesOf(form);
 		if (!held?.size) continue;
@@ -832,12 +841,13 @@ function withOpeningDayMarks(
 			)
 				continue;
 			const key = caseWriteKeyOf(write);
-			const assignment = (source: BlueprintDoc) =>
-				openingAssignment(source, form.uuid, operation.uuid, key);
-			const after = assignment(theirs);
-			const before = assignment(base);
+			const after = edited(form.uuid, operation.uuid, key);
+			const before = previous(form.uuid, operation.uuid, key);
 			if (!after || !before || deepEqual(before, after)) continue;
-			const compareSpelling = !deepEqual(before, assignment(doc));
+			const compareSpelling = !deepEqual(
+				before,
+				current(form.uuid, operation.uuid, key),
+			);
 			if (compareSpelling) forms.add(form.uuid);
 			pending.push({
 				form: form.uuid,
@@ -862,22 +872,16 @@ function withOpeningDayMarks(
 			)
 		: doc;
 	if (!projected) return;
-	const marks: Mutation[] = [];
+	const asRead = openingAssignmentsIn(projected);
+	const marks = pending.filter(
+		({ compareSpelling, before, form, operation, key }) =>
+			!compareSpelling || deepEqual(before, asRead(form, operation, key)),
+	);
+	if (!marks.length) return { changes };
 	const binds = new Map<Uuid, HiddenField["answerType"]>();
-	for (const {
-		form,
-		operation,
-		key,
-		before,
-		after,
-		compareSpelling,
-		mark,
-	} of pending) {
-		if (
-			compareSpelling &&
-			!deepEqual(before, openingAssignment(projected, form, operation, key))
-		)
-			continue;
+	const propertyForms = new Set<Uuid>();
+	for (const { form, before, after } of marks) {
+		if ("properties" in after) propertyForms.add(form);
 		// takeOver also applies these edits to canonK(doc). Before the mark
 		// returns, "hidden-answer-type-as-automatic" can omit a datetime
 		// bind that doc already holds. After the mark returns that bind can
@@ -897,20 +901,7 @@ function withOpeningDayMarks(
 			)
 				binds.set(uuid, answerType);
 		}
-		marks.push({
-			kind: "updateForm",
-			uuid: form,
-			patch: {},
-			caseOperationPatch: {
-				operation: "update-write",
-				uuid: operation,
-				key,
-				openingAssignmentDigest: openingAssignmentDigest(after),
-				patch: { reservedName: mark ?? null },
-			},
-		});
 	}
-	if (!marks.length) return changes;
 	// Each calculation and its bind change together, before any mark checks
 	// the exact assignment. Several writes may share one Hidden Value.
 	const result = changes.map((mutation): Mutation => {
@@ -931,7 +922,56 @@ function withOpeningDayMarks(
 			targetKind: "hidden",
 			patch: { answerType: answerType ?? null },
 		});
-	return result.concat(marks);
+	return {
+		changes: result,
+		appendMarks(target, edits) {
+			// A property can come from a form HQ left untouched. Its lookup
+			// may still be spelled as authored, even after the changed forms
+			// have taken the reader's spelling. Check the actual sources once
+			// per target, after all edits and before any mark is applied.
+			let candidate: BlueprintDoc | undefined;
+			if (propertyForms.size) {
+				try {
+					candidate = under(target, edits);
+				} catch (error) {
+					// Leave the exact guards for normal admission to judge.
+					rethrowWorkStop(error);
+				}
+			}
+			const actual = candidate && openingAssignmentsIn(candidate);
+			let spelled: ReturnType<typeof openingAssignmentsIn> | null | undefined;
+			for (const { form, operation, key, after, mark } of marks) {
+				let assignment = after;
+				const held = "properties" in after && actual?.(form, operation, key);
+				if (candidate && held && !deepEqual(after, held)) {
+					if (spelled === undefined) {
+						const projected = projectOpeningDayBindings(
+							oneWireSpelling(candidate, withheld),
+							[...propertyForms],
+							tables,
+						);
+						spelled = projected ? openingAssignmentsIn(projected) : null;
+					}
+					// Use the local digest only when the complete incoming
+					// assignment agrees, including every contributing property.
+					if (deepEqual(after, spelled?.(form, operation, key)))
+						assignment = held;
+				}
+				edits.push({
+					kind: "updateForm",
+					uuid: form,
+					patch: {},
+					caseOperationPatch: {
+						operation: "update-write",
+						uuid: operation,
+						key,
+						openingAssignmentDigest: openingAssignmentDigest(assignment),
+						patch: { reservedName: mark ?? null },
+					},
+				});
+			}
+		},
+	};
 }
 
 /**
@@ -1755,6 +1795,7 @@ function* plannedFromDocuments(
 	yield;
 
 	/* 7. Narrowed. */
+	let appendMarks: OpeningDayChanges["appendMarks"];
 	if (input.lookupTables?.size) {
 		const restored = withOpeningDayMarks(
 			H,
@@ -1766,11 +1807,16 @@ function* plannedFromDocuments(
 		);
 		if (!restored)
 			return differs({ check: "apply", segments: ["opening-day-bindings"] });
-		H = restored;
+		H = restored.changes;
+		appendMarks = restored.appendMarks;
 	}
-	const Hn = narrowed(H, B, theirs, D);
-	const changesFor = (doc: BlueprintDoc) =>
-		doc === D ? Hn : narrowed(H, B, theirs, doc);
+	const changesOver = (doc: BlueprintDoc) => {
+		const edits = narrowed(H, B, theirs, doc);
+		appendMarks?.(doc, edits);
+		return edits;
+	};
+	const Hn = changesOver(D);
+	const changesFor = (doc: BlueprintDoc) => (doc === D ? Hn : changesOver(doc));
 	yield;
 
 	/* 8 and 9. The target and the take check, then the reader's spelling of what CommCare HQ
@@ -1813,7 +1859,14 @@ function* plannedFromDocuments(
 	let batch: readonly Mutation[] = [];
 	if (renamedInNova.length === 0) {
 		try {
-			batch = yield* diffDocsToMutationsSteps(now, target, HQ_READING_DELTA);
+			const delta = yield* diffDocsToMutationsSteps(
+				now,
+				target,
+				HQ_READING_DELTA,
+			);
+			// The final delta is rebuilt from documents. Check each restored
+			// mark against the target's exact sources during replay as well.
+			batch = appendMarks ? guardOpeningMarkChanges(target, delta) : delta;
 		} catch {
 			return differs({
 				check: "replay",

@@ -7,7 +7,7 @@
 import { documentAnswerBy } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import { declaredTypeHolds } from "./casePropertyTypes";
-import { caseDataTypeForFieldKind } from "./caseTypes";
+import { caseDataTypeForFieldKind, casePropertyIn } from "./caseTypes";
 import { caseWriteValueField } from "./caseWriteViews";
 import {
 	connectCalculationSlot,
@@ -17,8 +17,11 @@ import {
 	slotContext,
 } from "./expression/context";
 import {
+	directHiddenDayWriter,
 	hiddenWriterVerdict,
 	inferExpressionTypes,
+	type OpeningDayPropertyWriter,
+	openingCastFailures,
 	openingDayAnswerFacts,
 	openingDayPropertyWriters,
 	repeatCountRead,
@@ -180,10 +183,76 @@ export function openingDayInputs(
 	};
 }
 
-/** The same case property can be written by more than one form. Keep
- * its key distinct from field IDs and generated expression slot keys. */
-export function openingPropertyKey(caseType: string, property: string) {
-	return JSON.stringify(["case", caseType, property]);
+/** Forms share a property's writers. An unchanged writer can become
+ * invalid when its declaration changes. Include that type in the assignment
+ * guard without depending on labels or unrelated catalog entries. */
+export function openingPropertyKey(
+	doc: BlueprintDoc,
+	caseType: string,
+	property: string,
+) {
+	return JSON.stringify([
+		"case",
+		caseType,
+		property,
+		casePropertyIn(doc.caseTypes, caseType, property)?.data_type,
+	]);
+}
+
+/** A declaration decides how a property reads even if the value a form
+ * saves there no longer fits. Check that value against its own slot with
+ * the same Project answers as the opening day. A Basic update that saves
+ * the calendar part of a clock still writes a day. */
+function incompatibleWriter(
+	doc: BlueprintDoc,
+	writer: OpeningDayPropertyWriter,
+	tables: LookupTypeIndex,
+	facts: ExpressionFacts,
+) {
+	const { form, entry, operation, property, via, caseType, value } = writer;
+	const read = caseWriteValueField(value);
+	if (
+		read &&
+		!read.link &&
+		doc.fields[read.field]?.kind === "hidden" &&
+		casePropertyIn(doc.caseTypes, caseType, property)?.data_type === "date"
+	) {
+		const outputs = facts.submittedOutputs?.get(read.field);
+		if (
+			outputs &&
+			directHiddenDayWriter(
+				doc,
+				{
+					form,
+					field: read.field,
+					caseType,
+					property,
+					holdsCalendarValues: outputs.every(
+						(output) => output.blank || output.held === "date",
+					),
+				},
+				operation,
+			)
+		)
+			return false;
+	}
+	const slot = slotContext(
+		doc,
+		{
+			entity: "form",
+			uuid: form,
+			slot: "case_operation_write_value",
+			member: { operationUuid: operation, property, ...(via && { via }) },
+		},
+		tables,
+		{ facts, ...(entry !== form && { sharedEntryUuid: entry }) },
+	);
+	return (
+		slot !== undefined &&
+		semanticCheckErrors(checkExpression(value, slot)).some(
+			(error) => error.code === "expected-value",
+		)
+	);
 }
 
 /** Propagate table reads and unknown types once along each dependency.
@@ -194,6 +263,7 @@ function deriveTableInputs(
 	doc: BlueprintDoc,
 	tables: LookupTypeIndex | undefined,
 	withProperties: boolean,
+	before?: LookupTypeIndex,
 ) {
 	const { fields } = doc;
 	const readers = new Map<string, string[]>();
@@ -206,7 +276,7 @@ function deriveTableInputs(
 	};
 	const propertyEdge = (caseType: string, property: string, target: string) => {
 		withProperties = true;
-		edge(openingPropertyKey(caseType, property), target);
+		edge(openingPropertyKey(doc, caseType, property), target);
 	};
 	const inspect = (key: string, value: Expression | undefined) => {
 		if (!isExpression(value)) return;
@@ -239,25 +309,65 @@ function deriveTableInputs(
 			const type = openingAssignmentPropertyType(doc, form.uuid, load);
 			if (type !== undefined) propertyEdge(type, load.property, load.field);
 		}
-	if (withProperties)
-		for (const writer of openingDayPropertyWriters(doc))
-			inspect(
-				openingPropertyKey(writer.caseType, writer.property),
-				writer.value,
-			);
+	const declared = new Map<string, OpeningDayPropertyWriter>();
+	if (withProperties) {
+		for (const writer of openingDayPropertyWriters(doc)) {
+			const target = openingPropertyKey(doc, writer.caseType, writer.property);
+			if (
+				tables &&
+				casePropertyIn(doc.caseTypes, writer.caseType, writer.property)
+					?.data_type !== undefined
+			) {
+				// Only judge writers reached by a table. A peer can supply
+				// the same property without reading any columns at all.
+				const key = JSON.stringify(["writer", declared.size]);
+				declared.set(key, writer);
+				edge(key, target);
+				inspect(key, writer.value);
+			} else inspect(target, writer.value);
+		}
+	}
 	// A Set's iterator sees additions. A cycle cannot add the same key twice.
-	for (const affected of [readsTable, incomplete])
+	const propagate = (affected: Set<string>) => {
 		for (const key of affected)
 			for (const reader of readers.get(key) ?? []) affected.add(reader);
-	return { readsTable, incomplete };
+	};
+	propagate(readsTable);
+	propagate(incomplete);
+	const incompatible = new Set<string>();
+	if (tables && readsTable.size) {
+		const facts = openingDayLookupFacts(doc, tables);
+		const prior = before && openingDayLookupFacts(doc, before);
+		// Compare each source before propagating. A historical problem
+		// elsewhere on the same property must never hide a new one.
+		for (const [source, field] of openingCastFailures(facts, prior)) {
+			if (
+				readsTable.has(field) &&
+				!incomplete.has(field) &&
+				!prior?.invalidStartingCasts.has(source)
+			)
+				incompatible.add(field);
+		}
+		for (const [key, writer] of declared) {
+			if (!readsTable.has(key) || incomplete.has(key)) continue;
+			if (
+				incompatibleWriter(doc, writer, tables, facts) &&
+				!(before && prior && incompatibleWriter(doc, writer, before, prior))
+			)
+				incompatible.add(key);
+		}
+	}
+	propagate(incompatible);
+	return { readsTable, incomplete, incompatible };
 }
 
 const tableInputs = documentAnswerBy(
 	"opening day table inputs",
-	(tables: LookupTypeIndex | undefined, withProperties: boolean) => [
-		tables,
-		withProperties,
-	],
+	(
+		tables: LookupTypeIndex | undefined,
+		withProperties: boolean,
+		before?: LookupTypeIndex,
+	) => [tables, withProperties, before],
 	deriveTableInputs,
 );
 
@@ -265,6 +375,7 @@ function tableReads(
 	doc: BlueprintDoc,
 	value: Expression,
 	tables?: LookupTypeIndex,
+	before?: LookupTypeIndex,
 ) {
 	const sources: string[] = [];
 	const direct = visitOpeningInputs(
@@ -277,21 +388,36 @@ function tableReads(
 	);
 	if (direct.readsProperty)
 		visitOpeningProperties(doc, value, (type, property) =>
-			sources.push(openingPropertyKey(type, property)),
+			sources.push(openingPropertyKey(doc, type, property)),
 		);
-	if (!sources.length) return { ...direct, indirect: false };
+	if (!sources.length)
+		return { ...direct, indirect: false, incompatible: false };
 	const inputs =
-		tables && !isLookupTypeSnapshot(tables)
-			? deriveTableInputs(doc, tables, direct.readsProperty)
-			: tableInputs(doc, tables, direct.readsProperty);
+		(tables && !isLookupTypeSnapshot(tables)) ||
+		(before && !isLookupTypeSnapshot(before))
+			? deriveTableInputs(doc, tables, direct.readsProperty, before)
+			: tableInputs(doc, tables, direct.readsProperty, before);
 	const indirect = sources.some((source) => inputs.readsTable.has(source));
 	return {
 		readsTable: direct.readsTable || indirect,
 		indirect,
+		incompatible: sources.some((source) => inputs.incompatible.has(source)),
 		incomplete:
 			direct.incomplete ||
 			sources.some((source) => inputs.incomplete.has(source)),
 	};
+}
+
+/** A held opening date can keep its own submitted text. It cannot
+ * exempt a separate declared property or a starting answer from its
+ * type. On hand-back, report only sources the change would break. */
+export function openingDayHasInvalidSource(
+	doc: BlueprintDoc,
+	value: Expression,
+	tables: LookupTypeIndex,
+	before?: LookupTypeIndex,
+) {
+	return tableReads(doc, value, tables, before).incompatible;
 }
 
 /** Whether an answer supplying the write reads a table. */
@@ -304,10 +430,7 @@ export function openingDayReadsTable(doc: BlueprintDoc, value: Expression) {
 	return tableReads(doc, value).readsTable;
 }
 
-function lookupFacts(
-	doc: BlueprintDoc,
-	tables: LookupTypeIndex,
-): ExpressionFacts {
+function lookupFacts(doc: BlueprintDoc, tables: LookupTypeIndex) {
 	return { ...expressionFacts(doc), ...openingDayAnswerFacts(doc, tables) };
 }
 
@@ -322,7 +445,7 @@ const savedLookupFacts = documentAnswerBy(
 export function openingDayLookupFacts(
 	doc: BlueprintDoc,
 	tables: LookupTypeIndex,
-): ExpressionFacts {
+) {
 	return isLookupTypeSnapshot(tables)
 		? savedLookupFacts(doc, tables)
 		: lookupFacts(doc, tables);
@@ -371,7 +494,7 @@ export function slotTypeErrors(
 	);
 }
 
-function openingDayField(doc: BlueprintDoc, write: CaseOperationWrite) {
+export function openingDayField(doc: BlueprintDoc, write: CaseOperationWrite) {
 	const read = caseWriteValueField(write.value);
 	return read === undefined || read.link ? undefined : doc.fields[read.field];
 }
@@ -481,6 +604,14 @@ const independentOpeningDays = documentAnswerBy(
 	},
 );
 
+/** Only reduction of a recorded edit can use the old assignment rule.
+ * A reader or a new commit always checks each destination. */
+type ReplayHiddenAssignment = (
+	form: Uuid,
+	operation: Uuid,
+	write: CaseOperationWrite,
+) => boolean;
+
 /**
  * Whether the reading of a Save to Case block holds its write of the
  * recorded opening day only by marking it (`CaseOperationWrite.reservedName`):
@@ -506,6 +637,7 @@ export function openingDayWriteNeedsMark(
 	write: CaseOperationWrite,
 	lookupTables?: LookupTypeIndex,
 	facts?: () => ExpressionFacts,
+	replayHidden?: ReplayHiddenAssignment,
 ): boolean | undefined {
 	if (write.property !== CASE_OPENED_DAY_PROPERTY) return false;
 	const field = openingDayField(doc, write);
@@ -597,11 +729,15 @@ export function openingDayWriteNeedsMark(
 				(output) =>
 					output.blank || (output.type === "datetime" && !output.clockLost),
 			);
+		// Older saves delegated every direct Hidden Value to the field
+		// rule, even though it judged only the first property. Preserve
+		// that implicit clear when a later destination is the opening day.
 		const fieldOwnsAssignment =
 			given !== undefined ||
 			(field?.kind === "hidden" &&
 				(!answers || !!keepsTime) &&
-				!openingDayNeedsSlotCheck(judged, write.property, field.uuid));
+				(!openingDayNeedsSlotCheck(judged, write.property, field.uuid) ||
+					replayHidden?.(formUuid, operation.uuid, write)));
 		return slotTypeErrors(outcome, fieldOwnsAssignment).length;
 	};
 	const unmarked = errors(false);
@@ -624,6 +760,7 @@ export function caseWriteNeedsMark(
 	write: CaseOperationWrite,
 	facts: () => ExpressionFacts,
 	lookupTables?: LookupTypeIndex,
+	replayHidden?: ReplayHiddenAssignment,
 ): boolean | undefined {
 	if (isHeldOnlyCaseWriteName(write.property)) return true;
 	if (write.property !== CASE_OPENED_DAY_PROPERTY) return false;
@@ -634,6 +771,7 @@ export function caseWriteNeedsMark(
 		write,
 		lookupTables,
 		facts,
+		replayHidden,
 	);
 }
 
@@ -644,12 +782,14 @@ export interface CaseWriteMarkFlip {
 	readonly held: boolean | "lookup";
 }
 
+type MarkTables = LookupTypeIndex | "preserveLookupMarks";
+
 /**
  * The writes in `formUuid` whose mark differs from what they need
  * (`caseWriteNeedsMark`): a mark no verdict needs goes, and where
  * `mayMark` says a change's writes may take one (the reading of a Save to
  * Case block, never an editor), a write that needs it gains it. The reader
- * gives the reading's data table types (`lookupTables`), so its verdict is
+ * gives the reading's data table types (`tables`), so its verdict is
  * exact. The reducer reproduces historical implicit clears. The gate
  * finishes Project-dependent writes with the commit's column types.
  */
@@ -657,9 +797,11 @@ export function caseWriteMarkFlips(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	mayMark: (operation: CaseOperation) => boolean,
-	lookupTables?: LookupTypeIndex,
+	tables?: MarkTables,
 	original = doc,
+	replayHidden?: ReplayHiddenAssignment,
 ): readonly CaseWriteMarkFlip[] {
+	const lookupTables = tables === "preserveLookupMarks" ? undefined : tables;
 	let facts: ExpressionFacts | undefined;
 	const documentFacts = () => {
 		facts ??= expressionFacts(doc);
@@ -685,6 +827,10 @@ export function caseWriteMarkFlips(
 				];
 			if (!marked && !isHeldOnlyCaseWriteName(write.property) && !opening)
 				return [];
+			// Copy edits leave the source of a recorded lookup unchanged.
+			// Still settle older true marks, even beside it in this block.
+			if (tables === "preserveLookupMarks" && marked === "lookup" && !marks)
+				return [];
 			const indirect =
 				opening &&
 				(lookupTables !== undefined || marked === "lookup") &&
@@ -699,6 +845,7 @@ export function caseWriteMarkFlips(
 				write,
 				documentFacts,
 				lookupTables,
+				marked === true ? replayHidden : undefined,
 			);
 			const held = needed && indirect && lookupTables ? "lookup" : needed;
 			return held === undefined || held === marked
@@ -720,7 +867,8 @@ export function caseWriteMarkPlan(
 	forms: ReadonlySet<Uuid> | readonly Uuid[],
 	mayMark: (operation: CaseOperation) => boolean,
 	options?: {
-		readonly tables: LookupTypeIndex;
+		readonly tables?: MarkTables;
+		readonly replayHidden?: ReplayHiddenAssignment;
 		readonly visit?: () => void;
 		readonly propose?: (changes: MarkChanges) => BlueprintDoc;
 		/** Keep historical exceptions outside this edit fixed in every trial. */
@@ -743,6 +891,7 @@ export function caseWriteMarkPlan(
 				mayMark,
 				options?.tables,
 				doc,
+				options?.replayHidden,
 			);
 			const include = options?.include;
 			const flips = include

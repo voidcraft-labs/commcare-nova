@@ -6,6 +6,7 @@ import {
 	caseWriteMarkFlips,
 	caseWriteMarkPlan,
 	openingDayDependsOnTable,
+	openingDayHasInvalidSource,
 	openingDayInputs,
 	openingDayReadsTable,
 	openingDayWriteNeedsMark,
@@ -20,10 +21,12 @@ import {
 	tableLookup,
 	term,
 } from "../expression/builders";
+import * as context from "../expression/context";
 import * as inference from "../expression/inference";
 import { lookupTypeSnapshot } from "../expression/lookupTypes";
 import * as walk from "../expression/walk";
 import { lookupColumnIdSchema, lookupTableIdSchema } from "../lookupIds";
+import { proseText } from "../prose";
 
 const table = lookupTableIdSchema.parse("00000000-0000-7000-8000-0000000000c1");
 const column = lookupColumnIdSchema.parse(
@@ -207,6 +210,54 @@ for (const count of [4, 24]) {
 			}
 		} finally {
 			answers.mockRestore();
+		}
+	});
+
+	it(`checks a declared date writer once for ${count} consuming forms`, () => {
+		const { doc, forms } = visits(count + 1);
+		const [source, ...consumers] = forms;
+		const app = editDoc(doc, (draft) => {
+			draft.caseTypes?.[0].properties.push({
+				name: "stamp",
+				data_type: "date",
+				label: proseText("Visit date"),
+			});
+			const own = draft.forms[source.uuid].caseOperations?.[0];
+			if (!own) throw new Error("Missing the source.");
+			own.writes = [
+				{ property: "stamp", value: tableLookup(table, column, matchAll()) },
+			];
+			for (const { chain } of consumers) {
+				const field = draft.fields[chain[0]];
+				if (field.kind !== "hidden") throw new Error("Missing the consumer.");
+				field.calculate = term({
+					kind: "form-case",
+					caseType: "patient",
+					property: "stamp",
+				});
+			}
+		});
+		const slots = vi.spyOn(context, "slotContext");
+		try {
+			for (const type of ["date", "text"] as const) {
+				const tables = snapshot(type);
+				for (const { uuid } of consumers) {
+					const day = app.forms[uuid].caseOperations?.[0].writes?.[0];
+					if (!day) throw new Error("Missing the opening date.");
+					expect(openingDayHasInvalidSource(app, day.value, tables)).toBe(
+						type === "text",
+					);
+				}
+			}
+			expect(
+				slots.mock.calls.filter(
+					([, ref]) =>
+						ref.slot === "case_operation_write_value" &&
+						ref.uuid === source.uuid,
+				),
+			).toHaveLength(2);
+		} finally {
+			slots.mockRestore();
 		}
 	});
 

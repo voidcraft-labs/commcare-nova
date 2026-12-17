@@ -103,7 +103,7 @@ import {
 	type MutationSequenceAdmissionIssue,
 	sequenceAdmissionIndex,
 } from "@/lib/doc/mutationSequenceAdmission";
-import { appliedBatch } from "@/lib/doc/mutations";
+import { appliedBatch, changesOnlyQuestionText } from "@/lib/doc/mutations";
 import {
 	type PendingTargets,
 	TargetAdmission,
@@ -535,7 +535,7 @@ export interface PreparedMutationCandidate {
 	readonly nextDoc: BlueprintDoc;
 	readonly results: MutationResult[];
 	readonly pendingCaseWrites?: PendingCaseWrites;
-	/** The suffix added when the gate finished the Project-dependent writes. */
+	/** The suffix added when the gate corrected an opening-day mark. */
 	readonly caseWritePatches?: AdmittedMutationBatch;
 	readonly openingDayIssue?: OpeningDayIssue;
 	readonly detailTabMoveIssue?: Uuid;
@@ -780,15 +780,7 @@ function* prepareSteps(
 	if (prefix) save?.(prefix);
 	// Copy changes cannot supply an opening date. An implicit mark drop
 	// still needs the Project's verdict, even in a presentation-only batch.
-	const onlyCopy =
-		appScalarsOnly ||
-		mutations.every(
-			(change) =>
-				change.kind === "updateField" &&
-				Object.keys(change.patch).every(
-					(key) => key === "label" || key === "hint" || key === "help",
-				),
-		);
+	const onlyCopy = appScalarsOnly || mutations.every(changesOnlyQuestionText);
 	const pending =
 		onlyCopy && !applied.implicitMarkDrops?.size
 			? undefined

@@ -328,8 +328,20 @@ linked case in another form (`caseWriteMark.ts::deriveTableInputs`).
 For that assignment, `openingDayAnswerFacts` runs inference with the
 Project's column types. A case load runs after the form's starting
 assignments. A starting answer can capture an earlier default, while
-a later calculation sees the loaded property. An explicit date and
-time bind alone cannot make arbitrary case text a valid date.
+a later calculation sees the loaded property. Check the source of each
+temporal starting answer, including a copy. Visible Date and Date and
+Time questions have a fixed type. Check their starting answers and case
+loads after inference settles. Those values can prevent a form from
+opening even if the worker would change the answer before submitting.
+A default that copies an earlier Text answer in the same form opening
+or inserted row receives its starting text. Follow those copies, including
+password and barcode answers, through calculations triggered by that
+starting answer. A later question is still blank. Treat subsequent worker
+input as editable text. It cannot change a default already captured.
+Core wraps a native date in the receiving class before casting. A Date bind still needs a day when
+the source is text. A Date and Time bind can also parse a timestamp.
+A declared property keeps its type on read. Check the contributing
+writers against that declaration before trusting the read.
 Every write on the same settled document shares one answer for that
 immutable snapshot (`lookupReferences.ts::lookupTypeIndex`). An unavailable
 or empty snapshot uses the document's own answers. A caller's mutable

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
+import { addFixtureField, buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { underMeter, type WorkKind, WorkMeter } from "@/lib/commcare/workMeter";
 import {
 	CLOSED_FIELD,
@@ -26,11 +26,13 @@ import {
 	eq,
 	formField,
 	ifExpr,
+	isBlank,
 	literal,
 	matchAll,
 	tableColumn,
 	tableLookup,
 	term,
+	today,
 } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
@@ -278,75 +280,212 @@ it.each([false, true])(
 	},
 );
 
+function openingFromVisits(
+	visits: ReturnType<typeof days>,
+	history: ReturnType<typeof days>,
+	read: "directly" | "through a condition",
+) {
+	// The form reader returns an unfiltered lookup as the first row's column.
+	const first = (table: ReturnType<typeof days>): Expression => ({
+		kind: "project",
+		of: {
+			kind: "table-rows",
+			tableId: table.id,
+			where: [term(literal(1))],
+		},
+		value: tableColumn(table.id, table.columns[0].id),
+	});
+	const stamp = term({
+		kind: "form-case",
+		caseType: "patient",
+		property: "stamp",
+	});
+	return editDoc(heldClosed({ secondForm: true }), (draft) => {
+		draft.caseTypes?.[0].properties.push({
+			name: "stamp",
+			label: proseText("Stamp"),
+		});
+		draft.fields[CLOSED_FIELD] = {
+			uuid: CLOSED_FIELD,
+			id: "visit_day",
+			kind: "hidden",
+			answerType: "untyped",
+			calculate: first(visits),
+		};
+		draft.fields[SECOND_CLOSED_FIELD] = {
+			uuid: SECOND_CLOSED_FIELD,
+			id: "opening_day",
+			kind: "hidden",
+			answerType: "untyped",
+			calculate:
+				read === "directly"
+					? stamp
+					: ifExpr(eq(first(history), literal("x")), stamp, stamp),
+		};
+		const writer = draft.forms[FORM].caseOperations?.find(
+			(op) => op.uuid === HELD,
+		);
+		const reader = draft.forms[SECOND_FORM].caseOperations?.find(
+			(op) => op.uuid === SECOND_HELD,
+		);
+		if (!writer || !reader) throw new Error("Missing the case updates.");
+		writer.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", writer.id],
+		};
+		writer.writes = [
+			{ property: "stamp", value: term(formField(CLOSED_FIELD)) },
+		];
+		reader.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", reader.id],
+		};
+		reader.writes = [
+			{
+				property: "date_opened",
+				value: term(formField(SECOND_CLOSED_FIELD)),
+				reservedName: "lookup",
+			},
+		];
+	});
+}
+
+it("checks the writer behind a declared Date when accepting or changing a lookup in another form", () => {
+	const { visits, history } = reviewDays();
+	const declared = editDoc(
+		openingFromVisits(visits, history, "directly"),
+		(draft) => {
+			const property = draft.caseTypes?.[0].properties.find(
+				({ name }) => name === "stamp",
+			);
+			const opening = draft.forms[SECOND_FORM].caseOperations?.find(
+				(op) => op.uuid === SECOND_HELD,
+			)?.writes?.[0];
+			if (!opening || !property) throw new Error("Missing the visit date.");
+			property.data_type = "date";
+			delete opening.reservedName;
+		},
+	);
+	const changed = editDoc(declared, (draft) => {
+		const writer = draft.fields[CLOSED_FIELD];
+		if (writer.kind !== "hidden") throw new Error("Missing the writer.");
+		writer.calculate = tableLookup(
+			history.id,
+			history.columns[0].id,
+			matchAll(),
+		);
+	});
+	const check = (before: BlueprintDoc, after: BlueprintDoc) =>
+		evaluatePreparedMutationCandidate(
+			prepareMutationCandidate(
+				before,
+				admitMutationBatch(diffDocsToMutations(before, after)),
+			),
+			{
+				kind: "available",
+				projectId: "project",
+				projectRevision: revision,
+				definitions: [visits, history],
+			},
+		);
+	const empty = emptyBlueprintDoc(declared.appId);
+	expect(check(empty, declared)).toMatchObject({ ok: true });
+	for (const before of [empty, declared]) {
+		expect(check(before, changed)).toMatchObject({
+			ok: false,
+			findings: expect.arrayContaining([
+				expect.objectContaining({
+					code: "CASE_OPERATION_EXPRESSION_TYPE",
+					details: expect.objectContaining({
+						property: "date_opened",
+						reason: "opening-day-column",
+					}),
+				}),
+			]),
+		});
+	}
+});
+
+it("refuses a second incompatible declaration even when an earlier writer is already invalid", () => {
+	const { history } = reviewDays();
+	const prior = testUuid("previous-date");
+	const read = (property: string) =>
+		term({ kind: "form-case", caseType: "patient", property });
+	const old = editDoc(
+		openingFromVisits(history, history, "directly"),
+		(draft) => {
+			draft.caseTypes?.[0].properties.push({
+				name: "prior",
+				data_type: "date",
+				label: proseText("Prior visit"),
+			});
+			addFixtureField(draft, FORM, {
+				id: "earlier",
+				uuid: prior,
+				kind: "hidden",
+				answerType: "untyped",
+				calculate: tableLookup(history.id, history.columns[0].id, matchAll()),
+			});
+			const writer = draft.forms[FORM].caseOperations?.find(
+				(op) => op.uuid === HELD,
+			);
+			const opening = draft.forms[SECOND_FORM].caseOperations?.find(
+				(op) => op.uuid === SECOND_HELD,
+			)?.writes?.[0];
+			const answer = draft.fields[SECOND_CLOSED_FIELD];
+			if (!writer?.writes || !opening || answer.kind !== "hidden")
+				throw new Error("Missing the dates.");
+			writer.writes.push({ property: "prior", value: term(formField(prior)) });
+			answer.calculate = ifExpr(
+				isBlank(read("prior")),
+				today(),
+				ifExpr(isBlank(read("stamp")), today(), today()),
+			);
+			delete opening.reservedName;
+		},
+	);
+	const change = (name: string) =>
+		evaluatePreparedMutationCandidate(
+			prepareMutationCandidate(
+				old,
+				admitMutationBatch([
+					{
+						kind: "setCaseProperty",
+						caseType: "patient",
+						property: {
+							name,
+							label: proseText("Visit day"),
+							data_type: "date",
+						},
+					},
+				]),
+			),
+			{
+				kind: "available",
+				projectId: "project",
+				projectRevision: revision,
+				definitions: [history],
+			},
+		);
+	expect(change("stamp")).toMatchObject({
+		ok: false,
+		findings: expect.arrayContaining([
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ reason: "opening-day-column" }),
+			}),
+		]),
+	});
+	expect(change("unrelated")).toMatchObject({ ok: true });
+});
+
 it.each(["directly", "through a condition"] as const)(
 	"checks Date opened when the selected table is read only by another form saving a case property (%s)",
 	(read) => {
 		const { history, visits, data, answered } = reviewDays([
 			days("calendar", "date"),
 		]);
-		// The form reader returns an unfiltered lookup as the first row's column.
-		const first = (table: typeof visits): Expression => ({
-			kind: "project",
-			of: {
-				kind: "table-rows",
-				tableId: table.id,
-				where: [term(literal(1))],
-			},
-			value: tableColumn(table.id, table.columns[0].id),
-		});
-		const stamp = term({
-			kind: "form-case",
-			caseType: "patient",
-			property: "stamp",
-		});
-		const doc = editDoc(heldClosed({ secondForm: true }), (draft) => {
-			draft.caseTypes?.[0].properties.push({
-				name: "stamp",
-				label: proseText("Stamp"),
-			});
-			draft.fields[CLOSED_FIELD] = {
-				uuid: CLOSED_FIELD,
-				id: "visit_day",
-				kind: "hidden",
-				answerType: "untyped",
-				calculate: first(visits),
-			};
-			draft.fields[SECOND_CLOSED_FIELD] = {
-				uuid: SECOND_CLOSED_FIELD,
-				id: "opening_day",
-				kind: "hidden",
-				answerType: "untyped",
-				calculate:
-					read === "directly"
-						? stamp
-						: ifExpr(eq(first(history), literal("x")), stamp, stamp),
-			};
-			const writer = draft.forms[FORM].caseOperations?.find(
-				(op) => op.uuid === HELD,
-			);
-			const reader = draft.forms[SECOND_FORM].caseOperations?.find(
-				(op) => op.uuid === SECOND_HELD,
-			);
-			if (!writer || !reader) throw new Error("Missing the case updates.");
-			writer.placement = {
-				kind: "save-to-case",
-				path: ["nova_operations", writer.id],
-			};
-			writer.writes = [
-				{ property: "stamp", value: term(formField(CLOSED_FIELD)) },
-			];
-			reader.placement = {
-				kind: "save-to-case",
-				path: ["nova_operations", reader.id],
-			};
-			reader.writes = [
-				{
-					property: "date_opened",
-					value: term(formField(SECOND_CLOSED_FIELD)),
-					reservedName: "lookup",
-				},
-			];
-		});
+		const doc = openingFromVisits(visits, history, read);
 		// Both formulas return stamp. Visits supplies Text in HQ and Date
 		// in the Project. History can only choose between identical branches.
 		const expected = editDoc(doc, (draft) => {

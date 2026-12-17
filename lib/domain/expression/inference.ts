@@ -117,7 +117,8 @@ import {
 	recordQueryContext,
 	untypedExpressionFacts,
 } from "./context";
-import { isIsoDateText } from "./datePattern";
+import { isInstantText, isIsoDateText } from "./datePattern";
+import { literalInstantMicros } from "./instantOperand";
 import { EMPTY_LOOKUP_TYPES, isLookupTypeSnapshot } from "./lookupTypes";
 import { nearestOpeningTime, nextOpeningTriggers } from "./openingTriggers";
 import { resolveRelationDestination } from "./relationDestination";
@@ -170,6 +171,12 @@ export interface HiddenWriterOutput {
  * its native truth in the form and submits the digits 1 or 0. */
 interface SubmittedOutput extends HiddenWriterOutput {
 	readonly held: ScalarHeld | undefined;
+	/** A literal or fixed-format instant that a later setvalue can parse.
+	 * It gives ordinary text no permission to write a case date. */
+	readonly castText?: "date" | "datetime";
+	/** Only for hand-back. Keep the earlier representation beside the
+	 * current one, without carrying the chain of questions it came through. */
+	readonly previousCast?: CastInput;
 	/** A submitted truth digit fits a number but cannot declare one. */
 	readonly truthDigit?: true;
 	/** A choice calculation can supply an answer even when this branch
@@ -304,6 +311,10 @@ export interface ExpressionInference {
 	readonly hiddenOpinions: ReadonlyMap<Uuid, HiddenOpinion>;
 	/** Includes calculations used only as branches of other writes. */
 	readonly submittedOutputs: SubmittedOutputs;
+	/** Each failed setvalue and the field it fills. An earlier problem
+	 * on that field cannot excuse a different assignment at hand-back. */
+	readonly invalidStartingCasts?: ReadonlyMap<string, Uuid>;
+	readonly castInputs?: ReadonlyMap<Uuid, HiddenAnalysis>;
 }
 
 /** Why a Hidden Value writer disagrees with the property it writes. */
@@ -354,17 +365,51 @@ export const inferExpressionTypes = documentAnswer(
 type OpeningDayAnswerFacts = Pick<
 	ExpressionFacts,
 	"caseTypes" | "hiddenTypes" | "hiddenHeld" | "submittedOutputs" | "clockLost"
->;
+> & {
+	readonly invalidStartingCasts: ReadonlyMap<string, Uuid>;
+	readonly castInputs?: ReadonlyMap<Uuid, HiddenAnalysis>;
+};
 
 function deriveOpeningDayAnswers(
 	doc: BlueprintDoc,
 	tables: LookupTypeIndex,
 ): OpeningDayAnswerFacts {
-	const { caseTypes, hiddenTypes, hiddenHeld, submittedOutputs, clockLost } =
-		tables === EMPTY_LOOKUP_TYPES
-			? inferExpressionTypes(doc)
-			: new Inference(doc, tables).run();
-	return { caseTypes, hiddenTypes, hiddenHeld, submittedOutputs, clockLost };
+	const {
+		caseTypes,
+		hiddenTypes,
+		hiddenHeld,
+		submittedOutputs,
+		clockLost,
+		invalidStartingCasts = new Map<string, Uuid>(),
+		castInputs,
+	} = tables === EMPTY_LOOKUP_TYPES
+		? inferExpressionTypes(doc)
+		: new Inference(doc, tables).run();
+	return {
+		caseTypes,
+		hiddenTypes,
+		hiddenHeld,
+		submittedOutputs,
+		clockLost,
+		invalidStartingCasts,
+		castInputs,
+	};
+}
+
+/** An older bad start can be left alone during hand-back. When both
+ * snapshots have a failed cast, carry changed and unchanged inputs
+ * separately through copies. This costs one extra pass only in that case.
+ * In particular, two branches that now give Text can have given different
+ * answers before the transfer. */
+export function openingCastFailures(
+	after: OpeningDayAnswerFacts,
+	before?: OpeningDayAnswerFacts,
+): ReadonlyMap<string, Uuid> {
+	if (!after.castInputs || !before?.castInputs)
+		return after.invalidStartingCasts;
+	const failures = new Map<string, Uuid>();
+	submittedOutputs(after.castInputs, failures, before.castInputs);
+	return failures;
 }
 
 const openingDayAnswers = documentAnswerBy(
@@ -786,15 +831,52 @@ function concreteType(
 		: data;
 }
 
+function castTextOf(value: Expression): SubmittedOutput["castText"] {
+	if (isInstantText(value)) return "datetime";
+	if (value.kind !== "term" || value.term.kind !== "literal") return;
+	const text = value.term.value;
+	// DateUtils checks days in the month. Its setvalue parser also
+	// requires a capital T between date and time and a capital Z for UTC.
+	if (typeof text !== "string" || literalInstantMicros(text) === undefined)
+		return;
+	if (text.length === 10) return "date";
+	if (text[10] === "T" && !text.endsWith("z")) return "datetime";
+}
+
+type CastInput = Pick<
+	SubmittedOutput,
+	"type" | "held" | "isoDateText" | "castText"
+>;
+
+/** SetValueAction casts wrapData's uncast value. A native Date is wrapped
+ * as the receiving class first. DateData accepts only a day string, while
+ * DateTimeData also parses a day without a clock. A wall time is neither. */
+function unprovenDateCast(
+	cast: "date" | "datetime" | undefined,
+	source: CastInput,
+) {
+	if (!cast || source.held === "date" || source.type === "date") return false;
+	if (
+		source.type === "text" &&
+		(source.isoDateText || source.castText === "date")
+	)
+		return false;
+	return (
+		cast === "date" ||
+		(source.type !== "datetime" &&
+			!(source.type === "text" && source.castText === "datetime"))
+	);
+}
+
 /** The value reaching a case writer after a hidden assignment. Starting
  * answers cast into their declared type. Calculations keep the expression's
  * own class, except for the numeric and boolean coercions in wrapData. */
 function hiddenAssignmentType(
-	site: HiddenWriterSite,
+	site: AnswerSite,
 	node: NodeType | undefined,
 	forStorage: boolean,
 ): CasePropertyDataType | undefined {
-	const bind = site.field.answerType;
+	const bind = answerBind(site);
 	const value = concreteType(node);
 	if (bind === undefined) return value;
 	if (bind === "boolean") return undefined;
@@ -867,14 +949,32 @@ type HiddenDestination = Pick<
 	FieldWriter,
 	"caseType" | "property" | "textBesideNumber"
 >;
-interface HiddenWriterSite {
-	readonly field: HiddenField;
+interface AnswerSite {
+	readonly field:
+		| HiddenField
+		| Extract<
+				Field,
+				{ kind: "date" | "datetime" | "text" | "secret" | "barcode" }
+		  >;
 	readonly form: Uuid | undefined;
 	readonly source: HiddenValueSource | undefined;
 	readonly expression: Expression | undefined;
 	/** The first case write whose whole value reads it (`writerOfValue`). */
 	readonly write: HiddenDestination | undefined;
 }
+interface HiddenWriterSite extends AnswerSite {
+	readonly field: HiddenField;
+}
+
+function answerBind({ field }: AnswerSite): HiddenField["answerType"] {
+	if (field.kind === "hidden") return field.answerType;
+	// These visible answers are consulted only before worker input.
+	// StringData and UncastData both pass the received spelling through.
+	return field.kind === "date" || field.kind === "datetime"
+		? field.kind
+		: "untyped";
+}
+
 interface OperationWrite {
 	readonly form: Uuid;
 	readonly operation: Uuid;
@@ -1032,20 +1132,27 @@ function deriveOpeningPositions(slice: FormSlice) {
 	return positions;
 }
 
-/** One Hidden Value typed over one set of provisional facts. */
+/** The answers and temporary values seen during form opening. */
 interface HiddenAnalysis {
+	/** A worker can replace this question's starting answer. */
+	readonly visible?: true;
 	readonly bind?: HiddenField["answerType"];
 	readonly source?: HiddenValueSource;
 	/** A starting answer seen by a later setvalue or retained on insert. */
 	readonly opening?: HiddenAnalysis;
 	readonly position?: OpeningPosition;
 	readonly startingHeld?: ScalarHeld;
+	/** Only the Project pass verifies the source of a temporal setvalue. */
+	readonly startingCast?: "date" | "datetime";
+	readonly invalidDefaults?: readonly CheckPath[];
+	readonly invalidLoads?: readonly Uuid[];
 	readonly expressionType: CasePropertyDataType | undefined;
 	readonly whole: NodeType | undefined;
 	readonly outputs: readonly (HiddenWriterOutput & {
 		readonly node: NodeType | undefined;
 		readonly copy?: Uuid;
 		readonly held: ScalarHeld | undefined;
+		readonly castText?: SubmittedOutput["castText"];
 		readonly truthDigit?: true;
 	})[];
 	readonly opinion: CasePropertyDataType | undefined;
@@ -1059,6 +1166,8 @@ interface HiddenAnalysis {
  * Keep each local path so a field finding names the branch the author sees. */
 function submittedOutputs(
 	analyses: ReadonlyMap<Uuid, HiddenAnalysis>,
+	invalidStartingCasts?: Map<string, Uuid>,
+	before?: ReadonlyMap<Uuid, HiddenAnalysis>,
 ): SubmittedOutputs {
 	// A start and a calculation of the same field are distinct nodes.
 	// A start that survives row initialization can also reach a case write.
@@ -1069,6 +1178,13 @@ function submittedOutputs(
 		if (!opening) continue;
 		nodes.set(opening, opening);
 		openingFields.set(opening, field);
+	}
+	// Core casts each setvalue when it runs. An intervening calculation
+	// or case load may replace the answer but cannot undo a failed cast.
+	function failedCast(field: Source, ...event: readonly unknown[]) {
+		const uuid = typeof field === "string" ? field : openingFields.get(field);
+		if (uuid !== undefined)
+			invalidStartingCasts?.set(JSON.stringify([uuid, ...event]), uuid);
 	}
 	const results = new Map<Uuid, SubmittedOutput[]>();
 	const copies = new Map<
@@ -1152,7 +1268,11 @@ function submittedOutputs(
 		event?: Assignment,
 	) => {
 		const uuid = typeof field === "string" ? field : openingFields.get(field);
-		if (uuid !== undefined && !event?.temporary) {
+		if (
+			uuid !== undefined &&
+			!event?.temporary &&
+			!analyses.get(uuid)?.visible
+		) {
 			const values = results.get(uuid) ?? [];
 			values.push(result);
 			results.set(uuid, values);
@@ -1175,6 +1295,8 @@ function submittedOutputs(
 			result.type,
 			result.blank,
 			result.isoDateText,
+			result.castText,
+			result.previousCast,
 			result.clockLost,
 			result.held,
 			result.truthDigit,
@@ -1240,6 +1362,12 @@ function submittedOutputs(
 		record(field, result, event);
 	};
 	for (const [field, analysis] of nodes) {
+		if (invalidStartingCasts) {
+			for (const load of analysis.invalidLoads ?? [])
+				failedCast(field, "load", load);
+			for (const path of analysis.invalidDefaults ?? [])
+				failedCast(field, "start", path);
+		}
 		for (const { copy, path, clockLost, type } of analysis.outputs) {
 			if (copy === undefined) {
 				// Only an independently typed choice can supply a list
@@ -1271,15 +1399,40 @@ function submittedOutputs(
 		}
 	}
 	for (const [field, analysis] of nodes) {
+		const prior =
+			before &&
+			(typeof field === "string"
+				? before.get(field)
+				: before.get(openingFields.get(field) as Uuid)?.opening);
+		let index = -1;
 		for (const { node: _node, copy, ...output } of analysis.outputs) {
+			index++;
 			if (copy !== undefined) continue;
+			const previous = prior?.outputs[index];
+			// Compare the same branch on the unchanged document. Separate
+			// only results whose earlier class a copy could distinguish.
+			const previousCast: CastInput | undefined =
+				previous &&
+				(previous.type !== output.type ||
+					previous.held !== output.held ||
+					previous.isoDateText !== output.isoDateText ||
+					previous.castText !== output.castText)
+					? {
+							type: previous.type,
+							held: previous.held,
+							isoDateText: previous.isoDateText,
+							castText: previous.castText,
+						}
+					: undefined;
 			// Recalculate.wrapData keeps BooleanData even on a string bind.
 			// XFormAnswerDataSerializer submits it as one integer digit.
 			add(
 				field,
 				!output.blank && output.held === "boolean"
 					? { ...output, type: "int", isoDateText: false, truthDigit: true }
-					: output,
+					: previousCast
+						? { ...output, previousCast }
+						: output,
 			);
 		}
 	}
@@ -1335,9 +1488,29 @@ function submittedOutputs(
 					bind === undefined ||
 					bind === "untyped" ||
 					(!starting && bind === "text");
+				// A copied field's read type can be borrowed from its own
+				// destination. Test each actual result at the receiving bind.
+				const unproven =
+					target?.startingCast &&
+					!result.blank &&
+					unprovenDateCast(target.startingCast, result);
+				// A copied value's representative source branch can change
+				// as equal outputs join. Only the receiving branch identifies
+				// this assignment. Track a changed input independently.
+				if (unproven && invalidStartingCasts)
+					failedCast(
+						field,
+						result.previousCast &&
+							!unprovenDateCast(target.startingCast, result.previousCast)
+							? "changed-start"
+							: "start",
+						path,
+						typeof source === "string" ? source : openingFields.get(source),
+						typeof source === "string" ? nodes.get(source)?.source : "opening",
+					);
 				// Recalculate.wrapData returns null for an empty read before
 				// SetValueAction can cast it through any declared bind.
-				const type = result.blank
+				const assignedType = result.blank
 					? undefined
 					: bind === "boolean"
 						? "int"
@@ -1346,11 +1519,37 @@ function submittedOutputs(
 								? result.type
 								: assigned
 							: calculatedAssignmentType(bind, result.type, result.held, true);
+				const type = unproven ? "text" : assignedType;
+				// A calculation wraps the input's class even on a typed
+				// question. A starting answer casts through the bind.
+				const previous = result.previousCast;
+				const previousCast =
+					!previous || bind === "boolean" || (starting && !transparent)
+						? undefined
+						: starting
+							? { ...previous, held: target.startingHeld }
+							: {
+									...previous,
+									type: calculatedAssignmentType(
+										bind,
+										previous.type,
+										previous.held,
+										true,
+									),
+									held: calculatedHeld(bind, previous.held),
+								};
 				add(
 					field,
 					{
 						...result,
 						path,
+						...(previous && { previousCast }),
+						// Any further copy reads the new answer, not the
+						// literal spelling that supplied this cast.
+						...(target?.startingCast &&
+							result.castText && {
+								castText: undefined,
+							}),
 						// Both BooleanData and its uncast digit in StringData
 						// survive a numeric calculation bind. A choice cast changes it.
 						truthDigit:
@@ -1371,9 +1570,11 @@ function submittedOutputs(
 								: undefined,
 						// SetValueAction casts through the receiving bind, including
 						// an automatic date and time selected by a case write.
-						held: starting
-							? target.startingHeld
-							: calculatedHeld(bind, result.held),
+						held: unproven
+							? "string"
+							: starting
+								? target.startingHeld
+								: calculatedHeld(bind, result.held),
 						type,
 						clockLost: result.clockLost || clockLost,
 					},
@@ -1386,7 +1587,11 @@ function submittedOutputs(
 	// A chain ending in a copy cycle with no result supplies no evidence.
 	// Keep that branch present even when another branch supplies a day.
 	for (const source of copies.keys()) {
-		if (typeof source === "string" ? results.has(source) : seen.has(source))
+		if (
+			typeof source === "string" && !analyses.get(source)?.visible
+				? results.has(source)
+				: seen.has(source)
+		)
 			continue;
 		add(source, {
 			path: [],
@@ -1693,7 +1898,11 @@ class Inference {
 	 * once, in supply order, so the last one supplies the settled answer. */
 	private readonly openingAssignments = new Map<
 		Uuid,
-		{ readonly caseType: string | undefined; readonly property: string }
+		{
+			readonly uuid: Uuid;
+			readonly caseType: string | undefined;
+			readonly property: string;
+		}[]
 	>();
 	/** Every written property, by key, with its case type and name. */
 	private readonly written = new Map<
@@ -1708,6 +1917,8 @@ class Inference {
 	/** The Hidden Values whose value may read the case catalog: every one
 	 * except those built only from answers, literals and pure operations. */
 	private readonly readsCatalog: ReadonlySet<Uuid>;
+	/** Visible Text read by a default or a calculation in the same scope. */
+	private readonly textStarts = new Map<Uuid, AnswerSite>();
 	private readonly startingOrder = new Map<
 		Uuid,
 		ReadonlyMap<Uuid, OpeningPosition>
@@ -1813,10 +2024,13 @@ class Inference {
 					form.uuid as Uuid,
 					assignment,
 				);
-				this.openingAssignments.set(assignment.field, {
+				const loads = this.openingAssignments.get(assignment.field) ?? [];
+				loads.push({
+					uuid: assignment.uuid,
 					caseType,
 					property: assignment.property,
 				});
+				this.openingAssignments.set(assignment.field, loads);
 				if (field === undefined || caseType === undefined) continue;
 				const key = propertyKey(caseType, assignment.property);
 				const readers = this.preloadReaders.get(key) ?? new Set<Field>();
@@ -1998,10 +2212,19 @@ class Inference {
 			this.passAnalyses.set(uuid, { key, catalogKey, analysis });
 			analyses.set(uuid, analysis);
 		}
-		const submitted =
-			this.hiddenWrites.size || this.operationsReadHidden
-				? submittedOutputs(analyses)
-				: new Map<Uuid, readonly SubmittedOutput[]>();
+		const needsSubmitted = this.hiddenWrites.size || this.operationsReadHidden;
+		if (needsSubmitted && this.textStarts.size) {
+			facts ??= this.facts(
+				this.concreteCatalogOf(state.properties),
+				state.hidden,
+				new Map(),
+				new Set(),
+			);
+			this.addTextStarts(analyses, facts);
+		}
+		const submitted = needsSubmitted
+			? submittedOutputs(analyses)
+			: new Map<Uuid, readonly SubmittedOutput[]>();
 		const properties = this.resolveProperties(
 			submitted,
 			state.operations,
@@ -2101,7 +2324,40 @@ class Inference {
 		for (const [uuid, type] of state.hidden)
 			if (type !== undefined) hiddenTypes.set(uuid, type);
 		const hiddenOpinions = new Map<Uuid, HiddenOpinion>();
-		const submitted = submittedOutputs(analyses);
+		const invalidStartingCasts = this.tables
+			? new Map<string, Uuid>()
+			: undefined;
+		// A visible date keeps its question type regardless of the starting
+		// value. Judge its ready actions once after types have settled. It
+		// can receive copies, but its default never represents what the
+		// worker submits and never contributes to a property agreement.
+		if (this.tables) {
+			let facts: ExpressionFacts | undefined;
+			for (const field of Object.values(this.doc.fields)) {
+				if (field.kind !== "date" && field.kind !== "datetime") continue;
+				const value = field.default_value;
+				if (!isExpression(value) && !this.openingAssignments.has(field.uuid))
+					continue;
+				facts ??= this.facts(concrete, state.hidden, held, clockLost);
+				const analysis = this.analyse(
+					{
+						field,
+						form: formOfField(this.doc, field.uuid),
+						source: isExpression(value) ? "default_value" : undefined,
+						expression: isExpression(value) ? value : undefined,
+						write: undefined,
+					},
+					facts,
+				);
+				analyses.set(field.uuid, { ...analysis, visible: true });
+			}
+			if (this.textStarts.size)
+				this.addTextStarts(
+					analyses,
+					facts ?? this.facts(concrete, state.hidden, held, clockLost),
+				);
+		}
+		const submitted = submittedOutputs(analyses, invalidStartingCasts);
 		for (const site of this.hiddenSites) {
 			if (site.write === undefined) continue;
 			const analysis = analyses.get(site.field.uuid);
@@ -2146,6 +2402,8 @@ class Inference {
 			propertyTypes: this.propertyTypes(state.properties),
 			hiddenOpinions,
 			submittedOutputs: submitted,
+			...(invalidStartingCasts && { invalidStartingCasts }),
+			...(invalidStartingCasts?.size && { castInputs: analyses }),
 		};
 	}
 
@@ -2307,27 +2565,56 @@ class Inference {
 		return blank;
 	}
 
-	private analyse(
-		site: HiddenWriterSite,
+	/** A Text default can itself copy an earlier one. Map iteration
+	 * includes those newly discovered sources, once per question. Case
+	 * loads arrive after these defaults and cannot replace a capture. */
+	private addTextStarts(
+		analyses: Map<Uuid, HiddenAnalysis>,
 		facts: ExpressionFacts,
-	): HiddenAnalysis {
+	) {
+		for (const [uuid, site] of this.textStarts) {
+			const position = site.form && this.openingPosition(site.form, uuid);
+			if (!position) continue;
+			const node: NodeType = { data: "text", held: "string" };
+			// A change to the starting text triggers calculations immediately.
+			// The editable answer is their later input, after every default.
+			analyses.set(uuid, {
+				visible: true,
+				source: "default_value",
+				position: { scope: position.scope, at: Number.MAX_SAFE_INTEGER },
+				...(site.expression && {
+					opening: this.analyseExpression(site, facts),
+				}),
+				expressionType: "text",
+				whole: node,
+				outputs: [
+					{
+						node,
+						path: [],
+						type: "text",
+						held: "string",
+						blank: false,
+						isoDateText: false,
+						clockLost: false,
+					},
+				],
+				opinion: "text",
+				outputsDisagree: false,
+			});
+		}
+	}
+
+	private analyse(site: AnswerSite, facts: ExpressionFacts): HiddenAnalysis {
 		const primary = this.analyseExpression(site, facts);
 		// A Project column can supply a late case preload. The reviewed
 		// document still has its original, table-free assignment semantics.
-		// A calculation runs again after the ready actions.
-		if (!this.tables || site.field.calculate !== undefined) return primary;
-		const load = this.openingAssignments.get(site.field.uuid);
-		if (!load) return primary;
-		const data =
-			load.caseType === undefined
-				? undefined
-				: casePropertyIn(facts.caseTypes, load.caseType, load.property)
-						?.data_type;
+		if (!this.tables) return primary;
+		const loads = this.openingAssignments.get(site.field.uuid);
+		if (!loads) return primary;
 		// HQ adds a setvalue reading the case node as text. As with a
 		// default, Core casts through the receiving bind. An untyped
 		// answer retains the property's type, including a calendar day.
-		const node: NodeType | undefined = data && { data, held: "string" };
-		const start: HiddenWriterSite = { ...site, source: "default_value" };
+		const start: AnswerSite = { ...site, source: "default_value" };
 		const cast = heldOf(
 			start,
 			undefined,
@@ -2340,12 +2627,38 @@ class Inference {
 		// DateTimeData accepts a date without a clock. Neither it nor
 		// DateData proves that arbitrary case text is a valid date. Keep
 		// checking the source in that case, even for an explicit bind.
-		const unproven = cast === "date" && data !== "date" && data !== "datetime";
+		let data: CasePropertyDataType | undefined;
+		let unproven = false;
+		let invalidLoads: Uuid[] | undefined;
+		for (const load of loads) {
+			data =
+				load.caseType === undefined
+					? undefined
+					: casePropertyIn(facts.caseTypes, load.caseType, load.property)
+							?.data_type;
+			unproven =
+				cast === "date" &&
+				unprovenDateCast(answerBind(site) === "date" ? "date" : "datetime", {
+					type: data,
+					held: "string",
+					isoDateText: false,
+				});
+			if (unproven) {
+				invalidLoads ??= [];
+				invalidLoads.push(load.uuid);
+			}
+		}
+		// All loads must run, even if the last load or a later calculation
+		// is the only value a case update will see.
+		if (site.field.kind === "hidden" && site.field.calculate !== undefined)
+			return invalidLoads ? { ...primary, invalidLoads } : primary;
+		const node: NodeType | undefined = data && { data, held: "string" };
 		const held = unproven ? "string" : cast;
-		const type = unproven ? data : hiddenAssignmentType(start, node, true);
+		const type = unproven ? "text" : hiddenAssignmentType(start, node, true);
 		return {
 			source: "default_value",
-			bind: site.field.answerType,
+			bind: answerBind(site),
+			invalidLoads,
 			startingHeld: held,
 			// No form default can capture this result. It can still capture
 			// the field's earlier default before the record is loaded.
@@ -2354,7 +2667,7 @@ class Inference {
 				: undefined,
 			...(site.source === "default_value" && { opening: primary }),
 			expressionType: unproven
-				? data
+				? "text"
 				: hiddenAssignmentType(start, node, false),
 			whole: node,
 			outputs: [
@@ -2374,7 +2687,7 @@ class Inference {
 	}
 
 	private analyseExpression(
-		site: HiddenWriterSite,
+		site: AnswerSite,
 		facts: ExpressionFacts,
 	): HiddenAnalysis {
 		const unknown: HiddenAnalysis = {
@@ -2397,8 +2710,7 @@ class Inference {
 		// declaration from the freshly answered branches.
 		const write = site.write;
 		const transparent =
-			site.field.answerType === undefined ||
-			site.field.answerType === "untyped";
+			answerBind(site) === undefined || answerBind(site) === "untyped";
 		const destinationType =
 			write && this.declared(write.caseType, write.property)?.data_type;
 		const numericDestination =
@@ -2406,7 +2718,7 @@ class Inference {
 				? numericCopyDestination(expression, ctx, destinationType)
 				: undefined;
 		const calculatedClock =
-			site.source === "calculate" && site.field.answerType === "datetime";
+			site.source === "calculate" && answerBind(site) === "datetime";
 		const startingHeld =
 			site.source === "default_value"
 				? heldOf(
@@ -2419,7 +2731,14 @@ class Inference {
 						) === "datetime",
 					)
 				: undefined;
+		const startingCast =
+			this.tables && startingHeld === "date"
+				? answerBind(site) === "date"
+					? "date"
+					: "datetime"
+				: undefined;
 		const outputs: HiddenAnalysis["outputs"][number][] = [];
+		let invalidDefaults: CheckPath[] | undefined;
 		const position =
 			site.form === undefined
 				? undefined
@@ -2437,6 +2756,17 @@ class Inference {
 				formOfField(this.doc, field.uuid) === site.form
 					? field
 					: undefined;
+			// Worker input follows all the ready actions. Within the same
+			// form or inserted row a visible answer is still blank unless
+			// its own default has already run. A parent row may be filled.
+			const visible =
+				this.tables &&
+				site.form &&
+				field &&
+				field.kind !== "hidden" &&
+				caseDataTypeForFieldKind(field.kind) !== undefined
+					? this.openingPosition(site.form, field.uuid)
+					: undefined;
 			// A starting answer can also read the generated count directly.
 			const count =
 				site.source === "default_value" && output.kind === "term"
@@ -2448,6 +2778,13 @@ class Inference {
 				(calculatedClock
 					? this.blankClockOutput(output)
 					: isBlankLiteral(output)) ||
+				(site.source === "default_value" &&
+					position !== undefined &&
+					visible?.scope === position.scope &&
+					field !== undefined &&
+					(position.at <= visible.at ||
+						!("default_value" in field) ||
+						!isExpression(field.default_value))) ||
 				(position !== undefined &&
 					carrier?.scope === position.scope &&
 					!carrier.unresolvedTrigger &&
@@ -2458,7 +2795,7 @@ class Inference {
 			const copiedNumber =
 				numericDestination &&
 				copiedNumericOutput(output, ctx, numericDestination);
-			const copy =
+			let copy =
 				source !== undefined &&
 				(isExpression(source.calculate) ||
 					isExpression(source.default_value) ||
@@ -2467,30 +2804,70 @@ class Inference {
 				!copiedNumber
 					? source.uuid
 					: undefined;
+			if (
+				!blank &&
+				!copiedNumber &&
+				position &&
+				visible?.scope === position.scope &&
+				(field?.kind === "text" ||
+					field?.kind === "secret" ||
+					field?.kind === "barcode")
+			) {
+				copy = field.uuid;
+				this.textStarts.set(copy, {
+					field,
+					form: site.form,
+					source: "default_value",
+					expression: isExpression(field.default_value)
+						? field.default_value
+						: undefined,
+					write: undefined,
+				});
+			}
 			// BooleanData.uncast() supplies SetValueAction one digit even
 			// when the starting answer will hold that digit as a string.
 			const startingDigit =
 				site.source === "default_value" &&
 				transparent &&
 				scalarHeldOf(node) === "boolean";
+			const isoDateText = isIsoDateText(output);
+			const castText = this.tables && castTextOf(output);
+			const unproven =
+				!blank &&
+				!copy &&
+				startingCast &&
+				unprovenDateCast(startingCast, {
+					type: concreteType(node),
+					held: scalarHeldOf(node),
+					isoDateText,
+					castText,
+				});
+			if (unproven) {
+				invalidDefaults ??= [];
+				invalidDefaults.push(path);
+			}
+			const assigned = blank
+				? undefined
+				: copiedNumber
+					? numericDestination
+					: startingDigit
+						? "int"
+						: hiddenAssignmentType(site, node, true);
 			outputs.push({
 				path,
 				node,
 				...(startingDigit && { truthDigit: true as const }),
 				held:
 					site.source === "calculate"
-						? calculatedHeld(site.field.answerType, scalarHeldOf(node))
-						: startingHeld,
+						? calculatedHeld(answerBind(site), scalarHeldOf(node))
+						: unproven
+							? "string"
+							: startingHeld,
 				...(copy !== undefined && { copy }),
 				blank,
-				isoDateText: isIsoDateText(output),
-				type: blank
-					? undefined
-					: copiedNumber
-						? numericDestination
-						: startingDigit
-							? "int"
-							: hiddenAssignmentType(site, node, true),
+				isoDateText,
+				...(castText && !startingCast && { castText }),
+				type: unproven ? "text" : assigned,
 				clockLost: node?.clockLost === true,
 			});
 		};
@@ -2506,7 +2883,9 @@ class Inference {
 		// Even an always-blank calculation can be read after a setvalue.
 		// SetValueAction casts through DateTimeData on an explicit clock.
 		const openingClock: NodeType | undefined =
-			calculatedClock && this.hasOpeningAnswer(site.field)
+			calculatedClock &&
+			site.field.kind === "hidden" &&
+			this.hasOpeningAnswer(site.field)
 				? { data: "datetime", held: "date" }
 				: undefined;
 		const whole =
@@ -2524,9 +2903,11 @@ class Inference {
 			opinion === "datetime" &&
 			outputs.every(({ blank, type }) => blank || type === "datetime");
 		return {
-			bind: site.field.answerType,
+			bind: answerBind(site),
 			source: site.source,
 			startingHeld,
+			startingCast,
+			invalidDefaults,
 			position,
 			...(site.source === "calculate" &&
 				isExpression(site.field.default_value) && {
@@ -2542,7 +2923,9 @@ class Inference {
 				}),
 			expressionType: clockType
 				? "datetime"
-				: hiddenAssignmentType(site, whole, false),
+				: invalidDefaults
+					? opinion
+					: hiddenAssignmentType(site, whole, false),
 			whole,
 			outputs,
 			opinion,
@@ -3221,7 +3604,7 @@ function concreteCatalog(caseTypes: readonly CaseType[]): readonly CaseType[] {
 }
 
 function heldOf(
-	site: HiddenWriterSite,
+	site: AnswerSite,
 	analysis: HiddenAnalysis | undefined,
 	dateTimeBind: boolean,
 	preloaded = false,
@@ -3231,12 +3614,12 @@ function heldOf(
 	if (site.source === undefined && analysis?.startingHeld !== undefined)
 		return analysis.startingHeld;
 	if (site.source === undefined)
-		return preloaded && (dateTimeBind || site.field.answerType === "date")
+		return preloaded && (dateTimeBind || answerBind(site) === "date")
 			? "date"
 			: "string";
-	if (site.field.answerType === "boolean") return "boolean";
+	if (answerBind(site) === "boolean") return "boolean";
 	if (site.source === "default_value") {
-		switch (site.field.answerType) {
+		switch (answerBind(site)) {
 			case "int":
 			case "long":
 			case "decimal":
@@ -3249,8 +3632,7 @@ function heldOf(
 		}
 	}
 	return (
-		calculatedHeld(site.field.answerType, scalarHeldOf(analysis?.whole)) ??
-		"string"
+		calculatedHeld(answerBind(site), scalarHeldOf(analysis?.whole)) ?? "string"
 	);
 }
 

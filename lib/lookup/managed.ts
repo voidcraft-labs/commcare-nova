@@ -14,6 +14,7 @@ import {
 } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
 import {
+	openingDayHasInvalidSource,
 	openingDayReadsTable,
 	openingDayWriteNeedsMark,
 } from "@/lib/domain/caseWriteMark";
@@ -863,7 +864,6 @@ function* tableOpeningDays(doc: BlueprintDoc) {
 			for (const write of operation.writes ?? []) {
 				if (
 					write.property === CASE_OPENED_DAY_PROPERTY &&
-					!write.reservedName &&
 					openingDayReadsTable(doc, write.value)
 				)
 					yield { form, operation, write };
@@ -927,9 +927,11 @@ async function checkOpeningDaysOnAdoption(
 		);
 		for (const { form, operation, write } of days) {
 			if (
-				openingDayWriteNeedsMark(doc, form.uuid, operation, write, after) &&
-				openingDayWriteNeedsMark(doc, form.uuid, operation, write, before) ===
-					false
+				openingDayHasInvalidSource(doc, write.value, after, before) ||
+				(!write.reservedName &&
+					openingDayWriteNeedsMark(doc, form.uuid, operation, write, after) &&
+					openingDayWriteNeedsMark(doc, form.uuid, operation, write, before) ===
+						false)
 			)
 				throw new LookupOpeningDayError({
 					appId,

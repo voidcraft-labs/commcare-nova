@@ -599,6 +599,48 @@ def test_starting_answer_captures_the_relay_at_its_own_assignment(core_runner, a
         assert open_form("int") == ["7", "7", expected]
 
 
+@pytest.mark.parametrize("bind", ["date", "dateTime"])
+@pytest.mark.parametrize("via", ["direct", "text", "calculation"])
+def test_opening_answer_casts_the_lookup_text_before_the_worker_can_answer(core_runner, bind, via):
+    """SetValueAction sees the same spelling after an earlier Text answer."""
+    source = "instance('visits')/visits/visit[1]/day"
+    earlier = ""
+    if via != "direct":
+        earlier = f'<setvalue event="xforms-ready" ref="/data/note" value="{source}"/>'
+        source = "/data/relay" if via == "calculation" else "/data/note"
+
+    def opened(value):
+        form = (
+            '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml"'
+            ' xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
+            "<h:head><h:title>Visit</h:title><model>"
+            '<instance><data xmlns="http://example.org/visit"><note/><relay/><opened/></data></instance>'
+            f'<instance id="visits"><visits><visit><day>{value}</day></visit></visits></instance>'
+            '<bind nodeset="/data/note" type="xsd:string"/>'
+            '<bind nodeset="/data/relay" calculate="/data/note"/>'
+            f'<bind nodeset="/data/opened" type="xsd:{bind}"/>'
+            f'{earlier}<setvalue event="xforms-ready" ref="/data/opened" value="{source}"/>'
+            "</model></h:head><h:body/></h:html>"
+        ).encode()
+        result = core_runner.evaluate(
+            restoreBase64=restore64(),
+            formBase64=base64.b64encode(form).decode(),
+            expressions=["format-date(coalesce(/data/opened, ''), '%Y-%m-%d %H:%M')"],
+        )
+        return result["values"][0]["value"]
+
+    assert opened("2024-02-29") == "2024-02-29 00:00"
+    clock = "2024-02-29T12:30:00Z"
+    if bind == "dateTime":
+        assert opened(clock) == "2024-02-29 12:30"
+    invalid_clock = clock if bind == "date" else "2024-02-29T12:30.5"
+    for invalid in ["later", "2026-02-30", invalid_clock]:
+        with pytest.raises(CoreRunnerError) as raised:
+            opened(invalid)
+        message = raised.value.detail["message"]
+        assert "opened" in message and f"Invalid cast of data [{invalid}]" in message
+
+
 @pytest.mark.parametrize("stamp, clock", [
     ("2024-03-01T00:10:15+05:30", "2024-03-01 18:40"),
     ("2024-02-29T18:40:15Z", "2024-02-29 18:40"),

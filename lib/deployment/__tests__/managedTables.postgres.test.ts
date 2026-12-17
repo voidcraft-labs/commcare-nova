@@ -39,6 +39,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc, Expression } from "@/lib/domain";
+import { openingDayLookupFacts } from "@/lib/domain/caseWriteMark";
 import {
 	dateCoerce,
 	eq,
@@ -49,6 +50,9 @@ import {
 	tableLookup,
 	term,
 } from "@/lib/domain/expression/builders";
+import { slotContext } from "@/lib/domain/expression/context";
+import { lookupTypeSnapshot } from "@/lib/domain/expression/lookupTypes";
+import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { proseText } from "@/lib/domain/prose";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
@@ -1063,23 +1067,41 @@ describe("transferring a table that supplies the opening day", () => {
 	 * opening day moves neither the reviewed app IDs nor the table revisions. */
 	async function openingDayReader(
 		copy: ManagedCopy,
-		source: "direct" | "hidden",
+		source:
+			| "direct"
+			| "hidden"
+			| { kind: "hidden"; answerType: "date" | "datetime" }
+			| { kind: "date" | "datetime" },
 	) {
 		const { tableId } = copy;
 		const { day, columnId } = await addOpeningDayColumn(tableId);
 		const text = tableLookup(tableId, copy.columns.name, matchAll());
-		const hidden = source === "hidden";
+		const calculated = source === "hidden";
 		const answer = term(formField(CLOSED_FIELD));
 		const doc = editDoc(
-			historicalOpening(hidden ? answer : text, hidden ? "lookup" : true),
+			historicalOpening(
+				calculated ? answer : text,
+				calculated ? "lookup" : true,
+			),
 			(draft) => {
 				draft.appName = "Patient follow-up";
-				if (hidden) {
+				if (calculated) {
 					draft.fields[CLOSED_FIELD] = {
 						uuid: CLOSED_FIELD,
 						kind: "hidden",
 						id: "visit_day",
 						calculate: text,
+					};
+				} else if (typeof source === "object") {
+					if (source.kind === "datetime")
+						draft.appSettings.runsOnlyOn = "android";
+					draft.fields[CLOSED_FIELD] = {
+						uuid: CLOSED_FIELD,
+						id: "visit_day",
+						...(source.kind === "hidden"
+							? source
+							: { ...source, label: proseText("Visit day") }),
+						default_value: day,
 					};
 				}
 			},
@@ -1090,7 +1112,7 @@ describe("transferring a table that supplies the opening day", () => {
 		});
 		await repairLookupReferenceEdges(appId);
 		async function save(value: Expression) {
-			const edit: Mutation = hidden
+			const edit: Mutation = calculated
 				? {
 						kind: "updateField",
 						uuid: CLOSED_FIELD,
@@ -1126,10 +1148,10 @@ describe("transferring a table that supplies the opening day", () => {
 				({ uuid }) => uuid === HELD,
 			);
 			expect(held?.writes).toEqual([
-				{ property: "date_opened", value: hidden ? answer : value },
+				{ property: "date_opened", value: calculated ? answer : value },
 			]);
 		}
-		return { save, day, columnId };
+		return { save, day, columnId, appId };
 	}
 
 	function expectOpeningDayRefusal(result: ManagedTableOutcome) {
@@ -1211,9 +1233,60 @@ describe("transferring a table that supplies the opening day", () => {
 		expect(await getLookupTable(EDITOR_LOOKUP, tableId)).toEqual(before);
 	});
 
-	it.each(["directly", "through a condition"] as const)(
-		"blocks a hand-back only while a second form saves the table's day through a case property (%s)",
-		async (read) => {
+	it.each([
+		["a Hidden Value", "date"],
+		["a Hidden Value", "datetime"],
+		["a visible question", "date"],
+		["a visible question", "datetime"],
+	] as const)(
+		"refuses a hand-back when Date opened uses %s starting from the Date column (%s)",
+		async (source, type) => {
+			const { copy } = await seedApp();
+			const { tableId } = copy;
+			const taken = await manageAsReviewed(ADMIN_LOOKUP, tableId);
+			if (!taken.ok) throw new Error(taken.message);
+			const field =
+				source === "a Hidden Value"
+					? { kind: "hidden" as const, answerType: type }
+					: { kind: type };
+			const { appId, save, day, columnId } = await openingDayReader(
+				copy,
+				field,
+			);
+			const answer = term(formField(CLOSED_FIELD));
+			await save(field.kind === "datetime" ? dateCoerce(answer) : answer);
+			const app = await loadApp(appId);
+			if (!app) throw new Error("Missing the app that saves the opening day.");
+			expect(app.blueprint.fields[CLOSED_FIELD]).toMatchObject({
+				...field,
+				default_value: day,
+			});
+			const before = await getLookupTable(EDITOR_LOOKUP, tableId);
+			expect(
+				before.columns.find((column) => column.id === columnId)?.dataType,
+			).toBe("date");
+			await withManagedPeer(async (peer) => {
+				serveTableList(peer, DOMAIN, [fromHq]);
+				serveRows(peer, DOMAIN, fromHq);
+				expectOpeningDayRefusal(
+					await handBackAsReviewed(ADMIN_LOOKUP, tableId),
+				);
+			});
+			expect(await getLookupTable(EDITOR_LOOKUP, tableId)).toEqual(before);
+			expect((await loadApp(appId))?.blueprint).toEqual(app.blueprint);
+		},
+	);
+
+	it.each([
+		["inferred", "Hidden Value", "directly", "one writer"],
+		["inferred", "Hidden Value", "through a condition", "one writer"],
+		["declared", "Hidden Value", "directly", "one writer"],
+		["declared", "lookup", "directly", "one writer"],
+		["declared", "lookup", "directly", "existing Text writer"],
+		["declared", "History lookup", "directly", "existing Text writer"],
+	] as const)(
+		"blocks a hand-back only while a second form saves the table's day through a case property (%s Date, saved from a %s, read %s, %s)",
+		async (type, source, read, writers) => {
 			const { copy } = await seedApp();
 			const { tableId } = copy;
 			const taken = await manageAsReviewed(ADMIN_LOOKUP, tableId);
@@ -1229,6 +1302,8 @@ describe("transferring a table that supplies the opening day", () => {
 			});
 			const [flag, otherDay] = history.columns;
 			const alternate = testUuid("history-day");
+			const historyDay = tableLookup(history.id, otherDay.id, matchAll());
+			const oldWrite = testUuid("earlier-save");
 			const stamp = term({
 				kind: "form-case",
 				caseType: "patient",
@@ -1239,6 +1314,7 @@ describe("transferring a table that supplies the opening day", () => {
 				draft.caseTypes?.[0].properties.push({
 					name: "stamp",
 					label: proseText("Stamp"),
+					...(type === "declared" && { data_type: "date" as const }),
 				});
 				draft.fields[CLOSED_FIELD] = {
 					uuid: CLOSED_FIELD,
@@ -1252,7 +1328,7 @@ describe("transferring a table that supplies the opening day", () => {
 					kind: "hidden",
 					id: "history_day",
 					answerType: "untyped",
-					calculate: tableLookup(history.id, otherDay.id, matchAll()),
+					calculate: historyDay,
 				});
 				draft.fields[SECOND_CLOSED_FIELD] = {
 					uuid: SECOND_CLOSED_FIELD,
@@ -1278,12 +1354,44 @@ describe("transferring a table that supplies the opening day", () => {
 					(op) => op.uuid === SECOND_HELD,
 				);
 				if (!writer || !reader) throw new Error("Missing the case updates.");
+				if (writers === "existing Text writer") {
+					// This older update already saves Text to stamp. The next
+					// update still supplies a Date from a different column.
+					const old = testUuid("earlier-answer");
+					addFixtureField(draft, FORM, {
+						uuid: old,
+						kind: "hidden",
+						id: "earlier_answer",
+						answerType: "untyped",
+						calculate: tableLookup(tableId, copy.columns.name, matchAll()),
+					});
+					draft.forms[FORM].caseOperations?.splice(1, 0, {
+						uuid: oldWrite,
+						id: "earlier_save",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "earlier_save"],
+						},
+						writes: [{ property: "stamp", value: term(formField(old)) }],
+					});
+				}
 				writer.placement = {
 					kind: "save-to-case",
 					path: ["nova_operations", writer.id],
 				};
 				writer.writes = [
-					{ property: "stamp", value: term(formField(CLOSED_FIELD)) },
+					{
+						property: "stamp",
+						value:
+							source === "Hidden Value"
+								? term(formField(CLOSED_FIELD))
+								: source === "lookup"
+									? day
+									: historyDay,
+					},
 				];
 				reader.placement = {
 					kind: "save-to-case",
@@ -1308,31 +1416,73 @@ describe("transferring a table that supplies the opening day", () => {
 					return handBackAsReviewed(ADMIN_LOOKUP, tableId);
 				});
 			const before = await getLookupTable(EDITOR_LOOKUP, tableId);
-			expectOpeningDayRefusal(await handBack());
-			expect(await getLookupTable(EDITOR_LOOKUP, tableId)).toEqual(before);
-
-			// Both tables still supply Hidden Values. Only the source of stamp
-			// changes, and the second form can keep its unmarked opening day.
-			await commitGuardedBatch({
-				appId,
-				expectedProjectId: PROJECT,
-				batchId: crypto.randomUUID(),
-				actorUserId: PUBLISHER,
-				kind: "autosave",
-				mutations: admitMutationBatch([
-					{
-						kind: "updateForm",
-						uuid: FORM,
-						patch: {},
-						caseOperationPatch: {
-							operation: "update-write",
-							uuid: HELD,
-							key: { property: "stamp" },
-							patch: { value: term(formField(alternate)) },
+			const app = await loadApp(appId);
+			if (!app) throw new Error("Missing the app that reads stamp.");
+			const property = app.blueprint.caseTypes?.[0].properties.find(
+				({ name }) => name === "stamp",
+			);
+			if (!property) throw new Error("Missing the stamp property.");
+			expect(property.data_type).toBe(type === "declared" ? "date" : undefined);
+			if (writers === "existing Text writer") {
+				const { definitions } = await getLookupDefinitions(EDITOR_LOOKUP, [
+					tableId,
+					history.id,
+				]);
+				const tables = lookupTypeSnapshot(definitions);
+				const facts = openingDayLookupFacts(doc, tables);
+				const errors = [oldWrite, HELD].map((operationUuid) => {
+					const operation = doc.forms[FORM].caseOperations?.find(
+						(op) => op.uuid === operationUuid,
+					);
+					const value = operation?.writes?.[0].value;
+					const slot = slotContext(
+						doc,
+						{
+							entity: "form",
+							uuid: FORM,
+							slot: "case_operation_write_value",
+							member: { operationUuid, property: "stamp" },
 						},
-					},
-				]),
-			});
+						tables,
+						{ facts },
+					);
+					if (!slot || !value) throw new Error("Missing a stamp assignment.");
+					return checkExpression(value, slot).errors.map(({ code }) => code);
+				});
+				expect(errors[0]).toContain("expected-value");
+				expect(errors[1]).toEqual([]);
+			}
+			if (source !== "History lookup") {
+				expectOpeningDayRefusal(await handBack());
+				expect(await getLookupTable(EDITOR_LOOKUP, tableId)).toEqual(before);
+				expect((await loadApp(appId))?.blueprint).toEqual(app.blueprint);
+				// The paired History lookup starts with the same earlier
+				// mismatch, but its valid Date comes from a different table.
+				if (writers === "existing Text writer") return;
+
+				// Both tables still supply Hidden Values. Only the source of stamp
+				// changes, and the second form can keep its unmarked opening day.
+				await commitGuardedBatch({
+					appId,
+					expectedProjectId: PROJECT,
+					batchId: crypto.randomUUID(),
+					actorUserId: PUBLISHER,
+					kind: "autosave",
+					mutations: admitMutationBatch([
+						{
+							kind: "updateForm",
+							uuid: FORM,
+							patch: {},
+							caseOperationPatch: {
+								operation: "update-write",
+								uuid: HELD,
+								key: { property: "stamp" },
+								patch: { value: term(formField(alternate)) },
+							},
+						},
+					]),
+				});
+			}
 			const back = await handBack();
 			if (!back.ok) throw new Error(back.message);
 			const after = await getLookupTable(EDITOR_LOOKUP, tableId);
@@ -1340,9 +1490,12 @@ describe("transferring a table that supplies the opening day", () => {
 			expect(after.columns.find((c) => c.id === columnId)?.dataType).toBe(
 				"text",
 			);
-			expect((await loadApp(appId))?.blueprint.forms[SECOND_FORM]).toEqual(
+			const saved = await loadApp(appId);
+			expect(saved?.blueprint.forms[SECOND_FORM]).toEqual(
 				doc.forms[SECOND_FORM],
 			);
+			if (writers === "existing Text writer")
+				expect(saved?.blueprint).toEqual(app.blueprint);
 		},
 	);
 

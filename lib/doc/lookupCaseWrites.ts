@@ -23,6 +23,7 @@ import {
 	caseWriteMarkFlips,
 	caseWriteMarkPlan,
 	openingDayDependsOnTable,
+	openingDayHasInvalidSource,
 	openingDayReadsTable,
 	openingDayWriteNeedsMark,
 } from "@/lib/domain/caseWriteMark";
@@ -35,11 +36,13 @@ export interface PendingCaseWrites {
 	readonly before: BlueprintDoc;
 	readonly forms: ReadonlySet<Uuid>;
 	readonly implicit: Changes;
+	/** Secondary destinations can need a correction without a Project. */
+	readonly local: Changes;
 }
 
 /** A document-only reduction must reproduce historical saves. It may have
- * dropped a true mark on a Hidden Value without knowing the type of the
- * column it reads. Only those exact keys can get their mark back. */
+ * dropped a true mark on a Hidden Value without checking a second
+ * destination or the column it reads. Only those keys can get it back. */
 export function pendingLookupWrites(
 	before: BlueprintDoc,
 	applied: AppliedBatch,
@@ -48,6 +51,7 @@ export function pendingLookupWrites(
 	if (before === doc) return;
 	const forms = new Set<Uuid>();
 	const implicit = new Map<Uuid, CaseWriteMarkFlip[]>();
+	const local = new Map<Uuid, CaseWriteMarkFlip[]>();
 	let needsTables = false;
 	const edited = openingSourcesChanged(before, doc);
 	for (const form of Object.values(doc.forms)) {
@@ -59,9 +63,17 @@ export function pendingLookupWrites(
 		for (const drop of implicitMarkDrops?.get(uuid) ?? []) {
 			const slot = writes.get(openingWriteId(drop.operation, drop.key));
 			if (!slot || drop.held) continue;
-			needsTables ||= openingDayDependsOnTable(doc, slot.write.value);
+			const restore = { ...drop, held: true } as const;
+			if (openingDayDependsOnTable(doc, slot.write.value)) needsTables = true;
+			else if (
+				openingDayWriteNeedsMark(doc, uuid, slot.operation, slot.write)
+			) {
+				const corrections = local.get(uuid) ?? [];
+				corrections.push(restore);
+				local.set(uuid, corrections);
+			}
 			const entries = implicit.get(uuid) ?? [];
-			entries.push({ ...drop, held: true });
+			entries.push(restore);
 			implicit.set(uuid, entries);
 			forms.add(uuid);
 		}
@@ -75,7 +87,9 @@ export function pendingLookupWrites(
 			}
 		}
 	}
-	return needsTables ? { before, forms, implicit } : undefined;
+	return needsTables || local.size
+		? { before, forms, implicit, local }
+		: undefined;
 }
 
 function applyMarks(doc: BlueprintDoc, changes: Changes) {
@@ -157,21 +171,27 @@ function invalidOpening(
 		const writes = openingWritesOf(doc.forms[form]);
 		if (!writes) continue;
 		for (const [id, { operation, write }] of writes) {
-			if (write.reservedName || !openingDayDependsOnTable(doc, write.value))
-				continue;
-			if (!openingDayWriteNeedsMark(doc, form, operation, write, tables))
+			if (!openingDayDependsOnTable(doc, write.value)) continue;
+			const upstream = openingDayHasInvalidSource(doc, write.value, tables);
+			if (
+				!upstream &&
+				(write.reservedName ||
+					!openingDayWriteNeedsMark(doc, form, operation, write, tables))
+			)
 				continue;
 			const prior = openingWritesOf(before.forms[form])?.get(id);
 			if (
 				prior &&
-				!prior.write.reservedName &&
-				openingDayWriteNeedsMark(
-					before,
-					form,
-					prior.operation,
-					prior.write,
-					tables,
-				) &&
+				(upstream
+					? openingDayHasInvalidSource(before, prior.write.value, tables)
+					: !prior.write.reservedName &&
+						openingDayWriteNeedsMark(
+							before,
+							form,
+							prior.operation,
+							prior.write,
+							tables,
+						)) &&
 				deepEqual(
 					openingAssignment(before, form, operation.uuid, write),
 					openingAssignment(doc, form, operation.uuid, write),
@@ -182,8 +202,9 @@ function invalidOpening(
 				form,
 				operation: operation.uuid,
 				reason: "opening-day-column",
-				message:
-					"Date opened needs a date. You can choose a date column for the Hidden Value.",
+				message: upstream
+					? "A value that supplies Date opened doesn’t fit its question or case property. You can choose a column that matches it."
+					: "Date opened needs a date. You can choose a date column for the Hidden Value.",
 			};
 		}
 	}
@@ -231,16 +252,23 @@ export function settleLookupCaseWrites(
 	lookupContext: LookupValidationContext,
 ): PreparedMutationCandidate {
 	const pending = prepared.pendingCaseWrites;
+	const unavailable = lookupContext.kind === "unavailable";
 	if (
 		!pending ||
-		lookupContext.kind === "unavailable" ||
+		(unavailable && !pending.local.size) ||
 		prepared.casePropertyRenamePlan ||
 		prepared.mutations.every(({ kind }) => kind === "holdPlacements")
 	)
 		return prepared;
-	const { forms, implicit, before } = pending;
+	const { before } = pending;
+	// In a document-only gate the answer can still need the exception at
+	// its second destination. Do not guess a missing Project column type.
+	const forms = unavailable ? new Set(pending.local.keys()) : pending.forms;
 	const tables = lookupTypeIndex(lookupContext);
-	const starting = applyMarks(prepared.nextDoc, implicit);
+	const starting = applyMarks(
+		prepared.nextDoc,
+		unavailable ? pending.local : pending.implicit,
+	);
 	const plan = caseWriteMarkPlan(starting, forms, () => false, {
 		tables,
 		include: changedAssignments(before, prepared.nextDoc, tables),
@@ -256,7 +284,9 @@ export function settleLookupCaseWrites(
 			},
 		};
 	const nextDoc = applyMarks(starting, plan);
-	const issue = invalidOpening(pending, nextDoc, tables);
+	const issue = unavailable
+		? undefined
+		: invalidOpening(pending, nextDoc, tables);
 	if (issue) return { ...prepared, openingDayIssue: issue };
 	const patches = markCommands(prepared.nextDoc, nextDoc, forms);
 	if (!patches.length) return prepared;

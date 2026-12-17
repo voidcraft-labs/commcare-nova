@@ -453,7 +453,10 @@ in the trash. It reads each app in one statement without taking an app lock.
 It checks unmarked Date opened assignments against the current definitions
 and the same definitions with just the adopted columns changed to text.
 If a value would newly need a mark, even through a Hidden Value, the adoption
-stops with `LookupOpeningDayError`. An expression that still supplies a date
+stops with `LookupOpeningDayError`. Check each declared property that supplies
+the day against the values its writers save, even for a held opening day. A
+declaration can conceal the change from Date to Text at the final read.
+An expression that still supplies a date
 can keep using the table. Both arms fix every column id first (the refresh arm
 takes a new field's id from `newColumnIds` under its own key, or mints one with
 Postgres's `uuidv7()`), then judge the bounds of one inline copy before their

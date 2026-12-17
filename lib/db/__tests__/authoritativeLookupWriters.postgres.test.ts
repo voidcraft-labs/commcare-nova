@@ -18,8 +18,20 @@ import { sql } from "kysely";
 import { Client } from "pg";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { writeHqRoundTripHorizon } from "@/lib/agent/change-set/__tests__/foldHorizonFixture";
+import {
+	CLOSED_FIELD,
+	FORM,
+	HELD,
+	heldClosed,
+	PHONE_FIELD,
+} from "@/lib/doc/__tests__/heldReservedNameFixture";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { setModuleDisplayConditionMutation } from "@/lib/doc/displayConditionMutations";
@@ -31,6 +43,7 @@ import { createBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations"
 import {
 	EMPTY_LOOKUP_REFERENCE_TARGETS,
 	extractLookupReferenceTargets,
+	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupReferenceTargetSet,
 	normalizeLookupReferenceTargetSet,
 } from "@/lib/doc/lookupReferences";
@@ -73,7 +86,10 @@ import {
 import type { LookupTableSnapshot } from "@/lib/lookup/types";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { runHistoryStep } from "@/lib/routing/historyStep";
-import { replayCanonicalAppChangeSuffix } from "../canonicalMutationFold";
+import {
+	foldCanonicalAppChangeSuffixBounded,
+	replayCanonicalAppChangeSuffix,
+} from "../canonicalMutationFold";
 import {
 	lockLookupTablesForReferenceWrite,
 	readStoredLookupReferenceTargets,
@@ -865,6 +881,120 @@ it("refuses to repair or create an app when locked column types change the promi
 	expect(await loadApp(candidate.appId)).toBeNull();
 });
 
+it("replays a historical second save of a Hidden Value without granting a new Text opening day", async () => {
+	const answer = term(formField(CLOSED_FIELD));
+	const note = { property: "note", value: answer };
+	const opening = { property: "date_opened", value: answer };
+	// An older edit temporarily gave the second write a Hidden Value.
+	// The current entities contain the subsequent correction to a Date.
+	const saved = editDoc(heldClosed(), (draft) => {
+		draft.caseTypes?.[0].properties.push({
+			name: "note",
+			label: proseText("Note"),
+			data_type: "text",
+		});
+		draft.fields[CLOSED_FIELD] = {
+			uuid: CLOSED_FIELD,
+			id: "h",
+			kind: "hidden",
+			calculate: term(literal("later")),
+		};
+		const block = draft.forms[FORM].caseOperations?.find(
+			(op) => op.uuid === HELD,
+		);
+		if (!block) throw new Error("Missing the Save to Case block.");
+		block.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", block.id],
+		};
+		block.writes = [note, { ...opening, value: today() }];
+	});
+	const appId = await h.seedAppWithBlueprint(saved, {
+		owner: ACTOR,
+		projectId: PROJECT_A,
+	});
+	const head = await loadApp(appId);
+	if (!head) throw new Error("Missing the historical app.");
+	const before = structuredClone(head);
+	const prior = before.blueprint.forms[FORM].caseOperations?.find(
+		(op) => op.uuid === HELD,
+	)?.writes?.[1];
+	if (!prior) throw new Error("Missing Date opened.");
+	prior.value = term(formField(PHONE_FIELD));
+	prior.reservedName = true;
+	const change = (value: Expression) =>
+		admitMutationBatch([
+			{
+				kind: "updateForm",
+				uuid: FORM,
+				patch: {},
+				caseOperationPatch: {
+					operation: "update-write",
+					uuid: HELD,
+					key: { property: "date_opened" },
+					patch: { value },
+				},
+			},
+		]);
+	const edit = change(answer);
+	const seq = await appendChangeRow(h.db(), appId, "autosave", edit);
+	const folded = await foldOpeningDays(appId, before, "historical", seq);
+	expect(
+		folded.forms[FORM].caseOperations?.find((op) => op.uuid === HELD)?.writes,
+	).toEqual([note, opening]);
+	const corrected = await appendChangeRow(
+		h.db(),
+		appId,
+		"autosave",
+		change(today()),
+	);
+	const context = {
+		kind: "available" as const,
+		...(await h.withTransaction((tx) =>
+			readLookupDefinitionsInTransaction(tx, PROJECT_A, []),
+		)),
+	};
+	expect(await foldOpeningDays(appId, before, context, corrected)).toEqual(
+		head.blueprint,
+	);
+
+	// A fresh commit checks the second destination. Only the existing
+	// exception can survive, and the command now records that decision.
+	const doc = hydratePersistedBlueprint(before.blueprint);
+	const check = (candidate: typeof doc, batch: typeof edit) =>
+		mutationCommitVerdict(candidate, batch, LOOKUP_CONTEXT_UNAVAILABLE);
+	const current = check(doc, edit);
+	if (!current.ok) throw new Error(JSON.stringify(current.findings));
+	const writes = (candidate: typeof doc) =>
+		candidate.forms[FORM].caseOperations?.find((op) => op.uuid === HELD)
+			?.writes;
+	expect(writes(current.nextDoc)).toEqual([
+		note,
+		{ ...opening, reservedName: true },
+	]);
+	expect(current.mutations).toHaveLength(2);
+	expect(current.mutations[1]).toMatchObject({
+		caseOperationPatch: {
+			uuid: HELD,
+			key: { property: "date_opened" },
+			patch: { reservedName: true },
+			openingAssignmentDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+		},
+	});
+	expect(appliedBatch(doc, current.mutations).doc).toEqual(current.nextDoc);
+	const ordinary = check(current.nextDoc, change(today()));
+	if (!ordinary.ok) throw new Error(JSON.stringify(ordinary.findings));
+	expect(writes(ordinary.nextDoc)).toEqual([
+		note,
+		{ ...opening, value: today() },
+	]);
+	const denied = check(ordinary.nextDoc, edit);
+	if (denied.ok) throw new Error("An ordinary opening day accepted Text.");
+	expect(denied.findings.map(({ code }) => code)).toContain(
+		"CASE_OPERATION_EXPRESSION_TYPE",
+	);
+});
+
 it.each(["date", "text"] as const)(
 	"replays a historical Hidden Value edit to a %s column that implicitly cleared the opening day mark",
 	async (column) => {
@@ -1347,7 +1477,7 @@ it("folds a restored Date without its obsolete mark and a redone Time with its n
 async function foldOpeningDays(
 	appId: string,
 	base: Awaited<ReturnType<typeof openingDayApp>>["base"],
-	context: Awaited<ReturnType<typeof openingDayApp>>["context"],
+	context: Awaited<ReturnType<typeof openingDayApp>>["context"] | "historical",
 	seq: number,
 ) {
 	const suffix = await h
@@ -1367,13 +1497,19 @@ async function foldOpeningDays(
 		.where("seq", ">", base.mutation_seq)
 		.orderBy("seq")
 		.execute();
-	const folded = replayCanonicalAppChangeSuffix({
+	const input = {
 		baselineSnapshotText: JSON.stringify(base.blueprint),
 		baselineSeq: base.mutation_seq,
 		baselineProjectId: PROJECT_A,
+		suffix,
+	};
+	if (context === "historical")
+		return foldCanonicalAppChangeSuffixBounded({ ...input, targetSeq: seq })
+			.snapshot;
+	const folded = replayCanonicalAppChangeSuffix({
+		...input,
 		expectedHeadSeq: seq,
 		expectedFinalProjectId: PROJECT_A,
-		suffix,
 		finalLookupContext: context,
 	});
 	return folded.snapshot;

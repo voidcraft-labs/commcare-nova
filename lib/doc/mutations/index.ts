@@ -25,6 +25,10 @@ import {
 	type LocalizationClosing,
 	localizationClosing,
 } from "@/lib/doc/localizationMaintenance";
+import {
+	openingWriteId,
+	openingWritesOf,
+} from "@/lib/doc/openingDayAssignment";
 import type {
 	BlueprintDoc,
 	BlueprintDocShape,
@@ -41,6 +45,7 @@ import {
 	applyCaseWriteMarkFlips,
 	type CaseWriteMarkFlip,
 	caseWriteMarkPlan,
+	openingDayField,
 } from "@/lib/domain/caseWriteMark";
 import { settledCopyOf, settledEditOf } from "@/lib/domain/settled";
 import {
@@ -253,6 +258,16 @@ function dropUncheckedGuardTypeExpressions(
 	}
 }
 
+/** Question copy cannot change an opening day's source or its type. */
+export function changesOnlyQuestionText(change: Mutation): boolean {
+	return (
+		change.kind === "updateField" &&
+		Object.keys(change.patch).every(
+			(key) => key === "label" || key === "hint" || key === "help",
+		)
+	);
+}
+
 /**
  * A write keeps the reading's mark (`CaseOperationWrite.reservedName`) only
  * while it needs it (`caseWriteMark.ts::caseWriteMarkFlips`, the rule the
@@ -279,12 +294,23 @@ function caseWriteMarkClosing(
 	end: BlueprintDoc,
 ): ReadonlyMap<Uuid, readonly CaseWriteMarkFlip[]> {
 	const candidates = new Set<Uuid>();
+	const explicit = new Map<Uuid, Set<string>>();
 	for (const [formUuid, form] of Object.entries(base.forms))
 		if (holdsMarkedWrite(form)) candidates.add(formUuid as Uuid);
 	for (const mut of muts)
-		if (mut.kind === "updateForm" && mut.caseOperationPatch !== undefined)
+		if (mut.kind === "updateForm" && mut.caseOperationPatch !== undefined) {
 			candidates.add(mut.uuid);
-		else if (
+			const change = mut.caseOperationPatch;
+			if (
+				change.operation === "update-write" &&
+				change.patch.reservedName === true &&
+				change.openingAssignmentDigest !== undefined
+			) {
+				const ids = explicit.get(mut.uuid) ?? new Set<string>();
+				ids.add(openingWriteId(change.uuid, change.key));
+				explicit.set(mut.uuid, ids);
+			}
+		} else if (
 			mut.kind === "updateForm" &&
 			mut.caseOperationChange?.operation === "add" &&
 			mut.caseOperationChange.value.writes?.some(
@@ -299,8 +325,27 @@ function caseWriteMarkClosing(
 	for (const uuid of candidates)
 		if (!holdsMarkedWrite(ownRecordValue(end.forms, uuid)))
 			candidates.delete(uuid);
+	if (candidates.size === 0) return new Map();
+	const copyOnly = muts.length > 0 && muts.every(changesOnlyQuestionText);
 	// Only a settled proposal proves a held mark can be dropped.
-	return caseWriteMarkPlan(end, candidates, () => false) ?? new Map();
+	return (
+		caseWriteMarkPlan(end, candidates, () => false, {
+			tables: copyOnly ? "preserveLookupMarks" : undefined,
+			replayHidden(form, operation, write) {
+				if (!muts.length) return false;
+				const id = openingWriteId(operation, write);
+				if (explicit.get(form)?.has(id)) return false;
+				const prior = openingWritesOf(base.forms[form])?.get(id)?.write;
+				// Only an existing mark could be cleared this way. The old
+				// reader never gave one to a direct Hidden Value. Keep today's
+				// check for those and for a whole write restored by Undo.
+				return (
+					prior?.reservedName === true &&
+					openingDayField(base, prior)?.kind !== "hidden"
+				);
+			},
+		}) ?? new Map()
+	);
 }
 
 /** Whether `form` holds a write with the reading's mark. */

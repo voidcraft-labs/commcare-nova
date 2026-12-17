@@ -75,15 +75,19 @@ const write = (doc: PersistableDoc) =>
 const historicalLookup = (column: typeof valueColumnId) =>
 	historicalOpening(lookup(column));
 
-function hiddenOpeningLookup(answerType: "untyped" | "text") {
-	const historical = historicalOpening(term(formField(CLOSED_FIELD)), "lookup");
+function hiddenOpeningLookup(
+	answerType: "untyped" | "text" | "date" | "datetime",
+	column = labelColumnId,
+	mark: false | "lookup" = "lookup",
+) {
+	const historical = historicalOpening(term(formField(CLOSED_FIELD)), mark);
 	return editDoc(historical, (draft) => {
 		draft.fields[CLOSED_FIELD] = {
 			uuid: CLOSED_FIELD,
 			kind: "hidden",
 			id: "visit_day",
 			answerType,
-			default_value: lookup(labelColumnId),
+			default_value: lookup(column),
 		};
 	});
 }
@@ -797,6 +801,88 @@ it.each([
 		).toMatchObject({ kind: "refused" });
 		expect(editor.store.getState()).toBe(state);
 		expect(state.takeCommandBatches()).toEqual([]);
+	},
+);
+
+it.each([
+	["date", "direct lookup"],
+	["datetime", "direct lookup"],
+	["date", "earlier Hidden Value"],
+	["datetime", "earlier Hidden Value"],
+] as const)(
+	"checks the column supplying a %s Hidden Value's opening day (%s)",
+	(answerType, source) => {
+		const base = hiddenOpeningLookup(answerType, valueColumnId, false);
+		const target =
+			source === "direct lookup" ? CLOSED_FIELD : testUuid("starting-day");
+		const before =
+			target === CLOSED_FIELD
+				? base
+				: editDoc(base, (draft) => {
+						// The first starting answer runs before the typed copy, so
+						// the copy sees the column's value when the form opens.
+						draft.fields[target] = {
+							uuid: target,
+							kind: "hidden",
+							id: "starting_day",
+							answerType: "untyped",
+							default_value: lookup(valueColumnId),
+						};
+						draft.fieldOrder[FORM].unshift(target);
+						draft.fieldParent[target] = FORM;
+						const opening = draft.fields[CLOSED_FIELD];
+						if (opening.kind !== "hidden") throw new Error("Missing the copy.");
+						opening.default_value = term(formField(target));
+					});
+		const patch = { default_value: lookup(labelColumnId) };
+		const text = trackedOpeningDay(before, tables("text"));
+		expectAdmittedDoc(before, text.lookupContext);
+		const initial = text.store.getState();
+		expect(text.commands.updateField(target, "hidden", patch).ok).toBe(false);
+		expect(text.store.getState()).toBe(initial);
+		expect(initial.takeCommandBatches()).toEqual([]);
+		expect(
+			mutationCommitVerdict(
+				initial.doc,
+				[{ kind: "updateField", uuid: target, targetKind: "hidden", patch }],
+				text.lookupContext,
+			),
+		).toMatchObject({
+			ok: false,
+			findings: [
+				{
+					code: "CASE_OPERATION_EXPRESSION_TYPE",
+					location: { formUuid: FORM },
+					details: {
+						reason: "opening-day-column",
+						property: "date_opened",
+						operationUuid: HELD,
+					},
+				},
+			],
+		});
+
+		// The identical edit is valid when the new column supplies a day.
+		const context = tables("date", "2");
+		const editor = trackedOpeningDay(before, context);
+		const peer = trackedOpeningDay(before, context);
+		const edited = editor.commands.updateField(target, "hidden", patch);
+		if (!edited.ok) throw new Error(JSON.stringify(edited));
+		const after = editor.store.getState().doc;
+		expect(after.fields[target]).toMatchObject(patch);
+		expect(write(after)).toStrictEqual({
+			property: "date_opened",
+			value: term(formField(CLOSED_FIELD)),
+		});
+		replayBatch(editor, peer);
+		expect(toPersistableDoc(editor.step("undo"))).toEqual(
+			toPersistableDoc(before),
+		);
+		replayBatch(editor, peer);
+		expect(toPersistableDoc(editor.step("redo"))).toEqual(
+			toPersistableDoc(after),
+		);
+		replayBatch(editor, peer);
 	},
 );
 

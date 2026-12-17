@@ -764,10 +764,13 @@ The internal `reservedName: "lookup"` records a held opening day supplied
 through a Hidden Value, generated repeat count, Connect calculation or
 case property that reads a table. Follow links and other forms' writers
 to the underlying column, including when the value starts in a case load.
+Check a declared property’s writers at their own assignments in the same
+Project snapshot. A mark on the opening day covers only that update.
 Editors see the same read-only mark as for other held writes. Earlier
 commands settled a true mark implicitly without knowing a Hidden Value's
-column type. The reducer reproduces those commands and the commit gate
-records the Project's decision as a write patch when needed. An older
+column type or checking its second destination. The reducer reproduces
+those commands. Today's gate checks the actual destination even without
+a table. It records any correction as an explicit write patch. An older
 unmarked answer can still be read. Editing it to supply Text now fails
 the assignment check.
 

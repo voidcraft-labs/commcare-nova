@@ -122,13 +122,19 @@ column becomes a Date. A genuine HQ exception can return with its write.
 A correction from the gate and an Undo or Redo patch that restores just
 the mark carry the assignment's digest. It covers the relative order and
 repeat scope of starting answers, generated repeat counts, Connect values
-and writers of the case properties supplying the answer. A question
+and the writers and declared types of case properties supplying the answer. A question
 label edit needs no table analysis unless replay drops a mark. Cyclic
 writers share a component digest. Each component refers to the digests
 of its inputs, so a chain of Hidden Values feeding several properties
-is walked once. Compare the order of connected starting answers and
-loads within a form independently of unrelated questions.
-Mark patches follow the source edits. Consecutive patches share the
+is walked once. Calculations share ordered sets of the starting answers
+that trigger them. A default captures only preceding triggers. Their
+digest depends on relative order, so moving an unrelated question
+cannot change it.
+An old edit replacing a held answer with a Hidden Value could clear
+the mark after checking only the first destination. Replay keeps that
+clear. A new edit checks the opening day as well. If the second destination
+still needs its mark, the gate records a correction even when the form
+uses no tables. Mark patches follow the source edits. Consecutive patches share the
 indexes for this reduction until the next edit to a different slot.
 Autosave checks the assignment under the app lock at the point of
 restoration. A peer who changes the calculation before the save cannot
