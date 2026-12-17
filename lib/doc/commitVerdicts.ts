@@ -86,13 +86,13 @@ import {
 	MutationWireCanonicalityError,
 } from "@/lib/doc/mutationAdmission";
 import {
+	identityAdmissionIndex,
 	type MutationIdentityAdmissionIssue,
-	mutationIdentityAdmissionIssue,
 } from "@/lib/doc/mutationIdentityAdmission";
 import { hasMutationPrevalidation } from "@/lib/doc/mutationPrevalidation";
 import {
 	type MutationSequenceAdmissionIssue,
-	mutationSequenceAdmissionIssue,
+	sequenceAdmissionIndex,
 } from "@/lib/doc/mutationSequenceAdmission";
 import { appliedBatch } from "@/lib/doc/mutations";
 import {
@@ -560,14 +560,21 @@ export function isAppScalarMutation(mutation: Mutation): boolean {
 	);
 }
 
-/** A workspace retains one admitted prefix. Extending it rechecks the
- * complete batch's identity, sequence and live sets (including retirements),
- * but only dispatches the new commands. Discard an unsuccessful extension. */
+interface AdmissionIndexes {
+	identity?: ReturnType<typeof identityAdmissionIndex>;
+	sequence?: ReturnType<typeof sequenceAdmissionIndex>;
+}
+
+/** A workspace retains the reduction and live indexes at one admitted
+ * prefix. Each extension takes exclusive ownership before doing any work.
+ * A retry or a second branch from an older prefix starts from the base,
+ * including when persistence failed after successful admission. */
 export class PendingEdits {
 	private constructor(
 		private readonly mutations: AdmittedMutationBatch,
 		private readonly base: BlueprintDoc,
-		private readonly prefix: PendingTargets | undefined,
+		private prefix: PendingTargets | undefined,
+		private indexes: AdmissionIndexes = {},
 	) {}
 
 	static restore(base: BlueprintDoc, mutations: AdmittedMutationBatch) {
@@ -589,14 +596,20 @@ export class PendingEdits {
 	prepare(addition: AdmittedMutationBatch) {
 		const mutations = concatAdmittedMutationBatches(this.mutations, addition);
 		const base = this.base;
+		const { prefix, indexes } = this;
+		// The unclosed reduction is immutable. A failed attempt can reuse it
+		// while rebuilding the mutable admission indexes from scratch.
+		this.prefix = prefix && { reduction: prefix.reduction };
+		this.indexes = {};
 		let pending: PendingEdits | undefined;
 		const steps = prepareSteps(
 			base,
 			mutations,
-			new TargetAdmission(base, mutations, this.prefix),
-			(prefix) => {
-				pending = new PendingEdits(mutations, base, prefix);
+			new TargetAdmission(base, mutations, prefix),
+			(next) => {
+				pending = new PendingEdits(mutations, base, next, indexes);
 			},
+			indexes,
 		);
 		for (;;) {
 			const step = steps.next();
@@ -644,6 +657,7 @@ function* prepareSteps(
 	mutations: AdmittedMutationBatch,
 	targets: TargetAdmission,
 	save?: (prefix: PendingTargets) => void,
+	indexes: AdmissionIndexes = {},
 ): Generator<void, PreparedMutationCandidate, void> {
 	/* Scalar field patches neither claim identities nor alter sequence
 	 * membership. Avoid materializing both whole-document admission indexes for
@@ -659,10 +673,9 @@ function* prepareSteps(
 	 * them alone skips the three whole-document admission indexes too. */
 	const appScalarsOnly =
 		mutations.length > 0 && mutations.every(isAppScalarMutation);
-	const identityIssue =
-		scalarFieldUpdate || appScalarsOnly
-			? undefined
-			: mutationIdentityAdmissionIssue(prevDoc, mutations);
+	if (!scalarFieldUpdate && !appScalarsOnly)
+		indexes.identity ??= identityAdmissionIndex(prevDoc);
+	const identityIssue = indexes.identity?.(mutations);
 	if (identityIssue !== undefined) {
 		return {
 			mutations,
@@ -672,10 +685,9 @@ function* prepareSteps(
 		};
 	}
 	yield;
-	const sequenceIssue =
-		scalarFieldUpdate || appScalarsOnly
-			? undefined
-			: mutationSequenceAdmissionIssue(prevDoc, mutations);
+	if (!scalarFieldUpdate && !appScalarsOnly)
+		indexes.sequence ??= sequenceAdmissionIndex(prevDoc);
+	const sequenceIssue = indexes.sequence?.(mutations);
 	if (sequenceIssue !== undefined) {
 		return {
 			mutations,

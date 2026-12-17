@@ -82,11 +82,12 @@ export function mutationTargetsInvalid(
 	);
 }
 
-type Translations = Map<string, Map<string, TranslationEntry>>;
+type Projection = (count: number) => BlueprintDoc;
+type TargetCheck = (mutation: Mutation, project: Projection) => boolean;
 
 export interface PendingTargets {
 	readonly reduction: PendingReduction;
-	readonly translations?: Translations;
+	readonly check?: TargetCheck;
 }
 
 /** A translation fingerprint may need the app as of an earlier point
@@ -94,16 +95,26 @@ export interface PendingTargets {
  * reading, and later writes resume the unclosed reduction. */
 export class TargetAdmission {
 	private reduction: PendingReduction | undefined;
-	private translations?: Translations;
+	private check?: TargetCheck;
 	constructor(
 		private readonly doc: BlueprintDoc,
 		private readonly mutations: readonly Mutation[],
 		private readonly previous?: PendingTargets,
 	) {
-		this.reduction = previous?.reduction;
+		this.check = previous?.check;
 	}
 
 	private through(count: number): PendingReduction {
+		// Rebuilding the indexes after a failed extension may first need a
+		// translation fingerprint from *inside* the previously checked batch.
+		const saved = this.previous?.reduction;
+		if (
+			saved &&
+			saved.mutations.length <= count &&
+			(!this.reduction ||
+				this.reduction.mutations.length < saved.mutations.length)
+		)
+			this.reduction = saved;
 		if (this.reduction?.mutations.length === count) return this.reduction;
 		const edits =
 			count === this.mutations.length
@@ -116,18 +127,34 @@ export class TargetAdmission {
 	}
 
 	invalid(): boolean {
+		/* A scalar field edit cannot create, remove, move, or claim an authored
+		 * identity. It also cannot alter a sequence. The general admission path
+		 * below materializes every live collection in the document so it can
+		 * simulate structural batches; doing that for each keystroke made an
+		 * ordinary inspector edit O(document size). Keep inline-option replacement
+		 * on the general path because it does replace authored option identities. */
+		if (
+			this.mutations.length === 1 &&
+			this.mutations[0]?.kind === "updateField" &&
+			!("optionsSource" in this.mutations[0].patch)
+		) {
+			const mutation = this.mutations[0];
+			const field = this.doc.fields[mutation.uuid];
+			return field === undefined || field.kind !== mutation.targetKind;
+		}
+		this.check ??= targetIndex(this.doc);
+		const check = this.check;
+		const project = (count: number) => this.through(count).close().doc;
+		const start = this.previous?.check
+			? this.previous.reduction.mutations.length
+			: 0;
 		return (
-			checkingOrderedTargets(() =>
-				indexedTargetsInvalid(
-					this.doc,
-					this.mutations,
-					(count) => this.through(count).close().doc,
-					this.previous,
-					(entries) => {
-						this.translations = entries;
-					},
-				),
-			) ?? true
+			checkingOrderedTargets(() => {
+				for (let i = start; i < this.mutations.length; i++) {
+					if (check(this.mutations[i], project)) return true;
+				}
+				return false;
+			}) ?? true
 		);
 	}
 
@@ -142,7 +169,7 @@ export class TargetAdmission {
 	pending(): PendingTargets | undefined {
 		return checkingOrderedTargets(() => ({
 			reduction: this.through(this.mutations.length),
-			translations: this.translations,
+			check: this.check,
 		}));
 	}
 }
@@ -303,28 +330,7 @@ function orderedTargetInvalid(
 
 /** Target simulation after the identity and sequence fences. The ordered
  * checks run with the reduction, so they never replay each preceding edit. */
-function indexedTargetsInvalid(
-	doc: BlueprintDoc,
-	mutations: readonly Mutation[],
-	project: (count: number) => BlueprintDoc,
-	previous: PendingTargets | undefined,
-	remember: (translations: Translations) => void,
-): boolean {
-	/* A scalar field edit cannot create, remove, move, or claim an authored
-	 * identity. It also cannot alter a sequence. The general admission path
-	 * below materializes every live collection in the document so it can
-	 * simulate structural batches; doing that for each keystroke made an
-	 * ordinary inspector edit O(document size). Keep inline-option replacement
-	 * on the general path because it does replace authored option identities. */
-	if (
-		mutations.length === 1 &&
-		mutations[0]?.kind === "updateField" &&
-		!("optionsSource" in mutations[0].patch)
-	) {
-		const mutation = mutations[0];
-		const field = doc.fields[mutation.uuid];
-		return field === undefined || field.kind !== mutation.targetKind;
-	}
+function targetIndex(doc: BlueprintDoc): TargetCheck {
 	const modules = new Set(Object.keys(doc.modules));
 	const searchStates = new Map<string, ReturnType<typeof projectSearchOf>>();
 
@@ -645,7 +651,7 @@ function indexedTargetsInvalid(
 	const wireCodes = new Map<string, string>(
 		Object.entries(initialLocalization.wireCodes),
 	);
-	let translations = new Map<string, Map<string, TranslationEntry>>(
+	const translations = new Map<string, Map<string, TranslationEntry>>(
 		Object.entries(initialLocalization.translations).map(
 			([language, entries]) => [language, new Map(Object.entries(entries))],
 		),
@@ -657,9 +663,6 @@ function indexedTargetsInvalid(
 	const unitsOf = (at: BlueprintDoc) =>
 		new Map(collectTranslationUnits(at).map((unit) => [unit.id, unit]));
 	let translationUnits: ReturnType<typeof unitsOf> | undefined;
-	const validated = previous?.translations
-		? previous.reduction.mutations.length
-		: 0;
 	let index = 0;
 	let translationDoc = doc;
 	let translationUnitsDirty = false;
@@ -671,7 +674,7 @@ function indexedTargetsInvalid(
 	 * inventory, which a batch of many originals would otherwise rebuild once
 	 * per entry. */
 	const wordingChanged = new Set<TranslationUnitId>();
-	const sourceUnit = (unitId: TranslationUnitId) => {
+	const sourceUnit = (unitId: TranslationUnitId, project: Projection) => {
 		if (translationUnits && !translationUnitsDirty && wordingChanged.size > 0) {
 			const held = translationUnits.get(unitId);
 			const base = held?.generated?.base;
@@ -694,18 +697,7 @@ function indexedTargetsInvalid(
 		const raw = translationUnits.get(unitId);
 		return raw && wordingSourceUnit(translationDoc, raw);
 	};
-	for (const m of mutations) {
-		if (index === validated && previous?.translations) {
-			// The prefix may have provisionally pruned entries. Admission
-			// needs its actual live translation targets before cleanup.
-			translations = new Map(
-				[...previous.translations].map(([tag, entries]) => [
-					tag,
-					new Map(entries),
-				]),
-			);
-			translationUnitsDirty = true;
-		}
+	return (m, project) => {
 		switch (m.kind) {
 			case "addEntryPoint":
 			case "updateEntryPoint":
@@ -1595,10 +1587,6 @@ function indexedTargetsInvalid(
 					!languages.includes(m.to)
 				)
 					return true;
-				if (index < validated) {
-					sourceLanguage = m.to;
-					break;
-				}
 				const projected = project(index + 1);
 				const localization = effectiveAppLocalization(projected.localization);
 				if (localization.sourceLanguage !== m.to) return true;
@@ -1625,8 +1613,7 @@ function indexedTargetsInvalid(
 				break;
 			}
 			case "setTranslation": {
-				if (index < validated) break;
-				const unit = sourceUnit(m.unitId);
+				const unit = sourceUnit(m.unitId, project);
 				const target = translations.get(m.language);
 				if (
 					!unit ||
@@ -1680,8 +1667,7 @@ function indexedTargetsInvalid(
 				break;
 			}
 			case "reviewTranslation": {
-				if (index < validated) break;
-				const unit = sourceUnit(m.unitId);
+				const unit = sourceUnit(m.unitId, project);
 				if (
 					unit === undefined ||
 					!translationSourceFingerprintsEqual(
@@ -1767,7 +1753,6 @@ function indexedTargetsInvalid(
 		) {
 			translationUnitsDirty = true;
 		}
-	}
-	remember(translations);
-	return false;
+		return false;
+	};
 }

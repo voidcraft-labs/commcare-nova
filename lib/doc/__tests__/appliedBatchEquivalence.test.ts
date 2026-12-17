@@ -27,6 +27,10 @@ import { menuScreenDocArbitrary } from "@/lib/commcare/__tests__/menuScreenDocAr
 import { suiteDocArbitrary } from "@/lib/commcare/__tests__/suiteDocArbitrary";
 import { blueprintDocArbitrary } from "@/lib/commcare/__tests__/xformDocArbitrary";
 import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
+import {
+	PendingEdits,
+	prepareMutationCandidate,
+} from "@/lib/doc/commitVerdicts";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import {
@@ -105,6 +109,28 @@ describe("a batch applied in two steps", () => {
 						birth.slice(0, cut % (birth.length + 1)),
 					);
 					prefix.close();
+					// Split a real construction batch twice. Every accepted extension
+					// must match a fresh admission from the original empty app.
+					let pending = PendingEdits.restore(
+						empty,
+						admitMutationBatch([]),
+					).pending;
+					let start = 0;
+					const split = cut % (birth.length + 1);
+					for (const end of [Math.floor(split / 2), split, birth.length]) {
+						if (end <= start) continue;
+						const step = pending.prepare(
+							admitMutationBatch(birth.slice(start, end)),
+						);
+						const full = prepareMutationCandidate(
+							empty,
+							admitMutationBatch(birth.slice(0, end)),
+						);
+						expect(step.prepared).toEqual(full);
+						if (!step.pending) break;
+						pending = step.pending;
+						start = end;
+					}
 					expect(prefix.append(birth).close().doc).toEqual(expected);
 					/* An earlier state of the same app: its birth batch cut short,
 					 * so the diff to the whole one adds what the cut left. */

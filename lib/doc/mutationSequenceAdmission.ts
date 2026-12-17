@@ -2,6 +2,7 @@ import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import { isContainer } from "@/lib/domain";
 import { assertNever } from "@/lib/utils/assertNever";
+import { admissionIndex } from "./admissionIndex";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
 import { convertedOptionsIn } from "./convertedOptions";
 
@@ -388,9 +389,16 @@ export function mutationSequenceAdmissionIssue(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): MutationSequenceAdmissionIssue | undefined {
+	return sequenceAdmissionIndex(doc)(mutations);
+}
+
+export function sequenceAdmissionIndex(doc: BlueprintDoc) {
 	const state = stateFromDoc(doc);
 	const convertedOptions = convertedOptionsIn(doc);
-	for (const [mutationIndex, mutation] of mutations.entries()) {
+	function check(
+		mutation: Mutation,
+		mutationIndex: number,
+	): MutationSequenceAdmissionIssue | undefined {
 		const converted = convertedOptions(mutation);
 		switch (mutation.kind) {
 			case "addModule":
@@ -1166,6 +1174,7 @@ export function mutationSequenceAdmissionIssue(
 			default:
 				assertNever(mutation, "mutationSequenceAdmissionIssue");
 		}
+		return undefined;
 	}
-	return undefined;
+	return admissionIndex(check);
 }

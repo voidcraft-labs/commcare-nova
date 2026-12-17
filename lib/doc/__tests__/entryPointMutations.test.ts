@@ -84,14 +84,8 @@ describe("owned entry-point mutations", () => {
 		} as const;
 		const all = admitMutationBatch([name("One"), add, name("Two"), change]);
 		const writes = vi.spyOn(appReducers, "applyAppMutation");
-		const identities = vi.spyOn(
-			identityAdmission,
-			"mutationIdentityAdmissionIssue",
-		);
-		const sequences = vi.spyOn(
-			sequenceAdmission,
-			"mutationSequenceAdmissionIssue",
-		);
+		const identities = vi.spyOn(identityAdmission, "identityAdmissionIndex");
+		const sequences = vi.spyOn(sequenceAdmission, "sequenceAdmissionIndex");
 		try {
 			const canonical = prepareMutationCandidate(doc, all);
 			expect(canonical.nextDoc.forms[target.formUuid]?.entryPoint?.id).toBe(
@@ -112,6 +106,20 @@ describe("owned entry-point mutations", () => {
 			expect(stale.pending).toBeUndefined();
 			const staged = pending.prepare(admitMutationBatch([name("Two"), change]));
 			expect(staged.prepared.nextDoc).toEqual(canonical.nextDoc);
+			expect(writes).toHaveBeenCalledTimes(2);
+			identities.mockClear();
+			sequences.mockClear();
+			writes.mockClear();
+			let current = PendingEdits.restore(doc, admitMutationBatch([])).pending;
+			for (const mutation of all) {
+				const step = current.prepare(admitMutationBatch([mutation]));
+				if (!step.pending) throw new Error("Expected an admitted step");
+				current = step.pending;
+				if (mutation.kind === "updateEntryPoint")
+					expect(step.prepared.nextDoc).toEqual(canonical.nextDoc);
+			}
+			expect(identities).toHaveBeenCalledTimes(1);
+			expect(sequences).toHaveBeenCalledTimes(1);
 			expect(writes).toHaveBeenCalledTimes(2);
 		} finally {
 			writes.mockRestore();
