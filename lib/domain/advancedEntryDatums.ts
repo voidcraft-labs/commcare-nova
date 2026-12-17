@@ -44,7 +44,8 @@ import { documentAnswerBy } from "./answers";
 import {
 	basicCaseSlots,
 	type CaseSlotFacts,
-	caseSlotFacts,
+	type FormCaseScope,
+	formCaseScope,
 	heldOwnOrCreateBlockExpresses,
 	isWorkerRecordUpdate,
 	needsCaseBlock,
@@ -385,7 +386,7 @@ function sharedWorkerSelectionIndex(
 	parent: Form,
 	op: CaseOperation,
 ): number | undefined {
-	const facts = caseSlotFacts(doc, parent.uuid);
+	const facts = formCaseScope(doc, parent.uuid);
 	if (heldWorkerBlockExpresses(facts, op)) return undefined;
 	const load = advancedLoadOf(facts, op);
 	if (!load || loadClause(facts, op, load) !== undefined) return undefined;
@@ -431,7 +432,7 @@ export type AdvancedLoadRef =
  *  form its own load, an update or close the chain load its target names,
  *  the form's first `worker-record` update the worker's load. */
 export function advancedLoadOf(
-	f: CaseSlotFacts,
+	f: FormCaseScope,
 	operation: CaseOperation,
 ): AdvancedLoadRef | undefined {
 	if (operation.action === "own") {
@@ -473,7 +474,7 @@ function readsQuestion(
 ): boolean {
 	const source = caseWriteValueField(value);
 	if (source === undefined || !f.repeatOf.has(source.field)) return false;
-	const field = f.doc.fields[source.field];
+	const field = f.slice.fields[source.field];
 	if (field === undefined || field.kind === "label" || isContainer(field))
 		return false;
 	if (source.link && !isCaptureField(field)) return false;
@@ -521,7 +522,7 @@ function readsCaseLabel(
 	const source = caseWriteValueField(value);
 	if (source === undefined || source.link || !f.repeatOf.has(source.field))
 		return false;
-	const field = f.doc.fields[source.field];
+	const field = f.slice.fields[source.field];
 	const sourceRepeat = f.repeatOf.get(source.field);
 	return (
 		(sourceRepeat === undefined || sourceRepeat === repeat) &&
@@ -563,7 +564,7 @@ function ownerExpressible(
  * follow-up. The own label may already have a published Save to Case
  * path, or may take the chosen load directly. */
 function ownLabelNeedsSeparateClose(
-	f: CaseSlotFacts,
+	f: FormCaseScope,
 	load: Extract<AdvancedLoadRef, { kind: "chain" }>,
 ): boolean {
 	const own = f.own;
@@ -571,7 +572,7 @@ function ownLabelNeedsSeparateClose(
 		own !== undefined &&
 		f.form.type === "followup" &&
 		!f.severalCases &&
-		f.module?.caseType !== USERCASE_CASE_TYPE &&
+		f.moduleCaseType !== USERCASE_CASE_TYPE &&
 		ownFormSelectionIndex(f.doc, f.formUuid) === load.index &&
 		!f.positionedOperations.has(own.uuid) &&
 		own.writes?.some((write) => readsLoadLabel(f, write)) === true &&
@@ -585,7 +586,7 @@ function ownLabelNeedsSeparateClose(
  *  the proof lane's gated run and is not tried; no load meets
  *  `appended-name-taken`, since its tag steps around every root name. */
 export function loadClause(
-	f: CaseSlotFacts,
+	f: FormCaseScope,
 	operation: CaseOperation,
 	load: AdvancedLoadRef,
 ): AdvancedIneligibility | undefined {
@@ -606,15 +607,14 @@ export function loadClause(
 	const selectionUsesWorkerRecord =
 		load.kind === "chain" &&
 		(f.form.caseSelections?.[load.index]?.caseType === USERCASE_CASE_TYPE ||
-			(operation.action === "own" &&
-				f.module?.caseType === USERCASE_CASE_TYPE));
+			(operation.action === "own" && f.moduleCaseType === USERCASE_CASE_TYPE));
 	if (
 		(name !== undefined && !readsQuestion(f, name, undefined)) ||
 		writes.some(
 			(write) =>
 				!readsQuestion(
 					f,
-					caseWriteCalendarDayRead(f.doc, write.value) ?? write.value,
+					caseWriteCalendarDayRead(f.slice, write.value) ?? write.value,
 					undefined,
 				) &&
 				!(
@@ -717,7 +717,7 @@ export function unplacedSessionGuardBlocksUnder(
 ): ReadonlySet<Uuid> {
 	const { doc } = scope;
 	const blocks = new Set<Uuid>();
-	let facts: CaseSlotFacts | undefined;
+	let facts: FormCaseScope | undefined;
 	let advanced: boolean | undefined;
 	for (const op of operations) {
 		// A typed lookup outside the opening choices cannot be an Advanced
@@ -738,7 +738,7 @@ export function unplacedSessionGuardBlocksUnder(
 			if (planned.placement.kind === "save-to-case") blocks.add(op.uuid);
 			continue;
 		}
-		facts ??= caseSlotFacts(doc, formUuid);
+		facts ??= formCaseScope(doc, formUuid);
 		// A registration creates the case. An update of several selected
 		// cases uses one shared row without a separate text guard.
 		if (op.action === "own" && (facts.registration || facts.severalCases))
@@ -768,7 +768,7 @@ export interface OpenActionView {
 	>;
 }
 
-function renamedChainModules(f: CaseSlotFacts): ReadonlySet<Uuid> {
+function renamedChainModules(f: FormCaseScope): ReadonlySet<Uuid> {
 	if (f.moduleUuid === undefined) return new Set();
 	const alignment = rootSelectionAlignment(f.doc, {
 		kind: "form",
@@ -780,7 +780,7 @@ function renamedChainModules(f: CaseSlotFacts): ReadonlySet<Uuid> {
 
 /** The first clause that keeps `operation` from an open action. */
 export function openActionClause(
-	f: CaseSlotFacts,
+	f: FormCaseScope,
 	operation: CaseOperation,
 	view: OpenActionView,
 ): AdvancedIneligibility | undefined {
@@ -806,7 +806,7 @@ export function openActionClause(
 		operation.action === "create" || operation.action === "own"
 			? operation.name
 			: undefined;
-	const question = caseNameCalendarDayRead(f.doc, name) ?? name;
+	const question = caseNameCalendarDayRead(f.slice, name) ?? name;
 	if (
 		(question !== undefined &&
 			!readsQuestion(f, question, repeat) &&
@@ -815,7 +815,7 @@ export function openActionClause(
 			(write) =>
 				!readsQuestion(
 					f,
-					caseWriteCalendarDayRead(f.doc, write.value) ?? write.value,
+					caseWriteCalendarDayRead(f.slice, write.value) ?? write.value,
 					repeat,
 				) &&
 				!(
@@ -876,7 +876,7 @@ export function openActionClause(
 	const caseType =
 		operation.action === "create"
 			? operation.caseType
-			: (f.module?.caseType ?? "");
+			: (f.moduleCaseType ?? "");
 	if (!f.moduleCaseTypes.has(caseType) || !CASE_TYPE_PATTERN.test(caseType))
 		return "type-not-a-menu";
 	const sharer = sharingCloses(f).get(operation.uuid);
@@ -1448,7 +1448,7 @@ function buildEntryActionPlan(
 	formUuid: Uuid,
 	carriedSet: ReadonlySet<Uuid>,
 ): EntryActionPlan {
-	const f = caseSlotFacts(doc, formUuid);
+	const f = formCaseScope(doc, formUuid);
 	const sharedBy = new Map<Uuid, Uuid>();
 	for (const [createUuid, close] of sharingCloses(f))
 		sharedBy.set(close.uuid, createUuid);
@@ -1509,7 +1509,7 @@ function buildEntryActionPlan(
 			opens.push({
 				operationUuid: op.uuid,
 				caseType:
-					op.action === "create" ? op.caseType : (f.module?.caseType ?? ""),
+					op.action === "create" ? op.caseType : (f.moduleCaseType ?? ""),
 				own: op.action === "own",
 				repeat,
 			});

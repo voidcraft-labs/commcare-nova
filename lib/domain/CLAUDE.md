@@ -439,9 +439,20 @@ constructors and holds no `WeakMap` and no settled check for it.
 - `partsAnswer` and `partsAnswerBy`: one answer per several parts, read off
   whatever holds them (the document, or a `Pick` view made fresh per call).
   Each named part is a subject, so the holder's own identity never matters.
+- `partSequenceAnswer`: one answer per sequence of parts, of any length,
+  each part an object taken by identity, `ABSENT_PART` where one is absent.
+  It is kept only where every part is settled all the way down, and every
+  document whose parts are the same objects in the same order shares it. A
+  form's slice is one (below). No part is a primitive, so every level below
+  the root hangs from a part: the level for parts `0..k` is held only by the
+  `WeakMap` of the level above it, keyed by part `k`, so it is reachable
+  only while every part up to `k` lives, and goes once any of them does. A
+  sequence that is empty or starts with `ABSENT_PART` would hang from the
+  root, so it is derived for at each ask.
 - `answerOver` and `answerOverBy`: one answer per answer the table gave out
-  (a form's structure, a plan). Only the root value of a kept answer counts;
-  an object nested inside one, or any other object, is derived for each time.
+  (a form's structure, a slice, a plan). Only the root value of a kept answer
+  counts; an object nested inside one, or any other object, is derived for
+  each time.
 - `documentWorkspace`: the one exception, for the few objects that cannot be
   frozen: the two that keep filling as they are asked (the form link
   projection context and a form's plan of generated nodes) and the reader's
@@ -458,6 +469,42 @@ constructors and holds no `WeakMap` and no settled check for it.
   one caller is a field move's verdict, which shows that a move within a form
   decides no inferred fact before it carries inference to the move's
   candidate (`expression/inference.ts::shareInferenceAcrossMove`).
+
+**A form's slice.** `doc.fields` and `doc.fieldOrder` are records of the
+whole app, so any field edit replaces them, and an answer keyed by them is
+derived again for every form. `formSlice.ts::formSliceOf(doc, form)` gives a
+form's own content as one frozen object: the form record, the record of
+each field its tree holds, the order array of the form and of each uuid of
+its tree that has one, and the tree in walk order. A uuid an order names
+with no field record stands in the order and the tree and has no record. The
+tree is walked by the presence of an order entry
+(`fieldWalk.ts::walkFormTree`), the widest of the walks over a form, so
+every walk of a form finds in the slice what it reads of the form. Nothing of
+another form, of a menu or of the document is in it. The slice is a
+`partSequenceAnswer` keyed by the form record, then each field record and
+order array of the tree in walk order, so it is the same object in every
+document where those are the same objects, in the same order: an edit of one
+form gives that form a new slice and leaves every other form's as it was. A
+`partsAnswer` keyed by the form record, `fields` and `fieldOrder` stands in
+front of it, so a second ask of the same document walks nothing. A form the
+document does not hold has no slice (`undefined`).
+
+An answer over a slice takes the slice, and named primitives or document
+parts beside it, never the document: what its derivation cannot reach it
+cannot read. The submission layout and the authored case change paths are
+answers over the slice alone; a form's structure takes the slice, the menu
+that lists the form and whether the app asks every form for a location; a
+form's case slot facts take the slice and, as values, the menu, its case
+type, whether it selects several cases and the shared set of case types
+derived from the modules record,
+and its basic case slots are an answer over the facts; the write views and
+the case scalar text take the slice, the own arm's case type and `caseTypes`.
+The facts hold no document: an analysis that reads beyond the form takes a
+`FormCaseScope` (`basicCaseSlots.ts::formCaseScope`), the facts with the
+document beside them, which no answer keeps. A structure's `expressionAt`
+reads the slice. `lib/doc/__tests__/formSliceCarry.test.ts` holds every such
+answer, carried to an edited document, equal to the answer of a copy that
+shares no object with it.
 
 A key part is a primitive or an object taken by identity that its caller
 vouches never changes while it keys an answer (a lookup naming, a lookup
@@ -1224,7 +1271,7 @@ A hidden value’s optional `answerType` keeps the kind of answer its opening as
 
 ### Independently placed submitted values
 
-`fieldOrder` holds worker controls and each bodyless field's Builder position. A question can name a different group in the same repeat entry to hold its answer with `submissionPlacement: {parent}`. Groups and bodyless values keep their screen parent. `submissionLayout(form, fields, fieldOrder)` resolves the control and submitted parent maps and derives the stored data order the HQ form builder preserves. Form expressions, generated case paths and read-back use the submitted tree. Workers traverse the control tree and read and write by those submitted identities.
+`fieldOrder` holds worker controls and each bodyless field's Builder position. A question can name a different group in the same repeat entry to hold its answer with `submissionPlacement: {parent}`. Groups and bodyless values keep their screen parent. `formSubmissionLayout(doc, form)` resolves the control and submitted parent maps and derives the stored data order the HQ form builder preserves, over the form's slice; `submissionLayout(form, fields, fieldOrder)` does the same for field records held outside a document (a preview's translated fields). Form expressions, generated case paths and read-back use the submitted tree. Workers traverse the control tree and read and write by those submitted identities.
 A form’s submitted answer envelope is `Form.dataRootName`. Its effective value is `formRootName(form)`, defaulting to `data`. It is independent of the form’s visible name, UUID and submission namespace. The accepted name must be both an XML name and one the mobile XPath lexer can address. Attachments resolve against the committed form's effective root and repeat indices.
 
 Repeating groups can carry localized prose for their first and subsequent add buttons (`addFirstLabel` and `addLabel`). The repeat owns each text by its field UUID. An empty repeat falls back to the subsequent caption when the first is absent. A later invitation uses only the subsequent caption. Existing language resolution, answer references, rich-text editing and read-back all use the ordinary field translation units.

@@ -1,5 +1,5 @@
 import { entryOperationCaseType } from "./advancedEntryDatums";
-import { partsAnswerBy } from "./answers";
+import { partsAnswer } from "./answers";
 // lib/domain/caseWriteViews.ts
 //
 // A field's "Saves to": the writes of the form's case operations that save
@@ -15,8 +15,9 @@ import { partsAnswerBy } from "./answers";
 // computed from the answer, not the answer, and is not in the view.
 //
 // A form's case operations save only that form's own answers, so a field's
-// views are read from the field's own form. Views are derived once per
-// document object: documents are replaced, never changed in place.
+// views are read from the field's own form. A form's views are an answer of
+// its slice, the own arm's case type and the case type catalog
+// (`formSlice.ts`), so a form an edit elsewhere left as it was keeps them.
 
 import type { BlueprintDoc, CaseType } from "./blueprint";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
@@ -33,7 +34,11 @@ import type {
 } from "./expression/types";
 import { formOfField } from "./fieldForm";
 import type { fieldValueType } from "./fieldValueType";
-import { firstOrderedModuleListingForm } from "./formMembership";
+import {
+	firstModuleListingForm,
+	firstOrderedModuleListingForm,
+} from "./formMembership";
+import { type FormSlice, formSliceOf } from "./formSlice";
 import {
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
@@ -43,7 +48,6 @@ import {
 	caseOperationRunsPerSelectedCase,
 	caseWriteKeyOf,
 	type FormType,
-	operationCaseType,
 	RESERVED_CASE_OPERATION_TYPES,
 	sameCaseWriteKey,
 } from "./forms";
@@ -252,7 +256,13 @@ export function isViewAt(
 
 type ViewDoc = Pick<
 	BlueprintDoc,
-	"forms" | "fields" | "formOrder" | "modules" | "caseTypes" | "fieldParent"
+	| "forms"
+	| "fields"
+	| "fieldOrder"
+	| "formOrder"
+	| "modules"
+	| "caseTypes"
+	| "fieldParent"
 >;
 
 const NO_VIEWS: readonly FieldCaseWriteView[] = [];
@@ -270,24 +280,65 @@ export function fieldCaseWriteViews(
 	return formCaseWriteViews(doc, formUuid).get(fieldUuid) ?? NO_VIEWS;
 }
 
-/** Every field's view in one form, keyed by the field's uuid. One answer per
- * form, of the document parts a view reads (`answers.ts`), so a fresh holder
- * of the same parts finds it. */
-export const formCaseWriteViews: (
-	doc: ViewDoc,
+/**
+ * What a form's write views read: the form's slice, the case type of the
+ * menu that lists it (the own arm's), and the case type catalog (a write
+ * through a link). Nothing else of the document.
+ */
+export interface FormViewInputs {
+	readonly slice: FormSlice;
+	readonly ownCaseType: string | undefined;
+	readonly caseTypes: BlueprintDoc["caseTypes"];
+}
+
+/** The inputs of `formUuid`'s views in `doc`, or `undefined` where `doc`
+ *  holds no such form. */
+export function formViewInputs(
+	doc: Pick<
+		BlueprintDoc,
+		"forms" | "fields" | "fieldOrder" | "formOrder" | "modules" | "caseTypes"
+	>,
 	formUuid: Uuid,
-) => ReadonlyMap<Uuid, readonly FieldCaseWriteView[]> = partsAnswerBy(
+): FormViewInputs | undefined {
+	const slice = formSliceOf(doc, formUuid);
+	if (slice === undefined) return undefined;
+	const moduleUuid = firstModuleListingForm(doc.formOrder, formUuid);
+	return {
+		slice,
+		ownCaseType:
+			moduleUuid === undefined ? undefined : doc.modules[moduleUuid]?.caseType,
+		caseTypes: doc.caseTypes,
+	};
+}
+
+const NO_FORM_VIEWS: ReadonlyMap<Uuid, readonly FieldCaseWriteView[]> =
+	new Map();
+
+/** Every field's view in one form, keyed by the field's uuid: empty for a
+ * form `doc` does not hold. */
+export function formCaseWriteViews(
+	doc: Pick<
+		BlueprintDoc,
+		"forms" | "fields" | "fieldOrder" | "formOrder" | "modules" | "caseTypes"
+	>,
+	formUuid: Uuid,
+): ReadonlyMap<Uuid, readonly FieldCaseWriteView[]> {
+	const inputs = formViewInputs(doc, formUuid);
+	return inputs === undefined ? NO_FORM_VIEWS : viewsOf(inputs);
+}
+
+/** One answer per form slice and the two values beside it (`answers.ts`),
+ * so a form an edit elsewhere left as it was keeps its views. */
+export const viewsOf = partsAnswer(
 	"form case write views",
-	{
-		forms: true,
-		fields: true,
-		formOrder: true,
-		modules: true,
-		caseTypes: true,
-		fieldParent: true,
-	},
-	(formUuid: Uuid) => formUuid,
-	(doc: ViewDoc, formUuid) => deriveFormViews(doc, formUuid),
+	{ slice: true, ownCaseType: true, caseTypes: true },
+	(inputs: FormViewInputs) =>
+		deriveFormViews(
+			inputs.slice,
+			(operation) =>
+				operation.action !== "own" ? operation.caseType : inputs.ownCaseType,
+			inputs.caseTypes,
+		),
 );
 
 /** The expression whose result a subsequent read of an untyped case
@@ -463,23 +514,26 @@ export function caseNameCalendarDayRead(
  * entry. The editor keeps one set of definitions on the parent. */
 export function entryCaseWriteViews(doc: BlueprintDoc, entryUuid: Uuid) {
 	const parent = doc.forms[entryUuid]?.shadowOf?.form;
-	return parent
-		? deriveFormViews(doc, parent, (op) =>
-				entryOperationCaseType(doc, entryUuid, op),
-			)
-		: formCaseWriteViews(doc, entryUuid);
+	if (parent === undefined) return formCaseWriteViews(doc, entryUuid);
+	const slice = formSliceOf(doc, parent);
+	return slice === undefined
+		? new Map<Uuid, FieldCaseWriteView[]>()
+		: deriveFormViews(
+				slice,
+				(op) => entryOperationCaseType(doc, entryUuid, op),
+				doc.caseTypes,
+			);
 }
 
+/** The views of the slice's form, each operation's case type read by
+ *  `typeOfOperation`. */
 function deriveFormViews(
-	doc: ViewDoc,
-	formUuid: Uuid,
-	typeOfOperation?: (operation: CaseOperation) => string | undefined,
+	slice: FormSlice,
+	typeOfOperation: (operation: CaseOperation) => string | undefined,
+	caseTypes: BlueprintDoc["caseTypes"],
 ): ReadonlyMap<Uuid, readonly FieldCaseWriteView[]> {
 	const views = new Map<Uuid, FieldCaseWriteView[]>();
-	const form = Object.hasOwn(doc.forms, formUuid)
-		? doc.forms[formUuid]
-		: undefined;
-	if (form === undefined) return views;
+	const { form, formUuid } = slice;
 	const ownUuid = form.caseOperations?.find(
 		(operation) => operation.action === "own",
 	)?.uuid;
@@ -489,11 +543,7 @@ function deriveFormViews(
 		else existing.push(view);
 	};
 	for (const operation of form.caseOperations ?? []) {
-		const operationType =
-			operation.retype ??
-			(typeOfOperation
-				? typeOfOperation(operation)
-				: operationCaseType(doc, formUuid, operation));
+		const operationType = operation.retype ?? typeOfOperation(operation);
 		if (operationType === undefined) continue;
 		const destination = operationDestination(operation, form.type, ownUuid);
 		const slotView = (
@@ -501,7 +551,7 @@ function deriveFormViews(
 			value: Expression | undefined,
 		): void => {
 			const day =
-				slot === "name" ? caseNameCalendarDayRead(doc, value) : undefined;
+				slot === "name" ? caseNameCalendarDayRead(slice, value) : undefined;
 			const read = caseWriteValueField(day ?? value);
 			if (read === undefined) return;
 			add(
@@ -525,7 +575,7 @@ function deriveFormViews(
 		slotView("name", operation.name);
 		slotView("owner", operation.owner);
 		for (const write of operation.writes ?? []) {
-			const day = caseWriteCalendarDayRead(doc, write.value);
+			const day = caseWriteCalendarDayRead(slice, write.value);
 			const read = caseWriteValueField(day ?? write.value);
 			if (read === undefined) continue;
 			const key = caseWriteKeyOf(write);
@@ -534,7 +584,7 @@ function deriveFormViews(
 				const reached = resolveRelationDestination(
 					{ kind: "ancestor", via: key.via },
 					operationType,
-					doc.caseTypes ?? [],
+					caseTypes ?? [],
 				);
 				// A `via` the catalog does not resolve saves nowhere the
 				// validator admits (`CASE_WRITE_VIA_INVALID`, reason

@@ -25,7 +25,7 @@ import type { PersistableDoc } from "./blueprint";
 import { type CaptureFieldKind, isCaptureFieldKind } from "./fields";
 import { formRootName } from "./formAnswerRoot";
 import type { Platform } from "./platforms";
-import { submissionLayout } from "./submissionLayout";
+import { formSubmissionLayout } from "./submissionLayout";
 
 /** What one platform accepts as a worker's capture. */
 export interface CaptureLimits {
@@ -134,7 +134,7 @@ export function committedCapturePath(
 	if (capture === undefined || !isCaptureFieldKind(capture.kind))
 		return undefined;
 	for (const form of Object.values(doc.forms)) {
-		const submitted = submissionLayout(form.uuid, doc.fields, doc.fieldOrder);
+		const submitted = formSubmissionLayout(doc, form.uuid);
 		if (!submitted.parents.has(capture.uuid)) continue;
 		const steps = [capture.id];
 		let parent = submitted.parents.get(capture.uuid);

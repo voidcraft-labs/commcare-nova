@@ -1,7 +1,7 @@
 /**
  * Named hook: a question's "Saves to", the writes of its form's case
- * operations that save its answer (`fieldCaseWriteViews`, read through the
- * reference index). The views are derived once per document object, and the
+ * operations that save its answer (`fieldCaseWriteViews`). An unchanged form
+ * can keep its views across edits. Even after a reload the
  * subscription compares them by each view's primitive key, so an edit that
  * changes none of the field's writes does not re-render the rail.
  */

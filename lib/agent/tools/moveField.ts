@@ -52,7 +52,7 @@ import type { Mutation } from "@/lib/doc/types";
 import type { Field, Uuid } from "@/lib/domain";
 import { isContainer, uuidSchema } from "@/lib/domain";
 import { projectProseTemplate } from "@/lib/domain/prose";
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 import type { ToolInvocationContext } from "../workspace/types";
 import {
 	guardedMutate,
@@ -125,7 +125,7 @@ export const moveFieldTool = {
 			if (!target.ok) return fail(target.error);
 			const moved = target.field;
 			const formName = target.form.name;
-			const layout = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
+			const layout = formSubmissionLayout(doc, formUuid);
 			const submitted = input.where === "submission" ? layout : undefined;
 			const resolveOther = (fieldUuid: string) =>
 				resolveFieldAddress(doc, { moduleUuid, formUuid, fieldUuid });
@@ -299,11 +299,9 @@ export const moveFieldTool = {
 			const landing =
 				submitted === undefined
 					? (newDoc.fieldOrder[destParentUuid] ?? [])
-					: (submissionLayout(
-							formUuid,
-							newDoc.fields,
-							newDoc.fieldOrder,
-						).children.get(destParentUuid) ?? []);
+					: (formSubmissionLayout(newDoc, formUuid).children.get(
+							destParentUuid,
+						) ?? []);
 			const landedInDest = landing.includes(moved.uuid);
 			if (!postField || !landedInDest) {
 				return fail(

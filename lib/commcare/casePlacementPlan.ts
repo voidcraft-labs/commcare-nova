@@ -518,7 +518,7 @@ function buildPlan(
 	 *  name's question by `questionPath`. */
 	const createNamePath = (operation: CaseOperation): string | null => {
 		if (operation.name === undefined) return null;
-		const day = basicCreatedNameCalendarDay({ doc, form }, operation);
+		const day = basicCreatedNameCalendarDay({ slice: doc, form }, operation);
 		const field = day === undefined ? undefined : bareRead(day);
 		return field === undefined
 			? questionPath(operation.name, "case_name")

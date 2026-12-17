@@ -72,7 +72,7 @@ import {
 	sourceWritePropertyProblem,
 	sourceWritePropertySentence,
 } from "@/lib/domain/questionId";
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 
 /** Why an ID was rejected. Useful for tests and for callers that brand
  *  failure classes differently; human-facing copy rides `message` /
@@ -185,9 +185,7 @@ function siblingsSubmittedTo(doc: BlueprintDoc, parent: Uuid): readonly Uuid[] {
 	const form = formOfField(doc, parent);
 	return form === undefined
 		? (doc.fieldOrder[parent] ?? [])
-		: (submissionLayout(form, doc.fields, doc.fieldOrder).children.get(
-				parent,
-			) ?? []);
+		: (formSubmissionLayout(doc, form).children.get(parent) ?? []);
 }
 
 /** True when `parentUuid`'s children (minus the excluded uuid) already

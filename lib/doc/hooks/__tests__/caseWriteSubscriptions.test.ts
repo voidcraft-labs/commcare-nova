@@ -6,6 +6,10 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { formCasePlacementView } from "@/lib/doc/casePlacements";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { casePlacementViewKey } from "@/lib/doc/hooks/useCasePlacements";
 import { sameFieldCaseWriteViews } from "@/lib/doc/hooks/useFieldCaseWrites";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -69,8 +73,15 @@ describe("case-write subscriptions", () => {
 		const renamed = commit(doc, [{ kind: "setAppName", name: "Renamed" }]);
 		const before = fieldCaseWriteViews(doc, noteUuid);
 		const after = fieldCaseWriteViews(renamed, noteUuid);
-		expect(after).not.toBe(before);
-		expect(sameFieldCaseWriteViews(before, after)).toBe(true);
+		expect(after).toBe(before);
+		// Reloading the same app loses object identity. The rail still
+		// compares the destinations rather than re-rendering on a reload.
+		const reloaded = hydratePersistedBlueprint(
+			structuredClone(toPersistableDoc(renamed)),
+		);
+		const fresh = fieldCaseWriteViews(reloaded, noteUuid);
+		expect(fresh).not.toBe(before);
+		expect(sameFieldCaseWriteViews(before, fresh)).toBe(true);
 
 		const plan = planFieldCaseWrite(renamed, noteUuid, {
 			caseType: "patient",

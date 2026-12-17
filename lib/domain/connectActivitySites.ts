@@ -5,7 +5,7 @@ import type {
 	ConnectRole,
 } from "./fields/connectActivity";
 import { ownRecordValue } from "./records";
-import { submissionLayout } from "./submissionLayout";
+import { formSubmissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 
 /** A submitted activity uses its field id at its submitted place. The groups
@@ -28,7 +28,7 @@ export function connectActivitySites(
 	const path: Uuid[] = [];
 	const guards: Expression[] = [];
 	const repeats: Uuid[] = [];
-	const { children } = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
+	const { children } = formSubmissionLayout(doc, formUuid);
 	const visit = (parent: Uuid) => {
 		for (const uuid of children.get(parent) ?? []) {
 			const field = ownRecordValue(doc.fields, uuid);

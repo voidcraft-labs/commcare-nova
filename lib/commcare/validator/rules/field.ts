@@ -1,4 +1,4 @@
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 /**
  * Field-level validation rules.
  *
@@ -411,11 +411,7 @@ function invalidFieldId(field: Field, ctx: FieldContext): ValidationError[] {
 	const namespaceFindings = invalidAnswerNamespace(field, ctx);
 	const problem = questionIdProblem(field.id);
 	if (problem === undefined) return namespaceFindings;
-	const layout = submissionLayout(
-		ctx.formUuid,
-		ctx.doc.fields,
-		ctx.doc.fieldOrder,
-	);
+	const layout = formSubmissionLayout(ctx.doc, ctx.formUuid);
 	const parentKey = layout.parents.get(field.uuid);
 	const siblingUuids =
 		parentKey === undefined ? [] : layout.children.get(parentKey);

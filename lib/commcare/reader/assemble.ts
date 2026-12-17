@@ -79,7 +79,7 @@ import {
 import { canonicalSearchAnswerColumn } from "@/lib/domain/searchResultDetail";
 import {
 	designerScreenOrder,
-	submissionLayout,
+	formSubmissionLayout,
 } from "@/lib/domain/submissionLayout";
 import {
 	defaultWording,
@@ -367,9 +367,9 @@ function flagPrintsNothing(
  * for both.
  */
 function placementAsRead(doc: BlueprintDoc, form: Uuid): BlueprintDoc {
-	const layout = submissionLayout(form, doc.fields, doc.fieldOrder);
+	const layout = formSubmissionLayout(doc, form);
 	if (layout.problems.size > 0) return doc;
-	const screens = designerScreenOrder(form, doc.fields, doc.fieldOrder);
+	const screens = designerScreenOrder(doc, form);
 	const redundant = [...layout.controlParents].flatMap(([uuid, parent]) =>
 		doc.fields[uuid]?.submissionPlacement?.parent === parent ? [uuid] : [],
 	);

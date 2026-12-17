@@ -40,7 +40,7 @@ import { formStructure } from "@/lib/domain/expression/formStructure";
 import { formOfField } from "@/lib/domain/fieldForm";
 import { queryRepeatPlacementExpresses } from "@/lib/domain/queryRepeatPlacement";
 import { settledEditOf } from "@/lib/domain/settled";
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 
 export type { PlacementHoldEntry };
 export { placementTargetKey };
@@ -405,11 +405,7 @@ export function holdExpresses(
 		case "module-kind":
 			return heldKindExpresses(doc, entry.moduleUuid);
 		case "case-change-groups": {
-			const layout = submissionLayout(
-				entry.formUuid,
-				doc.fields,
-				doc.fieldOrder,
-			);
+			const layout = formSubmissionLayout(doc, entry.formUuid);
 			return entry.placement.positions.every(
 				({ parent, beforeDataField, beforeControlField }) => {
 					const scope = parent ?? entry.formUuid;

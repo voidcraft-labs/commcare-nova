@@ -79,6 +79,11 @@ const derivations = vi.hoisted(() => ({
  *  derived, by its name: the document each derivation was for, in order. */
 const derived = vi.hoisted(() => ({ byName: new Map<string, unknown[]>() }));
 
+/** Each per-form answer of the table derived over a form's slice
+ *  (`lib/domain/formSlice.ts`), by its name: the form each derivation was
+ *  for, in order. */
+const perForm = vi.hoisted(() => ({ byName: new Map<string, unknown[]>() }));
+
 /** Every candidate the commit gate accepted, in order. */
 const gate = vi.hoisted(() => ({ candidates: [] as unknown[] }));
 
@@ -111,8 +116,44 @@ vi.mock("@/lib/doc/commitVerdicts", async (importOriginal) => {
  *  table, with the document it was derived for. */
 vi.mock("@/lib/domain/answers", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/lib/domain/answers")>();
+	/** The form a per-form answer's subject is for: a slice, or a view that
+	 *  holds one. */
+	const formOfSubject = (subject: unknown): unknown => {
+		const held = subject as {
+			formUuid?: unknown;
+			slice?: { formUuid?: unknown };
+		};
+		return held.slice?.formUuid ?? held.formUuid;
+	};
+	/** `derive`, recording the form of each subject it derives for. */
+	const counted = <D extends (...args: never[]) => unknown>(
+		name: string,
+		derive: D,
+	): D => {
+		const call = derive as unknown as (...args: unknown[]) => unknown;
+		const recorded = (subject: unknown, ...rest: unknown[]) => {
+			const forms = perForm.byName.get(name) ?? [];
+			forms.push(formOfSubject(subject));
+			perForm.byName.set(name, forms);
+			return call(subject, ...rest);
+		};
+		return recorded as unknown as D;
+	};
 	return {
 		...actual,
+		partsAnswer: ((name, parts, derive, options) =>
+			actual.partsAnswer(
+				name,
+				parts,
+				counted(name, derive),
+				options,
+			)) as typeof actual.partsAnswer,
+		answerOver: ((name, derive, options) =>
+			actual.answerOver(
+				name,
+				counted(name, derive),
+				options,
+			)) as typeof actual.answerOver,
 		documentAnswer: (
 			name: string,
 			derive: (doc: BlueprintDoc) => unknown,
@@ -217,6 +258,7 @@ afterEach(() => {
 	derivations.linkWalks = 0;
 	gate.candidates = [];
 	derived.byName = new Map();
+	perForm.byName = new Map();
 });
 
 const formOf = (index: number) => testUuid(`visit-form-${index}`);
@@ -717,6 +759,13 @@ const WHOLE_APP_ANSWERS = [
 	"app case relation catalog",
 ] as const;
 
+/** Answers of one form, each over the form's slice (`lib/domain/formSlice.ts`). */
+const PER_FORM_ANSWERS = [
+	"form structure",
+	"submission layout",
+	"case slot facts",
+] as const;
+
 /** How many times each whole-app answer is derived while `work` runs. */
 function wholeAppDerivationsDuring(work: () => void) {
 	derived.byName = new Map();
@@ -834,6 +883,66 @@ describe("one builder edit of an app with a second language", () => {
 			"reference index": 1,
 			"expression inference": 2,
 			"app case relation catalog": 2,
+		});
+		expect(large).toEqual(small);
+	});
+
+	/** The forms each per-form answer is derived for while `work` runs. */
+	function perFormDerivationsDuring(work: () => void) {
+		perForm.byName = new Map();
+		work();
+		return Object.fromEntries(
+			PER_FORM_ANSWERS.map((name) => [
+				name,
+				[...(perForm.byName.get(name) ?? [])],
+			]),
+		);
+	}
+
+	function perFormCountsOf(
+		edit: (mutations: ReturnType<typeof createBlueprintMutations>) => unknown,
+	) {
+		return SIZES.map((size) => {
+			const { mutations } = translatedBuilder(size);
+			return perFormDerivationsDuring(() => {
+				expect(edit(mutations)).toMatchObject({ ok: true });
+			});
+		});
+	}
+
+	it("derives a form's own answers for the one form a label edit touches, whatever the app's size", () => {
+		const [small, large] = perFormCountsOf((mutations) =>
+			mutations.updateField(noteOf(0), "text", {
+				label: proseText("Remark"),
+			}),
+		);
+		// The edit gives the first form a new slice and leaves every other
+		// form's as it was, so each answer over a slice is derived once, for
+		// the first form, at every size.
+		expect(small).toEqual({
+			"form structure": [formOf(0)],
+			"submission layout": [formOf(0)],
+			"case slot facts": [formOf(0)],
+		});
+		expect(large).toEqual(small);
+	});
+
+	it("derives a form's own answers for the one form an added question touches, whatever the app's size", () => {
+		const [small, large] = perFormCountsOf((mutations) =>
+			mutations.addField(formOf(0), {
+				uuid: testUuid("cost-added-question"),
+				kind: "text",
+				id: "added",
+				label: proseText("Added"),
+			}),
+		);
+		// One form, once for the commit and once more where its undo step's
+		// replay makes a document of its own (`diffGranularSteps`), whose
+		// first form holds an order array of its own.
+		expect(small).toEqual({
+			"form structure": [formOf(0)],
+			"submission layout": [formOf(0), formOf(0)],
+			"case slot facts": [formOf(0)],
 		});
 		expect(large).toEqual(small);
 	});

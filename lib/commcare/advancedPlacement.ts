@@ -110,7 +110,11 @@ import {
 	openActionClause,
 	opensCase,
 } from "@/lib/domain/advancedEntryDatums";
-import { type CaseSlotFacts, caseSlotFacts } from "@/lib/domain/basicCaseSlots";
+import {
+	type CaseSlotFacts,
+	type FormCaseScope,
+	formCaseScope,
+} from "@/lib/domain/basicCaseSlots";
 import { planPlacements } from "./placement";
 
 export type { AdvancedIneligibility } from "@/lib/domain";
@@ -140,7 +144,7 @@ export function loadIneligibility(
 	formUuid: Uuid,
 	operationUuid: Uuid | "own",
 ): AdvancedIneligibility | undefined {
-	const f = caseSlotFacts(doc, formUuid);
+	const f = formCaseScope(doc, formUuid);
 	const operation = operationOf(f, operationUuid);
 	const load = advancedLoadOf(f, operation);
 	return load === undefined ? "scope" : loadClause(f, operation, load);
@@ -152,7 +156,7 @@ export function loadIneligibility(
  */
 export function openActionViewBefore(
 	doc: BlueprintDoc,
-	f: CaseSlotFacts,
+	f: FormCaseScope,
 	operation: CaseOperation,
 ): OpenActionView {
 	const { placements } = planPlacements(doc, f.formUuid, {
@@ -185,7 +189,7 @@ export function openActionIneligibility(
 	formUuid: Uuid,
 	operationUuid: Uuid | "own",
 ): AdvancedIneligibility | undefined {
-	const f = caseSlotFacts(doc, formUuid);
+	const f = formCaseScope(doc, formUuid);
 	const operation = operationOf(f, operationUuid);
 	return openActionClause(
 		f,

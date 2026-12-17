@@ -66,6 +66,8 @@ import {
 	type CaseSlotFacts,
 	type ConditionScope,
 	caseSlotFacts,
+	type FormCaseScope,
+	formCaseScope,
 	isWorkerRecordUpdate,
 	needsCaseBlock,
 	ownSlotReasons,
@@ -213,7 +215,7 @@ export function statedCondition(
 }
 
 function saveToCaseReasons(
-	f: CaseSlotFacts,
+	f: FormCaseScope,
 	subject: PlacementSubject,
 	placement: SaveToCasePlacement,
 ): PlacementIneligibility[] {
@@ -269,7 +271,7 @@ interface CoreOptions {
 	readonly carried: ReadonlySet<Uuid>;
 }
 
-function planCore(f: CaseSlotFacts, options: CoreOptions): CorePlan {
+function planCore(f: FormCaseScope, options: CoreOptions): CorePlan {
 	const placements = new Map<PlacementSubjectKey, PlannedPlacement>();
 	const nodes = planGeneratedNodes(f.doc, f.formUuid);
 	const slots = basicCaseSlots(f.doc, f.formUuid, {
@@ -372,9 +374,9 @@ function planCore(f: CaseSlotFacts, options: CoreOptions): CorePlan {
 			if (subcase.inSource) {
 				const scope =
 					op.forEach === undefined
-						? FormPath.root(f.doc.forms[f.formUuid]?.dataRootName)
+						? FormPath.root(f.form.dataRootName)
 						: (repeatRowPath(f.doc, f.formUuid, op.forEach.repeat) ??
-							FormPath.root(f.doc.forms[f.formUuid]?.dataRootName));
+							FormPath.root(f.form.dataRootName));
 				// The block runs once per selected case, in the selected-case
 				// row's operations group, named in the operations namespace of
 				// its authored scope.
@@ -486,7 +488,7 @@ function planCore(f: CaseSlotFacts, options: CoreOptions): CorePlan {
 }
 
 function ownCloseReasons(
-	f: CaseSlotFacts,
+	f: FormCaseScope,
 	placement: CasePlacement,
 ): PlacementIneligibility[] {
 	if (!f.closesOwn) return [{ reason: "no-close" }];
@@ -515,7 +517,7 @@ function receiverSafeOperationName(facts: CaseSlotFacts, id: string): string {
  * operation's id.
  */
 function authoredCasePlacement(
-	f: CaseSlotFacts,
+	f: FormCaseScope,
 	operationUuid: Uuid,
 ): SaveToCasePlacement | undefined {
 	const located = authoredCaseChangePaths(f.doc, f.formUuid).get(operationUuid);
@@ -544,7 +546,7 @@ function authoredCasePlacement(
 }
 
 function derivedSaveToCase(
-	f: CaseSlotFacts,
+	f: FormCaseScope,
 	subject: PlacementSubject,
 	nodes: ReturnType<typeof planGeneratedNodes>,
 ): SaveToCasePlacement {
@@ -560,9 +562,9 @@ function derivedSaveToCase(
 	const repeat = operation?.forEach?.repeat;
 	let scope =
 		repeat === undefined
-			? FormPath.root(f.doc.forms[f.formUuid]?.dataRootName)
+			? FormPath.root(f.form.dataRootName)
 			: (repeatRowPath(f.doc, f.formUuid, repeat) ??
-				FormPath.root(f.doc.forms[f.formUuid]?.dataRootName));
+				FormPath.root(f.form.dataRootName));
 	const authoredScope = scope;
 	const segments: string[] = [];
 	for (const segment of saveToCaseBlockShape(f.doc, f.formUuid, subject)) {
@@ -642,7 +644,7 @@ interface ActionState {
 function advancedRootNames(f: CaseSlotFacts): ReadonlySet<string> {
 	const names = new Set<string>();
 	for (const uuid of f.submittedChildren.get(f.formUuid) ?? []) {
-		const field = f.doc.fields[uuid];
+		const field = f.slice.fields[uuid];
 		if (field !== undefined) names.add(field.id);
 	}
 	for (const op of f.operations)
@@ -663,7 +665,7 @@ function advancedRootNames(f: CaseSlotFacts): ReadonlySet<string> {
 function advancedRowNames(f: CaseSlotFacts, repeat: Uuid): ReadonlySet<string> {
 	const names = new Set<string>();
 	for (const uuid of f.submittedChildren.get(repeat) ?? []) {
-		const field = f.doc.fields[uuid];
+		const field = f.slice.fields[uuid];
 		if (field !== undefined) names.add(field.id);
 	}
 	for (const op of f.operations)
@@ -685,7 +687,7 @@ function advancedRowNames(f: CaseSlotFacts, repeat: Uuid): ReadonlySet<string> {
  * tagged (`allocateAdvancedTags`): the chain's loads, the worker's, then the
  * open actions, a kept hold's tag first.
  */
-function planAdvancedCore(f: CaseSlotFacts, options: CoreOptions): CorePlan {
+function planAdvancedCore(f: FormCaseScope, options: CoreOptions): CorePlan {
 	const nodes = planGeneratedNodes(f.doc, f.formUuid);
 	const chain = advancedLoadChain(f.doc, f.formUuid);
 	const excluded = options.exclude;
@@ -834,7 +836,7 @@ function planAdvancedCore(f: CaseSlotFacts, options: CoreOptions): CorePlan {
 				const state: (typeof opens)[number] = {
 					operationUuid: op.uuid,
 					caseType:
-						op.action === "create" ? op.caseType : (f.module?.caseType ?? ""),
+						op.action === "create" ? op.caseType : (f.moduleCaseType ?? ""),
 					repeat,
 					indexed,
 				};
@@ -1033,7 +1035,7 @@ const keptCorePlan = documentAnswerBy(
 		forceBasic: Uuid | undefined,
 	) => [formUuid, kind, exclude.join(","), forceBasic],
 	(doc, formUuid, kind, exclude, forceBasic): CorePlan & FormPlacements => {
-		const f = caseSlotFacts(doc, formUuid);
+		const f = formCaseScope(doc, formUuid);
 		const core: CoreOptions = {
 			exclude: new Set([
 				...exclude,
@@ -1180,7 +1182,7 @@ export function isManagedSelectedCasePlacement(
 export function managedOwnPropertyOverlaps(doc: BlueprintDoc, formUuid: Uuid) {
 	const facts = caseSlotFacts(doc, formUuid);
 	const own = facts.own;
-	const caseType = facts.module?.caseType;
+	const caseType = facts.moduleCaseType;
 	if (
 		!CASE_LOADING_FORM_TYPES.has(facts.form.type) ||
 		facts.form.shadowOf !== undefined ||
@@ -1422,7 +1424,7 @@ export function placementIneligibility(
 	subject: PlacementSubject,
 	placement: CasePlacement,
 ): readonly PlacementIneligibility[] {
-	const f = caseSlotFacts(doc, formUuid);
+	const f = formCaseScope(doc, formUuid);
 	if (subject.kind === "own-close") return ownCloseReasons(f, placement);
 	const operation = f.operations.find(
 		(op) => op.uuid === subject.operationUuid,
@@ -1535,7 +1537,7 @@ function basicPlacementReasons(
  */
 function advancedPlacementReasons(
 	doc: BlueprintDoc,
-	f: CaseSlotFacts,
+	f: FormCaseScope,
 	operation: CaseOperation,
 	placement: AdvancedPlacement,
 	{ kind, carried }: { kind: "basic" | "advanced"; carried: boolean },
@@ -1663,7 +1665,7 @@ export function placementCandidates(
 	formUuid: Uuid,
 	subject: PlacementSubject,
 ): readonly CasePlacement[] {
-	const f = caseSlotFacts(doc, formUuid);
+	const f = formCaseScope(doc, formUuid);
 	const plan = corePlan(doc, formUuid, undefined);
 	const nodes = planGeneratedNodes(doc, formUuid);
 	if (subject.kind === "own-close") {
