@@ -15,7 +15,7 @@ index 586e6cdc..4ac60ec8 100644
    Apply the marks together across forms. Check the result again before
    comparing the blocks because changing a Hidden Value's first destination
 diff --git a/lib/commcare/reader/assemble.ts b/lib/commcare/reader/assemble.ts
-index 3f3b1d4b..7bd401ac 100644
+index 3f3b1d4b..cfedff23 100644
 --- a/lib/commcare/reader/assemble.ts
 +++ b/lib/commcare/reader/assemble.ts
 @@ -48,7 +48,7 @@ import {
@@ -66,7 +66,7 @@ index 3f3b1d4b..7bd401ac 100644
  				for (const uuid of automatic) {
  					const field = draft.fields[uuid];
  					if (field.kind === "hidden") delete field.answerType;
-@@ -481,7 +486,17 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
+@@ -481,7 +486,22 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
  					const field = draft.fields[uuid];
  					if (field.kind === "hidden") field.answerType = "datetime";
  				}
@@ -78,14 +78,19 @@ index 3f3b1d4b..7bd401ac 100644
 +			// days. Only retain its exception if the explicit clock would
 +			// otherwise fail the Hidden Value's own assignment check.
 +			const held = new Set<Uuid>();
-+			for (const uuid of isoDays)
-+				if (hiddenWriterVerdict(bound, uuid)?.writer.property === CASE_OPENED_DAY_PROPERTY)
++			for (const uuid of isoDays) {
++				// The typed clock excludes alternatives a device cannot
++				// select, such as a fallback after today's nonempty date.
++				if (inferExpressionTypes(bound).hiddenOpinions.get(uuid)?.holdsCalendarValues)
++					days.add(uuid);
++				else if (hiddenWriterVerdict(bound, uuid)?.writer.property === CASE_OPENED_DAY_PROPERTY)
 +					held.add(uuid);
++			}
 +			return withCandidate(bound, draft=>{
  				// The source bind belongs to the answer. Every bare Save
  				// to Case row reading that same day sees the same projection.
  				for (const [formUuid, { placements }] of appPlacements(doc))
-@@ -495,8 +510,15 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
+@@ -495,8 +515,15 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
  							)
  								continue;
  							const read = caseWriteValueField(write.value);
@@ -103,10 +108,14 @@ index 3f3b1d4b..7bd401ac 100644
  			});
  		},
 diff --git a/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts b/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
-index 4c2a5c00..f08c87c2 100644
+index 4c2a5c00..cb65e6e4 100644
 --- a/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
 +++ b/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
-@@ -23,6 +23,7 @@ import {
+@@ -20,9 +20,11 @@ import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+ import { appliedBatch } from "@/lib/doc/mutations";
+ import type { BlueprintDoc } from "@/lib/domain";
+ import {
++	coalesce,
  	dateCoerce,
  	type Expression,
  	eq,
@@ -114,20 +123,23 @@ index 4c2a5c00..f08c87c2 100644
  	formField,
  	ifExpr,
  	literal,
-@@ -360,6 +361,40 @@ it.each([false, true])(
+@@ -360,6 +362,47 @@ it.each([false, true])(
  	},
  );
  
-+it.each(["mixed", "mixed sibling", "text", "text sibling"] as const)(
++it.each(["mixed", "mixed sibling", "text", "text sibling", "coalesce sibling", "constant sibling"] as const)(
 +	"keeps an ISO calendar calculation through two publishes (%s)",
 +	async (example) => {
 +		const sibling = example.endsWith("sibling");
 +		const mixed = example.startsWith("mixed");
++		const calendarOnly = example === "coalesce sibling" || example === "constant sibling";
 +		let doc = editDoc(savedWith(followUp("automatic", true), instant), draft => {
 +			const field = draft.fields[CLOCK];
 +			if (field.kind !== "hidden") throw new Error("Missing the clock.");
 +			const iso = formatDate(today(), "%Y-%m-%d");
-+			field.calculate = mixed ? ifExpr(eq(formField(PHONE_FIELD), literal("text")), iso, today()) : iso;
++			field.calculate = example === "coalesce sibling" ? coalesce(today(),iso) :
++				example === "constant sibling" ? ifExpr(term(literal(true)),today(),iso) :
++				mixed ? ifExpr(eq(formField(PHONE_FIELD), literal("text")), iso, today()) : iso;
 +			if (!sibling) return;
 +			draft.caseTypes?.[0].properties.push({name:"visit_day",label:proseText("Visit day"),data_type:"text"});
 +			const update = draft.forms[FORM].caseOperations?.find(one=>one.uuid===HELD);
@@ -142,12 +154,16 @@ index 4c2a5c00..f08c87c2 100644
 +			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
 +			const expected = canonDocument(doc);
 +			doc = read.draft.doc;
-+			expect(rows(doc)).toEqual([
++			expect(rows(doc)).toEqual(calendarOnly ? [
++				{...key,value:dateCoerce(instant)},
++				{property:"visit_day",value:dateCoerce(instant)},
++			] : [
 +				{ ...key, value:instant, ...(mixed && {reservedName:true}) },
 +				...(sibling ? [{property:"visit_day",value:instant,untypedAnswer:true}] : []),
 +			]);
 +			expect(rows(doc)).toEqual(rows(expected));
 +			expect(doc.fields[CLOCK]).toEqual(expected.fields[CLOCK]);
++			expect(openingCalculation(servedExport(expected).body,/format-date/)).toBe("/data/stamp");
 +		}
 +	},
 +);
