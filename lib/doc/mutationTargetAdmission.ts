@@ -34,6 +34,7 @@ import {
 import { projectSearchOf } from "@/lib/domain/modules";
 import { hasGeneratedWording } from "@/lib/domain/translationUnits";
 import { assertNever } from "@/lib/utils/assertNever";
+import { AdmissionOwners, AutomationMembers } from "./admissionOwners";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
 import { currentCaseSelections } from "./formEntryMutations";
 import { wordingSourceUnit } from "./localizationWorkspace";
@@ -82,11 +83,12 @@ export function mutationTargetsInvalid(
 	);
 }
 
-type Translations = Map<string, Map<string, TranslationEntry>>;
+type Projection = (count: number) => BlueprintDoc;
+type TargetCheck = (mutation: Mutation, project: Projection) => boolean;
 
 export interface PendingTargets {
 	readonly reduction: PendingReduction;
-	readonly translations?: Translations;
+	readonly check?: TargetCheck;
 }
 
 /** A translation fingerprint may need the app as of an earlier point
@@ -94,16 +96,24 @@ export interface PendingTargets {
  * reading, and later writes resume the unclosed reduction. */
 export class TargetAdmission {
 	private reduction: PendingReduction | undefined;
-	private translations?: Translations;
+	private check?: TargetCheck;
 	constructor(
 		private readonly doc: BlueprintDoc,
 		private readonly mutations: readonly Mutation[],
 		private readonly previous?: PendingTargets,
-	) {
-		this.reduction = previous?.reduction;
-	}
+	) {}
 
 	private through(count: number): PendingReduction {
+		// Rebuilding the indexes after a failed extension may first need a
+		// translation fingerprint from *inside* the previously checked batch.
+		const saved = this.previous?.reduction;
+		if (
+			saved &&
+			saved.mutations.length <= count &&
+			(!this.reduction ||
+				this.reduction.mutations.length < saved.mutations.length)
+		)
+			this.reduction = saved;
 		if (this.reduction?.mutations.length === count) return this.reduction;
 		const edits =
 			count === this.mutations.length
@@ -116,18 +126,36 @@ export class TargetAdmission {
 	}
 
 	invalid(): boolean {
+		/* A scalar field edit cannot create, remove, move, or claim an authored
+		 * identity. It also cannot alter a sequence. The general admission path
+		 * below materializes every live collection in the document so it can
+		 * simulate structural batches; doing that for each keystroke made an
+		 * ordinary inspector edit O(document size). Keep inline-option replacement
+		 * on the general path because it does replace authored option identities. */
+		if (
+			this.mutations.length === 1 &&
+			this.mutations[0]?.kind === "updateField" &&
+			!("optionsSource" in this.mutations[0].patch)
+		) {
+			const mutation = this.mutations[0];
+			const field = this.doc.fields[mutation.uuid];
+			return field === undefined || field.kind !== mutation.targetKind;
+		}
+		// Only carry the check when this pass actually advances it. A
+		// scalar-only batch can skip invalid() and still extend the reduction.
+		this.check = this.previous?.check ?? targetIndex(this.doc);
+		const check = this.check;
+		const project = (count: number) => this.through(count).close().doc;
+		const start = this.previous?.check
+			? this.previous.reduction.mutations.length
+			: 0;
 		return (
-			checkingOrderedTargets(() =>
-				indexedTargetsInvalid(
-					this.doc,
-					this.mutations,
-					(count) => this.through(count).close().doc,
-					this.previous,
-					(entries) => {
-						this.translations = entries;
-					},
-				),
-			) ?? true
+			checkingOrderedTargets(() => {
+				for (let i = start; i < this.mutations.length; i++) {
+					if (check(this.mutations[i], project)) return true;
+				}
+				return false;
+			}) ?? true
 		);
 	}
 
@@ -142,7 +170,7 @@ export class TargetAdmission {
 	pending(): PendingTargets | undefined {
 		return checkingOrderedTargets(() => ({
 			reduction: this.through(this.mutations.length),
-			translations: this.translations,
+			check: this.check,
 		}));
 	}
 }
@@ -303,28 +331,7 @@ function orderedTargetInvalid(
 
 /** Target simulation after the identity and sequence fences. The ordered
  * checks run with the reduction, so they never replay each preceding edit. */
-function indexedTargetsInvalid(
-	doc: BlueprintDoc,
-	mutations: readonly Mutation[],
-	project: (count: number) => BlueprintDoc,
-	previous: PendingTargets | undefined,
-	remember: (translations: Translations) => void,
-): boolean {
-	/* A scalar field edit cannot create, remove, move, or claim an authored
-	 * identity. It also cannot alter a sequence. The general admission path
-	 * below materializes every live collection in the document so it can
-	 * simulate structural batches; doing that for each keystroke made an
-	 * ordinary inspector edit O(document size). Keep inline-option replacement
-	 * on the general path because it does replace authored option identities. */
-	if (
-		mutations.length === 1 &&
-		mutations[0]?.kind === "updateField" &&
-		!("optionsSource" in mutations[0].patch)
-	) {
-		const mutation = mutations[0];
-		const field = doc.fields[mutation.uuid];
-		return field === undefined || field.kind !== mutation.targetKind;
-	}
+function targetIndex(doc: BlueprintDoc): TargetCheck {
 	const modules = new Set(Object.keys(doc.modules));
 	const searchStates = new Map<string, ReturnType<typeof projectSearchOf>>();
 
@@ -345,7 +352,7 @@ function indexedTargetsInvalid(
 	}
 	const forms = new Set(Object.keys(doc.forms));
 	const fields = new Set(Object.keys(doc.fields));
-	const formOwners = new Map<string, string>();
+	const formOwners = new AdmissionOwners();
 	for (const [moduleUuid, order] of Object.entries(doc.formOrder)) {
 		for (const formUuid of order) formOwners.set(formUuid, moduleUuid);
 	}
@@ -381,10 +388,10 @@ function indexedTargetsInvalid(
 	// silently no-op instead of surfacing the conflict, the exact invisible
 	// data loss this guard closes. Option, column, and search-input uuids are
 	// schema-required in the canonical fresh document.
-	const columnOwners = new Map<string, string>();
-	const sortOwners = new Map<string, string>();
-	const searchInputOwners = new Map<string, string>();
-	const filterOwners = new Map<string, string>();
+	const columnOwners = new AdmissionOwners();
+	const sortOwners = new AdmissionOwners();
+	const searchInputOwners = new AdmissionOwners();
+	const filterOwners = new AdmissionOwners();
 	/* Each filter row's kind: an order or a value matched under a key. An
 	 * edit of one kind on a row of the other would merge into a row of
 	 * neither shape, which no reader holds. */
@@ -436,58 +443,9 @@ function indexedTargetsInvalid(
 	const organizationLevels = new Set(Object.keys(doc.organizationLevels ?? {}));
 	const locationProperties = new Set(Object.keys(doc.locationProperties ?? {}));
 	const automations = new Map<string, "case-update" | "conditional-alert">();
-	const automationScheduleKinds = new Map<string, "immediate" | "timed">();
-	const automationItemOwners = new Map<
-		string,
-		{ automationUuid: string; collection: string }
-	>();
-	const seedAutomation = (
-		automation: NonNullable<BlueprintDoc["automations"]>[string],
-	): void => {
-		automations.set(automation.uuid, automation.kind);
-		for (const criterion of automation.criteria) {
-			automationItemOwners.set(criterion.uuid, {
-				automationUuid: automation.uuid,
-				collection: "criterion",
-			});
-		}
-		for (const criterion of automation.setupOnlyCriteria) {
-			automationItemOwners.set(criterion.uuid, {
-				automationUuid: automation.uuid,
-				collection: "setup-only-criterion",
-			});
-		}
-		if (automation.kind === "case-update") {
-			for (const update of automation.updates) {
-				automationItemOwners.set(update.uuid, {
-					automationUuid: automation.uuid,
-					collection: "update",
-				});
-			}
-			return;
-		}
-		automationScheduleKinds.set(automation.uuid, automation.schedule.kind);
-		for (const recipient of automation.recipients) {
-			automationItemOwners.set(recipient.uuid, {
-				automationUuid: automation.uuid,
-				collection: "recipient",
-			});
-		}
-		for (const event of automation.schedule.events) {
-			automationItemOwners.set(event.uuid, {
-				automationUuid: automation.uuid,
-				collection: `${automation.schedule.kind}-event`,
-			});
-		}
-		for (const filter of automation.userDataFilters) {
-			automationItemOwners.set(filter.uuid, {
-				automationUuid: automation.uuid,
-				collection: "user-data-filter",
-			});
-		}
-	};
+	const automationItems = new AutomationMembers(doc);
 	for (const automation of Object.values(doc.automations ?? {})) {
-		seedAutomation(automation);
+		automations.set(automation.uuid, automation.kind);
 	}
 	const userTypeValues = new Map(
 		Object.values(doc.userTypes ?? {}).map((userType) => [
@@ -566,7 +524,7 @@ function indexedTargetsInvalid(
 	// After-submit links are form-owned entities addressed by uuid. A link a
 	// peer removed (or a duplicate uuid on add) is a conflict, not a silent
 	// reducer no-op.
-	const formLinkOwners = new Map<string, string>();
+	const formLinkOwners = new AdmissionOwners();
 	for (const form of Object.values(doc.forms)) {
 		for (const link of form.formLinks ?? []) {
 			formLinkOwners.set(link.uuid, form.uuid);
@@ -595,30 +553,24 @@ function indexedTargetsInvalid(
 			removeSeededCaseOperation(formUuid, operationUuid);
 		}
 		caseOperationsByForm.delete(formUuid);
-		for (const [linkUuid, owner] of formLinkOwners) {
-			if (owner === formUuid) formLinkOwners.delete(linkUuid);
-		}
+		formLinkOwners.clearOwner(formUuid);
+	};
+	const clearConfig = (moduleUuid: string): void => {
+		modulesWithConfig.delete(moduleUuid);
+		sortOwners.clearOwner(moduleUuid);
+		columnOwners.clearOwner(moduleUuid);
+		filterOwners.clearOwner(moduleUuid);
+		searchInputOwners.clearOwner(moduleUuid);
 	};
 	const removeModuleTree = (moduleUuid: string): void => {
-		for (const [formUuid, owner] of formOwners) {
-			if (owner === moduleUuid) removeFormTree(formUuid);
-		}
+		for (const formUuid of formOwners.members(moduleUuid))
+			removeFormTree(formUuid);
 		modules.delete(moduleUuid);
 		routeSources.delete(moduleUuid);
 
 		moduleParents.delete(moduleUuid);
 		moduleChildren.delete(moduleUuid);
-		modulesWithConfig.delete(moduleUuid);
-		for (const [id, owner] of sortOwners)
-			if (owner === moduleUuid) sortOwners.delete(id);
-		for (const [columnUuid, owner] of columnOwners) {
-			if (owner === moduleUuid) columnOwners.delete(columnUuid);
-		}
-		for (const [filter, owner] of filterOwners)
-			if (owner === moduleUuid) filterOwners.delete(filter);
-		for (const [inputUuid, owner] of searchInputOwners) {
-			if (owner === moduleUuid) searchInputOwners.delete(inputUuid);
-		}
+		clearConfig(moduleUuid);
 	};
 	// A field's parent is a form or a group/repeat field — either may hold it.
 	const container = (uuid: string) =>
@@ -645,7 +597,7 @@ function indexedTargetsInvalid(
 	const wireCodes = new Map<string, string>(
 		Object.entries(initialLocalization.wireCodes),
 	);
-	let translations = new Map<string, Map<string, TranslationEntry>>(
+	const translations = new Map<string, Map<string, TranslationEntry>>(
 		Object.entries(initialLocalization.translations).map(
 			([language, entries]) => [language, new Map(Object.entries(entries))],
 		),
@@ -657,9 +609,6 @@ function indexedTargetsInvalid(
 	const unitsOf = (at: BlueprintDoc) =>
 		new Map(collectTranslationUnits(at).map((unit) => [unit.id, unit]));
 	let translationUnits: ReturnType<typeof unitsOf> | undefined;
-	const validated = previous?.translations
-		? previous.reduction.mutations.length
-		: 0;
 	let index = 0;
 	let translationDoc = doc;
 	let translationUnitsDirty = false;
@@ -671,7 +620,7 @@ function indexedTargetsInvalid(
 	 * inventory, which a batch of many originals would otherwise rebuild once
 	 * per entry. */
 	const wordingChanged = new Set<TranslationUnitId>();
-	const sourceUnit = (unitId: TranslationUnitId) => {
+	const sourceUnit = (unitId: TranslationUnitId, project: Projection) => {
 		if (translationUnits && !translationUnitsDirty && wordingChanged.size > 0) {
 			const held = translationUnits.get(unitId);
 			const base = held?.generated?.base;
@@ -694,18 +643,7 @@ function indexedTargetsInvalid(
 		const raw = translationUnits.get(unitId);
 		return raw && wordingSourceUnit(translationDoc, raw);
 	};
-	for (const m of mutations) {
-		if (index === validated && previous?.translations) {
-			// The prefix may have provisionally pruned entries. Admission
-			// needs its actual live translation targets before cleanup.
-			translations = new Map(
-				[...previous.translations].map(([tag, entries]) => [
-					tag,
-					new Map(entries),
-				]),
-			);
-			translationUnitsDirty = true;
-		}
+	return (m, project) => {
 		switch (m.kind) {
 			case "addEntryPoint":
 			case "updateEntryPoint":
@@ -792,17 +730,7 @@ function indexedTargetsInvalid(
 				// `caseListConfig:null` clears the config and all of its members.
 				// Config birth is the distinct `ensureCaseListConfig` command below.
 				if ("caseListConfig" in m.patch) {
-					for (const [id, owner] of sortOwners)
-						if (owner === m.uuid) sortOwners.delete(id);
-					for (const [filter, owner] of filterOwners)
-						if (owner === m.uuid) filterOwners.delete(filter);
-					for (const [columnUuid, owner] of columnOwners) {
-						if (owner === m.uuid) columnOwners.delete(columnUuid);
-					}
-					for (const [inputUuid, owner] of searchInputOwners) {
-						if (owner === m.uuid) searchInputOwners.delete(inputUuid);
-					}
-					modulesWithConfig.delete(m.uuid);
+					clearConfig(m.uuid);
 				}
 				if (m.ensureCaseListConfig === true) {
 					modulesWithConfig.add(m.uuid);
@@ -1431,16 +1359,13 @@ function indexedTargetsInvalid(
 				if (!locationProperties.has(m.uuid)) return true;
 				break;
 			case "addAutomation":
-				seedAutomation(m.automation);
+				automations.set(m.automation.uuid, m.automation.kind);
+				automationItems.add(m.automation);
 				break;
 			case "removeAutomation":
 				if (automations.get(m.uuid) !== m.targetKind) return true;
 				automations.delete(m.uuid);
-				automationScheduleKinds.delete(m.uuid);
-				for (const [uuid, owner] of automationItemOwners) {
-					if (owner.automationUuid === m.uuid)
-						automationItemOwners.delete(uuid);
-				}
+				automationItems.delete(m.uuid);
 				break;
 			case "updateAutomation":
 				if (automations.get(m.uuid) !== m.targetKind) return true;
@@ -1450,27 +1375,12 @@ function indexedTargetsInvalid(
 				break;
 			case "setAutomationSchedule":
 				if (automations.get(m.uuid) !== "conditional-alert") return true;
-				for (const [uuid, owner] of automationItemOwners) {
-					if (
-						owner.automationUuid === m.uuid &&
-						(owner.collection === "immediate-event" ||
-							owner.collection === "timed-event")
-					) {
-						automationItemOwners.delete(uuid);
-					}
-				}
-				automationScheduleKinds.set(m.uuid, m.schedule.kind);
-				for (const event of m.schedule.events) {
-					automationItemOwners.set(event.uuid, {
-						automationUuid: m.uuid,
-						collection: `${m.schedule.kind}-event`,
-					});
-				}
+				automationItems.schedule(m.uuid, m.schedule);
 				break;
 			case "updateAutomationSchedule":
 				if (
 					automations.get(m.uuid) !== "conditional-alert" ||
-					automationScheduleKinds.get(m.uuid) !== "timed"
+					!automationItems.get(m.uuid, "timed-event")
 				) {
 					return true;
 				}
@@ -1479,39 +1389,16 @@ function indexedTargetsInvalid(
 				const edit = m.edit;
 				const kind = automations.get(m.automationUuid);
 				if (kind === undefined || kind !== m.targetKind) return true;
-				if (
-					(edit.collection === "update" && kind !== "case-update") ||
-					((edit.collection === "recipient" ||
-						edit.collection === "user-data-filter" ||
-						edit.collection === "immediate-event" ||
-						edit.collection === "timed-event") &&
-						kind !== "conditional-alert") ||
-					(edit.collection === "immediate-event" &&
-						automationScheduleKinds.get(m.automationUuid) !== "immediate") ||
-					(edit.collection === "timed-event" &&
-						automationScheduleKinds.get(m.automationUuid) !== "timed")
-				) {
-					return true;
-				}
+				const items = automationItems.get(m.automationUuid, edit.collection);
+				if (!items) return true;
 				if (edit.operation === "add") {
-					automationItemOwners.set(edit.value.uuid, {
-						automationUuid: m.automationUuid,
-						collection: edit.collection,
-					});
+					items.add(edit.value.uuid);
 					break;
 				}
 				const itemUuid =
 					edit.operation === "update" ? edit.value.uuid : edit.uuid;
-				const owner = automationItemOwners.get(itemUuid);
-				if (
-					owner?.automationUuid !== m.automationUuid ||
-					owner.collection !== edit.collection
-				) {
-					return true;
-				}
-				if (edit.operation === "remove") {
-					automationItemOwners.delete(itemUuid);
-				}
+				if (!items.has(itemUuid)) return true;
+				if (edit.operation === "remove") items.delete(itemUuid);
 				break;
 			}
 			// ── App-level scalars — no entity target, always safe ──────
@@ -1595,10 +1482,6 @@ function indexedTargetsInvalid(
 					!languages.includes(m.to)
 				)
 					return true;
-				if (index < validated) {
-					sourceLanguage = m.to;
-					break;
-				}
 				const projected = project(index + 1);
 				const localization = effectiveAppLocalization(projected.localization);
 				if (localization.sourceLanguage !== m.to) return true;
@@ -1625,8 +1508,7 @@ function indexedTargetsInvalid(
 				break;
 			}
 			case "setTranslation": {
-				if (index < validated) break;
-				const unit = sourceUnit(m.unitId);
+				const unit = sourceUnit(m.unitId, project);
 				const target = translations.get(m.language);
 				if (
 					!unit ||
@@ -1680,8 +1562,7 @@ function indexedTargetsInvalid(
 				break;
 			}
 			case "reviewTranslation": {
-				if (index < validated) break;
-				const unit = sourceUnit(m.unitId);
+				const unit = sourceUnit(m.unitId, project);
 				if (
 					unit === undefined ||
 					!translationSourceFingerprintsEqual(
@@ -1767,7 +1648,6 @@ function indexedTargetsInvalid(
 		) {
 			translationUnitsDirty = true;
 		}
-	}
-	remember(translations);
-	return false;
+		return false;
+	};
 }

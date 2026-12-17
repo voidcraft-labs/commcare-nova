@@ -707,6 +707,111 @@ describe("mutation sequence admission", () => {
 		});
 	});
 
+	it("reports the first retired anchor after additions, moves and removal", () => {
+		const fx = fixture();
+		const mutations: Mutation[] = [];
+		let anchor = fx.fieldOne;
+		for (let i = 0; i < 256; i++) {
+			const uuid = testUuid(`sibling-${i}`);
+			mutations.push({
+				kind: "addField",
+				parentUuid: fx.formOne,
+				after: anchor,
+				field: {
+					kind: "text",
+					id: `q_${i}`,
+					label: proseText("Question"),
+					uuid,
+				},
+			});
+			anchor = uuid;
+		}
+		mutations.push(
+			{
+				kind: "moveField",
+				uuid: anchor,
+				toParentUuid: fx.formTwo,
+				after: fx.fieldTwo,
+			},
+			{
+				kind: "moveField",
+				uuid: fx.fieldTwo,
+				toParentUuid: fx.formTwo,
+				after: anchor,
+			},
+			{ kind: "removeField", uuid: anchor },
+		);
+		const mutationIndex = mutations.length;
+		mutations.push(
+			{
+				kind: "moveField",
+				uuid: fx.fieldTwo,
+				toParentUuid: fx.formTwo,
+				after: anchor,
+			},
+			{
+				kind: "moveField",
+				uuid: fx.fieldOne,
+				toParentUuid: fx.formOne,
+				after: MISSING,
+			},
+		);
+		expect(mutationSequenceAdmissionIssue(fx.doc, mutations)).toMatchObject({
+			mutationIndex,
+			anchor,
+		});
+	});
+
+	it("retains moved forms when removing their original module and retires them with the destination", () => {
+		const fx = fixture();
+		const edits: Mutation[] = [
+			{
+				kind: "moveForm",
+				uuid: fx.formOne,
+				toModuleUuid: fx.moduleTwo,
+				after: fx.formTwo,
+			},
+			{ kind: "removeModule", uuid: fx.moduleOne },
+		];
+		const edit: Mutation = {
+			kind: "updateField",
+			targetKind: "text",
+			uuid: fx.fieldOne,
+			patch: { id: "renamed" },
+		};
+		expect(mutationTargetsInvalid(fx.doc, [...edits, edit])).toBe(false);
+		expect(
+			mutationTargetsInvalid(fx.doc, [
+				...edits,
+				{ kind: "removeModule", uuid: fx.moduleTwo },
+				edit,
+			]),
+		).toBe(true);
+	});
+
+	it("keeps the old column out of a rebuilt case list", () => {
+		const fx = fixture();
+		const edits: Mutation[] = [
+			{
+				kind: "updateModule",
+				uuid: fx.moduleOne,
+				patch: { caseListConfig: null },
+			},
+			{
+				kind: "updateModule",
+				uuid: fx.moduleOne,
+				patch: {},
+				ensureCaseListConfig: true,
+			},
+		];
+		expect(mutationTargetsInvalid(fx.doc, edits)).toBe(false);
+		expect(
+			mutationTargetsInvalid(fx.doc, [
+				...edits,
+				{ kind: "removeColumn", moduleUuid: fx.moduleOne, uuid: fx.column },
+			]),
+		).toBe(true);
+	});
 	it("accepts an anchor introduced earlier in the same batch", () => {
 		const fx = fixture();
 		const first = testUuid("same-batch-first-module");

@@ -2,6 +2,8 @@ import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import { isContainer } from "@/lib/domain";
 import { assertNever } from "@/lib/utils/assertNever";
+import { admissionIndex } from "./admissionIndex";
+import { AdmissionOwners, AutomationMembers } from "./admissionOwners";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
 import { convertedOptionsIn } from "./convertedOptions";
 
@@ -12,157 +14,128 @@ export interface MutationSequenceAdmissionIssue {
 	readonly anchor: string;
 }
 
+/** The reducer owns actual order. Only membership at each step determines
+ * whether an anchor is legal, even for moves within the same collection. */
 interface SequenceState {
 	moduleParent: Map<string, string | null>;
-	moduleSiblingOrder: Map<string, string[]>;
-	formOrder: Map<string, string[]>;
+	moduleSiblingOrder: Map<string, Set<string>>;
+	formOrder: Map<string, Set<string>>;
 	formOwner: Map<string, string>;
-	fieldOrder: Map<string, string[]>;
+	fieldOrder: Map<string, Set<string>>;
 	fieldOwner: Map<string, string>;
-	userPropertyOrder: string[];
-	userTypeOrder: string[];
-	personaOrder: string[];
-	organizationLevelOrder: string[];
-	locationPropertyOrder: string[];
-	automationOrder: string[];
-	automationItemOrder: Map<string, string[]>;
-	casePropertyOrder: Map<string, string[]>;
-	columnListOrder: Map<string, string[]>;
-	columnDetailOrder: Map<string, string[]>;
-	columnOwner: Map<string, string>;
-	searchInputOrder: Map<string, string[]>;
-	searchInputOwner: Map<string, string>;
-	optionOrder: Map<string, string[]>;
-	operationOrder: Map<string, string[]>;
-	operationWrites: Map<string, string[]>;
-	operationLinks: Map<string, string[]>;
-	/** After-submit links per form, in array (= sequence) order. */
-	formLinkOrder: Map<string, string[]>;
+	userPropertyOrder: Set<string>;
+	userTypeOrder: Set<string>;
+	personaOrder: Set<string>;
+	organizationLevelOrder: Set<string>;
+	locationPropertyOrder: Set<string>;
+	automationOrder: Set<string>;
+	automationItemOrder: AutomationMembers;
+	casePropertyOrder: Map<string, Set<string>>;
+	columnListOrder: Map<string, Set<string>>;
+	columnDetailOrder: Map<string, Set<string>>;
+	columnOwner: AdmissionOwners;
+	searchInputOrder: Map<string, Set<string>>;
+	optionOrder: Map<string, Set<string>>;
+	operationOrder: Map<string, Set<string>>;
+	operationWrites: Map<string, Set<string>>;
+	operationLinks: Map<string, Set<string>>;
+	/** After-submit links per form, by membership. */
+	formLinkOrder: Map<string, Set<string>>;
 }
 
 const operationKey = (formUuid: string, operationUuid: string): string =>
 	`${formUuid}\0${operationUuid}`;
-const automationKey = (uuid: string, collection: string): string =>
-	`${uuid}\0${collection}`;
 
 function stateFromDoc(doc: BlueprintDoc): SequenceState {
 	const moduleParent = new Map<string, string | null>();
-	const moduleSiblingOrder = new Map<string, string[]>();
-	const moduleGroupKey = (parent: string | null): string => parent ?? "";
+	const moduleSiblingOrder = new Map<string, Set<string>>();
 	for (const uuid of doc.moduleOrder) {
 		const parent = doc.modules[uuid]?.parentModuleUuid ?? null;
 		moduleParent.set(uuid, parent);
 		const key = moduleGroupKey(parent);
-		const siblings = moduleSiblingOrder.get(key) ?? [];
-		siblings.push(uuid);
+		const siblings = moduleSiblingOrder.get(key) ?? new Set<string>();
+		siblings.add(uuid);
 		moduleSiblingOrder.set(key, siblings);
 	}
-	const formOrder = new Map<string, string[]>();
+	const formOrder = new Map<string, Set<string>>();
 	const formOwner = new Map<string, string>();
 	for (const [moduleUuid, order] of Object.entries(doc.formOrder)) {
-		formOrder.set(moduleUuid, [...order]);
+		formOrder.set(moduleUuid, new Set<string>(order));
 		for (const formUuid of order) formOwner.set(formUuid, moduleUuid);
 	}
 
-	const fieldOrder = new Map<string, string[]>();
+	const fieldOrder = new Map<string, Set<string>>();
 	const fieldOwner = new Map<string, string>();
 	for (const [parentUuid, order] of Object.entries(doc.fieldOrder)) {
-		fieldOrder.set(parentUuid, [...order]);
+		fieldOrder.set(parentUuid, new Set<string>(order));
 		for (const fieldUuid of order) fieldOwner.set(fieldUuid, parentUuid);
 	}
 
-	const columnListOrder = new Map<string, string[]>();
-	const columnDetailOrder = new Map<string, string[]>();
-	const columnOwner = new Map<string, string>();
-	const searchInputOrder = new Map<string, string[]>();
-	const searchInputOwner = new Map<string, string>();
+	const columnListOrder = new Map<string, Set<string>>();
+	const columnDetailOrder = new Map<string, Set<string>>();
+	const columnOwner = new AdmissionOwners();
+	const searchInputOrder = new Map<string, Set<string>>();
 	for (const module of Object.values(doc.modules)) {
 		const config = module.caseListConfig;
 		if (config === undefined) continue;
-		columnListOrder.set(module.uuid, [...config.listColumnOrder]);
-		columnDetailOrder.set(module.uuid, [...config.detailColumnOrder]);
+		columnListOrder.set(module.uuid, new Set<string>(config.listColumnOrder));
+		columnDetailOrder.set(
+			module.uuid,
+			new Set<string>(config.detailColumnOrder),
+		);
 		for (const column of config.columns)
 			columnOwner.set(column.uuid, module.uuid);
 		searchInputOrder.set(
 			module.uuid,
-			config.searchInputs.map((input) => input.uuid),
+			new Set<string>(config.searchInputs.map((input) => input.uuid)),
 		);
-		for (const input of config.searchInputs) {
-			searchInputOwner.set(input.uuid, module.uuid);
-		}
 	}
 
-	const optionOrder = new Map<string, string[]>();
+	const optionOrder = new Map<string, Set<string>>();
 	for (const field of Object.values(doc.fields)) {
 		if ("optionsSource" in field && field.optionsSource.kind === "inline") {
 			optionOrder.set(
 				field.uuid,
-				field.optionsSource.options.map((option) => option.uuid),
+				new Set<string>(
+					field.optionsSource.options.map((option) => option.uuid),
+				),
 			);
 		}
 	}
 
-	const casePropertyOrder = new Map(
+	const casePropertyOrder = new Map<string, Set<string>>(
 		(doc.caseTypes ?? []).map((caseType) => [
 			caseType.name,
-			caseType.properties.map((property) => property.name),
+			new Set<string>(caseType.properties.map((property) => property.name)),
 		]),
 	);
 
-	const operationOrder = new Map<string, string[]>();
-	const operationWrites = new Map<string, string[]>();
-	const operationLinks = new Map<string, string[]>();
-	const formLinkOrder = new Map<string, string[]>();
+	const operationOrder = new Map<string, Set<string>>();
+	const operationWrites = new Map<string, Set<string>>();
+	const operationLinks = new Map<string, Set<string>>();
+	const formLinkOrder = new Map<string, Set<string>>();
 	for (const form of Object.values(doc.forms)) {
 		formLinkOrder.set(
 			form.uuid,
-			(form.formLinks ?? []).map((link) => link.uuid),
+			new Set<string>((form.formLinks ?? []).map((link) => link.uuid)),
 		);
 		const operations = form.caseOperations ?? [];
 		operationOrder.set(
 			form.uuid,
-			operations.map((operation) => operation.uuid),
+			new Set<string>(operations.map((operation) => operation.uuid)),
 		);
 		for (const operation of operations) {
 			const key = operationKey(form.uuid, operation.uuid);
-			operationWrites.set(key, (operation.writes ?? []).map(caseWriteIdOf));
+			operationWrites.set(
+				key,
+				new Set<string>((operation.writes ?? []).map(caseWriteIdOf)),
+			);
 			operationLinks.set(
 				key,
-				(operation.links ?? []).map((link) => link.identifier),
+				new Set<string>((operation.links ?? []).map((link) => link.identifier)),
 			);
 		}
 	}
-	const automationItemOrder = new Map<string, string[]>();
-	for (const automation of Object.values(doc.automations ?? {})) {
-		automationItemOrder.set(
-			automationKey(automation.uuid, "criterion"),
-			automation.criteria.map((criterion) => criterion.uuid),
-		);
-		automationItemOrder.set(
-			automationKey(automation.uuid, "setup-only-criterion"),
-			automation.setupOnlyCriteria.map((criterion) => criterion.uuid),
-		);
-		if (automation.kind === "case-update") {
-			automationItemOrder.set(
-				automationKey(automation.uuid, "update"),
-				automation.updates.map((update) => update.uuid),
-			);
-		} else {
-			automationItemOrder.set(
-				automationKey(automation.uuid, "recipient"),
-				automation.recipients.map((recipient) => recipient.uuid),
-			);
-			automationItemOrder.set(
-				automationKey(automation.uuid, `${automation.schedule.kind}-event`),
-				automation.schedule.events.map((event) => event.uuid),
-			);
-			automationItemOrder.set(
-				automationKey(automation.uuid, "user-data-filter"),
-				automation.userDataFilters.map((filter) => filter.uuid),
-			);
-		}
-	}
-
 	return {
 		moduleParent,
 		moduleSiblingOrder,
@@ -170,19 +143,18 @@ function stateFromDoc(doc: BlueprintDoc): SequenceState {
 		formOwner,
 		fieldOrder,
 		fieldOwner,
-		userPropertyOrder: [...(doc.userPropertyOrder ?? [])],
-		userTypeOrder: [...(doc.userTypeOrder ?? [])],
-		personaOrder: [...(doc.personaOrder ?? [])],
-		organizationLevelOrder: [...(doc.organizationLevelOrder ?? [])],
-		locationPropertyOrder: [...(doc.locationPropertyOrder ?? [])],
-		automationOrder: [...(doc.automationOrder ?? [])],
-		automationItemOrder,
+		userPropertyOrder: new Set<string>(doc.userPropertyOrder ?? []),
+		userTypeOrder: new Set<string>(doc.userTypeOrder ?? []),
+		personaOrder: new Set<string>(doc.personaOrder ?? []),
+		organizationLevelOrder: new Set<string>(doc.organizationLevelOrder ?? []),
+		locationPropertyOrder: new Set<string>(doc.locationPropertyOrder ?? []),
+		automationOrder: new Set<string>(doc.automationOrder ?? []),
+		automationItemOrder: new AutomationMembers(doc),
 		casePropertyOrder,
 		columnListOrder,
 		columnDetailOrder,
 		columnOwner,
 		searchInputOrder,
-		searchInputOwner,
 		optionOrder,
 		operationOrder,
 		operationWrites,
@@ -202,70 +174,32 @@ function placeModule(
 ): boolean {
 	const currentParent = state.moduleParent.get(member);
 	if (requireExisting && currentParent === undefined) return false;
-	if (after === member) return false;
 	const destinationKey = moduleGroupKey(destinationParent);
-	/* The destination group without `member`: the group itself where it does
-	 * not hold `member`, which the state alone holds, so a birth places in
-	 * place rather than copying its whole sibling group. */
-	const group = state.moduleSiblingOrder.get(destinationKey) ?? [];
-	const destination = group.includes(member)
-		? group.filter((uuid) => uuid !== member)
-		: group;
-	let at: number;
-	if (after === undefined) at = destination.length;
-	else if (after === null) at = 0;
-	else {
-		const anchorIndex = destination.indexOf(after);
-		if (anchorIndex < 0) return false;
-		at = anchorIndex + 1;
+	const destination =
+		state.moduleSiblingOrder.get(destinationKey) ?? new Set<string>();
+	if (!place(destination, member, after)) return false;
+	if (currentParent !== undefined && currentParent !== destinationParent) {
+		state.moduleSiblingOrder.get(moduleGroupKey(currentParent))?.delete(member);
 	}
-	if (currentParent !== undefined) {
-		const currentKey = moduleGroupKey(currentParent);
-		state.moduleSiblingOrder.set(
-			currentKey,
-			(state.moduleSiblingOrder.get(currentKey) ?? []).filter(
-				(uuid) => uuid !== member,
-			),
-		);
-	}
-	destination.splice(at, 0, member);
 	state.moduleSiblingOrder.set(destinationKey, destination);
 	state.moduleParent.set(member, destinationParent);
 	return true;
 }
 
 function place(
-	sequence: string[],
+	sequence: Set<string>,
 	member: string,
 	after: string | null | undefined,
 	requireExisting = false,
 ): boolean {
-	if (requireExisting && !sequence.includes(member)) return false;
-	const without = sequence.filter((entry) => entry !== member);
-	if (after === undefined) {
-		sequence.splice(0, sequence.length, ...without, member);
-		return true;
-	}
-	if (after === null) {
-		sequence.splice(0, sequence.length, member, ...without);
-		return true;
-	}
-	const anchorIndex = without.indexOf(after);
-	if (after === member || anchorIndex < 0) return false;
-	sequence.splice(
-		0,
-		sequence.length,
-		...without.slice(0, anchorIndex + 1),
-		member,
-		...without.slice(anchorIndex + 1),
-	);
+	if (requireExisting && !sequence.has(member)) return false;
+	if (after === member || (after != null && !sequence.has(after))) return false;
+	sequence.add(member);
 	return true;
 }
 
-function removeMember(sequence: string[] | undefined, member: string): void {
-	if (sequence === undefined) return;
-	const index = sequence.indexOf(member);
-	if (index !== -1) sequence.splice(index, 1);
+function removeMember(sequence: Set<string> | undefined, member: string): void {
+	sequence?.delete(member);
 }
 
 function seedOperation(
@@ -276,10 +210,13 @@ function seedOperation(
 	>[number],
 ): void {
 	const key = operationKey(formUuid, operation.uuid);
-	state.operationWrites.set(key, (operation.writes ?? []).map(caseWriteIdOf));
+	state.operationWrites.set(
+		key,
+		new Set<string>((operation.writes ?? []).map(caseWriteIdOf)),
+	);
 	state.operationLinks.set(
 		key,
-		(operation.links ?? []).map((link) => link.identifier),
+		new Set<string>((operation.links ?? []).map((link) => link.identifier)),
 	);
 }
 
@@ -301,7 +238,7 @@ function containingForm(
 }
 
 function removeFieldTree(state: SequenceState, fieldUuid: string): void {
-	for (const child of [...(state.fieldOrder.get(fieldUuid) ?? [])]) {
+	for (const child of state.fieldOrder.get(fieldUuid) ?? []) {
 		removeFieldTree(state, child);
 	}
 	removeMember(
@@ -314,7 +251,7 @@ function removeFieldTree(state: SequenceState, fieldUuid: string): void {
 }
 
 function removeFormTree(state: SequenceState, formUuid: string): void {
-	for (const fieldUuid of [...(state.fieldOrder.get(formUuid) ?? [])]) {
+	for (const fieldUuid of state.fieldOrder.get(formUuid) ?? []) {
 		removeFieldTree(state, fieldUuid);
 	}
 	removeMember(
@@ -323,7 +260,8 @@ function removeFormTree(state: SequenceState, formUuid: string): void {
 	);
 	state.formOwner.delete(formUuid);
 	state.fieldOrder.delete(formUuid);
-	for (const operationUuid of state.operationOrder.get(formUuid) ?? []) {
+	for (const operationUuid of state.operationOrder.get(formUuid) ??
+		new Set<string>()) {
 		const key = operationKey(formUuid, operationUuid);
 		state.operationWrites.delete(key);
 		state.operationLinks.delete(key);
@@ -334,22 +272,17 @@ function removeFormTree(state: SequenceState, formUuid: string): void {
 
 function removeModuleTree(state: SequenceState, moduleUuid: string): void {
 	if (
-		(state.moduleSiblingOrder.get(moduleGroupKey(moduleUuid))?.length ?? 0) > 0
+		(state.moduleSiblingOrder.get(moduleGroupKey(moduleUuid))?.size ?? 0) > 0
 	) {
 		return;
 	}
-	for (const formUuid of [...(state.formOrder.get(moduleUuid) ?? [])]) {
+	for (const formUuid of state.formOrder.get(moduleUuid) ?? []) {
 		removeFormTree(state, formUuid);
 	}
 	const parent = state.moduleParent.get(moduleUuid);
 	if (parent !== undefined) {
 		const key = moduleGroupKey(parent);
-		state.moduleSiblingOrder.set(
-			key,
-			(state.moduleSiblingOrder.get(key) ?? []).filter(
-				(uuid) => uuid !== moduleUuid,
-			),
-		);
+		state.moduleSiblingOrder.get(key)?.delete(moduleUuid);
 	}
 	state.moduleParent.delete(moduleUuid);
 	state.moduleSiblingOrder.delete(moduleGroupKey(moduleUuid));
@@ -357,12 +290,7 @@ function removeModuleTree(state: SequenceState, moduleUuid: string): void {
 	state.columnListOrder.delete(moduleUuid);
 	state.columnDetailOrder.delete(moduleUuid);
 	state.searchInputOrder.delete(moduleUuid);
-	for (const [columnUuid, owner] of state.columnOwner) {
-		if (owner === moduleUuid) state.columnOwner.delete(columnUuid);
-	}
-	for (const [inputUuid, owner] of state.searchInputOwner) {
-		if (owner === moduleUuid) state.searchInputOwner.delete(inputUuid);
-	}
+	state.columnOwner.clearOwner(moduleUuid);
 }
 
 function issue(
@@ -388,9 +316,16 @@ export function mutationSequenceAdmissionIssue(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): MutationSequenceAdmissionIssue | undefined {
+	return sequenceAdmissionIndex(doc)(mutations);
+}
+
+export function sequenceAdmissionIndex(doc: BlueprintDoc) {
 	const state = stateFromDoc(doc);
 	const convertedOptions = convertedOptionsIn(doc);
-	for (const [mutationIndex, mutation] of mutations.entries()) {
+	function check(
+		mutation: Mutation,
+		mutationIndex: number,
+	): MutationSequenceAdmissionIssue | undefined {
 		const converted = convertedOptions(mutation);
 		switch (mutation.kind) {
 			case "addModule":
@@ -404,24 +339,23 @@ export function mutationSequenceAdmissionIssue(
 				) {
 					return issue(mutation, mutationIndex, "modules", mutation.after);
 				}
-				state.formOrder.set(mutation.module.uuid, []);
+				state.formOrder.set(mutation.module.uuid, new Set());
 				if (mutation.module.caseListConfig !== undefined) {
 					const config = mutation.module.caseListConfig;
-					state.columnListOrder.set(mutation.module.uuid, [
-						...config.listColumnOrder,
-					]);
-					state.columnDetailOrder.set(mutation.module.uuid, [
-						...config.detailColumnOrder,
-					]);
+					state.columnListOrder.set(
+						mutation.module.uuid,
+						new Set<string>(config.listColumnOrder),
+					);
+					state.columnDetailOrder.set(
+						mutation.module.uuid,
+						new Set<string>(config.detailColumnOrder),
+					);
 					state.searchInputOrder.set(
 						mutation.module.uuid,
-						config.searchInputs.map((input) => input.uuid),
+						new Set<string>(config.searchInputs.map((input) => input.uuid)),
 					);
 					for (const column of config.columns) {
 						state.columnOwner.set(column.uuid, mutation.module.uuid);
-					}
-					for (const input of config.searchInputs) {
-						state.searchInputOwner.set(input.uuid, mutation.module.uuid);
 					}
 				}
 				break;
@@ -456,32 +390,26 @@ export function mutationSequenceAdmissionIssue(
 					state.columnListOrder.delete(mutation.uuid);
 					state.columnDetailOrder.delete(mutation.uuid);
 					state.searchInputOrder.delete(mutation.uuid);
-					for (const [columnUuid, owner] of state.columnOwner) {
-						if (owner === mutation.uuid) state.columnOwner.delete(columnUuid);
-					}
-					for (const [inputUuid, owner] of state.searchInputOwner) {
-						if (owner === mutation.uuid) {
-							state.searchInputOwner.delete(inputUuid);
-						}
-					}
+					state.columnOwner.clearOwner(mutation.uuid);
 				}
 				if (mutation.ensureCaseListConfig) {
 					state.columnListOrder.set(
 						mutation.uuid,
-						state.columnListOrder.get(mutation.uuid) ?? [],
+						state.columnListOrder.get(mutation.uuid) ?? new Set<string>(),
 					);
 					state.columnDetailOrder.set(
 						mutation.uuid,
-						state.columnDetailOrder.get(mutation.uuid) ?? [],
+						state.columnDetailOrder.get(mutation.uuid) ?? new Set<string>(),
 					);
 					state.searchInputOrder.set(
 						mutation.uuid,
-						state.searchInputOrder.get(mutation.uuid) ?? [],
+						state.searchInputOrder.get(mutation.uuid) ?? new Set<string>(),
 					);
 				}
 				break;
 			case "addForm": {
-				const order = state.formOrder.get(mutation.moduleUuid) ?? [];
+				const order =
+					state.formOrder.get(mutation.moduleUuid) ?? new Set<string>();
 				if (!place(order, mutation.form.uuid, mutation.after)) {
 					return issue(
 						mutation,
@@ -492,18 +420,20 @@ export function mutationSequenceAdmissionIssue(
 				}
 				state.formOrder.set(mutation.moduleUuid, order);
 				state.formOwner.set(mutation.form.uuid, mutation.moduleUuid);
-				state.fieldOrder.set(mutation.form.uuid, []);
+				state.fieldOrder.set(mutation.form.uuid, new Set());
 				const operations = mutation.form.caseOperations ?? [];
 				state.operationOrder.set(
 					mutation.form.uuid,
-					operations.map((operation) => operation.uuid),
+					new Set<string>(operations.map((operation) => operation.uuid)),
 				);
 				for (const operation of operations) {
 					seedOperation(state, mutation.form.uuid, operation);
 				}
 				state.formLinkOrder.set(
 					mutation.form.uuid,
-					(mutation.form.formLinks ?? []).map((link) => link.uuid),
+					new Set<string>(
+						(mutation.form.formLinks ?? []).map((link) => link.uuid),
+					),
 				);
 				break;
 			}
@@ -512,7 +442,8 @@ export function mutationSequenceAdmissionIssue(
 				break;
 			case "moveForm": {
 				const currentOwner = state.formOwner.get(mutation.uuid);
-				const target = state.formOrder.get(mutation.toModuleUuid) ?? [];
+				const target =
+					state.formOrder.get(mutation.toModuleUuid) ?? new Set<string>();
 				if (!place(target, mutation.uuid, mutation.after)) {
 					return issue(
 						mutation,
@@ -538,12 +469,11 @@ export function mutationSequenceAdmissionIssue(
 			case "updateForm": {
 				const change = mutation.caseOperationChange;
 				if (change !== undefined) {
-					const order = state.operationOrder.get(mutation.uuid) ?? [];
+					const order =
+						state.operationOrder.get(mutation.uuid) ?? new Set<string>();
 					state.operationOrder.set(mutation.uuid, order);
 					if (change.operation === "add") {
-						// The own arm lands first, as the reducer places it.
-						if (change.value.action === "own") order.unshift(change.value.uuid);
-						else order.push(change.value.uuid);
+						order.add(change.value.uuid);
 						seedOperation(state, mutation.uuid, change.value);
 					} else {
 						removeMember(order, change.uuid);
@@ -559,7 +489,7 @@ export function mutationSequenceAdmissionIssue(
 					case "update":
 						break;
 					case "add-write": {
-						const order = state.operationWrites.get(key) ?? [];
+						const order = state.operationWrites.get(key) ?? new Set<string>();
 						if (
 							!place(
 								order,
@@ -586,7 +516,7 @@ export function mutationSequenceAdmissionIssue(
 						);
 						break;
 					case "move-write": {
-						const order = state.operationWrites.get(key) ?? [];
+						const order = state.operationWrites.get(key) ?? new Set<string>();
 						if (
 							!place(
 								order,
@@ -606,7 +536,7 @@ export function mutationSequenceAdmissionIssue(
 						break;
 					}
 					case "add-link": {
-						const order = state.operationLinks.get(key) ?? [];
+						const order = state.operationLinks.get(key) ?? new Set<string>();
 						if (!place(order, patch.value.identifier, patch.after)) {
 							return issue(
 								mutation,
@@ -624,7 +554,7 @@ export function mutationSequenceAdmissionIssue(
 						removeMember(state.operationLinks.get(key), patch.identifier);
 						break;
 					case "move-link": {
-						const order = state.operationLinks.get(key) ?? [];
+						const order = state.operationLinks.get(key) ?? new Set<string>();
 						if (!place(order, patch.identifier, patch.after, true)) {
 							return issue(
 								mutation,
@@ -637,7 +567,8 @@ export function mutationSequenceAdmissionIssue(
 						break;
 					}
 					case "move": {
-						const order = state.operationOrder.get(mutation.uuid) ?? [];
+						const order =
+							state.operationOrder.get(mutation.uuid) ?? new Set<string>();
 						if (!place(order, patch.uuid, patch.after, true)) {
 							return issue(
 								mutation,
@@ -653,7 +584,8 @@ export function mutationSequenceAdmissionIssue(
 				break;
 			}
 			case "addField": {
-				const order = state.fieldOrder.get(mutation.parentUuid) ?? [];
+				const order =
+					state.fieldOrder.get(mutation.parentUuid) ?? new Set<string>();
 				if (!place(order, mutation.field.uuid, mutation.after)) {
 					return issue(
 						mutation,
@@ -665,7 +597,7 @@ export function mutationSequenceAdmissionIssue(
 				state.fieldOrder.set(mutation.parentUuid, order);
 				state.fieldOwner.set(mutation.field.uuid, mutation.parentUuid);
 				if (isContainer(mutation.field)) {
-					state.fieldOrder.set(mutation.field.uuid, []);
+					state.fieldOrder.set(mutation.field.uuid, new Set());
 				}
 				if (
 					"optionsSource" in mutation.field &&
@@ -673,7 +605,9 @@ export function mutationSequenceAdmissionIssue(
 				) {
 					state.optionOrder.set(
 						mutation.field.uuid,
-						mutation.field.optionsSource.options.map((option) => option.uuid),
+						new Set<string>(
+							mutation.field.optionsSource.options.map((option) => option.uuid),
+						),
 					);
 				}
 				break;
@@ -701,7 +635,8 @@ export function mutationSequenceAdmissionIssue(
 					break;
 				}
 				const currentOwner = state.fieldOwner.get(mutation.uuid);
-				const target = state.fieldOrder.get(mutation.toParentUuid) ?? [];
+				const target =
+					state.fieldOrder.get(mutation.toParentUuid) ?? new Set<string>();
 				if (!place(target, mutation.uuid, mutation.after)) {
 					return issue(
 						mutation,
@@ -726,7 +661,7 @@ export function mutationSequenceAdmissionIssue(
 					if (source?.kind === "inline") {
 						state.optionOrder.set(
 							mutation.uuid,
-							source.options.map((option) => option.uuid),
+							new Set<string>(source.options.map((option) => option.uuid)),
 						);
 					} else {
 						state.optionOrder.delete(mutation.uuid);
@@ -737,7 +672,7 @@ export function mutationSequenceAdmissionIssue(
 				if (converted?.kind === "inline") {
 					state.optionOrder.set(
 						mutation.uuid,
-						converted.options.map((option) => option.uuid),
+						new Set<string>(converted.options.map((option) => option.uuid)),
 					);
 				} else if (converted !== undefined) {
 					state.optionOrder.delete(mutation.uuid);
@@ -746,7 +681,8 @@ export function mutationSequenceAdmissionIssue(
 			case "setFieldMedia":
 				break;
 			case "addOption": {
-				const order = state.optionOrder.get(mutation.fieldUuid) ?? [];
+				const order =
+					state.optionOrder.get(mutation.fieldUuid) ?? new Set<string>();
 				if (!place(order, mutation.option.uuid, mutation.after)) {
 					return issue(
 						mutation,
@@ -762,7 +698,8 @@ export function mutationSequenceAdmissionIssue(
 				removeMember(state.optionOrder.get(mutation.fieldUuid), mutation.uuid);
 				break;
 			case "moveOption": {
-				const order = state.optionOrder.get(mutation.fieldUuid) ?? [];
+				const order =
+					state.optionOrder.get(mutation.fieldUuid) ?? new Set<string>();
 				if (!place(order, mutation.uuid, mutation.after, true)) {
 					return issue(
 						mutation,
@@ -777,7 +714,8 @@ export function mutationSequenceAdmissionIssue(
 			case "updateOption":
 				break;
 			case "addColumn": {
-				const list = state.columnListOrder.get(mutation.moduleUuid) ?? [];
+				const list =
+					state.columnListOrder.get(mutation.moduleUuid) ?? new Set<string>();
 				if (!place(list, mutation.column.uuid, mutation.afterInList)) {
 					return issue(
 						mutation,
@@ -786,7 +724,8 @@ export function mutationSequenceAdmissionIssue(
 						mutation.afterInList,
 					);
 				}
-				const detail = state.columnDetailOrder.get(mutation.moduleUuid) ?? [];
+				const detail =
+					state.columnDetailOrder.get(mutation.moduleUuid) ?? new Set<string>();
 				if (!place(detail, mutation.column.uuid, mutation.afterInDetail)) {
 					return issue(
 						mutation,
@@ -812,8 +751,10 @@ export function mutationSequenceAdmissionIssue(
 			case "moveColumn": {
 				const order =
 					mutation.surface === "list"
-						? (state.columnListOrder.get(mutation.moduleUuid) ?? [])
-						: (state.columnDetailOrder.get(mutation.moduleUuid) ?? []);
+						? (state.columnListOrder.get(mutation.moduleUuid) ??
+							new Set<string>())
+						: (state.columnDetailOrder.get(mutation.moduleUuid) ??
+							new Set<string>());
 				if (!place(order, mutation.uuid, mutation.after, true)) {
 					return issue(
 						mutation,
@@ -832,7 +773,8 @@ export function mutationSequenceAdmissionIssue(
 			case "updateColumn":
 				break;
 			case "addSearchInput": {
-				const order = state.searchInputOrder.get(mutation.moduleUuid) ?? [];
+				const order =
+					state.searchInputOrder.get(mutation.moduleUuid) ?? new Set<string>();
 				if (!place(order, mutation.searchInput.uuid, mutation.after)) {
 					return issue(
 						mutation,
@@ -842,10 +784,6 @@ export function mutationSequenceAdmissionIssue(
 					);
 				}
 				state.searchInputOrder.set(mutation.moduleUuid, order);
-				state.searchInputOwner.set(
-					mutation.searchInput.uuid,
-					mutation.moduleUuid,
-				);
 				break;
 			}
 			case "removeSearchInput":
@@ -853,10 +791,10 @@ export function mutationSequenceAdmissionIssue(
 					state.searchInputOrder.get(mutation.moduleUuid),
 					mutation.uuid,
 				);
-				state.searchInputOwner.delete(mutation.uuid);
 				break;
 			case "moveSearchInput": {
-				const order = state.searchInputOrder.get(mutation.moduleUuid) ?? [];
+				const order =
+					state.searchInputOrder.get(mutation.moduleUuid) ?? new Set<string>();
 				if (!place(order, mutation.uuid, mutation.after, true)) {
 					return issue(
 						mutation,
@@ -871,7 +809,8 @@ export function mutationSequenceAdmissionIssue(
 			case "updateSearchInput":
 				break;
 			case "addFormLink": {
-				const order = state.formLinkOrder.get(mutation.formUuid) ?? [];
+				const order =
+					state.formLinkOrder.get(mutation.formUuid) ?? new Set<string>();
 				if (!place(order, mutation.link.uuid, mutation.after)) {
 					return issue(
 						mutation,
@@ -887,7 +826,8 @@ export function mutationSequenceAdmissionIssue(
 				removeMember(state.formLinkOrder.get(mutation.formUuid), mutation.uuid);
 				break;
 			case "moveFormLink": {
-				const order = state.formLinkOrder.get(mutation.formUuid) ?? [];
+				const order =
+					state.formLinkOrder.get(mutation.formUuid) ?? new Set<string>();
 				if (!place(order, mutation.uuid, mutation.after, true)) {
 					return issue(
 						mutation,
@@ -1002,43 +942,12 @@ export function mutationSequenceAdmissionIssue(
 				) {
 					return issue(mutation, mutationIndex, "automations", mutation.after);
 				}
-				const automation = mutation.automation;
-				state.automationItemOrder.set(
-					automationKey(automation.uuid, "criterion"),
-					automation.criteria.map((criterion) => criterion.uuid),
-				);
-				state.automationItemOrder.set(
-					automationKey(automation.uuid, "setup-only-criterion"),
-					automation.setupOnlyCriteria.map((criterion) => criterion.uuid),
-				);
-				if (automation.kind === "case-update") {
-					state.automationItemOrder.set(
-						automationKey(automation.uuid, "update"),
-						automation.updates.map((update) => update.uuid),
-					);
-				} else {
-					state.automationItemOrder.set(
-						automationKey(automation.uuid, "recipient"),
-						automation.recipients.map((recipient) => recipient.uuid),
-					);
-					state.automationItemOrder.set(
-						automationKey(automation.uuid, `${automation.schedule.kind}-event`),
-						automation.schedule.events.map((event) => event.uuid),
-					);
-					state.automationItemOrder.set(
-						automationKey(automation.uuid, "user-data-filter"),
-						automation.userDataFilters.map((filter) => filter.uuid),
-					);
-				}
+				state.automationItemOrder.add(mutation.automation);
 				break;
 			}
 			case "removeAutomation":
 				removeMember(state.automationOrder, mutation.uuid);
-				for (const key of state.automationItemOrder.keys()) {
-					if (key.startsWith(`${mutation.uuid}\0`)) {
-						state.automationItemOrder.delete(key);
-					}
-				}
+				state.automationItemOrder.delete(mutation.uuid);
 				break;
 			case "moveAutomation":
 				if (
@@ -1048,21 +957,13 @@ export function mutationSequenceAdmissionIssue(
 				}
 				break;
 			case "setAutomationSchedule":
-				state.automationItemOrder.delete(
-					automationKey(mutation.uuid, "immediate-event"),
-				);
-				state.automationItemOrder.delete(
-					automationKey(mutation.uuid, "timed-event"),
-				);
-				state.automationItemOrder.set(
-					automationKey(mutation.uuid, `${mutation.schedule.kind}-event`),
-					mutation.schedule.events.map((event) => event.uuid),
-				);
+				state.automationItemOrder.schedule(mutation.uuid, mutation.schedule);
 				break;
 			case "editAutomationItem": {
 				const edit = mutation.edit;
 				const order = state.automationItemOrder.get(
-					automationKey(mutation.automationUuid, edit.collection),
+					mutation.automationUuid,
+					edit.collection,
 				);
 				if (order === undefined) {
 					return issue(
@@ -1118,7 +1019,7 @@ export function mutationSequenceAdmissionIssue(
 			case "renameCaseProperties":
 				break;
 			case "declareCaseType":
-				state.casePropertyOrder.set(mutation.caseType, []);
+				state.casePropertyOrder.set(mutation.caseType, new Set());
 				break;
 			case "retireCaseType":
 				state.casePropertyOrder.delete(mutation.caseType);
@@ -1151,8 +1052,7 @@ export function mutationSequenceAdmissionIssue(
 			}
 			case "setCaseProperty": {
 				const order = state.casePropertyOrder.get(mutation.caseType);
-				if (order && !order.includes(mutation.property.name))
-					order.push(mutation.property.name);
+				order?.add(mutation.property.name);
 				break;
 			}
 			case "setCaseTypeMeta":
@@ -1166,6 +1066,7 @@ export function mutationSequenceAdmissionIssue(
 			default:
 				assertNever(mutation, "mutationSequenceAdmissionIssue");
 		}
+		return undefined;
 	}
-	return undefined;
+	return admissionIndex(check);
 }

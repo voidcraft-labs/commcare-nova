@@ -13,6 +13,7 @@ import {
 import { ownedFormSelections } from "@/lib/domain/formEntryCases";
 import { projectSearchOf } from "@/lib/domain/modules";
 import { assertNever } from "@/lib/utils/assertNever";
+import { admissionIndex } from "./admissionIndex";
 import { convertedOptionsIn } from "./convertedOptions";
 
 export interface MutationIdentityAdmissionIssue {
@@ -714,6 +715,10 @@ export function mutationIdentityAdmissionIssue(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): MutationIdentityAdmissionIssue | undefined {
+	return identityAdmissionIndex(doc)(mutations);
+}
+
+export function identityAdmissionIndex(doc: BlueprintDoc) {
 	const seen = new Map<Uuid, BlueprintAuthoredIdentity>();
 	for (const identity of authoredBlueprintIdentities(doc)) {
 		seen.set(identity.uuid, identity);
@@ -747,9 +752,13 @@ export function mutationIdentityAdmissionIssue(
 	const changedSource = new Map<Uuid, Uuid>();
 
 	const convertedOptions = convertedOptionsIn(doc);
-	for (const [mutationIndex, mutation] of mutations.entries()) {
+	function check(
+		mutation: Mutation,
+		mutationIndex: number,
+	): MutationIdentityAdmissionIssue | undefined {
 		const converted = convertedOptions(mutation);
-		if (mutation.kind === "convertField" && converted === undefined) continue;
+		if (mutation.kind === "convertField" && converted === undefined)
+			return undefined;
 		if (mutation.kind === "removeEntryPoint") {
 			const before = entryPointByUuid(doc, mutation.entryPointUuid);
 			if (
@@ -834,7 +843,7 @@ export function mutationIdentityAdmissionIssue(
 					? mutation.otherwise.uuid
 					: undefined;
 			// An otherwise that keeps its link's uuid claims nothing new.
-			if (prior !== undefined && prior === next) continue;
+			if (prior !== undefined && prior === next) return undefined;
 			if (prior !== undefined) {
 				const identity = live.get(prior);
 				if (
@@ -969,8 +978,9 @@ export function mutationIdentityAdmissionIssue(
 		}
 		if (mutation.kind === "addField")
 			forms.placed(mutation.field.uuid, mutation.parentUuid);
+		return undefined;
 	}
-	return undefined;
+	return admissionIndex(check);
 }
 
 /**
