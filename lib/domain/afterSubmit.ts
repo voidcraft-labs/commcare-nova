@@ -12,10 +12,11 @@
 // so the otherwise runs exactly when no destination that may not run runs.
 
 import type { BlueprintDoc } from "./blueprint";
-import { formLinkTargetSupplies } from "./entryDatumSupplies";
+import { formLinkTargetSuppliesUnder } from "./entryDatumSupplies";
 import { datumRefKey } from "./expression/types";
 import { resolveFormLinkTarget } from "./formLinkTargets";
 import type { Form, FormLink, FormLinkDatum } from "./forms";
+import { documentScope, type LinkScope } from "./linkScope";
 import { effectivePostSubmit } from "./postSubmit";
 import type { Uuid } from "./uuid";
 
@@ -37,16 +38,31 @@ export function guardedLinkDatums(
 	link: Pick<MayNotRunLink, "target" | "datums">,
 	routeMenuUuid?: Uuid,
 ): readonly FormLinkDatum[] {
+	return guardedLinkDatumsUnder(
+		documentScope(doc),
+		sourceFormUuid,
+		link,
+		routeMenuUuid,
+	);
+}
+
+/** `guardedLinkDatums` under `scope`. */
+export function guardedLinkDatumsUnder(
+	scope: LinkScope,
+	sourceFormUuid: Uuid,
+	link: Pick<MayNotRunLink, "target" | "datums">,
+	routeMenuUuid?: Uuid,
+): readonly FormLinkDatum[] {
 	if (link.datums === undefined) return [];
 	const target = resolveFormLinkTarget(
-		doc,
+		scope.doc,
 		sourceFormUuid,
 		link.target,
 		routeMenuUuid,
 	);
 	if (target === undefined) return [];
 	const scalar = new Set(
-		formLinkTargetSupplies(doc, target)
+		formLinkTargetSuppliesUnder(scope, target)
 			.refs.filter((row) => row.scalar)
 			.map((row) => datumRefKey(row.ref)),
 	);
@@ -60,19 +76,33 @@ export function formLinkMayNotRun(
 	sourceFormUuid: Uuid,
 	link: MayNotRunLink,
 ): boolean {
+	return formLinkMayNotRunUnder(documentScope(doc), sourceFormUuid, link);
+}
+
+/** `formLinkMayNotRun` under `scope`. */
+export function formLinkMayNotRunUnder(
+	scope: LinkScope,
+	sourceFormUuid: Uuid,
+	link: MayNotRunLink,
+): boolean {
 	return (
 		link.condition !== undefined ||
-		guardedLinkDatums(doc, sourceFormUuid, link).length > 0
+		guardedLinkDatumsUnder(scope, sourceFormUuid, link).length > 0
 	);
 }
 
 /** An explicit always-true test still contributes a negation to the
  * fallback. A held-case check can make that same destination fail. */
 export function otherwiseMayRun(doc: BlueprintDoc, form: Form): boolean {
+	return otherwiseMayRunUnder(documentScope(doc), form);
+}
+
+/** `otherwiseMayRun` under `scope`. */
+export function otherwiseMayRunUnder(scope: LinkScope, form: Form): boolean {
 	return !form.formLinks?.some(
 		(link) =>
 			link.condition?.kind === "match-all" &&
-			guardedLinkDatums(doc, form.uuid, link).length === 0,
+			guardedLinkDatumsUnder(scope, form.uuid, link).length === 0,
 	);
 }
 

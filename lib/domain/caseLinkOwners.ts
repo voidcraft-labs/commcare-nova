@@ -1,15 +1,14 @@
 import {
-	advancedEntryActions,
-	advancedKindTriggers,
+	advancedEntryActionsUnder,
 	isUnplacedSessionGuard,
-	unplacedSessionGuardBlocks,
+	menuEmittedAdvancedUnder,
+	unplacedSessionGuardBlocksUnder,
 } from "./advancedEntryDatums";
 import {
-	formLinkMayNotRun,
-	guardedLinkDatums,
-	otherwiseMayRun,
+	formLinkMayNotRunUnder,
+	guardedLinkDatumsUnder,
+	otherwiseMayRunUnder,
 } from "./afterSubmit";
-import { documentAnswer, documentAnswerBy } from "./answers";
 import {
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
@@ -29,7 +28,8 @@ import {
 	orderSelectionIndex,
 } from "./caseSelectionIdentity";
 import {
-	analyzeCaseOperationTargetOrder,
+	analyzeCaseOperationTargetOrderUnder,
+	type CaseOperationTargetOrder,
 	caseConditionByAnswer,
 	caseOperationTargetsProvablyDistinct,
 	disjointCaseOperationConditions,
@@ -64,6 +64,12 @@ import {
 	formLinkEntries,
 	orderedCaseOperations,
 } from "./forms";
+import {
+	documentScope,
+	type LinkScope,
+	scopeAnswer,
+	scopeAnswerBy,
+} from "./linkScope";
 import {
 	menuWithInheritedCaseSettings,
 	routeContainsForm,
@@ -161,9 +167,12 @@ interface Routes {
 	readonly additional: boolean;
 }
 
-/** Group entries once per document: one answer per document
- * (`answers.ts`). */
-const entryRoutes = documentAnswer("case link routes", (doc): Routes => {
+/** Group entries once: kept per document, and the chain indexes it reads
+ *  where it reads them (`linkScope.ts::scopeAnswer`). */
+const entryRoutes = scopeAnswer("case link routes", deriveEntryRoutes);
+
+function deriveEntryRoutes(scope: LinkScope): Routes {
+	const { doc } = scope;
 	const routes = {
 		shared: new Map<Uuid, Uuid[]>(),
 		incoming: new Map<Uuid, Uuid[]>(),
@@ -204,7 +213,7 @@ const entryRoutes = documentAnswer("case link routes", (doc): Routes => {
 		const links = destinations(entry);
 		const submitted: Uuid[] = [];
 		for (const { target, otherwise } of links) {
-			if (otherwise && !otherwiseMayRun(doc, entry)) continue;
+			if (otherwise && !otherwiseMayRunUnder(scope, entry)) continue;
 			const id = target.type === "form" ? target.formUuid : entry.uuid;
 			add(routes.incoming, id, entry.uuid);
 			for (const earlier of submitted) waitFor(earlier, id);
@@ -213,7 +222,7 @@ const entryRoutes = documentAnswer("case link routes", (doc): Routes => {
 		}
 	}
 	const returns = caseFrames(
-		doc,
+		scope,
 		android
 			? {
 					considerAll: canChange || routes.incoming.size > 0,
@@ -236,12 +245,12 @@ const entryRoutes = documentAnswer("case link routes", (doc): Routes => {
 				if (waitFor(next, target)) pending.add(next);
 	}
 	return { ...routes, returns };
-});
+}
 
 function hasAndroidCarry(doc: BlueprintDoc, entry: Uuid) {
 	const form = doc.forms[entry];
 	if (!form || !declaresAndroid(doc)) return false;
-	const routes = entryRoutes(doc);
+	const routes = entryRoutes(documentScope(doc));
 	return (
 		routes.waiting.has(entry) ||
 		canReturn(routes.returns, entry) ||
@@ -253,7 +262,8 @@ function hasAndroidCarry(doc: BlueprintDoc, entry: Uuid) {
 /** Basic browse includes the other types on both platforms. An Advanced
  * manual datum lists just its own type. After standalone Search Android
  * keeps the result. Formplayer replays it against that narrower list. */
-function additionalTypes(doc: BlueprintDoc, entry: Uuid) {
+function additionalTypes(scope: LinkScope, entry: Uuid) {
+	const { doc } = scope;
 	let advanced: boolean | undefined;
 	return (menu: Uuid) => {
 		const source = menuWithInheritedCaseSettings(doc, menu);
@@ -263,8 +273,7 @@ function additionalTypes(doc: BlueprintDoc, entry: Uuid) {
 			const owner = firstModuleListingForm(doc.formOrder, entry);
 			const module = owner === undefined ? undefined : doc.modules[owner];
 			advanced =
-				module !== undefined &&
-				advancedKindTriggers(doc, module.uuid).length > 0;
+				module !== undefined && menuEmittedAdvancedUnder(scope, module.uuid);
 		}
 		if (!advanced) return others;
 		if (
@@ -289,7 +298,12 @@ type FrameId = SelectionId | Uuid;
 
 /** The original form and each entry that shares its case changes. */
 export function caseLinkEntriesOf(doc: BlueprintDoc, form: Uuid) {
-	return [form, ...(entryRoutes(doc).shared.get(form) ?? [])];
+	return caseLinkEntriesOfUnder(documentScope(doc), form);
+}
+
+/** `caseLinkEntriesOf` under `scope`. */
+export function caseLinkEntriesOfUnder(scope: LinkScope, form: Uuid) {
+	return [form, ...(entryRoutes(scope).shared.get(form) ?? [])];
 }
 
 export function hasCarryingEntry(doc: BlueprintDoc, form: Uuid) {
@@ -365,10 +379,11 @@ interface Allocation {
 /** Only root opens get an ID in the entry. A Basic child gets one even
  * when its creation is disabled. Another block can use that same ID. */
 function frameAllocations(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	entry: Uuid,
 	operations: readonly CaseOperation[],
 ): readonly Allocation[] {
+	const { doc } = scope;
 	if (
 		!operations.some(
 			(op) =>
@@ -382,11 +397,9 @@ function frameAllocations(
 	const owner = firstModuleListingForm(doc.formOrder, entry);
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu) return [];
-	// A parent selector's final eligibility itself depends on these
-	// connections. Read only the triggers, as for the entry's choices.
-	if (advancedKindTriggers(doc, menu.uuid).length)
-		return advancedEntryActions(doc, entry).opens.flatMap((open, index) =>
-			open.repeat ? [] : [{ ...open, index }],
+	if (menuEmittedAdvancedUnder(scope, menu.uuid))
+		return advancedEntryActionsUnder(scope, entry).opens.flatMap(
+			(open, index) => (open.repeat ? [] : [{ ...open, index }]),
 		);
 	const own = operations.find((op) => op.action === "own");
 	const registration =
@@ -458,17 +471,19 @@ function namesChoice(name: FormLinkDatumName, choice: FrameChoice) {
  * checks the type then, before any earlier frame has submitted changes.
  * Automatic links consume the destination key, not the matched key. */
 function handoffs(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	entry: Uuid,
 	choices: FrameChoice[],
 	allocations: readonly Allocation[],
 	returns: ReturnIndex,
 ) {
+	const { doc } = scope;
 	const links: Handoff[] = [];
 	const queued: QueuedForm[] = [];
 	let fallback: QueuedForm | undefined;
 	for (const link of destinations(doc.forms[entry])) {
-		if (link.otherwise && !otherwiseMayRun(doc, doc.forms[entry])) continue;
+		if (link.otherwise && !otherwiseMayRunUnder(scope, doc.forms[entry]))
+			continue;
 		const dest = link.target;
 		if (
 			dest.type === "form" &&
@@ -478,9 +493,9 @@ function handoffs(
 		const target = dest.type === "form" ? dest.formUuid : entry;
 		let unused = choices;
 		const supplied: Binding[] = [];
-		const guarded = guardedLinkDatums(doc, entry, link.link);
+		const guarded = guardedLinkDatumsUnder(scope, entry, link.link);
 		const checks: string[] = [];
-		for (const choice of frameChoices(doc, target)) {
+		for (const choice of frameChoices(scope, target)) {
 			let from: FrameId | undefined;
 			let literal: string | undefined;
 			if (link.datums) {
@@ -521,7 +536,7 @@ function handoffs(
 			};
 			supplied.push(binding);
 		}
-		const checked = formLinkMayNotRun(doc, entry, link.link);
+		const checked = formLinkMayNotRunUnder(scope, entry, link.link);
 		// Every case check runs at dispatch, before the first destination
 		// can change the case. Reaching this form proves the same check
 		// passed on earlier links, but says nothing about extra conditions.
@@ -550,7 +565,7 @@ function handoffs(
 	}
 
 	for (const { source, target, choice, opening } of keptCases(
-		doc,
+		scope,
 		returns,
 		entry,
 	))
@@ -561,21 +576,22 @@ function handoffs(
 /** Apply this entry's changes to all possible opening types, or just
  * the type already bound to one particular waiting case. */
 function automaticSource(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	entry: Uuid,
 	unbound?: UnboundCaseConditions,
-	routes = entryRoutes(doc),
+	routes = entryRoutes(scope),
 ) {
+	const { doc } = scope;
 	const form = doc.forms[entry];
 	if (!form || !declaresAndroid(doc)) return;
 	const content = formContentUuid(doc, entry);
 	const parent = doc.forms[content];
 	if (!parent || parent.shadowOf) return;
 	const operations = orderedCaseOperations(parent);
-	const allocations = frameAllocations(doc, entry, operations);
+	const allocations = frameAllocations(scope, entry, operations);
 	// Automatic matching consumes selections before newly allocated IDs,
 	// in entry order and under their original declared types.
-	const choices = [...frameChoices(doc, entry)];
+	const choices = [...frameChoices(scope, entry)];
 	for (const { operationUuid, caseType, index } of allocations)
 		choices.push({
 			uuid: operationUuid,
@@ -585,7 +601,7 @@ function automaticSource(
 	if (!choices.length && !form.formLinks?.length && !routes.waiting.has(entry))
 		return;
 	const owner = firstModuleListingForm(doc.formOrder, content);
-	const additional = additionalTypes(doc, entry);
+	const additional = additionalTypes(scope, entry);
 	let order: Order | undefined;
 	const after = (incoming: Carried, queued?: QueuedChoice) => {
 		const final = new Map<FrameId, ReadonlySet<string>>();
@@ -605,9 +621,9 @@ function automaticSource(
 							]),
 			);
 		if (!operations.length) return final;
-		order ??= analyzeCaseOperationTargetOrder(doc, content, operations);
+		order ??= analyzeCaseOperationTargetOrderUnder(scope, content, operations);
 		linkedCaseTypes(
-			doc,
+			scope,
 			content,
 			operations,
 			owner === undefined ? undefined : doc.modules[owner]?.caseType,
@@ -618,7 +634,7 @@ function automaticSource(
 		return final;
 	};
 	return {
-		...handoffs(doc, entry, choices, allocations, routes.returns),
+		...handoffs(scope, entry, choices, allocations, routes.returns),
 		choices,
 		after,
 	};
@@ -642,13 +658,23 @@ export function automaticCarriedTypes(
 	entry: Uuid,
 	unbound?: UnboundCaseConditions,
 ): Carried | undefined {
+	return automaticCarriedTypesUnder(documentScope(doc), entry, unbound);
+}
+
+/** `automaticCarriedTypes` under `scope`. */
+export function automaticCarriedTypesUnder(
+	scope: LinkScope,
+	entry: Uuid,
+	unbound?: UnboundCaseConditions,
+): Carried | undefined {
+	const { doc } = scope;
 	if (!declaresAndroid(doc)) return;
-	const routes = entryRoutes(doc);
+	const routes = entryRoutes(scope);
 	const carried = routes.incoming.has(entry)
-		? carriedTypes(doc, entry, routes, unbound)
+		? carriedTypes(scope, entry, routes, unbound)
 		: undefined;
 	if (!routes.additional) return carried;
-	const additional = additionalTypes(doc, entry);
+	const additional = additionalTypes(scope, entry);
 	let joined: Map<Uuid, ReadonlySet<string>> | undefined;
 	for (const row of orderCaseSelections(doc, entry)) {
 		if (row.source.kind !== "choose") continue;
@@ -843,17 +869,17 @@ function interveningTypes(
 
 /** The types earlier forms carry into `entry`'s choices. An unresolved
  * group in the source can change which type Android passes on, so only a
- * walk with no `unbound` conditions is a function of the document alone,
+ * walk with no `unbound` conditions is a function of the scope alone,
  * and only it is an answer (`carriedAt`). */
 function carriedTypes(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	entry: Uuid,
 	routes: Routes,
 	unbound?: UnboundCaseConditions,
 ): Carried {
 	return unbound
-		? walkCarriedTypes(doc, entry, routes, unbound)
-		: carriedAt(doc, entry);
+		? walkCarriedTypes(scope, entry, routes, unbound)
+		: carriedAt(scope, entry);
 }
 
 interface PartVisit {
@@ -866,11 +892,11 @@ interface PartVisit {
  * other one way only: two entries share a part exactly where each reaches
  * the other along routes, so no part takes types from a part it carries
  * into. Each entry a route reaches or leaves, to the entry naming its part.
- * Tarjan's walk, one answer per document (`answers.ts`). */
-const linkParts = documentAnswer(
+ * Tarjan's walk, kept as the routes are (`linkScope.ts::scopeAnswer`). */
+const linkParts = scopeAnswer(
 	"case link parts",
-	(doc): ReadonlyMap<Uuid, Uuid> => {
-		const { incoming } = entryRoutes(doc);
+	(scope: LinkScope): ReadonlyMap<Uuid, Uuid> => {
+		const { incoming } = entryRoutes(scope);
 		const partOf = new Map<Uuid, Uuid>();
 		const order = new Map<Uuid, number>();
 		const low = new Map<Uuid, number>();
@@ -915,8 +941,9 @@ const linkParts = documentAnswer(
 );
 
 /**
- * The settled types earlier forms carry into `entry`'s choices, one answer
- * per document and entry (`answers.ts`). The walk from `entry` follows
+ * The settled types earlier forms carry into `entry`'s choices, kept per
+ * document and entry, and the chain indexes the walk reads where it reads
+ * them (`linkScope.ts::scopeAnswerBy`). The walk from `entry` follows
  * routes back only inside its own part (`linkParts`); a source in a part
  * that carries into this one passes on what its own answer says reaches
  * it. Parts take types one way only, so asking for the source's answer
@@ -931,24 +958,20 @@ const linkParts = documentAnswer(
  * types that satisfy every route it holds, in whatever order it follows
  * them. Both walks hold the same routes, so they settle on the same types.
  *
- * One answer per part instead, or per document, would walk from entries
- * the asker never reaches. Such a walk can ask for an answer the asker is
- * still working out (a menu's advanced kind asks for a form's carried
- * types, and a form linking elsewhere asks for that menu's advanced kind),
- * which the table refuses as a loop although the asker's own walk never
- * reaches it.
+ * One answer per part instead, or per scope, would walk from entries the
+ * asker never reaches.
  */
-const carriedAt = documentAnswerBy(
+const carriedAt = scopeAnswerBy(
 	"carried case types",
 	(entry: Uuid) => entry,
-	(doc, entry: Uuid): Carried => {
-		const routes = entryRoutes(doc);
-		const partOf = linkParts(doc);
+	(scope: LinkScope, entry: Uuid): Carried => {
+		const routes = entryRoutes(scope);
+		const partOf = linkParts(scope);
 		const part = partOf.get(entry);
 		const carries = new Map<Uuid, Carry | undefined>();
 		const carryOf = (at: Uuid) => {
 			if (!carries.has(at))
-				carries.set(at, automaticSource(doc, at, undefined, routes));
+				carries.set(at, automaticSource(scope, at, undefined, routes));
 			return carries.get(at);
 		};
 		const outgoing = new Map<Uuid, Handoff[]>();
@@ -958,9 +981,9 @@ const carriedAt = documentAnswerBy(
 			for (const source of bindRoutesInto(target, routes, carryOf, outgoing))
 				if (partOf.get(source) === part) entries.add(source);
 				else if (!settled.has(source))
-					settled.set(source, carriedAt(doc, source));
+					settled.set(source, carriedAt(scope, source));
 		return (
-			propagateCarriedTypes(doc, routes, outgoing, carryOf, settled).get(
+			propagateCarriedTypes(scope, routes, outgoing, carryOf, settled).get(
 				entry,
 			) ?? new Map<Uuid, Set<string>>()
 		);
@@ -993,7 +1016,7 @@ function bindRoutesInto(
  * no new opening type reaches any choice in this part of the app. The walk
  * for a group still unbound (`unbound`). */
 function walkCarriedTypes(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	entry: Uuid,
 	routes: Routes,
 	unbound: UnboundCaseConditions,
@@ -1001,7 +1024,7 @@ function walkCarriedTypes(
 	const carries = new Map<Uuid, Carry | undefined>();
 	const carryOf = (at: Uuid) => {
 		if (!carries.has(at))
-			carries.set(at, automaticSource(doc, at, unbound, routes));
+			carries.set(at, automaticSource(scope, at, unbound, routes));
 		return carries.get(at);
 	};
 	const outgoing = new Map<Uuid, Handoff[]>();
@@ -1010,7 +1033,7 @@ function walkCarriedTypes(
 		for (const source of bindRoutesInto(target, routes, carryOf, outgoing))
 			entries.add(source);
 	return (
-		propagateCarriedTypes(doc, routes, outgoing, carryOf, new Map()).get(
+		propagateCarriedTypes(scope, routes, outgoing, carryOf, new Map()).get(
 			entry,
 		) ?? new Map<Uuid, Set<string>>()
 	);
@@ -1021,7 +1044,7 @@ function walkCarriedTypes(
  * and takes nothing more; every other source takes what this propagation
  * delivers to it. Returns the types delivered to each target. */
 function propagateCarriedTypes(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	routes: Routes,
 	outgoing: ReadonlyMap<Uuid, readonly Handoff[]>,
 	carryOf: (entry: Uuid) => Carry | undefined,
@@ -1052,7 +1075,7 @@ function propagateCarriedTypes(
 				root?.list
 					? [
 							...(source === firstSupplier(routes.returns)
-								? [root.caseType, ...additionalTypes(doc, source)(root.list)]
+								? [root.caseType, ...additionalTypes(scope, source)(root.list)]
 								: []),
 							...(reaching.get(root.uuid) ?? []),
 						]
@@ -1248,7 +1271,7 @@ function menuAliases(doc: BlueprintDoc, form: Uuid) {
 }
 
 function openingChoices(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	formUuid: Uuid,
 	moduleType: string | undefined,
 	operations: readonly CaseOperation[],
@@ -1256,14 +1279,15 @@ function openingChoices(
 	incoming?: Carried,
 	unbound?: UnboundCaseConditions,
 	allocated = allocatedIdSources(
-		doc,
+		scope.doc,
 		formUuid,
-		frameAllocations(doc, entry, operations),
+		frameAllocations(scope, entry, operations),
 		unbound?.groups,
 	),
 	carriedChoices?: readonly Uuid[],
 	queued?: QueuedChoice,
 ) {
+	const { doc } = scope;
 	const targets = new Map<Uuid, SelectionId>();
 	const types = new Map<SelectionId, ReadonlySet<string>>();
 	const identities = new Map<SelectionId, KnownTarget>();
@@ -1281,11 +1305,11 @@ function openingChoices(
 	const menus = new Map<Uuid, SelectionId>();
 	const { address, answerScope } = caseAddresses(doc, formUuid);
 	const directIds = new Map<string, SelectionId>();
-	const carried = incoming ?? automaticCarriedTypes(doc, entry, unbound);
+	const carried = incoming ?? automaticCarriedTypesUnder(scope, entry, unbound);
 	const carriedIds = carriedChoices?.length
 		? new Set(carriedChoices.map<SelectionId>((uuid) => `selection:${uuid}`))
 		: undefined;
-	const otherTypes = additionalTypes(doc, entry);
+	const otherTypes = additionalTypes(scope, entry);
 	let worker: SelectionId | undefined;
 	let session: SelectionId | undefined;
 	let anyType: Set<string> | undefined;
@@ -1623,15 +1647,18 @@ export function caseEntryTypes(
 		doc.forms[formUuid],
 	),
 ): ReadonlyMap<Uuid, ReadonlySet<string>> {
+	const scope = documentScope(doc);
 	const menu = firstModuleListingForm(doc.formOrder, formUuid);
 	const moduleType =
 		menu === undefined ? undefined : doc.modules[menu]?.caseType;
 	const result = new Map<Uuid, Set<string>>();
 	const entries =
-		entryUuid === undefined ? caseLinkEntriesOf(doc, formUuid) : [entryUuid];
+		entryUuid === undefined
+			? caseLinkEntriesOfUnder(scope, formUuid)
+			: [entryUuid];
 	for (const entry of entries) {
 		const { targets, types } = openingChoices(
-			doc,
+			scope,
 			formUuid,
 			moduleType,
 			operations,
@@ -1647,7 +1674,7 @@ export function caseEntryTypes(
 }
 
 type Order = Pick<
-	ReturnType<typeof analyzeCaseOperationTargetOrder>,
+	CaseOperationTargetOrder,
 	"directTargetTypes" | "typeChangesMet" | "guards" | "expressionSnapshotTypes"
 >;
 
@@ -2032,7 +2059,7 @@ export function savedWriteTypesDependOnLayout(
 	if (linkTypesDependOnLayout(operations)) return true;
 	if (!declaresAndroid(doc) || !operations.some(canWriteOpeningCase))
 		return false;
-	const { incoming, shared, additional } = entryRoutes(doc);
+	const { incoming, shared, additional } = entryRoutes(documentScope(doc));
 	return (
 		additional ||
 		incoming.has(formUuid) ||
@@ -2053,9 +2080,10 @@ export function directLinkEffects(
 		doc.forms[formUuid],
 	),
 ): ReadonlyMap<Uuid, DirectLinkEffect> {
+	const scope = documentScope(doc);
 	const effects = new Map<Uuid, DirectLinkEffect>();
 	const incoming = operations.some(canWriteOpeningCase)
-		? automaticCarriedTypes(doc, entryUuid)
+		? automaticCarriedTypesUnder(scope, entryUuid)
 		: undefined;
 	// An ordinary handoff of the declared type adds no destination.
 	const carriedChoices = incoming?.size
@@ -2067,7 +2095,7 @@ export function directLinkEffects(
 			})
 		: [];
 	if (carriedChoices.length || linkTypesDependOnLayout(operations))
-		linkedCaseTypes(doc, formUuid, operations, moduleType, order, {
+		linkedCaseTypes(scope, formUuid, operations, moduleType, order, {
 			effects,
 			incoming,
 			carriedChoices,
@@ -2102,7 +2130,7 @@ function linkOutcomes(
  * the link to run. Follow each ID once per distinct set of prerequisites
  * on its links. The first link's UUID identifies that set in the walk. */
 function linkedCaseTypes(
-	doc: BlueprintDoc,
+	scope: LinkScope,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 	moduleType: string | undefined,
@@ -2123,11 +2151,12 @@ function linkedCaseTypes(
 		  },
 	unbound?: UnboundCaseConditions,
 ): ReadonlyMap<Uuid, CaseTypeFlow> {
+	const { doc } = scope;
 	const observed = new Map<Uuid, CaseTypeFlow>();
 	const carry = "final" in submission ? submission : undefined;
 	const allocations =
 		carry?.allocations ??
-		frameAllocations(doc, submission.entryUuid, operations);
+		frameAllocations(scope, submission.entryUuid, operations);
 	// Case Management appends its root opens after the authored blocks.
 	// The session allocates their IDs before either kind of block runs.
 	const opens = new Set(
@@ -2143,8 +2172,8 @@ function linkedCaseTypes(
 		unbound?.groups,
 	);
 	if (!layout) return observed;
-	const sessionGuardBlocks = unplacedSessionGuardBlocks(
-		doc,
+	const sessionGuardBlocks = unplacedSessionGuardBlocksUnder(
+		scope,
 		formUuid,
 		operations,
 	);
@@ -2256,7 +2285,7 @@ function linkedCaseTypes(
 	};
 	const effects = "effects" in submission ? submission.effects : undefined;
 	const opening = openingChoices(
-		doc,
+		scope,
 		formUuid,
 		moduleType,
 		operations,
@@ -2665,42 +2694,154 @@ function linkedCaseTypes(
 
 /** A direct link can inherit conditions that narrow the types reaching it.
  * The live catalog and the reader follow the same submission order. */
-export function* caseOperationsWithLinkTypes(
+export function caseOperationsWithLinkTypes(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	moduleType: string | undefined,
 	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
 	unbound?: UnboundCaseConditions,
 ) {
+	return caseOperationsWithLinkTypesUnder(
+		documentScope(doc),
+		formUuid,
+		moduleType,
+		directTargetTypes,
+		unbound,
+	);
+}
+
+/** Whether the link types of `form`'s case operations depend on the
+ *  layout, so a route analysis decides them: some operation links or
+ *  creates a case, and some type can change in another block. */
+function linkTypesNeedRoutes(
+	form: Form,
+	operations: readonly CaseOperation[],
+): boolean {
+	return (
+		operations.some((op) => op.links?.length || createsCaseIn(form, op)) &&
+		linkTypesDependOnLayout(operations)
+	);
+}
+
+function createsCaseIn(form: Form, op: CaseOperation): boolean {
+	return (
+		op.action === "create" ||
+		(op.action === "own" && form.type === "registration")
+	);
+}
+
+/** `caseOperationsWithLinkTypes`'s rows for a form whose link types no
+ *  layout decides, which need no route analysis; none for a form whose link
+ *  types depend on its layout. The first round of the link scope solve
+ *  (`advancedModule.ts::linkSolution`) assumes what these write. */
+export function* layoutFreeLinkTypes(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	moduleType: string | undefined,
+) {
 	const form = doc.forms[formUuid];
 	const operations = orderedCaseOperations(form);
+	if (linkTypesNeedRoutes(form, operations)) return;
+	yield* withLinkTypes(form, operations, moduleType, new Map());
+}
+
+/** `caseOperationsWithLinkTypes` under `scope`. */
+export function caseOperationsWithLinkTypesUnder(
+	scope: LinkScope,
+	formUuid: Uuid,
+	moduleType: string | undefined,
+	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
+	unbound?: UnboundCaseConditions,
+) {
+	return operationsWithLinkTypes(
+		scope,
+		formUuid,
+		moduleType,
+		true,
+		directTargetTypes,
+		unbound,
+	);
+}
+
+/** `caseOperationsWithLinkTypesUnder`'s rows where no earlier form carries a
+ *  case into any entry of the form: each entry is the form or a shared entry
+ *  of it, and its choices open on their own types. No route is read, so the
+ *  first assumption of the link scope solve
+ *  (`advancedModule.ts::linkSolution`) is made from these. */
+export function uncarriedLinkTypes(
+	scope: LinkScope,
+	formUuid: Uuid,
+	moduleType: string | undefined,
+) {
+	return operationsWithLinkTypes(scope, formUuid, moduleType, false);
+}
+
+/** The entries that run `formUuid`'s case changes: the form, then each
+ *  entry that shares it, in the document's order of forms. */
+function entriesSharing(doc: BlueprintDoc, formUuid: Uuid): Uuid[] {
+	const entries = [formUuid];
+	for (const entry of Object.values(doc.forms))
+		if (entry.shadowOf?.form === formUuid) entries.push(entry.uuid);
+	return entries;
+}
+
+function* operationsWithLinkTypes(
+	scope: LinkScope,
+	formUuid: Uuid,
+	moduleType: string | undefined,
+	carried: boolean,
+	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
+	unbound?: UnboundCaseConditions,
+) {
+	const form = scope.doc.forms[formUuid];
+	const operations = orderedCaseOperations(form);
 	const observed = new Map<Uuid, CaseTypeFlow>();
-	const createsCase = (op: CaseOperation) =>
-		op.action === "create" ||
-		(op.action === "own" && form.type === "registration");
 	// A create without a link still counts when checking a parent path.
 	// With only ordinary updates there is no connection to trace here.
 	// Saved properties have their own analysis in directLinkEffects.
-	if (
-		operations.some((op) => op.links?.length || createsCase(op)) &&
-		linkTypesDependOnLayout(operations)
-	) {
-		const order = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
-		for (const entryUuid of caseLinkEntriesOf(doc, formUuid)) {
+	if (linkTypesNeedRoutes(form, operations)) {
+		const order = analyzeCaseOperationTargetOrderUnder(
+			scope,
+			formUuid,
+			operations,
+		);
+		const entries = carried
+			? caseLinkEntriesOfUnder(scope, formUuid)
+			: entriesSharing(scope.doc, formUuid);
+		for (const entryUuid of entries) {
 			const route = linkedCaseTypes(
-				doc,
+				scope,
 				formUuid,
 				operations,
 				moduleType,
 				order,
-				{ entryUuid },
+				carried ? { entryUuid } : { entryUuid, incoming: new Map() },
 				unbound,
 			);
 			for (const [uuid, types] of route)
 				observed.set(uuid, joinCaseTypes(observed.get(uuid), types));
 		}
 	}
+	yield* withLinkTypes(
+		form,
+		operations,
+		moduleType,
+		observed,
+		directTargetTypes,
+		unbound,
+	);
+}
 
+/** Each of `operations` with the types it links: what the route analysis
+ *  `observed`, or its declared type's link outcomes. */
+function* withLinkTypes(
+	form: Form,
+	operations: readonly CaseOperation[],
+	moduleType: string | undefined,
+	observed: ReadonlyMap<Uuid, CaseTypeFlow>,
+	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
+	unbound?: UnboundCaseConditions,
+) {
 	for (const operation of operations) {
 		const declared =
 			operation.action === "own" ? moduleType : operation.caseType;
@@ -2708,7 +2849,12 @@ export function* caseOperationsWithLinkTypes(
 		if (initial === undefined) continue;
 		const types =
 			observed.get(operation.uuid) ??
-			linkOutcomes(operation, initial, unbound?.retypes?.get(formUuid));
-		yield { operation, declared, creating: createsCase(operation), types };
+			linkOutcomes(operation, initial, unbound?.retypes?.get(form.uuid));
+		yield {
+			operation,
+			declared,
+			creating: createsCaseIn(form, operation),
+			types,
+		};
 	}
 }

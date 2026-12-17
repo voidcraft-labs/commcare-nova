@@ -10,10 +10,14 @@
 // builder and the commit gate read them, and both restate wire facts in
 // domain terms; `lib/commcare` reads them, never the reverse.
 
-import { documentAnswer, documentAnswerBy } from "./answers";
+import { documentAnswer, documentAnswerBy, partAnswer } from "./answers";
 import { formReadCaseTypes } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
-import { caseOperationsWithLinkTypes } from "./caseLinkOwners";
+import {
+	caseOperationsWithLinkTypesUnder,
+	layoutFreeLinkTypes,
+	uncarriedLinkTypes,
+} from "./caseLinkOwners";
 import { caseLinkCanClear } from "./caseOperationLinks";
 import {
 	implicitSelectionChain,
@@ -26,9 +30,21 @@ import { substituteUnansweredSearchInputs } from "./expression/walk";
 import { entrySelectionSettings } from "./formEntryCases";
 import { firstOrderedModuleListingForm } from "./formMembership";
 import { type CaseOperation, usesFormEntryActions } from "./forms";
+import {
+	assumedScope,
+	type ChainIndexes,
+	chainIndexesIn,
+	documentScope,
+	type LinkScope,
+	NO_CHAIN,
+	sameChainIndexes,
+	scopeAnswer,
+	settleChainIndexes,
+} from "./linkScope";
 import { menuWithInheritedCaseSettings } from "./listedForms";
 import {
 	caseSelectionCardinality,
+	type Module,
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 } from "./modules";
@@ -99,9 +115,34 @@ export function advancedChainIndex(
 	childType: string,
 	parentType: string,
 ): ChainIndex {
-	const identifiers =
-		linkFactsOf(doc).pairs.get(pairKey(childType, parentType))
-			?.childIdentifiers ?? [];
+	const scope = documentScope(doc);
+	// Where the analysis reads the chain indexes, the document's are the ones
+	// its scope takes as given, so this and every read under the scope give
+	// one answer, also where no one reading settled and the scope holds each
+	// reading's names (`linkScope.ts::settleChainIndexes`). Where it reads
+	// none, the scope takes none as given and the link facts hold them.
+	if (readsChainIndexes(doc.modules))
+		return advancedChainIndexUnder(scope, childType, parentType);
+	return chainIndexOf(
+		linkFactsUnder(scope).pairs.get(pairKey(childType, parentType))
+			?.childIdentifiers ?? [],
+	);
+}
+
+/** `advancedChainIndex` under `scope`: read off the chain indexes the scope
+ *  takes as given. The analysis reads it only for a menu that chooses its
+ *  case under a parent with no saved parent link (`readsChainIndexes`). */
+export function advancedChainIndexUnder(
+	scope: LinkScope,
+	childType: string,
+	parentType: string,
+): ChainIndex {
+	return chainIndexOf(
+		chainIndexesIn(scope).get(pairKey(childType, parentType)) ?? [],
+	);
+}
+
+function chainIndexOf(identifiers: readonly string[]): ChainIndex {
 	if (identifiers.length === 0) return { kind: "one", identifier: "parent" };
 	if (identifiers.length === 1)
 		return { kind: "one", identifier: identifiers[0] };
@@ -109,7 +150,10 @@ export function advancedChainIndex(
 }
 
 function savedParentLink(doc: BlueprintDoc, moduleUuid: Uuid) {
-	const module = doc.modules[moduleUuid];
+	return heldParentLink(doc.modules[moduleUuid]);
+}
+
+function heldParentLink(module: Module | undefined) {
 	const held = module?.parentCaseLink;
 	return module?.heldKind === "advanced" &&
 		held !== undefined &&
@@ -129,6 +173,18 @@ export function advancedMenuChainIndex(
 	const held = savedParentLink(doc, moduleUuid);
 	if (held) return { kind: "one", identifier: held.identifier };
 	return advancedChainIndex(doc, childType, parentType);
+}
+
+/** `advancedMenuChainIndex` under `scope`. */
+export function advancedMenuChainIndexUnder(
+	scope: LinkScope,
+	moduleUuid: Uuid,
+	childType: string,
+	parentType: string,
+): ChainIndex {
+	const held = savedParentLink(scope.doc, moduleUuid);
+	if (held) return { kind: "one", identifier: held.identifier };
+	return advancedChainIndexUnder(scope, childType, parentType);
 }
 
 /** One case operation's links between one pair of case types: the
@@ -152,8 +208,7 @@ interface PairFacts {
 /** Every pair's facts by `(childType, parentType)` pair, the number of
  *  operations that create a case of each type (a registration form's own
  *  case, whether or not it holds its own arm, and every create), and the
- *  link-writing changes of each child type. One answer per document
- *  (`answers.ts`). */
+ *  link-writing changes of each child type (`linkFactsUnder`). */
 interface LinkFacts {
 	readonly pairs: ReadonlyMap<string, PairFacts>;
 	readonly creates: ReadonlyMap<string, number>;
@@ -281,7 +336,22 @@ const choicesByPair = documentAnswer(
 	},
 );
 
-const linkFactsOf = documentAnswer("case link facts", (doc): LinkFacts => {
+/** One form's case operations, each with the case types it can change:
+ *  `caseLinkOwners.ts::caseOperationsWithLinkTypes`'s rows. */
+type OperationLinkTypes = (
+	formUuid: Uuid,
+	moduleType: string | undefined,
+) => Iterable<{
+	readonly operation: CaseOperation;
+	readonly creating: boolean;
+	readonly types: ReadonlySet<string>;
+}>;
+
+/** The link facts of `doc`'s case operations, each form's read by `typesOf`. */
+function linkFactsFrom(
+	doc: BlueprintDoc,
+	typesOf: OperationLinkTypes,
+): LinkFacts {
 	const pairs = new Map<
 		string,
 		{
@@ -320,8 +390,7 @@ const linkFactsOf = documentAnswer("case link facts", (doc): LinkFacts => {
 				!form.caseOperations?.some((operation) => operation.action === "own")
 			)
 				creates.set(moduleType, (creates.get(moduleType) ?? 0) + 1);
-			for (const { operation, creating, types } of caseOperationsWithLinkTypes(
-				doc,
+			for (const { operation, creating, types } of typesOf(
 				formUuid,
 				moduleType,
 			)) {
@@ -383,7 +452,104 @@ const linkFactsOf = documentAnswer("case link facts", (doc): LinkFacts => {
 		writes,
 	};
 	return facts;
-});
+}
+
+/** What the app's case operations write, with the route analysis that types
+ *  them run under `scope`. Kept per document, or per document and chain
+ *  indexes where it reads them (`linkScope.ts::scopeAnswer`). */
+const linkFactsUnder = scopeAnswer(
+	"case link facts",
+	(scope: LinkScope): LinkFacts =>
+		linkFactsFrom(scope.doc, (formUuid, moduleType) =>
+			caseOperationsWithLinkTypesUnder(scope, formUuid, moduleType),
+		),
+);
+
+/** The link facts of `doc`: those of its document scope. */
+function linkFactsOf(doc: BlueprintDoc): LinkFacts {
+	return linkFactsUnder(documentScope(doc));
+}
+
+/** The chain indexes `facts` give: each pair's child link identifiers. */
+function chainIndexesOf(facts: LinkFacts): ChainIndexes {
+	const chain = new Map<string, readonly string[]>();
+	for (const [key, pair] of facts.pairs)
+		if (pair.childIdentifiers.length > 0) chain.set(key, pair.childIdentifiers);
+	return chain;
+}
+
+/**
+ * Whether the link analysis of a document with these menus reads its chain
+ * indexes: some menu chooses its case under a parent and holds no saved
+ * parent link. Only such a menu's blockers (`advancedKindBlockersUnder`) and
+ * the loads of its forms (`advancedEntryDatums.ts::computeChain`) read an
+ * index name under a scope. One answer per `modules` part (`answers.ts`).
+ */
+const readsChainIndexes = partAnswer(
+	"reads chain indexes",
+	(modules: BlueprintDoc["modules"]): boolean =>
+		Object.values(modules).some(
+			(module) =>
+				module.parentCaseModuleUuid !== undefined &&
+				heldParentLink(module) === undefined,
+		),
+);
+
+/** The chain indexes `doc`'s link analysis settles on, and the rounds it
+ *  took. */
+interface LinkSolution {
+	readonly chain: ChainIndexes;
+	readonly rounds: number;
+}
+
+/**
+ * The chain indexes the link analysis of `doc` settles on: the ones its own
+ * link facts give. It runs only where a derivation under the document scope
+ * reads them (`linkScope.ts::chainIndexesIn`). A document whose analysis
+ * reads no index name (`readsChainIndexes`) settles on none, in no round.
+ * Otherwise the first assumption is the chain indexes of every operation
+ * typed with nothing carried into its form (`caseLinkOwners.ts::
+ * uncarriedLinkTypes`), worked out under the indexes of the operations whose
+ * link types no layout decides (`layoutFreeLinkTypes`); neither reads a
+ * route. Each round derives the link facts under the assumed scope of its
+ * indexes, until they give back what they assumed
+ * (`linkScope.ts::settleChainIndexes`), and the indexes returned are the
+ * very object the last round assumed, so every answer of that round that
+ * reads them is the document scope's. One answer per document (`answers.ts`).
+ */
+const linkSolution = documentAnswer(
+	"solved link scope",
+	(doc): LinkSolution => {
+		if (!readsChainIndexes(doc.modules)) return { chain: NO_CHAIN, rounds: 0 };
+		const layoutFree = chainIndexesOf(
+			linkFactsFrom(doc, (formUuid, moduleType) =>
+				layoutFreeLinkTypes(doc, formUuid, moduleType),
+			),
+		);
+		const startScope = assumedScope(doc, layoutFree);
+		const uncarried = chainIndexesOf(
+			linkFactsFrom(doc, (formUuid, moduleType) =>
+				uncarriedLinkTypes(startScope, formUuid, moduleType),
+			),
+		);
+		const { chain, rounds } = settleChainIndexes(
+			sameChainIndexes(uncarried, layoutFree) ? layoutFree : uncarried,
+			(assumed) => chainIndexesOf(linkFactsUnder(assumedScope(doc, assumed))),
+		);
+		return { chain, rounds };
+	},
+);
+
+/** The chain indexes `doc`'s solve settles on: the document scope's
+ *  (`linkScope.ts::chainIndexesIn`). Asking for them runs the solve. */
+export function documentChainIndexes(doc: BlueprintDoc): ChainIndexes {
+	return linkSolution(doc).chain;
+}
+
+/** How many rounds `doc`'s solve took. Asking runs the solve. */
+export function linkScopeRounds(doc: BlueprintDoc): number {
+	return linkSolution(doc).rounds;
+}
 
 /** Each identifier's target type on a case of `childType`, or null if a
  * write can clear the identifier or point it at a different type. Core's
@@ -621,6 +787,16 @@ export function advancedKindBlockers(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 ): readonly AdvancedKindBlocker[] {
+	return advancedKindBlockersUnder(documentScope(doc), moduleUuid);
+}
+
+/** `advancedKindBlockers` under `scope`: its `chain-index` blocker is read
+ *  off the chain indexes the scope takes as given. */
+export function advancedKindBlockersUnder(
+	scope: LinkScope,
+	moduleUuid: Uuid,
+): readonly AdvancedKindBlocker[] {
+	const { doc } = scope;
 	const module = doc.modules[moduleUuid];
 	if (module === undefined) return [];
 	const blockers: AdvancedKindBlocker[] = [];
@@ -653,8 +829,8 @@ export function advancedKindBlockers(
 			)?.caseType;
 			const childType = menuWithInheritedCaseSettings(doc, chain[i])?.caseType;
 			if (parentType === undefined || childType === undefined) continue;
-			const index = advancedMenuChainIndex(
-				doc,
+			const index = advancedMenuChainIndexUnder(
+				scope,
 				chain[i],
 				childType,
 				parentType,

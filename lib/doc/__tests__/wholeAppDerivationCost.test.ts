@@ -124,18 +124,19 @@ vi.mock("@/lib/domain/expression/inference", async (importOriginal) => {
 	};
 });
 
-/** The links a parent read follows (`advancedModule.ts::linkFactsOf`) walk
- *  every form's case operations once per build, through this one call. */
+/** The links a parent read follows (`advancedModule.ts::linkFactsUnder`)
+ *  walk every form's case operations once per round of the document's link
+ *  scope solve, through this one call. */
 vi.mock("@/lib/domain/caseLinkOwners", async (importOriginal) => {
 	const actual =
 		await importOriginal<typeof import("@/lib/domain/caseLinkOwners")>();
 	return {
 		...actual,
-		caseOperationsWithLinkTypes: (
-			...args: Parameters<typeof actual.caseOperationsWithLinkTypes>
+		caseOperationsWithLinkTypesUnder: (
+			...args: Parameters<typeof actual.caseOperationsWithLinkTypesUnder>
 		) => {
 			derivations.linkWalks++;
-			return actual.caseOperationsWithLinkTypes(...args);
+			return actual.caseOperationsWithLinkTypesUnder(...args);
 		},
 	};
 });

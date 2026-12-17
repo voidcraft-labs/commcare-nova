@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	addFixtureField,
@@ -9,7 +9,11 @@ import {
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { ancestorWalk } from "../advancedModule";
+import {
+	ancestorWalk,
+	documentChainIndexes,
+	linkScopeRounds,
+} from "../advancedModule";
 import {
 	appCaseRelationCatalog,
 	caseRelationsForReadBack,
@@ -43,6 +47,53 @@ import type { Module } from "../modules";
 import { proseText } from "../prose";
 import type { Uuid } from "../uuid";
 import { chosen, chosenCaseDoc } from "./chosenCaseFixture";
+
+/** Each route derivation's scope, and each form's link walk's, recorded at
+ *  their one call into another module. */
+const derived = vi.hoisted(() => ({
+	routes: [] as [string, unknown][],
+	walks: [] as [string, string, unknown][],
+}));
+
+vi.mock("@/lib/domain/retainedCaseChoices", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/domain/retainedCaseChoices")>();
+	return {
+		...actual,
+		caseFrames: (...args: Parameters<typeof actual.caseFrames>) => {
+			const [scope] = args;
+			derived.routes.push([
+				scope.kind,
+				scope.kind === "assumed" ? scope.chain : undefined,
+			]);
+			return actual.caseFrames(...args);
+		},
+	};
+});
+
+vi.mock("@/lib/domain/caseLinkOwners", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/domain/caseLinkOwners")>();
+	return {
+		...actual,
+		caseOperationsWithLinkTypesUnder: (
+			...args: Parameters<typeof actual.caseOperationsWithLinkTypesUnder>
+		) => {
+			const [scope, form] = args;
+			derived.walks.push([
+				form,
+				scope.kind,
+				scope.kind === "assumed" ? scope.chain : undefined,
+			]);
+			return actual.caseOperationsWithLinkTypesUnder(...args);
+		},
+	};
+});
+
+afterEach(() => {
+	derived.routes = [];
+	derived.walks = [];
+});
 
 const referral = {
 	identifier: "referral",
@@ -779,6 +830,47 @@ it("carries Review's type change through a link from Plain while Finish waits", 
 	const graph = appCaseRelationCatalog(doc);
 	expect(graph.edges("visit", "referral")).toEqual([referral]);
 	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
+});
+
+it("solves the link scope in two rounds where a carried type change adds an index name", () => {
+	// A menu choosing a visit under a village makes the analysis read the
+	// chain indexes. Finish's link to the village is written from the type
+	// it declares, visit, with nothing carried in, and from reviewed once
+	// Review's change reaches it: the second round confirms what the first
+	// added.
+	const villages = visitMenu("Villages");
+	const under = visitMenu("Village visits");
+	const { build } = queuedVisit(
+		"automatic",
+		"text",
+		{ ...villages.menu, caseType: "village" },
+		under.menu,
+	);
+	const doc = build((draft) => {
+		draft.modules[under.moduleUuid].parentCaseModuleUuid = villages.moduleUuid;
+		const visit = draft.caseTypes?.find((type) => type.name === "visit");
+		if (visit) visit.parent_type = "village";
+	});
+	assertAdmittedDoc(doc);
+	derived.routes = [];
+	derived.walks = [];
+	expect(linkScopeRounds(doc)).toBe(2);
+	// The link facts read no index, so both rounds share one derivation of
+	// them and of the routes, made without the indexes.
+	expect(derived.routes).toEqual([["unassumed", undefined]]);
+	expect(
+		derived.walks.map(([form, kind]) => [doc.forms[form]?.name, kind]),
+	).toEqual([
+		["Start", "unassumed"],
+		["Review", "unassumed"],
+		["Finish", "unassumed"],
+		["Villages", "unassumed"],
+		["Village visits", "unassumed"],
+	]);
+	expect([...documentChainIndexes(doc)]).toEqual([
+		['["visit","village"]', ["referral"]],
+		['["reviewed","village"]', ["referral"]],
+	]);
 });
 
 it.each(["visit-1", "visit-2"])(
