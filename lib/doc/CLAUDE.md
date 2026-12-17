@@ -217,8 +217,10 @@ What else a batch asks of the whole app, and from which state:
   draft no write has reached is the document it was drawn from
   (`lib/domain/settled.ts::settledCopyOf`), so those answers are the ones the
   table already keeps for that document (the commit gate planned on the same
-  document). The units its new
-  names own are read from one settled copy taken after the rewrite.
+  document). Where there are translations, the units the new names own
+  are read from one settled copy taken after the rewrite. A language's
+  entries keep their keys unless an option moved. Swaps and cycles rebuild
+  all keys together so a destination cannot overwrite its next source.
 - A change to an opening record reads the stored choices of the form and
   its parent directly. An implicit menu choice alone needs the current
   link analysis to allocate tags and include a generated worker choice.
