@@ -108,6 +108,7 @@ import {
 	NEW_APP_SETTINGS,
 	type PersistableDoc,
 } from "@/lib/domain/blueprint";
+import { documentKeys } from "@/lib/domain/documentKeys";
 import {
 	isDeeplySettled,
 	settledCopyOf,
@@ -680,6 +681,58 @@ export function createBlueprintDocStore() {
 		return true;
 	}
 
+	/** A single birth leaves the order of the surviving siblings alone. Its
+	 * removal is the entire delta back only when it really added the entity
+	 * and the batch closed without changing dependent state (for example a
+	 * held case group anchor, a write mark or a translation). */
+	function additionInverse(
+		before: BlueprintDoc,
+		after: BlueprintDoc,
+		forward: AdmittedMutationBatch,
+	): AdmittedMutationBatch | undefined {
+		if (forward.length !== 1) return undefined;
+		const mutation = forward[0];
+		if (mutation?.kind === "addField") {
+			const { uuid } = mutation.field;
+			if (before.fields[uuid] || !after.fields[uuid]) return undefined;
+			// addField writes only the new field, its order and the parent
+			// index. An empty container goes away with its order slot.
+			if (
+				documentKeys.some(
+					(key) =>
+						key !== "fields" &&
+						key !== "fieldOrder" &&
+						key !== "fieldParent" &&
+						before[key] !== after[key],
+				)
+			)
+				return undefined;
+			return admitMutationBatch([{ kind: "removeField", uuid }]);
+		}
+		if (mutation?.kind !== "addFormLink") return undefined;
+		const {
+			formUuid,
+			link: { uuid },
+		} = mutation;
+		const prior = before.forms[formUuid];
+		const current = after.forms[formUuid];
+		if (
+			!prior ||
+			!current ||
+			prior.formLinks?.some((link) => link.uuid === uuid) ||
+			!current.formLinks?.some((link) => link.uuid === uuid) ||
+			documentKeys.some(
+				(key) => key !== "forms" && before[key] !== after[key],
+			) ||
+			Object.keys(before.forms).some(
+				(key) => key !== formUuid && before.forms[key] !== after.forms[key],
+			) ||
+			!deepEqual({ ...prior, formLinks: current.formLinks }, current)
+		)
+			return undefined;
+		return admitMutationBatch([{ kind: "removeFormLink", formUuid, uuid }]);
+	}
+
 	/** Exact inverse for a direct field patch with no dependent-state deletion.
 	 *
 	 * Most inspector edits update a known set of slots on one field. Their
@@ -753,24 +806,16 @@ export function createBlueprintDocStore() {
 			forward.length === 1 && forward[0]?.kind === "renameCaseProperties"
 				? forward[0]
 				: undefined;
-		const scalarInverse =
+		const after = store.getState().doc;
+		const inverse =
 			rename === undefined
-				? directFieldPatchInverse(before, store.getState().doc, forward)
-				: undefined;
-		undoStack.push({
-			forward,
-			inverse:
-				rename === undefined
-					? (scalarInverse ??
-						deltaBetween(store.getState().doc, before, forward))
-					: admitMutationBatch([
-							invertCasePropertyRenameMutation(
-								rename,
-								before,
-								store.getState().doc,
-							),
-						]),
-		});
+				? (directFieldPatchInverse(before, after, forward) ??
+					additionInverse(before, after, forward) ??
+					deltaBetween(after, before, forward))
+				: admitMutationBatch([
+						invertCasePropertyRenameMutation(rename, before, after),
+					]);
+		undoStack.push({ forward, inverse });
 		// Bounded so a long session cannot grow the history without limit. The
 		// oldest step drops rather than the newest: an author reaches for the edit
 		// they just made, never the two-hundredth one back.
