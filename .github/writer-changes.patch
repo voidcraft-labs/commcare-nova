@@ -997,7 +997,7 @@ index a1843141..fe6b4765 100644
  			field !== undefined &&
  			(view === undefined
 diff --git a/lib/commcare/reader/CLAUDE.md b/lib/commcare/reader/CLAUDE.md
-index 4d250b60..e86f9e52 100644
+index 4d250b60..b737fe36 100644
 --- a/lib/commcare/reader/CLAUDE.md
 +++ b/lib/commcare/reader/CLAUDE.md
 @@ -519,6 +519,10 @@ Questions can also read a Save to Case create's physical ID path directly, by an
@@ -1011,7 +1011,7 @@ index 4d250b60..e86f9e52 100644
  Within a Save to Case bind, an expression can also reach another generated value or
  an answer by climbing from the bind's own node. `readExpression.ts::operationPlaceReads`
  supplies that node's path. The XPath binder keeps the relative spelling and resolves
-@@ -1222,8 +1226,52 @@ A change that holds one removes its line.
+@@ -1222,8 +1226,58 @@ A change that holds one removes its line.
    links' name, else `parent`, else the first in document order.
  - **A later writer can change the type of a previously declared case property.** When
    the bound writers disagree and infer a shared text representation, a prior Nova declaration
@@ -1025,6 +1025,12 @@ index 4d250b60..e86f9e52 100644
 +  share its conversion to a calendar day. An existing text declaration can
 +  require that conversion even without another writer.
 +  Individual answer bindings and wire writes stay with their forms.
++  Index the writers by case type and property once per catalog. A preload
++  can declare a name but supplies no writer. Collect new entries before
++  ordering them and keep the first label for each choice value. A clock
++  reads its first starting assignment by event and path. All opening dates
++  are checked on the same settled document before comparing the blocks
++  and again after resolving the catalog. Apply each set of changes together.
 +  The reader and `catalogAsRead` add linked writers after collecting
 +  direct writers. A resolved link contributes its answer type and any
 +  inline choices when a direct writer also reaches that property, in
@@ -1066,7 +1072,7 @@ index 4d250b60..e86f9e52 100644
  - **Case changes that share an answer-keyed case ID.** The reader preserves the source
    sequence within each physical scope. A worker's device applies the resulting document order.
    HQ groups the submitted blocks by their case ID and applies the create first. Signed Preview
-@@ -1661,6 +1709,18 @@ connection, including when the form has no other property to save.
+@@ -1661,6 +1715,18 @@ connection, including when the form has no other property to save.
  
  Ordinary forms are identified by their namespace. A shadow's external identity uses its real aligned form id because every command sharing the parent's questions has the same effective namespace. Match `shadow_parent_form_id` within this source's scrubbed ids before resolving its ordinary parent. Only the parent supplies an XForm, question identities, case blocks and writes. Read a shadow's `extra_actions.load_update_cases` in its stored sequence and resolve each repeated tag against the parent. On publish, derive or look up the target parent id independently from the entry's own id. On read-back, align both real ids even after names or menu positions change.
  
@@ -2950,10 +2956,10 @@ index 208cb7bf..0e4a055e 100644
  
 diff --git a/lib/commcare/reader/caseManagement/__tests__/catalogWork.test.ts b/lib/commcare/reader/caseManagement/__tests__/catalogWork.test.ts
 new file mode 100644
-index 00000000..a306c040
+index 00000000..a29612f3
 --- /dev/null
 +++ b/lib/commcare/reader/caseManagement/__tests__/catalogWork.test.ts
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,125 @@
 +/**
 + * A team can have many different follow-up forms recording the same day.
 + * Reading each question kind again for every other writer of the property
@@ -2961,7 +2967,7 @@ index 00000000..a306c040
 + */
 +import { expect, it } from "vitest";
 +import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-+import { basicCaseReading } from "../basicActions";
++import { basicCaseReading, projectLoadedClockDays } from "../basicActions";
 +import { readCaseCatalog } from "../catalog";
 +import { readCases } from "./caseReading";
 +
@@ -3019,6 +3025,66 @@ index 00000000..a306c040
 +	const large = await work(25);
 +	expect(large).toBeLessThanOrEqual(6 * small);
 +});
++
++it.each([4, 20])(
++	"looks up the starting answers for %i calculated clocks in a single pass",
++	async (size) => {
++		const numbers = Array.from({ length: size }, (_, i) => i);
++		const doc = buildDoc({
++			caseTypes: [{
++				name: "patient",
++				properties: numbers.map(i => ({
++					name: `day_${i}`, label: `Day ${i}`, data_type: "date" as const,
++				})),
++			}],
++			modules: [{
++				name: "Patients",
++				caseType: "patient",
++				forms: [{
++					name: "Visit",
++					type: "followup",
++					fields: numbers.flatMap(i => [
++						f({
++							kind: "datetime", id: `start_${i}`, label: `Arrival ${i}`,
++							default_value: { kind: "now" },
++						}),
++						f({
++							kind: "hidden", id: `stamp_${i}`, answerType: "datetime",
++							calculate: { kind: "now" },
++							caseWrite: { caseType: "patient", property: `day_${i}` },
++						}),
++					]),
++				}],
++			}],
++		});
++		const read = await readCases(doc);
++		expect(read.whole?.kind).toBe("read");
++		const [form] = read.forms;
++		const xform = form.xform;
++		if (!xform) throw new Error("Expected the visit form");
++		const rows = basicCaseReading(form)?.operations[0]?.writes;
++		expect(rows).toHaveLength(size);
++		expect(rows?.every(row => row.value.day && !row.dayProjection)).toBe(true);
++		expect(xform.setvalues.length).toBeGreaterThanOrEqual(size);
++		// A fresh source with the same starting answers. Each target is
++		// unrelated to every saved clock, so a linear search always misses.
++		let visits = 0;
++		form.xform = {
++			...xform,
++			setvalues: xform.setvalues.map(row => ({
++				...row,
++				get event() {
++					visits++;
++					return row.event;
++				},
++			})),
++		};
++		projectLoadedClockDays(form, () => false);
++		expect(visits).toBeGreaterThan(0);
++		expect(visits).toBeLessThanOrEqual(3 * xform.setvalues.length);
++		expect(basicCaseReading(form)?.operations[0]?.writes).toEqual(rows);
++	},
++);
 diff --git a/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts b/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
 index dfe7d5ac..d65bf0ec 100644
 --- a/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
@@ -6659,7 +6725,7 @@ index 02200692..2878fc06 100644
  				spelling === "calculated"
  					? chosen
 diff --git a/lib/commcare/reader/caseManagement/basicActions.ts b/lib/commcare/reader/caseManagement/basicActions.ts
-index 33d161d5..fe507d73 100644
+index 33d161d5..310f9e8a 100644
 --- a/lib/commcare/reader/caseManagement/basicActions.ts
 +++ b/lib/commcare/reader/caseManagement/basicActions.ts
 @@ -40,6 +40,7 @@ import {
@@ -6696,7 +6762,7 @@ index 33d161d5..fe507d73 100644
  						? { day: true }
  						: { untypedAnswer: true }),
  			},
-@@ -1233,12 +1234,33 @@ export function questionValue(
+@@ -1233,12 +1234,48 @@ export function questionValue(
  	};
  }
  
@@ -6720,22 +6786,37 @@ index 33d161d5..fe507d73 100644
 +const UNKNOWN_ANSWER: ClockAnswer = { result: "unknown", calendar: false };
 +const INVALID_ANSWER: ClockAnswer = { result: "invalid", calendar: false };
 +const INVALID_DATE: ClockAnswer = { result: "invalid", calendar: true };
++
++// The source assignments precede binding. A repeat row and the form can
++// supply different events for one path. Preserve the first matching row
++// even if its value is absent, just as the ordered lookup did.
++const clockStarts = new WeakMap<ReadXForm["setvalues"], ReadonlyMap<string, string | undefined>>();
++function clockStartingValue(form: DraftForm, field: DraftField) {
++	const rows = form.xform?.setvalues;
++	if (!rows?.length) return;
++	let byTarget = clockStarts.get(rows);
++	if (!byTarget) {
++		const first = new Map<string, string | undefined>();
++		for (const row of rows) {
++			chargeWork("visit", 1);
++			if (row.target === undefined ||
++				(row.event !== "jr-insert" && row.event !== "xforms-ready")) continue;
++			const key = JSON.stringify([row.event, row.target]);
++			if (!first.has(key)) first.set(key, row.value);
++		}
++		clockStarts.set(rows, first);
++		byTarget = first;
++	}
++	const event = repeatOfField(field) ? "jr-insert" : "xforms-ready";
++	return byTarget.get(JSON.stringify([event, field.node.path]));
++}
  
 -export function hiddenClockCalculation(
-+function clockStartingValue(form: DraftForm, field: DraftField) {
-+	return form.xform?.setvalues.find(
-+		(value) =>
-+			value.event === (repeatOfField(field) ? "jr-insert" : "xforms-ready") &&
-+			value.target?.length === field.node.path.length &&
-+			value.target.every((step, index) => step === field.node.path[index]),
-+	)?.value;
-+}
-+
 +export function hiddenClockAnswer(
  	form: DraftForm,
  	field: DraftField,
  	known = new Map<DraftField, ClockAnswer>(),
-@@ -1246,28 +1268,18 @@ export function hiddenClockCalculation(
+@@ -1246,28 +1283,18 @@ export function hiddenClockCalculation(
  	const cached = known.get(field);
  	if (cached !== undefined) return cached;
  	// A definition seen again before it settles is not a date-valued source.
@@ -6769,7 +6850,7 @@ index 33d161d5..fe507d73 100644
  	const readAnswer = (syntax: FormSyntax): ClockAnswer => {
  		const path = resolveContextPath(
  			syntax,
-@@ -1281,10 +1293,11 @@ export function hiddenClockCalculation(
+@@ -1281,10 +1308,11 @@ export function hiddenClockCalculation(
  		const node =
  			path === undefined ? undefined : xform.nodes.get(path.join("/"));
  		const answer = node === undefined ? undefined : fieldOfNode(xform, node);
@@ -6784,7 +6865,7 @@ index 33d161d5..fe507d73 100644
  	};
  	const held = nativeClockAnswer(
  		parsed.node,
-@@ -1293,22 +1306,43 @@ export function hiddenClockCalculation(
+@@ -1293,22 +1321,43 @@ export function hiddenClockCalculation(
  	);
  	// Opening casts hold only a clock or a blank once they succeed. A
  	// field or restored case can supply the text of a clock at runtime.
@@ -6837,7 +6918,7 @@ index 33d161d5..fe507d73 100644
  }
  
  function nativeClockAnswer(
-@@ -1318,93 +1352,122 @@ function nativeClockAnswer(
+@@ -1318,93 +1367,122 @@ function nativeClockAnswer(
  ): ClockAnswer {
  	while (syntax.kind === "group") syntax = syntax.value;
  	if (syntax.kind === "string") {
@@ -7018,7 +7099,7 @@ index 33d161d5..fe507d73 100644
  		}
  		default:
  			for (const arg of syntax.args) {
-@@ -1420,9 +1483,17 @@ function alwaysNonemptyClockAnswer(syntax: FormSyntax): boolean {
+@@ -1420,9 +1498,17 @@ function alwaysNonemptyClockAnswer(syntax: FormSyntax): boolean {
  	while (syntax.kind === "group" || syntax.kind === "negative")
  		syntax = syntax.value;
  	if (syntax.kind === "number") return !Number.isNaN(syntax.value);
@@ -7038,7 +7119,7 @@ index 33d161d5..fe507d73 100644
  		syntax.args.length === 0 &&
  		["now", "today", "true", "false"].includes(syntax.name)
  	);
-@@ -2621,10 +2692,12 @@ function readUpdateMap(
+@@ -2621,10 +2707,12 @@ function readUpdateMap(
  		}
  		const field = read.value.field;
  		const bind = r.form.xform?.binds.get(field.node);
@@ -7052,7 +7133,7 @@ index 33d161d5..fe507d73 100644
  				via !== undefined ||
  				read.onlyIfChanged ||
  				bind?.logic.calculate === undefined ||
-@@ -3215,6 +3288,34 @@ export function readBasicActions(
+@@ -3215,6 +3303,34 @@ export function readBasicActions(
  	});
  }
  
@@ -7087,7 +7168,7 @@ index 33d161d5..fe507d73 100644
  /**
   * Names `form`'s Case Management operations past `carried`, the ids the
   * form's Save to Case blocks carry. A block carries its operation's id as its
-@@ -3496,6 +3597,8 @@ function readSubcases(
+@@ -3496,6 +3612,8 @@ function readSubcases(
  				writes.push({
  					property: key,
  					value: read.value,
@@ -7097,7 +7178,7 @@ index 33d161d5..fe507d73 100644
  						onlyIfChanged: read.onlyIfChanged,
  					}),
 diff --git a/lib/commcare/reader/caseManagement/catalog.ts b/lib/commcare/reader/caseManagement/catalog.ts
-index 776ca3b0..043a819b 100644
+index 776ca3b0..91edd50e 100644
 --- a/lib/commcare/reader/caseManagement/catalog.ts
 +++ b/lib/commcare/reader/caseManagement/catalog.ts
 @@ -19,8 +19,9 @@ import {
@@ -7116,7 +7197,7 @@ index 776ca3b0..043a819b 100644
  	textHeldBesideNumber,
  } from "@/lib/domain/caseTypeFormula";
 -import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
-+import { casePropertyIn } from "@/lib/domain/caseTypes";
++import { casePropertyIn, caseTypeIn } from "@/lib/domain/caseTypes";
 +import {
 +	caseWriteCalendarDayRead,
 +	caseWriteValueField,
@@ -7146,7 +7227,7 @@ index 776ca3b0..043a819b 100644
  	guardTypeExpressionOf,
  	operationGuardKinds,
  	savedSkippedGuardType,
-@@ -86,16 +94,19 @@ import {
+@@ -86,16 +94,20 @@ import {
  } from "@/lib/domain/referenceSlots";
  import { settledEditOf } from "@/lib/domain/settled";
  import {
@@ -7155,6 +7236,7 @@ index 776ca3b0..043a819b 100644
  	isStandardCaseListProperty,
  } from "@/lib/domain/standardCaseProperties";
  import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
++import type { HqPlace } from "@/lib/publish/hqFindings";
  import { planPlacements } from "../../placement";
  import { chargeWork, rethrowWorkStop } from "../../workMeter";
 +import { VELLUM_NS } from "../../xmlNamespaces";
@@ -7167,7 +7249,7 @@ index 776ca3b0..043a819b 100644
  import {
  	agreedComparedTypes,
  	type ComparedEvidence,
-@@ -104,8 +115,10 @@ import {
+@@ -104,8 +116,10 @@ import {
  } from "../expressions/comparedTypes";
  import type { ScannedReads } from "../expressions/scanReads";
  import { appPlace } from "../place";
@@ -7178,7 +7260,7 @@ index 776ca3b0..043a819b 100644
  import { advancedCaseReading } from "./advancedActions";
  import { basicCaseReading, boundDateTime } from "./basicActions";
  import { directTargetTypesOf, knownCaseTypesOf } from "./knownCaseTypes";
-@@ -157,16 +170,74 @@ export function noteProperty(
+@@ -157,16 +171,74 @@ export function noteProperty(
  	else type.properties.splice(at, 0, declared);
  }
  
@@ -7261,7 +7343,7 @@ index 776ca3b0..043a819b 100644
  interface ReadLink {
  	readonly children: readonly string[];
  	readonly source?: { readonly form: Uuid; readonly operation: Uuid };
-@@ -203,6 +274,7 @@ function noteParents(
+@@ -203,6 +275,7 @@ function noteParents(
  	selections: readonly SelectedRelation[],
  	known: ReaderKnownCaseTypes | undefined,
  ): void {
@@ -7269,7 +7351,7 @@ index 776ca3b0..043a819b 100644
  	const graph = new CaseRelationCatalog([]);
  	for (const link of links)
  		for (const child of link.children)
-@@ -246,31 +318,12 @@ function noteParents(
+@@ -246,31 +319,12 @@ function noteParents(
  				});
  		}
  		const edges = graph.edges(type.name);
@@ -7303,7 +7385,7 @@ index 776ca3b0..043a819b 100644
  function inlineOptions(field: Readonly<Record<string, unknown>> | undefined) {
  	const source = field?.optionsSource as
  		| {
-@@ -325,53 +378,65 @@ function declareSelectTypes(
+@@ -325,53 +379,65 @@ function declareSelectTypes(
  		}
  }
  
@@ -7409,7 +7491,7 @@ index 776ca3b0..043a819b 100644
  		}
  }
  
-@@ -433,104 +498,199 @@ interface CatalogWrite {
+@@ -433,104 +499,199 @@ interface CatalogWrite {
  	readonly severalTypes?: readonly string[];
  }
  
@@ -7676,7 +7758,7 @@ index 776ca3b0..043a819b 100644
  		)
  			continue;
  		mixed.set(JSON.stringify([one.caseType, one.property]), {
-@@ -541,122 +701,264 @@ function mixedDays(
+@@ -541,122 +702,264 @@ function mixedDays(
  	return [...mixed.values()];
  }
  
@@ -8030,7 +8112,7 @@ index 776ca3b0..043a819b 100644
  		if (
  			findings.some(
  				({ reason }) => reason === "type" || reason === "clock-lost",
-@@ -665,32 +967,13 @@ export function reconcileKnownWriterTypes(
+@@ -665,32 +968,13 @@ export function reconcileKnownWriterTypes(
  			note(writer.caseType, writer.property);
  	if (conflicts.size === 0) return doc;
  
@@ -8070,7 +8152,7 @@ index 776ca3b0..043a819b 100644
  }
  
  /**
-@@ -726,6 +1009,17 @@ function withoutTextHeldBesideNumber(doc: BlueprintDoc): BlueprintDoc {
+@@ -726,6 +1010,17 @@ function withoutTextHeldBesideNumber(doc: BlueprintDoc): BlueprintDoc {
   * incoming types, including chains, independently of form order.
   */
  export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
@@ -8088,7 +8170,7 @@ index 776ca3b0..043a819b 100644
  	const changes = new Map<string, Set<string>>();
  	const guardedWrites: {
  		readonly from: ReadonlySet<string> | undefined;
-@@ -848,8 +1142,10 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
+@@ -848,8 +1143,10 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
  	if (changes.size === 0 && guardedWrites.length === 0) return doc;
  
  	type PossibleStoredType = CasePropertyDataType | undefined;
@@ -8100,7 +8182,7 @@ index 776ca3b0..043a819b 100644
  			type.name,
  			new Map(
  				type.properties.flatMap((property) =>
-@@ -901,10 +1197,15 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
+@@ -901,10 +1198,15 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
  		const retain = (
  			to: string,
  			property: string,
@@ -8117,7 +8199,7 @@ index 776ca3b0..043a819b 100644
  			const inheritedTypes =
  				inherited.get(to) ?? new Map<string, Set<PossibleStoredType>>();
  			const choices =
-@@ -932,14 +1233,11 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
+@@ -932,14 +1234,11 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
  				retain(to, property, dataType);
  		const materialized = [...inherited].filter(([type]) => own.has(type));
  		if (materialized.length === 0) return doc;
@@ -8135,7 +8217,7 @@ index 776ca3b0..043a819b 100644
  					if (!declared) continue;
  					const types = [...choices].filter(
  						(type): type is CasePropertyDataType => type !== undefined,
-@@ -950,23 +1248,41 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
+@@ -950,23 +1249,41 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
  					if (joined !== undefined) declared.data_type = joined;
  				}
  			}
@@ -8185,7 +8267,7 @@ index 776ca3b0..043a819b 100644
  				)
  					continue;
  				starting.set(property, data_type);
-@@ -976,7 +1292,7 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
+@@ -976,7 +1293,7 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
  		// Each pass only adds facts inferred from actual writers. Carried
  		// declarations are recalculated from their original contributors.
  		if (!learned) break;
@@ -8194,7 +8276,7 @@ index 776ca3b0..043a819b 100644
  	}
  	return current;
  }
-@@ -1001,7 +1317,12 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
+@@ -1001,7 +1318,12 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
  	// catalog gives them.
  	const told = ctx.input.held?.caseTypes;
  	const isTold = (type: string) => told?.hasType?.(type) === true;
@@ -8208,7 +8290,7 @@ index 776ca3b0..043a819b 100644
  	const held = new Set([
  		...first.caseTypes.map(({ name }) => name),
  		...first.links.map(({ parent }) => parent),
-@@ -1009,7 +1330,11 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
+@@ -1009,7 +1331,11 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
  	const { caseTypes, links, writes, linkedWrites } = [
  		...first.unheldNamed,
  	].some((type) => held.has(type))
@@ -8221,7 +8303,7 @@ index 776ca3b0..043a819b 100644
  		: first;
  	finishCaseCatalog(ctx, app, caseTypes, links, writes, linkedWrites);
  }
-@@ -1021,6 +1346,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
+@@ -1021,6 +1347,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
  function collectCatalogFacts(
  	app: DraftApp,
  	heldNamed: (type: string) => boolean,
@@ -8229,7 +8311,7 @@ index 776ca3b0..043a819b 100644
  ): {
  	readonly caseTypes: Catalog;
  	readonly links: ReadLink[];
-@@ -1030,23 +1356,25 @@ function collectCatalogFacts(
+@@ -1030,23 +1357,25 @@ function collectCatalogFacts(
  } {
  	const unheldNamed = new Set<string>();
  	const caseTypes: Catalog = [];
@@ -8258,7 +8340,7 @@ index 776ca3b0..043a819b 100644
  				for (const write of op.writes) {
  					if (write.fromLinkedRecord) continue;
  					const reached = write.via?.at(-1)?.throughCaseType;
-@@ -1090,35 +1418,44 @@ function collectCatalogFacts(
+@@ -1090,35 +1419,44 @@ function collectCatalogFacts(
  			for (const op of advanced?.operations ?? []) {
  				const caseType = op.action === "own" ? menuType : op.caseType;
  				if (caseType === undefined) continue;
@@ -8328,7 +8410,7 @@ index 776ca3b0..043a819b 100644
  				}
  				for (const link of op.links) {
  					const relationships =
-@@ -1134,18 +1471,21 @@ function collectCatalogFacts(
+@@ -1134,18 +1472,21 @@ function collectCatalogFacts(
  						});
  				}
  			}
@@ -8358,7 +8440,7 @@ index 776ca3b0..043a819b 100644
  				// The types a calculation of the block names that the catalog
  				// holds (`heldNamed`): what Nova writes, Nova reads, so a type
  				// only such a calculation names in the document a reading is
-@@ -1186,7 +1526,7 @@ function collectCatalogFacts(
+@@ -1186,7 +1527,7 @@ function collectCatalogFacts(
  							: block.retypeCondition === undefined
  								? [block.retype]
  								: [...new Set([...initial, block.retype])];
@@ -8367,7 +8449,7 @@ index 776ca3b0..043a819b 100644
  				// Include every type a direct ID can already have at this
  				// block, as well as every type its own calculation names.
  				// An undeclared type can hold the text beside a told number.
-@@ -1205,7 +1545,10 @@ function collectCatalogFacts(
+@@ -1205,7 +1546,10 @@ function collectCatalogFacts(
  							property: write.property,
  							...(severalTypes !== undefined && { severalTypes }),
  							...(field !== undefined && { field }),
@@ -8379,7 +8461,7 @@ index 776ca3b0..043a819b 100644
  							...(write.value.kind === "answer" &&
  								write.value.calendarDay && { day: true, explicitDay: true }),
  						});
-@@ -1218,10 +1561,9 @@ function collectCatalogFacts(
+@@ -1218,10 +1562,9 @@ function collectCatalogFacts(
  						? proposedLinkTypes(block, caseType)
  						: [];
  				if (block.typeExpression || block.retypeExpression)
@@ -8392,7 +8474,7 @@ index 776ca3b0..043a819b 100644
  					if (link.target === null) continue;
  					links.push({
  						children: [...owners],
-@@ -1239,7 +1581,7 @@ function collectCatalogFacts(
+@@ -1239,7 +1582,7 @@ function collectCatalogFacts(
  					// A case choices nodeset names the type it lists even when no menu owns it.
  					const choices = xform.caseChoices.get(field);
  					if (choices?.caseType !== undefined) {
@@ -8401,7 +8483,7 @@ index 776ca3b0..043a819b 100644
  						for (const property of [
  							choices.labelProperty,
  							choices.sortProperty,
-@@ -1274,17 +1616,14 @@ function collectCatalogFacts(
+@@ -1274,17 +1617,14 @@ function collectCatalogFacts(
  	return { caseTypes, links, writes, linkedWrites, unheldNamed };
  }
  
@@ -8427,7 +8509,7 @@ index 776ca3b0..043a819b 100644
  	const cataloguedDestinations = new Set(
  		[
  			...writes.filter((write) => write.read !== true),
-@@ -1298,10 +1637,23 @@ function finishCaseCatalog(
+@@ -1298,15 +1638,39 @@ function finishCaseCatalog(
  			)
  		)
  			continue;
@@ -8435,6 +8517,17 @@ index 776ca3b0..043a819b 100644
 +		addType(write.caseType);
  		writes.push(write);
  	}
++}
++
++/** A disagreement belongs to the first menu of the type, even after
++ * type changes or several forms in different menus name the property. */
++function firstMenuPlaces(app: DraftApp) {
++	const places = new Map<string, HqPlace>();
++	for (const menu of app.modules) {
++		const type = menu.module.caseType;
++		if (type !== undefined && !places.has(type)) places.set(type, menu.place);
++	}
++	return places;
 +}
  
 +/** The catalog settled from what `collectCatalogFacts` gave, written into the draft. */
@@ -8450,9 +8543,17 @@ index 776ca3b0..043a819b 100644
 +	const told = ctx.input.held?.caseTypes;
 +	appendLinkedWriters(caseTypes, writes, linkedWrites);
  	const selections: SelectedRelation[] = [];
++	const byUuid = new Map(app.modules.map((menu) => [menu.uuid, menu]));
  	for (const module of app.modules) {
- 		const parent = app.modules.find(
-@@ -1322,7 +1674,8 @@ function finishCaseCatalog(
+-		const parent = app.modules.find(
+-			(one) => one.uuid === module.module.parentCaseModuleUuid,
+-		);
++		const uuid = module.module.parentCaseModuleUuid;
++		const parent = uuid === undefined ? undefined : byUuid.get(uuid);
+ 		const child = module.module.caseType;
+ 		const parentType = parent?.module.caseType;
+ 		if (child !== undefined && parentType !== undefined)
+@@ -1322,7 +1686,8 @@ function finishCaseCatalog(
  	// holds every link's (`CASE_OPERATION_UNKNOWN_CASE_TYPE`): an unlink's too,
  	// whose type no other change may name. After every type a change names, so
  	// a type some change names keeps its place.
@@ -8462,7 +8563,7 @@ index 776ca3b0..043a819b 100644
  	noteParents(caseTypes, links, selections, ctx.input.held?.caseTypes);
  	if (links.some((link) => link.source))
  		PROVISIONAL_LINKS.set(ctx, { links, selections, inferred: new Map() });
-@@ -1333,40 +1686,48 @@ function finishCaseCatalog(
+@@ -1333,40 +1698,47 @@ function finishCaseCatalog(
  				: [{ ...one, kind: one.field?.kind ?? "expression" }],
  		),
  	);
@@ -8516,25 +8617,26 @@ index 776ca3b0..043a819b 100644
 -	const convertedDays = retainMixedDays(ctx, writes);
 -	for (const mixed of mixedDays(writes, convertedDays)) {
 +	DAY_PROPERTIES.set(ctx, facts.days);
++	let places: ReturnType<typeof firstMenuPlaces> | undefined;
 +	for (const mixed of mixedDays(writes, facts, convertedDays)) {
  		const key = JSON.stringify([mixed.caseType, mixed.property]);
  		reportedPairs(ctx).add(key);
- 		const menu = app.modules.find(
- 			(module) => module.module.caseType === mixed.caseType,
- 		);
--		ctx.accounting.finding(WRITER_CLAIMS.otherPair, menu?.place ?? appPlace(), {
--			name: mixed.property,
--		});
-+		const place = menu?.place ?? appPlace();
+-		const menu = app.modules.find(
+-			(module) => module.module.caseType === mixed.caseType,
++		places ??= firstMenuPlaces(app);
++		const place = places.get(mixed.caseType) ?? appPlace();
 +		ctx.accounting.defect(
 +			place,
 +			"schema:Form.actions",
 +			readerDefect.unsettledCaseWriters(place),
-+		);
+ 		);
+-		ctx.accounting.finding(WRITER_CLAIMS.otherPair, menu?.place ?? appPlace(), {
+-			name: mixed.property,
+-		});
  	}
  	/* An app with no case type holds no catalog, as a new app does
  	 * (`emptyBlueprintDoc`): an empty one prints the same bytes, and the
-@@ -1504,7 +1865,7 @@ export function settleLinkOwners(
+@@ -1504,7 +1876,7 @@ export function settleLinkOwners(
  	});
  }
  
@@ -8543,7 +8645,7 @@ index 776ca3b0..043a819b 100644
   *  and property, as the reading's catalog found them. */
  const DAY_PROPERTIES = new WeakMap<ReadContext, ReadonlySet<string>>();
  
-@@ -1533,14 +1894,132 @@ function reportedPairs(ctx: ReadContext): Set<string> {
+@@ -1533,14 +1905,132 @@ function reportedPairs(ctx: ReadContext): Set<string> {
  	return reported;
  }
  
@@ -8677,7 +8779,7 @@ index 776ca3b0..043a819b 100644
  /**
   * The writers of each property judged over the bound document
   * (`concreteCasePropertyWriterTypes`): writers that agree on one stored type
-@@ -1548,14 +2027,9 @@ const WRITER_CLAIMS = defineClaims("caseManagement.catalog", {
+@@ -1548,14 +2038,9 @@ const WRITER_CLAIMS = defineClaims("caseManagement.catalog", {
   * `single_select` on `text`, `single_select` with `multi_select` on
   * `multi_select`), or that are saved as text
   * (`ruleSets.ts::joinsAsText`, which adds the one type `text`), are one type
@@ -8695,7 +8797,7 @@ index 776ca3b0..043a819b 100644
   */
  export function settleWriterTypes(
  	ctx: ReadContext,
-@@ -1571,21 +2045,21 @@ export function settleWriterTypes(
+@@ -1571,21 +2056,20 @@ export function settleWriterTypes(
  		rethrowWorkStop(error);
  		return;
  	}
@@ -8706,26 +8808,27 @@ index 776ca3b0..043a819b 100644
 -		property: string,
 -		claim: (typeof WRITER_CLAIMS)[keyof typeof WRITER_CLAIMS],
 -	): void => {
++	let places: ReturnType<typeof firstMenuPlaces> | undefined;
 +	const finding = (caseType: string, property: string): void => {
  		const key = JSON.stringify([caseType, property]);
  		if (found.has(key)) return;
  		found.add(key);
- 		const menu = app.modules.find(
- 			(module) => module.module.caseType === caseType,
- 		);
--		ctx.accounting.finding(claim, menu?.place ?? appPlace(), {
--			name: property,
--		});
-+		const place = menu?.place ?? appPlace();
+-		const menu = app.modules.find(
+-			(module) => module.module.caseType === caseType,
++		places ??= firstMenuPlaces(app);
++		const place = places.get(caseType) ?? appPlace();
 +		ctx.accounting.defect(
 +			place,
 +			"schema:Form.actions",
 +			readerDefect.unsettledCaseWriters(place),
-+		);
+ 		);
+-		ctx.accounting.finding(claim, menu?.place ?? appPlace(), {
+-			name: property,
+-		});
  	};
  	for (const [caseType, byProperty] of inference.writerOpinions) {
  		if (NOT_CATALOGUED.has(caseType)) continue;
-@@ -1593,7 +2067,7 @@ export function settleWriterTypes(
+@@ -1593,7 +2077,7 @@ export function settleWriterTypes(
  			if (types.size < 2 || agreedStorageType(types) !== undefined) continue;
  			const agreement = inference.propertyTypes.get(caseType)?.get(property);
  			if (agreement?.origin?.kind === "joined") continue;
@@ -8734,7 +8837,7 @@ index 776ca3b0..043a819b 100644
  		}
  	}
  	for (const module of app.modules)
-@@ -1632,7 +2106,7 @@ export function settleWriterTypes(
+@@ -1632,7 +2116,7 @@ export function settleWriterTypes(
  				(one) => one.reason === "type" || one.reason === "hidden-disagreement",
  			)
  		)
@@ -8743,7 +8846,7 @@ index 776ca3b0..043a819b 100644
  	}
  }
  
-@@ -1819,9 +2293,7 @@ function recordComparedTypes(
+@@ -1819,9 +2303,7 @@ function recordComparedTypes(
  	const found: ComparedEvidence[] = [];
  	const effective = effectiveCaseTypes(doc);
  	const typeOfProperty = (caseType: string, property: string) =>
@@ -8754,7 +8857,7 @@ index 776ca3b0..043a819b 100644
  	const selfProperty = (side: Expression | undefined) =>
  		side?.kind === "term" &&
  		side.term.kind === "prop" &&
-@@ -1908,26 +2380,30 @@ export function catalogAsRead(
+@@ -1908,26 +2390,30 @@ export function catalogAsRead(
  						}
  					}
  				});
@@ -8788,7 +8891,7 @@ index 776ca3b0..043a819b 100644
  	for (const moduleUuid of doc.moduleOrder) {
  		const module = doc.modules[moduleUuid];
  		const menuType = module?.caseType;
-@@ -1956,25 +2432,24 @@ export function catalogAsRead(
+@@ -1956,25 +2442,24 @@ export function catalogAsRead(
  				directTargetTypes.get(formUuid),
  			)) {
  				const caseType = op.action === "own" ? menuType : op.caseType;
@@ -8818,7 +8921,7 @@ index 776ca3b0..043a819b 100644
  					}
  				}
  				const initial =
-@@ -1982,34 +2457,63 @@ export function catalogAsRead(
+@@ -1982,34 +2467,63 @@ export function catalogAsRead(
  				const calculatesType =
  					(op.action === "create" && op.typeExpression !== undefined) ||
  					op.retypeExpression !== undefined;
@@ -8835,7 +8938,8 @@ index 776ca3b0..043a819b 100644
 +					...(possibleCaseOperationWriteTypes(op, starting) ?? []),
  				].filter(
  					(type) =>
- 						!calculatesType || doc.caseTypes?.some(({ name }) => name === type),
+-						!calculatesType || doc.caseTypes?.some(({ name }) => name === type),
++						!calculatesType || caseTypeIn(doc.caseTypes, type) !== undefined,
  				);
 -				for (const type of destinations) noteType(caseTypes, type);
 +				for (const type of destinations) addType(type);
@@ -8899,20 +9003,20 @@ index 776ca3b0..043a819b 100644
  				}
  				const owners =
  					initial !== undefined &&
-@@ -2018,10 +2522,9 @@ export function catalogAsRead(
+@@ -2018,10 +2532,9 @@ export function catalogAsRead(
  						: [];
  				if (calculatesType)
  					for (const type of owners)
 -						if (doc.caseTypes?.some(({ name }) => name === type))
 -							noteType(caseTypes, type);
-+						if (doc.caseTypes?.some(({ name }) => name === type)) addType(type);
++						if (caseTypeIn(doc.caseTypes, type)) addType(type);
  				for (const link of op.links ?? []) {
 -					noteType(caseTypes, link.targetType);
 +					addType(link.targetType);
  					if (link.target === null) continue;
  					const relationships =
  						link.relationshipQuestion === undefined
-@@ -2042,19 +2545,15 @@ export function catalogAsRead(
+@@ -2042,19 +2555,15 @@ export function catalogAsRead(
  				const choices =
  					"optionsSource" in field ? field.optionsSource : undefined;
  				if (choices?.kind !== "cases") continue;
@@ -8935,7 +9039,7 @@ index 776ca3b0..043a819b 100644
  	const effectiveTypes = effectiveCaseTypes(doc);
  	const subcases = subcaseLinks(doc, effectiveTypes);
  	expressionReads(doc.fields, reads, effectiveTypes);
-@@ -2062,13 +2561,10 @@ export function catalogAsRead(
+@@ -2062,13 +2571,10 @@ export function catalogAsRead(
  	expressionReads(doc.modules, reads, effectiveTypes);
  	const selects = selectTypes(writes);
  	const readCatalog = produce(caseTypes, (draft) => {
@@ -8952,7 +9056,7 @@ index 776ca3b0..043a819b 100644
  		}
  		for (const uuid of doc.moduleOrder) {
  			const module = doc.modules[uuid];
-@@ -2079,7 +2575,7 @@ export function catalogAsRead(
+@@ -2079,7 +2585,7 @@ export function catalogAsRead(
  					uuid,
  					module,
  				)?.caseType;
@@ -8961,7 +9065,7 @@ index 776ca3b0..043a819b 100644
  			}
  			if (module?.caseType === undefined) continue;
  			for (const one of listProperties(
-@@ -2091,25 +2587,19 @@ export function catalogAsRead(
+@@ -2091,25 +2597,19 @@ export function catalogAsRead(
  				// A column read through a relation names the type its walk reaches,
  				// which the list reader declares where nothing else does
  				// (`caseList/details.ts`).
@@ -8991,7 +9095,7 @@ index 776ca3b0..043a819b 100644
  			// A Details tab's child type, and the related type a search requests
  			// beside a tab's own rows, are types the list reader declares
  			// (`caseList/details.ts`).
-@@ -2119,16 +2609,11 @@ export function catalogAsRead(
+@@ -2119,16 +2619,11 @@ export function catalogAsRead(
  					source?.kind === "children"
  						? source.caseType
  						: source?.includeChildrenOfType;
@@ -9011,7 +9115,7 @@ index 776ca3b0..043a819b 100644
  		// A walk to the cases under a case names the child type and its parent
  		// where the catalog says neither.
  		for (const link of subcases)
-@@ -2142,10 +2627,8 @@ export function catalogAsRead(
+@@ -2142,10 +2637,8 @@ export function catalogAsRead(
  		// lowers by it. The gate holds a declaration to the questions writing the
  		// property (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`), so none contradicts one.
  		for (const type of doc.caseTypes ?? []) {
@@ -9023,7 +9127,7 @@ index 776ca3b0..043a819b 100644
  				if (entry !== undefined && property.data_type !== undefined)
  					entry.data_type = property.data_type;
  			}
-@@ -2172,12 +2655,8 @@ export function catalogAsRead(
+@@ -2172,12 +2665,8 @@ export function catalogAsRead(
  					doc.caseTypes ?? [],
  				);
  				if (owner === undefined) continue;
@@ -9038,7 +9142,7 @@ index 776ca3b0..043a819b 100644
  				if (shown === undefined || entry === undefined) continue;
  				if (!casePropertyShowsOptionLabels(shown)) continue;
  				const key = `${owner}\u0000${column.field}`;
-@@ -2203,22 +2682,17 @@ export function catalogAsRead(
+@@ -2203,22 +2692,17 @@ export function catalogAsRead(
  		});
  	const asRead = effectiveCaseTypes(withRead(readCatalog));
  	const compared = recordComparedTypes(doc, (caseType, property) => {
@@ -9066,10 +9170,27 @@ index 776ca3b0..043a819b 100644
  				property.data_type = one.dataType;
  		}
 diff --git a/lib/commcare/reader/caseManagement/index.ts b/lib/commcare/reader/caseManagement/index.ts
-index 81f5730a..c57bf056 100644
+index 81f5730a..ad9c2a38 100644
 --- a/lib/commcare/reader/caseManagement/index.ts
 +++ b/lib/commcare/reader/caseManagement/index.ts
-@@ -88,6 +88,7 @@ import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
+@@ -21,6 +21,7 @@ import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
+ import { caseScalarTextGuardIsChecked } from "@/lib/domain/caseScalarTextGuard";
+ import {
+ 	applyCaseWriteMarkFlips,
++	type CaseWriteMarkFlip,
+ 	caseWriteMarkFlips,
+ } from "@/lib/domain/caseWriteMark";
+ import { and } from "@/lib/domain/expression/builders";
+@@ -67,7 +68,7 @@ import {
+ 	validateCaseOperations,
+ } from "../../validator/rules/caseOperations";
+ import { multiSelectFormSemantics } from "../../validator/rules/multiSelect";
+-import { rethrowWorkStop } from "../../workMeter";
++import { chargeWork, rethrowWorkStop } from "../../workMeter";
+ import {
+ 	type GeneratedNodePurpose,
+ 	planGeneratedNodes,
+@@ -88,6 +89,7 @@ import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
  import { provisionalDocument } from "../provisional";
  import { sameXPathText } from "../syntaxCompare";
  import type { DraftField, ReadXForm } from "../xform";
@@ -9077,7 +9198,7 @@ index 81f5730a..c57bf056 100644
  import { absolutePath } from "../xform/generated";
  import {
  	advancedCaseNameReads,
-@@ -107,19 +108,18 @@ import {
+@@ -107,19 +109,18 @@ import {
  import {
  	basicCaseReading,
  	ownerQuestionPath,
@@ -9099,7 +9220,7 @@ index 81f5730a..c57bf056 100644
  } from "./catalog";
  import {
  	conditionFinding,
-@@ -127,7 +127,10 @@ import {
+@@ -127,7 +128,10 @@ import {
  	readActionCondition,
  	statedBack,
  } from "./conditions";
@@ -9111,7 +9232,7 @@ index 81f5730a..c57bf056 100644
  import {
  	afterSyncUnwalked,
  	inWireScopeOrder,
-@@ -167,6 +170,9 @@ export function readCaseManagement(ctx: ReadContext, app: DraftApp): void {
+@@ -167,6 +171,9 @@ export function readCaseManagement(ctx: ReadContext, app: DraftApp): void {
  			if (form.docType === "Form") {
  				readBasicActions(ctx, module, form);
  				readPreloads(ctx, module, form);
@@ -9121,7 +9242,53 @@ index 81f5730a..c57bf056 100644
  			} else readAdvancedActions(ctx, module, form);
  			readSaveToCaseBlocks(ctx, module, form);
  		}
-@@ -1083,11 +1089,6 @@ function settleCaseChanges(
+@@ -1026,7 +1033,7 @@ function walkedBesideAdvancedWorkerLoad(
+ 
+ /**
+  * `doc` with the reading's mark (`CaseOperationWrite.reservedName`) on each
+- * write of `formUuid` exactly where it needs one
++ * write exactly where it needs one
+  * (`domain/caseWriteMark.ts::caseWriteMarkFlips`, the rule the reducer
+  * settles every batch by): the block reads every write of the recorded
+  * opening day marked (`saveToCase.ts::operationOf`), so its value is read as
+@@ -1039,17 +1046,27 @@ function walkedBesideAdvancedWorkerLoad(
+ function settleHeldOpeningDays(
+ 	ctx: ReadContext,
+ 	doc: BlueprintDoc,
+-	formUuid: Uuid,
+ ): BlueprintDoc {
+-	const flips = caseWriteMarkFlips(
+-		doc,
+-		formUuid,
+-		(operation) => operation.placement?.kind === "save-to-case",
+-		lookupTypes({ lookup: ctx.input.lookup.definitions }),
+-	);
+-	if (flips.length === 0) return doc;
++	// Opening days have a fixed destination type. Judge every form against
++	// the same bindings and make one proposal, so the next form never has
++	// to infer the app again just because the previous one lost its mark.
++	const tables = lookupTypes({ lookup: ctx.input.lookup.definitions });
++	const changes = new Map<Uuid, readonly CaseWriteMarkFlip[]>();
++	for (const form of Object.values(doc.forms)) {
++		chargeWork("visit", 1);
++		if (!form.caseOperations?.length) continue;
++		const flips = caseWriteMarkFlips(
++			doc,
++			form.uuid,
++			(operation) => operation.placement?.kind === "save-to-case",
++			tables,
++		);
++		if (flips.length) changes.set(form.uuid, flips);
++	}
++	if (changes.size === 0) return doc;
+ 	return withCandidate(doc, (draft) => {
+-		applyCaseWriteMarkFlips(draft.forms[formUuid]?.caseOperations, flips);
++		for (const [uuid, flips] of changes)
++			applyCaseWriteMarkFlips(draft.forms[uuid].caseOperations, flips);
+ 	});
+ }
+ 
+@@ -1083,11 +1100,6 @@ function settleCaseChanges(
  				);
  		}
  	}
@@ -9133,7 +9300,7 @@ index 81f5730a..c57bf056 100644
  	const moduleUuid = moduleUuidOfForm(doc, form.uuid);
  	if (moduleUuid === undefined) return;
  	const module = doc.modules[moduleUuid];
-@@ -1425,15 +1426,13 @@ function* settleCaseManagementForms(
+@@ -1425,15 +1437,15 @@ function* settleCaseManagementForms(
  				everyWriterGivesADay(ctx, caseType, property),
  			);
  		}
@@ -9151,22 +9318,68 @@ index 81f5730a..c57bf056 100644
 +		const settled = settleWriterDeclarations(ctx, ctx.doc, withClocks);
 +		// Choose the binding against the settled properties before comparing
 +		// the action's question path or the block's calculation with the source.
-+		ctx.doc = withClocks(effectiveBooleanConditions(settled));
++		// A provisional mark could print a formatted instant as a bare
++		// answer in the block we compare with the source.
++		ctx.doc = settleHeldOpeningDays(ctx, withClocks(effectiveBooleanConditions(settled)));
 +	}
  	yield;
  	const doc = ctx.doc;
  	if (doc === undefined) {
-@@ -1461,6 +1460,10 @@ function* settleCaseManagementForms(
- 			}
- 			if (form.docType === "AdvancedForm")
- 				settleAdvancedForm(ctx, ctx.doc ?? doc, form);
-+			// Compare the stored block with the emission of the actual
-+			// assignment. A provisional mark would print an instant written
-+			// through Nova's datetime formatter as a bare answer instead.
-+			ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc, form.uuid);
- 			settleSaveToCase(ctx, form);
- 			settlePreloads(ctx, form);
- 		}
+@@ -1480,8 +1492,7 @@ function* settleCaseManagementForms(
+ 	settleWriterTypes(ctx, app, ctx.doc ?? doc);
+ 	// The writers' types settle the catalog a value's type reads, so each
+ 	// opening day is judged again on the settled document.
+-	for (const formUuid of Object.keys((ctx.doc ?? doc).forms) as Uuid[])
+-		ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc, formUuid);
++	ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc);
+ 	claimParentIndicesAgainstSelections(ctx, ctx.doc ?? doc);
+ 	claimUnlikeDeclarations(ctx, app, ctx.doc ?? doc);
+ 	for (const module of app.modules)
+diff --git a/lib/commcare/reader/caseManagement/openingAssignments.ts b/lib/commcare/reader/caseManagement/openingAssignments.ts
+index 881dc4eb..fd39babd 100644
+--- a/lib/commcare/reader/caseManagement/openingAssignments.ts
++++ b/lib/commcare/reader/caseManagement/openingAssignments.ts
+@@ -166,7 +166,7 @@ interface Pending {
+ 	readonly property: string;
+ 	readonly indices: readonly string[];
+ }
+-const pending = new WeakMap<DraftForm, Pending[]>();
++const pending = new WeakMap<DraftForm, {rows: Pending[]; fields: Set<DraftField>}>();
+ const currentStages = new WeakMap<DraftForm, string>();
+ export function holdsEarlierDefault(
+ 	ctx: ReadContext,
+@@ -210,16 +210,18 @@ export function holdsAsOpeningAssignment(
+ }
+ 
+ export function recordLateAssignment(form: DraftForm, row: Pending): void {
+-	const rows = pending.get(form);
+-	if (rows) rows.push(row);
+-	else pending.set(form, [row]);
++	const held = pending.get(form);
++	if (held) {
++		held.rows.push(row);
++		held.fields.add(row.field);
++	} else pending.set(form, {rows:[row], fields:new Set([row.field])});
+ }
+ 
+ export function hasPendingOpeningAssignment(
+ 	form: DraftForm,
+ 	field: DraftField,
+ ): boolean {
+-	return pending.get(form)?.some((entry) => entry.field === field) ?? false;
++	return pending.get(form)?.fields.has(field) ?? false;
+ }
+ 
+ export function settleOpeningAssignments(
+@@ -227,7 +229,7 @@ export function settleOpeningAssignments(
+ 	form: DraftForm,
+ ): void {
+ 	const doc = ctx.doc;
+-	const proposed = pending.get(form);
++	const proposed = pending.get(form)?.rows;
+ 	if (!doc || !proposed?.length) return;
+ 	const choices = formCaseSelections(doc, form.uuid);
+ 	const index = ownFormSelectionIndex(doc, form.uuid);
 diff --git a/lib/commcare/reader/caseManagement/saveToCase.ts b/lib/commcare/reader/caseManagement/saveToCase.ts
 index dc5c6d1f..78519ede 100644
 --- a/lib/commcare/reader/caseManagement/saveToCase.ts
@@ -11378,7 +11591,7 @@ index 26b16778..cc886738 100644
  taking second gives. Where it fails, the menus and forms the change touches
  take the reader's `one-wire` spelling, which prints the same bytes, and the
 diff --git a/lib/deployment/hqChanges/__tests__/plan.test.ts b/lib/deployment/hqChanges/__tests__/plan.test.ts
-index 168b85ab..b780b4da 100644
+index 168b85ab..e5c2cb01 100644
 --- a/lib/deployment/hqChanges/__tests__/plan.test.ts
 +++ b/lib/deployment/hqChanges/__tests__/plan.test.ts
 @@ -25,6 +25,7 @@ import { produce } from "immer";
@@ -11389,7 +11602,19 @@ index 168b85ab..b780b4da 100644
  	buildDoc,
  	caseListConfig,
  	editDoc,
-@@ -105,6 +106,7 @@ import {
+@@ -62,7 +63,10 @@ import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
+ import { caseListRegistrationMutations } from "@/lib/doc/caseListRegistrationForm";
+ import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
+ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+-import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
++import {
++	diffDocsToMutations,
++	HQ_READING_DELTA,
++} from "@/lib/doc/diffDocsToMutations";
+ import { documentDifferences } from "@/lib/doc/documentDifferences";
+ import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
+ import { planFieldRemoval } from "@/lib/doc/fieldRemovalMutations";
+@@ -105,6 +109,7 @@ import {
  	whenInput,
  } from "@/lib/domain/expression";
  import { formField, isBlank, not } from "@/lib/domain/expression/builders";
@@ -11397,7 +11622,15 @@ index 168b85ab..b780b4da 100644
  import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
  import type { Expression } from "@/lib/domain/expression/types";
  import {
-@@ -2542,6 +2544,531 @@ describe("the case catalog a change reaches", () => {
+@@ -141,6 +146,7 @@ import {
+ 	sourceFromBaseline,
+ } from "../baselineSource";
+ import {
++	narrowed,
+ 	planFromDocuments,
+ 	planHqChanges,
+ 	stillLowersCoreComparison,
+@@ -2542,6 +2548,592 @@ describe("the case catalog a change reaches", () => {
  		).toHaveLength(1);
  	});
  
@@ -11506,6 +11739,67 @@ index 168b85ab..b780b4da 100644
 +			},
 +		);
 +	}
++
++	it("keeps catalog reads linear for a form's first yes or no saves", () => {
++		const readsFor = (size: number) => {
++			let reads = 0;
++			const names = Array.from({ length: size }, (_, i) => `answer_${i}`);
++			const before = results("unused");
++			const held = editDoc(before, (doc) => {
++				for (const [index, name] of names.entries())
++					doc.caseTypes?.[0].properties.push({
++						get name() {
++							reads++;
++							return name;
++						},
++						label: proseText(name),
++						data_type: index % 2 === 0 ? "date" : "decimal",
++					});
++			});
++			const after = editDoc(before, (doc) => {
++				const form = id("plan-calculate");
++				const own = doc.forms[form].caseOperations?.find(
++					(operation) => operation.action === "own",
++				);
++				if (!own) throw new Error("Expected the follow-up's own case.");
++				own.writes = names.map((name, index) => {
++					const field = id(name);
++					addFixtureField(doc, form, {
++						uuid: field,
++						id: name,
++						kind: "hidden",
++						calculate: eq(formField(id("plan-flag")), literal("yes")),
++					});
++					// The trial must update existing rows and insert the ones
++					// the reading's catalog supplies only by inference.
++					if (index < size / 2)
++						doc.caseTypes?.[0].properties.push({
++							name,
++							label: proseText(name),
++						});
++					return { property: name, value: term(formField(field)) };
++				});
++			});
++			const delta = diffDocsToMutations(before, after, HQ_READING_DELTA);
++			reads = 0;
++			const batch = narrowed(delta, before, after, held);
++			const measured = reads;
++			// Only dates need to give way to the submitted digits.
++			expect(
++				batch.flatMap((change) =>
++					change.kind === "setCaseProperty" ? [change.property] : [],
++				),
++			).toEqual(
++				names
++					.filter((_, index) => index % 2 === 0)
++					.map((name) => ({ name, label: proseText(name) })),
++			);
++			return measured;
++		};
++		const small = readsFor(8);
++		expect(small).toBeGreaterThan(0);
++		expect(readsFor(64)).toBeLessThanOrEqual(9 * small);
++	});
 +
 +	it.each(["int", "text", "unused"] as const)(
 +		"admits joined text from two HQ writers over a previously %s property",
@@ -11930,7 +12224,7 @@ index 168b85ab..b780b4da 100644
  		const ref = visits({ households: true });
  		const theirs = committed(ref, [
 diff --git a/lib/deployment/hqChanges/plan.ts b/lib/deployment/hqChanges/plan.ts
-index 0febee3a..b10a52e4 100644
+index 0febee3a..86d4af11 100644
 --- a/lib/deployment/hqChanges/plan.ts
 +++ b/lib/deployment/hqChanges/plan.ts
 @@ -30,6 +30,8 @@ import {
@@ -11942,7 +12236,14 @@ index 0febee3a..b10a52e4 100644
  import { unprintedSearchWording } from "@/lib/commcare/reader/search/guardSplit";
  import { rethrowWorkStop } from "@/lib/commcare/workMeter";
  import {
-@@ -67,8 +69,10 @@ import {
+@@ -62,13 +64,17 @@ import type { Mutation } from "@/lib/doc/types";
+ import {
+ 	type BlueprintDoc,
+ 	type CaseProperty,
++	casePropertyIn,
++	caseTypeIn,
+ 	effectiveCaseSearchConfig,
+ 	type PersistableDoc,
  	searchOpensOnList,
  	type Uuid,
  } from "@/lib/domain";
@@ -11953,7 +12254,24 @@ index 0febee3a..b10a52e4 100644
  import { isProseSlotRef } from "@/lib/domain/expression/types";
  import { CONNECT_ROLES } from "@/lib/domain/fields/connectActivity";
  import { resolvedLanguageDisplayLabel } from "@/lib/domain/languageRegistry/names";
-@@ -412,7 +416,8 @@ function catalogProperty(
+@@ -392,16 +398,6 @@ function differs(failure: Failure): Extract<HqChangePlan, { kind: "differs" }> {
+ // Step 7: the three narrowing rules
+ // ---------------------------------------------------------------------------
+ 
+-function catalogProperty(
+-	doc: BlueprintDoc,
+-	caseType: string,
+-	name: string,
+-): CaseProperty | undefined {
+-	return doc.caseTypes
+-		?.find((type) => type.name === caseType)
+-		?.properties.find((property) => property.name === name);
+-}
+-
+ /**
+  * `H` narrowed to what CommCare HQ's app can say, over `D`, the document
+  * the changes are applied to:
+@@ -412,7 +408,8 @@ function catalogProperty(
   * - a translation whose text the two readings agree on and whose source
   *   moved keeps `D`'s entry, with `T`'s fingerprint and marked for review;
   * - no declared case property leaves the catalog, a property a reading
@@ -11963,7 +12281,39 @@ index 0febee3a..b10a52e4 100644
   *   property both readings hold with keys that differ takes `D`'s
   *   declaration with only those keys replaced. A reading's catalog is what
   *   the reader derives, so a type `D` uses without declaring it is declared
-@@ -659,14 +664,69 @@ function narrowed(
+@@ -421,7 +418,7 @@ function catalogProperty(
+  *   question's save gave) is placed after the nearest property before it in
+  *   `T`'s catalog that `D` holds, and first where there is none.
+  */
+-function narrowed(
++export function narrowed(
+ 	H: readonly Mutation[],
+ 	B: BlueprintDoc,
+ 	T: BlueprintDoc,
+@@ -435,9 +432,9 @@ function narrowed(
+ 		let names = catalogs.get(caseType);
+ 		if (names === undefined) {
+ 			names = new Set(
+-				(D.caseTypes ?? [])
+-					.find((type) => type.name === caseType)
+-					?.properties.map((property) => property.name) ?? [],
++				caseTypeIn(D.caseTypes, caseType)?.properties.map(
++					(property) => property.name,
++				) ?? [],
+ 			);
+ 			catalogs.set(caseType, names);
+ 		}
+@@ -639,8 +636,7 @@ function narrowed(
+ 				break;
+ 			case "addCaseProperty": {
+ 				if (
+-					catalogProperty(D, mutation.caseType, mutation.property.name) !==
+-					undefined
++					casePropertyIn(D.caseTypes, mutation.caseType, mutation.property.name)
+ 				)
+ 					break;
+ 				declare(mutation.caseType);
+@@ -659,18 +655,71 @@ function narrowed(
  	}
  	// The keys a declaration takes from the change: those the two readings' effective catalogs
  	// give the property apart, which is where a writer CommCare HQ changed moves its type.
@@ -11971,14 +12321,16 @@ index 0febee3a..b10a52e4 100644
 -	for (const type of effectiveCaseTypes(T)) {
 +	const before = inferExpressionTypes(B);
 +	const after = inferExpressionTypes(T);
-+	const untyped: { caseType: string; property: CaseProperty }[] = [];
++	const untyped = new Map<string, CaseProperty[]>();
 +	for (const type of after.caseTypes) {
++		const trialProperties: CaseProperty[] = [];
  		for (const property of type.properties) {
 -			const read = before
-+			const read = before.caseTypes
- 				.find((one) => one.name === type.name)
- 				?.properties.find((one) => one.name === property.name);
+-				.find((one) => one.name === type.name)
+-				?.properties.find((one) => one.name === property.name);
 -			if (read === undefined || deepEqual(read, property)) continue;
+-			const held = catalogProperty(D, type.name, property.name);
++			const read = casePropertyIn(before.caseTypes, type.name, property.name);
 +			// Different answer kinds can share the text they submit. Declaring
 +			// that text would reject a Whole Number question, even where the
 +			// old declaration was text or no earlier form used this property.
@@ -11991,7 +12343,7 @@ index 0febee3a..b10a52e4 100644
 +					?.kind !== "joined";
 +			if (read !== undefined && !newlyJoined && deepEqual(read, property))
 +				continue;
- 			const held = catalogProperty(D, type.name, property.name);
++			const held = casePropertyIn(D.caseTypes, type.name, property.name);
 +			// The old reading can omit a property no form yet referenced.
 +			// A first writer can change its type, but says nothing about
 +			// the label, order or other annotations Nova already holds.
@@ -11999,8 +12351,7 @@ index 0febee3a..b10a52e4 100644
 +				const writers = after.writerOpinions.get(type.name)?.get(property.name);
 +				if (held === undefined || writers === undefined) continue;
 +				if (held.data_type !== undefined && writers.size === 0) {
-+					if (property.data_type === undefined)
-+						untyped.push({ caseType: type.name, property: held });
++					if (property.data_type === undefined) trialProperties.push(held);
 +					continue;
 +				}
 +				if (property.data_type === undefined) continue;
@@ -12008,7 +12359,7 @@ index 0febee3a..b10a52e4 100644
 +				// the reader's declaration through addCaseProperty. Even a label
 +				// alone suppresses that add here, so take the same declaration
 +				// without turning a type supplied only by inference into one.
-+				const incoming = catalogProperty(T, type.name, property.name);
++				const incoming = casePropertyIn(T.caseTypes, type.name, property.name);
 +				// A linked answer alone can leave the property out of the
 +				// reader's catalog. Keep a compatible annotation only if it
 +				// preserves the value HQ saves. A date declaration would turn
@@ -12036,8 +12387,14 @@ index 0febee3a..b10a52e4 100644
 +			}
  			if (held === undefined) {
  				// No declaration of Nova's: the reading's own, where its catalog changed it.
- 				const own = catalogProperty(T, type.name, property.name);
-@@ -691,6 +751,7 @@ function narrowed(
+-				const own = catalogProperty(T, type.name, property.name);
+-				const was = catalogProperty(B, type.name, property.name);
++				const own = casePropertyIn(T.caseTypes, type.name, property.name);
++				const was = casePropertyIn(B.caseTypes, type.name, property.name);
+ 				if (own === undefined || was === undefined || deepEqual(own, was))
+ 					continue;
+ 				declare(type.name);
+@@ -691,6 +740,7 @@ function narrowed(
  				if (next[key] === undefined) delete merged[key];
  				else merged[key] = next[key];
  			}
@@ -12045,37 +12402,346 @@ index 0febee3a..b10a52e4 100644
  			if (deepEqual(merged, held)) continue;
  			out.push({
  				kind: "setCaseProperty",
-@@ -699,6 +760,30 @@ function narrowed(
+@@ -698,6 +748,40 @@ function narrowed(
+ 				property: merged as CaseProperty,
  			});
  		}
- 	}
++		if (trialProperties.length) untyped.set(type.name, trialProperties);
++	}
 +	// A blank and a yes or no answer both supply no type, but only the
 +	// latter submits a digit. Try these declarations together with the
 +	// reader's own writer checks, including conditional saves and linked
 +	// destinations the reading alone can leave out of its catalog.
-+	if (untyped.length > 0) {
++	if (untyped.size > 0) {
 +		const trial = settledEditOf(T, (draft) => {
-+			for (const { caseType, property } of untyped) {
-+				const properties = draft.caseTypes?.find(
-+					(type) => type.name === caseType,
-+				)?.properties;
-+				if (properties === undefined) continue;
-+				const current = properties.find((one) => one.name === property.name);
-+				if (current) current.data_type = property.data_type;
-+				else properties.push(property);
++			for (const type of draft.caseTypes ?? []) {
++				const additions = untyped.get(type.name);
++				if (!additions) continue;
++				// The settled index cannot follow insertions into this draft.
++				const byName = new Map<string, CaseProperty>();
++				for (const row of type.properties)
++					if (!byName.has(row.name)) byName.set(row.name, row);
++				for (const property of additions) {
++					const current = byName.get(property.name);
++					if (current) current.data_type = property.data_type;
++					else {
++						type.properties.push(property);
++						byName.set(property.name, property);
++					}
++				}
 +			}
 +		});
 +		const checked = withKnownWriterTypes(trial, knownCaseTypesOf(D), undefined);
-+		for (const { caseType, property } of untyped) {
-+			const result = catalogProperty(checked, caseType, property.name);
-+			if (result === undefined || result.data_type !== undefined) continue;
-+			const { data_type: _oldType, ...rest } = property;
-+			out.push({ kind: "setCaseProperty", caseType, property: rest });
++		for (const [caseType, properties] of untyped) {
++			for (const held of properties) {
++				const result = casePropertyIn(checked.caseTypes, caseType, held.name);
++				if (result === undefined || result.data_type !== undefined) continue;
++				const { data_type: _oldType, ...rest } = held;
++				out.push({ kind: "setCaseProperty", caseType, property: rest });
++			}
 +		}
-+	}
+ 	}
  	return out;
  }
+@@ -713,9 +797,8 @@ function anchoredIn(
+ 	T: BlueprintDoc,
+ ): Extract<Mutation, { kind: "addCaseProperty" }> {
+ 	if (typeof add.after !== "string" || held.has(add.after)) return add;
+-	const order = (
+-		T.caseTypes?.find((type) => type.name === add.caseType)?.properties ?? []
+-	).map((property) => property.name);
++	const type = caseTypeIn(T.caseTypes, add.caseType);
++	const order = (type?.properties ?? []).map((property) => property.name);
+ 	for (let at = order.indexOf(add.property.name) - 1; at >= 0; at--) {
+ 		const name = order[at] as string;
+ 		if (held.has(name)) return { ...add, after: name };
+@@ -1097,7 +1180,7 @@ function* targetOver(
+ 		Hn.some((mutation) => mutation.kind === "rebaseSourceLanguage"),
+ 	);
+ 	for (const type of taken.doc.caseTypes ?? []) {
+-		const declared = head.caseTypes?.find((one) => one.name === type.name);
++		const declared = caseTypeIn(head.caseTypes, type.name);
+ 		if (declared === undefined) continue;
+ 		const holds = new Set(type.properties.map((property) => property.name));
+ 		let after: string | null = null;
+@@ -1127,9 +1210,7 @@ function* targetOver(
+  */
+ function* takeOver(
+ 	D: BlueprintDoc,
+-	H: readonly Mutation[],
+-	B: BlueprintDoc,
+-	T: BlueprintDoc,
++	changesFor: (doc: BlueprintDoc) => readonly Mutation[],
+ 	head: BlueprintDoc | null,
+ 	/** `canonK(D)`, where the caller holds it. */
+ 	image: BlueprintDoc | null,
+@@ -1137,12 +1218,12 @@ function* takeOver(
+ 	givesWay: ReadonlySet<string>,
+ 	withheld?: (rewrite: WithheldRewrite) => void,
+ ): Steps<Target | { readonly failure: Failure }> {
+-	const target = yield* targetOver(D, narrowed(H, B, T, D), head);
++	const target = yield* targetOver(D, changesFor(D), head);
+ 	if (!("doc" in target)) return target;
+ 	yield;
+ 	const canon = image ?? (yield* canonK(D, givesWay, withheld));
+ 	yield;
+-	const read = yield* applied(canon, narrowed(H, B, T, canon), "commutes");
++	const read = yield* applied(canon, changesFor(canon), "commutes");
+ 	if (!("doc" in read)) return read;
+ 	yield;
+ 	const targetK = yield* canonK(target.doc, givesWay, withheld);
+@@ -1526,6 +1607,8 @@ function* plannedFromDocuments(
  
+ 	/* 7. Narrowed. */
+ 	const Hn = narrowed(H, B, theirs, D);
++	const changesFor = (doc: BlueprintDoc) =>
++		doc === D ? Hn : narrowed(H, B, theirs, doc);
+ 	yield;
+ 
+ 	/* 8 and 9. The target and the take check, then the reader's spelling of what CommCare HQ
+@@ -1533,9 +1616,7 @@ function* plannedFromDocuments(
+ 	let respelled: readonly Uuid[] = [];
+ 	let taken = yield* takeOver(
+ 		D,
+-		H,
+-		B,
+-		theirs,
++		changesFor,
+ 		head,
+ 		unpublished ? refK : nowK,
+ 		givesWay,
+@@ -1552,9 +1633,7 @@ function* plannedFromDocuments(
+ 			return differs({ check: "respell", segments: ["export-differs"] });
+ 		taken = yield* takeOver(
+ 			spelled,
+-			H,
+-			B,
+-			theirs,
++			changesFor,
+ 			head,
+ 			null,
+ 			givesWay,
+diff --git a/lib/doc/__tests__/openingDayMarkJudgedSettled.test.ts b/lib/doc/__tests__/openingDayMarkJudgedSettled.test.ts
+index ee65f666..e7a78ff5 100644
+--- a/lib/doc/__tests__/openingDayMarkJudgedSettled.test.ts
++++ b/lib/doc/__tests__/openingDayMarkJudgedSettled.test.ts
+@@ -12,18 +12,52 @@
+  * the checker's slot context is asked over for the opening day's write.
+  */
+ import { afterEach, expect, it, vi } from "vitest";
+-import { editDoc } from "@/lib/__tests__/docHelpers";
++import { testUuid } from "@/__tests__/helpers/uuid";
++import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
+ import {
+ 	FORM,
+ 	HELD,
+ 	heldClosed,
+ } from "@/lib/doc/__tests__/heldReservedNameFixture";
+ import { appliedBatch } from "@/lib/doc/mutations";
+-import { literal, term } from "@/lib/domain/expression/builders";
++import type { BlueprintDoc } from "@/lib/domain/blueprint";
++import { caseWriteMarkFlips } from "@/lib/domain/caseWriteMark";
++import {
++	coalesce,
++	formField,
++	literal,
++	now,
++	term,
++	today,
++} from "@/lib/domain/expression/builders";
++import { inferExpressionTypes } from "@/lib/domain/expression/inference";
+ import { isDeeplySettled } from "@/lib/domain/settled";
+ import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
+ 
+-const judged = vi.hoisted(() => ({ settled: [] as boolean[] }));
++const judged = vi.hoisted(() => ({
++	checked: [] as BlueprintDoc[],
++	inferred: [] as BlueprintDoc[],
++}));
++
++vi.mock("@/lib/domain/answers", async (importOriginal) => {
++	const actual = await importOriginal<typeof import("@/lib/domain/answers")>();
++	return {
++		...actual,
++		documentAnswer: (
++			name: string,
++			derive: (doc: BlueprintDoc) => unknown,
++			options?: Parameters<typeof actual.documentAnswer>[2],
++		) =>
++			actual.documentAnswer(
++				name,
++				(doc) => {
++					if (name === "expression inference") judged.inferred.push(doc);
++					return derive(doc);
++				},
++				options,
++			),
++	};
++});
+ 
+ vi.mock("@/lib/domain/expression/context", async (importOriginal) => {
+ 	const actual =
+@@ -37,15 +71,18 @@ vi.mock("@/lib/domain/expression/context", async (importOriginal) => {
+ 				slot.slot === "case_operation_write_value" &&
+ 				slot.member.property === CASE_OPENED_DAY_PROPERTY
+ 			)
+-				judged.settled.push(isDeeplySettled(doc));
++				judged.checked.push(doc);
+ 			return actual.slotContext(...args);
+ 		},
+ 	};
+ });
+ 
+-afterEach(() => {
+-	judged.settled = [];
+-});
++function resetCounts() {
++	judged.checked = [];
++	judged.inferred = [];
++}
++
++afterEach(resetCounts);
+ 
+ /** The fixture with its held write saving a literal day to the recorded
+  *  opening day, under the reading's mark: no question types the write, so
+@@ -73,5 +110,136 @@ it("judges a marked opening-day write over settled documents inside a commit", (
+ 	]).doc;
+ 	expect(next.forms[FORM]?.name).toBe("Renamed review");
+ 	// Judged once with the mark and once without.
+-	expect(judged.settled).toEqual([true, true]);
++	expect(judged.checked.map(isDeeplySettled)).toEqual([true, true]);
++});
++
++function formsSavingOpeningDays(
++	count: number,
++	source: "day" | "text" | "reused" | "expression",
++) {
++	const forms = Array.from({ length: count }, (_, i) => {
++		const answer = testUuid(`opening-answer-${i}`);
++		return {
++			uuid: testUuid(`visit-${i}`),
++			name: `Visit ${i}`,
++			type: "followup" as const,
++			fields: [
++				f({
++					kind: "hidden",
++					id: "answer",
++					uuid: answer,
++					calculate: source === "day" ? today() : term(literal("blue")),
++				}),
++				...(source === "reused"
++					? ["first", "second"].map((id) =>
++							f({ kind: "hidden", id, calculate: term(formField(answer)) }),
++						)
++					: []),
++			],
++			answer,
++		};
++	});
++	const base = buildDoc({
++		caseTypes: [{ name: "patient", properties: [] }],
++		modules: [{ name: "Patients", caseType: "patient", forms }],
++	});
++	const doc = editDoc(base, (draft) => {
++		for (const { uuid, answer } of forms) {
++			const own = draft.forms[uuid].caseOperations?.[0];
++			if (!own) throw new Error("Missing the selected case.");
++			own.writes = [
++				{
++					property: CASE_OPENED_DAY_PROPERTY,
++					value:
++						source === "expression"
++							? term(literal("blue"))
++							: term(formField(answer)),
++					...(source !== "day" && { reservedName: true as const }),
++				},
++			];
++		}
++	});
++	resetCounts();
++	return { doc, forms };
++}
++
++// Count the actual derivations, including a Hidden Value's assignment
++// verdict before the slot checker runs. Count checker subjects too: even a
++// slot that reuses old facts can still copy every form for every write.
++for (const count of [4, 24]) {
++	it(`checks valid days in ${count} forms without trying to mark them`, () => {
++		const { doc, forms } = formsSavingOpeningDays(count, "day");
++		for (const { uuid } of forms)
++			expect(caseWriteMarkFlips(doc, uuid, () => true)).toEqual([]);
++		expect(judged.inferred).toHaveLength(1);
++		expect(judged.inferred[0]).toBe(doc);
++		expect(judged.checked).toHaveLength(count);
++		expect(judged.checked.every((one) => one === doc)).toBe(true);
++	});
++
++	it.each(["text", "reused", "expression"] as const)(
++		`checks ${count} marked %s writes on a rename with at most two inferences`,
++		(source) => {
++			const { doc, forms } = formsSavingOpeningDays(count, source);
++			const next = appliedBatch(doc, [
++				{ kind: "renameForm", uuid: forms[0].uuid, newId: "Review" },
++			]).doc;
++			for (const { uuid } of forms) {
++				const write = next.forms[uuid].caseOperations?.[0].writes?.[0];
++				expect(write?.reservedName).toBe(true);
++			}
++			expect(judged.checked.length).toBeGreaterThanOrEqual(count);
++			expect(judged.inferred.length).toBeGreaterThan(0);
++			expect(judged.inferred.length).toBeLessThanOrEqual(2);
++			expect(new Set([...judged.inferred, ...judged.checked]).size).toBe(2);
++		},
++	);
++
++	it(`finds the marks needed by ${count} imported Hidden Values together`, () => {
++		const { doc, forms } = formsSavingOpeningDays(count, "text");
++		const imported = editDoc(doc, (draft) => {
++			for (const { uuid } of forms) {
++				const write = draft.forms[uuid].caseOperations?.[0].writes?.[0];
++				if (write) delete write.reservedName;
++			}
++		});
++		for (const { uuid } of forms)
++			expect(caseWriteMarkFlips(imported, uuid, () => true)).toEqual([
++				expect.objectContaining({ held: true }),
++			]);
++		expect(judged.inferred).toHaveLength(2);
++		expect(new Set(judged.checked).size).toBe(1);
++	});
++}
++
++it("keeps the first destination of a writer intact while another form reads its property", () => {
++	const { doc, forms } = formsSavingOpeningDays(2, "text");
++	const [writer, reader] = forms;
++	const linked = editDoc(doc, (draft) => {
++		const first = draft.fields[writer.answer];
++		const second = draft.fields[reader.answer];
++		if (first.kind !== "hidden" || second.kind !== "hidden")
++			throw new Error("Expected two Hidden Values.");
++		first.calculate = now();
++		second.calculate = coalesce(
++			term({ kind: "form-case", caseType: "patient", property: "stamp" }),
++			now(),
++		);
++		draft.forms[writer.uuid].caseOperations?.[0].writes?.push({
++			property: "stamp",
++			value: term(formField(writer.answer)),
++		});
++	});
++	for (const { uuid } of forms)
++		expect(caseWriteMarkFlips(linked, uuid, () => true)).toEqual([]);
++	const destinations = judged.inferred.map((candidate) => {
++		const writers = inferExpressionTypes(candidate).hiddenOpinions;
++		return forms.map(({ answer }) => writers.get(answer)?.property);
++	});
++	expect(destinations).toContainEqual([CASE_OPENED_DAY_PROPERTY, undefined]);
++	expect(destinations).toContainEqual(["stamp", CASE_OPENED_DAY_PROPERTY]);
++	expect(destinations).not.toContainEqual([
++		CASE_OPENED_DAY_PROPERTY,
++		CASE_OPENED_DAY_PROPERTY,
++	]);
+ });
 diff --git a/lib/domain/CLAUDE.md b/lib/domain/CLAUDE.md
 index 2db1c073..2cc9b811 100644
 --- a/lib/domain/CLAUDE.md
@@ -12677,10 +13343,18 @@ index e6ec8b96..d78371aa 100644
   * Returns the case type names a module can write to: its own primary
   * case type plus any child types that declare the module's type as
 diff --git a/lib/domain/caseWriteMark.ts b/lib/domain/caseWriteMark.ts
-index bad2a34e..20150cff 100644
+index bad2a34e..bc5d6ee5 100644
 --- a/lib/domain/caseWriteMark.ts
 +++ b/lib/domain/caseWriteMark.ts
-@@ -14,6 +14,10 @@ import {
+@@ -4,6 +4,7 @@
+  * reading by and the reducer settles every batch by, so a document never
+  * holds a mark the reading of its own publish would not.
+  */
++import { documentAnswerBy } from "./answers";
+ import type { BlueprintDoc } from "./blueprint";
+ import { declaredTypeHolds } from "./casePropertyTypes";
+ import { caseDataTypeForFieldKind } from "./caseTypes";
+@@ -14,26 +15,51 @@ import {
  	type LookupTypeIndex,
  	slotContext,
  } from "./expression/context";
@@ -12691,7 +13365,25 @@ index bad2a34e..20150cff 100644
  import {
  	type CheckOutcome,
  	checkExpression,
-@@ -34,6 +38,22 @@ import {
+ 	STRUCTURAL_LOOKUP_CHECK_CODES,
+ 	semanticCheckErrors,
+ } from "./expression/typeChecker";
++import { walkExpressionTerms } from "./expression/walk";
++import { formSliceOf } from "./formSlice";
+ import {
+ 	type CaseOperation,
+ 	type CaseOperationWrite,
+ 	type CaseWriteKey,
+ 	caseWriteKeyOf,
++	type Form,
+ 	sameCaseWriteKey,
+ } from "./forms";
++import { expressionSlotValues } from "./referenceSlots";
+ import { settledEditOf } from "./settled";
+ import {
+ 	CASE_OPENED_DAY_PROPERTY,
+ 	isHeldOnlyCaseWriteName,
++	isStandardCaseListProperty,
  } from "./standardCaseProperties";
  import type { Uuid } from "./uuid";
  
@@ -12714,7 +13406,101 @@ index bad2a34e..20150cff 100644
  /**
   * The type errors a slot's check gives. Whether a field's answer fits the
   * property it saves to is the field's own rule
-@@ -61,13 +81,13 @@ export function slotTypeErrors(
+@@ -56,18 +82,107 @@ export function slotTypeErrors(
+ 	);
+ }
+ 
++function openingDayField(doc: BlueprintDoc, write: CaseOperationWrite) {
++	const read = caseWriteValueField(write.value);
++	return read === undefined || read.link ? undefined : doc.fields[read.field];
++}
++
++/**
++ * Compare independent writes on one settled document. The opening day is
++ * standard metadata: a reader of the case always sees an instant, whatever
++ * these writes supply. But a direct Hidden Value may change its bind when
++ * this becomes (or stops being) its first destination. That change can reach
++ * another form through an ordinary property the form also writes.
++ *
++ * A Hidden Value read only by its opening write has no such path. Where it
++ * has other readers we can still compare one write per form if the form's
++ * other properties come only from visible answers. A generated node can
++ * stand for another expression, so it rules out the single-read shortcut.
++ * Other values keep the original facts and need only the opposite slot.
++ */
++function independentWrites(
++	doc: BlueprintDoc,
++	form: Form,
++	marked: boolean,
++	hidden: boolean,
++): readonly CaseOperationWrite[] {
++	const writes = (form.caseOperations ?? []).flatMap((op) => op.writes ?? []);
++	const candidates = writes.filter(
++		(write) =>
++			write.property === CASE_OPENED_DAY_PROPERTY &&
++			(write.reservedName === true) !== marked &&
++			(openingDayField(doc, write)?.kind === "hidden") === hidden,
++	);
++	if (candidates.length === 0) return [];
++	if (
++		candidates.length === 1 &&
++		(!hidden ||
++			writes.every((write) => {
++				if (isStandardCaseListProperty(write.property)) return true;
++				const source = openingDayField(doc, write);
++				return source !== undefined && source.kind !== "hidden";
++			}))
++	)
++		return candidates;
++	const slice = formSliceOf(doc, form.uuid);
++	if (!slice) return [];
++	const reads = new Map<Uuid, number>();
++	let generated = false;
++	const count = (entity: "form" | "field", uuid: Uuid) => {
++		for (const { expression } of expressionSlotValues(doc, { entity, uuid }))
++			walkExpressionTerms(expression, (term) => {
++				if (term.kind === "form-node") generated = true;
++				if (term.kind === "field")
++					reads.set(term.uuid, (reads.get(term.uuid) ?? 0) + 1);
++			});
++	};
++	count("form", form.uuid);
++	for (const field of Object.values(slice.fields)) count("field", field.uuid);
++	if (generated) return [];
++	if (!hidden) return candidates;
++	return candidates.filter((write) => {
++		const source = openingDayField(doc, write);
++		return source !== undefined && reads.get(source.uuid) === 1;
++	});
++}
++
++const independentOpeningDays = documentAnswerBy(
++	"independent opening day comparisons",
++	(marked: boolean, hidden: boolean) => [marked, hidden],
++	(doc, marked, hidden) => {
++		const members = new Set<CaseOperationWrite>();
++		const judged = settledEditOf(doc, (draft) => {
++			for (const form of Object.values(doc.forms)) {
++				const writes = independentWrites(doc, form, marked, hidden);
++				if (writes.length === 0) continue;
++				for (const write of writes) members.add(write);
++				form.caseOperations?.forEach((operation, i) => {
++					operation.writes?.forEach((write, j) => {
++						if (!members.has(write)) return;
++						const one = draft.forms[form.uuid]?.caseOperations?.[i].writes?.[j];
++						if (!one) return;
++						if (marked) one.reservedName = true;
++						else delete one.reservedName;
++					});
++				});
++			}
++		});
++		return { members, judged };
++	},
++);
++
+ /**
+  * Whether the reading of a Save to Case block holds its write of the
   * recorded opening day only by marking it (`CaseOperationWrite.reservedName`):
   * unmarked, the write would be refused, either because its question's kind
   * gives no day (`validator/rules/fieldKindMatchesPropertyType.ts`) or
@@ -12733,18 +13519,24 @@ index bad2a34e..20150cff 100644
   *
   * A data table's column types are the Project's, not the document's. Given
   * them (`lookupTables`), the verdict is exact. Without them, a value whose
-@@ -91,29 +111,31 @@ export function openingDayWriteNeedsMark(
+@@ -83,37 +198,40 @@ export function openingDayWriteNeedsMark(
+ 	facts?: () => ExpressionFacts,
+ ): boolean | undefined {
+ 	if (write.property !== CASE_OPENED_DAY_PROPERTY) return false;
+-	const read = caseWriteValueField(write.value);
+-	const field =
+-		read === undefined || read.link ? undefined : doc.fields[read.field];
++	const field = openingDayField(doc, write);
+ 	const given =
+ 		field === undefined || field.kind === "hidden"
  			? undefined
  			: caseDataTypeForFieldKind(field.kind);
  	if (given !== undefined && !declaredTypeHolds(given, "date")) return true;
 -	const fieldOwnsAssignment = field?.kind === "hidden" || given !== undefined;
 -	const documentFacts = facts?.() ?? expressionFacts(doc);
-+	const sharedFacts =
-+		field?.kind === "hidden" ? undefined : (facts?.() ?? expressionFacts(doc));
-+	const key = caseWriteKeyOf(write);
- 	const errors = (marked: boolean): number | undefined => {
- 		const form = doc.forms[formUuid];
- 		if (form === undefined) return 0;
+-	const errors = (marked: boolean): number | undefined => {
+-		const form = doc.forms[formUuid];
+-		if (form === undefined) return 0;
 -		const caseOperations = (form.caseOperations ?? []).map((candidate) =>
 -			candidate.uuid !== operation.uuid
 -				? candidate
@@ -12760,10 +13552,16 @@ index bad2a34e..20150cff 100644
 -						}),
 -					},
 -		);
-+		// A no-op keeps the document and its inferred types. Only the
-+		// opposite mark needs a new candidate for this write.
- 		const judged = settledEditOf(doc, (draft) => {
+-		const judged = settledEditOf(doc, (draft) => {
 -			draft.forms[formUuid].caseOperations = caseOperations;
++	const sharedFacts =
++		field?.kind === "hidden" ? undefined : (facts?.() ?? expressionFacts(doc));
++	const candidateFor = (marked: boolean) => {
++		if ((write.reservedName === true) === marked) return doc;
++		const shared = independentOpeningDays(doc, marked, field?.kind === "hidden");
++		if (shared.members.has(write)) return shared.judged;
++		const key = caseWriteKeyOf(write);
++		return settledEditOf(doc, (draft) => {
 +			for (const candidate of draft.forms[formUuid].caseOperations ?? []) {
 +				if (candidate.uuid !== operation.uuid) continue;
 +				for (const one of candidate.writes ?? []) {
@@ -12773,6 +13571,10 @@ index bad2a34e..20150cff 100644
 +				}
 +			}
  		});
++	};
++	const errors = (marked: boolean): number | undefined => {
++		if (doc.forms[formUuid] === undefined) return 0;
++		const judged = candidateFor(marked);
 +		if (
 +			!marked &&
 +			field?.kind === "hidden" &&
@@ -12783,7 +13585,7 @@ index bad2a34e..20150cff 100644
  		const typeContext = slotContext(
  			judged,
  			{
-@@ -126,8 +148,8 @@ export function openingDayWriteNeedsMark(
+@@ -126,8 +244,8 @@ export function openingDayWriteNeedsMark(
  					...(write.via !== undefined && { via: write.via }),
  				},
  			},
@@ -12794,7 +13596,7 @@ index bad2a34e..20150cff 100644
  		);
  		if (typeContext === undefined) return 0;
  		const outcome = checkExpression(write.value, typeContext);
-@@ -136,6 +158,10 @@ export function openingDayWriteNeedsMark(
+@@ -136,11 +254,15 @@ export function openingDayWriteNeedsMark(
  			outcome.errors.some(({ code }) => STRUCTURAL_LOOKUP_CHECK_CODES.has(code))
  		)
  			return undefined;
@@ -12805,6 +13607,12 @@ index bad2a34e..20150cff 100644
  		return slotTypeErrors(outcome, fieldOwnsAssignment).length;
  	};
  	const unmarked = errors(false);
+ 	if (unmarked === undefined) return undefined;
+-	return unmarked > (errors(true) ?? 0);
++	return unmarked > 0 && unmarked > (errors(true) ?? 0);
+ }
+ 
+ /**
 diff --git a/lib/domain/caseWriteViews.ts b/lib/domain/caseWriteViews.ts
 index 85454d92..a0718fd8 100644
 --- a/lib/domain/caseWriteViews.ts
@@ -12908,7 +13716,7 @@ index 85454d92..a0718fd8 100644
  				},
  				read.field,
 diff --git a/lib/domain/expression/CLAUDE.md b/lib/domain/expression/CLAUDE.md
-index 106abadb..78f508c1 100644
+index 106abadb..5cc15fcc 100644
 --- a/lib/domain/expression/CLAUDE.md
 +++ b/lib/domain/expression/CLAUDE.md
 @@ -131,7 +131,8 @@ Missing owners, member UUIDs, or configuration do. The optional `FormStructure`
@@ -12921,7 +13729,7 @@ index 106abadb..78f508c1 100644
  means the shared empty snapshot. Both levels of a snapshot refuse writes,
  and a kept context owns its copy of the address. A caller's own map,
  a mutable parser view and provisional inference each get fresh contexts.
-@@ -194,6 +195,111 @@ where its type does not give it (`formFieldHeld`): inference hands an
+@@ -194,6 +195,123 @@ where its type does not give it (`formFieldHeld`): inference hands an
  operation's write the settled `hiddenHeld` and settles the types again under
  it until it stands, so a writer opinion reads a Hidden Value as the gate does
  (a yes or no Hidden Value stands as an `if`'s condition there too).
@@ -12998,16 +13806,28 @@ index 106abadb..78f508c1 100644
 +The final pass and later worker edits cannot rerun that default. Find
 +the first and last triggers in shared walks. Only a calculation triggered
 +on both sides of its own default needs its next trigger resolved between
-+them. Row insertion skips the calculations directly
++them. Work in assignment order. Reuse that trigger along the path that
++supplied it until the assignment in question has passed. Row insertion
++skips the calculations directly
 +triggered by its assignments in the last pass. A later assignment or
 +another calculation that runs again can still trigger them. Otherwise
 +the last default on such a field can be saved, alongside results a later
 +worker edit could trigger. Keep temporary results separate from those
-+that can reach a case write. For the same result and expiry, only
-+an earlier assignment can reach additional defaults. Repeated references
++that can reach a case write. Trace default reads back through calculations
++in the same event. Skip temporary results outside the reachable reads
++and treat expiries between the same two reads as equivalent. For the
++same result and expiry, only an earlier assignment can reach additional
++defaults. Repeated references
 +and cycles cannot make an assignment precede itself. A field with no
 +source stays blank. A nonblank result of unknown type cannot certify
 +text as an ISO day.
++
++Resolve direct copies together when a fixed source reads neither another
++Hidden Value nor the case catalog. Follow automatic and date-and-time
++calculation binds that preserve the source type during typing and the
++source class during held-class inference. A writer, conversion or cycle
++still goes through the ordinary agreement passes.
++
 +For list storage, a calculation that gets its choice type from a choice
 +answer can return another Hidden Value with no single read type. The
 +calculation supplies one choice answer, including through direct copies.
@@ -13033,14 +13853,16 @@ index 106abadb..78f508c1 100644
  
  Form positions keep Core's coercions. An equality prints as the bare
  operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
-@@ -539,6 +645,20 @@ Preview, expression editing and publishing. Nova displays it as
+@@ -539,6 +657,22 @@ Preview, expression editing and publishing. Nova displays it as
  with the same argument. The presentation spelling is only a form-authoring
  function. An explicit date-and-time bind preserves a calculated clock, and a
  direct Basic calendar-day case write keeps the day in its separate case leaf.
 +Inference follows the results an explicitly typed clock calculation can
 +return. A fixed `if` or `cond` test excludes unselected branches. A reference
 +to another calculated clock that always gives blank stays blank even when
-+that field has a display condition. A clock and a day fallback such as
++that field has a display condition. Propagate blanks from proven results
++to their readers once every possible result is blank. A cycle cannot
++prove itself blank. A clock and a day fallback such as
 +`today()` agree on the clock bind even before held classes settle. An opening
 +assignment can still supply a clock through the field's date-and-time cast. A present
 +value such as `now()` or `today()` ends the possible results of `coalesce`,
@@ -13055,7 +13877,7 @@ index 106abadb..78f508c1 100644
  assignment. It supplies the whole Date and time starting value. The emitter
  prints the argument itself, which the device assigns to the typed answer.
 diff --git a/lib/domain/expression/__tests__/inference.test.ts b/lib/domain/expression/__tests__/inference.test.ts
-index c35b8f88..7d6882f8 100644
+index c35b8f88..89bf66cc 100644
 --- a/lib/domain/expression/__tests__/inference.test.ts
 +++ b/lib/domain/expression/__tests__/inference.test.ts
 @@ -4,7 +4,7 @@
@@ -13067,7 +13889,7 @@ index c35b8f88..7d6882f8 100644
  import { testUuid } from "@/__tests__/helpers/uuid";
  import {
  	buildDoc,
-@@ -17,8 +17,13 @@ import { runValidation } from "@/lib/commcare/validator/runner";
+@@ -17,14 +17,20 @@ import { runValidation } from "@/lib/commcare/validator/runner";
  import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
  import { appliedBatch } from "@/lib/doc/mutations";
  import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
@@ -13081,7 +13903,14 @@ index c35b8f88..7d6882f8 100644
  import {
  	hiddenWriterVerdicts,
  	inferExpressionTypes,
-@@ -124,6 +129,55 @@ const literalValue = (value: string | number) =>
+ 	inferenceFingerprint,
+ 	moveKeepsExpressionFacts,
+ } from "../inference";
++import * as rules from "../ruleSets";
+ 
+ const REGISTER = testUuid("inference-register");
+ const FOLLOW_UP = testUuid("inference-follow-up");
+@@ -124,6 +130,55 @@ const literalValue = (value: string | number) =>
  	({ kind: "term", term: { kind: "literal", value } }) as const;
  const fieldValue = (name: string) =>
  	({ kind: "term", term: { kind: "field", uuid: uuid(name) } }) as const;
@@ -13137,7 +13966,7 @@ index c35b8f88..7d6882f8 100644
  const validate = (built: BlueprintDoc) =>
  	runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE);
  function propertyType(built: BlueprintDoc, property: string) {
-@@ -132,6 +186,161 @@ function propertyType(built: BlueprintDoc, property: string) {
+@@ -132,6 +187,161 @@ function propertyType(built: BlueprintDoc, property: string) {
  		?.properties.find((entry) => entry.name === property)?.data_type;
  }
  
@@ -13299,7 +14128,7 @@ index c35b8f88..7d6882f8 100644
  describe("Hidden Value data types", () => {
  	it("types a Hidden Value from its expression in its own slot", () => {
  		const built = doc({
-@@ -300,6 +509,343 @@ describe("Hidden Value data types", () => {
+@@ -300,6 +510,343 @@ describe("Hidden Value data types", () => {
  });
  
  describe("Hidden Value writer opinions", () => {
@@ -13643,7 +14472,7 @@ index c35b8f88..7d6882f8 100644
  	it("accounts for a calculated writer alongside disagreeing question writers", () => {
  		const built = doc({
  			register: [
-@@ -432,6 +978,65 @@ describe("Hidden Value writer opinions", () => {
+@@ -432,6 +979,65 @@ describe("Hidden Value writer opinions", () => {
  		expect(hiddenWriterVerdicts(blank)).toEqual([]);
  	});
  
@@ -13709,7 +14538,7 @@ index c35b8f88..7d6882f8 100644
  	it("distinguishes a Hidden clock from a restored timestamp's text", () => {
  		const built = doc({
  			properties: [
-@@ -487,6 +1092,113 @@ describe("Hidden Value writer opinions", () => {
+@@ -487,6 +1093,113 @@ describe("Hidden Value writer opinions", () => {
  });
  
  describe("writer opinions beside a case operation's write", () => {
@@ -13823,10 +14652,144 @@ index c35b8f88..7d6882f8 100644
  	const status = f({
  		kind: "single_select",
  		id: "stage",
-@@ -744,6 +1456,347 @@ describe("what Core holds for a Hidden Value", () => {
+@@ -744,6 +1457,481 @@ describe("what Core holds for a Hidden Value", () => {
  });
  
  describe("clock loss", () => {
++	it("keeps the source type and held class separate from a clock copy's submitted cast", () => {
++		const copies = ["day", "part", "number", "empty"].map((source) =>
++			f({
++				id: `copy_${source}`,
++				uuid: uuid(`copy_${source}`),
++				kind: "hidden",
++				answerType: "datetime",
++				calculate: fieldValue(source),
++			}),
++		);
++		const built = doc({
++			register: [
++				...copies,
++				f({ id: "clock", uuid: uuid("clock"), kind: "time", label: "Clock" }),
++				hidden("day", { calculate: "today()" }),
++				hidden("part", { calculate: "#form/clock" }),
++				hidden("number", { calculate: "7" }),
++				f({
++					id: "empty",
++					uuid: uuid("empty"),
++					kind: "hidden",
++					answerType: "datetime",
++					calculate: literalValue(""),
++				}),
++			],
++		});
++		const facts = inferExpressionTypes(built);
++		for (const [source, type, held, submitted] of [
++			["day", "date", "date", "datetime"],
++			["part", "time", "string", "time"],
++			["number", "int", "number", "int"],
++			["empty", undefined, "string", undefined],
++		] as const) {
++			const copy = uuid(`copy_${source}`);
++			expect(facts.hiddenTypes.get(copy)).toBe(type);
++			expect(facts.hiddenHeld.get(copy)).toBe(held);
++			expect(facts.submittedOutputs.get(copy)).toMatchObject([
++				{ type: submitted, blank: source === "empty" },
++			]);
++		}
++	});
++
++	it("resolves clocks in reverse dependency order without following the call stack", () => {
++		const count = 2500;
++		const fields = Array.from({ length: count }, (_, index) => {
++			const id = `clock_${index}`;
++			return f({
++				id,
++				uuid: uuid(id),
++				kind: "hidden",
++				answerType: "datetime",
++				calculate:
++					index === count - 1
++						? { kind: "now" }
++						: fieldValue(`clock_${index + 1}`),
++			});
++		});
++		const built = doc({ register: fields });
++		const facts = inferExpressionTypes(built);
++		expect(facts.hiddenTypes.get(uuid("clock_0"))).toBe("datetime");
++		expect(facts.hiddenHeld.get(uuid("clock_0"))).toBe("date");
++		expect(facts.submittedOutputs.get(uuid("clock_0"))).toMatchObject([
++			{ type: "datetime", clockLost: false, blank: false },
++		]);
++	});
++
++	it.each([16, 64])(
++		"bounds transfers through %i calculations with their own starting answers",
++		(count) => {
++			const seed = f({
++				id: "seed",
++				uuid: uuid("seed"),
++				kind: "hidden",
++				default_value: literalValue(7),
++			});
++			const relays = Array.from({ length: count }, (_, index) => {
++				const id = `relay_${index}`;
++				return f({
++					id,
++					uuid: uuid(id),
++					kind: "hidden",
++					default_value: literalValue("blue"),
++					calculate: fieldValue(index ? `relay_${index - 1}` : "seed"),
++				});
++			});
++			const last = `relay_${count - 1}`;
++			const early = f({
++				id: "early",
++				uuid: uuid("early"),
++				kind: "hidden",
++				default_value: fieldValue(last),
++			});
++			const capture = f({
++				id: "captured",
++				uuid: uuid("captured"),
++				kind: "hidden",
++				default_value: fieldValue(last),
++				caseWrite: { caseType: "patient", property: "saved" },
++			});
++			for (const readsDefault of [false, true]) {
++				const built = doc({
++					register: readsDefault
++						? [early, seed, ...relays, capture]
++						: [seed, ...relays],
++				});
++				// Count the actual receiving conversions, including provisional
++				// passes. The last default can see blue, while the settled answer
++				// comes from the seed. Earlier overwritten answers reach neither.
++				const transfers = vi.spyOn(rules, "calculatedAssignmentType");
++				try {
++					const facts = inferExpressionTypes(built);
++					expect(facts.hiddenTypes.get(uuid(last))).toBe("int");
++					expect(facts.submittedOutputs.get(uuid(last))).toMatchObject([
++						{ type: "int" },
++					]);
++					if (readsDefault) {
++						expect(facts.submittedOutputs.get(uuid("early"))).toMatchObject([
++							{ blank: true },
++						]);
++						expect(facts.propertyTypes.get("patient")?.get("saved")?.type).toBe(
++							"text",
++						);
++					}
++					expect(transfers.mock.calls.length).toBeGreaterThanOrEqual(count);
++					expect(transfers.mock.calls.length).toBeLessThanOrEqual(
++						count * (readsDefault ? 8 : 2),
++					);
++				} finally {
++					transfers.mockRestore();
++				}
++			}
++		},
++	);
++
 +	it.each(["date", "time"] as const)(
 +		"preserves the automatic starting clock bind through a %s copy",
 +		(kind) => {
@@ -14171,6 +15134,76 @@ index c35b8f88..7d6882f8 100644
  	it("follows now() through two Hidden Values into a date-and-time write", () => {
  		const built = doc({
  			register: [
+diff --git a/lib/domain/expression/__tests__/openingTriggers.test.ts b/lib/domain/expression/__tests__/openingTriggers.test.ts
+new file mode 100644
+index 00000000..122258e5
+--- /dev/null
++++ b/lib/domain/expression/__tests__/openingTriggers.test.ts
+@@ -0,0 +1,64 @@
++import { expect, it, vi } from "vitest";
++import { testUuid } from "@/__tests__/helpers/uuid";
++import type { Uuid } from "../../uuid";
++import { nextOpeningTriggers } from "../openingTriggers";
++
++it.each([8, 128])(
++	"reuses a late trigger through %i intermediate calculations",
++	(size) => {
++		const early = testUuid("early");
++		const late = testUuid("late");
++		const chain = Array.from({ length: size }, (_, i) => testUuid(`relay-${i}`));
++		const followers = Array.from({ length: size }, (_, i) => testUuid(`reader-${i}`));
++		const reads = new Map<Uuid, Set<Uuid>>();
++		for (const [i, field] of chain.entries())
++			reads.set(field, new Set(i === 0 ? [early, late] : [chain[i - 1]]));
++		for (const field of followers)
++			reads.set(field, new Set([chain[size - 1]]));
++
++		// Each calculation either has its own starting answer or is a
++		// shared dependency of many calculations with starting answers.
++		for (const fields of [chain, followers]) {
++			const defaults = new Map([early, ...fields, late].map((id, i) => [id, i]));
++			const first = new Map([...reads.keys()].map(id => [id, 0]));
++			const last = new Map([...reads.keys()].map(id => [id, size + 1]));
++			const visits = vi.spyOn(reads, "get");
++			try {
++				const next = nextOpeningTriggers(defaults, first, last, reads);
++				expect([...next]).toEqual(fields.map(id => [id, size + 1]));
++				expect(visits.mock.calls.length).toBeLessThanOrEqual(2 * size);
++			} finally {
++				visits.mockRestore();
++			}
++		}
++	},
++);
++
++it("expires a shared answer at its own event and keeps other branches independent", () => {
++	const [early, both, right, middle, later, end, left, other] =
++		["early", "both", "right", "middle", "later", "end", "left", "other"].map(testUuid);
++	const defaults = new Map([early, both, right, middle, later, end].map((id, i) => [id, i]));
++	const reads = new Map([
++		[both, new Set([left, other])],
++		[right, new Set([other])],
++		[later, new Set([left])],
++		[left, new Set([early, middle, end])],
++		[other, new Set([early, end])],
++	]);
++	const first = new Map([...reads.keys()].map(id => [id, 0]));
++	const last = new Map([...reads.keys()].map(id => [id, 5]));
++	expect([...nextOpeningTriggers(defaults, first, last, reads)]).toEqual([
++		[both, 3], [right, 5], [later, 5],
++	]);
++});
++
++it("distinguishes a source's own default from the next event reaching it in a cycle", () => {
++	const [one, two, late] = ["one", "two", "late"].map(testUuid);
++	const defaults = new Map([one, two, late].map((id, i) => [id, i]));
++	const reads = new Map([[one, new Set([two])], [two, new Set([one, late])]]);
++	const first = new Map([[one, 0], [two, 0]]);
++	const last = new Map([[one, 2], [two, 2]]);
++	expect([...nextOpeningTriggers(defaults, first, last, reads)]).toEqual([
++		[one, 1], [two, 2],
++	]);
++});
 diff --git a/lib/domain/expression/__tests__/recordCoercions.test.ts b/lib/domain/expression/__tests__/recordCoercions.test.ts
 index b1b49f85..ca8bb035 100644
 --- a/lib/domain/expression/__tests__/recordCoercions.test.ts
@@ -14301,6 +15334,69 @@ index b1b49f85..ca8bb035 100644
  it.each([
  	["registration", "basic"],
  	["registration", "advanced"],
+diff --git a/lib/domain/expression/__tests__/typeChecker.test.ts b/lib/domain/expression/__tests__/typeChecker.test.ts
+index a9920a5a..f76b8573 100644
+--- a/lib/domain/expression/__tests__/typeChecker.test.ts
++++ b/lib/domain/expression/__tests__/typeChecker.test.ts
+@@ -94,6 +94,7 @@ import {
+ import { recordQueryContext, slotContext } from "../context";
+ import {
+ 	type CheckOutcome,
++	caseAssignmentErrors,
+ 	caseListSearchTextOffered,
+ 	caseListSearchTextReachable,
+ 	checkExpression,
+@@ -2784,6 +2785,50 @@ describe("valueVerdict — top-level entry", () => {
+ });
+ 
+ describe("assignmentVerdict — directional storage compatibility", () => {
++	it.each([8, 64])(
++		"checks the result paths of %i numeric fallbacks in linear work",
++		(count) => {
++			const note = testUuid("assignment-note");
++			const context = recordQueryContext({
++				caseTypes: [],
++				formFieldTypes: new Map([[note, "text"]]),
++			});
++			const value = coalesce(
++				term(formField(note)),
++				...Array.from({ length: count }, (_, i) => term(literal(i))),
++			);
++			const { errors } = inferRecordQuery(value, context);
++			expect(errors).toHaveLength(count);
++			// Each disagreement is at ["values", index]. Counting reads of
++			// that index catches a fresh scan of all earlier results per error.
++			let reads = 0;
++			const measured = errors.map((error) => {
++				const path = [...error.path];
++				Object.defineProperty(path, 1, {
++					get() {
++						reads++;
++						return error.path[1];
++					},
++				});
++				return { ...error, path };
++			});
++			expect(caseAssignmentErrors(value, measured)).toEqual([]);
++			expect(reads).toBeLessThanOrEqual(2 * count);
++		},
++	);
++
++	it("keeps disagreements inside the test and inside a returned operand", () => {
++		const mixed = coalesce(term(literal("saved")), term(literal(1)));
++		const value = ifExpr(isBlank(mixed), term(literal(2)), concat(mixed));
++		const { errors } = inferRecordQuery(value, recordQueryContext(ctx));
++		expect(errors.map(({ path }) => path)).toEqual([
++			["if", "cond", "left", "values", 1],
++			["if", "else", "parts", 0, "values", 1],
++			["if"],
++		]);
++		expect(caseAssignmentErrors(value, errors)).toEqual(errors.slice(0, 2));
++	});
++
+ 	it("distinguishes storage assignment from symmetric comparison compatibility", () => {
+ 		expect(
+ 			assignmentVerdict(term(literal("vip")), ctx, ["multi_select"]).ok,
 diff --git a/lib/domain/expression/clockCalculation.ts b/lib/domain/expression/clockCalculation.ts
 new file mode 100644
 index 00000000..c1665266
@@ -14947,7 +16043,7 @@ index 79118521..41c7b0ec 100644
  		lookupTables,
  		supplies,
 diff --git a/lib/domain/expression/inference.ts b/lib/domain/expression/inference.ts
-index 95a9e6a4..4e41f862 100644
+index 95a9e6a4..3cd4b22d 100644
 --- a/lib/domain/expression/inference.ts
 +++ b/lib/domain/expression/inference.ts
 @@ -48,23 +48,32 @@
@@ -15023,7 +16119,19 @@ index 95a9e6a4..4e41f862 100644
  import {
  	type ExpressionFacts,
  	inferenceFieldContext,
-@@ -105,6 +122,7 @@ import {
+@@ -95,9 +112,11 @@ import {
+ 	untypedExpressionFacts,
+ } from "./context";
+ import { isIsoDateText } from "./datePattern";
++import { nextOpeningTriggers } from "./openingTriggers";
+ import { resolveRelationDestination } from "./relationDestination";
+ import {
+ 	agreedStorageType,
++	calculatedAssignmentType,
+ 	isAnswerWriteAssignable,
+ 	isWriteAssignable,
+ 	joinsAsText,
+@@ -105,6 +124,7 @@ import {
  import {
  	ANY_TYPE,
  	type CheckPath,
@@ -15031,7 +16139,7 @@ index 95a9e6a4..4e41f862 100644
  	copiedNumericOutput,
  	inferRecordQuery,
  	isValueStorageAssignable,
-@@ -115,10 +133,11 @@ import {
+@@ -115,10 +135,11 @@ import {
  	typeOf,
  	visitAssignmentOutputs,
  } from "./typeChecker";
@@ -15046,7 +16154,7 @@ index 95a9e6a4..4e41f862 100644
  export type HiddenValueSource = "calculate" | "default_value";
  
  /** One value a Hidden Value can end with: a branch of `if`, `switch` or
-@@ -127,17 +146,52 @@ export interface HiddenWriterOutput {
+@@ -127,17 +148,52 @@ export interface HiddenWriterOutput {
  	/** The output's path inside the value expression (`[]` for the whole). */
  	readonly path: CheckPath;
  	/** Its concrete type. Undefined for a blank `''` (Core stores no value,
@@ -15102,7 +16210,7 @@ index 95a9e6a4..4e41f862 100644
  /** A Hidden Value that writes a case property, as its writer. */
  export interface HiddenOpinion {
  	readonly field: Uuid;
-@@ -145,6 +199,8 @@ export interface HiddenOpinion {
+@@ -145,6 +201,8 @@ export interface HiddenOpinion {
  	readonly form: Uuid | undefined;
  	readonly caseType: string;
  	readonly property: string;
@@ -15111,7 +16219,7 @@ index 95a9e6a4..4e41f862 100644
  	readonly source: HiddenValueSource | undefined;
  	readonly outputs: readonly HiddenWriterOutput[];
  	/** Every nonblank calculation result is held as a native date. */
-@@ -237,6 +293,8 @@ export interface ExpressionInference {
+@@ -237,6 +295,8 @@ export interface ExpressionInference {
  	>;
  	/** Every Hidden Value that writes a case property. */
  	readonly hiddenOpinions: ReadonlyMap<Uuid, HiddenOpinion>;
@@ -15120,7 +16228,7 @@ index 95a9e6a4..4e41f862 100644
  }
  
  /** Why a Hidden Value writer disagrees with the property it writes. */
-@@ -439,10 +497,50 @@ export const inferenceFingerprint = documentAnswer(
+@@ -439,10 +499,50 @@ export const inferenceFingerprint = documentAnswer(
  	},
  );
  
@@ -15173,7 +16281,7 @@ index 95a9e6a4..4e41f862 100644
  ): boolean {
  	const field = doc.fields[writer.field];
  	if (
-@@ -451,34 +549,19 @@ function directHiddenDayWriter(
+@@ -451,34 +551,19 @@ function directHiddenDayWriter(
  		RESERVED_CASE_OPERATION_TYPES.has(writer.caseType) ||
  		isStandardCaseListProperty(writer.property) ||
  		isWritableStandardCaseProperty(writer.property) ||
@@ -15218,7 +16326,7 @@ index 95a9e6a4..4e41f862 100644
  	);
  }
  
-@@ -496,26 +579,53 @@ export function hiddenWriterVerdicts(
+@@ -496,26 +581,53 @@ export function hiddenWriterVerdicts(
  	doc: BlueprintDoc,
  ): readonly HiddenWriterVerdict[] {
  	const inference = inferExpressionTypes(doc);
@@ -15277,7 +16385,7 @@ index 95a9e6a4..4e41f862 100644
  					!(writesDay && output.type === "datetime") &&
  					!isWriteAssignable(output.type, property.type, output.isoDateText)
  				)
-@@ -553,6 +663,27 @@ export function hiddenWriterVerdicts(
+@@ -553,6 +665,27 @@ export function hiddenWriterVerdicts(
  	return verdicts;
  }
  
@@ -15305,7 +16413,7 @@ index 95a9e6a4..4e41f862 100644
  /** The types a Hidden-only disagreement names, where there is one: the
   * writer's own results where they disagree, else every opinion of the
   * property's Hidden Value writers. */
-@@ -568,15 +699,12 @@ function hiddenOnlyDisagreement(
+@@ -568,15 +701,12 @@ function hiddenOnlyDisagreement(
  				output.type === undefined ? [] : [output.type],
  			),
  		);
@@ -15327,7 +16435,7 @@ index 95a9e6a4..4e41f862 100644
  		? opinions
  		: undefined;
  }
-@@ -593,10 +721,9 @@ function hiddenOnlyDisagreement(
+@@ -593,10 +723,9 @@ function hiddenOnlyDisagreement(
   * stops nothing there: such a property judges the Hidden Value by its whole
   * value instead, as an operation's write is judged.
   */
@@ -15341,26 +16449,28 @@ index 95a9e6a4..4e41f862 100644
  
  function concreteType(
  	type: NodeType | undefined,
-@@ -629,7 +756,16 @@ function hiddenAssignmentType(
+@@ -629,49 +758,34 @@ function hiddenAssignmentType(
  		if (bind === "file" || bind === "barcode") return "text";
  		return bind;
  	}
 -	const held = scalarHeldOf(node);
+-	if (held === "number" && bind === "int") return "int";
+-	// A property’s whole number fits int4. A 64-bit answer is a number
+-	// in expressions, and its submitted digits fit a text property.
+-	if (held === "number" && bind === "long")
+-		return forStorage ? "text" : "decimal";
+-	if (held === "date") {
+-		if (bind === "time" || bind === "datetime") return bind;
+-		if (bind === "single_select" || bind === "multi_select") return bind;
+-		return "date";
+-	}
+-	if (
+-		held === "string" &&
+-		(bind === "single_select" || bind === "multi_select")
+-	)
+-		return bind;
+-	return value;
 +	return calculatedAssignmentType(bind, value, scalarHeldOf(node), forStorage);
-+}
-+
-+function calculatedAssignmentType(
-+	bind: HiddenField["answerType"],
-+	value: CasePropertyDataType | undefined,
-+	held: ScalarHeld | undefined,
-+	forStorage: boolean,
-+): CasePropertyDataType | undefined {
-+	if (bind === undefined) return value;
- 	if (held === "number" && bind === "int") return "int";
- 	// A property’s whole number fits int4. A 64-bit answer is a number
- 	// in expressions, and its submitted digits fit a text property.
-@@ -648,30 +784,31 @@ function hiddenAssignmentType(
- 	return value;
  }
  
 -/** A Hidden Value writer's types for its property: its agreed type, or each
@@ -15413,7 +16523,7 @@ index 95a9e6a4..4e41f862 100644
  }
  
  /** Whether an expression is the blank text literal `''`, with no declared
-@@ -697,16 +834,19 @@ interface FieldWriter {
+@@ -697,16 +811,19 @@ interface FieldWriter {
  	readonly caseType: string;
  	readonly property: string;
  	readonly projectedType?: "date" | "text";
@@ -15436,7 +16546,7 @@ index 95a9e6a4..4e41f862 100644
  }
  interface OperationWrite {
  	readonly form: Uuid;
-@@ -716,17 +856,487 @@ interface OperationWrite {
+@@ -716,17 +833,536 @@ interface OperationWrite {
  	readonly value: Expression;
  	readonly currentCaseType: string | undefined;
  	readonly operationIds: ReadonlySet<Uuid>;
@@ -15459,7 +16569,7 @@ index 95a9e6a4..4e41f862 100644
 +		term.node.role === "count-result"
 +		? term.node.repeat
 +		: undefined;
- }
++}
 +
 +/** Assignment order and triggers depend only on this form's field tree. */
 +const openingPositions = answerOver(
@@ -15569,6 +16679,7 @@ index 95a9e6a4..4e41f862 100644
 +	const orderedDefaults = [...defaults];
 +	const first = triggers(orderedDefaults);
 +	const last = triggers(orderedDefaults.reverse());
++	const following = nextOpeningTriggers(defaults, first, last, reads);
 +	for (const [target, firstTrigger] of first) {
 +		const start = positions.get(target);
 +		if (!start) continue;
@@ -15576,25 +16687,7 @@ index 95a9e6a4..4e41f862 100644
 +			positions.set(target, { ...start, firstTrigger });
 +			continue;
 +		}
-+		// Only a calculation triggered on both sides of its own default
-+		// needs a closer look. Follow just the inputs straddling it.
-+		let until = firstTrigger > start.at ? firstTrigger : undefined;
-+		if (until === undefined && (last.get(target) ?? -1) > start.at) {
-+			const upstream = new Set([target]);
-+			for (const current of upstream) {
-+				for (const source of reads.get(current) ?? []) {
-+					for (const at of [defaults.get(source), first.get(source)])
-+						if (at !== undefined && at > start.at && at < (until ?? Infinity))
-+							until = at;
-+					if (
-+						(first.get(source) ?? Infinity) <= start.at &&
-+						(last.get(source) ?? -1) > start.at
-+					)
-+						upstream.add(source);
-+				}
-+				if (until === start.at + 1) break;
-+			}
-+		}
++		const until = following.get(target);
 +		positions.set(target, {
 +			...start,
 +			firstTrigger,
@@ -15604,7 +16697,7 @@ index 95a9e6a4..4e41f862 100644
 +		});
 +	}
 +	return positions;
-+}
+ }
 +
  /** One Hidden Value typed over one set of provisional facts. */
  interface HiddenAnalysis {
@@ -15655,6 +16748,54 @@ index 95a9e6a4..4e41f862 100644
 +		}[]
 +	>();
 +	const choices = new Map<Source, "single_select" | "multi_select">();
++	// Only a default can capture a temporary value. Walk its copied inputs
++	// backwards through calculations in this event. Each input is visited
++	// once in each direction, even when many defaults read the same relay.
++	const captures = [...nodes.values()].flatMap(
++		({ source, position, outputs }) =>
++			source === "default_value" && position && outputs.some(({ copy }) => copy)
++				? [{ position, outputs }]
++				: [],
++	);
++	function bounds() {
++		const times = new Map<Source, number>();
++		for (const { position, outputs } of captures) {
++			const work = [outputs];
++			for (const branches of work) {
++				for (const { copy } of branches) {
++					if (!copy || times.has(copy)) continue;
++					const input = analyses.get(copy);
++					if (input?.position?.scope !== position.scope) continue;
++					times.set(copy, position.at);
++					if (input.opening) times.set(input.opening, position.at);
++					if (input.source === "calculate") work.push(input.outputs);
++				}
++			}
++		}
++		return times;
++	}
++	captures.sort((a, b) => a.position.at - b.position.at);
++	const timesByScope = new Map<Uuid, number[]>();
++	for (const { position } of captures) {
++		const times = timesByScope.get(position.scope) ?? [];
++		times.push(position.at);
++		timesByScope.set(position.scope, times);
++	}
++	// No default can tell apart two expiries in a gap between captures.
++	function latestCapture(scope: Uuid, until: number) {
++		const times = timesByScope.get(scope) ?? [];
++		let low = 0;
++		let high = times.length;
++		while (low < high) {
++			const mid = Math.floor((low + high) / 2);
++			if (times[mid] <= until) low = mid + 1;
++			else high = mid;
++		}
++		return times[low - 1] ?? -1;
++	}
++	const firstCapture = bounds();
++	captures.reverse();
++	const lastCapture = bounds();
 +	// A setvalue can be seen by later defaults in its own event, until
 +	// another assignment replaces the same answer. A dependent calculation
 +	// is triggered immediately and can itself be overwritten.
@@ -15675,6 +16816,24 @@ index 95a9e6a4..4e41f862 100644
 +			results.set(submitted, values);
 +		}
 +		if (!copies.has(field)) return;
++		let until = event?.until;
++		if (event?.temporary) {
++			const first = firstCapture.get(field);
++			const last = lastCapture.get(field);
++			if (
++				first === undefined ||
++				last === undefined ||
++				first > (until ?? Infinity) ||
++				last <= event.at
++			)
++				return;
++			// Keep the real expiry on the event for the ordered checks below.
++			until =
++				until === undefined || until >= last
++					? last
++					: latestCapture(event.scope, until);
++			if (until <= event.at) return;
++		}
 +		const known = seen.get(field) ?? new Map<string, number>();
 +		const key = JSON.stringify([
 +			result.type,
@@ -15686,7 +16845,7 @@ index 95a9e6a4..4e41f862 100644
 +			result.choice,
 +			event?.temporary === true,
 +			event?.scope,
-+			event?.until,
++			until,
 +		]);
 +		// With the same scope and expiry, the earliest occurrence reaches
 +		// every default a later copy could reach. Cycles add nothing.
@@ -15924,7 +17083,7 @@ index 95a9e6a4..4e41f862 100644
  interface TypingState {
  	readonly hidden: ReadonlyMap<Uuid, CasePropertyDataType | undefined>;
  	readonly properties: ReadonlyMap<string, PropertyAgreement>;
-@@ -789,10 +1399,7 @@ class Inference {
+@@ -789,10 +1425,7 @@ class Inference {
  	private readonly fieldWriters: readonly FieldWriter[];
  	private readonly hiddenSites: readonly HiddenWriterSite[];
  	/** The property each Hidden Value is the typed writer of. */
@@ -15936,7 +17095,12 @@ index 95a9e6a4..4e41f862 100644
  	private readonly operationWrites: readonly OperationWrite[];
  	/** The held class of each Hidden Value an operation's write reads, as
  	 * the last `finish` settled it: an operation's opinion reads a Hidden
-@@ -805,6 +1412,8 @@ class Inference {
+@@ -802,9 +1435,13 @@ class Inference {
+ 	/** Whether any operation's write reads a Hidden Value, the only reads
+ 	 * the held classes change. */
+ 	private readonly operationsReadHidden: boolean;
++	/** Direct copies of a fixed source, ordered from the source outwards. */
++	private stableCopies?: ReadonlyMap<Uuid, Uuid>;
  	/** Every field whose starting value is a property's value, by the
  	 * property's key. */
  	private readonly preloadReaders = new Map<string, Field[]>();
@@ -15945,7 +17109,7 @@ index 95a9e6a4..4e41f862 100644
  	/** Every written property, by key, with its case type and name. */
  	private readonly written = new Map<
  		string,
-@@ -814,10 +1423,14 @@ class Inference {
+@@ -814,10 +1451,14 @@ class Inference {
  	 * a Hidden Value's facts only through a reference to its uuid (a slot's
  	 * expectation never carries its own field's type), so these are the only
  	 * Hidden Value facts it reads. */
@@ -15961,7 +17125,7 @@ index 95a9e6a4..4e41f862 100644
  	/** The analyses of the latest pass, each with the facts it read, so a
  	 * pass analyses again only a Hidden Value whose facts moved. */
  	private readonly passAnalyses = new Map<
-@@ -843,10 +1456,7 @@ class Inference {
+@@ -843,10 +1484,7 @@ class Inference {
  				]
  			: declared;
  		const fieldWriters: FieldWriter[] = [];
@@ -15973,7 +17137,7 @@ index 95a9e6a4..4e41f862 100644
  		const operationWrites: OperationWrite[] = [];
  		// Process ordinary content first so a replacement writer cannot change the
  		// question's bind on the one XForm all of its entries share.
-@@ -891,12 +1501,17 @@ class Inference {
+@@ -891,12 +1529,17 @@ class Inference {
  					operation,
  					startingType,
  				);
@@ -15991,7 +17155,7 @@ index 95a9e6a4..4e41f862 100644
  				}[] = [];
  				if ("name" in operation && isExpression(operation.name))
  					writes.push({
-@@ -907,6 +1522,10 @@ class Inference {
+@@ -907,6 +1550,10 @@ class Inference {
  					});
  				for (const write of operation.writes ?? []) {
  					if (write.property.length === 0 || write.fromLinkedRecord) continue;
@@ -16002,7 +17166,7 @@ index 95a9e6a4..4e41f862 100644
  					// A write through `via` lands on the case above, as a `prop`
  					// read's ancestor arm resolves it; an unresolved one has no
  					// destination to type.
-@@ -928,11 +1547,13 @@ class Inference {
+@@ -928,11 +1575,13 @@ class Inference {
  						write.via === undefined
  							? (directTypes ?? [])
  							: [destination.caseType];
@@ -16018,7 +17182,7 @@ index 95a9e6a4..4e41f862 100644
  						)
  							continue;
  						writes.push({
-@@ -941,14 +1562,20 @@ class Inference {
+@@ -941,14 +1590,20 @@ class Inference {
  							caseType,
  							name: write.via !== undefined && write.property === "case_name",
  							...(write.untypedAnswer && { untypedAnswer: true }),
@@ -16039,7 +17203,7 @@ index 95a9e6a4..4e41f862 100644
  					};
  					const day = caseWriteCalendarDayRead(doc, write.value);
  					const field = writerOfValue(doc, day ?? write.value);
-@@ -982,13 +1609,14 @@ class Inference {
+@@ -982,13 +1637,14 @@ class Inference {
  						continue;
  					}
  					if (write.name) continue;
@@ -16055,7 +17219,7 @@ index 95a9e6a4..4e41f862 100644
  					});
  					this.written.set(key, target);
  				}
-@@ -1011,6 +1639,7 @@ class Inference {
+@@ -1011,6 +1667,7 @@ class Inference {
  		// answer class, so its field reads that property too.
  		for (const form of Object.values(doc.forms)) {
  			for (const assignment of form.openingAssignments ?? []) {
@@ -16063,7 +17227,7 @@ index 95a9e6a4..4e41f862 100644
  				const field = doc.fields[assignment.field];
  				const caseType = openingAssignmentPropertyType(
  					doc,
-@@ -1029,19 +1658,29 @@ class Inference {
+@@ -1029,19 +1686,29 @@ class Inference {
  		this.hiddenSites = hiddenSites;
  		const hiddenUuids = new Set(hiddenSites.map((site) => site.field.uuid));
  		this.siteReads = new Map(
@@ -16101,7 +17265,55 @@ index 95a9e6a4..4e41f862 100644
  			),
  		);
  		this.operationWrites = operationWrites;
-@@ -1121,9 +1760,10 @@ class Inference {
+@@ -1113,6 +1780,47 @@ class Inference {
+ 		return state;
+ 	}
+ 
++	/** No property or other Hidden Value can change a catalog-independent
++	 * root. A bare calculation with an automatic or date-and-time bind
++	 * copies its source's data type in the typing pass (which reads no
++	 * held classes), and its native class in the held pass. Resolve a whole
++	 * chain together. A cycle, a writer or a conversion still has to settle. */
++	private fixedSourceCopies(analyses: ReadonlyMap<Uuid, HiddenAnalysis>) {
++		const ready = new Set<Uuid>();
++		const readers = new Map<Uuid, Uuid[]>();
++		for (const site of this.hiddenSites) {
++			const { field, expression } = site;
++			if (site.write || !expression) continue;
++			if (
++				!mayReadCatalog(expression) &&
++				this.siteReads.get(field.uuid)?.length === 0
++			) {
++				ready.add(field.uuid);
++				continue;
++			}
++			if (
++				site.source !== "calculate" ||
++				(field.answerType !== undefined && field.answerType !== "datetime") ||
++				expression.kind !== "term" ||
++				expression.term.kind !== "field" ||
++				expression.term.filters !== undefined
++			)
++				continue;
++			const output = analyses.get(field.uuid)?.outputs[0];
++			if (!output?.copy || !output.node) continue;
++			const targets = readers.get(output.copy) ?? [];
++			targets.push(field.uuid);
++			readers.set(output.copy, targets);
++		}
++		const copies = new Map<Uuid, Uuid>();
++		for (const source of ready)
++			for (const target of readers.get(source) ?? []) {
++				copies.set(target, source);
++				ready.add(target);
++			}
++		return copies;
++	}
++
+ 	/** One recomputation of H, then P, then O. */
+ 	private pass(state: TypingState): TypingState {
+ 		// An analysis reads the catalog (where its value can read case data)
+@@ -1121,9 +1829,10 @@ class Inference {
  		const catalogKey = propertyTypesKey(state.properties);
  		let facts: ExpressionFacts | undefined;
  		const analyses = new Map<Uuid, HiddenAnalysis>();
@@ -16113,7 +17325,7 @@ index 95a9e6a4..4e41f862 100644
  			const previous = this.passAnalyses.get(uuid);
  			if (
  				previous?.key === key &&
-@@ -1142,14 +1782,9 @@ class Inference {
+@@ -1142,14 +1851,12 @@ class Inference {
  			this.passAnalyses.set(uuid, { key, catalogKey, analysis });
  			analyses.set(uuid, analysis);
  		}
@@ -16123,15 +17335,23 @@ index 95a9e6a4..4e41f862 100644
 -			if (site.write !== undefined && analysis !== undefined)
 -				hiddenOpinions.set(site.field.uuid, analysis);
 -		}
-+		const submitted = submittedOutputs(analyses);
++		const submitted =
++			this.hiddenWrites.size || this.operationsReadHidden
++				? submittedOutputs(analyses)
++				: new Map<Uuid, readonly SubmittedOutput[]>();
  		const properties = this.resolveProperties(
 -			hiddenOpinions,
 +			submitted,
  			state.operations,
  			state.properties,
  		);
-@@ -1161,7 +1796,7 @@ class Inference {
+@@ -1159,9 +1866,12 @@ class Inference {
+ 				site.field.uuid,
+ 				this.hiddenDataType(site, analyses.get(site.field.uuid), properties),
  			);
++		this.stableCopies ??= this.fixedSourceCopies(analyses);
++		for (const [target, source] of this.stableCopies)
++			hidden.set(target, hidden.get(source));
  		const nextCatalog = this.concreteCatalogOf(properties);
  		const operations = this.operationWrites.map((write) =>
 -			this.operationOpinion(write, nextCatalog, hidden),
@@ -16139,7 +17359,7 @@ index 95a9e6a4..4e41f862 100644
  		);
  		return { hidden, properties, operations };
  	}
-@@ -1193,22 +1828,25 @@ class Inference {
+@@ -1193,22 +1903,25 @@ class Inference {
  		// pass did, so an analysis the last typing pass made over these types
  		// is already this pass's.
  		const catalogKey = propertyTypesKey(state.properties);
@@ -16168,7 +17388,7 @@ index 95a9e6a4..4e41f862 100644
  				if (read.get(uuid) === key && analyses.has(uuid)) continue;
  				facts ??= this.facts(concrete, state.hidden, held, clockLost);
  				analyses.set(uuid, this.analyse(site, facts));
-@@ -1217,11 +1855,12 @@ class Inference {
+@@ -1217,11 +1930,17 @@ class Inference {
  			const nextHeld = new Map<Uuid, ScalarHeld>();
  			const nextLost = new Set(clockLost);
  			for (const site of this.hiddenSites) {
@@ -16183,10 +17403,15 @@ index 95a9e6a4..4e41f862 100644
 +				const preloaded = this.openingAssignments.has(uuid);
 +				nextHeld.set(uuid, heldOf(site, analysis, dateTimeBind, preloaded));
 +				if (clockIsLost(site, analysis, dateTimeBind)) nextLost.add(uuid);
++			}
++			for (const [target, source] of this.stableCopies ?? []) {
++				const value = nextHeld.get(source);
++				if (value !== undefined) nextHeld.set(target, value);
++				if (nextLost.has(source)) nextLost.add(target);
  			}
  			const settled =
  				nextLost.size === clockLost.size &&
-@@ -1235,31 +1874,34 @@ class Inference {
+@@ -1235,31 +1954,34 @@ class Inference {
  		for (const [uuid, type] of state.hidden)
  			if (type !== undefined) hiddenTypes.set(uuid, type);
  		const hiddenOpinions = new Map<Uuid, HiddenOpinion>();
@@ -16237,7 +17462,7 @@ index 95a9e6a4..4e41f862 100644
  			});
  		}
  		return {
-@@ -1276,30 +1918,37 @@ class Inference {
+@@ -1276,30 +1998,37 @@ class Inference {
  			writerOpinions: this.writerOpinions(state, hiddenOpinions),
  			propertyTypes: this.propertyTypes(state.properties),
  			hiddenOpinions,
@@ -16287,7 +17512,7 @@ index 95a9e6a4..4e41f862 100644
  	}
  
  	private hiddenSite(
-@@ -1348,6 +1997,60 @@ class Inference {
+@@ -1348,6 +2077,89 @@ class Inference {
  		};
  	}
  
@@ -16296,7 +17521,7 @@ index 95a9e6a4..4e41f862 100644
 +	 * node's own case destination gave it. Relevance can suppress a
 +	 * blank answer, but cannot supply a value. The restrictions on an
 +	 * implicit day write (directHiddenDayWriter) do not apply to reads. */
-+	private readonly blankClocks = new Map<Uuid, boolean>();
++	private blankClocks?: ReadonlySet<Uuid>;
 +	private hasOpeningAnswer(field: HiddenField): boolean {
 +		return (
 +			field.default_value !== undefined ||
@@ -16321,34 +17546,63 @@ index 95a9e6a4..4e41f862 100644
 +	private blankClockOutput(output: Expression): boolean {
 +		if (fixedChoiceText(output) === "") return true;
 +		const field = writerOfValue(this.doc, output);
-+		if (
-+			field?.kind !== "hidden" ||
-+			field.answerType !== "datetime" ||
-+			this.hasOpeningAnswer(field) ||
-+			!isExpression(field.calculate)
-+		)
++		if (field?.kind !== "hidden" || field.answerType !== "datetime")
 +			return false;
-+		const known = this.blankClocks.get(field.uuid);
-+		if (known !== undefined) return known;
-+		// A cycle supplies no evidence.
-+		this.blankClocks.set(field.uuid, false);
-+		let blank = true;
-+		visitAssignmentOutputs(
-+			field.calculate,
-+			[],
-+			(value) => {
-+				if (!this.blankClockOutput(value)) blank = false;
-+			},
-+			"clock",
-+		);
-+		this.blankClocks.set(field.uuid, blank);
++		this.blankClocks ??= this.findBlankClocks();
++		return this.blankClocks.has(field.uuid);
++	}
++
++	/** Propagate a proven blank through clock copies. Every possible output
++	 * must be blank, so a cycle without evidence never joins the worklist.
++	 * Only the expression tree itself uses the call stack. */
++	private findBlankClocks(): ReadonlySet<Uuid> {
++		const blank = new Set<Uuid>();
++		const missing = new Map<Uuid, number>();
++		const readers = new Map<Uuid, Uuid[]>();
++		for (const { field } of this.hiddenSites) {
++			if (
++				field.answerType !== "datetime" ||
++				this.hasOpeningAnswer(field) ||
++				!isExpression(field.calculate)
++			)
++				continue;
++			const inputs = new Set<Uuid>();
++			let possible = true;
++			visitAssignmentOutputs(
++				field.calculate,
++				[],
++				(value) => {
++					if (fixedChoiceText(value) === "") return;
++					const source = writerOfValue(this.doc, value);
++					if (source?.kind === "hidden" && source.answerType === "datetime")
++						inputs.add(source.uuid);
++					else possible = false;
++				},
++				"clock",
++			);
++			if (!possible) continue;
++			if (!inputs.size) blank.add(field.uuid);
++			else missing.set(field.uuid, inputs.size);
++			for (const source of inputs) {
++				const targets = readers.get(source) ?? [];
++				targets.push(field.uuid);
++				readers.set(source, targets);
++			}
++		}
++		for (const source of blank) {
++			for (const target of readers.get(source) ?? []) {
++				const count = missing.get(target);
++				if (count === 1) blank.add(target);
++				else if (count !== undefined) missing.set(target, count - 1);
++			}
++		}
 +		return blank;
 +	}
 +
  	private analyse(
  		site: HiddenWriterSite,
  		facts: ExpressionFacts,
-@@ -1375,46 +2078,152 @@ class Inference {
+@@ -1375,46 +2187,152 @@ class Inference {
  			site.field.answerType === undefined ||
  			site.field.answerType === "untyped";
  		const destinationType =
@@ -16521,7 +17775,7 @@ index 95a9e6a4..4e41f862 100644
  		};
  	}
  
-@@ -1459,12 +2268,15 @@ class Inference {
+@@ -1459,12 +2377,15 @@ class Inference {
  		write: OperationWrite,
  		caseTypes: readonly CaseType[],
  		hidden: ReadonlyMap<Uuid, CasePropertyDataType | undefined>,
@@ -16542,7 +17796,7 @@ index 95a9e6a4..4e41f862 100644
  		const context = recordQueryContext({
  			caseTypes,
  			currentCaseType: write.currentCaseType,
-@@ -1480,34 +2292,138 @@ class Inference {
+@@ -1480,34 +2401,138 @@ class Inference {
  			formFieldHeld: this.operationHeld,
  			operationIds: write.operationIds,
  		});
@@ -16705,7 +17959,7 @@ index 95a9e6a4..4e41f862 100644
  	}
  
  	private readonly formFieldTypeCache = new WeakMap<
-@@ -1544,7 +2460,7 @@ class Inference {
+@@ -1544,7 +2569,7 @@ class Inference {
  	 * `previous` is the last pass's `P`, which says what a Hidden Value that
  	 * opens on a property binds as (the type of the property it writes). */
  	private resolveProperties(
@@ -16714,7 +17968,7 @@ index 95a9e6a4..4e41f862 100644
  		operations: readonly (CasePropertyDataType | undefined)[],
  		previous: ReadonlyMap<string, PropertyAgreement>,
  	): ReadonlyMap<string, PropertyAgreement> {
-@@ -1585,23 +2501,24 @@ class Inference {
+@@ -1585,23 +2610,24 @@ class Inference {
  				/** Each writer's agreed type, or every type its results name where
  				 * they agree on none. */
  				types: Set<CasePropertyDataType>;
@@ -16745,7 +17999,7 @@ index 95a9e6a4..4e41f862 100644
  			entry.fields.push(site.field.uuid);
  		}
  		const result = new Map<string, PropertyAgreement>();
-@@ -1637,7 +2554,8 @@ class Inference {
+@@ -1637,7 +2663,8 @@ class Inference {
  				});
  				return;
  			}
@@ -16755,7 +18009,7 @@ index 95a9e6a4..4e41f862 100644
  				result.set(key, {
  					type: STANDARD_CASE_LIST_PROPERTY_DATA_TYPES[property],
  					origin: { kind: "standard" },
-@@ -1668,12 +2586,10 @@ class Inference {
+@@ -1668,12 +2695,10 @@ class Inference {
  				// them, on the one type every one of them is stored as, or as
  				// text; otherwise each such Hidden Value is its own finding.
  				const misfit =
@@ -16772,7 +18026,7 @@ index 95a9e6a4..4e41f862 100644
  					) ?? false;
  				if (misfit && hiddenEntry !== undefined) {
  					const every = [...opinions.keys(), ...hiddenEntry.types];
-@@ -1698,7 +2614,7 @@ class Inference {
+@@ -1698,7 +2723,7 @@ class Inference {
  				return;
  			}
  			const agreed =
@@ -16781,7 +18035,7 @@ index 95a9e6a4..4e41f862 100644
  					? undefined
  					: agreedStorageType(hiddenEntry.types);
  			if (agreed !== undefined && hiddenEntry !== undefined) {
-@@ -1755,9 +2671,7 @@ class Inference {
+@@ -1755,9 +2780,7 @@ class Inference {
  		caseType: string,
  		property: string,
  	): CaseProperty | undefined {
@@ -16792,7 +18046,7 @@ index 95a9e6a4..4e41f862 100644
  	}
  
  	private catalogMemo:
-@@ -1783,6 +2697,12 @@ class Inference {
+@@ -1783,6 +2806,12 @@ class Inference {
  		properties: ReadonlyMap<string, PropertyAgreement>,
  	): readonly CaseType[] {
  		const result: CaseType[] = [];
@@ -16805,7 +18059,7 @@ index 95a9e6a4..4e41f862 100644
  		for (const caseType of this.declaredTypes) {
  			const declaredNames = new Set(
  				caseType.properties.map((property) => property.name),
-@@ -1807,12 +2727,8 @@ class Inference {
+@@ -1807,12 +2836,8 @@ class Inference {
  					data_type: STANDARD_CASE_LIST_PROPERTY_DATA_TYPES[name],
  				});
  			}
@@ -16820,7 +18074,7 @@ index 95a9e6a4..4e41f862 100644
  					continue;
  				declaredNames.add(property);
  				const derived = properties.get(
-@@ -1852,7 +2768,14 @@ class Inference {
+@@ -1852,7 +2877,14 @@ class Inference {
  				types = new Set();
  				byProperty.set(property, types);
  			}
@@ -16836,7 +18090,7 @@ index 95a9e6a4..4e41f862 100644
  		};
  		for (const writer of this.fieldWriters) {
  			if (
-@@ -1874,7 +2797,8 @@ class Inference {
+@@ -1874,7 +2906,8 @@ class Inference {
  					writer.property,
  					kindType !== undefined &&
  						destination !== undefined &&
@@ -16846,7 +18100,7 @@ index 95a9e6a4..4e41f862 100644
  						? destination
  						: kindType,
  				);
-@@ -1889,9 +2813,11 @@ class Inference {
+@@ -1889,9 +2922,11 @@ class Inference {
  			// of their types, so the disagreement is the property's.
  			const hiddenWriter = hiddenOpinions.get(writer.field.uuid);
  			const opinion = hiddenWriter?.opinion;
@@ -16861,7 +18115,7 @@ index 95a9e6a4..4e41f862 100644
  			if (destination === undefined) {
  				if (hiddenWriter?.outputsDisagree === true)
  					for (const output of hiddenWriter.outputs)
-@@ -1900,6 +2826,7 @@ class Inference {
+@@ -1900,6 +2935,7 @@ class Inference {
  			} else if (
  				opinion !== undefined &&
  				(isWriteAssignable(opinion, destination, false) ||
@@ -16869,7 +18123,7 @@ index 95a9e6a4..4e41f862 100644
  					(opinion === "datetime" &&
  						destination === "date" &&
  						hiddenWriter !== undefined &&
-@@ -1911,6 +2838,7 @@ class Inference {
+@@ -1911,6 +2947,7 @@ class Inference {
  				hiddenWriter.outputs.every(
  					(output) =>
  						output.type === undefined ||
@@ -16877,7 +18131,7 @@ index 95a9e6a4..4e41f862 100644
  						isWriteAssignable(output.type, destination, output.isoDateText),
  				)
  			)
-@@ -1918,7 +2846,14 @@ class Inference {
+@@ -1918,7 +2955,14 @@ class Inference {
  			else add(writer.caseType, writer.property, undefined);
  		}
  		this.operationWrites.forEach((write, index) => {
@@ -16893,7 +18147,7 @@ index 95a9e6a4..4e41f862 100644
  		});
  		return result;
  	}
-@@ -1965,10 +2900,14 @@ function heldOf(
+@@ -1965,10 +3009,14 @@ function heldOf(
  	site: HiddenWriterSite,
  	analysis: HiddenAnalysis | undefined,
  	dateTimeBind: boolean,
@@ -16911,7 +18165,7 @@ index 95a9e6a4..4e41f862 100644
  	if (site.field.answerType === "boolean") return "boolean";
  	if (site.source === "default_value") {
  		switch (site.field.answerType) {
-@@ -1983,16 +2922,25 @@ function heldOf(
+@@ -1983,16 +3031,25 @@ function heldOf(
  				return dateTimeBind ? "date" : "string";
  		}
  	}
@@ -16942,7 +18196,7 @@ index 95a9e6a4..4e41f862 100644
  }
  
  function clockIsLost(
-@@ -2078,7 +3026,7 @@ function mayReadCatalog(expression: Expression | undefined): boolean {
+@@ -2078,7 +3135,7 @@ function mayReadCatalog(expression: Expression | undefined): boolean {
   * question with no filter and no role, in any spelling, or the
   * `capture-link` of a capture. */
  function writerOfValue(
@@ -16951,6 +18205,65 @@ index 95a9e6a4..4e41f862 100644
  	value: Expression,
  ): Field | undefined {
  	if (value.kind !== "term") return undefined;
+diff --git a/lib/domain/expression/openingTriggers.ts b/lib/domain/expression/openingTriggers.ts
+new file mode 100644
+index 00000000..cf5627ef
+--- /dev/null
++++ b/lib/domain/expression/openingTriggers.ts
+@@ -0,0 +1,53 @@
++import type { Uuid } from "../uuid";
++
++/** When does a calculation next replace its own starting answer?
++ * Visit defaults in field order. A previously found trigger remains the
++ * nearest one until we pass it, even through a chain of Hidden Values.
++ * Only calculations triggered on both sides of a start need a search. */
++export function nextOpeningTriggers(
++	defaults: ReadonlyMap<Uuid, number>,
++	first: ReadonlyMap<Uuid, number>,
++	last: ReadonlyMap<Uuid, number>,
++	reads: ReadonlyMap<Uuid, ReadonlySet<Uuid>>,
++): ReadonlyMap<Uuid, number> {
++	const results = new Map<Uuid, number>();
++	const nearest = new Map<Uuid, number>();
++	for (const [target, start] of defaults) {
++		if ((last.get(target) ?? -1) <= start) continue;
++		const known = nearest.get(target) ?? first.get(target);
++		if (known !== undefined && known > start) {
++			results.set(target, known);
++			continue;
++		}
++		const via = new Map<Uuid, Uuid | undefined>([[target, undefined]]);
++		let until = Infinity;
++		let witness: Uuid | undefined;
++		for (const current of via.keys()) {
++			for (const source of reads.get(current) ?? []) {
++				// The source's own default also triggers this reader,
++				// independently of triggers reaching its calculation.
++				const at = defaults.get(source);
++				if (at !== undefined && at > start && at < until) {
++					until = at;
++					witness = current;
++				}
++				if ((last.get(source) ?? -1) <= start) continue;
++				const next = nearest.get(source) ?? first.get(source);
++				if (next !== undefined && next > start) {
++					if (next < until) {
++						until = next;
++						witness = current;
++					}
++				} else if (!via.has(source)) via.set(source, current);
++			}
++			if (until === start + 1) break;
++		}
++		if (witness === undefined) continue;
++		results.set(target, until);
++		// Every calculation on this path reaches the same minimum.
++		// A different branch explored in the search may fire later.
++		for (let field: Uuid | undefined = witness; field !== undefined; field = via.get(field))
++			nearest.set(field, until);
++	}
++	return results;
++}
 diff --git a/lib/domain/expression/profiles.ts b/lib/domain/expression/profiles.ts
 index 2f2542e0..c379a90c 100644
 --- a/lib/domain/expression/profiles.ts
@@ -16974,10 +18287,55 @@ index 2f2542e0..c379a90c 100644
  			 * under a type that declares the property a number beside one
  			 * that holds it as text (`caseTypeFormula.ts::
 diff --git a/lib/domain/expression/ruleSets.ts b/lib/domain/expression/ruleSets.ts
-index b513a6ff..8e019a64 100644
+index b513a6ff..81f69083 100644
 --- a/lib/domain/expression/ruleSets.ts
 +++ b/lib/domain/expression/ruleSets.ts
-@@ -221,6 +221,7 @@ export function accumulateBranchType(
+@@ -3,8 +3,9 @@ import {
+ 	casePropertyDataTypes,
+ 	TEXT_JOINED_DATA_TYPES,
+ } from "../casePropertyTypes";
++import type { HiddenField } from "../fields";
+ import { unhandledKindMessage } from "./errors";
+-import type { CheckError, ScalarType } from "./typeChecker";
++import type { CheckError, ScalarHeld, ScalarType } from "./typeChecker";
+ import {
+ 	type CheckPath,
+ 	type ComparisonKind,
+@@ -196,6 +197,33 @@ export function isAnswerWriteAssignable(
+ 	);
+ }
+ 
++/** Recalculate.wrapData applies these conversions to each calculated
++ * result, including a result copied from another Hidden Value. */
++export function calculatedAssignmentType(
++	bind: HiddenField["answerType"],
++	value: CasePropertyDataType | undefined,
++	held: ScalarHeld | undefined,
++	forStorage: boolean,
++): CasePropertyDataType | undefined {
++	if (bind === undefined) return value;
++	if (held === "number" && bind === "int") return "int";
++	// A property’s whole number fits int4. A 64-bit answer is a number
++	// in expressions, and its submitted digits fit a text property.
++	if (held === "number" && bind === "long")
++		return forStorage ? "text" : "decimal";
++	if (held === "date") {
++		if (bind === "time" || bind === "datetime") return bind;
++		if (bind === "single_select" || bind === "multi_select") return bind;
++		return "date";
++	}
++	if (
++		held === "string" &&
++		(bind === "single_select" || bind === "multi_select")
++	)
++		return bind;
++	return value;
++}
++
+ export function isNumeric(t: ResolvedType): boolean {
+ 	return t === "int" || t === "decimal";
+ }
+@@ -221,6 +249,7 @@ export function accumulateBranchType(
  	errors.push({
  		path: errorPath,
  		code: "branch-values",
@@ -17019,10 +18377,17 @@ index 71aba468..12351290 100644
  	}
  	return indexes;
 diff --git a/lib/domain/expression/typeChecker.ts b/lib/domain/expression/typeChecker.ts
-index db1c5798..ab6d9995 100644
+index db1c5798..aea6a021 100644
 --- a/lib/domain/expression/typeChecker.ts
 +++ b/lib/domain/expression/typeChecker.ts
-@@ -18,7 +18,13 @@ import {
+@@ -12,13 +12,19 @@ import {
+ /** One semantic walk over the stored expression tree. Slot admission, scalar
+  * rules and native held classes share the same lexical contexts and cache. */
+ 
+-import { partAnswerBy } from "../answers";
++import { partAnswer, partAnswerBy } from "../answers";
+ import {
+ 	CASTING_PROPERTY_TYPES,
  	type CasePropertyDataType,
  	NUMERIC_DATA_TYPES,
  } from "../casePropertyTypes";
@@ -17123,10 +18488,39 @@ index db1c5798..ab6d9995 100644
  }
  
  export function hasCaseCopyOutput(
-@@ -1121,6 +1149,28 @@ export function wholeExpressionPosition(
+@@ -1121,6 +1149,54 @@ export function wholeExpressionPosition(
  			: "value";
  }
  
++type OutputPaths = Map<CheckPath[number], OutputPaths>;
++
++/** Only the expression determines its result paths. Index every prefix
++ * once across inference passes. An `if` disagreement sits at ["if"], above
++ * its results, while a disagreement in an operand sits below a result.
++ * Results are leaves, so even a wide coalesce needs only one end node. */
++const assignmentOutputPaths = partAnswer(
++	"case assignment output paths",
++	(expression: Expression) => {
++		const root: OutputPaths = new Map();
++		const end: OutputPaths = new Map();
++		let found = false;
++		visitAssignmentOutputs(expression, [], (_, path) => {
++			found = true;
++			let node = root;
++			for (const [index, step] of path.entries()) {
++				let next: OutputPaths | undefined = node.get(step);
++				if (next === undefined) {
++					next = index + 1 === path.length ? end : new Map();
++					node.set(step, next);
++				}
++				node = next;
++			}
++		});
++		return { root: found ? root : undefined };
++	},
++	{ heldWhileDeriving: true },
++);
++
 +/** The answers a case change can return must each fit the destination
 + * (assignmentErrors). They need not be comparable with one another. Keep
 + * every other error, including a disagreement in a test or operand and a
@@ -17135,24 +18529,21 @@ index db1c5798..ab6d9995 100644
 +	expression: Expression,
 +	errors: readonly CheckError[],
 +): readonly CheckError[] {
-+	if (!errors.some(({ code }) => code === "branch-values")) return errors;
-+	const outputs: CheckPath[] = [];
-+	visitAssignmentOutputs(expression, [], (_, path) => outputs.push(path));
-+	return errors.filter(
-+		(error) =>
-+			error.reason !== "branch-comparison" ||
-+			!outputs.some(
-+				(path) =>
-+					error.path.length <= path.length &&
-+					error.path.every((step, index) => path[index] === step),
-+			),
-+	);
++	if (!errors.some(({ reason }) => reason === "branch-comparison"))
++		return errors;
++	const { root } = assignmentOutputPaths(expression);
++	return errors.filter((error) => {
++		if (error.reason !== "branch-comparison") return true;
++		let node = root;
++		for (const step of error.path) node = node?.get(step);
++		return node === undefined;
++	});
 +}
 +
  export function checkExpression(
  	expression: Expression,
  	ctx: ExpressionContext,
-@@ -1144,20 +1194,10 @@ export function checkExpression(
+@@ -1144,20 +1220,10 @@ export function checkExpression(
  		true,
  		numericDestination || undefined,
  	);
@@ -17175,7 +18566,7 @@ index db1c5798..ab6d9995 100644
  	const needsCompanion =
  		ctx.profile.caseListLookupCounts &&
  		ctx.platforms.includes("web-apps") &&
-@@ -1166,15 +1206,9 @@ export function checkExpression(
+@@ -1166,15 +1232,9 @@ export function checkExpression(
  		? expressionPlatformRefusal("case-list-lookup-count", ctx.platforms)
  		: undefined;
  	const errors = [
@@ -17194,7 +18585,7 @@ index db1c5798..ab6d9995 100644
  		...(companionRefusal === undefined ? [] : [companionRefusal]),
  		...searchRuntimeFindings(expression, ctx),
  		...csqlFindings(expression, ctx),
-@@ -2522,7 +2556,7 @@ function termAdmission(
+@@ -2522,7 +2582,7 @@ function termAdmission(
  					(term.spelling === "current" &&
  						!(
  							profile.scope === "submission" &&
@@ -17203,7 +18594,7 @@ index db1c5798..ab6d9995 100644
  						)))))
  	)
  		return refusal(
-@@ -2639,7 +2673,7 @@ function termAdmission(
+@@ -2639,7 +2699,7 @@ function termAdmission(
  			);
  		if (
  			datum.kind === "new-child-case" &&
@@ -17212,7 +18603,7 @@ index db1c5798..ab6d9995 100644
  		)
  			return refusal(
  				"unknown-case-type",
-@@ -5385,7 +5419,7 @@ function inferTerm(
+@@ -5385,7 +5445,7 @@ function inferTerm(
  		}
  		case "case-type":
  			return readsRestoredTypeName(ctx) ||
@@ -17221,7 +18612,7 @@ index db1c5798..ab6d9995 100644
  				? scalar("text")
  				: fail("unknown-case-type", `Unknown case type '${term.caseType}'.`);
  		case "search-result-field": {
-@@ -5403,9 +5437,7 @@ function inferTerm(
+@@ -5403,9 +5463,7 @@ function inferTerm(
  					"case",
  				);
  			const declared = row.caseType
@@ -17232,7 +18623,7 @@ index db1c5798..ab6d9995 100644
  				: undefined;
  			return nodes(declared?.data_type ?? "text", "string");
  		}
-@@ -5801,14 +5833,10 @@ function propertyType(
+@@ -5801,14 +5859,10 @@ function propertyType(
  			"operation-context-value",
  			`A worker platform for this app cannot read the case property "${property}".`,
  		);
@@ -17249,7 +18640,7 @@ index db1c5798..ab6d9995 100644
  	if (declared === undefined && isSearchOnlyCaseProperty(property))
  		return searchOnlyProperty(property, ctx, fail, root);
  	if (isDeviceOnlyCaseProperty(property) && readByServerSearch(ctx, root))
-@@ -5974,11 +6002,58 @@ function checkChoiceDefault(
+@@ -5974,11 +6028,58 @@ function checkChoiceDefault(
  				});
  			} else canSucceed = true;
  		},
@@ -17309,7 +18700,7 @@ index db1c5798..ab6d9995 100644
  function assignmentErrors(
  	expression: Expression,
  	ctx: ExpressionContext,
-@@ -5987,14 +6062,6 @@ function assignmentErrors(
+@@ -5987,14 +6088,6 @@ function assignmentErrors(
  	identifierText: boolean,
  	textBesideNumber: boolean,
  ): void {
@@ -17324,7 +18715,7 @@ index db1c5798..ab6d9995 100644
  	assignmentRepresentationErrors(expression, [], "storage", ctx, errors);
  	visitAssignmentOutputs(expression, [], (output, path) => {
  		const node = infer(output, ctx, undefined, path.length === 0).type;
-@@ -6006,18 +6073,35 @@ function assignmentErrors(
+@@ -6006,18 +6099,35 @@ function assignmentErrors(
  				message:
  					"This value has kept only the day of a date and time, so saving it here would record midnight instead of the moment. You can read the date and time from the question or value that first recorded it, or save it to a date property.",
  			});
@@ -17371,7 +18762,7 @@ index db1c5798..ab6d9995 100644
  		}
  	});
  }
-@@ -6042,8 +6126,9 @@ function assignmentOutputFits(
+@@ -6042,8 +6152,9 @@ function assignmentOutputFits(
  	destination: CasePropertyDataType,
  	ctx: ExpressionContext,
  	identifierText: boolean,
@@ -17382,7 +18773,7 @@ index db1c5798..ab6d9995 100644
  	// A question's answer saved as it is (`ruleSets.ts::isAnswerWriteAssignable`):
  	// a date-and-time question saved to a day.
  	const answerKind =
-@@ -6053,6 +6138,15 @@ function assignmentOutputFits(
+@@ -6053,6 +6164,15 @@ function assignmentOutputFits(
  		output.term.role === undefined
  			? ctx.form?.fields.get(output.term.uuid)?.kind
  			: undefined;
@@ -17398,7 +18789,7 @@ index db1c5798..ab6d9995 100644
  	const answerType =
  		answerKind === undefined || answerKind === "hidden"
  			? undefined
-@@ -6061,7 +6155,7 @@ function assignmentOutputFits(
+@@ -6061,7 +6181,7 @@ function assignmentOutputFits(
  		(ctx.slot.slot === "case_operation_write_value" &&
  			(destination === "int" || destination === "decimal") &&
  			copiedNumericOutput(output, ctx, destination)) ||
@@ -17407,7 +18798,7 @@ index db1c5798..ab6d9995 100644
  		(answerType === type && isAnswerWriteAssignable(type, destination))
  	);
  }
-@@ -6087,16 +6181,18 @@ export function assignmentHeldAsTextBesideNumber(
+@@ -6087,16 +6207,18 @@ export function assignmentHeldAsTextBesideNumber(
  	const destinations = [...new Set(expectation.destinations)];
  	visitAssignmentOutputs(expression, [], (output, path) => {
  		if (held) return;
@@ -17430,7 +18821,7 @@ index db1c5798..ab6d9995 100644
  					destination,
  					ctx,
  					expectation.identifierText === true,
-@@ -6309,7 +6405,7 @@ function readsRestoredTypeName(ctx: TypingContext): boolean {
+@@ -6309,7 +6431,7 @@ function readsRestoredTypeName(ctx: TypingContext): boolean {
  		"root" in row &&
  		row.root === "casedb" &&
  		(row.caseType === undefined ||
@@ -17439,7 +18830,7 @@ index db1c5798..ab6d9995 100644
  	);
  }
  
-@@ -6341,7 +6437,7 @@ function caseTypeLiteralError(
+@@ -6341,7 +6463,7 @@ function caseTypeLiteralError(
  		typeof literal.value !== "string" ||
  		literal.data_type !== undefined ||
  		readsRestoredTypeName(ctx) ||
@@ -17448,7 +18839,7 @@ index db1c5798..ab6d9995 100644
  	)
  		return;
  	errors.push({
-@@ -8178,6 +8274,17 @@ function assignmentRepresentationErrors(
+@@ -8178,6 +8300,17 @@ function assignmentRepresentationErrors(
  
  	switch (expression.kind) {
  		case "term": {
@@ -17466,7 +18857,7 @@ index db1c5798..ab6d9995 100644
  			if (
  				expression.term.kind === "literal" &&
  				expression.term.value === "" &&
-@@ -8252,32 +8359,24 @@ function assignmentRepresentationErrors(
+@@ -8252,32 +8385,24 @@ function assignmentRepresentationErrors(
  			descend(expression.left, ["left"], "scalar-coercion");
  			descend(expression.right, ["right"], "scalar-coercion");
  			return;
@@ -17514,7 +18905,7 @@ index db1c5798..ab6d9995 100644
  			return;
  		}
  		default: {
-@@ -8299,22 +8398,31 @@ function branchArgumentIndices(expression: Expression): readonly number[] {
+@@ -8299,22 +8424,31 @@ function branchArgumentIndices(expression: Expression): readonly number[] {
  }
  
  /** Every value an expression can end with: each `if`, `switch` and
@@ -17554,7 +18945,7 @@ index db1c5798..ab6d9995 100644
  		case "switch":
  			for (let index = 0; index < expression.cases.length; index += 1) {
  				descend(expression.cases[index].then, [
-@@ -8330,18 +8438,24 @@ export function visitAssignmentOutputs(
+@@ -8330,18 +8464,24 @@ export function visitAssignmentOutputs(
  			for (let index = 0; index < expression.values.length; index += 1) {
  				const value = expression.values[index];
  				if (
@@ -17585,7 +18976,7 @@ index db1c5798..ab6d9995 100644
  				)
  					break;
  			}
-@@ -8354,14 +8468,12 @@ export function visitAssignmentOutputs(
+@@ -8354,14 +8494,12 @@ export function visitAssignmentOutputs(
  			}
  			for (const index of branches) {
  				const guard =
@@ -17604,7 +18995,7 @@ index db1c5798..ab6d9995 100644
  			}
  			return;
  		}
-@@ -8369,105 +8481,3 @@ export function visitAssignmentOutputs(
+@@ -8369,105 +8507,3 @@ export function visitAssignmentOutputs(
  			visit(expression, path);
  	}
  }

@@ -25,60 +25,54 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Measure catalog visits on the unmodified base
+      - name: Create the candidate with the staged hook
+        id: candidate
         run: |
           set -euo pipefail
-          git apply --include="lib/commcare/reader/caseManagement/__tests__/catalogWork.test.ts" .github/writer-changes.patch
-          if NO_COLOR=1 npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/catalogWork.test.ts 2>&1 | tee "$RUNNER_TEMP/base.log"; then
-            echo "Base unexpectedly passed"
-            exit 1
-          fi
-          grep -E 'expected [0-9]+ to be less than or equal to' "$RUNNER_TEMP/base.log"
-      - name: Check the exact staged files
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          mv .github/writer-changes.patch "$RUNNER_TEMP/changes.patch"
-          git restore --source=9cb5a715fc7557cb9196f76f0b5b05a78cb19b10 --staged --worktree -- .github
-          rm -f lib/commcare/reader/caseManagement/__tests__/catalogWork.test.ts
+          cp .github/writer-changes.patch "$RUNNER_TEMP/changes.patch"
+          base=9cb5a715fc7557cb9196f76f0b5b05a78cb19b10
+          prior=a106102ac71e71711e0b37afa8cf3c9f60f9bc46
+          git fetch --no-tags --depth=1 origin "$base" "$prior"
+          git switch --detach "$base"
+          git config user.name "$(git show -s --format=%an "$prior")"
+          git config user.email "$(git show -s --format=%ae "$prior")"
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "663dc854de1eb3d9388877d7c61c787fadaa1e2e"
-          git diff --cached --check 9cb5a715fc7557cb9196f76f0b5b05a78cb19b10
-          git restore --source=HEAD --staged --worktree -- .github
-          npx lefthook run pre-commit
-          git diff --exit-code
-          git restore --source=9cb5a715fc7557cb9196f76f0b5b05a78cb19b10 --staged --worktree -- .github
-          test "$(git write-tree)" = "663dc854de1eb3d9388877d7c61c787fadaa1e2e"
+          test "$(git write-tree)" = "aa2b1c24a47d9066a4d2a0ed4d9e40b241a8ce3e"
+          git diff --cached --check
+          npx lefthook install
+          test -x "$(git rev-parse --git-path hooks/pre-commit)"
+          RAYON_NUM_THREADS=2 git commit -m 'Keep case values across forms that save different kinds of answers' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          grep -E 'Checked [1-9][0-9]+ files' "$RUNNER_TEMP/hook.log"
+          git diff --exit-code HEAD
+          git diff --check "$base"..HEAD
+          git rev-parse HEAD HEAD^{tree} HEAD^
+          git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD "^$base"
+          git bundle verify "$RUNNER_TEMP/candidate.bundle"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate.bundle
+          if-no-files-found: error
+          retention-days: 3
       - name: Check the rebased types
         if: ${{ !cancelled() }}
         run: npm run typecheck
-      - uses: ./.github/actions/pull-test-image
-        if: ${{ !cancelled() }}
       - name: Exercise writer and cost paths
         if: ${{ !cancelled() }}
         run: >-
           npm test -- --maxWorkers=2
-          lib/commcare/reader/__tests__/defects.test.ts
           lib/commcare/reader/caseManagement/__tests__/basicActions.hqShapes.test.ts
           lib/commcare/reader/caseManagement/__tests__/catalog.test.ts
-          lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
-          lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts
-          lib/commcare/reader/caseManagement/__tests__/saveToCase.priorGuardLinks.test.ts
-          lib/commcare/reader/caseManagement/__tests__/saveToCase.roundTrip.test.ts
           lib/commcare/reader/caseManagement/__tests__/sharedWriters.test.ts
           lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts
           lib/commcare/validator/__tests__/hiddenValueWriterAgreement.test.ts
           lib/commcare/validator/rules/__tests__/fieldKindMatchesPropertyType.test.ts
           lib/deployment/hqChanges/__tests__/plan.test.ts
-          lib/domain/__tests__/caseTypes.test.ts
-          lib/domain/__tests__/entryDatumSupplies.test.ts
           lib/domain/expression/__tests__/inference.test.ts
           lib/domain/expression/__tests__/recordCoercions.test.ts
-          lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
-          lib/domain/__tests__/draftAnswers.test.ts
           lib/doc/__tests__/openingDayMarkJudgedSettled.test.ts
           lib/doc/__tests__/wholeAppDerivationCost.test.ts
           lib/doc/__tests__/incrementalValidationScope.test.ts
-          lib/doc/__tests__/formSliceCarry.test.ts
           lib/commcare/reader/caseManagement/__tests__/catalogWork.test.ts
-          lib/commcare/reader/xform/__tests__/hiddenBindingCost.test.ts
+          lib/domain/expression/__tests__/openingTriggers.test.ts
+          lib/domain/expression/__tests__/typeChecker.test.ts
