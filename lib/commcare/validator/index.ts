@@ -24,7 +24,6 @@ import {
 	isProseSlotRef,
 	type ProseSlotRef,
 } from "@/lib/domain/expression/types";
-import { buildFieldTree } from "@/lib/preview/engine/fieldTree";
 import { type CycleReport, TriggerDag } from "@/lib/preview/engine/triggerDag";
 import { proseTemplateSurvivesTiptapRoundTrip } from "@/lib/tiptap/proseTemplateCodec";
 import {
@@ -130,7 +129,6 @@ export function validateBlueprintDeep(
 				formUuid,
 				formName: form.name,
 			};
-			const tree = buildFieldTree(formUuid, doc.fields, doc.fieldOrder);
 			const structure = slotContext(
 				doc,
 				{ entity: "form", uuid: formUuid, slot: "form_display_condition" },
@@ -298,7 +296,7 @@ export function validateBlueprintDeep(
 				path,
 				cascade,
 				countFeedback,
-			} of new TriggerDag().reportCycles(tree, doc, formUuid))
+			} of new TriggerDag().reportCycles(doc, formUuid))
 				errors.push({
 					...loc,
 					kind: "cycle",

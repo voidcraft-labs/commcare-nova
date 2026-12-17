@@ -60,6 +60,7 @@ import {
 	menuScreenOf,
 	orderedCaseOperations,
 } from "@/lib/domain";
+import { partsAnswer } from "@/lib/domain/answers";
 import {
 	automaticCarriedTypes,
 	caseLinkEntriesOf,
@@ -68,6 +69,8 @@ import {
 import { caseListLookupCountSource } from "@/lib/domain/caseListLookupCount";
 import { modulesSelectingThrough } from "@/lib/domain/entryDatumSupplies";
 import { inferenceFingerprint } from "@/lib/domain/expression/inference";
+import { firstOrderedModuleListingForm } from "@/lib/domain/formMembership";
+import { formRouteUuids } from "@/lib/domain/listedForms";
 import { childModuleUuids, moduleParent } from "@/lib/domain/moduleHierarchy";
 import { declaresAndroid } from "@/lib/domain/platforms";
 
@@ -82,6 +85,7 @@ export interface IncrementalValidationScope {
 interface MutableScope {
 	readonly moduleUuids: Set<Uuid>;
 	readonly formUuids: Set<Uuid>;
+	readonly editedForms: Set<Uuid>;
 }
 
 function addAllModuleRules(doc: BlueprintDoc, scope: MutableScope): void {
@@ -100,16 +104,61 @@ function addCaseOperationForms(doc: BlueprintDoc, scope: MutableScope): void {
 }
 
 function owningModule(doc: BlueprintDoc, formUuid: Uuid): Uuid | undefined {
-	return doc.moduleOrder.find((moduleUuid) =>
-		(doc.formOrder[moduleUuid] ?? []).includes(formUuid),
-	);
+	return firstOrderedModuleListingForm(doc, formUuid) as Uuid | undefined;
 }
 
-/** Form-link validation on a source form derives the action inventory of its
- * targets. A field edit in any target can therefore change a finding anchored
- * at that source. Including every authored link source is conservative and
- * usually empty; it keeps the footprint sound without rebuilding a parallel
- * form-link dependency graph. */
+/** Each link checks the actions of its source and destination menus, including
+ * their parent and parent-case menus (moduleFrameActionsBuildable). A shared
+ * form can contribute through every entry, on every menu listing that entry.
+ * A field edit leaves those edges alone. Follow them backwards once per batch
+ * to find the sources whose frames can read the changed questions. */
+const frameReaders = partsAnswer(
+	"menu frame readers",
+	{ modules: true, forms: true, formOrder: true },
+	(doc: Pick<BlueprintDoc, "modules" | "forms" | "formOrder">) => {
+		const children = new Map<Uuid, Set<Uuid>>();
+		const sources = new Map<Uuid, Set<Uuid>>();
+		const menus = new Map<Uuid, Set<Uuid>>();
+		function add(index: Map<Uuid, Set<Uuid>>, key: Uuid, value: Uuid) {
+			const bucket = index.get(key);
+			if (bucket) bucket.add(value);
+			else index.set(key, new Set([value]));
+		}
+		for (const menu of Object.values(doc.modules)) {
+			for (const parent of [menu.parentModuleUuid, menu.parentCaseModuleUuid])
+				if (parent) add(children, parent, menu.uuid);
+			for (const id of doc.formOrder[menu.uuid] ?? []) {
+				const form = doc.forms[id];
+				const routes = formRouteUuids(doc, menu.uuid, id);
+				for (const route of routes)
+					add(menus, form.shadowOf?.form ?? id, route);
+				const links = formLinkEntries(form);
+				if (!links.length) continue;
+				for (const route of routes) add(sources, route, id);
+				for (const { link } of links)
+					if (link.target.type !== "this-form")
+						add(sources, link.target.moduleUuid, id);
+			}
+		}
+		return { menus, sources, children };
+	},
+);
+
+function addFieldLinkReaders(doc: BlueprintDoc, scope: MutableScope): void {
+	if (!scope.editedForms.size) return;
+	const { menus, sources, children } = frameReaders(doc);
+	const affected = new Set<Uuid>();
+	for (const form of scope.editedForms)
+		for (const menu of menus.get(form) ?? []) affected.add(menu);
+	// Set iteration also visits the children added on the way.
+	for (const menu of affected) {
+		for (const child of children.get(menu) ?? []) affected.add(child);
+		for (const source of sources.get(menu) ?? []) scope.formUuids.add(source);
+	}
+}
+
+/** Changes to menu selections, searches and case operations can change the
+ * frames themselves. Keep the broader source check for those. */
 function addFormLinkSources(doc: BlueprintDoc, scope: MutableScope): void {
 	for (const form of Object.values(doc.forms)) {
 		if (formLinkEntries(form).length > 0) scope.formUuids.add(form.uuid);
@@ -185,7 +234,7 @@ function addFieldForm(
 		if (moduleUuid === undefined) return false;
 		addWholeModule(doc, moduleUuid, scope);
 	}
-	addFormLinkSources(doc, scope);
+	scope.editedForms.add(formUuid);
 	return true;
 }
 
@@ -277,6 +326,7 @@ export function incrementalValidationScope(
 			firstMenuOpensOneCase(doc) !== firstMenuOpensOneCase(nextDoc))
 	)
 		return undefined;
+	addFieldLinkReaders(doc, scope);
 	addScreenContributors(doc, nextDoc, scope);
 	addSearchInstanceConsumers(nextDoc, scope);
 	const entriesChanged =
@@ -394,6 +444,7 @@ function mutationFootprint(
 	const scope: MutableScope = {
 		moduleUuids: new Set(),
 		formUuids: new Set(),
+		editedForms: new Set(),
 	};
 
 	for (const mutation of mutations) {

@@ -736,6 +736,8 @@ function formLinkLabel(
  * admitted: a worker leaves one by Back or Home.
  */
 function formLinkValidation(
+	entryContext: FormLinkProjectionContext,
+	newCaseFindings: readonly ValidationError[],
 	doc: BlueprintDoc,
 	form: Form,
 	ctx: FormContext,
@@ -931,7 +933,6 @@ function formLinkValidation(
 			({ entry }) => entry.link.uuid,
 		),
 	);
-	const entryContext = entryPlanContext(doc);
 	let hasDatumCollision = false;
 	for (const { entry, target } of resolved) {
 		const datums = entry.link.datums;
@@ -978,11 +979,7 @@ function formLinkValidation(
 	// hand on is `FORM_LINK_NEEDS_NEW_CASE_DATUM`'s, which names why; this
 	// rule names every other datum the link leaves unsatisfied.
 	const refusedNewCases = new Map<string, Set<string>>();
-	for (const finding of formLinkNeedsNewCaseDatum(
-		doc,
-		ctx.formUuid,
-		ctx.moduleUuid,
-	)) {
+	for (const finding of newCaseFindings) {
 		const linkUuid = finding.details?.linkUuid;
 		const caseType = finding.details?.caseType;
 		if (linkUuid === undefined || caseType === undefined) continue;
@@ -1457,7 +1454,18 @@ export function runFormRules(
 	errors.push(...tooManyAttachments(doc, ctx));
 	errors.push(...postSubmitValidation(doc, form, ctx, mod));
 	errors.push(...formLinkSelectionCardinality(doc, form, mod, ctx));
-	errors.push(...formLinkValidation(doc, form, ctx, mod, lookupTables));
+	const newCaseFindings = formLinkNeedsNewCaseDatum(doc, formUuid, moduleUuid);
+	errors.push(
+		...formLinkValidation(
+			entryPlan,
+			newCaseFindings,
+			doc,
+			form,
+			ctx,
+			mod,
+			lookupTables,
+		),
+	);
 	errors.push(...hiddenMenuLinkTargets(doc, form, baseLocation(ctx)));
 	errors.push(...menuAboveLinkTargets(doc, form, baseLocation(ctx)));
 	errors.push(...connectValidation(doc, form, ctx));
@@ -1469,7 +1477,7 @@ export function runFormRules(
 			: validateCaseOperations(doc, formUuid, moduleUuid, lookupTables)),
 	);
 	errors.push(...validateCasePlacements(doc, formUuid, moduleUuid));
-	errors.push(...formLinkNeedsNewCaseDatum(doc, formUuid, moduleUuid));
+	errors.push(...newCaseFindings);
 	errors.push(
 		...casePropertyNameFormBuilderCannotKeep(
 			doc,

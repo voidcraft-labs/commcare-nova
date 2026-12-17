@@ -6,6 +6,7 @@ import {
 import { documentAnswer, documentAnswerBy } from "@/lib/domain/answers";
 import { moduleCaseTypeForActions as domainModuleCaseTypeForActions } from "@/lib/domain/basicCaseSlots";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
+import { firstOrderedModuleListingForm } from "@/lib/domain/formMembership";
 import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
 import { projectSearchOf } from "@/lib/domain/modules";
 import { isDeeplySettled } from "@/lib/domain/settled";
@@ -3038,9 +3039,9 @@ export function formLinkActionsBuildable(
 	formUuid: Uuid,
 	links: readonly { readonly target: FormLinkTarget }[],
 ): boolean {
-	const source = doc.moduleOrder.find((uuid) =>
-		(doc.formOrder[uuid] ?? []).includes(formUuid),
-	);
+	const source = firstOrderedModuleListingForm(doc, formUuid) as
+		| Uuid
+		| undefined;
 	if (source === undefined) return false;
 	const targets: Uuid[] = [];
 	for (const link of links) {
@@ -3057,77 +3058,83 @@ export function moduleFrameActionsBuildable(
 	roots: readonly Uuid[],
 	metadataOnly = false,
 ): boolean {
-	const projectedModules = projectedModuleSet(doc);
-	const modules = new Set<Uuid>();
-	const forms = new Set<Uuid>();
-	const pending = [...roots];
-	while (pending.length) {
-		const uuid = pending.pop();
-		if (uuid === undefined || modules.has(uuid)) continue;
-		modules.add(uuid);
-		for (const formUuid of (doc.modules[uuid]?.formsFromMenu
-			? menuFormUuidsOf(doc, uuid)
-			: doc.formOrder[uuid]) ?? [])
-			forms.add(formUuid);
-		const module = doc.modules[uuid];
-		if (!module) return false;
-		if (module.parentModuleUuid) pending.push(module.parentModuleUuid);
-		if (module.parentCaseModuleUuid) pending.push(module.parentCaseModuleUuid);
-	}
-
-	// `deriveSessionDatums` and the case-loading nodeset validate every case
-	// type they print (`identifierValidation.ts::validateCaseType`), and the
-	// frame indices are positions in the module sequence.
-	const wellFormedCaseType = (caseType: string | undefined): boolean =>
-		caseType === undefined || caseType === "" || CASE_TYPE_REGEX.test(caseType);
-	for (const moduleUuid of modules) {
-		const mod = doc.modules[moduleUuid];
-		if (mod === undefined || !projectedModules.has(moduleUuid)) {
-			return false;
-		}
-		if (!wellFormedCaseType(mod.caseType)) return false;
-	}
-	for (const uuid of forms) {
-		const place = entryCaseOperationPlace(doc, uuid);
-		if (!place || !projectedModules.has(place.moduleUuid)) return false;
-		const { form, formUuid, caseType } = place;
-		if (!caseType && form.type !== "survey") return false;
-		if (!wellFormedCaseType(caseType)) return false;
-		if (
-			!(form.caseOperations ?? []).every(
-				(operation) =>
-					operation.action === "own" || wellFormedCaseType(operation.caseType),
-			)
-		)
-			return false;
-		// Entry metadata reads topology and declared case types. A private
-		// form may still need a name question before its case actions emit.
-		if (metadataOnly) continue;
-		if (ownCaseOperationFindings(place).length > 0) return false;
-		// The wire plan names the new case from the registration's own name
-		// (`CASE_CREATE_NAME_MISSING` without one), and reaches each question
-		// by its id (`INVALID_FIELD_ID` for one that is no XML name).
-		if (
-			form.type === "registration" &&
-			caseType !== "" &&
-			form.caseOperations?.find((operation) => operation.action === "own")
-				?.name === undefined
-		)
-			return false;
-		for (const fieldUuid of descendantFieldUuids(doc, formUuid))
-			if (!XML_ELEMENT_NAME_REGEX.test(doc.fields[fieldUuid]?.id ?? ""))
-				return false;
-	}
-	return true;
+	// A union of frames is buildable exactly when each root's closure is.
+	return roots.every((root) =>
+		menuFrameActionsBuildable(doc, root, metadataOnly),
+	);
 }
 
-/** `moduleFrameActionsBuildable(doc, [moduleUuid])`, derived once per
- * document and menu: the per-form rules ask it for every form of a menu, and
- * each answer reads the own case of every form the menu reaches. */
 export const menuFrameActionsBuildable = documentAnswerBy(
 	"menu frame actions buildable",
-	(moduleUuid: Uuid) => moduleUuid,
-	(doc, moduleUuid) => moduleFrameActionsBuildable(doc, [moduleUuid]),
+	(moduleUuid: Uuid, metadataOnly = false) => [moduleUuid, metadataOnly],
+	(doc, moduleUuid: Uuid, metadataOnly = false) => {
+		const projectedModules = projectedModuleSet(doc);
+		const modules = new Set<Uuid>();
+		const forms = new Set<Uuid>();
+		const pending = [moduleUuid];
+		while (pending.length) {
+			const uuid = pending.pop();
+			if (uuid === undefined || modules.has(uuid)) continue;
+			modules.add(uuid);
+			for (const formUuid of (doc.modules[uuid]?.formsFromMenu
+				? menuFormUuidsOf(doc, uuid)
+				: doc.formOrder[uuid]) ?? [])
+				forms.add(formUuid);
+			const module = doc.modules[uuid];
+			if (!module) return false;
+			if (module.parentModuleUuid) pending.push(module.parentModuleUuid);
+			if (module.parentCaseModuleUuid)
+				pending.push(module.parentCaseModuleUuid);
+		}
+
+		// `deriveSessionDatums` and the case-loading nodeset validate every case
+		// type they print (`identifierValidation.ts::validateCaseType`), and the
+		// frame indices are positions in the module sequence.
+		const wellFormedCaseType = (caseType: string | undefined): boolean =>
+			caseType === undefined ||
+			caseType === "" ||
+			CASE_TYPE_REGEX.test(caseType);
+		for (const moduleUuid of modules) {
+			const mod = doc.modules[moduleUuid];
+			if (mod === undefined || !projectedModules.has(moduleUuid)) {
+				return false;
+			}
+			if (!wellFormedCaseType(mod.caseType)) return false;
+		}
+		for (const uuid of forms) {
+			const place = entryCaseOperationPlace(doc, uuid);
+			if (!place || !projectedModules.has(place.moduleUuid)) return false;
+			const { form, formUuid, caseType } = place;
+			if (!caseType && form.type !== "survey") return false;
+			if (!wellFormedCaseType(caseType)) return false;
+			if (
+				!(form.caseOperations ?? []).every(
+					(operation) =>
+						operation.action === "own" ||
+						wellFormedCaseType(operation.caseType),
+				)
+			)
+				return false;
+			// Entry metadata reads topology and declared case types. A private
+			// form may still need a name question before its case actions emit.
+			if (metadataOnly) continue;
+			if (ownCaseOperationFindings(place).length > 0) return false;
+			// The wire plan names the new case from the registration's own name
+			// (`CASE_CREATE_NAME_MISSING` without one), and reaches each question
+			// by its id (`INVALID_FIELD_ID` for one that is no XML name).
+			if (
+				form.type === "registration" &&
+				caseType !== "" &&
+				form.caseOperations?.find((operation) => operation.action === "own")
+					?.name === undefined
+			)
+				return false;
+			for (const fieldUuid of descendantFieldUuids(doc, formUuid))
+				if (!XML_ELEMENT_NAME_REGEX.test(doc.fields[fieldUuid]?.id ?? ""))
+					return false;
+		}
+		return true;
+	},
 );
 
 /** An absent condition is the unconditional branch. */

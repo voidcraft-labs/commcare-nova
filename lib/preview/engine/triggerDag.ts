@@ -35,7 +35,6 @@ import type {
 import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { expressionAt } from "@/lib/domain/expressionSource";
-import { formRootName } from "@/lib/domain/formAnswerRoot";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
@@ -1611,25 +1610,28 @@ export class TriggerDag {
 	 * edges the runtime keeps only for re-evaluation (see `registerExpressions`). Restores the instance
 	 * maps before walking that snapshot. Returns one `CycleReport` per loop.
 	 */
-	reportCycles(
-		tree: FieldTreeNode[],
-		doc: BlueprintDoc,
-		formUuid: Uuid,
-		prefix = `/${formRootName(doc.forms[formUuid])}`,
-	): CycleReport[] {
-		return [
-			...this.reportGraphCycles(tree, doc, formUuid, prefix, false),
-			...this.reportGraphCycles(tree, doc, formUuid, prefix, true).filter(
-				(cycle) => cycle.countFeedback !== undefined,
-			),
-		];
+	reportCycles(doc: BlueprintDoc, formUuid: Uuid): CycleReport[] {
+		const cycles = this.reportGraphCycles(doc, formUuid, false);
+		// Only a count-bound repeat can add a count edge. The second graph
+		// omits default edges so an applied default cannot imply live feedback.
+		const form = formStructure(doc, formUuid);
+		if (form)
+			for (const field of form.fields.values()) {
+				if (field.kind === "repeat" && field.repeatMode === "count_bound") {
+					cycles.push(
+						...this.reportGraphCycles(doc, formUuid, true).filter(
+							(cycle) => cycle.countFeedback !== undefined,
+						),
+					);
+					break;
+				}
+			}
+		return cycles;
 	}
 
 	private reportGraphCycles(
-		_tree: FieldTreeNode[],
 		doc: BlueprintDoc,
 		formUuid: Uuid,
-		_prefix: string,
 		countFeedback: boolean,
 	): CycleReport[] {
 		// Build a fresh graph for cycle detection without mutating the instance

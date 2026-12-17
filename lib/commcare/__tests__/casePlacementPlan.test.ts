@@ -396,7 +396,7 @@ describe("planFormCaseWire", () => {
 		const doc = editDoc(fixture, (doc) => {
 			doc.fields[field.uuid] = { ...field, relevant: formula.expression };
 		});
-		expect(new TriggerDag().reportCycles([], doc, formUuid)).toEqual(
+		expect(new TriggerDag().reportCycles(doc, formUuid)).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
 					path: ["/data/age", "/data/case/update/age", "/data/age"],

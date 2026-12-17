@@ -34,6 +34,7 @@ import {
 	PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
 } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, formLinkEntries } from "@/lib/domain";
+import { documentAnswer } from "@/lib/domain/answers";
 import { settledCopyOf } from "@/lib/domain/settled";
 import type { ValidationError, ValidationErrorCode } from "./errors";
 import { validationError } from "./errors";
@@ -111,7 +112,7 @@ export interface RunValidationOptions {
  * Codes whose producing rules run in FULL on every run, scoped or not, so
  * a scope never filters them:
  *
- *   - the `APP_RULES` products — app rules are cheap, their findings span
+ *   - the `APP_RULES` products — their findings span
  *     entities (reserved case-type names, form-link cycles, cross-form
  *     case-property writer disagreement), and several anchor their
  *     location at whichever site happened to be walked first, so scoping
@@ -312,6 +313,10 @@ export function structuralValidation(
 	}
 }
 
+const appFindings = documentAnswer("app validation findings", (doc) =>
+	APP_RULES.flatMap((rule) => rule(doc)),
+);
+
 /** How many forms `structuralValidationSteps` walks between two stops. */
 const FORMS_PER_VALIDATION_STEP = 250;
 
@@ -332,7 +337,7 @@ export function* structuralValidationSteps(
 	// is one, and is then its own settled copy; a document open all the same
 	// is copied here once, so the run costs the app's size and not its square.
 	const doc = settledCopyOf(given);
-	const errors: ValidationError[] = [];
+	const errors = [...appFindings(doc)];
 	let walked = 0;
 	const scope = options?.scope;
 	const lookupTables = lookupTypeIndex(lookupContext);
@@ -341,11 +346,6 @@ export function* structuralValidationSteps(
 		(queryNaming ??= lookupWireNaming(
 			lookupContext.kind === "available" ? lookupContext.definitions : [],
 		));
-
-	// App rules always run — see SCOPE_EXEMPT_CODES for why.
-	for (const rule of APP_RULES) {
-		errors.push(...rule(doc));
-	}
 
 	const entryPlan = entryPlanContext(doc);
 	const lookupSession = lookupSessionVerdict(doc);

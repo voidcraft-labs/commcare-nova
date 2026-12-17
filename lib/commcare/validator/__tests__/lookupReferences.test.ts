@@ -5,6 +5,7 @@ import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import {
 	type ExtractedLookupReference,
+	extractLookupReferenceOccurrences,
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupReferenceExtractorRegistry,
 	type LookupValidationContext,
@@ -100,6 +101,31 @@ function lookupFindings(
 ) {
 	return validateLookupReferences(doc, context, lookupRegistry);
 }
+
+it("shares production occurrences and settled findings but rechecks caller-owned definitions", () => {
+	const { doc, table } = lookupAppFixture();
+	const registry = PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS;
+	const occurrences = extractLookupReferenceOccurrences(doc, registry);
+	expect(occurrences.length).toBeGreaterThan(0);
+	expect(extractLookupReferenceOccurrences(doc, registry)).toBe(occurrences);
+	const empty = Object.freeze([]);
+	const missing = validateLookupReferences(
+		doc,
+		availableContext(empty),
+		registry,
+	);
+	expect(
+		missing.some((error) => error.code === "LOOKUP_TABLE_NOT_AVAILABLE"),
+	).toBe(true);
+	expect(validateLookupReferences(doc, availableContext(empty), registry)).toBe(
+		missing,
+	);
+	const definitions = [table];
+	const context = availableContext(definitions);
+	expect(validateLookupReferences(doc, context, registry)).toEqual([]);
+	definitions.pop();
+	expect(validateLookupReferences(doc, context, registry)).toEqual(missing);
+});
 
 describe("lookup reference validation", () => {
 	it("checks the actual worker and each consuming slot, leaving unused XML columns alone", () => {

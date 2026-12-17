@@ -1,5 +1,5 @@
 import * as fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	addFixtureField,
@@ -46,6 +46,7 @@ import {
 	term,
 } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
+import { TriggerDag } from "@/lib/preview/engine/triggerDag";
 import { assertAdmittedDoc } from "./admittedDoc";
 import {
 	addOwnCases,
@@ -164,6 +165,69 @@ describe("incrementalValidationScope", () => {
 		]);
 		expect(scope).toEqual({ formUuids: new Set([formUuid]) });
 	});
+
+	it.each([4, 16])(
+		"only rechecks the changed destination and its incoming link among %i linked menus",
+		(count) => {
+			const menu = (i: number) => testUuid(`menu-${i}`);
+			const form = (i: number) => testUuid(`form-${i}`);
+			const doc = buildDoc({
+				appName: "Linked surveys",
+				modules: Array.from({ length: count }, (_, i) => ({
+					uuid: menu(i),
+					name: `Menu ${i}`,
+					forms: [
+						{
+							uuid: form(i),
+							name: `Survey ${i}`,
+							type: "survey" as const,
+							fields: [f({ kind: "text", id: "name" })],
+							formLinks: [
+								{
+									target: {
+										type: "form" as const,
+										moduleUuid: menu((i + 1) % count),
+										formUuid: form((i + 1) % count),
+									},
+								},
+							],
+						},
+					],
+				})),
+			});
+			const mutations: Mutation[] = [
+				{
+					kind: "updateField",
+					uuid: doc.fieldOrder[form(1)][0],
+					targetKind: "text",
+					patch: { label: proseText("Full name") },
+				},
+			];
+			assertAdmittedDoc(doc);
+			const absolute = mutationCommitVerdict(
+				doc,
+				mutations,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(absolute.ok).toBe(true);
+			const walks = vi.spyOn(TriggerDag.prototype, "reportCycles");
+			try {
+				expect(
+					mutationCommitVerdictWithPrevalidation(
+						doc,
+						mutations,
+						LOOKUP_CONTEXT_UNAVAILABLE,
+					),
+				).toEqual(absolute);
+				expect(walks.mock.calls.map(([, uuid]) => uuid)).toEqual([
+					form(0),
+					form(1),
+				]);
+			} finally {
+				walks.mockRestore();
+			}
+		},
+	);
 
 	it("rechecks a child's form when a required case choice can stop supplying its parent link", () => {
 		// Registration links each child through parent. A patient visit
