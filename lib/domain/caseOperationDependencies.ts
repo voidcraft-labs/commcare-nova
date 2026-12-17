@@ -48,7 +48,7 @@ function isIdOf(expression: Expression, opUuid: Uuid): boolean {
  * A retained ID or lookup can be written without that assertion. */
 export function linkAssertsCaseType(
 	link: CaseOperationLink,
-	placement: CaseOperation["placement"],
+	placement: Pick<NonNullable<CaseOperation["placement"]>, "kind"> | undefined,
 ): link is CaseOperationLink & { target: KnownTarget } {
 	return (
 		link.target !== null &&

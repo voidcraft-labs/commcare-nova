@@ -284,8 +284,7 @@ export const inferExpressionTypes = documentAnswer(
 	},
 );
 
-/** Every string a Hidden Value's value or a case operation holds anywhere in
- * its tree: a superset of every field uuid inference reads a position of. */
+/** A superset of every field uuid inference reads a position of. */
 const EVERY_FIELD = "\u0000every-field";
 const namedByInference = documentAnswer(
 	"strings named by inference",
@@ -313,7 +312,24 @@ const namedByInference = documentAnswer(
 				visit(field.calculate);
 				visit(field.default_value);
 			}
-		for (const form of Object.values(doc.forms)) visit(form.caseOperations);
+		for (const form of Object.values(doc.forms)) {
+			for (const { writes, ...operation } of form.caseOperations ?? []) {
+				visit(operation);
+				for (const { value, ...attributes } of writes ?? []) {
+					visit(attributes);
+					// A whole answer types its property by field kind alone.
+					// Hidden Values still need their own context, and the slot
+					// checker still judges whether the write reads one answer.
+					if (
+						attributes.reservedName ||
+						value.kind !== "term" ||
+						value.term.kind !== "field" ||
+						!writerOfValue(doc, value)
+					)
+						visit(value);
+				}
+			}
+		}
 		return named;
 	},
 );

@@ -893,14 +893,16 @@ export function caseTypeSourcesAtCaseChanges(
 	);
 }
 
+export type OrderPlacements = ReadonlyMap<
+	Uuid | "own-close",
+	{ readonly placement: Pick<CasePlacement, "kind"> }
+>;
+
 export function analyzeCaseOperationTargetOrder(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
-	placements?: ReadonlyMap<
-		Uuid | "own-close",
-		{ readonly placement: NonNullable<CaseOperation["placement"]> }
-	>,
+	placements?: OrderPlacements,
 ): CaseOperationTargetOrder {
 	return analyzeCaseOperationTargetOrderUnder(
 		documentScope(doc),
@@ -927,10 +929,7 @@ export function analyzeCaseOperationTargetOrderUnder(
 	scope: LinkScope,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
-	placements?: ReadonlyMap<
-		Uuid | "own-close",
-		{ readonly placement: NonNullable<CaseOperation["placement"]> }
-	>,
+	placements?: OrderPlacements,
 ): CaseOperationTargetOrder {
 	const { doc } = scope;
 	const physical = caseOperationsInSubmissionOrder(doc, formUuid, operations);
@@ -1683,43 +1682,54 @@ function rememberTypeChangingTarget(
 	state.push({ target, caseType, operationUuid });
 }
 
-/** Whether a permutation alone supplies everything the target order proof
- * reads. A placement decides whether a link asserts its type, whether a
- * selected case guard writes a type, and whether the own change requires
- * its original type. A guard assigning the sole type already on the case
- * cannot change a target assertion. A held selected-row order, on the other
- * hand, moves with the changes and must be read in its new order. */
-export function caseOrderIndependentOfPlacement(
+/** Only three decisions in target order read a planned placement. A link
+ * to a selected case may omit its type assertion on an Advanced action.
+ * Save to Case can add a guard assignment or require the original type of
+ * the form's own case. Assigning the only possible type again is inert.
+ * With one sensitive change, try each distinct combination once per
+ * proposed sequence. With several, plan the actual layout instead of
+ * multiplying alternatives. */
+export function caseOrderPlacements(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-): boolean {
-	const form = doc.forms[formUuid];
-	if (form.caseChangeGroups?.some((group) => group.selectedRowGroups?.length))
-		return false;
-	const operations = orderedCaseOperations(form);
-	if (operations.some((op) => op.links?.length)) return false;
+	saved: OrderPlacements,
+): readonly OrderPlacements[] {
+	const operations = orderedCaseOperations(doc.forms[formUuid]);
 	const targeted = targetedOperations(operations);
-	if (
-		ownOperationRequiresSessionType(doc, formUuid, operations) &&
-		targeted.some(
-			(op) => op.action === "create" || assignedCaseType(op) !== undefined,
-		)
-	)
-		return false;
-	if (
-		!targeted.some((op) => op.action === "update" && isUnplacedSessionGuard(op))
-	)
-		return true;
 	const types = initialSessionCaseTypes(doc, formUuid);
-	return (
+	const uniform =
 		types.length === 1 &&
 		targeted.every(
 			(op) =>
 				op.target.kind === "session" &&
 				op.caseType === types[0] &&
 				assignedCaseType(op) === undefined,
-		)
-	);
+		);
+	let variants: OrderPlacements[] | undefined;
+	for (const op of operations) {
+		const link = op.links?.some(
+			(item) =>
+				linkAssertsCaseType(item, undefined) &&
+				!linkAssertsCaseType(item, { kind: "advanced" }),
+		);
+		const block =
+			(op.action === "update" && !uniform && isUnplacedSessionGuard(op)) ||
+			(op.action === "own" &&
+				ownOperationRequiresSessionType(doc, formUuid, operations) &&
+				targeted.some(
+					(change) =>
+						change.action === "create" ||
+						assignedCaseType(change) !== undefined,
+				));
+		if (!link && !block) continue;
+		if (variants) return [];
+		const kinds: CasePlacement["kind"][] = ["advanced", "save-to-case"];
+		if (link && block) kinds.push("basic");
+		variants = kinds.map((kind) =>
+			new Map(saved).set(op.uuid, { placement: { kind } }),
+		);
+	}
+	return variants ?? [saved];
 }
 
 /** A loading form can open on the primary case type or a type the menu also offers.

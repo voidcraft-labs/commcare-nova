@@ -12,6 +12,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Form, Uuid } from "@/lib/domain";
 import { orderedCaseOperations } from "@/lib/domain";
 import { eq, idOf, literal, term } from "@/lib/domain/expression/builders";
+import type { TargetedCaseOperation } from "@/lib/domain/forms";
 import * as settled from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
 
@@ -26,7 +27,7 @@ function form(operations: readonly CaseOperation[]): Form {
 	return doc.forms[formUuid];
 }
 
-function create(uuid: Uuid, id: string): CaseOperation {
+function create(uuid: Uuid, id: string): TargetedCaseOperation {
 	return {
 		uuid,
 		id,
@@ -266,6 +267,60 @@ describe("caseOperationMoveVerdicts", () => {
 			edit.mockRestore();
 		}
 	});
+	it("plans a selected parent link only where a retype splits the verdicts", () => {
+		const { doc, formUuid } = docWithOperations([
+			{
+				...create(CREATE, "open_referral"),
+				caseType: "referral",
+				links: [
+					{
+						identifier: "parent",
+						targetType: "visit",
+						target: { kind: "session" },
+						relationship: "child",
+					},
+				],
+			},
+			create(SECOND, "other_visit"),
+			{
+				uuid: RETYPE,
+				id: "make_referral",
+				action: "update",
+				caseType: "visit",
+				target: { kind: "session" },
+				retype: "referral",
+			},
+		]);
+		const edit = vi.spyOn(settled, "settledEditOf");
+		try {
+			const verdicts = caseOperationMoveVerdicts(doc, formUuid, CREATE);
+			expect([...verdicts.values()].map((verdict) => verdict.ok)).toEqual([
+				false,
+				true,
+				true,
+				false,
+			]);
+			expect(edit).toHaveBeenCalledTimes(1);
+		} finally {
+			edit.mockRestore();
+		}
+		for (const after of [SECOND, RETYPE]) {
+			const gate = mutationCommitVerdict(
+				doc,
+				[
+					{
+						kind: "updateForm",
+						uuid: formUuid,
+						patch: {},
+						caseOperationPatch: { operation: "move", uuid: CREATE, after },
+					},
+				],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(gate.ok).toBe(after === SECOND);
+		}
+	});
+
 	it("reports independently expected legal placements and gate outcomes", () => {
 		const { doc, formUuid } = docWithOperations([
 			create(CREATE, "create_visit"),

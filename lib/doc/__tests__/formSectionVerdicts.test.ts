@@ -1026,45 +1026,41 @@ describe("fieldPlacementVerdict and the form's own case writes", () => {
 		return doc;
 	}
 
-	it("refuses moving a question that saves to the form's case into a repeat, as the write's many values", () => {
+	it("checks a direct property write at both destinations on the saved app", () => {
 		const doc = caseWriteFixture();
-		const verdict = fieldPlacementVerdict(doc, {
-			uuid: SAVER,
-			kind: "text",
-			toParentUuid: ENTRIES,
-		});
-		expect(verdict).toEqual({
-			ok: false,
-			reason: "expression-many-values",
-			message: expect.stringContaining(
-				'reads an answer from every entry of the repeat "visits" where it needs one value',
-			),
-		});
+		const batch = vi.spyOn(mutations, "appliedBatch");
+		try {
+			const verdict = fieldPlacementVerdict(doc, {
+				uuid: SAVER,
+				kind: "text",
+				toParentUuid: ENTRIES,
+			});
+			expect(verdict).toEqual({
+				ok: false,
+				reason: "expression-many-values",
+				message: expect.stringContaining(
+					'reads an answer from every entry of the repeat "visits" where it needs one value',
+				),
+			});
+			expect(
+				fieldPlacementVerdict(doc, {
+					uuid: SAVER,
+					kind: "text",
+					toParentUuid: ELSEWHERE,
+				}),
+			).toEqual({ ok: true });
+			expect(batch).not.toHaveBeenCalled();
+		} finally {
+			batch.mockRestore();
+		}
 		expect(
 			mutationCommitVerdict(
 				doc,
-				[
-					{
-						kind: "moveField",
-						uuid: SAVER,
-						toParentUuid: ENTRIES,
-						after: null,
-					},
-				],
+				[move(SAVER, ENTRIES)],
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			).ok,
 		).toBe(false);
-	});
-
-	it("admits the same question moving into a group outside the repeat", () => {
-		const doc = caseWriteFixture();
-		expect(
-			fieldPlacementVerdict(doc, {
-				uuid: SAVER,
-				kind: "text",
-				toParentUuid: ELSEWHERE,
-			}),
-		).toEqual({ ok: true });
+		expectAdmittedMove(doc, SAVER, ELSEWHERE);
 	});
 });
 

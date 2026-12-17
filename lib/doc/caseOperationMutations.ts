@@ -16,7 +16,10 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { documentAnswerBy } from "@/lib/domain/answers";
-import { caseOrderIndependentOfPlacement } from "@/lib/domain/caseTargetOrder";
+import {
+	caseOrderPlacements,
+	type OrderPlacements,
+} from "@/lib/domain/caseTargetOrder";
 import { settledEditOf } from "@/lib/domain/settled";
 import { caseOperationScalarSlots } from "./caseOperationArms";
 import {
@@ -1280,19 +1283,39 @@ export function moveCaseOperationMutation(
 			dependentUuids: broken,
 		};
 	}
-	// The order proof already takes its sequence as an argument. Only a
-	// layout-dependent proof needs the placement plan of the changed form.
-	const subject = orderOnly(doc, formUuid)
-		? doc
-		: settledEditOf(doc, (draft) => {
-				draft.forms[formUuid] = prospective;
-			});
-	const typeDependents = introducedTargetTypeViolationUuids(
-		doc,
-		formUuid,
-		prospective,
-		subject,
-	);
+	// The wire reads held groups. The target proof also reads where each
+	// change would be published. Ask for the exact plan only if that choice
+	// changes the refusal, or the held rows themselves moved.
+	const choices = deepEqual(form.caseChangeGroups, prospective.caseChangeGroups)
+		? orderChoices(doc, formUuid)
+		: [];
+	let subject = doc;
+	let typeDependents: Uuid[] | undefined;
+	for (const placements of choices) {
+		const result = introducedTargetTypeViolationUuids(
+			doc,
+			formUuid,
+			prospective,
+			doc,
+			placements,
+		);
+		if (typeDependents && !deepEqual(typeDependents, result)) {
+			typeDependents = undefined;
+			break;
+		}
+		typeDependents = result;
+	}
+	if (!typeDependents) {
+		subject = settledEditOf(doc, (draft) => {
+			draft.forms[formUuid] = prospective;
+		});
+		typeDependents = introducedTargetTypeViolationUuids(
+			doc,
+			formUuid,
+			prospective,
+			subject,
+		);
+	}
 	if (typeDependents.length > 0) {
 		return {
 			ok: false,
@@ -1347,12 +1370,6 @@ export function moveCaseOperationAfterMutation(
 	return moveCaseOperationMutation(doc, formUuid, uuid, targetIndex);
 }
 
-const orderOnly = documentAnswerBy(
-	"case order independent of placement",
-	(formUuid: Uuid) => formUuid,
-	caseOrderIndependentOfPlacement,
-);
-
 const placementEntries = documentAnswerBy(
 	"planned placements by operation",
 	(formUuid: Uuid) => formUuid,
@@ -1364,17 +1381,25 @@ const placementEntries = documentAnswerBy(
 		),
 );
 
+const orderChoices = documentAnswerBy(
+	"placements relevant to case order",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid) =>
+		caseOrderPlacements(doc, formUuid, placementEntries(doc, formUuid)),
+);
+
 /** The proof reads operation order separately from the placement plan. */
 function targetTypeViolations(
 	candidate: BlueprintDoc,
 	formUuid: Uuid,
 	form: Form,
+	placements: OrderPlacements = placementEntries(candidate, formUuid),
 ) {
 	return analyzeCaseOperationTargetOrder(
 		candidate,
 		formUuid,
 		orderedCaseOperations(form),
-		placementEntries(candidate, formUuid),
+		placements,
 	).violations;
 }
 
@@ -1408,11 +1433,12 @@ function introducedTargetTypeViolationUuids(
 	formUuid: Uuid,
 	after: Form,
 	subject: BlueprintDoc,
+	placements?: OrderPlacements,
 ): Uuid[] {
 	const beforeKeys = beforeTargetTypeViolationKeys(doc, formUuid);
 	return [
 		...new Set(
-			targetTypeViolations(subject, formUuid, after)
+			targetTypeViolations(subject, formUuid, after, placements)
 				.filter(
 					(violation) => !beforeKeys.has(targetTypeViolationKey(violation)),
 				)

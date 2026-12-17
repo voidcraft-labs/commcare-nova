@@ -1625,7 +1625,7 @@ export function isSelectedEntryCaseTarget(
 /** An Advanced index keeps the selected ID and the saved index type
  * independently of any case type assignment earlier in the form. */
 export function advancedIndexHoldsSelectedId(
-	placement: CaseOperation["placement"],
+	placement: Pick<NonNullable<CaseOperation["placement"]>, "kind"> | undefined,
 	target: CaseTarget | null,
 ): boolean {
 	return (

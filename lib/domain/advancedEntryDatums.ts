@@ -719,7 +719,7 @@ export function unplacedSessionGuardBlocksUnder(
 	operations: readonly CaseOperation[],
 	placements?: ReadonlyMap<
 		Uuid | "own-close",
-		{ readonly placement: CasePlacement }
+		{ readonly placement: Pick<CasePlacement, "kind"> }
 	>,
 ): ReadonlySet<Uuid> {
 	const { doc } = scope;
