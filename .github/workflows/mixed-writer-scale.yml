@@ -34,6 +34,7 @@ jobs:
             git switch --detach "$revision"
             echo "Testing $(git rev-parse HEAD)"
             cat > "$file" <<'ENDTEST'
+          import { inferExpressionTypes,hiddenWriterVerdicts } from "@/lib/domain/expression/inference";
           import { it,expect } from "vitest";
           import { produce } from "immer";
           import { testUuid } from "@/__tests__/helpers/uuid";
@@ -77,8 +78,12 @@ jobs:
               return v.ok?"+":v.findings.map((f:any)=>f.code).join(",");
             };
             const result=report(saved);
-            const wire=result==="+"?String(Object.values(exportedBody(saved)._attachments)[0]):"";
-            console.log("GATE",decl,kind,type,result,wire.match(/<bind type="([^"]+)"[^>]+nodeset="\/data\/stamp"/)?.[1],wire.includes("format-date("));
+            if (kind==='mixed'||kind==='instant'||kind==='text'||kind==='day'){
+              const i=inferExpressionTypes(saved);
+              const writer=i.hiddenOpinions.get(clock);
+              const fact=i.propertyTypes.get("patient")?.get("date_opened");
+              console.log("CLOCKINFO",JSON.stringify({key:decl+"-"+kind+"-"+type,result,held:i.hiddenHeld.get(clock),type:i.hiddenTypes.get(clock),lost:i.clockLost.has(clock),opinion:writer?.opinion,outputs:writer?.outputs.map(o=>[o.type,o.clockLost]),prop:fact?.type}));
+            }
             expect(result).toBeTruthy();
           });
           }
