@@ -1,3 +1,4 @@
+import { partAnswer } from "@/lib/domain/answers";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
 
 /**
@@ -288,22 +289,30 @@ const IDENTITY_NAMING: LookupWireNaming = (() => {
 export function lookupWireNaming(
 	definitions: readonly LookupNamingDefinition[],
 ): LookupWireNaming {
-	const tables = definitions.map(tableNaming);
-	const byTableId = new Map(tables.map((table) => [table.tableId, table]));
-	return {
-		tables,
-		tableFor: (tableId) => {
-			const table = byTableId.get(tableId);
-			if (table === undefined) {
-				throw new Error(
-					`lookupWireNaming: table '${tableId}' is not part of the validated definitions snapshot. Validation must reject a dangling table reference before emission.`,
-				);
-			}
-			return table;
-		},
-		maybeTableFor: (tableId) => byTableId.get(tableId),
-	};
+	return namingOf(definitions.length === 0 ? noDefinitions : definitions);
 }
+
+const noDefinitions: readonly LookupNamingDefinition[] = Object.freeze([]);
+const namingOf = partAnswer(
+	"lookup wire naming",
+	(definitions: readonly LookupNamingDefinition[]): LookupWireNaming => {
+		const tables = definitions.map(tableNaming);
+		const byTableId = new Map(tables.map((table) => [table.tableId, table]));
+		return {
+			tables,
+			tableFor: (tableId) => {
+				const table = byTableId.get(tableId);
+				if (table === undefined) {
+					throw new Error(
+						`lookupWireNaming: table '${tableId}' is not part of the validated definitions snapshot. Validation must reject a dangling table reference before emission.`,
+					);
+				}
+				return table;
+			},
+			maybeTableFor: (tableId) => byTableId.get(tableId),
+		};
+	},
+);
 
 /** The semantic column types from the same validated naming snapshot. */
 export function lookupTypeIndexFromNaming(

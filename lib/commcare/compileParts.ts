@@ -329,7 +329,7 @@ function registerActionFor(
 					hostModuleUuid,
 					slot.showWhen,
 					"suite",
-					linkContext.lookupNaming,
+					linkContext.lookupNaming(),
 				);
 	return {
 		commandId: formCommandId(linkContext, target.moduleUuid, target.formUuid),

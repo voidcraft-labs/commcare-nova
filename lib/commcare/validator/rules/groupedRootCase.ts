@@ -1,4 +1,3 @@
-import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
 	type Form,
@@ -22,7 +21,6 @@ import {
 	formLinkProjectionContext,
 	moduleFrameActionsBuildable,
 } from "../../formLinkProjection";
-import { lookupWireNaming } from "../../lookup/naming";
 import type { SessionDatum } from "../../session";
 import { type ValidationError, validationError } from "../errors";
 
@@ -60,7 +58,7 @@ import { type ValidationError, validationError } from "../errors";
  */
 export function groupedRootCaseNeverChosen(
 	doc: BlueprintDoc,
-	lookupContext: LookupValidationContext,
+	context = formLinkProjectionContext(doc),
 ): ValidationError[] {
 	if (
 		!doc.moduleOrder.some(
@@ -68,12 +66,7 @@ export function groupedRootCaseNeverChosen(
 		)
 	)
 		return [];
-	const context = formLinkProjectionContext(doc, {
-		lookupNaming:
-			lookupContext.kind === "available"
-				? lookupWireNaming(lookupContext.definitions)
-				: undefined,
-	});
+
 	const held = new Map<string, ReadonlySet<string>>();
 	const findings: ValidationError[] = [];
 	for (const moduleUuid of doc.moduleOrder) {

@@ -144,9 +144,9 @@ function relevantIds(
 		requireExpressionContext(
 			doc,
 			{ entity: "form", uuid: formUuid, slot: "form_display_condition" },
-			ctx.lookupNaming,
+			ctx.lookupNaming(),
 		),
-		ctx.lookupNaming,
+		ctx.lookupNaming(),
 		selectedCaseSessionDatum(doc, ctx, moduleUuid, formUuid)?.id,
 		entryDatumIdResolver(entryDatumIds(doc, ctx, moduleUuid, formUuid)),
 	);

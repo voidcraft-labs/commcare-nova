@@ -143,7 +143,7 @@ export function readRootSelectionsTaken(ctx: ReadContext, app: DraftApp): void {
 	// walk keeps the other's finding.
 	for (const {
 		location: { formUuid },
-	} of walked(() => rootSelectionTakesNewCase(doc, { kind: "unavailable" }))) {
+	} of walked(() => rootSelectionTakesNewCase(doc))) {
 		const form = app.modules
 			.flatMap((module) => module.forms)
 			.find((one) => one.uuid === formUuid);
@@ -151,7 +151,7 @@ export function readRootSelectionsTaken(ctx: ReadContext, app: DraftApp): void {
 			ctx.accounting.finding(CLAIMS.newCaseTakesRootCase, form.place);
 	}
 	for (const { location, details } of walked(() =>
-		groupedRootCaseNeverChosen(doc, { kind: "unavailable" }),
+		groupedRootCaseNeverChosen(doc),
 	)) {
 		const module = app.modules.find((one) => one.uuid === location.moduleUuid);
 		const root = app.modules.find(

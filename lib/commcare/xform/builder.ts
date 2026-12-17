@@ -121,9 +121,8 @@ import {
 	type Uuid,
 	userPropertySlugsByUuid,
 } from "@/lib/domain";
-import { documentAnswerBy } from "@/lib/domain/answers";
+import { partsAnswer } from "@/lib/domain/answers";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-import { formStructure } from "@/lib/domain/expression/formStructure";
 import type {
 	DatumRef,
 	Expression,
@@ -131,6 +130,7 @@ import type {
 	ProseSlotRef,
 } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
+import { type FormSlice, formSliceOf } from "@/lib/domain/formSlice";
 import { formWireName } from "@/lib/domain/formWireName";
 import type { FIELD_EXTENDED_TEXT_SLOTS } from "@/lib/domain/labelForms";
 import type { LookupOptionsSource } from "@/lib/domain/lookupCarriers";
@@ -624,56 +624,72 @@ export interface QueryRepeatNodeReads {
  * expression of the form and its fields, as `referencedCountResults` finds
  * the read counts. The count placement writes the position node only while
  * it is read; every other node of a query repeat is always written. One per
- * document and form, read from that document's own structure of the form.
+ * form slice and localization, including translated question text.
  * `generatedNodes.ts::generatedNodePaths` reads it to say which of a form's
  * generated nodes the source holds.
  */
-export const queryRepeatNodeReads = documentAnswerBy(
-	"query repeat node reads",
-	(formUuid: Uuid) => formUuid,
-	deriveQueryRepeatNodeReads,
-);
-
-function deriveQueryRepeatNodeReads(
+export function queryRepeatNodeReads(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): QueryRepeatNodeReads {
-	const form = formStructure(doc, formUuid);
-	if (form === undefined)
+	const slice = formSliceOf(doc, formUuid);
+	if (slice === undefined || moduleUuidOfForm(doc, formUuid) === undefined)
 		throw new Error(
 			`Nova was asked which query repeats of form ${formUuid} have their position read, and the app holds no such form in a menu.`,
 		);
-	const positions = new Set<Uuid>();
-	const note = (node: FormNodeRef): void => {
-		if (node.kind === "repeat" && node.role === "query-position")
-			positions.add(node.repeat);
-	};
-	const visit = (expression: Expression): void =>
-		walkExpressionTerms(expression, (term) => {
-			if (term.kind === "form-node") note(term.node);
-			else if (term.kind === "repeat-row")
-				note({
-					kind: "repeat-row",
-					repeat: term.repeat,
-					attribute: term.attribute,
-				});
-			if (
-				term.kind === "form-node" ||
-				term.kind === "repeat-row" ||
-				term.kind === "field"
-			)
-				for (const filter of term.filters ?? []) note(filter.step);
-		});
-	for (const value of expressionSlotValues(doc, {
-		entity: "form",
-		uuid: form.formUuid,
-	}))
-		visit(value.expression);
-	for (const uuid of form.fields.keys())
-		for (const value of expressionSlotValues(doc, { entity: "field", uuid }))
-			visit(value.expression);
-	return { positions };
+	return queryReadsOf({ slice, localization: doc.localization });
 }
+
+// Field prose can read a position in any language. Everything else read
+// here belongs to the form, including the expressions in its case changes.
+const queryReadsOf = partsAnswer(
+	"query repeat node reads",
+	{ slice: true, localization: true },
+	({
+		slice,
+		localization,
+	}: {
+		slice: FormSlice;
+		localization: BlueprintDoc["localization"];
+	}): QueryRepeatNodeReads => {
+		const doc = {
+			forms: { [slice.formUuid]: slice.form },
+			fields: slice.fields,
+			modules: {},
+			localization,
+		};
+		const positions = new Set<Uuid>();
+		const note = (node: FormNodeRef): void => {
+			if (node.kind === "repeat" && node.role === "query-position")
+				positions.add(node.repeat);
+		};
+		const visit = (expression: Expression): void =>
+			walkExpressionTerms(expression, (term) => {
+				if (term.kind === "form-node") note(term.node);
+				else if (term.kind === "repeat-row")
+					note({
+						kind: "repeat-row",
+						repeat: term.repeat,
+						attribute: term.attribute,
+					});
+				if (
+					term.kind === "form-node" ||
+					term.kind === "repeat-row" ||
+					term.kind === "field"
+				)
+					for (const filter of term.filters ?? []) note(filter.step);
+			});
+		for (const value of expressionSlotValues(doc, {
+			entity: "form",
+			uuid: slice.formUuid,
+		}))
+			visit(value.expression);
+		for (const uuid of slice.tree)
+			for (const value of expressionSlotValues(doc, { entity: "field", uuid }))
+				visit(value.expression);
+		return { positions };
+	},
+);
 
 /**
  * The questions of one form a case name or an external id comes from

@@ -18,6 +18,7 @@ import {
 import type { RelationPath, RelationStep } from "./expression/types";
 import { walkExpression } from "./expression/walk";
 import { entrySelectionSettings } from "./formEntryCases";
+import { firstModulesListingForms } from "./formMembership";
 import {
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
@@ -203,17 +204,19 @@ function visitAppRelations(
 	visit: (one: OwnedRelation) => void,
 	directTargetTypes?: DirectTargetTypesByForm,
 ): void {
-	const formTypes = new Map<string, string | undefined>();
-	for (const [module, forms] of Object.entries(doc.formOrder))
-		for (const form of forms)
-			if (!formTypes.has(form))
-				formTypes.set(form, ownRecordValue(doc.modules, module)?.caseType);
+	const ownerOf = firstModulesListingForms(doc.formOrder);
+	function formType(uuid: string) {
+		const owner = ownerOf(uuid);
+		return owner === undefined
+			? undefined
+			: ownRecordValue(doc.modules, owner)?.caseType;
+	}
 	for (const owners of [doc.modules, doc.forms, doc.fields])
 		for (const uuid of Object.keys(owners))
 			for (const one of carrierCaseRelations(
 				doc,
 				uuid as Uuid,
-				formTypes.get(uuid),
+				formType(uuid),
 				directTargetTypes?.get(uuid as Uuid),
 			))
 				visit(one);

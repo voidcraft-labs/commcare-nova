@@ -30,7 +30,13 @@ import {
 	placementIneligibilitySentence,
 	proseText,
 } from "@/lib/domain";
-import { concat, eq, literal, term } from "@/lib/domain/expression/builders";
+import {
+	concat,
+	eq,
+	literal,
+	now,
+	term,
+} from "@/lib/domain/expression/builders";
 import { expandDoc } from "../../../expander";
 import type { ValidationError, ValidationErrorCode } from "../../errors";
 import { runValidation } from "../../runner";
@@ -130,6 +136,24 @@ function workerUpdate(
 }
 
 describe("CASE_WRITE_VIA_INVALID", () => {
+	it("reports a computed clock write through a link even when both cases have the datetime property", () => {
+		const { doc } = fixture("followup", {
+			operations: () => [
+				own({ writes: [viaWrite({ property: "seen_at", value: now() })] }),
+			],
+		});
+		const timed = editDoc(doc, (draft) => {
+			for (const type of draft.caseTypes ?? []) {
+				type.properties.push({
+					name: "seen_at",
+					label: proseText("Seen"),
+					data_type: "datetime",
+				});
+			}
+		});
+		expect(findings(timed, "CASE_WRITE_VIA_INVALID")).toHaveLength(1);
+	});
+
 	it("admits a save to the case above from a follow-up's own case", () => {
 		const { doc } = fixture("followup", {
 			operations: () => [own({ writes: [viaWrite()] })],

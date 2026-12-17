@@ -4,12 +4,11 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
-	caseListSessionDatums,
-	entrySessionDatums,
+	entryProjection,
 	formLinkProjectionContext,
 } from "./formLinkProjection";
 import type { LookupWireNaming } from "./lookup/naming";
-import type { SessionDatum } from "./session";
+
 import { type ValidationError, validationError } from "./validator/errors";
 
 /**
@@ -60,7 +59,15 @@ export function hqNestedSelectionFindings(
 	}
 	const context = formLinkProjectionContext(doc, {
 		...(lookupNaming !== undefined && { lookupNaming }),
-		onHqSelectionBoundMismatch: (issue) => {
+	});
+	function inspect(moduleUuid: Uuid, formUuid?: Uuid) {
+		const { datums, boundMismatches } = entryProjection(
+			doc,
+			context,
+			moduleUuid,
+			formUuid,
+		);
+		for (const issue of boundMismatches) {
 			const { names, parent, child } = menuNames(
 				issue.sourceModuleUuid,
 				issue.targetModuleUuid,
@@ -77,13 +84,7 @@ export function hqNestedSelectionFindings(
 					targetMaximum: String(issue.targetMaximum),
 				},
 			);
-		},
-	});
-	function inspect(
-		moduleUuid: Uuid,
-		datums: readonly SessionDatum[],
-		formUuid?: Uuid,
-	) {
+		}
 		for (const datum of datums) {
 			const parent = datum.parentSelection;
 			if (parent?.maxSelectValue === undefined) continue;
@@ -112,14 +113,10 @@ export function hqNestedSelectionFindings(
 	}
 	for (const moduleUuid of context.moduleOrder) {
 		for (const formUuid of context.formOrder[moduleUuid] ?? []) {
-			inspect(
-				moduleUuid,
-				entrySessionDatums(doc, context, moduleUuid, formUuid),
-				formUuid,
-			);
+			inspect(moduleUuid, formUuid);
 		}
 		if (moduleHasCaseListMenuItem(doc.modules[moduleUuid])) {
-			inspect(moduleUuid, caseListSessionDatums(doc, context, moduleUuid));
+			inspect(moduleUuid);
 		}
 	}
 	return [...findings.values()];

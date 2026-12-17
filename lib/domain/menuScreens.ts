@@ -19,7 +19,11 @@
 // `MenuScreenSource`.
 
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
-import { advancedLoadTags, menuEmittedAdvanced } from "./advancedEntryDatums";
+import {
+	advancedLoadTags,
+	menuEmittedAdvanced,
+	menuEntriesAreAdvanced,
+} from "./advancedEntryDatums";
 import { partsAnswer } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import {
@@ -423,13 +427,7 @@ function entryFirstDatumKey(
 			new Set([...visiting, entry.module]),
 		);
 	}
-	if (
-		entry.kind === "browse" ||
-		!menuEmittedAdvanced(
-			doc,
-			doc.modules[entry.module]?.formsFromMenu?.menuUuid ?? entry.module,
-		)
-	)
+	if (entry.kind === "browse" || !menuEntriesAreAdvanced(doc, entry.module))
 		return first.key;
 	const tag = advancedLoadTags(doc, entry.form)[0];
 	return tag === undefined ? first.key : advancedDatumKey(tag);

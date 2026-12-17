@@ -124,20 +124,6 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   types every form's operations with nothing carried in, under the indexes
   of the forms no layout decides: answers there that read an index are
   derived once more, and kept for indexes the rounds may never assume.
-- The case types carried along form links are one answer per entry
-  (`caseLinkOwners.ts::carriedAt`), which takes settled types from the
-  entries upstream of it. Entries that link to each other in a ring each
-  walk the whole ring, so a ring of k entries costs k walks of it. As a
-  stage over route summaries the ring is walked once.
-- `formLinkProjectionContext` becomes an answer of the document, with its
-  three observer callbacks turned into data so a remembered projection still
-  reports. Today it is one of the workspaces the table keeps unfrozen
-  (`answers.ts::documentWorkspace`), and a context asked with an observer or
-  a function option is made fresh at each ask.
-- A form's plan of generated nodes (`xform/generatedNodes.ts::
-  planGeneratedNodes`), another workspace, allocates a clock node's name
-  when the emitter first asks for it; it becomes an answer once the clock
-  reads it names are derived with the rest of the plan.
 - The answers that still cost a walk per ask because their key is a function
   or an object made per call: `caseScalarTextGuards` and its siblings asked
   with a placement predicate, and the case change edit verdict,
@@ -197,20 +183,13 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
 - Per-form answers still keyed by the whole document, which an edit of one
   form derives again for every form: form expression facts, entry datum
   supplies, the case placement plan and what stands on it, the generated
-  node plan, the form node graph of a form-link slot's context (a spread of
-  the form's facts, `context.ts`), and the query repeat node reads
-  (`xform/builder.ts::queryRepeatNodeReads`), which read each field's
-  translated prose through `referenceSlots.ts::expressionSlotValues`, so
-  they take the localization beside the form's structure.
+  node plan, and the form node graph of a form-link slot's context.
 - Validation rules that run over the whole app outside the table at every
   gate (`lib/commcare/validator/runner.ts`: the app rules, the lookup
   references).
 - A field edit's validation scope takes in every form with a form link
   (`lib/doc/incrementalValidationScope.ts::addFormLinkSources`), so a scoped
   gate costs about what the whole one does.
-- The two parent-selection rules and `groupedRootCaseNeverChosen` build a
-  fresh link projection at every gate (`formLinkProjectionContext` asked
-  with a callback, and a `lookupWireNaming` made per call).
 - The reconciler's echo applies a batch the store already applied, and on
   equal documents keeps its own object, not the fold
   (`lib/collab/reconciler.ts::refoldDisplayed`), so the echo's answers are

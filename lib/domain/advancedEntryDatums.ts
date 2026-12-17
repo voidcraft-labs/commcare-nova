@@ -82,6 +82,7 @@ import {
 	type ResolvedFormLinkTarget,
 	resolveFormLinkTarget,
 } from "./formLinkTargets";
+import { firstOrderedModuleListingForm } from "./formMembership";
 import {
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
@@ -114,9 +115,7 @@ import type { Uuid } from "./uuid";
 export { chainLoadOfTarget, ownFormSelectionIndex };
 
 function owningModule(doc: BlueprintDoc, formUuid: Uuid): Uuid | undefined {
-	for (const moduleUuid of doc.moduleOrder)
-		if (doc.formOrder[moduleUuid]?.includes(formUuid)) return moduleUuid;
-	return undefined;
+	return firstOrderedModuleListingForm(doc, formUuid) as Uuid | undefined;
 }
 
 // ── The loads ───────────────────────────────────────────────────────────

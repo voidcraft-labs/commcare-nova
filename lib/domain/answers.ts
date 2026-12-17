@@ -86,9 +86,6 @@
 // since its derivation is the one the stand-in stood for. A derivation that
 // throws leaves nothing behind; the next ask derives again.
 //
-// One exception to freezing: `documentWorkspace`, for the few objects that
-// cannot be frozen. Its doc comment names each and says why.
-
 import { freeze, isDraft, isDraftable } from "immer";
 import type { BlueprintDoc } from "./blueprint";
 import { isDeeplySettled } from "./settled";
@@ -258,8 +255,6 @@ interface Slot {
 	readonly root: Level;
 	readonly derive: Spread<unknown>;
 	readonly onReentry: Spread<unknown> | undefined;
-	/** False for a `documentWorkspace` alone. */
-	readonly freezes: boolean;
 	/** Whether an answer for an open subject is held while deriving. */
 	readonly holds: boolean;
 }
@@ -271,7 +266,6 @@ function slot(
 		readonly onReentry?: (...args: never) => unknown;
 		readonly heldWhileDeriving?: true;
 	},
-	freezes = true,
 ): Slot {
 	return {
 		name,
@@ -279,7 +273,6 @@ function slot(
 		derive: spread(derive),
 		onReentry:
 			options.onReentry === undefined ? undefined : spread(options.onReentry),
-		freezes,
 		holds: options.heldWhileDeriving === true,
 	};
 }
@@ -333,7 +326,7 @@ function settle(
 		const value = owner.derive(subject, a, b, c, d);
 		if (at.state === DERIVING) {
 			if (keep) {
-				if (owner.freezes && isObject(value)) ownedSnapshot(owner.name, value);
+				if (isObject(value)) ownedSnapshot(owner.name, value);
 				at.value = value;
 			} else if (depth > 0 && owner.holds && !isDraft(subject)) {
 				at.value = value;
@@ -713,52 +706,5 @@ export function answerOverBy<S extends object, A extends AnswerArgs, T>(
 			c,
 			d,
 		) as Frozen<T>;
-	};
-}
-
-/**
- * A workspace kept per document and key: an object that cannot be frozen, so
- * it is no answer. It is kept, unfrozen, for a settled document, and it is
- * never an `answerOver` subject. Re-entry throws. It serves exactly these,
- * each until it is replaced by answers of its own:
- *
- * - the form link projection context (`lib/commcare/formLinkProjection.ts::
- *   formLinkProjectionContext`), one per document and every option it depends
- *   on, which fills its maps of entry datums and searches as it is asked;
- * - a form's plan of generated nodes (`lib/commcare/xform/generatedNodes.ts::
- *   planGeneratedNodes`), one per document and form, which takes a clock
- *   node's name the first time the emitter asks for it and records it among
- *   the plan's nodes.
- *
- * Each caller asks for the one kept object instead of making its own.
- * `whenOpen` says what an ask with a document still open gets: "fresh", a
- * new workspace at each ask, right where the workspace only saves work (the
- * contexts); "refuse", an error, where its askers read what each other left
- * in it (the plan, whose recorded nodes one asker allocates and another
- * lists), so a new one at each ask would be a wrong answer.
- */
-export function documentWorkspace<A extends AnswerArgs, W extends object>(
-	name: string,
-	keyOf: (...args: A) => AnswerKey,
-	make: (doc: BlueprintDoc, ...args: A) => W,
-	whenOpen: "fresh" | "refuse",
-): (doc: BlueprintDoc, ...args: A) => W {
-	const owner = slot(name, make, {}, false);
-	const key = spread(keyOf);
-	return (
-		doc: BlueprintDoc,
-		a?: unknown,
-		b?: unknown,
-		c?: unknown,
-		d?: unknown,
-	) => {
-		const at = keyStep(step(owner.root, doc), key(a, b, c, d));
-		if (at.value !== NOTHING) return at.value as W;
-		const keep = isDeeplySettled(doc);
-		if (!keep && whenOpen === "refuse")
-			throw new Error(
-				`"${name}" was asked for a document that can still be written. Its askers share what it holds, so there is one only for a settled document, and a new one at each ask would give each asker a different answer. Settle the document first (settledCopyOf) and ask with that.`,
-			);
-		return settle(owner, at, keep, doc, a, b, c, d) as W;
 	};
 }

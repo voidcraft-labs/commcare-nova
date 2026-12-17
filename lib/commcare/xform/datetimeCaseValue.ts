@@ -3,6 +3,7 @@ import { formField, term } from "@/lib/domain/expression/builders";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { instantOperand } from "@/lib/domain/expression/instantOperand";
 import type { Expression } from "@/lib/domain/expression/types";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import {
 	storedDatetimeWire,
 	type WireBuildContext,
@@ -91,4 +92,13 @@ export function questionDatetimeCaseValue(
 			throw new Error("A question read has no switch.");
 		},
 	});
+}
+
+/** Whether an expression reads the device's clock, `now()`. */
+export function holdsClockRead(expression: Expression): boolean {
+	let found = false;
+	walkExpressionNodes(expression, (node) => {
+		if (node.kind === "now") found = true;
+	});
+	return found;
 }

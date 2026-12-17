@@ -3,7 +3,7 @@ import {
 	explicitFormCaseSelections,
 	formSelectionShowsConfirm,
 } from "@/lib/domain/advancedEntryDatums";
-import { documentAnswerBy, documentWorkspace } from "@/lib/domain/answers";
+import { documentAnswer, documentAnswerBy } from "@/lib/domain/answers";
 import { moduleCaseTypeForActions as domainModuleCaseTypeForActions } from "@/lib/domain/basicCaseSlots";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
@@ -262,16 +262,6 @@ export interface FormLinkProjectionContext {
 	readonly entryMetadataOnly: boolean;
 	/** A running form needs its entry functions even when it already has the list selections. */
 	readonly renderEntryValues: boolean;
-	readonly onParentSelectionConflict?: (moduleUuid: Uuid) => void;
-	/** Export-only observer of an HQ root alignment that would bypass a bound. */
-	readonly onHqSelectionBoundMismatch?: (
-		issue: HqSelectionBoundMismatch,
-	) => void;
-	/** Observer of a child entry whose new case HQ's root alignment would
-	 *  give a root selection's id (`hqRootAlignmentTakenNewCase`). */
-	readonly onRootSelectionTakesNewCase?: (
-		issue: RootSelectionTakesNewCase,
-	) => void;
 	readonly projectSearchId?: WireIdentity["projectSearchId"];
 	readonly runtimeTarget?: RuntimeTarget;
 	readonly moduleOrder: readonly Uuid[];
@@ -297,14 +287,10 @@ export interface FormLinkProjectionContext {
 	/** Whether the target includes case writes of capture links. */
 	readonly captures: boolean;
 	readonly attachmentTarget: AttachmentUrlTarget | null;
-	readonly lookupNaming?: LookupWireNaming;
+	/** A naming can hold caller-owned table definitions. Keep it by reference without freezing them. */
+	readonly lookupNaming: () => LookupWireNaming | undefined;
 	/** The running Preview's existing fallback when its worker row is absent. */
 	readonly workerProperty?: WireTermBindings["workerProperty"];
-	/** Entry datums by form, derived once per context: a form target's frame
-	 *  reads every form of its module, once per link, once per pass. Each is
-	 *  derived from the context's own document (`doc`), so the memo holds
-	 *  whatever document a reader passes beside the context. */
-	readonly entryDatums: Map<string, readonly SessionDatum[]>;
 	/** The module whose menu selection supplies each selectable datum. Kept
 	 * out of `SessionDatum` because it is projection provenance, never wire. */
 	readonly selectionSourceModules: WeakMap<SessionDatum, Uuid>;
@@ -314,7 +300,6 @@ export interface FormLinkProjectionContext {
 	readonly chainDatumIds: WeakMap<SessionDatum, string>;
 	readonly alignedSelectionSources: WeakMap<SessionDatum, Uuid>;
 	readonly tileGroupingSources: WeakMap<SessionDatum, Uuid>;
-	readonly datumIds: Map<string, readonly EntryDatumId[]>;
 	/** Stable command identity for runtime projections; never emitted on wire.
 	 * A module command records the module whose screen its id names, which is
 	 * the parent for a submenu that shows its forms there; a form command
@@ -326,8 +311,6 @@ export interface FormLinkProjectionContext {
 	/** Root-computed datums copied into a child entry by `add_parent_datums`.
 	 * Weak provenance keeps the session wire object unchanged. */
 	readonly fromParentModuleDatums: WeakSet<SessionDatum>;
-	/** The inline search of each menu whose forms read the search, built once per context. */
-	readonly inlineSearches: Map<Uuid, InlineSearchEmission>;
 	/** The datum each placed `<query>` feeds (HQ `WorkflowQueryMeta.next_datum`). */
 	readonly queryNextDatums: WeakMap<SessionDatum, SessionDatum>;
 }
@@ -354,13 +337,6 @@ export interface FormLinkProjectionOptions {
 	readonly expressionDoc?: BlueprintDoc;
 	readonly entryMetadataOnly?: boolean;
 	readonly renderEntryValues?: boolean;
-	readonly onParentSelectionConflict?: (moduleUuid: Uuid) => void;
-	readonly onHqSelectionBoundMismatch?: (
-		issue: HqSelectionBoundMismatch,
-	) => void;
-	readonly onRootSelectionTakesNewCase?: (
-		issue: RootSelectionTakesNewCase,
-	) => void;
 	readonly projectSearchId?: WireIdentity["projectSearchId"];
 	readonly runtimeTarget?: RuntimeTarget;
 	readonly attachmentTarget?: AttachmentUrlTarget | null;
@@ -374,26 +350,13 @@ export interface FormLinkProjectionOptions {
 	readonly newCaseDatums?: (formUuid: Uuid) => readonly PlannedNewCaseDatum[];
 }
 
-/**
- * The form link projection context of `doc` under `opts`: one per document
- * and options, shared by every caller that asks with the same ones
- * (`answers.ts::documentWorkspace`), so each entry's datums are derived once
- * whichever caller asks first. A context made with an observer or a function
- * of the caller's own (`onParentSelectionConflict`,
- * `onHqSelectionBoundMismatch`, `onRootSelectionTakesNewCase`,
- * `projectSearchId`, `workerProperty`, `writesWorker`, `newCaseDatums`) is
- * that caller's alone: an observer hears only what is derived, and a
- * function is no key, so such a context is made afresh on every call. So is
- * one whose expression document can still be written (below).
- */
+/** A caller-supplied function cannot be an answer key. A context with one
+ * belongs to the caller alone. Its entries still share answers by context. */
 export function formLinkProjectionContext(
 	doc: BlueprintDoc,
 	opts: FormLinkProjectionOptions = {},
 ): FormLinkProjectionContext {
 	if (
-		opts.onParentSelectionConflict !== undefined ||
-		opts.onHqSelectionBoundMismatch !== undefined ||
-		opts.onRootSelectionTakesNewCase !== undefined ||
 		opts.projectSearchId !== undefined ||
 		opts.workerProperty !== undefined ||
 		opts.writesWorker !== undefined ||
@@ -414,7 +377,7 @@ export function formLinkProjectionContext(
  * as what the context reads of it. The expression document by identity: the
  * context reads its content (a menu's case list step datum id and its
  * registration form's return, `inlineSearchFor` and the registration
- * frames) and keeps what it built from them in its own maps, so an identity
+ * frames). An identity
  * key is right only because the document under it never changes. It is
  * settled all the way down, or it is the document itself: one that can
  * still be written never reaches this key (`formLinkProjectionContext`
@@ -423,7 +386,7 @@ export function formLinkProjectionContext(
  * namings are one object each), and the runtime and attachment targets by
  * their members.
  */
-const keptFormLinkProjectionContext = documentWorkspace(
+const keptFormLinkProjectionContext = documentAnswerBy(
 	"form link projection context",
 	(opts: FormLinkProjectionOptions) => {
 		const entryMetadataOnly = opts.entryMetadataOnly === true;
@@ -442,74 +405,76 @@ const keptFormLinkProjectionContext = documentWorkspace(
 		];
 	},
 	makeFormLinkProjectionContext,
-	"fresh",
+);
+
+/** The order and ownership of entries are the same even for callers
+ * with their own compiler or Preview bindings. */
+const projectionLayout = documentAnswer(
+	"form link projection layout",
+	(doc) => {
+		const moduleOrder = workerModuleOrder(doc);
+		const formOrder: Record<string, readonly Uuid[]> = {};
+		const owningModules = new Map<Uuid, Uuid>();
+		for (const moduleUuid of moduleOrder) {
+			const owned = orderedFormUuids(doc, moduleUuid);
+			formOrder[moduleUuid] = doc.modules[moduleUuid]?.formsFromMenu
+				? menuFormUuidsOf(doc, moduleUuid)
+				: owned;
+			for (const formUuid of owned)
+				if (!owningModules.has(formUuid))
+					owningModules.set(formUuid, moduleUuid);
+		}
+		const physicalOrder = physicalMenuOrder(doc);
+		const modulePositions = new Map<Uuid, number>();
+		for (const [position, uuid] of physicalOrder.entries())
+			if (!modulePositions.has(uuid)) modulePositions.set(uuid, position);
+		return {
+			moduleOrder,
+			physicalOrder,
+			modulePositions,
+			formOrder,
+			owningModules,
+		};
+	},
 );
 
 function makeFormLinkProjectionContext(
 	doc: BlueprintDoc,
 	opts: FormLinkProjectionOptions,
 ): FormLinkProjectionContext {
-	const moduleOrder = workerModuleOrder(doc);
+	const { lookupNaming, moduleKinds } = opts;
 	const captures = opts.captures === true || opts.attachmentTarget != null;
-	const formOrder: Record<string, readonly Uuid[]> = {};
-	const owningModules = new Map<Uuid, Uuid>();
-	for (const moduleUuid of moduleOrder) {
-		const owned = orderedFormUuids(doc, moduleUuid);
-		formOrder[moduleUuid] = doc.modules[moduleUuid]?.formsFromMenu
-			? menuFormUuidsOf(doc, moduleUuid)
-			: owned;
-		for (const formUuid of owned)
-			if (!owningModules.has(formUuid)) owningModules.set(formUuid, moduleUuid);
-	}
 	const newCaseDatums =
 		opts.newCaseDatums ??
 		((formUuid: Uuid) =>
-			formCaseEntryPlan(doc, formUuid, opts.moduleKinds, captures).datums);
-	const physicalOrder = physicalMenuOrder(doc);
-	const modulePositions = new Map<Uuid, number>();
-	for (const [position, uuid] of physicalOrder.entries())
-		if (!modulePositions.has(uuid)) modulePositions.set(uuid, position);
+			formCaseEntryPlan(doc, formUuid, moduleKinds, captures).datums);
 	return {
 		doc,
 		expressionDoc: opts.expressionDoc ?? doc,
 		entryMetadataOnly: opts.entryMetadataOnly === true,
 		renderEntryValues:
 			opts.renderEntryValues ?? opts.entryMetadataOnly !== true,
-		...(opts.onParentSelectionConflict && {
-			onParentSelectionConflict: opts.onParentSelectionConflict,
-		}),
-		...(opts.onHqSelectionBoundMismatch !== undefined && {
-			onHqSelectionBoundMismatch: opts.onHqSelectionBoundMismatch,
-		}),
-		...(opts.onRootSelectionTakesNewCase !== undefined && {
-			onRootSelectionTakesNewCase: opts.onRootSelectionTakesNewCase,
-		}),
 		projectSearchId: opts.projectSearchId,
-		runtimeTarget: opts.runtimeTarget,
-		moduleOrder,
-		physicalOrder,
-		modulePositions,
-		formOrder,
-		owningModules,
+		runtimeTarget: opts.runtimeTarget && { ...opts.runtimeTarget },
+		...projectionLayout(doc),
 		moduleKinds: opts.moduleKinds ?? "emitted",
 		writesWorker: opts.writesWorker,
 		newCaseDatums,
 		captures,
-		attachmentTarget: opts.attachmentTarget ?? null,
-		...(opts.lookupNaming !== undefined && { lookupNaming: opts.lookupNaming }),
+		attachmentTarget: opts.attachmentTarget
+			? { ...opts.attachmentTarget }
+			: null,
+		lookupNaming: () => lookupNaming,
 		...(opts.workerProperty === undefined
 			? {}
 			: { workerProperty: opts.workerProperty }),
-		entryDatums: new Map(),
 		selectionSourceModules: new WeakMap(),
 		sourceFormSelections: new WeakMap(),
 		chainDatumIds: new WeakMap(),
 		alignedSelectionSources: new WeakMap(),
 		tileGroupingSources: new WeakMap(),
-		datumIds: new Map(),
 		commandTargets: new WeakMap(),
 		fromParentModuleDatums: new WeakSet(),
-		inlineSearches: new Map(),
 		queryNextDatums: new WeakMap(),
 	};
 }
@@ -541,32 +506,36 @@ export function inlineSearchFor(
 	ctx: FormLinkProjectionContext,
 	moduleUuid: Uuid,
 ): InlineSearchEmission | undefined {
-	const doc = ctx.doc;
-	/* A menu listing another menu's forms runs its own Search over the case
-	 * type it lists, which only the menu it lists stores. */
-	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
-	if (mod === undefined || !moduleUsesInlineSearch(mod)) return undefined;
-	const held = ctx.inlineSearches.get(moduleUuid);
-	if (held !== undefined) return held;
-	const parentUuid = parentSelectModuleUuid(doc, moduleUuid);
-	const ancestorCaseType =
-		parentUuid === undefined
-			? undefined
-			: menuWithInheritedCaseSettings(doc, parentUuid)?.caseType;
-	const search = projectSearchOf(mod);
-	const built = buildInlineSearch({
-		projectSearchId: search && ctx.projectSearchId?.(search.searchUuid),
-		runtimeTarget: ctx.runtimeTarget,
-		module: mod,
-		moduleIndex: moduleIndexOf(ctx, moduleUuid),
-		expressions: moduleExpressionContexts(doc, mod.uuid, ctx.lookupNaming),
-		lookupNaming: ctx.lookupNaming,
-		...(ancestorCaseType !== undefined && { ancestorCaseType }),
-		datumId: caseListStepDatumId(ctx.expressionDoc, moduleUuid),
-	});
-	ctx.inlineSearches.set(moduleUuid, built);
-	return built;
+	return inlineSearchAnswer(ctx.doc, ctx, moduleUuid);
 }
+
+const inlineSearchAnswer = documentAnswerBy(
+	"inline search",
+	(ctx: FormLinkProjectionContext, moduleUuid: Uuid) => [ctx, moduleUuid],
+	(doc, ctx, moduleUuid) => {
+		/* A menu listing another menu's forms runs its own Search over the case
+		 * type it lists, which only the menu it lists stores. */
+		const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
+		if (mod === undefined || !moduleUsesInlineSearch(mod)) return undefined;
+		const parentUuid = parentSelectModuleUuid(doc, moduleUuid);
+		const ancestorCaseType =
+			parentUuid === undefined
+				? undefined
+				: menuWithInheritedCaseSettings(doc, parentUuid)?.caseType;
+		const search = projectSearchOf(mod);
+		const built = buildInlineSearch({
+			projectSearchId: search && ctx.projectSearchId?.(search.searchUuid),
+			runtimeTarget: ctx.runtimeTarget,
+			module: mod,
+			moduleIndex: moduleIndexOf(ctx, moduleUuid),
+			expressions: moduleExpressionContexts(doc, mod.uuid, ctx.lookupNaming()),
+			lookupNaming: ctx.lookupNaming(),
+			...(ancestorCaseType !== undefined && { ancestorCaseType }),
+			datumId: caseListStepDatumId(ctx.expressionDoc, moduleUuid),
+		});
+		return built;
+	},
+);
 
 /** `inlineSearchFor`'s query metadata alone, for a projection that reads
  *  only the entry's datums. */
@@ -805,8 +774,12 @@ function selectableDatums(
 			caseListFilter: detail.caseListConfig?.filter,
 			additionalCaseTypes: selectedModule.caseListConfig?.additionalCaseTypes,
 			excludedOwnerIds: detail.caseSearchConfig?.excludedOwnerIds,
-			expressions: moduleExpressionContexts(doc, detail.uuid, ctx.lookupNaming),
-			lookupNaming: ctx.lookupNaming,
+			expressions: moduleExpressionContexts(
+				doc,
+				detail.uuid,
+				ctx.lookupNaming(),
+			),
+			lookupNaming: ctx.lookupNaming(),
 			...caseContextDetailIds(doc, detailUuid, (id) => moduleIndexOf(ctx, id)),
 			...(index === chain.length - 1 &&
 			(detail.caseListConfig?.columns ?? []).some(
@@ -903,22 +876,21 @@ function hqRootAlignmentTakenNewCase(
  * session namespace, so collisions are renamed and same-case selections are
  * aligned to the parent's datum identity. Parent computed datums are carried
  * forward; unrelated parent selections are not. A new case HQ would match to
- * a root selection is reported (`onRootSelectionTakesNewCase`), and the
+ * a root selection is recorded with the entry, and the
  * validator refuses the document, so it keeps its own id here. */
 function alignWithRootMenu(
 	doc: BlueprintDoc,
 	ctx: FormLinkProjectionContext,
 	entry: DatumEntry,
+	report: AlignmentReport,
 	current: SessionDatum[],
 	newCases: ReadonlySet<SessionDatum> = new Set(),
 ): SessionDatum[] {
 	const alignment = rootSelectionAlignment(doc, entry);
 	const parent = alignment.parentEntry;
 	if (parent === undefined) return current;
-	for (const issue of alignment.boundMismatches)
-		ctx.onHqSelectionBoundMismatch?.(issue);
-	if (alignment.parentSelectionConflict)
-		ctx.onParentSelectionConflict?.(entry.module);
+	report.boundMismatches = alignment.boundMismatches;
+	report.parentSelectionConflict = alignment.parentSelectionConflict;
 	// HQ aligns a child entry with its root's first form, and where the root
 	// has none it returns the child's datums as they are
 	// (`EntriesHelper.add_parent_datums`: `_get_first_forms_datums` is empty,
@@ -946,21 +918,16 @@ function alignWithRootMenu(
 		if (parentIds.has(datum.id))
 			datum.id = `${datum.id}_${datum.alignmentSuffix ?? datum.caseType ?? "child"}`;
 	}
-	if (
-		entry.kind === "form" &&
-		parent.kind === "form" &&
-		newCases.size > 0 &&
-		ctx.onRootSelectionTakesNewCase !== undefined
-	) {
+	if (entry.kind === "form" && parent.kind === "form" && newCases.size > 0) {
 		const taken = hqRootAlignmentTakenNewCase(parentDatums, current, newCases);
 		if (taken?.caseType !== undefined)
-			ctx.onRootSelectionTakesNewCase({
+			report.takenNewCase = {
 				moduleUuid: entry.module,
 				formUuid: entry.form,
 				rootModuleUuid: parent.module,
 				rootFormUuid: parent.form,
 				caseType: taken.caseType,
-			});
+			};
 	}
 	const remaining = [...current];
 	const prefix: SessionDatum[] = [];
@@ -1035,24 +1002,66 @@ export function entrySessionDatums(
 	formUuid: Uuid,
 ): readonly SessionDatum[] {
 	contextDocument("entrySessionDatums", doc, ctx);
-	const route = `${moduleUuid}/${formUuid}`;
-	const held = ctx.entryDatums.get(route);
-	if (held !== undefined) return held;
+	return entryProjection(doc, ctx, moduleUuid, formUuid).datums;
+}
+
+interface AlignmentReport {
+	boundMismatches: readonly HqSelectionBoundMismatch[];
+	parentSelectionConflict: boolean;
+	takenNewCase?: RootSelectionTakesNewCase;
+}
+
+/** An entry carries its alignment findings beside its datums. Asking for
+ * the datums first never consumes a finding that a later validator needs. */
+export const entryProjection = documentAnswerBy(
+	"entry projection",
+	(ctx: FormLinkProjectionContext, moduleUuid: Uuid, formUuid?: Uuid) => [
+		ctx,
+		moduleUuid,
+		formUuid,
+	],
+	(
+		doc,
+		ctx,
+		moduleUuid,
+		formUuid?: Uuid,
+	): Readonly<AlignmentReport> & {
+		readonly datums: readonly SessionDatum[];
+	} => {
+		contextDocument("entryProjection", doc, ctx);
+		const report: AlignmentReport = {
+			boundMismatches: [],
+			parentSelectionConflict: false,
+		};
+		const datums =
+			formUuid === undefined
+				? deriveCaseListDatums(doc, ctx, moduleUuid, report)
+				: deriveEntryDatums(doc, ctx, moduleUuid, formUuid, report);
+		return { ...report, datums };
+	},
+);
+
+function deriveEntryDatums(
+	doc: BlueprintDoc,
+	ctx: FormLinkProjectionContext,
+	moduleUuid: Uuid,
+	formUuid: Uuid,
+	report: AlignmentReport,
+): readonly SessionDatum[] {
 	const form = doc.forms[formUuid];
 	const mod = doc.modules[moduleUuid];
 	if (form === undefined || mod === undefined) return [];
 	if (ctx.moduleKinds === "emitted") {
 		const plan = formCaseEntryPlan(doc, formUuid, undefined, ctx.captures);
 		if (plan.kind === "advanced") {
-			const aligned = advancedEntrySessionDatums(
+			return advancedEntrySessionDatums(
 				doc,
 				ctx,
 				moduleUuid,
 				formUuid,
 				plan,
+				report,
 			);
-			ctx.entryDatums.set(route, aligned);
-			return aligned;
 		}
 	}
 	const caseType = moduleCaseTypeForActions(doc, moduleUuid);
@@ -1065,7 +1074,7 @@ export function entrySessionDatums(
 	);
 	const newCases = ctx.newCaseDatums(formUuid);
 	const datums = deriveSessionDatums({
-		expressions: moduleExpressionContexts(doc, moduleUuid, ctx.lookupNaming),
+		expressions: moduleExpressionContexts(doc, moduleUuid, ctx.lookupNaming()),
 		formType: form.type,
 		moduleIndex: moduleIndexOf(ctx, moduleUuid),
 		...(caseType !== "" && { caseType }),
@@ -1097,6 +1106,7 @@ export function entrySessionDatums(
 			doc,
 			ctx,
 			{ kind: "form", module: moduleUuid, form: formUuid },
+			report,
 			datums,
 			new Set(
 				datums.filter(
@@ -1105,7 +1115,6 @@ export function entrySessionDatums(
 			),
 		),
 	);
-	ctx.entryDatums.set(route, aligned);
 	return aligned;
 }
 
@@ -1141,6 +1150,7 @@ function advancedEntrySessionDatums(
 	moduleUuid: Uuid,
 	formUuid: Uuid,
 	plan: FormCaseEntryPlan,
+	report: AlignmentReport,
 ): readonly SessionDatum[] {
 	const { loads } = plan;
 
@@ -1198,10 +1208,10 @@ function advancedEntrySessionDatums(
 				expressions: moduleExpressionContexts(
 					doc,
 					listModule,
-					ctx.lookupNaming,
+					ctx.lookupNaming(),
 				),
-				...(ctx.lookupNaming !== undefined && {
-					lookupNaming: ctx.lookupNaming,
+				...(ctx.lookupNaming() !== undefined && {
+					lookupNaming: ctx.lookupNaming(),
 				}),
 				...caseContextDetailIds(doc, listModule, (id) =>
 					moduleIndexOf(ctx, id),
@@ -1217,7 +1227,7 @@ function advancedEntrySessionDatums(
 	const loadDatums = deriveSessionDatums({
 		formType: doc.forms[formUuid]?.type ?? "followup",
 		moduleIndex: moduleIndexOf(ctx, moduleUuid),
-		expressions: moduleExpressionContexts(doc, moduleUuid, ctx.lookupNaming),
+		expressions: moduleExpressionContexts(doc, moduleUuid, ctx.lookupNaming()),
 		advancedLoads: inputs,
 	});
 	made = loadDatums;
@@ -1239,6 +1249,7 @@ function advancedEntrySessionDatums(
 		doc,
 		ctx,
 		{ kind: "form", module: moduleUuid, form: formUuid },
+		report,
 		[...loadDatums, ...computed],
 	);
 	// HQ adjusts only the nodesets and functions of actions whose case_index names
@@ -1288,7 +1299,7 @@ function advancedEntrySessionDatums(
 				formUuid,
 				load.selection,
 				refs,
-				ctx.lookupNaming,
+				ctx.lookupNaming(),
 			);
 			if (!auto) continue;
 			datum.function = auto.value;
@@ -1303,7 +1314,7 @@ function advancedEntrySessionDatums(
 					formUuid,
 					selection,
 					refs,
-					ctx.lookupNaming,
+					ctx.lookupNaming(),
 					sessionRef,
 				)?.value ?? auto.value;
 		}
@@ -1317,7 +1328,7 @@ function advancedEntrySessionDatums(
 				"form_entry_value",
 				row.value,
 				refs,
-				ctx.lookupNaming,
+				ctx.lookupNaming(),
 			);
 			computed[index].renderFunction = (sessionRef) =>
 				entryValueWire(
@@ -1327,7 +1338,7 @@ function advancedEntrySessionDatums(
 					"form_entry_value",
 					row.value,
 					refs,
-					ctx.lookupNaming,
+					ctx.lookupNaming(),
 					sessionRef,
 				);
 		}
@@ -1412,131 +1423,134 @@ export interface EntryDatumId {
 /** Resolve identities only from actual entry datums, after root alignment.
  *  A form's are held by the context and derived from the context's own
  *  document, so `doc` must be that document (`contextDocument`). */
-export function entryDatumIds(
-	doc: BlueprintDoc,
-	ctx: FormLinkProjectionContext,
-	moduleUuid: Uuid,
-	formUuid?: Uuid,
-): readonly EntryDatumId[] {
-	contextDocument("entryDatumIds", doc, ctx);
-	if (formUuid !== undefined) {
-		const held = ctx.datumIds.get(`${moduleUuid}/${formUuid}`);
-		if (held !== undefined) return held;
-		if (
-			owningModuleOf(ctx, formUuid) !== moduleUuid &&
-			!ctx.formOrder[moduleUuid]?.includes(formUuid)
-		)
-			return [];
-	}
-	const datums =
-		formUuid === undefined
-			? caseListSessionDatums(doc, ctx, moduleUuid)
-			: entrySessionDatums(doc, ctx, moduleUuid, formUuid);
-	// A load chosen from a list supplies its list module's selected case; a
-	// load of the worker's record the worker's record; each new case's datum
-	// (`casePlacementPlan.ts`'s `datums`: the case a registration opens,
-	// `new-case`, and each basic subcase or open action outside a repeat,
-	// `new-child-case`) the case it creates. So the rows of a menu emitted
-	// advanced supply what the same menu's basic rows do, under other ids.
-	// A new case is the datum that holds its planned id after root
-	// alignment: the form's case block reads that id
-	// (`models/forms.py::FormBase.session_var_for_action`,
-	// `xform.py::_create_casexml_advanced` over `case_session_var`), so where
-	// the root's placeholder of the same id renames the form's own datum
-	// (`entries.py::EntriesHelper.add_parent_datums`), the placeholder mints
-	// the case and the renamed datum is read by nothing.
-	const newCaseRefs = new Map(
-		formUuid === undefined
-			? []
-			: ctx
-					.newCaseDatums(formUuid)
-					.map((created) => [created.id, created] as const),
-	);
-	const form = formUuid === undefined ? undefined : doc.forms[formUuid];
-	const selections = form
-		? explicitFormCaseSelections(doc, form.uuid)
-		: undefined;
-	const rows = datums.map((datum): EntryDatumId => {
-		const refs: DatumRef[] = [];
-		let caseCreationOperationUuid: Uuid | undefined;
-		const selection =
-			datum.advancedLoadTag === undefined ||
-			ctx.fromParentModuleDatums.has(datum)
-				? undefined
-				: selections?.find((row) => row.tag === datum.advancedLoadTag);
-		if (selection)
-			refs.push({ kind: "form-selection", selection: selection.uuid });
-		if (datum.entryValueUuid)
-			refs.push({ kind: "entry-value", datum: datum.entryValueUuid });
-		const source = ctx.selectionSourceModules.get(datum);
-		const aligned = ctx.alignedSelectionSources.get(datum);
-		const grouping = ctx.tileGroupingSources.get(datum);
-		if (sessionDatumRequiresSelection(datum) && source !== undefined) {
+export const entryDatumIds = documentAnswerBy(
+	"entry datum ids",
+	(ctx: FormLinkProjectionContext, moduleUuid: Uuid, formUuid?: Uuid) => [
+		ctx,
+		moduleUuid,
+		formUuid,
+	],
+	(doc, ctx, moduleUuid, formUuid?: Uuid): readonly EntryDatumId[] => {
+		contextDocument("entryDatumIds", doc, ctx);
+		if (formUuid !== undefined) {
 			if (
-				!selections ||
-				selections.filter(
-					(row) => row.source.kind === "choose" && row.source.module === source,
-				).length === 1
+				owningModuleOf(ctx, formUuid) !== moduleUuid &&
+				!ctx.formOrder[moduleUuid]?.includes(formUuid)
 			)
-				refs.push({ kind: "selected-case", module: source });
-			const canonical = ctx.sourceFormSelections.get(datum);
-			if (
-				canonical !== undefined &&
-				canonical !== source &&
-				canonical !== aligned
-			)
-				refs.push({ kind: "selected-case", module: canonical });
-			if (aligned !== undefined && aligned !== source)
-				refs.push({ kind: "selected-case", module: aligned });
-		} else if (datum.id === USERCASE_DATUM_ID || datum.workerRecord === true) {
-			refs.push({ kind: "worker-record" });
-		} else if (grouping !== undefined) {
-			refs.push({ kind: "tile-group-parents", module: grouping });
-		} else {
-			const created = newCaseRefs.get(datum.id);
-			if (created !== undefined) {
-				refs.push(created.ref);
-				caseCreationOperationUuid = created.operationUuid;
+				return [];
+		}
+		const datums =
+			formUuid === undefined
+				? caseListSessionDatums(doc, ctx, moduleUuid)
+				: entrySessionDatums(doc, ctx, moduleUuid, formUuid);
+		// A load chosen from a list supplies its list module's selected case; a
+		// load of the worker's record the worker's record; each new case's datum
+		// (`casePlacementPlan.ts`'s `datums`: the case a registration opens,
+		// `new-case`, and each basic subcase or open action outside a repeat,
+		// `new-child-case`) the case it creates. So the rows of a menu emitted
+		// advanced supply what the same menu's basic rows do, under other ids.
+		// A new case is the datum that holds its planned id after root
+		// alignment: the form's case block reads that id
+		// (`models/forms.py::FormBase.session_var_for_action`,
+		// `xform.py::_create_casexml_advanced` over `case_session_var`), so where
+		// the root's placeholder of the same id renames the form's own datum
+		// (`entries.py::EntriesHelper.add_parent_datums`), the placeholder mints
+		// the case and the renamed datum is read by nothing.
+		const newCaseRefs = new Map(
+			formUuid === undefined
+				? []
+				: ctx
+						.newCaseDatums(formUuid)
+						.map((created) => [created.id, created] as const),
+		);
+		const form = formUuid === undefined ? undefined : doc.forms[formUuid];
+		const selections = form
+			? explicitFormCaseSelections(doc, form.uuid)
+			: undefined;
+		const rows = datums.map((datum): EntryDatumId => {
+			const refs: DatumRef[] = [];
+			let caseCreationOperationUuid: Uuid | undefined;
+			const selection =
+				datum.advancedLoadTag === undefined ||
+				ctx.fromParentModuleDatums.has(datum)
+					? undefined
+					: selections?.find((row) => row.tag === datum.advancedLoadTag);
+			if (selection)
+				refs.push({ kind: "form-selection", selection: selection.uuid });
+			if (datum.entryValueUuid)
+				refs.push({ kind: "entry-value", datum: datum.entryValueUuid });
+			const source = ctx.selectionSourceModules.get(datum);
+			const aligned = ctx.alignedSelectionSources.get(datum);
+			const grouping = ctx.tileGroupingSources.get(datum);
+			if (sessionDatumRequiresSelection(datum) && source !== undefined) {
+				if (
+					!selections ||
+					selections.filter(
+						(row) =>
+							row.source.kind === "choose" && row.source.module === source,
+					).length === 1
+				)
+					refs.push({ kind: "selected-case", module: source });
+				const canonical = ctx.sourceFormSelections.get(datum);
+				if (
+					canonical !== undefined &&
+					canonical !== source &&
+					canonical !== aligned
+				)
+					refs.push({ kind: "selected-case", module: canonical });
+				if (aligned !== undefined && aligned !== source)
+					refs.push({ kind: "selected-case", module: aligned });
+			} else if (
+				datum.id === USERCASE_DATUM_ID ||
+				datum.workerRecord === true
+			) {
+				refs.push({ kind: "worker-record" });
+			} else if (grouping !== undefined) {
+				refs.push({ kind: "tile-group-parents", module: grouping });
+			} else {
+				const created = newCaseRefs.get(datum.id);
+				if (created !== undefined) {
+					refs.push(created.ref);
+					caseCreationOperationUuid = created.operationUuid;
+				}
 			}
-		}
-		if (formUuid && !selections && !ctx.fromParentModuleDatums.has(datum)) {
-			const supplier = sessionDatumRequiresSelection(datum)
-				? source
-				: datum.workerRecord
-					? "worker-record"
-					: undefined;
-			if (supplier)
-				refs.push({
-					kind: "form-selection",
-					selection: implicitFormSelectionId(formUuid, supplier),
-				});
-		}
-		const queryNext = ctx.queryNextDatums.get(datum);
-		const queryModule =
-			queryNext === undefined
-				? undefined
-				: ctx.selectionSourceModules.get(queryNext);
-		const chainId = ctx.chainDatumIds.get(datum);
-		return {
-			id: datum.id,
-			...(caseCreationOperationUuid !== undefined && {
-				caseCreationOperationUuid,
-			}),
-			...(chainId === undefined ? {} : { chainId }),
-			refs,
-			// A multi-select datum's value names a stored instance, and the
-			// inline query's step holds the search's instances, not a value
-			// `session/data/<id>` reads (`CommCareSession.java::setQueryDatum`).
-			scalar: datum.maxSelectValue === undefined && datum.query === undefined,
-			...(datum.query !== undefined && queryModule !== undefined
-				? { searchResults: { module: queryModule } }
-				: {}),
-		};
-	});
-	if (formUuid !== undefined)
-		ctx.datumIds.set(`${moduleUuid}/${formUuid}`, rows);
-	return rows;
-}
+			if (formUuid && !selections && !ctx.fromParentModuleDatums.has(datum)) {
+				const supplier = sessionDatumRequiresSelection(datum)
+					? source
+					: datum.workerRecord
+						? "worker-record"
+						: undefined;
+				if (supplier)
+					refs.push({
+						kind: "form-selection",
+						selection: implicitFormSelectionId(formUuid, supplier),
+					});
+			}
+			const queryNext = ctx.queryNextDatums.get(datum);
+			const queryModule =
+				queryNext === undefined
+					? undefined
+					: ctx.selectionSourceModules.get(queryNext);
+			const chainId = ctx.chainDatumIds.get(datum);
+			return {
+				id: datum.id,
+				...(caseCreationOperationUuid !== undefined && {
+					caseCreationOperationUuid,
+				}),
+				...(chainId === undefined ? {} : { chainId }),
+				refs,
+				// A multi-select datum's value names a stored instance, and the
+				// inline query's step holds the search's instances, not a value
+				// `session/data/<id>` reads (`CommCareSession.java::setQueryDatum`).
+				scalar: datum.maxSelectValue === undefined && datum.query === undefined,
+				...(datum.query !== undefined && queryModule !== undefined
+					? { searchResults: { module: queryModule } }
+					: {}),
+			};
+		});
+		return rows;
+	},
+);
 
 /** An allocated child's exact reference remains available after any other
  * action that opens the same type is added, removed or reordered. */
@@ -1660,6 +1674,14 @@ export function caseListSessionDatums(
 	ctx: FormLinkProjectionContext,
 	moduleUuid: Uuid,
 ): readonly SessionDatum[] {
+	return entryProjection(doc, ctx, moduleUuid).datums;
+}
+function deriveCaseListDatums(
+	doc: BlueprintDoc,
+	ctx: FormLinkProjectionContext,
+	moduleUuid: Uuid,
+	report: AlignmentReport,
+): readonly SessionDatum[] {
 	const mod = doc.modules[moduleUuid];
 	if (
 		ctx.moduleKinds === "emitted" &&
@@ -1672,7 +1694,11 @@ export function caseListSessionDatums(
 		const datum = deriveAdvancedCaseListDatum({
 			caseType: mod.caseType,
 			moduleIndex,
-			expressions: moduleExpressionContexts(doc, moduleUuid, ctx.lookupNaming),
+			expressions: moduleExpressionContexts(
+				doc,
+				moduleUuid,
+				ctx.lookupNaming(),
+			),
 			hasDetailScreen: (mod.caseListConfig?.columns ?? []).some(
 				(column) => column.visibleInDetail !== false,
 			),
@@ -1683,7 +1709,7 @@ export function caseListSessionDatums(
 		ctx.chainDatumIds.set(datum, datum.id);
 		return [datum];
 	}
-	return basicCaseListSessionDatums(doc, ctx, moduleUuid);
+	return basicCaseListSessionDatums(doc, ctx, moduleUuid, report);
 }
 
 /** Root-aware datum list for the case list entry of a basic menu, with the
@@ -1693,6 +1719,7 @@ function basicCaseListSessionDatums(
 	doc: BlueprintDoc,
 	ctx: FormLinkProjectionContext,
 	moduleUuid: Uuid,
+	report: AlignmentReport,
 ): readonly SessionDatum[] {
 	const datums = selectableDatums(doc, ctx, moduleUuid, "followup");
 	const ownType = moduleCaseTypeForActions(doc, moduleUuid);
@@ -1711,7 +1738,13 @@ function basicCaseListSessionDatums(
 	return withInlineSearchQueries(
 		doc,
 		ctx,
-		alignWithRootMenu(doc, ctx, { kind: "browse", module: moduleUuid }, datums),
+		alignWithRootMenu(
+			doc,
+			ctx,
+			{ kind: "browse", module: moduleUuid },
+			report,
+			datums,
+		),
 	);
 }
 
@@ -1914,11 +1947,6 @@ function moduleFormDatumLists(
  */
 export type FrameBuilder = "workflow" | "endpoint";
 
-/** Each context's answer for the endpoint builder. Held by the context (a
- *  workspace, `answers.ts::documentWorkspace`), since the root lists are the
- *  context's own entries, and derived from the context's own document. */
-const endpointRootListsSeen = new WeakMap<FormLinkProjectionContext, boolean>();
-
 /**
  * Whether the frame `builder` builds sees the root lists. An endpoint's does
  * only where no form entry of the app selects a case: HQ's entry pass
@@ -1934,16 +1962,21 @@ function rootListsSeenBy(
 	builder: FrameBuilder,
 ): boolean {
 	if (builder === "workflow") return true;
-	const memo = endpointRootListsSeen.get(ctx);
-	if (memo !== undefined) return memo;
-	const seen = !ctx.moduleOrder.some((moduleUuid) =>
-		moduleFormDatumLists(ctx.doc, ctx, moduleUuid).some((datums) =>
-			datums.some((datum) => datum.requiresSelection && !datum.query),
-		),
-	);
-	endpointRootListsSeen.set(ctx, seen);
-	return seen;
+	return endpointRootListsSeen(ctx.doc, ctx);
 }
+
+const endpointRootListsSeen = documentAnswerBy(
+	"endpoint root lists",
+	(ctx: FormLinkProjectionContext) => ctx,
+	(_doc, ctx) => {
+		const seen = !ctx.moduleOrder.some((moduleUuid) =>
+			moduleFormDatumLists(ctx.doc, ctx, moduleUuid).some((datums) =>
+				datums.some((datum) => datum.requiresSelection && !datum.query),
+			),
+		);
+		return seen;
+	},
+);
 
 /** The datum lists `get_frame_children` takes the common prefix of: the
  *  module's own form entries, or, where its menu id is `root`, the form
@@ -3160,10 +3193,11 @@ export function projectFormLinkSessionExpression(
 		);
 	const form = expressionDoc.forms[formUuid];
 	const structure = formStructure(expressionDoc, formUuid);
+	const lookupNaming = ctx.lookupNaming();
 	const types = slotContext(
 		expressionDoc,
 		slot,
-		lookupTypeIndexFromNaming(ctx.lookupNaming) ?? new Map(),
+		lookupTypeIndexFromNaming(lookupNaming) ?? new Map(),
 	);
 	if (
 		moduleUuid === undefined ||
@@ -3196,11 +3230,11 @@ export function projectFormLinkSessionExpression(
 				entryDatumIds(doc, ctx, moduleUuid, formUuid),
 			),
 			userPropertySlugs: types.facts.userPropertySlugs,
-			...(ctx.lookupNaming === undefined
+			...(lookupNaming === undefined
 				? {}
 				: {
 						lookup: {
-							naming: ctx.lookupNaming,
+							naming: lookupNaming,
 							instanceScope: "suite" as const,
 						},
 					}),
