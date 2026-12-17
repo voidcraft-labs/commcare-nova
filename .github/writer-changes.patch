@@ -37,7 +37,7 @@ index 3baef264..8fcf378f 100644
  **The case-type map is the MATERIALIZABLE view.** `buildCaseTypeMap` builds from `lib/domain/effectiveCaseTypes.ts::materializableCaseTypes` — writer-DERIVED property types included, whether the writer is a field or a typed case operation (the compiler's casts stay in lockstep with the type checker), and implicit standard entries excluded. A Hidden Value writer contributes the type inferred for its calculation (`lib/domain/expression/inference.ts`); one whose value does not fit the property it writes is refused at the commit gate (`HIDDEN_VALUE_WRITER_TYPE_MISMATCH`), so no materialized type rests on a disagreement. Writers that agree on no one type are materialized as `text` where inference joins them (`ruleSets.ts::joinsAsText`), and the executor stores each value as the text a device submits for it: a write to a text property compiles a number as `float8` (`sql/compileExpression.ts::compileSubmissionValue`) and stores `numberLiteral.ts::numericAnswerText` of it, the text `Recalculate.wrapData` holds, and a date as its day (`postgres/submissionEnvelope.ts::storageValueFromEvaluation`). Its arithmetic is a device's binary64 (`nova_device_float_math`, below), so a sum such as `0.1 + 0.2` stores `0.30000000000000004`, the text a device holds for that double. A standard entry explicitly declared in the catalog remains for its authoring metadata and order, but `caseTypeToJsonSchema` filters every `CASE_SCALAR_PROPERTY_NAMES` member from the closed JSONB schema. Standard-name references resolve through `sql/dataTypeTokens.ts::RESERVED_SCALAR_COLUMN_BY_PROPERTY` — the exact Nova name→column map (`case_name`→`case_name`, `date_opened`→`opened_on`, `last_modified`→`modified_on`, `external_id`→`external_id`, plus `status`/`owner_id`/`case_id`/`case_type`) — consumed by `compileTerm`, the predicate `is-blank` arm (timestamp columns collapse it to plain `IS NULL`), and the preview display seam (`caseRowDisplayValue`), so a standard name every checker admits also queries, filters, and displays from its first-class column. No live alternate-name projection exists.
  
 diff --git a/lib/case-store/postgres/submissionEnvelope.ts b/lib/case-store/postgres/submissionEnvelope.ts
-index 53ff5024..3a18fe7b 100644
+index 53ff5024..71f032a3 100644
 --- a/lib/case-store/postgres/submissionEnvelope.ts
 +++ b/lib/case-store/postgres/submissionEnvelope.ts
 @@ -1927,11 +1927,19 @@ function propertyDateTimeBinding(
@@ -61,6 +61,36 @@ index 53ff5024..3a18fe7b 100644
  			source?.link === false
  				? program.formFieldTypes?.get(source.field)
  				: undefined,
+@@ -3782,7 +3790,19 @@ function savedUpdateReader(
+ ): EvalRequest["submittedUpdateAnswer"] {
+ 	if (!program || !write) return;
+ 	const metadata = isSavedCaseMetadataWrite(write);
+-	if (!metadata && !write.untypedAnswer) return;
++	if (!metadata && !write.untypedAnswer) {
++		if (write.property !== CASE_OPENED_DAY_PROPERTY) return;
++		// A calendar calculation such as today() in a datetime bind
++		// holds local midnight. The bare update reads its day. A
++		// calculated string keeps its spelling, even on that bind.
++		return (field) => {
++			const held = instance.calculatedClasses?.get(field) ?? program.formFieldHeld?.get(field);
++			if (held !== "date" || program.formFieldTypes?.get(field) !== "date") return;
++			const answer = instance.formFields.get(field);
++			if (typeof answer === "string")
++				return dayText(answer, resolveViewerTimeZone(program.viewerTimeZone));
++		};
++	}
+ 	return (field) => {
+ 		const answer = instance.formFields.get(field);
+ 		if (typeof answer !== "string") return;
+@@ -4771,6 +4791,8 @@ async function resolveOperationProgram(
+ 									writeDataType(program, instance.envelope, writeIndex),
+ 								))),
+ 					...((metadata ||
++						(write.property === CASE_OPENED_DAY_PROPERTY &&
++							caseWriteValueField(write.value)?.link === false) ||
+ 						write.untypedAnswer ||
+ 						(!write.fromLinkedRecord &&
+ 							!isScalarColumnWrite(write.property) &&
 diff --git a/lib/commcare/__tests__/casePlacementPlan.test.ts b/lib/commcare/__tests__/casePlacementPlan.test.ts
 index 90b8e937..c1f9b519 100644
 --- a/lib/commcare/__tests__/casePlacementPlan.test.ts
@@ -139,7 +169,7 @@ index 90b8e937..c1f9b519 100644
  
  const visitUpdate = (key: string, extra: Partial<CaseOperation> = {}) =>
 diff --git a/lib/commcare/reader/CLAUDE.md b/lib/commcare/reader/CLAUDE.md
-index db5ed588..2a201285 100644
+index db5ed588..586e6cdc 100644
 --- a/lib/commcare/reader/CLAUDE.md
 +++ b/lib/commcare/reader/CLAUDE.md
 @@ -1252,6 +1252,13 @@ A change that holds one removes its line.
@@ -156,6 +186,18 @@ index db5ed588..2a201285 100644
    Apply the marks together across forms. Check the result again before
    comparing the blocks because changing a Hidden Value's first destination
    can change the type of another property that a later form reads.
+@@ -1272,7 +1279,10 @@ A change that holds one removes its line.
+   calendar answer saves its day. Where the calculation can return a
+   scalar instead, the write carries `untypedAnswer` and contributes text
+   to the catalog. An explicit instant formatter, fixed column or saved
+-  metadata write retains its own conversion.
++  metadata write retains its own conversion. A preload alone casts a
++  Hidden Value to its date-and-time bind. Resolve the opening assignment
++  before comparing its Save to Case block so a bare path keeps the day
++  and a formatted path keeps the instant.
+ - **A Basic close or child update that names a hidden clock directly saves its day.**
+   `caseManagement/basicActions.ts` records that projection on each write. Only the plain
+   follow-up can rely on the implicit day of a calculated Hidden Value. Where HQ also
 diff --git a/lib/commcare/reader/assemble.ts b/lib/commcare/reader/assemble.ts
 index e208c161..227b6cc6 100644
 --- a/lib/commcare/reader/assemble.ts
@@ -570,6 +612,212 @@ index 00000000..4aca80d7
 +		"HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
 +	);
 +});
+diff --git a/lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts b/lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts
+index db88cae6..0211e65b 100644
+--- a/lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts
++++ b/lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts
+@@ -808,6 +808,102 @@ it.each([
+ 	},
+ );
+ 
++// HQ adds the preload at build time. The source holds an empty typed node
++// and the Save to Case calculation that reads it.
++function preloadedOpeningCalculation(body: Record<string, unknown>) {
++	expect(body.modules).toMatchObject([
++		{
++			forms: [
++				{
++					doc_type: "Form",
++					requires: "case",
++					actions: {
++						case_preload: { preload: { "/data/stamp": "prior_moment" } },
++					},
++				},
++			],
++		},
++	]);
++	const [xml] = Object.values(body._attachments as Record<string, string>);
++	const { children } = parseXml(xml);
++	const bind = (path: string) => {
++		const found = findAll(
++			(node) => node.name === "bind" && node.attribs.nodeset === path,
++			children,
++		);
++		expect(found).toHaveLength(1);
++		return found[0].attribs;
++	};
++	const stamp = bind("/data/stamp");
++	expect(stamp.type).toBe("xsd:dateTime");
++	expect(stamp.calculate).toBeUndefined();
++	const values = findAll((node) => node.name === "stamp", children);
++	expect(values).toHaveLength(1);
++	expect(values[0].children).toHaveLength(0);
++	expect(
++		findAll(
++			(node) => node.name === "setvalue" && node.attribs.ref === "/data/stamp",
++			children,
++		),
++	).toEqual([]);
++	return bind("/data/nova_operations/photo/case/update/date_opened").calculate;
++}
++
++it.each(["bare", "formatted"] as const)(
++	"keeps a %s date_opened write from a preloaded Hidden Value",
++	async (mode) => {
++		const source = produce(app("date_opened", "datetime"), (draft) => {
++			draft.fields[NOTE] = {
++				uuid: NOTE,
++				id: "stamp",
++				kind: "hidden",
++				answerType: "datetime",
++			};
++			const form = draft.forms[FORM];
++			form.openingAssignments = [
++				{
++					uuid: testUuid("preload-stamp"),
++					field: NOTE,
++					source: { kind: "own" },
++					property: "prior_moment",
++				},
++			];
++			const write = form.caseOperations?.find(
++				(one) => one.action === "create",
++			)?.writes?.[0];
++			if (!write) throw new Error("Missing the photo's opening day.");
++			if (mode === "bare") write.value = dateCoerce(term(formField(NOTE)));
++		});
++		const body = exportedBody(source);
++		const calculation = preloadedOpeningCalculation(body);
++		if (mode === "bare") expect(calculation).toBe("/data/stamp");
++		else expect(calculation).toContain("format-date(coalesce(/data/stamp, '')");
++
++		const result = readHqApp(await inputFor(body));
++		expect(result.defects).toEqual([]);
++		if (result.kind !== "read")
++			throw new Error(JSON.stringify(result.findings));
++		const doc = result.draft.doc;
++		const stamp = Object.values(doc.fields).find(({ id }) => id === "stamp");
++		if (stamp?.kind !== "hidden") throw new Error("Missing the Hidden Value.");
++		expect(stamp.answerType).toBe("datetime");
++		expect(stamp.calculate).toBeUndefined();
++		expect(stamp.default_value).toBeUndefined();
++		const [form] = Object.values(doc.forms);
++		expect(form.openingAssignments).toMatchObject([
++			{ field: stamp.uuid, source: { kind: "own" }, property: "prior_moment" },
++		]);
++		const answer = term(formField(stamp.uuid));
++		expect(form.caseOperations?.flatMap((one) => one.writes ?? [])).toEqual([
++			{
++				property: "date_opened",
++				value: mode === "bare" ? dateCoerce(answer) : answer,
++			},
++		]);
++		expect(preloadedOpeningCalculation(exportedBody(doc))).toBe(calculation);
++	},
++);
++
+ it("keeps a current() day from a calculated Hidden Value", async () => {
+ 	const answer = term({ kind: "field", uuid: NOTE, spelling: "current" });
+ 	const source = produce(mixedClockSave("visit_mark", "current"), (draft) => {
+diff --git a/lib/commcare/reader/caseManagement/basicActions.ts b/lib/commcare/reader/caseManagement/basicActions.ts
+index 13765e51..06357fa1 100644
+--- a/lib/commcare/reader/caseManagement/basicActions.ts
++++ b/lib/commcare/reader/caseManagement/basicActions.ts
+@@ -1284,6 +1284,7 @@ function clockStartingValue(form: DraftForm, field: DraftField) {
+ export function hiddenClockAnswer(
+ 	form: DraftForm,
+ 	field: DraftField,
++	preloaded?: (form: DraftForm, field: DraftField) => boolean,
+ 	known = new Map<DraftField, ClockAnswer>(),
+ ): ClockAnswer {
+ 	const cached = known.get(field);
+@@ -1298,7 +1299,13 @@ export function hiddenClockAnswer(
+ 	const assignment =
+ 		calculate === undefined ? clockStartingValue(form, field) : undefined;
+ 	const expression = calculate ?? assignment;
+-	if (expression === undefined) return UNKNOWN_ANSWER;
++	// A case preload is a ready action added by HQ at build. Its
++	// setvalue casts to the clock bind even with no authored default.
++	if (expression === undefined) {
++		const answer = preloaded?.(form, field) ? DAY_ANSWER : UNKNOWN_ANSWER;
++		known.set(field, answer);
++		return answer;
++	}
+ 	const parsed = sharedFormSyntax(expression);
+ 	if (!parsed.ok || !parsed.node) return UNKNOWN_ANSWER;
+ 	const readAnswer = (syntax: FormSyntax): ClockAnswer => {
+@@ -1317,7 +1324,7 @@ export function hiddenClockAnswer(
+ 		if (answer?.kind === "datetime" || answer?.kind === "date")
+ 			return DAY_ANSWER;
+ 		if (answer !== undefined && boundDateTime(form, answer))
+-			return hiddenClockAnswer(form, answer, known);
++			return hiddenClockAnswer(form, answer, preloaded, known);
+ 		return SCALAR_ANSWER;
+ 	};
+ 	const held = nativeClockAnswer(
+diff --git a/lib/commcare/reader/caseManagement/index.ts b/lib/commcare/reader/caseManagement/index.ts
+index 1f6f259a..bdc2112b 100644
+--- a/lib/commcare/reader/caseManagement/index.ts
++++ b/lib/commcare/reader/caseManagement/index.ts
+@@ -131,6 +131,7 @@ import {
+ import {
+ 	hasPendingOpeningAssignment,
+ 	retainOpeningDestinations,
++	settleOpeningAssignments,
+ } from "./openingAssignments";
+ import {
+ 	afterSyncUnwalked,
+@@ -1484,6 +1485,9 @@ function* settleCaseManagementForms(
+ 			}
+ 			if (form.docType === "AdvancedForm")
+ 				settleAdvancedForm(ctx, ctx.doc ?? doc, form);
++			// The selected case is known now. A clock supplied by a
++			// preload alone must be typed before comparing its update.
++			settleOpeningAssignments(ctx, form);
+ 			settleSaveToCase(ctx, form);
+ 			settlePreloads(ctx, form);
+ 		}
+diff --git a/lib/commcare/reader/caseManagement/preloads.ts b/lib/commcare/reader/caseManagement/preloads.ts
+index 2325332d..0a16eeb9 100644
+--- a/lib/commcare/reader/caseManagement/preloads.ts
++++ b/lib/commcare/reader/caseManagement/preloads.ts
+@@ -50,7 +50,6 @@ import {
+ 	holdsAsOpeningAssignment,
+ 	holdsEarlierDefault,
+ 	recordLateAssignment,
+-	settleOpeningAssignments,
+ } from "./openingAssignments";
+ 
+ const F = "forms-and-case-writes";
+@@ -936,7 +935,6 @@ function workerRecordRead(
+  * load a later load-time value reads is the finding that it would move.
+  */
+ export function settlePreloads(ctx: ReadContext, form: DraftForm): void {
+-	settleOpeningAssignments(ctx, form);
+ 	const candidates = CANDIDATES.get(form);
+ 	if (candidates === undefined || ctx.doc === undefined) return;
+ 	const ownType = ctx.draft.modules.find((one) => one.forms.includes(form))
+diff --git a/lib/commcare/reader/caseManagement/saveToCase.ts b/lib/commcare/reader/caseManagement/saveToCase.ts
+index 78519ede..5063c55d 100644
+--- a/lib/commcare/reader/caseManagement/saveToCase.ts
++++ b/lib/commcare/reader/caseManagement/saveToCase.ts
+@@ -191,6 +191,7 @@ import {
+ 	repeatOfField,
+ } from "./basicActions";
+ import { conditionQuestionPath } from "./conditions";
++import { hasPendingOpeningAssignment } from "./openingAssignments";
+ import {
+ 	blockTreesEqual,
+ 	type EarlierSpelling,
+@@ -3128,7 +3129,7 @@ function readBlock(
+ 				sameXPathText(text, value.text, { ruleSet: "form" });
+ 			const clockAnswer =
+ 				bare && boundDateTime(form, readsField)
+-					? hiddenClockAnswer(form, readsField)
++					? hiddenClockAnswer(form, readsField, hasPendingOpeningAssignment)
+ 					: undefined;
+ 			const ordinaryClock =
+ 				bare &&
 diff --git a/lib/commcare/reader/xform/afterBinding.ts b/lib/commcare/reader/xform/afterBinding.ts
 index aa36ac27..51cbd494 100644
 --- a/lib/commcare/reader/xform/afterBinding.ts
@@ -943,7 +1191,7 @@ index 08a34519..00cca43c 100644
  calculated Hidden Value it copies. A saved metadata leaf also records
  that history for a possible branch of a selection.
 diff --git a/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts b/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
-index a416af56..87518e4c 100644
+index a416af56..d2c9955a 100644
 --- a/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
 +++ b/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
 @@ -71,6 +71,7 @@ import {
@@ -1050,7 +1298,7 @@ index a416af56..87518e4c 100644
  	it.each([
  		[
  			"2024-02-29",
-@@ -2360,6 +2436,166 @@ describe("engine → builder → executor acceptance", () => {
+@@ -2360,6 +2436,180 @@ describe("engine → builder → executor acceptance", () => {
  		},
  	);
  
@@ -1063,6 +1311,8 @@ index a416af56..87518e4c 100644
 +		["Android", "automatic copy"],
 +		["Web Apps", "today"],
 +		["Android", "today"],
++		["Web Apps", "labelled today"],
++		["Android", "labelled today"],
 +		["Web Apps", "conditional now"],
 +		["Android", "conditional now"],
 +		["Web Apps", "conditional day"],
@@ -1070,7 +1320,8 @@ index a416af56..87518e4c 100644
 +	] as const)(
 +		"submits an older unmarked opening day from a direct Hidden Value (%s, %s)",
 +		async (platform, source) => {
-+			const clock = source !== "today" && source !== "conditional day";
++			const calendar = source === "today" || source === "labelled today";
++			const clock = !calendar && source !== "conditional day";
 +			const copy = source === "automatic copy";
 +			const conditional = copy || source === "conditional now" || source === "conditional day";
 +			const {
@@ -1088,12 +1339,21 @@ index a416af56..87518e4c 100644
 +						kind: "save-to-case",
 +						path: ["nova_operations", "record_date"],
 +					},
-+					writes: [{ property: "date_opened", value: source === "conditional day" ? dateCoerce(term(formField(extra))) : term(formField(extra)) }],
++					writes: [
++						{ property: "date_opened", value: source === "conditional day" ? dateCoerce(term(formField(extra))) : term(formField(extra)) },
++						{
++							property: "op_status",
++							value: concat(term(literal("seen=")), savedUpdateLeaf("date_opened")),
++						},
++					],
 +				},
 +			]);
 +			// Older saves could leave this direct assignment unmarked even
 +			// when the Hidden Value's bind preserved the clock.
 +			const doc = editDoc(base, (draft) => {
++				if (source === "labelled today") {
++					draft.caseTypes?.[0].properties.push({name:"date_opened", label: proseText("Enrollment date")});
++				}
 +				const calculate = conditional
 +						? ifExpr(
 +								eq(formField(uuids.note), literal("clock")),
@@ -1163,7 +1423,7 @@ index a416af56..87518e4c 100644
 +			// today() in the same date-and-time bind holds local midnight.
 +			// Its bare update must still save only the calendar day.
 +			const midnight = instantDatetimeValue(new Date(day + "T00:00:00").getTime(), zone);
-+			expect(answer?.value).toBe(source === "today" ? midnight : printed);
++			expect(answer?.value).toBe(calendar ? midnight : printed);
 +			const result = await submitMutation(
 +				doc,
 +				store,
@@ -1178,6 +1438,8 @@ index a416af56..87518e4c 100644
 +			const received = clock ? new Date(instant) : new Date(day);
 +			const saved = await loadCase(store, SESSION_CASE);
 +			expect(saved?.opened_on).toEqual(received);
++			const submitted = clock ? "2025-04-05T23:24:47.125000Z" : day;
++			expect(saved?.properties.op_status).toBe(`seen=${submitted}`);
 +			const local = result.caseDatabasePatch?.rows.find(
 +				(row) => row.case_id === SESSION_CASE,
 +			);
