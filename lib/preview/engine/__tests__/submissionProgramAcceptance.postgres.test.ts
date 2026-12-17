@@ -26,6 +26,7 @@ import {
 	addFixtureField,
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -1062,7 +1063,7 @@ describe("engine → builder → executor acceptance", () => {
 			const toggle = testUuid("datetime-external-id-toggle");
 			const seen = testUuid("datetime-external-id-seen");
 			const count = testUuid("datetime-mixed-member-count");
-			const doc = buildDoc({
+			const authored = buildDoc({
 				caseTypes: [
 					{
 						name: "patient",
@@ -1119,45 +1120,50 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			});
-			doc.appSettings.runsOnlyOn = "android";
-			const moduleUuid = doc.moduleOrder[0];
-			const formUuid = doc.formOrder[moduleUuid][0];
-			doc.forms[formUuid].caseOperations = [
-				{
-					uuid: OP_ROOT,
-					id: "patient",
-					action: "own",
-					placement: {
-						kind: "basic",
-						slot: "own",
-						...(!rename && !property && { externalIdCalendarDayField: seen }),
-					},
-					...(rename
-						? {
-								name: formatDate(dateCoerce(term(formField(seen))), "%Y-%m-%d"),
-							}
-						: {
-								writes: [
-									{
-										property: property ? "members" : "external_id",
-										value: dateCoerce(term(formField(seen))),
-										...(mode === "edit" && { onlyIfChanged: true }),
-									},
-								],
-							}),
-				},
-			];
-			if (property) {
-				const numberForm = doc.forms[doc.formOrder[moduleUuid][1]];
-				numberForm.caseOperations = [
+			const moduleUuid = authored.moduleOrder[0];
+			const formUuid = authored.formOrder[moduleUuid][0];
+			const doc = editDoc(authored, (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+				doc.forms[formUuid].caseOperations = [
 					{
-						uuid: testUuid("mixed-member-count-write"),
+						uuid: OP_ROOT,
 						id: "patient",
 						action: "own",
-						writes: [{ property: "members", value: term(formField(count)) }],
+						placement: {
+							kind: "basic",
+							slot: "own",
+							...(!rename && !property && { externalIdCalendarDayField: seen }),
+						},
+						...(rename
+							? {
+									name: formatDate(
+										dateCoerce(term(formField(seen))),
+										"%Y-%m-%d",
+									),
+								}
+							: {
+									writes: [
+										{
+											property: property ? "members" : "external_id",
+											value: dateCoerce(term(formField(seen))),
+											...(mode === "edit" && { onlyIfChanged: true }),
+										},
+									],
+								}),
 					},
 				];
-			}
+				if (property) {
+					const numberForm = doc.forms[doc.formOrder[moduleUuid][1]];
+					numberForm.caseOperations = [
+						{
+							uuid: testUuid("mixed-member-count-write"),
+							id: "patient",
+							action: "own",
+							writes: [{ property: "members", value: term(formField(count)) }],
+						},
+					];
+				}
+			});
 			const verdict = mutationCommitVerdict(
 				doc,
 				[],
@@ -1917,25 +1923,26 @@ describe("engine → builder → executor acceptance", () => {
 	it("a shared update saved without a lookup marker still removes a missed connection", async () => {
 		const source = conditionalCloseDoc();
 		const { formUuid, conditionFieldUuid } = source;
-		const doc = structuredClone(source.doc);
-		doc.forms[formUuid].caseOperations = [
-			{
-				action: "own",
-				uuid: OP_ROOT,
-				id: "patient",
-				links: [
-					{
-						identifier: "home",
-						relationship: "child",
-						targetType: "patient",
-						target: {
-							kind: "expression",
-							expr: term(formField(conditionFieldUuid)),
+		const doc = editDoc(source.doc, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				{
+					action: "own",
+					uuid: OP_ROOT,
+					id: "patient",
+					links: [
+						{
+							identifier: "home",
+							relationship: "child",
+							targetType: "patient",
+							target: {
+								kind: "expression",
+								expr: term(formField(conditionFieldUuid)),
+							},
 						},
-					},
-				],
-			},
-		];
+					],
+				},
+			];
+		});
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 		const store = makeStore(true);
@@ -2303,7 +2310,7 @@ describe("engine → builder → executor acceptance", () => {
 					),
 				),
 			};
-			const doc = buildDoc({
+			const authored = buildDoc({
 				appId: APP_ID,
 				caseTypes: [
 					{
@@ -2348,20 +2355,22 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			});
-			doc.forms[formUuid].caseOperations?.push({
-				action: "update",
-				uuid: OP_ROOT,
-				id: "record_answers",
-				caseType: "patient",
-				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "record_answers"],
-				},
-				writes: Object.entries(values).map(([property, value]) => ({
-					property,
-					value,
-				})),
+			const doc = editDoc(authored, (doc) => {
+				doc.forms[formUuid].caseOperations?.push({
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_answers",
+					caseType: "patient",
+					target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_answers"],
+					},
+					writes: Object.entries(values).map(([property, value]) => ({
+						property,
+						value,
+					})),
+				});
 			});
 			assertAdmittedPreviewDoc(doc);
 			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
@@ -2397,33 +2406,34 @@ describe("engine → builder → executor acceptance", () => {
 		values: Record<string, Expression>;
 		history: "required" | "absent";
 	}) {
-		const { doc, formUuid, moduleUuid } = placementFixture("followup", {
-			extraRoot: args.fields,
-		});
-		for (const name of Object.keys(args.values))
-			doc.caseTypes?.[0].properties.push({
-				name,
-				label: proseText(name),
-				data_type: "text",
-			});
-		doc.forms[formUuid].caseOperations = [
-			own(),
-			{
-				uuid: OP_ROOT,
-				id: "compare_answers",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "expression", expr: chosen(moduleUuid) },
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "compare_answers"],
+		const fixture = placementFixture("followup", { extraRoot: args.fields });
+		const { formUuid, moduleUuid } = fixture;
+		const doc = editDoc(fixture.doc, (doc) => {
+			for (const name of Object.keys(args.values))
+				doc.caseTypes?.[0].properties.push({
+					name,
+					label: proseText(name),
+					data_type: "text",
+				});
+			doc.forms[formUuid].caseOperations = [
+				own(),
+				{
+					uuid: OP_ROOT,
+					id: "compare_answers",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "expression", expr: chosen(moduleUuid) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "compare_answers"],
+					},
+					writes: Object.entries(args.values).map(([property, value]) => ({
+						property,
+						value,
+					})),
 				},
-				writes: Object.entries(args.values).map(([property, value]) => ({
-					property,
-					value,
-				})),
-			},
-		];
+			];
+		});
 		assertAdmittedPreviewDoc(doc);
 		const store = makeStore(true);
 		await seedSessionCase(store, doc);
@@ -2614,7 +2624,11 @@ describe("engine → builder → executor acceptance", () => {
 	] as const)(
 		"compares a signed multi-select with a %s record literal for %j",
 		async (_kind, answer, operand, expected) => {
-			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+			const {
+				doc: authored,
+				formUuid,
+				moduleUuid,
+			} = placementFixture("followup", {
 				extraRoot: [
 					f({
 						id: "choices",
@@ -2630,30 +2644,32 @@ describe("engine → builder → executor acceptance", () => {
 					}),
 				],
 			});
-			doc.forms[formUuid].caseOperations = [
-				own(),
-				{
-					action: "update",
-					uuid: OP_ROOT,
-					id: "record_match",
-					caseType: "patient",
-					target: { kind: "expression", expr: chosen(moduleUuid) },
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "record_match"],
-					},
-					writes: [
-						{
-							property: "outcome",
-							value: ifExpr(
-								eq(read("choices"), operand),
-								term(literal("match")),
-								term(literal("other")),
-							),
+			const doc = editDoc(authored, (doc) => {
+				doc.forms[formUuid].caseOperations = [
+					own(),
+					{
+						action: "update",
+						uuid: OP_ROOT,
+						id: "record_match",
+						caseType: "patient",
+						target: { kind: "expression", expr: chosen(moduleUuid) },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "record_match"],
 						},
-					],
-				},
-			];
+						writes: [
+							{
+								property: "outcome",
+								value: ifExpr(
+									eq(read("choices"), operand),
+									term(literal("match")),
+									term(literal("other")),
+								),
+							},
+						],
+					},
+				];
+			});
 			assertAdmittedPreviewDoc(doc);
 			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
 			const store = makeStore(true);
@@ -2685,112 +2701,117 @@ describe("engine → builder → executor acceptance", () => {
 	] as const)(
 		"compares a signed mixed choice, text or Boolean for note %j and value %j",
 		async (note, value, calculatedClass, expected) => {
-			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
-			addFixtureField(doc, formUuid, {
-				uuid: U("codes"),
-				id: "codes",
-				kind: "multi_select",
-				label: proseText("Codes"),
-				optionsSource: {
-					kind: "inline",
-					options: ["1", "other"].map((code) => ({
-						uuid: OPT(code),
-						value: code,
-						label: proseText(code),
-					})),
-				},
-			});
-			// The fallback has no single field type. The final calculation
-			// inherits the choice type from codes. Core still reads the
-			// exact text or Boolean the fallback returned.
-			addFixtureField(doc, formUuid, {
-				uuid: U("fallback"),
-				id: "fallback",
-				kind: "hidden",
-				calculate:
-					note === "whole" || note === "phrase"
-						? ifExpr(
-								neq(formField(uuids.note), literal("")),
-								term(literal(value)),
-								note === "phrase"
-									? read("codes")
-									: neq(formField(uuids.note), literal("")),
-							)
-						: neq(formField(uuids.note), literal("")),
-			});
-			addFixtureField(doc, formUuid, {
-				uuid: U("mixed"),
-				id: "mixed",
-				kind: "hidden",
-				calculate: ifExpr(
-					eq(formField(uuids.note), literal("x")),
-					read("codes"),
-					read("fallback"),
-				),
-			});
-			// The status leaf exists for both "yes" and "no". Its filter
-			// must compare the same exact answer as the direct calculation.
-			const counts: CaseOperationWrite[] = [];
-			if (note === "whole") {
-				const status = {
-					kind: "form-case-effect",
-					operation: OP_ROOT,
-					facet: { role: "property", name: "op_status" },
-				} as const;
-				for (const spelling of ["relative", "absolute"] as const) {
-					const property = `${spelling}_matches`;
-					doc.caseTypes?.[0].properties.push({
-						name: property,
-						label: proseText(property),
-						data_type: "int",
-					});
-					const candidate = term({ ...formField(U("mixed")), spelling });
-					counts.push({
-						property,
-						value: count(
-							term({
-								kind: "form-node",
-								node: status,
-								spelling,
-								filters: [
-									{ step: status, where: [eq(candidate, literal("red blue"))] },
-								],
-							}),
-						),
-					});
-				}
-			}
-			doc.forms[formUuid].caseOperations?.push({
-				uuid: OP_ROOT,
-				id: "compare_mixed",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "compare_mixed"],
-				},
-				writes: [
-					{
-						property: "op_status",
-						value: ifExpr(
-							note === "phrase"
-								? {
-										kind: "multi-select-contains",
-										property: read("mixed"),
-										quantifier: "any",
-										values: [literal("red blue")],
-									}
-								: eq(
-										read("mixed"),
-										literal(note === "whole" ? "red blue" : "other"),
-									),
-							term(literal("yes")),
-							term(literal("no")),
-						),
+			const { doc: authored, formUuid, uuids } = acceptanceDoc(() => []);
+			const doc = editDoc(authored, (doc) => {
+				addFixtureField(doc, formUuid, {
+					uuid: U("codes"),
+					id: "codes",
+					kind: "multi_select",
+					label: proseText("Codes"),
+					optionsSource: {
+						kind: "inline",
+						options: ["1", "other"].map((code) => ({
+							uuid: OPT(code),
+							value: code,
+							label: proseText(code),
+						})),
 					},
-					...counts,
-				],
+				});
+				// The fallback has no single field type. The final calculation
+				// inherits the choice type from codes. Core still reads the
+				// exact text or Boolean the fallback returned.
+				addFixtureField(doc, formUuid, {
+					uuid: U("fallback"),
+					id: "fallback",
+					kind: "hidden",
+					calculate:
+						note === "whole" || note === "phrase"
+							? ifExpr(
+									neq(formField(uuids.note), literal("")),
+									term(literal(value)),
+									note === "phrase"
+										? read("codes")
+										: neq(formField(uuids.note), literal("")),
+								)
+							: neq(formField(uuids.note), literal("")),
+				});
+				addFixtureField(doc, formUuid, {
+					uuid: U("mixed"),
+					id: "mixed",
+					kind: "hidden",
+					calculate: ifExpr(
+						eq(formField(uuids.note), literal("x")),
+						read("codes"),
+						read("fallback"),
+					),
+				});
+				// The status leaf exists for both "yes" and "no". Its filter
+				// must compare the same exact answer as the direct calculation.
+				const counts: CaseOperationWrite[] = [];
+				if (note === "whole") {
+					const status = {
+						kind: "form-case-effect",
+						operation: OP_ROOT,
+						facet: { role: "property", name: "op_status" },
+					} as const;
+					for (const spelling of ["relative", "absolute"] as const) {
+						const property = `${spelling}_matches`;
+						doc.caseTypes?.[0].properties.push({
+							name: property,
+							label: proseText(property),
+							data_type: "int",
+						});
+						const candidate = term({ ...formField(U("mixed")), spelling });
+						counts.push({
+							property,
+							value: count(
+								term({
+									kind: "form-node",
+									node: status,
+									spelling,
+									filters: [
+										{
+											step: status,
+											where: [eq(candidate, literal("red blue"))],
+										},
+									],
+								}),
+							),
+						});
+					}
+				}
+				doc.forms[formUuid].caseOperations?.push({
+					uuid: OP_ROOT,
+					id: "compare_mixed",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "compare_mixed"],
+					},
+					writes: [
+						{
+							property: "op_status",
+							value: ifExpr(
+								note === "phrase"
+									? {
+											kind: "multi-select-contains",
+											property: read("mixed"),
+											quantifier: "any",
+											values: [literal("red blue")],
+										}
+									: eq(
+											read("mixed"),
+											literal(note === "whole" ? "red blue" : "other"),
+										),
+								term(literal("yes")),
+								term(literal("no")),
+							),
+						},
+						...counts,
+					],
+				});
 			});
 			assertAdmittedPreviewDoc(doc);
 			const fields = formExpressionFacts(doc, formUuid)?.fields;
@@ -2883,7 +2904,11 @@ describe("engine → builder → executor acceptance", () => {
 				value,
 				label: value,
 			}));
-			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+			const {
+				doc: authored,
+				formUuid,
+				moduleUuid,
+			} = placementFixture("followup", {
 				extraRoot: [
 					f({ id: "choices", kind: "multi_select", options }),
 					f({ id: "pick", kind: "single_select", options }),
@@ -2894,7 +2919,7 @@ describe("engine → builder → executor acceptance", () => {
 				typeof operands === "string"
 					? parseQueryPredicate(
 							`selected-${quantifier}(${operands})`,
-							new AuthoringScope({ doc, formUuid }),
+							new AuthoringScope({ doc: authored, formUuid }),
 						)
 					: {
 							kind: "multi-select-contains",
@@ -2902,30 +2927,32 @@ describe("engine → builder → executor acceptance", () => {
 							quantifier,
 							values: operands,
 						};
-			doc.forms[formUuid].caseOperations = [
-				own(),
-				{
-					action: "update",
-					uuid: OP_ROOT,
-					id: "record_selection",
-					caseType: "patient",
-					target: { kind: "expression", expr: chosen(moduleUuid) },
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "record_selection"],
-					},
-					writes: [
-						{
-							property: "outcome",
-							value: ifExpr(
-								selected,
-								term(literal("yes")),
-								term(literal("no")),
-							),
+			const doc = editDoc(authored, (doc) => {
+				doc.forms[formUuid].caseOperations = [
+					own(),
+					{
+						action: "update",
+						uuid: OP_ROOT,
+						id: "record_selection",
+						caseType: "patient",
+						target: { kind: "expression", expr: chosen(moduleUuid) },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "record_selection"],
 						},
-					],
-				},
-			];
+						writes: [
+							{
+								property: "outcome",
+								value: ifExpr(
+									selected,
+									term(literal("yes")),
+									term(literal("no")),
+								),
+							},
+						],
+					},
+				];
+			});
 			assertAdmittedPreviewDoc(doc);
 			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
 			const store = makeStore(true);
@@ -3124,7 +3151,7 @@ describe("engine → builder → executor acceptance", () => {
 			});
 
 			// Read the same saved leaf through the form runtime and signed SQL.
-			const next = acceptanceDoc(({ note }) => {
+			const reviewing = acceptanceDoc(({ note }) => {
 				const leaf = (attribute: boolean): Expression => ({
 					kind: "project",
 					of: {
@@ -3160,11 +3187,16 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				];
 			});
-			next.doc.caseTypes?.[0].properties.push({
-				name: "closed",
-				label: proseText("Saved lifecycle"),
-				data_type: "text",
-			});
+			const next = {
+				...reviewing,
+				doc: editDoc(reviewing.doc, (doc) => {
+					doc.caseTypes?.[0].properties.push({
+						name: "closed",
+						label: proseText("Saved lifecycle"),
+						data_type: "text",
+					});
+				}),
+			};
 			const nextVerdict = mutationCommitVerdict(
 				next.doc,
 				[],
@@ -3332,16 +3364,20 @@ describe("engine → builder → executor acceptance", () => {
 			// Exercise submission of an already committed form independently
 			// of what the current authoring gate permits on the next edit.
 			const alias = change === "worker alias";
-			const { doc, shared, selection, op } = sharedWorkerEntry(
-				APP_ID,
-				alias ? "implicit update" : change,
-			);
-			const replacement = doc.forms[shared].shadowOf?.selections[0];
-			if (alias && replacement)
-				replacement.source = {
-					kind: "expression",
-					value: term(literal(SESSION_CASE)),
-				};
+			const {
+				doc: entered,
+				shared,
+				selection,
+				op,
+			} = sharedWorkerEntry(APP_ID, alias ? "implicit update" : change);
+			const doc = editDoc(entered, (doc) => {
+				const replacement = doc.forms[shared].shadowOf?.selections[0];
+				if (alias && replacement)
+					replacement.source = {
+						kind: "expression",
+						value: term(literal(SESSION_CASE)),
+					};
+			});
 			const input = buildEngineInput(doc, shared, null);
 			if (!input) throw new Error("Expected the shared worker form.");
 			const engine = new FormEngine(input);
@@ -5570,13 +5606,13 @@ describe("engine → builder → executor acceptance", () => {
 			);
 		}
 		// The same wire block rule applies with a single typed parent step.
-		const parentForm = structuredClone(doc.forms[form]);
-		const parentWrite = parentForm.caseOperations
-			?.flatMap((op) => op.writes ?? [])
-			.find((w) => w.via);
-		if (!parentWrite?.via) throw new Error("Missing the linked answer");
-		parentWrite.via = [parentWrite.via[0]];
-		const oneStep = { ...doc, forms: { ...doc.forms, [form]: parentForm } };
+		const oneStep = editDoc(doc, (doc) => {
+			const parentWrite = doc.forms[form].caseOperations
+				?.flatMap((op) => op.writes ?? [])
+				.find((w) => w.via);
+			if (!parentWrite?.via) throw new Error("Missing the linked answer");
+			parentWrite.via = [parentWrite.via[0]];
+		});
 		const familySchema = buildCaseTypeMap(oneStep);
 		await store.applySchemaChange({
 			appId: APP_ID,
@@ -6871,7 +6907,7 @@ describe("engine → builder → executor acceptance", () => {
 			const formUuid = testUuid("case-write-number-form");
 			const age = testUuid("case-write-number-age");
 			const name = testUuid("case-write-number-name");
-			const doc = buildDoc({
+			const authored = buildDoc({
 				caseTypes: [
 					{
 						name: "patient",
@@ -6905,21 +6941,23 @@ describe("engine → builder → executor acceptance", () => {
 				fn: "number",
 				args: [term(formField(name))],
 			});
-			doc.forms[formUuid].caseOperations = [
-				...(doc.forms[formUuid].caseOperations ?? []),
-				{
-					uuid: OP_ROOT,
-					id: "save_answer",
-					action: "update",
-					caseType: "patient",
-					target: { kind: "session" },
-					writes: [
-						{ property: "head", value: explicit },
-						{ property: "external_id", value: implicit },
-						{ property: "location_id", value: explicit },
-					],
-				},
-			];
+			const doc = editDoc(authored, (doc) => {
+				doc.forms[formUuid].caseOperations = [
+					...(doc.forms[formUuid].caseOperations ?? []),
+					{
+						uuid: OP_ROOT,
+						id: "save_answer",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{ property: "head", value: explicit },
+							{ property: "external_id", value: implicit },
+							{ property: "location_id", value: explicit },
+						],
+					},
+				];
+			});
 			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 			const store = makeStore();
 			await seedSessionCase(store, doc);
@@ -6982,7 +7020,11 @@ describe("engine → builder → executor acceptance", () => {
 				fn: "string",
 				args: [value],
 			});
-			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+			const {
+				doc: authored,
+				formUuid,
+				moduleUuid,
+			} = placementFixture("followup", {
 				extraRoot: [f({ kind: "text", id: "child_name" })],
 				operations: (type) => [
 					own({
@@ -7005,12 +7047,14 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			});
-			if (carrier === "advanced") doc.modules[moduleUuid].heldKind = carrier;
-			doc.caseTypes?.[0].properties.push(
-				{ name: "name_count", label: proseText("Renames"), data_type: "int" },
-				{ name: "child_name", label: proseText("Child"), data_type: "text" },
-				{ name: "raw_name", label: proseText("Answer"), data_type: "text" },
-			);
+			const doc = editDoc(authored, (doc) => {
+				if (carrier === "advanced") doc.modules[moduleUuid].heldKind = carrier;
+				doc.caseTypes?.[0].properties.push(
+					{ name: "name_count", label: proseText("Renames"), data_type: "int" },
+					{ name: "child_name", label: proseText("Child"), data_type: "text" },
+					{ name: "raw_name", label: proseText("Answer"), data_type: "text" },
+				);
+			});
 			assertAdmittedPreviewDoc(doc);
 			const { placements } = planPlacements(doc, formUuid);
 			expect(placements.get(OWN)?.placement.kind).toBe(carrier);
@@ -7107,7 +7151,11 @@ describe("engine → builder → executor acceptance", () => {
 				},
 				spelling: "absolute",
 			});
-			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+			const {
+				doc: authored,
+				formUuid,
+				moduleUuid,
+			} = placementFixture("followup", {
 				extraRoot: [
 					source === "decimal"
 						? f({ kind: "decimal", id: "answer" })
@@ -7137,12 +7185,14 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			});
-			if (carrier === "advanced") doc.modules[moduleUuid].heldKind = carrier;
-			doc.caseTypes?.[0].properties.push(
-				{ name: "amount", label: proseText("Amount"), data_type: "decimal" },
-				{ name: "code", label: proseText("Code"), data_type: "text" },
-				{ name: "updates", label: proseText("Updates"), data_type: "int" },
-			);
+			const doc = editDoc(authored, (doc) => {
+				if (carrier === "advanced") doc.modules[moduleUuid].heldKind = carrier;
+				doc.caseTypes?.[0].properties.push(
+					{ name: "amount", label: proseText("Amount"), data_type: "decimal" },
+					{ name: "code", label: proseText("Code"), data_type: "text" },
+					{ name: "updates", label: proseText("Updates"), data_type: "int" },
+				);
+			});
 			assertAdmittedPreviewDoc(doc);
 			const { placements } = planPlacements(doc, formUuid);
 			expect(placements.get(OWN)?.placement.kind).toBe(carrier);
@@ -7723,7 +7773,7 @@ describe("engine → builder → executor acceptance", () => {
 	] as const)(
 		"compares the %s sibling update with the literal printed in the form (%j)",
 		async (spelling, value, expected) => {
-			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+			const { doc: authored, formUuid, uuids } = acceptanceDoc(() => []);
 			const note = term({
 				kind: "form-node",
 				node: {
@@ -7733,27 +7783,29 @@ describe("engine → builder → executor acceptance", () => {
 				},
 				spelling,
 			});
-			doc.forms[formUuid].caseOperations?.push({
-				uuid: OP_ROOT,
-				id: "review",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "review"],
-				},
-				writes: [
-					{ property: "visit_note", value: term(formField(uuids.note)) },
-					{
-						property: "op_status",
-						value: ifExpr(
-							eq(note, value),
-							term(literal("same")),
-							term(literal("different")),
-						),
+			const doc = editDoc(authored, (doc) => {
+				doc.forms[formUuid].caseOperations?.push({
+					uuid: OP_ROOT,
+					id: "review",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "review"],
 					},
-				],
+					writes: [
+						{ property: "visit_note", value: term(formField(uuids.note)) },
+						{
+							property: "op_status",
+							value: ifExpr(
+								eq(note, value),
+								term(literal("same")),
+								term(literal("different")),
+							),
+						},
+					],
+				});
 			});
 			assertAdmittedPreviewDoc(doc);
 			const store = makeStore(true);
@@ -7924,7 +7976,7 @@ describe("engine → builder → executor acceptance", () => {
 					value: term(literal("yes")),
 				},
 			];
-			const doc = buildDoc({
+			const authored = buildDoc({
 				caseTypes: [
 					{
 						name: "patient",
@@ -7972,49 +8024,55 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			});
-			doc.forms[formUuid].caseOperations = [
-				...(doc.forms[formUuid].caseOperations ?? []),
-				{
-					uuid: OP_ROOT,
-					id: "make_case",
-					action: "update",
-					caseType: "patient",
-					target: { kind: "session" },
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "make_case"],
-					},
-					writes,
-				},
-				{
-					uuid: readCase,
-					id: "read_case",
-					action: "update",
-					caseType: "patient",
-					target: { kind: "session" },
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "read_case"],
-					},
-					writes: [
-						...reads,
-						{ property: "external_id", value: leaf("total") },
-						{
-							property: "location_id",
-							value: ifExpr(
-								gt(arith("div", n, n), literal(0)),
-								product,
-								arith("*", leaf("total"), leaf("code", readCase)),
-							),
+			const doc = editDoc(authored, (doc) => {
+				doc.forms[formUuid].caseOperations = [
+					...(doc.forms[formUuid].caseOperations ?? []),
+					{
+						uuid: OP_ROOT,
+						id: "make_case",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "make_case"],
 						},
-						{ property: "invalid_count", value: count(leaf("invalid")) },
-						{
-							property: "ratio",
-							value: arith("div", leaf("total"), term(literal(1_000_000_000))),
+						writes,
+					},
+					{
+						uuid: readCase,
+						id: "read_case",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "read_case"],
 						},
-					],
-				},
-			];
+						writes: [
+							...reads,
+							{ property: "external_id", value: leaf("total") },
+							{
+								property: "location_id",
+								value: ifExpr(
+									gt(arith("div", n, n), literal(0)),
+									product,
+									arith("*", leaf("total"), leaf("code", readCase)),
+								),
+							},
+							{ property: "invalid_count", value: count(leaf("invalid")) },
+							{
+								property: "ratio",
+								value: arith(
+									"div",
+									leaf("total"),
+									term(literal(1_000_000_000)),
+								),
+							},
+						],
+					},
+				];
+			});
 			assertAdmittedPreviewDoc(doc);
 			const store = makeStore();
 			await seedSessionCase(store, doc);
@@ -8109,7 +8167,7 @@ describe("engine → builder → executor acceptance", () => {
 			const direct = carrier === "save-to-case";
 			const formUuid = testUuid("register-patient");
 			const options = ["red", "blue"].map((value) => ({ value, label: value }));
-			const initial = buildDoc({
+			const authored = buildDoc({
 				appId: APP_ID,
 				caseTypes: [
 					{ name: "patient", properties: [] },
@@ -8145,8 +8203,6 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			});
-			if (carrier === "advanced")
-				initial.modules[initial.moduleOrder[0]].heldKind = "advanced";
 			const operations: CaseOperation[] = [
 				own({
 					name: read("name"),
@@ -8164,7 +8220,11 @@ describe("engine → builder → executor acceptance", () => {
 					name: term(literal("Assignment")),
 					owner: read("next_owner"),
 				});
-			initial.forms[formUuid].caseOperations = operations;
+			const initial = editDoc(authored, (doc) => {
+				if (carrier === "advanced")
+					doc.modules[doc.moduleOrder[0]].heldKind = "advanced";
+				doc.forms[formUuid].caseOperations = operations;
+			});
 			const scope = new AuthoringScope(
 				readScopeOptions(initial, undefined, formUuid),
 			);
@@ -8284,7 +8344,7 @@ describe("engine → builder → executor acceptance", () => {
 		"reads the signed Advanced extension's generated worker update (open %s)",
 		async (answer) => {
 			const {
-				doc: initial,
+				doc: authored,
 				formUuid,
 				moduleUuid,
 			} = placementFixture("followup", {
@@ -8296,7 +8356,9 @@ describe("engine → builder → executor acceptance", () => {
 					}),
 				],
 			});
-			initial.modules[moduleUuid].heldKind = "advanced";
+			const initial = editDoc(authored, (doc) => {
+				doc.modules[moduleUuid].heldKind = "advanced";
+			});
 			const scope = new AuthoringScope(
 				readScopeOptions(initial, undefined, formUuid),
 			);
@@ -8480,29 +8542,39 @@ describe("engine → builder → executor acceptance", () => {
 	});
 
 	it("names a held registration and its child from the calendar days of their date and time answers", async () => {
-		const { doc, formUuid } = ordinaryAuthorityDoc();
+		const { doc: authored, formUuid } = ordinaryAuthorityDoc();
+		const doc = editDoc(authored, (doc) => {
+			const operations = doc.forms[formUuid].caseOperations ?? [];
+			const own = operations.find((operation) => operation.action === "own");
+			const visit = operations.find(
+				(operation) =>
+					operation.action === "create" && operation.caseType === "visit",
+			);
+			if (own?.action !== "own" || visit?.action !== "create")
+				throw new Error("Expected the registration's own case and its visit");
+			// HQ names each case from a date and time question, which the reader
+			// holds as its calendar day on the held basic action.
+			const dayOf = (id: string): Expression => {
+				const field = Object.values(doc.fields).find((one) => one.id === id);
+				if (field === undefined) throw new Error(`No ${id} question`);
+				doc.fields[field.uuid] = { ...field, kind: "datetime" } as typeof field;
+				return formatDate(dateCoerce(term(formField(field.uuid))), "%Y-%m-%d");
+			};
+			// Web Apps has no date and time entry, so the app runs only on Android.
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+			own.name = dayOf("patient_name");
+			own.placement = { kind: "basic", slot: "own" };
+			visit.name = dayOf("visit_name");
+			visit.placement = { kind: "basic", slot: "subcase", index: 0 };
+		});
 		const operations = doc.forms[formUuid].caseOperations ?? [];
 		const own = operations.find((operation) => operation.action === "own");
 		const visit = operations.find(
 			(operation) =>
 				operation.action === "create" && operation.caseType === "visit",
 		);
-		if (own?.action !== "own" || visit?.action !== "create")
+		if (own === undefined || visit === undefined)
 			throw new Error("Expected the registration's own case and its visit");
-		// HQ names each case from a date and time question, which the reader
-		// holds as its calendar day on the held basic action.
-		const dayOf = (id: string): Expression => {
-			const field = Object.values(doc.fields).find((one) => one.id === id);
-			if (field === undefined) throw new Error(`No ${id} question`);
-			doc.fields[field.uuid] = { ...field, kind: "datetime" } as typeof field;
-			return formatDate(dateCoerce(term(formField(field.uuid))), "%Y-%m-%d");
-		};
-		// Web Apps has no date and time entry, so the app runs only on Android.
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
-		own.name = dayOf("patient_name");
-		own.placement = { kind: "basic", slot: "own" };
-		visit.name = dayOf("visit_name");
-		visit.placement = { kind: "basic", slot: "subcase", index: 0 };
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 		const placements = planPlacements(doc, formUuid).placements;
@@ -10111,7 +10183,11 @@ describe("engine → builder → executor acceptance", () => {
 		"uses only the last source of a shared Advanced update in both the case and a later read (%s, %j, %s)",
 		async (path, answer, mode, present) => {
 			const last = OP("last_note");
-			const { doc, formUuid, uuids } = acceptanceDoc(({ note, extra }) => [
+			const {
+				doc: authored,
+				formUuid,
+				uuids,
+			} = acceptanceDoc(({ note, extra }) => [
 				{
 					uuid: OP_ROOT,
 					id: "first_note",
@@ -10135,37 +10211,44 @@ describe("engine → builder → executor acceptance", () => {
 					],
 				},
 			]);
-			doc.modules[doc.moduleOrder[0]].heldKind = "advanced";
-			const extra = doc.fields[uuids.extra];
-			if (extra.kind !== "text") throw new Error("Missing extra question");
-			if (answer === undefined) extra.relevant = matchNone();
-			const changes = doc.forms[formUuid].caseOperations;
-			const primary = changes?.[0];
-			if (!changes || primary?.action !== "own")
-				throw new Error("Missing the own change");
 			const linked = path === "parent";
-			if (linked) {
-				// Both changes contribute to the parent's transaction while
-				// the direct visit_note on the selected case stays independent.
-				const patient = doc.caseTypes?.[0];
-				const final = changes[2];
-				if (!patient || final.action !== "update")
-					throw new Error("Missing the patient update");
-				patient.parent_type = "patient";
-				primary.writes?.push({
-					property: "visit_note",
-					value: term(formField(uuids.note)),
-					via: [{ identifier: "parent" }],
-				});
-				final.target = { kind: "expression", expr: chosen(doc.moduleOrder[0]) };
-				final.writes = [
-					{
+			let doc = editDoc(authored, (doc) => {
+				doc.modules[doc.moduleOrder[0]].heldKind = "advanced";
+				const extra = doc.fields[uuids.extra];
+				if (extra.kind !== "text") throw new Error("Missing extra question");
+				if (answer === undefined) extra.relevant = matchNone();
+				const changes = doc.forms[formUuid].caseOperations;
+				const primary = changes?.[0];
+				if (!changes || primary?.action !== "own")
+					throw new Error("Missing the own change");
+				if (linked) {
+					// Both changes contribute to the parent's transaction while
+					// the direct visit_note on the selected case stays independent.
+					const patient = doc.caseTypes?.[0];
+					const final = changes[2];
+					if (!patient || final.action !== "update")
+						throw new Error("Missing the patient update");
+					patient.parent_type = "patient";
+					primary.writes?.push({
 						property: "visit_note",
-						value: term(formField(uuids.extra)),
+						value: term(formField(uuids.note)),
 						via: [{ identifier: "parent" }],
-					},
-				];
-			}
+					});
+					final.target = {
+						kind: "expression",
+						expr: chosen(doc.moduleOrder[0]),
+					};
+					final.writes = [
+						{
+							property: "visit_note",
+							value: term(formField(uuids.extra)),
+							via: [{ identifier: "parent" }],
+						},
+					];
+				}
+			});
+			const primary = doc.forms[formUuid].caseOperations?.[0];
+			if (primary?.action !== "own") throw new Error("Missing the own change");
 			const via = linked ? ", 'parent'" : "";
 			const leaf = `case-change-property('${primary.id}', 'visit_note', 'absolute'${via})`;
 			const comparison = parseQueryPredicate(
@@ -10173,22 +10256,24 @@ describe("engine → builder → executor acceptance", () => {
 				new AuthoringScope(readScopeOptions(doc, undefined, formUuid)),
 			);
 			const reader = OP("read_note");
-			changes.push({
-				uuid: reader,
-				id: "read_note",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				writes: [
-					{
-						property: "op_status",
-						value: ifExpr(
-							comparison,
-							term(literal("match")),
-							term(literal("other")),
-						),
-					},
-				],
+			doc = editDoc(doc, (doc) => {
+				doc.forms[formUuid].caseOperations?.push({
+					uuid: reader,
+					id: "read_note",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "op_status",
+							value: ifExpr(
+								comparison,
+								term(literal("match")),
+								term(literal("other")),
+							),
+						},
+					],
+				});
 			});
 			assertAdmittedPreviewDoc(doc);
 			const { placements } = planPlacements(doc, formUuid);
@@ -10273,7 +10358,7 @@ describe("engine → builder → executor acceptance", () => {
 		async (property, mode, source, answer, present) => {
 			const calculated = source !== "question";
 			const {
-				doc: initial,
+				doc: authored,
 				formUuid,
 				uuids,
 			} = acceptanceDoc(({ note }) => [
@@ -10294,32 +10379,37 @@ describe("engine → builder → executor acceptance", () => {
 							: { ownerOnlyIfChanged: true as const })),
 				},
 			]);
-			if (answer === undefined) {
-				const note = initial.fields[uuids.note];
-				if (note.kind !== "text") throw new Error("Missing note question");
-				note.relevant = matchNone();
-			}
-			if (calculated)
-				addFixtureField(initial, formUuid, {
-					uuid: U("next_owner"),
-					id: "next_owner",
-					kind: "hidden",
-					calculate: ifExpr(
-						eq(formField(uuids.note), literal("string")),
-						term(literal("0")),
-						matchNone(),
-					),
-				});
-			initial.modules[initial.moduleOrder[0]].heldKind = "advanced";
+			const initial = editDoc(authored, (initial) => {
+				if (answer === undefined) {
+					const note = initial.fields[uuids.note];
+					if (note.kind !== "text") throw new Error("Missing note question");
+					note.relevant = matchNone();
+				}
+				if (calculated)
+					addFixtureField(initial, formUuid, {
+						uuid: U("next_owner"),
+						id: "next_owner",
+						kind: "hidden",
+						calculate: ifExpr(
+							eq(formField(uuids.note), literal("string")),
+							term(literal("0")),
+							matchNone(),
+						),
+					});
+				initial.modules[initial.moduleOrder[0]].heldKind = "advanced";
+				const primary = initial.forms[formUuid].caseOperations?.[0];
+				if (primary?.action !== "own")
+					throw new Error("Missing the own change");
+				// An omitted final name or owner must not uncover an earlier
+				// assignment in the same Advanced load.
+				if (!calculated && !present) {
+					if (property === "case_name")
+						primary.name = term(formField(uuids.extra));
+					else primary.owner = term(formField(uuids.extra));
+				}
+			});
 			const primary = initial.forms[formUuid].caseOperations?.[0];
 			if (primary?.action !== "own") throw new Error("Missing the own change");
-			// An omitted final name or owner must not uncover an earlier
-			// assignment in the same Advanced load.
-			if (!calculated && !present) {
-				if (property === "case_name")
-					primary.name = term(formField(uuids.extra));
-				else primary.owner = term(formField(uuids.extra));
-			}
 			const leaf = `case-change-property('${primary.id}', '${property}', 'absolute')`;
 			const comparison = parseQueryPredicate(
 				present && answer && !calculated
@@ -10446,7 +10536,7 @@ describe("engine → builder → executor acceptance", () => {
 					}),
 					term(literal("]")),
 				);
-			const { doc, formUuid } = acceptanceDoc(
+			const { doc: authored, formUuid } = acceptanceDoc(
 				({ externalCode, extra, note }) => [
 					{
 						uuid: OP_ROOT,
@@ -10472,8 +10562,10 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			);
-			if (carrier === "advanced")
-				doc.modules[doc.moduleOrder[0]].heldKind = carrier;
+			const doc = editDoc(authored, (doc) => {
+				if (carrier === "advanced")
+					doc.modules[doc.moduleOrder[0]].heldKind = carrier;
+			});
 			assertAdmittedPreviewDoc(doc);
 			const { placements } = planPlacements(doc, formUuid);
 			expect(placements.get(OP_ROOT)?.placement.kind).toBe(carrier);
@@ -10538,66 +10630,68 @@ describe("engine → builder → executor acceptance", () => {
 	it.each(["  worker-2  ", ""])(
 		"keeps the signed parent owner answer %j intact for a later case update",
 		async (submitted) => {
-			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
-			const patient = doc.caseTypes?.[0];
-			if (!patient) throw new Error("Expected the patient case type");
-			patient.parent_type = "patient";
-			const text = (value: string) => term(literal(value));
-			addFixtureField(doc, formUuid, {
-				uuid: U("next_owner"),
-				id: "next_owner",
-				kind: "hidden",
-				calculate:
-					submitted === ""
-						? text("")
-						: concat(text("  "), term(formField(uuids.note)), text("  ")),
-			});
-			const owner = term({
-				kind: "form-node",
-				node: {
-					kind: "form-case-effect",
-					operation: OWN,
-					via: ["parent"],
-					facet: { role: "property", name: "owner_id" },
-				},
-				spelling: "absolute",
-			});
-			doc.forms[formUuid].caseOperations = [
-				own({
-					writes: [
-						{
-							property: "owner_id",
-							via: [{ identifier: "parent" }],
-							value: read("next_owner"),
-						},
-					],
-				}),
-				{
-					uuid: OP_ROOT,
-					id: "read_owner",
-					action: "update",
-					caseType: "patient",
-					target: { kind: "session" },
-					writes: [
-						{
-							property: "op_status",
-							value: ifExpr(
-								eq(owner, literal("  worker-2  ")),
-								text("original"),
-								ifExpr(
-									eq(owner, literal("worker-2")),
-									text("trimmed"),
-									text("other"),
+			const { doc: authored, formUuid, uuids } = acceptanceDoc(() => []);
+			const doc = editDoc(authored, (doc) => {
+				const patient = doc.caseTypes?.[0];
+				if (!patient) throw new Error("Expected the patient case type");
+				patient.parent_type = "patient";
+				const text = (value: string) => term(literal(value));
+				addFixtureField(doc, formUuid, {
+					uuid: U("next_owner"),
+					id: "next_owner",
+					kind: "hidden",
+					calculate:
+						submitted === ""
+							? text("")
+							: concat(text("  "), term(formField(uuids.note)), text("  ")),
+				});
+				const owner = term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation: OWN,
+						via: ["parent"],
+						facet: { role: "property", name: "owner_id" },
+					},
+					spelling: "absolute",
+				});
+				doc.forms[formUuid].caseOperations = [
+					own({
+						writes: [
+							{
+								property: "owner_id",
+								via: [{ identifier: "parent" }],
+								value: read("next_owner"),
+							},
+						],
+					}),
+					{
+						uuid: OP_ROOT,
+						id: "read_owner",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{
+								property: "op_status",
+								value: ifExpr(
+									eq(owner, literal("  worker-2  ")),
+									text("original"),
+									ifExpr(
+										eq(owner, literal("worker-2")),
+										text("trimmed"),
+										text("other"),
+									),
 								),
-							),
-						},
-						{
-							property: "visit_note",
-							value: concat(text("["), owner, text("]")),
-						},
-					],
-				},
-			];
+							},
+							{
+								property: "visit_note",
+								value: concat(text("["), owner, text("]")),
+							},
+						],
+					},
+				];
+			});
 			assertAdmittedPreviewDoc(doc);
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
@@ -10930,7 +11024,7 @@ describe("engine → builder → executor acceptance", () => {
 	);
 
 	it("lets a follow-up write only its submitted leaves after a case retains nonnumeric text on a number property", async () => {
-		const { doc, formUuid } = acceptanceDoc(({ note }) => [
+		const { doc: authored, formUuid } = acceptanceDoc(({ note }) => [
 			{
 				uuid: OP_ROOT,
 				id: "visit_write",
@@ -10940,12 +11034,14 @@ describe("engine → builder → executor acceptance", () => {
 				writes: [{ property: "visit_note", value: term(formField(note)) }],
 			},
 		]);
-		const type = doc.caseTypes?.find(({ name }) => name === "patient");
-		if (type === undefined) throw new Error("Expected a patient type");
-		type.properties.push({
-			name: "score",
-			label: proseText("Score"),
-			data_type: "int",
+		const doc = editDoc(authored, (doc) => {
+			const type = doc.caseTypes?.find(({ name }) => name === "patient");
+			if (type === undefined) throw new Error("Expected a patient type");
+			type.properties.push({
+				name: "score",
+				label: proseText("Score"),
+				data_type: "int",
+			});
 		});
 		const store = makeStore();
 		await seedSessionCase(store, doc);
@@ -10986,7 +11082,7 @@ describe("engine → builder → executor acceptance", () => {
 	])(
 		"keeps existing values on a computed retype to $nextType",
 		async ({ nextType, deviceType }) => {
-			const { doc, formUuid } = acceptanceDoc(({ note }) => [
+			const { doc: authored, formUuid } = acceptanceDoc(({ note }) => [
 				{
 					uuid: OP_ROOT,
 					id: "op_root",
@@ -10997,10 +11093,12 @@ describe("engine → builder → executor acceptance", () => {
 					writes: [{ property: "new_notice", value: term(literal("Retyped")) }],
 				},
 			]);
-			const form = doc.forms[formUuid];
-			form.caseOperations = form.caseOperations?.map((operation) =>
-				operation.action === "own" ? { ...operation, writes: [] } : operation,
-			);
+			const doc = editDoc(authored, (doc) => {
+				const form = doc.forms[formUuid];
+				form.caseOperations = form.caseOperations?.map((operation) =>
+					operation.action === "own" ? { ...operation, writes: [] } : operation,
+				);
+			});
 			const store = makeStore();
 			await seedSessionCase(store, doc);
 			await sql`UPDATE cases SET properties = properties || '{"old_code":"007"}'::jsonb
@@ -11051,7 +11149,7 @@ describe("engine → builder → executor acceptance", () => {
 	])(
 		"keeps sibling writes when a calculated type change is conditional (inline=$inline, applies=$changesType)",
 		async ({ inline, changesType, finalType }) => {
-			const { doc, formUuid } = acceptanceDoc(({ note, extra }) => {
+			const { doc: authored, formUuid } = acceptanceDoc(({ note, extra }) => {
 				const shared = {
 					uuid: OP_ROOT,
 					id: "record_outreach",
@@ -11082,12 +11180,16 @@ describe("engine → builder → executor acceptance", () => {
 							},
 						];
 			});
-			if (!inline) {
-				const form = doc.forms[formUuid];
-				form.caseOperations = form.caseOperations?.map((operation) =>
-					operation.action === "own" ? { ...operation, writes: [] } : operation,
-				);
-			}
+			const doc = editDoc(authored, (doc) => {
+				if (!inline) {
+					const form = doc.forms[formUuid];
+					form.caseOperations = form.caseOperations?.map((operation) =>
+						operation.action === "own"
+							? { ...operation, writes: [] }
+							: operation,
+					);
+				}
+			});
 			const store = makeStore();
 			await seedSessionCase(store, doc);
 			const engine = engineFor(doc, formUuid);
@@ -11536,7 +11638,11 @@ describe("engine → builder → executor acceptance", () => {
 	});
 
 	it("keeps the native fixed-column spelling on HQ and the trimmed value on the device", async () => {
-		const { doc, formUuid, uuids } = acceptanceDoc((ids) => [
+		const {
+			doc: authored,
+			formUuid,
+			uuids,
+		} = acceptanceDoc((ids) => [
 			{
 				uuid: OP_ROOT,
 				id: "native_columns",
@@ -11557,17 +11663,19 @@ describe("engine → builder → executor acceptance", () => {
 				],
 			},
 		]);
-		const form = doc.forms[formUuid];
-		form.caseOperations = form.caseOperations?.map((operation) =>
-			operation.action === "own"
-				? {
-						...operation,
-						writes: [
-							{ property: "op_status", value: term(formField(uuids.extra)) },
-						],
-					}
-				: operation,
-		);
+		const doc = editDoc(authored, (doc) => {
+			const form = doc.forms[formUuid];
+			form.caseOperations = form.caseOperations?.map((operation) =>
+				operation.action === "own"
+					? {
+							...operation,
+							writes: [
+								{ property: "op_status", value: term(formField(uuids.extra)) },
+							],
+						}
+					: operation,
+			);
+		});
 		const store = makeStore();
 		await seedSessionCase(store, doc);
 		const engine = engineFor(doc, formUuid);
@@ -11609,7 +11717,7 @@ describe("engine → builder → executor acceptance", () => {
 			const mark = testUuid("update-local-datetime-id");
 			const touchUnseen = testUuid("update-not-yet-synced-datetime-id");
 			const createReceived = testUuid("create-local-normalized-datetime-id");
-			const { doc, formUuid } = acceptanceDoc(({ note }) => {
+			const { doc: authored, formUuid } = acceptanceDoc(({ note }) => {
 				const register = eq(formField(note), literal("register"));
 				const visitFor = (
 					uuid: Uuid,
@@ -11736,27 +11844,29 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				];
 			});
-			const form = doc.forms[formUuid];
-			// The selected case only opens the form. The clock records are the
-			// cases written by the retained HQ workflow and the follow-up modes.
-			form.caseOperations = form.caseOperations?.map((operation) =>
-				operation.action === "own" ? { ...operation, writes: [] } : operation,
-			);
-			if (utcType !== "patient") {
-				doc.caseTypes = [
-					...(doc.caseTypes ?? []),
-					{
-						name: utcType,
-						properties: [
-							{
-								name: "visit_note",
-								label: proseText("Visit note"),
-								data_type: "text",
-							},
-						],
-					},
-				];
-			}
+			const doc = editDoc(authored, (doc) => {
+				const form = doc.forms[formUuid];
+				// The selected case only opens the form. The clock records are the
+				// cases written by the retained HQ workflow and the follow-up modes.
+				form.caseOperations = form.caseOperations?.map((operation) =>
+					operation.action === "own" ? { ...operation, writes: [] } : operation,
+				);
+				if (utcType !== "patient") {
+					doc.caseTypes = [
+						...(doc.caseTypes ?? []),
+						{
+							name: utcType,
+							properties: [
+								{
+									name: "visit_note",
+									label: proseText("Visit note"),
+									data_type: "text",
+								},
+							],
+						},
+					];
+				}
+			});
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
 			if (utcType !== "patient") {
@@ -12163,35 +12273,40 @@ describe("engine → builder → executor acceptance", () => {
 	});
 
 	it("saves only the matching visit's note for a signed relative selected-any condition", async () => {
-		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
-		addFixtureField(doc, uuids.visits, {
-			kind: "multi_select",
-			uuid: U("codes"),
-			id: "codes",
-			label: proseText("Codes"),
-			optionsSource: {
-				kind: "inline",
-				options: ["red", "blue"].map((value) => ({
-					uuid: OPT(value),
-					value,
-					label: proseText(value),
-				})),
-			},
+		const { doc: authored, formUuid, uuids } = acceptanceDoc(() => []);
+		let doc = editDoc(authored, (doc) => {
+			addFixtureField(doc, uuids.visits, {
+				kind: "multi_select",
+				uuid: U("codes"),
+				id: "codes",
+				label: proseText("Codes"),
+				optionsSource: {
+					kind: "inline",
+					options: ["red", "blue"].map((value) => ({
+						uuid: OPT(value),
+						value,
+						label: proseText(value),
+					})),
+				},
+			});
 		});
-		doc.forms[formUuid].caseOperations?.push({
-			uuid: OP_REPEAT,
-			id: "record_visit",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
-			forEach: { repeat: uuids.visits },
-			condition: parseQueryPredicate(
-				"selected-any(field('visits/codes', 'relative'), 'red')",
-				new AuthoringScope({ doc, formUuid }),
-			),
-			writes: [
-				{ property: "visit_note", value: term(formField(uuids.visitNote)) },
-			],
+		const condition = parseQueryPredicate(
+			"selected-any(field('visits/codes', 'relative'), 'red')",
+			new AuthoringScope({ doc, formUuid }),
+		);
+		doc = editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations?.push({
+				uuid: OP_REPEAT,
+				id: "record_visit",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+				forEach: { repeat: uuids.visits },
+				condition,
+				writes: [
+					{ property: "visit_note", value: term(formField(uuids.visitNote)) },
+				],
+			});
 		});
 		assertAdmittedPreviewDoc(doc);
 		expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
@@ -12362,22 +12477,8 @@ describe("engine → builder → executor acceptance", () => {
 	] as const)(
 		"stores the later %s managed answer %j with an authored close (%j), managed close (%j) and custom attribution (%j)",
 		async (carrier, answer, canClose, managedClose, customAttribution) => {
-			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
-			const [module] = doc.moduleOrder;
-			if (carrier === "advanced") doc.modules[module].heldKind = "advanced";
-			const form = doc.forms[formUuid];
-			if (managedClose) {
-				form.type = "close";
-				form.closeCondition = eq(
-					term(formField(uuids.extra)),
-					term(literal("Yes")),
-				);
-			}
-			const managed = form.caseOperations?.find(
-				(operation) => operation.action === "own",
-			);
-			if (managed === undefined)
-				throw Error("Missing the Case Management update");
+			const { doc: authored, formUuid, uuids } = acceptanceDoc(() => []);
+			const [module] = authored.moduleOrder;
 			const originalTime = "2026-04-05T12:34:56.000Z";
 			const attributedWorker = "worker-on-the-case-block";
 			const startClock = { kind: "now", clock: "form-start" } as const;
@@ -12397,31 +12498,47 @@ describe("engine → builder → executor acceptance", () => {
 				microseconds: term(literal("2026-04-05T12:34:56.9999999Z")),
 				unzoned: term(literal(originalTime.slice(0, -1))),
 			} as const;
-			form.caseOperations = [
-				{
-					...managed,
-					placement:
-						carrier === "basic"
-							? { kind: "basic", slot: "own" }
-							: { kind: "advanced", tag: "load_patient0" },
-					writes: [
-						{ property: "op_status", value: term(formField(uuids.note)) },
-					],
-				},
-				{
-					uuid: OP_ROOT,
-					id: "fixed_status",
-					action: canClose ? "close" : "update",
-					caseType: "patient",
-					target: { kind: "session" },
-					...(canClose && { closeCondition: caseCloses }),
-					...(customAttribution && {
-						modifiedAt: attributionDates[customAttribution],
-						modifiedBy: term(literal(attributedWorker)),
-					}),
-					writes: [{ property: "op_status", value: term(literal("fixed")) }],
-				},
-			];
+			const doc = editDoc(authored, (doc) => {
+				if (carrier === "advanced") doc.modules[module].heldKind = "advanced";
+				const form = doc.forms[formUuid];
+				if (managedClose) {
+					form.type = "close";
+					form.closeCondition = eq(
+						term(formField(uuids.extra)),
+						term(literal("Yes")),
+					);
+				}
+				const managed = form.caseOperations?.find(
+					(operation) => operation.action === "own",
+				);
+				if (managed === undefined)
+					throw Error("Missing the Case Management update");
+				form.caseOperations = [
+					{
+						...managed,
+						placement:
+							carrier === "basic"
+								? { kind: "basic", slot: "own" }
+								: { kind: "advanced", tag: "load_patient0" },
+						writes: [
+							{ property: "op_status", value: term(formField(uuids.note)) },
+						],
+					},
+					{
+						uuid: OP_ROOT,
+						id: "fixed_status",
+						action: canClose ? "close" : "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						...(canClose && { closeCondition: caseCloses }),
+						...(customAttribution && {
+							modifiedAt: attributionDates[customAttribution],
+							modifiedBy: term(literal(attributedWorker)),
+						}),
+						writes: [{ property: "op_status", value: term(literal("fixed")) }],
+					},
+				];
+			});
 			const gate = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 			expect(gate.ok ? [] : gate.findings).toEqual([]);
 			const store = makeStore(true);
@@ -12615,51 +12732,57 @@ describe("engine → builder → executor acceptance", () => {
 		const code = "a\u00a0b";
 		const codes = [code, "a", "b"];
 		const { table, columnId, lookupSnapshot } = await seedLookupCodes(codes);
-		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
-		doc.fields[uuids.extra] = {
-			uuid: uuids.extra,
-			id: "codes",
-			label: proseText("Codes"),
-			kind: "multi_select",
-			optionsSource: {
-				kind: "lookup",
-				tableId: table.tableId,
-				valueColumnId: columnId,
-				labelColumnId: columnId,
-			},
-		};
-		doc.caseTypes?.[0].properties.push(
-			{ name: "codes", label: proseText("Codes"), data_type: "multi_select" },
-			{ name: "has_code", label: proseText("Whole code"), data_type: "text" },
-			{ name: "has_part", label: proseText("Either part"), data_type: "text" },
-		);
-		const answer = term(formField(uuids.extra));
-		const selectedAny = (first: string, ...rest: string[]) =>
-			ifExpr(
-				{
-					kind: "multi-select-contains",
-					property: answer,
-					values: [literal(first), ...rest.map(literal)],
-					quantifier: "any",
+		const { doc: authored, formUuid, uuids } = acceptanceDoc(() => []);
+		const doc = editDoc(authored, (doc) => {
+			doc.fields[uuids.extra] = {
+				uuid: uuids.extra,
+				id: "codes",
+				label: proseText("Codes"),
+				kind: "multi_select",
+				optionsSource: {
+					kind: "lookup",
+					tableId: table.tableId,
+					valueColumnId: columnId,
+					labelColumnId: columnId,
 				},
-				term(literal("yes")),
-				term(literal("no")),
+			};
+			doc.caseTypes?.[0].properties.push(
+				{ name: "codes", label: proseText("Codes"), data_type: "multi_select" },
+				{ name: "has_code", label: proseText("Whole code"), data_type: "text" },
+				{
+					name: "has_part",
+					label: proseText("Either part"),
+					data_type: "text",
+				},
 			);
-		doc.forms[formUuid].caseOperations?.push({
-			uuid: OP_ROOT,
-			id: "record_codes",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "record_codes"],
-			},
-			writes: [
-				{ property: "codes", value: answer },
-				{ property: "has_code", value: selectedAny(code) },
-				{ property: "has_part", value: selectedAny("a", "b") },
-			],
+			const answer = term(formField(uuids.extra));
+			const selectedAny = (first: string, ...rest: string[]) =>
+				ifExpr(
+					{
+						kind: "multi-select-contains",
+						property: answer,
+						values: [literal(first), ...rest.map(literal)],
+						quantifier: "any",
+					},
+					term(literal("yes")),
+					term(literal("no")),
+				);
+			doc.forms[formUuid].caseOperations?.push({
+				uuid: OP_ROOT,
+				id: "record_codes",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "record_codes"],
+				},
+				writes: [
+					{ property: "codes", value: answer },
+					{ property: "has_code", value: selectedAny(code) },
+					{ property: "has_part", value: selectedAny("a", "b") },
+				],
+			});
 		});
 		assertAdmittedPreviewDoc(doc, { kind: "available", ...lookupSnapshot });
 		expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);

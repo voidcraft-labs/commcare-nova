@@ -2,7 +2,7 @@
  * watermark with two Project members and one newcomer. */
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { input, literal, now, term } from "@/lib/domain/expression";
@@ -60,7 +60,7 @@ it.each([false, true])(
 		const search = testUuid("activity-search-default");
 		const openedOn = testUuid("activity-search-opened-on");
 		const caseId = "activity-patient";
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: searchDefault ? [{ name: "patient", properties: [] }] : [],
 			modules: [
 				{
@@ -125,12 +125,14 @@ it.each([false, true])(
 				},
 			],
 		});
-		doc.forms[form] = {
-			...doc.forms[form],
-			activityKeyText: { carrier: { field: key, role: "field-label" } },
-			activityTitleText: { carrier: { field: title, role: "field-label" } },
-			activityWindowText: { carrier: { field: window, role: "field-label" } },
-		};
+		const doc = editDoc(built, (doc) => {
+			doc.forms[form] = {
+				...doc.forms[form],
+				activityKeyText: { carrier: { field: key, role: "field-label" } },
+				activityTitleText: { carrier: { field: title, role: "field-label" } },
+				activityWindowText: { carrier: { field: window, role: "field-label" } },
+			};
+		});
 		const app = await h.seedAppWithBlueprint(doc, { owner: first, projectId });
 		if (searchDefault)
 			await h.pool().query(

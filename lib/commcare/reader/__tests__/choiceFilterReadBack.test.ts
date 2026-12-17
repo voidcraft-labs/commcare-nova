@@ -15,7 +15,12 @@
  * columns and filter the builder authored.
  */
 import { describe, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, proseText } from "@/lib/domain";
@@ -102,8 +107,10 @@ function lookupDoc(text: string): BlueprintDoc {
 	);
 	if (!parsed.ok || parsed.expression === undefined)
 		throw new Error(`The filter ${text} does not parse.`);
-	site.optionsSource = { ...site.optionsSource, filter: parsed.expression };
-	return doc;
+	const optionsSource = { ...site.optionsSource, filter: parsed.expression };
+	return editDoc(doc, (doc) => {
+		doc.fields[site.uuid] = { ...site, optionsSource };
+	});
 }
 
 /** A survey on clinics whose `clinic` question lists clinic cases, filtered by `text`. */

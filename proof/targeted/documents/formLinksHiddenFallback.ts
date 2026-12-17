@@ -27,7 +27,7 @@
  * (`./echo.ts`).
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { NEW_APP_SETTINGS, plainColumn, proseText } from "@/lib/domain";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
 import { answerHeld } from "./echo";
@@ -114,7 +114,7 @@ function caseModule(
 
 export function formLinksHiddenFallback() {
 	const source = uuid("form-Frogs");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Pond care",
 		// Choosing several cases runs in Web Apps alone.
@@ -129,15 +129,17 @@ export function formLinksHiddenFallback() {
 			caseModule("Frogs", "frog", { multiple: true, links: true }),
 		],
 	});
-	const ponds = doc.modules[uuid("module-Ponds")];
-	if (ponds === undefined) throw new Error("No Ponds menu.");
-	ponds.parentModuleUuid = uuid("module-Sites");
-	const frogs = doc.forms[source];
-	if (frogs === undefined) throw new Error("No Frogs form.");
-	doc.forms[source] = {
-		...frogs,
-		otherwise: { kind: "destination", destination: "module" },
-	};
+	const doc = editDoc(built, (doc) => {
+		const ponds = doc.modules[uuid("module-Ponds")];
+		if (ponds === undefined) throw new Error("No Ponds menu.");
+		ponds.parentModuleUuid = uuid("module-Sites");
+		const frogs = doc.forms[source];
+		if (frogs === undefined) throw new Error("No Frogs form.");
+		doc.forms[source] = {
+			...frogs,
+			otherwise: { kind: "destination", destination: "module" },
+		};
+	});
 	return targetedDocument({
 		id: ID,
 		rows: ["26"],

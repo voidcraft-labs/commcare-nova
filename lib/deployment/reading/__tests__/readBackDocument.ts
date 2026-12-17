@@ -6,7 +6,12 @@
  */
 
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import {
 	type Automation,
@@ -426,8 +431,8 @@ export function surveyListDocument(): BlueprintDoc {
  * export holds, since an export prints only the guards its fields' values need.
  */
 export function unprintedGuardDocument(): BlueprintDoc {
-	const doc = localizationWireFixture("prompts");
-	const spanish = doc.localization?.translations.spa;
+	const fixture = localizationWireFixture("prompts");
+	const spanish = fixture.localization?.translations.spa;
 	const quote = makeTranslationUnitId(
 		"system",
 		"search-validation",
@@ -440,15 +445,20 @@ export function unprintedGuardDocument(): BlueprintDoc {
 			?.key ?? "",
 	);
 	const entry = spanish?.[quote];
-	const fingerprint = translationUnitsById(doc).get(unit)?.sourceFingerprint;
+	const fingerprint =
+		translationUnitsById(fixture).get(unit)?.sourceFingerprint;
 	if (spanish === undefined || entry === undefined || fingerprint === undefined)
 		throw new Error("The fixture holds no Spanish guard to copy.");
-	spanish[unit] = {
-		...entry,
-		value: "Indique una ubicación y un número.",
-		sourceFingerprint: fingerprint,
-	};
-	return doc;
+	return editDoc(fixture, (doc) => {
+		const translations = doc.localization?.translations.spa;
+		if (translations === undefined)
+			throw new Error("The fixture holds no Spanish guard to copy.");
+		translations[unit] = {
+			...entry,
+			value: "Indique una ubicación y un número.",
+			sourceFingerprint: fingerprint,
+		};
+	});
 }
 
 /** Every object of `value` whose `uuid` is `uuid`. */

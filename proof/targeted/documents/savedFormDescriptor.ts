@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	makeTranslationUnitId,
 	NEW_APP_SETTINGS,
@@ -15,7 +15,7 @@ export function savedFormDescriptor() {
 	const record = uuid("record");
 	const carrier = uuid("descriptor");
 	const answer = { kind: "field-ref" as const, uuid: record };
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Visit archive",
 		appSettings: {
@@ -52,29 +52,33 @@ export function savedFormDescriptor() {
 			},
 		],
 	});
-	doc.forms[form].savedFormDescriptorText = {
-		carrier: { role: "field-label", field: carrier },
-	};
+	const described = editDoc(built, (doc) => {
+		doc.forms[form].savedFormDescriptorText = {
+			carrier: { role: "field-label", field: carrier },
+		};
+	});
 	const label = makeTranslationUnitId("field", carrier, "label");
-	const source = translationUnitsById(doc).get(label);
+	const source = translationUnitsById(described).get(label);
 	if (source === undefined) throw new Error("The saved form label is missing.");
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fr" },
-		translations: {
-			fra: {
-				[label]: {
-					value: { parts: [{ kind: "text", text: "Visite " }, answer] },
-					sourceFingerprint: source.sourceFingerprint,
-					translatedFrom: "eng",
-					origin: "human",
-					review: "reviewed",
+	const doc = editDoc(described, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: {
+				fra: {
+					[label]: {
+						value: { parts: [{ kind: "text", text: "Visite " }, answer] },
+						sourceFingerprint: source.sourceFingerprint,
+						translatedFrom: "eng",
+						origin: "human",
+						review: "reviewed",
+					},
 				},
 			},
-		},
-	};
+		};
+	});
 	return targetedDocument({
 		id,
 		rows: [

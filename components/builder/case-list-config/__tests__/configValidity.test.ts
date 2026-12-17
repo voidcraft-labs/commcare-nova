@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
+import { editDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import { caseWorkspaceBoundaryVerdicts } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -58,14 +58,17 @@ function config(partial: Partial<CaseListConfig>): CaseListConfig {
 }
 
 function verdicts(partial: Partial<CaseListConfig>) {
-	const { doc, moduleUuid } = admittedWorkspace(CASE_TYPES);
+	const workspace = admittedWorkspace(CASE_TYPES);
+	const { moduleUuid } = workspace;
 	const candidate = config(partial);
-	doc.modules[moduleUuid].caseListConfig = candidate;
-	// The candidate declares the platform its content runs on, as `buildDoc`
-	// declares a fixture's.
-	const [only, ...others] = contentRunsOn(doc);
-	if (only !== undefined && others.length === 0)
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: only };
+	const doc = editDoc(workspace.doc, (doc) => {
+		doc.modules[moduleUuid].caseListConfig = candidate;
+		// The candidate declares the platform its content runs on, as `buildDoc`
+		// declares a fixture's.
+		const [only, ...others] = contentRunsOn(doc);
+		if (only !== undefined && others.length === 0)
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: only };
+	});
 	const result = caseListConfigVerdicts(
 		candidate,
 		CASE_TYPES,
@@ -406,16 +409,19 @@ describe("caseListConfigVerdicts", () => {
 			"searchButtonDisplayCondition",
 			"excludedOwnerIds",
 		] as const) {
-			const { doc, moduleUuid, config: saved } = admittedWorkspace(CASE_TYPES);
-			doc.modules[moduleUuid].caseSearchConfig =
-				slot === "searchButtonDisplayCondition"
-					? {
-							searchButtonDisplayCondition: eq(
-								prop("patient", "missing"),
-								literal("x"),
-							),
-						}
-					: { excludedOwnerIds: term(prop("patient", "missing")) };
+			const workspace = admittedWorkspace(CASE_TYPES);
+			const { moduleUuid, config: saved } = workspace;
+			const doc = editDoc(workspace.doc, (doc) => {
+				doc.modules[moduleUuid].caseSearchConfig =
+					slot === "searchButtonDisplayCondition"
+						? {
+								searchButtonDisplayCondition: eq(
+									prop("patient", "missing"),
+									literal("x"),
+								),
+							}
+						: { excludedOwnerIds: term(prop("patient", "missing")) };
+			});
 			const boundary = caseWorkspaceBoundaryVerdicts(
 				doc,
 				moduleUuid,

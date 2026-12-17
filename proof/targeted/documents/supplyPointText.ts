@@ -25,7 +25,7 @@
  * the path as text.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { SUPPLY_POINT_SESSION_TEXT } from "@/lib/commcare/xform/supplyPointText";
 import {
 	type BlueprintDoc,
@@ -101,24 +101,24 @@ export function supplyPointTextApp(): BlueprintDoc {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fr" },
-		translations: {
-			fra: frenchEntries(
-				doc,
-				new Map([
-					[
-						makeTranslationUnitId("field", note, "label"),
-						proseText(`Notez ce que ${SUPPLY_POINT_SESSION_TEXT} nomme ici`),
-					],
-				]),
-			),
-		},
-	};
-	return doc;
+	const french = frenchEntries(
+		doc,
+		new Map([
+			[
+				makeTranslationUnitId("field", note, "label"),
+				proseText(`Notez ce que ${SUPPLY_POINT_SESSION_TEXT} nomme ici`),
+			],
+		]),
+	);
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: { fra: french },
+		};
+	});
 }
 
 export function supplyPointText() {

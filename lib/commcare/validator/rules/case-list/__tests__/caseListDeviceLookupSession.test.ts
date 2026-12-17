@@ -251,6 +251,9 @@ describe("an Android lookup value that reads the worker's session", () => {
 	// choice is open, so nothing is remembered between asks: the cost of one
 	// ask is what every validation pays.
 	describe("what the gate's verdict costs", () => {
+		/** `doc` as a document under a declaration choice holds it: open, so
+		 *  no verdict on it is remembered. */
+		const open = (doc: BlueprintDoc): BlueprintDoc => structuredClone(doc);
 		/** Every build Nova makes to decide the column, nested ones included. */
 		function counted<T>(ask: () => T): { result: T; builds: number } {
 			let builds = 0;
@@ -267,7 +270,7 @@ describe("an Android lookup value that reads the worker's session", () => {
 		}
 
 		it("asks no build again where every unloaded list gets the column", () => {
-			const doc = app([{ name: "worker", expression: workerName }]);
+			const doc = open(app([{ name: "worker", expression: workerName }]));
 			expect(Object.isFrozen(doc)).toBe(false);
 			const { result, builds } = counted(() => unloadedLookupLists(doc, true));
 			expect(result).toEqual({ kind: "built", unloaded: new Set() });
@@ -276,9 +279,11 @@ describe("an Android lookup value that reads the worker's session", () => {
 		});
 
 		it("asks the build with the columns only where a list stays without one", () => {
-			const doc = app([{ name: "worker", expression: workerName }], undefined, {
-				tile: true,
-			});
+			const doc = open(
+				app([{ name: "worker", expression: workerName }], undefined, {
+					tile: true,
+				}),
+			);
 			const { result, builds } = counted(() => unloadedLookupLists(doc, true));
 			expect(result).toEqual({ kind: "built", unloaded: new Set([MENU]) });
 			expect(builds).toBe(2);

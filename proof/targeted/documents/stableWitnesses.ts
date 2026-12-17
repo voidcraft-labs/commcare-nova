@@ -6,7 +6,7 @@
  * targeted document is.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { plainColumn, proseText } from "@/lib/domain";
 import { eq, literal, prop } from "@/lib/domain/expression";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
@@ -119,8 +119,9 @@ function parentFrame(previous: boolean) {
 				},
 			],
 		});
-		doc.modules[uuid("children")].parentModuleUuid = uuid("parents");
-		return doc;
+		return editDoc(doc, (doc) => {
+			doc.modules[uuid("children")].parentModuleUuid = uuid("parents");
+		});
 	};
 	return targetedDocument({
 		id,
@@ -221,8 +222,9 @@ export function wireEqualRepublish() {
 			},
 		],
 	});
-	const edit = structuredClone(doc);
-	edit.modules[uuid("module")].purpose = "Record a patient's visit note";
+	const edit = editDoc(doc, (edit) => {
+		edit.modules[uuid("module")].purpose = "Record a patient's visit note";
+	});
 	return targetedDocument({
 		id,
 		rows: ["the B-edit intent observation with B's nonempty inputs"],

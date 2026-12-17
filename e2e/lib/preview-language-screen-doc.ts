@@ -1,5 +1,5 @@
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { hydrateWritableBlueprint } from "@/lib/doc/fieldParent";
 import {
 	collectTranslationUnits,
@@ -28,7 +28,7 @@ export const SPANISH_IMAGE = testMediaAssetId("label-media-spa");
 export const INLINE_VIDEO = testMediaAssetId("label-inline-video");
 
 export function languageScreenDoc(localizedMedia = false, inlineVideo = false) {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: "native-language-screen",
 		appName: "Visit language",
 		// The date-and-time question this document is about runs on Android
@@ -121,17 +121,19 @@ export function languageScreenDoc(localizedMedia = false, inlineVideo = false) {
 			},
 		],
 	});
-	doc.fields[GREETING] = {
-		uuid: GREETING,
-		kind: "text",
-		id: "greeting",
-		label: {
-			parts: [
-				{ kind: "text", text: "Hello " },
-				{ kind: "field-ref", uuid: NAME },
-			],
-		},
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.fields[GREETING] = {
+			uuid: GREETING,
+			kind: "text",
+			id: "greeting",
+			label: {
+				parts: [
+					{ kind: "text", text: "Hello " },
+					{ kind: "field-ref", uuid: NAME },
+				],
+			},
+		};
+	});
 	const source = hydrateWritableBlueprint(admittedControllerDoc(doc));
 	const unitId = makeTranslationUnitId("field", GREETING, "label");
 	const unit = collectTranslationUnits(source).find(

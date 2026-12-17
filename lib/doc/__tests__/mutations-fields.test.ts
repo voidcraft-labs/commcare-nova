@@ -1,7 +1,7 @@
 import { produce } from "immer";
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { duplicateFieldMutations } from "@/lib/doc/duplicateFieldMutations";
 import { projectFormExpression } from "@/lib/doc/expressionText";
@@ -108,12 +108,11 @@ function calculatedText(doc: BlueprintDoc): string {
 }
 describe("field topology and identity", () => {
 	it("states the submitted row change in both directions and follows the same row on a rename", () => {
-		const { doc, formUuid } = holdFixture();
-		doc.forms[formUuid].dataRootName = "visit";
-		const repeat = Object.values(doc.fields).find(
+		const { doc: held, formUuid } = holdFixture();
+		const repeat = Object.values(held.fields).find(
 			(field) => field.kind === "repeat" && field.id === "visits",
 		);
-		const child = Object.values(doc.fields).find(
+		const child = Object.values(held.fields).find(
 			(field) => field.id === "visit_note",
 		);
 		if (
@@ -122,7 +121,10 @@ describe("field topology and identity", () => {
 			!child
 		)
 			throw new Error("Expected the visits repeat and note.");
-		doc.publishedQuestions = [repeat.uuid, child.uuid];
+		const doc = editDoc(held, (doc) => {
+			doc.forms[formUuid].dataRootName = "visit";
+			doc.publishedQuestions = [repeat.uuid, child.uuid];
+		});
 		const remove: Mutation = {
 			kind: "updateField",
 			uuid: repeat.uuid,

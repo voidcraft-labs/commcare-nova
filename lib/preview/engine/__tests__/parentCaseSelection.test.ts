@@ -20,7 +20,12 @@ import type { Element } from "domhandler";
 import { findAll, getChildren } from "domutils";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	HOUSEHOLDS as ADVANCED_HOUSEHOLDS,
 	MEMBERS as ADVANCED_MEMBERS,
@@ -164,7 +169,7 @@ function members(
 	nested = false,
 ) {
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Parent asked",
 		caseTypes: [
 			{ name: "household", properties: [] },
@@ -210,12 +215,14 @@ function members(
 	});
 	// Set before anything reads the document: the projections memoize per
 	// document.
-	if (nested)
-		doc.modules[MEMBERS] = {
-			...doc.modules[MEMBERS],
-			parentModuleUuid: HOUSEHOLDS,
-		};
-	rebuildFieldParent(doc);
+	const doc = editDoc(built, (doc) => {
+		if (nested)
+			doc.modules[MEMBERS] = {
+				...doc.modules[MEMBERS],
+				parentModuleUuid: HOUSEHOLDS,
+			};
+		rebuildFieldParent(doc);
+	});
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	return doc;
 }
@@ -316,12 +323,12 @@ it("asks for the parent case on a leaf whose entry chooses it, and opens a surve
 /** A follow-up of Members held advanced, chosen under its household
  *  (`advancedPlacementFixture.ts`), with `operations` as its case changes. */
 function advancedMembers(operations: () => CaseOperation[]): BlueprintDoc {
-	const { doc } = advancedFixture({
+	const { doc: built } = advancedFixture({
 		formType: "followup",
 		menu: "members",
 		operations,
 	});
-	rebuildFieldParent(doc);
+	const doc = editDoc(built, rebuildFieldParent);
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	expect(emittedModuleKind(doc, ADVANCED_MEMBERS)).toBe("advanced");
 	return doc;
@@ -414,7 +421,7 @@ it("asks for no parent case on a submenu of its parent's own case-first menu, as
 	// the one Households' list chooses, and the document is refused, so
 	// Preview never meets a parent case the wire collects elsewhere.
 	const other = testUuid("parent-asked-household-list");
-	const nested = buildDoc({
+	const built = buildDoc({
 		appName: "Parent asked",
 		caseTypes: [
 			{ name: "household", properties: [] },
@@ -470,11 +477,13 @@ it("asks for no parent case on a submenu of its parent's own case-first menu, as
 			},
 		],
 	});
-	nested.modules[MEMBERS] = {
-		...nested.modules[MEMBERS],
-		parentModuleUuid: other,
-	};
-	rebuildFieldParent(nested);
+	const nested = editDoc(built, (doc) => {
+		doc.modules[MEMBERS] = {
+			...doc.modules[MEMBERS],
+			parentModuleUuid: other,
+		};
+		rebuildFieldParent(doc);
+	});
 	expect(
 		runValidation(nested, LOOKUP_CONTEXT_UNAVAILABLE).map(
 			(error) => error.code,

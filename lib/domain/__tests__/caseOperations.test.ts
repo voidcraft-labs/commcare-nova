@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import {
 	caseOperationSchema,
@@ -126,7 +131,7 @@ describe("case-operation domain vocabulary", () => {
 	});
 
 	it("includes operation writers in effective and materialized case schemas", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{
 					name: "patient",
@@ -150,20 +155,22 @@ describe("case-operation domain vocabulary", () => {
 				},
 			],
 		});
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
 		// The form's own case change stays first.
-		doc.forms[formUuid].caseOperations = [
-			...(doc.forms[formUuid].caseOperations ?? []),
-			{
-				uuid: A,
-				id: "score_patient",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				writes: [{ property: "score", value: term(literal(7)) }],
-			},
-		];
+		const doc = editDoc(built, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				...(doc.forms[formUuid].caseOperations ?? []),
+				{
+					uuid: A,
+					id: "score_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [{ property: "score", value: term(literal(7)) }],
+				},
+			];
+		});
 		expectAdmittedDoc(doc);
 
 		expect(
@@ -179,7 +186,7 @@ describe("case-operation domain vocabulary", () => {
 	});
 
 	it("infers operation writes in the containing form context, not the target type", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{
 					name: "patient",
@@ -216,30 +223,32 @@ describe("case-operation domain vocabulary", () => {
 				},
 			],
 		});
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
 		// The form's own case change stays first.
-		doc.forms[formUuid].caseOperations = [
-			...(doc.forms[formUuid].caseOperations ?? []),
-			{
-				uuid: A,
-				id: "create_visit",
-				action: "create",
-				caseType: "visit",
-				target: { kind: "new" },
-				name: term(literal("Visit")),
-				writes: [
-					{
-						property: "patient_score",
-						value: term({
-							kind: "prop",
-							caseType: "patient",
-							property: "score",
-						}),
-					},
-				],
-			},
-		];
+		const doc = editDoc(built, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				...(doc.forms[formUuid].caseOperations ?? []),
+				{
+					uuid: A,
+					id: "create_visit",
+					action: "create",
+					caseType: "visit",
+					target: { kind: "new" },
+					name: term(literal("Visit")),
+					writes: [
+						{
+							property: "patient_score",
+							value: term({
+								kind: "prop",
+								caseType: "patient",
+								property: "score",
+							}),
+						},
+					],
+				},
+			];
+		});
 		expectAdmittedDoc(doc);
 
 		expect(
@@ -251,7 +260,7 @@ describe("case-operation domain vocabulary", () => {
 	});
 
 	it("reaches a fixed point when one operation copies another writer-derived property", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{
 					name: "patient",
@@ -278,37 +287,39 @@ describe("case-operation domain vocabulary", () => {
 				},
 			],
 		});
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
 		// The form's own case change stays first.
-		doc.forms[formUuid].caseOperations = [
-			...(doc.forms[formUuid].caseOperations ?? []),
-			{
-				uuid: A,
-				id: "copy_score",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				writes: [
-					{
-						property: "score_copy",
-						value: term({
-							kind: "prop",
-							caseType: "patient",
-							property: "score",
-						}),
-					},
-				],
-			},
-			{
-				uuid: B,
-				id: "write_score",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				writes: [{ property: "score", value: term(literal(7)) }],
-			},
-		];
+		const doc = editDoc(built, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				...(doc.forms[formUuid].caseOperations ?? []),
+				{
+					uuid: A,
+					id: "copy_score",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "score_copy",
+							value: term({
+								kind: "prop",
+								caseType: "patient",
+								property: "score",
+							}),
+						},
+					],
+				},
+				{
+					uuid: B,
+					id: "write_score",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [{ property: "score", value: term(literal(7)) }],
+				},
+			];
+		});
 		expectAdmittedDoc(doc);
 
 		const properties = new Map(
@@ -322,7 +333,7 @@ describe("case-operation domain vocabulary", () => {
 	});
 
 	it("keeps a mutual operation-writer copy cycle honestly untyped", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{
 					name: "patient",
@@ -349,38 +360,40 @@ describe("case-operation domain vocabulary", () => {
 				},
 			],
 		});
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
 		// The form's own case change stays first.
-		doc.forms[formUuid].caseOperations = [
-			...(doc.forms[formUuid].caseOperations ?? []),
-			{
-				uuid: testUuid("33333333-3333-4333-8333-333333333333"),
-				id: "copy_right_to_left",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				writes: [
-					{
-						property: "left",
-						value: term(prop("patient", "right")),
-					},
-				],
-			},
-			{
-				uuid: testUuid("44444444-4444-4444-8444-444444444444"),
-				id: "copy_left_to_right",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				writes: [
-					{
-						property: "right",
-						value: term(prop("patient", "left")),
-					},
-				],
-			},
-		];
+		const doc = editDoc(built, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				...(doc.forms[formUuid].caseOperations ?? []),
+				{
+					uuid: testUuid("33333333-3333-4333-8333-333333333333"),
+					id: "copy_right_to_left",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "left",
+							value: term(prop("patient", "right")),
+						},
+					],
+				},
+				{
+					uuid: testUuid("44444444-4444-4444-8444-444444444444"),
+					id: "copy_left_to_right",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "right",
+							value: term(prop("patient", "left")),
+						},
+					],
+				},
+			];
+		});
 		expectAdmittedDoc(doc);
 
 		const properties = new Map(

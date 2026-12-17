@@ -23,7 +23,7 @@
  * over a restore holding the household and the region table.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	wireRow,
 	wireTable,
@@ -85,7 +85,7 @@ export function proseValue() {
 		throw new Error(`The ${REGIONS} table has no code and name columns.`);
 	const rows = [wireRow(table, "north", { code: "north", name: "Northland" })];
 	const form = uuid("form");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Household visits",
 		caseTypes: [
@@ -268,24 +268,25 @@ export function proseValue() {
 		],
 	});
 	// The Spanish label moves the English label's value to its front.
-	const summary = doc.fields[uuid("summary")];
+	const summary = built.fields[uuid("summary")];
 	const moved =
 		summary !== undefined && "label" in summary
 			? summary.label?.parts[1]
 			: undefined;
 	if (moved?.kind !== "value")
 		throw new Error(`${ID}'s summary label holds no calculated value.`);
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: spanishLabel(doc, "summary", {
-				parts: [moved, { kind: "text", text: " es la visita" }],
-			}),
-		},
-	};
+	const spa = spanishLabel(built, "summary", {
+		parts: [moved, { kind: "text", text: " es la visita" }],
+	});
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa },
+		};
+	});
 	return targetedDocument({
 		id: ID,
 		rows: ["questions, a calculated value in text"],

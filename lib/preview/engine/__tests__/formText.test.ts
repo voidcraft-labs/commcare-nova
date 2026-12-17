@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	INSTANCE_READS,
 	instanceReadFixture,
@@ -16,38 +17,41 @@ import { previewLookupData } from "../lookupEvaluation";
  * and its first choice translated; the second choice is not. */
 function bilingual() {
 	const built = instanceReadFixture();
-	const doc = built.doc;
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fr" },
-		translations: { fra: {} },
-	};
-	const translate = (unit: ItextUnit, text: string) => {
-		const translation = translationUnitsById(doc).get(
-			itextTranslationUnitId(unit),
-		);
-		const overlay = doc.localization?.translations.fra;
-		if (translation === undefined || overlay === undefined)
-			throw new Error("The unit to translate is missing.");
-		overlay[translation.id] = {
-			value: proseText(text),
-			sourceFingerprint: translation.sourceFingerprint,
-			origin: "human",
-			review: "reviewed",
-			translatedFrom: "eng",
+	const localized = editDoc(built.doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: { fra: {} },
 		};
-	};
-	translate({ field: INSTANCE_READS.color, role: "field-label" }, "Couleur");
-	translate(
-		{
-			field: INSTANCE_READS.color,
-			option: INSTANCE_READS.red,
-			role: "select-option-label",
-		},
-		"Rouge",
-	);
+	});
+	const doc = editDoc(localized, (doc) => {
+		const translate = (unit: ItextUnit, text: string) => {
+			const translation = translationUnitsById(localized).get(
+				itextTranslationUnitId(unit),
+			);
+			const overlay = doc.localization?.translations.fra;
+			if (translation === undefined || overlay === undefined)
+				throw new Error("The unit to translate is missing.");
+			overlay[translation.id] = {
+				value: proseText(text),
+				sourceFingerprint: translation.sourceFingerprint,
+				origin: "human",
+				review: "reviewed",
+				translatedFrom: "eng",
+			};
+		};
+		translate({ field: INSTANCE_READS.color, role: "field-label" }, "Couleur");
+		translate(
+			{
+				field: INSTANCE_READS.color,
+				option: INSTANCE_READS.red,
+				role: "select-option-label",
+			},
+			"Rouge",
+		);
+	});
 	return { ...built, doc };
 }
 

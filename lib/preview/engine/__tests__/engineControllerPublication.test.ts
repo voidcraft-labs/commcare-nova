@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { collectTranslationUnits, makeTranslationUnitId } from "@/lib/domain";
 import { literal, matchNone, term } from "@/lib/domain/expression";
@@ -118,7 +118,7 @@ function workerBarrier() {
 }
 
 function fixture(sectioned = false) {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "Visits",
@@ -194,39 +194,43 @@ function fixture(sectioned = false) {
 			},
 		],
 	});
-	const form = doc.formOrder[doc.moduleOrder[0]][0];
+	const form = built.formOrder[built.moduleOrder[0]][0];
 	const otherForm = testUuid("publication-other-form");
 	const otherField = testUuid("publication-other-question");
-	doc.forms[otherForm] = {
-		uuid: otherForm,
-		id: "other",
-		name: "Another entry",
-		type: "survey",
-	};
-	doc.fields[otherField] = {
-		uuid: otherField,
-		id: "answer",
-		kind: "text",
-		label: proseText("Other answer"),
-		default_value: term(literal("New entry")),
-	};
-	doc.formOrder[doc.moduleOrder[0]].push(otherForm);
-	doc.fieldOrder[otherForm] = [otherField];
+	const withOther = editDoc(built, (doc) => {
+		doc.forms[otherForm] = {
+			uuid: otherForm,
+			id: "other",
+			name: "Another entry",
+			type: "survey",
+		};
+		doc.fields[otherField] = {
+			uuid: otherField,
+			id: "answer",
+			kind: "text",
+			label: proseText("Other answer"),
+			default_value: term(literal("New entry")),
+		};
+		doc.formOrder[doc.moduleOrder[0]].push(otherForm);
+		doc.fieldOrder[otherForm] = [otherField];
+	});
 	const fields = Object.fromEntries(
-		Object.values(doc.fields).map((field) => [field.id, field]),
+		Object.values(withOther.fields).map((field) => [field.id, field]),
 	);
 	const greeting = fields.greeting;
 	if (greeting.kind !== "text")
 		throw new Error("Expected the greeting question");
-	doc.fields[fields.greeting.uuid] = {
-		...greeting,
-		label: {
-			parts: [
-				{ kind: "text", text: "Hello " },
-				{ kind: "field-ref", uuid: fields.name.uuid },
-			],
-		},
-	};
+	const doc = editDoc(withOther, (doc) => {
+		doc.fields[fields.greeting.uuid] = {
+			...greeting,
+			label: {
+				parts: [
+					{ kind: "text", text: "Hello " },
+					{ kind: "field-ref", uuid: fields.name.uuid },
+				],
+			},
+		};
+	});
 	const store = createBlueprintDocStore();
 	store.getState().load(admittedControllerDoc(doc));
 	store.getState().startTracking();

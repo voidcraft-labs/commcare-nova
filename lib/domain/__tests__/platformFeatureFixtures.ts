@@ -16,6 +16,7 @@ import {
 	buildDoc,
 	type CaseListConfigSpec,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	type FormSpec,
 	f,
@@ -295,9 +296,10 @@ function caseApp(
 	// The slot names its form by its stored identity, which `buildDoc`'s
 	// spec would map again, so it is set on the built document.
 	const registration = options.module?.caseListRegistrationForm;
-	if (registration !== undefined)
+	if (registration === undefined) return doc;
+	return editDoc(doc, (doc) => {
 		doc.modules[FIXTURE_MODULE].caseListRegistrationForm = registration;
-	return doc;
+	});
 }
 
 function input(
@@ -425,16 +427,9 @@ function formBehaviorFixture(role?: FormBehaviorRole): BlueprintDoc {
 	const doc = caseApp({});
 	if (role === undefined) return doc;
 	const field = doc.fieldOrder[FIXTURE_FORM][0];
-	return {
-		...doc,
-		forms: {
-			...doc.forms,
-			[FIXTURE_FORM]: {
-				...doc.forms[FIXTURE_FORM],
-				[role]: { carrier: { field, role: "field-label" as const } },
-			},
-		},
-	};
+	return editDoc(doc, (doc) => {
+		doc.forms[FIXTURE_FORM][role] = { carrier: { field, role: "field-label" } };
+	});
 }
 
 function advancedConnectionProducer(identifier: string): BlueprintDoc {
@@ -719,22 +714,20 @@ export const PLATFORM_FEATURE_FIXTURES = {
 		use: slotUse("list-first", MODULE_OWNER, "caseSearchConfig.workflow"),
 	},
 	"form-submit-wording": {
-		with: () => {
-			const doc = caseApp();
-			doc.forms[FIXTURE_FORM].submitLabel = { text: "Finish visit" };
-			return doc;
-		},
+		with: () =>
+			editDoc(caseApp(), (doc) => {
+				doc.forms[FIXTURE_FORM].submitLabel = { text: "Finish visit" };
+			}),
 		without: () => caseApp(),
 		use: slotUse("form-submit-wording", FORM_OWNER, "submitLabel"),
 	},
 	"form-submission-confirmation": {
-		with: () => {
-			const doc = caseApp();
-			doc.forms[FIXTURE_FORM].submissionConfirmation = {
-				text: "Visit recorded.",
-			};
-			return doc;
-		},
+		with: () =>
+			editDoc(caseApp(), (doc) => {
+				doc.forms[FIXTURE_FORM].submissionConfirmation = {
+					text: "Visit recorded.",
+				};
+			}),
 		without: () => caseApp(),
 		use: slotUse(
 			"form-submission-confirmation",
@@ -743,20 +736,21 @@ export const PLATFORM_FEATURE_FIXTURES = {
 		),
 	},
 	"auto-select-confirm": {
-		with: () => {
-			const doc = caseApp();
-			doc.modules[FIXTURE_MODULE].autoSelectSingle = true;
-			return doc;
-		},
-		without: () => {
-			const doc = caseApp({
-				list: (config) => {
-					for (const column of config.columns) column.visibleInDetail = false;
+		with: () =>
+			editDoc(caseApp(), (doc) => {
+				doc.modules[FIXTURE_MODULE].autoSelectSingle = true;
+			}),
+		without: () =>
+			editDoc(
+				caseApp({
+					list: (config) => {
+						for (const column of config.columns) column.visibleInDetail = false;
+					},
+				}),
+				(doc) => {
+					doc.modules[FIXTURE_MODULE].autoSelectSingle = true;
 				},
-			});
-			doc.modules[FIXTURE_MODULE].autoSelectSingle = true;
-			return doc;
-		},
+			),
 		use: slotUse(
 			"auto-select-confirm",
 			FORM_OWNER,
@@ -1908,9 +1902,10 @@ export const PLATFORM_FEATURE_FIXTURES = {
 					}),
 				],
 			});
-			const module = doc.modules[FIXTURE_MODULE];
-			if (module) module.heldKind = "advanced";
-			return doc;
+			return editDoc(doc, (doc) => {
+				const module = doc.modules[FIXTURE_MODULE];
+				if (module) module.heldKind = "advanced";
+			});
 		},
 		without: () =>
 			caseApp({
@@ -2339,17 +2334,15 @@ export const PLATFORM_FEATURE_FIXTURES = {
 		use: slotUse("after-submit-home", FORM_OWNER, "postSubmit"),
 	},
 	"first-menu-previous": {
-		with: () => {
-			const doc = caseApp();
-			doc.modules[FIXTURE_MODULE].formsInMenuAbove = true;
-			doc.forms[FIXTURE_FORM].postSubmit = "previous";
-			return doc;
-		},
-		without: () => {
-			const doc = caseApp();
-			doc.modules[FIXTURE_MODULE].formsInMenuAbove = true;
-			return doc;
-		},
+		with: () =>
+			editDoc(caseApp(), (doc) => {
+				doc.modules[FIXTURE_MODULE].formsInMenuAbove = true;
+				doc.forms[FIXTURE_FORM].postSubmit = "previous";
+			}),
+		without: () =>
+			editDoc(caseApp(), (doc) => {
+				doc.modules[FIXTURE_MODULE].formsInMenuAbove = true;
+			}),
 		use: slotUse("first-menu-previous", FORM_OWNER, "postSubmit"),
 	},
 	"after-submit-several-destinations": {

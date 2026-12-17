@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { searchBlueprint } from "@/lib/doc/searchBlueprint";
 import { summarizeBlueprint } from "../summarizeBlueprint";
 import { expectAdmittedDoc } from "./admittedFixture";
 
 function nestedDoc() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "Services",
@@ -29,17 +29,19 @@ function nestedDoc() {
 			},
 		],
 	});
-	const parentUuid = doc.moduleOrder[0];
-	const childUuid = doc.moduleOrder[1];
+	const parentUuid = built.moduleOrder[0];
+	const childUuid = built.moduleOrder[1];
 	if (parentUuid === undefined || childUuid === undefined) {
 		throw new Error("nested fixture modules missing");
 	}
-	const child = doc.modules[childUuid];
+	const child = built.modules[childUuid];
 	if (child === undefined) throw new Error("child module body missing");
-	doc.modules[childUuid] = {
-		...child,
-		parentModuleUuid: parentUuid,
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.modules[childUuid] = {
+			...child,
+			parentModuleUuid: parentUuid,
+		};
+	});
 	expectAdmittedDoc(doc);
 	return { childUuid, doc, parentUuid };
 }

@@ -10,6 +10,7 @@
  * write the wire builds empty or writes always.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	childCreate,
 	OP,
@@ -61,27 +62,35 @@ function viaWrite(extra: Partial<CaseOperationWrite> = {}): CaseOperationWrite {
  *  property the catalog declares. */
 function fixture(...args: Parameters<typeof placementFixture>) {
 	const built = placementFixture(...args);
-	built.doc.caseTypes = (built.doc.caseTypes ?? []).map((caseType) =>
-		caseType.name === "household"
-			? {
-					...caseType,
-					properties: [
-						...caseType.properties,
-						{ name: "address", label: proseText("Address") },
-					],
-				}
-			: caseType,
-	);
-	return built;
+	return {
+		...built,
+		doc: editDoc(built.doc, (doc) => {
+			doc.caseTypes = (doc.caseTypes ?? []).map((caseType) =>
+				caseType.name === "household"
+					? {
+							...caseType,
+							properties: [
+								...caseType.properties,
+								{ name: "address", label: proseText("Address") },
+							],
+						}
+					: caseType,
+			);
+		}),
+	};
 }
 
 /** `built` with its menu held advanced, so its form's own case takes the
  *  own load where a load can express it. */
 function advanced<T extends ReturnType<typeof fixture>>(built: T): T {
 	const module = built.doc.modules[built.moduleUuid];
-	if (module !== undefined)
-		built.doc.modules[built.moduleUuid] = { ...module, heldKind: "advanced" };
-	return built;
+	if (module === undefined) return built;
+	return {
+		...built,
+		doc: editDoc(built.doc, (doc) => {
+			doc.modules[built.moduleUuid] = { ...module, heldKind: "advanced" };
+		}),
+	};
 }
 
 /** A write the own load can't take, since its value is no bare question

@@ -15,6 +15,7 @@ import {
 	buildDoc as buildDocProduction,
 	caseListConfig,
 	type DocSpec,
+	editDoc,
 	type FieldSpec,
 	f,
 	parseFixtureExpression,
@@ -97,15 +98,17 @@ afterEach(() => {
 });
 function buildDoc(input: DocSpec) {
 	const role = testUuid("worker-role");
-	const doc = withUserSequences({
+	const built = withUserSequences({
 		...buildDocProduction(input),
 		userProperties: { [role]: { uuid: role, slug: "role", label: "Role" } },
 	});
 	/* The update form's one destination has a condition, so it may not run,
 	 * and its otherwise is its module. */
-	const update = doc.forms[UPDATE];
-	if (update?.formLinks !== undefined)
-		update.otherwise = { kind: "destination", destination: "module" };
+	const doc = editDoc(built, (doc) => {
+		const update = doc.forms[UPDATE];
+		if (update?.formLinks !== undefined)
+			update.otherwise = { kind: "destination", destination: "module" };
+	});
 
 	return assertAdmittedPreviewDoc(doc);
 }
@@ -333,29 +336,30 @@ function inputFor(
 }
 
 function nestedPatientDoc(): ReturnType<typeof buildDoc> {
-	const doc = buildDoc(spec());
-	doc.modules[PATIENTS].parentModuleUuid = HOUSEHOLDS;
-	// HQ aligns a child entry against the root module's first form. Put a
-	// case-loading form first so the patient's ordinary `case_id` collides
-	// with the root selection and becomes `case_id_patient`.
-	doc.formOrder[HOUSEHOLDS] = [UPDATE, REGISTER, CLOSE];
-	/* HQ's settings page offers no submenu as a link target from a root
-	 * menu's form (`views/forms.py::_get_linkable_forms_context`). */
-	doc.forms[REGISTER].formLinks = doc.forms[REGISTER].formLinks?.filter(
-		(link) => link.uuid !== LINK_PATIENTS,
-	);
-	const surveyLink = doc.forms[FEEDBACK].formLinks?.[0];
-	if (surveyLink)
-		surveyLink.datums = [
-			{
-				name: { kind: "selected-case", module: HOUSEHOLDS },
-				xpath: term(literal("h-manual")),
-			},
-			{
-				name: { kind: "selected-case", module: PATIENTS },
-				xpath: term(literal("p-manual")),
-			},
-		];
+	const doc = editDoc(buildDoc(spec()), (doc) => {
+		doc.modules[PATIENTS].parentModuleUuid = HOUSEHOLDS;
+		// HQ aligns a child entry against the root module's first form. Put a
+		// case-loading form first so the patient's ordinary `case_id` collides
+		// with the root selection and becomes `case_id_patient`.
+		doc.formOrder[HOUSEHOLDS] = [UPDATE, REGISTER, CLOSE];
+		/* HQ's settings page offers no submenu as a link target from a root
+		 * menu's form (`views/forms.py::_get_linkable_forms_context`). */
+		doc.forms[REGISTER].formLinks = doc.forms[REGISTER].formLinks?.filter(
+			(link) => link.uuid !== LINK_PATIENTS,
+		);
+		const surveyLink = doc.forms[FEEDBACK].formLinks?.[0];
+		if (surveyLink)
+			surveyLink.datums = [
+				{
+					name: { kind: "selected-case", module: HOUSEHOLDS },
+					xpath: term(literal("h-manual")),
+				},
+				{
+					name: { kind: "selected-case", module: PATIENTS },
+					xpath: term(literal("p-manual")),
+				},
+			];
+	});
 	return assertAdmittedPreviewDoc(doc);
 }
 
@@ -462,13 +466,14 @@ describe("form-link worker instances", () => {
 		});
 		// The source had this table. The receipt on the next form does
 		// not, so replay cannot choose a link or infer Otherwise.
-		const doc = structuredClone(input.doc);
-		const link = doc.forms[REGISTER].formLinks?.[0];
-		if (!link) throw new Error("Missing the visit link.");
-		link.condition = eq(
-			tableLookup(tableId, columnId, matchAll()),
-			literal("north"),
-		);
+		const doc = editDoc(input.doc, (doc) => {
+			const link = doc.forms[REGISTER].formLinks?.[0];
+			if (!link) throw new Error("Missing the visit link.");
+			link.condition = eq(
+				tableLookup(tableId, columnId, matchAll()),
+				literal("north"),
+			);
+		});
 		assertAdmittedPreviewDoc(doc, {
 			kind: "available",
 			projectId: "project",
@@ -581,22 +586,25 @@ describe("evaluateAfterSubmit", () => {
 	});
 
 	it("pushes a destination without a condition every time, and no fallback beside it", () => {
-		const doc = buildDoc(spec());
-		const [first] = linksOf(doc, "frm-update");
+		const built = buildDoc(spec());
+		const [first] = linksOf(built, "frm-update");
 		if (first === undefined) throw new Error("fixture has no link");
-		doc.forms[UPDATE].formLinks = [{ ...first, condition: undefined }];
-		delete doc.forms[UPDATE].otherwise;
+		const doc = editDoc(built, (doc) => {
+			doc.forms[UPDATE].formLinks = [{ ...first, condition: undefined }];
+			delete doc.forms[UPDATE].otherwise;
+		});
 		expect(
 			evaluateAfterSubmit({ input: inputFor(doc, { formUuid: UPDATE }) }),
 		).toMatchObject([{ kind: "destination", index: 0 }]);
 	});
 
 	it("holds a carried case to the device: a destination whose case is missing is not pushed, and the otherwise runs", () => {
-		const doc = buildDoc(spec());
-		doc.forms[FEEDBACK].otherwise = {
-			kind: "destination",
-			destination: "firstMenu",
-		};
+		const doc = editDoc(buildDoc(spec()), (doc) => {
+			doc.forms[FEEDBACK].otherwise = {
+				kind: "destination",
+				destination: "firstMenu",
+			};
+		});
 		assertAdmittedPreviewDoc(doc);
 		const withCases = (rows: ReturnType<typeof householdRow>[]) =>
 			inputFor(doc, {
@@ -633,13 +641,14 @@ describe("evaluateAfterSubmit", () => {
 	});
 
 	it("follows an otherwise link where no destination that may not run holds", () => {
-		const doc = buildDoc(spec());
 		const otherwiseUuid = testUuid("lnk-otherwise");
-		doc.forms[UPDATE].otherwise = {
-			kind: "link",
-			uuid: otherwiseUuid,
-			target: { type: "this-form" },
-		};
+		const doc = editDoc(buildDoc(spec()), (doc) => {
+			doc.forms[UPDATE].otherwise = {
+				kind: "link",
+				uuid: otherwiseUuid,
+				target: { type: "this-form" },
+			};
+		});
 		assertAdmittedPreviewDoc(doc);
 		const choices = evaluateAfterSubmit({
 			input: inputFor(doc, {
@@ -657,12 +666,15 @@ describe("evaluateAfterSubmit", () => {
 	});
 
 	it("pushes a form without destinations its own after-submit frame, and none for the app home", () => {
-		const doc = buildDoc(spec());
-		doc.forms[CLOSE].postSubmit = "module";
+		let doc = editDoc(buildDoc(spec()), (doc) => {
+			doc.forms[CLOSE].postSubmit = "module";
+		});
 		expect(
 			evaluateAfterSubmit({ input: inputFor(doc, { formUuid: CLOSE }) }),
 		).toEqual([{ kind: "post-submit", destination: "module" }]);
-		doc.forms[CLOSE].postSubmit = "app_home";
+		doc = editDoc(doc, (doc) => {
+			doc.forms[CLOSE].postSubmit = "app_home";
+		});
 		expect(
 			evaluateAfterSubmit({ input: inputFor(doc, { formUuid: CLOSE }) }),
 		).toEqual([]);
@@ -677,7 +689,7 @@ describe("evaluateAfterSubmit", () => {
 			type: "survey" as const,
 			fields: [f({ kind: "text", id: "comment" })],
 		});
-		const doc = buildDocProduction({
+		const built = buildDocProduction({
 			modules: [
 				{ uuid: parent, name: "Reports", forms: [survey("Summary")] },
 				{
@@ -688,36 +700,43 @@ describe("evaluateAfterSubmit", () => {
 				{ uuid: shortcut, name: "Quick feedback" },
 			],
 		});
-		doc.modules[owner].parentModuleUuid = parent;
-		doc.modules[shortcut].formsFromMenu = { menuUuid: owner };
-		doc.modules[shortcut].formsInMenuAbove = true;
+		let doc = editDoc(built, (doc) => {
+			doc.modules[owner].parentModuleUuid = parent;
+			doc.modules[shortcut].formsFromMenu = { menuUuid: owner };
+			doc.modules[shortcut].formsInMenuAbove = true;
+		});
 		const submit = (routeMenuUuid: Uuid) =>
 			evaluateAfterSubmit({
 				input: inputFor(doc, { formUuid: FEEDBACK, routeMenuUuid }),
 			});
 		for (const destination of ["previous", "parentMenu"] as const) {
-			doc.forms[FEEDBACK].postSubmit = destination;
+			doc = editDoc(doc, (doc) => {
+				doc.forms[FEEDBACK].postSubmit = destination;
+			});
 			expect(submit(owner)).toEqual([{ kind: "post-submit", destination }]);
 			expect(submit(shortcut)).toEqual([]);
 		}
-		doc.forms[FEEDBACK].postSubmit = "firstMenu";
+		doc = editDoc(doc, (doc) => {
+			doc.forms[FEEDBACK].postSubmit = "firstMenu";
+		});
 		expect(submit(shortcut)).toEqual([
 			{ kind: "post-submit", destination: "firstMenu" },
 		]);
 	});
 
 	it("omits a childless Previous from Otherwise above an automatic link in Preview and replay", async () => {
-		const doc = buildDoc(spec());
 		// Register has only computed IDs after its command. Previous pops
 		// them and the command. On the first menu this leaves no steps.
-		doc.modules[HOUSEHOLDS].formsInMenuAbove = true;
-		delete doc.forms[UPDATE].otherwise;
-		delete linkNamed(doc, REGISTER, LINK_VISIT).condition;
-		linkNamed(doc, REGISTER, LINK_PATIENTS).condition = matchNone();
-		doc.forms[REGISTER].otherwise = {
-			kind: "destination",
-			destination: "previous",
-		};
+		let doc = editDoc(buildDoc(spec()), (doc) => {
+			doc.modules[HOUSEHOLDS].formsInMenuAbove = true;
+			delete doc.forms[UPDATE].otherwise;
+			delete linkNamed(doc, REGISTER, LINK_VISIT).condition;
+			linkNamed(doc, REGISTER, LINK_PATIENTS).condition = matchNone();
+			doc.forms[REGISTER].otherwise = {
+				kind: "destination",
+				destination: "previous",
+			};
+		});
 		const input = inputFor(doc, {
 			routeMenuUuid: HOUSEHOLDS,
 			sessionDatums: submittedSession(doc, REGISTER),
@@ -732,7 +751,9 @@ describe("evaluateAfterSubmit", () => {
 
 		// On a separate menu the menu command remains. Only the false
 		// condition contributes to Otherwise, so Previous sits above Visit.
-		delete doc.modules[HOUSEHOLDS].formsInMenuAbove;
+		doc = editDoc(doc, (doc) => {
+			delete doc.modules[HOUSEHOLDS].formsInMenuAbove;
+		});
 		expect(evaluateAfterSubmit({ input: inputFor(doc) })).toMatchObject([
 			visit,
 			{ kind: "otherwise", destination: "previous" },
@@ -836,19 +857,22 @@ describe("formLinkEvalContext", () => {
 				["case_id_new_patient_1", { value: "p1" }],
 			]),
 		});
-		const [link] = linksOf(doc, "frm-register");
-		if (link === undefined) throw new Error("fixture has no link");
+		const [saved] = linksOf(doc, "frm-register");
+		if (saved === undefined) throw new Error("fixture has no link");
+		const link = {
+			...saved,
+			condition: parseFixtureExpression(
+				withFixtureLink(input, REGISTER, saved).doc,
+				{
+					entity: "form",
+					uuid: REGISTER,
+					slot: "form_link_condition",
+					member: { linkUuid: saved.uuid },
+				},
+				"count(instance('commcaresession')/session/data/case_id_new_patient_1) = 1 and starts-with(instance('commcaresession')/session/data/case_id_new_patient_1, 'p')",
+			),
+		};
 		const candidate = withFixtureLink(input, REGISTER, link);
-		link.condition = parseFixtureExpression(
-			candidate.doc,
-			{
-				entity: "form",
-				uuid: REGISTER,
-				slot: "form_link_condition",
-				member: { linkUuid: link.uuid },
-			},
-			"count(instance('commcaresession')/session/data/case_id_new_patient_1) = 1 and starts-with(instance('commcaresession')/session/data/case_id_new_patient_1, 'p')",
-		);
 		expect(evaluateAfterSubmit({ input: candidate })).toMatchObject([
 			{ kind: "destination", index: 0 },
 		]);

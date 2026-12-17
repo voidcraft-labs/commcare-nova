@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
@@ -8,6 +13,7 @@ import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
+	type CaseListConfig,
 	type CaseOperation,
 	caseOperationSchema,
 	type Uuid,
@@ -40,7 +46,7 @@ interface Fixture {
 }
 
 function fixture(): Fixture {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "One",
@@ -90,12 +96,12 @@ function fixture(): Fixture {
 			},
 		],
 	});
-	const [moduleOne, moduleTwo] = doc.moduleOrder;
-	const [formOne] = doc.formOrder[moduleOne] ?? [];
-	const [formTwo] = doc.formOrder[moduleTwo] ?? [];
-	const [fieldOne, select] = doc.fieldOrder[formOne] ?? [];
-	const [fieldTwo] = doc.fieldOrder[formTwo] ?? [];
-	const selectField = doc.fields[select];
+	const [moduleOne, moduleTwo] = built.moduleOrder;
+	const [formOne] = built.formOrder[moduleOne] ?? [];
+	const [formTwo] = built.formOrder[moduleTwo] ?? [];
+	const [fieldOne, select] = built.fieldOrder[formOne] ?? [];
+	const [fieldTwo] = built.fieldOrder[formTwo] ?? [];
+	const selectField = built.fields[select];
 	if (
 		selectField === undefined ||
 		!("optionsSource" in selectField) ||
@@ -104,13 +110,12 @@ function fixture(): Fixture {
 		throw new Error("select fixture missing");
 	}
 	const option = selectField.optionsSource.options[0]?.uuid;
-	const config = doc.modules[moduleOne]?.caseListConfig;
-	const column = config?.columns[0]?.uuid;
-	if (config === undefined || column === undefined || option === undefined) {
+	const column = built.modules[moduleOne]?.caseListConfig?.columns[0]?.uuid;
+	if (column === undefined || option === undefined) {
 		throw new Error("case-list fixture missing");
 	}
 	const searchInput = testUuid("sequence-search-input");
-	config.searchInputs = [
+	const searchInputs: NonNullable<CaseListConfig["searchInputs"]> = [
 		{
 			uuid: searchInput,
 			kind: "simple",
@@ -138,7 +143,12 @@ function fixture(): Fixture {
 			},
 		],
 	};
-	doc.forms[formOne].caseOperations = [caseOperation];
+	const doc = editDoc(built, (doc) => {
+		const config = doc.modules[moduleOne].caseListConfig;
+		if (config === undefined) throw new Error("case-list fixture missing");
+		config.searchInputs = searchInputs;
+		doc.forms[formOne].caseOperations = [caseOperation];
+	});
 	assertAdmittedDoc(doc);
 	return {
 		doc,
@@ -475,7 +485,9 @@ describe("mutation sequence admission", () => {
 
 	it("interprets module anchors within the selected sibling group", () => {
 		const fx = fixture();
-		fx.doc.modules[fx.moduleTwo].parentModuleUuid = fx.moduleOne;
+		fx.doc = editDoc(fx.doc, (doc) => {
+			doc.modules[fx.moduleTwo].parentModuleUuid = fx.moduleOne;
+		});
 
 		const historicalMove: Mutation = {
 			kind: "moveModule",
@@ -499,7 +511,9 @@ describe("mutation sequence admission", () => {
 
 	it("refuses nested parents and parent removal races in batch order", () => {
 		const fx = fixture();
-		fx.doc.modules[fx.moduleTwo].parentModuleUuid = fx.moduleOne;
+		fx.doc = editDoc(fx.doc, (doc) => {
+			doc.modules[fx.moduleTwo].parentModuleUuid = fx.moduleOne;
+		});
 		const grandchild = testUuid("nested-grandchild-module");
 		const newborn = testUuid("racing-newborn-child-module");
 

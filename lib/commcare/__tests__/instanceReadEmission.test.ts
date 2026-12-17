@@ -13,6 +13,7 @@
 
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import type { HqApplication } from "@/lib/commcare/types";
@@ -146,12 +147,16 @@ describe("form logic and Connect reads declare their instances in the XForm", ()
 
 describe("a link's reads are declared on its source entry", () => {
 	function suite(withPlaceLink: boolean) {
-		const { doc, naming, fixtures } = instanceReadFixture();
-		const visit = doc.forms[INSTANCE_READS.visitForm];
-		if (!withPlaceLink)
-			visit.formLinks = visit.formLinks?.filter(
-				(link) => link.uuid !== INSTANCE_READS.placeLink,
-			);
+		const fixture = instanceReadFixture();
+		const { naming, fixtures } = fixture;
+		const doc = withPlaceLink
+			? fixture.doc
+			: editDoc(fixture.doc, (doc) => {
+					const visit = doc.forms[INSTANCE_READS.visitForm];
+					visit.formLinks = visit.formLinks?.filter(
+						(link) => link.uuid !== INSTANCE_READS.placeLink,
+					);
+				});
 		const hq = expandDoc(doc, { lookupNaming: naming });
 		const zip = new AdmZip(
 			compileCcz(hq, doc.appName, doc, {

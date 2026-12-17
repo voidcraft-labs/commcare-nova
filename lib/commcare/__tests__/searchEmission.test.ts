@@ -2,6 +2,7 @@ import AdmZip from "adm-zip";
 import { produce } from "immer";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -231,30 +232,33 @@ it("emits two localized headings and leaves headings out of the search request",
 });
 
 it("writes a heading translation and the other heading's existing fallback", () => {
-	const doc = searchEmissionFixture("grouped-prompts");
+	const grouped = searchEmissionFixture("grouped-prompts");
 	const first =
-		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputGroups?.[0];
+		grouped.modules[grouped.moduleOrder[0]].caseListConfig
+			?.searchInputGroups?.[0];
 	if (first === undefined) throw new Error("Missing first Search heading");
 	const id = searchInputGroupLabelUnitId(first.uuid);
-	const unit = translationUnitsById(doc).get(id);
+	const unit = translationUnitsById(grouped).get(id);
 	if (unit === undefined) throw new Error("Missing heading translation unit");
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: {
-				[id]: {
-					value: "Datos personales",
-					sourceFingerprint: unit.sourceFingerprint,
-					translatedFrom: "eng",
-					origin: "human",
-					review: "reviewed",
+	const doc = editDoc(grouped, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: {
+				spa: {
+					[id]: {
+						value: "Datos personales",
+						sourceFingerprint: unit.sourceFingerprint,
+						translatedFrom: "eng",
+						origin: "human",
+						review: "reviewed",
+					},
 				},
 			},
-		},
-	};
+		};
+	});
 	const { hq, zip } = exported(doc);
 	expect(hq.modules[0].search_config.properties[0]?.label).toEqual({
 		en: "Personal details",
@@ -529,11 +533,12 @@ it.each([
 ] as const)(
 	"sends the same _xpath_query values on both paths for %s",
 	(_label, filtered) => {
-		const doc = searchEmissionFixture("automatic");
-		const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
-		if (!config) throw new Error("Fixture has a case list");
-		if (filtered)
-			config.filter = eq(prop("patient", "first_name"), literal("Ada"));
+		const doc = editDoc(searchEmissionFixture("automatic"), (doc) => {
+			const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+			if (!config) throw new Error("Fixture has a case list");
+			if (filtered)
+				config.filter = eq(prop("patient", "first_name"), literal("Ada"));
+		});
 		const { hq, suite } = exported(doc);
 		const query = one(one(entry(suite, "m0-f0"), "session"), "query");
 		const local = xmlChildren(query, "data")
@@ -553,13 +558,14 @@ it.each([
 );
 
 it("rejects a Search starting value that reads another answer before answers exist", () => {
-	const doc = searchEmissionFixture("remote-defaults");
-	const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
-	if (!config) throw new Error("Fixture has Search");
-	const echo = config.searchInputs[1];
-	if (echo.kind === "hidden" || echo.type === "date-range")
-		throw new Error("Fixture has visible Echo");
-	echo.default = term(input(config.searchInputs[0].uuid));
+	const doc = editDoc(searchEmissionFixture("remote-defaults"), (doc) => {
+		const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+		if (!config) throw new Error("Fixture has Search");
+		const echo = config.searchInputs[1];
+		if (echo.kind === "hidden" || echo.type === "date-range")
+			throw new Error("Fixture has visible Echo");
+		echo.default = term(input(config.searchInputs[0].uuid));
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	expect(
 		runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((finding) => [
@@ -577,11 +583,10 @@ it("rejects a Search starting value that reads another answer before answers exi
 it.each(["inline", "remote"] as const)(
 	"keeps %s Search answers on their supplied instance in both exports",
 	(scenario) => {
-		const doc = searchEmissionFixture(scenario);
-		const module = doc.modules[doc.moduleOrder[0]];
-		const config = module.caseListConfig;
-		if (config === undefined) throw new Error("Fixture has a case list");
-		const prompt = config.searchInputs[0];
+		const fixture = searchEmissionFixture(scenario);
+		const prompt =
+			fixture.modules[fixture.moduleOrder[0]].caseListConfig?.searchInputs[0];
+		if (prompt === undefined) throw new Error("Fixture has a case list");
 		if (
 			prompt.kind === "hidden" ||
 			prompt.kind === "address" ||
@@ -589,19 +594,24 @@ it.each(["inline", "remote"] as const)(
 		)
 			throw new Error("Fixture has a visible text prompt");
 		const answer = input(prompt.uuid);
-		config.filter = whenInput(
-			answer,
-			eq(prop("patient", "first_name"), answer),
-		);
-		config.searchInputs[0] = {
-			...prompt,
-			required: { when: isBlank(answer) },
-			validation: { rule: eq(answer, literal("Ada")), message: "Choose Ada" },
-		};
-		module.caseSearchConfig = {
-			...module.caseSearchConfig,
-			excludedOwnerIds: term(answer),
-		};
+		const doc = editDoc(fixture, (doc) => {
+			const module = doc.modules[doc.moduleOrder[0]];
+			const config = module.caseListConfig;
+			if (config === undefined) throw new Error("Fixture has a case list");
+			config.filter = whenInput(
+				answer,
+				eq(prop("patient", "first_name"), answer),
+			);
+			config.searchInputs[0] = {
+				...prompt,
+				required: { when: isBlank(answer) },
+				validation: { rule: eq(answer, literal("Ada")), message: "Choose Ada" },
+			};
+			module.caseSearchConfig = {
+				...module.caseSearchConfig,
+				excludedOwnerIds: term(answer),
+			};
+		});
 		const { hq, suite } = exported(doc);
 		const search =
 			scenario === "inline"
@@ -652,17 +662,17 @@ it.each(["inline", "remote"] as const)(
 );
 
 it("writes both search labels under every wire code, blank where nothing is authored", () => {
-	const bilingual = (doc: BlueprintDoc): BlueprintDoc => {
-		doc.localization = {
-			...doc.localization,
-			sourceLanguage: "eng",
-			defaultLanguage: "spa",
-			languageOrder: ["spa", "eng"],
-			wireCodes: { spa: "es", eng: "en" },
-			translations: { spa: {} },
-		};
-		return doc;
-	};
+	const bilingual = (doc: BlueprintDoc): BlueprintDoc =>
+		editDoc(doc, (doc) => {
+			doc.localization = {
+				...doc.localization,
+				sourceLanguage: "eng",
+				defaultLanguage: "spa",
+				languageOrder: ["spa", "eng"],
+				wireCodes: { spa: "es", eng: "en" },
+				translations: { spa: {} },
+			};
+		});
 	const labels = (doc: BlueprintDoc) => {
 		const { title_label, description } = exported(bilingual(doc)).hq.modules[0]
 			.search_config;
@@ -670,12 +680,13 @@ it("writes both search labels under every wire code, blank where nothing is auth
 	};
 
 	// A list that offers no Search: nothing is authored.
-	const unsearched = searchEmissionFixture("inline");
-	const menu = unsearched.modules[unsearched.moduleOrder[0]];
-	if (menu.caseListConfig === undefined)
-		throw new Error("Fixture has a case list");
-	menu.caseListConfig.searchInputs = [];
-	menu.caseSearchConfig = undefined;
+	const unsearched = editDoc(searchEmissionFixture("inline"), (doc) => {
+		const menu = doc.modules[doc.moduleOrder[0]];
+		if (menu.caseListConfig === undefined)
+			throw new Error("Fixture has a case list");
+		menu.caseListConfig.searchInputs = [];
+		menu.caseSearchConfig = undefined;
+	});
 	expect(labels(unsearched)).toEqual({
 		title_label: { es: "", en: "" },
 		description: { es: "", en: "" },
@@ -689,10 +700,11 @@ it("writes both search labels under every wire code, blank where nothing is auth
 	expect(plain.description).toEqual({ es: "", en: "" });
 
 	// Search with a subtitle: the description holds it under each wire code.
-	const subtitled = searchEmissionFixture("remote");
-	subtitled.modules[subtitled.moduleOrder[0]].caseSearchConfig = {
-		searchScreenSubtitle: "Look up a patient",
-	};
+	const subtitled = editDoc(searchEmissionFixture("remote"), (doc) => {
+		doc.modules[doc.moduleOrder[0]].caseSearchConfig = {
+			searchScreenSubtitle: "Look up a patient",
+		};
+	});
 	expect(labels(subtitled).description).toEqual({
 		es: "Look up a patient",
 		en: "Look up a patient",
@@ -815,37 +827,38 @@ it("writes a search with no title blank in every language on both paths", () => 
 // search's own owner exclusion replaces the shared rule there while the list
 // keeps the shared rule's clause.
 it("sends a search's orders and its own owner exclusion where HQ's build does, in both exports", () => {
-	const doc = searchEmissionFixture("remote");
-	const module = doc.modules[doc.moduleOrder[0]];
-	const config = module.caseListConfig;
-	if (config === undefined || module.caseSearchConfig === undefined)
-		throw new Error("Fixture has a searched case list");
-	module.caseSearchConfig = {
-		...module.caseSearchConfig,
-		excludedOwnerIds: term(literal("assigned-elsewhere")),
-		requestOrder: [
-			{ property: "case_name", comparison: "text", direction: "ascending" },
-			{ property: "status", comparison: "text", direction: "descending" },
-		],
-	};
-	config.searchFilters = [
-		{
-			uuid: testUuid("order-filter"),
-			kind: "order",
-			order: [
-				{
-					property: "date_opened",
-					comparison: "date",
-					direction: "descending",
-				},
+	const doc = editDoc(searchEmissionFixture("remote"), (doc) => {
+		const module = doc.modules[doc.moduleOrder[0]];
+		const config = module.caseListConfig;
+		if (config === undefined || module.caseSearchConfig === undefined)
+			throw new Error("Fixture has a searched case list");
+		module.caseSearchConfig = {
+			...module.caseSearchConfig,
+			excludedOwnerIds: term(literal("assigned-elsewhere")),
+			requestOrder: [
+				{ property: "case_name", comparison: "text", direction: "ascending" },
+				{ property: "status", comparison: "text", direction: "descending" },
 			],
-		},
-		{
-			uuid: testUuid("search-owners"),
-			target: { kind: "excluded-owners", placement: "search-setting" },
-			value: term(literal("retired-team standby-team")),
-		},
-	];
+		};
+		config.searchFilters = [
+			{
+				uuid: testUuid("order-filter"),
+				kind: "order",
+				order: [
+					{
+						property: "date_opened",
+						comparison: "date",
+						direction: "descending",
+					},
+				],
+			},
+			{
+				uuid: testUuid("search-owners"),
+				target: { kind: "excluded-owners", placement: "search-setting" },
+				value: term(literal("retired-team standby-team")),
+			},
+		];
+	});
 	const { hq, suite } = exported(doc);
 	const query = one(
 		one(onlyXml(xmlChildren(suite, "remote-request")), "session"),

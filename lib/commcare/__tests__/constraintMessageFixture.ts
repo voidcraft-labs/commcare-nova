@@ -1,7 +1,12 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: Native constraint markers must remain literal test data.
 /** Admitted documents for structural and unchanged native consumer checks. */
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -104,7 +109,7 @@ export function constraintMessageFixture(scenario: ConstraintMessageScenario) {
 				id === mediaIds.icon || id === mediaIds.audio || id === mediaIds.video,
 		),
 	);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: `Constraint ${scenario}`,
 		...(scenario === "all-kinds"
 			? {
@@ -158,16 +163,18 @@ export function constraintMessageFixture(scenario: ConstraintMessageScenario) {
 			},
 		],
 	});
-	if (scenario === "all-kinds" || scenario === "multiple") {
-		doc.userProperties = {
-			[CONSTRAINT_WORKER_PROPERTY]: {
-				uuid: CONSTRAINT_WORKER_PROPERTY,
-				slug: "worker_status",
-				label: "Worker status",
-			},
-		};
-		doc.userPropertyOrder = [CONSTRAINT_WORKER_PROPERTY];
-	}
+	const doc = editDoc(built, (doc) => {
+		if (scenario === "all-kinds" || scenario === "multiple") {
+			doc.userProperties = {
+				[CONSTRAINT_WORKER_PROPERTY]: {
+					uuid: CONSTRAINT_WORKER_PROPERTY,
+					slug: "worker_status",
+					label: "Worker status",
+				},
+			};
+			doc.userPropertyOrder = [CONSTRAINT_WORKER_PROPERTY];
+		}
+	});
 	admitConstraintMessageFixture(doc, assets);
 	return { doc, assets, formUuid: testUuid("constraint-form") };
 }

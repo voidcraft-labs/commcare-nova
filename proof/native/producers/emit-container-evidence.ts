@@ -5,6 +5,7 @@ import { testUuid } from "../../../__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "../../../lib/__tests__/docHelpers";
@@ -136,12 +137,12 @@ function queryRepeatDoc(scenario: QueryRepeatScenario): BlueprintDoc {
 				},
 			],
 		});
-		if (relocated) {
+		if (!relocated) return doc;
+		return editDoc(doc, (doc) => {
 			doc.fields[first].submissionPlacement = { parent: group };
 			if (!sameAnswer)
 				doc.fields[laterField].submissionPlacement = { parent: group };
-		}
-		return doc;
+		});
 	}
 	if (scenario === "query-follows") {
 		const nameWriter = (caseType: string) =>

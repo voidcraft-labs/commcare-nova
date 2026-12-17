@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	ROUTE,
 	SOURCE,
@@ -31,44 +36,48 @@ describe("published entry point selection contracts", () => {
 				),
 			];
 			if (multiple) config.selection = { kind: "multiple", maximum: 5 };
-			const doc = buildDoc({
-				appName: "Patient visits",
-				modules: [
-					{
-						uuid: moduleUuid,
-						name: "Patients",
-						caseType: "patient",
-						caseListConfig: config,
-						caseSearchConfig: { formsReadSearch: true },
-						caseListRegistrationForm: { formUuid: "register" },
-						forms: [
-							{
-								uuid: "visit",
-								name: "Visit",
-								type: "followup",
-								fields: [f({ kind: "text", id: "notes" })],
-							},
-							{
-								uuid: "register",
-								name: "Register patient",
-								type: "registration",
-								...(multiple ? { postSubmit: "firstMenu" as const } : {}),
-								fields: [
-									f({
-										kind: "text",
-										id: "name",
-										caseWrite: { caseType: "patient", property: "case_name" },
-									}),
-								],
-							},
-						],
-					},
-				],
-			});
-			doc.modules[moduleUuid].entryPoint = {
-				uuid: testUuid("patients-link"),
-				id: "patients",
-			};
+			const doc = editDoc(
+				buildDoc({
+					appName: "Patient visits",
+					modules: [
+						{
+							uuid: moduleUuid,
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: config,
+							caseSearchConfig: { formsReadSearch: true },
+							caseListRegistrationForm: { formUuid: "register" },
+							forms: [
+								{
+									uuid: "visit",
+									name: "Visit",
+									type: "followup",
+									fields: [f({ kind: "text", id: "notes" })],
+								},
+								{
+									uuid: "register",
+									name: "Register patient",
+									type: "registration",
+									...(multiple ? { postSubmit: "firstMenu" as const } : {}),
+									fields: [
+										f({
+											kind: "text",
+											id: "name",
+											caseWrite: { caseType: "patient", property: "case_name" },
+										}),
+									],
+								},
+							],
+						},
+					],
+				}),
+				(doc) => {
+					doc.modules[moduleUuid].entryPoint = {
+						uuid: testUuid("patients-link"),
+						id: "patients",
+					};
+				},
+			);
 			const revision = parseLookupRevision("0");
 			const prepared: PreparedExportBoundary = {
 				mode: "hq-upload",

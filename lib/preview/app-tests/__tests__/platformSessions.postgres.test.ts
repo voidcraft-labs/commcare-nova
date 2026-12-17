@@ -2,7 +2,12 @@
  * persisted checkpoints: where a session starts and returns, which page
  * actions each platform offers, and what a submission's `app_home` opens. */
 import { beforeAll, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { RUNTIME_VERSION } from "@/lib/db/appTests";
 import { type BlueprintDoc, proseText } from "@/lib/domain";
@@ -116,11 +121,16 @@ it("refuses a platform the saved app does not run on, naming the one it does", a
 });
 
 it("lists missing apps on the phone in order, admits a prepared phone and opens the browser", async () => {
-	const doc = sectionEntryDoc();
-	doc.appSettings = {
-		...doc.appSettings,
-		requiredAndroidApps: ["simprints-id", "commcare-toolkit", "breath-counter"],
-	};
+	const doc = editDoc(sectionEntryDoc(), (doc) => {
+		doc.appSettings = {
+			...doc.appSettings,
+			requiredAndroidApps: [
+				"simprints-id",
+				"commcare-toolkit",
+				"breath-counter",
+			],
+		};
+	});
 	await seed(doc);
 	const run = await begin({
 		sessions: [
@@ -426,14 +436,16 @@ it("refuses to continue a test started under the previous runtime", async () => 
 });
 
 it("checks the retained Android icon of a menu the journey actually chooses", async () => {
-	const doc = sectionEntryDoc();
-	const [moduleUuid] = doc.moduleOrder;
-	doc.modules[moduleUuid].mediaByLanguage = {
-		eng: {
-			ordinaryIconAddress: "jr://file/commcare/image/removed.png",
-			iconAddressOverride: "http://menu-icons.example.test/visit.png",
-		},
-	};
+	const built = sectionEntryDoc();
+	const [moduleUuid] = built.moduleOrder;
+	const doc = editDoc(built, (doc) => {
+		doc.modules[moduleUuid].mediaByLanguage = {
+			eng: {
+				ordinaryIconAddress: "jr://file/commcare/image/removed.png",
+				iconAddressOverride: "http://menu-icons.example.test/visit.png",
+			},
+		};
+	});
 	await seed(doc);
 	const run = await begin({
 		sessions: [
@@ -466,7 +478,7 @@ it("checks the retained Android icon of a menu the journey actually chooses", as
 });
 
 it("checks the Register icon before Android can choose an existing record", async () => {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
 			{
@@ -501,18 +513,20 @@ it("checks the Register icon before Android can choose an existing record", asyn
 			},
 		],
 	});
-	const [moduleUuid, intake] = doc.moduleOrder;
-	doc.modules[moduleUuid].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: doc.formOrder[intake][0],
-		afterSubmit: "case-list",
-		mediaByLanguage: {
-			eng: {
-				ordinaryIconAddress: "jr://file/commcare/image/removed.png",
-				iconAddressOverride: "http://menu-icons.example.test/register.png",
+	const [moduleUuid, intake] = built.moduleOrder;
+	const doc = editDoc(built, (doc) => {
+		doc.modules[moduleUuid].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: doc.formOrder[intake][0],
+			afterSubmit: "case-list",
+			mediaByLanguage: {
+				eng: {
+					ordinaryIconAddress: "jr://file/commcare/image/removed.png",
+					iconAddressOverride: "http://menu-icons.example.test/register.png",
+				},
 			},
-		},
-	};
+		};
+	});
 	await seed(doc);
 	const run = await begin({
 		scenario: {

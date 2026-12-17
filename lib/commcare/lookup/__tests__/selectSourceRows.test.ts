@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { classifyError } from "@/lib/commcare/validator/gate";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { verifyWorkerChoices } from "@/lib/deployment/workerChoiceProof";
@@ -449,8 +454,9 @@ describe("lookupSelectSourceRowFindings — Search prompt owner", () => {
 	it("reports an empty Search answer on its module and accepts two labels for the same saved answer", () => {
 		// The carrier list names the prompt as its owner, so the finding
 		// lands on the module (there is no field) and says "Search field".
-		const doc = searchPromptDoc();
-		doc.appSettings.runsOnlyOn = "web-apps";
+		const doc = editDoc(searchPromptDoc(), (doc) => {
+			doc.appSettings.runsOnlyOn = "web-apps";
+		});
 		const errors = lookupSelectSourceRowFindings(
 			doc,
 			snapshot(table(), [
@@ -486,8 +492,9 @@ describe("lookupSelectSourceRowFindings — Search prompt owner", () => {
 	] as const)(
 		"judges repeated saved values on %s for %s",
 		async (platform, widget, refused) => {
-			const doc = searchPromptDoc(SOURCE, false, widget);
-			doc.appSettings.runsOnlyOn = platform;
+			const doc = editDoc(searchPromptDoc(SOURCE, false, widget), (doc) => {
+				doc.appSettings.runsOnlyOn = platform;
+			});
 			const definition = table();
 			const rows = ["Open", "Closed", "Archived"].map((label, i) =>
 				row(vals({ [VALUE_COL]: i ? "closed" : "open", [LABEL_COL]: label })),
@@ -678,8 +685,9 @@ it.each([
 ])(
 	"admits Web Apps address choices with their original values, including streamed rows: $cells",
 	async ({ cells }) => {
-		const doc = searchPromptDoc(SOURCE, true);
-		doc.appSettings.runsOnlyOn = "web-apps";
+		const doc = editDoc(searchPromptDoc(SOURCE, true), (doc) => {
+			doc.appSettings.runsOnlyOn = "web-apps";
+		});
 		const definition = table();
 		const rows = cells.map(([value, label]) =>
 			row(vals({ [VALUE_COL]: value, [LABEL_COL]: label })),
@@ -721,7 +729,7 @@ it("admits the displayed address positions within each answer a Search field can
 		],
 	};
 	const region = testUuid("search-region");
-	const doc = searchPromptDoc(
+	const built = searchPromptDoc(
 		{
 			...SOURCE,
 			filter: eq(tableColumn(TABLE, district), {
@@ -731,15 +739,17 @@ it("admits the displayed address positions within each answer a Search field can
 		},
 		true,
 	);
-	const menu = doc.modules[doc.moduleOrder[0]];
-	if (!menu.caseListConfig) throw new Error("Missing Search screen");
-	menu.caseListConfig.searchInputs.unshift({
-		uuid: region,
-		name: "region",
-		label: "Region",
-		kind: "parameter",
-		sendAnswer: true,
-		type: "text",
+	const doc = editDoc(built, (doc) => {
+		const menu = doc.modules[doc.moduleOrder[0]];
+		if (!menu.caseListConfig) throw new Error("Missing Search screen");
+		menu.caseListConfig.searchInputs.unshift({
+			uuid: region,
+			name: "region",
+			label: "Region",
+			kind: "parameter",
+			sendAnswer: true,
+			type: "text",
+		});
 	});
 	for (const last of ["0", "1"]) {
 		const rows = [

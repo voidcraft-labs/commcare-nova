@@ -4,7 +4,12 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
@@ -1378,7 +1383,7 @@ describe("this form's own case on the case change tools", () => {
 		"renames a saved connection through the tools without losing its %s",
 		async (mode) => {
 			const shared = mode === "legacy shared lookup";
-			const doc = buildDoc({
+			const built = buildDoc({
 				caseTypes: ["patient", "household"].map((name) => ({
 					name,
 					properties: [],
@@ -1410,9 +1415,9 @@ describe("this form's own case on the case change tools", () => {
 					},
 				],
 			});
-			const moduleUuid = doc.moduleOrder[0];
-			const formUuid = doc.formOrder[moduleUuid][0];
-			const own = doc.forms[formUuid].caseOperations?.[0];
+			const moduleUuid = built.moduleOrder[0];
+			const formUuid = built.formOrder[moduleUuid][0];
+			const own = built.forms[formUuid].caseOperations?.[0];
 			if (own?.action !== "own")
 				throw new Error("Expected the patient update.");
 			const link = {
@@ -1427,13 +1432,18 @@ describe("this form's own case on the case change tools", () => {
 					: { nativeIndex: "lookup" as const };
 			// Older multiple-selection forms used a lookup before Nova
 			// recorded that fact on each connection.
-			own.links = [shared ? link : { ...link, ...saved }];
-			if (!shared)
-				own.placement = {
-					kind: "save-to-case",
-					path: ["nova_operations", "patient"],
-					noImplicitUpdate: true,
-				};
+			const doc = editDoc(built, (doc) => {
+				const edited = doc.forms[formUuid].caseOperations?.[0];
+				if (edited?.action !== "own")
+					throw new Error("Expected the patient update.");
+				edited.links = [shared ? link : { ...link, ...saved }];
+				if (!shared)
+					edited.placement = {
+						kind: "save-to-case",
+						path: ["nova_operations", "patient"],
+						noImplicitUpdate: true,
+					};
+			});
 			const h = makeAuthoringHarness({}, expectAdmittedDoc(doc));
 			const address = { moduleUuid, formUuid };
 			const [read] = readOperations(await h.call("getCaseOperations", address));

@@ -19,7 +19,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { manifestFor } from "@/lib/commcare/__tests__/compilerEvidence";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -201,15 +201,17 @@ function sourcedAfterFirst(): BlueprintDoc {
 			translatedFrom: "eng",
 		};
 	}
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "spa",
-		languageOrder: ["spa", "eng"],
-		wireCodes: { spa: "es", eng: "en" },
-		translations: { spa: spanish },
-	};
-	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-	return doc;
+	const sourced = editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "spa",
+			languageOrder: ["spa", "eng"],
+			wireCodes: { spa: "es", eng: "en" },
+			translations: { spa: spanish },
+		};
+	});
+	expect(runValidation(sourced, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	return sourced;
 }
 
 /** The document as the reader returns its pair's member. */
@@ -455,25 +457,28 @@ function withFrenchThird(): BlueprintDoc {
 	const unitId = makeTranslationUnitId("field", field.uuid, "hint");
 	const unit = translationUnitsById(doc).get(unitId);
 	if (unit === undefined) throw new Error(`No unit ${unitId}.`);
-	doc.localization = {
-		...doc.localization,
-		languageOrder: ["spa", "eng", "fra"],
-		wireCodes: { ...doc.localization.wireCodes, fra: "fr" },
-		translations: {
-			...doc.localization.translations,
-			fra: {
-				[unitId]: {
-					value: proseText("Nom et prenom"),
-					sourceFingerprint: unit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
+	const localization = doc.localization;
+	const third = editDoc(doc, (draft) => {
+		draft.localization = {
+			...localization,
+			languageOrder: ["spa", "eng", "fra"],
+			wireCodes: { ...localization.wireCodes, fra: "fr" },
+			translations: {
+				...localization.translations,
+				fra: {
+					[unitId]: {
+						value: proseText("Nom et prenom"),
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
 				},
 			},
-		},
-	};
-	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-	return doc;
+		};
+	});
+	expect(runValidation(third, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	return third;
 }
 
 describe("a blank in a third language where the source is not the first", () => {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { previewMenuCaseContext } from "@/lib/preview/menuProjection";
 import type { BreadcrumbItem } from "@/lib/routing/breadcrumbs";
@@ -810,7 +815,7 @@ describe("previewBreadcrumbTrail over the session's own selections", () => {
 			{ name: "household", properties: [] },
 			{ name: "person", parent_type: "household", properties: [] },
 		];
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes,
 			modules: [
 				{
@@ -848,8 +853,11 @@ describe("previewBreadcrumbTrail over the session's own selections", () => {
 				},
 			],
 		});
-		if (membersUnderHouseholds)
-			doc.modules[MEMBERS].parentModuleUuid = HOUSEHOLDS;
+		const doc = membersUnderHouseholds
+			? editDoc(built, (doc) => {
+					doc.modules[MEMBERS].parentModuleUuid = HOUSEHOLDS;
+				})
+			: built;
 		return { ...doc, caseTypes };
 	}
 	const crumb = (uuid: typeof HOUSEHOLDS, label: string): BreadcrumbItem => ({
@@ -966,15 +974,16 @@ describe("previewBreadcrumbTrail over the session's own selections", () => {
 		 * once its own command is chosen: a device's frame is [Households,
 		 * Members, household, …], and Web Apps' trail names the household
 		 * after Members. Members' crumb cuts it away; the household's keeps it. */
-		const nested = source(true);
 		const REGISTER = testUuid("trail-register-household");
-		nested.forms[REGISTER] = {
-			uuid: REGISTER,
-			id: "register",
-			name: "Register",
-			type: "registration",
-		};
-		nested.formOrder[HOUSEHOLDS] = [HOUSEHOLD_VISIT, REGISTER];
+		const nested = editDoc(source(true), (doc) => {
+			doc.forms[REGISTER] = {
+				uuid: REGISTER,
+				id: "register",
+				name: "Register",
+				type: "registration",
+			};
+			doc.formOrder[HOUSEHOLDS] = [HOUSEHOLD_VISIT, REGISTER];
+		});
 		const list = trailAt(
 			nested,
 			{ kind: "cases", moduleUuid: MEMBERS },
@@ -1132,7 +1141,7 @@ describe("previewBreadcrumbLetGo: a menu after a parent case chosen off the trai
 		fields: [f({ kind: "text", id: "notes" })],
 	});
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes,
 		modules: [
 			{
@@ -1160,7 +1169,9 @@ describe("previewBreadcrumbLetGo: a menu after a parent case chosen off the trai
 			},
 		],
 	});
-	doc.modules[VISITS].parentModuleUuid = MEMBERS;
+	const doc = editDoc(built, (doc) => {
+		doc.modules[VISITS].parentModuleUuid = MEMBERS;
+	});
 	const source = { ...doc, caseTypes };
 	const selections = {
 		[HOUSEHOLDS]: {

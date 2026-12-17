@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	mutationCommitVerdict,
 	mutationCommitVerdictWithPrevalidation,
@@ -72,18 +77,20 @@ function fixture(registration = false) {
 
 describe("explicit parent record selection", () => {
 	it("reports an invalid containing form without throwing during selection projection", () => {
-		const doc = fixture(true);
-		doc.moduleOrder = [FIRST, CHILD, SECOND];
-		doc.modules[CHILD].parentModuleUuid = FIRST;
-		doc.modules[CHILD].parentCaseModuleUuid = SECOND;
+		const doc = editDoc(fixture(true), (doc) => {
+			doc.moduleOrder = [FIRST, CHILD, SECOND];
+			doc.modules[CHILD].parentModuleUuid = FIRST;
+			doc.modules[CHILD].parentCaseModuleUuid = SECOND;
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-		const broken = structuredClone(doc);
 		// The registration's own case loses the question that names it.
-		const own = Object.values(broken.forms)
-			.find((form) => form.type === "registration")
-			?.caseOperations?.find((operation) => operation.action === "own");
-		if (own?.name === undefined) throw new Error("Missing registration name");
-		delete own.name;
+		const broken = editDoc(doc, (doc) => {
+			const own = Object.values(doc.forms)
+				.find((form) => form.type === "registration")
+				?.caseOperations?.find((operation) => operation.action === "own");
+			if (own?.name === undefined) throw new Error("Missing registration name");
+			delete own.name;
+		});
 		expect(
 			runValidation(broken, LOOKUP_CONTEXT_UNAVAILABLE).map(
 				(finding) => finding.code,
@@ -91,7 +98,7 @@ describe("explicit parent record selection", () => {
 		).toContain("CASE_CREATE_NAME_MISSING");
 	});
 	it("refuses to substitute a containing menu's selection for another chosen module", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{ name: "garden", properties: [] },
 				{ name: "plot", parent_type: "garden", properties: [] },
@@ -112,19 +119,22 @@ describe("explicit parent record selection", () => {
 				],
 			})),
 		});
-		doc.modules[CHILD].parentModuleUuid = FIRST;
-		doc.modules[CHILD].parentCaseModuleUuid = SECOND;
+		const doc = editDoc(built, (doc) => {
+			doc.modules[CHILD].parentModuleUuid = FIRST;
+			doc.modules[CHILD].parentCaseModuleUuid = SECOND;
+		});
 		expect(
 			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(
 				(finding) => finding.code,
 			),
 		).toContain("CASE_PARENT_SELECTION_CONFLICT");
-		const distinct = structuredClone(doc);
-		const config = distinct.modules[FIRST].caseListConfig;
-		if (!config) throw new Error("Missing Results");
-		config.selection = { kind: "multiple", maximum: 5 };
-		// Choosing several cases runs in Web Apps alone.
-		distinct.appSettings = { ...distinct.appSettings, runsOnlyOn: "web-apps" };
+		const distinct = editDoc(doc, (doc) => {
+			const config = doc.modules[FIRST].caseListConfig;
+			if (!config) throw new Error("Missing Results");
+			config.selection = { kind: "multiple", maximum: 5 };
+			// Choosing several cases runs in Web Apps alone.
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		});
 		expect(runValidation(distinct, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const edit = [
 			{ kind: "setCaseListMeta", uuid: FIRST, patch: { selection: null } },
@@ -139,8 +149,9 @@ describe("explicit parent record selection", () => {
 			expect(verdict.findings.map((finding) => finding.code)).toContain(
 				"CASE_PARENT_SELECTION_CONFLICT",
 			);
-		const repaired = structuredClone(doc);
-		repaired.modules[CHILD].parentCaseModuleUuid = FIRST;
+		const repaired = editDoc(doc, (doc) => {
+			doc.modules[CHILD].parentCaseModuleUuid = FIRST;
+		});
 		expect(runValidation(repaired, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 	it("keeps related records flat until an exact selector is chosen, across wire and Preview", () => {
@@ -215,11 +226,11 @@ describe("explicit parent record selection", () => {
 	});
 
 	it("refuses invalid selectors and changes that strand an existing route", () => {
-		const doc = fixture();
+		const unselected = fixture();
 		for (const parentCaseModuleUuid of [CHILD, testUuid("missing")])
 			expect(
 				mutationCommitVerdict(
-					doc,
+					unselected,
 					[
 						{
 							kind: "updateModule",
@@ -230,7 +241,9 @@ describe("explicit parent record selection", () => {
 					LOOKUP_CONTEXT_UNAVAILABLE,
 				).ok,
 			).toBe(false);
-		doc.modules[CHILD].parentCaseModuleUuid = SECOND;
+		const doc = editDoc(unselected, (doc) => {
+			doc.modules[CHILD].parentCaseModuleUuid = SECOND;
+		});
 		for (const mutations of [
 			[{ kind: "removeModule", uuid: SECOND }],
 			[{ kind: "updateModule", uuid: SECOND, patch: { caseType: "plot" } }],
@@ -244,8 +257,9 @@ describe("explicit parent record selection", () => {
 		// The selection follows indices already on saved records; the catalog
 		// only marks likely parents. An extension-only edge matches no rows at
 		// runtime, which is the list's business, not the selection's.
-		const doc = fixture();
-		doc.modules[CHILD].parentCaseModuleUuid = SECOND;
+		const doc = editDoc(fixture(), (doc) => {
+			doc.modules[CHILD].parentCaseModuleUuid = SECOND;
+		});
 		for (const mutations of [
 			[{ kind: "setCaseTypeMeta", caseType: "plot", parent_type: null }],
 			[

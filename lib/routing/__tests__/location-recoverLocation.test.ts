@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { isValidLocation, recoverLocation } from "../location";
 import type { Location } from "../types";
 
@@ -30,40 +30,50 @@ function fixture() {
 
 describe("location recovery boundaries", () => {
 	it("loses only the unavailable ancestor, preserving an existing form after field deletion", () => {
-		const doc = fixture();
+		let doc = fixture();
 		const location: Location = {
 			kind: "form",
 			moduleUuid: mod,
 			formUuid: form,
 			selectedUuid: field,
 		};
-		delete doc.fields[field];
+		doc = editDoc(doc, (doc) => {
+			delete doc.fields[field];
+		});
 		expect(isValidLocation(location, doc)).toBe(false);
 		expect(recoverLocation(location, doc)).toEqual({
 			kind: "form",
 			moduleUuid: mod,
 			formUuid: form,
 		});
-		delete doc.forms[form];
+		doc = editDoc(doc, (doc) => {
+			delete doc.forms[form];
+		});
 		expect(recoverLocation(location, doc)).toEqual({
 			kind: "module",
 			moduleUuid: mod,
 		});
-		delete doc.modules[mod];
+		doc = editDoc(doc, (doc) => {
+			delete doc.modules[mod];
+		});
 		expect(recoverLocation(location, doc)).toEqual({ kind: "home" });
 	});
 
 	it.each(["cases", "search-config", "detail-config", "data-review"] as const)(
 		"%s requires a case type even while the module remains",
 		(kind) => {
-			const doc = fixture();
+			let doc = fixture();
 			const location: Location = { kind, moduleUuid: mod };
-			delete doc.modules[mod].caseType;
+			doc = editDoc(doc, (doc) => {
+				delete doc.modules[mod].caseType;
+			});
 			expect(recoverLocation(location, doc)).toEqual({
 				kind: "module",
 				moduleUuid: mod,
 			});
-			delete doc.modules[mod];
+			doc = editDoc(doc, (doc) => {
+				delete doc.modules[mod];
+			});
 			expect(isValidLocation(location, doc)).toBe(false);
 			expect(recoverLocation(location, doc)).toEqual({ kind: "home" });
 		},
@@ -71,16 +81,19 @@ describe("location recovery boundaries", () => {
 	it.each(["cases", "search-config", "detail-config", "data-review"] as const)(
 		"preserves %s with a case type supplied by the original menu",
 		(kind) => {
-			const doc = fixture();
-			doc.modules[listed] = {
-				uuid: listed,
-				id: "listed_visits",
-				name: "Listed visits",
-				formsFromMenu: { menuUuid: mod },
-			};
+			let doc = editDoc(fixture(), (doc) => {
+				doc.modules[listed] = {
+					uuid: listed,
+					id: "listed_visits",
+					name: "Listed visits",
+					formsFromMenu: { menuUuid: mod },
+				};
+			});
 			const location: Location = { kind, moduleUuid: listed };
 			expect(recoverLocation(location, doc)).toBe(location);
-			delete doc.modules[mod].caseType;
+			doc = editDoc(doc, (doc) => {
+				delete doc.modules[mod].caseType;
+			});
 			expect(recoverLocation(location, doc)).toEqual({
 				kind: "module",
 				moduleUuid: listed,
@@ -89,8 +102,9 @@ describe("location recovery boundaries", () => {
 	);
 
 	it("display conditions survive loss of case type and recover through their own owner", () => {
-		const doc = fixture();
-		delete doc.modules[mod].caseType;
+		let doc = editDoc(fixture(), (doc) => {
+			delete doc.modules[mod].caseType;
+		});
 		const moduleCondition: Location = {
 			kind: "module-condition",
 			moduleUuid: mod,
@@ -102,13 +116,17 @@ describe("location recovery boundaries", () => {
 		};
 		expect(recoverLocation(moduleCondition, doc)).toBe(moduleCondition);
 		expect(recoverLocation(formCondition, doc)).toBe(formCondition);
-		delete doc.forms[form];
+		doc = editDoc(doc, (doc) => {
+			delete doc.forms[form];
+		});
 		expect(isValidLocation(formCondition, doc)).toBe(false);
 		expect(recoverLocation(formCondition, doc)).toEqual({
 			kind: "module",
 			moduleUuid: mod,
 		});
-		delete doc.modules[mod];
+		doc = editDoc(doc, (doc) => {
+			delete doc.modules[mod];
+		});
 		expect(recoverLocation(moduleCondition, doc)).toEqual({ kind: "home" });
 	});
 });

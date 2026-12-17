@@ -17,7 +17,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	formSwitchedTexts,
@@ -55,7 +55,7 @@ describe("labelShowsAsTyped and helpShowsAsTyped", () => {
 });
 
 function twoFormDoc(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Text",
 		modules: [
 			{
@@ -95,13 +95,15 @@ function twoFormDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: { spa: {} },
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: {} },
+		};
+	});
 	return doc;
 }
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
 import type { ProseTemplate } from "@/lib/domain";
 import { buildEngineInput } from "../engineInput";
 import { FormEngine } from "../formEngine";
@@ -15,7 +15,7 @@ function runtime(
 	dataRootName?: string,
 ) {
 	const formUuid = testUuid("worker-presentation-form");
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "Visits",
@@ -23,17 +23,19 @@ function runtime(
 			},
 		],
 	});
-	// These containers intentionally have no worker-facing title. buildDoc's
-	// default labels are useful for most fixtures, but would add content here.
-	for (const field of Object.values(doc.fields)) {
-		if (
-			(field.kind === "repeat" || field.kind === "group") &&
-			field.id.startsWith("untitled_")
-		)
-			delete field.label;
-	}
-	if (dataRootName !== undefined)
-		doc.forms[formUuid].dataRootName = dataRootName;
+	const doc = editDoc(built, (doc) => {
+		// These containers intentionally have no worker-facing title. buildDoc's
+		// default labels are useful for most fixtures, but would add content here.
+		for (const field of Object.values(doc.fields)) {
+			if (
+				(field.kind === "repeat" || field.kind === "group") &&
+				field.id.startsWith("untitled_")
+			)
+				delete field.label;
+		}
+		if (dataRootName !== undefined)
+			doc.forms[formUuid].dataRootName = dataRootName;
+	});
 	const input = buildEngineInput(doc, formUuid, null);
 	if (!input) throw new Error("Form fixture is incomplete.");
 	return {

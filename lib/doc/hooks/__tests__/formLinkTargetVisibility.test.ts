@@ -1,7 +1,7 @@
 /** What hides a link's target, as the link editor's line reads it. */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import type { FormLink } from "@/lib/domain";
 import { eq, literal, sessionUser } from "@/lib/domain/expression/builders";
 import { formLinkTargetVisibility } from "../useFormLinkFacts";
@@ -57,9 +57,10 @@ describe("formLinkTargetVisibility", () => {
 	});
 
 	it("reads a display condition on the target form or the target module", () => {
-		const conditioned = doc();
-		conditioned.forms[target].displayCondition = supervisor;
-		conditioned.modules[targets].displayCondition = supervisor;
+		const conditioned = editDoc(doc(), (doc) => {
+			doc.forms[target].displayCondition = supervisor;
+			doc.modules[targets].displayCondition = supervisor;
+		});
 		expect(
 			formLinkTargetVisibility(conditioned, source, toForm)?.hiddenBy,
 		).toBe("condition");
@@ -69,9 +70,10 @@ describe("formLinkTargetVisibility", () => {
 	});
 
 	it("reads off the menu over a condition, for a form inside a module off the menu too", () => {
-		const hidden = doc();
-		hidden.forms[target].displayCondition = supervisor;
-		hidden.modules[targets].hiddenFromMenu = true;
+		const hidden = editDoc(doc(), (doc) => {
+			doc.forms[target].displayCondition = supervisor;
+			doc.modules[targets].hiddenFromMenu = true;
+		});
 		expect(formLinkTargetVisibility(hidden, source, toForm)?.hiddenBy).toBe(
 			"off-the-menu",
 		);
@@ -81,8 +83,9 @@ describe("formLinkTargetVisibility", () => {
 	});
 
 	it("reads the source form itself for Start this form again", () => {
-		const conditioned = doc();
-		conditioned.forms[source].displayCondition = supervisor;
+		const conditioned = editDoc(doc(), (doc) => {
+			doc.forms[source].displayCondition = supervisor;
+		});
 		const again: FormLink = { ...toForm, target: { type: "this-form" } };
 		expect(formLinkTargetVisibility(conditioned, source, again)).toEqual({
 			targetKind: "form",

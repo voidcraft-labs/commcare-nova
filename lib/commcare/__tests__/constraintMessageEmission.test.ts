@@ -4,6 +4,7 @@ import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
 import {
 	buildDoc,
+	editDoc,
 	f,
 	parseFixtureExpression,
 } from "@/lib/__tests__/docHelpers";
@@ -83,11 +84,19 @@ function routes(
 		),
 	];
 }
+/** The fixture with `edit` applied to its document. */
+function edited(
+	fixture: ReturnType<typeof constraintMessageFixture>,
+	edit: (doc: ReturnType<typeof constraintMessageFixture>["doc"]) => void,
+): ReturnType<typeof constraintMessageFixture> {
+	return { ...fixture, doc: editDoc(fixture.doc, edit) };
+}
+/** The fixture with its validation message translated to Spanish. */
 function translate(
 	fixture: ReturnType<typeof constraintMessageFixture>,
 	value: ProseTemplate,
 	stale = false,
-): void {
+): ReturnType<typeof constraintMessageFixture> {
 	const unitId = makeTranslationUnitId(
 		"field",
 		CONSTRAINT_CHECKED,
@@ -95,24 +104,27 @@ function translate(
 	);
 	const unit = translationUnitsById(fixture.doc).get(unitId);
 	if (unit === undefined) throw new Error("Missing translation unit.");
-	fixture.doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: {
-				[unitId]: {
-					value,
-					sourceFingerprint: stale ? "stale" : unit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
+	const translated = edited(fixture, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: {
+				spa: {
+					[unitId]: {
+						value,
+						sourceFingerprint: stale ? "stale" : unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
 				},
 			},
-		},
-	};
-	admitConstraintMessageFixture(fixture.doc, fixture.assets);
+		};
+	});
+	admitConstraintMessageFixture(translated.doc, translated.assets);
+	return translated;
 }
 
 describe("constraint message emission", () => {
@@ -147,11 +159,12 @@ describe("constraint message emission", () => {
 	it.each(["plain", "references"] as const)(
 		"writes no %s message where no constraint can fail",
 		(scenario) => {
-			const fixture = constraintMessageFixture(scenario);
 			// A message with no validation condition, as the domain admits: no
 			// runtime shows it, so the export holds none of it.
-			delete (fixture.doc.fields[CONSTRAINT_CHECKED] as { validate?: unknown })
-				.validate;
+			const fixture = edited(constraintMessageFixture(scenario), (doc) => {
+				delete (doc.fields[CONSTRAINT_CHECKED] as { validate?: unknown })
+					.validate;
+			});
 			admitConstraintMessageFixture(fixture.doc, fixture.assets);
 			for (const root of routes(fixture)) {
 				expect(bind(root).attributes.constraint).toBeUndefined();
@@ -168,15 +181,16 @@ describe("constraint message emission", () => {
 	);
 
 	it("writes no media on a validation message, even one a stored field still names", () => {
-		const fixture = constraintMessageFixture("plain");
 		// A field carrying the retired slot, as no schema admits: the emitter
 		// reads the message's text alone, so no media value appears.
-		Object.assign(fixture.doc.fields[CONSTRAINT_CHECKED], {
-			validate_msg_media: {
-				image: mediaIds.icon,
-				audio: mediaIds.audio,
-				video: mediaIds.video,
-			},
+		const fixture = edited(constraintMessageFixture("plain"), (doc) => {
+			Object.assign(doc.fields[CONSTRAINT_CHECKED], {
+				validate_msg_media: {
+					image: mediaIds.icon,
+					audio: mediaIds.audio,
+					video: mediaIds.video,
+				},
+			});
 		});
 		for (const root of routes(fixture)) {
 			expect(
@@ -188,12 +202,13 @@ describe("constraint message emission", () => {
 	it.each(["${0}", "${00}", "${12}", "${not-a-number}", "${"])(
 		"protects authored marker %s with exact literal data",
 		(marker) => {
-			const fixture = constraintMessageFixture("plain");
-			const field = fixture.doc.fields[CONSTRAINT_CHECKED];
-			if (field.kind !== "int") throw new Error("Expected integer field.");
 			const suffix =
 				" ' \" \\ <output/> &amp; 😀\u00a0\t\n\r \u0085\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000";
-			field.validate_msg = proseText(marker + suffix);
+			const fixture = edited(constraintMessageFixture("plain"), (doc) => {
+				const field = doc.fields[CONSTRAINT_CHECKED];
+				if (field.kind !== "int") throw new Error("Expected integer field.");
+				field.validate_msg = proseText(marker + suffix);
+			});
 			admitConstraintMessageFixture(fixture.doc, fixture.assets);
 			for (const root of routes(fixture)) {
 				const payload = onlyXml(
@@ -231,11 +246,12 @@ describe("constraint message emission", () => {
 	);
 
 	it("keeps an encoded marker literal on the ordinary constraint path", () => {
-		const fixture = constraintMessageFixture("plain");
-		const field = fixture.doc.fields[CONSTRAINT_CHECKED];
-		if (field.kind !== "int") throw new Error("Expected integer field.");
 		const message = "&#36;&#123;0} &amp; &#x1;";
-		field.validate_msg = proseText(message);
+		const fixture = edited(constraintMessageFixture("plain"), (doc) => {
+			const field = doc.fields[CONSTRAINT_CHECKED];
+			if (field.kind !== "int") throw new Error("Expected integer field.");
+			field.validate_msg = proseText(message);
+		});
 		admitConstraintMessageFixture(fixture.doc, fixture.assets);
 		for (const root of routes(fixture)) {
 			expect(entry(root, "en").children.map((value) => value.text)).toEqual([
@@ -393,8 +409,7 @@ describe("constraint message emission", () => {
 	});
 
 	it("uses effective locale fallback, uniform form sets and direct single-reference terms", () => {
-		const fixture = constraintMessageFixture("single");
-		translate(fixture, {
+		const fixture = translate(constraintMessageFixture("single"), {
 			parts: [
 				{ kind: "text", text: "Español ${0}: " },
 				{ kind: "field-ref", uuid: CONSTRAINT_VALUE },
@@ -433,11 +448,13 @@ describe("constraint message emission", () => {
 				"concat(/data/value)",
 			);
 		}
-		const plain = constraintMessageFixture("plain");
-		translate(plain, proseText("Español ${0}"));
+		const plain = translate(
+			constraintMessageFixture("plain"),
+			proseText("Español ${0}"),
+		);
 		expect(carrierBinds(routes(plain)[0])).toHaveLength(1);
-		translate(plain, proseText("Español ${0}"), true);
-		for (const root of routes(plain)) expect(carrierBinds(root)).toEqual([]);
+		const stale = translate(plain, proseText("Español ${0}"), true);
+		for (const root of routes(stale)) expect(carrierBinds(root)).toEqual([]);
 	});
 
 	it.each(["literal", "typed"] as const)(
@@ -447,7 +464,7 @@ describe("constraint message emission", () => {
 				kind === "literal"
 					? proseText("Literal ${0} / ${00}")
 					: { parts: [{ kind: "field-ref", uuid: CONSTRAINT_VALUE }] };
-			const doc = buildDoc({
+			const built = buildDoc({
 				appName: "Duplicate wording",
 				modules: [
 					{
@@ -472,13 +489,15 @@ describe("constraint message emission", () => {
 					},
 				],
 			});
-			doc.localization = {
-				sourceLanguage: "eng",
-				defaultLanguage: "eng",
-				languageOrder: ["eng", "spa"],
-				wireCodes: { eng: "en", spa: "es" },
-				translations: { spa: {} },
-			};
+			const doc = editDoc(built, (doc) => {
+				doc.localization = {
+					sourceLanguage: "eng",
+					defaultLanguage: "eng",
+					languageOrder: ["eng", "spa"],
+					wireCodes: { eng: "en", spa: "es" },
+					translations: { spa: {} },
+				};
+			});
 			admitConstraintMessageFixture(doc);
 			const fixture = {
 				doc,
@@ -590,18 +609,26 @@ describe("constraint message emission", () => {
 	it.each(["user", "expression", "query", "nested-query"] as const)(
 		"keeps %s repeat owners beside the actual answer scope without count collisions",
 		(scenario) => {
-			// A copy: the fixture's admission made its plans for the document
-			// object it returned, which this test edits.
-			const doc = structuredClone(containerWireFixture(scenario));
-			for (const field of Object.values(doc.fields))
-				if (field.kind === "text") {
-					field.validate = parseFixtureExpression(
-						doc,
-						{ entity: "field", uuid: field.uuid, slot: "validate" },
-						". = 'ok'",
-					);
-					field.validate_msg = proseText("${0}");
-				}
+			const built = containerWireFixture(scenario);
+			const validations = new Map(
+				Object.values(built.fields)
+					.filter((field) => field.kind === "text")
+					.map((field) => [
+						field.uuid,
+						parseFixtureExpression(
+							built,
+							{ entity: "field", uuid: field.uuid, slot: "validate" },
+							". = 'ok'",
+						),
+					]),
+			);
+			const doc = editDoc(built, (doc) => {
+				for (const field of Object.values(doc.fields))
+					if (field.kind === "text") {
+						field.validate = validations.get(field.uuid);
+						field.validate_msg = proseText("${0}");
+					}
+			});
 			admitConstraintMessageFixture(doc, mediaManifest());
 			const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
 			const root = readXmlEvidence(

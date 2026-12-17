@@ -7,7 +7,12 @@
  * per-document memoization of the planners never sees a document change.
  */
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -57,7 +62,7 @@ export function placementFixture(
 ): PlacementFixture {
 	const field = (spec: Parameters<typeof f>[0]) =>
 		f({ ...spec, uuid: `fld-${spec.id}` });
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "patient",
@@ -171,24 +176,26 @@ export function placementFixture(
 		],
 	});
 	const formUuid = testUuid("form-under-test");
-	const moduleUuid = doc.moduleOrder[0];
-	if (options.severalCases) {
-		const mod = doc.modules[moduleUuid];
-		const config = mod.caseListConfig;
-		if (config === undefined) throw new Error("The fixture lists cases.");
-		doc.modules[moduleUuid] = {
-			...mod,
-			caseListConfig: {
-				...config,
-				selection: { kind: "multiple", maximum: 10 },
-			},
+	const moduleUuid = built.moduleOrder[0];
+	const doc = editDoc(built, (doc) => {
+		if (options.severalCases) {
+			const mod = doc.modules[moduleUuid];
+			const config = mod.caseListConfig;
+			if (config === undefined) throw new Error("The fixture lists cases.");
+			doc.modules[moduleUuid] = {
+				...mod,
+				caseListConfig: {
+					...config,
+					selection: { kind: "multiple", maximum: 10 },
+				},
+			};
+		}
+		doc.forms[formUuid] = {
+			...doc.forms[formUuid],
+			...(options.form ?? {}),
+			caseOperations: options.operations?.(formType) ?? [],
 		};
-	}
-	doc.forms[formUuid] = {
-		...doc.forms[formUuid],
-		...(options.form ?? {}),
-		caseOperations: options.operations?.(formType) ?? [],
-	};
+	});
 	return { doc, formUuid, moduleUuid };
 }
 

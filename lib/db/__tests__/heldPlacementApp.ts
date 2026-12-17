@@ -5,7 +5,12 @@
  * holds and recordings over it, and commit edits through the real kernel.
  */
 import type { Kysely } from "kysely";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { placementCandidates } from "@/lib/commcare/placement";
 import type { Mutation, PlacementHoldEntry } from "@/lib/doc/types";
 import type {
@@ -37,7 +42,9 @@ function candidates(doc: BlueprintDoc, formUuid: Uuid, operationUuid: Uuid) {
 	});
 }
 
-/** The app, with `configure` writing holds onto its document. */
+/** The app, with `configure` writing holds onto its document. `configure`
+ *  is handed the document while it can still be written; the app returned
+ *  holds it frozen. */
 export function heldPlacementApp(
 	configure: (app: HeldPlacementApp) => void = () => {},
 ): HeldPlacementApp {
@@ -110,8 +117,7 @@ export function heldPlacementApp(
 		kidSaveToCase?.kind !== "save-to-case"
 	)
 		throw new Error("The planner offers the fixture's places.");
-	const app: HeldPlacementApp = {
-		doc,
+	const facts = {
 		formUuid,
 		own: structuredClone(own),
 		kid: structuredClone(kid),
@@ -119,8 +125,10 @@ export function heldPlacementApp(
 		ownSaveToCase,
 		kidSaveToCase,
 	};
-	configure(app);
-	return app;
+	return {
+		...facts,
+		doc: editDoc(doc, (draft) => configure({ ...facts, doc: draft })),
+	};
 }
 
 /** Writes `placement` onto the operation's held slot of `app.doc`. */

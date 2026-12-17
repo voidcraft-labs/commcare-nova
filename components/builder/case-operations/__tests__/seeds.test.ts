@@ -11,7 +11,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { caseOperationTargetTypeAfter } from "@/lib/doc/caseOperationIntents";
 import {
 	addCaseOperationMutations,
@@ -203,7 +208,7 @@ describe("case-operation seeds", () => {
 	it.each(["update-session"] as const)(
 		"seeds %s with the session type established by earlier retypes",
 		(kind) => {
-			const doc = buildDoc({
+			const built = buildDoc({
 				caseTypes: [
 					{ name: "patient", properties: [] },
 					{ name: "visit", properties: [] },
@@ -231,7 +236,7 @@ describe("case-operation seeds", () => {
 					},
 				],
 			});
-			const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+			const formUuid = built.formOrder[built.moduleOrder[0]][0];
 			const retype: CaseOperation = {
 				uuid: testUuid("66666666-6666-4666-8666-666666666666"),
 				id: "retype_patient",
@@ -241,10 +246,12 @@ describe("case-operation seeds", () => {
 				retype: "visit",
 			};
 			// The form's own case stays first; the retype follows it.
-			doc.forms[formUuid].caseOperations = [
-				...(doc.forms[formUuid].caseOperations ?? []),
-				retype,
-			];
+			const doc = editDoc(built, (doc) => {
+				doc.forms[formUuid].caseOperations = [
+					...(built.forms[formUuid].caseOperations ?? []),
+					retype,
+				];
+			});
 			const rollingType = caseOperationTargetTypeAfter(
 				[retype],
 				{ kind: "session" },

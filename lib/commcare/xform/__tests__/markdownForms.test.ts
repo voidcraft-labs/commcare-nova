@@ -23,7 +23,7 @@ import type { Element } from "domhandler";
 import { isTag } from "domhandler";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { type BlueprintDoc, proseText } from "@/lib/domain";
 import { validateXForm } from "../../validator/xformOracle";
 import { parseXml } from "../../xmlParse";
@@ -37,7 +37,7 @@ const FORMATTED = "**bold** and a [link](https://example.org)";
  *  `plainHelp`, beside a hint and a validation message typed with the same
  *  symbols, and a choice question. `plainText` turns the form's switch on. */
 function markdownDoc(plainText: boolean): BlueprintDoc {
-	const doc = buildDoc({
+	const base = buildDoc({
 		appName: "Markdown",
 		modules: [
 			{
@@ -79,15 +79,16 @@ function markdownDoc(plainText: boolean): BlueprintDoc {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: { spa: {} },
-	};
-	if (plainText) doc.forms[FORM] = { ...doc.forms[FORM], plainText: true };
-	return doc;
+	return editDoc(base, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: {} },
+		};
+		if (plainText) doc.forms[FORM] = { ...doc.forms[FORM], plainText: true };
+	});
 }
 
 function elements(root: Element): Element[] {

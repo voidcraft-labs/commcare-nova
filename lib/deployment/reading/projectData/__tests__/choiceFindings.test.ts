@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { wireRow } from "@/lib/commcare/lookup/__tests__/lookupWireCorpus";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
@@ -93,15 +93,9 @@ it("never words choices that depend on an index no read showed as rows to change
 it.each(["filter", "label", "sort"] as const)(
 	"names the failing choice %s instead of the saved value on bring-in",
 	(role) => {
-		const { doc, snapshot, table } = positionalChoice();
+		const fixture = positionalChoice();
+		const { snapshot, table } = fixture;
 		for (const column of table.columns) delete column.index;
-		const [field] = Object.values(doc.fields);
-		if (
-			field.kind !== "single_select" ||
-			field.optionsSource.kind !== "query" ||
-			field.optionsSource.rows.kind !== "table-rows"
-		)
-			throw new Error("Missing the village query.");
 		const invalid = eq(
 			{
 				kind: "call",
@@ -116,10 +110,19 @@ it.each(["filter", "label", "sort"] as const)(
 			of: term(tableColumn(table.id, column.id)),
 			where: [invalid],
 		};
-		const query = field.optionsSource;
-		if (role === "filter") field.optionsSource.rows.where = [invalid];
-		else if (role === "label") query.rowLabel = projected;
-		else query.rowSort = projected;
+		const doc = editDoc(fixture.doc, (doc) => {
+			const [field] = Object.values(doc.fields);
+			if (
+				field.kind !== "single_select" ||
+				field.optionsSource.kind !== "query" ||
+				field.optionsSource.rows.kind !== "table-rows"
+			)
+				throw new Error("Missing the village query.");
+			const query = field.optionsSource;
+			if (role === "filter") field.optionsSource.rows.where = [invalid];
+			else if (role === "label") query.rowLabel = projected;
+			else query.rowSort = projected;
+		});
 		const data = { gathered: { tables: [] } } as unknown as ReadingProjectData;
 		expect(readingChoiceFindings(data, doc, snapshot)).toEqual([
 			circumstanceFinding(
@@ -176,11 +179,14 @@ it.each([
 	"carries no table finding on a both-platforms candidate that no single-platform candidate carries, $blank's row blank, a date-and-time question beside it: $moment",
 	async ({ blank, at, moment }) => {
 		// A date-and-time question beside the choice makes the draft offer the split candidates.
-		const { doc, snapshot, table } = positionalChoice(
+		const fixture = positionalChoice(
 			moment ? [f({ kind: "datetime", id: "seen", label: "Seen" })] : [],
 		);
+		const { snapshot, table } = fixture;
 		// A reading's draft declares no platform; each candidate's mutations do.
-		delete doc.appSettings.runsOnlyOn;
+		const doc = editDoc(fixture.doc, (doc) => {
+			delete doc.appSettings.runsOnlyOn;
+		});
 		const [code, name, province] = table.columns;
 		province.index = "indexed";
 		code.index = undefined;

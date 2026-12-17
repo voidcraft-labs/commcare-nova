@@ -27,6 +27,7 @@ import AdmZip from "adm-zip";
 import * as fc from "fast-check";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { placementsToHold } from "@/lib/commcare/placementHolds";
@@ -191,24 +192,26 @@ it("emits the same HQ body and .ccz bytes for every admitted emission fixture wi
 });
 
 it("keeps the condition supplying the selected case type when publish holds a generated link", () => {
-	const doc = caseOperationFixture("retype");
-	const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+	const retype = caseOperationFixture("retype");
+	const form = retype.forms[retype.formOrder[retype.moduleOrder[0]][0]];
 	const create = testUuid("after-retype-link-create");
-	form.caseOperations?.push({
-		uuid: create,
-		id: "linked_after_promotion",
-		action: "create",
-		target: { kind: "new" },
-		caseType: "patient",
-		name: term(literal("New record")),
-		links: [
-			{
-				identifier: "promoted_case",
-				targetType: "visit",
-				target: { kind: "session" },
-				relationship: "child",
-			},
-		],
+	const doc = editDoc(retype, (doc) => {
+		doc.forms[form.uuid].caseOperations?.push({
+			uuid: create,
+			id: "linked_after_promotion",
+			action: "create",
+			target: { kind: "new" },
+			caseType: "patient",
+			name: term(literal("New record")),
+			links: [
+				{
+					identifier: "promoted_case",
+					targetType: "visit",
+					target: { kind: "session" },
+					relationship: "child",
+				},
+			],
+		});
 	});
 	const held = holding(doc);
 	expect(
@@ -223,29 +226,31 @@ it("keeps the condition supplying the selected case type when publish holds a ge
 });
 
 it("keeps a root retype condition on a repeated change when a different repeat retypes its own case", () => {
-	const doc = caseOperationFixture("retype");
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-	const operations = doc.forms[formUuid].caseOperations ?? [];
+	const retype = caseOperationFixture("retype");
+	const formUuid = retype.formOrder[retype.moduleOrder[0]][0];
+	const operations = retype.forms[formUuid].caseOperations ?? [];
 	const promote = operations.find(({ id }) => id === "promote");
 	const rename = operations.find(({ id }) => id === "rename_promoted");
 	if (promote?.action !== "update" || rename?.action !== "update")
 		throw new Error("Missing the selected case changes");
 	const notes = testUuid("notes-repeat");
 	const other = testUuid("other-repeat");
-	for (const [uuid, id] of [
-		[notes, "notes"],
-		[other, "other"],
-	] as const) {
-		doc.fields[uuid] = {
-			uuid,
-			id,
-			kind: "repeat",
-			repeat_mode: "user_controlled",
-		};
-		doc.fieldOrder[formUuid].push(uuid);
-		doc.fieldOrder[uuid] = [];
-	}
-	rebuildFieldParent(doc);
+	const doc = editDoc(retype, (doc) => {
+		for (const [uuid, id] of [
+			[notes, "notes"],
+			[other, "other"],
+		] as const) {
+			doc.fields[uuid] = {
+				uuid,
+				id,
+				kind: "repeat",
+				repeat_mode: "user_controlled",
+			};
+			doc.fieldOrder[formUuid].push(uuid);
+			doc.fieldOrder[uuid] = [];
+		}
+		rebuildFieldParent(doc);
+	});
 	const fresh = testUuid("other-new-case");
 	const order = analyzeCaseOperationTargetOrder(doc, formUuid, [
 		promote,

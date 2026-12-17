@@ -79,7 +79,8 @@ describe("each candidate is judged over a document of its own", () => {
 	});
 
 	it("freezes only what the candidate does not share with a document that is not frozen", () => {
-		const doc = followup();
+		// A fixture is frozen; this test's subject is a document that is not.
+		const doc = structuredClone(followup());
 		const formUuid = Object.keys(doc.forms)[0] as Uuid;
 		const candidate = withCandidate(doc, (draft) => {
 			const form = draft.forms[formUuid];

@@ -5,13 +5,14 @@ import {
 	addFixtureField,
 	buildDoc,
 	caseListConfig,
+	editDoc,
 } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { createBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { withChoicePreservation } from "@/lib/doc/kindConversionCascade";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
+import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -323,34 +324,35 @@ describe("choice preservation during field edits", () => {
 	});
 
 	it("rewrites admitted field, operation, and Connect carriers", () => {
-		const doc = fixture();
-		doc.forms[FORM].caseOperations = [
-			// The form's own case change stays first.
-			...(doc.forms[FORM].caseOperations ?? []),
-			{
-				uuid: OP,
-				id: "save_note",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				condition,
-				writes: [{ property: "note", value: term(choice), condition }],
-			},
-		];
-		doc.connectRoles = ["deliver"];
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
-		addFixtureField(doc, FORM, {
-			kind: "connect_activity",
-			uuid: testUuid("choice-preservation-activity"),
-			id: "visit",
-			activity: {
-				kind: "delivery",
-				name: "Visit",
-				entityId: term(choice),
-				entityName: term(choice),
-			},
+		let doc = editDoc(fixture(), (doc) => {
+			doc.forms[FORM].caseOperations = [
+				// The form's own case change stays first.
+				...(doc.forms[FORM].caseOperations ?? []),
+				{
+					uuid: OP,
+					id: "save_note",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					condition,
+					writes: [{ property: "note", value: term(choice), condition }],
+				},
+			];
+			doc.connectRoles = ["deliver"];
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+			addFixtureField(doc, FORM, {
+				kind: "connect_activity",
+				uuid: testUuid("choice-preservation-activity"),
+				id: "visit",
+				activity: {
+					kind: "delivery",
+					name: "Visit",
+					entityId: term(choice),
+					entityName: term(choice),
+				},
+			});
 		});
-		doc.refIndex = buildReferenceIndex(doc);
+		doc = withReferenceIndex(doc);
 		assertAdmittedDoc(doc);
 		const before = choices(doc);
 		const planned = change(doc, [convert]);

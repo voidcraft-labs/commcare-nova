@@ -9,7 +9,7 @@
  * a publish that would silently move data a project space already holds.
  */
 import { describe, expect, it } from "vitest";
-import { addFixtureField } from "@/lib/__tests__/docHelpers";
+import { addFixtureField, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	advancedFixture,
 	HOUSEHOLDS,
@@ -194,24 +194,26 @@ describe("HELD_BLOCK_PATH_TAKEN", () => {
 	});
 
 	it("refuses a Connect block named like a held block's group", () => {
-		const { doc, formUuid } = placementFixture("followup", {
+		const fixture = placementFixture("followup", {
 			operations: () => [
 				own(),
 				update("upd", { placement: at(["nova_operations", "upd"]) }),
 			],
 		});
-		doc.connectRoles = ["deliver"];
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
-		addFixtureField(doc, formUuid, {
-			kind: "connect_activity",
-			uuid: U("held-path-activity"),
-			id: "nova_operations",
-			activity: {
-				kind: "delivery",
-				name: "Visit",
-				entityId: term(literal("x")),
-				entityName: term(literal("x")),
-			},
+		const doc = editDoc(fixture.doc, (doc) => {
+			doc.connectRoles = ["deliver"];
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+			addFixtureField(doc, fixture.formUuid, {
+				kind: "connect_activity",
+				uuid: U("held-path-activity"),
+				id: "nova_operations",
+				activity: {
+					kind: "delivery",
+					name: "Visit",
+					entityId: term(literal("x")),
+					entityName: term(literal("x")),
+				},
+			});
 		});
 		const [finding, ...others] = findings(doc, "HELD_BLOCK_PATH_TAKEN");
 		expect(others).toEqual([]);
@@ -360,15 +362,18 @@ describe("HELD_BLOCK_PATH_TAKEN for a held case action", () => {
 	it("refuses a root question named like the held load's case_<tag>", () => {
 		const load = ownLoad();
 		if (load.kind !== "advanced") throw new Error("No load.");
-		const { doc, formUuid } = advancedFixture({
+		const fixture = advancedFixture({
 			formType: "followup",
 			operations: () => [advancedOwn(load)],
 		});
-		const [first] = doc.fieldOrder[formUuid] ?? [];
-		const question = first === undefined ? undefined : doc.fields[first];
+		const [first] = fixture.doc.fieldOrder[fixture.formUuid] ?? [];
+		const question =
+			first === undefined ? undefined : fixture.doc.fields[first];
 		if (question === undefined) throw new Error("The form holds no question.");
 		const name = `case_${load.tag}`;
-		doc.fields[question.uuid] = { ...question, id: name } as typeof question;
+		const doc = editDoc(fixture.doc, (doc) => {
+			doc.fields[question.uuid] = { ...question, id: name } as typeof question;
+		});
 		const [finding, ...more] = findings(doc, "HELD_BLOCK_PATH_TAKEN");
 		expect(more).toEqual([]);
 		expect(finding?.message).toBe(

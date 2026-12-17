@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { projectFormExpression } from "@/lib/doc/expressionText";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -221,11 +222,12 @@ describe("the form grammar admission boundary", () => {
 		},
 	);
 	it("refuses a relation-backed row property in form logic and keeps its record meaning", () => {
-		const doc = formFixture();
-		if (doc.caseTypes === null)
-			throw new Error("The record types are missing.");
-		doc.caseTypes[0].parent_type = "household";
-		doc.caseTypes.push({ name: "household", properties: [] });
+		let doc = editDoc(formFixture(), (doc) => {
+			if (doc.caseTypes === null)
+				throw new Error("The record types are missing.");
+			doc.caseTypes[0].parent_type = "household";
+			doc.caseTypes.push({ name: "household", properties: [] });
+		});
 		const property = {
 			kind: "prop",
 			caseType: "patient",
@@ -250,10 +252,12 @@ describe("the form grammar admission boundary", () => {
 			},
 			value: property,
 		};
-		const hidden = doc.fields[ids.hidden];
-		if (hidden.kind !== "hidden")
-			throw new Error("The calculated question is missing.");
-		hidden.calculate = expression;
+		doc = editDoc(doc, (doc) => {
+			const hidden = doc.fields[ids.hidden];
+			if (hidden.kind !== "hidden")
+				throw new Error("The calculated question is missing.");
+			hidden.calculate = expression;
+		});
 		expect(
 			checkExpression(expression, requireContext(doc, slot)).errors,
 		).toContainEqual(

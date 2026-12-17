@@ -3,7 +3,7 @@
  * writer-derived choices and keeps its identity across an HQ layout edit. */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import {
 	type BlueprintDoc,
@@ -104,14 +104,15 @@ function patients(
 			translatedFrom: "eng",
 		};
 	}
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: { spa: entries },
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: entries },
+		};
+	});
 }
 
 const option = (value: string, label: string) => ({
@@ -173,21 +174,22 @@ async function expectReadsBack(doc: BlueprintDoc): Promise<void> {
 
 describe("a plain column over a property select questions write", () => {
 	it("keeps the label and saved value columns' identities after HQ changes their order", async () => {
-		const doc = patients(
-			[option("well", "Well"), option("sick", "Sick")],
-			new Map(),
-		);
-		const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
-		if (!config) throw new Error("Expected the patient list.");
 		const raw = plainColumn(
 			testUuid("shown-raw"),
 			"condition_level",
 			"Status",
 			{ showChoice: "saved-value" },
 		);
-		config.columns.push(raw);
-		config.listColumnOrder.push(raw.uuid);
-		config.detailColumnOrder.push(raw.uuid);
+		const doc = editDoc(
+			patients([option("well", "Well"), option("sick", "Sick")], new Map()),
+			(doc) => {
+				const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+				if (!config) throw new Error("Expected the patient list.");
+				config.columns.push(raw);
+				config.listColumnOrder.push(raw.uuid);
+				config.detailColumnOrder.push(raw.uuid);
+			},
+		);
 		const answer = await readBack(doc, (modules) =>
 			modules.map((module) => {
 				const pair = module.case_details as {

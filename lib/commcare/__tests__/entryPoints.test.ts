@@ -6,6 +6,7 @@ import { textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { serializeXml } from "@/lib/commcare/serializeXml";
 import { parser } from "@/lib/commcare/xpath";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -185,8 +186,12 @@ describe("entry points", () => {
 		]);
 		// With no form selecting a case, the generator is still whole: the
 		// root prefix stays ahead of the form's command.
-		const supplied = endpointWireFixture("registration-supplied");
-		supplied.modules[M].formsInMenuAbove = true;
+		const supplied = editDoc(
+			endpointWireFixture("registration-supplied"),
+			(doc) => {
+				doc.modules[M].formsInMenuAbove = true;
+			},
+		);
 		admitted(supplied);
 		const wire = buildEntryPointSuite(
 			supplied,
@@ -199,8 +204,9 @@ describe("entry points", () => {
 		);
 	});
 	it("holds an ordinary menu's claimed case on Home, and keeps the first-menu rules to the workflow frame", () => {
-		const doc = endpointWireFixture("first-menu");
-		delete doc.modules[M].formsInMenuAbove;
+		const doc = editDoc(endpointWireFixture("first-menu"), (doc) => {
+			delete doc.modules[M].formsInMenuAbove;
+		});
 		admitted(doc);
 		const projection = projectEntryPoint(doc, {
 			kind: "form",
@@ -245,17 +251,19 @@ describe("entry points", () => {
 		]);
 	});
 	it("finds the HQ claim build limit when a several-case destination takes a scalar parent", () => {
-		const doc = endpointWireFixture("child");
+		const child = endpointWireFixture("child");
 		const target = { kind: "form" as const, moduleUuid: M, formUuid: F };
 		expect(
-			projectEntryPoint(doc, target).requiredSelections.map(
+			projectEntryPoint(child, target).requiredSelections.map(
 				({ cardinality }) => cardinality,
 			),
 		).toEqual(["one", "one"]);
-		expect(doc.modules[M].caseListConfig).toBeDefined();
-		const list = doc.modules[M].caseListConfig;
-		if (!list) throw new Error("The child menu needs a case list.");
-		list.selection = { kind: "multiple", maximum: 3 };
+		expect(child.modules[M].caseListConfig).toBeDefined();
+		const doc = editDoc(child, (doc) => {
+			const list = doc.modules[M].caseListConfig;
+			if (!list) throw new Error("The child menu needs a case list.");
+			list.selection = { kind: "multiple", maximum: 3 };
+		});
 		const finding =
 			"combines a single case argument with a menu that selects several cases";
 		expect(entryPointProjectionIssue(doc, target)).toContain(finding);
@@ -343,12 +351,13 @@ describe("entry points", () => {
 		).toHaveLength(1);
 	});
 	it("refuses a bare case-list promise and preserves its module command", () => {
-		const doc = fixture();
-		for (const uuid of doc.fieldOrder[F]) delete doc.fields[uuid];
-		delete doc.fieldOrder[F];
-		delete doc.forms[F];
-		doc.formOrder[M] = [];
-		doc.modules[M].caseListMenuItem = {};
+		const doc = editDoc(fixture(), (doc) => {
+			for (const uuid of doc.fieldOrder[F]) delete doc.fields[uuid];
+			delete doc.fieldOrder[F];
+			delete doc.forms[F];
+			doc.formOrder[M] = [];
+			doc.modules[M].caseListMenuItem = {};
+		});
 		admitted(doc);
 		expect(
 			entryPointProjectionIssue(doc, { kind: "case-list", moduleUuid: M }),
@@ -399,25 +408,26 @@ describe("entry points", () => {
 		expect(endpointSuiteSignature(suite, "visit")).toBeDefined();
 	});
 	it("keeps the Search data HQ copies to the endpoint's initial case fixture", () => {
-		const doc = endpointWireFixture("inline");
-		const list = doc.modules[M].caseListConfig;
-		if (!list) throw new Error("Missing the linked menu's case list.");
-		doc.caseTypes = [
-			...(doc.caseTypes ?? []),
-			{ name: "guest", properties: [] },
-		];
-		list.searchFilters = [
-			{
-				uuid: testUuid("fixture-guest-type"),
-				kind: "request-record-type",
-				caseType: "guest",
-			},
-			{
-				uuid: testUuid("fixture-starting-case"),
-				target: { kind: "record-id" },
-				value: term(literal("reserved-patient")),
-			},
-		];
+		const doc = editDoc(endpointWireFixture("inline"), (doc) => {
+			const list = doc.modules[M].caseListConfig;
+			if (!list) throw new Error("Missing the linked menu's case list.");
+			doc.caseTypes = [
+				...(doc.caseTypes ?? []),
+				{ name: "guest", properties: [] },
+			];
+			list.searchFilters = [
+				{
+					uuid: testUuid("fixture-guest-type"),
+					kind: "request-record-type",
+					caseType: "guest",
+				},
+				{
+					uuid: testUuid("fixture-starting-case"),
+					target: { kind: "record-id" },
+					value: term(literal("reserved-patient")),
+				},
+			];
+		});
 		const wire = buildEntryPointSuite(doc, formLinkProjectionContext(doc));
 		const xml = serializeXml(wire.endpoints[0]);
 		expect(xml).toContain('datum id="case_id" value="$case_id"');
@@ -438,7 +448,7 @@ describe("entry points", () => {
 		]);
 	});
 	it("writes a registration's supplied operation ID on the source form and the native endpoint without a claim", () => {
-		const doc = endpointWireFixture("registration-supplied");
+		let doc = endpointWireFixture("registration-supplied");
 		const own = doc.forms[F].caseOperations?.find(
 			(operation) => operation.action === "own",
 		);
@@ -462,7 +472,9 @@ describe("entry points", () => {
 			["case_id_new_patient_0"],
 		);
 		if (!own) throw new Error("The fixture needs an own-case operation.");
-		doc.forms[F].entryCaseCreations = [own.uuid, own.uuid];
+		doc = editDoc(doc, (doc) => {
+			doc.forms[F].entryCaseCreations = [own.uuid, own.uuid];
+		});
 		admitted(doc);
 		const repeatedWire = buildEntryPointSuite(
 			doc,
@@ -474,13 +486,17 @@ describe("entry points", () => {
 		expect(expandDoc(doc).modules[0].forms[0].function_datum_endpoints).toEqual(
 			["case_id_new_patient_0", "case_id_new_patient_0"],
 		);
-		doc.forms[F].entryCaseCreations = [own.uuid];
-		delete doc.forms[F].entryPoint;
+		doc = editDoc(doc, (doc) => {
+			doc.forms[F].entryCaseCreations = [own.uuid];
+			delete doc.forms[F].entryPoint;
+		});
 		admitted(doc);
 		expect(expandDoc(doc).modules[0].forms[0].function_datum_endpoints).toEqual(
 			["case_id_new_patient_0"],
 		);
-		doc.forms[F].entryCaseCreations = [testUuid("absent-creation")];
+		doc = editDoc(doc, (doc) => {
+			doc.forms[F].entryCaseCreations = [testUuid("absent-creation")];
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ code: "ENTRY_POINT_INVALID" }),
@@ -497,11 +513,12 @@ describe("entry points", () => {
 		expect(expandDoc(doc).modules[0].forms[0].respect_relevancy).toBe(false);
 	});
 	it("refuses a case list registration form regardless of display bypass", () => {
-		const doc = endpointWireFixture("registration");
-		doc.modules[M].caseListRegistrationForm = {
-			kind: "after-empty-search",
-			formUuid: F,
-		};
+		const doc = editDoc(endpointWireFixture("registration"), (doc) => {
+			doc.modules[M].caseListRegistrationForm = {
+				kind: "after-empty-search",
+				formUuid: F,
+			};
+		});
 		expect(
 			entryPointProjectionIssue(doc, {
 				kind: "form",
@@ -580,11 +597,12 @@ describe("entry points", () => {
 		expect(endpointSuiteSignature("<suite/><suite/>", "visit")).toBeUndefined();
 	});
 	it("gate rejects duplicate external IDs", () => {
-		const doc = fixture();
-		doc.modules[M].entryPoint = {
-			uuid: testUuid("module-endpoint"),
-			id: "visit",
-		};
+		const doc = editDoc(fixture(), (doc) => {
+			doc.modules[M].entryPoint = {
+				uuid: testUuid("module-endpoint"),
+				id: "visit",
+			};
+		});
 		expect(
 			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((e) => e.code),
 		).toContain("ENTRY_POINT_INVALID");
@@ -597,8 +615,9 @@ describe("entry points", () => {
 	])(
 		"refuses the ID %j CommCare HQ won't save, offering a free one",
 		(id, problem, free) => {
-			const doc = fixture();
-			doc.modules[M].entryPoint = { uuid: testUuid("module-endpoint"), id };
+			const doc = editDoc(fixture(), (doc) => {
+				doc.modules[M].entryPoint = { uuid: testUuid("module-endpoint"), id };
+			});
 			const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 			expect(findings).toHaveLength(1);
 			expect(findings[0]).toMatchObject({
@@ -611,11 +630,14 @@ describe("entry points", () => {
 				},
 			});
 			expect(findings[0]?.message).toContain(`"${free}" is free here.`);
-			doc.modules[M].entryPoint = {
-				uuid: testUuid("module-endpoint"),
-				id: free,
-			};
-			admitted(doc);
+			admitted(
+				editDoc(doc, (doc) => {
+					doc.modules[M].entryPoint = {
+						uuid: testUuid("module-endpoint"),
+						id: free,
+					};
+				}),
+			);
 		},
 	);
 
@@ -757,8 +779,9 @@ describe("entry points", () => {
 		expect(endpointSignaturesMatch(undefined, signature)).toBe(false);
 	});
 	it("accepts historical inline entry bytes and optional presentation omission", () => {
-		const doc = endpointWireFixture("inline");
-		doc.forms[F].postSubmit = "app_home";
+		const doc = editDoc(endpointWireFixture("inline"), (doc) => {
+			doc.forms[F].postSubmit = "app_home";
+		});
 		admitted(doc);
 		const suite = new AdmZip(
 			compileCcz(expandDoc(doc), doc.appName, doc, {

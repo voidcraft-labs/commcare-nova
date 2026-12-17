@@ -11,7 +11,7 @@ import * as fc from "fast-check";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { caseListConfig } from "@/lib/__tests__/docHelpers";
+import { caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { assertGenerated } from "@/lib/commcare/__tests__/compilerEvidence";
 import { suiteDocArbitrary } from "@/lib/commcare/__tests__/suiteDocArbitrary";
 import {
@@ -122,53 +122,58 @@ describe("the case list step's two halves", () => {
 	});
 
 	it("agree when a child menu's choices align with its root's", () => {
-		const nested = chosenCaseDoc();
-		nested.modules[chosen.members].parentModuleUuid = chosen.households;
+		const nested = editDoc(chosenCaseDoc(), (doc) => {
+			doc.modules[chosen.members].parentModuleUuid = chosen.households;
+		});
 		expectCaseListAgreement(nested);
-		const underVillages = chosenCaseDoc();
-		underVillages.modules[chosen.households].parentModuleUuid = chosen.villages;
+		const underVillages = editDoc(chosenCaseDoc(), (doc) => {
+			doc.modules[chosen.households].parentModuleUuid = chosen.villages;
+		});
 		expectCaseListAgreement(underVillages);
 	});
 
 	it("agree when two modules choose through one list from different menus", () => {
-		const doc = chosenCaseDoc();
 		const visits = testUuid("chosen-visits");
 		const visitForm = testUuid("chosen-visit-form");
-		doc.caseTypes?.push({
-			name: "visit",
-			parent_type: "household",
-			properties: [],
+		const doc = editDoc(chosenCaseDoc(), (doc) => {
+			doc.caseTypes?.push({
+				name: "visit",
+				parent_type: "household",
+				properties: [],
+			});
+			doc.modules[visits] = {
+				uuid: visits,
+				id: "visits",
+				name: "Visits",
+				caseType: "visit",
+				parentCaseModuleUuid: chosen.households,
+				caseListConfig: caseListConfig([]),
+			};
+			doc.moduleOrder.push(visits);
+			doc.forms[visitForm] = {
+				uuid: visitForm,
+				id: "visit",
+				name: "Visit",
+				type: "followup",
+			};
+			doc.formOrder[visits] = [visitForm];
+			doc.fieldOrder[visitForm] = [];
+			doc.modules[chosen.members].parentModuleUuid = chosen.households;
 		});
-		doc.modules[visits] = {
-			uuid: visits,
-			id: "visits",
-			name: "Visits",
-			caseType: "visit",
-			parentCaseModuleUuid: chosen.households,
-			caseListConfig: caseListConfig([]),
-		};
-		doc.moduleOrder.push(visits);
-		doc.forms[visitForm] = {
-			uuid: visitForm,
-			id: "visit",
-			name: "Visit",
-			type: "followup",
-		};
-		doc.formOrder[visits] = [visitForm];
-		doc.fieldOrder[visitForm] = [];
-		doc.modules[chosen.members].parentModuleUuid = chosen.households;
 		expectCaseListAgreement(doc);
 	});
 
 	it("agree when a menu chooses several cases or none before the list", () => {
-		const several = chosenCaseDoc();
-		several.modules[chosen.villages].caseListConfig = {
-			...caseListConfig([]),
-			selection: { kind: "multiple", maximum: 3 },
-		};
+		const several = editDoc(chosenCaseDoc(), (doc) => {
+			doc.modules[chosen.villages].caseListConfig = {
+				...caseListConfig([]),
+				selection: { kind: "multiple", maximum: 3 },
+			};
+		});
 		expectCaseListAgreement(several);
-		const parentless = chosenCaseDoc();
-		parentless.modules[chosen.members].parentCaseModuleUuid = undefined;
+		const parentless = editDoc(chosenCaseDoc(), (doc) => {
+			doc.modules[chosen.members].parentCaseModuleUuid = undefined;
+		});
 		expectCaseListAgreement(parentless);
 	});
 

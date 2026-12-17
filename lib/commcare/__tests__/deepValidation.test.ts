@@ -17,7 +17,12 @@ import {
 } from "@/lib/domain/lookupIds";
 import { proseText } from "@/lib/domain/prose";
 import { formExpressionRuntime } from "@/lib/preview/engine/formExpressionRuntime";
-import { buildDoc, type FieldSpec, f } from "../../__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	type FieldSpec,
+	f,
+} from "../../__tests__/docHelpers";
 import { buildFieldTree } from "../../preview/engine/fieldTree";
 import { TriggerDag } from "../../preview/engine/triggerDag";
 import { validateBlueprintDeep } from "../validator";
@@ -805,11 +810,12 @@ describe("typed deep validation", () => {
 		);
 	});
 	it("retains call arity admission for stored trees without reparsing", () => {
-		const doc = formFixture();
-		const hidden = doc.fields[ids.hidden];
-		if (hidden.kind !== "hidden")
-			throw new Error("The calculated question fixture is missing.");
-		hidden.calculate = { kind: "call", fn: "round", args: [] };
+		const doc = editDoc(formFixture(), (doc) => {
+			const hidden = doc.fields[ids.hidden];
+			if (hidden.kind !== "hidden")
+				throw new Error("The calculated question fixture is missing.");
+			hidden.calculate = { kind: "call", fn: "round", args: [] };
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
 			expect.objectContaining({
 				code: "TYPE_ERROR",

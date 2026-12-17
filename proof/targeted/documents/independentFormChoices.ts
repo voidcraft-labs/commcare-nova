@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type CaseOperation,
 	type FormCaseSelection,
@@ -331,71 +331,72 @@ export function independentChoicesBlueprint(
 			},
 		],
 	});
-	doc.modules[uuid("assigned-contacts")].autoSelectSingle = true;
-	doc.forms[uuid("quick")].caseSelections = [
-		{
-			uuid: uuid("quick-person"),
-			name: "Person to visit",
-			tag: "person",
-			caseType: "person",
-			source: { kind: "choose", module: menu },
-		},
-		{
-			uuid: uuid("quick-contact"),
-			name: "Assigned contact",
-			tag: "contact",
-			caseType: "person",
-			source: { kind: "choose", module: uuid("assigned-contacts") },
-		},
-	];
-	doc.forms[entry].caseSelections = choices;
-	doc.forms[entry].caseOperations = operations;
-	if (withOpeningValues)
-		doc.forms[entry].openingAssignments = [
+	return editDoc(doc, (doc) => {
+		doc.modules[uuid("assigned-contacts")].autoSelectSingle = true;
+		doc.forms[uuid("quick")].caseSelections = [
 			{
-				uuid: uuid("copy-first"),
-				field: uuid("first-name"),
-				source: { kind: "selection", selection: uuid("first") },
-				property: "case_name",
+				uuid: uuid("quick-person"),
+				name: "Person to visit",
+				tag: "person",
+				caseType: "person",
+				source: { kind: "choose", module: menu },
 			},
 			{
-				uuid: uuid("copy-first-to-shared"),
-				field: uuid("opening-name"),
-				source: { kind: "selection", selection: uuid("first") },
-				property: "case_name",
-			},
-			{
-				uuid: uuid("copy-second-to-shared"),
-				field: uuid("opening-name"),
-				source: { kind: "own" },
-				property: "case_name",
+				uuid: uuid("quick-contact"),
+				name: "Assigned contact",
+				tag: "contact",
+				caseType: "person",
+				source: { kind: "choose", module: uuid("assigned-contacts") },
 			},
 		];
-	if (withOpeningValues) {
-		// An existing basic form's saved case settings keep their late assignments
-		// even where a destination is calculated or has only a repeat template.
-		const review = doc.forms[uuid("review-form")];
-		review.heldBasicOpening = true;
-		review.openingAssignments = [
-			"review-source",
-			"review-overwritten",
-			"review-zero-copy",
-			"review-one-copy",
-		].map((destination) => ({
-			uuid: uuid(`${destination}-assignment`),
-			field: uuid(destination),
-			source: { kind: "own" },
-			property: "case_name",
-		}));
-	}
-	doc.forms[entry].computedDatums = [
-		{
-			uuid: uuid("visit-key"),
-			key: "visit_key",
-			value: { kind: "call", fn: "uuid", args: [] },
-		},
-	];
-	return doc;
+		doc.forms[entry].caseSelections = choices;
+		doc.forms[entry].caseOperations = operations;
+		if (withOpeningValues)
+			doc.forms[entry].openingAssignments = [
+				{
+					uuid: uuid("copy-first"),
+					field: uuid("first-name"),
+					source: { kind: "selection", selection: uuid("first") },
+					property: "case_name",
+				},
+				{
+					uuid: uuid("copy-first-to-shared"),
+					field: uuid("opening-name"),
+					source: { kind: "selection", selection: uuid("first") },
+					property: "case_name",
+				},
+				{
+					uuid: uuid("copy-second-to-shared"),
+					field: uuid("opening-name"),
+					source: { kind: "own" },
+					property: "case_name",
+				},
+			];
+		if (withOpeningValues) {
+			// An existing basic form's saved case settings keep their late assignments
+			// even where a destination is calculated or has only a repeat template.
+			const review = doc.forms[uuid("review-form")];
+			review.heldBasicOpening = true;
+			review.openingAssignments = [
+				"review-source",
+				"review-overwritten",
+				"review-zero-copy",
+				"review-one-copy",
+			].map((destination) => ({
+				uuid: uuid(`${destination}-assignment`),
+				field: uuid(destination),
+				source: { kind: "own" },
+				property: "case_name",
+			}));
+		}
+		doc.forms[entry].computedDatums = [
+			{
+				uuid: uuid("visit-key"),
+				key: "visit_key",
+				value: { kind: "call", fn: "uuid", args: [] },
+			},
+		];
+	});
 }
 
 export function independentFormChoices() {

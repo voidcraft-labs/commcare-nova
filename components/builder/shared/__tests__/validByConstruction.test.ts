@@ -12,7 +12,7 @@ import { expressionEditorFixture } from "@/__tests__/helpers/expressionEditorFix
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { caseListConfig } from "@/lib/__tests__/docHelpers";
+import { caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
 import {
 	type CaseType,
@@ -238,12 +238,14 @@ const CHOSEN_SLOTS: readonly ExpressionSlotRef[] = [
 describe("valid by construction — the case chosen in an earlier menu", () => {
 	it("offers a menu's chosen case exactly where the profile and the entry's supplies admit it", () => {
 		for (const several of [false, true]) {
-			const doc = chosenCaseDoc();
-			if (several)
-				doc.modules[chosen.villages].caseListConfig = {
-					...caseListConfig([]),
-					selection: { kind: "multiple", maximum: 3 },
-				};
+			const doc = several
+				? editDoc(chosenCaseDoc(), (doc) => {
+						doc.modules[chosen.villages].caseListConfig = {
+							...caseListConfig([]),
+							selection: { kind: "multiple", maximum: 3 },
+						};
+					})
+				: chosenCaseDoc();
 			for (const slot of CHOSEN_SLOTS) {
 				const context = slotContext(doc, slot, new Map());
 				if (context === undefined) throw new Error("Missing fixture slot.");

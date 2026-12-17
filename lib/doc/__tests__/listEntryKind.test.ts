@@ -12,6 +12,7 @@
  * the same edit's menu (or refuses it for something else only).
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
 import type { Mutation } from "@/lib/doc/types";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
@@ -85,12 +86,13 @@ const rows: readonly {
  *  Android, since Web Apps refuses automatic selection beside a details
  *  screen (`auto-select-confirm`). */
 function automatic(doc: BlueprintDoc, moduleUuid: Uuid): BlueprintDoc {
-	doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
-	doc.modules[moduleUuid] = {
-		...doc.modules[moduleUuid],
-		autoSelectSingle: true,
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+		doc.modules[moduleUuid] = {
+			...doc.modules[moduleUuid],
+			autoSelectSingle: true,
+		};
+	});
 }
 
 describe("a menu that opens a single match automatically", () => {
@@ -119,11 +121,12 @@ describe("a menu that opens a single match automatically", () => {
 
 describe("a menu that lists the worker's own record", () => {
 	it("refuses several cases, which would keep the menu ordinary", () => {
-		const doc = kindFixture();
-		doc.modules[DIRECTORY] = {
-			...doc.modules[DIRECTORY],
-			caseType: "commcare-user",
-		};
+		const doc = editDoc(kindFixture(), (doc) => {
+			doc.modules[DIRECTORY] = {
+				...doc.modules[DIRECTORY],
+				caseType: "commcare-user",
+			};
+		});
 		expect(refusalCodes(doc, [])).toEqual([]);
 		expect(emittedModuleKind(doc, DIRECTORY)).toBe("advanced");
 		const result = verdict(doc, [

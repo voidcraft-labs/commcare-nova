@@ -4,7 +4,12 @@ import { produce } from "immer";
 import { sql } from "kysely";
 import { expect, it, vi } from "vitest";
 import { testUuid as profileUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { buildAppStateMessage } from "@/lib/agent/prompts";
 import { SHARED_TOOL_REGISTRY } from "@/lib/agent/sharedToolRegistry";
 import { withProjectContext } from "@/lib/case-store";
@@ -933,7 +938,6 @@ it("reads every destination and ordered rule through bounded MCP pages, and refu
 });
 
 it("pages the entire admitted installation inventory through the shared read and keeps get_app and the SA prompt compact", async () => {
-	const doc = promptDoc();
 	const count = 13_108;
 	const installations = Array.from({ length: count }, (_, i) => ({
 		uuid: profileUuid(`large-install-${i}`),
@@ -941,9 +945,11 @@ it("pages the entire admitted installation inventory through the shared read and
 		languages: ["eng"],
 		requiresPracticeWorker: i % 2 === 0,
 	}));
-	doc.appSettings.installationProfiles = Object.fromEntries(
-		installations.map((p) => [p.uuid, p]),
-	);
+	const doc = editDoc(promptDoc(), (doc) => {
+		doc.appSettings.installationProfiles = Object.fromEntries(
+			installations.map((p) => [p.uuid, p]),
+		);
+	});
 	await seedCanonical(doc);
 	const prompt = JSON.stringify(buildAppStateMessage(doc));
 	expect(prompt.length).toBeLessThan(20_000);

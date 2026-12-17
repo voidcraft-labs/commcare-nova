@@ -26,7 +26,7 @@
  * by rank ascending, so Baraka comes first there too.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	columnSort,
@@ -74,7 +74,7 @@ export function sortLabels() {
 	const tileForm = uuid("tile-form");
 	const score = uuid("score");
 	const rank = uuid("rank");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Household scores",
 		caseTypes: [
@@ -150,24 +150,22 @@ export function sortLabels() {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fr" },
-		translations: {
-			fra: frenchEntries(
-				doc,
-				new Map([
-					[
-						makeTranslationUnitId("column", score, "sort-label"),
-						"Meilleur score",
-					],
-					[makeTranslationUnitId("column", rank, "sort-label"), "Rang"],
-				]),
-			),
-		},
-	};
+	const fra = frenchEntries(
+		built,
+		new Map([
+			[makeTranslationUnitId("column", score, "sort-label"), "Meilleur score"],
+			[makeTranslationUnitId("column", rank, "sort-label"), "Rang"],
+		]),
+	);
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: { fra },
+		};
+	});
 	const restore = restoreXml({
 		cases: [
 			{

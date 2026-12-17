@@ -7,7 +7,7 @@ import {
 } from "@/components/builder/localization/BuilderLocalizationProvider";
 import { SearchInputForm } from "@/components/preview/shared/SearchInputForm";
 import { DatePicker } from "@/components/shadcn/date-picker";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	availableLookupContext,
 	DESTINATIONS_LOOKUP,
@@ -273,7 +273,7 @@ const caseType = {
 	],
 };
 const moduleUuid = testUuid("native-search-module");
-const doc = buildDoc({
+const built = buildDoc({
 	appId: "native-search",
 	caseTypes: [caseType],
 	modules: [
@@ -298,13 +298,15 @@ const doc = buildDoc({
 		},
 	],
 });
-doc.localization = {
-	sourceLanguage: "eng",
-	defaultLanguage: "eng",
-	languageOrder: ["eng", "spa", "eng-GB"],
-	wireCodes: { eng: "en", spa: "es", "eng-GB": "eng-gb" },
-	translations: { spa: {}, "eng-GB": {} },
-};
+const doc = editDoc(built, (doc) => {
+	doc.localization = {
+		sourceLanguage: "eng",
+		defaultLanguage: "eng",
+		languageOrder: ["eng", "spa", "eng-GB"],
+		wireCodes: { eng: "en", spa: "es", "eng-GB": "eng-gb" },
+		translations: { spa: {}, "eng-GB": {} },
+	};
+});
 const docStore = createBlueprintDocStore();
 const { tableId, definition, valueColumnId, labelColumnId } =
 	DESTINATIONS_LOOKUP;

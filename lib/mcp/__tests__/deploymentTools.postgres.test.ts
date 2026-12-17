@@ -14,7 +14,7 @@ import {
 } from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { serveWorkingInstallationInventory } from "@/__tests__/helpers/workingInstallationInventory";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { writeHqRoundTripHorizon } from "@/lib/agent/change-set/__tests__/foldHorizonFixture";
 import { decrypt } from "@/lib/commcare/encryption";
 import { commitGuardedBatchProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
@@ -252,7 +252,7 @@ async function seed(
 	runsOnlyOn?: "android" | "web-apps",
 	levels: readonly OrganizationLevel[] = [],
 ) {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Visits",
 		modules: [
 			{
@@ -267,14 +267,16 @@ async function seed(
 			},
 		],
 	});
-	if (runsOnlyOn !== undefined)
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn };
-	if (levels.length > 0) {
-		doc.organizationLevels = Object.fromEntries(
-			levels.map((level) => [level.uuid, level]),
-		);
-		doc.organizationLevelOrder = levels.map((level) => level.uuid);
-	}
+	const doc = editDoc(built, (doc) => {
+		if (runsOnlyOn !== undefined)
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn };
+		if (levels.length > 0) {
+			doc.organizationLevels = Object.fromEntries(
+				levels.map((level) => [level.uuid, level]),
+			);
+			doc.organizationLevelOrder = levels.map((level) => level.uuid);
+		}
+	});
 	await h.seedAppWithBlueprint(doc, {
 		id: APP,
 		owner: "creator",

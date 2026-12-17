@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
@@ -41,27 +41,28 @@ function surveysListed(caseType?: string): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[LISTING] = {
-		uuid: LISTING,
-		id: "clinic",
-		name: "Clinic",
-		entryPoint: { uuid: testUuid("read-listed-surveys-link"), id: "clinic" },
-		formsFromMenu: {
-			menuUuid: SURVEYS,
-			entryPoints: [
-				{
-					formUuid: NOTES,
-					entryPoint: {
-						uuid: testUuid("read-listed-surveys-form-link"),
-						id: "clinic_notes",
+	return editDoc(doc, (doc) => {
+		doc.modules[LISTING] = {
+			uuid: LISTING,
+			id: "clinic",
+			name: "Clinic",
+			entryPoint: { uuid: testUuid("read-listed-surveys-link"), id: "clinic" },
+			formsFromMenu: {
+				menuUuid: SURVEYS,
+				entryPoints: [
+					{
+						formUuid: NOTES,
+						entryPoint: {
+							uuid: testUuid("read-listed-surveys-form-link"),
+							id: "clinic_notes",
+						},
 					},
-				},
-			],
-		},
-	};
-	doc.moduleOrder.push(LISTING);
-	doc.formOrder[LISTING] = [];
-	return doc;
+				],
+			},
+		};
+		doc.moduleOrder.push(LISTING);
+		doc.formOrder[LISTING] = [];
+	});
 }
 
 describe("a listing menu's deep links to single forms, read from CommCare HQ", () => {

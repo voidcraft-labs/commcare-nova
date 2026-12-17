@@ -17,6 +17,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -290,7 +291,7 @@ function withPlaceRead(
 ): BlueprintDoc {
 	const moduleUuid = testUuid("plan-privileges-place-module");
 	const note = testUuid("plan-privileges-place-note");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Place reads",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -343,16 +344,17 @@ function withPlaceRead(
 			},
 		],
 	});
-	doc.organizationLevels = owner.organizationLevels;
-	doc.organizationLevelOrder = owner.organizationLevelOrder;
-	doc.forms[LOCATION_FORM].caseOperations =
-		owner.forms[LOCATION_FORM].caseOperations;
-	return doc;
+	return editDoc(built, (doc) => {
+		doc.organizationLevels = owner.organizationLevels;
+		doc.organizationLevelOrder = owner.organizationLevelOrder;
+		doc.forms[LOCATION_FORM].caseOperations =
+			owner.forms[LOCATION_FORM].caseOperations;
+	});
 }
 
 /** Held for an import file with no target and for a publish, which has one. */
-function holdsWire(doc: BlueprintDoc): void {
-	rebuildFieldParent(doc);
+function holdsWire(input: BlueprintDoc): void {
+	const doc = editDoc(input, rebuildFieldParent);
 	for (const attachmentTarget of [null, TARGET]) {
 		const hq = expandDoc(doc, { assets: manifestFor(doc), attachmentTarget });
 		const wire = markers(hq);
@@ -483,12 +485,14 @@ describe("requiredPlanPrivileges over the fuzz corpora", () => {
 
 describe("plan features", () => {
 	it("asks for Android app dependencies exactly when the emitted profile requires an app", () => {
-		const doc = buildDoc({ appName: "Visits" });
-		expect(derived(doc, TARGET).has("app_dependencies")).toBe(false);
-		doc.appSettings = {
-			...doc.appSettings,
-			requiredAndroidApps: ["simprints-id", "commcare-toolkit"],
-		};
+		const plain = buildDoc({ appName: "Visits" });
+		expect(derived(plain, TARGET).has("app_dependencies")).toBe(false);
+		const doc = editDoc(plain, (doc) => {
+			doc.appSettings = {
+				...doc.appSettings,
+				requiredAndroidApps: ["simprints-id", "commcare-toolkit"],
+			};
+		});
 		const app = expandDoc(doc);
 		expect(app.profile?.features?.dependencies).toEqual([
 			"com.simprints.id",
@@ -607,7 +611,7 @@ describe("each privilege's reasons", () => {
 			?.reasons;
 
 	it("asks for menu badges and worker records where each is read on the worker's menu", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Visits",
@@ -615,21 +619,23 @@ describe("each privilege's reasons", () => {
 				},
 			],
 		});
-		const moduleUuid = doc.moduleOrder[0];
-		const module = doc.modules[moduleUuid];
-		const form = doc.forms[doc.formOrder[moduleUuid][0]];
-		module.badge = { kind: "text", text: "Today" };
-		form.badge = {
-			kind: "calculation",
-			expression: {
-				kind: "term",
-				term: {
-					kind: "session-user",
-					source: "worker-record",
-					field: "district",
+		const moduleUuid = built.moduleOrder[0];
+		const doc = editDoc(built, (doc) => {
+			const module = doc.modules[moduleUuid];
+			const form = doc.forms[doc.formOrder[moduleUuid][0]];
+			module.badge = { kind: "text", text: "Today" };
+			form.badge = {
+				kind: "calculation",
+				expression: {
+					kind: "term",
+					term: {
+						kind: "session-user",
+						source: "worker-record",
+						field: "district",
+					},
 				},
-			},
-		};
+			};
+		});
 		expect(reasonsOf(doc, "custom_icon_badges")).toEqual([
 			"Visits has a menu badge.",
 			"Follow up has a form badge.",
@@ -708,7 +714,7 @@ describe("each privilege's reasons", () => {
 				label: "Note",
 				caseWrite: { caseType: "commcare-user", property: "note" },
 			});
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Worker",
@@ -725,10 +731,12 @@ describe("each privilege's reasons", () => {
 			],
 		});
 		const property = testUuid("plan-privileges-worker-note");
-		doc.userProperties = {
-			[property]: { uuid: property, slug: "note", label: "Note" },
-		};
-		doc.userPropertyOrder = [property];
+		const doc = editDoc(built, (doc) => {
+			doc.userProperties = {
+				[property]: { uuid: property, slug: "note", label: "Note" },
+			};
+			doc.userPropertyOrder = [property];
+		});
 		expect(reasonsOf(doc, "user_case")).toEqual([
 			"Save my note saves worker information.",
 			"Greet me reads worker information.",
@@ -738,7 +746,7 @@ describe("each privilege's reasons", () => {
 
 	it("names a form whose only read of the worker's record is a label's calculated value", () => {
 		const region = testUuid("plan-privileges-worker-region");
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Team",
@@ -781,10 +789,12 @@ describe("each privilege's reasons", () => {
 				},
 			],
 		});
-		doc.userProperties = {
-			[region]: { uuid: region, slug: "region", label: "Region" },
-		};
-		doc.userPropertyOrder = [region];
+		const doc = editDoc(built, (doc) => {
+			doc.userProperties = {
+				[region]: { uuid: region, slug: "region", label: "Region" },
+			};
+			doc.userPropertyOrder = [region];
+		});
 		expect(
 			formsUsingWorkerRecord(doc).map(({ name, reads, writes }) => ({
 				name,
@@ -835,7 +845,7 @@ describe("each privilege's reasons", () => {
 				{ readFrom: "worker-record" },
 			),
 		};
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{
 					name: "patient",
@@ -853,20 +863,22 @@ describe("each privilege's reasons", () => {
 				],
 			})),
 		});
-		doc.userProperties = {
-			[region]: { uuid: region, slug: "region", label: "Region" },
-		};
-		doc.userPropertyOrder = [region];
-		for (const uuid of doc.moduleOrder) {
-			const module = doc.modules[uuid];
-			const config = module?.caseListConfig;
-			const column = module && columns[module.name];
-			if (config === undefined || column === undefined)
-				throw new Error("Each fixture menu has a list and a column.");
-			config.columns.push(column);
-			config.listColumnOrder.push(column.uuid);
-			config.detailColumnOrder.push(column.uuid);
-		}
+		const doc = editDoc(built, (doc) => {
+			doc.userProperties = {
+				[region]: { uuid: region, slug: "region", label: "Region" },
+			};
+			doc.userPropertyOrder = [region];
+			for (const uuid of doc.moduleOrder) {
+				const module = doc.modules[uuid];
+				const config = module?.caseListConfig;
+				const column = module && columns[module.name];
+				if (config === undefined || column === undefined)
+					throw new Error("Each fixture menu has a list and a column.");
+				config.columns.push(column);
+				config.listColumnOrder.push(column.uuid);
+				config.detailColumnOrder.push(column.uuid);
+			}
+		});
 		expect(menusUsingWorkerRecord(doc).map(({ name }) => name)).toEqual([
 			"Calculated",
 			"Mapped",
@@ -1267,13 +1279,14 @@ describe("each privilege's reasons", () => {
 		holdsWire(doc);
 	});
 	it("does not require the location fixture for a fixed place destination", () => {
-		const doc = locationOwnerFixture("plain");
-		const operation = doc.forms[LOCATION_FORM].caseOperations?.find(
-			(candidate) => candidate.id === "transfer",
-		);
-		if (operation === undefined)
-			throw new Error("Missing location owner operation");
-		operation.owner = term(fixedLocation(testUuid("fixed-clinic")));
+		const doc = editDoc(locationOwnerFixture("plain"), (doc) => {
+			const operation = doc.forms[LOCATION_FORM].caseOperations?.find(
+				(candidate) => candidate.id === "transfer",
+			);
+			if (operation === undefined)
+				throw new Error("Missing location owner operation");
+			operation.owner = term(fixedLocation(testUuid("fixed-clinic")));
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		expect(formsReadingLocationsFixture(doc)).toEqual([]);
 		expect(reasonsOf(doc, "locations")).toBeUndefined();
@@ -1365,21 +1378,22 @@ describe("a Connect app", () => {
 	});
 
 	it("names an assessment a learn form sends alone", () => {
-		const doc = fixture("learn-default");
-		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-		const lesson = doc.fieldOrder[formUuid].find((uuid) => {
-			const field = doc.fields[uuid];
-			return (
-				field?.kind === "connect_activity" &&
-				field.activity.kind === "learning-module"
+		const doc = editDoc(fixture("learn-default"), (doc) => {
+			const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+			const lesson = doc.fieldOrder[formUuid].find((uuid) => {
+				const field = doc.fields[uuid];
+				return (
+					field?.kind === "connect_activity" &&
+					field.activity.kind === "learning-module"
+				);
+			});
+			if (!lesson) throw new Error("Missing learning module.");
+			doc.fieldOrder[formUuid] = doc.fieldOrder[formUuid].filter(
+				(uuid) => uuid !== lesson,
 			);
+			delete doc.fieldParent[lesson];
+			delete doc.fields[lesson];
 		});
-		if (!lesson) throw new Error("Missing learning module.");
-		doc.fieldOrder[formUuid] = doc.fieldOrder[formUuid].filter(
-			(uuid) => uuid !== lesson,
-		);
-		delete doc.fieldParent[lesson];
-		delete doc.fields[lesson];
 		expect(reasonsOf(doc, "data_forwarding")).toEqual([
 			"Activity sends an assessment to CommCare Connect.",
 		]);
@@ -1518,7 +1532,7 @@ describe("CommCare Supply", () => {
 
 	it("asks about CommCare Supply when a question reads its form's own computed supply point", () => {
 		const datum = testUuid("stock-count-opening-place");
-		const doc = supplyDoc({
+		const supplied = supplyDoc({
 			menuItem: false,
 			fields: [
 				f({
@@ -1531,12 +1545,16 @@ describe("CommCare Supply", () => {
 				}),
 			],
 		});
-		const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
-		form.computedDatums = [
-			{ uuid: datum, key: "supply_point_id", value: term(literal("depot")) },
-		];
+		const formUuid = supplied.formOrder[supplied.moduleOrder[0]][0];
+		const doc = editDoc(supplied, (doc) => {
+			doc.forms[formUuid].computedDatums = [
+				{ uuid: datum, key: "supply_point_id", value: term(literal("depot")) },
+			];
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-		expect(commtrackReasons(doc, undefined)).toEqual([formReason(form.name)]);
+		expect(commtrackReasons(doc, undefined)).toEqual([
+			formReason(doc.forms[formUuid].name),
+		]);
 	});
 
 	it("names a form whose source holds the text, after the menu, from a document the gate refuses", () => {
@@ -1583,27 +1601,28 @@ describe("CommCare Supply", () => {
 		/* The Search filter compares a case's date with a table's value read
 		 * as a date, which lowers by that column's type
 		 * (`xpath/wire/instant.ts`); only the Project's definitions carry it. */
-		/* A copy, since the fixture's own validation keeps derivations of
-		 * the document it returns. */
-		const doc = structuredClone(csqlFunctionFixture());
-		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+		const fixture = csqlFunctionFixture();
+		const formUuid = fixture.formOrder[fixture.moduleOrder[0]][0];
 		const note = testUuid("supply-lookup-note");
-		doc.fields[note] = {
-			kind: "label",
-			uuid: note,
-			id: "note",
-			label: proseText(SUPPLY_POINT_SESSION_TEXT),
-		};
-		doc.fieldOrder[formUuid] = [...(doc.fieldOrder[formUuid] ?? []), note];
-		rebuildFieldParent(doc);
+		const doc = editDoc(fixture, (doc) => {
+			doc.fields[note] = {
+				kind: "label",
+				uuid: note,
+				id: "note",
+				label: proseText(SUPPLY_POINT_SESSION_TEXT),
+			};
+			doc.fieldOrder[formUuid] = [...(doc.fieldOrder[formUuid] ?? []), note];
+			rebuildFieldParent(doc);
+		});
 		expect(runValidation(doc, functionLookupContext)).toEqual([]);
 		/* The label is cut, so the admitted document gives no reason. */
 		expect(commtrackReasons(doc, functionLookupNaming)).toEqual([]);
 		/* A name holding the text, which the gate refuses, is read through
-		 * the same emission. A copy again, for the derivations kept above. */
+		 * the same emission. */
 		const name = `Count at ${SUPPLY_POINT_SESSION_TEXT}`;
-		const named = structuredClone(doc);
-		named.forms[formUuid] = { ...named.forms[formUuid], name };
+		const named = editDoc(doc, (doc) => {
+			doc.forms[formUuid] = { ...doc.forms[formUuid], name };
+		});
 		expect(findingCodes(named, functionLookupContext)).toEqual([
 			"FORM_TEXT_READ_AS_INSTANCE",
 		]);

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	entryDatumSupplies,
 	formLinkTargetSupplies,
@@ -56,7 +61,7 @@ function selectionDoc() {
 describe("entry datums at their evaluation points", () => {
 	it("two searches sharing a name across a non-searching selection expose no unambiguous source", () => {
 		const middle = testUuid("datum-middle");
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{ name: "town", properties: [] },
 				{ name: "home", parent_type: "town", properties: [] },
@@ -87,7 +92,9 @@ describe("entry datums at their evaluation points", () => {
 				},
 			],
 		});
-		doc.modules[middle].searchResultsName = "Homes";
+		const doc = editDoc(built, (doc) => {
+			doc.modules[middle].searchResultsName = "Homes";
+		});
 		const entry = { kind: "form", module: CHILD, form: CHILD_FORM } as const;
 		expect(loadedSearchModules(entryDatumSupplies(doc, entry))).toEqual([]);
 		const named = {
@@ -125,8 +132,9 @@ describe("entry datums at their evaluation points", () => {
 	});
 
 	it("keeps a forms-first menu before selection and gives a registration its new identity", () => {
-		const doc = selectionDoc();
-		doc.forms[ROOT_FORM].type = "registration";
+		const doc = editDoc(selectionDoc(), (doc) => {
+			doc.forms[ROOT_FORM].type = "registration";
+		});
 		expect(
 			entryDatumSupplies(doc, {
 				kind: "form-menu",
@@ -141,8 +149,9 @@ describe("entry datums at their evaluation points", () => {
 	});
 
 	it("retains both module identities when a root selection supplies a child entry", () => {
-		const doc = selectionDoc();
-		doc.modules[CHILD].parentModuleUuid = ROOT;
+		const doc = editDoc(selectionDoc(), (doc) => {
+			doc.modules[CHILD].parentModuleUuid = ROOT;
+		});
 		const point = { kind: "form" as const, module: CHILD, form: CHILD_FORM };
 		expect(rootSelectionAlignment(doc, point)).toMatchObject({
 			matches: [{ sourceModuleUuid: ROOT, targetModuleUuid: CHILD }],
@@ -160,16 +169,17 @@ describe("entry datums at their evaluation points", () => {
 	});
 
 	it("refuses a wider parent multi-selection before treating it as a child supply", () => {
-		const doc = selectionDoc();
-		doc.modules[CHILD].parentModuleUuid = ROOT;
-		doc.modules[ROOT].caseListConfig = {
-			...caseListConfig([]),
-			selection: { kind: "multiple", maximum: 5 },
-		};
-		doc.modules[CHILD].caseListConfig = {
-			...caseListConfig([]),
-			selection: { kind: "multiple", maximum: 2 },
-		};
+		const doc = editDoc(selectionDoc(), (doc) => {
+			doc.modules[CHILD].parentModuleUuid = ROOT;
+			doc.modules[ROOT].caseListConfig = {
+				...caseListConfig([]),
+				selection: { kind: "multiple", maximum: 5 },
+			};
+			doc.modules[CHILD].caseListConfig = {
+				...caseListConfig([]),
+				selection: { kind: "multiple", maximum: 2 },
+			};
+		});
 		const point = { kind: "form" as const, module: CHILD, form: CHILD_FORM };
 		expect(rootSelectionAlignment(doc, point)).toMatchObject({
 			matches: [],
@@ -190,21 +200,22 @@ describe("entry datums at their evaluation points", () => {
 	});
 
 	it("skips a case list registration form when aligning a parent menu, and counts it once the slot is cleared", () => {
-		const doc = selectionDoc();
 		const noMatches = testUuid("datum-no-matches");
-		doc.forms[noMatches] = {
-			...doc.forms[ROOT_FORM],
-			uuid: noMatches,
-			id: "register_patient",
-			type: "registration",
-		};
-		doc.modules[ROOT].caseListRegistrationForm = {
-			kind: "after-empty-search",
-			formUuid: noMatches,
-		};
-		doc.formOrder[ROOT] = [noMatches, ROOT_FORM];
-		doc.fieldOrder[noMatches] = [];
-		doc.modules[CHILD].parentModuleUuid = ROOT;
+		const doc = editDoc(selectionDoc(), (doc) => {
+			doc.forms[noMatches] = {
+				...doc.forms[ROOT_FORM],
+				uuid: noMatches,
+				id: "register_patient",
+				type: "registration",
+			};
+			doc.modules[ROOT].caseListRegistrationForm = {
+				kind: "after-empty-search",
+				formUuid: noMatches,
+			};
+			doc.formOrder[ROOT] = [noMatches, ROOT_FORM];
+			doc.fieldOrder[noMatches] = [];
+			doc.modules[CHILD].parentModuleUuid = ROOT;
+		});
 		expect(
 			rootSelectionAlignment(doc, {
 				kind: "form",
@@ -354,8 +365,9 @@ describe("entry datums at their evaluation points", () => {
 		expect(at(reads.find, reads.note)).toEqual({ module: reads.find });
 		expect(at(reads.find, reads.register)).toBeUndefined();
 		expect(at(reads.households, reads.visit)).toBeUndefined();
-		const ordinary = structuredClone(doc);
-		ordinary.modules[reads.find].caseSearchConfig = {};
+		const ordinary = editDoc(doc, (doc) => {
+			doc.modules[reads.find].caseSearchConfig = {};
+		});
 		expect(
 			entryDatumSupplies(ordinary, {
 				kind: "form",
@@ -401,8 +413,9 @@ describe("the case list step of each module (case-list and search points)", () =
 	});
 
 	it("follows a change of parent selection", () => {
-		const doc = chosenCaseDoc();
-		doc.modules[chosen.members].parentCaseModuleUuid = undefined;
+		const doc = editDoc(chosenCaseDoc(), (doc) => {
+			doc.modules[chosen.members].parentCaseModuleUuid = undefined;
+		});
 		expect(atList(doc, chosen.members).caseList).toEqual({ refs: [] });
 		// Households no longer runs as anyone's parent choice.
 		expect(atList(doc, chosen.households).caseList).toEqual({
@@ -411,11 +424,12 @@ describe("the case list step of each module (case-list and search points)", () =
 	});
 
 	it("marks a several-case menu's choice as no one case", () => {
-		const doc = chosenCaseDoc();
-		doc.modules[chosen.villages].caseListConfig = {
-			...caseListConfig([]),
-			selection: { kind: "multiple", maximum: 3 },
-		};
+		const doc = editDoc(chosenCaseDoc(), (doc) => {
+			doc.modules[chosen.villages].caseListConfig = {
+				...caseListConfig([]),
+				selection: { kind: "multiple", maximum: 3 },
+			};
+		});
 		expect(atList(doc, chosen.members).caseList.refs).toContainEqual({
 			ref: village,
 			scalar: false,
@@ -423,11 +437,12 @@ describe("the case list step of each module (case-list and search points)", () =
 	});
 
 	it("holds a case list nested under its root's menu at the root's choice", () => {
-		const doc = chosenCaseDoc();
 		// Members nests under Households' menu and picks its household from
 		// Households' list: the root's selection is aligned with Members'
 		// parent choice, so the household is chosen before Members' own.
-		doc.modules[chosen.members].parentModuleUuid = chosen.households;
+		const doc = editDoc(chosenCaseDoc(), (doc) => {
+			doc.modules[chosen.members].parentModuleUuid = chosen.households;
+		});
 		const { caseList } = atList(doc, chosen.members);
 		expect(caseList.refs).toContainEqual({ ref: household, scalar: true });
 		expect(caseList.differs).toBeUndefined();
@@ -448,8 +463,9 @@ describe("the case list step of each module (case-list and search points)", () =
 				scalar: true,
 			},
 		]);
-		const formsFirst = chosenCaseDoc();
-		formsFirst.forms[chosen.memberForm].type = "registration";
+		const formsFirst = editDoc(chosenCaseDoc(), (doc) => {
+			doc.forms[chosen.memberForm].type = "registration";
+		});
 		expect(entryDatumSupplies(formsFirst, menu).refs).toEqual([]);
 	});
 });

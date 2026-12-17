@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { adoptionExportBoundary } from "@/lib/deployment/reading/adoptionBoundary";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -61,11 +61,12 @@ function twoMenus() {
 			],
 		})),
 	});
-	for (const uuid of doc.moduleOrder) {
-		const module = doc.modules[uuid];
-		if (module !== undefined) module.icon = ICON;
-	}
-	return doc;
+	return editDoc(doc, (doc) => {
+		for (const uuid of doc.moduleOrder) {
+			const module = doc.modules[uuid];
+			if (module !== undefined) module.icon = ICON;
+		}
+	});
 }
 
 /** The path the export writes for an asset. */
@@ -132,10 +133,11 @@ function modules(body: Record<string, unknown>): Record<string, unknown>[] {
 
 describe("one file under two paths", () => {
 	it("keeps a Nova built-in menu icon while bringing in a later HQ menu label", async () => {
-		const original = twoMenus();
-		const first = original.modules[original.moduleOrder[0]];
 		const builtIn = builtinIconRef("household");
-		first.icon = builtIn;
+		const original = editDoc(twoMenus(), (doc) => {
+			doc.modules[doc.moduleOrder[0]].icon = builtIn;
+		});
+		const first = original.modules[original.moduleOrder[0]];
 		const assets = new Map(mediaManifest());
 		const icon = assets.get(ICON);
 		if (!icon) throw new Error("The fixture has no module image.");
@@ -176,11 +178,13 @@ describe("one file under two paths", () => {
 	it.each(["ordinary", "translated"] as const)(
 		"brings in a form's published built-in icon when HQ reuses it as an %s menu image",
 		async (placement) => {
-			const original = twoMenus();
-			const [first] = original.moduleOrder;
-			const formUuid = original.formOrder[first][0];
+			const menus = twoMenus();
+			const [first] = menus.moduleOrder;
+			const formUuid = menus.formOrder[first][0];
 			const builtIn = builtinIconRef("register");
-			original.forms[formUuid].icon = builtIn;
+			const original = editDoc(menus, (doc) => {
+				doc.forms[formUuid].icon = builtIn;
+			});
 			const assets = new Map(mediaManifest());
 			const icon = assets.get(ICON);
 			if (!icon) throw new Error("The fixture has no module image.");
@@ -316,10 +320,11 @@ describe("one file under two paths", () => {
 	});
 
 	it("keeps a published navigation image when a form reuses it as a question image", async () => {
-		const original = twoMenus();
-		const [first] = original.moduleOrder;
 		const builtIn = builtinIconRef("register");
-		original.forms[original.formOrder[first][0]].icon = builtIn;
+		const original = editDoc(twoMenus(), (doc) => {
+			const [first] = doc.moduleOrder;
+			doc.forms[doc.formOrder[first][0]].icon = builtIn;
+		});
 		const assets = new Map(mediaManifest());
 		const picture = assets.get(ICON);
 		if (!picture) throw new Error("The fixture has no image.");

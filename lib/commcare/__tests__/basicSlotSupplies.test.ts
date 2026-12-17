@@ -12,7 +12,12 @@ import { type Element, isTag } from "domhandler";
 import { parseDocument } from "htmlparser2";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { planFormCaseWire } from "@/lib/commcare/casePlacementPlan";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -62,12 +67,14 @@ function supplied(doc: BlueprintDoc, formUuid: Uuid, moduleUuid: Uuid) {
 	}).refs.map(({ ref }) => datumRefKey(ref));
 }
 
-/** The fixture's hidden question calculated by `expression`. */
-function calculated(doc: BlueprintDoc, expression: Expression): void {
+/** `doc` with the fixture's hidden question calculated by `expression`. */
+function calculated(doc: BlueprintDoc, expression: Expression): BlueprintDoc {
 	const flag = doc.fields[U("flag")];
 	if (flag?.kind !== "hidden")
 		throw new Error("The fixture has a hidden flag.");
-	doc.fields[U("flag")] = { ...flag, calculate: expression };
+	return editDoc(doc, (doc) => {
+		doc.fields[U("flag")] = { ...flag, calculate: expression };
+	});
 }
 
 function sessionRead(datum: DatumRef): Expression {
@@ -108,8 +115,7 @@ describe("a registration whose own arm takes Save to Case", () => {
 	});
 
 	it("refuses a read of the new case's id instead of printing an undeclared datum", () => {
-		const { doc } = fixture();
-		calculated(doc, {
+		const doc = calculated(fixture().doc, {
 			kind: "term",
 			term: { kind: "form-case", caseType: "patient", property: "case_id" },
 		});
@@ -121,8 +127,7 @@ describe("a registration whose own arm takes Save to Case", () => {
 	});
 
 	it("refuses a session read of the new case", () => {
-		const { doc } = fixture();
-		calculated(doc, sessionRead({ kind: "new-case" }));
+		const doc = calculated(fixture().doc, sessionRead({ kind: "new-case" }));
 		expect(sessionFindings(doc)).toHaveLength(1);
 	});
 
@@ -185,7 +190,7 @@ describe("a registration named by a computed value", () => {
 	 *  `concat(first, ' ', last)`, which keeps the own arm off Case
 	 *  Management, so a Save to Case block creates the case. */
 	function computedNameDoc(): BlueprintDoc {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Computed name",
 			caseTypes: [
 				{
@@ -215,23 +220,24 @@ describe("a registration named by a computed value", () => {
 			],
 		});
 		const formUuid = testUuid("computed-name-form");
-		const form = doc.forms[formUuid];
-		doc.forms[formUuid] = {
-			...form,
-			caseOperations: (form.caseOperations ?? []).map((operation) =>
-				operation.action === "own"
-					? ({
-							...operation,
-							name: concat(
-								term(formField(FIRST)),
-								term(literal(" ")),
-								term(formField(LAST)),
-							),
-						} as CaseOperation)
-					: operation,
-			),
-		};
-		return doc;
+		const form = built.forms[formUuid];
+		return editDoc(built, (doc) => {
+			doc.forms[formUuid] = {
+				...form,
+				caseOperations: (form.caseOperations ?? []).map((operation) =>
+					operation.action === "own"
+						? ({
+								...operation,
+								name: concat(
+									term(formField(FIRST)),
+									term(literal(" ")),
+									term(formField(LAST)),
+								),
+							} as CaseOperation)
+						: operation,
+				),
+			};
+		});
 	}
 
 	it("creates its case in its own block, with no update HQ's build refuses and no undeclared datum", () => {
@@ -340,8 +346,7 @@ describe("a root child the entry gives no session value", () => {
 			datumRefKey({ kind: "new-child-case", caseType: "kid" }),
 		);
 		expectEntryDatumAgreement(doc);
-		calculated(doc, kidRead);
-		expect(sessionFindings(doc)).toHaveLength(1);
+		expect(sessionFindings(calculated(doc, kidRead))).toHaveLength(1);
 	});
 
 	it("still gives an eligible root child its session value", () => {
@@ -352,7 +357,6 @@ describe("a root child the entry gives no session value", () => {
 			datumRefKey({ kind: "new-child-case", caseType: "kid" }),
 		);
 		expectEntryDatumAgreement(doc);
-		calculated(doc, kidRead);
-		expect(sessionFindings(doc)).toEqual([]);
+		expect(sessionFindings(calculated(doc, kidRead))).toEqual([]);
 	});
 });

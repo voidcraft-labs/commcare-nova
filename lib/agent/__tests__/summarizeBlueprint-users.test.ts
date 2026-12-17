@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { withUserSequences } from "@/lib/__tests__/docHelpers";
+import { editDoc, withUserSequences } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import { summarizeBlueprint } from "../summarizeBlueprint";
 import { expectAdmittedDoc, surveyFixture } from "./admittedFixture";
@@ -9,40 +9,41 @@ describe("summarizeBlueprint users projection", () => {
 	it("keeps complete organization level settings visible for replacement edits", () => {
 		const rootUuid = testUuid("summary-root-level");
 		const leafUuid = testUuid("summary-leaf-level");
-		const doc = surveyFixture();
-		doc.organizationLevels = {
-			[rootUuid]: {
-				uuid: rootUuid,
-				code: "region",
-				name: "Region",
-				caseFlow: {
-					workers: "assigned",
-					ownsCases: true,
-					descendantCases: { kind: "down-to", levelUuid: leafUuid },
+		const doc = editDoc(surveyFixture(), (doc) => {
+			doc.organizationLevels = {
+				[rootUuid]: {
+					uuid: rootUuid,
+					code: "region",
+					name: "Region",
+					caseFlow: {
+						workers: "assigned",
+						ownsCases: true,
+						descendantCases: { kind: "down-to", levelUuid: leafUuid },
+					},
+					addressBook: {
+						reach: "own-branch",
+						downToLevelUuid: leafUuid,
+						alsoIncludeTopDownToLevelUuid: rootUuid,
+					},
 				},
-				addressBook: {
-					reach: "own-branch",
-					downToLevelUuid: leafUuid,
-					alsoIncludeTopDownToLevelUuid: rootUuid,
+				[leafUuid]: {
+					uuid: leafUuid,
+					code: "facility",
+					name: "Facility",
+					parentLevelUuid: rootUuid,
+					caseFlow: { workers: "none", ownsCases: true },
+					addressBook: { reach: "whole-organization" },
 				},
-			},
-			[leafUuid]: {
-				uuid: leafUuid,
-				code: "facility",
-				name: "Facility",
-				parentLevelUuid: rootUuid,
-				caseFlow: { workers: "none", ownsCases: true },
-				addressBook: { reach: "whole-organization" },
-			},
-		};
-		doc.organizationLevelOrder = [rootUuid, leafUuid];
+			};
+			doc.organizationLevelOrder = [rootUuid, leafUuid];
+		});
 
 		const summary = summarizeBlueprint(expectAdmittedDoc(doc));
 		expect(summary).toContain(
-			`case_flow=${JSON.stringify(doc.organizationLevels[rootUuid]?.caseFlow)}`,
+			`case_flow=${JSON.stringify(doc.organizationLevels?.[rootUuid]?.caseFlow)}`,
 		);
 		expect(summary).toContain(
-			`address_book=${JSON.stringify(doc.organizationLevels[rootUuid]?.addressBook)}`,
+			`address_book=${JSON.stringify(doc.organizationLevels?.[rootUuid]?.addressBook)}`,
 		);
 	});
 

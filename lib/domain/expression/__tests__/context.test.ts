@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { proseText } from "@/lib/domain/prose";
 import {
 	ancestorPath,
@@ -29,34 +30,36 @@ import type { Expression } from "../types";
 import { formFixture, ids, requireContext } from "./formFixture";
 
 function relatedWriteContext() {
-	const doc = formFixture();
-	const patient = doc.caseTypes?.[0];
+	const fixture = formFixture();
+	const patient = fixture.caseTypes?.[0];
 	if (!patient) throw new Error("The patient type is missing.");
-	doc.caseTypes = [
-		{ ...patient, parent_type: "household" },
-		{
-			name: "household",
-			properties: [
-				{ name: "size", label: proseText("Size"), data_type: "int" },
-			],
-		},
-	];
 	const operationUuid = testUuid("update-appointment");
-	doc.forms[ids.form].caseOperations = [
-		{
-			uuid: operationUuid,
-			id: "save_appointment",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			writes: [
-				{
-					property: "appointment",
-					value: term({ kind: "field", uuid: ids.time }),
-				},
-			],
-		},
-	];
+	const doc = editDoc(fixture, (doc) => {
+		doc.caseTypes = [
+			{ ...patient, parent_type: "household" },
+			{
+				name: "household",
+				properties: [
+					{ name: "size", label: proseText("Size"), data_type: "int" },
+				],
+			},
+		];
+		doc.forms[ids.form].caseOperations = [
+			{
+				uuid: operationUuid,
+				id: "save_appointment",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "appointment",
+						value: term({ kind: "field", uuid: ids.time }),
+					},
+				],
+			},
+		];
+	});
 	return requireContext(doc, {
 		entity: "form",
 		uuid: ids.form,
@@ -127,7 +130,7 @@ describe("an actual expression slot", () => {
 		expect(checkExpression(expr, ctx).errors).toEqual([]);
 	});
 	it("keeps the surrounding repeat or case filter in count(self)", () => {
-		const doc = formFixture();
+		const fixture = formFixture();
 		const operationUuid = testUuid("repeated-appointment");
 		const answer = term({
 			kind: "field",
@@ -138,23 +141,25 @@ describe("an actual expression slot", () => {
 			count(selfPath(), eq(answer, literal("yes"))),
 			literal(0),
 		);
-		doc.forms[ids.form].caseOperations = [
-			{
-				uuid: operationUuid,
-				id: "save_appointment",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				forEach: { repeat: ids.repeat },
-				writes: [
-					{
-						property: "appointment",
-						value: term({ kind: "field", uuid: ids.time }),
-						condition,
-					},
-				],
-			},
-		];
+		const doc = editDoc(fixture, (doc) => {
+			doc.forms[ids.form].caseOperations = [
+				{
+					uuid: operationUuid,
+					id: "save_appointment",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					forEach: { repeat: ids.repeat },
+					writes: [
+						{
+							property: "appointment",
+							value: term({ kind: "field", uuid: ids.time }),
+							condition,
+						},
+					],
+				},
+			];
+		});
 		const ctx = requireContext(doc, {
 			entity: "form",
 			uuid: ids.form,
@@ -388,11 +393,12 @@ describe("an actual expression slot", () => {
 		);
 	});
 	it("keeps a multi-selection out of the scalar session-datum leaf", () => {
-		const doc = formFixture();
-		const config = doc.modules[ids.module].caseListConfig;
-		if (config === undefined)
-			throw new Error("The case list fixture is missing.");
-		config.selection = { kind: "multiple", maximum: 5 };
+		const doc = editDoc(formFixture(), (doc) => {
+			const config = doc.modules[ids.module].caseListConfig;
+			if (config === undefined)
+				throw new Error("The case list fixture is missing.");
+			config.selection = { kind: "multiple", maximum: 5 };
+		});
 		const ctx = requireContext(doc, {
 			entity: "field",
 			uuid: ids.hidden,

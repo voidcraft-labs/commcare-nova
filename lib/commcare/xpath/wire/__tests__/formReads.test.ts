@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, parseFixtureExpression } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	parseFixtureExpression,
+} from "@/lib/__tests__/docHelpers";
 import { slotContext } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import type {
@@ -731,7 +735,7 @@ describe("a query repeat's identities on each surface", () => {
 	 * like its generated id node), and a root repeat that holds the count
 	 * placement though the rule would give it model iteration (`held`). */
 	function placementFixture() {
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Visits",
@@ -802,10 +806,12 @@ describe("a query repeat's identities on each surface", () => {
 		});
 		// A held placement is set directly, as a document that a publish has
 		// carried holds it; no edit writes it.
-		doc.fields[HELD] = { ...doc.fields[HELD], placement: "count" } as never;
-		const form = formStructure(doc, PLACED_FORM);
+		const held = editDoc(built, (doc) => {
+			doc.fields[HELD] = { ...doc.fields[HELD], placement: "count" } as never;
+		});
+		const form = formStructure(held, PLACED_FORM);
 		if (form === undefined) throw new Error("The form fixture is incomplete.");
-		return { doc, form };
+		return { doc: held, form };
 	}
 
 	const identities = (repeat: string) =>

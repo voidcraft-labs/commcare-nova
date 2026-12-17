@@ -7,7 +7,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	ROUTE,
 	twoMenus,
@@ -24,7 +29,7 @@ const NOTES = testUuid("listed-surveys-notes");
 
 /** Surveys, and Clinic listing its one form, with or without its own link. */
 function surveysListed(withLink: boolean, caseType?: string) {
-	const doc = buildDoc({
+	const built = buildDoc({
 		...(caseType !== undefined && {
 			caseTypes: [
 				{
@@ -54,31 +59,35 @@ function surveysListed(withLink: boolean, caseType?: string) {
 			},
 		],
 	});
-	doc.modules[LISTING] = {
-		uuid: LISTING,
-		id: "clinic",
-		name: "Clinic",
-		entryPoint: { uuid: testUuid("listed-surveys-link"), id: "clinic" },
-		...(caseType !== undefined && {
-			caseListConfig: caseListConfig([{ field: "case_name", header: "Site" }]),
-		}),
-		formsFromMenu: {
-			menuUuid: SURVEYS,
-			...(withLink && {
-				entryPoints: [
-					{
-						formUuid: NOTES,
-						entryPoint: {
-							uuid: testUuid("listed-surveys-form-link"),
-							id: "clinic_notes",
-						},
-					},
-				],
+	const doc = editDoc(built, (doc) => {
+		doc.modules[LISTING] = {
+			uuid: LISTING,
+			id: "clinic",
+			name: "Clinic",
+			entryPoint: { uuid: testUuid("listed-surveys-link"), id: "clinic" },
+			...(caseType !== undefined && {
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Site" },
+				]),
 			}),
-		},
-	};
-	doc.moduleOrder.push(LISTING);
-	doc.formOrder[LISTING] = [];
+			formsFromMenu: {
+				menuUuid: SURVEYS,
+				...(withLink && {
+					entryPoints: [
+						{
+							formUuid: NOTES,
+							entryPoint: {
+								uuid: testUuid("listed-surveys-form-link"),
+								id: "clinic_notes",
+							},
+						},
+					],
+				}),
+			},
+		};
+		doc.moduleOrder.push(LISTING);
+		doc.formOrder[LISTING] = [];
+	});
 	return doc;
 }
 

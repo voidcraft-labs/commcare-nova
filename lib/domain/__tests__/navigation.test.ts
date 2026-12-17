@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FormSpec } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, type FormSpec } from "@/lib/__tests__/docHelpers";
 import { moduleDestination } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 
@@ -24,7 +24,7 @@ const followup = (label: string): FormSpec => ({
 /** "Wards", case first, with a submenu "Beds" that keeps its screen; and
  *  "Clinics", only its case list, with a submenu "Rooms". */
 function wardsAndClinics() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "ward",
@@ -63,8 +63,10 @@ function wardsAndClinics() {
 			},
 		],
 	});
-	doc.modules[testUuid("beds")].parentModuleUuid = testUuid("wards");
-	doc.modules[testUuid("rooms")].parentModuleUuid = testUuid("clinics");
+	const doc = editDoc(built, (doc) => {
+		doc.modules[testUuid("beds")].parentModuleUuid = testUuid("wards");
+		doc.modules[testUuid("rooms")].parentModuleUuid = testUuid("clinics");
+	});
 	return doc;
 }
 

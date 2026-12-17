@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	asUuid,
 	type CaseOperation,
@@ -86,7 +86,7 @@ const optionsSource: LookupOptionsSource = {
 };
 
 function lookupDoc() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "person",
@@ -147,12 +147,14 @@ function lookupDoc() {
 		condition: lookupPredicate,
 	};
 	// The follow-up's own case stays its first change.
-	doc.forms[FORM].caseOperations = [
-		...(doc.forms[FORM].caseOperations ?? []).filter(
-			(candidate) => candidate.action === "own",
-		),
-		operation,
-	];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[FORM].caseOperations = [
+			...(built.forms[FORM].caseOperations ?? []).filter(
+				(candidate) => candidate.action === "own",
+			),
+			operation,
+		];
+	});
 	return expectAdmittedDoc(doc, { kind: "available", ...LOOKUP_CATALOG });
 }
 

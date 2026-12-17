@@ -9,6 +9,7 @@
  * at either end, or a form both runtimes run that the gate refuses.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	childCreate,
 	OP,
@@ -90,15 +91,18 @@ describe("CASE_OWN_OPERATION", () => {
 	});
 
 	it("refuses an own case in a menu without a case type", () => {
-		const { doc, moduleUuid } = placementFixture("registration", {
+		const fixture = placementFixture("registration", {
 			operations: () => [own({ name: read("name") })],
 		});
+		const { moduleUuid } = fixture;
 		const {
 			caseType: _caseType,
 			caseListConfig: _list,
 			...bare
-		} = doc.modules[moduleUuid];
-		doc.modules[moduleUuid] = bare;
+		} = fixture.doc.modules[moduleUuid];
+		const doc = editDoc(fixture.doc, (doc) => {
+			doc.modules[moduleUuid] = bare;
+		});
 		const [finding] = findings(doc, "CASE_OWN_OPERATION");
 		expect(finding?.details?.reason).toBe("form-type");
 		expect(finding?.message).toBe(
@@ -318,12 +322,17 @@ describe("the own case's independence", () => {
 				}),
 				update("shut", { action: "close" }),
 			]) {
-				const { doc, formUuid } = placementFixture(type, {
+				const fixture = placementFixture(type, {
 					severalCases,
 					operations: () => [own({ writes: [ownWrite] }), second],
 				});
+				const { formUuid } = fixture;
 				// Only Web Apps lets a worker choose several cases.
-				if (severalCases) doc.appSettings.runsOnlyOn = "web-apps";
+				const doc = severalCases
+					? editDoc(fixture.doc, (doc) => {
+							doc.appSettings.runsOnlyOn = "web-apps";
+						})
+					: fixture.doc;
 				expect(
 					runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(
 						(finding) => finding.code,

@@ -21,7 +21,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	OP,
 	OWN,
@@ -495,7 +500,7 @@ describe("the device's order and HQ's order of one form's case blocks", () => {
 	// updates, so the device and HQ both keep the Basic block's value.
 	it("names the Basic change's write through its link beside a positioned update of the case the link reaches", () => {
 		const POSITION = testUuid("order-parent-position");
-		const { doc, formUuid } = placementFixture("followup", {
+		const fixture = placementFixture("followup", {
 			operations: () => [
 				own({
 					writes: [
@@ -516,27 +521,30 @@ describe("the device's order and HQ's order of one form's case blocks", () => {
 				} as CaseOperation,
 			],
 		});
-		doc.caseTypes = (doc.caseTypes ?? []).map((caseType) =>
-			caseType.name === "patient"
-				? { ...caseType, parent_type: "household" }
-				: caseType.name === "household"
-					? {
-							...caseType,
-							properties: [
-								...caseType.properties,
-								{ name: "outcome", label: proseText("Outcome") },
-							],
-						}
-					: caseType,
-		);
-		doc.fields[POSITION] = {
-			kind: "case_change",
-			id: "save_household",
-			uuid: POSITION,
-			operationUuid: OP("household"),
-		};
-		doc.fieldParent[POSITION] = formUuid;
-		doc.fieldOrder[formUuid] = [POSITION, ...doc.fieldOrder[formUuid]];
+		const { formUuid } = fixture;
+		const doc = editDoc(fixture.doc, (doc) => {
+			doc.caseTypes = (doc.caseTypes ?? []).map((caseType) =>
+				caseType.name === "patient"
+					? { ...caseType, parent_type: "household" }
+					: caseType.name === "household"
+						? {
+								...caseType,
+								properties: [
+									...caseType.properties,
+									{ name: "outcome", label: proseText("Outcome") },
+								],
+							}
+						: caseType,
+			);
+			doc.fields[POSITION] = {
+				kind: "case_change",
+				id: "save_household",
+				uuid: POSITION,
+				operationUuid: OP("household"),
+			};
+			doc.fieldParent[POSITION] = formUuid;
+			doc.fieldOrder[formUuid] = [POSITION, ...doc.fieldOrder[formUuid]];
+		});
 		const operations = doc.forms[formUuid].caseOperations ?? [];
 		expect(
 			caseEffectOrderDifferences(doc, formUuid, operations, [OWN]),

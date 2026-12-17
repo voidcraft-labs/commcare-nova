@@ -20,12 +20,12 @@ import type { Expression } from "@/lib/domain/expression/types";
 import {
 	DISCHARGE,
 	FOLLOWUP,
-	holdPlanned,
 	holdVisits,
 	isOwn,
 	moveFixture,
 	operationOf,
 	read,
+	withPlannedHolds,
 } from "./placementMoveFixture";
 
 export { FOLLOWUP, read };
@@ -33,8 +33,8 @@ export { FOLLOWUP, read };
 /** The patient app as a publish left it: every follow-up and close
  *  placement held, and the query repeat held to model iteration. */
 export function publishedDoc(): BlueprintDoc {
-	const doc = holdVisits(moveFixture(), "model-iteration");
-	for (const form of [FOLLOWUP, DISCHARGE]) holdPlanned(doc, form);
+	let doc = holdVisits(moveFixture(), "model-iteration");
+	for (const form of [FOLLOWUP, DISCHARGE]) doc = withPlannedHolds(doc, form);
 	return doc;
 }
 

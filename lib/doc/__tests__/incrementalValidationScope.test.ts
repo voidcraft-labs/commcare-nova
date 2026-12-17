@@ -5,6 +5,7 @@ import {
 	addFixtureField,
 	buildDoc as buildFixtureDoc,
 	caseListConfig,
+	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { menuScreenDocArbitrary } from "@/lib/commcare/__tests__/menuScreenDocArbitrary";
@@ -55,12 +56,12 @@ import {
 import {
 	DISCHARGE,
 	FOLLOWUP,
-	holdPlanned,
 	holdVisits,
 	U as MOVE_U,
 	moveFixture,
 	PATIENTS,
 	PATIENTS_BY_ENTERED_ID,
+	withPlannedHolds,
 } from "./placementMoveFixture";
 
 /** `buildDoc`, with the own case every case form holds first. */
@@ -167,53 +168,54 @@ describe("incrementalValidationScope", () => {
 	it("rechecks a child's form when a required case choice can stop supplying its parent link", () => {
 		// Registration links each child through parent. A patient visit
 		// can replace that ID and also link the child to a guardian.
-		const doc = moveFixture();
 		const choice = MOVE_U("parent_id");
 		const group = MOVE_U("extra");
-		addFixtureField(doc, group, {
-			kind: "single_select",
-			uuid: choice,
-			id: "parent_id",
-			label: proseText("Parent"),
-			required: { kind: "match-all" },
-			optionsSource: {
-				kind: "cases",
+		const doc = editDoc(moveFixture(), (doc) => {
+			addFixtureField(doc, group, {
+				kind: "single_select",
+				uuid: choice,
+				id: "parent_id",
+				label: proseText("Parent"),
+				required: { kind: "match-all" },
+				optionsSource: {
+					kind: "cases",
+					caseType: "patient",
+					labelProperty: "case_name",
+				},
+			});
+			doc.forms[FOLLOWUP].caseOperations?.push({
+				action: "update",
+				uuid: testUuid("scope-update-child"),
+				id: "update_child",
+				caseType: "kid",
+				target: { kind: "expression", expr: answer(MOVE_U("remark")) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "update_child"],
+				},
+				links: [
+					{
+						identifier: "parent",
+						targetType: "patient",
+						relationship: "child",
+						target: { kind: "expression", expr: answer(choice) },
+						keepTargetId: true,
+					},
+					{
+						identifier: "guardian",
+						targetType: "patient",
+						relationship: "child",
+						target: { kind: "session" },
+					},
+				],
+			});
+			const note = doc.fields[MOVE_U("kid_note")];
+			if (note.kind !== "text") throw new Error("Missing the child's note.");
+			note.relevant = isBlank({
+				kind: "form-case",
 				caseType: "patient",
-				labelProperty: "case_name",
-			},
-		});
-		doc.forms[FOLLOWUP].caseOperations?.push({
-			action: "update",
-			uuid: testUuid("scope-update-child"),
-			id: "update_child",
-			caseType: "kid",
-			target: { kind: "expression", expr: answer(MOVE_U("remark")) },
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "update_child"],
-			},
-			links: [
-				{
-					identifier: "parent",
-					targetType: "patient",
-					relationship: "child",
-					target: { kind: "expression", expr: answer(choice) },
-					keepTargetId: true,
-				},
-				{
-					identifier: "guardian",
-					targetType: "patient",
-					relationship: "child",
-					target: { kind: "session" },
-				},
-			],
-		});
-		const note = doc.fields[MOVE_U("kid_note")];
-		if (note.kind !== "text") throw new Error("Missing the child's note.");
-		note.relevant = isBlank({
-			kind: "form-case",
-			caseType: "patient",
-			property: "remark",
+				property: "remark",
+			});
 		});
 
 		for (const edit of [
@@ -234,7 +236,9 @@ describe("incrementalValidationScope", () => {
 			expect(verdict.ok ? [] : verdict.findings).toContainEqual(
 				expect.objectContaining({
 					code: "FORM_CASE_READ_ACROSS_SEVERAL_LINKS",
-					location: expect.objectContaining({ fieldUuid: note.uuid }),
+					location: expect.objectContaining({
+						fieldUuid: MOVE_U("kid_note"),
+					}),
 				}),
 			);
 		}
@@ -389,7 +393,7 @@ describe("incrementalValidationScope", () => {
 	});
 
 	it("takes the absolute gate when a write changes an operation's inferred writer types", () => {
-		const doc = buildDoc({
+		let doc = buildDoc({
 			appName: "Writer and operation dependency",
 			caseTypes: [
 				{
@@ -471,13 +475,15 @@ describe("incrementalValidationScope", () => {
 				},
 			],
 		};
-		doc.forms[operationFormUuid] = {
-			...doc.forms[operationFormUuid],
-			caseOperations: [
-				...(doc.forms[operationFormUuid].caseOperations ?? []),
-				operation,
-			],
-		};
+		doc = editDoc(doc, (doc) => {
+			doc.forms[operationFormUuid] = {
+				...doc.forms[operationFormUuid],
+				caseOperations: [
+					...(doc.forms[operationFormUuid].caseOperations ?? []),
+					operation,
+				],
+			};
+		});
 		const mutations: Mutation[] = [
 			addOwnWrite(doc, authorFormUuid, {
 				property: "mixed",
@@ -523,82 +529,86 @@ describe("incrementalValidationScope", () => {
 	});
 
 	it("uses the bounded dependency closure for selection edits and unions it across the batch", () => {
-		const doc = buildDoc({
-			caseTypes: [{ name: "patient", properties: [] }],
-			modules: [
-				{
-					uuid: PARENT_MODULE,
-					name: "Choose patients",
-					caseType: "patient",
-					caseListMenuItem: {},
-					caseListConfig: {
-						...caseListConfig([{ field: "case_name", header: "Name" }]),
-						selection: MULTIPLE_FIVE,
-					},
-					forms: [],
-				},
-				{
-					uuid: CHILD_MODULE,
-					name: "Review patients",
-					caseType: "patient",
-					caseListConfig: {
-						...caseListConfig([{ field: "case_name", header: "Name" }]),
-						selection: MULTIPLE_FIVE,
-					},
-					forms: [
-						{
-							uuid: CHILD_FORM,
-							name: "Review",
-							type: "followup",
-							fields: [f({ kind: "text", id: "note" })],
+		const doc = editDoc(
+			buildDoc({
+				caseTypes: [{ name: "patient", properties: [] }],
+				modules: [
+					{
+						uuid: PARENT_MODULE,
+						name: "Choose patients",
+						caseType: "patient",
+						caseListMenuItem: {},
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: MULTIPLE_FIVE,
 						},
-					],
-				},
-				{
-					uuid: LINK_MODULE,
-					name: "Linked workflow",
-					caseType: "patient",
-					caseListConfig: {
-						...caseListConfig([{ field: "case_name", header: "Name" }]),
-						selection: MULTIPLE_FIVE,
+						forms: [],
 					},
-					forms: [
-						{
-							uuid: LINK_FORM,
-							name: "Continue",
-							type: "followup",
-							fields: [f({ kind: "text", id: "decision" })],
-							formLinks: [
-								{
-									target: {
-										type: "form",
-										moduleUuid: CHILD_MODULE,
-										formUuid: CHILD_FORM,
+					{
+						uuid: CHILD_MODULE,
+						name: "Review patients",
+						caseType: "patient",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: MULTIPLE_FIVE,
+						},
+						forms: [
+							{
+								uuid: CHILD_FORM,
+								name: "Review",
+								type: "followup",
+								fields: [f({ kind: "text", id: "note" })],
+							},
+						],
+					},
+					{
+						uuid: LINK_MODULE,
+						name: "Linked workflow",
+						caseType: "patient",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: MULTIPLE_FIVE,
+						},
+						forms: [
+							{
+								uuid: LINK_FORM,
+								name: "Continue",
+								type: "followup",
+								fields: [f({ kind: "text", id: "decision" })],
+								formLinks: [
+									{
+										target: {
+											type: "form",
+											moduleUuid: CHILD_MODULE,
+											formUuid: CHILD_FORM,
+										},
 									},
-								},
-							],
-						},
-					],
-				},
-				{
-					uuid: SECOND_MODULE,
-					name: "Second workflow",
-					caseType: "patient",
-					caseListConfig: caseListConfig([
-						{ field: "case_name", header: "Name" },
-					]),
-					forms: [
-						{
-							uuid: SECOND_FORM,
-							name: "Second review",
-							type: "followup",
-							fields: [f({ kind: "text", id: "note" })],
-						},
-					],
-				},
-			],
-		});
-		doc.modules[CHILD_MODULE].parentModuleUuid = PARENT_MODULE;
+								],
+							},
+						],
+					},
+					{
+						uuid: SECOND_MODULE,
+						name: "Second workflow",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: SECOND_FORM,
+								name: "Second review",
+								type: "followup",
+								fields: [f({ kind: "text", id: "note" })],
+							},
+						],
+					},
+				],
+			}),
+			(doc) => {
+				doc.modules[CHILD_MODULE].parentModuleUuid = PARENT_MODULE;
+			},
+		);
 
 		expect(
 			incrementalValidationScope(doc, [
@@ -796,42 +806,46 @@ describe("incrementalValidationScope", () => {
 			if (startsMultiple) config.selection = MULTIPLE_FIVE;
 			// Several-case selection runs in Web Apps alone, so the app declares
 			// it before either commit.
-			const doc = buildDoc({
-				appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
-				caseTypes: [
-					{
-						name: "patient",
-						properties: [{ name: "note", label: "Note" }],
-					},
-				],
-				modules: [
-					{
-						name: "Patients",
-						caseType: "patient",
-						caseListConfig: config,
-						forms: [
-							{
-								name: "Review",
-								type: "followup",
-								fields: [
-									f({
-										kind: "text",
-										id: "note",
-										caseWrite: {
-											caseType: "patient",
-											property: "note",
-										},
-									}),
-								],
-							},
-						],
-					},
-				],
-			});
-			// The note saves to each selected case without opening with one
-			// case's value, so both selection modes admit the form.
-			for (const field of Object.values(doc.fields))
-				if ("default_value" in field) delete field.default_value;
+			const doc = editDoc(
+				buildDoc({
+					appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [{ name: "note", label: "Note" }],
+						},
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: config,
+							forms: [
+								{
+									name: "Review",
+									type: "followup",
+									fields: [
+										f({
+											kind: "text",
+											id: "note",
+											caseWrite: {
+												caseType: "patient",
+												property: "note",
+											},
+										}),
+									],
+								},
+							],
+						},
+					],
+				}),
+				(doc) => {
+					// The note saves to each selected case without opening with one
+					// case's value, so both selection modes admit the form.
+					for (const field of Object.values(doc.fields))
+						if ("default_value" in field) delete field.default_value;
+				},
+			);
 			const moduleUuid = doc.moduleOrder[0];
 			const mutation: Mutation = {
 				kind: "setCaseListMeta",
@@ -847,18 +861,19 @@ describe("incrementalValidationScope", () => {
 		// Members' list reads the household chosen before it; a switch of
 		// Households to several cases refuses that read in Members' rules,
 		// which the selection footprint must reach.
-		const doc = chosenCaseDoc();
-		const members = doc.modules[chosen.members];
-		doc.modules[chosen.members] = {
-			...members,
-			caseListConfig: {
-				...(members.caseListConfig ?? caseListConfig([])),
-				filter: eq(
-					term(prop("member", "village_name")),
-					chosenCaseProperty(chosen.households, "household", "village_name"),
-				),
-			},
-		};
+		const doc = editDoc(chosenCaseDoc(), (doc) => {
+			const members = doc.modules[chosen.members];
+			doc.modules[chosen.members] = {
+				...members,
+				caseListConfig: {
+					...(members.caseListConfig ?? caseListConfig([])),
+					filter: eq(
+						term(prop("member", "village_name")),
+						chosenCaseProperty(chosen.households, "household", "village_name"),
+					),
+				},
+			};
+		});
 		const mutation: Mutation = {
 			kind: "setCaseListMeta",
 			uuid: chosen.households,
@@ -942,40 +957,44 @@ describe("incrementalValidationScope", () => {
 	});
 
 	it("matches the absolute gate when a child no longer accepts its parent's complete selection", () => {
-		const doc = buildDoc({
-			caseTypes: [{ name: "patient", properties: [] }],
-			modules: [
-				{
-					uuid: PARENT_MODULE,
-					name: "Choose patients",
-					caseType: "patient",
-					caseListMenuItem: {},
-					caseListConfig: {
-						...caseListConfig([{ field: "case_name", header: "Name" }]),
-						selection: MULTIPLE_FIVE,
-					},
-					forms: [],
-				},
-				{
-					uuid: CHILD_MODULE,
-					name: "Review patients",
-					caseType: "patient",
-					caseListConfig: {
-						...caseListConfig([{ field: "case_name", header: "Name" }]),
-						selection: MULTIPLE_FIVE,
-					},
-					forms: [
-						{
-							uuid: CHILD_FORM,
-							name: "Review",
-							type: "followup",
-							fields: [f({ kind: "text", id: "note" })],
+		const doc = editDoc(
+			buildDoc({
+				caseTypes: [{ name: "patient", properties: [] }],
+				modules: [
+					{
+						uuid: PARENT_MODULE,
+						name: "Choose patients",
+						caseType: "patient",
+						caseListMenuItem: {},
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: MULTIPLE_FIVE,
 						},
-					],
-				},
-			],
-		});
-		doc.modules[CHILD_MODULE].parentModuleUuid = PARENT_MODULE;
+						forms: [],
+					},
+					{
+						uuid: CHILD_MODULE,
+						name: "Review patients",
+						caseType: "patient",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: MULTIPLE_FIVE,
+						},
+						forms: [
+							{
+								uuid: CHILD_FORM,
+								name: "Review",
+								type: "followup",
+								fields: [f({ kind: "text", id: "note" })],
+							},
+						],
+					},
+				],
+			}),
+			(doc) => {
+				doc.modules[CHILD_MODULE].parentModuleUuid = PARENT_MODULE;
+			},
+		);
 		const verdict = expectCommitParity(doc, [
 			{
 				kind: "setCaseListMeta",
@@ -1193,7 +1212,7 @@ describe("scoped commits under document-wide inference", () => {
 	});
 
 	it("refuses a Hidden Value calculation that retypes a property another module and form read", () => {
-		const doc = twoModules({
+		let doc = twoModules({
 			properties: [
 				{ name: "visit", label: "Visit" },
 				{ name: "last_visit", label: "Last visit", data_type: "date" },
@@ -1223,10 +1242,15 @@ describe("scoped commits under document-wide inference", () => {
 				{ property: "last_visit", value: term(prop("patient", "visit")) },
 			],
 		};
-		doc.forms[READER_FORM] = {
-			...doc.forms[READER_FORM],
-			caseOperations: [...(doc.forms[READER_FORM].caseOperations ?? []), copy],
-		};
+		doc = editDoc(doc, (doc) => {
+			doc.forms[READER_FORM] = {
+				...doc.forms[READER_FORM],
+				caseOperations: [
+					...(doc.forms[READER_FORM].caseOperations ?? []),
+					copy,
+				],
+			};
+		});
 		const verdict = expectAbsoluteRefusal(
 			doc,
 			[
@@ -1530,8 +1554,8 @@ describe("scoped commits over held placements", () => {
 	/** The identity-move fixture as a publish holds it: every case change of
 	 *  its follow-up and close forms, and the follow-up's query repeat. */
 	function held() {
-		const doc = holdVisits(moveFixture(), "model-iteration");
-		for (const form of [FOLLOWUP, DISCHARGE]) holdPlanned(doc, form);
+		let doc = holdVisits(moveFixture(), "model-iteration");
+		for (const form of [FOLLOWUP, DISCHARGE]) doc = withPlannedHolds(doc, form);
 		return doc;
 	}
 	const wholeModule = (doc: ReturnType<typeof moveFixture>) => ({
@@ -1690,51 +1714,58 @@ describe("menus that list forms on one screen", () => {
 	/** A case-first menu whose form's display condition reads the chosen
 	 *  case, and a submenu that shows its forms on that menu's screen. */
 	function sharedScreenDoc(): ReturnType<typeof buildDoc> {
-		const doc = buildDoc({
-			appName: "Shared screen",
-			caseTypes: [
-				{
-					name: "patient",
-					properties: [{ name: "status", label: proseText("Status") }],
-				},
-			],
-			modules: [
-				{
-					uuid: CLINIC,
-					name: "Clinic",
-					caseType: "patient",
-					caseListConfig: caseListConfig([
-						{ field: "case_name", header: "Name" },
-					]),
-					forms: [
-						{
-							uuid: CLINIC_VISIT,
-							name: "Clinic visit",
-							type: "followup",
-							displayCondition: eq(prop("patient", "status"), literal("open")),
-							fields: [f({ kind: "text", id: "note", label: "Note" })],
-						},
-					],
-				},
-				{
-					uuid: EXTRAS,
-					name: "Extras",
-					caseType: "patient",
-					caseListConfig: caseListConfig([
-						{ field: "case_name", header: "Name" },
-					]),
-					forms: [
-						{
-							name: "Extra visit",
-							type: "followup",
-							fields: [f({ kind: "text", id: "extra", label: "Extra" })],
-						},
-					],
-				},
-			],
-		});
-		doc.modules[EXTRAS].parentModuleUuid = CLINIC;
-		doc.modules[EXTRAS].formsInMenuAbove = true;
+		const doc = editDoc(
+			buildDoc({
+				appName: "Shared screen",
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [{ name: "status", label: proseText("Status") }],
+					},
+				],
+				modules: [
+					{
+						uuid: CLINIC,
+						name: "Clinic",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: CLINIC_VISIT,
+								name: "Clinic visit",
+								type: "followup",
+								displayCondition: eq(
+									prop("patient", "status"),
+									literal("open"),
+								),
+								fields: [f({ kind: "text", id: "note", label: "Note" })],
+							},
+						],
+					},
+					{
+						uuid: EXTRAS,
+						name: "Extras",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								name: "Extra visit",
+								type: "followup",
+								fields: [f({ kind: "text", id: "extra", label: "Extra" })],
+							},
+						],
+					},
+				],
+			}),
+			(doc) => {
+				doc.modules[EXTRAS].parentModuleUuid = CLINIC;
+				doc.modules[EXTRAS].formsInMenuAbove = true;
+			},
+		);
 		return doc;
 	}
 

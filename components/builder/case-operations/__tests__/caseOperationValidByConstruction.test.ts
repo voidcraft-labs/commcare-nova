@@ -28,7 +28,12 @@ import {
 	STRUCTURE_KINDS,
 } from "@/components/builder/shared/PredicateWorkbench";
 import { defaultExpressionForSlot } from "@/components/builder/shared/primitives/ExpressionPicker";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { formFieldEntriesFor } from "@/lib/doc/formFieldEntries";
 import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
@@ -171,7 +176,7 @@ function fixture(kind: FixtureKind): {
 			],
 		},
 	];
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "patient",
@@ -204,8 +209,10 @@ function fixture(kind: FixtureKind): {
 			},
 		],
 	});
-	doc.userProperties = { [WORKER_PROPERTY]: WORKER };
-	doc.userPropertyOrder = [WORKER_PROPERTY];
+	const doc = editDoc(built, (doc) => {
+		doc.userProperties = { [WORKER_PROPERTY]: WORKER };
+		doc.userPropertyOrder = [WORKER_PROPERTY];
+	});
 	const moduleUuid = doc.moduleOrder[0];
 	const formUuid = doc.formOrder[moduleUuid][forms.length - 1];
 	return {
@@ -318,13 +325,16 @@ function gateFindings(
 	operation: CaseOperation,
 ): readonly string[] {
 	const built = fixture(shape.kind);
-	(built.doc.forms[built.formUuid] as Form).caseOperations = [
+	const operations = [
 		...ownCase(built.doc, built.formUuid),
 		priorCreate(),
 		operation,
 	];
+	const nextDoc = editDoc(built.doc, (doc) => {
+		(doc.forms[built.formUuid] as Form).caseOperations = operations;
+	});
 	const verdict = evaluateCommit({
-		nextDoc: built.doc,
+		nextDoc,
 		lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 	});
 	return verdict.ok

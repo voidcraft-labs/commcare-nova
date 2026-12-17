@@ -1,6 +1,7 @@
 import { v7 as uuidv7 } from "uuid";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
 import {
@@ -995,10 +996,11 @@ it("keeps a translation that shows values of its own until an edit says what to 
 });
 
 it("adds a deep link to a form a menu lists from another menu, through that listing menu", async () => {
-	const doc = twoMenus();
-	const route = doc.modules[ROUTE];
-	if (route?.formsFromMenu === undefined) throw new Error("Missing route");
-	route.formsFromMenu = { ...route.formsFromMenu, entryPoints: undefined };
+	const doc = editDoc(twoMenus(), (doc) => {
+		const route = doc.modules[ROUTE];
+		if (route?.formsFromMenu === undefined) throw new Error("Missing route");
+		route.formsFromMenu = { ...route.formsFromMenu, entryPoints: undefined };
+	});
 	const h = authoring({}, expectAdmittedDoc(doc));
 	await h.call("addEntryPoint", {
 		target: { kind: "form", moduleUuid: ROUTE, formUuid: VISIT },
@@ -1010,9 +1012,6 @@ it("adds a deep link to a form a menu lists from another menu, through that list
 });
 
 async function importedDateFilter() {
-	const doc = twoMenus();
-	const list = doc.modules[SOURCE].caseListConfig;
-	if (!list) throw new Error("Missing patient list");
 	const comparison = {
 		kind: "gt",
 		left: { kind: "now" },
@@ -1025,7 +1024,11 @@ async function importedDateFilter() {
 			},
 		},
 	} as const;
-	list.filter = { ...comparison, heldCoreComparison: true };
+	const doc = editDoc(twoMenus(), (doc) => {
+		const list = doc.modules[SOURCE].caseListConfig;
+		if (!list) throw new Error("Missing patient list");
+		list.filter = { ...comparison, heldCoreComparison: true };
+	});
 	const h = authoring({}, expectAdmittedDoc(doc));
 	const read = (await h.call("getModule", { moduleUuid: SOURCE })) as {
 		case_list_config: { filter: string };

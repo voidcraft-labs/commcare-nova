@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import {
 	echoLookupDefinitions,
@@ -83,22 +88,25 @@ describe("navigation through authoring reads", () => {
 	});
 	it("resolves grouped tiles with lookup-backed display expressions without lowering their selectors", async () => {
 		const table = wireTable("regions", [{ name: "name", type: "text" }]);
-		const doc = tileFixture("grouped-one");
-		const mod = Object.values(doc.modules)[0];
-		const formUuid = doc.formOrder[mod.uuid][0];
-		const config = mod.caseListConfig;
-		if (!config) throw new Error("Missing tile configuration");
-		config.filter = eq(
-			tableLookup(table.id, table.columns[0].id, matchAll()),
-			literal("north"),
-		);
-		const displayed = config.columns[1];
-		config.columns[1] = calculatedColumn(
-			displayed.uuid,
-			"Region",
-			tableLookup(table.id, table.columns[0].id, matchAll()),
-			{ tile: displayed.tile },
-		);
+		const fixture = tileFixture("grouped-one");
+		const mod = Object.values(fixture.modules)[0];
+		const formUuid = fixture.formOrder[mod.uuid][0];
+		const displayed = mod.caseListConfig?.columns[1];
+		if (!displayed) throw new Error("Missing tile configuration");
+		const doc = editDoc(fixture, (doc) => {
+			const config = doc.modules[mod.uuid].caseListConfig;
+			if (!config) throw new Error("Missing tile configuration");
+			config.filter = eq(
+				tableLookup(table.id, table.columns[0].id, matchAll()),
+				literal("north"),
+			);
+			config.columns[1] = calculatedColumn(
+				displayed.uuid,
+				"Region",
+				tableLookup(table.id, table.columns[0].id, matchAll()),
+				{ tile: displayed.tile },
+			);
+		});
 		const definitions = echoLookupDefinitions([table]);
 		const harness = makeToolWorkspaceHarness(
 			expectAdmittedDoc(doc, {

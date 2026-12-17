@@ -21,7 +21,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	ROUTE,
 	twoMenus,
@@ -630,26 +630,34 @@ describe("the writers of one property", () => {
 	it("holds a single choice and a multiple choice writer as a multiple choice, its choices merged in writer order, with no finding", async () => {
 		// One choice is a list holding it alone: a device stores both as their
 		// values' text, which a several-choice question reads token by token.
-		const doc = writers([
-			{ kind: "single_select", property: "level" },
-			{ kind: "multi_select", property: "level" },
-		]);
-		const second = Object.values(doc.fields).find(
-			(field) => field.id === "answer_2",
-		);
-		if (
-			second?.kind !== "multi_select" ||
-			second.optionsSource?.kind !== "inline"
-		)
-			throw new Error("The second writer is a several-choice question.");
-		second.optionsSource.options = [
-			{
-				value: "well",
-				label: proseText("Fine"),
-				uuid: testUuid("writer-well-again"),
+		const doc = editDoc(
+			writers([
+				{ kind: "single_select", property: "level" },
+				{ kind: "multi_select", property: "level" },
+			]),
+			(doc) => {
+				const second = Object.values(doc.fields).find(
+					(field) => field.id === "answer_2",
+				);
+				if (
+					second?.kind !== "multi_select" ||
+					second.optionsSource?.kind !== "inline"
+				)
+					throw new Error("The second writer is a several-choice question.");
+				second.optionsSource.options = [
+					{
+						value: "well",
+						label: proseText("Fine"),
+						uuid: testUuid("writer-well-again"),
+					},
+					{
+						value: "ill",
+						label: proseText("Ill"),
+						uuid: testUuid("writer-ill"),
+					},
+				];
 			},
-			{ value: "ill", label: proseText("Ill"), uuid: testUuid("writer-ill") },
-		];
+		);
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const reading = await readMenusOf(doc);
 		expect(reading.findings).toEqual([]);
@@ -1416,7 +1424,7 @@ describe("case properties retained through changes of type", () => {
 		(mode) => {
 			const uuid = testUuid("selected-retype");
 			const answer = testUuid("selected-retype-answer");
-			const doc = buildDoc({
+			const built = buildDoc({
 				appName: "Transfers",
 				caseTypes: [
 					{
@@ -1483,92 +1491,97 @@ describe("case properties retained through changes of type", () => {
 				retypeExpression: _expression,
 				...other
 			} = retype;
-			doc.forms[uuid].caseOperations = [
-				...(mode === "later-guard"
-					? [
-							{
-								...other,
-								id: "request_type",
-								retypeExpression: retype.retypeExpression,
-							},
-						]
-					: []),
-				mode === "create-on-selected-id"
-					? {
-							...other,
-							action: "create",
-							caseType: "draft",
-							name: retype.rename,
-							target: {
-								kind: "new",
-								expr: term({
-									kind: "session-datum",
-									datum: {
-										kind: "selected-case",
-										module: doc.moduleOrder[0],
-									},
-								}),
-							},
-							placement: retype.placement,
-						}
-					: mode === "later-guard"
+			const doc = editDoc(built, (doc) => {
+				doc.forms[uuid].caseOperations = [
+					...(mode === "later-guard"
+						? [
+								{
+									...other,
+									id: "request_type",
+									retypeExpression: retype.retypeExpression,
+								},
+							]
+						: []),
+					mode === "create-on-selected-id"
 						? {
 								...other,
-								uuid: testUuid("later-guard"),
-								rename: retype.rename,
+								action: "create",
+								caseType: "draft",
+								name: retype.rename,
+								target: {
+									kind: "new",
+									expr: term({
+										kind: "session-datum",
+										datum: {
+											kind: "selected-case",
+											module: doc.moduleOrder[0],
+										},
+									}),
+								},
 								placement: retype.placement,
 							}
-						: mode === "guard-calculation"
+						: mode === "later-guard"
 							? {
 									...other,
+									uuid: testUuid("later-guard"),
 									rename: retype.rename,
-									placement: { kind: "save-to-case", path: ["archive"] },
-									guardTypeExpressions: [
-										{
-											guard: "text",
-											value: ifExpr(
-												eq(formField(answer), literal("promote")),
-												term(literal("archive")),
-												term(literal("household")),
-											),
-										},
-									],
+									placement: retype.placement,
 								}
-							: mode === "skipped-type"
+							: mode === "guard-calculation"
 								? {
-										...retype,
-										writes: [],
-										retypeCondition: eq(formField(answer), literal("promote")),
-										placement: {
-											kind: "save-to-case",
-											path: ["archive"],
-											skippedRetypeGuardType: "archive",
-										},
+										...other,
+										rename: retype.rename,
+										placement: { kind: "save-to-case", path: ["archive"] },
+										guardTypeExpressions: [
+											{
+												guard: "text",
+												value: ifExpr(
+													eq(formField(answer), literal("promote")),
+													term(literal("archive")),
+													term(literal("household")),
+												),
+											},
+										],
 									}
-								: retype,
-				{
-					uuid: testUuid("new-guarded-type"),
-					id: "filed",
-					action: "create",
-					caseType: "draft",
-					target: { kind: "new" },
-					name: term(literal("File")),
-					writes: [{ property: "label", value: term(literal("Filed")) }],
-					links: [
-						{
-							identifier: "parent",
-							targetType: "household",
-							target: { kind: "session" },
-							relationship: "child",
+								: mode === "skipped-type"
+									? {
+											...retype,
+											writes: [],
+											retypeCondition: eq(
+												formField(answer),
+												literal("promote"),
+											),
+											placement: {
+												kind: "save-to-case",
+												path: ["archive"],
+												skippedRetypeGuardType: "archive",
+											},
+										}
+									: retype,
+					{
+						uuid: testUuid("new-guarded-type"),
+						id: "filed",
+						action: "create",
+						caseType: "draft",
+						target: { kind: "new" },
+						name: term(literal("File")),
+						writes: [{ property: "label", value: term(literal("Filed")) }],
+						links: [
+							{
+								identifier: "parent",
+								targetType: "household",
+								target: { kind: "session" },
+								relationship: "child",
+							},
+						],
+						placement: {
+							kind: "save-to-case",
+							path: ["filed"],
+							fixedGuardTypes: { type: "temporary", text: "filed" },
 						},
-					],
-					placement: {
-						kind: "save-to-case",
-						path: ["filed"],
-						fixedGuardTypes: { type: "temporary", text: "filed" },
 					},
-				},
-			];
+				];
+			});
 			const projected = carryRetypedProperties(doc);
 			const properties = (type: string) =>
 				projected.caseTypes?.find(({ name }) => name === type)?.properties;
@@ -1590,7 +1603,7 @@ describe("case properties retained through changes of type", () => {
 		(reverse) => {
 			const uuid = testUuid("retype-projection");
 			const field = testUuid("retype-projection-branch");
-			const doc = buildDoc({
+			const built = buildDoc({
 				appName: "Case type changes",
 				caseTypes: [
 					{
@@ -1676,9 +1689,11 @@ describe("case properties retained through changes of type", () => {
 				},
 				change("copied", "stored"),
 			];
-			doc.forms[uuid].caseOperations = reverse
-				? operations.toReversed()
-				: operations;
+			const doc = editDoc(built, (doc) => {
+				doc.forms[uuid].caseOperations = reverse
+					? operations.toReversed()
+					: operations;
+			});
 			const catalog = carryRetypedProperties(doc).caseTypes;
 			const props = (type: string) =>
 				catalog

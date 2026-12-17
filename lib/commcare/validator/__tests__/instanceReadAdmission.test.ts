@@ -6,6 +6,7 @@
  * refused neighbour that differs in the one fact its admission reads.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
@@ -19,8 +20,8 @@ import {
 	reads,
 	readsContext,
 	searchResults,
-	setCalculate,
-	setLinkCondition,
+	withCalculate,
+	withLinkCondition,
 } from "@/lib/domain/expression/__tests__/instanceReadsFixture";
 import {
 	eq,
@@ -149,8 +150,7 @@ function withRead(read: Read): BlueprintDoc {
 	const doc = instanceReadsDoc(
 		read.organization === true ? { organization: true } : {},
 	);
-	setCalculate(doc, read.hidden, read.expression);
-	return doc;
+	return withCalculate(doc, read.hidden, read.expression);
 }
 
 describe("instance reads in a question's logic", () => {
@@ -193,8 +193,7 @@ describe("a read of places needs the app's organization", () => {
 				code: finding.code,
 				field: finding.location.field,
 			}));
-		const bare = instanceReadsDoc();
-		setCalculate(bare, reads.greeting, placeName);
+		const bare = withCalculate(instanceReadsDoc(), reads.greeting, placeName);
 		expect(refuse(bare)).toEqual([
 			{ code: "LOCATIONS_READ_NEEDS_ORGANIZATION", field: "calculate" },
 		]);
@@ -204,23 +203,27 @@ describe("a read of places needs the app's organization", () => {
 				lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 			}).ok,
 		).toBe(false);
-		const organized = instanceReadsDoc({ organization: true });
-		setCalculate(organized, reads.greeting, placeName);
+		const organized = withCalculate(
+			instanceReadsDoc({ organization: true }),
+			reads.greeting,
+			placeName,
+		);
 		expect(refuse(organized)).toEqual([]);
 	});
 
 	it("refuses it in a link's condition too, which reads the same list after the form", () => {
 		const condition = eq(count({ kind: "locations", where: [] }), literal(1));
-		const doc = instanceReadsDoc();
-		setLinkCondition(doc, condition);
+		const doc = withLinkCondition(instanceReadsDoc(), condition);
 		expect(
 			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((finding) => [
 				finding.code,
 				finding.location.field,
 			]),
 		).toEqual([["LOCATIONS_READ_NEEDS_ORGANIZATION", "form_link_condition"]]);
-		const organized = instanceReadsDoc({ organization: true });
-		setLinkCondition(organized, condition);
+		const organized = withLinkCondition(
+			instanceReadsDoc({ organization: true }),
+			condition,
+		);
 		expect(
 			checkExpression(condition, readsContext(organized, linkCondition)).errors,
 		).toEqual([]);
@@ -228,11 +231,12 @@ describe("a read of places needs the app's organization", () => {
 	});
 
 	it("refuses places in a menu's display condition, which declares no places, with the next step", () => {
-		const doc = instanceReadsDoc({ organization: true });
-		doc.modules[reads.households].displayCondition = eq(
-			count({ kind: "locations", where: [] }),
-			literal(1),
-		);
+		const doc = editDoc(instanceReadsDoc({ organization: true }), (doc) => {
+			doc.modules[reads.households].displayCondition = eq(
+				count({ kind: "locations", where: [] }),
+				literal(1),
+			);
+		});
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(findings).toMatchObject([
 			{
@@ -246,10 +250,17 @@ describe("a read of places needs the app's organization", () => {
 	});
 
 	it("refuses a level a read names once that level is gone, as a dangling identity", () => {
-		const doc = instanceReadsDoc({ organization: true });
-		setCalculate(doc, reads.found, count(inRegion));
-		doc.organizationLevels = {};
-		doc.organizationLevelOrder = [];
+		const doc = editDoc(
+			withCalculate(
+				instanceReadsDoc({ organization: true }),
+				reads.found,
+				count(inRegion),
+			),
+			(doc) => {
+				doc.organizationLevels = {};
+				doc.organizationLevelOrder = [];
+			},
+		);
 		expect(
 			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((finding) => [
 				finding.code,

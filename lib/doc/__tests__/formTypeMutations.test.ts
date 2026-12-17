@@ -6,7 +6,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	ENDPOINT_FORM,
 	endpointWireFixture,
@@ -487,8 +492,12 @@ describe("a form whose deep link supplies the ID of the case it creates", () => 
 	])(
 		"becomes a survey with the choice leaving with its case (deep link $link)",
 		({ keep }) => {
-			const doc = endpointWireFixture("registration-supplied");
-			if (!keep) delete doc.forms[ENDPOINT_FORM].entryPoint;
+			const fixture = endpointWireFixture("registration-supplied");
+			const doc = keep
+				? fixture
+				: editDoc(fixture, (doc) => {
+						delete doc.forms[ENDPOINT_FORM].entryPoint;
+					});
 			assertAdmittedDoc(doc);
 			const plan = planFormTypeChange(doc, ENDPOINT_FORM, "survey");
 			if (!plan.ok) throw new Error(plan.message);

@@ -9,6 +9,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -408,7 +409,7 @@ it("admits calculated dates held as choice text on both sides of a Save to Case 
 			calculate: "if(#form/day = '', today(), #form/day)",
 		}),
 	];
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "referral", properties: [] }],
 		modules: [
 			{
@@ -417,22 +418,24 @@ it("admits calculated dates held as choice text on both sides of a Save to Case 
 			},
 		],
 	});
-	doc.forms[FORM].caseOperations = [
-		{
-			uuid: OPERATION,
-			id: "referral",
-			action: "create",
-			caseType: "referral",
-			target: { kind: "new" },
-			name: term(literal("Referral")),
-			condition: {
-				kind: "multi-select-contains",
-				property: read(codes),
-				values: [read(token)],
-				quantifier: "any",
+	const doc = editDoc(built, (doc) => {
+		doc.forms[FORM].caseOperations = [
+			{
+				uuid: OPERATION,
+				id: "referral",
+				action: "create",
+				caseType: "referral",
+				target: { kind: "new" },
+				name: term(literal("Referral")),
+				condition: {
+					kind: "multi-select-contains",
+					property: read(codes),
+					values: [read(token)],
+					quantifier: "any",
+				},
 			},
-		},
-	];
+		];
+	});
 	expectAdmittedDoc({ ...doc });
 });
 
@@ -504,14 +507,15 @@ const numericSave = {
 	writes: [{ property: "total", value: numericNote }],
 };
 function afterSave(operation: CaseOperation) {
-	const doc = selectionDoc();
-	doc.forms[FORM].caseOperations?.splice(-1, 0, operation);
+	const doc = editDoc(selectionDoc(), (doc) => {
+		doc.forms[FORM].caseOperations?.splice(-1, 0, operation);
+	});
 	return selectionCondition(doc);
 }
 
 it("checks selection through copies of a generated property with a named or wildcard root", () => {
 	const withTotal = (value: Expression) => {
-		const doc = selectionDoc(
+		const built = selectionDoc(
 			f({ kind: "hidden", id: "copied_total", calculate: total }),
 			f({
 				kind: "hidden",
@@ -528,13 +532,15 @@ it("checks selection through copies of a generated property with a named or wild
 				}),
 			}),
 		);
-		doc.forms[FORM].caseOperations?.splice(-1, 0, {
-			...saveAmount,
-			writes: [
-				{ property: "total", value },
-				{ property: "note", value: total },
-				{ property: "observed_at", value: total },
-			],
+		const doc = editDoc(built, (doc) => {
+			doc.forms[FORM].caseOperations?.splice(-1, 0, {
+				...saveAmount,
+				writes: [
+					{ property: "total", value },
+					{ property: "note", value: total },
+					{ property: "observed_at", value: total },
+				],
+			});
 		});
 		return selectionCondition(doc);
 	};
@@ -565,7 +571,7 @@ it("checks both selection operands copied from a raw case ID and admits a lookup
 		spelling: "absolute",
 	});
 	const check = (raw: boolean) => {
-		const doc = selectionDoc(
+		const built = selectionDoc(
 			f({ kind: "hidden", id: "id_copy", calculate: id }),
 			f({
 				kind: "hidden",
@@ -574,18 +580,20 @@ it("checks both selection operands copied from a raw case ID and admits a lookup
 				calculate: id,
 			}),
 		);
-		doc.forms[FORM].caseOperations?.splice(-1, 0, numericSave, {
-			uuid: operation,
-			id: "edit_site",
-			action: "update",
-			caseType: "site",
-			target: { kind: "expression", expr: total },
-			placement: {
-				kind: "save-to-case",
-				path: ["edit_site"],
-				...(raw && { keepTargetId: true as const }),
-			},
-			rename: term(literal("Visited")),
+		const doc = editDoc(built, (doc) => {
+			doc.forms[FORM].caseOperations?.splice(-1, 0, numericSave, {
+				uuid: operation,
+				id: "edit_site",
+				action: "update",
+				caseType: "site",
+				target: { kind: "expression", expr: total },
+				placement: {
+					kind: "save-to-case",
+					path: ["edit_site"],
+					...(raw && { keepTargetId: true as const }),
+				},
+				rename: term(literal("Visited")),
+			});
 		});
 		const context = slotContext(doc, CONDITION_SLOT, new Map());
 		if (!context) throw new Error("Missing condition.");
@@ -610,7 +618,7 @@ it("checks both selection operands copied from a raw case ID and admits a lookup
 it("checks selection by id-of for a calculated case ID in a repeat and at opening", () => {
 	const repeat = testUuid("selection-rows");
 	const check = (repeated: boolean) => {
-		const doc = selectionDoc(
+		const built = selectionDoc(
 			f({
 				uuid: repeat,
 				kind: "repeat",
@@ -618,18 +626,20 @@ it("checks selection by id-of for a calculated case ID in a repeat and at openin
 				children: [f({ kind: "text", id: "item" })],
 			}),
 		);
-		const operations = doc.forms[FORM].caseOperations;
-		const referral = operations?.find((op) => op.uuid === OPERATION);
-		if (!operations || !referral) throw new Error("Missing referral.");
-		referral.forEach = { repeat };
-		operations.splice(-1, 0, numericSave, {
-			uuid: testUuid("make-site"),
-			id: "make_site",
-			action: "create",
-			caseType: "site",
-			target: { kind: "new", expr: total },
-			...(repeated && { forEach: { repeat } }),
-			name: term(literal("Site")),
+		const doc = editDoc(built, (doc) => {
+			const operations = doc.forms[FORM].caseOperations;
+			const referral = operations?.find((op) => op.uuid === OPERATION);
+			if (!operations || !referral) throw new Error("Missing referral.");
+			referral.forEach = { repeat };
+			operations.splice(-1, 0, numericSave, {
+				uuid: testUuid("make-site"),
+				id: "make_site",
+				action: "create",
+				caseType: "site",
+				target: { kind: "new", expr: total },
+				...(repeated && { forEach: { repeat } }),
+				name: term(literal("Site")),
+			});
 		});
 		return selectionCondition(doc)(withFallback("id-of('make_site')"));
 	};
@@ -679,7 +689,7 @@ it("checks selection through a relationship copied from an Advanced answer", () 
 	);
 	const relationship = testUuid("relationship");
 	const check = (answer?: Uuid) => {
-		const doc = selectionDoc(
+		const built = selectionDoc(
 			f({
 				kind: "hidden",
 				uuid: relationship,
@@ -687,24 +697,26 @@ it("checks selection through a relationship copied from an Advanced answer", () 
 				calculate: "if(#form/note = '', 0, 'child')",
 			}),
 		);
-		doc.modules[MODULE].heldKind = "advanced";
-		doc.forms[FORM].caseOperations?.splice(-1, 0, {
-			uuid: testUuid("open-child"),
-			id: "open_child",
-			action: "create",
-			target: { kind: "new" },
-			placement: { kind: "advanced", tag: "child" },
-			caseType: "referral",
-			name: term(literal("Child")),
-			links: [
-				{
-					identifier: "parent",
-					target: { kind: "session" },
-					targetType: "site",
-					relationship: "child",
-					...(answer && { relationshipQuestion: answer }),
-				},
-			],
+		const doc = editDoc(built, (doc) => {
+			doc.modules[MODULE].heldKind = "advanced";
+			doc.forms[FORM].caseOperations?.splice(-1, 0, {
+				uuid: testUuid("open-child"),
+				id: "open_child",
+				action: "create",
+				target: { kind: "new" },
+				placement: { kind: "advanced", tag: "child" },
+				caseType: "referral",
+				name: term(literal("Child")),
+				links: [
+					{
+						identifier: "parent",
+						target: { kind: "session" },
+						targetType: "site",
+						relationship: "child",
+						...(answer && { relationshipQuestion: answer }),
+					},
+				],
+			});
 		});
 		return selectionCondition(doc)(source);
 	};
@@ -749,7 +761,7 @@ it("checks selection through index-of on either side even when the other branch 
 it("checks selection through a Time answer that gives a date as text", () => {
 	const start = testUuid("time-answer");
 	const check = (calculate: string) => {
-		const doc = selectionDoc(
+		const built = selectionDoc(
 			f({
 				uuid: start,
 				kind: "hidden",
@@ -758,9 +770,11 @@ it("checks selection through a Time answer that gives a date as text", () => {
 				calculate,
 			}),
 		);
-		doc.forms[FORM].caseOperations?.splice(-1, 0, {
-			...saveAmount,
-			writes: [{ property: "start", value: read(start) }],
+		const doc = editDoc(built, (doc) => {
+			doc.forms[FORM].caseOperations?.splice(-1, 0, {
+				...saveAmount,
+				writes: [{ property: "start", value: read(start) }],
+			});
 		});
 		return selectionCondition(doc)(generatedChoice("start"));
 	};
@@ -877,8 +891,10 @@ it.each([
 			},
 		],
 	});
-	if (mode === "advanced") doc.modules[moduleUuid].heldKind = "advanced";
-	const candidate = expectAdmittedDoc({ ...doc });
+	const held = editDoc(doc, (doc) => {
+		if (mode === "advanced") doc.modules[moduleUuid].heldKind = "advanced";
+	});
+	const candidate = expectAdmittedDoc({ ...held });
 	const plan = planFormCaseWire(candidate, formUuid);
 	const check = selectionCondition(candidate, formUuid);
 	const codes = (value: string) =>
@@ -919,16 +935,18 @@ it.each([
 it("accepts a formatted generated Save to Case datetime and refuses a raw date", () => {
 	const instant = testUuid("observed-at");
 	const day = testUuid("day");
-	const doc = selectionDoc(
+	const built = selectionDoc(
 		f({ uuid: instant, kind: "datetime", id: "observed_at" }),
 		f({ uuid: day, kind: "date", id: "day" }),
 	);
-	doc.forms[FORM].caseOperations?.splice(-1, 0, {
-		...saveAmount,
-		writes: [
-			{ property: "observed_at", value: read(instant) },
-			{ property: "day", value: read(day) },
-		],
+	const doc = editDoc(built, (doc) => {
+		doc.forms[FORM].caseOperations?.splice(-1, 0, {
+			...saveAmount,
+			writes: [
+				{ property: "observed_at", value: read(instant) },
+				{ property: "day", value: read(day) },
+			],
+		});
 	});
 	const check = selectionCondition(doc);
 	expect(check(generatedChoice("observed_at"))).toEqual([]);
@@ -938,26 +956,43 @@ it("accepts a formatted generated Save to Case datetime and refuses a raw date",
 });
 
 function selectionDocWithParent(...fields: FieldSpec[]): BlueprintDoc {
-	return {
-		...selectionDoc(...fields),
-		caseTypes: [
+	return editDoc(selectionDoc(...fields), (doc) => {
+		doc.caseTypes = [
 			{ ...SITE, parent_type: "district" },
 			{ ...SITE, name: "district" },
 			{ name: "referral", properties: [] },
-		],
-	};
+		];
+	});
 }
 
 const copied = testUuid("copied-total");
-function ownerFixture() {
-	const doc = selectionDocWithParent(
-		f({ uuid: copied, kind: "hidden", id: "copied_total", calculate: total }),
+/** The parent-site app with a numeric save before the referral, and what
+ *  `edit` writes to it besides: `own` and `operations` are the form's own
+ *  case change and case changes in the document `edit` writes to. */
+function ownerFixture(
+	edit: (
+		doc: BlueprintDoc,
+		own: CaseOperation,
+		operations: CaseOperation[],
+	) => void = () => {},
+) {
+	const doc = editDoc(
+		selectionDocWithParent(
+			f({ uuid: copied, kind: "hidden", id: "copied_total", calculate: total }),
+		),
+		(doc) => {
+			const operations = doc.forms[FORM].caseOperations;
+			const own = operations?.find((operation) => operation.action === "own");
+			if (!operations || !own) throw new Error("Missing own case.");
+			operations.splice(-1, 0, numericSave);
+			edit(doc, own, operations);
+		},
 	);
-	const operations = doc.forms[FORM].caseOperations;
-	const own = operations?.find((operation) => operation.action === "own");
-	if (!operations || !own) throw new Error("Missing own case.");
-	operations.splice(-1, 0, numericSave);
-	return { doc, operations, own };
+	const own = doc.forms[FORM].caseOperations?.find(
+		(operation) => operation.action === "own",
+	);
+	if (!own) throw new Error("Missing own case.");
+	return { doc, own };
 }
 const ownerChoice = (id: string) =>
 	withFallback(`case-change-property('${id}', 'owner_id', 'absolute')`);
@@ -968,33 +1003,37 @@ it("checks a Hidden Value saved as the owner in Case Management and Save to Case
 	const check = (
 		mode: "basic" | "shared" | "save-to-case" | "new" | "advanced",
 	) => {
-		const { doc, own } = ownerFixture();
-		own.id = "save_site";
-		own.owner = read(copied);
-		if (mode === "basic") {
-			own.placement = { kind: "basic", slot: "own" };
-			own.writes = [
-				{
-					property: "owner_id",
-					via: [{ identifier: "parent" }],
-					value: read(copied),
-				},
-				{
-					property: "case_name",
-					via: [{ identifier: "parent" }],
-					value: read(copied),
-				},
-			];
-		} else if (mode === "shared") {
-			const config = doc.modules[MODULE].caseListConfig;
-			if (!config) throw new Error("Missing case list.");
-			config.selection = { kind: "multiple", maximum: 3 };
-		} else if (mode === "advanced") {
-			doc.modules[MODULE].heldKind = "advanced";
-			own.placement = { kind: "advanced", tag: "site" };
-		} else if (mode === "save-to-case") {
-			own.placement = { kind: "save-to-case", path: ["updates", "save_site"] };
-		}
+		const { doc } = ownerFixture((doc, own) => {
+			own.id = "save_site";
+			own.owner = read(copied);
+			if (mode === "basic") {
+				own.placement = { kind: "basic", slot: "own" };
+				own.writes = [
+					{
+						property: "owner_id",
+						via: [{ identifier: "parent" }],
+						value: read(copied),
+					},
+					{
+						property: "case_name",
+						via: [{ identifier: "parent" }],
+						value: read(copied),
+					},
+				];
+			} else if (mode === "shared") {
+				const config = doc.modules[MODULE].caseListConfig;
+				if (!config) throw new Error("Missing case list.");
+				config.selection = { kind: "multiple", maximum: 3 };
+			} else if (mode === "advanced") {
+				doc.modules[MODULE].heldKind = "advanced";
+				own.placement = { kind: "advanced", tag: "site" };
+			} else if (mode === "save-to-case") {
+				own.placement = {
+					kind: "save-to-case",
+					path: ["updates", "save_site"],
+				};
+			}
+		});
 		return selectionCondition(doc);
 	};
 	const owner = ownerChoice("save_site");
@@ -1014,7 +1053,6 @@ it("checks a Hidden Value saved as the owner in Case Management and Save to Case
 });
 
 it("reads the first worker update's name and owner in Case Management and the next in Save to Case", () => {
-	const { doc, operations } = ownerFixture();
 	const worker = (id: string): CaseOperation => ({
 		uuid: testUuid(id),
 		id,
@@ -1026,7 +1064,9 @@ it("reads the first worker update's name and owner in Case Management and the ne
 	});
 	const first = worker("first_worker");
 	const second = worker("second_worker");
-	operations.splice(-1, 0, first, second);
+	const { doc } = ownerFixture((_doc, _own, operations) => {
+		operations.splice(-1, 0, first, second);
+	});
 	const { placements } = planPlacements(doc, FORM);
 	expect(placements.get(numericSave.uuid)?.placement.kind).toBe("save-to-case");
 	expect(placements.get(first.uuid)?.placement).toEqual({
@@ -1049,9 +1089,10 @@ it("reads the first worker update's name and owner in Case Management and the ne
 
 	// Both actions name the same answer. The own update generates a
 	// trimmed sibling that the worker update then reads as text.
-	const trimmed = ownerFixture();
-	trimmed.own.name = read(copied);
-	trimmed.operations.splice(-1, 0, first);
+	const trimmed = ownerFixture((_doc, own, operations) => {
+		own.name = read(copied);
+		operations.splice(-1, 0, first);
+	});
 	const shared = planFormCaseWire(trimmed.doc, FORM);
 	if (shared.kind !== "basic") throw new Error("Expected a Basic update.");
 	expect(shared.actions.usercase_update.update.name?.question_path).toBe(
@@ -1073,10 +1114,16 @@ it.each(["basic", "advanced"] as const)(
 			writes: properties.map((property) => ({ property, value: read(copied) })),
 		});
 		for (const trimmed of [false, true]) {
-			const { doc, operations, own } = ownerFixture();
-			if (kind === "advanced") doc.modules[MODULE].heldKind = "advanced";
-			if (trimmed) own.name = read(copied);
-			operations.splice(-1, 0, worker("first_worker"), worker("second_worker"));
+			const { doc } = ownerFixture((doc, own, operations) => {
+				if (kind === "advanced") doc.modules[MODULE].heldKind = "advanced";
+				if (trimmed) own.name = read(copied);
+				operations.splice(
+					-1,
+					0,
+					worker("first_worker"),
+					worker("second_worker"),
+				);
+			});
 			const plan = planFormCaseWire(doc, FORM);
 			expect(plan.kind).toBe(kind);
 			const update =
@@ -1110,8 +1157,6 @@ it.each(["basic", "advanced"] as const)(
 );
 
 it("reads a shared Advanced load's name and owner apart from a conditional update", () => {
-	const { doc, operations, own } = ownerFixture();
-	doc.modules[MODULE].heldKind = "advanced";
 	const update: CaseOperation = {
 		...saveAmount,
 		uuid: testUuid("save-owner"),
@@ -1125,7 +1170,10 @@ it("reads a shared Advanced load's name and owner apart from a conditional updat
 		id: "conditional_owner",
 		ownerCondition: eq(read(NOTE), literal("yes")),
 	};
-	operations.splice(-1, 0, update, conditional);
+	const { doc, own } = ownerFixture((doc, _own, operations) => {
+		doc.modules[MODULE].heldKind = "advanced";
+		operations.splice(-1, 0, update, conditional);
+	});
 	const { placements } = planPlacements(doc, FORM);
 	expect(placements.get(numericSave.uuid)?.placement.kind).toBe("save-to-case");
 	expect(placements.get(own.uuid)?.placement.kind).toBe("advanced");
@@ -1146,22 +1194,24 @@ it("reads a shared Advanced load's name and owner apart from a conditional updat
 it("reads a formatted generated Save to Case datetime on a parent and preserves the raw day", () => {
 	const instant = testUuid("visit-instant");
 	const day = testUuid("visit-day");
-	const doc = selectionDocWithParent(
+	const built = selectionDocWithParent(
 		f({ uuid: instant, kind: "datetime", id: "visit_time" }),
 		f({ uuid: day, kind: "date", id: "visit_day" }),
 	);
-	doc.forms[FORM].caseOperations?.splice(-1, 0, {
-		action: "own",
-		uuid: testUuid("visit-own"),
-		id: "update_district",
-		writes: [
-			{
-				property: "observed_at",
-				via: [{ identifier: "parent" }],
-				value: read(instant),
-			},
-			{ property: "day", via: [{ identifier: "parent" }], value: read(day) },
-		],
+	const doc = editDoc(built, (doc) => {
+		doc.forms[FORM].caseOperations?.splice(-1, 0, {
+			action: "own",
+			uuid: testUuid("visit-own"),
+			id: "update_district",
+			writes: [
+				{
+					property: "observed_at",
+					via: [{ identifier: "parent" }],
+					value: read(instant),
+				},
+				{ property: "day", via: [{ identifier: "parent" }], value: read(day) },
+			],
+		});
 	});
 	const check = selectionCondition(doc);
 	const saved = (property: string) =>
@@ -1196,10 +1246,11 @@ it("finishes typing a generated Save to Case write that tests its own selection"
 			term(literal("b")),
 		),
 	);
-	const doc = selectionDoc();
-	doc.forms[FORM].caseOperations?.splice(-1, 0, {
-		...saveAmount,
-		writes: [{ property: "total", value }],
+	const doc = editDoc(selectionDoc(), (doc) => {
+		doc.forms[FORM].caseOperations?.splice(-1, 0, {
+			...saveAmount,
+			writes: [{ property: "total", value }],
+		});
 	});
 	expect(
 		calculationType(doc, {
@@ -1228,20 +1279,21 @@ it("finishes checking a Hidden Value that tests its own selection", () => {
 
 it("reads a guarded generated Save to Case external ID as text and a raw number as numeric", () => {
 	const check = (nativeScalar?: "raw" | "trimmed") => {
-		const doc = selectionDoc();
-		doc.forms[FORM].caseOperations?.splice(-1, 0, {
-			uuid: testUuid("save-id"),
-			id: "save_id",
-			action: "update",
-			caseType: "site",
-			target: { kind: "session" },
-			writes: [
-				{
-					property: "external_id",
-					value: { kind: "call", fn: "number", args: [read(NOTE)] },
-					...(nativeScalar && { nativeScalar }),
-				},
-			],
+		const doc = editDoc(selectionDoc(), (doc) => {
+			doc.forms[FORM].caseOperations?.splice(-1, 0, {
+				uuid: testUuid("save-id"),
+				id: "save_id",
+				action: "update",
+				caseType: "site",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "external_id",
+						value: { kind: "call", fn: "number", args: [read(NOTE)] },
+						...(nativeScalar && { nativeScalar }),
+					},
+				],
+			});
 		});
 		return selectionCondition(doc)(
 			"selected-any(#form/codes, if(#form/note = 'yes', #form/choice, case-change-property('save_id', 'external_id', 'absolute')))",

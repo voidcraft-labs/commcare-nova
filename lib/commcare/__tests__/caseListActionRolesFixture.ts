@@ -1,5 +1,5 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	formField,
 	literal,
@@ -60,7 +60,7 @@ export function caseListActionRolesFixture(
 			}),
 		],
 	});
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Household visits",
 		caseTypes: [
 			{
@@ -142,55 +142,56 @@ export function caseListActionRolesFixture(
 			},
 		],
 	});
-	const form = doc.forms[id.register];
-	const own = form.caseOperations?.find(
-		(operation) => operation.action === "own",
-	);
-	if (own === undefined)
-		throw new Error("Registration must create the household.");
-	form.caseOperations = [
-		...(form.caseOperations ?? []),
-		{
-			action: "create",
-			id: "new_member",
-			uuid: id.newPerson,
-			caseType: "person",
-			target: { kind: "new" },
-			name: term(formField(id.personName)),
-			links: [
-				{
-					identifier: "parent",
-					relationship: "child",
-					targetType: "household",
-					target: { kind: "op", opUuid: own.uuid },
-				},
-			],
-		},
-	];
-	if (advanced) doc.modules[id.householdForms].heldKind = "advanced";
-	doc.modules[id.registerList].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: id.register,
-		target: { kind: "created-case", operationUuid: id.newPerson },
-		showWhen: {
-			kind: "condition",
-			condition: neq(
-				{
-					kind: "session-datum",
-					datum: { kind: "selected-case", module: id.households },
-				},
-				literal("closed-to-new-members"),
-			),
-		},
-		label: "Add a household and member",
-		afterSubmit: "new-case",
-	};
-	doc.modules[id.parentList].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: id.edit,
-		target: { kind: "chosen-parent", moduleUuid: id.households },
-		label: "Edit this household",
-		afterSubmit: "new-case",
-	};
-	return doc;
+	return editDoc(built, (doc) => {
+		const form = doc.forms[id.register];
+		const own = form.caseOperations?.find(
+			(operation) => operation.action === "own",
+		);
+		if (own === undefined)
+			throw new Error("Registration must create the household.");
+		form.caseOperations = [
+			...(form.caseOperations ?? []),
+			{
+				action: "create",
+				id: "new_member",
+				uuid: id.newPerson,
+				caseType: "person",
+				target: { kind: "new" },
+				name: term(formField(id.personName)),
+				links: [
+					{
+						identifier: "parent",
+						relationship: "child",
+						targetType: "household",
+						target: { kind: "op", opUuid: own.uuid },
+					},
+				],
+			},
+		];
+		if (advanced) doc.modules[id.householdForms].heldKind = "advanced";
+		doc.modules[id.registerList].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: id.register,
+			target: { kind: "created-case", operationUuid: id.newPerson },
+			showWhen: {
+				kind: "condition",
+				condition: neq(
+					{
+						kind: "session-datum",
+						datum: { kind: "selected-case", module: id.households },
+					},
+					literal("closed-to-new-members"),
+				),
+			},
+			label: "Add a household and member",
+			afterSubmit: "new-case",
+		};
+		doc.modules[id.parentList].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: id.edit,
+			target: { kind: "chosen-parent", moduleUuid: id.households },
+			label: "Edit this household",
+			afterSubmit: "new-case",
+		};
+	});
 }

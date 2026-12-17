@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { caseListConfig } from "@/lib/__tests__/docHelpers";
+import { caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { ownCaseUuidFor } from "@/lib/doc/__tests__/ownCaseFixture";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
@@ -1466,31 +1466,33 @@ it("keeps pending page snapshots reachable after an authored section rename", as
 it.each([false, true])(
 	"preserves entered query rows while same-entry context heals (worker=%s)",
 	async (worker) => {
-		const doc: ControllerDocSource = sectionEntryDoc();
-		const form = doc.formOrder[doc.moduleOrder[0]][0];
-		const second = Object.values(doc.fields).find(
+		const built: ControllerDocSource = sectionEntryDoc();
+		const form = built.formOrder[built.moduleOrder[0]][0];
+		const second = Object.values(built.fields).find(
 			(field) => field.id === "second",
 		);
-		const assets = Object.values(doc.fields).find(
+		const assets = Object.values(built.fields).find(
 			(field) => field.id === "assets",
 		);
 		if (!second || !assets) throw new Error("Missing fixture fields");
 		const selected = testUuid("retained-selected-record");
 		const who = testUuid("retained-row-worker");
-		doc.fields[selected] = {
-			uuid: selected,
-			id: "selected",
-			kind: "hidden",
-			calculate: "current()/../@id",
-		};
-		doc.fields[who] = {
-			uuid: who,
-			id: "who",
-			kind: "text",
-			label: proseText("Device"),
-			default_value: "instance('commcaresession')/session/context/deviceid",
-		};
-		doc.fieldOrder[assets.uuid].push(selected, who);
+		const doc = editDoc(built, (doc) => {
+			doc.fields[selected] = {
+				uuid: selected,
+				id: "selected",
+				kind: "hidden",
+				calculate: "current()/../@id",
+			};
+			doc.fields[who] = {
+				uuid: who,
+				id: "who",
+				kind: "text",
+				label: proseText("Device"),
+				default_value: "instance('commcaresession')/session/context/deviceid",
+			};
+			doc.fieldOrder[assets.uuid].push(selected, who);
+		});
 		const store = createBlueprintDocStore();
 		store.getState().load(admittedControllerDoc(doc));
 		const ctrl = ownedController(
@@ -1538,21 +1540,27 @@ it.each([false, true])(
 );
 
 it("creates newly relevant page rows after a live document edit before validation", async () => {
-	const doc: ControllerDocSource = sectionEntryDoc();
-	const form = doc.formOrder[doc.moduleOrder[0]][0];
-	const fields = Object.values(doc.fields);
+	const built: ControllerDocSource = sectionEntryDoc();
+	const form = built.formOrder[built.moduleOrder[0]][0];
+	const fields = Object.values(built.fields);
 	const first = fields.find((field) => field.id === "first");
 	const second = fields.find((field) => field.id === "second");
 	const rounds = fields.find((field) => field.id === "rounds");
 	const note = fields.find((field) => field.id === "note");
 	if (!first || !second || rounds?.kind !== "repeat" || note?.kind !== "text")
 		throw new Error("Missing fixture fields");
-	doc.fieldOrder[first.uuid].push(rounds.uuid);
-	doc.fieldOrder[form] = [first.uuid];
-	delete doc.fields[second.uuid];
-	delete doc.fieldOrder[second.uuid];
-	rounds.relevant = matchNone();
-	delete note.default_value;
+	const doc = editDoc(built, (doc) => {
+		doc.fieldOrder[first.uuid].push(rounds.uuid);
+		doc.fieldOrder[form] = [first.uuid];
+		delete doc.fields[second.uuid];
+		delete doc.fieldOrder[second.uuid];
+		const draftRounds = doc.fields[rounds.uuid];
+		const draftNote = doc.fields[note.uuid];
+		if (draftRounds?.kind !== "repeat" || draftNote?.kind !== "text")
+			throw new Error("Missing fixture fields");
+		draftRounds.relevant = matchNone();
+		delete draftNote.default_value;
+	});
 	const store = createBlueprintDocStore();
 	store.getState().load(admittedControllerDoc(doc));
 	store.getState().startTracking();
@@ -1580,26 +1588,28 @@ it("creates newly relevant page rows after a live document edit before validatio
 });
 
 it("discards queued page navigation when another form replaces its entry", async () => {
-	const doc: ControllerDocSource = sectionEntryDoc();
-	const form = doc.formOrder[doc.moduleOrder[0]][0];
-	const second = Object.values(doc.fields).find(
+	const built: ControllerDocSource = sectionEntryDoc();
+	const form = built.formOrder[built.moduleOrder[0]][0];
+	const second = Object.values(built.fields).find(
 		(field) => field.id === "second",
 	);
 	if (!second) throw new Error("Missing second section");
-	doc.forms[OTHER_FORM_UUID] = {
-		uuid: OTHER_FORM_UUID,
-		id: "other",
-		name: "Other",
-		type: "survey",
-	};
-	doc.fields[SECOND_FIELD_UUID] = {
-		uuid: SECOND_FIELD_UUID,
-		id: "answer",
-		kind: "text",
-		label: proseText("Answer"),
-	};
-	doc.formOrder[doc.moduleOrder[0]].push(OTHER_FORM_UUID);
-	doc.fieldOrder[OTHER_FORM_UUID] = [SECOND_FIELD_UUID];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[OTHER_FORM_UUID] = {
+			uuid: OTHER_FORM_UUID,
+			id: "other",
+			name: "Other",
+			type: "survey",
+		};
+		doc.fields[SECOND_FIELD_UUID] = {
+			uuid: SECOND_FIELD_UUID,
+			id: "answer",
+			kind: "text",
+			label: proseText("Answer"),
+		};
+		doc.formOrder[doc.moduleOrder[0]].push(OTHER_FORM_UUID);
+		doc.fieldOrder[OTHER_FORM_UUID] = [SECOND_FIELD_UUID];
+	});
 	const ctrl = controllerForDoc(doc);
 	await ctrl.activateFormAsync(form);
 	const navigation = ctrl.enterSectionAsync(second.uuid);
@@ -1616,24 +1626,26 @@ it("discards queued page navigation when another form replaces its entry", async
 it.each([false, true])(
 	"cold context refreshes only unvisited query membership (visited=%s)",
 	async (visited) => {
-		const doc: ControllerDocSource = sectionEntryDoc();
-		const form = doc.formOrder[doc.moduleOrder[0]][0];
-		const second = Object.values(doc.fields).find(
+		const built: ControllerDocSource = sectionEntryDoc();
+		const form = built.formOrder[built.moduleOrder[0]][0];
+		const second = Object.values(built.fields).find(
 			(field) => field.id === "second",
 		);
-		const rounds = Object.values(doc.fields).find(
+		const rounds = Object.values(built.fields).find(
 			(field) => field.id === "rounds",
 		);
 		if (!second || !rounds) throw new Error("Missing fixture fields");
-		doc.fields[rounds.uuid] = {
-			uuid: rounds.uuid,
-			id: "rounds",
-			kind: "repeat",
-			repeat_mode: "query_bound",
-			data_source: {
-				ids_query: `if(instance('commcaresession')/session/context/deviceid = 'commcare_${TEST_ANDROID_DEVICE_ID}', '', 'round')`,
-			},
-		};
+		const doc = editDoc(built, (doc) => {
+			doc.fields[rounds.uuid] = {
+				uuid: rounds.uuid,
+				id: "rounds",
+				kind: "repeat",
+				repeat_mode: "query_bound",
+				data_source: {
+					ids_query: `if(instance('commcaresession')/session/context/deviceid = 'commcare_${TEST_ANDROID_DEVICE_ID}', '', 'round')`,
+				},
+			};
+		});
 		const ctrl = controllerForDoc(doc);
 		ctrl.setPreviewDevice(androidDevice());
 		await ctrl.activateFormAsync(form);
@@ -1670,19 +1682,21 @@ it("applies the session's device arriving alongside a presentation rebuild", asy
 });
 
 it("reconciles questions added and renamed during a presentation rebuild", async () => {
-	const doc: ControllerDocSource = sectionEntryDoc();
-	const form = doc.formOrder[doc.moduleOrder[0]][0];
-	const fields = Object.values(doc.fields);
+	const built: ControllerDocSource = sectionEntryDoc();
+	const form = built.formOrder[built.moduleOrder[0]][0];
+	const fields = Object.values(built.fields);
 	const first = fields.find((field) => field.id === "first");
 	const second = fields.find((field) => field.id === "second");
 	if (!first || !second) throw new Error("Missing fixture sections");
-	doc.fields[RESULT_FIELD_UUID] = {
-		uuid: RESULT_FIELD_UUID,
-		id: "trigger",
-		kind: "hidden",
-		calculate: term(literal("ready")),
-	};
-	doc.fieldOrder[first.uuid].push(RESULT_FIELD_UUID);
+	const doc = editDoc(built, (doc) => {
+		doc.fields[RESULT_FIELD_UUID] = {
+			uuid: RESULT_FIELD_UUID,
+			id: "trigger",
+			kind: "hidden",
+			calculate: term(literal("ready")),
+		};
+		doc.fieldOrder[first.uuid].push(RESULT_FIELD_UUID);
+	});
 	const store = createBlueprintDocStore();
 	store.getState().load(admittedControllerDoc(doc));
 	store.getState().startTracking();

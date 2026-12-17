@@ -13,6 +13,7 @@ import {
 	addFixtureField,
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
@@ -158,11 +159,12 @@ function fixture(
 			},
 		],
 	});
-	doc.userProperties = {
-		[WORKER_REGION]: { uuid: WORKER_REGION, slug: "region", label: "Region" },
-	};
-	doc.userPropertyOrder = [WORKER_REGION];
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.userProperties = {
+			[WORKER_REGION]: { uuid: WORKER_REGION, slug: "region", label: "Region" },
+		};
+		doc.userPropertyOrder = [WORKER_REGION];
+	});
 }
 
 function rowOf(
@@ -237,20 +239,22 @@ describe("each destination's row", () => {
 	});
 
 	it("reads another change's write read-only, by that change's sentence", () => {
-		const doc = fixture("followup");
-		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-		doc.forms[formUuid].caseOperations?.push({
-			uuid: testUuid("row-other-update"),
-			id: "update_patient",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			writes: [
-				{
-					property: "status",
-					value: { kind: "term", term: { kind: "field", uuid: BLANK } },
-				},
-			],
+		const base = fixture("followup");
+		const formUuid = base.formOrder[base.moduleOrder[0]][0];
+		const doc = editDoc(base, (doc) => {
+			doc.forms[formUuid].caseOperations?.push({
+				uuid: testUuid("row-other-update"),
+				id: "update_patient",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "status",
+						value: { kind: "term", term: { kind: "field", uuid: BLANK } },
+					},
+				],
+			});
 		});
 		const row = rowOf(doc, BLANK);
 		expect(row.readOnly).toBe(true);

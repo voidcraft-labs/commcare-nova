@@ -21,7 +21,12 @@
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
@@ -65,7 +70,7 @@ function patientsDoc(
 				"case_name",
 			),
 		];
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Clinic",
 		// A menu whose forms read the search runs in Web Apps alone.
 		...(options.formsReadSearch === true && {
@@ -119,8 +124,15 @@ function patientsDoc(
 			},
 		],
 	});
-	if (options.heldAdvanced === true)
-		doc.modules[PATIENTS] = { ...doc.modules[PATIENTS], heldKind: "advanced" };
+	const doc =
+		options.heldAdvanced === true
+			? editDoc(built, (doc) => {
+					doc.modules[PATIENTS] = {
+						...doc.modules[PATIENTS],
+						heldKind: "advanced",
+					};
+				})
+			: built;
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	return doc;
 }
@@ -183,12 +195,13 @@ describe("a case list menu item beside forms", () => {
 		expect(caseList.show).toBe(true);
 		expect(caseList.label).toEqual({ en: "All patients" });
 		// The item's media, in the dict shape a module's own media takes.
-		const twin = patientsDoc({ item });
-		twin.modules[PATIENTS] = {
-			...twin.modules[PATIENTS],
-			icon: mediaIds.icon,
-			audioLabel: mediaIds.audio,
-		};
+		const twin = editDoc(patientsDoc({ item }), (doc) => {
+			doc.modules[PATIENTS] = {
+				...doc.modules[PATIENTS],
+				icon: mediaIds.icon,
+				audioLabel: mediaIds.audio,
+			};
+		});
 		const module = exported(twin).hq.modules[0];
 		expect(caseList.media_image).toEqual(module.media_image);
 		expect(caseList.media_audio).toEqual(module.media_audio);

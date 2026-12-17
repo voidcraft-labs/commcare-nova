@@ -7,6 +7,7 @@
  * canonical choice that changes what the export prints.
  */
 import { expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -27,13 +28,12 @@ function bilingual(titled: boolean): {
 	doc: BlueprintDoc;
 	unit: ReturnType<typeof makeTranslationUnitId>;
 } {
-	const doc = localizationWireFixture("prompts");
-	const localization = doc.localization;
+	const prompts = localizationWireFixture("prompts");
+	const localization = prompts.localization;
 	if (localization === undefined) throw new Error("The fixture is English.");
-	const moduleUuid = doc.moduleOrder[0] ?? "";
-	const module = doc.modules[moduleUuid];
-	if (module === undefined) throw new Error("The fixture holds no menu.");
-	if (titled) module.caseSearchConfig = { searchScreenTitle: "Search" };
+	const moduleUuid = prompts.moduleOrder[0] ?? "";
+	if (prompts.modules[moduleUuid] === undefined)
+		throw new Error("The fixture holds no menu.");
 	const unit = makeTranslationUnitId("module", moduleUuid, "search-title");
 	const entry = translationEntryFor(
 		"text",
@@ -42,14 +42,20 @@ function bilingual(titled: boolean): {
 		"eng",
 	);
 	if (entry === undefined) throw new Error("The title's entry is empty.");
-	doc.localization = {
-		...localization,
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		translations: {
-			spa: { ...(localization.translations.spa ?? {}), [unit]: entry },
-		},
-	};
+	const doc = editDoc(prompts, (doc) => {
+		if (titled)
+			doc.modules[moduleUuid].caseSearchConfig = {
+				searchScreenTitle: "Search",
+			};
+		doc.localization = {
+			...localization,
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			translations: {
+				spa: { ...(localization.translations.spa ?? {}), [unit]: entry },
+			},
+		};
+	});
 	return { doc, unit };
 }
 

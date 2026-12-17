@@ -12,7 +12,7 @@ import { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { SESSION_FORM_READ_MESSAGE } from "@/lib/commcare/validator/formLogicFindings";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { literal, term } from "@/lib/domain/expression/builders";
@@ -32,7 +32,7 @@ const FIELD = testUuid("lint-field");
 const LINK = testUuid("lint-link");
 
 function fixture() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "patient",
@@ -58,13 +58,14 @@ function fixture() {
 			},
 		],
 	});
-	doc.forms[FORM].formLinks = [
-		{
-			uuid: LINK,
-			target: { type: "form", moduleUuid: MODULE, formUuid: FORM },
-		},
-	];
-	return doc;
+	return editDoc(built, (doc) => {
+		doc.forms[FORM].formLinks = [
+			{
+				uuid: LINK,
+				target: { type: "form", moduleUuid: MODULE, formUuid: FORM },
+			},
+		];
+	});
 }
 
 const FIELD_SLOT: ExpressionSlotRef = {

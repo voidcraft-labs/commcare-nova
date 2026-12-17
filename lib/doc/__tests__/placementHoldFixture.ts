@@ -5,6 +5,7 @@
  * fixture, so a hold's verdict is read over the same shapes its rules are
  * tested on.
  */
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	OP,
 	OWN,
@@ -107,8 +108,7 @@ export function holdFixture(
 			},
 		],
 	});
-	configure(doc, formUuid);
-	return { doc, formUuid };
+	return { doc: editDoc(doc, (doc) => configure(doc, formUuid)), formUuid };
 }
 
 export function operationHold(

@@ -21,7 +21,7 @@ import * as fc from "fast-check";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { advancedDocArbitrary } from "@/lib/commcare/__tests__/advancedDocArbitrary";
 import { menuScreenDocArbitrary } from "@/lib/commcare/__tests__/menuScreenDocArbitrary";
 import { suiteDocArbitrary } from "@/lib/commcare/__tests__/suiteDocArbitrary";
@@ -148,7 +148,7 @@ describe("a diff whose catalog tail gives back a translated choice", () => {
 		readonly declared: boolean;
 		readonly translated: boolean;
 	}): BlueprintDoc {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Clinic",
 			caseTypes: [
 				{
@@ -214,28 +214,30 @@ describe("a diff whose catalog tail gives back a translated choice", () => {
 				},
 			],
 		});
-		const unit = translationUnitsById(doc).get(stage);
+		const unit = translationUnitsById(built).get(stage);
 		if (unit === undefined)
 			throw new Error("The fixture's choice has no translation unit.");
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "fra"],
-			wireCodes: { eng: "en", fra: "fra" },
-			translations: {
-				fra: input.translated
-					? {
-							[stage]: {
-								value: proseText("Précoce"),
-								sourceFingerprint: unit.sourceFingerprint,
-								origin: "human",
-								review: "reviewed",
-								translatedFrom: "eng",
-							},
-						}
-					: {},
-			},
-		};
+		const doc = editDoc(built, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "fra"],
+				wireCodes: { eng: "en", fra: "fra" },
+				translations: {
+					fra: input.translated
+						? {
+								[stage]: {
+									value: proseText("Précoce"),
+									sourceFingerprint: unit.sourceFingerprint,
+									origin: "human",
+									review: "reviewed",
+									translatedFrom: "eng",
+								},
+							}
+						: {},
+				},
+			};
+		});
 		return stored(doc);
 	}
 

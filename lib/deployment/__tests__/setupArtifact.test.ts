@@ -2,7 +2,12 @@
  * it does not claim that following these instructions executed anything on HQ. */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { workerWireFixture } from "@/lib/commcare/__tests__/workerWireFixture";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -13,6 +18,7 @@ import {
 	automationMessageText,
 	type BlueprintDoc,
 	blueprintDocSchema,
+	type Field,
 	type LevelAddressBook,
 	type LevelCaseFlow,
 	type OrganizationLevel,
@@ -112,16 +118,16 @@ function level(
 	};
 }
 function organizationDoc(): BlueprintDoc {
-	const doc = baseDoc();
-	// Storage order deliberately disagrees with both dependency and authored order.
-	doc.organizationLevels = {
-		[CLINIC]: level(CLINIC, "clinic", "Clinic", DISTRICT),
-		[DISTRICT]: level(DISTRICT, "district", "District", STATE),
-		[STATE]: level(STATE, "state", "State"),
-		[PARTNER]: level(PARTNER, "partner", "Partner"),
-	};
-	doc.organizationLevelOrder = [PARTNER, CLINIC, DISTRICT, STATE];
-	return doc;
+	return editDoc(baseDoc(), (doc) => {
+		// Storage order deliberately disagrees with both dependency and authored order.
+		doc.organizationLevels = {
+			[CLINIC]: level(CLINIC, "clinic", "Clinic", DISTRICT),
+			[DISTRICT]: level(DISTRICT, "district", "District", STATE),
+			[STATE]: level(STATE, "state", "State"),
+			[PARTNER]: level(PARTNER, "partner", "Partner"),
+		};
+		doc.organizationLevelOrder = [PARTNER, CLINIC, DISTRICT, STATE];
+	});
 }
 function place(
 	id: string,
@@ -200,9 +206,9 @@ it.each([
 
 /** The base document declaring where it runs. */
 function declaring(runsOnlyOn: "web-apps" | "android"): BlueprintDoc {
-	const doc = baseDoc();
-	doc.appSettings = { ...doc.appSettings, runsOnlyOn };
-	return doc;
+	return editDoc(baseDoc(), (doc) => {
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn };
+	});
 }
 
 const WEB_APPS_SERVES_RELEASED =
@@ -282,11 +288,13 @@ describe("the Web Apps section", () => {
 });
 
 it("offers the app's logo for upload in CommCare HQ whenever the app has one", () => {
-	const doc = baseDoc();
+	let doc = baseDoc();
 	expect(artifact({ doc }).sections.some((item) => item.id === "logo")).toBe(
 		false,
 	);
-	doc.logo = asMediaAssetId("11111111-1111-4111-8111-111111111111");
+	doc = editDoc(doc, (doc) => {
+		doc.logo = asMediaAssetId("11111111-1111-4111-8111-111111111111");
+	});
 	const logo = section(artifact({ doc }), "logo");
 	expect(logo.summary).toBe(LOGO_UPLOAD_STEP_TEXT);
 	expect(logo.url).toBe(
@@ -435,8 +443,9 @@ const flowCases: {
 it.each(flowCases)(
 	"projects $label case flow independently of the address book",
 	({ flow, ownership, descendants }) => {
-		const doc = organizationDoc();
-		district(doc).caseFlow = flow;
+		const doc = editDoc(organizationDoc(), (doc) => {
+			district(doc).caseFlow = flow;
+		});
 		const step = section(artifact({ doc }), "organization").steps.find(
 			({ id }) => id === DISTRICT,
 		);
@@ -508,8 +517,9 @@ const bookCases: { label: string; book: LevelAddressBook; detail: string[] }[] =
 it.each(bookCases)(
 	"projects the $label address book with exact named levels and controls",
 	({ book, detail }) => {
-		const doc = organizationDoc();
-		district(doc).addressBook = book;
+		const doc = editDoc(organizationDoc(), (doc) => {
+			district(doc).addressBook = book;
+		});
 		const step = section(artifact({ doc }), "organization").steps.find(
 			({ id }) => id === DISTRICT,
 		);
@@ -523,29 +533,30 @@ it.each(bookCases)(
 );
 
 it("regenerates ordered worker and place fields with current names, choices, requiredness and stable identities", () => {
-	const doc = baseDoc();
-	doc.userProperties = {
-		[WORKER_A]: {
-			uuid: WORKER_A,
-			slug: "area",
-			label: "Area",
-			choices: ["North", "South"],
-			required: true,
-		},
-		[WORKER_B]: { uuid: WORKER_B, slug: "team", label: "Team" },
-	};
-	doc.userPropertyOrder = [WORKER_B, WORKER_A];
-	doc.locationProperties = {
-		[PROPERTY_A]: {
-			uuid: PROPERTY_A,
-			slug: "size",
-			label: "Size",
-			choices: ["small", "large"],
-			required: true,
-		},
-		[PROPERTY_B]: { uuid: PROPERTY_B, slug: "zone", label: "Zone" },
-	};
-	doc.locationPropertyOrder = [PROPERTY_B, PROPERTY_A];
+	let doc = editDoc(baseDoc(), (doc) => {
+		doc.userProperties = {
+			[WORKER_A]: {
+				uuid: WORKER_A,
+				slug: "area",
+				label: "Area",
+				choices: ["North", "South"],
+				required: true,
+			},
+			[WORKER_B]: { uuid: WORKER_B, slug: "team", label: "Team" },
+		};
+		doc.userPropertyOrder = [WORKER_B, WORKER_A];
+		doc.locationProperties = {
+			[PROPERTY_A]: {
+				uuid: PROPERTY_A,
+				slug: "size",
+				label: "Size",
+				choices: ["small", "large"],
+				required: true,
+			},
+			[PROPERTY_B]: { uuid: PROPERTY_B, slug: "zone", label: "Zone" },
+		};
+		doc.locationPropertyOrder = [PROPERTY_B, PROPERTY_A];
+	});
 	const first = artifact({ doc });
 	expect(first.sections.map(({ id }) => id)).toEqual([
 		"worker-data",
@@ -592,18 +603,22 @@ it("regenerates ordered worker and place fields with current names, choices, req
 	expect(section(first, "place-data").caveats).toContain(
 		"A field marked required here with no value on one of your places makes CommCare HQ refuse that whole group of places, so fill the value in first or leave the field optional.",
 	);
-	doc.userProperties[WORKER_A] = {
-		uuid: WORKER_A,
-		slug: "region",
-		label: "Region",
-	};
-	doc.userPropertyOrder = [WORKER_A, WORKER_B];
-	doc.locationProperties[PROPERTY_A] = {
-		uuid: PROPERTY_A,
-		slug: "capacity",
-		label: "Capacity",
-	};
-	doc.locationPropertyOrder = [PROPERTY_A, PROPERTY_B];
+	doc = editDoc(doc, (doc) => {
+		if (!doc.userProperties || !doc.locationProperties)
+			throw new Error("Missing the worker and place fields.");
+		doc.userProperties[WORKER_A] = {
+			uuid: WORKER_A,
+			slug: "region",
+			label: "Region",
+		};
+		doc.userPropertyOrder = [WORKER_A, WORKER_B];
+		doc.locationProperties[PROPERTY_A] = {
+			uuid: PROPERTY_A,
+			slug: "capacity",
+			label: "Capacity",
+		};
+		doc.locationPropertyOrder = [PROPERTY_A, PROPERTY_B];
+	});
 	const next = artifact({ doc });
 	expect(section(next, "worker-data").steps[0]).toEqual({
 		id: WORKER_A,
@@ -619,7 +634,7 @@ it("regenerates ordered worker and place fields with current names, choices, req
 });
 
 it("summarizes live places by stable level identity through partial pushes, adoption and a rename", () => {
-	const doc = organizationDoc();
+	let doc = organizationDoc();
 	const root = place("state-place", STATE),
 		child = place("district-place", DISTRICT, root.id);
 	const archived = {
@@ -659,9 +674,11 @@ it("summarizes live places by stable level identity through partial pushes, adop
 	expect(first.caveats).toContain(
 		"Archiving a place in Nova stops Nova sending it, and leaves the one on CommCare HQ exactly where it is. Archive it there too if you want it out of the way, and note that its site code stays reserved either way.",
 	);
-	const state = doc.organizationLevels?.[STATE];
-	if (!state) throw new Error("Missing State");
-	state.name = "Province";
+	doc = editDoc(doc, (doc) => {
+		const state = doc.organizationLevels?.[STATE];
+		if (!state) throw new Error("Missing State");
+		state.name = "Province";
+	});
 	const next = section(
 		artifact({ doc, organization: { locations } }),
 		"places",
@@ -688,12 +705,12 @@ it("summarizes live places by stable level identity through partial pushes, adop
 
 describe("an organization CommCare HQ manages", () => {
 	function managedDoc(): BlueprintDoc {
-		const doc = organizationDoc();
-		doc.locationProperties = {
-			[PROPERTY_B]: { uuid: PROPERTY_B, slug: "zone", label: "Zone" },
-		};
-		doc.locationPropertyOrder = [PROPERTY_B];
-		return doc;
+		return editDoc(organizationDoc(), (doc) => {
+			doc.locationProperties = {
+				[PROPERTY_B]: { uuid: PROPERTY_B, slug: "zone", label: "Zone" },
+			};
+			doc.locationPropertyOrder = [PROPERTY_B];
+		});
 	}
 	const root = place("state-place", STATE);
 	const organization = {
@@ -833,53 +850,54 @@ describe("an organization CommCare HQ manages", () => {
 });
 
 it("regenerates automations in authored order and includes deep-link setup only while a destination exists", () => {
-	const doc = baseDoc();
-	doc.automations = {
-		[AUTOMATION_A]: {
-			uuid: AUTOMATION_A,
-			kind: "case-update",
-			name: "Close old patients",
-			caseType: "patient",
-			criteriaOperator: "all",
-			criteria: [],
-			setupOnlyCriteria: [],
-			updates: [],
-			closeCase: true,
-			serverModifiedBoundaryDays: 30,
-		},
-		[AUTOMATION_B]: {
-			uuid: AUTOMATION_B,
-			kind: "conditional-alert",
-			name: "Remind patients",
-			caseType: "patient",
-			criteriaOperator: "all",
-			criteria: [],
-			setupOnlyCriteria: [],
-			recipients: [{ uuid: testUuid("setup-recipient"), kind: "self" }],
-			schedule: {
-				kind: "immediate",
-				events: [
-					{
-						uuid: testUuid("setup-event"),
-						minutesToWait: 0,
-						content: {
-							kind: "sms",
-							message: automationMessageText("Please visit the clinic"),
-						},
-					},
-				],
+	let doc = editDoc(baseDoc(), (doc) => {
+		doc.automations = {
+			[AUTOMATION_A]: {
+				uuid: AUTOMATION_A,
+				kind: "case-update",
+				name: "Close old patients",
+				caseType: "patient",
+				criteriaOperator: "all",
+				criteria: [],
+				setupOnlyCriteria: [],
+				updates: [],
+				closeCase: true,
+				serverModifiedBoundaryDays: 30,
 			},
-			includeDescendantLocations: false,
-			locationLevelUuids: [],
-			userDataFilters: [],
-			useUserCaseForFilter: false,
-		},
-	};
-	doc.automationOrder = [AUTOMATION_B, AUTOMATION_A];
-	doc.modules[MODULE].entryPoint = {
-		uuid: testUuid("setup-entry"),
-		id: "patients",
-	};
+			[AUTOMATION_B]: {
+				uuid: AUTOMATION_B,
+				kind: "conditional-alert",
+				name: "Remind patients",
+				caseType: "patient",
+				criteriaOperator: "all",
+				criteria: [],
+				setupOnlyCriteria: [],
+				recipients: [{ uuid: testUuid("setup-recipient"), kind: "self" }],
+				schedule: {
+					kind: "immediate",
+					events: [
+						{
+							uuid: testUuid("setup-event"),
+							minutesToWait: 0,
+							content: {
+								kind: "sms",
+								message: automationMessageText("Please visit the clinic"),
+							},
+						},
+					],
+				},
+				includeDescendantLocations: false,
+				locationLevelUuids: [],
+				userDataFilters: [],
+				useUserCaseForFilter: false,
+			},
+		};
+		doc.automationOrder = [AUTOMATION_B, AUTOMATION_A];
+		doc.modules[MODULE].entryPoint = {
+			uuid: testUuid("setup-entry"),
+			id: "patients",
+		};
+	});
 	const result = artifact({ doc, server: "eu" });
 	expect(result.sections.map(({ id }) => id)).toEqual([
 		"automations",
@@ -908,9 +926,13 @@ it("regenerates automations in authored order and includes deep-link setup only 
 		"enable-deep-links",
 		"release-links",
 	]);
-	doc.automations[AUTOMATION_A].name = "Close retired patients";
-	doc.automationOrder = [AUTOMATION_A, AUTOMATION_B];
-	delete doc.modules[MODULE].entryPoint;
+	doc = editDoc(doc, (doc) => {
+		const automation = doc.automations?.[AUTOMATION_A];
+		if (!automation) throw new Error("Missing the first automation.");
+		automation.name = "Close retired patients";
+		doc.automationOrder = [AUTOMATION_A, AUTOMATION_B];
+		delete doc.modules[MODULE].entryPoint;
+	});
 	const next = artifact({ doc });
 	expect(section(next, "automations").steps[0]?.text).toContain(
 		"Close retired patients",
@@ -966,26 +988,38 @@ it("names only unambiguous uploaded targets and projects absence as an absent se
 });
 
 it("identifies read-only worker forms in setup, without confusing menu session data with worker-record access", () => {
-	const { doc, formUuid, fieldUuid } = workerWireFixture();
+	let { doc, formUuid, fieldUuid } = workerWireFixture();
 	expect(workerRecordRequirements(doc)).toEqual([
 		{ formUuid, name: "Check", reads: true, writes: false },
 	]);
 	expect(
 		section(artifact({ doc }), "worker-record").steps.map((s) => s.id),
 	).toEqual([formUuid]);
+	/** `doc` with `edit` applied to the form's text question. */
+	const editQuestion = (
+		doc: BlueprintDoc,
+		edit: (field: Extract<Field, { kind: "text" }>, doc: BlueprintDoc) => void,
+	) =>
+		editDoc(doc, (doc) => {
+			const field = doc.fields[fieldUuid];
+			if (field.kind !== "text") throw new Error("Expected text question");
+			edit(field, doc);
+		});
 	// Keep the module's worker-data condition but remove every form read.
-	const field = doc.fields[fieldUuid];
-	if (field.kind !== "text") throw new Error("Expected text question");
-	delete field.relevant;
-	for (const uuid of doc.fieldOrder[formUuid])
-		if (uuid !== fieldUuid) delete doc.fields[uuid];
-	doc.fieldOrder[formUuid] = [fieldUuid];
+	doc = editQuestion(doc, (field, doc) => {
+		delete field.relevant;
+		for (const uuid of doc.fieldOrder[formUuid])
+			if (uuid !== fieldUuid) delete doc.fields[uuid];
+		doc.fieldOrder[formUuid] = [fieldUuid];
+	});
 	expect(workerRecordRequirements(doc)).toEqual([]);
 	expect(artifact({ doc }).sections.some((s) => s.id === "worker-record")).toBe(
 		false,
 	);
 	// A visible worker name has the same prerequisite.
-	field.label = { parts: [{ kind: "user-ref", property: "case_name" }] };
+	doc = editQuestion(doc, (field) => {
+		field.label = { parts: [{ kind: "user-ref", property: "case_name" }] };
+	});
 	expect(workerRecordRequirements(doc)[0]).toMatchObject({
 		reads: true,
 		writes: false,
@@ -995,31 +1029,35 @@ it("identifies read-only worker forms in setup, without confusing menu session d
 
 it("includes worker-record writes even when the form reads no worker information", () => {
 	const propertyUuid = testUuid("worker-record-write");
-	const doc = buildDoc({
-		modules: [
-			{
-				name: "Worker notes",
-				forms: [
-					{
-						name: "Save my note",
-						type: "survey",
-						fields: [
-							f({
-								kind: "text",
-								id: "note",
-								label: "Note",
-								caseWrite: { caseType: "commcare-user", property: "note" },
-							}),
-						],
-					},
-				],
-			},
-		],
-	});
-	doc.userProperties = {
-		[propertyUuid]: { uuid: propertyUuid, slug: "note", label: "Note" },
-	};
-	doc.userPropertyOrder = [propertyUuid];
+	const doc = editDoc(
+		buildDoc({
+			modules: [
+				{
+					name: "Worker notes",
+					forms: [
+						{
+							name: "Save my note",
+							type: "survey",
+							fields: [
+								f({
+									kind: "text",
+									id: "note",
+									label: "Note",
+									caseWrite: { caseType: "commcare-user", property: "note" },
+								}),
+							],
+						},
+					],
+				},
+			],
+		}),
+		(doc) => {
+			doc.userProperties = {
+				[propertyUuid]: { uuid: propertyUuid, slug: "note", label: "Note" },
+			};
+			doc.userPropertyOrder = [propertyUuid];
+		},
+	);
 	expect(workerRecordRequirements(doc)).toEqual([
 		{
 			formUuid: doc.formOrder[doc.moduleOrder[0]][0],
@@ -1035,7 +1073,7 @@ it.each(["rename", "owner"] as const)(
 	"sets up a worker case when the only update is %s",
 	(facet) => {
 		const field = testUuid("worker-facet-answer");
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Workers",
@@ -1051,18 +1089,20 @@ it.each(["rename", "owner"] as const)(
 				},
 			],
 		});
-		const [module] = doc.moduleOrder;
-		const [form] = doc.formOrder[module];
-		doc.forms[form].caseOperations = [
-			{
-				action: "update",
-				id: "worker",
-				uuid: testUuid("worker-facet-operation"),
-				caseType: "commcare-user",
-				target: { kind: "worker-record" },
-				[facet]: term(formField(field)),
-			},
-		];
+		const [module] = built.moduleOrder;
+		const [form] = built.formOrder[module];
+		const doc = editDoc(built, (doc) => {
+			doc.forms[form].caseOperations = [
+				{
+					action: "update",
+					id: "worker",
+					uuid: testUuid("worker-facet-operation"),
+					caseType: "commcare-user",
+					target: { kind: "worker-record" },
+					[facet]: term(formField(field)),
+				},
+			];
+		});
 		expect(workerRecordRequirements(doc)).toEqual([
 			{ formUuid: form, name: "Update worker", reads: false, writes: true },
 		]);
@@ -1213,25 +1253,28 @@ describe("the distance search section", () => {
 	});
 
 	it("regenerates from the document: a rename moves the step and a removed search drops the section", () => {
-		const doc = distanceDoc();
-		const nearby = doc.modules[doc.moduleOrder[0]];
-		if (nearby === undefined) throw new Error("Missing Nearby patients");
-		nearby.name = "Patients close by";
+		let doc = editDoc(distanceDoc(), (doc) => {
+			const nearby = doc.modules[doc.moduleOrder[0]];
+			if (nearby === undefined) throw new Error("Missing Nearby patients");
+			nearby.name = "Patients close by";
+		});
 		expect(
 			section(artifact({ doc }), "distance-search").steps[0]?.detail,
 		).toEqual([
 			"The searches in “Patients close by” and “Patients near the clinic” measure distance on it.",
 		]);
-		for (const uuid of doc.moduleOrder.slice(0, 2)) {
-			const mod = doc.modules[uuid];
-			if (mod?.caseListConfig === undefined) throw new Error("Missing list");
-			mod.caseListConfig = {
-				...mod.caseListConfig,
-				searchInputs: [],
-				filter: undefined,
-			};
-			delete mod.caseSearchConfig;
-		}
+		doc = editDoc(doc, (doc) => {
+			for (const uuid of doc.moduleOrder.slice(0, 2)) {
+				const mod = doc.modules[uuid];
+				if (mod?.caseListConfig === undefined) throw new Error("Missing list");
+				mod.caseListConfig = {
+					...mod.caseListConfig,
+					searchInputs: [],
+					filter: undefined,
+				};
+				delete mod.caseSearchConfig;
+			}
+		});
 		expect(artifact({ doc }).sections.map(({ id }) => id)).not.toContain(
 			"distance-search",
 		);

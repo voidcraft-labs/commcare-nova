@@ -4,7 +4,7 @@
  */
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -182,14 +182,14 @@ it("reserves an unlinked create's name, which an advanced open action reads, unt
 	// form an open action, which reads the question's trimmed sibling. With
 	// no placement known, its question is a candidate, so the generated-node
 	// names hold a sibling for either.
-	const doc = app("registration");
-	const form = doc.forms[FORM];
-	const visit = form?.caseOperations?.find(
-		(operation) => operation.uuid === VISIT,
-	);
-	if (visit === undefined || visit.action !== "create")
-		throw new Error("The fixture visit is missing.");
-	delete visit.links;
+	const doc = editDoc(app("registration"), (doc) => {
+		const visit = doc.forms[FORM]?.caseOperations?.find(
+			(operation) => operation.uuid === VISIT,
+		);
+		if (visit === undefined || visit.action !== "create")
+			throw new Error("The fixture visit is missing.");
+		delete visit.links;
+	});
 	expect(byId(doc, caseScalarTextGuards(doc, FORM))).toEqual({
 		name: "reject",
 		external: "allow",
@@ -230,16 +230,17 @@ it("checks only the questions a basic action reads where the caller knows the pl
 });
 
 it("checks a location and an hq_user_id, which HQ keeps in 255-character columns", () => {
-	const doc = app("registration");
-	const own = doc.forms[FORM]?.caseOperations?.find(
-		(operation) => operation.uuid === OWN,
-	);
-	if (own === undefined || own.action !== "own")
-		throw new Error("The fixture's own operation is missing.");
-	own.writes = [
-		{ property: "location_id", value: read(EXTERNAL) },
-		{ property: "hq_user_id", value: read(NOTE) },
-	];
+	const doc = editDoc(app("registration"), (doc) => {
+		const own = doc.forms[FORM]?.caseOperations?.find(
+			(operation) => operation.uuid === OWN,
+		);
+		if (own === undefined || own.action !== "own")
+			throw new Error("The fixture's own operation is missing.");
+		own.writes = [
+			{ property: "location_id", value: read(EXTERNAL) },
+			{ property: "hq_user_id", value: read(NOTE) },
+		];
+	});
 	expect(byId(doc, caseScalarTextGuards(doc, FORM))).toEqual({
 		name: "reject",
 		external: "allow",

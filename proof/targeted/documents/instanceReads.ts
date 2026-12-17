@@ -35,7 +35,7 @@
  * none.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	wireRow,
 	wireTable,
@@ -125,7 +125,7 @@ export function instanceReads() {
 			clinic({ kind: "location-field", field: "name" }),
 			term(literal(CLINIC_NAME)),
 		);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Region visits",
 		modules: [
@@ -236,21 +236,23 @@ export function instanceReads() {
 			},
 		],
 	});
-	doc.organizationLevels = Object.fromEntries(
-		LEVELS.map((level) => [level.uuid, level]),
-	);
-	doc.organizationLevelOrder = LEVELS.map((level) => level.uuid);
-	doc.locationProperties = {
-		[WARD]: { uuid: WARD, slug: "ward", label: "Ward" },
-		[UNSET]: { uuid: UNSET, slug: "unset", label: "Unset" },
-	};
-	doc.locationPropertyOrder = [WARD, UNSET];
-	const visit = doc.forms[form];
-	if (visit === undefined) throw new Error("No Region visit form.");
-	doc.forms[form] = {
-		...visit,
-		otherwise: { kind: "destination", destination: "module" },
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.organizationLevels = Object.fromEntries(
+			LEVELS.map((level) => [level.uuid, level]),
+		);
+		doc.organizationLevelOrder = LEVELS.map((level) => level.uuid);
+		doc.locationProperties = {
+			[WARD]: { uuid: WARD, slug: "ward", label: "Ward" },
+			[UNSET]: { uuid: UNSET, slug: "unset", label: "Unset" },
+		};
+		doc.locationPropertyOrder = [WARD, UNSET];
+		const visit = doc.forms[form];
+		if (visit === undefined) throw new Error("No Region visit form.");
+		doc.forms[form] = {
+			...visit,
+			otherwise: { kind: "destination", destination: "module" },
+		};
+	});
 
 	const intent: Expectation[] = (["local", "A"] as const).map((exportName) => ({
 		id: `table-and-places-${exportName}`,

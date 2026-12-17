@@ -4,6 +4,7 @@ import {
 	addFixtureField,
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
@@ -63,7 +64,7 @@ it("derives the exact fresh-case date overwrite only from the committed required
 	const source = testUuid("retype-projection-text");
 	const date = testUuid("retype-projection-date");
 	const update = testUuid("retype-projection-update");
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{
 				name: "patient",
@@ -95,30 +96,32 @@ it("derives the exact fresh-case date overwrite only from the committed required
 			},
 		],
 	});
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-	doc.forms[formUuid] = {
-		...doc.forms[formUuid],
-		caseOperations: [
-			{
-				uuid: OP_ROOT,
-				id: "created",
-				action: "create",
-				caseType: "patient",
-				target: { kind: "new" },
-				name: term(literal("Sample")),
-				writes: [{ property: "kept", value: term(formField(source)) }],
-			},
-			{
-				uuid: update,
-				id: "retyped",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "op", opUuid: OP_ROOT },
-				retype: "visit",
-				writes: [{ property: "kept", value: term(formField(date)) }],
-			},
-		],
-	};
+	const formUuid = built.formOrder[built.moduleOrder[0]][0];
+	const doc = editDoc(built, (doc) => {
+		doc.forms[formUuid] = {
+			...built.forms[formUuid],
+			caseOperations: [
+				{
+					uuid: OP_ROOT,
+					id: "created",
+					action: "create",
+					caseType: "patient",
+					target: { kind: "new" },
+					name: term(literal("Sample")),
+					writes: [{ property: "kept", value: term(formField(source)) }],
+				},
+				{
+					uuid: update,
+					id: "retyped",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "op", opUuid: OP_ROOT },
+					retype: "visit",
+					writes: [{ property: "kept", value: term(formField(date)) }],
+				},
+			],
+		};
+	});
 	const engine = engineFor(doc, formUuid);
 	engine.setValue("/data/written_text", "blue");
 	engine.setValue("/data/written_date", "2025-12-01");

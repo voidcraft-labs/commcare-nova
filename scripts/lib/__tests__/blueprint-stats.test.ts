@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
+	editDoc,
 	f,
 	lowerFixtureCaseWrites,
 } from "@/lib/__tests__/docHelpers";
@@ -138,7 +139,7 @@ describe("blueprint stats case-write quality", () => {
 });
 
 it("counts nested authored fields and projects their UUID-based logic to current names", () => {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "Visits",
@@ -179,9 +180,11 @@ it("counts nested authored fields and projects their UUID-based logic to current
 			{ name: "Empty", forms: [] },
 		],
 	});
-	const age = Object.values(doc.fields).find((field) => field.id === "age");
-	if (age === undefined) throw new Error("Missing age field");
-	age.id = "years";
+	const doc = editDoc(built, (doc) => {
+		const age = Object.values(doc.fields).find((field) => field.id === "age");
+		if (age === undefined) throw new Error("Missing age field");
+		age.id = "years";
+	});
 	const before = structuredClone(doc);
 	const stats = analyzeBlueprint(doc);
 	expect(stats.modules.map((module) => module.name)).toEqual([

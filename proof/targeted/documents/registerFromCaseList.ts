@@ -40,7 +40,7 @@
  * the worker enters (`./echo.ts`).
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	mediaIds,
 	mediaManifest,
@@ -107,6 +107,8 @@ function nameList(key: Key, name: string) {
 	return caseListOf([plainColumn(key(`${name}-name`), "case_name", "Name")]);
 }
 
+/** Has `host`'s list always offer a registration; writes `doc` in place,
+ *  so it runs inside an edit. */
 function offer(
 	doc: BlueprintDoc,
 	host: string,
@@ -118,7 +120,7 @@ function offer(
 export function registerFromCaseList() {
 	const id = "targeted-register-from-case-list";
 	const key: Key = (name) => targetedUuid(id, name);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Register from the list",
 		caseTypes: [
@@ -265,50 +267,51 @@ export function registerFromCaseList() {
 			},
 		],
 	});
-	doc.modules[key("registration")].formsInMenuAbove = true;
-	doc.modules[key("household-patients")].parentCaseModuleUuid =
-		key("households");
-	doc.modules[key("patient-visits")].parentModuleUuid = key("clinic");
-	doc.modules[key("intake-registration")].parentModuleUuid = key("intake");
-	doc.modules[key("intake-registration")].formsInMenuAbove = true;
 	const register = key("register-patient");
-	offer(doc, key("patients"), {
-		formUuid: register,
-		label: "Register a new patient",
-		icon: mediaIds.icon,
-		afterSubmit: "case-list",
-	});
-	offer(doc, key("patient-list"), {
-		formUuid: register,
-		afterSubmit: "new-case",
-	});
-	offer(doc, key("household-patients"), {
-		formUuid: register,
-		afterSubmit: "new-case",
-	});
-	offer(doc, key("patient-tiles"), {
-		formUuid: register,
-		afterSubmit: "case-list",
-	});
-	offer(doc, key("patient-visits"), {
-		formUuid: register,
-		afterSubmit: "new-case",
-	});
-	offer(doc, key("searched-patients"), {
-		formUuid: register,
-		afterSubmit: "case-list",
-	});
-	offer(doc, key("intake"), {
-		formUuid: register,
-		afterSubmit: "case-list",
-	});
-	offer(doc, key("households"), {
-		formUuid: key("register-household"),
-		afterSubmit: "new-case",
+	const doc = editDoc(built, (doc) => {
+		doc.modules[key("registration")].formsInMenuAbove = true;
+		doc.modules[key("household-patients")].parentCaseModuleUuid =
+			key("households");
+		doc.modules[key("patient-visits")].parentModuleUuid = key("clinic");
+		doc.modules[key("intake-registration")].parentModuleUuid = key("intake");
+		doc.modules[key("intake-registration")].formsInMenuAbove = true;
+		offer(doc, key("patients"), {
+			formUuid: register,
+			label: "Register a new patient",
+			icon: mediaIds.icon,
+			afterSubmit: "case-list",
+		});
+		offer(doc, key("patient-list"), {
+			formUuid: register,
+			afterSubmit: "new-case",
+		});
+		offer(doc, key("household-patients"), {
+			formUuid: register,
+			afterSubmit: "new-case",
+		});
+		offer(doc, key("patient-tiles"), {
+			formUuid: register,
+			afterSubmit: "case-list",
+		});
+		offer(doc, key("patient-visits"), {
+			formUuid: register,
+			afterSubmit: "new-case",
+		});
+		offer(doc, key("searched-patients"), {
+			formUuid: register,
+			afterSubmit: "case-list",
+		});
+		offer(doc, key("intake"), {
+			formUuid: register,
+			afterSubmit: "case-list",
+		});
+		offer(doc, key("households"), {
+			formUuid: key("register-household"),
+			afterSubmit: "new-case",
+		});
 	});
 	// D′ sends a worker who registers from "Patients" on with the new case,
 	// as the list's After registering choice does.
-	const edit = structuredClone(doc);
 	const changed: AlwaysOfferedRegistration = {
 		kind: "always",
 		formUuid: register,
@@ -316,7 +319,9 @@ export function registerFromCaseList() {
 		icon: mediaIds.icon,
 		afterSubmit: "new-case",
 	};
-	edit.modules[key("patients")].caseListRegistrationForm = changed;
+	const edit = editDoc(doc, (edit) => {
+		edit.modules[key("patients")].caseListRegistrationForm = changed;
+	});
 	const plan = alwaysOfferedRegistrationMutations(
 		doc,
 		key("patients"),
@@ -351,7 +356,7 @@ export function registerFromCaseList() {
 export function registerFromCaseListWebApps() {
 	const id = "targeted-register-from-case-list-web-apps";
 	const key: Key = (name) => targetedUuid(id, name);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Register from the list in Web Apps",
 		// Forms that read the search, and choosing several cases, run in Web
@@ -406,13 +411,15 @@ export function registerFromCaseListWebApps() {
 			},
 		],
 	});
-	offer(doc, key("searched-patients"), {
-		formUuid: key("register-patient"),
-		afterSubmit: "new-case",
-	});
-	offer(doc, key("selected-patients"), {
-		formUuid: key("register-patient"),
-		afterSubmit: "case-list",
+	const doc = editDoc(built, (doc) => {
+		offer(doc, key("searched-patients"), {
+			formUuid: key("register-patient"),
+			afterSubmit: "new-case",
+		});
+		offer(doc, key("selected-patients"), {
+			formUuid: key("register-patient"),
+			afterSubmit: "case-list",
+		});
 	});
 	return targetedDocument({
 		id,

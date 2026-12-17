@@ -8,7 +8,12 @@ import * as fc from "fast-check";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FieldSpec, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import {
@@ -60,114 +65,122 @@ function singleModuleDoc(): BlueprintDoc {
 	return doc;
 }
 function richDoc(): BlueprintDoc {
-	const doc = buildDoc({
-		appName: "Rich Clinic",
-		caseTypes: [
-			{
-				name: "patient",
-				properties: [
-					{ name: "age", label: proseText("Age"), data_type: "int" },
-					{ name: "village", label: proseText("Village"), data_type: "text" },
-				],
-			},
-			{
-				name: "household",
-				properties: [
-					{ name: "region", label: proseText("Region"), data_type: "text" },
-				],
-			},
-		],
-		modules: [
-			{
-				name: "Patients",
-				caseType: "patient",
-				caseListConfig: {
-					columns: [
-						plainColumn(testUuid("rich-patient-column"), "case_name", "Name"),
+	const doc = editDoc(
+		buildDoc({
+			appName: "Rich Clinic",
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "age", label: proseText("Age"), data_type: "int" },
+						{ name: "village", label: proseText("Village"), data_type: "text" },
 					],
-					searchInputs: [],
 				},
-				forms: [
-					{
-						name: "Register",
-						type: "registration",
-						fields: [
-							f({
-								kind: "text",
-								id: "case_name",
-								caseWrite: { caseType: "patient", property: "case_name" },
-							}),
-							f({
-								kind: "int",
-								id: "age",
-								caseWrite: { caseType: "patient", property: "age" },
-								label_media: { image: testMediaAssetId("rich-image") },
-							}),
-							f({
-								kind: "group",
-								id: "grp",
-								children: [
-									f({ kind: "text", id: "inner" }),
-									f({ kind: "text", id: "inner2" }),
-								],
-							}),
-							f({
-								kind: "repeat",
-								id: "rep",
-								children: [f({ kind: "text", id: "rep_q" })],
-							}),
-							f({ kind: "text", id: "outcome" }),
-						],
-					},
-					{
-						name: "Follow up",
-						type: "followup",
-						fields: [
-							f({
-								kind: "text",
-								id: "village",
-								caseWrite: { caseType: "patient", property: "village" },
-							}),
-						],
-					},
-				],
-			},
-			{
-				name: "Households",
-				caseType: "household",
-				caseListConfig: {
-					columns: [
-						plainColumn(testUuid("rich-household-column"), "case_name", "Name"),
+				{
+					name: "household",
+					properties: [
+						{ name: "region", label: proseText("Region"), data_type: "text" },
 					],
-					searchInputs: [],
 				},
-				forms: [
-					{
-						name: "Visit",
-						type: "followup",
-						fields: [
-							f({
-								kind: "text",
-								id: "region",
-								caseWrite: { caseType: "household", property: "region" },
-							}),
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: {
+						columns: [
+							plainColumn(testUuid("rich-patient-column"), "case_name", "Name"),
 						],
+						searchInputs: [],
 					},
-				],
-			},
-			{
-				name: "Survey",
-				forms: [
-					{
-						name: "Notes",
-						type: "survey",
-						fields: [f({ kind: "text", id: "notes" })],
+					forms: [
+						{
+							name: "Register",
+							type: "registration",
+							fields: [
+								f({
+									kind: "text",
+									id: "case_name",
+									caseWrite: { caseType: "patient", property: "case_name" },
+								}),
+								f({
+									kind: "int",
+									id: "age",
+									caseWrite: { caseType: "patient", property: "age" },
+									label_media: { image: testMediaAssetId("rich-image") },
+								}),
+								f({
+									kind: "group",
+									id: "grp",
+									children: [
+										f({ kind: "text", id: "inner" }),
+										f({ kind: "text", id: "inner2" }),
+									],
+								}),
+								f({
+									kind: "repeat",
+									id: "rep",
+									children: [f({ kind: "text", id: "rep_q" })],
+								}),
+								f({ kind: "text", id: "outcome" }),
+							],
+						},
+						{
+							name: "Follow up",
+							type: "followup",
+							fields: [
+								f({
+									kind: "text",
+									id: "village",
+									caseWrite: { caseType: "patient", property: "village" },
+								}),
+							],
+						},
+					],
+				},
+				{
+					name: "Households",
+					caseType: "household",
+					caseListConfig: {
+						columns: [
+							plainColumn(
+								testUuid("rich-household-column"),
+								"case_name",
+								"Name",
+							),
+						],
+						searchInputs: [],
 					},
-				],
-			},
-		],
-	});
-	doc.logo = testMediaAssetId("rich-logo");
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									kind: "text",
+									id: "region",
+									caseWrite: { caseType: "household", property: "region" },
+								}),
+							],
+						},
+					],
+				},
+				{
+					name: "Survey",
+					forms: [
+						{
+							name: "Notes",
+							type: "survey",
+							fields: [f({ kind: "text", id: "notes" })],
+						},
+					],
+				},
+			],
+		}),
+		(doc) => {
+			doc.logo = testMediaAssetId("rich-logo");
+		},
+	);
 	assertAdmittedDoc(doc);
 	return doc;
 }
@@ -663,12 +676,12 @@ describe("diffDocsToMutations — explicit cases", () => {
 				},
 			],
 		});
-		if (keysReversed) {
-			const entries = Object.entries(doc.fields).reverse();
+		if (!keysReversed) return doc;
+		const entries = Object.entries(doc.fields).reverse();
+		return editDoc(doc, (doc) => {
 			for (const [uuid] of entries) delete doc.fields[uuid as Uuid];
 			for (const [uuid, field] of entries) doc.fields[uuid as Uuid] = field;
-		}
-		return doc;
+		});
 	}
 	const question = (name: string, kind: "text" | "int" = "text") =>
 		f({

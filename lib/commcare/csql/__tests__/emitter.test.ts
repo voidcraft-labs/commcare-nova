@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	advancedSearchInputDef,
@@ -67,37 +68,44 @@ import { printCsql } from "../print";
 // admitted inside real apps. Native query evaluation/compilation lives in the
 // Search, prompt, navigation and CSQL function proof corpora.
 function contextFor(predicate: Expression): CsqlEmissionContext {
-	const doc = structuredClone(csqlArgumentFixture());
-	const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
-	if (!config || !doc.caseTypes) throw new Error("Fixture has typed Search");
-	doc.caseTypes = doc.caseTypes.map((caseType) => ({
-		...caseType,
-		properties: [
-			...caseType.properties,
-			...(caseType.name === "patient" || caseType.name === "family"
-				? [{ name: "age", label: proseText("Age"), data_type: "int" as const }]
-				: []),
-			...(caseType.name === "patient"
-				? [
-						{
-							name: "tags",
-							label: proseText("Tags"),
-							data_type: "multi_select" as const,
-						},
-					]
-				: []),
-		],
-	}));
-	delete config.filter;
-	config.searchInputs = [
-		advancedSearchInputDef(
-			testUuid("predicate-check"),
-			"query",
-			"Query",
-			"text",
-			predicate,
-		),
-	];
+	const doc = editDoc(csqlArgumentFixture(), (doc) => {
+		const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+		if (!config || !doc.caseTypes) throw new Error("Fixture has typed Search");
+		doc.caseTypes = doc.caseTypes.map((caseType) => ({
+			...caseType,
+			properties: [
+				...caseType.properties,
+				...(caseType.name === "patient" || caseType.name === "family"
+					? [
+							{
+								name: "age",
+								label: proseText("Age"),
+								data_type: "int" as const,
+							},
+						]
+					: []),
+				...(caseType.name === "patient"
+					? [
+							{
+								name: "tags",
+								label: proseText("Tags"),
+								data_type: "multi_select" as const,
+							},
+						]
+					: []),
+			],
+		}));
+		delete config.filter;
+		config.searchInputs = [
+			advancedSearchInputDef(
+				testUuid("predicate-check"),
+				"query",
+				"Query",
+				"text",
+				predicate,
+			),
+		];
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	expect(runValidation(doc, functionLookupContext)).toEqual([]);
 	return csqlFixtureContext(doc);

@@ -19,7 +19,7 @@
  * assembled, so a fixture keeps stating the content it means.
  */
 
-import { Immer } from "immer";
+import { freeze, Immer, produce } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { planExplicitPreloads } from "@/lib/doc/explicitPreloads";
@@ -452,6 +452,12 @@ type FixtureCaseType = Omit<CaseType, "properties"> & {
  * neither is refused, since the gate would refuse it on every declaration.
  * So each fixture keeps its meaning without stating a platform; a test of
  * the declaration gives `appSettings` itself.
+ *
+ * The document is frozen all the way down, as every document production
+ * holds is, so what is derived from it is remembered the way production
+ * remembers it. A variant of a fixture is made with `editDoc`; a test whose
+ * subject is a document that can still be written makes one the way
+ * production does (`hydrateWritableBlueprint`, an Immer draft).
  */
 export function buildDoc(
 	spec: DocSpec = {},
@@ -571,7 +577,25 @@ export function buildDoc(
 	resolveDocExpressions(doc);
 	bindDeclaredWorkerReads(doc);
 	if (spec.appSettings === undefined) declareContentPlatforms(doc);
-	return doc;
+	return freeze(doc, true);
+}
+
+/**
+ * `doc` with `edit` applied: a new frozen document that shares every record
+ * the edit did not write. `doc` itself is unchanged.
+ *
+ * A fixture is frozen, as every document production holds is, so a test that
+ * needs a variant of one states the change here. The edit runs after
+ * everything `buildDoc` settles (own cases, lowered writes, parsed
+ * expressions, the platform declaration), where `buildDoc`'s `configure`
+ * runs before it. Inside `edit` the document is an Immer draft: a value read
+ * from it is a draft too, so copy one with `current` before handing it to
+ * code that keeps or clones it.
+ */
+export function editDoc<T extends object>(doc: T, edit: (doc: T) => void): T {
+	return produce(doc, (draft) => {
+		edit(draft as T);
+	});
 }
 
 /** Where each fixture field's `caseWrite` sugar said its answer is saved. */

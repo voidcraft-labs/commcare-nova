@@ -6,31 +6,43 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	INSTANCE_READS,
 	instanceReadFixture,
 } from "@/lib/commcare/__tests__/instanceReadFixture";
 import { projectFormExpression } from "@/lib/doc/expressionText";
-import { calculatedColumn, proseText, type Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	calculatedColumn,
+	proseText,
+	type Uuid,
+} from "@/lib/domain";
 import {
 	instanceReadsDoc,
 	reads,
 } from "@/lib/domain/expression/__tests__/instanceReadsFixture";
-import type { ExpressionSlotRef } from "@/lib/domain/expression/types";
+import type {
+	Expression,
+	ExpressionSlotRef,
+} from "@/lib/domain/expression/types";
 import { expressionSchema } from "@/lib/domain/expression/types";
 import { projectSearchUses } from "@/lib/domain/projectSearches";
 import { parseFormExpression } from "../expressionAst";
 
-const { doc, table } = instanceReadFixture();
+const fixture = instanceReadFixture();
+const { table } = fixture;
 /* A second case type declaring `district`, so a read of it in a query with no
  * row type names no single declaring type. */
-doc.caseTypes = [
-	...(doc.caseTypes ?? []),
-	{
-		name: "household",
-		properties: [{ name: "district", label: proseText("District") }],
-	},
-];
+const doc = editDoc(fixture.doc, (doc) => {
+	doc.caseTypes = [
+		...(doc.caseTypes ?? []),
+		{
+			name: "household",
+			properties: [{ name: "district", label: proseText("District") }],
+		},
+	];
+});
 const lookup = new Map([[table.id, table]]);
 
 function slotIn(formUuid: Uuid, id: string): ExpressionSlotRef {
@@ -235,25 +247,37 @@ describe("secondary-instance reads in form logic", () => {
 	});
 
 	it("keeps project-space result children even when their names are unknown or also name case attributes", () => {
-		const sourceDoc = structuredClone(doc);
-		const module = sourceDoc.modules[INSTANCE_READS.searchModule];
 		const searchUuid = testUuid("worker-supplied-regional-results");
-		sourceDoc.appSettings.projectSearches = {
-			[searchUuid]: { name: "Regional results" },
-		};
-		module.caseSearchConfig = {
-			...module.caseSearchConfig,
-			projectSearch: {
-				searchUuid,
-				defaults: [
-					{
-						uuid: testUuid("district argument"),
-						name: "district",
-						value: { kind: "term", term: { kind: "literal", value: "north" } },
-					},
-				],
-			},
-		};
+		let sourceDoc = editDoc(doc, (doc) => {
+			const module = doc.modules[INSTANCE_READS.searchModule];
+			doc.appSettings.projectSearches = {
+				[searchUuid]: { name: "Regional results" },
+			};
+			module.caseSearchConfig = {
+				...module.caseSearchConfig,
+				projectSearch: {
+					searchUuid,
+					defaults: [
+						{
+							uuid: testUuid("district argument"),
+							name: "district",
+							value: {
+								kind: "term",
+								term: { kind: "literal", value: "north" },
+							},
+						},
+					],
+				},
+			};
+		});
+		/** The document with the hidden result calculating `expression`. */
+		const calculating = (expression: Expression, from: BlueprintDoc) =>
+			editDoc(from, (doc) => {
+				const field = doc.fields[CHECK_IN.uuid];
+				if (field.kind !== "hidden")
+					throw new Error("Expected a hidden result.");
+				field.calculate = expression;
+			});
 		for (const name of [
 			"risk_band",
 			"case_id",
@@ -281,9 +305,7 @@ describe("secondary-instance reads in form logic", () => {
 				projectFormExpression(sourceDoc, CHECK_IN, parsed.expression, lookup)
 					.text,
 			).toBe(text);
-			const field = sourceDoc.fields[CHECK_IN.uuid];
-			if (field.kind !== "hidden") throw new Error("Expected a hidden result.");
-			field.calculate = parsed.expression;
+			sourceDoc = calculating(parsed.expression, sourceDoc);
 			expect(projectSearchUses(sourceDoc)[0]?.results).toContainEqual({
 				name,
 				type: "text",
@@ -298,38 +320,39 @@ describe("secondary-instance reads in form logic", () => {
 		});
 		if (!parsed.ok || !parsed.expression)
 			throw new Error(JSON.stringify(parsed));
-		const found = sourceDoc.fields[CHECK_IN.uuid];
-		if (found.kind !== "hidden" || !module.caseListConfig)
-			throw new Error("Expected a searchable menu.");
-		found.calculate = parsed.expression;
-		// The result and local case have the same type. Its local district
-		// is read both from the form and an expression on the results screen.
-		module.caseListConfig.columns = [
-			calculatedColumn(testUuid("local count"), "Nearby", {
-				kind: "count",
-				via: {
-					kind: "cases",
-					source: "casedb",
-					where: [
-						{
-							kind: "eq",
-							left: {
-								kind: "term",
-								term: {
-									kind: "prop",
-									caseType: "patient",
-									property: "district",
+		const { expression } = parsed;
+		sourceDoc = editDoc(calculating(expression, sourceDoc), (doc) => {
+			const list = doc.modules[INSTANCE_READS.searchModule].caseListConfig;
+			if (!list) throw new Error("Expected a searchable menu.");
+			// The result and local case have the same type. Its local district
+			// is read both from the form and an expression on the results screen.
+			list.columns = [
+				calculatedColumn(testUuid("local count"), "Nearby", {
+					kind: "count",
+					via: {
+						kind: "cases",
+						source: "casedb",
+						where: [
+							{
+								kind: "eq",
+								left: {
+									kind: "term",
+									term: {
+										kind: "prop",
+										caseType: "patient",
+										property: "district",
+									},
+								},
+								right: {
+									kind: "term",
+									term: { kind: "literal", value: "north" },
 								},
 							},
-							right: {
-								kind: "term",
-								term: { kind: "literal", value: "north" },
-							},
-						},
-					],
-				},
-			}),
-		];
+						],
+					},
+				}),
+			];
+		});
 		const names = projectSearchUses(sourceDoc)[0]?.results.map(
 			(field) => field.name,
 		);
@@ -413,13 +436,14 @@ describe("secondary-instance reads in form logic", () => {
 	])(
 		"reopens a form expression that reads the opaque Search key %j",
 		(name) => {
-			const doc = instanceReadsDoc();
-			const list = doc.modules[reads.find].caseListConfig;
-			const input = list?.searchInputs.find(
-				({ uuid }) => uuid === reads.district,
-			);
-			if (!input) throw Error("Expected the District Search field");
-			input.name = name;
+			const doc = editDoc(instanceReadsDoc(), (doc) => {
+				const list = doc.modules[reads.find].caseListConfig;
+				const input = list?.searchInputs.find(
+					({ uuid }) => uuid === reads.district,
+				);
+				if (!input) throw Error("Expected the District Search field");
+				input.name = name;
+			});
 			const slot: ExpressionSlotRef = {
 				entity: "field",
 				uuid: reads.registerProbe,

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FieldSpec, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
@@ -659,7 +664,7 @@ describe("lookup type-context integration", () => {
 	});
 
 	it("walks only reachable forms semantically while structural extraction still sees detached carriers", () => {
-		const doc = surveyDoc([
+		const built = surveyDoc([
 			{
 				...select(
 					FIELD_2,
@@ -680,11 +685,13 @@ describe("lookup type-context integration", () => {
 				label: proseText("Future"),
 			}),
 		]);
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
-		doc.fieldOrder[formUuid] = doc.fieldOrder[formUuid].filter(
-			(uuid) => uuid !== FIELD_2,
-		);
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
+		const doc = editDoc(built, (doc) => {
+			doc.fieldOrder[formUuid] = doc.fieldOrder[formUuid].filter(
+				(uuid) => uuid !== FIELD_2,
+			);
+		});
 
 		const findings = runValidation(doc, LOOKUP_CONTEXT);
 		expect(
@@ -715,7 +722,7 @@ describe("lookup type-context integration", () => {
 			INT_A,
 			eq(tableColumn(TABLE_A, TEXT_A), literal("North")),
 		);
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Lookup carriers",
 			caseTypes: [
 				{
@@ -781,47 +788,49 @@ describe("lookup type-context integration", () => {
 				},
 			],
 		});
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
-		doc.forms[formUuid].caseOperations = [
-			...ownArms(doc.forms[formUuid]),
-			{
-				uuid: testUuid("lookup-carrier-create-operation"),
-				id: "create_patient",
-				action: "create",
-				caseType: "patient",
-				target: { kind: "new" },
-				name: lookupText,
-			},
-			{
-				uuid: testUuid("lookup-carrier-operation"),
-				id: "update_patient",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "expression", expr: lookupText },
-				condition: eq(lookupText, literal("North")),
-				owner: lookupText,
-				rename: lookupText,
-				writes: [
-					{
-						property: "rank",
-						value: lookupInt,
-						condition: eq(lookupText, literal("North")),
-					},
-				],
-				links: [
-					{
-						identifier: "related_patient",
-						targetType: "patient",
-						target: {
-							kind: "expression",
-							expr: concat(lookupText, term(literal("-related"))),
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
+		const doc = editDoc(built, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				...ownArms(doc.forms[formUuid]),
+				{
+					uuid: testUuid("lookup-carrier-create-operation"),
+					id: "create_patient",
+					action: "create",
+					caseType: "patient",
+					target: { kind: "new" },
+					name: lookupText,
+				},
+				{
+					uuid: testUuid("lookup-carrier-operation"),
+					id: "update_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "expression", expr: lookupText },
+					condition: eq(lookupText, literal("North")),
+					owner: lookupText,
+					rename: lookupText,
+					writes: [
+						{
+							property: "rank",
+							value: lookupInt,
+							condition: eq(lookupText, literal("North")),
 						},
-						relationship: "child",
-					},
-				],
-			},
-		];
+					],
+					links: [
+						{
+							identifier: "related_patient",
+							targetType: "patient",
+							target: {
+								kind: "expression",
+								expr: concat(lookupText, term(literal("-related"))),
+							},
+							relationship: "child",
+						},
+					],
+				},
+			];
+		});
 
 		expect(runValidation(doc, LOOKUP_CONTEXT)).toEqual([]);
 	});
@@ -1073,7 +1082,7 @@ describe("lookup type-context integration", () => {
 		];
 
 		for (const testCase of cases) {
-			const doc = buildDoc({
+			const built = buildDoc({
 				appName: "Typed case-operation carrier",
 				caseTypes: [
 					{
@@ -1121,12 +1130,14 @@ describe("lookup type-context integration", () => {
 					},
 				],
 			});
-			const moduleUuid = doc.moduleOrder[0];
-			const formUuid = doc.formOrder[moduleUuid][0];
-			doc.forms[formUuid].caseOperations = [
-				...ownArms(doc.forms[formUuid]),
-				testCase.operation,
-			];
+			const moduleUuid = built.moduleOrder[0];
+			const formUuid = built.formOrder[moduleUuid][0];
+			const doc = editDoc(built, (doc) => {
+				doc.forms[formUuid].caseOperations = [
+					...ownArms(doc.forms[formUuid]),
+					testCase.operation,
+				];
+			});
 
 			const typeFindings = runValidation(doc, LOOKUP_CONTEXT).filter(
 				(finding) =>
@@ -1140,7 +1151,7 @@ describe("lookup type-context integration", () => {
 
 	it("leaves missing carrier identities structural across module, form, and case-operation slots", () => {
 		const missingText = tableLookup(MISSING_TABLE, MISSING_COLUMN, matchAll());
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Missing lookup carriers",
 			caseTypes: [
 				{
@@ -1189,20 +1200,22 @@ describe("lookup type-context integration", () => {
 				},
 			],
 		});
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
-		doc.forms[formUuid].caseOperations = [
-			...ownArms(doc.forms[formUuid]),
-			{
-				uuid: testUuid("missing-lookup-carrier-operation"),
-				id: "update_patient",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				condition: eq(missingText, literal("North")),
-				writes: [{ property: "case_name", value: missingText }],
-			},
-		];
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
+		const doc = editDoc(built, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				...ownArms(doc.forms[formUuid]),
+				{
+					uuid: testUuid("missing-lookup-carrier-operation"),
+					id: "update_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					condition: eq(missingText, literal("North")),
+					writes: [{ property: "case_name", value: missingText }],
+				},
+			];
+		});
 
 		const findings = runValidation(doc, LOOKUP_CONTEXT);
 		expect(

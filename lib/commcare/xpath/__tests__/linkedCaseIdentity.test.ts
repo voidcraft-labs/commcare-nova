@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import {
@@ -9,7 +14,11 @@ import {
 } from "@/lib/doc/expressionText";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { referencingSlotsOf } from "@/lib/doc/referenceIndex";
-import { casePropertyTargetKey } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	casePropertyTargetKey,
+	type Uuid,
+} from "@/lib/domain";
 import {
 	and,
 	count,
@@ -126,15 +135,35 @@ function savedCount(key: Expression, value = "north") {
 }
 
 function groupedApp(id: string, key: Expression) {
-	const doc = savedApp();
 	const slot = calculation(id);
+	const doc = editDoc(savedApp(), (doc) => {
+		const field = doc.fields[slot.uuid];
+		const household = doc.caseTypes?.find((type) => type.name === "household");
+		if (!household || field.kind !== "hidden")
+			throw new Error("Missing household or calculation");
+		household.properties = [];
+		field.calculate = savedCount(key);
+	});
+	return { doc, slot, saved: calculated(doc, slot) };
+}
+
+/** The saved app with the Hidden Value `id` calculating `calculate`. */
+function calculating(id: string, calculate: Expression) {
+	const slot = calculation(id);
+	const doc = editDoc(savedApp(), (doc) => {
+		const field = doc.fields[slot.uuid];
+		if (field.kind !== "hidden") throw new Error("Missing calculation");
+		field.calculate = calculate;
+	});
+	return { doc, slot, saved: calculated(doc, slot) };
+}
+
+/** What the Hidden Value at `slot` calculates in `doc`. */
+function calculated(doc: BlueprintDoc, slot: { uuid: Uuid }): Expression {
 	const field = doc.fields[slot.uuid];
-	const household = doc.caseTypes?.find((type) => type.name === "household");
-	if (!household || field.kind !== "hidden")
-		throw new Error("Missing household or calculation");
-	household.properties = [];
-	field.calculate = savedCount(key);
-	return { doc, slot, saved: field.calculate };
+	if (field.kind !== "hidden" || field.calculate === undefined)
+		throw new Error("Missing calculation");
+	return field.calculate;
 }
 
 function savedApp(source: Expression = parent) {
@@ -181,10 +210,6 @@ function savedApp(source: Expression = parent) {
 }
 
 it("keeps the saved row while editing a sibling condition within a function argument", () => {
-	const doc = savedApp();
-	const slot = calculation("direct");
-	const field = doc.fields[slot.uuid];
-	if (field.kind !== "hidden") throw new Error("Missing calculation");
 	const formula = (village: string, fallback = 0) =>
 		ifExpr(
 			eq(literal(1), literal(1)),
@@ -198,8 +223,8 @@ it("keeps the saved row while editing a sibling condition within a function argu
 			),
 			term(literal(fallback)),
 		);
-	field.calculate = formula("north");
-	const printed = projectFormExpression(doc, slot, field.calculate, new Map());
+	const { doc, slot, saved } = calculating("direct", formula("north"));
+	const printed = projectFormExpression(doc, slot, saved, new Map());
 	expect(printed.unresolved).toEqual([]);
 	const edited = parseFormExpressionForSlot(
 		doc,
@@ -236,14 +261,13 @@ it.each(reads)(
 );
 
 it("keeps the saved ID when grouping consecutive row conditions", () => {
-	const doc = savedApp();
-	const slot = calculation("direct");
-	const field = doc.fields[slot.uuid];
-	if (field.kind !== "hidden") throw new Error("Missing calculation");
 	const id = eq(prop("patient", "case_id"), parent);
 	const place = eq(prop("patient", "village"), literal("north"));
 	const open = eq(prop("patient", "status"), literal("open"));
-	field.calculate = count(cases(and(id, place, open)));
+	const { doc, slot } = calculating(
+		"direct",
+		count(cases(and(id, place, open))),
+	);
 	const edited = parseFormExpressionForSlot(
 		doc,
 		slot,
@@ -256,18 +280,14 @@ it("keeps the saved ID when grouping consecutive row conditions", () => {
 });
 
 it("keeps both saved queries in place while editing an if condition", () => {
-	const doc = savedApp();
-	const slot = calculation("direct");
-	const field = doc.fields[slot.uuid];
-	if (field.kind !== "hidden") throw new Error("Missing calculation");
 	const formula = (value: number) =>
 		ifExpr(
 			eq(literal(value), literal(1)),
 			villages(parent, "patient"),
 			villages(parent, "patient"),
 		);
-	field.calculate = formula(7);
-	const printed = projectFormExpression(doc, slot, field.calculate, new Map());
+	const { doc, slot, saved } = calculating("direct", formula(7));
+	const printed = projectFormExpression(doc, slot, saved, new Map());
 	expect(printed.unresolved).toEqual([]);
 	const edited = parseFormExpressionForSlot(
 		doc,
@@ -279,17 +299,16 @@ it("keeps both saved queries in place while editing an if condition", () => {
 });
 
 it("binds the full row again when a literal case ID is replaced by a link", () => {
-	const doc = savedApp();
-	const slot = calculation("direct");
-	const field = doc.fields[slot.uuid];
-	if (field.kind !== "hidden") throw new Error("Missing calculation");
-	field.calculate = count(
-		cases(
-			eq({ kind: "prop", property: "case_id" }, literal("id")),
-			eq({ kind: "prop", property: "status" }, literal("open")),
+	const { doc, slot, saved } = calculating(
+		"direct",
+		count(
+			cases(
+				eq({ kind: "prop", property: "case_id" }, literal("id")),
+				eq({ kind: "prop", property: "status" }, literal("open")),
+			),
 		),
 	);
-	const printed = projectFormExpression(doc, slot, field.calculate, new Map());
+	const printed = projectFormExpression(doc, slot, saved, new Map());
 	expect(printed.unresolved).toEqual([]);
 	const edited = parseFormExpressionForSlot(
 		doc,
@@ -584,17 +603,17 @@ describe("saved linked-case identity", () => {
 	});
 
 	it("refuses a projection whose qualifier conflicts with the saved row", () => {
-		const doc = savedApp();
-		const field = doc.fields[testUuid("direct")];
-		if (field.kind !== "hidden") throw new Error("Missing calculation");
-		field.calculate = count({
-			kind: "project",
-			of: cases(eq(prop("patient", "case_id"), parent)),
-			value: prop("household", "village"),
-		});
+		const { doc, slot } = calculating(
+			"direct",
+			count({
+				kind: "project",
+				of: cases(eq(prop("patient", "case_id"), parent)),
+				value: prop("household", "village"),
+			}),
+		);
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
 			expect.objectContaining({
-				location: expect.objectContaining({ fieldUuid: field.uuid }),
+				location: expect.objectContaining({ fieldUuid: slot.uuid }),
 				details: expect.objectContaining({ checkCode: "property-scope" }),
 			}),
 		);

@@ -6,7 +6,7 @@ import {
 	useBuilderLanguage,
 } from "@/components/builder/localization/BuilderLocalizationProvider";
 import { CaseListScreen } from "@/components/preview/screens/CaseListScreen";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { BlueprintDocProvider } from "@/lib/doc/provider";
 import {
 	calculatedColumn,
@@ -44,7 +44,7 @@ function fixture(count: number) {
 			),
 		),
 	];
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: "native-cases",
 		appName: "Case layout",
 		caseTypes: [
@@ -98,24 +98,26 @@ function fixture(count: number) {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: { spa: {} },
-	};
-	if (count < 0) {
-		doc.appSettings.formMenuLayout = "grid";
-		const followup = Object.values(doc.forms).find(
-			(form) => form.type === "followup",
-		);
-		if (!followup)
-			throw new Error(
-				"The several-case fixture requires its follow-up command.",
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: {} },
+		};
+		if (count < 0) {
+			doc.appSettings.formMenuLayout = "grid";
+			const followup = Object.values(doc.forms).find(
+				(form) => form.type === "followup",
 			);
-		followup.icon = builtinIconRef("record_vitals");
-	}
+			if (!followup)
+				throw new Error(
+					"The several-case fixture requires its follow-up command.",
+				);
+			followup.icon = builtinIconRef("record_vitals");
+		}
+	});
 	return admittedControllerDoc(doc);
 }
 function LanguageButtons() {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { type CaseType, type Column, columnSchema } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import {
@@ -29,11 +30,16 @@ describe("columnCardSchemas — defaultValue parses through schema", () => {
 			expect(value).toBeDefined();
 			if (value === undefined) throw new Error(`expected ${kind} seed`);
 			expect(() => columnSchema.parse(value)).not.toThrow();
-			const { doc, moduleUuid } = admittedWorkspace([...ctx.caseTypes]);
+			const workspace = admittedWorkspace([...ctx.caseTypes]);
+			const { moduleUuid } = workspace;
 			/* A worker's distance runs on Android alone, and a map layer draws
 			 * over a location the list holds. */
-			if (kind === "worker-distance")
-				doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+			const doc =
+				kind === "worker-distance"
+					? editDoc(workspace.doc, (doc) => {
+							doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+						})
+					: workspace.doc;
 			const location = columnCardSchemas["map-location"].defaultValue(ctx);
 			const prerequisite =
 				kind === "map-layer" && location !== undefined

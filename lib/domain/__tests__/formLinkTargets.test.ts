@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	formLinkDestination,
@@ -104,9 +104,11 @@ describe("menuTargetOffered", () => {
 	});
 
 	it("offers a child from a child whose parent has the same case type", () => {
-		const doc = menusDoc();
+		let doc = menusDoc();
 		expect(menuTargetOffered(doc, MEMBERS, MEMBERS)).toBe(true);
-		doc.modules[CLINICS].caseType = "household";
+		doc = editDoc(doc, (doc) => {
+			doc.modules[CLINICS].caseType = "household";
+		});
 		expect(menuTargetOffered(doc, STAFF, MEMBERS)).toBe(true);
 	});
 
@@ -117,10 +119,12 @@ describe("menuTargetOffered", () => {
 	});
 
 	it("compares survey parents as the empty case type on both sides", () => {
-		const doc = menusDoc();
+		let doc = menusDoc();
 		expect(menuTargetOffered(doc, SURVEY_CHILD, OTHER_SURVEY_CHILD)).toBe(true);
 		expect(menuTargetOffered(doc, MEMBERS, OTHER_SURVEY_CHILD)).toBe(false);
-		doc.modules[OTHER_SURVEYS].caseType = "";
+		doc = editDoc(doc, (doc) => {
+			doc.modules[OTHER_SURVEYS].caseType = "";
+		});
 		expect(menuTargetOffered(doc, SURVEY_CHILD, OTHER_SURVEY_CHILD)).toBe(true);
 	});
 
@@ -143,8 +147,9 @@ describe("nearestOfferedMenu", () => {
 	});
 
 	it("has no answer when that parent is off the menu", () => {
-		const doc = menusDoc();
-		doc.modules[HOUSEHOLDS].hiddenFromMenu = true;
+		const doc = editDoc(menusDoc(), (doc) => {
+			doc.modules[HOUSEHOLDS].hiddenFromMenu = true;
+		});
 		expect(nearestOfferedMenu(doc, STAFF, MEMBERS)).toBeUndefined();
 	});
 });
@@ -164,8 +169,9 @@ describe("resolveFormLinkTarget", () => {
 	});
 
 	it("has no answer for this-form on a form in no menu", () => {
-		const doc = menusDoc();
-		doc.formOrder[MEMBERS] = [];
+		const doc = editDoc(menusDoc(), (doc) => {
+			doc.formOrder[MEMBERS] = [];
+		});
 		expect(
 			resolveFormLinkTarget(doc, VISIT, { type: "this-form" }),
 		).toBeUndefined();

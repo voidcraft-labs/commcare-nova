@@ -12,6 +12,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	advancedFixture,
 	chosen,
@@ -118,11 +119,13 @@ describe("the index a parent selection follows", () => {
 	});
 
 	it("keeps the imported Advanced index when writers use another name", () => {
-		const doc = members({ heldKind: true, identifier: "my-parent" });
-		doc.modules[MEMBERS].parentCaseLink = {
-			parentUuid: HOUSEHOLDS,
-			identifier: "parent",
-		};
+		const held = members({ heldKind: true, identifier: "my-parent" });
+		const doc = editDoc(held, (doc) => {
+			doc.modules[MEMBERS].parentCaseLink = {
+				parentUuid: HOUSEHOLDS,
+				identifier: "parent",
+			};
+		});
 		const formUuid = doc.formOrder[MEMBERS][0];
 		expect(advancedLoadChain(doc, formUuid).at(-1)?.identifier).toBe("parent");
 		expect(parentCaseConstraint(doc, MEMBERS, HOUSEHOLD_CHOICE)?.index).toBe(

@@ -6,7 +6,12 @@ import { parseDocument } from "htmlparser2";
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	f,
+	resolveCaseListConfig,
+} from "@/lib/__tests__/docHelpers";
 import { makeToolWorkspaceHarness } from "@/lib/agent/__tests__/fixtures";
 import { addCaseListColumnsTool } from "@/lib/agent/tools/case-list-config/addCaseListColumns";
 import { addSearchInputsTool } from "@/lib/agent/tools/case-list-config/addSearchInputs";
@@ -742,9 +747,9 @@ describe("validator rejection of broken references", () => {
 	});
 
 	it("flags a column referencing an unknown property with CASE_LIST_COLUMN_UNKNOWN_FIELD", () => {
-		const doc = buildFixtureDoc();
-		const moduleUuid = doc.moduleOrder[0];
-		const mod = doc.modules[moduleUuid];
+		const fixture = buildFixtureDoc();
+		const moduleUuid = fixture.moduleOrder[0];
+		const mod = fixture.modules[moduleUuid];
 		if (!mod?.caseListConfig) {
 			throw new Error("fixture module missing caseListConfig");
 		}
@@ -763,7 +768,7 @@ describe("validator rejection of broken references", () => {
 		if (!replacedColumnUuid || !ghostColumnUuid) {
 			throw new Error("fixture has no column to replace");
 		}
-		mod.caseListConfig = {
+		const edited = {
 			...mod.caseListConfig,
 			columns: corruptedColumns,
 			listColumnOrder: mod.caseListConfig.listColumnOrder.map((uuid) =>
@@ -773,6 +778,9 @@ describe("validator rejection of broken references", () => {
 				uuid === replacedColumnUuid ? ghostColumnUuid : uuid,
 			),
 		};
+		const doc = editDoc(fixture, (doc) => {
+			doc.modules[moduleUuid].caseListConfig = edited;
+		});
 		const errors = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(
 			errors.some(
@@ -787,13 +795,13 @@ describe("validator rejection of broken references", () => {
 		// `range` mode is forbidden on text-typed properties — the
 		// `(text-input, text-property, range-mode)` tuple is not in
 		// the `SEARCH_MODE_PROPERTY_TYPES["range"]` allow-list.
-		const doc = buildFixtureDoc();
-		const moduleUuid = doc.moduleOrder[0];
-		const mod = doc.modules[moduleUuid];
+		const fixture = buildFixtureDoc();
+		const moduleUuid = fixture.moduleOrder[0];
+		const mod = fixture.modules[moduleUuid];
 		if (!mod?.caseListConfig) {
 			throw new Error("fixture module missing caseListConfig");
 		}
-		mod.caseListConfig = {
+		const edited = {
 			...mod.caseListConfig,
 			searchInputs: [
 				simpleSearchInputDef(
@@ -806,6 +814,9 @@ describe("validator rejection of broken references", () => {
 				),
 			],
 		};
+		const doc = editDoc(fixture, (doc) => {
+			doc.modules[moduleUuid].caseListConfig = edited;
+		});
 		const errors = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(
 			errors.some(

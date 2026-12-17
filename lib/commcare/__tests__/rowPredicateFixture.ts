@@ -20,7 +20,7 @@
  * holds one.
  */
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	NEW_APP_SETTINGS,
@@ -176,9 +176,10 @@ export function rowPredicateDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.organizationLevels = { [CLINIC_LEVEL]: level };
-	doc.organizationLevelOrder = [CLINIC_LEVEL];
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.organizationLevels = { [CLINIC_LEVEL]: level };
+		doc.organizationLevelOrder = [CLINIC_LEVEL];
+	});
 }
 
 /** The rows the Core class gives the starting values' form: no case, and one
@@ -297,7 +298,8 @@ export function rowDefaultDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.organizationLevels = { [CLINIC_LEVEL]: level };
-	doc.organizationLevelOrder = [CLINIC_LEVEL];
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.organizationLevels = { [CLINIC_LEVEL]: level };
+		doc.organizationLevelOrder = [CLINIC_LEVEL];
+	});
 }

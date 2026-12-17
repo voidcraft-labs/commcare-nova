@@ -7,6 +7,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { projectFormExpression } from "@/lib/doc/expressionText";
 import { afterSubmitPlan } from "@/lib/doc/formLinkMutations";
 import { formLinkTargetVisibility } from "@/lib/doc/hooks/useFormLinkFacts";
@@ -385,9 +386,10 @@ describe("the line under a link whose target some worker may not see", () => {
 	});
 
 	it("says what each platform does for a target form or module whose display condition is false", () => {
-		const doc = fixture();
-		doc.forms[VISIT].displayCondition = supervisor;
-		doc.modules[CARE].displayCondition = supervisor;
+		const doc = editDoc(fixture(), (doc) => {
+			doc.forms[VISIT].displayCondition = supervisor;
+			doc.modules[CARE].displayCondition = supervisor;
+		});
 		expect(
 			hiddenTargetLine(
 				formLinkTargetVisibility(doc, SOURCE, linkTo(toVisit)),
@@ -409,8 +411,9 @@ describe("the line under a link whose target some worker may not see", () => {
 	});
 
 	it("says what each platform does for a target form off the menu, and for one inside a module off the menu", () => {
-		const doc = fixture();
-		doc.forms[VISIT].hiddenFromMenu = true;
+		const doc = editDoc(fixture(), (doc) => {
+			doc.forms[VISIT].hiddenFromMenu = true;
+		});
 		expect(
 			hiddenTargetLine(
 				formLinkTargetVisibility(doc, SOURCE, linkTo(toVisit)),
@@ -432,9 +435,10 @@ describe("the line under a link whose target some worker may not see", () => {
 	});
 
 	it("says only what the platforms the app runs on do", () => {
-		const hidden = fixture();
-		hidden.forms[VISIT].displayCondition = supervisor;
-		hidden.modules[CARE].displayCondition = supervisor;
+		const hidden = editDoc(fixture(), (doc) => {
+			doc.forms[VISIT].displayCondition = supervisor;
+			doc.modules[CARE].displayCondition = supervisor;
+		});
 		const formLine = (platforms: readonly Platform[]) =>
 			hiddenTargetLine(
 				formLinkTargetVisibility(hidden, SOURCE, linkTo(toVisit)),
@@ -460,8 +464,9 @@ describe("the line under a link whose target some worker may not see", () => {
 			"When this module's display condition is false for a worker, Web Apps opens the app's first screen instead.",
 		);
 
-		const offMenu = fixture();
-		offMenu.forms[VISIT].hiddenFromMenu = true;
+		const offMenu = editDoc(fixture(), (doc) => {
+			doc.forms[VISIT].hiddenFromMenu = true;
+		});
 		const offLine = (inside: boolean, platforms: readonly Platform[]) =>
 			hiddenTargetLine(
 				formLinkTargetVisibility(offMenu, SOURCE, linkTo(toVisit)),

@@ -20,7 +20,11 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc as buildFixtureDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc as buildFixtureDoc,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	fieldCaseWriteViews,
@@ -38,26 +42,30 @@ import { editFieldInputSchema, editFieldTool } from "../editField";
  * absolute gate: one visible Results column names the primary case.
  */
 function buildDoc(spec: Parameters<typeof buildFixtureDoc>[0]): BlueprintDoc {
-	const doc = buildFixtureDoc(spec);
-	for (const module of Object.values(doc.modules)) {
-		if (module.caseType === undefined || module.caseListConfig !== undefined) {
-			continue;
+	const doc = editDoc(buildFixtureDoc(spec), (doc) => {
+		for (const module of Object.values(doc.modules)) {
+			if (
+				module.caseType === undefined ||
+				module.caseListConfig !== undefined
+			) {
+				continue;
+			}
+			const columnUuid = testUuid(`kind-conversion-column-${module.uuid}`);
+			module.caseListConfig = {
+				columns: [
+					{
+						uuid: columnUuid,
+						kind: "plain",
+						field: "case_name",
+						header: "Name",
+					},
+				],
+				listColumnOrder: [columnUuid],
+				detailColumnOrder: [columnUuid],
+				searchInputs: [],
+			};
 		}
-		const columnUuid = testUuid(`kind-conversion-column-${module.uuid}`);
-		module.caseListConfig = {
-			columns: [
-				{
-					uuid: columnUuid,
-					kind: "plain",
-					field: "case_name",
-					header: "Name",
-				},
-			],
-			listColumnOrder: [columnUuid],
-			detailColumnOrder: [columnUuid],
-			searchInputs: [],
-		};
-	}
+	});
 	return expectAdmittedDoc(doc);
 }
 

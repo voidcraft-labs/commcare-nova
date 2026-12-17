@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -45,6 +45,8 @@ function validateCandidate(doc: BlueprintDoc) {
 	if (findings.length === 0) expectAdmittedDoc(candidate);
 	return findings;
 }
+
+type ConditionalAlert = Extract<Automation, { kind: "conditional-alert" }>;
 
 const FILTER_USER_PROPERTY_UUID = testUuid("validator-filter-user-property");
 
@@ -94,21 +96,23 @@ function docWithCriterion(
 		updates: [],
 		closeCase: true,
 	};
-	doc.automations = { [uuid]: automation };
-	doc.automationOrder = [uuid];
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.automations = { [uuid]: automation };
+		doc.automationOrder = [uuid];
+	});
 }
 
-function addAdvancedExtensionLink(
+/** `doc` with an advanced extension link after its first form's own case. */
+function withAdvancedExtensionLink(
 	doc: BlueprintDoc,
 	identifier = "facility_host",
-): void {
-	const form = Object.values(doc.forms)[0];
-	if (form === undefined) throw new Error("expected automation fixture form");
-	// The form's own case stays first; the extension link follows it.
-	form.caseOperations = [
-		...(form.caseOperations ?? []),
-		{
+): BlueprintDoc {
+	return editDoc(doc, (doc) => {
+		const form = Object.values(doc.forms)[0];
+		if (form === undefined) throw new Error("expected automation fixture form");
+		// The form's own case stays first; the extension link follows it.
+		form.caseOperations ??= [];
+		form.caseOperations.push({
 			uuid: testUuid(`advanced-extension-${identifier}`),
 			id: `link_${identifier}`,
 			action: "update",
@@ -125,8 +129,22 @@ function addAdvancedExtensionLink(
 					relationship: "extension",
 				},
 			],
-		},
-	];
+		});
+	});
+}
+
+/** `doc` with `edit` applied to its one automatic case update. */
+function withCaseUpdate(
+	doc: BlueprintDoc,
+	edit: (update: Extract<Automation, { kind: "case-update" }>) => void,
+): BlueprintDoc {
+	return editDoc(doc, (doc) => {
+		const update = Object.values(doc.automations ?? {})[0];
+		if (update?.kind !== "case-update") {
+			throw new Error("expected automatic update");
+		}
+		edit(update);
+	});
 }
 
 describe("automation property criteria validation", () => {
@@ -137,28 +155,33 @@ describe("automation property criteria validation", () => {
 	});
 
 	it("resolves parent criteria and update properties through a canonical extension edge", () => {
-		const doc = docWithCriterion("parent", "state", "has-value", "extension");
-		const automation = Object.values(doc.automations ?? {})[0];
-		if (automation?.kind !== "case-update") {
-			throw new Error("expected automatic update");
-		}
-		automation.updates = [
-			{
-				uuid: testUuid("validator-extension-parent-update"),
-				target: { scope: "parent", property: "state" },
-				value: {
-					kind: "case-property",
-					source: { scope: "parent", property: "state" },
-				},
+		const doc = withCaseUpdate(
+			docWithCriterion("parent", "state", "has-value", "extension"),
+			(automation) => {
+				automation.updates = [
+					{
+						uuid: testUuid("validator-extension-parent-update"),
+						target: { scope: "parent", property: "state" },
+						value: {
+							kind: "case-property",
+							source: { scope: "parent", property: "state" },
+						},
+					},
+				];
+				automation.closeCase = false;
 			},
-		];
-		automation.closeCase = false;
+		);
 
 		expect(validateCandidate(doc)).toEqual([]);
 	});
 
 	it("keeps alert case.parent templates child-only on an extension case type", () => {
-		const doc = docWithCriterion("parent", "state", "has-value", "extension");
+		const criterionDoc = docWithCriterion(
+			"parent",
+			"state",
+			"has-value",
+			"extension",
+		);
 		const uuid = testUuid("validator-extension-parent-template");
 		const alert: Automation = {
 			uuid,
@@ -198,8 +221,10 @@ describe("automation property criteria validation", () => {
 			userDataFilters: [],
 			useUserCaseForFilter: false,
 		};
-		doc.automations = { [uuid]: alert };
-		doc.automationOrder = [uuid];
+		const doc = editDoc(criterionDoc, (doc) => {
+			doc.automations = { [uuid]: alert };
+			doc.automationOrder = [uuid];
+		});
 
 		expect(validateCandidate(doc)).toEqual([
 			expect.objectContaining({
@@ -267,13 +292,9 @@ describe("automation property criteria validation", () => {
 	);
 
 	it("refuses every host read when advanced operations can add a second extension", () => {
-		const criterionDoc = docWithCriterion(
-			"host",
-			"state",
-			"has-value",
-			"extension",
+		const criterionDoc = withAdvancedExtensionLink(
+			docWithCriterion("host", "state", "has-value", "extension"),
 		);
-		addAdvancedExtensionLink(criterionDoc);
 		expect(validateCandidate(criterionDoc)).toEqual([
 			expect.objectContaining({
 				message: expect.stringContaining("does not define which extension"),
@@ -281,24 +302,25 @@ describe("automation property criteria validation", () => {
 			}),
 		]);
 
-		const updateDoc = docWithCriterion("case", "due", "has-value", "extension");
-		const update = Object.values(updateDoc.automations ?? {})[0];
-		if (update?.kind !== "case-update") {
-			throw new Error("expected automatic update");
-		}
-		update.criteria = [];
-		update.updates = [
-			{
-				uuid: testUuid("ambiguous-host-update"),
-				target: { scope: "case", property: "due" },
-				value: {
-					kind: "case-property",
-					source: { scope: "host", property: "state" },
+		const updateDoc = withAdvancedExtensionLink(
+			withCaseUpdate(
+				docWithCriterion("case", "due", "has-value", "extension"),
+				(update) => {
+					update.criteria = [];
+					update.updates = [
+						{
+							uuid: testUuid("ambiguous-host-update"),
+							target: { scope: "case", property: "due" },
+							value: {
+								kind: "case-property",
+								source: { scope: "host", property: "state" },
+							},
+						},
+					];
+					update.closeCase = false;
 				},
-			},
-		];
-		update.closeCase = false;
-		addAdvancedExtensionLink(updateDoc);
+			),
+		);
 		expect(validateCandidate(updateDoc)).toEqual([
 			expect.objectContaining({
 				details: expect.objectContaining({
@@ -307,26 +329,22 @@ describe("automation property criteria validation", () => {
 			}),
 		]);
 
-		const updateTargetDoc = docWithCriterion(
-			"case",
-			"due",
-			"has-value",
-			"extension",
+		const updateTargetDoc = withAdvancedExtensionLink(
+			withCaseUpdate(
+				docWithCriterion("case", "due", "has-value", "extension"),
+				(targetUpdate) => {
+					targetUpdate.criteria = [];
+					targetUpdate.updates = [
+						{
+							uuid: testUuid("ambiguous-host-update-target"),
+							target: { scope: "host", property: "state" },
+							value: { kind: "literal", value: "review" },
+						},
+					];
+					targetUpdate.closeCase = false;
+				},
+			),
 		);
-		const targetUpdate = Object.values(updateTargetDoc.automations ?? {})[0];
-		if (targetUpdate?.kind !== "case-update") {
-			throw new Error("expected automatic update");
-		}
-		targetUpdate.criteria = [];
-		targetUpdate.updates = [
-			{
-				uuid: testUuid("ambiguous-host-update-target"),
-				target: { scope: "host", property: "state" },
-				value: { kind: "literal", value: "review" },
-			},
-		];
-		targetUpdate.closeCase = false;
-		addAdvancedExtensionLink(updateTargetDoc);
 		expect(validateCandidate(updateTargetDoc)).toEqual([
 			expect.objectContaining({
 				message: expect.stringContaining("host update target is ambiguous"),
@@ -336,55 +354,58 @@ describe("automation property criteria validation", () => {
 			}),
 		]);
 
-		const templateDoc = docWithCriterion(
+		const alertUuid = testUuid("ambiguous-host-template-alert");
+		const criterionTemplateDoc = docWithCriterion(
 			"case",
 			"due",
 			"has-value",
 			"extension",
 		);
-		const alertUuid = testUuid("ambiguous-host-template-alert");
-		templateDoc.automations = {
-			[alertUuid]: {
-				uuid: alertUuid,
-				kind: "conditional-alert",
-				name: "Ambiguous host template",
-				caseType: "visit",
-				criteriaOperator: "all",
-				criteria: [],
-				setupOnlyCriteria: [],
-				recipients: [
-					{ uuid: testUuid("ambiguous-host-recipient"), kind: "owner" },
-				],
-				schedule: {
-					kind: "immediate",
-					events: [
-						{
-							uuid: testUuid("ambiguous-host-event"),
-							minutesToWait: 0,
-							content: {
-								kind: "sms",
-								message: {
-									parts: [
-										{
-											kind: "case-property",
-											scope: "host",
-											caseType: "household",
-											property: "state",
+		const templateDoc = withAdvancedExtensionLink(
+			editDoc(criterionTemplateDoc, (doc) => {
+				doc.automations = {
+					[alertUuid]: {
+						uuid: alertUuid,
+						kind: "conditional-alert",
+						name: "Ambiguous host template",
+						caseType: "visit",
+						criteriaOperator: "all",
+						criteria: [],
+						setupOnlyCriteria: [],
+						recipients: [
+							{ uuid: testUuid("ambiguous-host-recipient"), kind: "owner" },
+						],
+						schedule: {
+							kind: "immediate",
+							events: [
+								{
+									uuid: testUuid("ambiguous-host-event"),
+									minutesToWait: 0,
+									content: {
+										kind: "sms",
+										message: {
+											parts: [
+												{
+													kind: "case-property",
+													scope: "host",
+													caseType: "household",
+													property: "state",
+												},
+											],
 										},
-									],
+									},
 								},
-							},
+							],
 						},
-					],
-				},
-				includeDescendantLocations: false,
-				locationLevelUuids: [],
-				userDataFilters: [],
-				useUserCaseForFilter: false,
-			},
-		};
-		templateDoc.automationOrder = [alertUuid];
-		addAdvancedExtensionLink(templateDoc);
+						includeDescendantLocations: false,
+						locationLevelUuids: [],
+						userDataFilters: [],
+						useUserCaseForFilter: false,
+					},
+				};
+				doc.automationOrder = [alertUuid];
+			}),
+		);
 		expect(validateCandidate(templateDoc)).toEqual([
 			expect.objectContaining({
 				details: expect.objectContaining({
@@ -395,27 +416,20 @@ describe("automation property criteria validation", () => {
 	});
 
 	it("keeps parent reads and non-ambiguous advanced extension links valid", () => {
-		const parentDoc = docWithCriterion(
-			"parent",
-			"state",
-			"has-value",
-			"extension",
+		const parentDoc = withAdvancedExtensionLink(
+			docWithCriterion("parent", "state", "has-value", "extension"),
 		);
-		addAdvancedExtensionLink(parentDoc);
 		expect(validateCandidate(parentDoc)).toEqual([]);
 
-		const canonicalHostDoc = docWithCriterion(
-			"host",
-			"state",
-			"has-value",
-			"extension",
+		const canonicalHostDoc = withAdvancedExtensionLink(
+			docWithCriterion("host", "state", "has-value", "extension"),
+			"parent",
 		);
-		addAdvancedExtensionLink(canonicalHostDoc, "parent");
 		expect(validateCandidate(canonicalHostDoc)).toEqual([]);
 	});
 
 	it("normalizes duplicate names identically outside the browser locale", () => {
-		const doc = automationDoc({
+		const namesDoc = automationDoc({
 			appName: "Locale-independent automation names",
 			caseTypes: [{ name: "visit", properties: [] }],
 		});
@@ -437,8 +451,10 @@ describe("automation property criteria validation", () => {
 			uuid: secondUuid,
 			name: "i alert",
 		};
-		doc.automations = { [firstUuid]: first, [secondUuid]: second };
-		doc.automationOrder = [firstUuid, secondUuid];
+		const doc = editDoc(namesDoc, (doc) => {
+			doc.automations = { [firstUuid]: first, [secondUuid]: second };
+			doc.automationOrder = [firstUuid, secondUuid];
+		});
 
 		// Turkish locale casing treats these as distinct; the validator must not.
 		expect(first.name.toLocaleLowerCase("tr")).not.toBe(
@@ -471,17 +487,20 @@ function validateOne(
 			},
 		],
 	});
-	doc.userProperties = {
-		[FILTER_USER_PROPERTY_UUID]: {
-			uuid: FILTER_USER_PROPERTY_UUID,
-			slug: "cadre",
-			label: "Cadre",
-		},
-	};
-	doc.userPropertyOrder = [FILTER_USER_PROPERTY_UUID];
-	doc.automations = { [automation.uuid]: automation };
-	doc.automationOrder = [automation.uuid];
-	return validateCandidate(doc);
+	return validateCandidate(
+		editDoc(doc, (doc) => {
+			doc.userProperties = {
+				[FILTER_USER_PROPERTY_UUID]: {
+					uuid: FILTER_USER_PROPERTY_UUID,
+					slug: "cadre",
+					label: "Cadre",
+				},
+			};
+			doc.userPropertyOrder = [FILTER_USER_PROPERTY_UUID];
+			doc.automations = { [automation.uuid]: automation };
+			doc.automationOrder = [automation.uuid];
+		}),
+	);
 }
 
 function alertWithContent(
@@ -532,7 +551,7 @@ function alertWithContent(
 
 describe("automation HQ property-slot compatibility", () => {
 	it("validates structural case-property recipient-filter values against dynamic case data", () => {
-		const alert = alertWithContent("Reminder");
+		let alert = alertWithContent("Reminder");
 		alert.userDataFilters = [
 			{
 				uuid: testUuid("validator-structural-user-filter"),
@@ -548,9 +567,12 @@ describe("automation HQ property-slot compatibility", () => {
 			},
 		];
 		expect(validateOne(alert)).toEqual([]);
-		alert.recipients = [
-			{ uuid: testUuid("validator-filtered-case"), kind: "self" },
-		];
+		// The document validateOne builds holds the alert, so each change is a new alert.
+		alert = editDoc(alert, (alert) => {
+			alert.recipients = [
+				{ uuid: testUuid("validator-filtered-case"), kind: "self" },
+			];
+		});
 		expect(validateOne(alert)).toEqual([
 			expect.objectContaining({
 				message: expect.stringContaining("non-user contacts bypass"),
@@ -559,17 +581,23 @@ describe("automation HQ property-slot compatibility", () => {
 				}),
 			}),
 		]);
-		alert.recipients = [
-			{ uuid: testUuid("validator-alert-owner"), kind: "owner" },
-		];
-		const filter = alert.userDataFilters[0];
-		if (filter === undefined) throw new Error("missing recipient filter");
-
-		filter.values[1] = {
-			kind: "case-property",
-			caseType: "household",
-			property: "due",
-		};
+		const withFilterValue = (
+			alert: ConditionalAlert,
+			value: ConditionalAlert["userDataFilters"][number]["values"][number],
+		) =>
+			editDoc(alert, (alert) => {
+				const filter = alert.userDataFilters[0];
+				if (filter === undefined) throw new Error("missing recipient filter");
+				filter.values[1] = value;
+			});
+		alert = withFilterValue(
+			editDoc(alert, (alert) => {
+				alert.recipients = [
+					{ uuid: testUuid("validator-alert-owner"), kind: "owner" },
+				];
+			}),
+			{ kind: "case-property", caseType: "household", property: "due" },
+		);
 		expect(validateOne(alert)).toEqual([
 			expect.objectContaining({
 				details: expect.objectContaining({
@@ -578,11 +606,11 @@ describe("automation HQ property-slot compatibility", () => {
 			}),
 		]);
 
-		filter.values[1] = {
+		alert = withFilterValue(alert, {
 			kind: "case-property",
 			caseType: "visit",
 			property: "case_id",
-		};
+		});
 		expect(validateOne(alert)).toEqual([
 			expect.objectContaining({
 				details: expect.objectContaining({
@@ -619,7 +647,7 @@ describe("automation HQ property-slot compatibility", () => {
 		for (const scope of ["case", "parent", "host"] as const) {
 			for (const property of ["owner", "host", "last_modified_by"] as const) {
 				const relationship = scope === "host" ? "extension" : "child";
-				const doc = automationDoc({
+				const shadowedDoc = automationDoc({
 					appName: "Shadowed automation template",
 					caseTypes: [
 						{
@@ -651,8 +679,10 @@ describe("automation HQ property-slot compatibility", () => {
 						},
 					],
 				};
-				doc.automations = { [alert.uuid]: alert };
-				doc.automationOrder = [alert.uuid];
+				const doc = editDoc(shadowedDoc, (doc) => {
+					doc.automations = { [alert.uuid]: alert };
+					doc.automationOrder = [alert.uuid];
+				});
 
 				expect(validateCandidate(doc)).toEqual([
 					expect.objectContaining({
@@ -786,7 +816,7 @@ describe("automation HQ property-slot compatibility", () => {
 	});
 
 	it("uses model-field reads for dates but limits dynamic-only alert slots", () => {
-		const alert = alertWithContent("Reminder");
+		let alert = alertWithContent("Reminder");
 		alert.schedule = {
 			kind: "timed",
 			repeatEvery: 1,
@@ -809,36 +839,46 @@ describe("automation HQ property-slot compatibility", () => {
 		alert.stopDateCaseProperty = "date_opened";
 		expect(validateOne(alert)).toEqual([]);
 
-		alert.resetCaseProperty = "case_name";
+		alert = editDoc(alert, (alert) => {
+			alert.resetCaseProperty = "case_name";
+		});
 		expect(validateOne(alert)).toEqual([
 			expect.objectContaining({
 				details: expect.objectContaining({ path: "resetCaseProperty" }),
 			}),
 		]);
 
-		alert.resetCaseProperty = "case_id";
+		alert = editDoc(alert, (alert) => {
+			alert.resetCaseProperty = "case_id";
+		});
 		expect(validateOne(alert)).toEqual([
 			expect.objectContaining({
 				details: expect.objectContaining({ path: "resetCaseProperty" }),
 			}),
 		]);
 
-		alert.resetCaseProperty = "case_type";
+		alert = editDoc(alert, (alert) => {
+			alert.resetCaseProperty = "case_type";
+		});
 		expect(validateOne(alert)).toEqual([
 			expect.objectContaining({
 				details: expect.objectContaining({ path: "resetCaseProperty" }),
 			}),
 		]);
 
-		alert.resetCaseProperty = "unknown_property";
+		alert = editDoc(alert, (alert) => {
+			alert.resetCaseProperty = "unknown_property";
+		});
 		expect(validateOne(alert)).toEqual([
 			expect.objectContaining({
 				details: expect.objectContaining({ path: "resetCaseProperty" }),
 			}),
 		]);
 
-		delete alert.resetCaseProperty;
-		alert.stopDateCaseProperty = "alarm_time";
+		alert = editDoc(alert, (alert) => {
+			delete alert.resetCaseProperty;
+			alert.stopDateCaseProperty = "alarm_time";
+		});
 		expect(validateOne(alert)).toEqual([
 			expect.objectContaining({
 				details: expect.objectContaining({ path: "stopDateCaseProperty" }),

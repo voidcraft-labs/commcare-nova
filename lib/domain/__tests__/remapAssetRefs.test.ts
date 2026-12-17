@@ -5,7 +5,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import {
 	hydratePersistedBlueprint,
@@ -355,7 +360,7 @@ describe("collectAuthoredAssetRefs", () => {
  *  carrying an icon and a spoken label. */
 function docWithRegisterButtonMedia() {
 	const host = testUuid("mod-host");
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
 			{
@@ -399,13 +404,15 @@ function docWithRegisterButtonMedia() {
 			},
 		],
 	});
-	doc.modules[host].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: testUuid("register"),
-		icon: media("register-icon"),
-		audioLabel: media("register-audio"),
-		afterSubmit: "case-list",
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.modules[host].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: testUuid("register"),
+			icon: media("register-icon"),
+			audioLabel: media("register-audio"),
+			afterSubmit: "case-list",
+		};
+	});
 	return toPersistableDoc(expectAdmittedDoc(doc));
 }
 

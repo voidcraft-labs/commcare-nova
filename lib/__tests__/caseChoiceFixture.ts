@@ -1,5 +1,5 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import type { CaseRow } from "@/lib/case-store";
 import {
 	type CaseOptionsSource,
@@ -193,32 +193,33 @@ export function caseChoiceDoc() {
 			},
 		],
 	});
-	// The fixture builder supplies labels by default. This automatic roster
-	// has no worker-facing content: only the checklist above is presented.
-	const roster = doc.fields[choiceUuid("roster")];
-	if (roster.kind !== "repeat") throw new Error("Expected the stable roster");
-	delete roster.label;
-	// The follow-up's own case stays its first change.
-	const attendance = doc.forms[choiceUuid("attendance")];
-	attendance.caseOperations = [
-		...(attendance.caseOperations ?? []).filter(
-			(operation) => operation.action === "own",
-		),
-		{
-			uuid: choiceUuid("operation"),
-			id: "mark_attendance",
-			action: "update",
-			caseType: "member",
-			forEach: { repeat: choiceUuid("roster") },
-			target: {
-				kind: "expression",
-				expr: term(formField(choiceUuid("member-id"))),
+	return editDoc(doc, (doc) => {
+		// The fixture builder supplies labels by default. This automatic roster
+		// has no worker-facing content: only the checklist above is presented.
+		const roster = doc.fields[choiceUuid("roster")];
+		if (roster.kind !== "repeat") throw new Error("Expected the stable roster");
+		delete roster.label;
+		// The follow-up's own case stays its first change.
+		const attendance = doc.forms[choiceUuid("attendance")];
+		attendance.caseOperations = [
+			...(attendance.caseOperations ?? []).filter(
+				(operation) => operation.action === "own",
+			),
+			{
+				uuid: choiceUuid("operation"),
+				id: "mark_attendance",
+				action: "update",
+				caseType: "member",
+				forEach: { repeat: choiceUuid("roster") },
+				target: {
+					kind: "expression",
+					expr: term(formField(choiceUuid("member-id"))),
+				},
+				condition: eq(formField(choiceUuid("attended")), literal("yes")),
+				writes: [{ property: "attendance", value: term(literal("present")) }],
 			},
-			condition: eq(formField(choiceUuid("attended")), literal("yes")),
-			writes: [{ property: "attendance", value: term(literal("present")) }],
-		},
-	];
-	return doc;
+		];
+	});
 }
 
 export function caseChoiceInput(

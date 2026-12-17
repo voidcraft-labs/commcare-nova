@@ -29,7 +29,7 @@
  * answered.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	wireRow,
 	wireTable,
@@ -242,7 +242,7 @@ export function csqlComposition() {
 		),
 	];
 	const members = uuid("members-module");
-	const doc = buildDoc(
+	const built = buildDoc(
 		{
 			appId: ID,
 			appName: "Search compositions",
@@ -350,10 +350,16 @@ export function csqlComposition() {
 	// declares, which the setup list a publish shows names for someone to add
 	// on CommCare HQ.
 	const regionProperty = uuid("worker-region");
-	doc.userProperties = {
-		[regionProperty]: { uuid: regionProperty, slug: "region", label: "Region" },
-	};
-	doc.userPropertyOrder = [regionProperty];
+	const doc = editDoc(built, (doc) => {
+		doc.userProperties = {
+			[regionProperty]: {
+				uuid: regionProperty,
+				slug: "region",
+				label: "Region",
+			},
+		};
+		doc.userPropertyOrder = [regionProperty];
+	});
 	// Two households in two villages, each with a member and a visit in its
 	// own village and one in the other's.
 	const household = (id: string, village: string) => ({

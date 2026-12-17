@@ -42,6 +42,7 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
+	editDoc,
 	type FormSpec,
 	type ModuleSpec,
 } from "@/lib/__tests__/docHelpers";
@@ -116,7 +117,8 @@ export function buildNavigationDoc(
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: buildNavigationModules(fixture, withDetails),
 	});
-	if (fixture === "search-first") {
+	if (fixture !== "search-first") return doc;
+	return editDoc(doc, (doc) => {
 		doc.appSettings.formMenuLayout = "grid";
 		const visit = Object.values(doc.forms).find(
 			(form) => form.name === "Visit",
@@ -124,8 +126,7 @@ export function buildNavigationDoc(
 		if (!visit)
 			throw new Error("The case-first fixture requires its Visit command.");
 		visit.icon = builtinIconRef("record_vitals");
-	}
-	return doc;
+	});
 }
 
 /** The "Patients" menu of the one-menu fixtures. */
@@ -201,12 +202,11 @@ function buildHouseholdsDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[PEOPLE_MODULE_UUID] = {
-		...doc.modules[PEOPLE_MODULE_UUID],
-		parentModuleUuid: NAVIGATION_HOUSEHOLDS_MODULE_UUID,
-		formsInMenuAbove: true,
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.modules[PEOPLE_MODULE_UUID].parentModuleUuid =
+			NAVIGATION_HOUSEHOLDS_MODULE_UUID;
+		doc.modules[PEOPLE_MODULE_UUID].formsInMenuAbove = true;
+	});
 }
 
 /** Villages, their households and the households' people, each chosen
@@ -310,12 +310,10 @@ function buildSubmenusDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[notes] = { ...doc.modules[notes], parentModuleUuid: households };
-	doc.modules[checks] = {
-		...doc.modules[checks],
-		parentModuleUuid: householdList,
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.modules[notes].parentModuleUuid = households;
+		doc.modules[checks].parentModuleUuid = householdList;
+	});
 }
 
 function buildPlaceConditionDoc(): BlueprintDoc {
@@ -432,9 +430,8 @@ function buildPlaceScreensDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[testUuid("navigation-district-rounds")] = {
-		...doc.modules[testUuid("navigation-district-rounds")],
-		parentModuleUuid: PLACE_DISTRICTS_UUID,
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.modules[testUuid("navigation-district-rounds")].parentModuleUuid =
+			PLACE_DISTRICTS_UUID;
+	});
 }

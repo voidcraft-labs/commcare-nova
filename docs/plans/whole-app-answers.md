@@ -70,30 +70,43 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
 
 ## Stages
 
-**Stage 2. A batch asks nothing whole-app of its draft.**
-- The reference index of a batch's result is patched from the base's index and
-  the carriers the batch touched, after the batch. `applyOne`'s maintenance
-  bracket, `relationEvidence` on a draft, `withHeldDraftReads` and the draft
-  branch of expression inference go.
-- The reads that must see the same batch's earlier writes stay as named
-  structural functions: the first-menu-case and after-submit reconciles
-  (`mutations/modules.ts`), a form's layout, parents and anchors.
-- The rename plans once, from the base. The translation prune and the
-  write-mark drop run on the result.
-- `fieldCaseWriteViews` stops reading `doc.refIndex`, so inference no longer
-  depends on whether a document carries an index.
-- Check: index parity fuzz (patched equals built) extended with renames and
-  catalog adds; a batch-equivalence fuzz; the two rows above go flat; the
-  bring-in's byte-cap read.
-- Three reads to settle with tests first: an index edge whose property joins
-  the catalog later in the same batch; a rename of a property only a writer
-  declares; a multilingual birth batch whose catalog arrives last.
+**Stage 2. The reference index is an answer of the document, and a batch asks
+nothing whole-app of its draft.**
+
+Run on the code as it stands, each accepted by the commit gate: a bring-in's
+birth batch drops a second-language translation of a case property's choice;
+renaming a case property declared without a data type deletes its choice's
+translation; and the stored index lacks a tile grouping's edge after a batch
+that adds the property it names. Two causes. Expression types asked of a draft
+are kept under the draft while it goes on changing. And the index is kept
+current per mutation by maintenance that models its own dependencies by hand.
+A whole build of the index, with the document's other answers already
+remembered, takes 7, 10 and 19 ms at 480, 960 and 1,920 questions, where the
+gate on the same documents takes 74 to 130 ms, and nothing but the maintenance
+reads the index between a batch's first reducer and its end.
+
+- The index is a function of the document, built once per document value on
+  request. No document holds one: `refIndex` leaves `BlueprintDoc`, and
+  `applyOne`'s maintenance bracket, the relation evidence and its watchers,
+  the parity check and every boundary that seeded an index go.
+- `fieldCaseWriteViews` finds a field's views in the field's own form. With
+  and without the index it answers the same on every document the validator
+  admits (486 documents, 3,689 fields).
+- No answer is kept under a draft or an open document, anywhere in
+  `lib/domain`. Asked of one, a derivation runs over a settled copy.
+- A batch reads the whole app a bounded number of times, whatever its length:
+  the rename, which is the only mutation of its batch and plans from the
+  base; the translation prune and the write-mark drop, on the result.
+  `applyMutations` holds the rename's exclusivity itself.
+- Check: tests of what a person loses in each case above, seen failing first;
+  the two rows above go flat; one index build per document value.
 
 **Stage 3. One document value everywhere, one table of answers.**
 - The doc store holds `{ doc, ...bookkeeping }`; the overlay merge and its
   list of bookkeeping keys go.
-- Every birth is frozen (`emptyBlueprintDoc`, test `buildDoc`, the writable
-  hydration's callers); the six private Immers with freezing off go.
+- Every birth is frozen (`emptyBlueprintDoc`, the writable hydration's
+  callers, the test documents still made by copying a fixture and writing to
+  the copy); the six private Immers with freezing off go.
 - Each root spread becomes a frozen derived document or disappears with the
   key it added (`fieldParent`, `caseTypes ?? []`).
 - A nominal type for a document value; every whole-app derivation takes it.
@@ -125,7 +138,5 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
 
 ## Not yet measured
 
-- Whether inference types a document differently with and without its
-  reference index (`caseWriteViews.ts::fieldCaseWriteViews` reads it).
 - Each stage of the analysis on an app the size of the largest brought in.
 - How often the reader rebuilds a whole-app answer per read.

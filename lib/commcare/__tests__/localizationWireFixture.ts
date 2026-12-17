@@ -1,7 +1,12 @@
 /** Shared strictly admitted authoring documents; native HQ/Core consume emitted artifacts. */
 
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/doc/types";
@@ -122,14 +127,15 @@ function bilingualDoc(): BlueprintDoc {
 			[makeTranslationUnitId("column", columnUuid, "header"), "Edad"],
 		]),
 	);
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "spa",
-		languageOrder: ["spa", "eng"],
-		wireCodes: { spa: "es", eng: "en" },
-		translations: { spa: entries },
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "spa",
+			languageOrder: ["spa", "eng"],
+			wireCodes: { spa: "es", eng: "en" },
+			translations: { spa: entries },
+		};
+	});
 }
 
 /**
@@ -153,14 +159,15 @@ function mandarinBranchesDoc(): BlueprintDoc {
 			[makeTranslationUnitId("field", fieldUuid, "label"), proseText("名稱")],
 		]),
 	);
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "cmn-Hans", "cmn-Hant"],
-		wireCodes: { eng: "en", "cmn-Hans": "zho", "cmn-Hant": "cmn-hant" },
-		translations: { "cmn-Hans": simplified, "cmn-Hant": traditional },
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "cmn-Hans", "cmn-Hant"],
+			wireCodes: { eng: "en", "cmn-Hans": "zho", "cmn-Hant": "cmn-hant" },
+			translations: { "cmn-Hans": simplified, "cmn-Hant": traditional },
+		};
+	});
 }
 
 const SI_NAME = testUuid("55555555-5555-4555-8555-eeeeeeee0001");
@@ -280,14 +287,15 @@ function bilingualPromptDoc(): BlueprintDoc {
 			],
 		]),
 	);
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "spa",
-		languageOrder: ["spa", "eng"],
-		wireCodes: { spa: "es", eng: "en" },
-		translations: { spa: entries },
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "spa",
+			languageOrder: ["spa", "eng"],
+			wireCodes: { spa: "es", eng: "en" },
+			translations: { spa: entries },
+		};
+	});
 }
 function targetOnlyDoc(): BlueprintDoc {
 	const doc = buildDoc({
@@ -352,15 +360,15 @@ function targetOnlyDoc(): BlueprintDoc {
 			translatedFrom: "eng",
 		};
 	}
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "spa",
-		languageOrder: ["spa", "eng"],
-		wireCodes: { spa: "es", eng: "en" },
-		translations: { spa: entries },
-	};
-
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "spa",
+			languageOrder: ["spa", "eng"],
+			wireCodes: { spa: "es", eng: "en" },
+			translations: { spa: entries },
+		};
+	});
 }
 
 export const localizationScenarios = [
@@ -375,7 +383,7 @@ export type LocalizationScenario = (typeof localizationScenarios)[number];
 export function localizationWireFixture(
 	scenario: LocalizationScenario,
 ): BlueprintDoc {
-	const doc =
+	const built =
 		scenario === "mandarin"
 			? mandarinBranchesDoc()
 			: scenario === "optional"
@@ -383,25 +391,28 @@ export function localizationWireFixture(
 				: scenario === "prompts"
 					? bilingualPromptDoc()
 					: bilingualDoc();
-	if (scenario === "bilingual") {
-		// The one corpus list with an authored order rule whose first language
-		// is not English: its sort element's `display` is keyed by `es`.
-		const column = doc.modules[doc.moduleOrder[0]]?.caseListConfig?.columns[0];
-		if (!column) throw new Error("Missing bilingual age column");
-		column.sort = { direction: "desc", priority: 0 };
-	}
-	if (scenario === "escaped" || scenario === "stale") {
-		const entry =
-			doc.localization?.translations.spa?.[
-				makeTranslationUnitId("app", "name")
-			];
-		if (!entry) throw new Error("Missing Spanish app name");
-		if (scenario === "escaped") entry.value = "Aplicación #1\nSegunda línea";
-		else {
-			entry.value = "Old translated title";
-			entry.sourceFingerprint = "older-fingerprint";
+	const doc = editDoc(built, (doc) => {
+		if (scenario === "bilingual") {
+			// The one corpus list with an authored order rule whose first language
+			// is not English: its sort element's `display` is keyed by `es`.
+			const column =
+				doc.modules[doc.moduleOrder[0]]?.caseListConfig?.columns[0];
+			if (!column) throw new Error("Missing bilingual age column");
+			column.sort = { direction: "desc", priority: 0 };
 		}
-	}
+		if (scenario === "escaped" || scenario === "stale") {
+			const entry =
+				doc.localization?.translations.spa?.[
+					makeTranslationUnitId("app", "name")
+				];
+			if (!entry) throw new Error("Missing Spanish app name");
+			if (scenario === "escaped") entry.value = "Aplicación #1\nSegunda línea";
+			else {
+				entry.value = "Old translated title";
+				entry.sourceFingerprint = "older-fingerprint";
+			}
+		}
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 	if (findings.length)

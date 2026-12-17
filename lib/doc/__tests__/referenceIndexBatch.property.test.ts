@@ -14,7 +14,7 @@ import * as fc from "fast-check";
 import { type Draft, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { applyMutations } from "@/lib/doc/mutations";
 import {
 	buildReferenceIndex,
@@ -94,8 +94,10 @@ function seedDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.refIndex = buildReferenceIndex(doc);
-	return doc;
+	const refIndex = buildReferenceIndex(doc);
+	return editDoc(doc, (doc) => {
+		doc.refIndex = refIndex;
+	});
 }
 
 const kinds = [

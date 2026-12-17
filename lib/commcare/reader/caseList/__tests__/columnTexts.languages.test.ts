@@ -13,6 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -49,14 +50,15 @@ const LANGS = ["en", "fr"] as const;
 
 /** `doc` in English, its source, and French, with no translation. */
 function bilingual(doc: BlueprintDoc): BlueprintDoc {
-	doc.localization = {
-		sourceLanguage: "eng" as LanguageTag,
-		defaultLanguage: "eng" as LanguageTag,
-		languageOrder: ["eng", fra] as LanguageTag[],
-		wireCodes: { eng: "en", [fra]: "fr" },
-		translations: { [fra]: {} },
-	};
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng" as LanguageTag,
+			defaultLanguage: "eng" as LanguageTag,
+			languageOrder: ["eng", fra] as LanguageTag[],
+			wireCodes: { eng: "en", [fra]: "fr" },
+			translations: { [fra]: {} },
+		};
+	});
 }
 
 /** Reads `doc`'s export with its languages, as HQ's import holds them, after `edit`. */

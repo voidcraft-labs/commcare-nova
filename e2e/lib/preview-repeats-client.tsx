@@ -13,7 +13,7 @@ import {
 	setAttachmentEntryAuthority,
 } from "@/components/preview/form/fields/attachment/attachmentClient";
 import { InteractiveFormRenderer } from "@/components/preview/form/InteractiveFormRenderer";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { BlueprintDocContext } from "@/lib/doc/provider";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { NEW_APP_SETTINGS, proseText } from "@/lib/domain";
@@ -34,7 +34,7 @@ const languageJourney = new URLSearchParams(window.location.search).has(
 	"language",
 );
 function languageDoc() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: "native-worker-language",
 		// The date-and-time question this document is about runs on Android
 		// alone.
@@ -81,17 +81,19 @@ function languageDoc() {
 			},
 		],
 	});
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: { spa: {} },
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: {} },
+		};
+	});
 	return doc;
 }
 function presentationDoc() {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: "native-worker-presentation",
 		modules: [
 			{
@@ -158,9 +160,10 @@ function presentationDoc() {
 			},
 		],
 	});
-	for (const field of Object.values(doc.fields))
-		if (field.kind === "repeat") delete field.label;
-	return doc;
+	return editDoc(built, (doc) => {
+		for (const field of Object.values(doc.fields))
+			if (field.kind === "repeat") delete field.label;
+	});
 }
 const defaultDoc = admittedControllerDoc(
 	initialization

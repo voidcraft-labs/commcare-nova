@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import {
@@ -50,7 +50,7 @@ const HOUSEHOLD = testUuid("choice-household");
 const OPERATION = testUuid("choice-operation");
 
 function fixture(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
 			{
@@ -89,16 +89,17 @@ function fixture(): BlueprintDoc {
 			},
 		],
 	});
-	doc.forms[FORM].caseOperations = [
-		{
-			uuid: OPERATION,
-			id: "update_patient",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-		},
-	];
-	return doc;
+	return editDoc(built, (doc) => {
+		doc.forms[FORM].caseOperations = [
+			{
+				uuid: OPERATION,
+				id: "update_patient",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+			},
+		];
+	});
 }
 
 const DOC = fixture();

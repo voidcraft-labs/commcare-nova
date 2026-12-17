@@ -26,7 +26,7 @@
  * worker enters (`./echo.ts`).
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { setModuleFormsInMenuAboveMutation } from "@/lib/doc/displayConditionMutations";
 import { plainColumn, proseText } from "@/lib/domain";
 import { eq, literal, sessionUserProperty } from "@/lib/domain/expression";
@@ -77,7 +77,7 @@ const patients = (key: string) =>
 export function formsInMenuAbove() {
 	const task = uuid("archive-task");
 	const role = uuid("role");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Forms in the menu above",
 		caseTypes: [
@@ -153,22 +153,27 @@ export function formsInMenuAbove() {
 			},
 		],
 	});
-	doc.userProperties = { [role]: { uuid: role, slug: "role", label: "Role" } };
-	doc.userPropertyOrder = [role];
-	doc.modules[uuid("registration")].formsInMenuAbove = true;
-	doc.modules[uuid("registration")].icon = "nova-icon:patient";
-	doc.modules[uuid("visits")].formsInMenuAbove = true;
-	doc.modules[uuid("archive")].formsInMenuAbove = true;
-	doc.modules[uuid("archive")].hiddenFromMenu = true;
-	doc.modules[uuid("archive-tasks")].parentModuleUuid = uuid("archive");
-	doc.forms[uuid("visit")].entryPoint = {
-		uuid: uuid("visit-entry"),
-		id: "visit",
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.userProperties = {
+			[role]: { uuid: role, slug: "role", label: "Role" },
+		};
+		doc.userPropertyOrder = [role];
+		doc.modules[uuid("registration")].formsInMenuAbove = true;
+		doc.modules[uuid("registration")].icon = "nova-icon:patient";
+		doc.modules[uuid("visits")].formsInMenuAbove = true;
+		doc.modules[uuid("archive")].formsInMenuAbove = true;
+		doc.modules[uuid("archive")].hiddenFromMenu = true;
+		doc.modules[uuid("archive-tasks")].parentModuleUuid = uuid("archive");
+		doc.forms[uuid("visit")].entryPoint = {
+			uuid: uuid("visit-entry"),
+			id: "visit",
+		};
+	});
 	// D′ gives "Archive" its own screen again, as the module settings switch
 	// does.
-	const edit = structuredClone(doc);
-	delete edit.modules[uuid("archive")].formsInMenuAbove;
+	const edit = editDoc(doc, (edit) => {
+		delete edit.modules[uuid("archive")].formsInMenuAbove;
+	});
 	return targetedDocument({
 		id: ID,
 		rows: [

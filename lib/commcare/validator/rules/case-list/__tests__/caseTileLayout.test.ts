@@ -6,10 +6,11 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
+	type BlueprintDoc,
 	blueprintDocSchema,
 	type CaseTileLayout,
 	type Column,
@@ -263,16 +264,18 @@ describe("caseTileLayout", () => {
 			],
 			caseTypes,
 		});
-		const codes = () =>
+		const codes = (doc: BlueprintDoc) =>
 			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((error) => error.code);
-		expect(codes()).not.toContain(NAMED_SLOT);
+		expect(codes(doc)).not.toContain(NAMED_SLOT);
 		// The field of one position is hidden from Results.
-		const module = doc.modules[doc.moduleOrder[0]];
-		const config = module?.caseListConfig;
-		if (!config) throw new Error("The fixture menu has no case list.");
-		config.columns = config.columns.map((column, i) =>
-			i === 3 ? { ...column, visibleInList: false } : column,
-		);
-		expect(codes()).toContain(NAMED_SLOT);
+		const hidden = editDoc(doc, (doc) => {
+			const module = doc.modules[doc.moduleOrder[0]];
+			const config = module?.caseListConfig;
+			if (!config) throw new Error("The fixture menu has no case list.");
+			config.columns = config.columns.map((column, i) =>
+				i === 3 ? { ...column, visibleInList: false } : column,
+			);
+		});
+		expect(codes(hidden)).toContain(NAMED_SLOT);
 	});
 });

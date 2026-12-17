@@ -13,6 +13,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 	type ModuleSpec,
 } from "@/lib/__tests__/docHelpers";
@@ -125,12 +126,12 @@ describe("a submenu of another case type", () => {
 	});
 
 	function nested(root: ModuleSpec): BlueprintDoc {
-		const doc = docOf(root, visits());
-		doc.modules[VISITS] = {
-			...doc.modules[VISITS],
-			parentModuleUuid: PATIENTS,
-		};
-		return doc;
+		return editDoc(docOf(root, visits()), (doc) => {
+			doc.modules[VISITS] = {
+				...doc.modules[VISITS],
+				parentModuleUuid: PATIENTS,
+			};
+		});
 	}
 
 	it("can open from a parent with a case list, with or without a parent form", () => {

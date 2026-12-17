@@ -11,7 +11,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	advancedFixture,
 	HOUSEHOLDS,
@@ -302,7 +307,11 @@ describe("a queued Android link after a linked form", () => {
 	] as const)(
 		"compares every choice on a $formType with lists $lists",
 		({ formType, lists }) => {
-			const { doc, moduleUuid, formUuid } = advancedFixture({ formType });
+			const {
+				doc: fixture,
+				moduleUuid,
+				formUuid,
+			} = advancedFixture({ formType });
 			const selections = lists.map((list, index) => ({
 				moduleUuid: list,
 				selectionUuid: testUuid(`choice-${index}`),
@@ -310,13 +319,15 @@ describe("a queued Android link after a linked form", () => {
 				caseType: list === VISITS ? "visit" : "household",
 				caseId: `record-${index}`,
 			}));
-			doc.forms[formUuid].caseSelections = selections.map((row, index) => ({
-				uuid: row.selectionUuid,
-				tag: `choice_${index}`,
-				name: `Choice ${index}`,
-				caseType: row.caseType,
-				source: { kind: "choose", module: row.moduleUuid },
-			}));
+			const doc = editDoc(fixture, (doc) => {
+				doc.forms[formUuid].caseSelections = selections.map((row, index) => ({
+					uuid: row.selectionUuid,
+					tag: `choice_${index}`,
+					name: `Choice ${index}`,
+					caseType: row.caseType,
+					source: { kind: "choose", module: row.moduleUuid },
+				}));
+			});
 			const landing = afterSubmitFrameLanding({
 				doc,
 				route: {

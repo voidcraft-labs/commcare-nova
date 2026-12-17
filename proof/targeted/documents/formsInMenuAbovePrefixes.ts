@@ -19,7 +19,7 @@
  * question holds the text the worker enters (`./echo.ts`).
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { plainColumn, proseText } from "@/lib/domain";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
 import { answerHeld } from "./echo";
@@ -40,7 +40,7 @@ const patientType = {
 export function formsInMenuAboveRegistrationOnly() {
 	const id = "targeted-forms-in-menu-above-registration-only";
 	const key = (name: string) => targetedUuid(id, name);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Registration on the first menu",
 		caseTypes: [patientType],
@@ -116,11 +116,13 @@ export function formsInMenuAboveRegistrationOnly() {
 			},
 		],
 	});
-	doc.modules[key("registration")].formsInMenuAbove = true;
-	doc.forms[key("register")].entryPoint = {
-		uuid: key("register-entry"),
-		id: "register",
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.modules[key("registration")].formsInMenuAbove = true;
+		doc.forms[key("register")].entryPoint = {
+			uuid: key("register-entry"),
+			id: "register",
+		};
+	});
 	return targetedDocument({
 		id,
 		rows: [
@@ -138,7 +140,7 @@ export function formsInMenuAboveOneCase() {
 	const key = (name: string) => targetedUuid(id, name);
 	const list = (name: string) =>
 		caseListOf([plainColumn(key(`${name}-name`), "case_name", "Name")]);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "One case on the first menu",
 		caseTypes: [patientType],
@@ -198,13 +200,15 @@ export function formsInMenuAboveOneCase() {
 			},
 		],
 	});
-	doc.modules[key("visits")].formsInMenuAbove = true;
-	doc.modules[key("checks")].formsInMenuAbove = true;
-	doc.forms[key("visit")].entryPoint = {
-		uuid: key("visit-entry"),
-		id: "patient_visit",
-	};
-	doc.forms[key("visit")].postSubmit = "previous";
+	const doc = editDoc(built, (doc) => {
+		doc.modules[key("visits")].formsInMenuAbove = true;
+		doc.modules[key("checks")].formsInMenuAbove = true;
+		doc.forms[key("visit")].entryPoint = {
+			uuid: key("visit-entry"),
+			id: "patient_visit",
+		};
+		doc.forms[key("visit")].postSubmit = "previous";
+	});
 	return targetedDocument({
 		id,
 		rows: [

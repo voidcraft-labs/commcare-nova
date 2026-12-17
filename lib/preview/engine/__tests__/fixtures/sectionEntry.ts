@@ -1,5 +1,5 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { proseText } from "@/lib/domain";
 import { actingUser, formField, term } from "@/lib/domain/expression";
 
@@ -159,7 +159,7 @@ export function liveCountEntryDoc(withCaseEffects = false) {
 		],
 	});
 	if (!withCaseEffects) return doc;
-	const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
 	const repeat = Object.values(doc.fields).find(
 		(field) => field.id === "items",
 	);
@@ -167,17 +167,18 @@ export function liveCountEntryDoc(withCaseEffects = false) {
 		(field) => field.id === "answer",
 	);
 	if (!repeat || !answer) throw new Error("Missing live-count fields");
-	form.caseOperations = [
-		{
-			uuid: testUuid("live-count-create"),
-			id: "create_activity",
-			action: "create",
-			caseType: "activity",
-			target: { kind: "new" },
-			name: term(formField(answer.uuid)),
-			owner: actingUser(),
-			forEach: { repeat: repeat.uuid },
-		},
-	];
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.forms[formUuid].caseOperations = [
+			{
+				uuid: testUuid("live-count-create"),
+				id: "create_activity",
+				action: "create",
+				caseType: "activity",
+				target: { kind: "new" },
+				name: term(formField(answer.uuid)),
+				owner: actingUser(),
+				forEach: { repeat: repeat.uuid },
+			},
+		];
+	});
 }

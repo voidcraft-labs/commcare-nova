@@ -1,7 +1,12 @@
 import { SaxesParser } from "saxes";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	admitNestedDoc,
 	followupNestedDoc,
@@ -118,8 +123,9 @@ describe("HQ nested-selection target compatibility", () => {
 	it.each(["parent-multiple", "same-smaller"] as const)(
 		"names a menu with no name by its role, unquoted, in %s's finding and its line alike",
 		(scenario) => {
-			const doc = nestedMenuWireFixture(scenario);
-			for (const uuid of doc.moduleOrder) doc.modules[uuid].name = "";
+			const doc = editDoc(nestedMenuWireFixture(scenario), (doc) => {
+				for (const uuid of doc.moduleOrder) doc.modules[uuid].name = "";
+			});
 			const [finding] = hqNestedSelectionFindings(doc, "hq-json");
 			const [line] = userFacingErrors([finding]);
 			for (const sentence of [finding.message, line]) {
@@ -145,26 +151,28 @@ describe("HQ nested-selection target compatibility", () => {
 						bareCaseList: scenario === "case-list-only",
 					});
 		const [root, child] = doc.moduleOrder;
-		const rootConfig = doc.modules[root].caseListConfig;
-		const childConfig = doc.modules[child].caseListConfig;
-		if (!rootConfig || !childConfig) throw new Error("Missing case lists");
-		rootConfig.selection = { kind: "multiple", maximum: 5 };
-		// Choosing several cases runs in Web Apps alone.
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
-		if (scenario !== "case-list-only" && scenario !== "registration") {
-			childConfig.selection = {
-				kind: "multiple",
-				maximum: scenario === "larger-child" ? 6 : 4,
-			};
-		}
-		setSharedFormAnswers(doc, root);
-		if (scenario !== "registration") {
-			setSharedFormAnswers(doc, child);
-		} else {
-			// "Previous" is not offered under a parent that selects several cases.
-			for (const form of doc.formOrder[child])
-				delete doc.forms[form].postSubmit;
-		}
+		doc = editDoc(doc, (doc) => {
+			const rootConfig = doc.modules[root].caseListConfig;
+			const childConfig = doc.modules[child].caseListConfig;
+			if (!rootConfig || !childConfig) throw new Error("Missing case lists");
+			rootConfig.selection = { kind: "multiple", maximum: 5 };
+			// Choosing several cases runs in Web Apps alone.
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+			if (scenario !== "case-list-only" && scenario !== "registration") {
+				childConfig.selection = {
+					kind: "multiple",
+					maximum: scenario === "larger-child" ? 6 : 4,
+				};
+			}
+			setSharedFormAnswers(doc, root);
+			if (scenario !== "registration") {
+				setSharedFormAnswers(doc, child);
+			} else {
+				// "Previous" is not offered under a parent that selects several cases.
+				for (const form of doc.formOrder[child])
+					delete doc.forms[form].postSubmit;
+			}
+		});
 		doc = admitNestedDoc(doc);
 		for (const mode of ["hq-json", "hq-upload"] as const) {
 			const result = await prepareExportBoundary({
@@ -369,20 +377,21 @@ function fixedOwnerDoc() {
 	});
 	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
 	// After the own case `buildDoc` gives the follow-up.
-	doc.forms[formUuid].caseOperations = [
-		...(doc.forms[formUuid].caseOperations ?? []),
-		{
-			uuid: testUuid("11111111-1111-4111-8111-111111111111"),
-			id: "set_owner",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			owner: term(
-				fixedLocation(testUuid("22222222-2222-4222-8222-222222222222")),
-			),
-		},
-	];
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.forms[formUuid].caseOperations = [
+			...(doc.forms[formUuid].caseOperations ?? []),
+			{
+				uuid: testUuid("11111111-1111-4111-8111-111111111111"),
+				id: "set_owner",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				owner: term(
+					fixedLocation(testUuid("22222222-2222-4222-8222-222222222222")),
+				),
+			},
+		];
+	});
 }
 
 const DISTRICT = testUuid("33333333-3333-4333-8333-333333333330");
@@ -399,13 +408,8 @@ const CLINIC = testUuid("33333333-3333-4333-8333-333333333333");
  * nothing.
  */
 function reverseOwnerDoc() {
-	const doc = fixedOwnerDoc();
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-	const operation = doc.forms[formUuid].caseOperations?.find(
-		(candidate) => candidate.id === "set_owner",
-	);
-	if (operation === undefined) throw new Error("owner operation missing");
-	operation.owner = term(ownerLocationAtLevel(CLINIC, "patient"));
+	const fixed = fixedOwnerDoc();
+	const formUuid = fixed.formOrder[fixed.moduleOrder[0]][0];
 	const levels: Record<string, OrganizationLevel> = {
 		[DISTRICT]: {
 			uuid: DISTRICT,
@@ -427,9 +431,15 @@ function reverseOwnerDoc() {
 			addressBook: { reach: "own-branch" as const },
 		},
 	};
-	doc.organizationLevels = levels;
-	doc.organizationLevelOrder = [DISTRICT, CLINIC];
-	return doc;
+	return editDoc(fixed, (doc) => {
+		const operation = doc.forms[formUuid].caseOperations?.find(
+			(candidate) => candidate.id === "set_owner",
+		);
+		if (operation === undefined) throw new Error("owner operation missing");
+		operation.owner = term(ownerLocationAtLevel(CLINIC, "patient"));
+		doc.organizationLevels = levels;
+		doc.organizationLevelOrder = [DISTRICT, CLINIC];
+	});
 }
 
 beforeEach(() => {

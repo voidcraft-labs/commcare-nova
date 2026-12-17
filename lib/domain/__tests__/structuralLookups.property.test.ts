@@ -13,6 +13,10 @@ import { freeze, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
+import {
+	hydrateWritableBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { caseSlotFacts } from "@/lib/domain/basicCaseSlots";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import {
@@ -241,7 +245,7 @@ function menusDoc(spec: {
 	reorder: boolean;
 }): BlueprintDoc {
 	const uuidOf = (index: number) => testUuid(`screens-m${index}`);
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: spec.menus.map((menu, index) => ({
 			uuid: `screens-m${index}`,
@@ -259,6 +263,9 @@ function menusDoc(spec: {
 			})),
 		})),
 	});
+	// An open working copy, as the reader's assembly holds one: the screens
+	// are asked of it while it can still change.
+	const doc = hydrateWritableBlueprint(toPersistableDoc(built));
 	/* Written after the build, which holds the document to the topology
 	 * the validator admits: a parent may be missing, or a child itself. */
 	spec.menus.forEach((menu, index) => {
@@ -331,7 +338,7 @@ describe("the case types a form's case slots read", () => {
 	const m1 = testUuid("slots-m1");
 
 	it("follows an open document's module changed in place after another form was asked", () => {
-		const doc = twoMenus();
+		const doc = hydrateWritableBlueprint(toPersistableDoc(twoMenus()));
 		expect([...caseSlotFacts(doc, f0).moduleCaseTypes].sort()).toEqual([
 			"household",
 			"patient",

@@ -3,7 +3,7 @@
 
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
+import { editDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import { chosenCase } from "@/lib/commcare/__tests__/csqlCompositionFixture";
 import { advancedSearchInputDef, simpleSearchInputDef } from "@/lib/domain";
 import {
@@ -61,28 +61,32 @@ it.each([
 // only the browser's XPath worker runs) answers the refusal the browser's
 // Results read gives, never a read that reaches the compiler.
 it("refuses a search whose row the server can't work out, as the browser does", async () => {
-	const doc = chosenCase.doc();
-	const moduleUuid = Object.values(doc.modules).find(
+	const built = chosenCase.doc();
+	const moduleUuid = Object.values(built.modules).find(
 		(mod) => mod.name === "Members by household",
 	)?.uuid;
-	const mod = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
-	if (moduleUuid === undefined || mod?.caseListConfig === undefined)
+	if (moduleUuid === undefined)
 		throw new Error("The scenario has a members search.");
 	const mode = testUuid("records-mode");
-	mod.caseListConfig.searchInputs = [
-		simpleSearchInputDef(mode, "mode", "Mode", "text", "case_name"),
-		advancedSearchInputDef(
-			testUuid("records-rule"),
-			"rule",
-			"Rule",
-			"text",
-			ifExpr(
-				matchesPattern(term(input(mode)), "[a-z]+"),
-				eq(prop("member", "case_name"), term(literal("Ada"))),
-				eq(prop("member", "home_village"), term(literal("South"))),
+	const doc = editDoc(built, (doc) => {
+		const config = doc.modules[moduleUuid].caseListConfig;
+		if (config === undefined)
+			throw new Error("The scenario has a members search.");
+		config.searchInputs = [
+			simpleSearchInputDef(mode, "mode", "Mode", "text", "case_name"),
+			advancedSearchInputDef(
+				testUuid("records-rule"),
+				"rule",
+				"Rule",
+				"text",
+				ifExpr(
+					matchesPattern(term(input(mode)), "[a-z]+"),
+					eq(prop("member", "case_name"), term(literal("Ada"))),
+					eq(prop("member", "home_village"), term(literal("South"))),
+				),
 			),
-		),
-	];
+		];
+	});
 	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
 	if (identity === null) throw new Error("The fixture has no worker.");
 	const outcome = await serverRecordsRead(

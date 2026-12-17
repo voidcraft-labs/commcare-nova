@@ -13,6 +13,7 @@ import {
 	buildDoc,
 	caseListConfig,
 	type DocSpec,
+	editDoc,
 	f,
 	type ModuleSpec,
 } from "@/lib/__tests__/docHelpers";
@@ -172,8 +173,9 @@ describe("formsReadSearchUniqueInstance", () => {
 	const CODE = "FORMS_READ_SEARCH_UNIQUE_INSTANCE";
 
 	it("refuses a submenu under a menu whose forms read the search, on both menus", () => {
-		const doc = docWith({}, childModule());
-		doc.modules[OTHER].parentModuleUuid = FOLLOWUP;
+		const doc = editDoc(docWith({}, childModule()), (doc) => {
+			doc.modules[OTHER].parentModuleUuid = FOLLOWUP;
+		});
 		const hits = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(error) => error.code === CODE,
 		);
@@ -190,7 +192,7 @@ describe("formsReadSearchUniqueInstance", () => {
 	});
 
 	it("refuses a module that chooses its parent from a menu whose forms read the search", () => {
-		const doc = docWith(
+		const built = docWith(
 			{},
 			{ ...childModule(), name: "Children", caseType: "child" },
 			[
@@ -205,7 +207,9 @@ describe("formsReadSearchUniqueInstance", () => {
 				},
 			],
 		);
-		doc.modules[OTHER].parentCaseModuleUuid = FOLLOWUP;
+		const doc = editDoc(built, (doc) => {
+			doc.modules[OTHER].parentCaseModuleUuid = FOLLOWUP;
+		});
 		const hits = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(error) => error.code === CODE,
 		);
@@ -218,7 +222,7 @@ describe("formsReadSearchUniqueInstance", () => {
 	});
 
 	it("admits a menu whose forms read the search choosing ITS parent from an ordinary menu", () => {
-		const doc = docWith(
+		const built = docWith(
 			{ caseType: "child" },
 			{ ...childModule(), name: "Parents" },
 			[
@@ -233,13 +237,17 @@ describe("formsReadSearchUniqueInstance", () => {
 				},
 			],
 		);
-		doc.modules[FOLLOWUP].parentCaseModuleUuid = OTHER;
+		const doc = editDoc(built, (doc) => {
+			doc.modules[FOLLOWUP].parentCaseModuleUuid = OTHER;
+		});
 		expect(codes(doc, CODE)).toEqual([]);
 	});
 
 	it("is silent for ordinary nesting", () => {
-		const doc = docWith({ caseSearchConfig: undefined }, childModule());
-		doc.modules[OTHER].parentModuleUuid = FOLLOWUP;
+		const built = docWith({ caseSearchConfig: undefined }, childModule());
+		const doc = editDoc(built, (doc) => {
+			doc.modules[OTHER].parentModuleUuid = FOLLOWUP;
+		});
 		expect(codes(doc, CODE)).toEqual([]);
 	});
 });
@@ -250,11 +258,12 @@ describe("formsReadSearchWithListFirst", () => {
 	/** The stored schema refuses this pair, so only a batch's candidate
 	 *  reaches it; the rule is what refuses that batch. */
 	it("refuses list first beside Forms read the search", () => {
-		const doc = docWith({});
-		doc.modules[FOLLOWUP].caseSearchConfig = {
-			workflow: "listFirst",
-			formsReadSearch: true,
-		};
+		const doc = editDoc(docWith({}), (doc) => {
+			doc.modules[FOLLOWUP].caseSearchConfig = {
+				workflow: "listFirst",
+				formsReadSearch: true,
+			};
+		});
 		const hits = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(error) => error.code === CODE,
 		);
@@ -284,14 +293,16 @@ describe("a menu that searches first without its forms reading the search", () =
 	 *  Search button condition and a submenu sends no inline instance and
 	 *  meets none of them. */
 	it("passes every rule with a button condition and a submenu", () => {
-		const doc = docWith(
+		const built = docWith(
 			{
 				caseSearchConfig: { searchButtonDisplayCondition: buttonCondition() },
 				forms: [visitForm(), registrationForm()],
 			},
 			childModule(),
 		);
-		doc.modules[OTHER].parentModuleUuid = FOLLOWUP;
+		const doc = editDoc(built, (doc) => {
+			doc.modules[OTHER].parentModuleUuid = FOLLOWUP;
+		});
 		blueprintDocSchema.parse(toPersistableDoc(doc));
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});

@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -394,7 +394,7 @@ describe("POST /api/apps/[id]/attachments per platform", () => {
 });
 
 function captureBlueprint(runsOnlyOn?: "web-apps" | "android") {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "Evidence",
@@ -414,8 +414,12 @@ function captureBlueprint(runsOnlyOn?: "web-apps" | "android") {
 			},
 		],
 	});
-	if (runsOnlyOn !== undefined)
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn };
+	const doc =
+		runsOnlyOn === undefined
+			? built
+			: editDoc(built, (doc) => {
+					doc.appSettings = { ...doc.appSettings, runsOnlyOn };
+				});
 	const wire = toPersistableDoc(doc);
 	blueprintDocSchema.parse(wire);
 	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);

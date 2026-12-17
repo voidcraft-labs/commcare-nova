@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import type { OrganizationLevel, Persona } from "@/lib/domain";
 import { fixedLocation, term } from "@/lib/domain/expression/builders";
 import type { StoredLocation } from "@/lib/organization/types";
@@ -49,7 +49,7 @@ function inputs(): PersonaLocationEditorInputs {
 		},
 		addressBook: { reach: "own-branch" },
 	};
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
 			{
@@ -71,29 +71,31 @@ function inputs(): PersonaLocationEditorInputs {
 		name: "Asha",
 		locations: { primaryUuid: A, additionalUuids: [B] },
 	};
-	doc.personas = { [PERSONA]: persona };
-	doc.personaOrder = [PERSONA];
-	doc.organizationLevels = {
-		[LEVEL]: level,
-		[NONWORKER]: {
-			...level,
-			uuid: NONWORKER,
-			code: "storage",
-			name: "Storage",
-			caseFlow: { workers: "none", ownsCases: false },
-		},
-	};
-	doc.organizationLevelOrder = [LEVEL, NONWORKER];
-	doc.forms[FORM].caseOperations = [
-		{
-			uuid: testUuid("assignment-owner"),
-			id: "assign_owner",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			owner: term(fixedLocation(B)),
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		doc.personas = { [PERSONA]: persona };
+		doc.personaOrder = [PERSONA];
+		doc.organizationLevels = {
+			[LEVEL]: level,
+			[NONWORKER]: {
+				...level,
+				uuid: NONWORKER,
+				code: "storage",
+				name: "Storage",
+				caseFlow: { workers: "none", ownsCases: false },
+			},
+		};
+		doc.organizationLevelOrder = [LEVEL, NONWORKER];
+		doc.forms[FORM].caseOperations = [
+			{
+				uuid: testUuid("assignment-owner"),
+				id: "assign_owner",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				owner: term(fixedLocation(B)),
+			},
+		];
+	});
 	return {
 		doc,
 		persona,

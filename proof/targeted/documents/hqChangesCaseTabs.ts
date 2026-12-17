@@ -1,7 +1,7 @@
 /** Two tabs added to the Case Detail through HQ's native view. Their existing
  * fields stay on the same menu, and each tab is anchored by its own field.
  */
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
 import { externalKey, mintEntityUuid } from "@/lib/commcare/reader/identity";
 import { derivedUniqueId } from "@/lib/commcare/wireIdentity";
@@ -71,25 +71,26 @@ export function hqChangesCaseTabs(): CorpusDocument {
 			],
 		},
 	});
-	const after = structuredClone(before);
-	const config = after.modules[moduleUuid]?.caseListConfig;
-	if (!config) throw new Error("Missing case detail");
-	config.detailTabs = fields.map((column, index) => ({
-		uuid: mintEntityUuid(
-			ID,
-			externalKey.caseDetailTab(
-				externalKey.caseListColumn(
-					derivedUniqueId(moduleUuid),
-					"plain",
-					column.field,
-					0,
+	const after = editDoc(before, (after) => {
+		const config = after.modules[moduleUuid]?.caseListConfig;
+		if (!config) throw new Error("Missing case detail");
+		config.detailTabs = fields.map((column, index) => ({
+			uuid: mintEntityUuid(
+				ID,
+				externalKey.caseDetailTab(
+					externalKey.caseListColumn(
+						derivedUniqueId(moduleUuid),
+						"plain",
+						column.field,
+						0,
+					),
+					[],
 				),
-				[],
 			),
-		),
-		title: index === 0 ? "Identity" : "Contact information",
-		startColumnUuid: column.uuid,
-	}));
+			title: index === 0 ? "Identity" : "Contact information",
+			startColumnUuid: column.uuid,
+		}));
+	});
 	const tabs = expandDoc(after).modules[0]?.case_details.long.tabs;
 	if (tabs?.length !== fields.length)
 		throw new Error("The Case Detail save must hold both tabs.");

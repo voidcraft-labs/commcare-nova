@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FormSpec } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, type FormSpec } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	conditionModulesOf,
@@ -364,14 +364,16 @@ describe("a submenu that shows its forms in a parent that keeps its screen", () 
 		// list under HQ's `case_id_case_<type>`, which the forms beside it do
 		// not start with, so Core finds no one datum every entry needs first
 		// (`CommCareSession.getDataNeededByAllEntries`).
-		const basic = build({ forms: [followup("e-visit")] });
-		basic.modules[patients].caseListMenuItem = {};
+		const basic = editDoc(build({ forms: [followup("e-visit")] }), (doc) => {
+			doc.modules[patients].caseListMenuItem = {};
+		});
 		expect(screenChoosesCaseFirst(basic, screenOf(patients))).toBe(true);
 		// The answer reads the menu's kind once per document, so the advanced
 		// reading is a document of its own.
-		const own = build({ forms: [followup("e-visit")] });
-		own.modules[patients].heldKind = "advanced";
-		own.modules[patients].caseListMenuItem = {};
+		const own = editDoc(build({ forms: [followup("e-visit")] }), (doc) => {
+			doc.modules[patients].heldKind = "advanced";
+			doc.modules[patients].caseListMenuItem = {};
+		});
 		expect(screenChoosesCaseFirst(own, screenOf(patients))).toBe(false);
 		expect(screenCaseFirstBlocker(own, screenOf(patients))).toEqual({
 			reason: "case-list-entry-apart",
@@ -541,16 +543,17 @@ describe("a menu emitted advanced, by the datum each entry asks for first", () =
 				},
 			],
 		});
-		doc.modules[patients].heldKind = "advanced";
-		for (const [formUuid, tag] of [
-			[check, options.heldTags?.check],
-			[review, options.heldTags?.review],
-		] as const) {
-			const own = doc.forms[formUuid]?.caseOperations?.[0];
-			if (tag !== undefined && own !== undefined)
-				own.placement = { kind: "advanced", tag };
-		}
-		return doc;
+		return editDoc(doc, (doc) => {
+			doc.modules[patients].heldKind = "advanced";
+			for (const [formUuid, tag] of [
+				[check, options.heldTags?.check],
+				[review, options.heldTags?.review],
+			] as const) {
+				const own = doc.forms[formUuid]?.caseOperations?.[0];
+				if (tag !== undefined && own !== undefined)
+					own.placement = { kind: "advanced", tag };
+			}
+		});
 	};
 
 	it("asks for the case first where every form loads under one tag", () => {

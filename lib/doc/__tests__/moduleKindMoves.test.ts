@@ -9,6 +9,7 @@
  * recorded; and an undo of the move the commit kernel refuses.
  */
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
 import { placementChangeRefusal } from "@/lib/db/placementAuthority";
 import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
@@ -378,9 +379,10 @@ describe("planModuleKindMoves, for a menu an opening edit turns advanced", () =>
 	];
 	for (const row of rows)
 		it(`states the move with ${row.cause} as its reason`, () => {
-			const doc = publishedBasic(kindFixture(), HOUSEHOLDS);
 			// Web Apps refuses automatic selection beside a details screen.
-			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+			const doc = editDoc(publishedBasic(kindFixture(), HOUSEHOLDS), (doc) => {
+				doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+			});
 			expect(verdict(doc, []).ok).toBe(true);
 			const plan = withIdentityMoves(doc, row.edit);
 			// The forms' held basic placements move after it.
@@ -414,16 +416,22 @@ describe("planModuleKindMoves, for a menu an opening edit turns advanced", () =>
 // workers more cases. The failure: the move stated without that, so a
 // person confirms it never knowing the item broadens.
 it("states that a published menu's filtered case list menu item will list every open case", () => {
-	const doc = kindFixture();
-	const config = doc.modules[HOUSEHOLDS].caseListConfig;
-	if (config === undefined) throw new Error("Households has a list.");
-	doc.modules[HOUSEHOLDS] = {
-		...doc.modules[HOUSEHOLDS],
-		caseListMenuItem: {},
-		caseListConfig: { ...config, filter: isBlank(prop("household", "size")) },
-	};
-	doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
-	publishedBasic(doc, HOUSEHOLDS);
+	const doc = publishedBasic(
+		editDoc(kindFixture(), (doc) => {
+			const config = doc.modules[HOUSEHOLDS].caseListConfig;
+			if (config === undefined) throw new Error("Households has a list.");
+			doc.modules[HOUSEHOLDS] = {
+				...doc.modules[HOUSEHOLDS],
+				caseListMenuItem: {},
+				caseListConfig: {
+					...config,
+					filter: isBlank(prop("household", "size")),
+				},
+			};
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+		}),
+		HOUSEHOLDS,
+	);
 	expect(verdict(doc, []).ok).toBe(true);
 	const edit: Mutation[] = [
 		{

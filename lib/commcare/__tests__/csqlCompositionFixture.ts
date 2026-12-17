@@ -16,6 +16,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	declareSessionWorkerFields,
+	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -443,7 +444,7 @@ function scenarioDoc(
 	modules: readonly ScenarioModule[],
 ): BlueprintDoc {
 	const id = (name: string) => uuid(scenario, name);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: `csql-${scenario}`,
 		appName,
 		caseTypes: [...caseTypes],
@@ -482,8 +483,9 @@ function scenarioDoc(
 			};
 		}),
 	});
-	declareSessionWorkerFields(doc);
-	return admitted(withAuthoredSearchWorkflows(doc));
+	return admitted(
+		withAuthoredSearchWorkflows(editDoc(built, declareSessionWorkerFields)),
+	);
 }
 
 /** A fixed condition in an advanced Search input whose answer it never reads. */

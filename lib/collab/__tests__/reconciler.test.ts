@@ -15,11 +15,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import {
-	buildDoc,
-	caseListConfig,
-	lowerFixtureCaseWrites,
-} from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	createReconciler,
 	type MutationFrame,
@@ -85,50 +81,61 @@ const CANONICALITY_OUTCOME: PutOutcome = {
 };
 
 /** A doc with one module, one form, two text fields — enough surface for
- *  scalar (`setAppName`) and structural (field label / reorder) merges. */
-function makeDoc(appName = "App"): BlueprintDoc {
-	return buildDoc({
-		appId: "app-1",
-		appName,
-		caseTypes: [{ name: "patient", properties: [] }],
-		modules: [
-			{
-				uuid: MOD,
-				id: "m",
-				name: "Module",
-				caseType: "patient",
-				caseListConfig: caseListConfig([
-					{ field: "case_name", header: "Name" },
-				]),
-				forms: [
+ *  scalar (`setAppName`) and structural (field label / reorder) merges.
+ *  `savesA` saves field `a` to the patient's property `a`. */
+function makeDoc(appName = "App", savesA = false): BlueprintDoc {
+	return buildDoc(
+		{
+			appId: "app-1",
+			appName,
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: [
+				{
+					uuid: MOD,
+					id: "m",
+					name: "Module",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: FORM,
+							id: "f",
+							name: "Form",
+							type: "followup",
+							fields: [
+								{
+									uuid: F_A,
+									id: "a",
+									kind: "text",
+									label: "A",
+									...(savesA && {
+										caseWrite: { caseType: "patient", property: "a" },
+									}),
+								},
+								{ uuid: F_B, id: "b", kind: "text", label: "B" },
+							],
+						},
+					],
+				},
+			],
+		},
+		// The patient's catalog states the property field `a` is saved to.
+		(doc) => {
+			if (savesA)
+				doc.caseTypes = [
 					{
-						uuid: FORM,
-						id: "f",
-						name: "Form",
-						type: "followup",
-						fields: [
-							{ uuid: F_A, id: "a", kind: "text", label: "A" },
-							{ uuid: F_B, id: "b", kind: "text", label: "B" },
-						],
+						name: "patient",
+						properties: [{ name: "a", label: proseText("A") }],
 					},
-				],
-			},
-		],
-	});
+				];
+		},
+	);
 }
 
 function makeRenameDoc(appName = "App"): BlueprintDoc {
-	const doc = makeDoc(appName);
-	doc.caseTypes = [
-		{
-			name: "patient",
-			properties: [{ name: "a", label: proseText("A") }],
-		},
-	];
-	return lowerFixtureCaseWrites(
-		doc,
-		new Map([[F_A, { caseType: "patient", property: "a" }]]),
-	);
+	return makeDoc(appName, true);
 }
 
 function caseUpdateAutomation(): Extract<Automation, { kind: "case-update" }> {
@@ -185,16 +192,16 @@ function conditionalAlertAutomation(): Extract<
 }
 
 function makeAutomationDoc(): BlueprintDoc {
-	const doc = makeDoc("Automations");
-	doc.caseTypes = [
-		{
-			name: "patient",
-			properties: [{ name: "status_text", label: proseText("Status text") }],
-		},
-	];
-	doc.automations = { [AUTOMATION]: caseUpdateAutomation() };
-	doc.automationOrder = [AUTOMATION];
-	return doc;
+	return editDoc(makeDoc("Automations"), (doc) => {
+		doc.caseTypes = [
+			{
+				name: "patient",
+				properties: [{ name: "status_text", label: proseText("Status text") }],
+			},
+		];
+		doc.automations = { [AUTOMATION]: caseUpdateAutomation() };
+		doc.automationOrder = [AUTOMATION];
+	});
 }
 
 /** Where the form saves `uuid`'s answer, when it saves it once. */
@@ -1181,7 +1188,6 @@ describe("reconciler", () => {
 		it.each(["removeAutomation", "moveAutomation"] as const)(
 			"does not refold a pending stale-kind %s onto a peer's replacement kind",
 			(kind) => {
-				const base = makeAutomationDoc();
 				const otherUuid = testUuid(`automation-reconciler-${kind}-other`);
 				const otherUpdateUuid = testUuid(
 					`automation-reconciler-${kind}-other-update`,
@@ -1197,8 +1203,10 @@ describe("reconciler", () => {
 						},
 					],
 				} satisfies Automation;
-				base.automations = { ...base.automations, [otherUuid]: other };
-				base.automationOrder = [AUTOMATION, otherUuid];
+				const base = editDoc(makeAutomationDoc(), (doc) => {
+					doc.automations = { ...doc.automations, [otherUuid]: other };
+					doc.automationOrder = [AUTOMATION, otherUuid];
+				});
 				const h = harness({
 					appId: "app-1",
 					baseSeq: 0,
@@ -3292,14 +3300,15 @@ describe("reconciler", () => {
 			const doc = makeDoc(appName);
 			const form = doc.forms[FORM];
 			if (form === undefined) throw new Error("makeDoc holds no form");
-			doc.forms[FORM] = {
-				...form,
-				ownClosePlacement: {
-					...OWN_CLOSE_PLACEMENT,
-					path: [...OWN_CLOSE_PLACEMENT.path],
-				},
-			};
-			return doc;
+			return editDoc(doc, (doc) => {
+				doc.forms[FORM] = {
+					...form,
+					ownClosePlacement: {
+						...OWN_CLOSE_PLACEMENT,
+						path: [...OWN_CLOSE_PLACEMENT.path],
+					},
+				};
+			});
 		}
 
 		it("a reload replaces the record of every target its document holds, keeps the rest, and hands it to the store", async () => {

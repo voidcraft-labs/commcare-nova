@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { installationArchiveIssue } from "@/lib/domain/installationProfiles";
 import { resolvedLanguageEnglishName } from "@/lib/domain/languageRegistry/names";
 import { compileCczParts } from "../compiler";
@@ -11,26 +12,27 @@ import { localizationWireFixture } from "./localizationWireFixture";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
 
 it("installs the chosen languages in order, including a default other than the source", () => {
-	const doc = localizationWireFixture("mandarin");
 	const uuid = testUuid("field-team");
-	doc.appSettings.installationProfiles = {
-		[uuid]: {
-			uuid,
-			name: "Field team",
-			languages: ["cmn-Hant", "cmn-Hans"],
-			requiresPracticeWorker: false,
-		},
-	};
+	const team = editDoc(localizationWireFixture("mandarin"), (doc) => {
+		doc.appSettings.installationProfiles = {
+			[uuid]: {
+				uuid,
+				name: "Field team",
+				languages: ["cmn-Hant", "cmn-Hans"],
+				requiresPracticeWorker: false,
+			},
+		};
+	});
 	const options = {
 		installationProfileUuid: uuid,
 		runtimeTarget: TEST_RUNTIME_TARGET,
 	};
-	const application = expandDoc(doc, options);
+	const application = expandDoc(team, options);
 	expect(application.langs).toEqual(["cmn-hant", "zho"]);
 	const { files, tables } = compileCczParts(
 		application,
-		doc.appName,
-		doc,
+		team.appName,
+		team,
 		options,
 	);
 	expect(Object.keys(tables).sort()).toEqual(["cmn-hant", "default", "zho"]);
@@ -43,8 +45,12 @@ it("installs the chosen languages in order, including a default other than the s
 	expect(formXml).toContain('lang="cmn-hant"');
 	expect(formXml).toContain('lang="zho"');
 	expect(formXml).not.toContain('lang="en"');
-	expect(expandDoc(doc).langs).toEqual(["en", "zho", "cmn-hant"]);
-	doc.appSettings.installationProfiles[uuid].requiresPracticeWorker = true;
+	expect(expandDoc(team).langs).toEqual(["en", "zho", "cmn-hant"]);
+	const doc = editDoc(team, (doc) => {
+		const profile = doc.appSettings.installationProfiles?.[uuid];
+		if (profile === undefined) throw new Error("Missing the field team");
+		profile.requiresPracticeWorker = true;
+	});
 	expect(
 		installationArchiveIssue(doc, uuid, resolvedLanguageEnglishName),
 	).toContain("Mandarin Chinese");
@@ -64,26 +70,27 @@ it("installs the chosen languages in order, including a default other than the s
 });
 
 it("writes no navigation icon when a named CCZ excludes its only ordinary icon language", () => {
-	const doc = localizationWireFixture("mandarin");
-	const menu = doc.modules[doc.moduleOrder[0]];
 	const ordinary = testMediaAssetId("ordinary-nav-icon");
 	const override = testMediaAssetId("locale-nav-icon");
-	menu.icon = ordinary;
-	menu.mediaByLanguage = {
-		eng: { iconOverride: override },
-		"cmn-Hans": { icon: null },
-		"cmn-Hant": { icon: "blank" },
-	};
-	doc.forms[doc.formOrder[menu.uuid][0]].icon = override;
 	const uuid = testUuid("without-navigation-language");
-	doc.appSettings.installationProfiles = {
-		[uuid]: {
-			uuid,
-			name: "Mandarin team",
-			languages: ["cmn-Hant", "cmn-Hans"],
-			requiresPracticeWorker: false,
-		},
-	};
+	const doc = editDoc(localizationWireFixture("mandarin"), (doc) => {
+		const menu = doc.modules[doc.moduleOrder[0]];
+		menu.icon = ordinary;
+		menu.mediaByLanguage = {
+			eng: { iconOverride: override },
+			"cmn-Hans": { icon: null },
+			"cmn-Hant": { icon: "blank" },
+		};
+		doc.forms[doc.formOrder[menu.uuid][0]].icon = override;
+		doc.appSettings.installationProfiles = {
+			[uuid]: {
+				uuid,
+				name: "Mandarin team",
+				languages: ["cmn-Hant", "cmn-Hans"],
+				requiresPracticeWorker: false,
+			},
+		};
+	});
 	const assets = manifestFor(doc);
 	const compile = (installationProfileUuid?: typeof uuid) => {
 		const options = {

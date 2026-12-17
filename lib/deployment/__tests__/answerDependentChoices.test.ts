@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import {
 	wireRow,
@@ -20,7 +25,12 @@ import {
 import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { collectLookupOptionsSourceCarriers } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
-import type { BlueprintDoc } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	Field,
+	SingleSelectField,
+	Uuid,
+} from "@/lib/domain";
 import { proseText, simpleSearchInputDef } from "@/lib/domain";
 import {
 	and,
@@ -36,7 +46,10 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import type { Choice, Expression } from "@/lib/domain/expression/types";
-import type { QueriedOptionsSource } from "@/lib/domain/fields/selectOptionsSource";
+import type {
+	InlineOptionsSource,
+	QueriedOptionsSource,
+} from "@/lib/domain/fields/selectOptionsSource";
 import { exportCarrierFindings } from "@/lib/export/boundaryFindings";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type {
@@ -112,6 +125,86 @@ async function verdicts(
 		),
 	};
 }
+
+/** The single choice question `id` of `doc`. */
+function choiceNamed(doc: BlueprintDoc, id: string): SingleSelectField {
+	const question = Object.values(doc.fields).find((field) => field.id === id);
+	if (question?.kind !== "single_select")
+		throw new Error(`Missing the ${id} question.`);
+	return question;
+}
+
+/** `doc` with `edit` applied to its single choice question `id`. */
+function editChoice(
+	doc: BlueprintDoc,
+	id: string,
+	edit: (question: SingleSelectField) => void,
+): BlueprintDoc {
+	return editDoc(doc, (doc) => edit(choiceNamed(doc, id)));
+}
+
+/** `doc` with `edit` applied to its field `uuid`, a question of `kind`. */
+function editField<K extends Field["kind"]>(
+	doc: BlueprintDoc,
+	uuid: Uuid,
+	kind: K,
+	edit: (field: Extract<Field, { kind: K }>) => void,
+): BlueprintDoc {
+	return editDoc(doc, (doc) => {
+		const field = doc.fields[uuid];
+		if (field?.kind !== kind) throw new Error(`Missing the ${kind} ${uuid}.`);
+		edit(field as Extract<Field, { kind: K }>);
+	});
+}
+
+/** The choices `question` lists inline. */
+function inlineOf(question: Field | undefined): InlineOptionsSource {
+	if (
+		question?.kind !== "single_select" ||
+		question.optionsSource.kind !== "inline"
+	)
+		throw new Error("Missing the listed choices.");
+	return question.optionsSource;
+}
+
+/** The query `question` chooses its rows by. */
+function queryOf(question: SingleSelectField): QueriedOptionsSource {
+	if (question.optionsSource.kind !== "query")
+		throw new Error(`Missing the ${question.id} query.`);
+	return question.optionsSource;
+}
+
+/** The table rows `question`'s query reads. */
+function rowsOf(question: SingleSelectField) {
+	const { rows } = queryOf(question);
+	if (rows.kind !== "table-rows")
+		throw new Error(`Missing the ${question.id} table rows.`);
+	return rows;
+}
+
+/** The alias `projection` of `question`'s query picks from a column. */
+function aliasIn(
+	question: SingleSelectField,
+	projection: "rowValue" | "rowLabel",
+) {
+	const expression = queryOf(question)[projection];
+	if (expression.kind !== "filtered-nodes")
+		throw new Error(`Missing the ${question.id} alias.`);
+	return expression;
+}
+
+/** The table `question` chooses from without a query. */
+function lookupOf(question: SingleSelectField) {
+	if (question.optionsSource.kind !== "lookup")
+		throw new Error(`Missing the ${question.id} table.`);
+	return question.optionsSource;
+}
+
+/** `doc` with the village question's table rows filtered by `where`. */
+const villageWhere = (doc: BlueprintDoc, where: Expression[]) =>
+	editChoice(doc, "village", (village) => {
+		rowsOf(village).where = where;
+	});
 
 describe("a choice label, value or sort that reads an earlier answer", () => {
 	/** A language question and a village question whose saved value (or
@@ -300,24 +393,22 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		);
 		if (!parsed.ok || parsed.expression?.kind !== "table-rows")
 			throw new Error("Expected a filtered table.");
-		expect(parsed.expression.where).toMatchObject([
+		const filter = parsed.expression;
+		expect(filter.where).toMatchObject([
 			{ kind: "eq", right: { term: { kind: "choice" } } },
 		]);
-		village.optionsSource.rows = parsed.expression;
-		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
+		const filtered = editChoice(doc, "village", (village) => {
+			queryOf(village).rows = filter;
+		});
+		expect(await verdicts(filtered, table, rows)).toMatchObject(clean);
 	});
 
 	function calculatedAliases() {
-		const { doc, table, rows } = aliases(
-			undefined,
-			"value",
-			undefined,
-			undefined,
-			true,
-		);
-		const language = doc.fields[testUuid("unlisted-language")];
-		const preferred = doc.fields[testUuid("preferred-language")];
-		const village = Object.values(doc.fields).find(
+		const aliased = aliases(undefined, "value", undefined, undefined, true);
+		const { table, rows } = aliased;
+		const language = aliased.doc.fields[testUuid("unlisted-language")];
+		const preferred = aliased.doc.fields[testUuid("preferred-language")];
+		const village = Object.values(aliased.doc.fields).find(
 			(field) => field.id === "village",
 		);
 		if (
@@ -329,28 +420,36 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			village.optionsSource.rows.kind !== "table-rows"
 		)
 			throw new Error("Missing the language calculation or village query.");
-		language.optionsSource.options[0].value = "it";
+		const doc = editDoc(aliased.doc, (doc) => {
+			inlineOf(doc.fields[language.uuid]).options[0].value = "it";
+		});
 		const answer = formField(language.uuid);
 		const upper: Expression = {
 			kind: "call",
 			fn: "upper-case",
 			args: [term(answer)],
 		};
+		/** `doc` with `edit` applied to its calculated preferred language. */
+		const editPreferred = (
+			doc: BlueprintDoc,
+			edit: (preferred: Extract<Field, { kind: "hidden" }>) => void,
+		) => editField(doc, preferred.uuid, "hidden", edit);
 		return {
 			doc,
 			table,
 			rows,
-			query: village.optionsSource.rows,
-			preferred,
+			editPreferred,
 			french: eq(answer, literal("fr")),
 			upper,
 		};
 	}
 
 	it("keeps the French duplicate when calculating the Italian alias needs the device", async () => {
-		const { doc, table, rows, query, preferred, french, upper } =
+		let { doc, table, rows, editPreferred, french, upper } =
 			calculatedAliases();
-		preferred.calculate = ifExpr(french, term(literal("fr")), upper);
+		doc = editPreferred(doc, (preferred) => {
+			preferred.calculate = ifExpr(french, term(literal("fr")), upper);
+		});
 		const result = await verdicts(doc, table, rows);
 		expect(result).toMatchObject({
 			ordinary: [...unverified.ordinary, ...duplicateValue.ordinary],
@@ -361,22 +460,22 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		expect(result.workerDetails[0]).toMatchObject(column);
 
 		// The French-only filter excludes the unresolved calculation.
-		query.where = [french];
-		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(
-			duplicateValue,
-		);
+		doc = villageWhere(doc, [french]);
+		expect(await verdicts(doc, table, rows)).toMatchObject(duplicateValue);
 	});
 
 	it("tries both outcomes when a device controls whether a calculation is visible", async () => {
-		const { doc, table, rows, preferred, upper } = calculatedAliases();
-		preferred.calculate = term(literal("fr"));
-		preferred.relevant = eq(upper, literal("IT"));
+		let { doc, table, rows, editPreferred, upper } = calculatedAliases();
+		doc = editPreferred(doc, (preferred) => {
+			preferred.calculate = term(literal("fr"));
+			preferred.relevant = eq(upper, literal("IT"));
+		});
 		expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
 		// French now gives a definite witness for the same alias.
-		preferred.relevant = eq(upper, literal("FR"));
-		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(
-			duplicateValue,
-		);
+		doc = editPreferred(doc, (preferred) => {
+			preferred.relevant = eq(upper, literal("FR"));
+		});
+		expect(await verdicts(doc, table, rows)).toMatchObject(duplicateValue);
 	});
 
 	// Core reads a question that does not show as blank, so a language that
@@ -391,13 +490,11 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	] as const)(
 		"reads the answer as a worker can give it when its question %s",
 		async (_, other, expected) => {
-			const { doc, table, rows } = aliases(undefined, "value");
-			const language = Object.values(doc.fields).find(
-				(field) => field.id === "language",
-			);
-			if (language?.kind !== "single_select")
-				throw new Error("Missing the language question.");
-			language.relevant = eq(literal("a"), literal(other));
+			const aliased = aliases(undefined, "value");
+			const { table, rows } = aliased;
+			const doc = editChoice(aliased.doc, "language", (language) => {
+				language.relevant = eq(literal("a"), literal(other));
+			});
 			expect((await verdicts(doc, table, rows)).ordinary).toEqual(expected);
 		},
 	);
@@ -471,7 +568,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				),
 			}),
 		];
-		const { doc, table, rows } = aliases(
+		const aliased = aliases(
 			undefined,
 			"value",
 			undefined,
@@ -479,24 +576,18 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			false,
 			before,
 		);
-		const village = Object.values(doc.fields).find(
-			(field) => field.id === "village",
-		);
-		if (village?.kind !== "single_select")
-			throw new Error("Missing the village question.");
-		village.relevant = eq(formField(display), literal("yes"));
+		const { table, rows } = aliased;
+		const doc = editChoice(aliased.doc, "village", (village) => {
+			village.relevant = eq(formField(display), literal("yes"));
+		});
 		expect(await verdicts(doc, table, rows)).toMatchObject(overLimit);
 	}, 30_000);
 
 	function manyAliases(reads: "label" | "value", count: number) {
-		const { doc, table, rows } = aliases(
-			undefined,
-			reads,
-			["N", "N", "S"],
-			"same",
-		);
-		const language = doc.fields[testUuid("unlisted-language")];
-		const village = Object.values(doc.fields).find(
+		const aliased = aliases(undefined, reads, ["N", "N", "S"], "same");
+		const { table, rows } = aliased;
+		const language = aliased.doc.fields[testUuid("unlisted-language")];
+		const village = Object.values(aliased.doc.fields).find(
 			(field) => field.id === "village",
 		);
 		if (
@@ -507,15 +598,17 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			village.optionsSource.rows.kind !== "table-rows"
 		)
 			throw new Error("Missing the language or village question.");
-		delete village.relevant;
-		const options = language.optionsSource.options;
-		for (let i = options.length; i < 99; i++) {
-			options.push({
-				uuid: testUuid(`extra-language-${i}`),
-				label: proseText(`Language ${i}`),
-				value: `l${i}`,
-			});
-		}
+		const doc = editDoc(aliased.doc, (doc) => {
+			delete choiceNamed(doc, "village").relevant;
+			const options = inlineOf(doc.fields[language.uuid]).options;
+			for (let i = options.length; i < 99; i++) {
+				options.push({
+					uuid: testUuid(`extra-language-${i}`),
+					label: proseText(`Language ${i}`),
+					value: `l${i}`,
+				});
+			}
+		});
 		for (let i = rows.length; i < count; i++) {
 			const id = wireRow(table, `alias-${i}`, { value: `v${i}` }).id;
 			rows.push({
@@ -530,21 +623,18 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				},
 			});
 		}
-		return {
-			doc,
-			table,
-			rows,
-			query: village.optionsSource.rows,
-			language: language.uuid,
-		};
+		return { doc, table, rows, language: language.uuid };
 	}
 
 	it("keeps checking finite aliases if the completed display masks exceed the remaining work", async () => {
 		// 99 languages, blank and hidden cost 99,990 visits. The switch
 		// costs three. Testing both possible masks for each answer would
 		// cost another 202. The fallback still reads the French duplicate.
-		const { doc, table, rows, query, language } = manyAliases("value", 990);
-		query.where = [eq(formField(language), literal("fr"))];
+		const aliased = manyAliases("value", 990);
+		const { table, rows, language } = aliased;
+		const doc = villageWhere(aliased.doc, [
+			eq(formField(language), literal("fr")),
+		]);
 		const result = await verdicts(doc, table, rows);
 		expect(result.passes).toBeLessThanOrEqual(4);
 		expect(result).toMatchObject(overLimit);
@@ -556,7 +646,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	}, 30_000);
 
 	it("qualifies an exhausted finite column only on reachable rows and preserves the other column", async () => {
-		const { doc, table, rows, query } = manyAliases("label", 1001);
+		const { doc, table, rows } = manyAliases("label", 1001);
 		const result = await verdicts(doc, table, rows);
 		expect(result).toMatchObject({
 			ordinary: [...duplicateValue.ordinary, ...overLimit.ordinary],
@@ -566,16 +656,17 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		expect(result.workerDetails[0]).toMatchObject({
 			columnId: table.columns[1].id,
 		});
-		query.where = [eq(literal("yes"), literal("no"))];
-		expect(await verdicts(doc, table, rows)).toMatchObject(clean);
+		const excluded = villageWhere(doc, [eq(literal("yes"), literal("no"))]);
+		expect(await verdicts(excluded, table, rows)).toMatchObject(clean);
 	});
 
 	it.each(["it", "fr"] as const)(
 		"qualifies a possible conflict when a device can change the selected alias (%s)",
 		async (code) => {
-			const { doc, table, rows } = aliases(undefined, "value");
-			const language = doc.fields[testUuid("unlisted-language")];
-			const village = Object.values(doc.fields).find(
+			const aliased = aliases(undefined, "value");
+			const { table, rows } = aliased;
+			const language = aliased.doc.fields[testUuid("unlisted-language")];
+			const village = Object.values(aliased.doc.fields).find(
 				(field) => field.id === "village",
 			);
 			if (
@@ -586,7 +677,6 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				village.optionsSource.rowValue.kind !== "filtered-nodes"
 			)
 				throw new Error("Missing the language or village question.");
-			language.optionsSource.options[1].value = code;
 			const upper = eq(
 				{
 					kind: "call",
@@ -600,9 +690,12 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				},
 				literal(code === "it" ? "IT" : "FR"),
 			);
-			village.optionsSource.rowValue.where = [
-				ifExpr(upper, term(literal(2)), term(literal(1))),
-			];
+			const doc = editDoc(aliased.doc, (doc) => {
+				inlineOf(doc.fields[language.uuid]).options[1].value = code;
+				aliasIn(choiceNamed(doc, "village"), "rowValue").where = [
+					ifExpr(upper, term(literal(2)), term(literal(1))),
+				];
+			});
 			expect(await verdicts(doc, table, rows)).toMatchObject(
 				code === "it" ? unverified : duplicateValue,
 			);
@@ -629,23 +722,17 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	);
 
 	it("retains the duplicate saved code when a label needs the device's locale", async () => {
-		const { doc, table, rows } = aliases(undefined, "label", ["0", "0", "2"]);
-		const village = Object.values(doc.fields).find(
-			(field) => field.id === "village",
-		);
-		if (
-			village?.kind !== "single_select" ||
-			village.optionsSource.kind !== "query" ||
-			village.optionsSource.rowLabel.kind !== "filtered-nodes"
-		)
-			throw new Error("Missing the village label.");
+		const aliased = aliases(undefined, "label", ["0", "0", "2"]);
+		const { table, rows } = aliased;
 		const depends = eq(
 			{ kind: "call", fn: "upper-case", args: [term(literal("i"))] },
 			literal("İ"),
 		);
-		village.optionsSource.rowLabel.where = [
-			ifExpr(depends, term(literal(2)), term(literal(1))),
-		];
+		const doc = editChoice(aliased.doc, "village", (village) => {
+			aliasIn(village, "rowLabel").where = [
+				ifExpr(depends, term(literal(2)), term(literal(1))),
+			];
+		});
 		expect(await verdicts(doc, table, rows)).toMatchObject({
 			ordinary: [...duplicateValue.ordinary, ...unverified.ordinary],
 			streamed: [...unverified.streamed, ...duplicateValue.streamed],
@@ -653,31 +740,24 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	});
 
 	it("keeps finite saved aliases under an uncertain row filter", async () => {
-		const { doc, table, rows } = aliases(undefined, "value");
-		const village = Object.values(doc.fields).find(
-			(field) => field.id === "village",
-		);
-		if (
-			village?.kind !== "single_select" ||
-			village.optionsSource.kind !== "query" ||
-			village.optionsSource.rows.kind !== "table-rows"
-		)
-			throw new Error("Missing the village query.");
-		village.optionsSource.rows.where = [
+		const aliased = aliases(undefined, "value");
+		const { table, rows } = aliased;
+		const doc = villageWhere(aliased.doc, [
 			eq(
 				{ kind: "call", fn: "upper-case", args: [term(literal("i"))] },
 				literal("İ"),
 			),
-		];
+		]);
 		expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
 	});
 
 	it.each(["filter", "lazy filter", "display"] as const)(
 		"keeps the definite French duplicate when another answer needs a locale (%s)",
 		async (slot) => {
-			const { doc, table, rows } = aliases(undefined, "value");
-			const language = doc.fields[testUuid("unlisted-language")];
-			const village = Object.values(doc.fields).find(
+			const aliased = aliases(undefined, "value");
+			const { table, rows } = aliased;
+			const language = aliased.doc.fields[testUuid("unlisted-language")];
+			const village = Object.values(aliased.doc.fields).find(
 				(field) => field.id === "village",
 			);
 			if (
@@ -688,7 +768,6 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				village.optionsSource.rows.kind !== "table-rows"
 			)
 				throw new Error("Missing the language or village question.");
-			language.optionsSource.options[0].value = "it";
 			const answer = formField(language.uuid);
 			const french = eq(answer, literal("fr"));
 			const condition =
@@ -705,8 +784,12 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 							{ kind: "call", fn: "upper-case", args: [term(answer)] },
 							literal("FR"),
 						);
-			if (slot === "display") village.relevant = condition;
-			else village.optionsSource.rows.where = [condition];
+			const doc = editDoc(aliased.doc, (doc) => {
+				inlineOf(doc.fields[language.uuid]).options[0].value = "it";
+				const village = choiceNamed(doc, "village");
+				if (slot === "display") village.relevant = condition;
+				else rowsOf(village).where = [condition];
+			});
 			expect(await verdicts(doc, table, rows)).toMatchObject(duplicateValue);
 		},
 	);
@@ -714,9 +797,10 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	it.each(["locale", "number", "int"] as const)(
 		"keeps a direct code’s definite duplicate separate from an uncertain row filter (%s)",
 		async (device) => {
-			const { doc, table, rows } = aliases(undefined, "label", ["N", "N", "S"]);
-			const language = doc.fields[testUuid("unlisted-language")];
-			const village = Object.values(doc.fields).find(
+			const aliased = aliases(undefined, "label", ["N", "N", "S"]);
+			const { table, rows } = aliased;
+			const language = aliased.doc.fields[testUuid("unlisted-language")];
+			const village = Object.values(aliased.doc.fields).find(
 				(field) => field.id === "village",
 			);
 			if (
@@ -727,30 +811,33 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				village.optionsSource.rows.kind !== "table-rows"
 			)
 				throw new Error("Missing the language or village question.");
-			language.optionsSource.options[0].value = "it";
 			const answer = formField(language.uuid);
-			village.optionsSource.rowLabel = term(
-				tableColumn(table.id, table.columns[2].id),
-			);
-			village.optionsSource.rows.where = [
-				device === "locale"
-					? eq(
-							{ kind: "call", fn: "upper-case", args: [term(answer)] },
-							literal("FR"),
-						)
-					: ifExpr(
-							eq(answer, literal("it")),
-							eq(
-								{
-									kind: "call",
-									fn: device,
-									args: [term(literal("2026-01-01"))],
-								},
-								literal(20453),
+			const doc = editDoc(aliased.doc, (doc) => {
+				inlineOf(doc.fields[language.uuid]).options[0].value = "it";
+				const village = choiceNamed(doc, "village");
+				queryOf(village).rowLabel = term(
+					tableColumn(table.id, table.columns[2].id),
+				);
+				rowsOf(village).where = [
+					device === "locale"
+						? eq(
+								{ kind: "call", fn: "upper-case", args: [term(answer)] },
+								literal("FR"),
+							)
+						: ifExpr(
+								eq(answer, literal("it")),
+								eq(
+									{
+										kind: "call",
+										fn: device,
+										args: [term(literal("2026-01-01"))],
+									},
+									literal(20453),
+								),
+								eq(answer, literal("fr")),
 							),
-							eq(answer, literal("fr")),
-						),
-			];
+				];
+			});
 			expect(await verdicts(doc, table, rows)).toMatchObject({
 				ordinary: [...unverified.ordinary, ...duplicateValue.ordinary],
 				streamed: [...unverified.streamed, ...duplicateValue.streamed],
@@ -759,9 +846,10 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	);
 
 	it("keeps a definite duplicate under an answer-dependent display with direct columns", async () => {
-		const { doc, table, rows } = aliases(undefined, "label", ["N", "N", "S"]);
-		const language = doc.fields[testUuid("unlisted-language")];
-		const village = Object.values(doc.fields).find(
+		const aliased = aliases(undefined, "label", ["N", "N", "S"]);
+		const { table, rows } = aliased;
+		const language = aliased.doc.fields[testUuid("unlisted-language")];
+		const village = Object.values(aliased.doc.fields).find(
 			(field) => field.id === "village",
 		);
 		if (
@@ -770,20 +858,23 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			village?.kind !== "single_select"
 		)
 			throw new Error("Missing the language or village question.");
-		language.optionsSource.options[0].value = "it";
 		const [code, , region] = table.columns;
 		const answer = formField(language.uuid);
-		village.optionsSource = {
-			kind: "lookup",
-			tableId: table.id,
-			labelColumnId: region.id,
-			valueColumnId: code.id,
-			filter: eq(tableColumn(table.id, region.id), answer),
-		};
-		village.relevant = eq(
-			{ kind: "call", fn: "upper-case", args: [term(answer)] },
-			literal("FR"),
-		);
+		const doc = editDoc(aliased.doc, (doc) => {
+			inlineOf(doc.fields[language.uuid]).options[0].value = "it";
+			const village = choiceNamed(doc, "village");
+			village.optionsSource = {
+				kind: "lookup",
+				tableId: table.id,
+				labelColumnId: region.id,
+				valueColumnId: code.id,
+				filter: eq(tableColumn(table.id, region.id), answer),
+			};
+			village.relevant = eq(
+				{ kind: "call", fn: "upper-case", args: [term(answer)] },
+				literal("FR"),
+			);
+		});
 		const source = rows.map((row, i) => ({
 			...row,
 			values: { ...row.values, [region.id]: i < 2 ? "fr" : "it" },
@@ -792,9 +883,10 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	});
 
 	function localizedFilter(codes: readonly string[]) {
-		const { doc, table, rows } = aliases(undefined, "label", codes);
-		const language = doc.fields[testUuid("unlisted-language")];
-		const village = Object.values(doc.fields).find(
+		const aliased = aliases(undefined, "label", codes);
+		const { table, rows } = aliased;
+		const language = aliased.doc.fields[testUuid("unlisted-language")];
+		const village = Object.values(aliased.doc.fields).find(
 			(field) => field.id === "village",
 		);
 		if (
@@ -803,24 +895,26 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			village?.kind !== "single_select"
 		)
 			throw new Error("Missing the language or village question.");
-		language.optionsSource.options[0].value = "it";
 		const [code, , district] = table.columns;
-		village.optionsSource = {
-			kind: "query",
-			rows: {
-				kind: "table-rows",
-				tableId: table.id,
-				where: [
-					eq(tableColumn(table.id, district.id), {
-						kind: "call",
-						fn: "upper-case",
-						args: [term(formField(language.uuid))],
-					}),
-				],
-			},
-			rowValue: term(tableColumn(table.id, code.id)),
-			rowLabel: term(tableColumn(table.id, district.id)),
-		};
+		const doc = editDoc(aliased.doc, (doc) => {
+			inlineOf(doc.fields[language.uuid]).options[0].value = "it";
+			choiceNamed(doc, "village").optionsSource = {
+				kind: "query",
+				rows: {
+					kind: "table-rows",
+					tableId: table.id,
+					where: [
+						eq(tableColumn(table.id, district.id), {
+							kind: "call",
+							fn: "upper-case",
+							args: [term(formField(language.uuid))],
+						}),
+					],
+				},
+				rowValue: term(tableColumn(table.id, code.id)),
+				rowLabel: term(tableColumn(table.id, district.id)),
+			};
+		});
 		const source: LookupFixtureRow[] = rows.map((row, i) => ({
 			...row,
 			values: { ...row.values, [district.id]: ["IT", "İT", "FR"][i] },
@@ -830,14 +924,11 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			{ kind: "call", fn: "upper-case", args: [term(answer)] },
 			literal("IT"),
 		);
-		const query = village.optionsSource.rows;
-		if (query.kind !== "table-rows")
-			throw new Error("Missing the village query.");
-		return { doc, table, source, code, district, answer, device, query };
+		return { doc, table, source, code, district, answer, device };
 	}
 
 	it("keeps a scalar equality's row groups when only the device knows its text", async () => {
-		const { doc, table, source, code, district, answer, device, query } =
+		let { doc, table, source, code, district, answer, device } =
 			localizedFilter(["X", "X", "Y"]);
 		expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		source[1].values[district.id] = "IT";
@@ -865,37 +956,38 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			[device, matching],
 			[matching, device],
 		]) {
-			query.where = predicates;
+			doc = villageWhere(doc, predicates);
 			for (const [i, row] of source.entries())
 				row.values[district.id] = i < 2 ? "fr" : "it";
 			for (const fixture of fixtures)
-				expect(await verdicts({ ...doc }, fixture, source)).toMatchObject(
-					clean,
-				);
+				expect(await verdicts(doc, fixture, source)).toMatchObject(clean);
 			for (const row of source) row.values[district.id] = "it";
 			for (const fixture of fixtures)
-				expect(await verdicts({ ...doc }, fixture, source)).toMatchObject(
-					unverified,
-				);
+				expect(await verdicts(doc, fixture, source)).toMatchObject(unverified);
 		}
 	});
 
 	it("converts a question to a boolean inside an uncertain conjunction", async () => {
-		const { doc, table, source, answer, device, query } = localizedFilter([
+		let { doc, table, source, answer, device } = localizedFilter([
 			"X",
 			"X",
 			"Y",
 		]);
-		query.where = [and(device, term(answer))];
+		doc = villageWhere(doc, [and(device, term(answer))]);
 		expect(await verdicts(doc, table, source)).toMatchObject(unverified);
-		query.where = [and(device, eq(answer, literal("")), term(answer))];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		doc = villageWhere(doc, [
+			and(device, eq(answer, literal("")), term(answer)),
+		]);
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
 	});
 
 	it("keeps the exact ordinal before a device-sensitive step on every later row", async () => {
-		const { doc, table, source, code, district, device, query } =
-			localizedFilter(["X", "X", "Y"]);
-		query.where = [term(literal(2)), device];
+		let { doc, table, source, code, district, device } = localizedFilter([
+			"X",
+			"X",
+			"Y",
+		]);
+		doc = villageWhere(doc, [term(literal(2)), device]);
 		expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		source[1].values[code.id] = "Y";
 		expect(await verdicts(doc, table, source)).toMatchObject(clean);
@@ -904,11 +996,11 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		// This switch applies to every row or no rows. The second
 		// candidate therefore has the same rank in either order.
-		query.where = [device, term(literal(2))];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		doc = villageWhere(doc, [device, term(literal(2))]);
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		// The second candidate alone can still expose a bad saved value.
 		source[1].values[code.id] = "";
-		const result = await verdicts({ ...doc }, table, source);
+		const result = await verdicts(doc, table, source);
 		expect(result).toMatchObject(unverified);
 		for (const details of [result.details[0], result.workerDetails[0]])
 			expect(details).toMatchObject({
@@ -916,12 +1008,12 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				offendingRowPositions: "2",
 			});
 		// The same ordinal counts only survivors of a preceding predicate.
-		query.where = [
+		doc = villageWhere(doc, [
 			neq(tableColumn(table.id, district.id), literal("IT")),
 			term(literal(2)),
 			device,
-		];
-		const narrowed = await verdicts({ ...doc }, table, source);
+		]);
+		const narrowed = await verdicts(doc, table, source);
 		expect(narrowed).toMatchObject(unverified);
 		for (const details of [narrowed.details[0], narrowed.workerDetails[0]])
 			expect(details).toMatchObject({
@@ -931,14 +1023,14 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		// An uncertain literal conversion has the same rank semantics
 		// even when no predicate reads an answer from the form.
 		source[1].values[code.id] = "safe";
-		query.where = [
+		doc = villageWhere(doc, [
 			term(literal(2)),
 			eq(
 				{ kind: "call", fn: "upper-case", args: [term(literal("i"))] },
 				literal("I"),
 			),
-		];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		]);
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
 	});
 
 	const pattern = eq(
@@ -951,7 +1043,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	);
 
 	it("runs generated normalization before an authored pattern in the same predicate", async () => {
-		const { doc, table, source, query } = localizedFilter(["X", "Y", "Z"]);
+		let { doc, table, source } = localizedFilter(["X", "Y", "Z"]);
 		const input = term(literal(" a "));
 		const normalized: Expression = {
 			kind: "call",
@@ -959,7 +1051,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			args: [input],
 		};
 		const excluded = eq(normalized, literal("b"));
-		query.where = [and(excluded, pattern)];
+		doc = villageWhere(doc, [and(excluded, pattern)]);
 		expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		// These calls print the same XPath as normalize-space. The worker
 		// is still required if the authored branch actually runs.
@@ -976,12 +1068,14 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				term(literal("")),
 			],
 		};
-		query.where = [eq(ifExpr(excluded, written, normalized), literal("b"))];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
-		query.where = [
+		doc = villageWhere(doc, [
+			eq(ifExpr(excluded, written, normalized), literal("b")),
+		]);
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		doc = villageWhere(doc, [
 			and(eq(normalized, literal("a")), eq(written, literal("a"))),
-		];
-		const result = await verdicts({ ...doc }, table, source);
+		]);
+		const result = await verdicts(doc, table, source);
 		expect(result).toMatchObject(unverified);
 		for (const details of [result.details[0], result.workerDetails[0]])
 			expect(details).toMatchObject({
@@ -991,7 +1085,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	});
 
 	it("keeps an indexed sparse-column refusal before an authored pattern", async () => {
-		const { doc, table, source, query } = localizedFilter(["X", "Y", "Z"]);
+		let { doc, table, source } = localizedFilter(["X", "Y", "Z"]);
 		const alias = table.columns[1];
 		alias.index = "indexed";
 		const sparse = source.map((row, i) => ({
@@ -1006,7 +1100,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			"north",
 			"starts-with",
 		);
-		query.where = [prefix, pattern];
+		doc = villageWhere(doc, [prefix, pattern]);
 		const result = await verdicts(doc, table, sparse);
 		expect(result).toMatchObject({
 			ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
@@ -1017,8 +1111,11 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				role: "filter",
 				offendingRowPositions: "1,2,3",
 			});
-		query.where = [and(eq(literal("a"), literal("b")), pattern), prefix];
-		expect(await verdicts({ ...doc }, table, sparse)).toMatchObject(clean);
+		doc = villageWhere(doc, [
+			and(eq(literal("a"), literal("b")), pattern),
+			prefix,
+		]);
+		expect(await verdicts(doc, table, sparse)).toMatchObject(clean);
 	});
 
 	function constrainedChoices(two = false) {
@@ -1073,14 +1170,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			field.optionsSource.rows.kind !== "table-rows"
 		)
 			throw new Error("Expected the village query.");
-		return {
-			doc,
-			source,
-			table,
-			code,
-			query: field.optionsSource.rows,
-			answer: formField(language),
-		};
+		return { doc, source, table, code, answer: formField(language) };
 	}
 
 	it("reports the first question's blank before a later question's uncertain filter on the same rows", async () => {
@@ -1094,7 +1184,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	});
 
 	it("checks the fixture prefix even when a validated answer cannot be enumerated", async () => {
-		const { doc, table, source, query, answer } = constrainedChoices();
+		let { doc, table, source, answer } = constrainedChoices();
 		const pattern = eq(
 			{
 				kind: "call",
@@ -1103,12 +1193,12 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			},
 			literal("y"),
 		);
-		query.where = [and(eq(literal("no"), literal("yes")), pattern)];
+		doc = villageWhere(doc, [and(eq(literal("no"), literal("yes")), pattern)]);
 		expect(await verdicts(doc, table, source)).toMatchObject(clean);
-		query.where = [term(literal(4)), pattern];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
-		query.where = [term(literal(2)), pattern];
-		const second = await verdicts({ ...doc }, table, source);
+		doc = villageWhere(doc, [term(literal(4)), pattern]);
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		doc = villageWhere(doc, [term(literal(2)), pattern]);
+		const second = await verdicts(doc, table, source);
 		expect(second).toMatchObject(unverified);
 		for (const details of [second.details[0], second.workerDetails[0]])
 			expect(details).toMatchObject({
@@ -1118,9 +1208,10 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	});
 
 	it("keeps a failed prefix for every answer that can display the question", async () => {
-		const { doc, table, rows } = aliases(undefined, "label");
-		const language = doc.fields[testUuid("unlisted-language")];
-		const village = Object.values(doc.fields).find(
+		const aliased = aliases(undefined, "label");
+		const { table, rows } = aliased;
+		const language = aliased.doc.fields[testUuid("unlisted-language")];
+		const village = Object.values(aliased.doc.fields).find(
 			(field) => field.id === "village",
 		);
 		if (
@@ -1131,25 +1222,28 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			village.optionsSource.rows.kind !== "table-rows"
 		)
 			throw new Error("Missing the village query.");
-		language.optionsSource.options[0].value = "it";
 		const upper: Expression = {
 			kind: "call",
 			fn: "upper-case",
 			args: [term(formField(language.uuid))],
 		};
-		village.relevant = eq(upper, literal("FR"));
-		village.optionsSource.rows.where = [
-			eq(tableColumn(table.id, table.columns[1].id), literal("C")),
-			eq(
-				{
-					kind: "call",
-					fn: "replace",
-					args: [term(literal("x")), term(literal("x")), term(literal("y"))],
-				},
-				literal("y"),
-			),
-			eq({ kind: "today" }, { kind: "today" }),
-		];
+		let doc = editDoc(aliased.doc, (doc) => {
+			inlineOf(doc.fields[language.uuid]).options[0].value = "it";
+			const village = choiceNamed(doc, "village");
+			village.relevant = eq(upper, literal("FR"));
+			rowsOf(village).where = [
+				eq(tableColumn(table.id, table.columns[1].id), literal("C")),
+				eq(
+					{
+						kind: "call",
+						fn: "replace",
+						args: [term(literal("x")), term(literal("x")), term(literal("y"))],
+					},
+					literal("y"),
+				),
+				eq({ kind: "today" }, { kind: "today" }),
+			];
+		});
 		const result = await verdicts(doc, table, rows);
 		expect(result.ordinary).toEqual([
 			...unverified.ordinary,
@@ -1159,23 +1253,23 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			...unverified.streamed,
 			"invalid-filter-path",
 		]);
-		village.relevant = eq(upper, literal("IT"));
-		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(unverified);
+		doc = editChoice(doc, "village", (village) => {
+			village.relevant = eq(upper, literal("IT"));
+		});
+		expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
 	});
 
 	it("reports a free-text pattern only on rows that reach it", async () => {
-		const { doc, table, source, query, answer } = localizedFilter([
-			"X",
-			"Y",
-			"Z",
-		]);
-		doc.fields[answer.uuid] = {
-			kind: "text",
-			uuid: answer.uuid,
-			id: "language",
-			label: proseText("Language"),
-		};
-		query.where = [
+		let { doc, table, source, answer } = localizedFilter(["X", "Y", "Z"]);
+		doc = editDoc(doc, (doc) => {
+			doc.fields[answer.uuid] = {
+				kind: "text",
+				uuid: answer.uuid,
+				id: "language",
+				label: proseText("Language"),
+			};
+		});
+		doc = villageWhere(doc, [
 			eq(
 				{
 					kind: "call",
@@ -1184,7 +1278,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				},
 				literal("y"),
 			),
-		];
+		]);
 		const result = await verdicts(doc, table, source);
 		expect(result).toMatchObject(unverified);
 		for (const details of [result.details[0], result.workerDetails[0]])
@@ -1192,25 +1286,25 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				role: "filter",
 				offendingRowPositions: "1,2,3",
 			});
-		const [guarded] = query.where;
-		query.where = [term(literal(4)), guarded];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
-		query.where = [term(literal(2)), guarded];
-		const second = await verdicts({ ...doc }, table, source);
+		const [guarded] = rowsOf(choiceNamed(doc, "village")).where;
+		doc = villageWhere(doc, [term(literal(4)), guarded]);
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		doc = villageWhere(doc, [term(literal(2)), guarded]);
+		const second = await verdicts(doc, table, source);
 		expect(second).toMatchObject(unverified);
 		for (const details of [second.details[0], second.workerDetails[0]])
 			expect(details).toMatchObject({
 				role: "filter",
 				offendingRowPositions: "2",
 			});
-		query.where = [and(eq(literal("no"), literal("yes")), guarded)];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		doc = villageWhere(doc, [and(eq(literal("no"), literal("yes")), guarded)]);
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
 	});
 
 	it.each(["locale", "pattern"])(
 		"keeps definite and conditional filter errors at the rank that reached them (%s)",
 		async (uncertainty) => {
-			const { doc, table, source, device, answer, query } = localizedFilter([
+			let { doc, table, source, device, answer } = localizedFilter([
 				"X",
 				"X",
 				"Y",
@@ -1237,8 +1331,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				],
 				[guarded, invalid, unverified],
 			] as const) {
-				query.where = [italian, second, first, last];
-				const result = await verdicts({ ...doc }, table, source);
+				doc = villageWhere(doc, [italian, second, first, last]);
+				const result = await verdicts(doc, table, source);
 				expect(result).toMatchObject(expected);
 				for (const details of [result.details[0], result.workerDetails[0]])
 					expect(details).toMatchObject({
@@ -1246,13 +1340,13 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 						offendingRowPositions: "2",
 					});
 			}
-			query.where = [italian, term(literal(4)), guarded, invalid];
-			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+			doc = villageWhere(doc, [italian, term(literal(4)), guarded, invalid]);
+			expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		},
 	);
 
 	it("checks both scalar operands before an ordinal or a later exclusion can hide a repeated value", async () => {
-		const { doc, table, source, query } = localizedFilter(["X", "Y", "Z"]);
+		let { doc, table, source } = localizedFilter(["X", "Y", "Z"]);
 		const alias = table.columns[1].id;
 		const repeated = tableColumn(table.id, alias);
 		const converted: Expression = {
@@ -1269,8 +1363,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			[compare, excluded],
 			[and(compare, excluded)],
 		]) {
-			query.where = predicates;
-			const result = await verdicts({ ...doc }, table, source);
+			doc = villageWhere(doc, predicates);
+			const result = await verdicts(doc, table, source);
 			expect(result).toMatchObject({
 				ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
 				streamed: ["invalid-filter-path"],
@@ -1282,9 +1376,9 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				});
 		}
 		// No row evaluates the comparison behind a false guard.
-		query.where = [and(excluded, compare)];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
-		query.where = [compare, first];
+		doc = villageWhere(doc, [and(excluded, compare)]);
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		doc = villageWhere(doc, [compare, first]);
 		const scalar = source.map((row) => ({
 			...row,
 			occurrences: {
@@ -1292,12 +1386,15 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				[alias]: row.occurrences?.[alias]?.slice(0, 1) ?? [],
 			},
 		}));
-		expect(await verdicts({ ...doc }, table, scalar)).toMatchObject(clean);
+		expect(await verdicts(doc, table, scalar)).toMatchObject(clean);
 	});
 
 	it("checks a repeated scalar before an uncertain position even if a later predicate excludes the row", async () => {
-		const { doc, table, source, query, answer, device, district } =
-			localizedFilter(["X", "Y", "Z"]);
+		let { doc, table, source, answer, device, district } = localizedFilter([
+			"X",
+			"Y",
+			"Z",
+		]);
 		const alias = table.columns[1].id;
 		const rows = source.map((row, i) => ({
 			...row,
@@ -1324,8 +1421,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			[and(compare, first), term(literal(1))],
 			[ifExpr(lt(position, literal(4)), compare, excluded), excluded],
 		]) {
-			query.where = [...prefix, ...predicates];
-			const result = await verdicts({ ...doc }, table, rows);
+			doc = villageWhere(doc, [...prefix, ...predicates]);
+			const result = await verdicts(doc, table, rows);
 			expect(result).toMatchObject({
 				ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
 				streamed: ["invalid-filter-path"],
@@ -1344,8 +1441,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			[ifExpr(second, compare, excluded), "2,3"],
 			[and(first, compare), "2"],
 		] as const) {
-			query.where = [...prefix, guard, excluded];
-			const possible = await verdicts({ ...doc }, table, rows);
+			doc = villageWhere(doc, [...prefix, guard, excluded]);
+			const possible = await verdicts(doc, table, rows);
 			expect(possible).toMatchObject(unverified);
 			for (const details of [possible.details[0], possible.workerDetails[0]])
 				expect(details).toMatchObject({
@@ -1363,13 +1460,13 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			// in that branch. Neither branch can match its own rank.
 			[ifExpr(second, term(literal(1)), term(literal(2))), compare],
 		]) {
-			query.where = [...prefix, ...predicates];
-			expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
+			doc = villageWhere(doc, [...prefix, ...predicates]);
+			expect(await verdicts(doc, table, rows)).toMatchObject(clean);
 		}
 	});
 
 	it("keeps alternatives for a single explicit position from colliding", async () => {
-		const { doc, table, source, query, answer, device, district, code } =
+		let { doc, table, source, answer, device, district, code } =
 			localizedFilter(["X", "X", "X"]);
 		const italian = eq(answer, literal("it"));
 		const prefix = [
@@ -1385,11 +1482,11 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			eq(position, literal(2)),
 			and(italian, eq(literal(2), position)),
 		]) {
-			query.where = [...prefix, guard];
-			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+			doc = villageWhere(doc, [...prefix, guard]);
+			expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		}
-		query.where = [...prefix, lt(position, literal(4))];
-		const result = await verdicts({ ...doc }, table, source);
+		doc = villageWhere(doc, [...prefix, lt(position, literal(4))]);
+		const result = await verdicts(doc, table, source);
 		expect(result).toMatchObject({
 			ordinary: [...duplicateValue.ordinary, ...unverified.ordinary],
 			streamed: [...duplicateValue.streamed, ...unverified.streamed],
@@ -1413,16 +1510,16 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			[second, and(isSecond, compare)],
 			[isSecond, italian, ifExpr(isSecond, compare, isSecond)],
 		]) {
-			query.where = [...prefix, ...steps];
-			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+			doc = villageWhere(doc, [...prefix, ...steps]);
+			expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		}
 		for (const steps of [
 			[second, first],
 			[isSecond, italian, isFirst],
 			[reversed, ifExpr(isFirst, italian, compare), first],
 		]) {
-			query.where = [...prefix, ...steps];
-			const blank = await verdicts({ ...doc }, table, source);
+			doc = villageWhere(doc, [...prefix, ...steps]);
+			const blank = await verdicts(doc, table, source);
 			expect(blank).toMatchObject(unverified);
 			for (const details of [blank.details[0], blank.workerDetails[0]])
 				expect(details).toMatchObject({
@@ -1432,8 +1529,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		}
 		// A later unreachable position cannot hide a failed scalar read
 		// on the candidate that reached the preceding filter.
-		query.where = [...prefix, second, compare, second];
-		const failed = await verdicts({ ...doc }, table, source);
+		doc = villageWhere(doc, [...prefix, second, compare, second]);
+		const failed = await verdicts(doc, table, source);
 		expect(failed).toMatchObject(unverified);
 		for (const details of [failed.details[0], failed.workerDetails[0]])
 			expect(details).toMatchObject({
@@ -1443,7 +1540,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	});
 
 	it("bounds work across a wide rank interval without hiding a possible failure", async () => {
-		const { doc, table, source, query, answer, device, district, code } =
+		let { doc, table, source, answer, device, district, code } =
 			localizedFilter(["X", "Y", "Z"]);
 		const alias = table.columns[1].id;
 		const count = 128;
@@ -1464,7 +1561,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		}));
 		const italian = eq(answer, literal("it"));
 		// When the middle rows disappear, the last row is second.
-		query.where = [
+		doc = villageWhere(doc, [
 			italian,
 			ifExpr(
 				eq(tableColumn(table.id, district.id), literal("IT")),
@@ -1475,7 +1572,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				eq({ kind: "call", fn: "position", args: [] }, literal(2)),
 				eq(tableColumn(table.id, alias), literal("C")),
 			),
-		];
+		]);
 		const result = await verdicts(doc, table, rows);
 		expect(result).toMatchObject(unverified);
 		for (const details of [result.details[0], result.workerDetails[0]])
@@ -1496,7 +1593,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	it.each(["finite", "constrained"])(
 		"checks every leading indexed operand before an empty match can discard rows (%s)",
 		async (domain) => {
-			const { doc, table, source, query, answer, code } =
+			let { doc, table, source, answer, code } =
 				domain === "finite"
 					? localizedFilter(["X", "Y", "Z"])
 					: constrainedChoices();
@@ -1511,15 +1608,17 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			};
 			const byAnswer = eq(key, replacement);
 			const day = eq({ kind: "today" }, { kind: "today" });
-			query.where = [missing, byAnswer, day];
-			expect(await verdicts({ ...doc }, table, source)).toMatchObject(
-				unverified,
-			);
-			query.where = [or(missing, eq(key, literal("other"))), byAnswer, day];
-			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+			doc = villageWhere(doc, [missing, byAnswer, day]);
+			expect(await verdicts(doc, table, source)).toMatchObject(unverified);
+			doc = villageWhere(doc, [
+				or(missing, eq(key, literal("other"))),
+				byAnswer,
+				day,
+			]);
+			expect(await verdicts(doc, table, source)).toMatchObject(clean);
 			for (const last of [byAnswer, neq(key, replacement)]) {
-				query.where = [missing, last];
-				const result = await verdicts({ ...doc }, table, source);
+				doc = villageWhere(doc, [missing, last]);
+				const result = await verdicts(doc, table, source);
 				expect(result).toMatchObject(unverified);
 				for (const details of [result.details[0], result.workerDetails[0]])
 					expect(details).toMatchObject({
@@ -1538,17 +1637,17 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				[ordinary],
 				[term(literal(4))],
 			]) {
-				query.where = [...before, byAnswer];
-				expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+				doc = villageWhere(doc, [...before, byAnswer]);
+				expect(await verdicts(doc, table, source)).toMatchObject(clean);
 			}
 			delete code.index;
-			query.where = [missing, byAnswer];
-			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+			doc = villageWhere(doc, [missing, byAnswer]);
+			expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		},
 	);
 
 	it("visits ties in record order when one saved option emits an indexed equality", async () => {
-		const { doc, table, code, district, query, source } = localizedFilter([
+		let { doc, table, code, district, source } = localizedFilter([
 			"Z",
 			"Z",
 			"A",
@@ -1568,20 +1667,17 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			left: { kind: "call", fn: "position", args: [] },
 			right: term(literal(2)),
 		};
-		query.where = [eq(left, french), firstTwo];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(
-			duplicateValue,
-		);
-		query.where = [or(eq(left, french), eq(left, literal("en"))), firstTwo];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		doc = villageWhere(doc, [eq(left, french), firstTwo]);
+		expect(await verdicts(doc, table, source)).toMatchObject(duplicateValue);
+		doc = villageWhere(doc, [
+			or(eq(left, french), eq(left, literal("en"))),
+			firstTwo,
+		]);
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
 	});
 
 	it("keeps indexed selection probes eager and evaluates their matches per row", async () => {
-		const { doc, table, source, query, answer, code } = localizedFilter([
-			"X",
-			"Y",
-			"Z",
-		]);
+		let { doc, table, source, answer, code } = localizedFilter(["X", "Y", "Z"]);
 		code.index = "indexed";
 		const key = tableColumn(table.id, code.id);
 		const missing = eq(key, literal("missing"));
@@ -1597,9 +1693,9 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				term(key),
 			],
 		};
-		query.where = [selectedAtPosition];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
-		query.where = [
+		doc = villageWhere(doc, [selectedAtPosition]);
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		doc = villageWhere(doc, [
 			missing,
 			{
 				kind: "call",
@@ -1609,8 +1705,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 					term(key),
 				],
 			},
-		];
-		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		]);
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		const invalid = eq(key, {
 			kind: "call",
 			fn: "selected-at",
@@ -1628,8 +1724,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			args: [term(answer), term(key)],
 		};
 		for (const before of [[missing], [missing, selected], [missing, alias]]) {
-			query.where = [...before, invalid];
-			const result = await verdicts({ ...doc }, table, source);
+			doc = villageWhere(doc, [...before, invalid]);
+			const result = await verdicts(doc, table, source);
 			expect(result).toMatchObject({
 				ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
 				streamed: ["invalid-filter-path"],
@@ -1643,22 +1739,22 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		// The fixture cannot consume a selected() profile. Its normal
 		// row test still excludes all three codes before the invalid read.
 		for (const guard of [selected, alias]) {
-			query.where = [guard, term(literal(1)), invalid];
-			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+			doc = villageWhere(doc, [guard, term(literal(1)), invalid]);
+			expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		}
 	});
 
 	it.each(["i", "x"])(
 		"checks relative reads at the question before an empty indexed result (%s)",
 		async (letter) => {
-			const { doc, table, source, query, code, district } = localizedFilter([
+			let { doc, table, source, code, district } = localizedFilter([
 				"X",
 				"Y",
 				"Z",
 			]);
 			code.index = "indexed";
 			const key = tableColumn(table.id, code.id);
-			query.where = [
+			doc = villageWhere(doc, [
 				eq(key, literal("missing")),
 				{
 					kind: "call",
@@ -1679,7 +1775,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 						term(key),
 					],
 				},
-			];
+			]);
 			expect(await verdicts(doc, table, source)).toMatchObject(
 				letter === "i"
 					? unverified
@@ -1695,22 +1791,20 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		"keeps fixture-only positions without a form answer in a %s",
 		async (owner) => {
 			const { table, source, code, district } = localizedFilter(["", "Y", ""]);
-			const options: QueriedOptionsSource = {
+			let where: Expression[] = [
+				term(literal(2)),
+				eq(
+					{ kind: "call", fn: "upper-case", args: [term(literal("i"))] },
+					literal("I"),
+				),
+			];
+			/** The choices, filtered by `where` as it stands when a document is built. */
+			const options = (): QueriedOptionsSource => ({
 				kind: "query",
-				rows: {
-					kind: "table-rows",
-					tableId: table.id,
-					where: [
-						term(literal(2)),
-						eq(
-							{ kind: "call", fn: "upper-case", args: [term(literal("i"))] },
-							literal("I"),
-						),
-					],
-				},
+				rows: { kind: "table-rows", tableId: table.id, where },
 				rowValue: term(tableColumn(table.id, code.id)),
 				rowLabel: term(tableColumn(table.id, district.id)),
-			};
+			});
 			const searchDoc = () =>
 				buildDoc({
 					caseTypes: [
@@ -1733,7 +1827,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 										"Status",
 										"select",
 										"status",
-										{ options: { ...options, tableId: table.id } },
+										{ options: { ...options(), tableId: table.id } },
 									),
 								],
 							},
@@ -1759,7 +1853,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 														f({
 															kind: "single_select",
 															id: "village",
-															optionsSource: options,
+															optionsSource: options(),
 														}),
 													],
 												}),
@@ -1779,71 +1873,64 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 					columnId: code.id,
 					offendingRowPositions: "2",
 				});
-			if (options.rows.kind === "table-rows") {
-				code.index = "indexed";
-				const key = tableColumn(table.id, code.id);
-				options.rows.where = [
-					eq(key, literal("missing")),
-					{
-						kind: "call",
-						fn: "is-selected",
-						args: [
-							{
-								kind: "call",
-								fn: "substring-before",
-								args: [
-									{
-										kind: "call",
-										fn: "upper-case",
-										args: [term(literal("i"))],
-									},
-									{
-										kind: "call",
-										fn: "string",
-										args: [{ kind: "call", fn: "position", args: [] }],
-									},
-								],
-							},
-							term(key),
-						],
-					},
-				];
-				expect(await verdicts(ownerDoc(), table, source)).toMatchObject(
-					owner === "search" ? unverified : clean,
-				);
-				if (owner === "search") {
-					// Record rules can also spell the leading indexed equality
-					// as a one-value list, even below a logical wrapper.
-					code.wireName = "a";
-					district.wireName = "b";
-					district.index = "indexed";
-					for (const [i, row] of source.entries()) {
-						row.values[code.id] = i === 2 ? "A" : "Z";
-						row.values[district.id] = "fr";
-					}
-					const one: Expression = {
-						kind: "in",
-						left: term(tableColumn(table.id, district.id)),
-						values: [literal("fr")],
-					};
-					const firstTwo: Expression = {
-						kind: "lte",
-						left: { kind: "call", fn: "position", args: [] },
-						right: term(literal(2)),
-					};
-					options.rows.where = [{ kind: "and", clauses: [one] }, firstTwo];
-					expect(await verdicts(searchDoc(), table, source)).toMatchObject({
-						ordinary: [["LOOKUP_SEARCH_ANDROID_DUPLICATE", undefined]],
-						streamed: ["android-spinner-duplicate"],
-					});
-					options.rows.where = [
-						{ ...one, values: [literal("fr"), literal("en")] },
-						firstTwo,
-					];
-					expect(await verdicts(searchDoc(), table, source)).toMatchObject(
-						clean,
-					);
+			code.index = "indexed";
+			const key = tableColumn(table.id, code.id);
+			where = [
+				eq(key, literal("missing")),
+				{
+					kind: "call",
+					fn: "is-selected",
+					args: [
+						{
+							kind: "call",
+							fn: "substring-before",
+							args: [
+								{
+									kind: "call",
+									fn: "upper-case",
+									args: [term(literal("i"))],
+								},
+								{
+									kind: "call",
+									fn: "string",
+									args: [{ kind: "call", fn: "position", args: [] }],
+								},
+							],
+						},
+						term(key),
+					],
+				},
+			];
+			expect(await verdicts(ownerDoc(), table, source)).toMatchObject(
+				owner === "search" ? unverified : clean,
+			);
+			if (owner === "search") {
+				// Record rules can also spell the leading indexed equality
+				// as a one-value list, even below a logical wrapper.
+				code.wireName = "a";
+				district.wireName = "b";
+				district.index = "indexed";
+				for (const [i, row] of source.entries()) {
+					row.values[code.id] = i === 2 ? "A" : "Z";
+					row.values[district.id] = "fr";
 				}
+				const one: Expression = {
+					kind: "in",
+					left: term(tableColumn(table.id, district.id)),
+					values: [literal("fr")],
+				};
+				const firstTwo: Expression = {
+					kind: "lte",
+					left: { kind: "call", fn: "position", args: [] },
+					right: term(literal(2)),
+				};
+				where = [{ kind: "and", clauses: [one] }, firstTwo];
+				expect(await verdicts(searchDoc(), table, source)).toMatchObject({
+					ordinary: [["LOOKUP_SEARCH_ANDROID_DUPLICATE", undefined]],
+					streamed: ["android-spinner-duplicate"],
+				});
+				where = [{ ...one, values: [literal("fr"), literal("en")] }, firstTwo];
+				expect(await verdicts(searchDoc(), table, source)).toMatchObject(clean);
 			}
 		},
 	);
@@ -1851,7 +1938,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	it.each([0, 2])(
 		"keeps a definite collision when a different row at index %i depends on the device",
 		async (at) => {
-			const { doc, table, source, code, district, device, answer, query } =
+			let { doc, table, source, code, district, device, answer } =
 				localizedFilter(["X", "X", "X"]);
 			source[at].values[code.id] = "Y";
 			const italian = eq(answer, literal("it"));
@@ -1859,7 +1946,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				tableColumn(table.id, district.id),
 				literal(at === 0 ? "IT" : "FR"),
 			);
-			query.where = [italian, ifExpr(here, device, italian)];
+			doc = villageWhere(doc, [italian, ifExpr(here, device, italian)]);
 			expect(await verdicts(doc, table, source)).toMatchObject(duplicateValue);
 			// A collision involving the uncertain row still needs the device.
 			source[1].values[code.id] = "Y";
@@ -1900,17 +1987,17 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	);
 
 	it("counts all earlier and later definite witnesses only in the affected groups", async () => {
-		const { doc, table, source, code, district, device, answer, query } =
+		let { doc, table, source, code, district, device, answer } =
 			localizedFilter(["X", "X", "X"]);
 		const italian = eq(answer, literal("it"));
-		query.where = [
+		doc = villageWhere(doc, [
 			italian,
 			ifExpr(
 				eq(tableColumn(table.id, district.id), literal("check")),
 				device,
 				italian,
 			),
-		];
+		]);
 		// X gains a possible row late, Y starts with one, and Z has
 		// no possible rows. A representative need only be read once
 		// per certainty for each new row of the same code.
@@ -1958,7 +2045,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				},
 			}),
 		);
-		const { doc, table, rows } = aliases(
+		const aliased = aliases(
 			undefined,
 			"value",
 			undefined,
@@ -1966,23 +2053,17 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			true,
 			before,
 		);
-		const village = Object.values(doc.fields).find(
-			(field) => field.id === "village",
-		);
-		if (
-			village?.kind !== "single_select" ||
-			village.optionsSource.kind !== "query" ||
-			village.optionsSource.rowValue.kind !== "filtered-nodes"
-		)
-			throw new Error("Missing the saved village alias.");
+		const { table, rows } = aliased;
 		const pickSecond = and(
 			neq(formField(testUuid("first")), literal("c1")),
 			neq(formField(testUuid("second")), literal("c1")),
 			eq(formField(testUuid("preferred-language")), literal("fr")),
 		);
-		village.optionsSource.rowValue.where = [
-			ifExpr(pickSecond, term(literal(2)), term(literal(1))),
-		];
+		const doc = editChoice(aliased.doc, "village", (village) => {
+			aliasIn(village, "rowValue").where = [
+				ifExpr(pickSecond, term(literal(2)), term(literal(1))),
+			];
+		});
 		expect(runValidation(doc, context(table))).toEqual([]);
 		// The last row duplicates the first row for alias 1 and the
 		// second row for alias 2. The inline values disagree by design.
@@ -2029,9 +2110,9 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	}, 30_000);
 
 	it("separates projected codes by answer and bounds reads when a device can change the filter", async () => {
-		const { doc, table, rows, query, language } = manyAliases("value", 3);
+		let { doc, table, rows, language } = manyAliases("value", 3);
 		const alias = table.columns[1].id;
-		query.where = [
+		doc = villageWhere(doc, [
 			ifExpr(
 				eq(formField(language), literal("en")),
 				eq(
@@ -2040,7 +2121,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				),
 				eq(literal("yes"), literal("yes")),
 			),
-		];
+		]);
 		// English offers A, B and French offers B, A. The same code
 		// on different rows cannot collide across two assignments.
 		const source = rows.map((row, i) => ({
@@ -2065,12 +2146,13 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	it.each(["sort", "filter", "label", "value"] as const)(
 		"reports a failing %s independently of later locale-sensitive expressions and other columns",
 		async (slot) => {
-			const { doc, table, rows } = aliases(
+			const aliased = aliases(
 				undefined,
 				"label",
 				slot === "label" ? ["0", "0", "2"] : undefined,
 			);
-			const village = Object.values(doc.fields).find(
+			const { table, rows } = aliased;
+			const village = Object.values(aliased.doc.fields).find(
 				(field) => field.id === "village",
 			);
 			if (
@@ -2103,16 +2185,19 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				),
 				where: [failed],
 			};
-			if (slot === "sort") village.optionsSource.rowSort = column;
-			else if (slot === "filter") village.optionsSource.rows.where = [failed];
-			else if (slot === "label")
-				village.optionsSource.rowLabel.where = [failed];
-			else {
-				village.optionsSource.rowValue = column;
-				village.optionsSource.rowLabel.where = [
-					ifExpr(uncertain, term(literal(1)), term(literal(2))),
-				];
-			}
+			let doc = editChoice(aliased.doc, "village", (village) => {
+				const query = queryOf(village);
+				if (slot === "sort") query.rowSort = column;
+				else if (slot === "filter") rowsOf(village).where = [failed];
+				else if (slot === "label")
+					aliasIn(village, "rowLabel").where = [failed];
+				else {
+					query.rowValue = column;
+					aliasIn(village, "rowLabel").where = [
+						ifExpr(uncertain, term(literal(1)), term(literal(2))),
+					];
+				}
+			});
 			const other =
 				slot === "label"
 					? duplicateValue
@@ -2135,12 +2220,16 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				}
 				// With an unresolved display condition the filter might
 				// never run. Keep the refusal qualified on both surfaces.
-				village.relevant = uncertain;
-				const possible = await verdicts({ ...doc }, table, rows);
+				const possible = await verdicts(
+					editChoice(doc, "village", (village) => {
+						village.relevant = uncertain;
+					}),
+					table,
+					rows,
+				);
 				expect(possible).toMatchObject(unverified);
 				expect(possible.details[0]).toMatchObject({ role: "filter" });
 				expect(possible.workerDetails[0]).toMatchObject({ role: "filter" });
-				delete village.relevant;
 			} else {
 				const target = {
 					role: slot,
@@ -2156,13 +2245,14 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				// devices. Even a unique code and one sort slot cannot
 				// prove the worker can run the predicate.
 				const reversed = and(uncertain, invalid);
-				if (slot === "sort") column.where = [reversed];
-				else {
-					village.optionsSource.rowLabel = term(
-						tableColumn(table.id, table.columns[2].id),
-					);
-					village.optionsSource.rows.where = [reversed];
-				}
+				doc = editChoice(doc, "village", (village) => {
+					const query = queryOf(village);
+					if (slot === "sort") query.rowSort = { ...column, where: [reversed] };
+					else {
+						query.rowLabel = term(tableColumn(table.id, table.columns[2].id));
+						rowsOf(village).where = [reversed];
+					}
+				});
 				expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
 				if (slot === "filter") {
 					const code = table.columns[0].id;
@@ -2192,17 +2282,9 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	);
 
 	it("retries only the language whose filter needs the worker's zone", async () => {
-		const { doc, table, rows } = aliases(undefined, "value");
-		const village = Object.values(doc.fields).find(
-			(field) => field.id === "village",
-		);
-		if (
-			village?.kind !== "single_select" ||
-			village.optionsSource.kind !== "query" ||
-			village.optionsSource.rows.kind !== "table-rows"
-		)
-			throw new Error("Missing the village query.");
-		village.optionsSource.rows.where = [
+		const aliased = aliases(undefined, "value");
+		const { table, rows } = aliased;
+		const doc = villageWhere(aliased.doc, [
 			ifExpr(
 				eq(formField(testUuid("unlisted-language")), literal("en")),
 				eq(
@@ -2211,7 +2293,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				),
 				eq(literal("yes"), literal("yes")),
 			),
-		];
+		]);
 		expect(await verdicts(doc, table, rows)).toMatchObject(duplicateValue);
 	});
 
@@ -2219,14 +2301,9 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		"reports invalid %s arguments in both a filter and a saved value",
 		async (fn) => {
 			for (const slot of ["filter", "value"]) {
-				const { doc, table, rows } = aliases(
-					undefined,
-					"value",
-					undefined,
-					undefined,
-					true,
-				);
-				const village = Object.values(doc.fields).find(
+				const aliased = aliases(undefined, "value", undefined, undefined, true);
+				const { table, rows } = aliased;
+				const village = Object.values(aliased.doc.fields).find(
 					(field) => field.id === "village",
 				);
 				if (
@@ -2252,11 +2329,13 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 					},
 					literal("fr"),
 				);
-				if (slot === "filter") village.optionsSource.rows.where = [invalid];
-				else
-					village.optionsSource.rowValue.where = [
-						ifExpr(invalid, term(literal(2)), term(literal(1))),
-					];
+				let doc = editChoice(aliased.doc, "village", (village) => {
+					if (slot === "filter") rowsOf(village).where = [invalid];
+					else
+						aliasIn(village, "rowValue").where = [
+							ifExpr(invalid, term(literal(2)), term(literal(1))),
+						];
+				});
 				const refused = {
 					ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
 					streamed: ["invalid-filter-path"],
@@ -2268,23 +2347,23 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				);
 				if (slot === "filter") {
 					// The filter fails before the label or saved value runs.
-					village.optionsSource.rowValue.where = [
-						ifExpr(uncertain, term(literal(2)), term(literal(1))),
-					];
+					doc = editChoice(doc, "village", (village) => {
+						aliasIn(village, "rowValue").where = [
+							ifExpr(uncertain, term(literal(2)), term(literal(1))),
+						];
+					});
 					expect(
 						await verdicts(doc, table, rows),
 						"uncertain value",
 					).toMatchObject(refused);
 				} else {
 					// Only reaching a row can expose the bad saved value.
-					village.optionsSource.rows.where = [uncertain];
+					doc = villageWhere(doc, [uncertain]);
 					expect(
 						await verdicts(doc, table, rows),
 						"uncertain filter",
 					).toMatchObject(unverified);
-					village.optionsSource.rows.where = [
-						eq(literal("no"), literal("yes")),
-					];
+					doc = villageWhere(doc, [eq(literal("no"), literal("yes"))]);
 					expect(
 						await verdicts(doc, table, rows),
 						"excluded row",
@@ -2319,20 +2398,12 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	});
 
 	it("still checks the table has rows when no entry can show the projected question", async () => {
-		const { doc, table, rows } = aliases(
-			undefined,
-			"value",
-			undefined,
-			"same",
-			true,
-		);
-		const village = Object.values(doc.fields).find(
-			(field) => field.id === "village",
-		);
-		if (village?.kind !== "single_select")
-			throw new Error("Missing the village question.");
+		const aliased = aliases(undefined, "value", undefined, "same", true);
+		const { table, rows } = aliased;
 		const pick = formField(testUuid("pick-language"));
-		village.relevant = and(eq(pick, literal("yes")), eq(pick, literal("no")));
+		const doc = editChoice(aliased.doc, "village", (village) => {
+			village.relevant = and(eq(pick, literal("yes")), eq(pick, literal("no")));
+		});
 		expect(await verdicts(doc, table, [])).toMatchObject({
 			ordinary: [["LOOKUP_SELECT_SOURCE_EMPTY", undefined]],
 			streamed: ["empty-source"],
@@ -2343,21 +2414,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 	it.each(["same", "opposite"] as const)(
 		"omits hidden nodes from the sum that picks an alias (%s)",
 		async (branch) => {
-			const { doc, table, rows } = aliases(
-				undefined,
-				"value",
-				undefined,
-				branch,
-			);
-			const village = Object.values(doc.fields).find(
-				(field) => field.id === "village",
-			);
-			if (
-				village?.kind !== "single_select" ||
-				village.optionsSource.kind !== "query" ||
-				village.optionsSource.rowValue.kind !== "filtered-nodes"
-			)
-				throw new Error("Missing the village projection.");
+			const aliased = aliases(undefined, "value", undefined, branch);
+			const { table, rows } = aliased;
 			const hidden = eq(
 				{
 					kind: "call",
@@ -2366,9 +2424,11 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				},
 				literal(0),
 			);
-			village.optionsSource.rowValue.where = [
-				ifExpr(hidden, term(literal(2)), term(literal(1))),
-			];
+			const doc = editChoice(aliased.doc, "village", (village) => {
+				aliasIn(village, "rowValue").where = [
+					ifExpr(hidden, term(literal(2)), term(literal(1))),
+				];
+			});
 			expect(await verdicts(doc, table, rows)).toMatchObject(
 				branch === "same" ? clean : duplicateValue,
 			);
@@ -2486,13 +2546,9 @@ function cascade(
 
 describe("a filter over the combinations of earlier answers", () => {
 	it("checks an entire indexed prefix before grouping independent cascade answers", async () => {
-		const { doc, table, rows } = cascade(30, ["X", "X", "X", "X"]);
+		const built = cascade(30, ["X", "X", "X", "X"]);
+		const { table, rows } = built;
 		expect(rows.length * 31 ** 3).toBeGreaterThan(CHOICE_ANSWER_CHECK_LIMIT);
-		const question = Object.values(doc.fields).find(
-			(field) => field.id === "facility",
-		);
-		if (question?.kind !== "single_select")
-			throw new Error("Missing the facility question.");
 		const [value, label, region] = table.columns;
 		const key = tableColumn(table.id, value.id);
 		const state = formField(testUuid("cascade-state"));
@@ -2515,19 +2571,17 @@ describe("a filter over the combinations of earlier answers", () => {
 				options: [testUuid(`cascade-${name}-0`)],
 			});
 		});
-		question.optionsSource = {
-			kind: "query",
-			rows: {
-				kind: "table-rows",
-				tableId: table.id,
-				where: [selected, invalid, ...independent],
-			},
-			rowLabel: term(tableColumn(table.id, label.id)),
-			rowValue: term(key),
-		};
-		const query = question.optionsSource.rows;
-		if (query.kind !== "table-rows")
-			throw new Error("Missing the facility rows.");
+		/** The document with the facility question choosing the rows `where` keeps. */
+		const facilityWhere = (where: Expression[]) =>
+			editChoice(built.doc, "facility", (question) => {
+				question.optionsSource = {
+					kind: "query",
+					rows: { kind: "table-rows", tableId: table.id, where },
+					rowLabel: term(tableColumn(table.id, label.id)),
+					rowValue: term(key),
+				};
+			});
+		let doc = facilityWhere([selected, invalid, ...independent]);
 		// No state contains X. Only a leading storage query reads the
 		// second operand before it knows that selected() will be false.
 		expect(await verdicts(doc, table, rows)).toMatchObject(clean);
@@ -2538,8 +2592,8 @@ describe("a filter over the combinations of earlier answers", () => {
 			args: [term(state), term(key)],
 		};
 		for (const selection of [selected, alias]) {
-			query.where = [selection, invalid, ...independent];
-			const result = await verdicts({ ...doc }, table, rows);
+			doc = facilityWhere([selection, invalid, ...independent]);
+			const result = await verdicts(doc, table, rows);
 			expect(result).toMatchObject({
 				ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
 				streamed: ["invalid-filter-path"],
@@ -2552,92 +2606,89 @@ describe("a filter over the combinations of earlier answers", () => {
 		}
 		// An ordinary step ends the storage query. Independent answers
 		// still fit the work limit when the prefix itself is safe.
-		query.where = [
+		doc = facilityWhere([
 			selected,
 			eq(tableColumn(table.id, region.id), literal("s1")),
 			invalid,
 			...independent,
-		];
-		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
+		]);
+		expect(await verdicts(doc, table, rows)).toMatchObject(clean);
 		for (const selection of [selected, alias]) {
-			query.where = [selection, eq(key, state), ...independent];
-			expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
+			doc = facilityWhere([selection, eq(key, state), ...independent]);
+			expect(await verdicts(doc, table, rows)).toMatchObject(clean);
 		}
 		for (const row of rows) row.values[value.id] = "s1";
-		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(
-			duplicateValue,
-		);
+		expect(await verdicts(doc, table, rows)).toMatchObject(duplicateValue);
 	});
 
 	it("keeps a standalone answer or ordinal as a predicate after an index", async () => {
-		const { doc, table, rows } = cascade(2, ["s1", "s1"]);
-		const question = Object.values(doc.fields).find(
-			(field) => field.id === "facility",
-		);
-		if (question?.kind !== "single_select")
-			throw new Error("Missing the facility question.");
+		const built = cascade(2, ["s1", "s1"]);
+		const { table, rows } = built;
 		const [value, label] = table.columns;
 		value.index = "indexed";
 		const key = tableColumn(table.id, value.id);
 		const state = formField(testUuid("cascade-state"));
 		for (const single of [term(state), term(literal(2))]) {
+			const doc = editChoice(built.doc, "facility", (question) => {
+				question.optionsSource = {
+					kind: "query",
+					rows: {
+						kind: "table-rows",
+						tableId: table.id,
+						where: [
+							eq(key, state),
+							single,
+							eq(formField(testUuid("cascade-area")), literal("a1")),
+						],
+					},
+					rowLabel: term(tableColumn(table.id, label.id)),
+					rowValue: term(key),
+				};
+			});
+			expect(await verdicts(doc, table, rows)).toMatchObject(clean);
+		}
+	});
+
+	it("retains boolean coercion when a question is the only conjunct in an independent group", async () => {
+		const built = cascade(2, ["X", "X"]);
+		const { table, rows } = built;
+		const [value, label, , kind] = table.columns;
+		const state = formField(testUuid("cascade-state"));
+		const selectedArea = eq(formField(testUuid("cascade-area")), literal("a1"));
+		let doc = editChoice(built.doc, "facility", (question) => {
 			question.optionsSource = {
 				kind: "query",
 				rows: {
 					kind: "table-rows",
 					tableId: table.id,
 					where: [
-						eq(key, state),
-						single,
-						eq(formField(testUuid("cascade-area")), literal("a1")),
+						and(
+							term(state),
+							eq(
+								tableColumn(table.id, kind.id),
+								formField(testUuid("cascade-kind")),
+							),
+						),
 					],
 				},
 				rowLabel: term(tableColumn(table.id, label.id)),
-				rowValue: term(key),
+				rowValue: term(tableColumn(table.id, value.id)),
 			};
-			expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
-		}
-	});
-
-	it("retains boolean coercion when a question is the only conjunct in an independent group", async () => {
-		const { doc, table, rows } = cascade(2, ["X", "X"]);
-		const question = Object.values(doc.fields).find(
-			(field) => field.id === "facility",
-		);
-		if (question?.kind !== "single_select")
-			throw new Error("Missing the facility question.");
-		const [value, label, , kind] = table.columns;
-		const state = formField(testUuid("cascade-state"));
-		const selectedArea = eq(formField(testUuid("cascade-area")), literal("a1"));
-		question.optionsSource = {
-			kind: "query",
-			rows: {
-				kind: "table-rows",
-				tableId: table.id,
-				where: [
-					and(
-						term(state),
-						eq(
-							tableColumn(table.id, kind.id),
-							formField(testUuid("cascade-kind")),
-						),
-					),
-				],
-			},
-			rowLabel: term(tableColumn(table.id, label.id)),
-			rowValue: term(tableColumn(table.id, value.id)),
-		};
+		});
 		expect(await verdicts(doc, table, rows)).toMatchObject(duplicateValue);
-		question.relevant = and(eq(state, literal("s1")), selectedArea);
-		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(
-			duplicateValue,
-		);
-		question.relevant = and(eq(state, literal("")), selectedArea);
-		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
+		doc = editChoice(doc, "facility", (question) => {
+			question.relevant = and(eq(state, literal("s1")), selectedArea);
+		});
+		expect(await verdicts(doc, table, rows)).toMatchObject(duplicateValue);
+		doc = editChoice(doc, "facility", (question) => {
+			question.relevant = and(eq(state, literal("")), selectedArea);
+		});
+		expect(await verdicts(doc, table, rows)).toMatchObject(clean);
 	});
 	it("groups the independent clauses of a normalized cascade without a display condition", async () => {
-		const { doc, table, rows } = cascade(30, ["X", "Y"]);
-		const question = Object.values(doc.fields).find(
+		const built = cascade(30, ["X", "Y"]);
+		const { table, rows } = built;
+		const question = Object.values(built.doc.fields).find(
 			(field) => field.id === "facility",
 		);
 		if (
@@ -2656,16 +2707,18 @@ describe("a filter over the combinations of earlier answers", () => {
 				literal(""),
 			),
 		);
-		question.optionsSource = {
-			kind: "query",
-			rows: {
-				kind: "table-rows",
-				tableId: table.id,
-				where: [and(byState, kind, area)],
-			},
-			rowLabel: term(tableColumn(table.id, label.id)),
-			rowValue: term(tableColumn(table.id, value.id)),
-		};
+		const doc = editChoice(built.doc, "facility", (question) => {
+			question.optionsSource = {
+				kind: "query",
+				rows: {
+					kind: "table-rows",
+					tableId: table.id,
+					where: [and(byState, kind, area)],
+				},
+				rowLabel: term(tableColumn(table.id, label.id)),
+				rowValue: term(tableColumn(table.id, value.id)),
+			};
+		});
 		const result = await verdicts(doc, table, rows);
 		expect(result).toMatchObject(clean);
 		expect(result.passes).toBeLessThanOrEqual(3);
@@ -2675,17 +2728,17 @@ describe("a filter over the combinations of earlier answers", () => {
 		"streams one grouped cascade when a display condition reads the %s answer",
 		async (display) => {
 			const direct = display === "direct";
-			const { doc, table, rows } = cascade(30, ["X", direct ? "Y" : "X"]);
-			const question = Object.values(doc.fields).find(
-				(field) => field.id === "facility",
-			);
-			if (question?.kind !== "single_select")
-				throw new Error("Missing facility.");
+			const built = cascade(30, ["X", direct ? "Y" : "X"]);
+			const { table, rows } = built;
 			const state = term(formField(testUuid("cascade-state")));
-			question.relevant = neq(
-				direct ? state : { kind: "call", fn: "normalize-space", args: [state] },
-				literal(""),
-			);
+			const doc = editChoice(built.doc, "facility", (question) => {
+				question.relevant = neq(
+					direct
+						? state
+						: { kind: "call", fn: "normalize-space", args: [state] },
+					literal(""),
+				);
+			});
 			expect(runValidation(doc, context(table))).toEqual([]);
 			let passes = 0;
 			const result = await verifyWorkerChoices(
@@ -2714,20 +2767,11 @@ describe("a filter over the combinations of earlier answers", () => {
 		"retains the %s filter when visibility exceeds the answer limit",
 		async (filter) => {
 			const district = testUuid("cascade-district");
-			const { doc, table, rows } = cascade(46, ["X", "X"], false, [
+			const built = cascade(46, ["X", "X"], false, [
 				f({ kind: "text", id: "district", uuid: district }),
 			]);
-			const question = Object.values(doc.fields).find(
-				(field) => field.id === "facility",
-			);
-			if (question?.kind !== "single_select")
-				throw new Error("Missing facility.");
+			const { table, rows } = built;
 			const state = formField(testUuid("cascade-state"));
-			question.relevant = and(
-				eq(state, literal("s1")),
-				eq(formField(testUuid("cascade-kind")), literal("k1")),
-				eq(formField(testUuid("cascade-area")), literal("a1")),
-			);
 			const [value, label, region] = table.columns;
 			const cell = tableColumn(table.id, region.id);
 			const predicates: Record<typeof filter, Expression> = {
@@ -2740,16 +2784,23 @@ describe("a filter over the combinations of earlier answers", () => {
 				fixture: or(eq(cell, literal("s1")), eq(cell, literal("s3"))),
 				finite: or(eq(cell, state), eq(cell, literal("global"))),
 			};
-			question.optionsSource = {
-				kind: "query",
-				rows: {
-					kind: "table-rows",
-					tableId: table.id,
-					where: [predicates[filter]],
-				},
-				rowLabel: term(tableColumn(table.id, label.id)),
-				rowValue: term(tableColumn(table.id, value.id)),
-			};
+			const doc = editChoice(built.doc, "facility", (question) => {
+				question.relevant = and(
+					eq(state, literal("s1")),
+					eq(formField(testUuid("cascade-kind")), literal("k1")),
+					eq(formField(testUuid("cascade-area")), literal("a1")),
+				);
+				question.optionsSource = {
+					kind: "query",
+					rows: {
+						kind: "table-rows",
+						tableId: table.id,
+						where: [predicates[filter]],
+					},
+					rowLabel: term(tableColumn(table.id, label.id)),
+					rowValue: term(tableColumn(table.id, value.id)),
+				};
+			});
 			// The two choices can never appear together. A position
 			// always returns at most one row, even with a repeated code.
 			rows[1].values[region.id] = "s2";
@@ -2816,65 +2867,59 @@ describe("a filter over the combinations of earlier answers", () => {
 	}, 30_000);
 
 	it("keeps a display condition over too many combinations unverified", async () => {
-		const { doc, table, rows } = cascade(46, ["same", "same"]);
-		const question = Object.values(doc.fields).find(
-			(field) => field.id === "facility",
-		);
-		if (question?.kind !== "single_select")
-			throw new Error("Missing facility.");
+		const built = cascade(46, ["same", "same"]);
+		const { table, rows } = built;
 		// The filter itself splits into three small, independent clauses.
 		// Its question's condition still needs the three answers together.
 		expect(47 ** 3).toBeGreaterThan(CHOICE_ANSWER_CHECK_LIMIT);
-		question.relevant = and(
-			eq(formField(testUuid("cascade-state")), literal("s1")),
-			eq(formField(testUuid("cascade-kind")), literal("k1")),
-			eq(formField(testUuid("cascade-area")), literal("a1")),
-		);
+		const doc = editChoice(built.doc, "facility", (question) => {
+			question.relevant = and(
+				eq(formField(testUuid("cascade-state")), literal("s1")),
+				eq(formField(testUuid("cascade-kind")), literal("k1")),
+				eq(formField(testUuid("cascade-area")), literal("a1")),
+			);
+		});
 		expect(await verdicts(doc, table, rows)).toMatchObject(overLimit);
 	});
 
 	it("reserves row work before evaluating display conditions for a fixture-only filter", async () => {
-		const { doc, table, rows } = cascade(49, ["same", "same"]);
-		const facility = Object.values(doc.fields).find(
-			(field) => field.id === "facility",
-		);
-		const area = doc.fields[testUuid("cascade-area")];
-		if (
-			facility?.kind !== "single_select" ||
-			area?.kind !== "single_select" ||
-			area.optionsSource.kind !== "inline"
-		)
-			throw new Error("Missing the facility or area question.");
-		// 50 × 50 × 40 assignments fit only without the two row checks.
-		area.optionsSource.options = area.optionsSource.options.slice(0, 39);
-		expect(50 * 50 * 40).toBe(CHOICE_ANSWER_CHECK_LIMIT);
+		const built = cascade(49, ["same", "same"]);
+		const { table, rows } = built;
+		const area = testUuid("cascade-area");
 		const [value, label] = table.columns;
-		facility.optionsSource = {
-			kind: "query",
-			rows: {
-				kind: "table-rows",
-				tableId: table.id,
-				where: [
-					eq(
-						{ kind: "call", fn: "upper-case", args: [term(literal("a"))] },
-						literal("A"),
-					),
-				],
-			},
-			rowValue: term(tableColumn(table.id, value.id)),
-			rowLabel: term(tableColumn(table.id, label.id)),
-		};
 		const inState = eq(formField(testUuid("cascade-state")), literal("s1"));
-		facility.relevant = and(
-			inState,
-			eq(formField(testUuid("cascade-kind")), literal("k1")),
-			eq(formField(area.uuid), literal("a1")),
-		);
+		let doc = editDoc(built.doc, (doc) => {
+			// 50 × 50 × 40 assignments fit only without the two row checks.
+			const areaChoices = inlineOf(doc.fields[area]);
+			areaChoices.options = areaChoices.options.slice(0, 39);
+			const facility = choiceNamed(doc, "facility");
+			facility.optionsSource = {
+				kind: "query",
+				rows: {
+					kind: "table-rows",
+					tableId: table.id,
+					where: [
+						eq(
+							{ kind: "call", fn: "upper-case", args: [term(literal("a"))] },
+							literal("A"),
+						),
+					],
+				},
+				rowValue: term(tableColumn(table.id, value.id)),
+				rowLabel: term(tableColumn(table.id, label.id)),
+			};
+			facility.relevant = and(
+				inState,
+				eq(formField(testUuid("cascade-kind")), literal("k1")),
+				eq(formField(area), literal("a1")),
+			);
+		});
+		expect(50 * 50 * 40).toBe(CHOICE_ANSWER_CHECK_LIMIT);
 		expect(await verdicts(doc, table, rows)).toMatchObject(overLimit);
-		facility.relevant = inState;
-		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(
-			duplicateValue,
-		);
+		doc = editChoice(doc, "facility", (facility) => {
+			facility.relevant = inState;
+		});
+		expect(await verdicts(doc, table, rows)).toMatchObject(duplicateValue);
 	});
 
 	it("names a duplicate through clauses that read separate answers", async () => {
@@ -3222,15 +3267,16 @@ describe("an answer a display condition hides", () => {
 	);
 
 	it("leaves it unverified where the display condition reads an answer Nova can't list", () => {
-		const { doc, table } = scoped("free text", "district");
+		const fixture = scoped("free text", "district");
+		const { table } = fixture;
 		// The scope's display condition now reads the free-text district.
-		const scopeField = Object.values(doc.fields).find((f) => f.id === "scope");
-		const districtField = Object.values(doc.fields).find(
+		const districtField = Object.values(fixture.doc.fields).find(
 			(f) => f.id === "district",
 		);
-		if (scopeField?.kind !== "single_select" || !districtField)
-			throw new Error("Missing answers.");
-		scopeField.relevant = eq(formField(districtField.uuid), literal("P"));
+		if (!districtField) throw new Error("Missing answers.");
+		const doc = editChoice(fixture.doc, "scope", (scopeField) => {
+			scopeField.relevant = eq(formField(districtField.uuid), literal("P"));
+		});
 		const [carrier] = collectLookupOptionsSourceCarriers(doc);
 		expect(choicePopulation(doc, carrier, table)).toMatchObject({
 			kind: "filtered",
@@ -3493,25 +3539,20 @@ describe("a display condition that reads an answer the filter does not read", ()
 	it.each(["yes", "blank"] as const)(
 		"checks whether an unfiltered question in a cascade can show (gate %s)",
 		async (gate) => {
-			const { doc, table, rows } = cascade("cascade", "district");
-			const place = Object.values(doc.fields).find(
-				(field) => field.id === "place",
-			);
-			if (
-				place?.kind !== "single_select" ||
-				place.optionsSource.kind !== "lookup"
-			)
-				throw new Error("Missing the place question.");
-			delete place.optionsSource.filter;
-			// The gate shows only for a village. For a district its blank
-			// cannot equal yes, no matter what was answered previously.
-			place.relevant = and(
-				eq(formField(testUuid("apart-scope")), literal("district")),
-				eq(
-					formField(testUuid("apart-gate")),
-					literal(gate === "yes" ? "yes" : ""),
-				),
-			);
+			const built = cascade("cascade", "district");
+			const { table, rows } = built;
+			const doc = editChoice(built.doc, "place", (place) => {
+				delete lookupOf(place).filter;
+				// The gate shows only for a village. For a district its blank
+				// cannot equal yes, no matter what was answered previously.
+				place.relevant = and(
+					eq(formField(testUuid("apart-scope")), literal("district")),
+					eq(
+						formField(testUuid("apart-gate")),
+						literal(gate === "yes" ? "yes" : ""),
+					),
+				);
+			});
 			expect(await verdicts(doc, table, rows)).toMatchObject(
 				gate === "yes" ? clean : duplicateValue,
 			);
@@ -3535,37 +3576,29 @@ describe("a display condition that reads an answer the filter does not read", ()
 		"counts hidden nodes differently from visible blanks in a %s condition",
 		async (slot) => {
 			for (const country of ["A", "B"]) {
-				const { doc, table, rows } = sharedSwitch(["r1", "r1"]);
-				const site = Object.values(doc.fields).find(
-					(field) => field.id === "site",
-				);
-				if (
-					site?.kind !== "single_select" ||
-					site.optionsSource.kind !== "lookup"
-				)
-					throw new Error("Missing the site question.");
-				const pick = doc.fields[testUuid("switch-region-a")];
-				if (
-					pick?.kind !== "single_select" ||
-					pick.optionsSource.kind !== "inline"
-				)
-					throw new Error("Missing the first region.");
-				pick.optionsSource.options = options(["1", "2"], "region_a");
+				const built = sharedSwitch(["r1", "r1"]);
+				const { table, rows } = built;
+				const pick = testUuid("switch-region-a");
 				const branch = eq(
 					formField(testUuid("switch-country")),
 					literal(country),
 				);
 				const zero = eq(
-					{ kind: "call", fn: "sum", args: [term(formField(pick.uuid))] },
+					{ kind: "call", fn: "sum", args: [term(formField(pick))] },
 					literal(0),
 				);
-				if (slot === "filter") {
-					site.relevant = branch;
-					site.optionsSource = siteQuery(table, zero);
-				} else {
-					site.relevant = and(branch, zero);
-					delete site.optionsSource.filter;
-				}
+				const doc = editDoc(built.doc, (doc) => {
+					inlineOf(doc.fields[pick]).options = options(["1", "2"], "region_a");
+					const site = choiceNamed(doc, "site");
+					const lookup = lookupOf(site);
+					if (slot === "filter") {
+						site.relevant = branch;
+						site.optionsSource = siteQuery(table, zero);
+					} else {
+						site.relevant = and(branch, zero);
+						delete lookup.filter;
+					}
+				});
 				expect(await verdicts(doc, table, rows), country).toMatchObject(
 					country === "A" ? clean : duplicateValue,
 				);
@@ -3574,15 +3607,20 @@ describe("a display condition that reads an answer the filter does not read", ()
 	);
 
 	it("evaluates generated whitespace normalization and keeps user patterns and device casing uncertain", async () => {
-		const { doc, table, rows } = sharedSwitch(["r1", "r1"]);
-		const site = Object.values(doc.fields).find((field) => field.id === "site");
-		if (site?.kind !== "single_select" || site.optionsSource.kind !== "lookup")
-			throw new Error("Missing the site question.");
-		delete site.optionsSource.filter;
+		const built = sharedSwitch(["r1", "r1"]);
+		const { table, rows } = built;
 		const country = term(formField(testUuid("switch-country")));
-		site.relevant = eq(
-			{ kind: "call", fn: "normalize-space", args: [country] },
-			literal("A"),
+		/** The document with the site's filter gone and `relevant` its display condition. */
+		const shownWhen = (relevant: Expression) =>
+			editChoice(built.doc, "site", (site) => {
+				delete lookupOf(site).filter;
+				site.relevant = relevant;
+			});
+		let doc = shownWhen(
+			eq(
+				{ kind: "call", fn: "normalize-space", args: [country] },
+				literal("A"),
+			),
 		);
 		expect(await verdicts(doc, table, rows)).toMatchObject(duplicateValue);
 		const distinct = rows.map((row, i) => ({
@@ -3590,51 +3628,58 @@ describe("a display condition that reads an answer the filter does not read", ()
 			values: { ...row.values, [table.columns[0].id]: String(i) },
 		}));
 		expect(await verdicts(doc, table, distinct)).toMatchObject(clean);
-		site.relevant = eq(
-			{
-				kind: "call",
-				fn: "replace",
-				args: [country, term(literal("A")), term(literal("X"))],
-			},
-			literal("X"),
+		doc = shownWhen(
+			eq(
+				{
+					kind: "call",
+					fn: "replace",
+					args: [country, term(literal("A")), term(literal("X"))],
+				},
+				literal("X"),
+			),
 		);
 		expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
-		site.relevant = eq(
-			{ kind: "call", fn: "upper-case", args: [term(literal("i"))] },
-			literal("İ"),
+		doc = shownWhen(
+			eq(
+				{ kind: "call", fn: "upper-case", args: [term(literal("i"))] },
+				literal("İ"),
+			),
 		);
 		expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
 	});
 
 	it("reports a position read from a hidden question as an invalid filter path", async () => {
-		const { doc, table, rows } = sharedSwitch(["r1", "r1"]);
-		const site = Object.values(doc.fields).find((field) => field.id === "site");
-		if (site?.kind !== "single_select" || site.optionsSource.kind !== "lookup")
-			throw new Error("Missing the site question.");
-		site.optionsSource.filter = lt(
-			{
-				kind: "call",
-				fn: "position",
-				args: [term(formField(testUuid("switch-region-a")))],
-			},
-			literal(3),
-		);
-		site.relevant = eq(formField(testUuid("switch-country")), literal("B"));
+		const built = sharedSwitch(["r1", "r1"]);
+		const { table, rows } = built;
+		let doc = editChoice(built.doc, "site", (site) => {
+			lookupOf(site).filter = lt(
+				{
+					kind: "call",
+					fn: "position",
+					args: [term(formField(testUuid("switch-region-a")))],
+				},
+				literal(3),
+			);
+			site.relevant = eq(formField(testUuid("switch-country")), literal("B"));
+		});
 		expect(await verdicts(doc, table, rows)).toMatchObject({
 			ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
 			streamed: ["invalid-filter-path"],
 		});
-		site.relevant = eq(formField(testUuid("switch-country")), literal("A"));
+		doc = editChoice(doc, "site", (site) => {
+			site.relevant = eq(formField(testUuid("switch-country")), literal("A"));
+		});
 		expect(await verdicts(doc, table, rows)).toMatchObject(duplicateValue);
 	});
 
 	it.each(["free text", "device locale"] as const)(
 		"keeps the region present when the site shares its display condition (%s)",
 		async (source) => {
-			const { doc, table, rows } = sharedSwitch(["r1", "r1"]);
-			const country = doc.fields[testUuid("switch-country")];
-			const region = doc.fields[testUuid("switch-region-a")];
-			const site = Object.values(doc.fields).find(
+			const built = sharedSwitch(["r1", "r1"]);
+			const { table, rows } = built;
+			const country = built.doc.fields[testUuid("switch-country")];
+			const region = built.doc.fields[testUuid("switch-region-a")];
+			const site = Object.values(built.doc.fields).find(
 				(field) => field.id === "site",
 			);
 			if (
@@ -3645,14 +3690,6 @@ describe("a display condition that reads an answer the filter does not read", ()
 				site.optionsSource.kind !== "lookup"
 			)
 				throw new Error("Missing the country, region or site.");
-			if (source === "free text") {
-				doc.fields[country.uuid] = {
-					kind: "text",
-					uuid: country.uuid,
-					id: country.id,
-					label: country.label,
-				};
-			} else country.optionsSource.options = options(["it", "B"]);
 			const shown = () =>
 				source === "free text"
 					? eq(formField(country.uuid), literal("A"))
@@ -3664,42 +3701,58 @@ describe("a display condition that reads an answer the filter does not read", ()
 							},
 							literal("IT"),
 						);
-			region.relevant = shown();
-			site.relevant = shown();
-			site.optionsSource.filter = lt(
-				{ kind: "call", fn: "position", args: [term(formField(region.uuid))] },
-				literal(3),
-			);
+			const doc = editDoc(built.doc, (doc) => {
+				if (source === "free text") {
+					doc.fields[country.uuid] = {
+						kind: "text",
+						uuid: country.uuid,
+						id: country.id,
+						label: country.label,
+					};
+				} else
+					inlineOf(doc.fields[country.uuid]).options = options(["it", "B"]);
+				const shownRegion = doc.fields[region.uuid];
+				if (shownRegion.kind !== "single_select")
+					throw new Error("Missing the region.");
+				shownRegion.relevant = shown();
+				const shownSite = choiceNamed(doc, "site");
+				shownSite.relevant = shown();
+				lookupOf(shownSite).filter = lt(
+					{
+						kind: "call",
+						fn: "position",
+						args: [term(formField(region.uuid))],
+					},
+					literal(3),
+				);
+			});
 			const distinct = rows.map((row, i) => ({
 				...row,
 				values: { ...row.values, [table.columns[0].id]: String(i) },
 			}));
-			expect(await verdicts({ ...doc }, table, distinct)).toMatchObject(clean);
+			expect(await verdicts(doc, table, distinct)).toMatchObject(clean);
 			// Showing the site remains possible. A conflict still needs review.
-			expect(await verdicts({ ...doc }, table, rows)).toMatchObject(unverified);
+			expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
 		},
 	);
 
 	it.each(["display", "filter"] as const)(
 		"leaves numeric coercion of dates to the worker's time zone (%s)",
 		async (slot) => {
-			const { doc, table, rows } = sharedSwitch(["r1", "r1"]);
-			const site = Object.values(doc.fields).find(
-				(field) => field.id === "site",
-			);
-			if (
-				site?.kind !== "single_select" ||
-				site.optionsSource.kind !== "lookup"
-			)
-				throw new Error("Missing the site question.");
-			delete site.optionsSource.filter;
+			const built = sharedSwitch(["r1", "r1"]);
+			const { table, rows } = built;
+			let doc = editChoice(built.doc, "site", (site) => {
+				delete lookupOf(site).filter;
+			});
 			for (const input of ["2026-01-01", "20453"]) {
 				const day = eq(
 					{ kind: "call", fn: "number", args: [term(literal(input))] },
 					literal(20453),
 				);
-				if (slot === "display") site.relevant = day;
-				else site.optionsSource = siteQuery(table, day);
+				doc = editChoice(doc, "site", (site) => {
+					if (slot === "display") site.relevant = day;
+					else site.optionsSource = siteQuery(table, day);
+				});
 				expect(await verdicts(doc, table, rows), input).toMatchObject(
 					input === "20453" ? duplicateValue : unverified,
 				);

@@ -1,4 +1,9 @@
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
@@ -12,14 +17,10 @@ export function admitNestedDoc(
 	doc: BlueprintDoc,
 	lookup: LookupValidationContext = LOOKUP_CONTEXT_UNAVAILABLE,
 ): BlueprintDoc {
-	// These fixture builders assemble their variants in place. Admission reads
-	// the completed identity, like a production document after a mutation, so
-	// an earlier variant's memoized selection facts cannot survive the edit.
-	const admitted = structuredClone(doc);
-	blueprintDocSchema.parse(toPersistableDoc(admitted));
-	const findings = runValidation(admitted, lookup);
+	blueprintDocSchema.parse(toPersistableDoc(doc));
+	const findings = runValidation(doc, lookup);
 	if (findings.length) throw new Error(JSON.stringify(findings, null, 2));
-	return admitted;
+	return doc;
 }
 export function nestSecondModule(doc: BlueprintDoc): {
 	root: Uuid;
@@ -138,10 +139,14 @@ export function followupNestedDoc(
 			},
 		],
 	});
-	nestSecondModule(doc);
-	if (options.parentSelect)
-		doc.modules[doc.moduleOrder[1]].parentCaseModuleUuid = doc.moduleOrder[0];
-	return admitNestedDoc(doc);
+	return admitNestedDoc(
+		editDoc(doc, (doc) => {
+			nestSecondModule(doc);
+			if (options.parentSelect)
+				doc.modules[doc.moduleOrder[1]].parentCaseModuleUuid =
+					doc.moduleOrder[0];
+		}),
+	);
 }
 
 export function registrationNestedDoc(createsChild = false): BlueprintDoc {
@@ -222,8 +227,11 @@ export function registrationNestedDoc(createsChild = false): BlueprintDoc {
 				: []),
 		],
 	});
-	nestSecondModule(doc);
-	return admitNestedDoc(doc);
+	return admitNestedDoc(
+		editDoc(doc, (doc) => {
+			nestSecondModule(doc);
+		}),
+	);
 }
 
 export function sameTypeFormlessRootDoc(): BlueprintDoc {
@@ -267,8 +275,11 @@ export function sameTypeFormlessRootDoc(): BlueprintDoc {
 			},
 		],
 	});
-	nestSecondModule(doc);
-	return admitNestedDoc(doc);
+	return admitNestedDoc(
+		editDoc(doc, (doc) => {
+			nestSecondModule(doc);
+		}),
+	);
 }
 
 /** A form over several cases has shared answers; scalar case reads are invalid. */
@@ -298,7 +309,7 @@ export const nestedMenuScenarios = [
 export function nestedMenuWireFixture(
 	scenario: (typeof nestedMenuScenarios)[number],
 ) {
-	const doc = scenario.startsWith("registration")
+	const built = scenario.startsWith("registration")
 		? registrationNestedDoc(scenario === "registration-children")
 		: scenario.startsWith("same-") && scenario !== "same-smaller"
 			? sameTypeFormlessRootDoc()
@@ -312,29 +323,31 @@ export function nestedMenuWireFixture(
 					childPostSubmitPrevious: scenario === "previous",
 					childFilter: scenario !== "previous",
 				});
-	// Choosing several cases runs in Web Apps alone.
-	if (
-		scenario === "same-multiple" ||
-		scenario === "parent-multiple" ||
-		scenario === "same-smaller"
-	)
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
-	if (scenario === "same-multiple" || scenario === "parent-multiple") {
-		for (const uuid of doc.moduleOrder) {
-			const config = doc.modules[uuid].caseListConfig;
-			if (!config) throw new Error("Missing nested case list");
-			config.selection = { kind: "multiple", maximum: 5 };
+	const doc = editDoc(built, (doc) => {
+		// Choosing several cases runs in Web Apps alone.
+		if (
+			scenario === "same-multiple" ||
+			scenario === "parent-multiple" ||
+			scenario === "same-smaller"
+		)
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		if (scenario === "same-multiple" || scenario === "parent-multiple") {
+			for (const uuid of doc.moduleOrder) {
+				const config = doc.modules[uuid].caseListConfig;
+				if (!config) throw new Error("Missing nested case list");
+				config.selection = { kind: "multiple", maximum: 5 };
+			}
 		}
-	}
-	if (scenario === "same-multiple" || scenario === "parent-multiple")
-		setSharedFormAnswers(doc, doc.moduleOrder[1]);
-	if (scenario === "same-smaller") {
-		for (const [index, uuid] of doc.moduleOrder.entries()) {
-			const config = doc.modules[uuid].caseListConfig;
-			if (!config) throw new Error("Missing nested case list");
-			config.selection = { kind: "multiple", maximum: index === 0 ? 5 : 4 };
-			setSharedFormAnswers(doc, uuid);
+		if (scenario === "same-multiple" || scenario === "parent-multiple")
+			setSharedFormAnswers(doc, doc.moduleOrder[1]);
+		if (scenario === "same-smaller") {
+			for (const [index, uuid] of doc.moduleOrder.entries()) {
+				const config = doc.modules[uuid].caseListConfig;
+				if (!config) throw new Error("Missing nested case list");
+				config.selection = { kind: "multiple", maximum: index === 0 ? 5 : 4 };
+				setSharedFormAnswers(doc, uuid);
+			}
 		}
-	}
+	});
 	return admitNestedDoc(doc);
 }

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { columnSortMutations } from "@/lib/doc/caseListColumnMutations";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { applyMutations } from "@/lib/doc/mutations";
@@ -420,7 +420,7 @@ describe("how the list orders by one field alone", () => {
 describe("the name in Sort by in the language Preview shows", () => {
 	it("reads a hidden field's name from its translation, as the list's headers do", () => {
 		const list = starterLike();
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Clinic",
 			modules: [
 				{
@@ -438,7 +438,7 @@ describe("the name in Sort by in the language Preview shows", () => {
 				},
 			],
 		});
-		const units = translationUnitsById(doc);
+		const units = translationUnitsById(built);
 		const entry = (id: TranslationUnitId, value: string) => {
 			const unit = units.get(id);
 			if (unit === undefined) throw new Error(`Expected the unit ${id}.`);
@@ -452,18 +452,20 @@ describe("the name in Sort by in the language Preview shows", () => {
 		};
 		const sortLabel = makeTranslationUnitId("column", FEELING, "sort-label");
 		const header = makeTranslationUnitId("column", NAME, "header");
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: {
-				spa: {
-					[sortLabel]: entry(sortLabel, "Se siente mal"),
-					[header]: entry(header, "Nombre"),
+		const doc = editDoc(built, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: {
+					spa: {
+						[sortLabel]: entry(sortLabel, "Se siente mal"),
+						[header]: entry(header, "Nombre"),
+					},
 				},
-			},
-		};
+			};
+		});
 		const projected = projectWorkerModule(doc, "spa", MODULE)?.caseListConfig;
 		if (projected === undefined) throw new Error("Expected the list.");
 		expect(listed(projected, ANDROID).map((option) => option.name)).toEqual([

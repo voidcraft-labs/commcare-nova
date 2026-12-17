@@ -10,7 +10,7 @@ import {
 } from "@/components/builder/case-list-config/CaseListWorkspaceProvider";
 import { EditGuardProvider } from "@/components/builder/contexts/EditGuardContext";
 import { Button } from "@/components/shadcn/button";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { columnSnapshotMutations } from "@/lib/doc/caseListColumnMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -351,7 +351,7 @@ if (scenario === "case-position")
 	);
 if (scenario.startsWith("filter"))
 	config.filter = eq(prop("patient", "region"), literal("North"));
-const source = buildDoc({
+const built = buildDoc({
 	appName: "Native case workspace",
 	// The selection and results scenarios turn on Several cases, and the
 	// search scenario's chooser adds a single-date Search field (Birth date);
@@ -433,26 +433,28 @@ const source = buildDoc({
 		},
 	],
 });
-// Clients' list offers Registration's form, with a condition a viewer reads.
-if (scenario.startsWith("list-action"))
-	source.modules[source.moduleOrder[0]].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: registerFormId,
-		afterSubmit: "case-list",
-		...(scenario === "list-action-viewer" && {
-			showWhen: {
-				kind: "condition" as const,
-				// The list reads the worker's records, so its button may count them.
-				condition: gt(
-					{
-						kind: "count",
-						via: { kind: "cases", source: "casedb", where: [] },
-					},
-					literal(0),
-				),
-			},
-		}),
-	};
+const source = editDoc(built, (source) => {
+	// Clients' list offers Registration's form, with a condition a viewer reads.
+	if (scenario.startsWith("list-action"))
+		source.modules[source.moduleOrder[0]].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: registerFormId,
+			afterSubmit: "case-list",
+			...(scenario === "list-action-viewer" && {
+				showWhen: {
+					kind: "condition" as const,
+					// The list reads the worker's records, so its button may count them.
+					condition: gt(
+						{
+							kind: "count",
+							via: { kind: "cases", source: "casedb", where: [] },
+						},
+						literal(0),
+					),
+				},
+			}),
+		};
+});
 const gate = evaluateCommit({
 	nextDoc: structuredClone(source),
 	lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,

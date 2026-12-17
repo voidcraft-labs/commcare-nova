@@ -9,7 +9,7 @@ import {
 	choiceUuid,
 	memberId,
 } from "@/lib/__tests__/caseChoiceFixture";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	wireRow,
 	wireTable,
@@ -465,14 +465,15 @@ describe("case choices in the captured device world", () => {
 	it.each([false, true])(
 		"sorts offered rows by their saved text, keeps ties, and recomputes membership (worker=%s)",
 		async (stagedAsync) => {
-			const doc = caseChoiceDoc();
-			const members = doc.fields[choiceUuid("members")];
-			if (
-				members.kind !== "multi_select" ||
-				members.optionsSource.kind !== "cases"
-			)
-				throw new Error("Expected member case choices.");
-			members.optionsSource.sortProperty = "attendance";
+			const doc = editDoc(caseChoiceDoc(), (doc) => {
+				const members = doc.fields[choiceUuid("members")];
+				if (
+					members.kind !== "multi_select" ||
+					members.optionsSource.kind !== "cases"
+				)
+					throw new Error("Expected member case choices.");
+				members.optionsSource.sortProperty = "attendance";
+			});
 			assertAdmittedPreviewDoc(doc);
 			const snapshot = caseChoiceSnapshot();
 			const firstInOrder = new Set<string>([memberId(0), memberId(1)]);
@@ -632,21 +633,22 @@ describe("case choices in the captured device world", () => {
 		"waits for nested lookup data and evaluates it in the captured worker world (worker=%s)",
 		async (stagedAsync) => {
 			const table = wireTable("clinics", [{ name: "id", type: "text" }]);
-			const doc = caseChoiceDoc();
-			const field = doc.fields[choiceUuid("clinic")];
-			if (
-				field.kind !== "single_select" ||
-				field.optionsSource.kind !== "cases"
-			)
-				throw new Error("Expected case choices");
-			field.optionsSource.filter = eq(
-				prop("clinic", "case_id"),
-				tableLookup(
-					table.id,
-					table.columns[0].id,
-					eq(tableColumn(table.id, table.columns[0].id), literal(CLINIC_A)),
-				),
-			);
+			const doc = editDoc(caseChoiceDoc(), (doc) => {
+				const field = doc.fields[choiceUuid("clinic")];
+				if (
+					field.kind !== "single_select" ||
+					field.optionsSource.kind !== "cases"
+				)
+					throw new Error("Expected case choices");
+				field.optionsSource.filter = eq(
+					prop("clinic", "case_id"),
+					tableLookup(
+						table.id,
+						table.columns[0].id,
+						eq(tableColumn(table.id, table.columns[0].id), literal(CLINIC_A)),
+					),
+				);
+			});
 			const data = previewLookupData({
 				projectRevision: "1",
 				definitions: [table],

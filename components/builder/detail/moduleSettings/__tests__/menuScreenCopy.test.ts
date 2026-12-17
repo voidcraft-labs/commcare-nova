@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import { menuScreenLines } from "../menuScreenCopy";
 
@@ -23,7 +23,7 @@ function survey(uuid: string, name: string) {
 }
 
 function nested(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				uuid: "copy-parent",
@@ -37,8 +37,9 @@ function nested(): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[CHILD].parentModuleUuid = PARENT;
-	return doc;
+	return editDoc(built, (doc) => {
+		doc.modules[CHILD].parentModuleUuid = PARENT;
+	});
 }
 
 describe("where a menu's forms show, in the switch's line", () => {
@@ -49,8 +50,9 @@ describe("where a menu's forms show, in the switch's line", () => {
 	});
 
 	it("names the app's first menu for a submenu whose parent shows its forms above", () => {
-		const doc = nested();
-		doc.modules[PARENT].formsInMenuAbove = true;
+		const doc = editDoc(nested(), (doc) => {
+			doc.modules[PARENT].formsInMenuAbove = true;
+		});
 		expect(menuScreenLines(doc, CHILD).line).toBe(
 			"Workers open Follow-ups from the app's first menu, then choose a form.",
 		);

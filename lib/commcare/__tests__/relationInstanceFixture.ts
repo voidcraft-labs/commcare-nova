@@ -1,5 +1,10 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { blueprintDocSchema } from "@/lib/domain";
@@ -28,7 +33,7 @@ export type RelationInstanceScenario =
  * may accidentally supply the instance that makes this expression executable. */
 export function relationInstanceFixture(scenario: RelationInstanceScenario) {
 	const formUuid = testUuid("relation-instance-form");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Relation instance evidence",
 		caseTypes: [
 			{
@@ -58,32 +63,38 @@ export function relationInstanceFixture(scenario: RelationInstanceScenario) {
 		],
 	});
 	const relation = subcasePath("parent", "visit");
-	// After the own case `buildDoc` gives the follow-up.
-	doc.forms[formUuid].caseOperations = [
-		...(doc.forms[formUuid].caseOperations ?? []),
-		{
-			uuid: testUuid("record-visits"),
-			id: "record_visits",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			...(scenario === "exists" ? { condition: exists(relation) } : {}),
-			...(scenario === "count-condition"
-				? { condition: gt(count(relation), literal(0)) }
-				: {}),
-			writes: [
-				{
-					property: "visit_count",
-					value:
-						scenario === "count"
-							? count(relation)
-							: scenario === "missing"
-								? ifExpr(missing(relation), term(literal(1)), term(literal(0)))
-								: term(literal(1)),
-				},
-			],
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		// After the own case `buildDoc` gives the follow-up.
+		doc.forms[formUuid].caseOperations = [
+			...(doc.forms[formUuid].caseOperations ?? []),
+			{
+				uuid: testUuid("record-visits"),
+				id: "record_visits",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				...(scenario === "exists" ? { condition: exists(relation) } : {}),
+				...(scenario === "count-condition"
+					? { condition: gt(count(relation), literal(0)) }
+					: {}),
+				writes: [
+					{
+						property: "visit_count",
+						value:
+							scenario === "count"
+								? count(relation)
+								: scenario === "missing"
+									? ifExpr(
+											missing(relation),
+											term(literal(1)),
+											term(literal(0)),
+										)
+									: term(literal(1)),
+					},
+				],
+			},
+		];
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 	if (findings.length) throw new Error(JSON.stringify(findings));

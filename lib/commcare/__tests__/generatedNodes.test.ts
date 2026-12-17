@@ -11,6 +11,7 @@ import {
 	addFixtureField,
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -123,11 +124,15 @@ function collisionDoc(): { doc: BlueprintDoc; formUuid: Uuid } {
 		},
 	];
 	// After the own case, which saves the photo's link and the time seen.
-	doc.forms[formUuid].caseOperations = [
-		...(doc.forms[formUuid].caseOperations ?? []),
-		...operations,
-	];
-	return { doc, formUuid };
+	return {
+		doc: editDoc(doc, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				...(doc.forms[formUuid].caseOperations ?? []),
+				...operations,
+			];
+		}),
+		formUuid,
+	};
 }
 
 /** Every name a plan gives the collision form, in allocation order. */
@@ -161,14 +166,17 @@ function names(doc: BlueprintDoc, formUuid: Uuid, plan: GeneratedNodePlan) {
 
 describe("planGeneratedNodes", () => {
 	it("steps around every authored name, Connect ids at the root among them", () => {
-		const { doc, formUuid } = collisionDoc();
-		doc.connectRoles = ["deliver"];
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
-		addFixtureField(doc, formUuid, {
-			kind: "connect_activity",
-			uuid: testUuid("generated-node-activity"),
-			id: "nova_selected_cases",
-			activity: { kind: "delivery", name: "Visit" },
+		const collision = collisionDoc();
+		const { formUuid } = collision;
+		const doc = editDoc(collision.doc, (doc) => {
+			doc.connectRoles = ["deliver"];
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+			addFixtureField(doc, formUuid, {
+				kind: "connect_activity",
+				uuid: testUuid("generated-node-activity"),
+				id: "nova_selected_cases",
+				activity: { kind: "delivery", name: "Visit" },
+			});
 		});
 		const plan = planGeneratedNodes(doc, formUuid);
 		expect(names(doc, formUuid, plan)).toMatchObject({
@@ -192,18 +200,21 @@ describe("planGeneratedNodes", () => {
 	});
 
 	it("allocates the Save to Case close last, stepping around an operation named like it", () => {
-		const { doc, formUuid } = collisionDoc();
-		const operations = doc.forms[formUuid].caseOperations ?? [];
-		doc.forms[formUuid].caseOperations = [
-			...operations,
-			{
-				uuid: "closer" as Uuid,
-				id: "nova_close",
-				action: "close",
-				caseType: "patient",
-				target: { kind: "session" },
-			},
-		];
+		const collision = collisionDoc();
+		const { formUuid } = collision;
+		const doc = editDoc(collision.doc, (doc) => {
+			const operations = doc.forms[formUuid].caseOperations ?? [];
+			doc.forms[formUuid].caseOperations = [
+				...operations,
+				{
+					uuid: "closer" as Uuid,
+					id: "nova_close",
+					action: "close",
+					caseType: "patient",
+					target: { kind: "session" },
+				},
+			];
+		});
 		const plan = planGeneratedNodes(doc, formUuid);
 		expect([plan.conditionClose(), plan.close()]).toEqual([
 			"nova_condition_close",
@@ -212,17 +223,20 @@ describe("planGeneratedNodes", () => {
 	});
 
 	it("names a clock node after every other name of its scope, past an operation's block of that name, and the same on a second ask", () => {
-		const { doc, formUuid } = collisionDoc();
-		doc.forms[formUuid].caseOperations = [
-			...(doc.forms[formUuid].caseOperations ?? []),
-			{
-				uuid: "clocked" as Uuid,
-				id: "nova_instant_make_1",
-				action: "close",
-				caseType: "patient",
-				target: { kind: "session" },
-			},
-		];
+		const collision = collisionDoc();
+		const { formUuid } = collision;
+		const doc = editDoc(collision.doc, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				...(doc.forms[formUuid].caseOperations ?? []),
+				{
+					uuid: "clocked" as Uuid,
+					id: "nova_instant_make_1",
+					action: "close",
+					caseType: "patient",
+					target: { kind: "session" },
+				},
+			];
+		});
 		const asked = planGeneratedNodes(doc, formUuid);
 		const first = asked.instant("make" as Uuid, 1);
 		const second = asked.instant("make" as Uuid, 2);
@@ -402,10 +416,13 @@ describe("planGeneratedNodes", () => {
 });
 
 it("names the URL and datetime siblings in the form's actions as its XForm writes them, under a collision", () => {
-	const { doc, formUuid } = collisionDoc();
-	doc.forms[formUuid].caseOperations = doc.forms[
-		formUuid
-	].caseOperations?.filter((operation) => operation.action === "own");
+	const collision = collisionDoc();
+	const { formUuid } = collision;
+	const doc = editDoc(collision.doc, (doc) => {
+		doc.forms[formUuid].caseOperations = doc.forms[
+			formUuid
+		].caseOperations?.filter((operation) => operation.action === "own");
+	});
 	const hq = expandDoc(doc, {
 		attachmentTarget: {
 			origin: "https://www.commcarehq.org",

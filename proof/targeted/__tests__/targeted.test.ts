@@ -47,7 +47,7 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
 import { planPlacements } from "@/lib/commcare/placement";
 import { formSourceHoldsSupplyPointText } from "@/lib/commcare/xform/supplyPointText";
@@ -286,8 +286,9 @@ describe("a targeted document", () => {
 
 	it("carries the edit it writes as the batch Nova's planner makes and the gate admits, and is refused where the gate refuses it", () => {
 		const doc = survey();
-		const renamed = structuredClone(doc);
-		renamed.appName = "Planted again";
+		const renamed = editDoc(doc, (doc) => {
+			doc.appName = "Planted again";
+		});
 		const made = targetedDocument({
 			id,
 			rows: [],
@@ -353,8 +354,9 @@ describe("a targeted document", () => {
 	});
 
 	it("refuses an expectation on a local archive of a document that declares no Android, and runs the same one on HQ's build", () => {
-		const doc = survey();
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		const doc = editDoc(survey(), (doc) => {
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		});
 		const expectation = (exportName: "local" | "A"): Expected => ({
 			intent: [
 				{

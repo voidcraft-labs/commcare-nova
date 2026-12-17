@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { manifestFor } from "@/lib/commcare/__tests__/compilerEvidence";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, proseText } from "@/lib/domain";
@@ -76,27 +76,28 @@ function blankTexts(): BlueprintDoc {
 	);
 	if (spanishHelp === undefined) throw new Error("No spanish_help.");
 	const unit = makeTranslationUnitId("field", spanishHelp.uuid, "help");
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: {
-				[unit]: {
-					value: proseText("Ayuda"),
-					sourceFingerprint: translationSourceFingerprint(
-						"prose",
-						EMPTY_PROSE_TEMPLATE,
-					),
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
+	return editDoc(doc, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: {
+				spa: {
+					[unit]: {
+						value: proseText("Ayuda"),
+						sourceFingerprint: translationSourceFingerprint(
+							"prose",
+							EMPTY_PROSE_TEMPLATE,
+						),
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
 				},
 			},
-		},
-	};
-	return doc;
+		};
+	});
 }
 
 /** A field's own record in a document, by its id. */

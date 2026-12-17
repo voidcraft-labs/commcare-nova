@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { automationFormChoices } from "@/lib/automations/formChoices";
 import {
 	automationMatchProjection,
@@ -116,7 +116,7 @@ describe("automation domain and projections", () => {
 	});
 
 	it("includes a submenu's parent path without duplicating its form", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Care",
 			modules: [
 				{
@@ -131,9 +131,11 @@ describe("automation domain and projections", () => {
 				},
 			],
 		});
-		const parentUuid = doc.moduleOrder[0];
-		const childUuid = doc.moduleOrder[1];
-		doc.modules[childUuid].parentModuleUuid = parentUuid;
+		const parentUuid = built.moduleOrder[0];
+		const childUuid = built.moduleOrder[1];
+		const doc = editDoc(built, (doc) => {
+			doc.modules[childUuid].parentModuleUuid = parentUuid;
+		});
 		expect(automationFormChoices(doc).map((choice) => choice.label)).toEqual([
 			"Care > Care menu > Overview",
 			"Care > Care menu > Visits > Follow up",
@@ -569,15 +571,19 @@ describe("automation domain and projections", () => {
 		const locationUuid = testUuid("criterion-location");
 		const childUuid = testUuid("criterion-location-child");
 		const personaUuid = testUuid("criterion-location-persona");
-		const doc = buildDoc({ appName: "Location criteria" }) as BlueprintDoc;
-		doc.personas = {
-			[personaUuid]: {
-				uuid: personaUuid,
-				name: "Asha",
-				locations: { primaryUuid: childUuid },
+		const doc = editDoc(
+			buildDoc({ appName: "Location criteria" }) as BlueprintDoc,
+			(doc) => {
+				doc.personas = {
+					[personaUuid]: {
+						uuid: personaUuid,
+						name: "Asha",
+						locations: { primaryUuid: childUuid },
+					},
+				};
+				doc.personaOrder = [personaUuid];
 			},
-		};
-		doc.personaOrder = [personaUuid];
+		);
 		const locations: StoredLocation[] = [
 			{
 				id: locationUuid,
@@ -1334,7 +1340,7 @@ describe("automation domain and projections", () => {
 	});
 
 	it("renders every survey, message, location, language, and filter setting", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Alerts",
 			modules: [
 				{
@@ -1343,18 +1349,20 @@ describe("automation domain and projections", () => {
 				},
 			],
 		}) as BlueprintDoc;
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
 		const levelUuid = testUuid("alert-level");
-		doc.organizationLevels = {
-			[levelUuid]: {
-				uuid: levelUuid,
-				code: "district",
-				name: "District",
-				caseFlow: { workers: "none", ownsCases: false },
-				addressBook: { reach: "own-branch" },
-			},
-		};
+		const doc = editDoc(built, (doc) => {
+			doc.organizationLevels = {
+				[levelUuid]: {
+					uuid: levelUuid,
+					code: "district",
+					name: "District",
+					caseFlow: { workers: "none", ownsCases: false },
+					addressBook: { reach: "own-branch" },
+				},
+			};
+		});
 		const alert: Automation = {
 			uuid: testUuid("complete-alert"),
 			kind: "conditional-alert",
@@ -1579,7 +1587,7 @@ describe("automation domain and projections", () => {
 	});
 
 	it("renders exact recipient-filter JSON and every HQ-only prerequisite", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Filtered alerts",
 			caseTypes: [
 				{
@@ -1592,11 +1600,13 @@ describe("automation domain and projections", () => {
 		}) as BlueprintDoc;
 		const roleUuid = testUuid("guide-filter-role");
 		const teamUuid = testUuid("guide-filter-team");
-		doc.userProperties = {
-			[roleUuid]: { uuid: roleUuid, slug: "role", label: "Role" },
-			[teamUuid]: { uuid: teamUuid, slug: "team", label: "Team" },
-		};
-		doc.userPropertyOrder = [roleUuid, teamUuid];
+		const doc = editDoc(built, (doc) => {
+			doc.userProperties = {
+				[roleUuid]: { uuid: roleUuid, slug: "role", label: "Role" },
+				[teamUuid]: { uuid: teamUuid, slug: "team", label: "Team" },
+			};
+			doc.userPropertyOrder = [roleUuid, teamUuid];
+		});
 		const base = alertWithSchedule({
 			kind: "immediate",
 			events: [

@@ -20,7 +20,7 @@ import type { MockAgent } from "undici";
 import { beforeEach, expect, it, vi } from "vitest";
 import { readHttpRequestBody } from "@/__tests__/helpers/httpPeer";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { decrypt } from "@/lib/commcare/encryption";
 import { HQ_LOCATION_INVENTORY_MAX_ROWS } from "@/lib/commcare/hq/bounds";
 import type { HqLocation } from "@/lib/commcare/hq/locations";
@@ -147,18 +147,20 @@ function document(): BlueprintDoc {
 
 /** The app, with Nova's copy of CommCare HQ's places, as a bring-in writes it. */
 async function seed(source: HqLocation | true = north): Promise<BlueprintDoc> {
-	const doc = document();
-	if (source === true) {
-		const uuid = testUuid("place-service-installation");
-		doc.appSettings.installationProfiles = {
-			[uuid]: {
-				uuid,
-				name: "Team",
-				languages: ["eng"],
-				requiresPracticeWorker: false,
-			},
-		};
-	}
+	const uuid = testUuid("place-service-installation");
+	const doc =
+		source === true
+			? editDoc(document(), (doc) => {
+					doc.appSettings.installationProfiles = {
+						[uuid]: {
+							uuid,
+							name: "Team",
+							languages: ["eng"],
+							requiresPracticeWorker: false,
+						},
+					};
+				})
+			: document();
 	await h.seedAppWithBlueprint(doc, {
 		id: APP,
 		owner: ACTOR,

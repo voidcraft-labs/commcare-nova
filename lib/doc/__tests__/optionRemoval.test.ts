@@ -1,7 +1,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { projectFormExpression } from "@/lib/doc/expressionText";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -36,6 +36,14 @@ const OPTIONS: SelectOption[] = [
 	{ uuid: NO, value: "no", label: proseText("No") },
 	{ uuid: MAYBE, value: "maybe", label: proseText("Maybe") },
 ];
+
+/** `doc` carrying the reference index built over it. */
+function withReferenceIndex(doc: BlueprintDoc): BlueprintDoc {
+	const refIndex = buildReferenceIndex(doc);
+	return editDoc(doc, (doc) => {
+		doc.refIndex = refIndex;
+	});
+}
 
 function fixture(configure?: (doc: BlueprintDoc) => void): BlueprintDoc {
 	const withOwnCase = (doc: BlueprintDoc) => {
@@ -136,7 +144,7 @@ describe("removing a choice a formula names", () => {
 	});
 
 	it("names a case change by its form", () => {
-		const doc = fixture((draft) => {
+		const built = fixture((draft) => {
 			draft.forms[FORM].caseOperations = [
 				{ ...OWN_CASE },
 				{
@@ -149,21 +157,21 @@ describe("removing a choice a formula names", () => {
 				},
 			];
 		});
-		doc.refIndex = buildReferenceIndex(doc);
+		const doc = withReferenceIndex(built);
 		expect(blocker(doc, MAYBE)).toBe(
 			"A case change in Review compares with this choice. You can change that first.",
 		);
 	});
 
 	it("names a close condition that compares with the choice, and the gate refuses the removal", () => {
-		const doc = fixture((draft) => {
+		const built = fixture((draft) => {
 			draft.forms[FORM].type = "close";
 			draft.forms[FORM].closeCondition = eq(
 				formField(SELECT),
 				term(choiceOf(MAYBE)),
 			);
 		});
-		doc.refIndex = buildReferenceIndex(doc);
+		const doc = withReferenceIndex(built);
 		assertAdmittedDoc(doc);
 		expect(blocker(doc, MAYBE)).toBe(
 			"Review's condition for closing the case compares with this choice. You can change that first.",

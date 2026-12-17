@@ -7,6 +7,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -132,18 +133,19 @@ function withOperation(
 	built: BlueprintDoc,
 	write: CaseOperation["writes"],
 ): BlueprintDoc {
-	built.forms[CHECK_IN].caseOperations = [
-		...ownArms(built.forms[CHECK_IN]),
-		{
-			uuid: OPERATION,
-			id: "mark_status",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			writes: write,
-		},
-	];
-	return built;
+	return editDoc(built, (built) => {
+		built.forms[CHECK_IN].caseOperations = [
+			...ownArms(built.forms[CHECK_IN]),
+			{
+				uuid: OPERATION,
+				id: "mark_status",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: write,
+			},
+		];
+	});
 }
 
 const validate = (built: BlueprintDoc) => [
@@ -374,11 +376,15 @@ describe("readers outside the rule", () => {
 	});
 
 	it("checks explicit starting values even when the form selects several cases", () => {
-		const built = doc({ register: [hiddenWriter({ calculate: "'z'" })] });
-		const module = built.modules[built.moduleOrder[0]];
-		if (module.caseListConfig === undefined)
-			throw new Error("The case list fixture is missing.");
-		module.caseListConfig.selection = { kind: "multiple", maximum: 10 };
+		const built = editDoc(
+			doc({ register: [hiddenWriter({ calculate: "'z'" })] }),
+			(built) => {
+				const module = built.modules[built.moduleOrder[0]];
+				if (module.caseListConfig === undefined)
+					throw new Error("The case list fixture is missing.");
+				module.caseListConfig.selection = { kind: "multiple", maximum: 10 };
+			},
+		);
 		expect(ofCode(built)).toEqual([expect.objectContaining({ code: CODE })]);
 	});
 });
@@ -410,9 +416,15 @@ describe("choice starting values follow current writer values across the app", (
 		}
 	});
 	it("checks a read even when the reading question does not save it back", () => {
-		const built = doc({ register: [hiddenWriter({ calculate: "'z'" })] });
-		built.forms[VISIT].caseOperations = built.forms[VISIT].caseOperations?.map(
-			(operation) => ({ ...operation, writes: [] }),
+		const built = editDoc(
+			doc({ register: [hiddenWriter({ calculate: "'z'" })] }),
+			(built) => {
+				const visit = built.forms[VISIT];
+				visit.caseOperations = visit.caseOperations?.map((operation) => ({
+					...operation,
+					writes: [],
+				}));
+			},
 		);
 		expect(ofCode(built)).toHaveLength(1);
 	});
@@ -495,33 +507,34 @@ it("follows an implicit standard-property read in the writer's form scope", () =
 it.each([" a ", "z"])(
 	"judges the stored case name from name and rename writers: %s",
 	(renamed) => {
-		const built = doc({});
-		const registration = built.forms[REGISTER].caseOperations?.find(
-			(op) => op.action === "own",
-		);
-		if (registration?.action !== "own")
-			throw new Error("Missing own operation");
-		registration.name = literal(" a ");
-		registration.writes = registration.writes?.filter(
-			(write) => write.property !== "case_name",
-		);
-		const reader = built.fields[READER];
-		if (reader.kind !== "single_select") throw new Error("Missing choice");
-		reader.default_value = {
-			kind: "term",
-			term: { kind: "form-case", caseType: "patient", property: "case_name" },
-		};
-		built.forms[CHECK_IN].caseOperations = [
-			...ownArms(built.forms[CHECK_IN]),
-			{
-				uuid: OPERATION,
-				id: "rename_patient",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				rename: literal(renamed),
-			},
-		];
+		const built = editDoc(doc({}), (built) => {
+			const registration = built.forms[REGISTER].caseOperations?.find(
+				(op) => op.action === "own",
+			);
+			if (registration?.action !== "own")
+				throw new Error("Missing own operation");
+			registration.name = literal(" a ");
+			registration.writes = registration.writes?.filter(
+				(write) => write.property !== "case_name",
+			);
+			const reader = built.fields[READER];
+			if (reader.kind !== "single_select") throw new Error("Missing choice");
+			reader.default_value = {
+				kind: "term",
+				term: { kind: "form-case", caseType: "patient", property: "case_name" },
+			};
+			built.forms[CHECK_IN].caseOperations = [
+				...ownArms(built.forms[CHECK_IN]),
+				{
+					uuid: OPERATION,
+					id: "rename_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					rename: literal(renamed),
+				},
+			];
+		});
 		expect(validate(built)).toEqual(
 			renamed === "z"
 				? [

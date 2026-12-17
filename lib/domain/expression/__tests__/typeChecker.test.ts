@@ -18,6 +18,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 	parseFixtureExpression,
 } from "@/lib/__tests__/docHelpers";
@@ -4744,13 +4745,14 @@ describe("instance reads", () => {
 		expect(codes(checkExpression(count(selected), found()).errors)).toEqual([
 			"datum-not-supplied:selected-cases",
 		]);
-		const doc = instanceReadsDoc();
-		doc.forms[reads.close].formLinks = [
-			{
-				uuid: testUuid("instance-reads-close-link"),
-				target: { type: "module", moduleUuid: reads.batch },
-			},
-		];
+		const doc = editDoc(instanceReadsDoc(), (doc) => {
+			doc.forms[reads.close].formLinks = [
+				{
+					uuid: testUuid("instance-reads-close-link"),
+					target: { type: "module", moduleUuid: reads.batch },
+				},
+			];
+		});
 		expect(
 			codes(
 				checkExpression(
@@ -4772,36 +4774,39 @@ describe("instance reads", () => {
 			unit: { field: reads.name, role: "field-label" },
 		};
 		const twoLanguages = (shows: boolean) => {
-			const doc = instanceReadsDoc();
-			const name = doc.fields[reads.name];
-			if (name.kind !== "text")
-				throw new Error("The name question is missing.");
 			const reference = { kind: "field-ref" as const, uuid: reads.choice };
-			name.label = shows
-				? { parts: [{ kind: "text", text: "Name for " }, reference] }
-				: proseText("Name");
-			doc.localization = {
-				sourceLanguage: "eng",
-				defaultLanguage: "eng",
-				languageOrder: ["eng", "fra"],
-				wireCodes: { eng: "en", fra: "fr" },
-				translations: { fra: {} },
-			};
-			const unit = translationUnitsById(doc).get(
+			const labelled = editDoc(instanceReadsDoc(), (doc) => {
+				const name = doc.fields[reads.name];
+				if (name.kind !== "text")
+					throw new Error("The name question is missing.");
+				name.label = shows
+					? { parts: [{ kind: "text", text: "Name for " }, reference] }
+					: proseText("Name");
+				doc.localization = {
+					sourceLanguage: "eng",
+					defaultLanguage: "eng",
+					languageOrder: ["eng", "fra"],
+					wireCodes: { eng: "en", fra: "fr" },
+					translations: { fra: {} },
+				};
+			});
+			const unit = translationUnitsById(labelled).get(
 				itextUnitTranslationId({ field: reads.name, role: "field-label" }),
 			);
 			if (unit === undefined) throw new Error("The label's unit is missing.");
-			const translations = doc.localization.translations.fra;
-			if (translations === undefined) throw new Error("No French overlay.");
-			translations[unit.id] = {
-				value: shows
-					? { parts: [{ kind: "text", text: "Nom pour " }, reference] }
-					: proseText("Nom"),
-				sourceFingerprint: unit.sourceFingerprint,
-				origin: "human",
-				review: "reviewed",
-				translatedFrom: "eng",
-			};
+			const doc = editDoc(labelled, (doc) => {
+				const translations = doc.localization?.translations.fra;
+				if (translations === undefined) throw new Error("No French overlay.");
+				translations[unit.id] = {
+					value: shows
+						? { parts: [{ kind: "text", text: "Nom pour " }, reference] }
+						: proseText("Nom"),
+					sourceFingerprint: unit.sourceFingerprint,
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: "eng",
+				};
+			});
 			return checkExpression(
 				itext,
 				readsContext(doc, calculate(reads.greeting)),

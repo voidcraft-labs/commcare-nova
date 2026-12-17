@@ -41,6 +41,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { retainedBodyText } from "@/__tests__/helpers/retainedHqReads";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { externalKeyText } from "@/lib/commcare/reader/identity";
 import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
 import {
@@ -196,14 +197,15 @@ it(
 
 		// A hand-written document that states another type of the property the reader types is
 		// held to differ there: the reading derived the type, and was told none.
-		const wrong = document();
-		const village = wrong.doc.caseTypes
-			?.flatMap((caseType) => caseType.properties)
-			.find((property) => property.name === "village");
-		if (village === undefined)
-			throw new Error(`The hand-written ${BASE} declares no village.`);
-		(village as { data_type?: string }).data_type = "text";
-		const differences = readBackDifferences(wrong.doc, {
+		const wrong = editDoc(document().doc, (doc) => {
+			const village = doc.caseTypes
+				?.flatMap((caseType) => caseType.properties)
+				.find((property) => property.name === "village");
+			if (village === undefined)
+				throw new Error(`The hand-written ${BASE} declares no village.`);
+			(village as { data_type?: string }).data_type = "text";
+		});
+		const differences = readBackDifferences(wrong, {
 			doc: read,
 			choices: null,
 		});

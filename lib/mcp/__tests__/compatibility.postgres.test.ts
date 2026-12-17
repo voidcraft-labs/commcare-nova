@@ -7,7 +7,7 @@ import type { MockAgent } from "undici";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { connectWireFixtures } from "@/lib/commcare/__tests__/connectWireFixtures";
 import { decrypt } from "@/lib/commcare/encryption";
 import { locationOwnerFixture } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
@@ -113,12 +113,13 @@ function seededDoc(mode: "entry" | "search" | "plain" = "entry") {
 			},
 		],
 	});
-	if (mode === "entry")
+	if (mode !== "entry") return doc;
+	return editDoc(doc, (doc) => {
 		Object.values(doc.forms)[0].entryPoint = {
 			uuid: testUuid("entry"),
 			id: "visit",
 		};
-	return doc;
+	});
 }
 async function seed(mode: "entry" | "search" | "plain" = "entry") {
 	const doc = seededDoc(mode);

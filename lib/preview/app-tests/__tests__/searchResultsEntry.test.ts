@@ -13,7 +13,7 @@ import {
 	instanceReadsDoc,
 	reads,
 	searchResults,
-	setCalculate,
+	withCalculate,
 } from "@/lib/domain/expression/__tests__/instanceReadsFixture";
 import { resolveAppLanguage } from "@/lib/domain/localization";
 import {
@@ -45,8 +45,7 @@ function patient(caseId: string) {
 }
 
 function journey() {
-	const doc = instanceReadsDoc();
-	setCalculate(doc, reads.found, {
+	const doc = withCalculate(instanceReadsDoc(), reads.found, {
 		kind: "count",
 		via: searchResults(),
 	});

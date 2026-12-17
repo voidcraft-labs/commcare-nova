@@ -7,6 +7,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -818,28 +819,36 @@ describe("a date formatted as ISO text", () => {
 
 	it("admits a case operation saving it to a date property, beside another pattern refused", () => {
 		const withWrite = (pattern: string) => {
-			const built = doc({
-				properties: [
-					{ name: "visit_date", label: "Visit date", data_type: "date" },
-				],
-				followUp: [visitDateQuestion],
-			});
-			built.forms[CHECK_IN].caseOperations = [
-				...ownArms(built.forms[CHECK_IN]),
-				{
-					uuid: uuid("operation"),
-					id: "mark_visit",
-					action: "update",
-					caseType: "patient",
-					target: { kind: "session" },
-					writes: [
-						{
-							property: "visit_date",
-							value: { kind: "format-date", date: { kind: "today" }, pattern },
-						},
+			const built = editDoc(
+				doc({
+					properties: [
+						{ name: "visit_date", label: "Visit date", data_type: "date" },
 					],
+					followUp: [visitDateQuestion],
+				}),
+				(built) => {
+					built.forms[CHECK_IN].caseOperations = [
+						...ownArms(built.forms[CHECK_IN]),
+						{
+							uuid: uuid("operation"),
+							id: "mark_visit",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							writes: [
+								{
+									property: "visit_date",
+									value: {
+										kind: "format-date",
+										date: { kind: "today" },
+										pattern,
+									},
+								},
+							],
+						},
+					];
 				},
-			];
+			);
 			return built;
 		};
 		const iso = withWrite("%Y-%m-%d");
@@ -946,46 +955,53 @@ describe("a date and time whose clock an earlier Hidden Value dropped", () => {
 		} as const;
 		const stampBlank = { kind: "is-blank", left: stampTerm } as const;
 		const withWrite = (value: "bare" | "copy" | "now" | "copy-or-text") => {
-			const built = doc({
-				properties: seenAt,
-				checkIn: [hidden("stamp", { calculate: "now()" })],
-			});
-			built.forms[CHECK_IN].caseOperations = [
-				...ownArms(built.forms[CHECK_IN]),
-				{
-					uuid: uuid("operation"),
-					id: "mark_seen",
-					action: "update",
-					caseType: "patient",
-					target: { kind: "session" },
-					writes: [
+			const built = editDoc(
+				doc({
+					properties: seenAt,
+					checkIn: [hidden("stamp", { calculate: "now()" })],
+				}),
+				(built) => {
+					built.forms[CHECK_IN].caseOperations = [
+						...ownArms(built.forms[CHECK_IN]),
 						{
-							property: "seen_at",
-							value:
-								value === "bare"
-									? stampTerm
-									: value === "copy"
-										? ifExpr(stampBlank, stampTerm, stampTerm)
-										: value === "copy-or-text"
-											? ifExpr(
-													{
-														kind: "is-blank",
-														left: {
-															kind: "term",
-															term: { kind: "field", uuid: uuid("comment") },
-														},
-													},
-													stampTerm,
-													{
-														kind: "term",
-														term: { kind: "literal", value: "abc" },
-													},
-												)
-											: { kind: "now" },
+							uuid: uuid("operation"),
+							id: "mark_seen",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							writes: [
+								{
+									property: "seen_at",
+									value:
+										value === "bare"
+											? stampTerm
+											: value === "copy"
+												? ifExpr(stampBlank, stampTerm, stampTerm)
+												: value === "copy-or-text"
+													? ifExpr(
+															{
+																kind: "is-blank",
+																left: {
+																	kind: "term",
+																	term: {
+																		kind: "field",
+																		uuid: uuid("comment"),
+																	},
+																},
+															},
+															stampTerm,
+															{
+																kind: "term",
+																term: { kind: "literal", value: "abc" },
+															},
+														)
+													: { kind: "now" },
+								},
+							],
 						},
-					],
+					];
 				},
-			];
+			);
 			return validate(built);
 		};
 		// Saving the Hidden Value's answer as it is makes it the property's

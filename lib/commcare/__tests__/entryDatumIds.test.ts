@@ -3,7 +3,12 @@ import * as fc from "fast-check";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -491,11 +496,12 @@ describe("a form's display condition reading the case chosen in a parent menu", 
 	// command's `relevant` in the local suite and `form_filter` in HQ's JSON,
 	// which HQ copies into the command as written.
 	it("prints the parent's datum id in the suite and in HQ's form filter", () => {
-		const doc = chosenCaseDoc();
-		doc.forms[chosen.memberForm].displayCondition = eq(
-			term(prop("member", "village_name")),
-			chosenCaseProperty(chosen.households, "household", "village_name"),
-		);
+		const doc = editDoc(chosenCaseDoc(), (doc) => {
+			doc.forms[chosen.memberForm].displayCondition = eq(
+				term(prop("member", "village_name")),
+				chosenCaseProperty(chosen.households, "household", "village_name"),
+			);
+		});
 		expect(
 			runValidation(structuredClone(doc), LOOKUP_CONTEXT_UNAVAILABLE),
 		).toEqual([]);

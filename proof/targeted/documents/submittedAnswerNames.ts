@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { plainColumn, proseText } from "@/lib/domain";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
 import { answerHeld } from "./echo";
@@ -9,7 +9,7 @@ function receivingAnswers(android: boolean) {
 		: "targeted-receiving-answers";
 	const uuid = (key: string) => targetedUuid(id, key);
 	const form = uuid("form");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Household follow-up",
 		caseTypes: [
@@ -74,13 +74,15 @@ function receivingAnswers(android: boolean) {
 			},
 		],
 	});
-	doc.fields[uuid("name")].lockedInHq = true;
-	const hidden = doc.fields[uuid("service")];
-	if (hidden.kind !== "hidden")
-		throw new Error("Expected the integration value");
-	hidden.answerNamespace = "urn:receiving-service:household";
-	hidden.lockedInHq = true;
-	if (android) doc.appSettings.runsOnlyOn = "android";
+	const doc = editDoc(built, (doc) => {
+		doc.fields[uuid("name")].lockedInHq = true;
+		const hidden = doc.fields[uuid("service")];
+		if (hidden.kind !== "hidden")
+			throw new Error("Expected the integration value");
+		hidden.answerNamespace = "urn:receiving-service:household";
+		hidden.lockedInHq = true;
+		if (android) doc.appSettings.runsOnlyOn = "android";
+	});
 	return targetedDocument({
 		id,
 		doc,

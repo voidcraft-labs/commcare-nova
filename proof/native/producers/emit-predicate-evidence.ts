@@ -2,7 +2,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { testUuid } from "../../../__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "../../../lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+} from "../../../lib/__tests__/docHelpers";
 import { requireExpressionContext } from "../../../lib/commcare/expressionContext";
 import { toWire } from "../../../lib/commcare/xpath/wire/fromExpression";
 import { serializeWire } from "../../../lib/commcare/xpath/wire/serialize";
@@ -57,7 +61,7 @@ if (!output)
 mkdirSync(output, { recursive: true });
 const query = testUuid("predicate-native-query");
 const moduleUuid = testUuid("predicate-native-module");
-const doc = buildDoc({
+const base = buildDoc({
 	caseTypes: [
 		{
 			name: "household",
@@ -117,13 +121,15 @@ function probe(
 	queryPresent = true,
 ) {
 	conditionSchema.parse(predicate);
-	const config = doc.modules[moduleUuid].caseListConfig;
+	const config = base.modules[moduleUuid].caseListConfig;
 	if (config === undefined)
 		throw new Error("The predicate fixture has no case list.");
-	doc.modules[moduleUuid].caseListConfig = {
-		...config,
-		filter: predicate,
-	};
+	const doc = editDoc(base, (doc) => {
+		doc.modules[moduleUuid].caseListConfig = {
+			...config,
+			filter: predicate,
+		};
+	});
 	const types = requireExpressionContext(doc, {
 		entity: "module",
 		uuid: moduleUuid,

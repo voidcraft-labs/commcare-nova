@@ -19,7 +19,7 @@ import {
 	instanceReadsDoc,
 	reads,
 	searchResults,
-	setCalculate,
+	withCalculate,
 } from "@/lib/domain/expression/__tests__/instanceReadsFixture";
 import {
 	count,
@@ -34,7 +34,12 @@ import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { buildEngineInput } from "@/lib/preview/engine/engineInput";
 import { FormEngine } from "@/lib/preview/engine/formEngine";
-import { buildDoc, caseListConfig, f } from "../../../__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "../../../__tests__/docHelpers";
 import { evaluateBoundary, evaluateCommit } from "../gate";
 import { inspectSelectStartingValueRisks, runValidation } from "../runner";
 
@@ -855,17 +860,17 @@ describe("evaluateCommit — an edit that strands an instance read", () => {
 	 * no case list registration form, so Forms read the search is the only
 	 * supply. */
 	function searchReadDoc(): BlueprintDoc {
-		const doc = instanceReadsDoc();
-		doc.formOrder[reads.find] = [reads.checkIn, reads.note];
-		const { caseListRegistrationForm: _, ...find } = doc.modules[reads.find];
-		doc.modules[reads.find] = find;
-		delete doc.forms[reads.register];
-		delete doc.fieldOrder[reads.register];
-		for (const field of Object.values(doc.fields))
-			if (field.id === "case_name" || field.uuid === reads.registerProbe)
-				delete doc.fields[field.uuid];
-		setCalculate(doc, reads.found, count(searchResults()));
-		return valid(doc);
+		const doc = editDoc(instanceReadsDoc(), (doc) => {
+			doc.formOrder[reads.find] = [reads.checkIn, reads.note];
+			const { caseListRegistrationForm: _, ...find } = doc.modules[reads.find];
+			doc.modules[reads.find] = find;
+			delete doc.forms[reads.register];
+			delete doc.fieldOrder[reads.register];
+			for (const field of Object.values(doc.fields))
+				if (field.id === "case_name" || field.uuid === reads.registerProbe)
+					delete doc.fields[field.uuid];
+		});
+		return valid(withCalculate(doc, reads.found, count(searchResults())));
 	}
 
 	it.each<[string, Mutation[]]>([
@@ -918,8 +923,7 @@ describe("evaluateCommit — an edit that strands an instance read", () => {
 	});
 
 	it("refuses wording that gains an answer while another question reads it, in both gates", () => {
-		const doc = instanceReadsDoc();
-		setCalculate(doc, reads.greeting, {
+		const doc = withCalculate(instanceReadsDoc(), reads.greeting, {
 			kind: "itext",
 			unit: { field: reads.name, role: "field-label" },
 		});

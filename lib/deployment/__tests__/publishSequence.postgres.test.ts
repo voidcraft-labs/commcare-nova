@@ -63,7 +63,7 @@ import {
 	testUuid as installationUuid,
 	testMediaAssetId,
 } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { writeHorizonOverSavedApp } from "@/lib/agent/change-set/__tests__/foldHorizonFixture";
 import { caseOperationFixture } from "@/lib/commcare/__tests__/caseOperationFixture";
 import { readXmlEvidence } from "@/lib/commcare/__tests__/xmlEvidence";
@@ -555,10 +555,11 @@ describe("a first publish", () => {
 		const image = testMediaAssetId("sequence-image");
 		const png = readFileSync("public/nova-icons/household.png");
 		const hash = createHash("sha256").update(png).digest("hex");
-		const doc = clinicVisitsDocument();
-		const field = Object.values(doc.fields)[0];
-		if (field.kind !== "text") throw new Error("Expected a text field");
-		field.label_media = { image };
+		const doc = editDoc(clinicVisitsDocument(), (doc) => {
+			const field = Object.values(doc.fields)[0];
+			if (field.kind !== "text") throw new Error("Expected a text field");
+			field.label_media = { image };
+		});
 		await seed(doc);
 		await h
 			.db()
@@ -3318,7 +3319,7 @@ describe("a publish over an app Nova brought in", () => {
 	});
 
 	it("sends each media file at the path CommCare HQ keeps it under, and a kept keyed create under the prefix the project space's cases stand under", async () => {
-		const doc = caseOperationFixture("key");
+		let doc = caseOperationFixture("key");
 		const [{ formUuid, create }] = Object.entries(doc.forms).flatMap(
 			([uuid, form]) =>
 				(form.caseOperations ?? []).flatMap((operation) =>
@@ -3348,12 +3349,14 @@ describe("a publish over an app Nova brought in", () => {
 		const image = testMediaAssetId("held-image");
 		const png = readFileSync("public/nova-icons/household.png");
 		const hash = createHash("sha256").update(png).digest("hex");
-		const field = Object.values(doc.fields).find(
-			(candidate) => candidate.kind === "text",
-		);
-		if (field === undefined || field.kind !== "text")
-			throw new Error("Expected a text field");
-		field.label_media = { image };
+		doc = editDoc(doc, (doc) => {
+			const field = Object.values(doc.fields).find(
+				(candidate) => candidate.kind === "text",
+			);
+			if (field === undefined || field.kind !== "text")
+				throw new Error("Expected a text field");
+			field.label_media = { image };
+		});
 		await seed(doc);
 		await h
 			.db()
@@ -5570,15 +5573,16 @@ function fail(): never {
 describe("named installations on a destination", () => {
 	it("requires HQ Import before the first profile shell or live mapping", async () => {
 		const uuid = installationUuid("night-team");
-		const doc = clinicVisitsDocument();
-		doc.appSettings.installationProfiles = {
-			[uuid]: {
-				uuid,
-				name: "Night team",
-				languages: ["eng"],
-				requiresPracticeWorker: false,
-			},
-		};
+		const doc = editDoc(clinicVisitsDocument(), (doc) => {
+			doc.appSettings.installationProfiles = {
+				[uuid]: {
+					uuid,
+					name: "Night team",
+					languages: ["eng"],
+					requiresPracticeWorker: false,
+				},
+			};
+		});
 		await seed(doc);
 		await withPeer(async (peer) => {
 			await expect(
@@ -5608,15 +5612,16 @@ describe("named installations on a destination", () => {
 		async (change) => {
 			const uuid = installationUuid("language-transfer"),
 				key = uuid.replaceAll("-", "");
-			const doc = clinicVisitsDocument();
-			doc.appSettings.installationProfiles = {
-				[uuid]: {
-					uuid,
-					name: "Field office",
-					languages: ["eng"],
-					requiresPracticeWorker: false,
-				},
-			};
+			const doc = editDoc(clinicVisitsDocument(), (doc) => {
+				doc.appSettings.installationProfiles = {
+					[uuid]: {
+						uuid,
+						name: "Field office",
+						languages: ["eng"],
+						requiresPracticeWorker: false,
+					},
+				};
+			});
 			await seed(doc);
 			const profiles = {
 				[key]: {
@@ -5733,22 +5738,23 @@ describe("named installations on a destination", () => {
 		const uuid = installationUuid("language-horizon"),
 			key = uuid.replaceAll("-", "");
 		// Published with French, which the installation runs.
-		const doc = clinicVisitsDocument();
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "fra"],
-			wireCodes: { eng: "en", fra: "fr" },
-			translations: { fra: {} },
-		};
-		doc.appSettings.installationProfiles = {
-			[uuid]: {
-				uuid,
-				name: "Field office",
-				languages: ["fra"],
-				requiresPracticeWorker: false,
-			},
-		};
+		const doc = editDoc(clinicVisitsDocument(), (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "fra"],
+				wireCodes: { eng: "en", fra: "fr" },
+				translations: { fra: {} },
+			};
+			doc.appSettings.installationProfiles = {
+				[uuid]: {
+					uuid,
+					name: "Field office",
+					languages: ["fra"],
+					requiresPracticeWorker: false,
+				},
+			};
+		});
 		await seed(doc);
 		const raw = (name: "source-shell" | "source-after-create-then-update") => ({
 			...retainedBodyJson(retainedPublishRead(name)),
@@ -5834,15 +5840,16 @@ describe("named installations on a destination", () => {
 	it("creates a profile on the shell, verifies its assigned key, and only records the final app after the complete map is read back", async () => {
 		const uuid = installationUuid("night-team");
 		const key = uuid.replaceAll("-", "");
-		const doc = clinicVisitsDocument();
-		doc.appSettings.installationProfiles = {
-			[uuid]: {
-				uuid,
-				name: "Night team",
-				languages: ["eng"],
-				requiresPracticeWorker: false,
-			},
-		};
+		const doc = editDoc(clinicVisitsDocument(), (doc) => {
+			doc.appSettings.installationProfiles = {
+				[uuid]: {
+					uuid,
+					name: "Night team",
+					languages: ["eng"],
+					requiresPracticeWorker: false,
+				},
+			};
+		});
 		await seed(doc);
 		const profiles = {
 			[key]: {
@@ -6115,15 +6122,16 @@ describe("named installations on a destination", () => {
 		async ({ entitled, saveDuring }) => {
 			const uuid = installationUuid("training");
 			const key = uuid.replaceAll("-", "");
-			const doc = clinicVisitsDocument();
-			doc.appSettings.installationProfiles = {
-				[uuid]: {
-					uuid,
-					name: "Practice",
-					languages: ["eng"],
-					requiresPracticeWorker: true,
-				},
-			};
+			const doc = editDoc(clinicVisitsDocument(), (doc) => {
+				doc.appSettings.installationProfiles = {
+					[uuid]: {
+						uuid,
+						name: "Practice",
+						languages: ["eng"],
+						requiresPracticeWorker: true,
+					},
+				};
+			});
 			await seed(doc);
 			const profile = {
 				name: "Practice",
@@ -6462,15 +6470,16 @@ describe("named installations on a destination", () => {
 	it("keeps a shell incomplete when the destination must supply an active practice worker", async () => {
 		const uuid = installationUuid("training");
 		const key = uuid.replaceAll("-", "");
-		const doc = clinicVisitsDocument();
-		doc.appSettings.installationProfiles = {
-			[uuid]: {
-				uuid,
-				name: "Practice",
-				languages: ["eng"],
-				requiresPracticeWorker: true,
-			},
-		};
+		const doc = editDoc(clinicVisitsDocument(), (doc) => {
+			doc.appSettings.installationProfiles = {
+				[uuid]: {
+					uuid,
+					name: "Practice",
+					languages: ["eng"],
+					requiresPracticeWorker: true,
+				},
+			};
+		});
 		await seed(doc);
 		await withPeer(async (peer) => {
 			accepted(peer, 201);

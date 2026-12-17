@@ -15,7 +15,12 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { proseText } from "@/lib/domain/prose";
 import { expectAdmittedDoc } from "../../__tests__/admittedFixture";
 import { makeToolWorkspaceHarness } from "../../__tests__/fixtures";
@@ -64,7 +69,7 @@ function record(name: string, parentType?: string) {
 
 describe("removeModule", () => {
 	it("names child menus and the repair before refusing parent removal", async () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Care",
@@ -88,8 +93,10 @@ describe("removeModule", () => {
 				},
 			],
 		});
-		const [parentUuid, childUuid] = doc.moduleOrder;
-		doc.modules[childUuid].parentModuleUuid = parentUuid;
+		const [parentUuid, childUuid] = built.moduleOrder;
+		const doc = editDoc(built, (doc) => {
+			doc.modules[childUuid].parentModuleUuid = parentUuid;
+		});
 		const h = makeToolWorkspaceHarness(expectAdmittedDoc(doc));
 
 		const out = await h.runTool(removeModuleTool, { moduleUuid: parentUuid });

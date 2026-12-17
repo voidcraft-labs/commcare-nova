@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { BlueprintDoc } from "@/lib/doc/types";
@@ -16,7 +16,7 @@ import { assertAdmittedDoc } from "./admittedDoc";
 
 const LOGO = testMediaAssetId("old-logo");
 function doc(logo?: BlueprintDoc["logo"]): BlueprintDoc {
-	const result = buildDoc({
+	const built = buildDoc({
 		appId: "a",
 		appName: "App",
 		modules: [
@@ -32,7 +32,12 @@ function doc(logo?: BlueprintDoc["logo"]): BlueprintDoc {
 			},
 		],
 	});
-	if (logo !== undefined) result.logo = logo;
+	const result =
+		logo === undefined
+			? built
+			: editDoc(built, (doc) => {
+					doc.logo = logo;
+				});
 	assertAdmittedDoc(result);
 	return result;
 }

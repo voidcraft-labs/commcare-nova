@@ -1,6 +1,11 @@
 /** Schema- and whole-gate-admitted worker property identities for native wire proof. */
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, blueprintDocSchema } from "@/lib/domain";
@@ -21,7 +26,7 @@ export const workerSlugs = [
 export function workerWireFixture(
 	slug: (typeof workerSlugs)[number] = "is_supervisor",
 ) {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Worker reference wire",
 		modules: [
 			{
@@ -61,30 +66,32 @@ export function workerWireFixture(
 			},
 		],
 	});
-	doc.userProperties = {
-		[WORKER_PROPERTY]: {
-			uuid: WORKER_PROPERTY,
-			slug,
-			label: "Worker property",
-		},
-	};
-	doc.userPropertyOrder = [WORKER_PROPERTY];
-	const moduleUuid = doc.moduleOrder[0],
-		formUuid = doc.formOrder[moduleUuid][0],
-		fieldUuid = doc.fieldOrder[formUuid].find(
-			(uuid) => doc.fields[uuid].id === "supervisor_note",
+	const moduleUuid = built.moduleOrder[0],
+		formUuid = built.formOrder[moduleUuid][0],
+		fieldUuid = built.fieldOrder[formUuid].find(
+			(uuid) => built.fields[uuid].id === "supervisor_note",
 		);
 	if (!fieldUuid) throw new Error("Expected supervisor question");
-	const field = doc.fields[fieldUuid];
-	if (field.kind !== "text") throw new Error("Expected text question");
-	field.relevant = eq(
-		{
-			kind: "session-user-property",
-			userPropertyUuid: WORKER_PROPERTY,
-			source: "worker-record",
-		},
-		literal("n"),
-	);
+	const doc = editDoc(built, (doc) => {
+		doc.userProperties = {
+			[WORKER_PROPERTY]: {
+				uuid: WORKER_PROPERTY,
+				slug,
+				label: "Worker property",
+			},
+		};
+		doc.userPropertyOrder = [WORKER_PROPERTY];
+		const field = doc.fields[fieldUuid];
+		if (field.kind !== "text") throw new Error("Expected text question");
+		field.relevant = eq(
+			{
+				kind: "session-user-property",
+				userPropertyUuid: WORKER_PROPERTY,
+				source: "worker-record",
+			},
+			literal("n"),
+		);
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 	if (findings.length) throw new Error(JSON.stringify(findings));
@@ -102,7 +109,7 @@ export const WORKER_PLACE_OWNER_FORM = testUuid("worker-place-owner-form");
  * and is refused at open for a worker assigned nowhere.
  */
 export function workerPlaceOwnerFixture(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Worker place owner",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -123,18 +130,20 @@ export function workerPlaceOwnerFixture(): BlueprintDoc {
 			},
 		],
 	});
-	// After the own case `buildDoc` gives the follow-up.
-	doc.forms[WORKER_PLACE_OWNER_FORM].caseOperations = [
-		...(doc.forms[WORKER_PLACE_OWNER_FORM].caseOperations ?? []),
-		{
-			uuid: testUuid("worker-place-owner-move"),
-			id: "move",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			owner: term(sessionUser("commcare_primary_case_sharing_id")),
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		// After the own case `buildDoc` gives the follow-up.
+		doc.forms[WORKER_PLACE_OWNER_FORM].caseOperations = [
+			...(doc.forms[WORKER_PLACE_OWNER_FORM].caseOperations ?? []),
+			{
+				uuid: testUuid("worker-place-owner-move"),
+				id: "move",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				owner: term(sessionUser("commcare_primary_case_sharing_id")),
+			},
+		];
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 	if (findings.length) throw new Error(JSON.stringify(findings));

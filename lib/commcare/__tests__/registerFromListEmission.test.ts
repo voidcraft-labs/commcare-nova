@@ -12,7 +12,12 @@ import type { Element } from "domhandler";
 import { findAll, getAttributeValue, getChildren } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { requiredProjectSpaceCapabilities } from "@/lib/commcare/projectSpaceCompatibility";
@@ -64,7 +69,7 @@ function registerFromListDoc(
 	} = {},
 ): BlueprintDoc {
 	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Register from list",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -131,12 +136,14 @@ function registerFromListDoc(
 			},
 		],
 	});
-	doc.modules[HOST].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: REGISTER_FORM,
-		...slot,
-	};
-	rebuildFieldParent(doc);
+	const doc = editDoc(built, (doc) => {
+		doc.modules[HOST].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: REGISTER_FORM,
+			...slot,
+		};
+		rebuildFieldParent(doc);
+	});
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	return doc;
 }
@@ -250,7 +257,7 @@ const REGISTER_PERSON = testUuid("register-person");
  *  person under a chosen house, which the people's list always offers. */
 function submenuHostDoc(afterSubmit: AlwaysOfferedRegistration["afterSubmit"]) {
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Register into a submenu",
 		caseTypes: [
 			{ name: "house", properties: [] },
@@ -308,13 +315,15 @@ function submenuHostDoc(afterSubmit: AlwaysOfferedRegistration["afterSubmit"]) {
 			},
 		],
 	});
-	doc.modules[PEOPLE] = { ...doc.modules[PEOPLE], parentModuleUuid: HOUSES };
-	doc.modules[PEOPLE].caseListRegistrationForm = {
-		kind: "always",
-		formUuid: REGISTER_PERSON,
-		afterSubmit,
-	};
-	rebuildFieldParent(doc);
+	const doc = editDoc(built, (doc) => {
+		doc.modules[PEOPLE] = { ...doc.modules[PEOPLE], parentModuleUuid: HOUSES };
+		doc.modules[PEOPLE].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: REGISTER_PERSON,
+			afterSubmit,
+		};
+		rebuildFieldParent(doc);
+	});
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	return doc;
 }
@@ -658,9 +667,11 @@ it.each([false, true])(
 			reason: "case-list-action",
 			message: expect.stringContaining("New members"),
 		});
-		delete doc.modules[id.registerList].caseListRegistrationForm;
+		const unoffered = editDoc(doc, (doc) => {
+			delete doc.modules[id.registerList].caseListRegistrationForm;
+		});
 		expect(
-			removeCaseOperationMutation(doc, id.register, id.newPerson),
+			removeCaseOperationMutation(unoffered, id.register, id.newPerson),
 		).toMatchObject({ ok: true });
 	},
 );
@@ -669,21 +680,23 @@ describe("a list action's condition and the instances the list loads", () => {
 	const ada = eq(sessionContext("username"), literal("ada"));
 
 	it("admits a session read where the list's own selection reads the session", () => {
-		const doc = caseListActionRolesFixture();
-		const slot = doc.modules[roleIds.registerList].caseListRegistrationForm;
-		if (slot?.kind !== "always") throw new Error("Missing the list action.");
-		slot.showWhen = { kind: "condition", condition: ada };
+		const doc = editDoc(caseListActionRolesFixture(), (doc) => {
+			const slot = doc.modules[roleIds.registerList].caseListRegistrationForm;
+			if (slot?.kind !== "always") throw new Error("Missing the list action.");
+			slot.showWhen = { kind: "condition", condition: ada };
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 
 	it("refuses a session read on a list that loads no session, which HQ's build would leave undeclared", () => {
-		const doc = caseListActionRolesFixture();
-		doc.modules[roleIds.households].caseListRegistrationForm = {
-			kind: "always",
-			formUuid: roleIds.register,
-			showWhen: { kind: "condition", condition: ada },
-			afterSubmit: "case-list",
-		};
+		const doc = editDoc(caseListActionRolesFixture(), (doc) => {
+			doc.modules[roleIds.households].caseListRegistrationForm = {
+				kind: "always",
+				formUuid: roleIds.register,
+				showWhen: { kind: "condition", condition: ada },
+				afterSubmit: "case-list",
+			};
+		});
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(findings).toMatchObject([
 			{
@@ -697,44 +710,47 @@ describe("a list action's condition and the instances the list loads", () => {
 		]);
 		expect(findings[0]?.message).toContain("the worker's session");
 		// A count of the worker's records reads the casedb the list loads.
-		doc.modules[roleIds.households].caseListRegistrationForm = {
-			kind: "always",
-			formUuid: roleIds.register,
-			showWhen: {
-				kind: "condition",
-				condition: gt(
-					count({ kind: "cases", source: "casedb", where: [] }),
-					literal(0),
-				),
-			},
-			afterSubmit: "case-list",
-		};
-		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const counted = editDoc(doc, (doc) => {
+			doc.modules[roleIds.households].caseListRegistrationForm = {
+				kind: "always",
+				formUuid: roleIds.register,
+				showWhen: {
+					kind: "condition",
+					condition: gt(
+						count({ kind: "cases", source: "casedb", where: [] }),
+						literal(0),
+					),
+				},
+				afterSubmit: "case-list",
+			};
+		});
+		expect(runValidation(counted, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 
 	it("refuses one value read from the worker's records, which Core stops at when several match", () => {
-		const doc = caseListActionRolesFixture();
 		const households = {
 			kind: "cases" as const,
 			source: "casedb" as const,
 			where: [],
 		};
-		doc.modules[roleIds.households].caseListRegistrationForm = {
-			kind: "always",
-			formUuid: roleIds.register,
-			showWhen: {
-				kind: "condition",
-				condition: eq(
-					{
-						kind: "project",
-						of: households,
-						value: prop("household", "case_name"),
-					},
-					literal("North"),
-				),
-			},
-			afterSubmit: "case-list",
-		};
+		const doc = editDoc(caseListActionRolesFixture(), (doc) => {
+			doc.modules[roleIds.households].caseListRegistrationForm = {
+				kind: "always",
+				formUuid: roleIds.register,
+				showWhen: {
+					kind: "condition",
+					condition: eq(
+						{
+							kind: "project",
+							of: households,
+							value: prop("household", "case_name"),
+						},
+						literal("North"),
+					),
+				},
+				afterSubmit: "case-list",
+			};
+		});
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(findings).toMatchObject([
 			{

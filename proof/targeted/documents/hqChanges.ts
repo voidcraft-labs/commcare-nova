@@ -61,7 +61,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	mediaIds,
 	mediaManifest,
@@ -284,7 +284,7 @@ function labelDoc(
 	noteReview: TranslationEntry["review"],
 ): BlueprintDoc {
 	const uuid = (name: string) => targetedUuid(LABEL, name);
-	const doc = surveyDoc(LABEL, {
+	const survey = surveyDoc(LABEL, {
 		forms: "visit",
 		visitFields: [
 			f({
@@ -303,20 +303,25 @@ function labelDoc(
 			proseText("Remarque"),
 		],
 	]);
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fra" },
-		translations: { fra: {} },
-	};
+	const doc = editDoc(survey, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fra" },
+			translations: { fra: {} },
+		};
+	});
 	const french = frenchOf(doc, texts, "reviewed");
 	const note = makeTranslationUnitId("field", uuid("note"), "label");
 	const entry = french[note];
 	if (entry === undefined) throw new Error(`${LABEL} holds no French note.`);
 	french[note] = { ...entry, review: noteReview };
-	doc.localization.translations = { fra: french };
-	return doc;
+	return editDoc(doc, (doc) => {
+		if (doc.localization === undefined)
+			throw new Error(`${LABEL} holds no languages.`);
+		doc.localization.translations = { fra: french };
+	});
 }
 
 export function hqChangesLabel(): CorpusDocument {
@@ -650,15 +655,17 @@ function patientsDoc(
 			},
 		],
 	});
-	const patients = doc.modules[uuid("patients")];
-	if (options.gridLayouts === true && patients !== undefined)
-		patients.menuLayout = "grid";
-	/* A mapping saved on CommCare HQ's Case Management tab writes the answer
-	 * and opens the question on nothing: HQ holds no preload beside it. */
-	const weight = doc.fields[uuid("weight")];
-	if (options.weightSaved === true && weight !== undefined)
-		delete (weight as { default_value?: unknown }).default_value;
-	return doc;
+	return editDoc(doc, (doc) => {
+		const patients = doc.modules[uuid("patients")];
+		if (options.gridLayouts === true && patients !== undefined)
+			patients.menuLayout = "grid";
+		/* A mapping saved on CommCare HQ's Case Management tab writes the
+		 * answer and opens the question on nothing: HQ holds no preload
+		 * beside it. */
+		const weight = doc.fields[uuid("weight")];
+		if (options.weightSaved === true && weight !== undefined)
+			delete (weight as { default_value?: unknown }).default_value;
+	});
 }
 
 /** The value check of the patients' registration: the name a worker enters is the one the form holds. */

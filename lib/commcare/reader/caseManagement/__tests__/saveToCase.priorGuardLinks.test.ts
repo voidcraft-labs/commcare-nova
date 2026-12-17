@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	readBackInput,
 	servedExport,
@@ -57,28 +57,29 @@ function savedPhoto(current: boolean) {
 			},
 		],
 	});
-	doc.forms[form].caseOperations = [
-		{
-			uuid: testUuid("photo-create"),
-			id: "photo",
-			action: "create",
-			caseType: "photo",
-			name: term(formField(note)),
-			target: { kind: "new" },
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "photo"],
-				fixedGuardTypes: { text: "archive" },
-			},
-			links: [
-				{
-					...selected,
-					target: { kind: "expression", expr: term(formField(note)) },
+	return editDoc(doc, (doc) => {
+		doc.forms[form].caseOperations = [
+			{
+				uuid: testUuid("photo-create"),
+				id: "photo",
+				action: "create",
+				caseType: "photo",
+				name: term(formField(note)),
+				target: { kind: "new" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "photo"],
+					fixedGuardTypes: { text: "archive" },
 				},
-			],
-		},
-	];
-	return doc;
+				links: [
+					{
+						...selected,
+						target: { kind: "expression", expr: term(formField(note)) },
+					},
+				],
+			},
+		];
+	});
 }
 
 it("keeps a declaration beside a lookup the older reader could never adopt", () => {

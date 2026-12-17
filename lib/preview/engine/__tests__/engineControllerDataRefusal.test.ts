@@ -7,7 +7,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	wireRow,
 	wireTable,
@@ -282,7 +282,7 @@ describe("an evaluation of a form whose choice table has no rows", () => {
 	it("reports what a phone does, naming the question and the table", async () => {
 		if (code === undefined || name === undefined)
 			throw new Error("The table's columns are missing.");
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Visits",
@@ -310,15 +310,17 @@ describe("an evaluation of a form whose choice table has no rows", () => {
 				},
 			],
 		});
-		// Spanish is the app's default, so an evaluation that names no
-		// language speaks Spanish.
-		doc.localization = {
-			sourceLanguage: "eng" as LanguageTag,
-			defaultLanguage: "spa" as LanguageTag,
-			languageOrder: ["eng", "spa"] as LanguageTag[],
-			translations: {},
-			wireCodes: { eng: "en", spa: "es" },
-		};
+		const doc = editDoc(built, (doc) => {
+			// Spanish is the app's default, so an evaluation that names no
+			// language speaks Spanish.
+			doc.localization = {
+				sourceLanguage: "eng" as LanguageTag,
+				defaultLanguage: "spa" as LanguageTag,
+				languageOrder: ["eng", "spa"] as LanguageTag[],
+				translations: {},
+				wireCodes: { eng: "en", spa: "es" },
+			};
+		});
 		const identity = previewAsMe({ id: "member" }, doc);
 		if (!identity) throw new Error("No preview identity.");
 		const evaluation = evaluateFormSnapshot(

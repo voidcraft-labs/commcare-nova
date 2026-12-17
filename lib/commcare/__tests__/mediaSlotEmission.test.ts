@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { proseText } from "@/lib/domain";
 import { buildXForm } from "../xform/builder";
 import { mediaIds, mediaManifest } from "./mediaWireFixtures";
@@ -39,7 +39,7 @@ describe("media slot emission", () => {
 			audio: mediaIds.audio,
 			video: mediaIds.video,
 		};
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Media slots",
 			modules: [
 				{
@@ -82,17 +82,19 @@ describe("media slot emission", () => {
 				},
 			],
 		});
-		const field = (id: string) => {
-			const found = Object.values(doc.fields).find((each) => each.id === id);
-			if (found === undefined) throw new Error(`Missing field ${id}.`);
-			return found;
-		};
 		// The retired keys, as a stored field from before the cutover held them.
-		Object.assign(field("household"), { label_media: bundle });
-		Object.assign(field("rows"), { label_media: bundle });
-		Object.assign(field("address"), {
-			hint_media: bundle,
-			validate_msg_media: bundle,
+		const doc = editDoc(built, (doc) => {
+			const field = (id: string) => {
+				const found = Object.values(doc.fields).find((each) => each.id === id);
+				if (found === undefined) throw new Error(`Missing field ${id}.`);
+				return found;
+			};
+			Object.assign(field("household"), { label_media: bundle });
+			Object.assign(field("rows"), { label_media: bundle });
+			Object.assign(field("address"), {
+				hint_media: bundle,
+				validate_msg_media: bundle,
+			});
 		});
 		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
 		const forms = entryForms(

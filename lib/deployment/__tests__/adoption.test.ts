@@ -7,7 +7,7 @@ import { gunzipSync } from "node:zlib";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { MEDIA_PATH_FLOOR_CASES } from "@/lib/case-store/migrations/__tests__/mediaPathFloor";
 import { caseOperationFixture } from "@/lib/commcare/__tests__/caseOperationFixture";
 import { connectWireFixtures } from "@/lib/commcare/__tests__/connectWireFixtures";
@@ -822,23 +822,27 @@ describe("adoptedAppBaselineWrite", () => {
 	it("records the file at each held path a publish sends, and not the logo's, which no publish sends", () => {
 		const picture = testMediaAssetId("adoption-picture");
 		const logo = testMediaAssetId("adoption-logo");
-		const doc = buildDoc({
-			appName: "Visits",
-			modules: [
-				{
-					name: "Visits",
-					forms: [
-						{
-							name: "Visit",
-							type: "survey",
-							fields: [{ id: "name", kind: "text", label: "Name" }],
-						},
-					],
-				},
-			],
-		});
-		const field = Object.values(doc.fields)[0] as { label_media?: unknown };
-		field.label_media = { image: picture };
+		const doc = editDoc(
+			buildDoc({
+				appName: "Visits",
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								name: "Visit",
+								type: "survey",
+								fields: [{ id: "name", kind: "text", label: "Name" }],
+							},
+						],
+					},
+				],
+			}),
+			(doc) => {
+				const field = Object.values(doc.fields)[0] as { label_media?: unknown };
+				field.label_media = { image: picture };
+			},
+		);
 		const withLogo = { ...doc, logo };
 		const asset = (assetId: MediaAssetId, wirePath: string) =>
 			[

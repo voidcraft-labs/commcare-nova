@@ -1,7 +1,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -326,8 +326,7 @@ describe("language and translation commits", () => {
 	it("relabels the source and each named installation atomically without changing their identities", () => {
 		const uuid = testUuid("installation"),
 			other = testUuid("training-installation");
-		const doc = fixture();
-		doc.appSettings.installationProfiles = {
+		const profiles = {
 			[uuid]: {
 				uuid,
 				name: "Field visits",
@@ -341,6 +340,9 @@ describe("language and translation commits", () => {
 				requiresPracticeWorker: true,
 			},
 		};
+		const doc = editDoc(fixture(), (doc) => {
+			doc.appSettings.installationProfiles = profiles;
+		});
 		const next = commit(doc, [
 			{
 				kind: "relabelSourceLanguage",
@@ -350,9 +352,10 @@ describe("language and translation commits", () => {
 		]);
 		expect(next.appSettings.installationProfiles).toEqual(
 			Object.fromEntries(
-				Object.entries(doc.appSettings.installationProfiles).map(
-					([key, profile]) => [key, { ...profile, languages: ["fra"] }],
-				),
+				Object.entries(profiles).map(([key, profile]) => [
+					key,
+					{ ...profile, languages: ["fra"] },
+				]),
 			),
 		);
 		expect(next.localization?.languageOrder).toEqual(["fra"]);

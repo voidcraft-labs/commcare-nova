@@ -13,7 +13,7 @@
  */
 
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import type { HqLocation } from "@/lib/commcare/hq/locations";
 import type {
 	HqFixtureRow,
@@ -201,13 +201,14 @@ export function buildManagedDataBlueprint(
 			},
 		],
 	});
-	doc.appId = appId;
 	const levels = managedDataLevels();
-	doc.organizationLevels = Object.fromEntries(
-		levels.map((level) => [level.uuid, level]),
-	);
-	doc.organizationLevelOrder = levels.map((level) => level.uuid);
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.appId = appId;
+		doc.organizationLevels = Object.fromEntries(
+			levels.map((level) => [level.uuid, level]),
+		);
+		doc.organizationLevelOrder = levels.map((level) => level.uuid);
+	});
 }
 
 /** The second app: one survey whose question offers its own two choices. */
@@ -241,8 +242,9 @@ export function buildManagedDataReaderBlueprint(appId: string): BlueprintDoc {
 			},
 		],
 	});
-	doc.appId = appId;
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.appId = appId;
+	});
 }
 
 /** Where the journey opens each screen. */

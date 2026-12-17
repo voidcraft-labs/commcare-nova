@@ -8,7 +8,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { projectPreviousTask } from "@/lib/commcare";
 import {
 	REGISTER,
@@ -66,7 +71,7 @@ function followUp(uuid: string, name: string) {
 /** A top-level household menu holding two submenus: one that shows its forms
  *  on the household screen, one that keeps its own screen. */
 function nested(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "household", properties: [] }],
 		modules: [
 			{
@@ -98,9 +103,11 @@ function nested(): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[ABOVE].parentModuleUuid = PARENT;
-	doc.modules[ABOVE].formsInMenuAbove = true;
-	doc.modules[OWN].parentModuleUuid = PARENT;
+	const doc = editDoc(built, (doc) => {
+		doc.modules[ABOVE].parentModuleUuid = PARENT;
+		doc.modules[ABOVE].formsInMenuAbove = true;
+		doc.modules[OWN].parentModuleUuid = PARENT;
+	});
 	return doc;
 }
 
@@ -143,15 +150,17 @@ describe("after submit to a target whose condition reads a place the worker lack
 	const placed = () =>
 		eq(sessionUser("commcare_location_id"), literal("place-north"));
 	it("stops on the screen that lists a menu or a form that refuses, and opens where the worker has the place", () => {
-		const menu = nested();
-		menu.modules[OWN].displayCondition = placed();
+		const menu = editDoc(nested(), (doc) => {
+			doc.modules[OWN].displayCondition = placed();
+		});
 		const ownTarget = { type: "module", moduleUuid: OWN } as const;
 		expect(visibilityOf(menu, ownTarget)).toEqual({
 			kind: "module-hidden",
 			shownModuleUuid: PARENT,
 		});
-		const form = nested();
-		form.forms[PARENT_FORM].displayCondition = placed();
+		const form = editDoc(nested(), (doc) => {
+			doc.forms[PARENT_FORM].displayCondition = placed();
+		});
 		const formTarget = {
 			type: "form",
 			moduleUuid: PARENT,
@@ -185,8 +194,9 @@ describe("after submit to a target whose condition reads a place the worker lack
 it.each(["Basic", "Advanced"] as const)(
 	"replays a verified link through the %s shortcut's implicit picker on Web Apps",
 	(kind) => {
-		const doc = twoMenus();
-		if (kind === "Advanced") doc.modules[SOURCE].heldKind = "advanced";
+		const doc = editDoc(twoMenus(), (doc) => {
+			if (kind === "Advanced") doc.modules[SOURCE].heldKind = "advanced";
+		});
 		const link = {
 			uuid: testUuid("review-patient"),
 			target: { type: "form" as const, moduleUuid: ROUTE, formUuid: VISIT },
@@ -264,8 +274,9 @@ it.each(["Basic", "Advanced"] as const)(
 
 describe("after submit with forms in the menu above", () => {
 	it("lands a link to a hidden form of a submenu shown above on the screen that lists it", () => {
-		const doc = nested();
-		doc.modules[ABOVE].displayCondition = eq(literal("a"), literal("b"));
+		const doc = editDoc(nested(), (doc) => {
+			doc.modules[ABOVE].displayCondition = eq(literal("a"), literal("b"));
+		});
 		const target = {
 			type: "form",
 			moduleUuid: ABOVE,
@@ -295,9 +306,10 @@ describe("after submit with forms in the menu above", () => {
 	});
 
 	it("opens a form of a submenu that keeps its screen under a top-level menu above that is off the menu", () => {
-		const doc = nested();
-		doc.modules[PARENT].formsInMenuAbove = true;
-		doc.modules[PARENT].hiddenFromMenu = true;
+		const doc = editDoc(nested(), (doc) => {
+			doc.modules[PARENT].formsInMenuAbove = true;
+			doc.modules[PARENT].hiddenFromMenu = true;
+		});
 		const target = {
 			type: "form",
 			moduleUuid: OWN,
@@ -329,8 +341,9 @@ describe("after submit with forms in the menu above", () => {
 	});
 
 	it("takes a submenu off with a parent that keeps its screen", () => {
-		const doc = nested();
-		doc.modules[PARENT].hiddenFromMenu = true;
+		const doc = editDoc(nested(), (doc) => {
+			doc.modules[PARENT].hiddenFromMenu = true;
+		});
 		expect(moduleEntriesOffTheMenu(doc, OWN)).toBe(true);
 		expect(moduleEntriesOffTheMenu(doc, ABOVE)).toBe(true);
 		expect(
@@ -386,8 +399,9 @@ describe("after submit with forms in the menu above", () => {
 	});
 
 	it("reopens the form's own case list where the screen above lists forms first", () => {
-		const doc = nested();
-		doc.forms[PARENT_FORM].type = "survey";
+		const doc = editDoc(nested(), (doc) => {
+			doc.forms[PARENT_FORM].type = "survey";
+		});
 		const destination = previousTaskDestination(
 			doc,
 			ABOVE_FORM,
@@ -401,29 +415,37 @@ describe("after submit with forms in the menu above", () => {
 	});
 
 	it("offers Previous when a form or case list can consume the retained Android case across record types", () => {
-		const doc = nested();
-		doc.modules[PARENT].formsInMenuAbove = true;
-		doc.modules[OWN].parentModuleUuid = undefined;
-		doc.modules[OWN].caseType = "visit";
+		let doc = editDoc(nested(), (doc) => {
+			doc.modules[PARENT].formsInMenuAbove = true;
+			doc.modules[OWN].parentModuleUuid = undefined;
+			doc.modules[OWN].caseType = "visit";
+		});
 		expect(
 			postSubmitNotOfferedReason(doc, PARENT_FORM, "previous"),
 		).toBeUndefined();
-		doc.forms[OWN_FORM].type = "survey";
+		doc = editDoc(doc, (doc) => {
+			doc.forms[OWN_FORM].type = "survey";
+		});
 		expect(
 			postSubmitNotOfferedReason(doc, PARENT_FORM, "previous"),
 		).toBeUndefined();
-		doc.modules[OWN].caseListMenuItem = {};
+		doc = editDoc(doc, (doc) => {
+			doc.modules[OWN].caseListMenuItem = {};
+		});
 		expect(
 			postSubmitNotOfferedReason(doc, PARENT_FORM, "previous"),
 		).toBeUndefined();
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		doc = editDoc(doc, (doc) => {
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		});
 		expect(
 			postSubmitNotOfferedReason(doc, PARENT_FORM, "previous"),
 		).toBeUndefined();
 	});
 	it("keeps the case on Android Home for each matching command and replays Web Apps Home without it", () => {
-		const doc = nested();
-		doc.modules[PARENT].formsInMenuAbove = true;
+		const doc = editDoc(nested(), (doc) => {
+			doc.modules[PARENT].formsInMenuAbove = true;
+		});
 		const input = {
 			doc,
 			formUuid: PARENT_FORM,
@@ -442,8 +464,9 @@ describe("after submit with forms in the menu above", () => {
 			]);
 	});
 	it("lands a top-level menu shown above on the first menu", () => {
-		const doc = nested();
-		doc.modules[PARENT].formsInMenuAbove = true;
+		const doc = editDoc(nested(), (doc) => {
+			doc.modules[PARENT].formsInMenuAbove = true;
+		});
 		const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
 		for (const moduleUuid of [PARENT, ABOVE])
 			expect(

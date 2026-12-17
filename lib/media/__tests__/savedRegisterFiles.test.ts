@@ -11,7 +11,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { blueprintMediaRequirements } from "@/lib/db/canonicalCommitKernel";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -33,7 +38,7 @@ const AUDIO = testMediaAssetId("saved-register-audio");
 /** `Patients` shows its forms in the menu above and holds the saved files of
  *  the Register button for `Register patient`, or has turned that off. */
 function docWithSavedRegisterFiles(showsFormsAbove: boolean): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
 			{
@@ -77,15 +82,17 @@ function docWithSavedRegisterFiles(showsFormsAbove: boolean): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[HOST] = {
-		...doc.modules[HOST],
-		...(showsFormsAbove && { formsInMenuAbove: true }),
-		dormantRegistrationMedia: {
-			formUuid: testUuid("saved-register-form"),
-			postSubmit: "case-list",
-			filesByCode: { en: { icon: ICON, audioLabel: AUDIO } },
-		},
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.modules[HOST] = {
+			...doc.modules[HOST],
+			...(showsFormsAbove && { formsInMenuAbove: true }),
+			dormantRegistrationMedia: {
+				formUuid: testUuid("saved-register-form"),
+				postSubmit: "case-list",
+				filesByCode: { en: { icon: ICON, audioLabel: AUDIO } },
+			},
+		};
+	});
 	return expectAdmittedDoc(doc);
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { summarizeBlueprint } from "../summarizeBlueprint";
 import { expectAdmittedDoc, surveyFixture } from "./admittedFixture";
 
@@ -11,11 +12,12 @@ describe("summarizeBlueprint form-list settings", () => {
 	])(
 		"prints saved %s and incomplete %s as one line",
 		(saved, incomplete, line) => {
-			const doc = surveyFixture();
-			doc.appSettings = {
-				showSavedForms: saved,
-				showIncompleteForms: incomplete,
-			};
+			const doc = editDoc(surveyFixture(), (doc) => {
+				doc.appSettings = {
+					showSavedForms: saved,
+					showIncompleteForms: incomplete,
+				};
+			});
 			const lines = summarizeBlueprint(expectAdmittedDoc(doc)).split("\n");
 			expect(lines.filter((entry) => entry.startsWith("Form lists:"))).toEqual([
 				line,
@@ -30,12 +32,13 @@ describe("summarizeBlueprint's platform line", () => {
 		["web-apps", "Runs on: Web Apps only"],
 		["android", "Runs on: Android only"],
 	] as const)("prints runsOnlyOn %s as one line", (runsOnlyOn, line) => {
-		const doc = surveyFixture();
-		doc.appSettings = {
-			showSavedForms: false,
-			showIncompleteForms: false,
-			...(runsOnlyOn !== undefined && { runsOnlyOn }),
-		};
+		const doc = editDoc(surveyFixture(), (doc) => {
+			doc.appSettings = {
+				showSavedForms: false,
+				showIncompleteForms: false,
+				...(runsOnlyOn !== undefined && { runsOnlyOn }),
+			};
+		});
 		const lines = summarizeBlueprint(expectAdmittedDoc(doc)).split("\n");
 		expect(lines.filter((entry) => entry.startsWith("Runs on:"))).toEqual([
 			line,

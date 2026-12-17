@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { targetedDocument, targetedUuid } from "../build";
 
 const id = "targeted-web-form-activity";
@@ -10,7 +10,7 @@ export function webFormActivity() {
 	const title = uuid("title");
 	const window = uuid("window");
 	const value = uuid("record");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Clinic activity",
 		modules: [
@@ -60,12 +60,14 @@ export function webFormActivity() {
 			},
 		],
 	});
-	doc.forms[form] = {
-		...doc.forms[form],
-		activityKeyText: { carrier: { field: key, role: "field-label" } },
-		activityTitleText: { carrier: { field: title, role: "field-label" } },
-		activityWindowText: { carrier: { field: window, role: "field-label" } },
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.forms[form] = {
+			...doc.forms[form],
+			activityKeyText: { carrier: { field: key, role: "field-label" } },
+			activityTitleText: { carrier: { field: title, role: "field-label" } },
+			activityWindowText: { carrier: { field: window, role: "field-label" } },
+		};
+	});
 	return targetedDocument({
 		id,
 		doc,

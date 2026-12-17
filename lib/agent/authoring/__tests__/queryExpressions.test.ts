@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { v7 as uuidv7 } from "uuid";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	asUuid,
 	type BlueprintDoc,
@@ -964,22 +964,24 @@ it("keeps typed and Boolean membership choices through a rename and a record edi
 		})),
 	});
 	const renamed = visitFixture("first", "yes");
-	const { doc, formUuid } = renamed;
+	const { formUuid } = renamed;
 	const operationUuid = testUuid("create-visit");
-	doc.forms[formUuid] = {
-		...doc.forms[formUuid],
-		caseOperations: [
-			{
-				uuid: operationUuid,
-				id: "create_visit",
-				action: "create",
-				target: { kind: "new" },
-				caseType: "visit",
-				name: term(literal("Visit")),
-				condition,
-			},
-		],
-	};
+	const doc = editDoc(renamed.doc, (doc) => {
+		doc.forms[formUuid] = {
+			...renamed.doc.forms[formUuid],
+			caseOperations: [
+				{
+					uuid: operationUuid,
+					id: "create_visit",
+					action: "create",
+					target: { kind: "new" },
+					caseType: "visit",
+					name: term(literal("Visit")),
+					condition,
+				},
+			],
+		};
+	});
 	expect(queryPrinter(renamed.scope).predicate(condition)).toBe(
 		"selected-any(#form/codes, 'first', '2', 'yes')",
 	);

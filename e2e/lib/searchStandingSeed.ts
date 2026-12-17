@@ -26,7 +26,7 @@
  */
 
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	calculatedColumn,
@@ -271,24 +271,21 @@ export function buildSearchStandingBlueprint(appId: string): BlueprintDoc {
 			},
 		],
 	});
-	for (const child of [
-		seed.searching.moduleUuid,
-		seed.finding.moduleUuid,
-		seed.browsing.moduleUuid,
-		seed.resultDetail.moduleUuid,
-		seed.resultList.moduleUuid,
-	])
-		doc.modules[child] = {
-			...doc.modules[child],
-			parentModuleUuid: seed.clinic.moduleUuid,
+	return editDoc(doc, (doc) => {
+		for (const child of [
+			seed.searching.moduleUuid,
+			seed.finding.moduleUuid,
+			seed.browsing.moduleUuid,
+			seed.resultDetail.moduleUuid,
+			seed.resultList.moduleUuid,
+		])
+			doc.modules[child].parentModuleUuid = seed.clinic.moduleUuid;
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: {} },
 		};
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: { spa: {} },
-	};
-
-	return doc;
+	});
 }

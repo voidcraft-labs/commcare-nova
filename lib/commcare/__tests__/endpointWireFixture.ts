@@ -1,5 +1,10 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -28,7 +33,7 @@ export function endpointWireFixture(
 		scenario === "registration" || scenario === "registration-supplied";
 	const child = scenario === "child",
 		type = child ? "baby" : "patient";
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Entry points",
 		// Several cases and Search first run in Web Apps alone.
 		...(scenario === "multiple" || scenario === "inline"
@@ -111,43 +116,45 @@ export function endpointWireFixture(
 				: []),
 		],
 	});
-	const module = doc.modules[ENDPOINT_MODULE],
-		form = doc.forms[ENDPOINT_FORM];
-	const entryPoint = { uuid: testUuid("endpoint-identity"), id: "visit" };
-	if (scenario === "module") module.entryPoint = entryPoint;
-	else if (scenario === "case-list") module.caseListEntryPoint = entryPoint;
-	else
-		form.entryPoint = {
-			...entryPoint,
-			...(registration ? { ignoreDisplayConditions: true as const } : {}),
-		};
-	if (scenario === "first-menu") module.formsInMenuAbove = true;
-	if (scenario === "registration-supplied") {
-		const own = form.caseOperations?.find(
-			(operation) => operation.action === "own",
-		);
-		if (!own) throw new Error("Missing registration case creation");
-		form.entryCaseCreations = [own.uuid];
-	}
-	if (child) {
-		module.parentModuleUuid = testUuid("endpoint-parent");
-		module.parentCaseModuleUuid = testUuid("endpoint-parent");
-	}
-	if (!module.caseListConfig) throw new Error("Missing case list");
-	if (scenario === "multiple")
-		module.caseListConfig.selection = { kind: "multiple", maximum: 5 };
-	if (scenario === "inline") {
-		module.caseSearchConfig = { formsReadSearch: true };
-		module.caseListConfig.searchInputs = [
-			simpleSearchInputDef(
-				testUuid("endpoint-search"),
-				"case_name",
-				"Name",
-				"text",
-				"case_name",
-			),
-		];
-	}
+	const doc = editDoc(built, (doc) => {
+		const module = doc.modules[ENDPOINT_MODULE],
+			form = doc.forms[ENDPOINT_FORM];
+		const entryPoint = { uuid: testUuid("endpoint-identity"), id: "visit" };
+		if (scenario === "module") module.entryPoint = entryPoint;
+		else if (scenario === "case-list") module.caseListEntryPoint = entryPoint;
+		else
+			form.entryPoint = {
+				...entryPoint,
+				...(registration ? { ignoreDisplayConditions: true as const } : {}),
+			};
+		if (scenario === "first-menu") module.formsInMenuAbove = true;
+		if (scenario === "registration-supplied") {
+			const own = form.caseOperations?.find(
+				(operation) => operation.action === "own",
+			);
+			if (!own) throw new Error("Missing registration case creation");
+			form.entryCaseCreations = [own.uuid];
+		}
+		if (child) {
+			module.parentModuleUuid = testUuid("endpoint-parent");
+			module.parentCaseModuleUuid = testUuid("endpoint-parent");
+		}
+		if (!module.caseListConfig) throw new Error("Missing case list");
+		if (scenario === "multiple")
+			module.caseListConfig.selection = { kind: "multiple", maximum: 5 };
+		if (scenario === "inline") {
+			module.caseSearchConfig = { formsReadSearch: true };
+			module.caseListConfig.searchInputs = [
+				simpleSearchInputDef(
+					testUuid("endpoint-search"),
+					"case_name",
+					"Name",
+					"text",
+					"case_name",
+				),
+			];
+		}
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 	if (findings.length)

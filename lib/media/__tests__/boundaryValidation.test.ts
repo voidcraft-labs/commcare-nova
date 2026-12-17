@@ -22,7 +22,12 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { makeAssetRecord } from "@/lib/commcare/validator/rules/media/__tests__/fixtures";
 import { loadAssetsByIds } from "@/lib/db/mediaAssets";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -286,8 +291,9 @@ describe("collectExportBoundaryViolations media arm", () => {
 		// A built-in menu icon has no library
 		// row — the boundary synthesizes a ready/image row from the catalog, so
 		// the media rules pass and `loadAssetsByIds` is never called (no real ids).
-		const doc = validDoc();
-		doc.modules[doc.moduleOrder[0]].icon = builtinIconRef("household");
+		const doc = editDoc(validDoc(), (doc) => {
+			doc.modules[doc.moduleOrder[0]].icon = builtinIconRef("household");
+		});
 		const errors = await collectBoundaryViolations(doc, PROJECT);
 		expect(errors).toHaveLength(0);
 		expect(loadAssetsByIds).not.toHaveBeenCalled();
@@ -298,8 +304,9 @@ describe("collectExportBoundaryViolations media arm", () => {
 		vi.mocked(loadAssetsByIds).mockResolvedValue([
 			makeAssetRecord("real-asset"),
 		]);
-		const doc = validDoc(realAssetId);
-		doc.modules[doc.moduleOrder[0]].icon = builtinIconRef("household");
+		const doc = editDoc(validDoc(realAssetId), (doc) => {
+			doc.modules[doc.moduleOrder[0]].icon = builtinIconRef("household");
+		});
 
 		const errors = await collectBoundaryViolations(doc, PROJECT);
 		expect(errors).toHaveLength(0);

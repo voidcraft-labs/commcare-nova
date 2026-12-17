@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { mutationSchema } from "@/lib/doc/types";
@@ -183,7 +183,7 @@ function linkedDoc(args?: {
 	};
 	if (args?.targetTile && target.caseListConfig)
 		target.caseListConfig.columns[0].tile = tileCell(0, 0, 1, 1);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Planner",
 		// The transitions turn on several-case selection, which runs in Web
 		// Apps alone.
@@ -213,8 +213,10 @@ function linkedDoc(args?: {
 				}),
 		})),
 	});
-	for (const form of Object.values(forms))
-		doc.forms[form.uuid] = { ...doc.forms[form.uuid], ...form };
+	const doc = editDoc(built, (doc) => {
+		for (const form of Object.values(forms))
+			doc.forms[form.uuid] = { ...doc.forms[form.uuid], ...form };
+	});
 	assertAdmittedDoc(doc);
 	return doc;
 }
@@ -254,7 +256,7 @@ function structuralDoc(args?: {
 		name: "Visit",
 		type: args?.childLoadsCase === false ? "survey" : "followup",
 	};
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Structural planner",
 		appSettings: WEB_APPS_ONLY,
 		caseTypes: [{ name: "household", properties: [] }],
@@ -274,7 +276,9 @@ function structuralDoc(args?: {
 			},
 		],
 	});
-	doc.modules[TARGET_MODULE_UUID].parentModuleUuid = MODULE_UUID;
+	const doc = editDoc(built, (doc) => {
+		doc.modules[TARGET_MODULE_UUID].parentModuleUuid = MODULE_UUID;
+	});
 	assertAdmittedDoc(doc);
 	return doc;
 }

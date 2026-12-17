@@ -20,7 +20,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { caseOperationFixture } from "@/lib/commcare/__tests__/caseOperationFixture";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import { patients } from "@/lib/commcare/reader/caseList/__tests__/fixtures";
@@ -600,11 +600,12 @@ describe("the service this destination will use", () => {
 			APP,
 			[connection(search, 17)],
 		);
-		const doc = buildDoc();
-		doc.appSettings.projectSearches = {
-			[search]: { name: "Outreach" },
-			[dormant]: { name: "Visits" },
-		};
+		const doc = editDoc(buildDoc(), (doc) => {
+			doc.appSettings.projectSearches = {
+				[search]: { name: "Outreach" },
+				[dormant]: { name: "Visits" },
+			};
+		});
 		expect(next.projectSearches).toEqual([connection(search, 27)]);
 		expect(
 			targetIdentityChanges(before, next, doc, doc).searchConnections,

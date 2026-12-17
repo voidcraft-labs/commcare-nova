@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 	type ModuleSpec,
@@ -246,17 +247,18 @@ describe("unwritten property derivation", () => {
 		expect(unwrittenProperties(doc)).toEqual([]);
 	});
 	it("excludes a historical unknown reference from the informational catalog", () => {
-		const doc = orderDoc();
-		const field = doc.fields[FIELD];
-		if (field.kind !== "text") throw new Error("Expected text fixture");
-		field.relevant = eq(
-			{
-				kind: "form-case",
-				caseType: "medication_order",
-				property: "ghost_prop",
-			},
-			literal("delivered"),
-		);
+		const doc = editDoc(orderDoc(), (doc) => {
+			const field = doc.fields[FIELD];
+			if (field.kind !== "text") throw new Error("Expected text fixture");
+			field.relevant = eq(
+				{
+					kind: "form-case",
+					caseType: "medication_order",
+					property: "ghost_prop",
+				},
+				literal("delivered"),
+			);
+		});
 		// This intentionally invalid import is refused by the gate; the optional
 		// informational projection must not invent a catalog entry for it.
 		expect(mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE).ok).toBe(

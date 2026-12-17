@@ -8,7 +8,7 @@
  */
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { simpleSearchInputDef } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression";
 import { matchesSavedSearchRanges } from "../savedSearchRanges";
@@ -29,7 +29,7 @@ it.each([
 			"dob",
 			{ default: term(literal("2024-01-01")) },
 		);
-		const doc = buildDoc({
+		const built = buildDoc({
 			appId: "saved-range",
 			caseTypes: [
 				{
@@ -54,26 +54,28 @@ it.each([
 				},
 			],
 		});
-		const owner = doc.moduleOrder[0];
+		const owner = built.moduleOrder[0];
 		const searched = listing ? testUuid("saved-range-listing") : owner;
 		const config = {
 			...caseListConfig([{ field: "case_name", header: "Name" }]),
 			searchInputs: [range],
 		};
-		doc.modules[searched] = listing
-			? {
-					...doc.modules[owner],
-					uuid: searched,
-					name: "Patients again",
-					caseType: undefined,
-					formsFromMenu: { menuUuid: owner },
-					caseListConfig: config,
-				}
-			: { ...doc.modules[owner], caseListConfig: config };
-		if (listing) {
-			doc.moduleOrder.push(searched);
-			doc.formOrder[searched] = [];
-		}
+		const doc = editDoc(built, (doc) => {
+			doc.modules[searched] = listing
+				? {
+						...doc.modules[owner],
+						uuid: searched,
+						name: "Patients again",
+						caseType: undefined,
+						formsFromMenu: { menuUuid: owner },
+						caseListConfig: config,
+					}
+				: { ...doc.modules[owner], caseListConfig: config };
+			if (listing) {
+				doc.moduleOrder.push(searched);
+				doc.formOrder[searched] = [];
+			}
+		});
 		const context = {
 			blueprint: doc,
 			device: webAppsDevice(),

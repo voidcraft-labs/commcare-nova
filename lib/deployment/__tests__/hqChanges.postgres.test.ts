@@ -53,7 +53,12 @@ import {
 	retainedReadingRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { withProjectContext } from "@/lib/case-store";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
@@ -3564,8 +3569,12 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	}
 
 	it("uses the adopted Android app names in the Builder target and the worker App Test", async () => {
-		const doc = clinic({});
-		doc.appSettings.requiredAndroidApps = ["commcare-toolkit", "simprints-id"];
+		const doc = editDoc(clinic({}), (doc) => {
+			doc.appSettings.requiredAndroidApps = [
+				"commcare-toolkit",
+				"simprints-id",
+			];
+		});
 		const served = emission(doc, 2);
 		const source = changedAnswer(served.source, (body) => {
 			const translations = body.translations as
@@ -3629,11 +3638,12 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		async (presentInOldSource) => {
 			const doc = clinic({});
 			const appId = await broughtIn(doc);
-			const withApps = clinic({});
-			withApps.appSettings.requiredAndroidApps = [
-				"commcare-toolkit",
-				"simprints-id",
-			];
+			const withApps = editDoc(clinic({}), (doc) => {
+				doc.appSettings.requiredAndroidApps = [
+					"commcare-toolkit",
+					"simprints-id",
+				];
+			});
 			const old = emission(presentInOldSource ? withApps : doc, 2);
 			const source = normalizeHqAppSource(
 				JSON.parse(retainedBodyText(old.source)),
@@ -3694,8 +3704,9 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	}
 
 	it("keeps the Android apps CommCare HQ dropped with the project space's App Dependencies", async () => {
-		const doc = clinic({});
-		doc.appSettings.requiredAndroidApps = ["simprints-id"];
+		const doc = editDoc(clinic({}), (doc) => {
+			doc.appSettings.requiredAndroidApps = ["simprints-id"];
+		});
 		const appId = await broughtIn(doc);
 		// Every settings save in a project space without the privilege deletes
 		// the key outright (`views/settings.py::edit_commcare_profile`).
@@ -3736,8 +3747,9 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	});
 
 	it("takes the Android apps a person emptied in CommCare HQ's settings as a change", async () => {
-		const doc = clinic({});
-		doc.appSettings.requiredAndroidApps = ["simprints-id"];
+		const doc = editDoc(clinic({}), (doc) => {
+			doc.appSettings.requiredAndroidApps = ["simprints-id"];
+		});
 		const appId = await broughtIn(doc);
 		// The settings page saves a cleared picker as an empty list.
 		const { listed } = await reviewAndBringIn(
@@ -4242,22 +4254,24 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	])(
 		"recovers the saved Search setting from an unchanged HQ app ($name)",
 		async ({ prompt, autoLaunch }) => {
-			const doc = clinic({});
-			doc.appSettings.runsOnlyOn = "android";
+			const doc = editDoc(clinic({}), (doc) => {
+				doc.appSettings.runsOnlyOn = "android";
+				const menu = doc.modules[doc.moduleOrder[0]];
+				if (prompt) menu.caseSearchConfig = { workflow: "listFirst" };
+				if (!menu.caseListConfig) throw new Error("Patients has a case list.");
+				menu.caseListConfig.searchInputs = prompt
+					? [
+							simpleSearchInputDef(
+								testUuid("patient-search"),
+								"case_name",
+								"Patient name",
+								"text",
+								"case_name",
+							),
+						]
+					: [];
+			});
 			const menu = doc.modules[doc.moduleOrder[0]];
-			if (prompt) menu.caseSearchConfig = { workflow: "listFirst" };
-			if (!menu.caseListConfig) throw new Error("Patients has a case list.");
-			menu.caseListConfig.searchInputs = prompt
-				? [
-						simpleSearchInputDef(
-							testUuid("patient-search"),
-							"case_name",
-							"Patient name",
-							"text",
-							"case_name",
-						),
-					]
-				: [];
 			const appId = await broughtIn(doc, undefined, prompt);
 			const native = emission(
 				produce(doc, (draft) => {
@@ -4407,7 +4421,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	);
 
 	it("recovers an older deployment's starting-value order before publishing to the same HQ app", async () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Earlier starting values",
 			caseTypes: [
 				{
@@ -4452,22 +4466,24 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				},
 			],
 		});
-		const visit = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
-		visit.heldBasicOpening = true;
-		visit.openingAssignments = [
-			{
-				uuid: testUuid("start value"),
-				field: testUuid("start note"),
-				source: { kind: "own" },
-				property: "starting_note",
-			},
-			{
-				uuid: testUuid("first value"),
-				field: testUuid("first note"),
-				source: { kind: "own" },
-				property: "first_note",
-			},
-		];
+		const doc = editDoc(built, (doc) => {
+			const visit = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+			visit.heldBasicOpening = true;
+			visit.openingAssignments = [
+				{
+					uuid: testUuid("start value"),
+					field: testUuid("start note"),
+					source: { kind: "own" },
+					property: "starting_note",
+				},
+				{
+					uuid: testUuid("first value"),
+					field: testUuid("first note"),
+					source: { kind: "own" },
+					property: "first_note",
+				},
+			];
+		});
 		const served = emission(doc, 2);
 		const appId = await broughtIn(doc, served);
 		function twoStartingValues(body: Record<string, unknown>) {
@@ -6744,12 +6760,15 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	it.each(["same form", "different form"] as const)(
 		"keeps the title approval with its rematched form when HQ reorders identical menu labels (%s)",
 		async (which) => {
-			const doc = clinic({});
+			const doc = editDoc(clinic({}), (doc) => {
+				for (const id of doc.formOrder[doc.moduleOrder[0]])
+					doc.forms[id].name = "Visit";
+			});
 			const forms = doc.formOrder[doc.moduleOrder[0]];
-			for (const id of forms) doc.forms[id].name = "Visit";
 			const same = forms[0];
-			const reordered = structuredClone(doc);
-			reordered.formOrder[reordered.moduleOrder[0]].reverse();
+			const reordered = editDoc(doc, (doc) => {
+				doc.formOrder[doc.moduleOrder[0]].reverse();
+			});
 			function saved(current: BlueprintDoc, version: number, recipient: Uuid) {
 				const base = emission(current, version);
 				const index =
@@ -7556,7 +7575,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	] as const)(
 		"reuses the original signed Preview case after %s",
 		async (scenario) => {
-			const source = keyedCreateApp();
+			let source = keyedCreateApp();
 			const novaAuthored = scenario === "a Nova-authored key returning from HQ";
 			const established =
 				scenario === "an established HQ key gaining a third writer";
@@ -7580,13 +7599,15 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				caseType: establishedWriter.caseType,
 			});
 			if (established)
-				source.forms[ownerForm.uuid] = {
-					...ownerForm,
-					caseOperations: [
-						...(ownerForm.caseOperations ?? []),
-						establishedWriter,
-					],
-				};
+				source = editDoc(source, (doc) => {
+					doc.forms[ownerForm.uuid] = {
+						...ownerForm,
+						caseOperations: [
+							...(ownerForm.caseOperations ?? []),
+							establishedWriter,
+						],
+					};
+				});
 			const appId = novaAuthored
 				? await h.seedAppWithBlueprint(source, {
 						id: source.appId,
@@ -7887,8 +7908,8 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	);
 
 	it("keeps the old Preview case ID out of a different key space joined in HQ", async () => {
-		const source = keyedCreateApp();
-		const sourceForm = Object.values(source.forms)[0];
+		const keyed = keyedCreateApp();
+		const sourceForm = Object.values(keyed.forms)[0];
 		const operations = sourceForm.caseOperations ?? [];
 		const first = operations.find(({ action }) => action === "create");
 		if (first?.action !== "create") throw new Error("Expected a keyed create.");
@@ -7897,10 +7918,12 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			uuid: testUuid("joined-sample"),
 			id: "other_sample",
 		};
-		source.forms[sourceForm.uuid] = {
-			...sourceForm,
-			caseOperations: [...operations, other],
-		};
+		const source = editDoc(keyed, (doc) => {
+			doc.forms[sourceForm.uuid] = {
+				...sourceForm,
+				caseOperations: [...operations, other],
+			};
+		});
 		const otherPrefix = authoredCaseIdPrefix({
 			appId: source.appId,
 			formUuid: sourceForm.uuid,
@@ -7948,8 +7971,8 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	});
 
 	it("preserves joined and restored case keys when publishing back to a different HQ target", async () => {
-		const source = keyedCreateApp();
-		const firstForm = Object.values(source.forms)[0];
+		const keyed = keyedCreateApp();
+		const firstForm = Object.values(keyed.forms)[0];
 		const initial = firstForm.caseOperations?.find(
 			({ action }) => action === "create",
 		);
@@ -7960,7 +7983,9 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			uuid: testUuid("a second target case writer"),
 			id: "second_sample",
 		};
-		source.forms[firstForm.uuid].caseOperations?.push(second);
+		const source = editDoc(keyed, (doc) => {
+			doc.forms[firstForm.uuid].caseOperations?.push(second);
+		});
 		const secondPrefix = authoredCaseIdPrefix({
 			appId: source.appId,
 			formUuid: firstForm.uuid,
@@ -8953,8 +8978,9 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		 * then the source CommCare HQ really held.
 		 */
 		async function adoptedEarlier(doc: BlueprintDoc) {
-			const folded = structuredClone(doc);
-			firstForm(folded).form.name = FOLDED;
+			const folded = editDoc(doc, (doc) => {
+				firstForm(doc).form.name = FOLDED;
+			});
 			const appId = await broughtIn(folded, emission(folded, 2));
 			const normalized = normalizeHqAppSource(
 				retainedBodyJson(withOverride(doc, 2, FOLDED).source),
@@ -9129,14 +9155,14 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		/** The two-clinic app with each transferred case given to the worker who fills in the
 		 *  form, every other id its own. */
 		function byWorker(): BlueprintDoc {
-			const doc = locationOwnerFixture("direct");
-			for (const form of Object.values(doc.forms))
-				form.caseOperations = form.caseOperations?.map((operation) =>
-					operation.owner === undefined
-						? operation
-						: { ...operation, owner: { kind: "acting-user" } },
-				);
-			return doc;
+			return editDoc(locationOwnerFixture("direct"), (doc) => {
+				for (const form of Object.values(doc.forms))
+					form.caseOperations = form.caseOperations?.map((operation) =>
+						operation.owner === undefined
+							? operation
+							: { ...operation, owner: { kind: "acting-user" } },
+					);
+			});
 		}
 
 		/** The app whose transfer gives each case to its worker: it reads no place, so its reading

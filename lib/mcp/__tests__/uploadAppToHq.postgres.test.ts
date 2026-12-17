@@ -33,7 +33,7 @@ import {
 	retainedPublishRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { nestedMenuWireFixture } from "@/lib/commcare/__tests__/nestedMenuWireFixture";
 import { decrypt } from "@/lib/commcare/encryption";
 import { commitGuardedBatchProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
@@ -351,17 +351,20 @@ it.each(["parent-multiple", "same-smaller"] as const)(
 it.each(["beforeFold", "beforePlacement"] as const)(
 	"keeps the first installation publish atomic when grant changes at %s",
 	async (boundary) => {
-		const doc =
-			boundary === "beforePlacement" ? heldPlacementApp().doc : document();
 		const uuid = testUuid("grant-review-test");
-		doc.appSettings.installationProfiles = {
-			[uuid]: {
-				uuid,
-				name: "Training",
-				languages: ["eng"],
-				requiresPracticeWorker: false,
+		const doc = editDoc(
+			boundary === "beforePlacement" ? heldPlacementApp().doc : document(),
+			(doc) => {
+				doc.appSettings.installationProfiles = {
+					[uuid]: {
+						uuid,
+						name: "Training",
+						languages: ["eng"],
+						requiresPracticeWorker: false,
+					},
+				};
 			},
-		};
+		);
 		await seed(doc);
 		let reached = false;
 		authorityChange[boundary] = async () => {
@@ -409,17 +412,18 @@ it.each(["beforeFold", "beforePlacement"] as const)(
 it.each(["last-profile-removed", "new-pending-review", "ordinary"] as const)(
 	"checks the placement destination under lock for %s",
 	async (mode) => {
-		const doc = heldPlacementApp().doc;
 		const uuid = testUuid("former-practice");
-		if (mode === "last-profile-removed")
-			doc.appSettings.installationProfiles = {
-				[uuid]: {
-					uuid,
-					name: "Retired team",
-					languages: ["eng"],
-					requiresPracticeWorker: false,
-				},
-			};
+		const doc = editDoc(heldPlacementApp().doc, (doc) => {
+			if (mode === "last-profile-removed")
+				doc.appSettings.installationProfiles = {
+					[uuid]: {
+						uuid,
+						name: "Retired team",
+						languages: ["eng"],
+						requiresPracticeWorker: false,
+					},
+				};
+		});
 		await seed(doc);
 		if (mode === "last-profile-removed") {
 			await pendingInstallationTarget(h, SCOPE, TARGET);
@@ -479,16 +483,17 @@ it.each(["last-profile-removed", "new-pending-review", "ordinary"] as const)(
 	},
 );
 it("rechecks the installation credential at shell admission after the project space was checked", async () => {
-	const doc = document();
 	const uuid = testUuid("patrol");
-	doc.appSettings.installationProfiles = {
-		[uuid]: {
-			uuid,
-			name: "Patrol",
-			languages: ["eng"],
-			requiresPracticeWorker: false,
-		},
-	};
+	const doc = editDoc(document(), (doc) => {
+		doc.appSettings.installationProfiles = {
+			[uuid]: {
+				uuid,
+				name: "Patrol",
+				languages: ["eng"],
+				requiresPracticeWorker: false,
+			},
+		};
+	});
 	await seed(doc);
 	authorityChange.beforeShell = async () => {
 		await sql`DELETE FROM public.auth_apikey WHERE "referenceId"=${ACTOR}`.execute(
@@ -515,16 +520,17 @@ it("rechecks the installation credential at shell admission after the project sp
 	});
 });
 it("discloses installation plan needs for a large app within one real SDK response", async () => {
-	const doc = document();
 	const names = Array.from({ length: 13_108 }, (_, i) => ({
 		uuid: testUuid(`install-plan-${i}`),
 		name: `Field team ${i}`,
 		languages: ["eng"],
 		requiresPracticeWorker: i % 2 === 0,
 	}));
-	doc.appSettings.installationProfiles = Object.fromEntries(
-		names.map((p) => [p.uuid, p]),
-	);
+	const doc = editDoc(document(), (doc) => {
+		doc.appSettings.installationProfiles = Object.fromEntries(
+			names.map((p) => [p.uuid, p]),
+		);
+	});
 	await seed(doc);
 	await withManagedPeer(async () =>
 		asUser(
@@ -554,7 +560,6 @@ it("discloses installation plan needs for a large app within one real SDK respon
 	);
 }, 60000);
 it("discloses the complete installation review across bounded SDK responses before offering a worker confirmation", async () => {
-	const doc = document();
 	const labels = [
 		`Long "${"Doorway \u{1f4cd}".repeat(12000)}" patrol`,
 		...Array.from(
@@ -568,9 +573,11 @@ it("discloses the complete installation review across bounded SDK responses befo
 		languages: ["eng"],
 		requiresPracticeWorker: true,
 	}));
-	doc.appSettings.installationProfiles = Object.fromEntries(
-		named.map((p) => [p.uuid, p]),
-	);
+	const doc = editDoc(document(), (doc) => {
+		doc.appSettings.installationProfiles = Object.fromEntries(
+			named.map((p) => [p.uuid, p]),
+		);
+	});
 	await seed(doc);
 	const keys = named.map((p) => p.uuid.replaceAll("-", ""));
 	const physical = Object.fromEntries(
@@ -1847,10 +1854,11 @@ it.each([
 		const hash = createHash("sha256").update(png).digest("hex");
 		const key = `projects/${PROJECT}/${hash}.png`;
 		const wire = `commcare/${hash}.png`;
-		const doc = document();
-		const field = Object.values(doc.fields)[0];
-		if (field.kind !== "text") throw new Error("Expected text field");
-		field.label_media = { image };
+		const doc = editDoc(document(), (doc) => {
+			const field = Object.values(doc.fields)[0];
+			if (field.kind !== "text") throw new Error("Expected text field");
+			field.label_media = { image };
+		});
 		await seed(doc);
 		await h
 			.db()
@@ -1963,8 +1971,9 @@ it("offers a logo only the logo uses for upload in CommCare HQ, and sends it in 
 	const image = testMediaAssetId("publish-logo");
 	const png = readFileSync("public/nova-icons/household.png");
 	const hash = createHash("sha256").update(png).digest("hex");
-	const doc = document();
-	doc.logo = image;
+	const doc = editDoc(document(), (doc) => {
+		doc.logo = image;
+	});
 	await seed(doc);
 	await h
 		.db()
@@ -2545,8 +2554,9 @@ it.each([
 );
 
 it("refuses a missing media reference before creating a deployment or recording an upload", async () => {
-	const doc = document();
-	doc.logo = testMediaAssetId("deleted-image");
+	const doc = editDoc(document(), (doc) => {
+		doc.logo = testMediaAssetId("deleted-image");
+	});
 	await seed(doc);
 	await withManagedPeer(async (peer) => {
 		await asUser(async (client) => {

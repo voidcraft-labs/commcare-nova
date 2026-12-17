@@ -23,7 +23,7 @@ import {
 	retainedReadingRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	OP as ADVANCED_OP,
 	U as ADVANCED_U,
@@ -145,7 +145,7 @@ function workerUpdate(): CaseOperation {
 
 /** A menu, its case list and one form, each with a deep link. */
 function entryPoints(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				name: "Patients",
@@ -167,23 +167,24 @@ function entryPoints(): BlueprintDoc {
 			},
 		],
 	});
-	const [moduleUuid] = doc.moduleOrder;
-	const formUuid = doc.formOrder[moduleUuid]?.[0];
+	const [moduleUuid] = built.moduleOrder;
+	const formUuid = built.formOrder[moduleUuid]?.[0];
 	if (moduleUuid === undefined || formUuid === undefined)
 		throw new Error("The fixture holds one menu and one form.");
-	doc.modules[moduleUuid] = {
-		...doc.modules[moduleUuid],
-		entryPoint: { uuid: testUuid("parity-ep-menu"), id: "patients" },
-		caseListEntryPoint: {
-			uuid: testUuid("parity-ep-list"),
-			id: "patient-list",
-		},
-	};
-	doc.forms[formUuid] = {
-		...doc.forms[formUuid],
-		entryPoint: { uuid: testUuid("parity-ep-form"), id: "visit" },
-	};
-	return doc;
+	return editDoc(built, (doc) => {
+		doc.modules[moduleUuid] = {
+			...doc.modules[moduleUuid],
+			entryPoint: { uuid: testUuid("parity-ep-menu"), id: "patients" },
+			caseListEntryPoint: {
+				uuid: testUuid("parity-ep-list"),
+				id: "patient-list",
+			},
+		};
+		doc.forms[formUuid] = {
+			...doc.forms[formUuid],
+			entryPoint: { uuid: testUuid("parity-ep-form"), id: "visit" },
+		};
+	});
 }
 
 /** A survey whose two Hidden Values a person set, in HQ, to read the worker and a place. */
@@ -241,18 +242,17 @@ const REGIONAL_SEARCH_ENDPOINT_ID = 17;
 
 const NOVA_APPS: Readonly<Record<string, NovaApp>> = {
 	"a named installation with two groups of Search inputs": {
-		doc: () => {
-			const doc = searchEmissionFixture("remote-grouped-prompts");
-			doc.appSettings.installationProfiles = {
-				[TEAM_PROFILE]: {
-					uuid: TEAM_PROFILE,
-					name: "Field team",
-					languages: ["eng"],
-					requiresPracticeWorker: false,
-				},
-			};
-			return doc;
-		},
+		doc: () =>
+			editDoc(searchEmissionFixture("remote-grouped-prompts"), (doc) => {
+				doc.appSettings.installationProfiles = {
+					[TEAM_PROFILE]: {
+						uuid: TEAM_PROFILE,
+						name: "Field team",
+						languages: ["eng"],
+						requiresPracticeWorker: false,
+					},
+				};
+			}),
 		edits: {
 			expand: {
 				identity: targetWireIdentity(
@@ -269,19 +269,28 @@ const NOVA_APPS: Readonly<Record<string, NovaApp>> = {
 			const doc = patients([plainColumn(uuid(1), "case_name", "Name")], {
 				search: {},
 			});
-			doc.modules[doc.moduleOrder[0]].caseSearchConfig = {
-				projectSearch: {
-					searchUuid: REGIONAL_SEARCH,
-					defaults: [
-						{ uuid: uuid(2), name: "district", value: term(literal("north")) },
-						{ uuid: uuid(3), name: "district", value: term(literal("south")) },
-					],
-				},
-			};
-			doc.appSettings.projectSearches = {
-				[REGIONAL_SEARCH]: { name: "Regional results" },
-			};
-			return doc;
+			return editDoc(doc, (doc) => {
+				doc.modules[doc.moduleOrder[0]].caseSearchConfig = {
+					projectSearch: {
+						searchUuid: REGIONAL_SEARCH,
+						defaults: [
+							{
+								uuid: uuid(2),
+								name: "district",
+								value: term(literal("north")),
+							},
+							{
+								uuid: uuid(3),
+								name: "district",
+								value: term(literal("south")),
+							},
+						],
+					},
+				};
+				doc.appSettings.projectSearches = {
+					[REGIONAL_SEARCH]: { name: "Regional results" },
+				};
+			});
 		},
 		edits: {
 			expand: {

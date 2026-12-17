@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	buildCaseTypeMap,
 	validateCaseOperationTargetDescriptor,
@@ -268,7 +268,7 @@ describe("case-operation runtime target descriptors", () => {
 
 describe("case-operation schema materialization", () => {
 	it("feeds operation-writer types into the case-store schema map", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{
 					name: "patient",
@@ -283,18 +283,20 @@ describe("case-operation schema materialization", () => {
 				},
 			],
 		});
-		const moduleUuid = doc.moduleOrder[0];
-		const formUuid = doc.formOrder[moduleUuid][0];
-		doc.forms[formUuid].caseOperations = [
-			{
-				uuid: testUuid("11111111-1111-4111-8111-111111111111"),
-				id: "score_patient",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				writes: [{ property: "score", value: term(literal(7)) }],
-			},
-		];
+		const moduleUuid = built.moduleOrder[0];
+		const formUuid = built.formOrder[moduleUuid][0];
+		const doc = editDoc(built, (doc) => {
+			doc.forms[formUuid].caseOperations = [
+				{
+					uuid: testUuid("11111111-1111-4111-8111-111111111111"),
+					id: "score_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [{ property: "score", value: term(literal(7)) }],
+				},
+			];
+		});
 
 		expect(
 			buildCaseTypeMap(doc)

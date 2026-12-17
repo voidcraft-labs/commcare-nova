@@ -4,6 +4,7 @@ import {
 	buildDoc,
 	caseListConfig,
 	declareWorkerProperties,
+	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
 import {
@@ -240,15 +241,16 @@ export function parentSelectDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[doc.moduleOrder[0]].parentCaseModuleUuid = doc.moduleOrder[1];
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.modules[doc.moduleOrder[0]].parentCaseModuleUuid = doc.moduleOrder[1];
+	});
 }
 
 /** Each selection loads a differently named search. The two prompts share a name
  * on purpose, so using the last query for both changes the form's answer. */
 export function namedParentSearchDoc() {
-	const doc = parentSelectDoc();
-	const [child, parent] = doc.moduleOrder;
+	const built = parentSelectDoc();
+	const [child, parent] = built.moduleOrder;
 	const parentInput = simpleSearchInputDef(
 		testUuid("00000000-0000-4000-8000-0000000a0011"),
 		"first_name",
@@ -256,21 +258,22 @@ export function namedParentSearchDoc() {
 		"text",
 		"case_name",
 	);
-	doc.modules[child].searchResultsName = "MemberLookup";
-	doc.modules[parent].searchResultsName = "FamilyLookup";
-	doc.modules[parent].caseSearchConfig = { formsReadSearch: true };
-	const parentList = doc.modules[parent].caseListConfig;
-	if (!parentList) throw new Error("The family search needs a case list.");
-	parentList.searchInputs = [parentInput];
-	const field = doc.fields[doc.fieldOrder[doc.formOrder[child][0]][0]];
-	if (field.kind !== "text")
-		throw new Error("The child form needs a text question");
-	field.default_value = concat(
-		term({ ...input(parentInput.uuid), supplier: parent }),
-		term(literal("/")),
-		term(input(NAME_INPUT)),
-	);
-	return doc;
+	return editDoc(built, (doc) => {
+		doc.modules[child].searchResultsName = "MemberLookup";
+		doc.modules[parent].searchResultsName = "FamilyLookup";
+		doc.modules[parent].caseSearchConfig = { formsReadSearch: true };
+		const parentList = doc.modules[parent].caseListConfig;
+		if (!parentList) throw new Error("The family search needs a case list.");
+		parentList.searchInputs = [parentInput];
+		const field = doc.fields[doc.fieldOrder[doc.formOrder[child][0]][0]];
+		if (field.kind !== "text")
+			throw new Error("The child form needs a text question");
+		field.default_value = concat(
+			term({ ...input(parentInput.uuid), supplier: parent }),
+			term(literal("/")),
+			term(input(NAME_INPUT)),
+		);
+	});
 }
 
 /** The search returns referrals to its form and offers only patients and households for selection. */
@@ -372,114 +375,118 @@ export function searchEmissionFixture(
 				},
 			],
 		});
-	const doc = inlineDoc({
+	const built = inlineDoc({
 		bareCaseList: scenario === "browse",
 		multiSelect: scenario === "multiple" || scenario === "remote-multiple",
 	});
-	const module = doc.modules[doc.moduleOrder[0]];
-	const config = module.caseListConfig;
-	if (!config) throw new Error("Fixture has a case list");
-	if (scenario === "grouped-prompts" || scenario === "remote-grouped-prompts") {
-		const first = testUuid("grouped-search-name");
-		const second = testUuid("grouped-search-place");
-		config.searchInputGroups = [
-			{ uuid: first, label: "Personal details" },
-			{ uuid: second, label: "Case details" },
-		];
-		config.searchInputs = [
-			{ ...nameInput(), group: first },
-			{
-				...simpleSearchInputDef(
-					testUuid("grouped-search-case-name"),
-					"case_name",
-					"Record name",
-					"text",
-					"case_name",
+	return editDoc(built, (doc) => {
+		const module = doc.modules[doc.moduleOrder[0]];
+		const config = module.caseListConfig;
+		if (!config) throw new Error("Fixture has a case list");
+		if (
+			scenario === "grouped-prompts" ||
+			scenario === "remote-grouped-prompts"
+		) {
+			const first = testUuid("grouped-search-name");
+			const second = testUuid("grouped-search-place");
+			config.searchInputGroups = [
+				{ uuid: first, label: "Personal details" },
+				{ uuid: second, label: "Case details" },
+			];
+			config.searchInputs = [
+				{ ...nameInput(), group: first },
+				{
+					...simpleSearchInputDef(
+						testUuid("grouped-search-case-name"),
+						"case_name",
+						"Record name",
+						"text",
+						"case_name",
+					),
+					group: second,
+				},
+			];
+		}
+
+		if (scenario === "remote-address-picker") {
+			const source = testUuid("remote-search-address");
+			config.searchInputs = [
+				{
+					kind: "address",
+					type: "address",
+					uuid: source,
+					name: "home",
+					label: "Find an address",
+					excludeFromRequest: true,
+				},
+				{
+					...nameInput(),
+					addressReceiver: { kind: "address", source, parts: ["city"] },
+				},
+			];
+		}
+
+		if (scenario.startsWith("remote")) {
+			module.caseSearchConfig = {};
+			// A search that shows the list first runs on both platforms; choosing
+			// several cases runs in Web Apps alone.
+			doc.appSettings =
+				scenario === "remote-multiple"
+					? { ...WEB_APPS_ONLY }
+					: { ...NEW_APP_SETTINGS };
+		}
+		if (scenario === "automatic") config.searchInputs = [];
+		if (scenario === "hidden")
+			config.searchInputs = [
+				hiddenSearchInputDef(
+					testUuid("hidden-time"),
+					"search_time",
+					"Search time",
+					term(literal("now")),
 				),
-				group: second,
-			},
-		];
-	}
-
-	if (scenario === "remote-address-picker") {
-		const source = testUuid("remote-search-address");
-		config.searchInputs = [
-			{
-				kind: "address",
-				type: "address",
-				uuid: source,
-				name: "home",
-				label: "Find an address",
-				excludeFromRequest: true,
-			},
-			{
+			];
+		// With nothing to fill in, the search runs as the menu opens.
+		if (scenario === "automatic" || scenario === "hidden")
+			module.caseSearchConfig = {
+				workflow: "skipToResults",
+				formsReadSearch: true,
+			};
+		if (scenario === "advanced") {
+			const id = testUuid("note-input");
+			config.searchInputs = [
+				...config.searchInputs,
+				advancedSearchInputDef(
+					id,
+					"note",
+					"Note",
+					"text",
+					whenInput(input(id), eq(prop("patient", "first_name"), input(id))),
+				),
+			];
+		}
+		if (scenario === "remote-defaults") {
+			declareWorkerProperties(doc, ["excluded_owners", "default_name"]);
+			module.caseSearchConfig = {
+				searchScreenTitle: "Search patients",
+				excludedOwnerIds: term(sessionUser("excluded_owners")),
+			};
+			const primary = {
 				...nameInput(),
-				addressReceiver: { kind: "address", source, parts: ["city"] },
-			},
-		];
-	}
-
-	if (scenario.startsWith("remote")) {
-		module.caseSearchConfig = {};
-		// A search that shows the list first runs on both platforms; choosing
-		// several cases runs in Web Apps alone.
-		doc.appSettings =
-			scenario === "remote-multiple"
-				? { ...WEB_APPS_ONLY }
-				: { ...NEW_APP_SETTINGS };
-	}
-	if (scenario === "automatic") config.searchInputs = [];
-	if (scenario === "hidden")
-		config.searchInputs = [
-			hiddenSearchInputDef(
-				testUuid("hidden-time"),
-				"search_time",
-				"Search time",
-				term(literal("now")),
-			),
-		];
-	// With nothing to fill in, the search runs as the menu opens.
-	if (scenario === "automatic" || scenario === "hidden")
-		module.caseSearchConfig = {
-			workflow: "skipToResults",
-			formsReadSearch: true,
-		};
-	if (scenario === "advanced") {
-		const id = testUuid("note-input");
-		config.searchInputs = [
-			...config.searchInputs,
-			advancedSearchInputDef(
-				id,
-				"note",
-				"Note",
-				"text",
-				whenInput(input(id), eq(prop("patient", "first_name"), input(id))),
-			),
-		];
-	}
-	if (scenario === "remote-defaults") {
-		declareWorkerProperties(doc, ["excluded_owners", "default_name"]);
-		module.caseSearchConfig = {
-			searchScreenTitle: "Search patients",
-			excludedOwnerIds: term(sessionUser("excluded_owners")),
-		};
-		const primary = {
-			...nameInput(),
-			default: term(sessionUser("default_name")),
-		};
-		const echo = {
-			...simpleSearchInputDef(
-				testUuid("echo"),
-				"echo",
-				"Echo",
-				"text",
-				"first_name",
-			),
-			default: term(sessionUser("default_name")),
-		};
-		config.searchInputs = [primary, echo];
-		// Each declared field is read by its identity, as the gate asks.
-		bindDeclaredWorkerReads(doc);
-	}
-	return doc;
+				default: term(sessionUser("default_name")),
+			};
+			const echo = {
+				...simpleSearchInputDef(
+					testUuid("echo"),
+					"echo",
+					"Echo",
+					"text",
+					"first_name",
+				),
+				default: term(sessionUser("default_name")),
+			};
+			config.searchInputs = [primary, echo];
+			// Each declared field is read by its identity, as the gate asks.
+			bindDeclaredWorkerReads(doc);
+		}
+	});
 }

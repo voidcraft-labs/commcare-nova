@@ -12,7 +12,7 @@ import { Kysely, PostgresDialect } from "kysely";
 import { Pool } from "pg";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { buildSimpleBlueprint } from "@/lib/case-store/__tests__/fixtures/simpleBlueprint";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
@@ -418,7 +418,7 @@ it("uses the worker's translated calculation in list display, order and a Detail
 		detailColumnOrder: [ORDERED],
 		searchInputs: [],
 	};
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: APP_ID,
 		appName: "Routes",
 		modules: [
@@ -442,22 +442,34 @@ it("uses the worker's translated calculation in list display, order and a Detail
 		"calculation-text",
 		word.uuid,
 	);
-	doc.localization = {
+	const localization = {
 		sourceLanguage: "eng",
 		defaultLanguage: "eng",
 		languageOrder: ["eng", "fra"],
 		wireCodes: { eng: "en", fra: "fr" },
 		translations: { fra: {} },
 	};
-	const unit = translationUnitsById(doc).get(unitId);
+	const multilingual = editDoc(built, (doc) => {
+		doc.localization = localization;
+	});
+	const unit = translationUnitsById(multilingual).get(unitId);
 	if (!unit) throw new Error("Missing translated phrase.");
-	doc.localization.translations.fra[unitId] = {
-		value: "Pomme",
-		sourceFingerprint: unit.sourceFingerprint,
-		origin: "human",
-		review: "reviewed",
-		translatedFrom: "eng",
-	};
+	const doc = editDoc(multilingual, (doc) => {
+		doc.localization = {
+			...localization,
+			translations: {
+				fra: {
+					[unitId]: {
+						value: "Pomme",
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
+				},
+			},
+		};
+	});
 	const store = makeStore();
 	const caseTypeSchemas = buildCaseTypeMap(doc);
 	await store.applySchemaChange({

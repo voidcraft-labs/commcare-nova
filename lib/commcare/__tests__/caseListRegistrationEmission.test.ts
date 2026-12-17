@@ -24,7 +24,12 @@ import { type ChildNode, type Element, isTag } from "domhandler";
 import { textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { describe, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { emissionPlan, syntheticModuleUuid } from "@/lib/commcare/emissionPlan";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -399,13 +404,15 @@ describe("explicit First menu after a case list registration", () => {
 	it.each([false, true])(
 		"uses HQ root and an empty local create frame (multiple=%s)",
 		(multiple) => {
-			const doc = noMatchesDoc();
-			doc.forms[REGISTER_FORM].postSubmit = "firstMenu";
-			if (multiple)
-				doc.modules[HOST_MODULE].caseListConfig = {
-					...(doc.modules[HOST_MODULE].caseListConfig ?? caseListConfig([])),
-					selection: { kind: "multiple", maximum: 5 },
-				};
+			const base = noMatchesDoc();
+			const doc = editDoc(base, (doc) => {
+				doc.forms[REGISTER_FORM].postSubmit = "firstMenu";
+				if (multiple)
+					doc.modules[HOST_MODULE].caseListConfig = {
+						...(base.modules[HOST_MODULE].caseListConfig ?? caseListConfig([])),
+						selection: { kind: "multiple", maximum: 5 },
+					};
+			});
 			const hq = expandDoc(doc);
 			expect(hq.modules.at(-1)?.forms[0].post_form_workflow).toBe("root");
 			const { suite } = compileSuite(doc);

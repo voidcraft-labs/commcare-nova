@@ -22,7 +22,7 @@
  * holds there, and the label Core shows is the label above.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	makeTranslationUnitId,
 	NEW_APP_SETTINGS,
@@ -74,7 +74,7 @@ function labelShown(
 export function styledValue() {
 	const form = uuid("form");
 	const styled = uuid("styled");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Styled values",
 		appSettings: { ...NEW_APP_SETTINGS },
@@ -118,35 +118,37 @@ export function styledValue() {
 		],
 	});
 	const labelId = makeTranslationUnitId("field", uuid("seen"), "label");
-	const source = translationUnitsById(doc).get(labelId);
+	const source = translationUnitsById(built).get(labelId);
 	if (source === undefined)
 		throw new Error("Styled label has no translation unit.");
 	const area = { kind: "field-ref" as const, uuid: uuid("area") };
-	doc.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fr" },
-		translations: {
-			fra: {
-				[labelId]: {
-					value: {
-						parts: [
-							{ kind: "text", text: "Zone " },
-							area,
-							{ kind: "text", text: ", secteur " },
-							area,
-						],
+	const doc = editDoc(built, (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: {
+				fra: {
+					[labelId]: {
+						value: {
+							parts: [
+								{ kind: "text", text: "Zone " },
+								area,
+								{ kind: "text", text: ", secteur " },
+								area,
+							],
+						},
+						valueMode: "independent-values",
+						sourceFingerprint: source.sourceFingerprint,
+						translatedFrom: "eng",
+						origin: "human",
+						review: "reviewed",
 					},
-					valueMode: "independent-values",
-					sourceFingerprint: source.sourceFingerprint,
-					translatedFrom: "eng",
-					origin: "human",
-					review: "reviewed",
 				},
 			},
-		},
-	};
+		};
+	});
 	return targetedDocument({
 		id: ID,
 		rows: [

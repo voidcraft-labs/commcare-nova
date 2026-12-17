@@ -3,6 +3,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	LOCATION_FORM,
 	locationOwnerFixture,
@@ -24,14 +25,15 @@ const CLINIC = testUuid("worker-places-clinic");
 const DISTRICT = testUuid("worker-places-district");
 
 function submit(workerPlaceIds?: readonly string[]) {
-	const doc = locationOwnerFixture("direct");
-	doc.personas = {
-		[PERSONA]: {
-			uuid: PERSONA,
-			name: "Asha",
-			locations: { primaryUuid: REGION },
-		},
-	};
+	const doc = editDoc(locationOwnerFixture("direct"), (doc) => {
+		doc.personas = {
+			[PERSONA]: {
+				uuid: PERSONA,
+				name: "Asha",
+				locations: { primaryUuid: REGION },
+			},
+		};
+	});
 	const mutation: SubmissionMutation = {
 		kind: "followup",
 		formUuid: LOCATION_FORM,

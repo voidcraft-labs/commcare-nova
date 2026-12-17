@@ -35,7 +35,7 @@
  * "seen" is the status the form holds.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	NEW_APP_SETTINGS,
 	plainColumn,
@@ -54,7 +54,7 @@ export const MARKDOWN_LABEL = "a\nb ![x](y) <b>c</b>";
 
 export function previewAndroidRenders() {
 	const updateVisit = uuid("update-visit");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Android renderings",
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
@@ -130,9 +130,11 @@ export function previewAndroidRenders() {
 			},
 		],
 	});
-	const form = doc.forms[updateVisit];
-	if (form === undefined) throw new Error("No form Update visit.");
-	form.entryPoint = { uuid: uuid("update-visit-entry"), id: "update_visit" };
+	const doc = editDoc(built, (doc) => {
+		const form = doc.forms[updateVisit];
+		if (form === undefined) throw new Error("No form Update visit.");
+		form.entryPoint = { uuid: uuid("update-visit-entry"), id: "update_visit" };
+	});
 	return targetedDocument({
 		id: ID,
 		rows: [

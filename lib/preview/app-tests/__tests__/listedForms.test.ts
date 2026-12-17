@@ -7,6 +7,7 @@
 
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	REGISTER,
 	ROUTE,
@@ -76,9 +77,7 @@ const patient: CaseRowWithCalculated = {
 };
 
 function listedDoc(): BlueprintDoc {
-	const doc = twoMenus();
-	rebuildFieldParent(doc);
-	return doc;
+	return editDoc(twoMenus(), rebuildFieldParent);
 }
 
 it("lists only the forms the route shows, and refuses the one it hides", () => {
@@ -145,10 +144,11 @@ it("chooses one record on the route's own list with the source's case type, and 
 });
 
 it("opens the retained shortcut form after Previous asks on the owner's list", () => {
-	const doc = listedDoc();
-	doc.modules[SOURCE].heldKind = "advanced";
-	doc.modules[ROUTE].formsFromMenu = { menuUuid: SOURCE };
-	doc.forms[VISIT].postSubmit = "previous";
+	const doc = editDoc(listedDoc(), (doc) => {
+		doc.modules[SOURCE].heldKind = "advanced";
+		doc.modules[ROUTE].formsFromMenu = { menuUuid: SOURCE };
+		doc.forms[VISIT].postSubmit = "previous";
+	});
 	const replacement = { ...patient, case_id: "patient-2", case_name: "Bea" };
 	const task = resolvePreviousTask({
 		doc,
@@ -203,9 +203,10 @@ it("asks for a record before opening a follow-up through the route", () => {
 });
 
 it("returns a form submitted through the route to the route, and through its owner to the owner", () => {
-	const doc = listedDoc();
 	const link = { uuid: testUuid("visit-again"), target: { type: "this-form" } };
-	doc.forms[VISIT].formLinks = [link as never];
+	const doc = editDoc(listedDoc(), (doc) => {
+		doc.forms[VISIT].formLinks = [link as never];
+	});
 	for (const [submittedThrough, landsIn] of [
 		[ROUTE, ROUTE],
 		[SOURCE, SOURCE],

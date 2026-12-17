@@ -34,7 +34,7 @@ import {
 	PopoverTitle,
 	PopoverTrigger,
 } from "@/components/shadcn/popover";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { PEER_PALETTE, type Peer } from "@/lib/collab/presence";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -60,7 +60,7 @@ import {
 } from "@/lib/session/provider";
 import { GenerationStage } from "@/lib/session/types";
 
-const OPERATIONS_SOURCE = buildDoc({
+const OPERATIONS_BUILT = buildDoc({
 	appName: "Case target native",
 	caseTypes: [{ name: "patient", properties: [] }],
 	modules: [
@@ -102,20 +102,22 @@ function admitted(doc: BlueprintDoc) {
 	blueprintDocSchema.parse(persisted);
 	return persisted;
 }
-const MODULE_ID = OPERATIONS_SOURCE.moduleOrder[0];
-const FORM_ID = OPERATIONS_SOURCE.formOrder[MODULE_ID][0];
+const MODULE_ID = OPERATIONS_BUILT.moduleOrder[0];
+const FORM_ID = OPERATIONS_BUILT.formOrder[MODULE_ID][0];
 const OPERATION_ID = uuidSchema.parse("00000000-0000-4000-8000-000000000390");
 // The form's own case stays first; the change under test follows it.
-OPERATIONS_SOURCE.forms[FORM_ID].caseOperations = [
-	...(OPERATIONS_SOURCE.forms[FORM_ID].caseOperations ?? []),
-	{
-		uuid: OPERATION_ID,
-		id: "update_patient",
-		action: "update",
-		caseType: "patient",
-		target: { kind: "session" },
-	},
-];
+const OPERATIONS_SOURCE = editDoc(OPERATIONS_BUILT, (doc) => {
+	doc.forms[FORM_ID].caseOperations = [
+		...(doc.forms[FORM_ID].caseOperations ?? []),
+		{
+			uuid: OPERATION_ID,
+			id: "update_patient",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+		},
+	];
+});
 const OPERATIONS_DOC = admitted(OPERATIONS_SOURCE);
 
 function CaseTargetContent() {
@@ -191,19 +193,23 @@ export function CaseTargetFixture() {
 const CARRY_SINGLE_DOC = admitted(
 	linksFixture([{ uuid: "native-carry", target: toVisit }]),
 );
-const collection = linksFixture([{ uuid: "native-carry", target: toVisit }]);
-for (const moduleUuid of [INTAKE, CARE]) {
-	const config = collection.modules[moduleUuid].caseListConfig;
-	if (!config) throw new Error("Missing collection selection");
-	config.selection = { kind: "multiple", maximum: 10 };
-}
-// Choosing several cases runs in Web Apps alone.
-collection.appSettings = { ...collection.appSettings, runsOnlyOn: "web-apps" };
-collection.forms[SOURCE].type = "followup";
-// A form that loads several cases reads none of them as one starting value,
-// so no question opens with one selected case's value.
-for (const field of Object.values(collection.fields))
-	if ("default_value" in field) delete field.default_value;
+const collection = editDoc(
+	linksFixture([{ uuid: "native-carry", target: toVisit }]),
+	(doc) => {
+		for (const moduleUuid of [INTAKE, CARE]) {
+			const config = doc.modules[moduleUuid].caseListConfig;
+			if (!config) throw new Error("Missing collection selection");
+			config.selection = { kind: "multiple", maximum: 10 };
+		}
+		// Choosing several cases runs in Web Apps alone.
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		doc.forms[SOURCE].type = "followup";
+		// A form that loads several cases reads none of them as one starting
+		// value, so no question opens with one selected case's value.
+		for (const field of Object.values(doc.fields))
+			if ("default_value" in field) delete field.default_value;
+	},
+);
 const CARRY_COLLECTION_DOC = admitted(collection);
 function CarryContent() {
 	const view = useFormLinks(SOURCE);

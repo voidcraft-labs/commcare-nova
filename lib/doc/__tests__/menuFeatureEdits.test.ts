@@ -23,6 +23,7 @@ import {
 	buildDoc,
 	caseListConfig,
 	declareWorkerProperties,
+	editDoc,
 	f,
 	workerPropertyUuid,
 } from "@/lib/__tests__/docHelpers";
@@ -79,9 +80,9 @@ const created = {
 
 /** The fixture with New members offering no action yet. */
 function withoutAction(): BlueprintDoc {
-	const doc = caseListActionRolesFixture();
-	delete doc.modules[id.registerList].caseListRegistrationForm;
-	return doc;
+	return editDoc(caseListActionRolesFixture(), (doc) => {
+		delete doc.modules[id.registerList].caseListRegistrationForm;
+	});
 }
 
 const offerCreated: Mutation = {
@@ -173,33 +174,39 @@ const BADGED = testUuid("badge-edits-households");
 
 /** Households, a list of households whose badge counts nothing yet, the worker's `district` declared. */
 function badgedMenu(badge?: Module["badge"]): BlueprintDoc {
-	const doc = buildDoc({
-		caseTypes: [
-			{
-				name: "household",
-				properties: [{ name: "case_name", label: proseText("Name") }],
-			},
-		],
-		modules: [
-			{
-				uuid: BADGED,
-				name: "Households",
-				caseType: "household",
-				caseListConfig: caseListConfig([
-					{ field: "case_name", header: "Name" },
-				]),
-				forms: [
-					{
-						name: "Visit",
-						type: "followup",
-						fields: [f({ kind: "text", id: "note", label: proseText("Note") })],
-					},
-				],
-			},
-		],
-	});
-	declareWorkerProperties(doc, ["district"]);
-	if (badge !== undefined) doc.modules[BADGED].badge = badge;
+	const doc = editDoc(
+		buildDoc({
+			caseTypes: [
+				{
+					name: "household",
+					properties: [{ name: "case_name", label: proseText("Name") }],
+				},
+			],
+			modules: [
+				{
+					uuid: BADGED,
+					name: "Households",
+					caseType: "household",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({ kind: "text", id: "note", label: proseText("Note") }),
+							],
+						},
+					],
+				},
+			],
+		}),
+		(doc) => {
+			declareWorkerProperties(doc, ["district"]);
+			if (badge !== undefined) doc.modules[BADGED].badge = badge;
+		},
+	);
 	return doc;
 }
 

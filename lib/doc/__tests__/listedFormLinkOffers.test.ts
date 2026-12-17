@@ -10,7 +10,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planEntryPointAdd } from "@/lib/doc/entryPointMutations";
 import { entryPointDestination } from "@/lib/doc/entryPointReview";
@@ -28,48 +33,56 @@ const LISTING = testUuid("picker-listing");
 
 /** Surveys and its one survey form, listed by Clinic, which holds no form link yet. */
 function surveysListed(caseType?: string): BlueprintDoc {
-	const doc = buildDoc({
-		...(caseType !== undefined && {
-			caseTypes: [
+	const doc = editDoc(
+		buildDoc({
+			...(caseType !== undefined && {
+				caseTypes: [
+					{
+						name: caseType,
+						properties: [{ name: "case_name", label: proseText("Site name") }],
+					},
+				],
+			}),
+			modules: [
 				{
-					name: caseType,
-					properties: [{ name: "case_name", label: proseText("Site name") }],
+					uuid: SURVEYS,
+					name: "Surveys",
+					...(caseType !== undefined && {
+						caseType,
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+					}),
+					forms: [
+						{
+							uuid: NOTES,
+							name: "Notes",
+							type: "survey",
+							fields: [
+								f({ id: "note", kind: "text", label: proseText("Note") }),
+							],
+						},
+					],
 				},
 			],
 		}),
-		modules: [
-			{
-				uuid: SURVEYS,
-				name: "Surveys",
+		(doc) => {
+			doc.modules[LISTING] = {
+				uuid: LISTING,
+				id: "clinic",
+				name: "Clinic",
+				entryPoint: { uuid: testUuid("picker-listing-link"), id: "clinic" },
 				...(caseType !== undefined && {
-					caseType,
 					caseListConfig: caseListConfig([
-						{ field: "case_name", header: "Name" },
+						{ field: "case_name", header: "Site" },
 					]),
 				}),
-				forms: [
-					{
-						uuid: NOTES,
-						name: "Notes",
-						type: "survey",
-						fields: [f({ id: "note", kind: "text", label: proseText("Note") })],
-					},
-				],
-			},
-		],
-	});
-	doc.modules[LISTING] = {
-		uuid: LISTING,
-		id: "clinic",
-		name: "Clinic",
-		entryPoint: { uuid: testUuid("picker-listing-link"), id: "clinic" },
-		...(caseType !== undefined && {
-			caseListConfig: caseListConfig([{ field: "case_name", header: "Site" }]),
-		}),
-		formsFromMenu: { menuUuid: SURVEYS },
-	};
-	doc.moduleOrder.push(LISTING);
-	doc.formOrder[LISTING] = [];
+				formsFromMenu: { menuUuid: SURVEYS },
+			};
+			doc.moduleOrder.push(LISTING);
+			doc.formOrder[LISTING] = [];
+		},
+	);
 	return doc;
 }
 

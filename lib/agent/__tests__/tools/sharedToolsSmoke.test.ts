@@ -4,7 +4,12 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
@@ -233,19 +238,20 @@ describe("addFields add-path pipeline", () => {
 	});
 
 	it("returns inline identities minted from a case-property catalog default", async () => {
-		const doc = makeFixtureDoc();
-		const patient = doc.caseTypes?.find(
-			(caseType) => caseType.name === "patient",
-		);
-		if (!patient) throw new Error("patient catalog fixture missing");
-		patient.properties.push({
-			name: "consent_level",
-			data_type: "single_select",
-			label: proseText("Consent level"),
-			options: [
-				{ value: "open", label: proseText("Open") },
-				{ value: "done", label: proseText("Done") },
-			],
+		const doc = editDoc(makeFixtureDoc(), (doc) => {
+			const patient = doc.caseTypes?.find(
+				(caseType) => caseType.name === "patient",
+			);
+			if (!patient) throw new Error("patient catalog fixture missing");
+			patient.properties.push({
+				name: "consent_level",
+				data_type: "single_select",
+				label: proseText("Consent level"),
+				options: [
+					{ value: "open", label: proseText("Open") },
+					{ value: "done", label: proseText("Done") },
+				],
+			});
 		});
 		const h = makeToolWorkspaceHarness(doc);
 		const out = await h.runTool(addFieldsTool, {

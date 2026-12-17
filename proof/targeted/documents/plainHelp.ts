@@ -31,7 +31,7 @@
  * Fixed values: the first form's note holds what the worker answers.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { NEW_APP_SETTINGS, proseText } from "@/lib/domain";
 import { targetedDocument, targetedUuid } from "../build";
 import { answerHeld } from "./echo";
@@ -50,7 +50,7 @@ export const PLAIN_MESSAGE_TEXT =
 export function plainHelp() {
 	const help = uuid("help-form");
 	const asTyped = uuid("as-typed-form");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Help as typed",
 		// Declared for Web Apps and Android, as a new app is.
@@ -113,7 +113,9 @@ export function plainHelp() {
 			},
 		],
 	});
-	doc.forms[asTyped] = { ...doc.forms[asTyped], plainText: true };
+	const doc = editDoc(built, (doc) => {
+		doc.forms[asTyped] = { ...doc.forms[asTyped], plainText: true };
+	});
 	return targetedDocument({
 		id: ID,
 		rows: [

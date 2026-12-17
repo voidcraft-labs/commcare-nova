@@ -1,7 +1,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import {
 	hydratePersistedBlueprint,
@@ -32,7 +32,7 @@ const PERSONA = testUuid("prototype-persona");
 const AUTOMATION = testUuid("prototype-automation");
 
 function fixture(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		modules: [
 			{
 				uuid: MODULE,
@@ -71,37 +71,39 @@ function fixture(): BlueprintDoc {
 			},
 		],
 	});
-	doc.userProperties = {
-		[PROPERTY]: { uuid: PROPERTY, slug: "region", label: "Region" },
-	};
-	doc.userPropertyOrder = [PROPERTY];
-	doc.userTypes = {
-		[ROLE]: { uuid: ROLE, name: "Worker", values: { [PROPERTY]: "north" } },
-	};
-	doc.userTypeOrder = [ROLE];
-	doc.personas = {
-		[PERSONA]: {
-			uuid: PERSONA,
-			name: "Asha",
-			userTypeUuid: ROLE,
-			values: { [PROPERTY]: "south" },
-		},
-	};
-	doc.personaOrder = [PERSONA];
-	doc.automations = {
-		[AUTOMATION]: {
-			uuid: AUTOMATION,
-			kind: "case-update",
-			name: "Close completed cases",
-			caseType: "patient",
-			criteriaOperator: "all",
-			criteria: [],
-			setupOnlyCriteria: [],
-			updates: [],
-			closeCase: true,
-		},
-	};
-	doc.automationOrder = [AUTOMATION];
+	const doc = editDoc(built, (doc) => {
+		doc.userProperties = {
+			[PROPERTY]: { uuid: PROPERTY, slug: "region", label: "Region" },
+		};
+		doc.userPropertyOrder = [PROPERTY];
+		doc.userTypes = {
+			[ROLE]: { uuid: ROLE, name: "Worker", values: { [PROPERTY]: "north" } },
+		};
+		doc.userTypeOrder = [ROLE];
+		doc.personas = {
+			[PERSONA]: {
+				uuid: PERSONA,
+				name: "Asha",
+				userTypeUuid: ROLE,
+				values: { [PROPERTY]: "south" },
+			},
+		};
+		doc.personaOrder = [PERSONA];
+		doc.automations = {
+			[AUTOMATION]: {
+				uuid: AUTOMATION,
+				kind: "case-update",
+				name: "Close completed cases",
+				caseType: "patient",
+				criteriaOperator: "all",
+				criteria: [],
+				setupOnlyCriteria: [],
+				updates: [],
+				closeCase: true,
+			},
+		};
+		doc.automationOrder = [AUTOMATION];
+	});
 	assertAdmittedDoc(doc);
 	return doc;
 }
@@ -239,17 +241,22 @@ describe("prototype-safe document boundaries", () => {
 	it("preserves hostile own keys at the lower-level normalizer while admission refuses them", () => {
 		// Deliberately malformed data exercises the generic record boundary; it is
 		// never presented as a reachable authored app or as a valid UUID fixture.
-		const doc = fixture();
 		const values = Object.fromEntries([
 			["__proto__", "north"],
 			["constructor", "south"],
 		]);
-		doc.userTypes = { [ROLE]: { uuid: ROLE, name: "Worker", values } };
-		expect(blueprintDocSchema.safeParse(toPersistableDoc(doc)).success).toBe(
-			false,
-		);
-		normalizeBlueprintOwnRecords(doc);
-		const stored = doc.userTypes[ROLE].values;
+		const hostile = editDoc(fixture(), (doc) => {
+			doc.userTypes = { [ROLE]: { uuid: ROLE, name: "Worker", values } };
+		});
+		expect(
+			blueprintDocSchema.safeParse(toPersistableDoc(hostile)).success,
+		).toBe(false);
+		// The normalizer runs on a writable document, as the reducers run it
+		// on their draft.
+		const doc = editDoc(hostile, (doc) => {
+			normalizeBlueprintOwnRecords(doc);
+		});
+		const stored = doc.userTypes?.[ROLE].values;
 		expect(Object.getPrototypeOf(stored)).toBeNull();
 		expect(Object.hasOwn(stored ?? {}, "__proto__")).toBe(true);
 		expect(

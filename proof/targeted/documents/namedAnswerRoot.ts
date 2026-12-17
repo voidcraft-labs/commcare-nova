@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { plainColumn, proseText } from "@/lib/domain";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
 import { answerHeld } from "./echo";
@@ -9,7 +9,7 @@ export function namedAnswerRoot() {
 	const id = "targeted-named-answer-root";
 	const uuid = (key: string) => targetedUuid(id, key);
 	const form = uuid("registration");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Household registration",
 		caseTypes: [
@@ -45,7 +45,9 @@ export function namedAnswerRoot() {
 			},
 		],
 	});
-	doc.forms[form].dataRootName = "survey";
+	const doc = editDoc(built, (doc) => {
+		doc.forms[form].dataRootName = "survey";
+	});
 	return targetedDocument({
 		id,
 		doc,

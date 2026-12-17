@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { projectCaseListForHq } from "@/lib/commcare/hqJson/caseList";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -14,7 +19,7 @@ import {
 describe("case-list HQ JSON prose projection", () => {
 	it("fails closed when an option label identity cannot resolve", () => {
 		const missingPropertyUuid = testUuid("hq-missing-worker-property");
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Projection",
 			modules: [
 				{
@@ -64,21 +69,25 @@ describe("case-list HQ JSON prose projection", () => {
 				},
 			],
 		});
-		doc.userProperties = {
-			[missingPropertyUuid]: {
-				uuid: missingPropertyUuid,
-				slug: "priority_label",
-				label: "Priority label",
-			},
-		};
-		doc.userPropertyOrder = [missingPropertyUuid];
+		const doc = editDoc(built, (doc) => {
+			doc.userProperties = {
+				[missingPropertyUuid]: {
+					uuid: missingPropertyUuid,
+					slug: "priority_label",
+					label: "Priority label",
+				},
+			};
+			doc.userPropertyOrder = [missingPropertyUuid];
+		});
 		blueprintDocSchema.parse(toPersistableDoc(doc));
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const module = doc.modules[doc.moduleOrder[0]];
 
 		expect(() => projectCaseListForHq(module, doc)).not.toThrow();
-		delete doc.userProperties[missingPropertyUuid];
-		expect(() => projectCaseListForHq(module, doc)).toThrow(
+		const withoutProperty = editDoc(doc, (doc) => {
+			delete doc.userProperties?.[missingPropertyUuid];
+		});
+		expect(() => projectCaseListForHq(module, withoutProperty)).toThrow(
 			ProseProjectionError,
 		);
 	});

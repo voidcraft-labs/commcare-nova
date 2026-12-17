@@ -8,7 +8,12 @@
  */
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { literal, term } from "@/lib/domain/expression";
 import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import type { CaseRow } from "../caseDataBindingTypes";
@@ -35,7 +40,7 @@ const person: CaseRow = {
 };
 
 it("keeps the phone's location fix on an Android form mounted from the server's opening", async () => {
-	const doc = buildDoc(
+	const located = buildDoc(
 		{
 			appId: "eval",
 			caseTypes: [{ name: "person", properties: [] }],
@@ -67,19 +72,21 @@ it("keeps the phone's location fix on an Android form mounted from the server's 
 				form.captureLocation = true;
 		},
 	);
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-	const form = doc.forms[formUuid];
-	form.caseOperations = [
-		...(form.caseOperations ?? []),
-		{
-			uuid: testUuid("located-visit-create"),
-			id: "visit_record",
-			action: "create",
-			caseType: "person",
-			target: { kind: "new", expr: term(literal("visit-1")) },
-			name: term(literal("Visit record")),
-		},
-	];
+	const formUuid = located.formOrder[located.moduleOrder[0]][0];
+	const doc = editDoc(located, (doc) => {
+		const form = doc.forms[formUuid];
+		form.caseOperations = [
+			...(form.caseOperations ?? []),
+			{
+				uuid: testUuid("located-visit-create"),
+				id: "visit_record",
+				action: "create",
+				caseType: "person",
+				target: { kind: "new", expr: term(literal("visit-1")) },
+				name: term(literal("Visit record")),
+			},
+		];
+	});
 	assertAdmittedPreviewDoc(doc);
 	const identity = previewAsMe({ id: "member", name: "Member" }, doc);
 	if (!identity) throw new Error("Expected the worker's identity.");

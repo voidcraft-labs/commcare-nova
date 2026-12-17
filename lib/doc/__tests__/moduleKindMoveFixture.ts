@@ -9,11 +9,16 @@
  * planner, and a test holds what a publish would record before it edits.
  */
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression/builders";
-import { holdPlanned } from "./placementMoveFixture";
+import { withPlannedHolds } from "./placementMoveFixture";
 
 export const K = (id: string): Uuid => testUuid(`kind-fld-${id}`);
 export const KOP = (id: string): Uuid => testUuid(`kind-op-${id}`);
@@ -141,29 +146,31 @@ export function kindFixture(): BlueprintDoc {
 }
 
 /** Hold `moduleUuid`'s kind advanced and every placement its forms are
- *  planned, as a publish records an advanced menu. */
+ *  planned, as a publish records an advanced menu. Returns the published
+ *  document; `doc` itself is unchanged. */
 export function publishedAdvanced(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 ): BlueprintDoc {
-	doc.modules[moduleUuid] = {
-		...doc.modules[moduleUuid],
-		heldKind: "advanced",
-	};
-	for (const formUuid of doc.formOrder[moduleUuid] ?? [])
-		holdPlanned(doc, formUuid);
-	return doc;
+	return publishedBasic(
+		editDoc(doc, (doc) => {
+			doc.modules[moduleUuid].heldKind = "advanced";
+		}),
+		moduleUuid,
+	);
 }
 
 /** Hold every placement `moduleUuid`'s forms are planned, as a publish
- *  records an ordinary menu. */
+ *  records an ordinary menu. Returns the published document; `doc` itself
+ *  is unchanged. */
 export function publishedBasic(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 ): BlueprintDoc {
+	let published = doc;
 	for (const formUuid of doc.formOrder[moduleUuid] ?? [])
-		holdPlanned(doc, formUuid);
-	return doc;
+		published = withPlannedHolds(published, formUuid);
+	return published;
 }
 
 /**

@@ -2,7 +2,7 @@
 // prose projections have separate contracts; neither is an executable reader.
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	formField,
 	literal,
@@ -168,10 +168,11 @@ describe("stored field expressions and prose", () => {
 	});
 
 	it("does not read raw strings as stored expressions or prose", () => {
-		const doc = docWith(fieldSchema.parse(base));
-		Object.assign(doc.fields[FIELD], {
-			relevant: "true()",
-			label: "Raw label",
+		const doc = editDoc(docWith(fieldSchema.parse(base)), (doc) => {
+			Object.assign(doc.fields[FIELD], {
+				relevant: "true()",
+				label: "Raw label",
+			});
 		});
 		expect(fieldSchema.safeParse(doc.fields[FIELD]).success).toBe(false);
 		expect(expressionAt(doc, fieldRef("relevant"))).toBeUndefined();
@@ -182,8 +183,9 @@ describe("stored field expressions and prose", () => {
 	});
 
 	it("ignores a carrier the owning field kind does not execute", () => {
-		const doc = docWith(fieldSchema.parse(base));
-		Object.assign(doc.fields[FIELD], { calculate: term(literal(2)) });
+		const doc = editDoc(docWith(fieldSchema.parse(base)), (doc) => {
+			Object.assign(doc.fields[FIELD], { calculate: term(literal(2)) });
+		});
 		expect(fieldSchema.safeParse(doc.fields[FIELD]).success).toBe(false);
 		expect(expressionAt(doc, fieldRef("calculate"))).toBeUndefined();
 		expect(expressionSlotValues(doc, { entity: "field", uuid: FIELD })).toEqual(
@@ -308,7 +310,7 @@ describe("stored form expressions", () => {
 		const module = testUuid("expression-target-module");
 		const link = testUuid("expression-link");
 		const datum = { kind: "selected-case" as const, module };
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					uuid: module,
@@ -326,18 +328,20 @@ describe("stored form expressions", () => {
 			],
 			caseTypes: [{ name: "patient", properties: [] }],
 		});
-		doc.forms[FORM].formLinks = [
-			{
-				uuid: link,
-				target: { type: "form", moduleUuid: module, formUuid: FORM },
-				condition: matchAll(),
-				datums: [{ name: datum, xpath: term(literal("patient-1")) }],
-			},
-			{
-				uuid: testUuid("expression-else"),
-				target: { type: "module", moduleUuid: module },
-			},
-		];
+		let doc = editDoc(built, (doc) => {
+			doc.forms[FORM].formLinks = [
+				{
+					uuid: link,
+					target: { type: "form", moduleUuid: module, formUuid: FORM },
+					condition: matchAll(),
+					datums: [{ name: datum, xpath: term(literal("patient-1")) }],
+				},
+				{
+					uuid: testUuid("expression-else"),
+					target: { type: "module", moduleUuid: module },
+				},
+			];
+		});
 		const slot = {
 			entity: "form" as const,
 			uuid: FORM,
@@ -345,7 +349,9 @@ describe("stored form expressions", () => {
 			member: { linkUuid: link, datum },
 		};
 		const before = expressionAt(doc, slot);
-		doc.forms[FORM].formLinks.reverse();
+		doc = editDoc(doc, (doc) => {
+			doc.forms[FORM].formLinks?.reverse();
+		});
 		expect(expressionAt(doc, slot)).toBe(before);
 		expect(before).toEqual(term(literal("patient-1")));
 		expect(

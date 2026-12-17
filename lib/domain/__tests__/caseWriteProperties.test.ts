@@ -13,6 +13,7 @@ import { type Element, isTag } from "domhandler";
 import { parseDocument } from "htmlparser2";
 import { SaxesParser } from "saxes";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { basicForm } from "@/lib/commcare/__tests__/hqBasicShape";
 import {
 	own,
@@ -47,11 +48,12 @@ function followup(
 			} as Partial<CaseOperation>),
 		],
 	});
-	const patient = doc.caseTypes?.find((type) => type.name === "patient");
-	if (patient === undefined) throw new Error("no patient type");
-	for (const property of properties)
-		patient.properties.push({ name: property, label: proseText(property) });
-	return doc;
+	return editDoc(doc, (doc) => {
+		const patient = doc.caseTypes?.find((type) => type.name === "patient");
+		if (patient === undefined) throw new Error("no patient type");
+		for (const property of properties)
+			patient.properties.push({ name: property, label: proseText(property) });
+	});
 }
 
 const asItStands = () => read("name");

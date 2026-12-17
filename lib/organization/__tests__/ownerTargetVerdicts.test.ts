@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	asUuid,
 	type BlueprintDoc,
@@ -70,60 +70,62 @@ const rows = [
 
 function depthDoc(): BlueprintDoc {
 	const doc = buildDoc() as BlueprintDoc;
-	doc.organizationLevels = {
-		[ROOT]: level(ROOT, "Root", undefined, {
-			workers: "assigned",
-			ownsCases: true,
-			descendantCases: { kind: "none" },
-		}),
-		[SOURCE]: level(SOURCE, "Source", ROOT, {
-			workers: "none",
-			ownsCases: true,
-		}),
-		[DESTINATION]: level(DESTINATION, "Destination", SOURCE, {
-			workers: "none",
-			ownsCases: true,
-		}),
-		[SIBLING]: level(SIBLING, "Sibling", ROOT, {
-			workers: "none",
-			ownsCases: false,
-		}),
-		[SIBLING_LEAF]: level(SIBLING_LEAF, "SiblingLeaf", SIBLING, {
-			workers: "none",
-			ownsCases: false,
-		}),
-	};
-	doc.organizationLevelOrder = [
-		ROOT,
-		SOURCE,
-		DESTINATION,
-		SIBLING,
-		SIBLING_LEAF,
-	];
-	doc.personas = {
-		[PERSONA]: {
-			uuid: asUuid(PERSONA),
-			name: "Asha",
-			locations: { primaryUuid: asUuid(ROOT_PLACE) },
-		},
-	};
-	doc.personaOrder = [asUuid(PERSONA)];
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.organizationLevels = {
+			[ROOT]: level(ROOT, "Root", undefined, {
+				workers: "assigned",
+				ownsCases: true,
+				descendantCases: { kind: "none" },
+			}),
+			[SOURCE]: level(SOURCE, "Source", ROOT, {
+				workers: "none",
+				ownsCases: true,
+			}),
+			[DESTINATION]: level(DESTINATION, "Destination", SOURCE, {
+				workers: "none",
+				ownsCases: true,
+			}),
+			[SIBLING]: level(SIBLING, "Sibling", ROOT, {
+				workers: "none",
+				ownsCases: false,
+			}),
+			[SIBLING_LEAF]: level(SIBLING_LEAF, "SiblingLeaf", SIBLING, {
+				workers: "none",
+				ownsCases: false,
+			}),
+		};
+		doc.organizationLevelOrder = [
+			ROOT,
+			SOURCE,
+			DESTINATION,
+			SIBLING,
+			SIBLING_LEAF,
+		];
+		doc.personas = {
+			[PERSONA]: {
+				uuid: asUuid(PERSONA),
+				name: "Asha",
+				locations: { primaryUuid: asUuid(ROOT_PLACE) },
+			},
+		};
+		doc.personaOrder = [asUuid(PERSONA)];
+	});
 }
 
 describe("owner target depth ceilings", () => {
 	it("includes a descendant at the depth named by a sibling level branch", () => {
-		const doc = depthDoc();
-		doc.organizationLevels = {
-			...doc.organizationLevels,
-			[ROOT]: {
-				...(doc.organizationLevels?.[ROOT] as OrganizationLevel),
-				addressBook: {
-					reach: "own-branch",
-					downToLevelUuid: asUuid(SIBLING_LEAF),
+		const doc = editDoc(depthDoc(), (doc) => {
+			doc.organizationLevels = {
+				...doc.organizationLevels,
+				[ROOT]: {
+					...(doc.organizationLevels?.[ROOT] as OrganizationLevel),
+					addressBook: {
+						reach: "own-branch",
+						downToLevelUuid: asUuid(SIBLING_LEAF),
+					},
 				},
-			},
-		};
+			};
+		});
 
 		expect(
 			fixedLocationOwnerIssue(doc, rows, DESTINATION_PLACE),
@@ -131,17 +133,18 @@ describe("owner target depth ceilings", () => {
 	});
 
 	it("uses actual place depth when a place skips an authored level", () => {
-		const doc = depthDoc();
-		doc.organizationLevels = {
-			...doc.organizationLevels,
-			[ROOT]: {
-				...(doc.organizationLevels?.[ROOT] as OrganizationLevel),
-				addressBook: {
-					reach: "own-branch",
-					downToLevelUuid: asUuid(SIBLING),
+		const doc = editDoc(depthDoc(), (doc) => {
+			doc.organizationLevels = {
+				...doc.organizationLevels,
+				[ROOT]: {
+					...(doc.organizationLevels?.[ROOT] as OrganizationLevel),
+					addressBook: {
+						reach: "own-branch",
+						downToLevelUuid: asUuid(SIBLING),
+					},
 				},
-			},
-		};
+			};
+		});
 		const raggedRows = rows.map((row) =>
 			row.id === DESTINATION_PLACE ? { ...row, parentId: ROOT_PLACE } : row,
 		);
@@ -152,25 +155,26 @@ describe("owner target depth ceilings", () => {
 	});
 
 	it("applies descendant-case caps by absolute depth across branches", () => {
-		const doc = depthDoc();
-		doc.organizationLevels = {
-			...doc.organizationLevels,
-			[ROOT]: {
-				...(doc.organizationLevels?.[ROOT] as OrganizationLevel),
-				caseFlow: {
-					workers: "assigned",
-					ownsCases: true,
-					descendantCases: {
-						kind: "down-to",
-						levelUuid: asUuid(SIBLING),
+		const doc = editDoc(depthDoc(), (doc) => {
+			doc.organizationLevels = {
+				...doc.organizationLevels,
+				[ROOT]: {
+					...(doc.organizationLevels?.[ROOT] as OrganizationLevel),
+					caseFlow: {
+						workers: "assigned",
+						ownsCases: true,
+						descendantCases: {
+							kind: "down-to",
+							levelUuid: asUuid(SIBLING),
+						},
+					},
+					addressBook: {
+						reach: "own-branch",
+						downToLevelUuid: asUuid(SIBLING),
 					},
 				},
-				addressBook: {
-					reach: "own-branch",
-					downToLevelUuid: asUuid(SIBLING),
-				},
-			},
-		};
+			};
+		});
 
 		expect(reverseLocationOwnerIssue(doc, rows, DESTINATION)).toMatch(
 			/outside Asha's address book/,

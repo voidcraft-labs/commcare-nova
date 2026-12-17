@@ -8,6 +8,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -127,12 +128,29 @@ function fixture(
 				: []),
 		],
 	});
-	if (operation) {
-		// After the own case `buildDoc` gives the form.
+	if (!operation) return doc;
+	// After the own case `buildDoc` gives the form.
+	return editDoc(doc, (doc) => {
 		const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]] as Form;
 		form.caseOperations = [...(form.caseOperations ?? []), operation];
-	}
-	return doc;
+	});
+}
+type CaseChange = NonNullable<Form["caseOperations"]>[number];
+type OwnCaseChange = Extract<CaseChange, { action: "own" }>;
+/** `doc` with its form's own case change connected through `links`. */
+function withOwnLinks(
+	doc: ReturnType<typeof buildDoc>,
+	links: NonNullable<OwnCaseChange["links"]>,
+) {
+	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+	const linked = editDoc(doc, (doc) => {
+		const own = doc.forms[formUuid].caseOperations?.[0];
+		if (own?.action !== "own") throw new Error("Missing the shared change.");
+		own.links = links;
+	});
+	const own = linked.forms[formUuid].caseOperations?.[0];
+	if (own?.action !== "own") throw new Error("Missing the shared change.");
+	return { doc: linked, formUuid, own: { ...own, links } };
 }
 function artifacts(doc: ReturnType<typeof buildDoc>, published = true) {
 	expect(blueprintDocSchema.safeParse(toPersistableDoc(doc)).success).toBe(
@@ -179,21 +197,24 @@ function artifacts(doc: ReturnType<typeof buildDoc>, published = true) {
 it("keeps an unmarked shared lookup through formula edits and a connection rename", () => {
 	const first = testUuid("shared-old-contact");
 	const next = testUuid("shared-new-contact");
-	const source = fixture("followup", [
-		f({ uuid: first, kind: "text", id: "contact" }),
-		f({ uuid: next, kind: "text", id: "alternate" }),
-	]);
-	const formUuid = source.formOrder[source.moduleOrder[0]][0];
-	const own = source.forms[formUuid].caseOperations?.[0];
-	if (own?.action !== "own") throw new Error("Missing the shared change.");
-	own.links = [
-		{
-			identifier: "home",
-			relationship: "child",
-			targetType: "patient",
-			target: { kind: "expression", expr: term(formField(first)) },
-		},
-	];
+	const {
+		doc: source,
+		formUuid,
+		own,
+	} = withOwnLinks(
+		fixture("followup", [
+			f({ uuid: first, kind: "text", id: "contact" }),
+			f({ uuid: next, kind: "text", id: "alternate" }),
+		]),
+		[
+			{
+				identifier: "home",
+				relationship: "child",
+				targetType: "patient",
+				target: { kind: "expression", expr: term(formField(first)) },
+			},
+		],
+	);
 	const stored = blueprintDocSchema.parse(toPersistableDoc(source));
 	const doc = hydratePersistedBlueprint(stored);
 	expect(toPersistableDoc(doc)).toEqual(stored);
@@ -286,19 +307,16 @@ it("keeps an unmarked shared lookup through formula edits and a connection renam
 
 it("keeps shared link calculations and refuses a new lookup guard on the shared change", () => {
 	const key = testUuid("shared-contact");
-	const doc = fixture("followup", [
-		f({ uuid: key, kind: "text", id: "contact" }),
-	]);
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-	const own = doc.forms[formUuid].caseOperations?.[0];
-	if (own?.action !== "own") throw new Error("Missing the shared change.");
 	const target = { kind: "expression" as const, expr: term(formField(key)) };
 	const link = { relationship: "child" as const, targetType: "patient" };
-	own.links = [
-		{ ...link, identifier: "former", target: null, nativeIndex: "empty" },
-		{ ...link, identifier: "direct", target, keepTargetId: true },
-		{ ...link, identifier: "filtered", target, nativeIndex: "lookup" },
-	];
+	const { doc, formUuid, own } = withOwnLinks(
+		fixture("followup", [f({ uuid: key, kind: "text", id: "contact" })]),
+		[
+			{ ...link, identifier: "former", target: null, nativeIndex: "empty" },
+			{ ...link, identifier: "direct", target, keepTargetId: true },
+			{ ...link, identifier: "filtered", target, nativeIndex: "lookup" },
+		],
+	);
 	for (const form of artifacts(doc).forms) {
 		const index = `${scope}/${UPDATE}/case/index`;
 		expect(form.bind(`${index}/former`).calculate).toBe("''");
@@ -392,13 +410,11 @@ it("emits an ordinary shared update in both artifacts and limits multiple select
 	).toBeUndefined();
 });
 it("keeps a relative link ID at each selected case's index and looks up the unmarked link", () => {
-	const doc = fixture("followup", [f({ kind: "text", id: "contact" })]);
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-	const [uuid] = doc.fieldOrder[formUuid];
-	const own = doc.forms[formUuid].caseOperations?.[0];
-	if (own?.action !== "own") throw new Error("Missing the shared change.");
+	const unlinked = fixture("followup", [f({ kind: "text", id: "contact" })]);
+	const [uuid] =
+		unlinked.fieldOrder[unlinked.formOrder[unlinked.moduleOrder[0]][0]];
 	const link = { relationship: "child" as const, targetType: "patient" };
-	own.links = [
+	const { doc } = withOwnLinks(unlinked, [
 		{
 			...link,
 			identifier: "direct",
@@ -413,7 +429,7 @@ it("keeps a relative link ID at each selected case's index and looks up the unma
 			identifier: "filtered",
 			target: { kind: "expression", expr: term(formField(uuid)) },
 		},
-	];
+	]);
 	for (const form of artifacts(doc).forms) {
 		const index = `${scope}/${UPDATE}/case/index`;
 		expect(form.bind(`${index}/direct`).calculate).toBe(
@@ -667,12 +683,16 @@ it("leaves an earlier retype intact when the ordinary final action only closes",
 	}
 });
 it("closes every selected case on a condition the Case Management tab cannot state, with HQ's close action never", () => {
-	const doc = fixture("close", [f({ kind: "text", id: "outcome" })]);
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-	const outcome = doc.fieldOrder[formUuid][0];
-	(doc.forms[formUuid] as Form).closeCondition = eq(
-		formField(outcome),
-		literal("it's done"),
+	const doc = editDoc(
+		fixture("close", [f({ kind: "text", id: "outcome" })]),
+		(doc) => {
+			const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+			const outcome = doc.fieldOrder[formUuid][0];
+			(doc.forms[formUuid] as Form).closeCondition = eq(
+				formField(outcome),
+				literal("it's done"),
+			);
+		},
 	);
 	const output = artifacts(doc);
 	expect(basicForm(output.hq, 0, 0).actions.close_case.condition.type).toBe(
@@ -723,16 +743,20 @@ it("closes every selected case on a condition the Case Management tab cannot sta
 });
 
 it("writes automatic selection on the ordinary list and its collection datum", () => {
-	const doc = fixture("followup", [
-		f({
-			kind: "text",
-			id: "note",
-			caseWrite: { caseType: "patient", property: "note" },
-		}),
-	]);
-	const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
-	if (!config?.selection) throw new Error("Missing case selection");
-	config.selection = { ...config.selection, autoSelect: true };
+	const doc = editDoc(
+		fixture("followup", [
+			f({
+				kind: "text",
+				id: "note",
+				caseWrite: { caseType: "patient", property: "note" },
+			}),
+		]),
+		(doc) => {
+			const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+			if (!config?.selection) throw new Error("Missing case selection");
+			config.selection = { ...config.selection, autoSelect: true };
+		},
+	);
 	const { hq, entry } = artifacts(doc);
 	const pair = hq.modules[0]?.case_details;
 	expect(pair?.short).toMatchObject({
@@ -753,20 +777,24 @@ it("writes automatic selection on the ordinary list and its collection datum", (
 it.each([false, true])(
 	"emits a bound of 101 in HQ and Archive for the flat close (automatic %s)",
 	(automatic) => {
-		const doc = fixture("close", [
-			f({ kind: "hidden", id: "ready", calculate: "'yes'" }),
-		]);
-		doc.appSettings.runsOnlyOn = "web-apps";
-		const [module] = doc.moduleOrder;
-		const [form] = doc.formOrder[module];
-		doc.forms[form].postSubmit = "app_home";
-		const config = doc.modules[module].caseListConfig;
-		if (!config) throw new Error("Missing case list");
-		config.selection = {
-			kind: "multiple",
-			maximum: 101,
-			...(automatic && { autoSelect: true }),
-		};
+		const doc = editDoc(
+			fixture("close", [
+				f({ kind: "hidden", id: "ready", calculate: "'yes'" }),
+			]),
+			(doc) => {
+				doc.appSettings.runsOnlyOn = "web-apps";
+				const [module] = doc.moduleOrder;
+				const [form] = doc.formOrder[module];
+				doc.forms[form].postSubmit = "app_home";
+				const config = doc.modules[module].caseListConfig;
+				if (!config) throw new Error("Missing case list");
+				config.selection = {
+					kind: "multiple",
+					maximum: 101,
+					...(automatic && { autoSelect: true }),
+				};
+			},
+		);
 		const { hq, entry } = artifacts(doc);
 		expect(hq.modules[0]?.case_details.short).toMatchObject({
 			multi_select: true,

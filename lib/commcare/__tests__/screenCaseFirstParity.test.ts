@@ -16,7 +16,12 @@ import { findAll, getAttributeValue, getChildren } from "domutils";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { emissionPlan } from "@/lib/commcare/emissionPlan";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -186,27 +191,28 @@ function advancedVariant(
 	tags: readonly (number | undefined)[],
 	kinds: readonly boolean[],
 ): BlueprintDoc | undefined {
-	const doc = structuredClone(base);
-	let at = 0;
-	let typed = 0;
-	for (const moduleUuid of doc.moduleOrder) {
-		const mod = doc.modules[moduleUuid];
-		if (mod?.caseType === undefined) continue;
-		if (kinds[typed++ % kinds.length] !== true) continue;
-		mod.heldKind = "advanced";
-		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
-			const own = doc.forms[formUuid]?.caseOperations?.find(
-				(operation) => operation.action === "own",
-			);
-			const drawn = tags[at++ % tags.length];
-			if (own === undefined || drawn === undefined) continue;
-			own.placement = {
-				kind: "advanced",
-				tag: drawn === 0 ? `case_${mod.caseType}` : `kept_${drawn}`,
-			};
+	const doc = editDoc(base, (doc) => {
+		let at = 0;
+		let typed = 0;
+		for (const moduleUuid of doc.moduleOrder) {
+			const mod = doc.modules[moduleUuid];
+			if (mod?.caseType === undefined) continue;
+			if (kinds[typed++ % kinds.length] !== true) continue;
+			mod.heldKind = "advanced";
+			for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
+				const own = doc.forms[formUuid]?.caseOperations?.find(
+					(operation) => operation.action === "own",
+				);
+				const drawn = tags[at++ % tags.length];
+				if (own === undefined || drawn === undefined) continue;
+				own.placement = {
+					kind: "advanced",
+					tag: drawn === 0 ? `case_${mod.caseType}` : `kept_${drawn}`,
+				};
+			}
 		}
-	}
-	rebuildFieldParent(doc);
+		rebuildFieldParent(doc);
+	});
 	return runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).length === 0
 		? doc
 		: undefined;
@@ -264,7 +270,7 @@ function sharedScreen(
 	}>,
 ): BlueprintDoc {
 	const caseType = submenu.caseType ?? "patient";
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Shared screen",
 		caseTypes: [
 			{ name: "patient", properties: [] },
@@ -311,23 +317,25 @@ function sharedScreen(
 			},
 		],
 	});
-	doc.modules[testUuid("submenu")].parentModuleUuid = testUuid("parent");
-	if (submenu.ownScreen !== true)
-		doc.modules[testUuid("submenu")].formsInMenuAbove = true;
-	rebuildFieldParent(doc);
+	const doc = editDoc(built, (doc) => {
+		doc.modules[testUuid("submenu")].parentModuleUuid = testUuid("parent");
+		if (submenu.ownScreen !== true)
+			doc.modules[testUuid("submenu")].formsInMenuAbove = true;
+		rebuildFieldParent(doc);
+	});
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	return doc;
 }
 
 /** `sharedScreen(submenu)` with the parent's kind held advanced and the
- *  submenu basic. A new document object, since every projection caches its
- *  answers per document. */
+ *  submenu basic. */
 function underAdvancedParent(
 	submenu: Parameters<typeof sharedScreen>[0],
 ): BlueprintDoc {
-	const doc = structuredClone(sharedScreen(submenu));
-	doc.modules[testUuid("parent")].heldKind = "advanced";
-	rebuildFieldParent(doc);
+	const doc = editDoc(sharedScreen(submenu), (doc) => {
+		doc.modules[testUuid("parent")].heldKind = "advanced";
+		rebuildFieldParent(doc);
+	});
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	expect(menuEmittedAdvanced(doc, testUuid("parent"))).toBe(true);
 	expect(menuEmittedAdvanced(doc, testUuid("submenu"))).toBe(false);
@@ -386,7 +394,7 @@ function advancedWithCaseListEntry(
 	} = {},
 ): BlueprintDoc {
 	const review = visit("Review patient");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Advanced entry",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -417,14 +425,16 @@ function advancedWithCaseListEntry(
 		],
 	});
 	const moduleUuid = testUuid("advanced");
-	doc.modules[moduleUuid].heldKind = "advanced";
-	(doc.formOrder[moduleUuid] ?? []).forEach((formUuid, index) => {
-		const tag = options.heldTags?.[index];
-		const own = doc.forms[formUuid]?.caseOperations?.[0];
-		if (tag !== undefined && own?.action === "own")
-			own.placement = { kind: "advanced", tag };
+	const doc = editDoc(built, (doc) => {
+		doc.modules[moduleUuid].heldKind = "advanced";
+		(doc.formOrder[moduleUuid] ?? []).forEach((formUuid, index) => {
+			const tag = options.heldTags?.[index];
+			const own = doc.forms[formUuid]?.caseOperations?.[0];
+			if (tag !== undefined && own?.action === "own")
+				own.placement = { kind: "advanced", tag };
+		});
+		rebuildFieldParent(doc);
 	});
-	rebuildFieldParent(doc);
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	return doc;
 }

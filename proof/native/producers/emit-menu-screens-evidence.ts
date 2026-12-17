@@ -74,7 +74,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import AdmZip from "adm-zip";
 import { testUuid } from "../../../__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "../../../lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "../../../lib/__tests__/docHelpers";
 import type { CaseRow } from "../../../lib/case-store";
 import { caseListActionRolesFixture } from "../../../lib/commcare/__tests__/caseListActionRolesFixture";
 import { twoMenus } from "../../../lib/commcare/__tests__/menuFormRoutesFixture";
@@ -1203,7 +1208,7 @@ function linkedFirstMenu(distinctTypes: boolean): BlueprintDoc {
 		fields: [f({ kind: "text", id: "note", label: proseText("Note") })],
 	});
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Step back control",
 		caseTypes: [
 			{ name: "alpha", properties: [] },
@@ -1252,8 +1257,10 @@ function linkedFirstMenu(distinctTypes: boolean): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[testUuid("step-alpha-above")].formsInMenuAbove = true;
-	doc.modules[testUuid("step-beta-above")].formsInMenuAbove = true;
+	const doc = editDoc(built, (doc) => {
+		doc.modules[testUuid("step-alpha-above")].formsInMenuAbove = true;
+		doc.modules[testUuid("step-beta-above")].formsInMenuAbove = true;
+	});
 	return doc;
 }
 
@@ -1263,7 +1270,7 @@ function linkedFirstMenu(distinctTypes: boolean): BlueprintDoc {
 function twoRegistrationsControl(): BlueprintDoc {
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 	const name = testUuid("two-registrations-name");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Two registrations control",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -1305,7 +1312,7 @@ function twoRegistrationsControl(): BlueprintDoc {
 		],
 	});
 	const formUuid = testUuid("two-registrations-form");
-	const form = doc.forms[formUuid];
+	const form = built.forms[formUuid];
 	const own = form.caseOperations?.[0];
 	if (own?.action !== "own")
 		throw new Error("The registration form has its own case first.");
@@ -1325,22 +1332,24 @@ function twoRegistrationsControl(): BlueprintDoc {
 			},
 		],
 	} as CaseOperation;
-	doc.forms[formUuid] = {
-		...form,
-		caseOperations: [...(form.caseOperations ?? []), second],
-	};
-	doc.modules[testUuid("two-registrations-host")].caseListRegistrationForm = {
-		kind: "always",
-		formUuid,
-		afterSubmit: "case-list",
-	};
+	const doc = editDoc(built, (doc) => {
+		doc.forms[formUuid] = {
+			...form,
+			caseOperations: [...(form.caseOperations ?? []), second],
+		};
+		doc.modules[testUuid("two-registrations-host")].caseListRegistrationForm = {
+			kind: "always",
+			formUuid,
+			afterSubmit: "case-list",
+		};
+	});
 	return doc;
 }
 
 /** The first menu lists a case-loading form directly. Previous ends at a
  * commandless frame; the ordinary menu's follow-up consumes the same datum. */
 function previousOnFirstMenu(otherType = false): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Return to visits",
 		caseTypes: [
 			{ name: "patient", properties: [] },
@@ -1371,12 +1380,14 @@ function previousOnFirstMenu(otherType = false): BlueprintDoc {
 			],
 		})),
 	});
-	doc.modules[testUuid("first-menu-previous-menu-0")].formsInMenuAbove = true;
-	doc.forms[testUuid("first-menu-previous-form-0")].postSubmit = "previous";
+	const doc = editDoc(built, (doc) => {
+		doc.modules[testUuid("first-menu-previous-menu-0")].formsInMenuAbove = true;
+		doc.forms[testUuid("first-menu-previous-form-0")].postSubmit = "previous";
+	});
 	return admitted("previous to first menu", doc);
 }
 function submenuOnFirstMenu(registration: boolean): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Patient reviews",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -1427,15 +1438,17 @@ function submenuOnFirstMenu(registration: boolean): BlueprintDoc {
 	});
 	const above = testUuid("first-menu-submenu-0"),
 		host = testUuid("first-menu-submenu-1");
-	doc.modules[above].formsInMenuAbove = true;
-	doc.modules[host].parentModuleUuid = above;
-	if (registration)
-		doc.modules[host].caseListRegistrationForm = {
-			kind: "always",
-			formUuid: testUuid("first-menu-register"),
-			afterSubmit: "new-case",
-		};
-	else doc.forms[testUuid("first-menu-submenu-form-1")].postSubmit = "module";
+	const doc = editDoc(built, (doc) => {
+		doc.modules[above].formsInMenuAbove = true;
+		doc.modules[host].parentModuleUuid = above;
+		if (registration)
+			doc.modules[host].caseListRegistrationForm = {
+				kind: "always",
+				formUuid: testUuid("first-menu-register"),
+				afterSubmit: "new-case",
+			};
+		else doc.forms[testUuid("first-menu-submenu-form-1")].postSubmit = "module";
+	});
 	return admitted("first menu patient reviews", doc);
 }
 write("first-menu-previous", previousOnFirstMenu(), ROLES);
@@ -1470,27 +1483,29 @@ function surveyMenu(key: string, name: string, extra: object = {}) {
 /** Core reads both badge carriers, first on the home screen and again on
  * the chosen menu. The same installed app runs with one and two records. */
 {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Visit records",
 		modules: [
 			surveyMenu("badge-visits", "Visits"),
 			surveyMenu("badge-notes", "Notes"),
 		],
 	});
-	doc.modules[testUuid("badge-visits")].badge = {
-		kind: "calculation",
-		expression: {
-			kind: "count",
-			via: { kind: "cases", source: "casedb", where: [] },
-		},
-	};
-	doc.modules[testUuid("badge-notes")].badge = { kind: "text", text: "New" };
-	doc.forms[testUuid("badge-visits-form")].badge = {
-		kind: "text",
-		text: "Ready",
-	};
-	doc.forms[testUuid("badge-notes-form")].badge =
-		doc.modules[testUuid("badge-visits")].badge;
+	const doc = editDoc(built, (doc) => {
+		doc.modules[testUuid("badge-visits")].badge = {
+			kind: "calculation",
+			expression: {
+				kind: "count",
+				via: { kind: "cases", source: "casedb", where: [] },
+			},
+		};
+		doc.modules[testUuid("badge-notes")].badge = { kind: "text", text: "New" };
+		doc.forms[testUuid("badge-visits-form")].badge = {
+			kind: "text",
+			text: "Ready",
+		};
+		doc.forms[testUuid("badge-notes-form")].badge =
+			doc.modules[testUuid("badge-visits")].badge;
+	});
 	const verdict = mutationCommitVerdict(doc, [], lookupContextOf(undefined));
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict));
 	write("menu-badge-readings", doc, NONE);
@@ -1517,7 +1532,7 @@ function surveyMenu(key: string, name: string, extra: object = {}) {
 	};
 	const visits = surveyMenu("district-visits", "Visits");
 	const options = surveyMenu("district-options", "Options");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "District work",
 		modules: [
 			visits,
@@ -1533,7 +1548,9 @@ function surveyMenu(key: string, name: string, extra: object = {}) {
 			},
 		],
 	});
-	doc.modules[testUuid("district-visits")].displayCondition = rule;
+	const doc = editDoc(built, (doc) => {
+		doc.modules[testUuid("district-visits")].displayCondition = rule;
+	});
 	write("worker-record-menu-readings", doc, NONE);
 }
 
@@ -1688,7 +1705,7 @@ function workerPlaceForms(): BlueprintDoc {
  *   submenu's tile, fails, and so does the submenu's own screen.
  */
 function workerPlaceMenus(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Worker place menus",
 		modules: [
 			surveyMenu("worker-place-reports", "Placed reports", {
@@ -1704,12 +1721,15 @@ function workerPlaceMenus(): BlueprintDoc {
 			}),
 		],
 	});
-	doc.modules[testUuid("worker-place-reports")].formsInMenuAbove = true;
-	doc.modules[testUuid("worker-place-district-rounds")].parentModuleUuid =
-		testUuid("worker-place-districts");
-	doc.modules[testUuid("worker-place-district-rounds")].formsInMenuAbove = true;
-	doc.modules[testUuid("worker-place-ward-notes")].parentModuleUuid =
-		testUuid("worker-place-wards");
+	const doc = editDoc(built, (doc) => {
+		doc.modules[testUuid("worker-place-reports")].formsInMenuAbove = true;
+		doc.modules[testUuid("worker-place-district-rounds")].parentModuleUuid =
+			testUuid("worker-place-districts");
+		doc.modules[testUuid("worker-place-district-rounds")].formsInMenuAbove =
+			true;
+		doc.modules[testUuid("worker-place-ward-notes")].parentModuleUuid =
+			testUuid("worker-place-wards");
+	});
 	return admitted("worker-place menus", doc);
 }
 
@@ -1778,7 +1798,7 @@ function menuLandings(): BlueprintDoc {
 		type: "followup" as const,
 		fields: [f({ kind: "text", id: "note", label: proseText("Note") })],
 	});
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Menu landings",
 		caseTypes: [
 			{ name: "ward", properties: [] },
@@ -1883,32 +1903,34 @@ function menuLandings(): BlueprintDoc {
 			},
 		],
 	});
-	/* Where a publish keeps a form's own load: its own case operation's
-	 * held placement, the tag HQ's case configuration holds. */
-	const keepLoadUnder = (formKey: string, tag: string) => {
-		const own = doc.forms[testUuid(formKey)]?.caseOperations?.find(
-			(operation) => operation.action === "own",
-		);
-		if (own === undefined)
-			throw new Error(`"${formKey}" holds no own case to keep a load for.`);
-		own.placement = { kind: "advanced", tag };
-	};
-	doc.modules[testUuid("landings-ward-beds")].parentModuleUuid =
-		testUuid("landings-wards");
-	doc.modules[testUuid("landings-clinic-rooms")].parentModuleUuid =
-		testUuid("landings-clinics");
-	doc.modules[testUuid("landings-patients")].heldKind = "advanced";
-	doc.modules[testUuid("landings-reviews")].heldKind = "advanced";
-	keepLoadUnder("landings-review-close", "review");
-	doc.modules[testUuid("landings-checks")].heldKind = "advanced";
-	keepLoadUnder("landings-check-start", "case_check");
-	keepLoadUnder("landings-check-finish", "case_check");
-	doc.modules[testUuid("landings-visits")].heldKind = "advanced";
-	doc.modules[testUuid("landings-visit-list")].parentModuleUuid =
-		testUuid("landings-visits");
-	doc.modules[testUuid("landings-visit-list")].formsInMenuAbove = true;
-	doc.modules[testUuid("landings-visit-notes")].parentModuleUuid =
-		testUuid("landings-visits");
+	const doc = editDoc(built, (doc) => {
+		/* Where a publish keeps a form's own load: its own case operation's
+		 * held placement, the tag HQ's case configuration holds. */
+		const keepLoadUnder = (formKey: string, tag: string) => {
+			const own = doc.forms[testUuid(formKey)]?.caseOperations?.find(
+				(operation) => operation.action === "own",
+			);
+			if (own === undefined)
+				throw new Error(`"${formKey}" holds no own case to keep a load for.`);
+			own.placement = { kind: "advanced", tag };
+		};
+		doc.modules[testUuid("landings-ward-beds")].parentModuleUuid =
+			testUuid("landings-wards");
+		doc.modules[testUuid("landings-clinic-rooms")].parentModuleUuid =
+			testUuid("landings-clinics");
+		doc.modules[testUuid("landings-patients")].heldKind = "advanced";
+		doc.modules[testUuid("landings-reviews")].heldKind = "advanced";
+		keepLoadUnder("landings-review-close", "review");
+		doc.modules[testUuid("landings-checks")].heldKind = "advanced";
+		keepLoadUnder("landings-check-start", "case_check");
+		keepLoadUnder("landings-check-finish", "case_check");
+		doc.modules[testUuid("landings-visits")].heldKind = "advanced";
+		doc.modules[testUuid("landings-visit-list")].parentModuleUuid =
+			testUuid("landings-visits");
+		doc.modules[testUuid("landings-visit-list")].formsInMenuAbove = true;
+		doc.modules[testUuid("landings-visit-notes")].parentModuleUuid =
+			testUuid("landings-visits");
+	});
 	const verdict = mutationCommitVerdict(doc, [], lookupContextOf(undefined));
 	if (!verdict.ok)
 		throw new Error(
@@ -1986,7 +2008,7 @@ function pinnedTileDocument(): BlueprintDoc {
 		type: "followup" as const,
 		fields: [f({ kind: "text", id: "note", label: proseText("Note") })],
 	});
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Pinned tile",
 		caseTypes: [
 			{ name: "household", properties: [] },
@@ -2079,18 +2101,20 @@ function pinnedTileDocument(): BlueprintDoc {
 			},
 		],
 	});
-	doc.modules[testUuid("tiles-household-rounds")].parentModuleUuid =
-		testUuid("tiles-households");
-	doc.modules[testUuid("tiles-members")].parentCaseModuleUuid =
-		testUuid("tiles-households");
-	doc.modules[testUuid("tiles-village-rounds")].parentModuleUuid =
-		testUuid("tiles-villages");
-	doc.modules[testUuid("tiles-household-clinics")].parentModuleUuid =
-		testUuid("tiles-households");
-	doc.modules[testUuid("tiles-residents")].parentCaseModuleUuid =
-		testUuid("tiles-villages");
-	doc.modules[testUuid("tiles-member-visits")].parentCaseModuleUuid =
-		testUuid("tiles-households");
+	const doc = editDoc(built, (doc) => {
+		doc.modules[testUuid("tiles-household-rounds")].parentModuleUuid =
+			testUuid("tiles-households");
+		doc.modules[testUuid("tiles-members")].parentCaseModuleUuid =
+			testUuid("tiles-households");
+		doc.modules[testUuid("tiles-village-rounds")].parentModuleUuid =
+			testUuid("tiles-villages");
+		doc.modules[testUuid("tiles-household-clinics")].parentModuleUuid =
+			testUuid("tiles-households");
+		doc.modules[testUuid("tiles-residents")].parentCaseModuleUuid =
+			testUuid("tiles-villages");
+		doc.modules[testUuid("tiles-member-visits")].parentCaseModuleUuid =
+			testUuid("tiles-households");
+	});
 	return admitted("pinned-tile", doc);
 }
 

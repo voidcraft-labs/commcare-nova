@@ -13,7 +13,12 @@
 import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap, type CaseStore } from "@/lib/case-store";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
@@ -358,7 +363,7 @@ describe("a search's population", () => {
 
 	it("requires and applies the menu parent on an implicit Advanced form choice", async () => {
 		await claimTheirs();
-		const doc = buildDoc({
+		const built = buildDoc({
 			appId: APP_ID,
 			caseTypes: [PATIENT, VISIT],
 			modules: [
@@ -377,9 +382,11 @@ describe("a search's population", () => {
 				},
 			],
 		});
-		const [people, visits] = doc.moduleOrder;
-		doc.modules[visits].heldKind = "advanced";
-		doc.modules[visits].parentCaseModuleUuid = people;
+		const [people, visits] = built.moduleOrder;
+		const doc = editDoc(built, (doc) => {
+			doc.modules[visits].heldKind = "advanced";
+			doc.modules[visits].parentCaseModuleUuid = people;
+		});
 		const world = runningWorld({ ...doc, caseTypes: [PATIENT, VISIT] });
 		const request = {
 			moduleUuid: visits,
@@ -402,20 +409,22 @@ describe("a search's population", () => {
 
 	it("keeps a restored case out of a form choice when its owner is excluded, while the standalone advanced list still offers it", async () => {
 		await claimTheirs();
-		const doc = buildDoc({
+		const built = buildDoc({
 			appId: APP_ID,
 			caseTypes: [PATIENT],
 			modules: [list("People")],
 		});
-		const moduleUuid = doc.moduleOrder[0];
-		doc.modules[moduleUuid] = {
-			...doc.modules[moduleUuid],
-			heldKind: "advanced",
-			caseSearchConfig: {
-				searchActionEnabled: false,
-				excludedOwnerIds: term(literal(OTHER_WORKER)),
-			},
-		};
+		const moduleUuid = built.moduleOrder[0];
+		const doc = editDoc(built, (doc) => {
+			doc.modules[moduleUuid] = {
+				...doc.modules[moduleUuid],
+				heldKind: "advanced",
+				caseSearchConfig: {
+					searchActionEnabled: false,
+					excludedOwnerIds: term(literal(OTHER_WORKER)),
+				},
+			};
+		});
 		const world = runningWorld({ ...doc, caseTypes: [PATIENT] });
 		expect(
 			await recordIds(world, {
@@ -430,20 +439,22 @@ describe("a search's population", () => {
 
 	it("retains a restored case on the standalone list while its separate remote Search excludes that owner", async () => {
 		await claimTheirs();
-		const doc = buildDoc({
+		const built = buildDoc({
 			appId: APP_ID,
 			caseTypes: [PATIENT],
 			modules: [list("People")],
 		});
-		const moduleUuid = doc.moduleOrder[0];
-		doc.modules[moduleUuid] = {
-			...doc.modules[moduleUuid],
-			heldKind: "advanced",
-			caseSearchConfig: {
-				workflow: "listFirst",
-				excludedOwnerIds: term(literal(OTHER_WORKER)),
-			},
-		};
+		const moduleUuid = built.moduleOrder[0];
+		const doc = editDoc(built, (doc) => {
+			doc.modules[moduleUuid] = {
+				...doc.modules[moduleUuid],
+				heldKind: "advanced",
+				caseSearchConfig: {
+					workflow: "listFirst",
+					excludedOwnerIds: term(literal(OTHER_WORKER)),
+				},
+			};
+		});
 		const world = runningWorld({ ...doc, caseTypes: [PATIENT] });
 		expect(
 			await recordIds(world, { moduleUuid, listPurpose: "advanced-list-item" }),
@@ -458,21 +469,23 @@ describe("a search's population", () => {
 	});
 	it("filters a later form choice using the earlier list in this entry, even when the menu last selected a different case", async () => {
 		await claimTheirs();
-		const doc = buildDoc({
+		const built = buildDoc({
 			appId: APP_ID,
 			caseTypes: [PATIENT],
 			modules: [list("People"), list("Confirm person")],
 		});
-		const [source, later] = doc.moduleOrder;
-		const config = doc.modules[later].caseListConfig;
+		const [source, later] = built.moduleOrder;
+		const config = built.modules[later].caseListConfig;
 		if (!config) throw new Error("Missing case list");
-		doc.modules[later] = {
-			...doc.modules[later],
-			caseListConfig: {
-				...config,
-				filter: eq(prop("patient", "case_id"), chosenCase(source)),
-			},
-		};
+		const doc = editDoc(built, (doc) => {
+			doc.modules[later] = {
+				...doc.modules[later],
+				caseListConfig: {
+					...config,
+					filter: eq(prop("patient", "case_id"), chosenCase(source)),
+				},
+			};
+		});
 		const world = {
 			...runningWorld({ ...doc, caseTypes: [PATIENT] }),
 			selections: {

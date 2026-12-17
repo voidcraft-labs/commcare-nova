@@ -1,5 +1,10 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
@@ -10,7 +15,7 @@ import { formField, term } from "@/lib/domain/expression/builders";
 /** A follow-up saved before shared connections recorded their lookup. */
 export function legacySharedLookup(): BlueprintDoc {
 	const contact = testUuid("shared-lookup-contact");
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
 			{
@@ -30,16 +35,18 @@ export function legacySharedLookup(): BlueprintDoc {
 			},
 		],
 	});
-	const own = Object.values(doc.forms)[0]?.caseOperations?.[0];
-	if (own?.action !== "own") throw new Error("Missing the shared update.");
-	own.links = [
-		{
-			identifier: "home",
-			relationship: "child",
-			targetType: "patient",
-			target: { kind: "expression", expr: term(formField(contact)) },
-		},
-	];
+	const doc = editDoc(built, (doc) => {
+		const own = Object.values(doc.forms)[0]?.caseOperations?.[0];
+		if (own?.action !== "own") throw new Error("Missing the shared update.");
+		own.links = [
+			{
+				identifier: "home",
+				relationship: "child",
+				targetType: "patient",
+				target: { kind: "expression", expr: term(formField(contact)) },
+			},
+		];
+	});
 	const saved = blueprintDocSchema.parse(toPersistableDoc(doc));
 	return hydratePersistedBlueprint(saved);
 }

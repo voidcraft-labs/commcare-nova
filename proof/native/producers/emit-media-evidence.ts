@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import AdmZip from "adm-zip";
 import { testMediaAssetId, testUuid } from "../../../__tests__/helpers/uuid";
+import { editDoc } from "../../../lib/__tests__/docHelpers";
 import {
 	localizedMediaWireFixture,
 	type MediaFormatSet,
@@ -106,23 +107,22 @@ const SVG_ID = testMediaAssetId("wire-svg");
  */
 function svgRefusedScenario(): { doc: BlueprintDoc; assets: AssetManifest } {
 	const fixture = mediaWireFixture(false, "none");
-	// A fresh copy: the fixture's document was read, and read results are
-	// cached by object, before this adds an option to it.
-	const doc = structuredClone(fixture.doc);
 	const assets = fixture.assets;
-	const choice = Object.values(doc.fields).find(
-		(field) => field.kind === "single_select",
-	);
-	if (
-		choice?.kind !== "single_select" ||
-		choice.optionsSource.kind !== "inline"
-	)
-		throw new Error("The media fixture holds an inline select.");
-	choice.optionsSource.options.push({
-		uuid: testUuid("wire-svg-option"),
-		value: "svg",
-		label: proseText("SVG"),
-		media: { image: SVG_ID },
+	const doc = editDoc(fixture.doc, (doc) => {
+		const choice = Object.values(doc.fields).find(
+			(field) => field.kind === "single_select",
+		);
+		if (
+			choice?.kind !== "single_select" ||
+			choice.optionsSource.kind !== "inline"
+		)
+			throw new Error("The media fixture holds an inline select.");
+		choice.optionsSource.options.push({
+			uuid: testUuid("wire-svg-option"),
+			value: "svg",
+			label: proseText("SVG"),
+			media: { image: SVG_ID },
+		});
 	});
 	const bytes = readFileSync(new URL(`../../../${SVG_FILE}`, import.meta.url));
 	const contentHash = createHash("sha256").update(bytes).digest("hex");

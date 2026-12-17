@@ -15,6 +15,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FormSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -290,8 +291,9 @@ function nested(
 			},
 		],
 	});
-	doc.modules[CHILD].parentModuleUuid = PARENT;
-	return doc;
+	return editDoc(doc, (doc) => {
+		doc.modules[CHILD].parentModuleUuid = PARENT;
+	});
 }
 
 const several = { kind: "multiple" as const, maximum: 5 };
@@ -369,18 +371,20 @@ describe("setCaseListMeta: the selection mode", () => {
 	});
 
 	it("writes no after-submit destination on a form with links", () => {
-		const doc = nested();
-		linkFrom(doc, PARENT_FORM);
+		const doc = editDoc(nested(), (doc) => {
+			linkFrom(doc, PARENT_FORM);
+		});
 		const next = reduce(doc, [multi]);
 		expect("postSubmit" in next.forms[PARENT_FORM]).toBe(false);
 	});
 
 	it("pins module where the slot was absent when the module returns to one case", () => {
-		const doc = nested();
-		doc.modules[PARENT].caseListConfig = {
-			...(doc.modules[PARENT].caseListConfig ?? caseListConfig([])),
-			selection: several,
-		};
+		const doc = editDoc(nested(), (doc) => {
+			doc.modules[PARENT].caseListConfig = {
+				...(doc.modules[PARENT].caseListConfig ?? caseListConfig([])),
+				selection: several,
+			};
+		});
 		expect(effectivePostSubmit(doc, PARENT_FORM)).toBe("module");
 		const next = reduce(doc, [
 			{ kind: "setCaseListMeta", uuid: PARENT, patch: { selection: null } },
@@ -397,8 +401,9 @@ describe("the built-in otherwise", () => {
 	};
 
 	it("moves previous to module when Forms read the search turns on", () => {
-		const doc = nested();
-		otherwiseOn(doc, OTHER_FORM, "previous");
+		const doc = editDoc(nested(), (doc) => {
+			otherwiseOn(doc, OTHER_FORM, "previous");
+		});
 		const next = reduce(doc, [
 			{
 				kind: "updateModule",
@@ -415,9 +420,10 @@ describe("the built-in otherwise", () => {
 	});
 
 	it("moves previous to module, and a child's module past its withheld parent menu to firstMenu, when the parent selects several", () => {
-		const doc = nested();
-		otherwiseOn(doc, PARENT_FORM, "previous");
-		otherwiseOn(doc, CHILD_FORM, "module");
+		const doc = editDoc(nested(), (doc) => {
+			otherwiseOn(doc, PARENT_FORM, "previous");
+			otherwiseOn(doc, CHILD_FORM, "module");
+		});
 		const next = reduce(doc, [multi]);
 		expect(next.forms[PARENT_FORM].otherwise).toEqual({
 			kind: "destination",
@@ -430,9 +436,10 @@ describe("the built-in otherwise", () => {
 	});
 
 	it("moves previous past module to the parent menu when a child menu goes off the menu", () => {
-		const doc = nested();
-		otherwiseOn(doc, CHILD_FORM, "previous");
-		otherwiseOn(doc, PARENT_FORM, "previous");
+		const doc = editDoc(nested(), (doc) => {
+			otherwiseOn(doc, CHILD_FORM, "previous");
+			otherwiseOn(doc, PARENT_FORM, "previous");
+		});
 		const next = reduce(doc, [
 			{ kind: "updateModule", uuid: CHILD, patch: { hiddenFromMenu: true } },
 		]);
@@ -448,8 +455,9 @@ describe("the built-in otherwise", () => {
 	});
 
 	it("moves previous to firstMenu on a top-level menu taken off the menu", () => {
-		const doc = nested();
-		otherwiseOn(doc, PARENT_FORM, "previous");
+		const doc = editDoc(nested(), (doc) => {
+			otherwiseOn(doc, PARENT_FORM, "previous");
+		});
 		const next = reduce(doc, [
 			{ kind: "updateModule", uuid: PARENT, patch: { hiddenFromMenu: true } },
 		]);
@@ -460,8 +468,9 @@ describe("the built-in otherwise", () => {
 	});
 
 	it("moves parentMenu to firstMenu when the module becomes top-level", () => {
-		const doc = nested();
-		otherwiseOn(doc, CHILD_FORM, "parentMenu");
+		const doc = editDoc(nested(), (doc) => {
+			otherwiseOn(doc, CHILD_FORM, "parentMenu");
+		});
 		const next = reduce(doc, [
 			{ kind: "moveModule", uuid: CHILD, parentModuleUuid: null, after: null },
 		]);
@@ -472,15 +481,16 @@ describe("the built-in otherwise", () => {
 	});
 
 	it("keeps an otherwise still offered, and never touches an otherwise link", () => {
-		const doc = nested();
-		otherwiseOn(doc, PARENT_FORM, "module");
-		linkFrom(doc, CHILD_FORM);
 		const link = {
 			kind: "link" as const,
 			uuid: testUuid("00000000-0000-4000-8000-0000000c0108"),
 			target: { type: "module" as const, moduleUuid: OTHER },
 		};
-		doc.forms[CHILD_FORM].otherwise = link;
+		const doc = editDoc(nested(), (doc) => {
+			otherwiseOn(doc, PARENT_FORM, "module");
+			linkFrom(doc, CHILD_FORM);
+			doc.forms[CHILD_FORM].otherwise = link;
+		});
 		const next = reduce(doc, [multi]);
 		expect(next.forms[PARENT_FORM].otherwise).toEqual({
 			kind: "destination",
@@ -492,11 +502,12 @@ describe("the built-in otherwise", () => {
 
 describe("moveModule: the module's parent", () => {
 	it("moves module to firstMenu under a parent that selects several cases", () => {
-		const doc = nested({ other: "module" });
-		doc.modules[PARENT].caseListConfig = {
-			...(doc.modules[PARENT].caseListConfig ?? caseListConfig([])),
-			selection: several,
-		};
+		const doc = editDoc(nested({ other: "module" }), (doc) => {
+			doc.modules[PARENT].caseListConfig = {
+				...(doc.modules[PARENT].caseListConfig ?? caseListConfig([])),
+				selection: several,
+			};
+		});
 		const next = reduce(doc, [
 			{
 				kind: "moveModule",
@@ -519,8 +530,9 @@ describe("moveModule: the module's parent", () => {
 
 describe("moveForm: the form's module", () => {
 	it("moves previous to firstMenu when the form lands in a module off the menu", () => {
-		const doc = nested({ other: "previous" });
-		doc.modules[PARENT].hiddenFromMenu = true;
+		const doc = editDoc(nested({ other: "previous" }), (doc) => {
+			doc.modules[PARENT].hiddenFromMenu = true;
+		});
 		const next = reduce(doc, [
 			{ kind: "moveForm", uuid: OTHER_FORM, toModuleUuid: PARENT, after: null },
 		]);
@@ -530,12 +542,13 @@ describe("moveForm: the form's module", () => {
 
 describe("removeFormLink: the last link leaving", () => {
 	it("reconciles nothing: the planners pair the batch with the after-submit it needs", () => {
-		const doc = nested();
-		otherwiseOn(doc, PARENT_FORM, "previous");
-		doc.modules[PARENT].caseListConfig = {
-			...(doc.modules[PARENT].caseListConfig ?? caseListConfig([])),
-			selection: several,
-		};
+		const doc = editDoc(nested(), (doc) => {
+			otherwiseOn(doc, PARENT_FORM, "previous");
+			doc.modules[PARENT].caseListConfig = {
+				...(doc.modules[PARENT].caseListConfig ?? caseListConfig([])),
+				selection: several,
+			};
+		});
 		const next = reduce(doc, [
 			{ kind: "removeFormLink", formUuid: PARENT_FORM, uuid: LINK },
 		]);
@@ -550,11 +563,12 @@ describe("removeFormLink: the last link leaving", () => {
 
 describe("diffDocsToMutations: a menu-shape write the target overrides", () => {
 	it("lands the target's absent slot after the reducer pinned it", () => {
-		const prev = nested();
-		prev.modules[PARENT].caseListConfig = {
-			...(prev.modules[PARENT].caseListConfig ?? caseListConfig([])),
-			selection: several,
-		};
+		const prev = editDoc(nested(), (doc) => {
+			doc.modules[PARENT].caseListConfig = {
+				...(doc.modules[PARENT].caseListConfig ?? caseListConfig([])),
+				selection: several,
+			};
+		});
 		const next = produce(prev, (draft) => {
 			const config = draft.modules[PARENT].caseListConfig;
 			if (config !== undefined) delete config.selection;
@@ -571,8 +585,9 @@ describe("diffDocsToMutations: a menu-shape write the target overrides", () => {
 	});
 
 	it("lands the target's otherwise after the reducer moved it", () => {
-		const prev = nested();
-		otherwiseOn(prev, PARENT_FORM, "previous");
+		const prev = editDoc(nested(), (doc) => {
+			otherwiseOn(doc, PARENT_FORM, "previous");
+		});
 		const next = produce(prev, (draft) => {
 			draft.modules[PARENT].caseListConfig = {
 				...(draft.modules[PARENT].caseListConfig ?? caseListConfig([])),

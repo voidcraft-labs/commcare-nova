@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
@@ -18,7 +23,7 @@ function linkedDoc(
 	assignments: readonly { module: Uuid; value: string }[],
 	distinct = false,
 ) {
-	const doc = buildDoc({
+	const built = buildDoc({
 		caseTypes: [
 			{ name: "patient", properties: [] },
 			...(distinct
@@ -60,19 +65,20 @@ function linkedDoc(
 			},
 		],
 	});
-	doc.modules[CHILD].parentModuleUuid = ROOT;
-	if (distinct) doc.modules[CHILD].parentCaseModuleUuid = ROOT;
-	doc.forms[SOURCE].formLinks = [
-		{
-			uuid: LINK,
-			target: { type: "form", moduleUuid: CHILD, formUuid: TARGET },
-			datums: assignments.map(({ module, value }) => ({
-				name: { kind: "selected-case", module },
-				xpath: term(literal(value)),
-			})),
-		},
-	];
-	return doc;
+	return editDoc(built, (doc) => {
+		doc.modules[CHILD].parentModuleUuid = ROOT;
+		if (distinct) doc.modules[CHILD].parentCaseModuleUuid = ROOT;
+		doc.forms[SOURCE].formLinks = [
+			{
+				uuid: LINK,
+				target: { type: "form", moduleUuid: CHILD, formUuid: TARGET },
+				datums: assignments.map(({ module, value }) => ({
+					name: { kind: "selected-case", module },
+					xpath: term(literal(value)),
+				})),
+			},
+		];
+	});
 }
 
 describe("carried values for aligned selections", () => {

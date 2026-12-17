@@ -25,7 +25,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	hasEffectiveSearch,
 	NOVA_OWNED_DERIVED_PROFILE_PROPERTY_KEYS,
@@ -231,43 +236,47 @@ function withLevels(levels: readonly HqLocationType[]): ReadingProjectData {
 /** A clinic whose visit form counts the places at the level `clinic`. */
 function placesReader(): BlueprintDoc {
 	const clinicLevel = LOCATION_LEVELS[2];
-	const doc = buildDoc({
-		appId: APP_ID,
-		appName: "Clinic",
-		modules: [
-			{
-				name: "Visits",
-				forms: [
-					{
-						name: "Visit",
-						type: "survey",
-						fields: [
-							f({
-								kind: "hidden",
-								id: "clinics",
-								calculate: count({
-									kind: "locations",
-									where: [
-										eq(
-											term({ kind: "location-field", field: "type" }),
-											term({
-												kind: "location-level",
-												levelUuid: clinicLevel.uuid,
-											}),
-										),
-									],
+	const doc = editDoc(
+		buildDoc({
+			appId: APP_ID,
+			appName: "Clinic",
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								f({
+									kind: "hidden",
+									id: "clinics",
+									calculate: count({
+										kind: "locations",
+										where: [
+											eq(
+												term({ kind: "location-field", field: "type" }),
+												term({
+													kind: "location-level",
+													levelUuid: clinicLevel.uuid,
+												}),
+											),
+										],
+									}),
 								}),
-							}),
-						],
-					},
-				],
-			},
-		],
-	});
-	doc.organizationLevels = Object.fromEntries(
-		LOCATION_LEVELS.map((level) => [level.uuid, level]),
+							],
+						},
+					],
+				},
+			],
+		}),
+		(doc) => {
+			doc.organizationLevels = Object.fromEntries(
+				LOCATION_LEVELS.map((level) => [level.uuid, level]),
+			);
+			doc.organizationLevelOrder = LOCATION_LEVELS.map((level) => level.uuid);
+		},
 	);
-	doc.organizationLevelOrder = LOCATION_LEVELS.map((level) => level.uuid);
 	return doc;
 }
 

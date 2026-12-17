@@ -8,7 +8,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import {
 	concat,
@@ -111,7 +116,7 @@ it.each([
 		const computed = testUuid("ready-case-computed");
 		const first = testUuid("ready-case-first");
 		const second = testUuid("ready-case-second");
-		const doc = buildDoc({
+		const built = buildDoc({
 			appId: "eval",
 			caseTypes: [{ name: "person", properties: [] }],
 			modules: [
@@ -163,48 +168,50 @@ it.each([
 				},
 			],
 		});
-		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-		const form = doc.forms[formUuid];
-		if (!volatile)
-			form.openingAssignments = [
+		const formUuid = built.formOrder[built.moduleOrder[0]][0];
+		const doc = editDoc(built, (doc) => {
+			const form = doc.forms[formUuid];
+			if (!volatile)
+				form.openingAssignments = [
+					{
+						uuid: testUuid("ready-case-preload"),
+						field: key,
+						source: { kind: "own" },
+						property: "case_name",
+					},
+				];
+			form.caseOperations = [
+				...(form.caseOperations ?? []),
 				{
-					uuid: testUuid("ready-case-preload"),
-					field: key,
-					source: { kind: "own" },
-					property: "case_name",
+					uuid: first,
+					id: "first",
+					action: "create",
+					caseType: "person",
+					...(positioned && {
+						placement: { kind: "save-to-case", path: ["first"] },
+					}),
+					target: {
+						kind: "new",
+						expr: concat(term(literal("case-")), term(formField(computed))),
+					},
+					name: term(literal("First case")),
+				},
+				{
+					uuid: second,
+					id: "second",
+					action: "create",
+					caseType: "person",
+					...(positioned && {
+						placement: { kind: "save-to-case", path: ["second"] },
+					}),
+					target: {
+						kind: "new",
+						expr: concat(idOf(first), term(literal("-detail"))),
+					},
+					name: term(literal("Second case")),
 				},
 			];
-		form.caseOperations = [
-			...(form.caseOperations ?? []),
-			{
-				uuid: first,
-				id: "first",
-				action: "create",
-				caseType: "person",
-				...(positioned && {
-					placement: { kind: "save-to-case", path: ["first"] },
-				}),
-				target: {
-					kind: "new",
-					expr: concat(term(literal("case-")), term(formField(computed))),
-				},
-				name: term(literal("First case")),
-			},
-			{
-				uuid: second,
-				id: "second",
-				action: "create",
-				caseType: "person",
-				...(positioned && {
-					placement: { kind: "save-to-case", path: ["second"] },
-				}),
-				target: {
-					kind: "new",
-					expr: concat(idOf(first), term(literal("-detail"))),
-				},
-				name: term(literal("Second case")),
-			},
-		];
+		});
 		const opened = await openVisit(doc, formUuid);
 		const defaultAnswer = opened.openingCheckpoint?.state["/data/key"]?.value;
 		if (volatile) expect(defaultAnswer).toMatch(/^[0-9a-f-]{36}$/);
@@ -348,41 +355,46 @@ describe("a form check of a form that keeps its own opening choices", () => {
 	it.each(["expression", "worker-record"] as const)(
 		"evaluates a shared form on the record its %s replacement reaches",
 		async (source) => {
-			const { doc, formUuid, context } = fixture();
-			const menu = doc.moduleOrder[0];
+			const { doc: built, formUuid, context } = fixture();
+			const menu = built.moduleOrder[0];
 			const shared = testUuid("evaluate-shared-entry");
-			const parent = doc.forms[formUuid];
+			const parent = built.forms[formUuid];
 			const choices = parent.caseSelections;
 			const primary = choices?.findLast(
 				({ source }) => source.kind === "choose",
 			);
 			if (!choices || !primary)
 				throw new Error("The fixture needs a primary selection.");
-			doc.forms[shared] = {
-				uuid: shared,
-				name: "Shared visit",
-				id: "shared_visit",
-				type: parent.type,
-				shadowOf: {
-					form: formUuid,
-					selections: choices.map((choice) => ({
-						kind: "replace",
-						selection: choice.uuid,
-						caseType:
-							choice === primary && source === "worker-record"
-								? "commcare-user"
-								: choice.caseType,
-						source:
-							choice === primary
-								? source === "worker-record"
-									? { kind: "worker-record" }
-									: { kind: "expression", value: term(literal("replacement")) }
-								: choice.source,
-					})),
-				},
-			};
-			doc.formOrder[menu].push(shared);
-			doc.fieldOrder[shared] = [];
+			const doc = editDoc(built, (doc) => {
+				doc.forms[shared] = {
+					uuid: shared,
+					name: "Shared visit",
+					id: "shared_visit",
+					type: parent.type,
+					shadowOf: {
+						form: formUuid,
+						selections: choices.map((choice) => ({
+							kind: "replace",
+							selection: choice.uuid,
+							caseType:
+								choice === primary && source === "worker-record"
+									? "commcare-user"
+									: choice.caseType,
+							source:
+								choice === primary
+									? source === "worker-record"
+										? { kind: "worker-record" }
+										: {
+												kind: "expression",
+												value: term(literal("replacement")),
+											}
+									: choice.source,
+						})),
+					},
+				};
+				doc.formOrder[menu].push(shared);
+				doc.fieldOrder[shared] = [];
+			});
 			const actual: CaseRow = {
 				...person("replacement", "Emergency visit"),
 				case_type: source === "worker-record" ? "commcare-user" : "visit",

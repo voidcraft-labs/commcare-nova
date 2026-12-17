@@ -12,7 +12,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planEntryPointAdd } from "@/lib/doc/entryPointMutations";
 import { entryPointDestinations } from "@/lib/doc/entryPointReview";
@@ -66,59 +71,69 @@ function app(
 	withRegistration = true,
 	membersAbove = true,
 ): BlueprintDoc {
-	const doc = buildDoc({
-		caseTypes: [{ name: "household", properties: [] }],
-		modules: [
-			{
-				uuid: "offers-households",
-				name: "Households",
-				caseType: "household",
-				caseListConfig: caseListConfig([
-					{ field: "case_name", header: "Name" },
-				]),
-				forms: [
-					...(withRegistration ? [registration()] : []),
-					{
-						uuid: "offers-visit",
-						name: "Visit household",
-						type: "followup",
-						fields: [f({ kind: "text", id: "note", label: proseText("Note") })],
-					},
-				],
-			},
-			{
-				uuid: "offers-members",
-				name: "Members",
-				caseType: "household",
-				caseListConfig: caseListConfig([
-					{ field: "case_name", header: "Name" },
-				]),
-				forms: [
-					{
-						uuid: "offers-check",
-						name: "Check members",
-						type: "followup",
-						fields: [f({ kind: "text", id: "note", label: proseText("Note") })],
-					},
-				],
-			},
-			{
-				uuid: "offers-reports",
-				name: "Reports",
-				forms: [
-					{
-						uuid: "offers-weekly",
-						name: "Weekly report",
-						type: "survey",
-						fields: [f({ kind: "text", id: "note", label: proseText("Note") })],
-					},
-				],
-			},
-		],
-	});
-	doc.modules[MEMBERS].parentModuleUuid = HOUSEHOLDS;
-	if (membersAbove) doc.modules[MEMBERS].formsInMenuAbove = true;
-	if (householdsAbove) doc.modules[HOUSEHOLDS].formsInMenuAbove = true;
+	const doc = editDoc(
+		buildDoc({
+			caseTypes: [{ name: "household", properties: [] }],
+			modules: [
+				{
+					uuid: "offers-households",
+					name: "Households",
+					caseType: "household",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						...(withRegistration ? [registration()] : []),
+						{
+							uuid: "offers-visit",
+							name: "Visit household",
+							type: "followup",
+							fields: [
+								f({ kind: "text", id: "note", label: proseText("Note") }),
+							],
+						},
+					],
+				},
+				{
+					uuid: "offers-members",
+					name: "Members",
+					caseType: "household",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: "offers-check",
+							name: "Check members",
+							type: "followup",
+							fields: [
+								f({ kind: "text", id: "note", label: proseText("Note") }),
+							],
+						},
+					],
+				},
+				{
+					uuid: "offers-reports",
+					name: "Reports",
+					forms: [
+						{
+							uuid: "offers-weekly",
+							name: "Weekly report",
+							type: "survey",
+							fields: [
+								f({ kind: "text", id: "note", label: proseText("Note") }),
+							],
+						},
+					],
+				},
+			],
+		}),
+		(doc) => {
+			doc.modules[MEMBERS].parentModuleUuid = HOUSEHOLDS;
+			if (membersAbove) doc.modules[MEMBERS].formsInMenuAbove = true;
+			if (householdsAbove) doc.modules[HOUSEHOLDS].formsInMenuAbove = true;
+		},
+	);
 	assertAdmittedDoc(doc);
 	return doc;
 }

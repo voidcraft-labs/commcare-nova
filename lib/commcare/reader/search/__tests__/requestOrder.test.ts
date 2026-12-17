@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { requestOrderText } from "@/lib/commcare/suite/case-search/requestOrder";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -713,7 +714,7 @@ it("keeps an order bound to the requested record type that declares its property
 	const order = [
 		{ property: "priority", comparison: "number", direction: "descending" },
 	] as const;
-	const input = patients([], {
+	const listed = patients([], {
 		search: { requestOrder: [...order] },
 		list: {
 			searchFilters: [
@@ -721,15 +722,22 @@ it("keeps an order bound to the requested record type that declares its property
 			],
 		},
 	});
-	input.caseTypes = [
-		...effectiveCaseTypes(input),
+	const caseTypes = [
+		...effectiveCaseTypes(listed),
 		{
 			name: "visit",
 			properties: [
-				{ name: "priority", label: proseText("Priority"), data_type: "int" },
+				{
+					name: "priority",
+					label: proseText("Priority"),
+					data_type: "int" as const,
+				},
 			],
 		},
 	];
+	const input = editDoc(listed, (doc) => {
+		doc.caseTypes = caseTypes;
+	});
 	const reading = await readLists(input);
 	expect(closedCodes(reading), JSON.stringify(reading.findings)).toEqual([]);
 	expect(searchOf(reading)).toMatchObject({ requestOrder: order });

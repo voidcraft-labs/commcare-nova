@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	ENDPOINT_FORM,
 	ENDPOINT_MODULE,
@@ -96,9 +101,11 @@ describe("shared entry-point authoring tools", () => {
 		]);
 	});
 	it("reads an explicit null for case creations on add as no choice made", async () => {
-		const doc = endpointWireFixture("registration-supplied");
-		const kept = doc.forms[ENDPOINT_FORM].entryCaseCreations;
-		delete doc.forms[ENDPOINT_FORM].entryPoint;
+		const fixture = endpointWireFixture("registration-supplied");
+		const kept = fixture.forms[ENDPOINT_FORM].entryCaseCreations;
+		const doc = editDoc(fixture, (doc) => {
+			delete doc.forms[ENDPOINT_FORM].entryPoint;
+		});
 		const h = makeToolWorkspaceHarness(expectAdmittedDoc(doc));
 		const formLink = await h.runTool(addEntryPointTool, {
 			target: {

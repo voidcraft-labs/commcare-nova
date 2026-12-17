@@ -1,4 +1,4 @@
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { plainColumn, proseText } from "@/lib/domain";
 import {
 	eq,
@@ -75,7 +75,7 @@ export function formsInMenuAboveNested() {
 			}),
 		],
 	});
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: id,
 		appName: "Forms above in a parent",
 		caseTypes: [
@@ -244,28 +244,32 @@ export function formsInMenuAboveNested() {
 			},
 		],
 	});
-	doc.userProperties = { [role]: { uuid: role, slug: "role", label: "Role" } };
-	doc.userPropertyOrder = [role];
-	for (const [child, parent] of [
-		["household-checks", "households"],
-		["household-list", "households"],
-		["household-extras", "households"],
-		["member-registration", "members"],
-		["member-referrals", "members"],
-		["outreach-tasks", "outreach"],
-		["outreach-extras", "outreach"],
-	] as const)
-		doc.modules[key(child)].parentModuleUuid = key(parent);
-	for (const above of [
-		"household-checks",
-		"household-list",
-		"member-registration",
-		"member-referrals",
-		"outreach",
-		"outreach-extras",
-	])
-		doc.modules[key(above)].formsInMenuAbove = true;
-	doc.modules[key("member-referrals")].parentCaseModuleUuid = key("members");
+	const doc = editDoc(built, (doc) => {
+		doc.userProperties = {
+			[role]: { uuid: role, slug: "role", label: "Role" },
+		};
+		doc.userPropertyOrder = [role];
+		for (const [child, parent] of [
+			["household-checks", "households"],
+			["household-list", "households"],
+			["household-extras", "households"],
+			["member-registration", "members"],
+			["member-referrals", "members"],
+			["outreach-tasks", "outreach"],
+			["outreach-extras", "outreach"],
+		] as const)
+			doc.modules[key(child)].parentModuleUuid = key(parent);
+		for (const above of [
+			"household-checks",
+			"household-list",
+			"member-registration",
+			"member-referrals",
+			"outreach",
+			"outreach-extras",
+		])
+			doc.modules[key(above)].formsInMenuAbove = true;
+		doc.modules[key("member-referrals")].parentCaseModuleUuid = key("members");
+	});
 	return targetedDocument({
 		id,
 		rows: [

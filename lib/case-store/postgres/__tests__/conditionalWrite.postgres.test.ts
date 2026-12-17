@@ -7,7 +7,12 @@ import {
 } from "kysely";
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { withAppTestNamespace } from "@/lib/case-store/appTestNamespace";
 import type { AppDatabase } from "@/lib/db/pg";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -853,7 +858,7 @@ describe("conditional numeric writes", () => {
 		async (answer) => {
 			const selected = testUuid("calculated-selected");
 			const hidden = testUuid("calculated-hidden");
-			const doc = buildDoc({
+			const authored = buildDoc({
 				appId: APP_ID,
 				caseTypes: [INSPECTION],
 				modules: [
@@ -887,17 +892,19 @@ describe("conditional numeric writes", () => {
 					},
 				],
 			});
-			doc.forms[FORM_UUID].caseOperations = [
-				{
-					uuid: OP_UUID,
-					id: "create_inspection",
-					action: "create",
-					caseType: INSPECTION.name,
-					target: { kind: "new" },
-					name: term(literal("Inspection")),
-					writes: [{ property: "tags", value: term(formField(hidden)) }],
-				},
-			];
+			const doc = editDoc(authored, (doc) => {
+				doc.forms[FORM_UUID].caseOperations = [
+					{
+						uuid: OP_UUID,
+						id: "create_inspection",
+						action: "create",
+						caseType: INSPECTION.name,
+						target: { kind: "new" },
+						name: term(literal("Inspection")),
+						writes: [{ property: "tags", value: term(formField(hidden)) }],
+					},
+				];
+			});
 			const engine = engineFor(doc, FORM_UUID);
 			engine.setValue("/data/selected", answer);
 			const mutation = engine.computeSubmissionMutation({
@@ -1142,7 +1149,7 @@ describe("the class of a calculated answer in a case condition or write", () => 
 	])("opens the referral by its truth (%s)", async (_, note, opened) => {
 		const noteField = testUuid("yes-no-note");
 		const flag = testUuid("yes-no-flag");
-		const doc = buildDoc({
+		const authored = buildDoc({
 			appId: APP_ID,
 			caseTypes: [INSPECTION],
 			modules: [
@@ -1172,17 +1179,19 @@ describe("the class of a calculated answer in a case condition or write", () => 
 				},
 			],
 		});
-		doc.forms[FORM_UUID].caseOperations = [
-			{
-				uuid: OP_UUID,
-				id: "create_inspection",
-				action: "create",
-				caseType: INSPECTION.name,
-				target: { kind: "new" },
-				name: term(literal("Referral")),
-				condition: term(formField(flag)),
-			},
-		];
+		const doc = editDoc(authored, (doc) => {
+			doc.forms[FORM_UUID].caseOperations = [
+				{
+					uuid: OP_UUID,
+					id: "create_inspection",
+					action: "create",
+					caseType: INSPECTION.name,
+					target: { kind: "new" },
+					name: term(literal("Referral")),
+					condition: term(formField(flag)),
+				},
+			];
+		});
 		const { program, rows } = await submitSurvey(doc, note ? { note } : {});
 		expect(program.formFieldHeld?.get(flag)).toBe("boolean");
 		const answers = program.scopes[0]?.iterations[0];
@@ -1341,7 +1350,7 @@ describe("the class of a calculated answer in a case condition or write", () => 
 		const kindField = testUuid("text-join-kind");
 		const yearField = testUuid("text-join-year");
 		const estimate = testUuid("text-join-estimate");
-		const doc = buildDoc({
+		const authored = buildDoc({
 			appId: APP_ID,
 			caseTypes: [INSPECTION],
 			modules: [
@@ -1390,17 +1399,19 @@ describe("the class of a calculated answer in a case condition or write", () => 
 				},
 			],
 		});
-		doc.forms[FORM_UUID].caseOperations = [
-			{
-				uuid: OP_UUID,
-				id: "create_inspection",
-				action: "create",
-				caseType: INSPECTION.name,
-				target: { kind: "new" },
-				name: term(literal("Inspection")),
-				writes: [{ property: "note", value: term(formField(estimate)) }],
-			},
-		];
+		const doc = editDoc(authored, (doc) => {
+			doc.forms[FORM_UUID].caseOperations = [
+				{
+					uuid: OP_UUID,
+					id: "create_inspection",
+					action: "create",
+					caseType: INSPECTION.name,
+					target: { kind: "new" },
+					name: term(literal("Inspection")),
+					writes: [{ property: "note", value: term(formField(estimate)) }],
+				},
+			];
+		});
 		const { rows } = await submitSurvey(doc, {
 			year: "2024",
 			estimate_kind: kind,
@@ -1425,7 +1436,7 @@ describe("the class of a calculated answer in a case condition or write", () => 
 		const kindField = testUuid("text-join-number-kind");
 		const amountField = testUuid("text-join-number-amount");
 		const estimate = testUuid("text-join-number-estimate");
-		const doc = buildDoc({
+		const authored = buildDoc({
 			appId: APP_ID,
 			caseTypes: [INSPECTION],
 			modules: [
@@ -1465,17 +1476,19 @@ describe("the class of a calculated answer in a case condition or write", () => 
 				},
 			],
 		});
-		doc.forms[FORM_UUID].caseOperations = [
-			{
-				uuid: OP_UUID,
-				id: "create_inspection",
-				action: "create",
-				caseType: INSPECTION.name,
-				target: { kind: "new" },
-				name: term(literal("Inspection")),
-				writes: [{ property: "note", value: term(formField(estimate)) }],
-			},
-		];
+		const doc = editDoc(authored, (doc) => {
+			doc.forms[FORM_UUID].caseOperations = [
+				{
+					uuid: OP_UUID,
+					id: "create_inspection",
+					action: "create",
+					caseType: INSPECTION.name,
+					target: { kind: "new" },
+					name: term(literal("Inspection")),
+					writes: [{ property: "note", value: term(formField(estimate)) }],
+				},
+			];
+		});
 		const { rows } = await submitSurvey(doc, {
 			estimate_kind: "amount",
 			amount,

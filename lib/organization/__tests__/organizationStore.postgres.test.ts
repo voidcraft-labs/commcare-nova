@@ -10,7 +10,12 @@
 import { sql } from "kysely";
 import { Client } from "pg";
 import { describe, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { makeCanonicalGenesisDoc } from "@/lib/agent/__tests__/fixtures";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
@@ -127,7 +132,7 @@ function orgDoc(): BlueprintDoc {
 }
 
 function workflowOrgDoc(): BlueprintDoc {
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Organization",
 		caseTypes: [{ name: "patient", properties: [] }],
 		modules: [
@@ -153,12 +158,13 @@ function workflowOrgDoc(): BlueprintDoc {
 			},
 		],
 	});
-	doc.appId = APP_ID;
-	doc.organizationLevels = orgDoc().organizationLevels;
-	doc.organizationLevelOrder = orgDoc().organizationLevelOrder;
-	doc.personas = orgDoc().personas;
-	doc.personaOrder = orgDoc().personaOrder;
-	return doc;
+	return editDoc(built, (doc) => {
+		doc.appId = APP_ID;
+		doc.organizationLevels = orgDoc().organizationLevels;
+		doc.organizationLevelOrder = orgDoc().organizationLevelOrder;
+		doc.personas = orgDoc().personas;
+		doc.personaOrder = orgDoc().personaOrder;
+	});
 }
 
 function scope(
@@ -507,31 +513,31 @@ function candidateWithFixedOwner(
 	locationId: string,
 	personaLocationId?: string,
 ): BlueprintDoc {
-	const doc = workflowOrgDoc();
-	if (personaLocationId !== undefined) {
-		doc.personas = {
-			...doc.personas,
-			[PERSONA_ASHA]: {
-				...(doc.personas?.[PERSONA_ASHA] as Persona),
-				locations: { primaryUuid: asUuid(personaLocationId) },
-			},
+	return editDoc(workflowOrgDoc(), (doc) => {
+		if (personaLocationId !== undefined) {
+			doc.personas = {
+				...doc.personas,
+				[PERSONA_ASHA]: {
+					...(doc.personas?.[PERSONA_ASHA] as Persona),
+					locations: { primaryUuid: asUuid(personaLocationId) },
+				},
+			};
+		}
+		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+		doc.forms[formUuid] = {
+			...doc.forms[formUuid],
+			caseOperations: [
+				{
+					uuid: asUuid("66666666-6666-4666-8666-666666666661"),
+					id: "fixed_owner",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					owner: term(fixedLocation(asUuid(locationId))),
+				},
+			],
 		};
-	}
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-	doc.forms[formUuid] = {
-		...doc.forms[formUuid],
-		caseOperations: [
-			{
-				uuid: asUuid("66666666-6666-4666-8666-666666666661"),
-				id: "fixed_owner",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				owner: term(fixedLocation(asUuid(locationId))),
-			},
-		],
-	};
-	return doc;
+	});
 }
 
 async function seedRebalanceWithUnchangedMovingKey(): Promise<{
@@ -1440,17 +1446,18 @@ describe("locations store — persona and fixed-owner validation", () => {
 				values: {},
 			})
 		).location.id;
-		const doc = candidateWithFixedOwner(facility);
-		doc.personas = {
-			...doc.personas,
-			[PERSONA_ASHA]: {
-				...(doc.personas?.[PERSONA_ASHA] as Persona),
-				locations: {
-					primaryUuid: asUuid(district),
-					additionalUuids: [asUuid(otherRegion)],
+		const doc = editDoc(candidateWithFixedOwner(facility), (doc) => {
+			doc.personas = {
+				...doc.personas,
+				[PERSONA_ASHA]: {
+					...(doc.personas?.[PERSONA_ASHA] as Persona),
+					locations: {
+						primaryUuid: asUuid(district),
+						additionalUuids: [asUuid(otherRegion)],
+					},
 				},
-			},
-		};
+			};
+		});
 		const rows = (await readOrganization(scope())).locations;
 		const assigned = [district, otherRegion];
 		const issues = personaAssignmentRemovalIssues(
@@ -1550,14 +1557,20 @@ describe("locations store — persona and fixed-owner validation", () => {
 			{ reach: "shared-branch", fromLevelUuid: DISTRICT },
 		];
 		for (const addressBook of addressBooks) {
-			const candidate = candidateWithFixedOwner(region, facility);
-			candidate.organizationLevels = {
-				...candidate.organizationLevels,
-				[FACILITY]: {
-					...(candidate.organizationLevels?.[FACILITY] as OrganizationLevel),
-					addressBook,
+			const candidate = editDoc(
+				candidateWithFixedOwner(region, facility),
+				(candidate) => {
+					candidate.organizationLevels = {
+						...candidate.organizationLevels,
+						[FACILITY]: {
+							...(candidate.organizationLevels?.[
+								FACILITY
+							] as OrganizationLevel),
+							addressBook,
+						},
+					};
 				},
-			};
+			);
 			await expect(
 				h
 					.db()
@@ -1575,14 +1588,18 @@ describe("locations store — persona and fixed-owner validation", () => {
 	it("refuses fixed owners at non-owning levels and assignments at levels without workers", async () => {
 		await seedOrgApp();
 		const { facility } = await seedChain();
-		const candidate = candidateWithFixedOwner(facility, facility);
-		candidate.organizationLevels = {
-			...candidate.organizationLevels,
-			[FACILITY]: {
-				...(candidate.organizationLevels?.[FACILITY] as OrganizationLevel),
-				caseFlow: { workers: "none", ownsCases: false },
+		const candidate = editDoc(
+			candidateWithFixedOwner(facility, facility),
+			(candidate) => {
+				candidate.organizationLevels = {
+					...candidate.organizationLevels,
+					[FACILITY]: {
+						...(candidate.organizationLevels?.[FACILITY] as OrganizationLevel),
+						caseFlow: { workers: "none", ownsCases: false },
+					},
+				};
 			},
-		};
+		);
 
 		await expect(
 			h

@@ -1,5 +1,10 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
@@ -358,26 +363,28 @@ export function operationRelevanceDoc() {
 			name: term(formField(ids.visitNote)),
 		},
 	]);
-	const { doc, uuids } = result;
+	const { doc: built, uuids } = result;
 	const relevant = eq(formField(uuids.externalCode), literal("yes"));
-	doc.fields[uuids.note] = fieldSchema.parse({
-		...doc.fields[uuids.note],
-		default_value: term(literal("pending")),
-		relevant,
+	const doc = editDoc(built, (doc) => {
+		doc.fields[uuids.note] = fieldSchema.parse({
+			...built.fields[uuids.note],
+			default_value: term(literal("pending")),
+			relevant,
+		});
+		doc.fields[uuids.extra] = fieldSchema.parse({
+			uuid: uuids.extra,
+			id: "extra",
+			kind: "hidden",
+			calculate: term(literal("kept")),
+		});
+		doc.fields[uuids.visits] = fieldSchema.parse({
+			...built.fields[uuids.visits],
+			relevant,
+		});
+		doc.fields[uuids.visitNote] = fieldSchema.parse({
+			...built.fields[uuids.visitNote],
+			default_value: term(literal("New visit")),
+		});
 	});
-	doc.fields[uuids.extra] = fieldSchema.parse({
-		uuid: uuids.extra,
-		id: "extra",
-		kind: "hidden",
-		calculate: term(literal("kept")),
-	});
-	doc.fields[uuids.visits] = fieldSchema.parse({
-		...doc.fields[uuids.visits],
-		relevant,
-	});
-	doc.fields[uuids.visitNote] = fieldSchema.parse({
-		...doc.fields[uuids.visitNote],
-		default_value: term(literal("New visit")),
-	});
-	return result;
+	return { ...result, doc };
 }

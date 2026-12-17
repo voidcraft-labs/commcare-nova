@@ -3,7 +3,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -207,25 +207,26 @@ describe("diffDocsToMutations — organization sequence admission", () => {
 	it("refuses an existing-level reorder instead of silently emitting no diff", () => {
 		const region = testUuid("11111111-1111-4111-8111-111111111111");
 		const facility = testUuid("22222222-2222-4222-8222-222222222222");
-		const prev = surveyDoc();
-		prev.organizationLevels = {
-			[region]: {
-				uuid: region,
-				code: "region",
-				name: "Region",
-				caseFlow: { workers: "none", ownsCases: false },
-				addressBook: { reach: "own-branch" },
-			},
-			[facility]: {
-				uuid: facility,
-				code: "facility",
-				name: "Facility",
-				parentLevelUuid: region,
-				caseFlow: { workers: "none", ownsCases: true },
-				addressBook: { reach: "own-branch" },
-			},
-		};
-		prev.organizationLevelOrder = [region, facility];
+		const prev = editDoc(surveyDoc(), (doc) => {
+			doc.organizationLevels = {
+				[region]: {
+					uuid: region,
+					code: "region",
+					name: "Region",
+					caseFlow: { workers: "none", ownsCases: false },
+					addressBook: { reach: "own-branch" },
+				},
+				[facility]: {
+					uuid: facility,
+					code: "facility",
+					name: "Facility",
+					parentLevelUuid: region,
+					caseFlow: { workers: "none", ownsCases: true },
+					addressBook: { reach: "own-branch" },
+				},
+			};
+			doc.organizationLevelOrder = [region, facility];
+		});
 		const next = produce(prev, (draft) => {
 			draft.organizationLevelOrder = [facility, region];
 		});
@@ -241,25 +242,26 @@ describe("diffDocsToMutations — organization sequence admission", () => {
 		const region = testUuid("11111111-1111-4111-8111-111111111111");
 		const facility = testUuid("22222222-2222-4222-8222-222222222222");
 		const district = testUuid("33333333-3333-4333-8333-333333333333");
-		const prev = surveyDoc();
-		prev.organizationLevels = {
-			[region]: {
-				uuid: region,
-				code: "region",
-				name: "Region",
-				caseFlow: { workers: "none", ownsCases: false },
-				addressBook: { reach: "own-branch" },
-			},
-			[facility]: {
-				uuid: facility,
-				code: "facility",
-				name: "Facility",
-				parentLevelUuid: region,
-				caseFlow: { workers: "none", ownsCases: true },
-				addressBook: { reach: "own-branch" },
-			},
-		};
-		prev.organizationLevelOrder = [region, facility];
+		const prev = editDoc(surveyDoc(), (doc) => {
+			doc.organizationLevels = {
+				[region]: {
+					uuid: region,
+					code: "region",
+					name: "Region",
+					caseFlow: { workers: "none", ownsCases: false },
+					addressBook: { reach: "own-branch" },
+				},
+				[facility]: {
+					uuid: facility,
+					code: "facility",
+					name: "Facility",
+					parentLevelUuid: region,
+					caseFlow: { workers: "none", ownsCases: true },
+					addressBook: { reach: "own-branch" },
+				},
+			};
+			doc.organizationLevelOrder = [region, facility];
+		});
 		const next = produce(prev, (draft) => {
 			draft.organizationLevels ??= {};
 			draft.organizationLevels[district] = {

@@ -3,7 +3,12 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { BlueprintDocContext } from "@/lib/doc/provider";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Location } from "@/lib/routing/types";
@@ -68,7 +73,7 @@ beforeEach(() => {
 });
 function harness() {
 	const doc = createBlueprintDocStore();
-	const fixture = buildDoc({
+	const built = buildDoc({
 		appId: "app",
 		appName: "Links",
 		caseTypes: [{ name: "patient", properties: [] }],
@@ -91,11 +96,13 @@ function harness() {
 			},
 		],
 	});
-	fixture.forms[F].entryPoint = {
-		uuid: E,
-		id: "visit",
-		ignoreDisplayConditions: true,
-	};
+	const fixture = editDoc(built, (doc) => {
+		doc.forms[F].entryPoint = {
+			uuid: E,
+			id: "visit",
+			ignoreDisplayConditions: true,
+		};
+	});
 	doc.getState().load(assertAdmittedPreviewDoc(fixture));
 	doc.getState().startTracking();
 	const session = createBuilderSessionStore({

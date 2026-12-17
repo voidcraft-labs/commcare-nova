@@ -11,7 +11,7 @@
 
 import { Client } from "pg";
 import { describe, expect, it } from "vitest";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { Mutation } from "@/lib/doc/types";
 import { asMediaAssetId, type MediaAssetId } from "@/lib/domain/multimedia";
@@ -533,7 +533,7 @@ describe("transactional media deletion", () => {
 
 	it("cannot miss an asset atomically relocated from a normalized entity to the app root", async () => {
 		const assetId = await seedReadyAsset();
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Carrier relocation",
 			modules: [
 				{
@@ -549,11 +549,13 @@ describe("transactional media deletion", () => {
 				},
 			],
 		});
-		const moduleUuid = doc.moduleOrder[0];
+		const moduleUuid = built.moduleOrder[0];
 		if (moduleUuid === undefined) throw new Error("module fixture missing");
-		const module = doc.modules[moduleUuid];
-		if (module === undefined) throw new Error("module fixture missing");
-		module.icon = asMediaAssetId(assetId);
+		if (built.modules[moduleUuid] === undefined)
+			throw new Error("module fixture missing");
+		const doc = editDoc(built, (doc) => {
+			doc.modules[moduleUuid].icon = asMediaAssetId(assetId);
+		});
 		const appId = await h.seedAppWithBlueprint(doc, {
 			owner: ACTOR,
 			projectId: PROJECT,
@@ -641,7 +643,7 @@ describe("transactional media deletion", () => {
 
 	it("does not raise a false projection failure when the last carrier and edge are removed together", async () => {
 		const assetId = await seedReadyAsset();
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Carrier removal",
 			modules: [
 				{
@@ -657,11 +659,13 @@ describe("transactional media deletion", () => {
 				},
 			],
 		});
-		const moduleUuid = doc.moduleOrder[0];
+		const moduleUuid = built.moduleOrder[0];
 		if (moduleUuid === undefined) throw new Error("module fixture missing");
-		const module = doc.modules[moduleUuid];
-		if (module === undefined) throw new Error("module fixture missing");
-		module.icon = assetId;
+		if (built.modules[moduleUuid] === undefined)
+			throw new Error("module fixture missing");
+		const doc = editDoc(built, (doc) => {
+			doc.modules[moduleUuid].icon = assetId;
+		});
 		const appId = await h.seedAppWithBlueprint(doc, {
 			owner: ACTOR,
 			projectId: PROJECT,

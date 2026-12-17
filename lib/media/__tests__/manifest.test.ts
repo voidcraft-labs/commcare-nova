@@ -8,7 +8,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { wirePathFor } from "@/lib/commcare/multimedia/assetWirePath";
 import { makeAssetRecord } from "@/lib/commcare/validator/rules/media/__tests__/fixtures";
 import { loadAssetsByIds } from "@/lib/db/mediaAssets";
@@ -53,8 +53,9 @@ function doc() {
 			},
 		],
 	});
-	built.modules[built.moduleOrder[0]].icon = builtinIconRef("household");
-	return built;
+	return editDoc(built, (doc) => {
+		doc.modules[doc.moduleOrder[0]].icon = builtinIconRef("household");
+	});
 }
 
 beforeEach(() => {
@@ -80,17 +81,18 @@ describe("resolveMediaManifest wire paths", () => {
 	const iconPath = wirePathFor(household.contentHash, ".png");
 
 	it("resolves translated files through the same Project read and counts a file shared by two translations once", async () => {
-		const localized = doc();
-		const menu = localized.modules[localized.moduleOrder[0]];
 		const unknown = testMediaAssetId("other-project-image");
-		menu.mediaByLanguage = { fra: { icon: unknown }, spa: { icon: unknown } };
-		localized.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "fra", "spa"],
-			translations: { fra: {}, spa: {} },
-			wireCodes: { eng: "en", fra: "fr", spa: "es" },
-		};
+		const localized = editDoc(doc(), (doc) => {
+			const menu = doc.modules[doc.moduleOrder[0]];
+			menu.mediaByLanguage = { fra: { icon: unknown }, spa: { icon: unknown } };
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "fra", "spa"],
+				translations: { fra: {}, spa: {} },
+				wireCodes: { eng: "en", fra: "fr", spa: "es" },
+			};
+		});
 		const manifest = await resolveMediaManifest(localized, PROJECT, {
 			withBytes: false,
 		});

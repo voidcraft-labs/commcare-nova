@@ -7,7 +7,12 @@
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	groupedListIconVisits,
 	visitActionModule,
@@ -18,6 +23,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingErrors } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
+	type CaseTileGrouping,
 	type Column,
 	entryPointByUuid,
 	entryPointInventory,
@@ -77,7 +83,7 @@ function visits(
 				: { entryPointUuid: icon.entryPointUuid ?? LINK },
 		),
 	];
-	const doc = buildDoc({
+	const built = buildDoc({
 		appName: "Visit actions",
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
 		caseTypes: [
@@ -148,16 +154,17 @@ function visits(
 			},
 		],
 	});
-	doc.forms[RECORD].entryPoint = { uuid: LINK, id: "record-visit" };
-	doc.forms[RECORD].automaticSubmissionText = {
-		carrier: { role: "field-label", field: LABEL },
-	};
-	doc.forms[REGISTER].entryPoint = { uuid: REGISTER_LINK, id: "register" };
-	doc.forms[HOUSEHOLD_FORM].entryPoint = {
-		uuid: HOUSEHOLD_LINK,
-		id: "household-visit",
-	};
-	return doc;
+	return editDoc(built, (doc) => {
+		doc.forms[RECORD].entryPoint = { uuid: LINK, id: "record-visit" };
+		doc.forms[RECORD].automaticSubmissionText = {
+			carrier: { role: "field-label", field: LABEL },
+		};
+		doc.forms[REGISTER].entryPoint = { uuid: REGISTER_LINK, id: "register" };
+		doc.forms[HOUSEHOLD_FORM].entryPoint = {
+			uuid: HOUSEHOLD_LINK,
+			id: "household-visit",
+		};
+	});
 }
 
 function iconOf(doc: BlueprintDoc): Extract<Column, { kind: "image-map" }> {
@@ -203,8 +210,9 @@ describe("the forms an icon may submit", () => {
 	});
 
 	it("offers none while no form submits as soon as it opens", () => {
-		const doc = visits();
-		delete doc.forms[RECORD].automaticSubmissionText;
+		const doc = editDoc(visits(), (doc) => {
+			delete doc.forms[RECORD].automaticSubmissionText;
+		});
 		expect(listIconDestinations(doc, doc.modules[VISITS], iconOf(doc))).toEqual(
 			[],
 		);
@@ -214,32 +222,42 @@ describe("the forms an icon may submit", () => {
 	});
 
 	it("requires the editor's question-label pragma, including when that label shares it", () => {
-		const doc = visits();
 		const carrier = { role: "field-hint" as const, field: LABEL };
-		doc.forms[RECORD].automaticSubmissionText = { carrier };
-		expect(listIconDestinations(doc, doc.modules[VISITS], iconOf(doc))).toEqual(
-			[],
-		);
-		doc.forms[RECORD].automaticSubmissionText = {
-			carrier,
-			alsoUsedBy: [{ role: "field-label", field: LABEL }],
-		};
+		const hinted = editDoc(visits(), (doc) => {
+			doc.forms[RECORD].automaticSubmissionText = { carrier };
+		});
 		expect(
-			listIconDestinations(doc, doc.modules[VISITS], iconOf(doc)),
+			listIconDestinations(hinted, hinted.modules[VISITS], iconOf(hinted)),
+		).toEqual([]);
+		const shared = editDoc(hinted, (doc) => {
+			doc.forms[RECORD].automaticSubmissionText = {
+				carrier,
+				alsoUsedBy: [{ role: "field-label", field: LABEL }],
+			};
+		});
+		expect(
+			listIconDestinations(shared, shared.modules[VISITS], iconOf(shared)),
 		).toHaveLength(1);
 	});
 
 	it("offers a form off the menu only through a deep link that ignores display conditions", () => {
-		const doc = visits();
-		doc.forms[RECORD].hiddenFromMenu = true;
-		expect(listIconDestinations(doc, doc.modules[VISITS], iconOf(doc))).toEqual(
-			[],
-		);
-		const link = doc.forms[RECORD].entryPoint;
-		if (link === undefined) throw new Error("Missing the deep link.");
-		doc.forms[RECORD].entryPoint = { ...link, ignoreDisplayConditions: true };
+		const hidden = editDoc(visits(), (doc) => {
+			doc.forms[RECORD].hiddenFromMenu = true;
+		});
 		expect(
-			listIconDestinations(doc, doc.modules[VISITS], iconOf(doc)),
+			listIconDestinations(hidden, hidden.modules[VISITS], iconOf(hidden)),
+		).toEqual([]);
+		const link = hidden.forms[RECORD].entryPoint;
+		if (link === undefined) throw new Error("Missing the deep link.");
+		const bypassing = editDoc(hidden, (doc) => {
+			doc.forms[RECORD].entryPoint = { ...link, ignoreDisplayConditions: true };
+		});
+		expect(
+			listIconDestinations(
+				bypassing,
+				bypassing.modules[VISITS],
+				iconOf(bypassing),
+			),
 		).toHaveLength(1);
 	});
 
@@ -249,18 +267,20 @@ describe("the forms an icon may submit", () => {
 			expect(iconFindings(visits({ entryPointUuid }))).toEqual([
 				'"Record" needs a form that opens with one visit case and submits as soon as it opens. You can choose another form for the icon or remove its action.',
 			]);
-		const removed = visits();
-		delete removed.forms[RECORD].entryPoint;
+		const removed = editDoc(visits(), (doc) => {
+			delete doc.forms[RECORD].entryPoint;
+		});
 		expect(iconFindings(removed)).toHaveLength(1);
 	});
 
 	it("refuses an icon in an app that runs on Android, which shows the image's path", () => {
 		for (const runsOnlyOn of [undefined, "android"] as const) {
-			const doc = visits();
-			doc.appSettings = {
-				...NEW_APP_SETTINGS,
-				...(runsOnlyOn !== undefined && { runsOnlyOn }),
-			};
+			const doc = editDoc(visits(), (doc) => {
+				doc.appSettings = {
+					...NEW_APP_SETTINGS,
+					...(runsOnlyOn !== undefined && { runsOnlyOn }),
+				};
+			});
 			expect(
 				listIconDestinations(doc, doc.modules[VISITS], iconOf(doc)),
 			).toEqual([]);
@@ -277,8 +297,9 @@ describe("the forms an icon may submit", () => {
 	});
 
 	it("refuses an icon hidden from Results", () => {
-		const doc = visits();
-		iconOf(doc).visibleInList = false;
+		const doc = editDoc(visits(), (doc) => {
+			iconOf(doc).visibleInList = false;
+		});
 		expect(listIconDestinations(doc, doc.modules[VISITS], iconOf(doc))).toEqual(
 			[],
 		);
@@ -297,43 +318,67 @@ describe("the forms an icon may submit", () => {
 			throw new Error("Expected the paired icon fixture.");
 		expect(listIconActionIssue(doc, module, heading)).toBeUndefined();
 		expect(listIconActionIssue(doc, module, body)).toBeUndefined();
-		heading.entryPointUuid = undefined;
-		expect(listIconActionIssue(doc, module, body)).toMatchObject({
+		const unlinked = editDoc(doc, (doc) => {
+			const config = doc.modules[visitActionModule].caseListConfig;
+			const column = config?.columns.find(
+				(candidate) => candidate.uuid === heading.uuid,
+			);
+			if (column?.kind !== "image-map")
+				throw new Error("Expected the paired icon fixture.");
+			column.entryPointUuid = undefined;
+		});
+		expect(
+			listIconActionIssue(unlinked, unlinked.modules[visitActionModule], body),
+		).toMatchObject({
 			reason: "grouped-body",
 		});
 	});
 
 	it("passes a grouped tile's header case and refuses an icon in a group's body", () => {
-		const doc = visits();
-		const module = doc.modules[VISITS];
-		const config = module.caseListConfig;
-		if (config === undefined) throw new Error("The menu has no list.");
-		const icon = iconOf(doc);
-		config.tile = { grouping: { identifier: "parent", headerRows: 1 } };
-		icon.tile = tileCell(0, 0, 1, 1);
-		expect(listIconCaseType(doc, module, icon)).toBe("household");
-		icon.tile = tileCell(0, 1, 1, 1);
-		expect(listIconCaseType(doc, module, icon)).toBeUndefined();
-		expect(listIconActionIssue(doc, module, icon)).toEqual({
-			reason: "grouped-body",
-		});
-		config.tile = {
-			grouping: { identifier: "parent", key: "case-type", headerRows: 1 },
+		/** What the icon gives with the list grouped by `grouping`, the icon at `tile`. */
+		const grouped = (
+			grouping: CaseTileGrouping,
+			tile: ReturnType<typeof tileCell>,
+		) => {
+			const doc = editDoc(visits(), (doc) => {
+				const config = doc.modules[VISITS].caseListConfig;
+				if (config === undefined) throw new Error("The menu has no list.");
+				config.tile = { grouping };
+				iconOf(doc).tile = tile;
+			});
+			const module = doc.modules[VISITS];
+			return {
+				caseType: listIconCaseType(doc, module, iconOf(doc)),
+				issue: listIconActionIssue(doc, module, iconOf(doc)),
+			};
 		};
-		icon.tile = tileCell(0, 0, 1, 1);
-		expect(listIconCaseType(doc, module, icon)).toBeUndefined();
-		expect(listIconActionIssue(doc, module, icon)).toEqual({
-			reason: "grouped-by-case-type",
-		});
+		const header = grouped(
+			{ identifier: "parent", headerRows: 1 },
+			tileCell(0, 0, 1, 1),
+		);
+		expect(header.caseType).toBe("household");
+		const inBody = grouped(
+			{ identifier: "parent", headerRows: 1 },
+			tileCell(0, 1, 1, 1),
+		);
+		expect(inBody.caseType).toBeUndefined();
+		expect(inBody.issue).toEqual({ reason: "grouped-body" });
+		const byType = grouped(
+			{ identifier: "parent", key: "case-type", headerRows: 1 },
+			tileCell(0, 0, 1, 1),
+		);
+		expect(byType.caseType).toBeUndefined();
+		expect(byType.issue).toEqual({ reason: "grouped-by-case-type" });
 	});
 });
 
 describe("an icon at both export boundaries", () => {
 	it("is a clickable icon on Results naming the form's current deep link, and an image on Details", () => {
-		const doc = visits();
-		const link = doc.forms[RECORD].entryPoint;
-		if (link === undefined) throw new Error("Missing the deep link.");
-		doc.forms[RECORD].entryPoint = { ...link, id: "record-next-visit" };
+		const doc = editDoc(visits(), (doc) => {
+			const link = doc.forms[RECORD].entryPoint;
+			if (link === undefined) throw new Error("Missing the deep link.");
+			doc.forms[RECORD].entryPoint = { ...link, id: "record-next-visit" };
+		});
 		expect(findings(doc)).toEqual([]);
 		const assets = mediaManifest();
 		const hq = expandDoc(doc, { assets });
@@ -431,9 +476,12 @@ describe("what the icon asks of a project space and the tools", () => {
 				],
 			},
 		});
-		delete doc.forms[RECORD].automaticSubmissionText;
 		const none = await getModuleTool.execute({ moduleUuid: VISITS }, {
-			snapshot: { doc },
+			snapshot: {
+				doc: editDoc(doc, (doc) => {
+					delete doc.forms[RECORD].automaticSubmissionText;
+				}),
+			},
 		} as never);
 		expect(none).not.toHaveProperty("data.listIconDestinations");
 	});

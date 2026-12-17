@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { readingAppStrings } from "@/lib/deployment/reading/appStrings";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import {
@@ -156,8 +161,9 @@ it.each([guardAttribute, unindexedAttribute])(
 );
 
 it("refuses a mirror route and keeps the reference bound when the source is renamed", () => {
-	const doc = document();
-	doc.modules[MENU].name = "Home visits";
+	let doc = editDoc(document(), (doc) => {
+		doc.modules[MENU].name = "Home visits";
+	});
 	expect(
 		readExpression(doc, registration(doc, slot, guard), readEnv()),
 	).toMatchObject({
@@ -187,8 +193,10 @@ it("refuses a mirror route and keeps the reference bound when the source is rena
 			}),
 		]),
 	});
-	doc.modules[MIRROR] = mirror;
-	doc.moduleOrder.push(MIRROR);
+	doc = editDoc(doc, (doc) => {
+		doc.modules[MIRROR] = mirror;
+		doc.moduleOrder.push(MIRROR);
+	});
 	const context = slotContext(doc, slot, new Map());
 	expect(context).toBeDefined();
 	if (!context) throw new Error("Missing calculation slot.");
@@ -208,31 +216,32 @@ it("refuses a mirror route and keeps the reference bound when the source is rena
 });
 
 it("attributes the same lookup to a parent shared across direct and mirror routes", () => {
-	const doc = document();
+	const original = document();
 	const parent = testUuid("lookup-count-parent");
-	const config = doc.modules[MENU].caseListConfig;
-	if (!config?.deviceLookup) throw new Error("The fixture needs a lookup.");
-	const lookup = config.deviceLookup;
-	delete config.deviceLookup;
-	doc.modules[parent] = {
-		uuid: parent,
-		id: "households",
-		name: "Households",
-		caseType: "household",
-		caseListConfig: {
-			...caseListConfig([{ field: "case_name", header: "Household" }]),
-			deviceLookup: lookup,
-		},
-	};
-	doc.modules[MENU].parentCaseModuleUuid = parent;
-	doc.modules[MIRROR] = {
-		uuid: MIRROR,
-		id: "other_route",
-		name: "Other route",
-		formsFromMenu: { menuUuid: MENU },
-	};
-	doc.moduleOrder.unshift(parent);
-	doc.moduleOrder.push(MIRROR);
+	const lookup = original.modules[MENU].caseListConfig?.deviceLookup;
+	if (!lookup) throw new Error("The fixture needs a lookup.");
+	let doc = editDoc(original, (doc) => {
+		delete doc.modules[MENU].caseListConfig?.deviceLookup;
+		doc.modules[parent] = {
+			uuid: parent,
+			id: "households",
+			name: "Households",
+			caseType: "household",
+			caseListConfig: {
+				...caseListConfig([{ field: "case_name", header: "Household" }]),
+				deviceLookup: lookup,
+			},
+		};
+		doc.modules[MENU].parentCaseModuleUuid = parent;
+		doc.modules[MIRROR] = {
+			uuid: MIRROR,
+			id: "other_route",
+			name: "Other route",
+			formsFromMenu: { menuUuid: MENU },
+		};
+		doc.moduleOrder.unshift(parent);
+		doc.moduleOrder.push(MIRROR);
+	});
 	const expected = { kind: "case-list-lookup-count", module: parent };
 	expect(
 		parseFormExpressionForSlot(
@@ -248,7 +257,10 @@ it("attributes the same lookup to a parent shared across direct and mirror route
 
 	// Either list can return the only node on this route. Its value is
 	// meaningful but there is no way to recover its supplier from the node.
-	config.deviceLookup = lookup;
+	doc = editDoc(doc, (doc) => {
+		const config = doc.modules[MENU].caseListConfig;
+		if (config) config.deviceLookup = lookup;
+	});
 	expect(
 		readExpression(doc, registration(doc, slot, guard), readEnv()),
 	).toMatchObject({ kind: "bound", candidate: { kind: "if" }, equal: true });
@@ -304,10 +316,13 @@ it.each([
 			new Map(),
 		);
 		if (!ctx) throw new Error("The count calculation is missing.");
-		const field = doc.fields[FIELD];
-		if (field.kind !== "hidden")
-			throw new Error("The count calculation is missing.");
-		field.calculate = parsed.expression;
+		const calculation = parsed.expression;
+		const written = editDoc(doc, (doc) => {
+			const field = doc.fields[FIELD];
+			if (field.kind !== "hidden")
+				throw new Error("The count calculation is missing.");
+			field.calculate = calculation;
+		});
 		const unavailable = checkExpression(parsed.expression, ctx).errors.filter(
 			({ reason }) => reason === "platform-unavailable",
 		);
@@ -316,7 +331,7 @@ it.each([
 				? []
 				: [{ feature: "case-list-lookup-count", platform: "web-apps" }],
 		);
-		expect(contentRunsOn(doc)).toEqual(
+		expect(contentRunsOn(written)).toEqual(
 			allowed ? ["web-apps", "android"] : ["android"],
 		);
 	},
@@ -426,18 +441,19 @@ it("keeps the ordered result sequence without attributing a position to a list",
 });
 
 it("keeps the identity of an opening value read through XPath predicates", () => {
-	const doc = document();
-	const config = doc.modules[MENU].caseListConfig;
-	if (!config) throw new Error("Expected a case list.");
-	delete config.deviceLookup;
 	const opening = testUuid("companion-slot-used-by-opening-value");
-	doc.forms[FORM].computedDatums = [
-		{
-			uuid: opening,
-			key: "fingerprintquery",
-			value: { kind: "term", term: { kind: "literal", value: "Clinic A" } },
-		},
-	];
+	const doc = editDoc(document(), (doc) => {
+		const config = doc.modules[MENU].caseListConfig;
+		if (!config) throw new Error("Expected a case list.");
+		delete config.deviceLookup;
+		doc.forms[FORM].computedDatums = [
+			{
+				uuid: opening,
+				key: "fingerprintquery",
+				value: { kind: "term", term: { kind: "literal", value: "Clinic A" } },
+			},
+		];
+	});
 	const formula = `count(${node}[. = 'Clinic A'][1])`;
 	const reading = readExpression(doc, registration(doc, slot, formula), {
 		...readEnv(),
@@ -474,11 +490,13 @@ it("keeps the identity of an opening value read through XPath predicates", () =>
 			new Map(),
 		),
 	).toMatchObject({ ok: false });
-	const saved = doc.forms[FORM].computedDatums?.[0];
-	if (!saved) throw new Error("Missing opening value.");
-	saved.key = "clinic";
+	const renamed = editDoc(doc, (doc) => {
+		const saved = doc.forms[FORM].computedDatums?.[0];
+		if (!saved) throw new Error("Missing opening value.");
+		saved.key = "clinic";
+	});
 	expect(
-		projectFormExpression(doc, slot, reading.candidate, "unavailable").text,
+		projectFormExpression(renamed, slot, reading.candidate, "unavailable").text,
 	).toBe("count(opening-value('clinic')[. = 'Clinic A'][1])");
 });
 
@@ -512,19 +530,27 @@ const datumSlot: SlotContextRef = {
 /** The follow-up with a link back to itself, the case that link carries
  * and an opening value, each reading the counts the entry's frame holds. */
 function frameReadingDocument(runsOnlyOnAndroid = true) {
-	const doc = document();
-	if (!runsOnlyOnAndroid) doc.appSettings = NEW_APP_SETTINGS;
-	doc.forms[FORM].formLinks = [
-		{
-			uuid: LINK,
-			condition: blank,
-			target: { type: "this-form" },
-			datums: [{ name: carried, xpath: blank }],
-		},
-	];
-	doc.forms[FORM].computedDatums = [{ uuid: SEEN, key: "seen", value: blank }];
+	const placeholders = editDoc(document(), (doc) => {
+		if (!runsOnlyOnAndroid) doc.appSettings = NEW_APP_SETTINGS;
+		doc.forms[FORM].formLinks = [
+			{
+				uuid: LINK,
+				condition: blank,
+				target: { type: "this-form" },
+				datums: [{ name: carried, xpath: blank }],
+			},
+		];
+		doc.forms[FORM].computedDatums = [
+			{ uuid: SEEN, key: "seen", value: blank },
+		];
+	});
 	const authored = (ref: SlotContextRef, text: string) => {
-		const parsed = parseFormExpressionForSlot(doc, ref, text, new Map());
+		const parsed = parseFormExpressionForSlot(
+			placeholders,
+			ref,
+			text,
+			new Map(),
+		);
 		if (!parsed.ok || !parsed.expression)
 			throw new Error(JSON.stringify(parsed));
 		return parsed.expression;
@@ -538,15 +564,17 @@ function frameReadingDocument(runsOnlyOnAndroid = true) {
 		datumSlot,
 		"if(count(case-list-lookup-counts()) > 0, 'visit-found', 'visit-none')",
 	);
-	doc.forms[FORM].formLinks = [
-		{
-			uuid: LINK,
-			condition,
-			target: { type: "this-form" },
-			datums: [{ name: carried, xpath: datum }],
-		},
-	];
-	doc.forms[FORM].computedDatums = [{ uuid: SEEN, key: "seen", value }];
+	const doc = editDoc(placeholders, (doc) => {
+		doc.forms[FORM].formLinks = [
+			{
+				uuid: LINK,
+				condition,
+				target: { type: "this-form" },
+				datums: [{ name: carried, xpath: datum }],
+			},
+		];
+		doc.forms[FORM].computedDatums = [{ uuid: SEEN, key: "seen", value }];
+	});
 	return { doc, condition, value, datum };
 }
 
@@ -663,15 +691,17 @@ it("holds the counts a link, its carried case and an opening value read through 
 });
 
 it("refuses the counts in an opening value beside one named for the companion slot", () => {
-	const { doc, value } = frameReadingDocument();
-	doc.forms[FORM].computedDatums = [
-		{
-			uuid: COMPANION_SLOT,
-			key: "fingerprintquery",
-			value: { kind: "term", term: { kind: "literal", value: "Clinic A" } },
-		},
-		{ uuid: SEEN, key: "seen", value },
-	];
+	const { doc: framed, value } = frameReadingDocument();
+	const doc = editDoc(framed, (doc) => {
+		doc.forms[FORM].computedDatums = [
+			{
+				uuid: COMPANION_SLOT,
+				key: "fingerprintquery",
+				value: { kind: "term", term: { kind: "literal", value: "Clinic A" } },
+			},
+			{ uuid: SEEN, key: "seen", value },
+		];
+	});
 	const context = slotContext(doc, openingSlot, new Map());
 	if (!context) throw new Error("Missing opening value.");
 	expect(formLogicFindings(value, context, doc)).toContainEqual(
@@ -764,14 +794,16 @@ it("refuses an opening value and a link reading the counts by another path as no
 });
 
 it("holds a link reading the opening value named for the companion slot and the counts after it", async () => {
-	const { doc, condition, datum } = frameReadingDocument();
-	doc.forms[FORM].computedDatums = [
-		{
-			uuid: COMPANION_SLOT,
-			key: "fingerprintquery",
-			value: { kind: "term", term: { kind: "literal", value: "Clinic A" } },
-		},
-	];
+	const { doc: framed, condition, datum } = frameReadingDocument();
+	const doc = editDoc(framed, (doc) => {
+		doc.forms[FORM].computedDatums = [
+			{
+				uuid: COMPANION_SLOT,
+				key: "fingerprintquery",
+				value: { kind: "term", term: { kind: "literal", value: "Clinic A" } },
+			},
+		];
+	});
 	const read = readHqApp(
 		await inputFor(exportedBody(doc), {
 			appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE),

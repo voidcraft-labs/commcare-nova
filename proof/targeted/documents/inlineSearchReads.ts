@@ -25,7 +25,7 @@
  * document, and the readers' records hold the searched name.
  */
 
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import {
 	type BlueprintDoc,
@@ -72,15 +72,24 @@ function parsed(
 	return result.expression;
 }
 
-function calculated(doc: BlueprintDoc, field: Uuid, source: string) {
-	const held = doc.fields[field];
-	if (held?.kind !== "hidden")
+/** `doc` with the hidden value `field` calculated by `source`, as its slot's
+ *  parser binds it over `doc`. */
+function calculated(
+	doc: BlueprintDoc,
+	field: Uuid,
+	source: string,
+): BlueprintDoc {
+	if (doc.fields[field]?.kind !== "hidden")
 		throw new Error(`${ID} has no hidden value ${field}.`);
-	held.calculate = parsed(
+	const calculate = parsed(
 		doc,
 		{ entity: "field", uuid: field, slot: "calculate" },
 		source,
 	);
+	return editDoc(doc, (doc) => {
+		const held = doc.fields[field];
+		if (held?.kind === "hidden") held.calculate = calculate;
+	});
 }
 
 export function inlineSearchReads() {
@@ -91,7 +100,7 @@ export function inlineSearchReads() {
 	const district = uuid("district");
 	const link = uuid("found-link");
 	const nameInput = uuid("name-input");
-	const doc = buildDoc({
+	const built = buildDoc({
 		appId: ID,
 		appName: "Patient search",
 		// Forms that read the search run in Web Apps alone (`forms-read-search`).
@@ -208,35 +217,31 @@ export function inlineSearchReads() {
 			},
 		],
 	});
-	calculated(doc, found, `count(${FOUND})`);
-	calculated(
-		doc,
+	const counted = calculated(built, found, `count(${FOUND})`);
+	const read = calculated(
+		counted,
 		district,
 		`${FOUND}[@case_id = instance('commcaresession')/session/data/case_id]/district`,
 	);
-	const links = doc.forms[checkIn]?.formLinks;
-	const first = links?.[0];
-	if (links === undefined || first === undefined)
-		throw new Error(`${ID} has no link from Check in.`);
-	links[0] = {
-		...first,
-		condition: parsed(
-			doc,
-			{
-				entity: "form",
-				uuid: checkIn,
-				slot: "form_link_condition",
-				member: { linkUuid: link },
-			},
-			`count(${FOUND}) > 1`,
-		),
-	};
-	const checkInForm = doc.forms[checkIn];
-	if (checkInForm === undefined) throw new Error(`${ID} has no Check in.`);
-	doc.forms[checkIn] = {
-		...checkInForm,
-		otherwise: { kind: "destination", destination: "module" },
-	};
+	const first = read.forms[checkIn]?.formLinks?.[0];
+	if (first === undefined) throw new Error(`${ID} has no link from Check in.`);
+	const condition = parsed(
+		read,
+		{
+			entity: "form",
+			uuid: checkIn,
+			slot: "form_link_condition",
+			member: { linkUuid: link },
+		},
+		`count(${FOUND}) > 1`,
+	);
+	const doc = editDoc(read, (doc) => {
+		const checkInForm = doc.forms[checkIn];
+		if (checkInForm?.formLinks === undefined)
+			throw new Error(`${ID} has no Check in.`);
+		checkInForm.formLinks[0] = { ...first, condition };
+		checkInForm.otherwise = { kind: "destination", destination: "module" };
+	});
 	return targetedDocument({
 		id: ID,
 		rows: ["search-results-read", "no-matches-search-answer"],

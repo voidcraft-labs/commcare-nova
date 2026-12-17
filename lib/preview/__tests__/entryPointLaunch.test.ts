@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import type { CaseIndexRow, CaseRow } from "@/lib/case-store";
 import {
 	ENDPOINT_FORM,
@@ -49,13 +54,17 @@ function fixture(multiple = false) {
 			},
 		],
 	});
-	if (multiple && doc.modules[M].caseListConfig) {
-		doc.modules[M].caseListConfig.selection = { kind: "multiple", maximum: 3 };
-		// Choosing several cases runs in Web Apps alone.
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
-	}
-	doc.forms[F].entryPoint = { uuid: E, id: "visit" };
-	return doc;
+	return editDoc(doc, (doc) => {
+		if (multiple && doc.modules[M].caseListConfig) {
+			doc.modules[M].caseListConfig.selection = {
+				kind: "multiple",
+				maximum: 3,
+			};
+			// Choosing several cases runs in Web Apps alone.
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
+		}
+		doc.forms[F].entryPoint = { uuid: E, id: "visit" };
+	});
 }
 const row = (id: string, caseType = "patient"): CaseRow => ({
 	case_id: id,
@@ -136,8 +145,9 @@ it.each([
 		// Neither menu shows its forms on the first menu, so the frame toward
 		// Visit starts with its menu's command; Android still holds the claimed
 		// case on Home, because the claim's push comes before every command.
-		const doc = endpointWireFixture("first-menu");
-		delete doc.modules[ENDPOINT_MODULE].formsInMenuAbove;
+		const doc = editDoc(endpointWireFixture("first-menu"), (doc) => {
+			delete doc.modules[ENDPOINT_MODULE].formsInMenuAbove;
+		});
 		const result = launch({
 			...args(doc),
 			entryPointUuid: testUuid("endpoint-identity"),
@@ -249,8 +259,10 @@ describe("entry point Preview admission", () => {
 		"opens a form off the menu (%s) only from an entry point that ignores display conditions",
 		(_label, carrier) => {
 			const hide = (input: ReturnType<typeof args>) => {
-				if (carrier === "form") input.doc.forms[F].hiddenFromMenu = true;
-				else input.doc.modules[M].hiddenFromMenu = true;
+				input.doc = editDoc(input.doc, (doc) => {
+					if (carrier === "form") doc.forms[F].hiddenFromMenu = true;
+					else doc.modules[M].hiddenFromMenu = true;
+				});
 			};
 			const plain = args();
 			hide(plain);
@@ -260,16 +272,18 @@ describe("entry point Preview admission", () => {
 			});
 			const ignoring = args();
 			hide(ignoring);
-			ignoring.doc.forms[F].entryPoint = {
-				uuid: E,
-				id: "visit",
-				ignoreDisplayConditions: true,
-			};
+			ignoring.doc = editDoc(ignoring.doc, (doc) => {
+				doc.forms[F].entryPoint = {
+					uuid: E,
+					id: "visit",
+					ignoreDisplayConditions: true,
+				};
+			});
 			expect(launch(ignoring).kind).toBe("ready");
 		},
 	);
 	it("refuses a form under a module off the menu with the off-the-menu copy", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Links",
 			caseTypes: [{ name: "patient", properties: [] }],
 			modules: [
@@ -304,32 +318,40 @@ describe("entry point Preview admission", () => {
 			],
 		});
 		const P = testUuid("parent");
-		doc.modules[P].hiddenFromMenu = true;
-		doc.forms[F].entryPoint = { uuid: E, id: "visit" };
-		doc.modules[M].parentModuleUuid = P;
-		expect(launch(args(doc))).toEqual({
+		const offMenu = editDoc(built, (doc) => {
+			doc.modules[P].hiddenFromMenu = true;
+			doc.forms[F].entryPoint = { uuid: E, id: "visit" };
+			doc.modules[M].parentModuleUuid = P;
+		});
+		expect(launch(args(offMenu))).toEqual({
 			kind: "refused",
 			message: FORM_OFF_THE_MENU_ENTRY_POINT_REFUSAL,
 		});
-		doc.forms[F].entryPoint = {
-			uuid: E,
-			id: "visit",
-			ignoreDisplayConditions: true,
-		};
-		expect(launch(args(doc)).kind).toBe("ready");
+		const ignoring = editDoc(offMenu, (doc) => {
+			doc.forms[F].entryPoint = {
+				uuid: E,
+				id: "visit",
+				ignoreDisplayConditions: true,
+			};
+		});
+		expect(launch(args(ignoring)).kind).toBe("ready");
 	});
 	it("enforces display conditions unless the form explicitly bypasses them", () => {
 		const input = args();
-		input.doc.modules[M].displayCondition = eq(
-			sessionContext("userid"),
-			literal("different-worker"),
-		);
+		input.doc = editDoc(input.doc, (doc) => {
+			doc.modules[M].displayCondition = eq(
+				sessionContext("userid"),
+				literal("different-worker"),
+			);
+		});
 		expect(launch(input).kind).toBe("refused");
-		input.doc.forms[F].entryPoint = {
-			uuid: E,
-			id: "visit",
-			ignoreDisplayConditions: true,
-		};
+		input.doc = editDoc(input.doc, (doc) => {
+			doc.forms[F].entryPoint = {
+				uuid: E,
+				id: "visit",
+				ignoreDisplayConditions: true,
+			};
+		});
 		expect(launch(input)).toMatchObject({
 			kind: "ready",
 			launch: { ignoreDisplayConditions: true },
@@ -337,21 +359,25 @@ describe("entry point Preview admission", () => {
 	});
 	it("evaluates form visibility against the prospective case", () => {
 		const input = args();
-		input.doc.forms[F].displayCondition = eq(
-			prop("patient", "case_name"),
-			literal("b"),
-		);
+		input.doc = editDoc(input.doc, (doc) => {
+			doc.forms[F].displayCondition = eq(
+				prop("patient", "case_name"),
+				literal("b"),
+			);
+		});
 		expect(launch(input).kind).toBe("ready");
 		input.selections[0].caseIds = ["a"];
 		expect(launch(input).kind).toBe("refused");
 	});
 	it("does not let a visibility bypass open an unavailable case", () => {
 		const input = args();
-		input.doc.forms[F].entryPoint = {
-			uuid: E,
-			id: "visit",
-			ignoreDisplayConditions: true,
-		};
+		input.doc = editDoc(input.doc, (doc) => {
+			doc.forms[F].entryPoint = {
+				uuid: E,
+				id: "visit",
+				ignoreDisplayConditions: true,
+			};
+		});
 		input.database.rows = [];
 		expect(launch(input)).toMatchObject({
 			kind: "refused",
@@ -361,15 +387,17 @@ describe("entry point Preview admission", () => {
 	});
 	it("preserves a bare module menu destination", () => {
 		const input = args();
-		for (const uuid of input.doc.fieldOrder[F]) {
-			delete input.doc.fields[uuid];
-			delete input.doc.fieldParent[uuid];
-		}
-		delete input.doc.fieldOrder[F];
-		delete input.doc.forms[F];
-		input.doc.formOrder[M] = [];
-		input.doc.modules[M].caseListMenuItem = {};
-		input.doc.modules[M].entryPoint = { uuid: E, id: "patients" };
+		input.doc = editDoc(input.doc, (doc) => {
+			for (const uuid of doc.fieldOrder[F]) {
+				delete doc.fields[uuid];
+				delete doc.fieldParent[uuid];
+			}
+			delete doc.fieldOrder[F];
+			delete doc.forms[F];
+			doc.formOrder[M] = [];
+			doc.modules[M].caseListMenuItem = {};
+			doc.modules[M].entryPoint = { uuid: E, id: "patients" };
+		});
 		input.selections = [];
 		expect(launch(input)).toMatchObject({
 			kind: "ready",
@@ -383,7 +411,7 @@ describe("entry point Preview admission", () => {
 
 describe("entry point parent selection", () => {
 	it("requires the direct child index to match the selected parent", () => {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Families",
 			caseTypes: [
 				{ name: "household", properties: [] },
@@ -425,7 +453,9 @@ describe("entry point parent selection", () => {
 				},
 			],
 		});
-		doc.forms[F].entryPoint = { uuid: E, id: "visit" };
+		const doc = editDoc(built, (doc) => {
+			doc.forms[F].entryPoint = { uuid: E, id: "visit" };
+		});
 		const input = args(doc);
 		input.selections = [
 			{ moduleUuid: testUuid("households"), caseIds: ["house"] },
@@ -445,8 +475,9 @@ describe("entry point parent selection", () => {
 		expect(launch(input).kind).toBe("ready");
 		input.database.indices[0].relationship = "extension";
 		expect(launch(input).kind).toBe("refused");
-		const advancedDoc = structuredClone(doc);
-		advancedDoc.modules[M].heldKind = "advanced";
+		const advancedDoc = editDoc(doc, (doc) => {
+			doc.modules[M].heldKind = "advanced";
+		});
 		const advanced = { ...input, doc: advancedDoc };
 		expect(launch(advanced).kind).toBe("refused");
 		input.database.indices[0].identifier = "parent";
@@ -473,13 +504,17 @@ describe("entry point Preview per platform", () => {
 
 	it("keeps display conditions on Web Apps and ignores them on Android", () => {
 		const web = args();
-		web.doc.forms[F].hiddenFromMenu = true;
+		web.doc = editDoc(web.doc, (doc) => {
+			doc.forms[F].hiddenFromMenu = true;
+		});
 		expect(launch(web)).toEqual({
 			kind: "refused",
 			message: FORM_OFF_THE_MENU_ENTRY_POINT_REFUSAL,
 		});
 		const android = androidArgs();
-		android.doc.forms[F].hiddenFromMenu = true;
+		android.doc = editDoc(android.doc, (doc) => {
+			doc.forms[F].hiddenFromMenu = true;
+		});
 		const result = launch(android);
 		expect(result.kind).toBe("ready");
 		expect(
@@ -522,25 +557,26 @@ describe("entry point Preview per platform", () => {
 });
 
 it("keeps separate form choices from the same list, including when they name one case", () => {
-	const doc = fixture();
 	const first = testUuid("first-patient");
 	const second = testUuid("second-patient");
-	doc.forms[F].caseSelections = [
-		{
-			uuid: first,
-			name: "First patient",
-			caseType: "patient",
-			tag: "first",
-			source: { kind: "choose", module: M },
-		},
-		{
-			uuid: second,
-			name: "Second patient",
-			caseType: "patient",
-			tag: "second",
-			source: { kind: "choose", module: M },
-		},
-	];
+	const doc = editDoc(fixture(), (doc) => {
+		doc.forms[F].caseSelections = [
+			{
+				uuid: first,
+				name: "First patient",
+				caseType: "patient",
+				tag: "first",
+				source: { kind: "choose", module: M },
+			},
+			{
+				uuid: second,
+				name: "Second patient",
+				caseType: "patient",
+				tag: "second",
+				source: { kind: "choose", module: M },
+			},
+		];
+	});
 	for (const secondId of ["b", "a"]) {
 		const result = launch({
 			...args(doc),

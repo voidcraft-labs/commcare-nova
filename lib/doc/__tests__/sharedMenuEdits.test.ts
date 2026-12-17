@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { caseListConfig } from "@/lib/__tests__/docHelpers";
+import { caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	REGISTER,
 	ROUTE,
@@ -340,14 +340,15 @@ it.each([
 });
 
 it("starts a listed child with its source child's localized navigation files", () => {
-	const before = twoMenus();
-	before.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fr" },
-		translations: { fra: {} },
-	};
+	const before = editDoc(twoMenus(), (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: { fra: {} },
+		};
+	});
 	const scaffold = caseListModuleMutations(before, {
 		caseType: "patient",
 		name: "Neighborhood",
@@ -604,14 +605,15 @@ it("gives a listed child's detail, search and wording settings their own identit
 });
 
 it("keeps reviewed wording, stale drafts and active worker fallbacks distinct in a listed child", () => {
-	const before = twoMenus();
-	before.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "fra"],
-		wireCodes: { eng: "en", fra: "fr" },
-		translations: { fra: {} },
-	};
+	const before = editDoc(twoMenus(), (doc) => {
+		doc.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: { fra: {} },
+		};
+	});
 	const ordinary = apply(before, [{ kind: "removeModule", uuid: ROUTE }]);
 	const scaffold = caseListModuleMutations(ordinary, {
 		caseType: "patient",

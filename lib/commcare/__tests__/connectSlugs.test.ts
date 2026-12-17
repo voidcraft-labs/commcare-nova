@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { parseFixtureExpression } from "@/lib/__tests__/docHelpers";
+import { editDoc, parseFixtureExpression } from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -31,13 +31,15 @@ describe("Connect identity and role admission", () => {
 		"task",
 		"a".repeat(51),
 	])("refuses the submitted lesson id %j without changing it", (id) => {
-		const { doc } = fixture("learn-default");
-		const lesson = Object.values(doc.fields).find(
+		const built = fixture("learn-default").doc;
+		const lesson = Object.values(built.fields).find(
 			(field) => field.id === "lesson",
 		);
 		if (lesson?.kind !== "connect_activity")
 			throw new Error("Expected a lesson");
-		lesson.id = id;
+		const doc = editDoc(built, (doc) => {
+			doc.fields[lesson.uuid].id = id;
+		});
 		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(
 			findings.some(
@@ -48,18 +50,22 @@ describe("Connect identity and role admission", () => {
 						: "CONNECT_ID_INVALID_FORMAT"),
 			),
 		).toBe(true);
-		expect(lesson.id).toBe(id);
+		expect(doc.fields[lesson.uuid].id).toBe(id);
 	});
 	it("keeps the submitted lesson and assessment until their author removes them", () => {
 		const { doc } = fixture("learn-default");
-		doc.connectRoles = ["deliver"];
+		const deliverOnly = editDoc(doc, (doc) => {
+			doc.connectRoles = ["deliver"];
+		});
 		expect(
-			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
+			runValidation(deliverOnly, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 				(finding) => finding.code === "CONNECT_MODE_MISMATCH",
 			),
 		).toHaveLength(2);
-		doc.connectRoles = ["learn", "deliver"];
-		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const both = editDoc(deliverOnly, (doc) => {
+			doc.connectRoles = ["learn", "deliver"];
+		});
+		expect(runValidation(both, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 });
 
@@ -111,9 +117,9 @@ describe("Connect data paths in validator admission", () => {
 	] as const)(
 		"%s admits the actual wrapper and identifies a missing wrapper",
 		(name, formIndex, wrapper) => {
-			const { doc } = fixture(name);
-			const formUuid = doc.formOrder[doc.moduleOrder[0]][formIndex];
-			const field = doc.fields[doc.fieldOrder[formUuid][0]];
+			const built = fixture(name).doc;
+			const formUuid = built.formOrder[built.moduleOrder[0]][formIndex];
+			const field = built.fields[built.fieldOrder[formUuid][0]];
 			if (field.kind !== "int" && field.kind !== "label")
 				throw new Error("Expected the form's first question or label");
 			const slot = {
@@ -121,7 +127,17 @@ describe("Connect data paths in validator admission", () => {
 				uuid: field.uuid,
 				slot: "relevant",
 			} as const;
-			field.relevant = parseFixtureExpression(doc, slot, `../${wrapper} = 'x'`);
+			const relevant = parseFixtureExpression(
+				built,
+				slot,
+				`../${wrapper} = 'x'`,
+			);
+			const doc = editDoc(built, (doc) => {
+				const draft = doc.fields[field.uuid];
+				if (draft.kind !== "int" && draft.kind !== "label")
+					throw new Error("Expected the form's first question or label");
+				draft.relevant = relevant;
+			});
 			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 			const parsed = parseFormExpression("../no_such_connect_node = 'x'", {
 				doc,

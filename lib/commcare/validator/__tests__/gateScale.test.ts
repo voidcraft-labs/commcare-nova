@@ -8,6 +8,7 @@ import { formField, term } from "@/lib/domain/expression/builders";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 	type ModuleSpec,
 } from "../../../__tests__/docHelpers";
@@ -74,38 +75,39 @@ function largeDoc(): BlueprintDoc {
 			],
 		})),
 	});
-	// Each form's own case saves the name question, and on a follow-up the
-	// first three numbers too, written onto the fixture directly.
-	for (const formUuids of Object.values(doc.formOrder)) {
-		for (const formUuid of formUuids) {
-			const form = doc.forms[formUuid];
-			const fieldOf = (id: string) => {
-				const uuid = (doc.fieldOrder[formUuid] ?? []).find(
-					(candidate) => doc.fields[candidate]?.id === id,
+	return editDoc(doc, (doc) => {
+		// Each form's own case saves the name question, and on a follow-up the
+		// first three numbers too, written onto the fixture directly.
+		for (const formUuids of Object.values(doc.formOrder)) {
+			for (const formUuid of formUuids) {
+				const form = doc.forms[formUuid];
+				const fieldOf = (id: string) => {
+					const uuid = (doc.fieldOrder[formUuid] ?? []).find(
+						(candidate) => doc.fields[candidate]?.id === id,
+					);
+					if (uuid === undefined) throw new Error(`Missing ${id}`);
+					return term(formField(uuid));
+				};
+				form.caseOperations = (form.caseOperations ?? []).map((operation) =>
+					operation.action === "own"
+						? {
+								...operation,
+								name: fieldOf("case_name"),
+								...(form.type === "followup" && {
+									writes: Array.from({ length: 3 }, (_, q) => ({
+										property: `q_${q}`,
+										value: fieldOf(`q_${q}`),
+									})),
+								}),
+							}
+						: operation,
 				);
-				if (uuid === undefined) throw new Error(`Missing ${id}`);
-				return term(formField(uuid));
-			};
-			form.caseOperations = (form.caseOperations ?? []).map((operation) =>
-				operation.action === "own"
-					? {
-							...operation,
-							name: fieldOf("case_name"),
-							...(form.type === "followup" && {
-								writes: Array.from({ length: 3 }, (_, q) => ({
-									property: `q_${q}`,
-									value: fieldOf(`q_${q}`),
-								})),
-							}),
-						}
-					: operation,
-			);
+			}
 		}
-	}
-	// The writes were made after the reference index was built; leave it to
-	// be built again from the document as it now stands.
-	delete doc.refIndex;
-	return doc;
+		// The writes were made after the reference index was built; leave it to
+		// be built again from the document as it now stands.
+		delete doc.refIndex;
+	});
 }
 
 describe("complete validation of a large app", () => {

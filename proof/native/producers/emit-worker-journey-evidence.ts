@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	mediaIds,
 	mediaManifest,
@@ -61,7 +61,7 @@ const rows = venues.map(([key, english, french]) => ({
 		],
 	},
 }));
-const doc = buildDoc({
+const built = buildDoc({
 	appName: "Clinic rounds",
 	appSettings: {
 		...NEW_APP_SETTINGS,
@@ -131,13 +131,15 @@ const doc = buildDoc({
 		},
 	],
 });
-doc.localization = {
-	sourceLanguage: "eng",
-	defaultLanguage: "eng",
-	languageOrder: ["eng", "fra"],
-	wireCodes: { eng: "en", fra: "fr" },
-	translations: {},
-};
+const doc = editDoc(built, (doc) => {
+	doc.localization = {
+		sourceLanguage: "eng",
+		defaultLanguage: "eng",
+		languageOrder: ["eng", "fra"],
+		wireCodes: { eng: "en", fra: "fr" },
+		translations: {},
+	};
+});
 const assets = new Map(
 	[...mediaManifest()].filter(([id]) =>
 		[mediaIds.icon, mediaIds.label, mediaIds.option].some(

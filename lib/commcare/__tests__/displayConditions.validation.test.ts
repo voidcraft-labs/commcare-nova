@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import { blueprintDocSchema } from "@/lib/domain";
@@ -103,9 +108,11 @@ function validateModuleFindings(
 	});
 	const moduleUuid = doc.moduleOrder[0];
 	admitted(doc);
-	doc.modules[moduleUuid].displayCondition = condition;
-	if (options.hiddenFromMenu) doc.modules[moduleUuid].hiddenFromMenu = true;
-	return runValidation(doc, lookupContext);
+	const edited = editDoc(doc, (doc) => {
+		doc.modules[moduleUuid].displayCondition = condition;
+		if (options.hiddenFromMenu) doc.modules[moduleUuid].hiddenFromMenu = true;
+	});
+	return runValidation(edited, lookupContext);
 }
 
 function validateForm(
@@ -165,8 +172,10 @@ function validateFormFindings(
 	const moduleUuid = doc.moduleOrder[0];
 	const formUuid = doc.formOrder[moduleUuid][0];
 	admitted(doc);
-	doc.forms[formUuid].displayCondition = condition;
-	return runValidation(doc, lookupContext);
+	const edited = editDoc(doc, (doc) => {
+		doc.forms[formUuid].displayCondition = condition;
+	});
+	return runValidation(edited, lookupContext);
 }
 
 const CASE_OPERATION_ONLY_CONDITIONS: readonly (readonly [
@@ -259,18 +268,22 @@ describe("one value read from a query on a menu", () => {
 		});
 		const moduleUuid = doc.moduleOrder[0];
 		admitted(doc);
-		doc.modules[moduleUuid].badge = {
-			kind: "calculation",
-			expression: regionOf(rows),
-		};
-		expect(runValidation(doc, lookupContext)[0]?.message).toContain(
+		const valueBadge = editDoc(doc, (doc) => {
+			doc.modules[moduleUuid].badge = {
+				kind: "calculation",
+				expression: regionOf(rows),
+			};
+		});
+		expect(runValidation(valueBadge, lookupContext)[0]?.message).toContain(
 			"stops the whole menu",
 		);
-		doc.modules[moduleUuid].badge = {
-			kind: "calculation",
-			expression: count(rows),
-		};
-		expect(runValidation(doc, lookupContext)).toEqual([]);
+		const countBadge = editDoc(valueBadge, (doc) => {
+			doc.modules[moduleUuid].badge = {
+				kind: "calculation",
+				expression: count(rows),
+			};
+		});
+		expect(runValidation(countBadge, lookupContext)).toEqual([]);
 	});
 });
 

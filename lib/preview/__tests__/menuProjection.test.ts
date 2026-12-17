@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	ROUTE,
 	SOURCE,
@@ -118,11 +123,13 @@ function source(
 			],
 		})),
 	});
-	doc.modules[CHILD].parentModuleUuid = ROOT;
-	if (childCaseType === "person")
-		doc.modules[CHILD].parentCaseModuleUuid = ROOT;
-	assertAdmittedPreviewDoc(doc);
-	return { ...doc, caseTypes };
+	const nested = editDoc(doc, (doc) => {
+		doc.modules[CHILD].parentModuleUuid = ROOT;
+		if (childCaseType === "person")
+			doc.modules[CHILD].parentCaseModuleUuid = ROOT;
+	});
+	assertAdmittedPreviewDoc(nested);
+	return { ...nested, caseTypes };
 }
 
 describe("Preview menu projection", () => {
@@ -141,9 +148,10 @@ describe("Preview menu projection", () => {
 	});
 
 	it("lists the forms of a menu that shows its forms above in place, and runs its route on the screen that lists them", () => {
-		const doc = source();
-		doc.modules[CHILD].formsInMenuAbove = true;
-		doc.modules[OTHER_ROOT].formsInMenuAbove = true;
+		const doc = editDoc(source(), (doc) => {
+			doc.modules[CHILD].formsInMenuAbove = true;
+			doc.modules[OTHER_ROOT].formsInMenuAbove = true;
+		});
 		expect(previewScreenEntries(doc, { kind: "first-menu" })).toEqual([
 			{ kind: "menu", moduleUuid: ROOT },
 			{ kind: "form", moduleUuid: OTHER_ROOT, formUuid: OTHER_ROOT_FORM },
@@ -168,8 +176,9 @@ describe("Preview menu projection", () => {
 	});
 
 	it("keeps a submenu tile shown under a parent that shows its forms above, whatever the parent's condition", () => {
-		const doc = source();
-		doc.modules[ROOT].formsInMenuAbove = true;
+		let doc = editDoc(source(), (doc) => {
+			doc.modules[ROOT].formsInMenuAbove = true;
+		});
 		const own = new Map([
 			[ROOT, "hidden" as const],
 			[CHILD, "shown" as const],
@@ -183,14 +192,17 @@ describe("Preview menu projection", () => {
 			{ kind: "menu", moduleUuid: CHILD },
 			{ kind: "menu", moduleUuid: OTHER_ROOT },
 		]);
-		doc.modules[ROOT].formsInMenuAbove = undefined;
+		doc = editDoc(doc, (doc) => {
+			doc.modules[ROOT].formsInMenuAbove = undefined;
+		});
 		expect(inheritedModuleVisibility(doc, own).get(CHILD)).toBe("hidden");
 	});
 
 	it("hides a contributor's forms while its parent is off the menu", () => {
-		const doc = source();
-		doc.modules[CHILD].formsInMenuAbove = true;
-		doc.modules[ROOT].hiddenFromMenu = true;
+		let doc = editDoc(source(), (doc) => {
+			doc.modules[CHILD].formsInMenuAbove = true;
+			doc.modules[ROOT].hiddenFromMenu = true;
+		});
 		const session = { context: {}, user: {}, userPropertySlugs: {} };
 		const own = previewModuleOwnVisibility(doc, {
 			authoring: false,
@@ -208,8 +220,10 @@ describe("Preview menu projection", () => {
 			selectedCaseOf: () => undefined,
 		});
 		expect(visibility.get(`form:${CHILD_FORM}`)).toBe("hidden");
-		doc.modules[ROOT].hiddenFromMenu = undefined;
-		doc.modules[CHILD].hiddenFromMenu = true;
+		doc = editDoc(doc, (doc) => {
+			doc.modules[ROOT].hiddenFromMenu = undefined;
+			doc.modules[CHILD].hiddenFromMenu = true;
+		});
 		expect(
 			previewContributorVisibility(
 				doc,
@@ -238,14 +252,17 @@ describe("Preview menu projection", () => {
 	});
 
 	it("hides a module off the menu, and its child modules, without reading its condition", () => {
-		const doc = source();
-		doc.modules[ROOT].hiddenFromMenu = true;
+		let doc = editDoc(source(), (doc) => {
+			doc.modules[ROOT].hiddenFromMenu = true;
+		});
 		/* An unresolved worker leaves any condition pending; the flag answers
 		 * before the condition is read. */
-		doc.modules[ROOT].displayCondition = eq(
-			sessionUser("role"),
-			literal("supervisor"),
-		);
+		doc = editDoc(doc, (doc) => {
+			doc.modules[ROOT].displayCondition = eq(
+				sessionUser("role"),
+				literal("supervisor"),
+			);
+		});
 		const visibility = previewModuleVisibility(doc, {
 			authoring: false,
 			session: {
@@ -272,11 +289,12 @@ describe("Preview menu projection", () => {
 	 * its own (`MenuLoader.getMenuDisplayables`): a condition that reads a
 	 * worker key the device lacks fails those screens and no other. */
 	it("reads a menu's condition only where a screen asks, so its refusal stops only those screens", () => {
-		const doc = source();
-		doc.modules[ROOT].displayCondition = eq(
-			sessionUser("commcare_location_id"),
-			literal("north"),
-		);
+		const doc = editDoc(source(), (doc) => {
+			doc.modules[ROOT].displayCondition = eq(
+				sessionUser("commcare_location_id"),
+				literal("north"),
+			);
+		});
 		const session = { context: {}, user: {}, userPropertySlugs: {} };
 		const own = previewModuleOwnVisibility(doc, {
 			authoring: false,
@@ -599,15 +617,16 @@ describe("Preview menu projection", () => {
 		function formsFirst(
 			item: NonNullable<Module["caseListMenuItem"]>,
 		): BlueprintDoc {
-			const doc = source();
-			doc.modules[OTHER_ROOT].caseListMenuItem = item;
-			doc.forms[REGISTER_FORM] = {
-				uuid: REGISTER_FORM,
-				id: "register",
-				name: "Register",
-				type: "registration",
-			};
-			doc.formOrder[OTHER_ROOT] = [OTHER_ROOT_FORM, REGISTER_FORM];
+			const doc = editDoc(source(), (doc) => {
+				doc.modules[OTHER_ROOT].caseListMenuItem = item;
+				doc.forms[REGISTER_FORM] = {
+					uuid: REGISTER_FORM,
+					id: "register",
+					name: "Register",
+					type: "registration",
+				};
+				doc.formOrder[OTHER_ROOT] = [OTHER_ROOT_FORM, REGISTER_FORM];
+			});
 			return doc;
 		}
 
@@ -648,10 +667,11 @@ describe("Preview menu projection", () => {
 		});
 
 		it("lists nothing for a bare case list, whose menu is its list", () => {
-			const doc = source();
-			doc.modules[OTHER_ROOT].caseListMenuItem = {};
-			doc.formOrder[OTHER_ROOT] = [];
-			delete doc.forms[OTHER_ROOT_FORM];
+			const doc = editDoc(source(), (doc) => {
+				doc.modules[OTHER_ROOT].caseListMenuItem = {};
+				doc.formOrder[OTHER_ROOT] = [];
+				delete doc.forms[OTHER_ROOT_FORM];
+			});
 			expect(
 				previewCaseListMenuEntry(doc, OTHER_ROOT, {
 					isCaseFirst: false,
@@ -670,8 +690,9 @@ describe("Preview menu projection", () => {
 		});
 
 		it("is never listed by a case-first menu that chooses its case, which the session already holds", () => {
-			const doc = source();
-			doc.modules[OTHER_ROOT].caseListMenuItem = {};
+			const doc = editDoc(source(), (doc) => {
+				doc.modules[OTHER_ROOT].caseListMenuItem = {};
+			});
 			assertAdmittedPreviewDoc(doc);
 			for (const hasSelectedCase of [false, true])
 				expect(
@@ -690,10 +711,11 @@ describe("Preview menu projection", () => {
 		 *  case is ROOT's) showing its follow-up and its case list on ROOT's
 		 *  screen. */
 		function childListAbove(): BlueprintDoc {
-			const doc = source("person");
-			doc.modules[CHILD].formsInMenuAbove = true;
-			doc.modules[CHILD].caseListMenuItem = {};
-			doc.modules[ROOT].caseListMenuItem = {};
+			const doc = editDoc(source("person"), (doc) => {
+				doc.modules[CHILD].formsInMenuAbove = true;
+				doc.modules[CHILD].caseListMenuItem = {};
+				doc.modules[ROOT].caseListMenuItem = {};
+			});
 			assertAdmittedPreviewDoc(doc);
 			return doc;
 		}
@@ -730,8 +752,9 @@ describe("Preview menu projection", () => {
 		});
 
 		it("is not listed on a submenu's case-first screen whose cases the screens on the way chose", () => {
-			const doc = source("person");
-			doc.modules[CHILD].caseListMenuItem = {};
+			const doc = editDoc(source("person"), (doc) => {
+				doc.modules[CHILD].caseListMenuItem = {};
+			});
 			assertAdmittedPreviewDoc(doc);
 			expect(
 				screenChoosesCaseFirst(doc, { kind: "menu", moduleUuid: CHILD }),
@@ -1345,8 +1368,9 @@ describe("what choosing a case goes on to", () => {
 		// before it (`CloudcareUrl.spliceSelections`), the household included,
 		// so the menu still has its parent case; the crumb's `keepsCasesOf` is
 		// the menus the session chose up to it (`previewMenuHeldSelections`).
-		const doc = source("person");
-		delete doc.modules[CHILD].parentModuleUuid;
+		const doc = editDoc(source("person"), (doc) => {
+			delete doc.modules[CHILD].parentModuleUuid;
+		});
 		assertAdmittedPreviewDoc(doc);
 		const ana = { caseId: "ana", caseName: "Ana" };
 		const bo = { caseId: "bo", caseName: "Bo" };
@@ -1436,9 +1460,11 @@ describe("what choosing a case goes on to", () => {
 				},
 			],
 		});
-		built.modules[CHILD].parentModuleUuid = ROOT;
-		assertAdmittedPreviewDoc(built);
-		const doc = { ...built, caseTypes };
+		const nested = editDoc(built, (doc) => {
+			doc.modules[CHILD].parentModuleUuid = ROOT;
+		});
+		assertAdmittedPreviewDoc(nested);
+		const doc = { ...nested, caseTypes };
 		expect(
 			screenChoosesCaseFirst(doc, { kind: "menu", moduleUuid: ROOT }),
 		).toBe(false);
@@ -1502,7 +1528,7 @@ describe("a parent selection naming a menu that lists another menu's forms", () 
 	 * forms that holds no case type of its own: the device asks for a patient
 	 * in Clinic's list and then lists only clinics indexed to that patient. */
 	function clinicsUnderRoute(): BlueprintDoc {
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{
 					name: "patient",
@@ -1548,22 +1574,23 @@ describe("a parent selection naming a menu that lists another menu's forms", () 
 				},
 			],
 		});
-		doc.modules[ROUTE] = {
-			uuid: ROUTE,
-			id: "clinic_visits",
-			name: "Patient visits",
-			caseListConfig: caseListConfig([
-				{ field: "case_name", header: "Patient" },
-			]),
-			formsFromMenu: { menuUuid: SOURCE },
-		};
-		doc.formOrder[ROUTE] = [];
-		doc.moduleOrder = [SOURCE, ROUTE, CLINICS];
-		doc.modules[CLINICS] = {
-			...(doc.modules[CLINICS] as Module),
-			parentCaseModuleUuid: ROUTE,
-		};
-		return doc;
+		return editDoc(built, (doc) => {
+			doc.modules[ROUTE] = {
+				uuid: ROUTE,
+				id: "clinic_visits",
+				name: "Patient visits",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Patient" },
+				]),
+				formsFromMenu: { menuUuid: SOURCE },
+			};
+			doc.formOrder[ROUTE] = [];
+			doc.moduleOrder = [SOURCE, ROUTE, CLINICS];
+			doc.modules[CLINICS] = {
+				...(doc.modules[CLINICS] as Module),
+				parentCaseModuleUuid: ROUTE,
+			};
+		});
 	}
 
 	it("asks for the listing menu's case first, then holds the clinics to the chosen patient", () => {
@@ -1591,9 +1618,10 @@ describe("a parent selection naming a menu that lists another menu's forms", () 
 });
 
 it("orders and supplies Home tiles from the first visible physical menu contribution", () => {
-	const doc = source();
-	doc.modules[CHILD].formsInMenuAbove = true;
-	doc.appSettings.retainedMenuOrder = [CHILD, OTHER_ROOT, ROOT];
+	const doc = editDoc(source(), (doc) => {
+		doc.modules[CHILD].formsInMenuAbove = true;
+		doc.appSettings.retainedMenuOrder = [CHILD, OTHER_ROOT, ROOT];
+	});
 	const entries = previewScreenEntries(doc, { kind: "first-menu" });
 	const root = { kind: "menu", moduleUuid: ROOT };
 	const other = { kind: "menu", moduleUuid: OTHER_ROOT };
@@ -1605,10 +1633,14 @@ it("orders and supplies Home tiles from the first visible physical menu contribu
 	expect(
 		previewHomeScreenEntries(doc, entries, new Map([[CHILD, "hidden"]])),
 	).toEqual([other, root]);
+	const badged = editDoc(doc, (doc) => {
+		doc.modules[ROOT].badge = { kind: "text", text: "Parent" };
+		doc.modules[CHILD].badge = { kind: "text", text: "Visit" };
+	});
 	const context = {
-		doc,
-		language: effectiveAppLocalization(doc.localization).defaultLanguage,
-		identity: previewAsMe({ id: "worker", name: "Worker" }, doc),
+		doc: badged,
+		language: effectiveAppLocalization(badged.localization).defaultLanguage,
+		identity: previewAsMe({ id: "worker", name: "Worker" }, badged),
 		device: webAppsDevice(),
 		lookup: previewLookupData({
 			projectRevision: "home-contributions",
@@ -1616,8 +1648,6 @@ it("orders and supplies Home tiles from the first visible physical menu contribu
 			rowsByTable: new Map(),
 		}),
 	} as AppTestContext;
-	doc.modules[ROOT].badge = { kind: "text", text: "Parent" };
-	doc.modules[CHILD].badge = { kind: "text", text: "Visit" };
 	expect(
 		appTestMenus(context, null, {
 			platform: "web-apps",

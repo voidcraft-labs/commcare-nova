@@ -11,6 +11,7 @@ import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
@@ -304,7 +305,7 @@ describe("the split of other shapes", () => {
 
 	it("copies each language's label and hint to both questions and moves the validation message to the time question", () => {
 		const at = uuid("languages-at");
-		const original = survey([
+		const surveyed = survey([
 			f({
 				kind: "datetime",
 				uuid: at,
@@ -316,7 +317,7 @@ describe("the split of other shapes", () => {
 			}),
 		]);
 		const units = new Map(
-			collectTranslationUnits(original).map((unit) => [unit.id, unit]),
+			collectTranslationUnits(surveyed).map((unit) => [unit.id, unit]),
 		);
 		const entry = (slot: string, value: string): TranslationEntry => {
 			const unit = units.get(makeTranslationUnitId("field", at, slot));
@@ -329,28 +330,30 @@ describe("the split of other shapes", () => {
 				translatedFrom: "eng",
 			};
 		};
-		original.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: {
-				spa: {
-					[makeTranslationUnitId("field", at, "label")]: entry(
-						"label",
-						"Llegó",
-					),
-					[makeTranslationUnitId("field", at, "hint")]: entry(
-						"hint",
-						"Hora local",
-					),
-					[makeTranslationUnitId("field", at, "validate_msg")]: entry(
-						"validate_msg",
-						"No puede ser después de ahora",
-					),
+		const original = editDoc(surveyed, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: {
+					spa: {
+						[makeTranslationUnitId("field", at, "label")]: entry(
+							"label",
+							"Llegó",
+						),
+						[makeTranslationUnitId("field", at, "hint")]: entry(
+							"hint",
+							"Hora local",
+						),
+						[makeTranslationUnitId("field", at, "validate_msg")]: entry(
+							"validate_msg",
+							"No puede ser después de ahora",
+						),
+					},
 				},
-			},
-		};
+			};
+		});
 		assertAdmittedDoc(original);
 		const plan = planDatetimeSplit(original, at);
 		if (!plan.ok) throw new Error(plan.message);
@@ -422,7 +425,7 @@ describe("the split of other shapes", () => {
 			kind: "save-to-case",
 			path: ["operations", "rename_visit"],
 		};
-		const doc = buildDoc({
+		const built = buildDoc({
 			caseTypes: [
 				{ name: "person", properties: [{ name: "case_name", label: "Name" }] },
 			],
@@ -458,15 +461,17 @@ describe("the split of other shapes", () => {
 				},
 			],
 		});
-		doc.forms[form].caseOperations = [
-			{
-				action: "own",
-				uuid: rename,
-				id: "rename_visit",
-				placement,
-				name: value,
-			},
-		];
+		const doc = editDoc(built, (doc) => {
+			doc.forms[form].caseOperations = [
+				{
+					action: "own",
+					uuid: rename,
+					id: "rename_visit",
+					placement,
+					name: value,
+				},
+			];
+		});
 		assertAdmittedDoc(doc);
 		const split = planDatetimeSplit(doc, clock);
 		if (!split.ok) throw new Error(split.message);

@@ -3,6 +3,7 @@ import addFormats from "ajv-formats";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
 import { distanceValueSeed } from "@/components/builder/shared/distanceDraft";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { makeAssetRecord } from "@/lib/commcare/validator/rules/media/__tests__/fixtures";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -161,7 +162,6 @@ describe("the search-choice journey's authored end state", () => {
 	it("is a condition the validator admits", () => {
 		const { radius, area, caseType, moduleUuid, startRadiusKm } =
 			SEARCH_CHOICE_SEED;
-		const doc = buildSearchChoiceBlueprint(APP_ID);
 		const near = (distance: number | Expression) =>
 			within(
 				prop(caseType, "home"),
@@ -169,26 +169,28 @@ describe("the search-choice journey's authored end state", () => {
 				distance,
 				"kilometers",
 			);
-		const config = doc.modules[moduleUuid]?.caseListConfig;
-		const radiusInput = config?.searchInputs?.[0];
-		if (radiusInput === undefined || radiusInput.kind !== "advanced")
-			throw new Error("Radius input missing");
-		radiusInput.predicate = whenInput(
-			input(radius.uuid),
-			ifExpr(
-				isBlank(term(input(area.uuid))),
-				near(startRadiusKm),
-				near(
-					distanceValueSeed(
-						[
-							{ uuid: radius.uuid, name: radius.name, data_type: "text" },
-							{ uuid: area.uuid, name: area.name, data_type: "text" },
-						],
-						startRadiusKm,
+		const doc = editDoc(buildSearchChoiceBlueprint(APP_ID), (doc) => {
+			const config = doc.modules[moduleUuid]?.caseListConfig;
+			const radiusInput = config?.searchInputs?.[0];
+			if (radiusInput === undefined || radiusInput.kind !== "advanced")
+				throw new Error("Radius input missing");
+			radiusInput.predicate = whenInput(
+				input(radius.uuid),
+				ifExpr(
+					isBlank(term(input(area.uuid))),
+					near(startRadiusKm),
+					near(
+						distanceValueSeed(
+							[
+								{ uuid: radius.uuid, name: radius.name, data_type: "text" },
+								{ uuid: area.uuid, name: area.name, data_type: "text" },
+							],
+							startRadiusKm,
+						),
 					),
 				),
-			),
-		);
+			);
+		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 });

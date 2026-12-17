@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { fieldAnswerValue } from "@/lib/doc/fieldCaseWriteMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -259,8 +264,9 @@ describe("commit dependencies beyond the edited field or form", () => {
 		).toContain("NO_CASE_TYPE");
 	});
 	it("lets an Android app select a Connect role before its first activity", () => {
-		const doc = richDoc();
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+		const doc = editDoc(richDoc(), (doc) => {
+			doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+		});
 		const selection = commit(doc, [
 			{ kind: "setConnectRoles", roles: ["learn"] },
 		]);

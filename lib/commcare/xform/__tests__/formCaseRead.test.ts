@@ -20,6 +20,7 @@
  */
 import { findOne } from "domutils";
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { heldAppOf } from "@/lib/commcare/reader";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
@@ -382,27 +383,28 @@ describe("a read of the household from a member", () => {
 		// `property('member', 'remark', reached('home'))` as the value the
 		// member's own change saves. A form bind's `current()` is the bind's
 		// node, which holds no `index`, so a walk from it saves a blank.
-		const doc = members("home", false);
-		const form = doc.forms[UNDER_TEST] as unknown as {
-			caseOperations: { writes: { property: string; value: Expression }[] }[];
-		};
-		const own = form.caseOperations[0];
-		if (own === undefined) throw new Error("The form has its own change.");
-		own.writes = [
-			{
-				property: "age",
-				value: {
-					kind: "term",
-					term: {
-						kind: "prop",
-						caseType: "member",
-						property: "remark",
-						via: { kind: "ancestor", via: [{ identifier: "home" }] },
-						readReached: true,
+		const doc = editDoc(members("home", false), (doc) => {
+			const form = doc.forms[UNDER_TEST] as unknown as {
+				caseOperations: { writes: { property: string; value: Expression }[] }[];
+			};
+			const own = form.caseOperations[0];
+			if (own === undefined) throw new Error("The form has its own change.");
+			own.writes = [
+				{
+					property: "age",
+					value: {
+						kind: "term",
+						term: {
+							kind: "prop",
+							caseType: "member",
+							property: "remark",
+							via: { kind: "ancestor", via: [{ identifier: "home" }] },
+							readReached: true,
+						},
 					},
 				},
-			},
-		];
+			];
+		});
 		const { source } = underTest(doc);
 		const calculate = findOne(
 			(element) =>
@@ -418,18 +420,19 @@ describe("a read of the household from a member", () => {
 	/** The menu chooses a member through `home`. Someone editing the XForm
 	 * in HQ reads a different index, which can name another case or none. */
 	function separateIndex(index: string) {
-		const doc = members("home", true);
 		// Both visits and households save a remark. Its name alone cannot
 		// tell the reader which type the query reaches.
-		const remark = doc.fieldOrder[VISIT_REVIEW][0];
-		doc.forms[VISIT_REVIEW].caseOperations = [
-			{
-				uuid: OP("visit"),
-				id: "visit",
-				action: "own",
-				writes: [{ property: "remark", value: term(formField(remark)) }],
-			},
-		];
+		const doc = editDoc(members("home", true), (doc) => {
+			const remark = doc.fieldOrder[VISIT_REVIEW][0];
+			doc.forms[VISIT_REVIEW].caseOperations = [
+				{
+					uuid: OP("visit"),
+					id: "visit",
+					action: "own",
+					writes: [{ property: "remark", value: term(formField(remark)) }],
+				},
+			];
+		});
 		const body = exportedBody(doc, {
 			xml: (xml) => {
 				const parsed = parseXml(xml);

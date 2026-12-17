@@ -1,6 +1,7 @@
 import AdmZip from "adm-zip";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
 import {
 	PROMPT_IDS,
@@ -23,6 +24,8 @@ import { runValidation } from "@/lib/commcare/validator/runner";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import {
 	advancedSearchInputDef,
+	type BlueprintDoc,
+	type CaseListConfig,
 	isSelectSearchInput,
 	makeTranslationUnitId,
 } from "@/lib/domain";
@@ -73,6 +76,24 @@ function projection(scenario: (typeof promptScenarios)[number]) {
 		),
 	};
 }
+/** `doc` with `edit` applied to its first menu's case list, and that list's expressions. */
+function editedConfig(
+	doc: BlueprintDoc,
+	edit: (config: CaseListConfig) => void,
+) {
+	const moduleUuid = doc.moduleOrder[0];
+	const configOf = (doc: BlueprintDoc) => {
+		const config = doc.modules[moduleUuid].caseListConfig;
+		if (!config) throw new Error("Fixture has a case list");
+		return config;
+	};
+	const next = editDoc(doc, (doc) => edit(configOf(doc)));
+	return {
+		doc: next,
+		config: configOf(next),
+		expressions: moduleExpressionContexts(next, moduleUuid, promptLookupNaming),
+	};
+}
 const field = (name: string) =>
 	`instance('search-input:results')/input/field[@name = '${name}']`;
 
@@ -102,7 +123,8 @@ it("projects all widget attributes and preserves authored prompt order", () => {
 	]);
 });
 it("prints receivers from the current address field name and retains their fallback order", () => {
-	const { doc, config, expressions } = projection("prompt-widgets");
+	const { doc: fixtureDoc, config: fixtureConfig } =
+		projection("prompt-widgets");
 	const source = {
 		kind: "address",
 		type: "address",
@@ -110,7 +132,7 @@ it("prints receivers from the current address field name and retains their fallb
 		name: "address",
 		label: "Address",
 	} as const;
-	const receiver = config.searchInputs[0];
+	const receiver = fixtureConfig.searchInputs[0];
 	if (
 		receiver.kind === "hidden" ||
 		receiver.kind === "address" ||
@@ -125,25 +147,31 @@ it("prints receivers from the current address field name and retains their fallb
 			parts: ["us_state", "city"] as ("us_state" | "city")[],
 		},
 	} as const;
-	config.searchInputs = [source, linked];
+	let current = editedConfig(fixtureDoc, (config) => {
+		config.searchInputs = [source, linked];
+	});
 	const elements = () =>
 		buildSearchPrompts(
-			config.searchInputs,
+			current.config.searchInputs,
 			"m0",
 			undefined,
-			expressions,
+			current.expressions,
 		).elements.map((element) => element.attribs);
-	expect(runValidation(doc, promptLookupContext)).toEqual([]);
+	expect(runValidation(current.doc, promptLookupContext)).toEqual([]);
 	expect(elements()).toEqual([
 		{ key: "address", input: "address" },
 		{ key: receiver.name, receive: "address-us_state||city" },
 	]);
-	config.searchInputs[0] = { ...source, name: "visit_address" };
+	current = editedConfig(current.doc, (config) => {
+		config.searchInputs[0] = { ...source, name: "visit_address" };
+	});
 	expect(elements()[1]).toMatchObject({
 		receive: "visit_address-us_state||city",
 	});
-	config.searchInputs.shift();
-	expect(runValidation(doc, promptLookupContext)).toEqual(
+	current = editedConfig(current.doc, (config) => {
+		config.searchInputs.shift();
+	});
+	expect(runValidation(current.doc, promptLookupContext)).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({
 				code: "CASE_LIST_SEARCH_ADDRESS_FIELD",
@@ -340,36 +368,40 @@ it.each(promptScenarios)(
 	},
 );
 it("assigns runtime guards to value dependencies across filters and sibling arms, leaving presence-only triggers unrestricted", () => {
-	const { doc, config, expressions } = projection("prompt-guards");
 	const ids = ["filter_value", "sibling", "owner", "trigger"].map(testUuid);
-	config.searchInputs = ids.map((id, index) =>
-		advancedSearchInputDef(
-			id,
-			["filter_value", "sibling", "owner", "trigger"][index],
-			"Value",
-			"text",
-			matchAll(),
-		),
-	);
-	config.filter = whenInput(
-		input(ids[0]),
-		eq(prop("patient", "first_name"), input(ids[0])),
-	);
-	config.searchInputs[2] = advancedSearchInputDef(
-		ids[2],
-		"owner",
-		"Owner",
-		"text",
-		and(
-			whenInput(
-				input(ids[1]),
-				eq(prop("patient", "first_name"), input(ids[1])),
-			),
-			whenInput(
-				input(ids[3]),
-				eq(prop("patient", "first_name"), literal("Ada")),
-			),
-		),
+	const { doc, config, expressions } = editedConfig(
+		projection("prompt-guards").doc,
+		(config) => {
+			config.searchInputs = ids.map((id, index) =>
+				advancedSearchInputDef(
+					id,
+					["filter_value", "sibling", "owner", "trigger"][index],
+					"Value",
+					"text",
+					matchAll(),
+				),
+			);
+			config.filter = whenInput(
+				input(ids[0]),
+				eq(prop("patient", "first_name"), input(ids[0])),
+			);
+			config.searchInputs[2] = advancedSearchInputDef(
+				ids[2],
+				"owner",
+				"Owner",
+				"text",
+				and(
+					whenInput(
+						input(ids[1]),
+						eq(prop("patient", "first_name"), input(ids[1])),
+					),
+					whenInput(
+						input(ids[3]),
+						eq(prop("patient", "first_name"), literal("Ada")),
+					),
+				),
+			);
+		},
 	);
 	expect(runValidation(doc, promptLookupContext)).toEqual([]);
 	const validations = buildRuntimeCsqlPromptValidations(
@@ -401,12 +433,14 @@ it("refuses an internal lookup emission without the required naming snapshot", (
 });
 
 it("uses readable label and required-message fallbacks without inventing a hint", () => {
-	const { doc, config, expressions } = projection("prompt-widgets");
-	const first = config.searchInputs[0];
+	const fixture = projection("prompt-widgets");
+	const first = fixture.config.searchInputs[0];
 	if (first.kind === "hidden" || first.kind === "address")
 		throw new Error("Fixture starts with a visible prompt");
 	const { hint: _hint, ...withoutHint } = first;
-	config.searchInputs = [{ ...withoutHint, label: "", required: {} }];
+	const { doc, config, expressions } = editedConfig(fixture.doc, (config) => {
+		config.searchInputs = [{ ...withoutHint, label: "", required: {} }];
+	});
 	expect(runValidation(doc, promptLookupContext)).toEqual([]);
 	const emission = buildSearchPrompts(
 		config.searchInputs,
@@ -448,18 +482,20 @@ it("uses readable label and required-message fallbacks without inventing a hint"
 // (`if validation.has_text`), and Core reports its own sentence
 // (`QueryPrompt.getValidationMessage`). Nova's suite writes each the same way.
 it("writes a requirement with no message blank and a check with none of its own with no text", () => {
-	const { doc, config, expressions } = projection("prompt-widgets");
-	const first = config.searchInputs[0];
+	const fixture = projection("prompt-widgets");
+	const first = fixture.config.searchInputs[0];
 	if (first.kind === "hidden" || first.kind === "address")
 		throw new Error("Fixture starts with a visible prompt");
 	const { hint: _hint, ...withoutHint } = first;
-	config.searchInputs = [
-		{
-			...withoutHint,
-			required: { noMessage: true },
-			validation: { rule: eq(input(first.uuid), literal("north")) },
-		},
-	];
+	const { doc, config, expressions } = editedConfig(fixture.doc, (config) => {
+		config.searchInputs = [
+			{
+				...withoutHint,
+				required: { noMessage: true },
+				validation: { rule: eq(input(first.uuid), literal("north")) },
+			},
+		];
+	});
 	expect(runValidation(doc, promptLookupContext)).toEqual([]);
 	const prompts = buildSearchPrompts(
 		config.searchInputs,
@@ -520,12 +556,16 @@ it("marks a field that searches for blank on both wires", () => {
 // answer for it (`RemoteQuerySessionManager.initUserAnswers`), and HQ's Case List page writes the
 // same prompt for a field hidden and left out of the request with no starting value.
 it("emits a hidden field with no value as a hidden prompt with no default", () => {
-	const { doc, config, expressions } = projection("prompt-widgets");
-	config.searchInputs = config.searchInputs.map((one) => {
-		if (one.kind !== "hidden") return one;
-		const { value: _value, ...rest } = one;
-		return rest;
-	});
+	const { doc, config, expressions } = editedConfig(
+		projection("prompt-widgets").doc,
+		(config) => {
+			config.searchInputs = config.searchInputs.map((one) => {
+				if (one.kind !== "hidden") return one;
+				const { value: _value, ...rest } = one;
+				return rest;
+			});
+		},
+	);
 	expect(runValidation(doc, promptLookupContext)).toEqual([]);
 	const emission = buildSearchPrompts(
 		config.searchInputs,
@@ -545,16 +585,20 @@ it("emits a hidden field with no value as a hidden prompt with no default", () =
 // `hidden="true"` beside them: matched by its own name it rides the bare prompt, so Core sends its
 // starting value as a filter (`RemoteQuerySessionManager.getRawQueryParams`).
 it("emits a field Web Apps does not draw as its prompt with hidden beside it", () => {
-	const { doc, config, expressions } = projection("prompt-widgets");
-	config.searchInputs = config.searchInputs.map((one) =>
-		one.kind === "simple" && one.name === "first_name"
-			? (() => {
-					const { hint: _hint, required: _required, ...rest } = one;
-					return { ...rest, hidden: true as const };
-				})()
-			: one.kind === "simple" && one.name === "region"
-				? { ...one, hidden: true as const }
-				: one,
+	const { doc, config, expressions } = editedConfig(
+		projection("prompt-widgets").doc,
+		(config) => {
+			config.searchInputs = config.searchInputs.map((one) =>
+				one.kind === "simple" && one.name === "first_name"
+					? (() => {
+							const { hint: _hint, required: _required, ...rest } = one;
+							return { ...rest, hidden: true as const };
+						})()
+					: one.kind === "simple" && one.name === "region"
+						? { ...one, hidden: true as const }
+						: one,
+			);
+		},
 	);
 	expect(runValidation(doc, promptLookupContext)).toEqual([]);
 	const emission = buildSearchPrompts(
@@ -580,7 +624,7 @@ it("emits a field Web Apps does not draw as its prompt with hidden beside it", (
 it.each([false, true])(
 	"keeps the last physical wording for shared Search keys (source last: %s)",
 	(sourceLast) => {
-		const { doc, config, expressions } = projection("prompt-widgets");
+		const fixtureDoc = projection("prompt-widgets").doc;
 		const source = advancedSearchInputDef(
 			testUuid("shared-wording"),
 			"region",
@@ -608,9 +652,11 @@ it.each([false, true])(
 				matchAll(),
 			),
 		);
-		config.searchInputs = sourceLast
-			? [...neighbors, source]
-			: [source, ...neighbors];
+		const { doc, config, expressions } = editedConfig(fixtureDoc, (config) => {
+			config.searchInputs = sourceLast
+				? [...neighbors, source]
+				: [source, ...neighbors];
+		});
 		const emission = buildSearchPrompts(
 			config.searchInputs,
 			"m0",

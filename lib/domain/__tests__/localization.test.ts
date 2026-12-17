@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 	resolveCaseListConfig,
 } from "@/lib/__tests__/docHelpers";
@@ -353,33 +354,35 @@ describe("translation unit inventory", () => {
 	});
 
 	it("includes menu ancestry in submenu-owned translation paths", () => {
-		const { doc, option } = fixture();
-		const childUuid = doc.moduleOrder[0];
+		const { doc: base, option } = fixture();
+		const childUuid = base.moduleOrder[0];
 		const parentUuid = testUuid("localization-parent-menu");
-		doc.modules[parentUuid] = {
-			uuid: parentUuid,
-			id: "care",
-			name: "Care",
-		};
-		doc.modules[childUuid].parentModuleUuid = parentUuid;
-		doc.moduleOrder.unshift(parentUuid);
 		const parentForm = testUuid("localization-parent-form");
 		const parentField = testUuid("localization-parent-field");
-		doc.forms[parentForm] = {
-			uuid: parentForm,
-			id: "overview",
-			name: "Overview",
-			type: "survey",
-		};
-		doc.fields[parentField] = {
-			uuid: parentField,
-			id: "note",
-			kind: "text",
-			label: proseText("Note"),
-		};
-		doc.formOrder[parentUuid] = [parentForm];
-		doc.fieldOrder[parentForm] = [parentField];
-		doc.fieldParent[parentField] = parentForm;
+		const doc = editDoc(base, (doc) => {
+			doc.modules[parentUuid] = {
+				uuid: parentUuid,
+				id: "care",
+				name: "Care",
+			};
+			doc.modules[childUuid].parentModuleUuid = parentUuid;
+			doc.moduleOrder.unshift(parentUuid);
+			doc.forms[parentForm] = {
+				uuid: parentForm,
+				id: "overview",
+				name: "Overview",
+				type: "survey",
+			};
+			doc.fields[parentField] = {
+				uuid: parentField,
+				id: "note",
+				kind: "text",
+				label: proseText("Note"),
+			};
+			doc.formOrder[parentUuid] = [parentForm];
+			doc.fieldOrder[parentForm] = [parentField];
+			doc.fieldParent[parentField] = parentForm;
+		});
 		expectAdmittedDoc(doc);
 
 		expect(
@@ -439,36 +442,40 @@ describe("translation unit inventory", () => {
 	});
 
 	it("falls back to current source when a stored target becomes stale", () => {
-		const { doc } = fixture();
-		const unit = collectTranslationUnits(doc).find(
+		const { doc: base } = fixture();
+		const unit = collectTranslationUnits(base).find(
 			(candidate) => candidate.role === "app-name",
 		);
 		expect(unit).toBeDefined();
 		if (unit === undefined) throw new Error("Missing app-name unit");
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: {
-				spa: {
-					[unit.id]: {
-						value: "Clínica",
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
+		let doc = editDoc(base, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: {
+					spa: {
+						[unit.id]: {
+							value: "Clínica",
+							sourceFingerprint: unit.sourceFingerprint,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+						},
 					},
 				},
-			},
-		};
+			};
+		});
 		expectAdmittedDoc(doc);
 		expect(
 			collectLocalizedTranslationUnits(doc, "spa").find(
 				(candidate) => candidate.id === unit.id,
 			),
 		).toMatchObject({ status: "ready", effective: "Clínica" });
-		doc.appName = "Health clinic";
+		doc = editDoc(doc, (doc) => {
+			doc.appName = "Health clinic";
+		});
 		expectAdmittedDoc(doc);
 		const localized = collectLocalizedTranslationUnits(doc, "spa").find(
 			(candidate) => candidate.id === unit.id,
@@ -483,7 +490,7 @@ describe("translation unit inventory", () => {
 	it("treats prose references as protected, reorderable tokens", () => {
 		const NAME = testUuid("prose-ref");
 		const QUESTION = testUuid("translated-question");
-		const doc = buildDoc({
+		const built = buildDoc({
 			modules: [
 				{
 					name: "Survey",
@@ -510,8 +517,8 @@ describe("translation unit inventory", () => {
 				},
 			],
 		});
-		expectAdmittedDoc(doc);
-		const unit = collectTranslationUnits(doc).find(
+		expectAdmittedDoc(built);
+		const unit = collectTranslationUnits(built).find(
 			(candidate) =>
 				candidate.owner.kind === "field" &&
 				candidate.owner.fieldUuid === QUESTION &&
@@ -524,28 +531,30 @@ describe("translation unit inventory", () => {
 				{ kind: "field-ref" as const, uuid: NAME },
 			],
 		};
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: {
-				spa: {
-					[unit.id]: {
-						value: translated,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
-						sourceFingerprint: `source-v1:prose:${JSON.stringify({
-							parts: [
-								{ text: "Hello ", kind: "text" },
-								{ uuid: NAME, kind: "field-ref" },
-							],
-						})}`,
+		const doc = editDoc(built, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: {
+					spa: {
+						[unit.id]: {
+							value: translated,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+							sourceFingerprint: `source-v1:prose:${JSON.stringify({
+								parts: [
+									{ text: "Hello ", kind: "text" },
+									{ uuid: NAME, kind: "field-ref" },
+								],
+							})}`,
+						},
 					},
 				},
-			},
-		};
+			};
+		});
 		expectAdmittedDoc(doc);
 		expect(
 			collectLocalizedTranslationUnits(doc, "spa").find(
@@ -636,20 +645,22 @@ describe("translation unit inventory", () => {
 
 	it("carries slot-specific blank-content policy into integrity checks", () => {
 		const { doc: original } = fixture();
-		const doc = { ...original, modules: structuredClone(original.modules) };
-		doc.caseTypes = [{ name: "patient", properties: [] }];
-		doc.modules[doc.moduleOrder[0]].caseType = "patient";
-		doc.modules[doc.moduleOrder[0]].caseListConfig = resolveCaseListConfig({
-			columns: caseListConfig([{ field: "case_name", header: "Name" }]).columns,
-			searchInputs: [
-				simpleSearchInputDef(
-					testUuid("localization-search-input"),
-					"patient_name",
-					"Patient name",
-					"text",
-					"case_name",
-				),
-			],
+		const doc = editDoc(original, (doc) => {
+			doc.caseTypes = [{ name: "patient", properties: [] }];
+			doc.modules[doc.moduleOrder[0]].caseType = "patient";
+			doc.modules[doc.moduleOrder[0]].caseListConfig = resolveCaseListConfig({
+				columns: caseListConfig([{ field: "case_name", header: "Name" }])
+					.columns,
+				searchInputs: [
+					simpleSearchInputDef(
+						testUuid("localization-search-input"),
+						"patient_name",
+						"Patient name",
+						"text",
+						"case_name",
+					),
+				],
+			});
 		});
 		expectAdmittedDoc(doc);
 		const appName = collectTranslationUnits(doc).find(
@@ -800,14 +811,15 @@ describe("blank translations", () => {
 				},
 			],
 		});
-		doc.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: { spa: {} },
-		};
-		return doc;
+		return editDoc(doc, (doc) => {
+			doc.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: { spa: {} },
+			};
+		});
 	}
 
 	function translate(
@@ -822,21 +834,22 @@ describe("blank translations", () => {
 		if (unit === undefined || doc.localization === undefined) {
 			throw new Error(`No ${slot} unit`);
 		}
-		const spa = doc.localization.translations.spa ?? {};
-		spa[unit.id] = {
-			value: proseText(text),
-			sourceFingerprint: unit.sourceFingerprint,
-			origin: "human",
-			review: "reviewed",
-			translatedFrom: "eng",
-		};
-		return unit;
+		const translated = editDoc(doc, (doc) => {
+			const spa = doc.localization?.translations.spa ?? {};
+			spa[unit.id] = {
+				value: proseText(text),
+				sourceFingerprint: unit.sourceFingerprint,
+				origin: "human",
+				review: "reviewed",
+				translatedFrom: "eng",
+			};
+		});
+		return { doc: translated, unit };
 	}
 
 	it("projects a worker's filled text only when asked, in the source language too", () => {
-		const doc = fixture("");
-		translate(doc, "label", "");
-		translate(doc, "hint", "Nombre completo");
+		const { doc: labelled } = translate(fixture(""), "label", "");
+		const { doc } = translate(labelled, "hint", "Nombre completo");
 		expectAdmittedDoc(doc);
 
 		const stored = projectLocalizedFields(doc, "spa")[FIELD];
@@ -863,8 +876,9 @@ describe("blank translations", () => {
 	it("gives the stored field itself where the fill changes nothing", () => {
 		// One language: nothing can be filled, so a worker reads the stored
 		// field, by reference.
-		const single = fixture("");
-		single.localization = undefined;
+		const single = editDoc(fixture(""), (doc) => {
+			doc.localization = undefined;
+		});
 		expectAdmittedDoc(single);
 		expect(
 			projectLocalizedField(single, "eng", FIELD, undefined, { filled: true }),
@@ -874,8 +888,7 @@ describe("blank translations", () => {
 		);
 
 		// The source language with every slot written: no slot is filled.
-		const written = fixture("Full name");
-		translate(written, "label", "");
+		const { doc: written } = translate(fixture("Full name"), "label", "");
 		expectAdmittedDoc(written);
 		expect(
 			projectLocalizedField(written, "eng", FIELD, undefined, { filled: true }),
@@ -887,8 +900,7 @@ describe("blank translations", () => {
 	});
 
 	it("marks a blank translation beside text missing, naming the language workers read", () => {
-		const doc = fixture("Full name");
-		const unit = translate(doc, "label", "");
+		const { doc, unit } = translate(fixture("Full name"), "label", "");
 		expectAdmittedDoc(doc);
 
 		expect(localizeTranslationUnit(doc, "spa", unit)).toMatchObject({
@@ -907,8 +919,7 @@ describe("blank translations", () => {
 	});
 
 	it("keeps the status of a translation blank in every language", () => {
-		const doc = fixture("");
-		const unit = translate(doc, "hint", "");
+		const { doc, unit } = translate(fixture(""), "hint", "");
 		expectAdmittedDoc(doc);
 
 		const localized = localizeTranslationUnit(doc, "spa", unit);

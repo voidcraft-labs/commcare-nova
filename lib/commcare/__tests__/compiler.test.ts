@@ -1,7 +1,12 @@
 import AdmZip from "adm-zip";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { appProfileProperties } from "@/lib/commcare/appProfileSettings";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -746,7 +751,7 @@ describe("a module's display condition on the local path", () => {
 	const role =
 		"instance('commcaresession')/session/user/data/user_type = 'supervisor'";
 	function menuOf(change: (doc: BlueprintDoc) => void) {
-		const doc = buildDoc({
+		const built = buildDoc({
 			appName: "Conditions",
 			modules: [
 				{
@@ -761,8 +766,7 @@ describe("a module's display condition on the local path", () => {
 				},
 			],
 		});
-		change(doc);
-		const { suite } = exported(doc);
+		const { suite } = exported(editDoc(built, change));
 		return onlyXml(
 			xmlChildren(suite, "menu").filter((menu) => menu.attributes.id === "m0"),
 		);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { projectFormExpression } from "@/lib/doc/expressionText";
 import {
 	type Expression,
@@ -161,24 +161,25 @@ describe("form expression binding", () => {
 		});
 	});
 	it("binds record queries before unrelated pending case writers are admitted", () => {
-		const doc = makeDoc();
-		doc.forms[FORM].caseOperations = [
-			...(doc.forms[FORM].caseOperations ?? []),
-			{
-				uuid: testUuid("parse-pending-create"),
-				id: "not_yet_declared",
-				action: "create",
-				caseType: "not_yet_declared",
-				target: { kind: "new" },
-				name: { kind: "term", term: { kind: "field", uuid: AGE } },
-				writes: [
-					{
-						property: "score",
-						value: { kind: "term", term: { kind: "field", uuid: AGE } },
-					},
-				],
-			},
-		];
+		const doc = editDoc(makeDoc(), (doc) => {
+			doc.forms[FORM].caseOperations = [
+				...(doc.forms[FORM].caseOperations ?? []),
+				{
+					uuid: testUuid("parse-pending-create"),
+					id: "not_yet_declared",
+					action: "create",
+					caseType: "not_yet_declared",
+					target: { kind: "new" },
+					name: { kind: "term", term: { kind: "field", uuid: AGE } },
+					writes: [
+						{
+							property: "score",
+							value: { kind: "term", term: { kind: "field", uuid: AGE } },
+						},
+					],
+				},
+			];
+		});
 		expect(parse("instance('casedb')/casedb/case/@case_id", doc)).toMatchObject(
 			{
 				kind: "project",

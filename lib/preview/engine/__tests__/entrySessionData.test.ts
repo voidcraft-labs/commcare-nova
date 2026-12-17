@@ -11,6 +11,7 @@ import {
 	buildDoc,
 	caseListConfig,
 	type DocSpec,
+	editDoc,
 	type FieldSpec,
 	f,
 	withUserSequences,
@@ -21,7 +22,12 @@ import {
 	nestSecondModule,
 } from "@/lib/commcare/__tests__/nestedMenuWireFixture";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
-import { datumRefKey, tileCell, USERCASE_CASE_TYPE } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	datumRefKey,
+	tileCell,
+	USERCASE_CASE_TYPE,
+} from "@/lib/domain";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
@@ -437,11 +443,13 @@ describe("entrySessionData", () => {
 	] as const)(
 		"evaluates a grouped tile's %s companion over the chosen case (%s)",
 		(identifier, key, expected) => {
-			const doc = tileFixture("grouped-one", identifier);
+			const doc = editDoc(tileFixture("grouped-one", identifier), (doc) => {
+				const grouping =
+					doc.modules[doc.moduleOrder[0]].caseListConfig?.tile?.grouping;
+				if (grouping === undefined) throw Error("Expected a grouped tile");
+				if (key !== undefined) grouping.key = key;
+			});
 			const moduleUuid = doc.moduleOrder[0];
-			const grouping = doc.modules[moduleUuid].caseListConfig?.tile?.grouping;
-			if (grouping === undefined) throw Error("Expected a grouped tile");
-			if (key !== undefined) grouping.key = key;
 			const formUuid = doc.formOrder[moduleUuid][0];
 			const snapshot: CaseDatabaseSnapshot = {
 				rows: [row("v1", "visit"), row("v2", "visit"), row("h1", "household")],
@@ -488,17 +496,19 @@ describe("entrySessionData", () => {
 	] as const)(
 		"uses the case that supplied the connection for a grouped tile's form datum (%o)",
 		(leaf, value) => {
-			const doc = tileFixture("grouped-one", "parent");
+			const doc = editDoc(tileFixture("grouped-one", "parent"), (doc) => {
+				const grouping =
+					doc.modules[doc.moduleOrder[0]].caseListConfig?.tile?.grouping;
+				if (!grouping) throw new Error("Expected a grouped tile.");
+				grouping.test = {
+					kind: "match-text",
+					operation: "=",
+					value: { kind: "case-leaf", leaf },
+					pattern: { kind: "text", value },
+				};
+			});
 			const [module] = doc.moduleOrder;
 			const [form] = doc.formOrder[module];
-			const grouping = doc.modules[module].caseListConfig?.tile?.grouping;
-			if (!grouping) throw new Error("Expected a grouped tile.");
-			grouping.test = {
-				kind: "match-text",
-				operation: "=",
-				value: { kind: "case-leaf", leaf },
-				pattern: { kind: "text", value },
-			};
 			const snapshot: CaseDatabaseSnapshot = {
 				rows: [
 					{ ...row("v1", "visit"), case_name: "Ada" },
@@ -541,31 +551,37 @@ describe("entrySessionData", () => {
 	);
 
 	it("passes the group key from the first connection that survives the ordered filters", () => {
-		const doc = tileFixture("grouped-one", "parent");
-		const moduleUuid = doc.moduleOrder[0];
-		const grouping = doc.modules[moduleUuid].caseListConfig?.tile?.grouping;
-		if (!grouping) throw Error("Expected a grouped tile");
-		grouping.identifier = "*";
-		grouping.predicates = [
-			{
-				kind: "choose",
-				when: {
-					kind: "match-text",
-					operation: "=",
-					value: { kind: "connection", field: "relationship" },
-					pattern: {
-						kind: "concat",
-						parts: [
-							{ kind: "text", value: "ch" },
-							{ kind: "text", value: "ild" },
-						],
+		const built = tileFixture("grouped-one", "parent");
+		const moduleUuid = built.moduleOrder[0];
+		const groupingOf = (doc: BlueprintDoc) => {
+			const grouping = doc.modules[moduleUuid].caseListConfig?.tile?.grouping;
+			if (!grouping) throw Error("Expected a grouped tile");
+			return grouping;
+		};
+		let doc = editDoc(built, (doc) => {
+			const grouping = groupingOf(doc);
+			grouping.identifier = "*";
+			grouping.predicates = [
+				{
+					kind: "choose",
+					when: {
+						kind: "match-text",
+						operation: "=",
+						value: { kind: "connection", field: "relationship" },
+						pattern: {
+							kind: "concat",
+							parts: [
+								{ kind: "text", value: "ch" },
+								{ kind: "text", value: "ild" },
+							],
+						},
 					},
+					yes: { kind: "constant", matches: true },
+					no: { kind: "constant", matches: false },
 				},
-				yes: { kind: "constant", matches: true },
-				no: { kind: "constant", matches: false },
-			},
-			{ kind: "position", position: 1 },
-		];
+				{ kind: "position", position: 1 },
+			];
+		});
 		const formUuid = doc.formOrder[moduleUuid][0];
 		const snapshot: CaseDatabaseSnapshot = {
 			rows: [
@@ -609,11 +625,14 @@ describe("entrySessionData", () => {
 		// Core's named path can contribute a blank key when several cases are
 		// selected and one has no such connection. The worker receives both
 		// distinct values in case database order, separated by a space.
-		grouping.identifier = "b";
-		grouping.predicates = undefined;
-		const config = doc.modules[moduleUuid].caseListConfig;
-		if (!config) throw Error("Expected a case list");
-		config.selection = { kind: "multiple", maximum: 3 };
+		doc = editDoc(doc, (doc) => {
+			const grouping = groupingOf(doc);
+			grouping.identifier = "b";
+			grouping.predicates = undefined;
+			const config = doc.modules[moduleUuid].caseListConfig;
+			if (!config) throw Error("Expected a case list");
+			config.selection = { kind: "multiple", maximum: 3 };
+		});
 		const several = session(doc, formUuid, {
 			boundCases: [{ caseId: "v2" }, { caseId: "v1" }],
 			caseDatabase: snapshot,
@@ -622,12 +641,14 @@ describe("entrySessionData", () => {
 	});
 
 	it("matches Core's space-delimited group companion while keeping the actual case ID selected", () => {
-		const doc = tileFixture("grouped-one");
-		const [module] = doc.moduleOrder;
-		const [form] = doc.formOrder[module];
-		const config = doc.modules[module].caseListConfig;
-		if (!config) throw Error("Expected a case list");
-		config.selection = { kind: "multiple", maximum: 3 };
+		const built = tileFixture("grouped-one");
+		const [module] = built.moduleOrder;
+		const [form] = built.formOrder[module];
+		const doc = editDoc(built, (doc) => {
+			const config = doc.modules[module].caseListConfig;
+			if (!config) throw Error("Expected a case list");
+			config.selection = { kind: "multiple", maximum: 3 };
+		});
 		const parent = (caseId: string, ancestor: string) => ({
 			case_id: caseId,
 			ancestor_id: ancestor,
@@ -658,13 +679,17 @@ describe("entrySessionData", () => {
 	});
 
 	it("reads the inherited group companion from the aligned form selection", () => {
-		const doc = followupNestedDoc({ sameCaseType: true });
-		const { root, childForm } = nestSecondModule(doc);
-		const rootList = doc.modules[root].caseListConfig;
-		if (!rootList || !childForm)
-			throw Error("Expected a root list and a child form");
-		rootList.tile = { grouping: { identifier: "parent", headerRows: 1 } };
-		rootList.columns[0].tile = tileCell(0, 0, 12, 1);
+		let nested: ReturnType<typeof nestSecondModule> | undefined;
+		const doc = editDoc(followupNestedDoc({ sameCaseType: true }), (doc) => {
+			nested = nestSecondModule(doc);
+			const rootList = doc.modules[nested.root].caseListConfig;
+			if (!rootList || !nested.childForm)
+				throw Error("Expected a root list and a child form");
+			rootList.tile = { grouping: { identifier: "parent", headerRows: 1 } };
+			rootList.columns[0].tile = tileCell(0, 0, 12, 1);
+		});
+		if (!nested?.childForm) throw Error("Expected a child form");
+		const { root, childForm } = nested;
 		const caseDatabase: CaseDatabaseSnapshot = {
 			rows: [row("fish01", "gold-fish"), row("fish-stale", "gold-fish")],
 			indices: [
