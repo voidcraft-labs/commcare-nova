@@ -158,7 +158,8 @@ import {
 } from "./operationSentence";
 import {
 	destinationWrittenProperties,
-	type OwnWriteMenu,
+	type OwnWriteMenuInput,
+	ownWriteForMenu,
 	ownWriteMenu,
 	viaDestinationLine,
 } from "./ownWriteMenuModel";
@@ -371,16 +372,16 @@ export function CaseOperationDetailCanvas({
 					placements.own?.placement.kind === "basic",
 				)
 			: [];
-	const writeMenu = (writeIndex: number): OwnWriteMenu | undefined =>
+	const writeMenu = (writeIndex: number): OwnWriteMenuInput | undefined =>
 		operation.action === "own" && operationCanEdit
-			? ownWriteMenu({
+			? {
 					formType,
 					own: operation,
 					writeIndex,
 					ancestors,
 					ownHome: placements.own?.home,
 					verdict: view.editVerdict,
-				})
+				}
 			: undefined;
 	/* Whether the rename and the owner are saved only when changed: offered
 	 * where CommCare HQ applies the mode to them (`facetOnlyIfChangedModel`). */
@@ -1994,7 +1995,7 @@ function WriteRow({
 	/** Where a write through `via` saves, stated under its name. */
 	readonly viaLine?: string;
 	/** The own arm's overflow menu, on a follow-up or close form only. */
-	readonly menu?: OwnWriteMenu;
+	readonly menu?: OwnWriteMenuInput;
 	readonly onChange: (next: CaseOperationWrite) => void;
 	/** Commits a whole operation an overflow item planned. */
 	readonly onReplace: (next: CaseOperation) => void;
@@ -2164,16 +2165,16 @@ function FacetOnlyIfChangedToggle({
  * Every item is one whole own operation the gate already admitted, or is
  * disabled with the gate's reason.
  */
-function OwnWriteOverflow({
+export function OwnWriteOverflow({
 	property,
 	menu,
 	onReplace,
 }: {
 	readonly property: string;
-	readonly menu: OwnWriteMenu;
+	readonly menu: OwnWriteMenuInput;
 	readonly onReplace: (next: CaseOperation) => void;
 }) {
-	const { above, onlyIfChanged } = menu;
+	if (!ownWriteForMenu(menu)) return null;
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger
@@ -2184,66 +2185,85 @@ function OwnWriteOverflow({
 				<Icon icon={tablerDots} width="16" height="16" />
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" preferredMinWidth="16rem">
-				<DropdownMenuSub>
-					<DropdownMenuSubTrigger
-						disabled={above.unavailableReason !== undefined}
-						data-case-write-above
-					>
-						<span className="min-w-0 flex-1 text-left">
-							<span className="block break-words">{above.label}</span>
-							{above.unavailableReason !== undefined && (
-								<span className="block break-words text-xs text-nova-text-muted">
-									{above.unavailableReason}
-								</span>
-							)}
-						</span>
-					</DropdownMenuSubTrigger>
-					<DropdownMenuSubContent preferredMinWidth="14rem">
-						<DropdownMenuRadioGroup
-							value={above.items.find((item) => item.current)?.label}
-							onValueChange={(label) => {
-								const item = above.items.find(
-									(candidate) => candidate.label === label,
-								);
-								if (item !== undefined && !item.current) onReplace(item.next);
-							}}
-						>
-							{above.items.map((item) => (
-								<DropdownMenuRadioItem
-									key={item.label}
-									value={item.label}
-									disabled={item.disabledReason !== undefined}
-									data-case-write-above-choice={item.label}
-								>
-									<span className="min-w-0 flex-1 text-left">
-										<span className="block break-words [overflow-wrap:anywhere]">
-											{item.label}
-										</span>
-										{item.disabledReason !== undefined && (
-											<span className="block break-words text-xs text-nova-text-muted">
-												{item.disabledReason}
-											</span>
-										)}
-									</span>
-								</DropdownMenuRadioItem>
-							))}
-						</DropdownMenuRadioGroup>
-					</DropdownMenuSubContent>
-				</DropdownMenuSub>
-				<DropdownMenuCheckboxItem
-					checked={onlyIfChanged.on}
-					disabled={onlyIfChanged.disabledReason !== undefined}
-					data-case-write-only-if-changed-item
-					onCheckedChange={() => onReplace(onlyIfChanged.next)}
-				>
-					<span className="min-w-0 flex-1 text-left">
-						<span className="block break-words">{onlyIfChanged.label}</span>
-						<span className="block break-words text-xs text-nova-text-muted">
-							{onlyIfChanged.disabledReason ?? onlyIfChanged.line}
-						</span>
-					</span>
-				</DropdownMenuCheckboxItem>
+				<OwnWriteItems input={menu} onReplace={onReplace} />
 			</DropdownMenuContent>
 		</DropdownMenu>
+	);
+}
+
+// The portal only mounts its children when opened. Build the candidate
+// operations here so closed rows never serialize writes or run the gate.
+function OwnWriteItems({
+	input,
+	onReplace,
+}: {
+	readonly input: OwnWriteMenuInput;
+	readonly onReplace: (next: CaseOperation) => void;
+}) {
+	const menu = ownWriteMenu(input);
+	if (!menu) return null;
+	const { above, onlyIfChanged } = menu;
+	return (
+		<>
+			<DropdownMenuSub>
+				<DropdownMenuSubTrigger
+					disabled={above.unavailableReason !== undefined}
+					data-case-write-above
+				>
+					<span className="min-w-0 flex-1 text-left">
+						<span className="block break-words">{above.label}</span>
+						{above.unavailableReason !== undefined && (
+							<span className="block break-words text-xs text-nova-text-muted">
+								{above.unavailableReason}
+							</span>
+						)}
+					</span>
+				</DropdownMenuSubTrigger>
+				<DropdownMenuSubContent preferredMinWidth="14rem">
+					<DropdownMenuRadioGroup
+						value={above.items.find((item) => item.current)?.label}
+						onValueChange={(label) => {
+							const item = above.items.find(
+								(candidate) => candidate.label === label,
+							);
+							if (item !== undefined && !item.current) onReplace(item.next);
+						}}
+					>
+						{above.items.map((item) => (
+							<DropdownMenuRadioItem
+								key={item.label}
+								value={item.label}
+								disabled={item.disabledReason !== undefined}
+								data-case-write-above-choice={item.label}
+							>
+								<span className="min-w-0 flex-1 text-left">
+									<span className="block break-words [overflow-wrap:anywhere]">
+										{item.label}
+									</span>
+									{item.disabledReason !== undefined && (
+										<span className="block break-words text-xs text-nova-text-muted">
+											{item.disabledReason}
+										</span>
+									)}
+								</span>
+							</DropdownMenuRadioItem>
+						))}
+					</DropdownMenuRadioGroup>
+				</DropdownMenuSubContent>
+			</DropdownMenuSub>
+			<DropdownMenuCheckboxItem
+				checked={onlyIfChanged.on}
+				disabled={onlyIfChanged.disabledReason !== undefined}
+				data-case-write-only-if-changed-item
+				onCheckedChange={() => onReplace(onlyIfChanged.next)}
+			>
+				<span className="min-w-0 flex-1 text-left">
+					<span className="block break-words">{onlyIfChanged.label}</span>
+					<span className="block break-words text-xs text-nova-text-muted">
+						{onlyIfChanged.disabledReason ?? onlyIfChanged.line}
+					</span>
+				</span>
+			</DropdownMenuCheckboxItem>
+		</>
 	);
 }
