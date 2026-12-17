@@ -250,13 +250,24 @@ export function explicitFormCaseSelectionsUnder(
 	scope: LinkScope,
 	formUuid: Uuid,
 ): readonly FormCaseSelection[] | undefined {
-	const { doc } = scope;
+	return resolveExplicitSelections(scope.doc, formUuid, (parent) =>
+		formCaseSelectionsUnder(scope, parent),
+	);
+}
+
+/** Stored choices need only the two forms. An implicit parent supplies its
+ * generated choices through the caller's current route analysis. */
+export function resolveExplicitSelections(
+	doc: Pick<BlueprintDoc, "forms">,
+	formUuid: Uuid,
+	parentChoices: (parent: Uuid) => readonly FormCaseSelection[],
+): readonly FormCaseSelection[] | undefined {
 	const form = doc.forms[formUuid];
 	if (!form?.shadowOf) return form?.caseSelections;
 	const parent = doc.forms[form.shadowOf.form];
 	if (!parent || parent.shadowOf) return [];
 	const rows = new Map(
-		formCaseSelectionsUnder(scope, parent.uuid).map((row) => [row.uuid, row]),
+		parentChoices(parent.uuid).map((row) => [row.uuid, row]),
 	);
 	return form.shadowOf.selections.flatMap((row) => {
 		if (row.kind === "add") {

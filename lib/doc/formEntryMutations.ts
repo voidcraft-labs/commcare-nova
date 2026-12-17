@@ -1,7 +1,11 @@
 import type { Draft } from "immer";
 import { z } from "zod";
 import type { BlueprintDocShape } from "@/lib/domain";
-import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
+import {
+	formCaseSelections,
+	ownFormSelectionIndex,
+	resolveExplicitSelections,
+} from "@/lib/domain/advancedEntryDatums";
 import {
 	type ComputedEntryValue,
 	computedEntryValueSchema,
@@ -10,7 +14,7 @@ import {
 	replacementFormSelection,
 	sharedEntryValues,
 } from "@/lib/domain/formEntryCases";
-import { openingAssignmentSource } from "@/lib/domain/formOpeningAssignments";
+import { openingAssignmentPosition } from "@/lib/domain/formOpeningAssignments";
 import {
 	type FormOpeningAssignment,
 	formOpeningAssignmentSchema,
@@ -93,6 +97,22 @@ export const formEntryChangeSchema = z.discriminatedUnion("operation", [
 ]);
 export type FormEntryChange = z.infer<typeof formEntryChangeSchema>;
 
+/** Read stored rows directly, including shared overrides. Only the first
+ * materialization of implicit menu choices needs generated tags and links.
+ * The snapshot belongs to this read and cannot outlive a draft write. */
+export function currentCaseSelections(
+	draft: Draft<BlueprintDocShape>,
+	formUuid: Uuid,
+	parentRows: (uuid: Uuid) => readonly FormCaseSelection[] = (parent) =>
+		draft.forms[parent]?.caseSelections ??
+		formCaseSelections(settledCopyOf(draft), parent),
+): readonly FormCaseSelection[] {
+	return (
+		resolveExplicitSelections(draft, formUuid, parentRows) ??
+		formCaseSelections(settledCopyOf(draft), formUuid)
+	);
+}
+
 /** Each command touches one position or the named properties of one supply.
  * Replaying an update to a retired target leaves the remaining collection alone. */
 export function applyFormEntryChange(
@@ -102,14 +122,18 @@ export function applyFormEntryChange(
 ): void {
 	const form = draft.forms[formUuid];
 	if (!form) return;
-	const choices = (): FormCaseSelection[] =>
-		form.caseSelections ?? [
-			...formCaseSelections(settledCopyOf(draft), formUuid),
-		];
+	// Each command reads one set of choices before writing it. A change
+	// of parent first installs the new parent, then asks for its rows.
+	let parentChoices: readonly FormCaseSelection[] | undefined;
 	const parentRows = () =>
-		form.shadowOf
-			? formCaseSelections(settledCopyOf(draft), form.shadowOf.form)
-			: [];
+		(parentChoices ??= form.shadowOf
+			? currentCaseSelections(draft, form.shadowOf.form)
+			: []);
+	let resolved: FormCaseSelection[] | undefined;
+	const choices = () =>
+		(resolved ??= form.caseSelections ?? [
+			...currentCaseSelections(draft, formUuid, parentRows),
+		]);
 	const saveChoices = (rows: FormCaseSelection[]) => {
 		if (!form.shadowOf) {
 			form.caseSelections = rows;
@@ -139,9 +163,9 @@ export function applyFormEntryChange(
 			const before = rows?.find((row) => row.uuid === change.uuid);
 			if (!rows || !before) return;
 			const edited = { ...structuredClone(change.value), uuid: before.uuid };
-			const snapshot = settledCopyOf(draft);
+			const own = ownFormSelectionIndex(draft, formUuid);
 			const rankOf = (source: FormOpeningAssignment["source"]) =>
-				openingAssignmentSource(snapshot, formUuid, source).rank;
+				openingAssignmentPosition(choices(), own, source).rank;
 			const rank = rankOf(edited.source);
 			if (rank === rankOf(before.source)) {
 				form.openingAssignments = rows.map((row) =>

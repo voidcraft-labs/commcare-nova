@@ -4,7 +4,7 @@ import {
 } from "./advancedEntryDatums";
 import type { BlueprintDoc } from "./blueprint";
 import { resolveRelationDestination } from "./expression/relationDestination";
-import { formContentUuid } from "./formEntryCases";
+import { type FormCaseSelection, formContentUuid } from "./formEntryCases";
 import type { FormOpeningAssignment } from "./forms";
 import { moduleUuidOfForm } from "./postSubmit";
 import type { Uuid } from "./uuid";
@@ -16,6 +16,25 @@ export function openingAssignmentSource(
 ) {
 	const choices = formCaseSelections(doc, form);
 	const own = ownFormSelectionIndex(doc, form);
+	const { key, rank, index } = openingAssignmentPosition(choices, own, source);
+	const module = moduleUuidOfForm(doc, form);
+	const type =
+		index !== undefined
+			? choices[index]?.caseType
+			: source.kind === "worker-record"
+				? "commcare-user"
+				: module
+					? doc.modules[module]?.caseType
+					: undefined;
+	return { key, rank, type };
+}
+
+/** Where a source stands among the form's already resolved choices. */
+export function openingAssignmentPosition(
+	choices: readonly FormCaseSelection[],
+	own: number | undefined,
+	source: FormOpeningAssignment["source"],
+) {
 	const worker = choices.findIndex(
 		(row) => row.source.kind === "worker-record",
 	);
@@ -37,18 +56,9 @@ export function openingAssignmentSource(
 			: source.kind === "selection"
 				? source.selection
 				: source.kind;
-	const module = moduleUuidOfForm(doc, form);
-	const type =
-		index !== undefined
-			? choices[index]?.caseType
-			: source.kind === "worker-record"
-				? "commcare-user"
-				: module
-					? doc.modules[module]?.caseType
-					: undefined;
 	const rank =
 		index ?? (source.kind === "worker-record" ? choices.length + 1 : 0);
-	return { key, rank, type };
+	return { key, rank, index };
 }
 
 export function openingAssignmentPropertyType(

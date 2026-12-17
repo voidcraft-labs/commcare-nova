@@ -199,6 +199,13 @@ What else a batch asks of the whole app, and from which state:
   table already keeps for that document (the commit gate planned on the same
   document). The units its new
   names own are read from one settled copy taken after the rewrite.
+- A change to an opening record reads the stored choices of the form and
+  its parent directly. An implicit menu choice alone needs the current
+  link analysis to allocate tags and include a generated worker choice.
+  The reducer resolves those rows once per command, before writing them.
+  A source-language change uses the translation inventory of the exact
+  prefix it rewrites. A preceding edit in that batch can have changed a
+  translation or its owner.
 - Whether every form listed from a menu above opens one chosen case is read
   at the batch's start and at its end, where the batch writes a menu or a
   form, and besides only where the batch writes a destination the fact
