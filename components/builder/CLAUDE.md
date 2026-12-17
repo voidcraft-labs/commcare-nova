@@ -1522,7 +1522,9 @@ its close row. On a follow-up or close form each write of the own arm has an
 overflow menu (`ownWriteMenuModel.ts`): save it to a case above the form's
 case instead, and **Save only if changed**, with the reasons the Saves to row
 gives, each item one whole own operation the gate admitted or disabled with
-the gate's reason. No other change's writes offer either. Under a change's new
+the gate's reason. Only the open popup builds and checks candidate operations,
+using the current writes and gate on every render. No other change's writes
+offer either. Under a change's new
 name and its owner, **Save only if changed** (`facetOnlyIfChangedModel.ts`)
 turns on the facet's own flag (`CaseFacetOnlyIfChanged`): a follow-up's or an
 update's rename, and the owner of the own case, a create or an update where

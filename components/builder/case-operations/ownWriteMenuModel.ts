@@ -73,7 +73,7 @@ const LOADS_ITS_CASE: ReadonlySet<Form["type"]> = new Set([
 	"close",
 ]);
 
-interface OwnWriteMenuInput {
+export interface OwnWriteMenuInput {
 	readonly formType: Form["type"];
 	readonly own: OwnCaseOperation;
 	readonly writeIndex: number;
@@ -82,6 +82,14 @@ interface OwnWriteMenuInput {
 	readonly ownHome: CasePlacementHome | undefined;
 	/** The gate's verdict over one complete own operation. */
 	readonly verdict: (operation: OwnCaseOperation) => OwnWriteVerdict;
+}
+
+export function ownWriteForMenu({
+	formType,
+	own,
+	writeIndex,
+}: OwnWriteMenuInput): CaseOperationWrite | undefined {
+	return LOADS_ITS_CASE.has(formType) ? own.writes?.[writeIndex] : undefined;
 }
 
 function sameVia(
@@ -127,9 +135,9 @@ function writeToggled(write: CaseOperationWrite): CaseOperationWrite {
 export function ownWriteMenu(
 	input: OwnWriteMenuInput,
 ): OwnWriteMenu | undefined {
-	const { formType, own, writeIndex, ancestors, ownHome, verdict } = input;
-	const write = own.writes?.[writeIndex];
-	if (write === undefined || !LOADS_ITS_CASE.has(formType)) return undefined;
+	const { own, writeIndex, ancestors, ownHome, verdict } = input;
+	const write = ownWriteForMenu(input);
+	if (write === undefined) return undefined;
 
 	const destination = (
 		label: string,

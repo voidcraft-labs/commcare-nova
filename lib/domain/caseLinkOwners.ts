@@ -9,7 +9,13 @@ import {
 	guardedLinkDatumsUnder,
 	otherwiseMayRunUnder,
 } from "./afterSubmit";
-import { answerOver, partAnswer, partAnswerBy, partsAnswerBy } from "./answers";
+import {
+	answerOver,
+	partAnswer,
+	partAnswerBy,
+	partsAnswerBy,
+	partsAnswerWithLookup,
+} from "./answers";
 import {
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
@@ -81,6 +87,7 @@ import {
 	moduleShowsFormsInMenuAbove,
 } from "./modules";
 import { declaresAndroid } from "./platforms";
+import { recordFromEntries } from "./records";
 import {
 	canReturn,
 	caseFrames,
@@ -93,6 +100,7 @@ import {
 } from "./retainedCaseChoices";
 import { generatedCaseTypes } from "./saveToCaseActions";
 import { searchConditionOf } from "./searchConditions";
+import { isDeeplySettled, recordEditOf, recordKeyOf } from "./settled";
 import { formSubmissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 import { USERCASE_CASE_TYPE } from "./workerRecordTarget";
@@ -207,19 +215,70 @@ interface Routes {
 const otherwiseSources = partAnswer(
 	"forms with an Otherwise route",
 	(forms: BlueprintDoc["forms"]) =>
-		Object.values(forms).filter((form) => formRoutes(form).usesOtherwise),
+		Object.entries(forms).filter(([, form]) => formRoutes(form).usesOtherwise),
 );
+
+/** A graph and its return index hold only IDs. Neither the destinations
+ * nor the menu and Previous rules read names, purpose text or badges.
+ * Compare every other property by identity, including any added later. */
+function sameRouteInputs<T extends object>(before: T, after: T) {
+	const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+	for (const key of keys) {
+		if (key === "name" || key === "purpose" || key === "badge") continue;
+		if (
+			Object.hasOwn(before, key) !== Object.hasOwn(after, key) ||
+			before[key as keyof T] !== after[key as keyof T]
+		)
+			return false;
+	}
+	return true;
+}
+
+/** A shallow snapshot keeps the rows, never the original dictionary:
+ * holding that dictionary would keep its predecessor key alive in turn.
+ * Settlement guarantees identical keys in identical order on a small edit. */
+function routeRows<T extends object>(name: string) {
+	type Rows = Readonly<Record<string, T>>;
+	return partsAnswerWithLookup<{ rows: Rows }, Rows>(
+		name,
+		{ rows: true },
+		({ rows }) => ({ rows: recordKeyOf(rows) }),
+		({ rows }, kept) => {
+			const edit = recordEditOf(rows);
+			if (edit) {
+				const previous = kept({ rows: edit.previous });
+				if (
+					previous &&
+					edit.changed.every((key) => sameRouteInputs(previous[key], rows[key]))
+				)
+					return previous;
+			}
+			return isDeeplySettled(rows)
+				? recordFromEntries(Object.entries(rows))
+				: rows;
+		},
+	);
+}
+
+const routeForms = routeRows<Form>("route forms");
+const routeMenus = routeRows<BlueprintDoc["modules"][Uuid]>("route menus");
 
 /** The only route decision that can depend on a chain index is whether
  * Otherwise can run. Resolve it before building the graph. Two rounds with
  * the same decisions, or a field edit preserving those decisions, share it. */
 const entryRoutes = scopeAnswer("case link routes", (scope: LinkScope) => {
 	const { doc } = scope;
+	const forms = routeForms({ rows: doc.forms });
+	const modules = routeMenus({ rows: doc.modules });
 	const skipped = new Set<Form>();
 	if (declaresAndroid(doc))
-		for (const form of otherwiseSources(doc.forms))
-			if (!otherwiseMayRunUnder(scope, form)) skipped.add(form);
-	return routeGraph(doc, skipped);
+		for (const [key, form] of otherwiseSources(doc.forms))
+			if (!otherwiseMayRunUnder(scope, form)) skipped.add(forms[key]);
+	const { formOrder, moduleOrder, appSettings, caseTypes } = doc;
+	return routeGraph(
+		{ forms, modules, formOrder, moduleOrder, appSettings, caseTypes },
+		skipped,
+	);
 });
 
 const routeGraph = partsAnswerBy(

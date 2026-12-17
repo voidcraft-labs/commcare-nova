@@ -154,8 +154,8 @@ export function settledCopyOf(doc: BlueprintDocShape): BlueprintDoc {
 	return asSettled(freeze(copy, true));
 }
 
-/** While settling a replacement field record, compare the very entries
- * that must be checked for deep settlement. An unchanged key set lets a
+/** While settling a replacement record, compare the very entries
+ * that must be checked for deep settlement. An unchanged key sequence lets a
  * reader rule out unrelated edits by looking at just the changed keys.
  * Never retain history or a large diff. */
 interface RecordEdit {
@@ -194,18 +194,20 @@ function settleRecordEdit(
 		!deeplySettled.has(before)
 	)
 		return;
-	// A record never asked for cannot have reusable slices. Leave its
+	// A record never asked for cannot have reusable answers. Leave its
 	// settlement to the ordinary walk and allocate no diff.
 	const previous = recordKeys.get(before);
 	if (previous === undefined) return;
 	const keys = Object.keys(after);
-	if (keys.length !== Object.keys(before).length) return;
+	const priorKeys = Object.keys(before);
+	if (keys.length !== priorKeys.length) return;
 	const changed: string[] = [];
-	for (const key of keys) {
+	for (let i = 0; i < keys.length; i++) {
+		const key = keys[i];
 		const value = after[key];
 		if (
 			firstOpen(value) !== undefined ||
-			!Object.hasOwn(before, key) ||
+			priorKeys[i] !== key ||
 			before[key] == null ||
 			value == null
 		)
@@ -248,6 +250,8 @@ export function settledEditOf(
 	recipe: (draft: Draft<BlueprintDoc>) => void,
 ): BlueprintDoc {
 	const result = produce(doc, recipe);
+	settleRecordEdit(doc.forms, result.forms);
+	settleRecordEdit(doc.modules, result.modules);
 	settleRecordEdit(doc.fields, result.fields);
 	settleRecordEdit(doc.fieldOrder, result.fieldOrder);
 	return settledCopyOf(result);

@@ -45,6 +45,7 @@ import {
 } from "../forms";
 import type { Module } from "../modules";
 import { proseText } from "../prose";
+import { settledEditOf } from "../settled";
 import type { Uuid } from "../uuid";
 import { chosen, chosenCaseDoc } from "./chosenCaseFixture";
 
@@ -190,9 +191,17 @@ it.each([4, 16])(
 		});
 		automaticCarriedTypes(changed, ring[0].formUuid);
 		expect(derived.routes).toBe(1);
+		const renamed = settledEditOf(changed, (draft) => {
+			draft.forms[start.formUuid].name = "Begin";
+			draft.modules[ring[2].moduleUuid].name = "Visit";
+		});
+		expect(automaticCarriedTypes(renamed, ring[0].formUuid)).toEqual(
+			automaticCarriedTypes(doc, ring[0].formUuid),
+		);
+		expect(derived.routes).toBe(1);
 		// A different declared type keeps the route but binds no choice.
 		// Asking downstream first must not omit the rest of the component.
-		const cut = editDoc(changed, (draft) => {
+		const cut = settledEditOf(renamed, (draft) => {
 			draft.modules[ring[2].moduleUuid].caseType = "clinic";
 		});
 		expect(automaticCarriedTypes(cut, ring[2].formUuid)).toEqual(new Map());
@@ -200,6 +209,22 @@ it.each([4, 16])(
 			automaticCarriedTypes(doc, ring[1].formUuid),
 		);
 		expect(derived.routes).toBe(2);
+		// Branch off the rename, dropping the only route carrying clinic.
+		const removed = settledEditOf(renamed, (draft) => {
+			delete draft.forms[start.formUuid].formLinks;
+		});
+		expect([
+			...(automaticCarriedTypes(removed, ring[0].formUuid)?.values() ?? []),
+		]).toEqual([new Set(["visit"])]);
+		expect(derived.routes).toBe(3);
+		// During a partial read the listing can outlive the form itself.
+		const missing = settledEditOf(renamed, (draft) => {
+			delete draft.forms[start.formUuid];
+		});
+		expect(automaticCarriedTypes(missing, ring[0].formUuid)).toEqual(
+			automaticCarriedTypes(removed, ring[0].formUuid),
+		);
+		expect(derived.routes).toBe(4);
 	},
 );
 
@@ -490,7 +515,7 @@ function queuedVisit(
 			];
 			edit(doc, start);
 		});
-	return { build, review, finish, change };
+	return { build, first, review, finish, change };
 }
 
 function checkWaitingVisit(
@@ -974,7 +999,7 @@ it.each(["match-none", "match-all"] as const)(
 	"checks whether Otherwise Review can precede Finish when a menu link uses %s",
 	(condition) => {
 		const enabled = condition === "match-none";
-		const { build, review, finish } = queuedVisit(
+		const { build, first, review, finish } = queuedVisit(
 			"automatic",
 			enabled ? "text" : "date",
 		);
@@ -996,6 +1021,14 @@ it.each(["match-none", "match-all"] as const)(
 		expect(graph.edges("reviewed", "referral")).toEqual(
 			enabled ? [referral] : [],
 		);
+		const before = derived.routes;
+		const renamed = settledEditOf(doc, (draft) => {
+			draft.forms[first.formUuid].name = "Start here";
+		});
+		expect(
+			appCaseRelationCatalog(renamed).edges("reviewed", "referral"),
+		).toEqual(enabled ? [referral] : []);
+		expect(derived.routes).toBe(before);
 	},
 );
 
