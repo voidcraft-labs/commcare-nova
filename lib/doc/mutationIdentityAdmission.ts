@@ -13,6 +13,7 @@ import {
 import { ownedFormSelections } from "@/lib/domain/formEntryCases";
 import { projectSearchOf } from "@/lib/domain/modules";
 import { assertNever } from "@/lib/utils/assertNever";
+import { convertedOptionsIn } from "./convertedOptions";
 
 export interface MutationIdentityAdmissionIssue {
 	readonly mutationIndex: number;
@@ -745,7 +746,10 @@ export function mutationIdentityAdmissionIssue(
 	const movedTo = new Map<Uuid, Uuid>();
 	const changedSource = new Map<Uuid, Uuid>();
 
+	const convertedOptions = convertedOptionsIn(doc);
 	for (const [mutationIndex, mutation] of mutations.entries()) {
+		const converted = convertedOptions(mutation);
+		if (mutation.kind === "convertField" && converted === undefined) continue;
 		if (mutation.kind === "removeEntryPoint") {
 			const before = entryPointByUuid(doc, mutation.entryPointUuid);
 			if (
@@ -770,6 +774,12 @@ export function mutationIdentityAdmissionIssue(
 		// replacement may still preserve identities continuously owned here.
 		const claimedInMutation = new Set<Uuid>();
 		const replacements = [ownedIdentityReplacementBy(mutation)];
+		if (mutation.kind === "convertField")
+			replacements.push({
+				kind: "selectOption",
+				ownerUuid: mutation.uuid,
+				retainedUuids: new Set(),
+			});
 		if (
 			mutation.kind === "setCaseListMeta" &&
 			mutation.patch.searchInputGroups !== undefined
@@ -849,7 +859,9 @@ export function mutationIdentityAdmissionIssue(
 			removedFieldForms.set(mutation.uuid, forms.formOf(mutation.uuid));
 		// The field this `addField` brings back, once its claim is admitted.
 		let reclaimedField: Uuid | undefined;
-		for (const claim of identitiesClaimedBy(mutation)) {
+		for (const claim of converted === null
+			? []
+			: identitiesClaimedBy(mutation)) {
 			const { identity } = claim;
 			if (
 				mutation.kind === "addField" &&

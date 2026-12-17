@@ -3,6 +3,7 @@ import type { BlueprintDoc } from "@/lib/domain";
 import { isContainer } from "@/lib/domain";
 import { assertNever } from "@/lib/utils/assertNever";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
+import { convertedOptionsIn } from "./convertedOptions";
 
 export interface MutationSequenceAdmissionIssue {
 	readonly mutationIndex: number;
@@ -388,7 +389,9 @@ export function mutationSequenceAdmissionIssue(
 	mutations: readonly Mutation[],
 ): MutationSequenceAdmissionIssue | undefined {
 	const state = stateFromDoc(doc);
+	const convertedOptions = convertedOptionsIn(doc);
 	for (const [mutationIndex, mutation] of mutations.entries()) {
+		const converted = convertedOptions(mutation);
 		switch (mutation.kind) {
 			case "addModule":
 				if (
@@ -731,12 +734,12 @@ export function mutationSequenceAdmissionIssue(
 				}
 				break;
 			case "convertField":
-				if (mutation.optionsSource?.kind === "inline") {
+				if (converted?.kind === "inline") {
 					state.optionOrder.set(
 						mutation.uuid,
-						mutation.optionsSource.options.map((option) => option.uuid),
+						converted.options.map((option) => option.uuid),
 					);
-				} else if (mutation.optionsSource !== undefined) {
+				} else if (converted !== undefined) {
 					state.optionOrder.delete(mutation.uuid);
 				}
 				break;

@@ -6,7 +6,10 @@ import {
 	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
-import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	mutationCommitVerdict,
+	prepareMutationCandidate,
+} from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
@@ -19,6 +22,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import { admitMutationBatch } from "../mutationAdmission";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const MISSING = testUuid("missing-sequence-neighbor");
@@ -427,6 +431,98 @@ function missingAnchorMutations(fx: Fixture): Array<[string, Mutation]> {
 		],
 	];
 }
+
+it("tracks current choices through replacements and conversions beside a deep link edit", () => {
+	const fx = fixture();
+	const link = { uuid: testUuid("choice-link"), id: "original" };
+	const doc = editDoc(fx.doc, (draft) => {
+		draft.modules[fx.moduleOne].entryPoint = link;
+	});
+	const editLink = {
+		kind: "updateEntryPoint",
+		entryPointUuid: link.uuid,
+		patch: { id: "updated" },
+	};
+	const next = {
+		uuid: testUuid("new-choice"),
+		label: proseText("New"),
+		value: "new",
+	};
+	const source = { kind: "inline", options: [next] };
+	const replace = {
+		kind: "updateField",
+		uuid: fx.select,
+		targetKind: "single_select",
+		patch: { optionsSource: source },
+	};
+	const update = (uuid: string) => ({
+		kind: "updateOption",
+		fieldUuid: fx.select,
+		uuid,
+		option: { uuid, value: "changed", label: proseText("Changed") },
+	});
+	const prepare = (...edits: unknown[]) =>
+		prepareMutationCandidate(doc, admitMutationBatch([editLink, ...edits]));
+	expect(prepare(replace, update(fx.option)).targetAdmissionIssue).toBe(true);
+	expect(
+		prepare(replace, update(next.uuid)).nextDoc.fields[fx.select],
+	).toMatchObject({ optionsSource: { options: [update(next.uuid).option] } });
+	const media = {
+		kind: "setFieldMedia",
+		fieldUuid: fx.select,
+		optionUuid: fx.option,
+		slot: "label",
+		sharedOnly: true,
+		media: null,
+	};
+	expect(prepare(replace, media).targetAdmissionIssue).toBe(true);
+	const convert = {
+		kind: "convertField",
+		uuid: fx.select,
+		toKind: "multi_select",
+	};
+	const cases = {
+		kind: "cases",
+		caseType: "patient",
+		labelProperty: "case_name",
+	};
+	const toCases = { ...convert, optionsSource: cases };
+	expect(prepare(toCases, update(fx.option)).targetAdmissionIssue).toBe(true);
+	expect(
+		prepare(toCases, { kind: "addOption", fieldUuid: fx.select, option: next })
+			.targetAdmissionIssue,
+	).toBe(true);
+	expect(
+		prepare(convert, update(fx.option)).nextDoc.fields[fx.select],
+	).toMatchObject({
+		kind: "multi_select",
+		optionsSource: {
+			options: expect.arrayContaining([update(fx.option).option]),
+		},
+	});
+	expect(
+		prepare({ ...convert, optionsSource: source }, update(next.uuid)).nextDoc
+			.fields[fx.select],
+	).toMatchObject({
+		kind: "multi_select",
+		optionsSource: { options: [update(next.uuid).option] },
+	});
+	expect(
+		prepare(
+			{ ...convert, toKind: "single_select", optionsSource: source },
+			update(next.uuid),
+		).targetAdmissionIssue,
+	).toBe(true);
+	expect(
+		prepare(toCases, {
+			...replace,
+			targetKind: "multi_select",
+			patch: {
+				optionsSource: { kind: "inline", options: [update(fx.option).option] },
+			},
+		}).identityAdmissionIssue?.uuid,
+	).toBe(fx.option);
+});
 
 describe("mutation sequence admission", () => {
 	const shared = fixture();

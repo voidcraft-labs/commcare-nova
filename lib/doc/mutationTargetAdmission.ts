@@ -21,6 +21,7 @@ import {
 	ownRecordValue,
 	reviewedTranslationValueMode,
 	type SearchFilter,
+	type SelectOptionsSource,
 	type TranslationEntry,
 	type TranslationUnitId,
 	translationEntryIntegrityIssue,
@@ -412,17 +413,20 @@ function indexedTargetsInvalid(
 			searchInputOwners.set(input.uuid, mod.uuid);
 		}
 	}
-	const optionOwners = new Map<string, string>();
-	const inlineOptionFields = new Set<string>();
-	for (const field of Object.values(doc.fields)) {
-		if (!("optionsSource" in field) || field.optionsSource.kind !== "inline") {
-			continue;
-		}
-		inlineOptionFields.add(field.uuid);
-		for (const opt of field.optionsSource.options) {
-			optionOwners.set(opt.uuid, field.uuid);
-		}
+	// An empty set still owns inline choices and can receive a new one.
+	// A source replacement retires all omitted choices in one operation.
+	const choices = new Map<string, Set<string>>();
+	function replaceChoices(
+		uuid: string,
+		source: SelectOptionsSource | null | undefined,
+	) {
+		if (source?.kind === "inline")
+			choices.set(uuid, new Set(source.options.map((option) => option.uuid)));
+		else choices.delete(uuid);
 	}
+	for (const field of Object.values(doc.fields))
+		if ("optionsSource" in field)
+			replaceChoices(field.uuid, field.optionsSource);
 	// The three flat user collections, tracked at the same item granularity:
 	// an update or remove against an entity a peer concurrently removed is a
 	// conflict, because the reducer would silently no-op on it.
@@ -578,10 +582,7 @@ function indexedTargetsInvalid(
 		fields.delete(fieldUuid);
 		fieldKinds.delete(fieldUuid);
 		containerFields.delete(fieldUuid);
-		inlineOptionFields.delete(fieldUuid);
-		for (const [optionUuid, owner] of optionOwners) {
-			if (owner === fieldUuid) optionOwners.delete(optionUuid);
-		}
+		choices.delete(fieldUuid);
 	}
 	const removeFormTree = (formUuid: string): void => {
 		for (const fieldUuid of fieldChildren.get(formUuid) ?? []) {
@@ -1028,15 +1029,8 @@ function indexedTargetsInvalid(
 					containerFields.add(m.field.uuid);
 					fieldChildren.set(m.field.uuid, new Set());
 				}
-				if (
-					"optionsSource" in m.field &&
-					m.field.optionsSource.kind === "inline"
-				) {
-					inlineOptionFields.add(m.field.uuid);
-					for (const option of m.field.optionsSource.options) {
-						optionOwners.set(option.uuid, m.field.uuid);
-					}
-				}
+				if ("optionsSource" in m.field)
+					replaceChoices(m.field.uuid, m.field.optionsSource);
 				break;
 			case "removeField":
 				if (!fields.has(m.uuid)) return true;
@@ -1069,6 +1063,8 @@ function indexedTargetsInvalid(
 			case "updateField":
 				if (!fields.has(m.uuid)) return true;
 				if (fieldKinds.get(m.uuid) !== m.targetKind) return true;
+				if ("optionsSource" in m.patch)
+					replaceChoices(m.uuid, m.patch.optionsSource);
 				if (Object.hasOwn(m.patch, "id")) {
 					if (typeof m.patch.id !== "string") return true;
 				}
@@ -1103,19 +1099,11 @@ function indexedTargetsInvalid(
 				)
 					return true;
 				fieldKinds.set(m.uuid, m.toKind);
-				if (!fieldKindDeclaresKey(m.toKind, "optionsSource")) {
-					inlineOptionFields.delete(m.uuid);
-					for (const [optionUuid, owner] of optionOwners) {
-						if (owner === m.uuid) optionOwners.delete(optionUuid);
-					}
-				} else if (m.optionsSource?.kind === "inline") {
-					inlineOptionFields.add(m.uuid);
-					for (const [optionUuid, owner] of optionOwners) {
-						if (owner === m.uuid) optionOwners.delete(optionUuid);
-					}
-					for (const option of m.optionsSource.options) {
-						optionOwners.set(option.uuid, m.uuid);
-					}
+				if (currentKind !== m.toKind) {
+					if (!fieldKindDeclaresKey(m.toKind, "optionsSource"))
+						choices.delete(m.uuid);
+					else if (m.optionsSource !== undefined)
+						replaceChoices(m.uuid, m.optionsSource);
 				}
 				break;
 			}
@@ -1144,7 +1132,7 @@ function indexedTargetsInvalid(
 					m.optionUuid !== undefined &&
 					((m.language === undefined && m.sharedOnly !== true) ||
 						m.slot !== "label" ||
-						optionOwners.get(m.optionUuid) !== m.fieldUuid)
+						!choices.get(m.fieldUuid)?.has(m.optionUuid))
 				)
 					return true;
 				const currentKind = fieldKinds.get(m.fieldUuid);
@@ -1278,19 +1266,18 @@ function indexedTargetsInvalid(
 				}
 				break;
 			// ── Granular select options (field-owned) ──────────────────
-			case "addOption":
-				if (!inlineOptionFields.has(m.fieldUuid)) return true;
-				if (m.option.uuid !== undefined) {
-					optionOwners.set(m.option.uuid, m.fieldUuid);
-				}
+			case "addOption": {
+				const live = choices.get(m.fieldUuid);
+				if (!live) return true;
+				live.add(m.option.uuid);
 				break;
+			}
 			case "removeOption":
-				if (optionOwners.get(m.uuid) !== m.fieldUuid) return true;
-				optionOwners.delete(m.uuid);
+				if (!choices.get(m.fieldUuid)?.delete(m.uuid)) return true;
 				break;
 			case "updateOption":
 			case "moveOption":
-				if (optionOwners.get(m.uuid) !== m.fieldUuid) return true;
+				if (!choices.get(m.fieldUuid)?.has(m.uuid)) return true;
 				break;
 			// ── User properties, user types, personas ──────────────────
 			case "addUserProperty":
