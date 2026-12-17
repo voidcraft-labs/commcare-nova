@@ -50,6 +50,7 @@ jobs:
           const clock=testUuid("opening-stamp");
           const key={property:"date_opened"};
           const value=term(formField(clock));
+          for(const placed of [false,true]) {
           function app(type: "datetime" | "untyped" | "automatic", day=false) {
             const held=produce(heldClosed(),draft=>{
               draft.fields[CLOSED_FIELD]={kind:"time", id:"time",uuid:CLOSED_FIELD,label:proseText("Time")};
@@ -57,7 +58,7 @@ jobs:
               draft.fieldOrder[FORM].push(clock);
               draft.fieldParent[clock]=FORM;
               const op=draft.forms[FORM].caseOperations!.find(o=>o.uuid===HELD)!;
-              op.placement={kind:"save-to-case",path:["review"]};
+              if (placed) op.placement={kind:"save-to-case",path:["nova_operations","review"]};
               op.writes=[{...key,value:term(formField(CLOSED_FIELD)),reservedName:true}];
             });
             const saved=produce(held,draft=>{
@@ -67,7 +68,7 @@ jobs:
             return {held,saved};
           }
           for (const type of ["datetime","automatic","untyped","day"] as const){
-          it("checks a direct hidden clock "+type,async()=>{
+          it("checks a direct hidden clock "+type+placed,async()=>{
             const {held,saved}=app(type==="day"?"automatic":type,type==="day");
             const edit=admitMutationBatch([{kind:"updateForm",uuid:FORM,patch:{},caseOperationPatch:{operation:"update-write",uuid:HELD,key,patch:{value}}}]);
             const report=(doc:any,mutations:any)=>{
@@ -76,17 +77,18 @@ jobs:
             };
             const write=(doc:any)=>doc.forms[FORM]?.caseOperations?.find((o:any)=>o.uuid===HELD)?.writes[0]?.reservedName??"absent";
             const replay=appliedBatch(held,edit).doc;
-            console.log(type,"gates",JSON.stringify({before:report(held,[]),saved:report(saved,[]),renamed:report(saved,[{kind:"setAppName",name:"Updated visits"}]),edit:report(held,edit),replay:write(replay)}));
+            console.log(type+placed,"gates",JSON.stringify({before:report(held,[]),saved:report(saved,[]),renamed:report(saved,[{kind:"setAppName",name:"Updated visits"}]),edit:report(held,edit),replay:write(replay)}));
             try {
               const body=exportedBody(saved);
               const xml=Object.values(body._attachments)[0];
-              console.log(type,"bindings",String(xml).match(/<bind[^>]+(?:stamp|date_opened)[^>]+>/g));
+              console.log(type+placed,"bindings",String(xml).match(/<bind[^>]+(?:stamp|date_opened)[^>]+>/g)?.map(s=>s.slice(0,128)));
               const back=readHqApp(await readBackInput(saved,servedExport(saved)));
-              console.log(type,"reread",back.kind==="read"?write(back.draft.doc):JSON.stringify(back.findings)?.slice(0,350));
-            } catch(e){console.log(type,"export refused",String(e).slice(0,500));}
+              console.log(type+placed,"reread",back.kind==="read"?write(back.draft.doc):JSON.stringify(back.findings)?.slice(0,350));
+            } catch(e){console.log(type+placed,"export refused",String(e).slice(0,500));}
             expect(report(saved,[{kind:"setAppName",name:"Updated visits"}])).toBe("accepted");
             expect(write(replay)).toBe("absent");
           });
+          }
           }
           ENDTEST
             if NO_COLOR=1 npm test -- --maxWorkers=1 "$file"; then echo "Both properties held"; else echo "Check the observed behavior above"; fi
