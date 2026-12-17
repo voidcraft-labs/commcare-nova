@@ -58,7 +58,11 @@ import { formSliceOf } from "@/lib/domain/formSlice";
 import { proseText } from "@/lib/domain/prose";
 import { queryRepeatPlacementNeeds } from "@/lib/domain/queryRepeatPlacement";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
-import { settledEditOf } from "@/lib/domain/settled";
+import {
+	recordEditOf,
+	settledCopyOf,
+	settledEditOf,
+} from "@/lib/domain/settled";
 import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 import { buildFieldTree as previewTree } from "@/lib/preview/engine/fieldTree";
 import { endpoint, endpointArb } from "./diffEndpoints";
@@ -531,6 +535,25 @@ describe("each kind of edit", () => {
 });
 
 describe("a label edit in one form", () => {
+	it("tracks no predecessors through replay without slice readers and resumes at the next read", () => {
+		let doc = settledCopyOf(structuredClone(fixture()));
+		for (let i = 0; i < 20; i++) {
+			doc = settledEditOf(doc, (draft) => {
+				draft.fields[NAME].id = `name_${i}`;
+			});
+			expect(recordEditOf(doc.fields)).toBeUndefined();
+		}
+		const held = formSliceOf(doc, VISIT);
+		expect(formSliceOf(doc, REGISTER)?.fields[NAME].id).toBe("name_19");
+		const next = settledEditOf(doc, (draft) => {
+			draft.fields[NAME].id = "last";
+		});
+		const edit = recordEditOf(next.fields);
+		expect(edit?.changed).toEqual([NAME]);
+		expect(edit?.previous).toEqual({});
+		expect(formSliceOf(next, VISIT)).toBe(held);
+		expect(formSliceOf(next, REGISTER)?.fields[NAME].id).toBe("last");
+	});
 	it("reads the field sequence only for the form that changed, including a write undone in the same recipe", () => {
 		const before = fixture();
 		const forms = [REGISTER, VISIT, MEMBER_VISIT];

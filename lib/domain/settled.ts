@@ -159,17 +159,26 @@ export function settledCopyOf(doc: BlueprintDocShape): BlueprintDoc {
  * reader rule out unrelated edits by looking at just the changed keys.
  * Never retain history or a large diff. */
 interface RecordEdit {
-	readonly previous: WeakRef<object>;
+	readonly previous: object;
 	readonly changed: readonly string[];
 }
 const edits = new WeakMap<object, RecordEdit>();
+const recordKeys = new WeakMap<object, object>();
 
-export function recordEditOf<T extends object>(record: T) {
-	const edit = edits.get(record);
-	const previous = edit?.previous.deref();
-	return previous === undefined || edit === undefined
-		? undefined
-		: { previous: previous as T, changed: edit.changed };
+/** Each record asked for by the slice table gets a unique, empty key.
+ * Keeping the key alive keeps neither the record nor its own edit alive.
+ * In particular, a synchronous replay may discard every intermediate
+ * dictionary immediately, even when each step asked for a slice. */
+export function recordKeyOf(record: object): object {
+	let key = recordKeys.get(record);
+	if (key === undefined) {
+		key = Object.freeze({});
+		recordKeys.set(record, key);
+	}
+	return key;
+}
+export function recordEditOf(record: object): RecordEdit | undefined {
+	return edits.get(record);
 }
 
 function settleRecordEdit(
@@ -185,6 +194,10 @@ function settleRecordEdit(
 		!deeplySettled.has(before)
 	)
 		return;
+	// A record never asked for cannot have reusable slices. Leave its
+	// settlement to the ordinary walk and allocate no diff.
+	const previous = recordKeys.get(before);
+	if (previous === undefined) return;
 	const keys = Object.keys(after);
 	if (keys.length !== Object.keys(before).length) return;
 	const changed: string[] = [];
@@ -205,10 +218,10 @@ function settleRecordEdit(
 		}
 	}
 	deeplySettled.add(after);
-	edits.set(after, {
-		previous: new WeakRef(before),
-		changed: Object.freeze(changed),
-	});
+	edits.set(
+		after,
+		Object.freeze({ previous, changed: Object.freeze(changed) }),
+	);
 }
 
 /**

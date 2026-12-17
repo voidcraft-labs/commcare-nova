@@ -490,9 +490,11 @@ edges individually to preserve their own first reachable occurrence or
 duplicate children. The same order index serves translated Preview fields.
 
 For a small edit with the same field and order keys, `settledEditOf`
-compares entry identities during the deep settlement check. Each changed
-record can refer weakly to its previous version, with up to eight changed
-keys. `partsAnswerWithLookup` lets a slice consult just a previously kept
+compares entry identities during the deep settlement check only if the
+slice table asked for the previous record. The comparison allocates temporary
+key arrays proportional to the record size. A changed record keeps up to
+eight changed keys and the previous record's empty lookup key. This key
+holds no record or predecessor, so synchronous replay retains no lineage. `partsAnswerWithLookup` lets a slice consult just a previously kept
 answer with the same form record. If no changed key occurred in the slice,
 its complete sequence is identical and no per-form scan runs. This still
 checks the replaced records at settlement. On a miss, an addition or a

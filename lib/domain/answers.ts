@@ -578,36 +578,43 @@ export function partsAnswer<V extends object, T>(
 	derive: (view: V) => T,
 	options: AnswerOptions<V, [], T> = {},
 ): (view: V) => Frozen<T> {
-	return partsAnswerWithLookup<V, T>(
-		name,
-		parts,
-		(view) => derive(view),
-		options,
-	);
-}
-
-/** As partsAnswer, with a lookup confined to this derivation. An edit
- * may prove that a previous answer stands. Never derive that answer on
- * a miss, or return an answer held only until a derivation finishes. */
-export function partsAnswerWithLookup<V extends object, T>(
-	name: string,
-	parts: PartsOf<NoInfer<V>>,
-	derive: (view: V, kept: (other: V) => Frozen<T> | undefined) => T,
-	options: AnswerOptions<V, [], T> = {},
-): (view: V) => Frozen<T> {
+	const owner = slot(name, derive, options);
 	const keys = Object.keys(parts) as (keyof V)[];
-	const kept = (view: V): Frozen<T> | undefined => {
-		const at = partsStep(owner.root, keys, view);
-		return at === undefined || at.value === NOTHING || heldForNow.includes(at)
-			? undefined
-			: (at.value as Frozen<T>);
-	};
-	const owner: Slot = slot(name, (view: V) => derive(view, kept), options);
 	return (view) => {
 		const at = partsStep(owner.root, keys, view);
 		if (at === undefined) return owner.derive(view) as Frozen<T>;
 		if (at.value !== NOTHING) return at.value as Frozen<T>;
 		return settle(owner, at, partsSettled(keys, view), view) as Frozen<T>;
+	};
+}
+
+/** As partsAnswer, with a lookup confined to this derivation. Each part
+ * has a unique object key so a successor can look up a previous answer
+ * without holding the previous record. Only settled parts have keys here.
+ * Never derive that answer on a miss. */
+export function partsAnswerWithLookup<V extends object, T>(
+	name: string,
+	parts: PartsOf<NoInfer<V>>,
+	keysOf: (view: V) => Record<keyof V, object>,
+	derive: (
+		view: V,
+		kept: (other: Record<keyof V, object>) => Frozen<T> | undefined,
+	) => T,
+): (view: V) => Frozen<T> {
+	const keys = Object.keys(parts) as (keyof V)[];
+	const kept = (other: Record<keyof V, object>): Frozen<T> | undefined => {
+		const at = partsStep(owner.root, keys, other);
+		return at === undefined || at.value === NOTHING
+			? undefined
+			: (at.value as Frozen<T>);
+	};
+	const owner: Slot = slot(name, (view: V) => derive(view, kept), {});
+	return (view) => {
+		if (!partsSettled(keys, view)) return owner.derive(view) as Frozen<T>;
+		const at = partsStep(owner.root, keys, keysOf(view));
+		if (at === undefined) return owner.derive(view) as Frozen<T>;
+		if (at.value !== NOTHING) return at.value as Frozen<T>;
+		return settle(owner, at, true, view) as Frozen<T>;
 	};
 }
 

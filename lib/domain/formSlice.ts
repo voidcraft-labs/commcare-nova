@@ -28,7 +28,7 @@ import type { Field } from "./fields";
 import { type FieldWalk, fieldWalkOf } from "./fieldWalk";
 import type { Form } from "./forms";
 import { ownRecordValue } from "./records";
-import { recordEditOf } from "./settled";
+import { recordEditOf, recordKeyOf } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -123,13 +123,22 @@ const sliceOfSequence = partSequenceAnswer<FormSlice, [FieldWalk]>(
 const sliceOfRecords = partsAnswerWithLookup<SliceRecords, FormSlice>(
 	"form slice of records",
 	{ form: true, fields: true, fieldOrder: true },
+	({ form, fields, fieldOrder }) => ({
+		form,
+		fields: recordKeyOf(fields),
+		fieldOrder: recordKeyOf(fieldOrder),
+	}),
 	(records, kept) => {
 		const fields = recordEditOf(records.fields);
 		const order = recordEditOf(records.fieldOrder);
 		// The unchanged record can itself carry an edit from a prior batch.
 		// Try single-record predecessors first, then a batch that changed both.
 		if (fields) {
-			const previous = kept({ ...records, fields: fields.previous });
+			const previous = kept({
+				form: records.form,
+				fieldOrder: recordKeyOf(records.fieldOrder),
+				fields: fields.previous,
+			});
 			if (
 				previous &&
 				!fields.changed.some((key) => Object.hasOwn(previous.fields, key))
@@ -137,7 +146,11 @@ const sliceOfRecords = partsAnswerWithLookup<SliceRecords, FormSlice>(
 				return previous;
 		}
 		if (order) {
-			const previous = kept({ ...records, fieldOrder: order.previous });
+			const previous = kept({
+				form: records.form,
+				fields: recordKeyOf(records.fields),
+				fieldOrder: order.previous,
+			});
 			if (
 				previous &&
 				!order.changed.some((key) => Object.hasOwn(previous.order, key))
