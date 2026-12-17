@@ -1392,8 +1392,9 @@ moved head are said only to a caller authorized under the row) →
 while a materialized initial design is unfinished, reject MCP/autosave callers
 that cannot carry its exact live chat holder capability (the durable terminal
 head keeps failed partial builds frozen after their lease is gone) →
-assemble + hydrate the fresh doc →
-`mutationTargetsInvalid` → re-run verdict → literal `seq + 1` → entity-row diff
+assemble, hydrate and gate the stored doc → prepare the candidate once
+(including identity, sequence and target admission) → evaluate that candidate
+with fresh locked lookup definitions → literal `seq + 1` → entity-row diff
 write + the permanent app-change row + the in-commit NOTIFY. The per-commit edit
 lease refresh rides the same transaction when the committing run owns the
 lock. The media reference projection is SPLIT by carrier family: every app

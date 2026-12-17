@@ -1037,7 +1037,20 @@ export class FirstMenuCaseBatch {
 	private readonly otherwiseUnder = new Map<Uuid, boolean>();
 
 	/** Read before the batch's first write. */
-	constructor(draft: Draft<BlueprintDocShape>, muts: readonly Mutation[]) {
+	constructor(
+		draft: Draft<BlueprintDocShape>,
+		muts: readonly Mutation[],
+		previous?: FirstMenuCaseBatch,
+	) {
+		if (previous?.found !== undefined) {
+			this.found = previous.found;
+			this.now = previous.now;
+			this.wrotePostSubmit = new Set(previous.wrotePostSubmit);
+			this.wroteOtherwise = new Set(previous.wroteOtherwise);
+			this.postSubmitUnder = new Map(previous.postSubmitUnder);
+			this.otherwiseUnder = new Map(previous.otherwiseUnder);
+			return;
+		}
 		this.found = muts.some((mut) => MENU_AND_FORM_WRITES.has(mut.kind))
 			? firstMenuOpensOneCase(draft)
 			: undefined;

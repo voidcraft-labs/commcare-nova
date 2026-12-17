@@ -108,7 +108,6 @@ import {
 	BlueprintCommitRejectedError,
 	CommitReauthError,
 	MutationBatchIdCollisionError,
-	mutationTargetsInvalid,
 	RunHolderLostError,
 } from "./commitGuard";
 import { leaseView, rowReservation, rowRunLock } from "./leaseView";
@@ -1185,7 +1184,12 @@ export async function commitCanonicalBatch(
 		}
 		// Rebuild the fresh doc, reject a concurrent-delete target, re-verdict.
 		const freshDoc = freshSnapshot.doc;
-		if (mutationTargetsInvalid(freshDoc, mutations)) {
+		const prepared = prepareMutationCandidate(freshDoc, mutations);
+		if (
+			prepared.identityAdmissionIssue !== undefined ||
+			prepared.sequenceAdmissionIssue !== undefined ||
+			prepared.targetAdmissionIssue === true
+		) {
 			throw new BlueprintCommitRejectedError(
 				"This app changed while you were editing. Something your change " +
 					"targeted was removed by someone else. Reload to get the latest " +
@@ -1202,7 +1206,6 @@ export async function commitCanonicalBatch(
 				"[commitCanonicalBatch] a publish-placement batch holds only holdPlacements",
 			);
 		}
-		const prepared = prepareMutationCandidate(freshDoc, mutations);
 		// Who may change a held placement is decided over the two documents
 		// and the recordings, read under the app lock so no recording lands
 		// between the read and the write. An edit that changes no hold, and

@@ -154,10 +154,10 @@ document, `scaffolds.ts::emptyBlueprintDoc` and `fieldParent.ts::hydratePersiste
 return settled documents; `hydrateWritableBlueprint` returns a shape its
 caller settles before deriving from it.
 
-**A batch is applied by one function, in two steps.**
+**A batch shares one reduction and one closing procedure.**
 `mutations/index.ts::appliedBatch(doc, mutations)` takes a settled document
 and gives the settled document the batch makes, with one result per
-mutation. Every caller applies a batch through it: the commit gate, the doc
+mutation. This is the ordinary path for the commit gate, the doc
 store, the server's commit and folds, the reconciler, the agent's and MCP's
 workspaces, the planners, the diff's replays and the reader. No caller
 reduces a batch inside a recipe of its own; one that also writes the
@@ -165,7 +165,7 @@ document applies the batch and edits the result (`settledEditOf`), as the
 reader's worker-property candidates do (`lib/commcare/reader/candidate.ts`).
 
 1. One `settledEditOf(doc, …)` runs everything the batch does that reads its
-   draft alone and asks no whole-app answer (`reduceBatch`): the mutations,
+   draft alone and asks no whole-app answer (`reduceBatch` and `finishBatch`): the mutations,
    the own-record normalization, the first-menu reconciliation, the case
    change group rebase, the guard type cleanup, the retained menu order and
    tile sort cleanups, the `fieldParent` rebuild. It gives the batch's end,
@@ -179,6 +179,18 @@ reader's worker-property candidates do (`lib/commcare/reader/candidate.ts`).
    nothing, the result is the end, the very object, so every answer the
    closing changes asked is the result's own, and the commit gate that
    judges the result derives none of them again.
+
+When a private workspace can append steps, or a translation needs the
+source wording partway through a batch, `PendingReduction` splits the first
+step between `reduceBatch` and `finishBatch`. Only unclosed edits and the
+first-menu facts travel forward. Each closed view reads layout anchors from
+the original base.
+
+Target admission checks identity and ordering once before live-set
+simulation. Singleton links, registration media, selection and placement
+targets read their owners immediately before the corresponding reducer runs.
+A stale target aborts the candidate. `mutationTargetsInvalid` also provides
+this check independently for callers that need only a verdict.
 
 No step reads a draft and a whole-app answer together. The prune decides the
 English-only collapse: the source's generated wording it empties is the one

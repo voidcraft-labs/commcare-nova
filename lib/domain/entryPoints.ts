@@ -175,7 +175,7 @@ export interface EntryPointInventoryItem {
 	entryPoint: FormEntryPoint;
 }
 export function entryPointAt(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	target: EntryPointTarget,
 ): FormEntryPoint | undefined {
 	const module = ownRecordValue(doc.modules, target.moduleUuid);
@@ -248,7 +248,7 @@ export function entryPointInventory(
 }
 
 export function entryPointByUuid(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	uuid: EntryPoint["uuid"],
 ): EntryPointInventoryItem | undefined {
 	return entryPointInventory(doc).find((item) => item.entryPoint.uuid === uuid);

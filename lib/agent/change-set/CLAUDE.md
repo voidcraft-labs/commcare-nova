@@ -68,7 +68,13 @@ owns its workspace alone. Admission checks the entire pending batch against its 
 appending a stage. An identity removed by an earlier private edit stays reserved
 until that batch commits; a replacement needs a new identity. Staging, reopening, and
 checkpoint commits reduce the same combined batch, including translation cleanup.
-This matches both first-save and later-checkpoint admission.
+The live workspace keeps only the latest accepted unclosed reduction and
+translation targets. It dispatches new commands from that point, then runs
+cleanup for the entire batch. Cleanup can discard a translation temporarily
+while its question hint is absent. A later step that restores the hint must
+still see that translation. A rejected or unpersisted extension never advances
+the prefix. Reopening and recovering another writer's receipt rebuild it from
+the saved steps.
 `applyBatch` and `applyStages` run `withIdentityMoves` before the verdict
 (`stagedIdentityMoves.ts`) and report the moves; the change set persists them
 in the stage receipt, so a recovered request answers with them. A step whose

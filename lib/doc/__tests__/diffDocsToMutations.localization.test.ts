@@ -1,8 +1,8 @@
 import { produce } from "immer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
-import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { mutationCommitVerdict, PendingEdits } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
@@ -19,6 +19,8 @@ import {
 	proseText,
 	translationSourceFingerprint,
 } from "@/lib/domain";
+import { admitMutationBatch } from "../mutationAdmission";
+import * as appReducers from "../mutations/app";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 function doc(): BlueprintDoc {
@@ -156,6 +158,58 @@ describe("diffDocsToMutations localization", () => {
 		expect(toPersistableDoc(wireReplay(after, before))).toEqual(
 			toPersistableDoc(before),
 		);
+	});
+
+	it("checks the translation against the newly named app without replaying the name or translation on later edits", () => {
+		const base = doc();
+		const rename = { kind: "setAppName", name: "Visits" } as const;
+		const unit = collectTranslationUnits(appliedBatch(base, [rename]).doc).find(
+			(unit) => unit.owner.kind === "app",
+		);
+		if (!unit) throw new Error("missing app unit");
+		const updates = admitMutationBatch([
+			rename,
+			{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
+			{
+				kind: "setTranslation",
+				language: "spa",
+				unitId: unit.id,
+				entry: {
+					value: "Visitas",
+					sourceFingerprint: unit.sourceFingerprint,
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: "eng",
+				},
+			},
+		]);
+		const writes = vi.spyOn(appReducers, "applyAppMutation");
+		try {
+			const stage = PendingEdits.restore(
+				base,
+				admitMutationBatch([]),
+			).pending.prepare(updates);
+			expect(
+				stage.prepared.nextDoc.localization?.translations.spa?.[unit.id]?.value,
+			).toBe("Visitas");
+			const next = stage.pending?.prepare(
+				admitMutationBatch([
+					{
+						kind: "setTranslation",
+						language: "spa",
+						unitId: unit.id,
+						entry: null,
+					},
+				]),
+			);
+			expect(next?.pending).toBeDefined();
+			expect(
+				next?.prepared.nextDoc.localization?.translations.spa?.[unit.id],
+			).toBeUndefined();
+			expect(writes).toHaveBeenCalledTimes(4);
+		} finally {
+			writes.mockRestore();
+		}
 	});
 
 	it("round-trips adding copied translations and removing the last target", () => {

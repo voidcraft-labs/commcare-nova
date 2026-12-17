@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import {
@@ -10,7 +10,11 @@ import {
 	entryPointInventory,
 	suggestEntryPointId,
 } from "@/lib/domain";
-import { mutationCommitVerdict } from "../commitVerdicts";
+import {
+	mutationCommitVerdict,
+	PendingEdits,
+	prepareMutationCandidate,
+} from "../commitVerdicts";
 import { diffDocsToMutations } from "../diffDocsToMutations";
 import {
 	holdsEntryCaseCreations,
@@ -20,6 +24,10 @@ import {
 } from "../entryPointMutations";
 import { entryPointRequirements } from "../entryPointProjection";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "../lookupReferences";
+import { admitMutationBatch } from "../mutationAdmission";
+import * as identityAdmission from "../mutationIdentityAdmission";
+import * as sequenceAdmission from "../mutationSequenceAdmission";
+import * as appReducers from "../mutations/app";
 import { mutationTargetsInvalid } from "../mutationTargetAdmission";
 import { type Mutation, mutationSchema } from "../types";
 import { assertAdmittedDoc } from "./admittedDoc";
@@ -65,6 +73,52 @@ const apply = (
 	return verdict.nextDoc;
 };
 describe("owned entry-point mutations", () => {
+	it("checks the full batch once and dispatches only new commands as a private batch grows", () => {
+		const doc = fixture();
+		const name = (name: string) => ({ kind: "setAppName", name }) as const;
+		const initial = admitMutationBatch([name("One"), add]);
+		const change = {
+			kind: "updateEntryPoint",
+			entryPointUuid: entryPoint.uuid,
+			patch: { id: "changed" },
+		} as const;
+		const all = admitMutationBatch([name("One"), add, name("Two"), change]);
+		const writes = vi.spyOn(appReducers, "applyAppMutation");
+		const identities = vi.spyOn(
+			identityAdmission,
+			"mutationIdentityAdmissionIssue",
+		);
+		const sequences = vi.spyOn(
+			sequenceAdmission,
+			"mutationSequenceAdmissionIssue",
+		);
+		try {
+			const canonical = prepareMutationCandidate(doc, all);
+			expect(canonical.nextDoc.forms[target.formUuid]?.entryPoint?.id).toBe(
+				"changed",
+			);
+			expect(writes).toHaveBeenCalledTimes(2);
+			expect(identities).toHaveBeenCalledTimes(1);
+			expect(sequences).toHaveBeenCalledTimes(1);
+			writes.mockClear();
+			const { pending } = PendingEdits.restore(doc, initial);
+			const stale = pending.prepare(
+				admitMutationBatch([
+					{ kind: "removeEntryPoint", entryPointUuid: entryPoint.uuid },
+					change,
+				]),
+			);
+			expect(stale.prepared.targetAdmissionIssue).toBe(true);
+			expect(stale.pending).toBeUndefined();
+			const staged = pending.prepare(admitMutationBatch([name("Two"), change]));
+			expect(staged.prepared.nextDoc).toEqual(canonical.nextDoc);
+			expect(writes).toHaveBeenCalledTimes(2);
+		} finally {
+			writes.mockRestore();
+			identities.mockRestore();
+			sequences.mockRestore();
+		}
+	});
 	it("replays granular add, edit and reverse diff through JSON", () => {
 		const doc = fixture(),
 			added = apply(doc, [add]);

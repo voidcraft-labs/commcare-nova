@@ -82,6 +82,7 @@ import {
 import {
 	type AdmittedMutationBatch,
 	admitMutationBatch,
+	concatAdmittedMutationBatches,
 	MutationWireCanonicalityError,
 } from "@/lib/doc/mutationAdmission";
 import {
@@ -93,8 +94,10 @@ import {
 	type MutationSequenceAdmissionIssue,
 	mutationSequenceAdmissionIssue,
 } from "@/lib/doc/mutationSequenceAdmission";
-import { appliedBatch } from "@/lib/doc/mutations";
-import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
+import {
+	type PendingTargets,
+	TargetAdmission,
+} from "@/lib/doc/mutationTargetAdmission";
 import type {
 	Mutation,
 	MutationRefusal,
@@ -556,6 +559,45 @@ export function isAppScalarMutation(mutation: Mutation): boolean {
 	);
 }
 
+/** A workspace retains one admitted prefix. Extending it rechecks the
+ * complete batch's identity, sequence and live sets (including retirements),
+ * but only dispatches the new commands. Discard an unsuccessful extension. */
+export class PendingEdits {
+	private constructor(
+		private readonly mutations: AdmittedMutationBatch,
+		private readonly prefix: PendingTargets,
+	) {}
+
+	static restore(base: BlueprintDoc, mutations: AdmittedMutationBatch) {
+		const targets = new TargetAdmission(base, mutations);
+		const prefix =
+			mutations.length && targets.invalid() ? undefined : targets.pending();
+		if (!prefix) throw new Error("A saved step targets an unavailable item.");
+		return {
+			pending: new PendingEdits(mutations, prefix),
+			doc: prefix.reduction.close().doc,
+		};
+	}
+
+	prepare(addition: AdmittedMutationBatch) {
+		const mutations = concatAdmittedMutationBatches(this.mutations, addition);
+		const base = this.prefix.reduction.base;
+		let pending: PendingEdits | undefined;
+		const steps = prepareSteps(
+			base,
+			mutations,
+			new TargetAdmission(base, mutations, this.prefix),
+			(prefix) => {
+				pending = new PendingEdits(mutations, prefix);
+			},
+		);
+		for (;;) {
+			const step = steps.next();
+			if (step.done) return { prepared: step.value, pending };
+		}
+	}
+}
+
 /**
  * Apply one mutation batch once and retain every value the later verdict and
  * accepting writer need. An authoritative retry prepares again only after it
@@ -582,6 +624,19 @@ export function prepareMutationCandidate(
 export function* prepareMutationCandidateSteps(
 	prevDoc: BlueprintDoc,
 	mutations: AdmittedMutationBatch,
+): Generator<void, PreparedMutationCandidate, void> {
+	return yield* prepareSteps(
+		prevDoc,
+		mutations,
+		new TargetAdmission(prevDoc, mutations),
+	);
+}
+
+function* prepareSteps(
+	prevDoc: BlueprintDoc,
+	mutations: AdmittedMutationBatch,
+	targets: TargetAdmission,
+	save?: (prefix: PendingTargets) => void,
 ): Generator<void, PreparedMutationCandidate, void> {
 	/* Scalar field patches neither claim identities nor alter sequence
 	 * membership. Avoid materializing both whole-document admission indexes for
@@ -623,7 +678,7 @@ export function* prepareMutationCandidateSteps(
 		};
 	}
 	yield;
-	if (!appScalarsOnly && mutationTargetsInvalid(prevDoc, mutations)) {
+	if (!appScalarsOnly && targets.invalid()) {
 		return {
 			mutations,
 			nextDoc: prevDoc,
@@ -655,7 +710,16 @@ export function* prepareMutationCandidateSteps(
 	}
 	yield;
 
-	const { doc: nextDoc, results } = appliedBatch(prevDoc, mutations);
+	const prefix = save && targets.pending();
+	const applied = save ? prefix?.reduction.close() : targets.apply();
+	if (!applied)
+		return {
+			mutations,
+			nextDoc: prevDoc,
+			results: [],
+			targetAdmissionIssue: true,
+		};
+	const { doc: nextDoc, results } = applied;
 	const refusedAt = results.findIndex((result) => result !== undefined);
 	const refusal = results[refusedAt];
 	if (refusal !== undefined)
@@ -681,6 +745,7 @@ export function* prepareMutationCandidateSteps(
 			results: [],
 			sharedLookupIssue,
 		};
+	if (prefix) save?.(prefix);
 	return {
 		mutations,
 		nextDoc,
