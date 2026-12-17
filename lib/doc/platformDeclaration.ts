@@ -23,7 +23,6 @@
  * `declaredForContent`, which applies a `declared` plan and throws on any
  * other.
  */
-import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	PLATFORM_FEATURE_IDS,
@@ -36,6 +35,7 @@ import {
 	unavailablePlatform,
 	unavailableUses,
 } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 import {
 	DATETIME_SPLIT_REFUSAL_MESSAGES,
 	type DatetimeSplit,
@@ -174,7 +174,7 @@ export function declaredForContent(doc: BlueprintDoc): BlueprintDoc {
 	const plan = planContentDeclaration(doc);
 	if (plan.kind !== "declared") throw new PlatformDeclarationBlocked(plan);
 	if (plan.mutations.length === 0) return doc;
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		applyMutations(draft, plan.mutations);
 	});
 }
@@ -252,7 +252,7 @@ export function planDeclarationChoices(
 			? {
 					mutations: splitPlan.mutations,
 					splits: splitPlan.splits,
-					doc: produce(doc, (draft) => {
+					doc: settledEditOf(doc, (draft) => {
 						applyMutations(draft, splitPlan.mutations);
 					}),
 				}

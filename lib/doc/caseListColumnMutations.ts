@@ -5,7 +5,6 @@
  * writes that another surface already avoids.
  */
 
-import { produce } from "immer";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { wordingSourceUnit } from "@/lib/doc/localizationWorkspace";
 import { applyMutations } from "@/lib/doc/mutations";
@@ -27,6 +26,7 @@ import {
 	type TranslationUnitId,
 	translationSourceFingerprintsEqual,
 } from "@/lib/domain/localization";
+import { settledEditOf } from "@/lib/domain/settled";
 import { snapshotTranslationUnits } from "@/lib/domain/translationUnits";
 
 type ColumnContent = NonNullable<
@@ -350,7 +350,7 @@ export function mappingRowTranslationCarry(
 			Number(left.language !== sourceLanguage) -
 			Number(right.language !== sourceLanguage),
 	);
-	let projected = produce(doc, (draft) => {
+	let projected = settledEditOf(doc, (draft) => {
 		applyMutations(draft, [...before, ...columnMutations]);
 	});
 	const written = new Set(
@@ -390,7 +390,7 @@ export function mappingRowTranslationCarry(
 		};
 		after.push(write);
 		if (language === sourceLanguage)
-			projected = produce(projected, (draft) => {
+			projected = settledEditOf(projected, (draft) => {
 				applyMutations(draft, [write]);
 			});
 	}

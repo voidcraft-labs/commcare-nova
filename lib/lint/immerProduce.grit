@@ -1,0 +1,17 @@
+or {
+	JsShorthandNamedImportSpecifier(local_name=$name),
+	JsNamedImportSpecifier(name=$name)
+} as $specifier where {
+	$specifier <: within JsImportNamedClause(source=$source),
+	$source <: r"[\"']immer[\"']",
+	or {
+		and {
+			$name <: r"produce",
+			register_diagnostic(span=$specifier, message="This imports produce from immer. Immer types what a produce writes over a BlueprintDoc as a BlueprintDoc, but freezes it only where no other recipe is running: a produce called inside another recipe hands back an open document, and an open document is not one a derivation can remember answers for, which shows up as a slow edit on a large app far from this line. Import produce from lib/domain/produce.ts, which types that result as the BlueprintDocShape it may be, and edit a settled document into a settled one with settledEditOf (lib/domain/settled.ts).")
+		},
+		and {
+			$name <: r"produceWithPatches|createDraft|finishDraft",
+			register_diagnostic(span=$specifier, message="This imports one of Immer's other ways to produce a document. Each types what it writes over a BlueprintDoc as a BlueprintDoc, but Immer freezes it only where no other recipe is running: inside another recipe it hands back an open document, and an open document is not one a derivation can remember answers for, which shows up as a slow edit on a large app far from this line. Edit a settled document with settledEditOf (lib/domain/settled.ts), or with produce from lib/domain/produce.ts where the result is read as a BlueprintDocShape.")
+		}
+	}
+}

@@ -6,7 +6,6 @@
  * is memoized by the document object.
  */
 
-import { produce } from "immer";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type {
 	BlueprintDoc,
@@ -32,6 +31,7 @@ import {
 	workerModuleOrder,
 } from "@/lib/domain/moduleHierarchy";
 import { recordFromEntries } from "@/lib/domain/records";
+import { settledEditOf } from "@/lib/domain/settled";
 import {
 	circumstanceFinding,
 	type Finding,
@@ -1441,7 +1441,7 @@ export function* bindExpressionsSteps(
 					ctx.draft.userProperties = trial.userProperties;
 					ctx.draft.locationProperties = trial.locationProperties;
 				});
-				next = produce(provisionalDocument(ctx), (draft) => {
+				next = settledEditOf(provisionalDocument(ctx), (draft) => {
 					draft.caseTypes = catalog.caseTypes;
 				});
 			}

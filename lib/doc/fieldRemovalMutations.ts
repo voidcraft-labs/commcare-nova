@@ -9,8 +9,8 @@
 // creates that is left with nothing to save, and only then removes the
 // field, all in one batch.
 
-import { produce } from "immer";
 import { fieldCaseWriteViews, type Uuid } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 import { planFieldCaseWrite } from "./fieldCaseWriteMutations";
 import { descendantFieldUuids } from "./fieldWalk";
 import { applyMutations } from "./mutations";
@@ -40,7 +40,7 @@ export function planFieldRemoval(
 		const plan = planFieldCaseWrite(candidate, uuid, null);
 		if (!plan.ok) return { ok: false, message: plan.message };
 		mutations.push(...plan.mutations);
-		candidate = produce(candidate, (draft) => {
+		candidate = settledEditOf(candidate, (draft) => {
 			applyMutations(draft, plan.mutations);
 		});
 	}

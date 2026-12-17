@@ -6,7 +6,7 @@ import tablerCopy from "@iconify-icons/tabler/copy";
 import tablerPlus from "@iconify-icons/tabler/plus";
 import tablerRefresh from "@iconify-icons/tabler/refresh";
 import tablerTrash from "@iconify-icons/tabler/trash";
-import { produce, type WritableDraft } from "immer";
+import type { WritableDraft } from "immer";
 import {
 	type ComponentProps,
 	cloneElement,
@@ -87,6 +87,7 @@ import {
 	isAutomationMessageShadowedCaseProperty,
 	type Uuid,
 } from "@/lib/domain";
+import { produce } from "@/lib/domain/produce";
 import type { StoredLocation } from "@/lib/organization/types";
 import type { OrganizationView } from "@/lib/organization/useOrganization";
 import { useOrganization } from "@/lib/organization/useOrganization";

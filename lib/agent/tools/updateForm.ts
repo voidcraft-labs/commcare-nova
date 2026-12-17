@@ -1,5 +1,4 @@
 /** Patch form metadata and navigation through the shared canonical workspace. */
-import { produce } from "immer";
 import { z } from "zod";
 import {
 	formBehaviorTextChoices,
@@ -24,6 +23,7 @@ import { formLogicSchema, type ItextUnit } from "@/lib/domain/expression/types";
 import { formRootNameSchema } from "@/lib/domain/formAnswerRoot";
 import { behaviorTextSchema, formBehaviorRoles } from "@/lib/domain/forms";
 import { menuBadgeSchema } from "@/lib/domain/menuBadge";
+import { settledEditOf } from "@/lib/domain/settled";
 import { formNavigation } from "@/lib/preview/engine/navigationProjection";
 import { updateFormMutations } from "../blueprintHelpers";
 import type { ToolInvocationContext } from "../workspace/types";
@@ -222,9 +222,9 @@ function freeBehaviorText(
 ): ItextUnit | undefined {
 	if (doc.forms[formUuid] === undefined) return undefined;
 	// The app as `patch` leaves the form's other behaviors. Each value is
-	// copied in, because `produce` freezes what it is given and the patch
-	// goes on to the mutations.
-	const others = produce(doc, (draft) => {
+	// copied in, because `settledEditOf` freezes what it is given and the
+	// patch goes on to the mutations.
+	const others = settledEditOf(doc, (draft) => {
 		const form = draft.forms[formUuid];
 		for (const role of formBehaviorRoles) {
 			if (role === "automaticSubmissionText" || patch[role] === undefined)
@@ -242,7 +242,7 @@ function freeBehaviorText(
 	return ranked.find(
 		(option) =>
 			formBehaviorTextIssue(
-				produce(others, (draft) => {
+				settledEditOf(others, (draft) => {
 					draft.forms[formUuid].automaticSubmissionText = {
 						carrier: structuredClone(option.unit),
 					};

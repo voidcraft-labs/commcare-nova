@@ -105,7 +105,18 @@
 				"!**/lib/commcare/__tests__/expressionDocArbitrary.ts"
 			]
 		},
-		"./lib/lint/immerAutoFreeze.grit"
+		"./lib/lint/immerAutoFreeze.grit",
+		{
+			"path": "./lib/lint/immerProduce.grit",
+			"includes": [
+				"**",
+				"!**/lib/domain/produce.ts",
+				"!**/__tests__/**",
+				"!**/*.test.ts",
+				"!**/*.test.tsx",
+				"!**/e2e/**"
+			]
+		}
 	],
 	"overrides": [
 		{

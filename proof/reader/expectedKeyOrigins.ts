@@ -1,11 +1,11 @@
-import { produce } from "immer";
 import type { BlueprintDoc } from "@/lib/domain";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
+import { settledEditOf } from "@/lib/domain/settled";
 
 /** Reading the generated form learns the saved key namespace. Assert the
  * exact source namespace alongside the existing cases and slot comparison. */
 export function withPublishedKeyOrigins(doc: BlueprintDoc): BlueprintDoc {
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		for (const form of Object.values(draft.forms)) {
 			for (const operation of form.caseOperations ?? []) {
 				if (

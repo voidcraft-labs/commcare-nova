@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import type { AppTestScope } from "@/lib/db/appTests";
 import {
 	afterEmptySearchRegistrationFormOf,
@@ -16,6 +15,7 @@ import {
 import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
+import { settledEditOf } from "@/lib/domain/settled";
 import type { PreviewEntryChoice } from "@/lib/session/types";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import {
@@ -120,7 +120,7 @@ export async function recheckAppTestEntryChoice(
 		search && !search.formsReadSearch
 			? {
 					...context,
-					doc: produce(context.doc, (draft) => {
+					doc: settledEditOf(context.doc, (draft) => {
 						draft.modules[screen.moduleUuid] = {
 							...menu,
 							caseSearchConfig: { ...search, workflow: "listFirst" },

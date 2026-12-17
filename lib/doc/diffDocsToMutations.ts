@@ -4,6 +4,8 @@ import type {
 	FormEntryPoint,
 } from "@/lib/domain/entryPoints";
 import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
+import { produce } from "@/lib/domain/produce";
+import { settledEditOf } from "@/lib/domain/settled";
 import { snapshotTranslationUnits } from "@/lib/domain/translationUnits";
 import { wordingSourceUnit } from "./localizationWorkspace";
 /**
@@ -89,7 +91,6 @@ import { wordingSourceUnit } from "./localizationWorkspace";
  * individual mutation may make the reducer throw.
  */
 
-import { produce } from "immer";
 import { addModuleMutation } from "@/lib/doc/addModuleMutation";
 import { calculatedSortMutations } from "@/lib/doc/calculatedSortMutations";
 import {
@@ -361,7 +362,7 @@ function withRestoredSharedLookups(
 		});
 	}
 	if (restored.size === 0) return to;
-	return produce(to, (draft) => {
+	return settledEditOf(to, (draft) => {
 		for (const [uuid, form] of restored) draft.forms[uuid] = form;
 	});
 }
@@ -858,7 +859,7 @@ function* diffGranularSteps(
 			from: beforeLanguages.sourceLanguage,
 			to: target,
 		});
-		const rebased = produce(prev, (draft) => {
+		const rebased = settledEditOf(prev, (draft) => {
 			applyMutations(draft, prefix);
 		});
 		if (
@@ -1548,7 +1549,7 @@ function* diffGranularSteps(
 	const structuralReplay =
 		admittedStructural === undefined
 			? undefined
-			: produce(prev, (draft) => {
+			: settledEditOf(prev, (draft) => {
 					applyMutations(draft, admittedStructural);
 				});
 	const fromCatalog =
@@ -1577,10 +1578,10 @@ function* diffGranularSteps(
 			: structuralReplay !== undefined && catalogDelta.length === 0
 				? structuralReplay
 				: structuralReplay !== undefined && !holdsTranslation(prev)
-					? produce(structuralReplay, (draft) => {
+					? settledEditOf(structuralReplay, (draft) => {
 							applyMutations(draft, admitMutationBatch(catalogDelta));
 						})
-					: produce(prev, (draft) => {
+					: settledEditOf(prev, (draft) => {
 							applyMutations(draft, admitMutationBatch(structural));
 						});
 	yield;
@@ -1589,7 +1590,7 @@ function* diffGranularSteps(
 	const localizationBase =
 		residual.length === 0
 			? replayed
-			: produce(replayed, (draft) => {
+			: settledEditOf(replayed, (draft) => {
 					applyMutations(draft, admitMutationBatch(residual));
 				});
 	const localization = diffLocalization(localizationBase, next);
@@ -1787,10 +1788,10 @@ function diffLocalization(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 		}
 	}
 
-	working = produce(prev, (draft) => {
+	const languaged = settledEditOf(prev, (draft) => {
 		applyMutations(draft, out);
 	});
-	current = effectiveAppLocalization(working.localization);
+	current = effectiveAppLocalization(languaged.localization);
 	if (
 		!deepEqual(current.languageOrder, after.languageOrder) ||
 		current.sourceLanguage !== after.sourceLanguage ||
@@ -1802,7 +1803,7 @@ function diffLocalization(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 	}
 	// Original wording determines the fingerprint a target edit observes.
 	const source = after.sourceLanguage;
-	let original = working;
+	let original = languaged;
 	let changedSharedWording = false;
 	for (const code of [
 		source,
@@ -1824,7 +1825,7 @@ function diffLocalization(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 				if (code === source && changedSharedWording) {
 					// A search message may include a shared guard that an earlier
 					// edit in this batch has already changed.
-					original = produce(prev, (draft) => {
+					original = settledEditOf(prev, (draft) => {
 						applyMutations(draft, out);
 					});
 					changedSharedWording = false;

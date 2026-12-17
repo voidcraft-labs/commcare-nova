@@ -6,14 +6,15 @@
 // fails if the compiler ever accepts one. The lines after them are the doors,
 // which it must accept.
 
-import { type Draft, produce } from "immer";
+import type { Draft } from "immer";
 import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import type {
 	BlueprintDoc,
 	BlueprintDocShape,
 	PersistableDoc,
 } from "@/lib/domain/blueprint";
-import { settledCopyOf } from "@/lib/domain/settled";
+import { produce } from "@/lib/domain/produce";
+import { settledCopyOf, settledEditOf } from "@/lib/domain/settled";
 
 declare const doc: BlueprintDoc;
 declare const shape: BlueprintDocShape;
@@ -43,12 +44,18 @@ export function refused(): void {
 	wantsSettled(persisted);
 	// @ts-expect-error A shape is no settled document until it is settled.
 	wantsSettled(shape);
+	wantsSettled(
+		// @ts-expect-error A produce inside another recipe leaves what it writes open.
+		produce(doc, (next) => {
+			next.appName = "Renamed";
+		}),
+	);
 }
 
 export function accepted(): void {
 	wantsSettled(doc);
 	wantsSettled(
-		produce(doc, (next) => {
+		settledEditOf(doc, (next) => {
 			next.appName = "Renamed";
 		}),
 	);
@@ -63,6 +70,30 @@ export function accepted(): void {
 	// A settled document is a shape, and a persisted one.
 	wantsShape(doc);
 	wantsShape(draft);
+	// What a produce over a settled document writes is a shape, settled or not.
+	wantsShape(
+		produce(doc, (next) => {
+			next.appName = "Renamed";
+		}),
+	);
+	// Every other call of the local produce types as Immer types it.
+	wantsShape(
+		produce(
+			doc,
+			(next) => {
+				next.appName = "Renamed";
+			},
+			(patches, inverse) => void [patches, inverse],
+		),
+	);
+	const rename = produce((next: Draft<BlueprintDocShape>) => {
+		next.appName = "Renamed";
+	});
+	wantsShape(rename(shape));
+	const counted: { readonly count: number } = produce({ count: 1 }, (next) => {
+		next.count += 1;
+	});
+	void counted;
 	const persistedFromSettled: PersistableDoc = doc;
 	void persistedFromSettled;
 }

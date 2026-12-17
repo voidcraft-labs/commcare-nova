@@ -85,7 +85,7 @@ the form, and an app whose forms together pass a reading's total never reaches t
 
 Every recognition is a proposal the production emitter prints back. A reader stage proposes the
 Nova content it believes a piece of the source is, builds the candidate document
-(`candidate.ts::withCandidate`, Immer's `produce` over the settled document it proposes against:
+(`candidate.ts::withCandidate`, `settled.ts::settledEditOf` over the settled document it proposes against:
 a settled document of its own, sharing every part the proposal leaves alone, or that document
 itself when the proposal changes nothing, so the answers the emitter reads
 (`lib/domain/answers.ts`, kept per settled document) never see a half-built draft and answer an

@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { mutationIdentityAdmissionIssue } from "@/lib/doc/mutationIdentityAdmission";
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
@@ -29,6 +28,8 @@ import {
 	translationSourceFingerprintsEqual,
 } from "@/lib/domain/localization";
 import { projectSearchOf } from "@/lib/domain/modules";
+import { produce } from "@/lib/domain/produce";
+import { settledEditOf } from "@/lib/domain/settled";
 import { hasGeneratedWording } from "@/lib/domain/translationUnits";
 import { assertNever } from "@/lib/utils/assertNever";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
@@ -184,7 +185,7 @@ export function mutationTargetsInvalid(
 				)
 					return true;
 			} else if (mutationTargetsInvalid(current, [mutation])) return true;
-			current = produce(current, (draft) => {
+			current = settledEditOf(current, (draft) => {
 				applyMutations(draft, [mutation]);
 			});
 		}
@@ -564,7 +565,7 @@ export function mutationTargetsInvalid(
 				translationUnitsDirty = true;
 		}
 		if (translationUnitsDirty) {
-			const projected = produce(doc, (draft) => {
+			const projected = settledEditOf(doc, (draft) => {
 				applyMutations(draft, admittedPrefix);
 			});
 			translationDoc = projected;
@@ -1618,7 +1619,7 @@ export function mutationTargetsInvalid(
 					(projected ??=
 						admittedPrefix.length === 0
 							? doc
-							: produce(doc, (draft) => {
+							: settledEditOf(doc, (draft) => {
 									applyMutations(draft, admittedPrefix);
 								}));
 				const heldTargets = new Set<string>();

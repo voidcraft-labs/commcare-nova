@@ -21,7 +21,6 @@
  * answer.
  */
 
-import { produce } from "immer";
 import {
 	type InexpressibleHold,
 	type PlacementSubject,
@@ -41,6 +40,7 @@ import {
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
 import { placementLabel } from "@/lib/domain/placementCopy";
+import { settledEditOf } from "@/lib/domain/settled";
 
 type OperationHoldEntry = Extract<
 	PlacementHoldEntry,
@@ -72,7 +72,7 @@ function withoutHolds(
 	formUuid: Uuid,
 	inexpressible: readonly InexpressibleHold[],
 ): BlueprintDoc {
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		const form = ownRecordValue(draft.forms, formUuid);
 		if (form === undefined) return;
 		for (const { subject } of inexpressible) {

@@ -28,7 +28,6 @@
  */
 
 import * as fc from "fast-check";
-import { produce } from "immer";
 import { advancedDocArbitrary } from "@/lib/commcare/__tests__/advancedDocArbitrary";
 import { expressionDocArbitrary } from "@/lib/commcare/__tests__/expressionDocArbitrary";
 import { suiteDocArbitrary } from "@/lib/commcare/__tests__/suiteDocArbitrary";
@@ -41,6 +40,7 @@ import {
 } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, blueprintDocSchema } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 import {
 	type CorpusDocument,
 	FUZZ_GENERATORS,
@@ -67,7 +67,7 @@ function afterDraw(generator: FuzzGenerator, doc: BlueprintDoc): BlueprintDoc {
 	const [root, child] = doc.moduleOrder;
 	if (root === undefined || child === undefined || !doc.modules[child])
 		return doc;
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		draft.modules[child].parentModuleUuid = root;
 	});
 }

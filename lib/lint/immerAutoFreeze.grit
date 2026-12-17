@@ -8,7 +8,7 @@ or {
 			$member <: r"autoFreeze"
 		}
 	} as $option where {
-		register_diagnostic(span=$option, message="This gives Immer an autoFreeze option other than true. A document such an Immer writes stays open, and an open document is not one a derivation can remember answers for: each whole-app question of it is answered again by copying or scanning, which shows up as a slow edit on a large app far from this line. Use immer's default produce, which freezes what it writes, and settle a document assembled by hand with settledCopyOf (lib/domain/settled.ts).")
+		register_diagnostic(span=$option, message="This gives Immer an autoFreeze option other than true. A document such an Immer writes stays open, and an open document is not one a derivation can remember answers for: each whole-app question of it is answered again by copying or scanning, which shows up as a slow edit on a large app far from this line. Use Immer with its default freezing, edit a settled document with settledEditOf, and settle a document assembled by hand with settledCopyOf (lib/domain/settled.ts).")
 	},
 	or {
 		`setAutoFreeze($_)`,

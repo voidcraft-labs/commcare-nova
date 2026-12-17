@@ -4,6 +4,8 @@ import {
 	CASE_SELECTION_MAXIMUM,
 	STANDARD_CASE_SELECTION_MAXIMUM,
 } from "@/lib/domain/caseSelectionLimits";
+import { produce } from "@/lib/domain/produce";
+import { settledEditOf } from "@/lib/domain/settled";
 import { columnFieldWordOf, hqColumnFieldText } from "../../suite/wire";
 import { bindCalculationText } from "./calculationText";
 import { mappingIdentityAt } from "./mappingIdentity";
@@ -16,7 +18,7 @@ import { mappingIdentityAt } from "./mappingIdentity";
  * pass compares is kept in the reading (`caseListReading`).
  */
 
-import { type Draft, produce } from "immer";
+import type { Draft } from "immer";
 import {
 	type BlueprintDoc,
 	type BlueprintDocShape,
@@ -2259,7 +2261,7 @@ export function settleLargeSelectionLimits(
 	// The document as it runs on Web Apps only, which a reading that holds it
 	// so asks the bounded selection of.
 	const onWebApps = webAppsOnly
-		? produce(doc, (draft) => {
+		? settledEditOf(doc, (draft) => {
 				draft.appSettings.runsOnlyOn = "web-apps";
 			})
 		: undefined;

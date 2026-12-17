@@ -17,7 +17,6 @@
 // advanced kind is `lib/domain/advancedModule.ts`'s. This is one of
 // the allowlisted `lib/doc` consumers of `lib/commcare` in `biome.json`.
 
-import { produce } from "immer";
 import { placementExpresses } from "@/lib/commcare/placement";
 import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
 import { deepEqual } from "@/lib/doc/deepEqual";
@@ -40,6 +39,7 @@ import { retainedExternalIdDayRead } from "@/lib/domain/basicCaseSlots";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { formOfField } from "@/lib/domain/fieldForm";
 import { queryRepeatPlacementExpresses } from "@/lib/domain/queryRepeatPlacement";
+import { settledEditOf } from "@/lib/domain/settled";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 
 export type { PlacementHoldEntry };
@@ -436,7 +436,7 @@ export function withHeldPlacement(
 	doc: BlueprintDoc,
 	entry: PlacementHoldEntry,
 ): BlueprintDoc {
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		applyHoldPlacements(draft, { kind: "holdPlacements", holds: [entry] });
 	});
 }

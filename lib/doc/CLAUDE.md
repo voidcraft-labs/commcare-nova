@@ -146,7 +146,10 @@ reducer and every helper it hands its draft to are typed over
 and read structure beside what they write. Where one needs a whole-app answer
 it asks it of a `BlueprintDoc`: the batch's settled copy, or
 `settledCopyOf(draft)` for the state the draft is in, never `current(draft)`
-and never a cast. A planner's what-if document is `produce(doc, ...)`. The store's empty
+and never a cast. A planner's what-if document is `settledEditOf(doc, ...)`
+(`lib/domain/settled.ts`), settled whether or not another recipe is running;
+`produce` from `lib/domain/produce.ts` types its result over a document as a
+`BlueprintDocShape`, for a caller that reads structure only. The store's empty
 document, `scaffolds.ts::emptyBlueprintDoc` and `fieldParent.ts::hydratePersistedBlueprint`
 return settled documents; `hydrateWritableBlueprint` returns a shape its
 caller settles before deriving from it.

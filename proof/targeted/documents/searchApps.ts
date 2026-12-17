@@ -65,7 +65,6 @@
  * enters (`./echo.ts`).
  */
 
-import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
@@ -85,6 +84,7 @@ import {
 	relationStep,
 	term,
 } from "@/lib/domain/expression";
+import { settledEditOf } from "@/lib/domain/settled";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
 import { answerHeld } from "./echo";
 
@@ -249,7 +249,7 @@ export function searchWithFormsAbove() {
 	return targetedDocument({
 		id,
 		rows: ["ordinary search where the menu shows its forms above"],
-		doc: produce(doc, (draft) => {
+		doc: settledEditOf(doc, (draft) => {
 			draft.modules[moduleId].formsInMenuAbove = true;
 		}),
 		expected: noteHeld(form),
@@ -265,7 +265,7 @@ export function syncOnFormEntryWebApps() {
 			"21",
 			"20, sync on form entry (an app for Web Apps only, where Nova asks nothing)",
 		],
-		doc: produce(doc, (draft) => {
+		doc: settledEditOf(doc, (draft) => {
 			draft.appSettings.runsOnlyOn = "web-apps";
 		}),
 		expected: {

@@ -1,6 +1,5 @@
 import "server-only";
 
-import { produce } from "immer";
 import { sql, type Transaction } from "kysely";
 import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
@@ -32,6 +31,7 @@ import {
 } from "@/lib/domain/lookupIds";
 import { type LookupRead, lookupReadSchema } from "@/lib/domain/lookupRead";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
+import { settledEditOf } from "@/lib/domain/settled";
 import { translationUnitsById } from "@/lib/domain/translationUnits";
 import {
 	applyLookupAuthoringBatchInTransaction,
@@ -597,7 +597,7 @@ function reboundLookupReferences(
 	};
 	const translations = Object.values(doc.localization?.translations ?? {});
 	const before = translations.length ? translationUnitsById(doc) : undefined;
-	const rebound = produce(doc, (draft) => {
+	const rebound = settledEditOf(doc, (draft) => {
 		for (const field of Object.values(draft.fields)) {
 			if (
 				(field.kind === "single_select" || field.kind === "multi_select") &&
@@ -646,7 +646,7 @@ function reboundLookupReferences(
 	// saved shared expressions and fallbacks too, so a later review cannot
 	// bring the original table back. Refresh only current source stamps.
 	const after = translationUnitsById(rebound);
-	return produce(rebound, (draft) => {
+	return settledEditOf(rebound, (draft) => {
 		for (const language of Object.values(
 			draft.localization?.translations ?? {},
 		)) {

@@ -73,7 +73,7 @@
  * tests exercise against a real store instance.
  */
 
-import { type Draft, produce } from "immer";
+import type { Draft } from "immer";
 import { v4 as uuidv4 } from "uuid";
 import { CasePropertyRenamePlanError } from "@/lib/doc/casePropertyRenames";
 import { deepEqual } from "@/lib/doc/deepEqual";
@@ -101,6 +101,7 @@ import type {
 } from "@/lib/doc/types";
 import type { PersistableDoc, Uuid } from "@/lib/domain";
 import { documentKeys } from "@/lib/domain/documentKeys";
+import { settledEditOf } from "@/lib/domain/settled";
 import type { MutationFrame } from "./mutationFrame";
 
 export type { MutationFrame } from "./mutationFrame";
@@ -539,7 +540,7 @@ function foldBatches(
 	let acc = doc;
 	for (const batch of batches) {
 		if (batch.length === 0) continue;
-		acc = produce(acc, (draft) => {
+		acc = settledEditOf(acc, (draft) => {
 			applyBatch(draft, batch);
 		});
 	}
@@ -561,7 +562,7 @@ function hydrateConfirmed(persisted: PersistableDoc): BlueprintDoc {
  *  is already hydrated). */
 function normalizeConfirmed(doc: BlueprintDoc): BlueprintDoc {
 	const keys = new Set<string>(documentKeys);
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		for (const key of Object.keys(draft))
 			if (!keys.has(key) || Reflect.get(draft, key) === undefined)
 				Reflect.deleteProperty(draft, key);
@@ -608,7 +609,7 @@ export function createReconciler(
 	}
 	let confirmedDoc = normalizeConfirmed(init.baseDoc);
 	const setPublishedQuestions = (questions: readonly Uuid[] = []) => {
-		confirmedDoc = produce(confirmedDoc, (draft) => {
+		confirmedDoc = settledEditOf(confirmedDoc, (draft) => {
 			draft.publishedQuestions = [...questions];
 		});
 		docStore.getState().setPublishedQuestions(questions);
@@ -1403,7 +1404,7 @@ export function createReconciler(
 	 *  refold keeps the invariant airtight if the human edited since the PUT. */
 	function applyEcho(frame: MutationFrame): void {
 		const humanBatches = humanUncommitted();
-		confirmedDoc = produce(confirmedDoc, (draft) => {
+		confirmedDoc = settledEditOf(confirmedDoc, (draft) => {
 			applyBatch(draft, frame.mutations);
 		});
 		setCanonicalRevision(frame.seq);
@@ -1419,7 +1420,7 @@ export function createReconciler(
 	 *  where it lands, and undoing reaches only what this author did. */
 	function applyRemote(frame: MutationFrame): void {
 		const humanBatches = humanUncommitted();
-		confirmedDoc = produce(confirmedDoc, (draft) => {
+		confirmedDoc = settledEditOf(confirmedDoc, (draft) => {
 			applyBatch(draft, frame.mutations);
 		});
 		setCanonicalRevision(frame.seq);

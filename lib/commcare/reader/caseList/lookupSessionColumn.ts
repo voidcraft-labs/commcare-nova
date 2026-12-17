@@ -11,7 +11,6 @@
  * there stays a column of the list, as it read before. A dropped column
  * prints back byte for byte, so the publish changes nothing in HQ.
  */
-import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	columnOnList,
@@ -19,6 +18,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 // Loads the expander, which provides the build the column is decided by.
+import { settledEditOf } from "@/lib/domain/settled";
 import "../../lookupSessionBuild";
 import {
 	isLookupSessionColumnShape,
@@ -51,7 +51,7 @@ function withoutColumns(
 	const dropped = [...columns.values()];
 	const ofDropped = (unit: string) =>
 		dropped.some((uuid) => unit.includes(uuid));
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		for (const [moduleUuid, columnUuid] of columns) {
 			const config = draft.modules[moduleUuid]?.caseListConfig;
 			if (config === undefined) continue;

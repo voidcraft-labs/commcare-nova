@@ -14,7 +14,6 @@
  * authorities.
  */
 
-import { produce } from "immer";
 import type { Kysely, Transaction } from "kysely";
 import { parsePersistedMutationBatchText } from "@/lib/db/persistedJson";
 import { type AppDatabase, getAppDb } from "@/lib/db/pg";
@@ -23,6 +22,7 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { encodeAdmittedMutationEnvelope } from "@/lib/doc/mutationAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
 import type { BlueprintDoc, PersistableDoc } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 import { emptyGenesisBase, loadPrivateEditBase } from "./baseLoader";
 import { canonicalJsonDigest } from "./digest";
 import { ChangeSetIntegrityError } from "./errors";
@@ -50,7 +50,7 @@ export function replayStepsOverBase(
 	);
 	let doc: BlueprintDoc;
 	try {
-		doc = produce(base, (draft) => {
+		doc = settledEditOf(base, (draft) => {
 			applyMutations(draft, batch);
 		});
 	} catch (error) {
@@ -110,7 +110,7 @@ export async function rehydrateChangeSet(
 			changeSet.baseSeq,
 			base.snapshot,
 		);
-		baseDoc = produce(base.doc, (draft) => {
+		baseDoc = settledEditOf(base.doc, (draft) => {
 			draft.publishedQuestions = published;
 		});
 	} else {

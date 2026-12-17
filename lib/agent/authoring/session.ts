@@ -1,7 +1,6 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { produce } from "immer";
 import { sql } from "kysely";
 import { z } from "zod";
 import { appOverview } from "@/lib/agent/appOverview";
@@ -57,6 +56,7 @@ import { getAppDb, withAppTx } from "@/lib/db/pg";
 import { projectRoleFor } from "@/lib/db/projectMembership";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import { settledEditOf } from "@/lib/domain/settled";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import { AuthoringInputError } from "./errors";
 import { authoringExecutionPolicy } from "./executionPolicy";
@@ -348,9 +348,12 @@ export async function getWorkSnapshot(
 	const app = session.appId ? await loadApp(session.appId) : null;
 	const doc = app
 		? hydratePersistedBlueprint(app.blueprint)
-		: produce(emptyGenesisBase(session.proposedAppId ?? "").doc, (draft) => {
-				draft.appName = session.appName;
-			});
+		: settledEditOf(
+				emptyGenesisBase(session.proposedAppId ?? "").doc,
+				(draft) => {
+					draft.appName = session.appName;
+				},
+			);
 	return {
 		mode: "canonical",
 		doc,

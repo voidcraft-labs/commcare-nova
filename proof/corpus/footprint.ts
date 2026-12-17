@@ -106,7 +106,6 @@
  */
 
 import { isDeepStrictEqual } from "node:util";
-import { produce } from "immer";
 import { addOnsNeededBy } from "@/lib/commcare/addOns";
 import { derivedProfileProperties } from "@/lib/commcare/derivedProfile";
 import { emissionPlan } from "@/lib/commcare/emissionPlan";
@@ -185,6 +184,7 @@ import {
 	substituteUnansweredSearchInputs,
 } from "@/lib/domain/expression";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
+import { settledEditOf } from "@/lib/domain/settled";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
 import { changedCarriers } from "./changedCarriers";
 
@@ -1342,7 +1342,7 @@ export function batchFootprint(
 			app = true;
 		}
 		if (APP_LEVEL_KINDS.has(mutation.kind)) app = true;
-		const next = produce(state, (draft) => {
+		const next = settledEditOf(state, (draft) => {
 			applyMutations(draft, [mutation]);
 		});
 		for (const carrier of changedCarriers(state, next)) touched.add(carrier);

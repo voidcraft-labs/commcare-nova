@@ -39,7 +39,6 @@
  */
 
 import { isDeepStrictEqual } from "node:util";
-import { produce } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { placementChangeRefusal } from "@/lib/db/placementAuthority";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -59,6 +58,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import type { QueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
+import { settledEditOf } from "@/lib/domain/settled";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
 import {
 	type CorpusDocument,
@@ -191,7 +191,7 @@ function holdsAnything(holds: Holds): boolean {
  * placement `holds` names, and the others holding none. */
 function withPlacements(doc: BlueprintDoc, holds: Holds): BlueprintDoc {
 	if (!holdsAnything(holds) && !holdsAnything(heldPlacements(doc))) return doc;
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		for (const [uuid, field] of Object.entries(draft.fields)) {
 			if (field.kind !== "repeat" || field.repeat_mode !== "query_bound")
 				continue;

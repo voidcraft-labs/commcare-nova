@@ -1,6 +1,5 @@
 "use client";
 
-import { produce } from "immer";
 import { useCallback, useMemo } from "react";
 import type {
 	BlueprintDoc,
@@ -16,6 +15,7 @@ import type {
 	ExpressionSlotRef,
 	SlotContextRef,
 } from "@/lib/domain/expression/types";
+import { settledEditOf } from "@/lib/domain/settled";
 import { lookupTypeIndex } from "../commitVerdicts";
 import { useLookupCommitState } from "../lookupCommitContext";
 import { useBlueprintDoc, useBlueprintDocApi } from "./useBlueprintDoc";
@@ -55,7 +55,7 @@ export function expressionCandidateDoc(
 		const list = doc.modules[slot.uuid]?.caseListConfig;
 		if (!list) return undefined;
 		const tab = structuredClone(candidate.value);
-		return produce(doc, (draft) => {
+		return settledEditOf(doc, (draft) => {
 			const config = draft.modules[slot.uuid].caseListConfig;
 			if (config === undefined) return;
 			config.detailTabs = [
@@ -72,7 +72,7 @@ export function expressionCandidateDoc(
 		)
 			return undefined;
 		const field = structuredClone(candidate.value);
-		return produce(doc, (draft) => {
+		return settledEditOf(doc, (draft) => {
 			draft.fields[slot.uuid] = field;
 		});
 	}
@@ -88,7 +88,7 @@ export function expressionCandidateDoc(
 		const rule = structuredClone(candidate.value);
 		const other =
 			config.calculatedSorts?.filter((held) => held.uuid !== rule.uuid) ?? [];
-		return produce(doc, (draft) => {
+		return settledEditOf(doc, (draft) => {
 			const held = draft.modules[slot.uuid].caseListConfig;
 			if (held !== undefined) held.calculatedSorts = [...other, rule];
 		});
@@ -105,7 +105,7 @@ export function expressionCandidateDoc(
 			)
 				return undefined;
 			const column = structuredClone(candidate.value);
-			return produce(doc, (draft) => {
+			return settledEditOf(doc, (draft) => {
 				const held = draft.modules[slot.uuid].caseListConfig;
 				if (held === undefined) return;
 				held.columns = config.columns.map((item) =>
@@ -121,7 +121,7 @@ export function expressionCandidateDoc(
 			return undefined;
 		const input = structuredClone(candidate.value);
 		const inputs = config.searchInputs;
-		return produce(doc, (draft) => {
+		return settledEditOf(doc, (draft) => {
 			const held = draft.modules[slot.uuid].caseListConfig;
 			if (held === undefined) return;
 			held.searchInputs = inputs.map((item) =>
@@ -141,7 +141,7 @@ export function expressionCandidateDoc(
 			return undefined;
 		const operation = structuredClone(candidate.value);
 		const operations = form.caseOperations;
-		return produce(doc, (draft) => {
+		return settledEditOf(doc, (draft) => {
 			draft.forms[slot.uuid].caseOperations = operations.map((item) =>
 				item.uuid === operation.uuid ? operation : item,
 			);
@@ -155,7 +155,7 @@ export function expressionCandidateDoc(
 		return undefined;
 	const link = structuredClone(candidate.value);
 	const links = form.formLinks;
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		draft.forms[slot.uuid].formLinks = links.map((item) =>
 			item.uuid === link.uuid ? link : item,
 		);

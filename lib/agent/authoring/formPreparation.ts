@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { z } from "zod";
 import { formLinkProjectionContext } from "@/lib/commcare/formLinkProjection";
 import type { FormParseScope } from "@/lib/commcare/xpath/formParseScope";
@@ -53,6 +52,7 @@ import {
 	FIELD_REFERENCE_SLOTS,
 	FORM_REFERENCE_SLOTS,
 } from "@/lib/domain/referenceSlots";
+import { settledEditOf } from "@/lib/domain/settled";
 import { catalogFieldDefaults } from "../contentProcessing";
 import type { ToolInvocationContext } from "../workspace/types";
 import { AuthoringInputError } from "./errors";
@@ -291,12 +291,12 @@ function withPendingCaseListRegistration(
 	if (input.case_list_registration === null)
 		return current?.kind === "after-empty-search" &&
 			current.formUuid === formUuid
-			? produce(doc, (draft) => {
+			? settledEditOf(doc, (draft) => {
 					delete draft.modules[moduleUuid].caseListRegistrationForm;
 				})
 			: doc;
 	const label = object.parse(input.case_list_registration).label;
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		draft.modules[moduleUuid].caseListRegistrationForm = {
 			kind: "after-empty-search",
 			formUuid,
@@ -399,7 +399,7 @@ function pendingSearchChoiceSlots(
 	});
 	const edited = new Set(declarations.map(({ uuid }) => uuid));
 	return {
-		doc: produce(doc, (draft) => {
+		doc: settledEditOf(doc, (draft) => {
 			const target = draft.modules[moduleUuid];
 			target.caseListConfig ??= emptyCaseListConfig();
 			target.caseListConfig.searchInputs = [
@@ -470,7 +470,7 @@ export function prepareFormAuthoring(args: {
 			if (!choice && row.value !== undefined) row.value = term(literal(""));
 			edit[field] = row;
 			const change = formEntryChangeSchema.parse(edit);
-			doc = produce(doc, (draft) =>
+			doc = settledEditOf(doc, (draft) =>
 				applyFormEntryChange(draft, formUuid, change),
 			);
 			const supplyUuid = uuidSchema.parse(adding ? row.uuid : edit.uuid);
@@ -570,7 +570,7 @@ export function prepareFormAuthoring(args: {
 				slot.slot === "search_choice_rows" &&
 				value !== undefined
 			) {
-				doc = produce(doc, (draft) => {
+				doc = settledEditOf(doc, (draft) => {
 					const input = draft.modules[
 						slot.uuid
 					]?.caseListConfig?.searchInputs.find(

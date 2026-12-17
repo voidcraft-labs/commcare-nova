@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { z } from "zod";
 import { automationMatchProjection } from "@/lib/automations/matching";
 import { buildAutomationSetupGuide } from "@/lib/automations/setupGuidance";
@@ -15,6 +14,7 @@ import {
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 import {
 	readOrganization,
 	readOrganizationAuthoringSnapshot,
@@ -296,7 +296,7 @@ export const updateAutomationTool = {
 			if (before.kind !== input.automation.kind) {
 				return mutationError("An automation's kind cannot be changed.");
 			}
-			const next = produce(doc, (draft) => {
+			const next = settledEditOf(doc, (draft) => {
 				if (draft.automations !== undefined) {
 					draft.automations[input.automation.uuid] = structuredClone(
 						input.automation,

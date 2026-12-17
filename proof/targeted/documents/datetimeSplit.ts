@@ -26,13 +26,13 @@
  * clears that declaration once no question holds it.
  */
 
-import { produce } from "immer";
 import {
 	datetimeSplitNames,
 	datetimeSplitOriginal,
 } from "@/lib/doc/__tests__/datetimeSplitFixture";
 import { planDatetimeSplits } from "@/lib/doc/datetimeSplit";
 import { applyMutations } from "@/lib/doc/mutations";
+import { settledEditOf } from "@/lib/domain/settled";
 import { targetedDocument, targetedUuid } from "../build";
 import type { Expectation } from "../expected";
 import { restoreXml } from "../restore";
@@ -47,7 +47,7 @@ export function datetimeSplit() {
 		throw new Error(
 			`Nova's planner refused to split ${ID}'s questions: ${plan.message}`,
 		);
-	const doc = produce(original, (draft) => {
+	const doc = settledEditOf(original, (draft) => {
 		applyMutations(draft, [
 			...plan.mutations,
 			{ kind: "setAppSettings", settings: { runsOnlyOn: null } },

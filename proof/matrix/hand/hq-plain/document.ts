@@ -54,7 +54,6 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { WireIdentityOverride } from "@/lib/commcare/wireIdentity";
 import {
@@ -67,6 +66,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
+import { settledEditOf } from "@/lib/domain/settled";
 import { WORKTREE } from "@/proof/corpus/emissionProcess";
 import { caseListOf } from "@/proof/targeted/build";
 
@@ -342,7 +342,7 @@ function heldOwnChanges(doc: BlueprintDoc): BlueprintDoc {
 			{ property: "remark", value: answerOf("followUpRemark") },
 		],
 	};
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		for (const [formUuid, form] of Object.entries(draft.forms)) {
 			form.caseOperations ??= [];
 			for (const operation of form.caseOperations) {

@@ -7,7 +7,6 @@
  * after the inert claims and the same-state rows.
  */
 
-import { produce } from "immer";
 import type {
 	BlueprintDoc,
 	CasePropertyDataType,
@@ -33,6 +32,7 @@ import {
 	defaultSortBlanks,
 	searchInputRequestKey,
 } from "@/lib/domain/modules";
+import { produce } from "@/lib/domain/produce";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import {
 	canonicalSearchAnswerColumn,

@@ -28,7 +28,6 @@
  */
 import "server-only";
 
-import { produce } from "immer";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { publishedCaseBlocks } from "@/lib/commcare/hq/publishedCaseBlocks";
@@ -72,6 +71,7 @@ import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { Platform } from "@/lib/domain/platforms";
+import { settledEditOf } from "@/lib/domain/settled";
 import { exportCarrierFindings } from "@/lib/export/boundaryFindings";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
 import type { FirstPublishView } from "@/lib/publish/firstPublishChangeIds";
@@ -803,7 +803,7 @@ function underDeclaration(
 	doc: BlueprintDoc,
 	runsOnlyOn: Platform | undefined,
 ): BlueprintDoc {
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		if (runsOnlyOn === undefined) delete draft.appSettings.runsOnlyOn;
 		else draft.appSettings.runsOnlyOn = runsOnlyOn;
 	});
@@ -930,7 +930,7 @@ function* fixedPointCheck(
 			// The choice's mutations apply to a new document; the reading's
 			// document stays as it came.
 			const under = calling("applyMutations", () =>
-				produce(draft.doc, (working) => {
+				settledEditOf(draft.doc, (working) => {
 					applyMutations(working, split.choice.mutations);
 				}),
 			);

@@ -87,7 +87,6 @@
  * hold the rows their counts and queries give.
  */
 
-import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { planExplicitPreloads } from "@/lib/doc/explicitPreloads";
 import {
@@ -109,6 +108,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { eq, formField, literal, prop, term } from "@/lib/domain/expression";
+import { settledEditOf } from "@/lib/domain/settled";
 import { caseListOf, targetedDocument, targetedUuid } from "../build";
 import type { Expectation } from "../expected";
 import { answerHeld } from "./echo";
@@ -162,7 +162,7 @@ function migrateFieldWrites(
 	writes: ReadonlyMap<Uuid, readonly FieldWriteFact[]>,
 	preloaded: ReadonlyMap<Uuid, readonly Uuid[]>,
 ): BlueprintDoc {
-	let migrated = produce(doc, (draft) => {
+	let migrated = settledEditOf(doc, (draft) => {
 		for (const form of Object.values(draft.forms)) {
 			const operations = (form.caseOperations ?? []).filter(
 				(operation) => operation.action !== "own",
@@ -178,7 +178,7 @@ function migrateFieldWrites(
 				formUuid,
 				writes.get(formUuid) ?? [],
 			);
-			migrated = produce(migrated, (draft) => {
+			migrated = settledEditOf(migrated, (draft) => {
 				applyMutations(draft, planned);
 			});
 			const preloads = planExplicitPreloads(
@@ -186,7 +186,7 @@ function migrateFieldWrites(
 				formUuid,
 				preloaded.get(formUuid) ?? [],
 			);
-			migrated = produce(migrated, (draft) => {
+			migrated = settledEditOf(migrated, (draft) => {
 				applyMutations(draft, preloads);
 			});
 		}
@@ -212,7 +212,7 @@ function heldAt(
 		CasePlacement,
 	])[],
 ): BlueprintDoc {
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		for (const [formUuid, pick, placement] of holds) {
 			const picked = (draft.forms[formUuid]?.caseOperations ?? []).filter(
 				(operation) => pick(operation),
@@ -691,7 +691,7 @@ export function migrationCaseWrites() {
 	]);
 	// The own close each keeps in a Save to Case block of its own: Discharge's
 	// at the path its removed close operation had.
-	const doc = produce(held, (draft) => {
+	const doc = settledEditOf(held, (draft) => {
 		draft.forms[discharge].ownClosePlacement = saveToCase([
 			"nova_operations",
 			"nova_condition_discharge_household",

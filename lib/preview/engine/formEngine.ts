@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { PREVIEW_CAPTURE_NAME_ATTRIBUTE } from "@/lib/commcare/xform/captureUrlNode";
 import { moduleUuidOfForm } from "@/lib/domain";
 import {
@@ -11,6 +10,7 @@ import {
 	capturesDeviceLocation,
 	type DeviceLocation,
 } from "@/lib/domain/locationCapture";
+import { settledEditOf } from "@/lib/domain/settled";
 import { usesWebCaseChoices } from "../choiceWidgetAnswer";
 import { workerChoiceProse, workerFieldProseSlot } from "../workerProse";
 import { type ChoiceProjection, projectChoices } from "../xpath/choiceRows";
@@ -765,13 +765,15 @@ const printableDocs = new WeakMap<FormEngineInput, BlueprintDoc>();
  *  form and fields it is the document itself.
  *
  *  The input's `form`, `fields` and `fieldOrder` become parts of a settled
- *  document here, so the produce freezes them in place, all the way down:
- *  from the first print they are frozen on the input too. An engine input is
- *  never written after it is handed over. */
+ *  document here (`settledEditOf`). Printed at the outermost level, Immer
+ *  freezes them in place, all the way down, so from the first print they are
+ *  frozen on the input too; printed while another recipe runs, they are
+ *  copied and the copy frozen. An engine input is never written after it is
+ *  handed over. */
 function printableDocOf(input: FormEngineInput): BlueprintDoc {
 	let printable = printableDocs.get(input);
 	if (printable === undefined) {
-		printable = produce(input.doc, (draft) => {
+		printable = settledEditOf(input.doc, (draft) => {
 			draft.forms[input.formUuid] = input.form;
 			draft.fields = input.fields;
 			draft.fieldOrder = input.fieldOrder;

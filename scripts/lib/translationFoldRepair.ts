@@ -16,7 +16,6 @@
  * output and gives the base back CommCare HQ's text, so the next publish changes nothing there.
  */
 
-import { produce } from "immer";
 import { type Kysely, sql, type Transaction } from "kysely";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { heldAppOf, readHqApp } from "@/lib/commcare/reader";
@@ -58,6 +57,7 @@ import {
 	effectiveAppLocalization,
 	languageEntries,
 } from "@/lib/domain/localization";
+import { settledEditOf } from "@/lib/domain/settled";
 import {
 	defaultWording,
 	snapshotTranslationUnits,
@@ -229,7 +229,7 @@ export function unfolded(
 ): BlueprintDoc {
 	const units = snapshotTranslationUnits(head);
 	const source = effectiveAppLocalization(head.localization).sourceLanguage;
-	return produce(head, (draft) => {
+	return settledEditOf(head, (draft) => {
 		// An app of one language holds no stored root until it holds a wording.
 		if (folds.length > 0 && draft.localization === undefined)
 			draft.localization = structuredClone(

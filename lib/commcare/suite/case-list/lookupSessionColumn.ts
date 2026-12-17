@@ -39,7 +39,7 @@
  * (`validator/rules/case-list/caseListDeviceLookupSession.ts`).
  */
 import { type ChildNode, type Element, isTag } from "domhandler";
-import { freeze, produce } from "immer";
+import { freeze } from "immer";
 import { v5 as uuidv5 } from "uuid";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import {
@@ -55,6 +55,7 @@ import {
 import { documentAnswerBy } from "@/lib/domain/answers";
 import type { Expression } from "@/lib/domain/expression/types";
 import { workerModuleOrder } from "@/lib/domain/moduleHierarchy";
+import { settledEditOf } from "@/lib/domain/settled";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { el } from "../../elementBuilders";
 import { emissionPlan } from "../../emissionPlan";
@@ -194,7 +195,7 @@ export function withLookupSessionColumns(
 	lists: ReadonlySet<Uuid>,
 ): BlueprintDoc {
 	if (lists.size === 0) return doc;
-	return produce(doc, (draft) => {
+	return settledEditOf(doc, (draft) => {
 		for (const uuid of lists) {
 			const mod = doc.modules[uuid];
 			if (mod !== undefined) draft.modules[uuid] = withLookupSessionColumn(mod);

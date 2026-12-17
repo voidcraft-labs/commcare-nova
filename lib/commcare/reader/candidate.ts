@@ -10,8 +10,9 @@
  * (`workMeter.ts`, kind `propose`) one unit and one an object the proposal
  * made.
  */
-import { type Draft, produce } from "immer";
+import type { Draft } from "immer";
 import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 import { chargeWork, metering } from "../workMeter";
 
 /** How many objects of `after` the proposal made: those that are not the
@@ -44,7 +45,7 @@ export function withCandidate(
 	doc: BlueprintDoc,
 	patch: (draft: Draft<BlueprintDocShape>) => void,
 ): BlueprintDoc {
-	const next = produce(doc, patch);
+	const next = settledEditOf(doc, patch);
 	if (metering()) chargeWork("propose", 1 + madeObjects(doc, next));
 	return next;
 }

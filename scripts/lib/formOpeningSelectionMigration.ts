@@ -3,7 +3,6 @@
  * identities from the target's verified source at its original revision.
  * These functions are called by the scan and the fenced conversion together.
  * The migration keeps the source release's history in its original dialect. */
-import { produce } from "immer";
 import { hqEntryFacts } from "@/lib/commcare/hq/entryFacts";
 import type { WireIdentity } from "@/lib/commcare/wireIdentity";
 import { sourceFromBaseline } from "@/lib/deployment/hqChanges/baselineSource";
@@ -14,6 +13,7 @@ import {
 	menuEmittedAdvanced,
 } from "@/lib/domain/advancedEntryDatums";
 import { advancedTagSchema } from "@/lib/domain/placements";
+import { settledEditOf } from "@/lib/domain/settled";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 
 export interface SelectionTargetRevision {
@@ -196,7 +196,7 @@ export function applyOriginalSelectionTags(
 	}
 	return forms === doc.forms
 		? doc
-		: produce(doc, (draft) => {
+		: settledEditOf(doc, (draft) => {
 				draft.forms = forms;
 			});
 }

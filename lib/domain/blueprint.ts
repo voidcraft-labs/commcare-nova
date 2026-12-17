@@ -959,10 +959,12 @@ declare class Settled {
  * remembered for it.
  *
  * One comes only from a door: `settledCopyOf` (`lib/domain/settled.ts`, the
- * one place the mark is asserted), Immer's default `produce` over a
- * `BlueprintDoc` (it freezes what it writes over a frozen base), and what is
- * built on those (`hydratePersistedBlueprint`, `emptyBlueprintDoc`, the doc
- * store). A literal, a spread, a `structuredClone` or a draft is a
- * `BlueprintDocShape`, and becomes a `BlueprintDoc` through `settledCopyOf`.
+ * one place the mark is asserted), `settledEditOf` (a `BlueprintDoc` edited
+ * by a recipe, settled whether or not another recipe is running), and what
+ * is built on those (`hydratePersistedBlueprint`, `emptyBlueprintDoc`, the
+ * doc store). A literal, a spread, a `structuredClone`, a draft, and what
+ * `produce` (`lib/domain/produce.ts`) writes over a document, which Immer
+ * leaves open inside another recipe, are each a `BlueprintDocShape`, and
+ * become a `BlueprintDoc` through `settledCopyOf`.
  */
 export type BlueprintDoc = BlueprintDocShape & Settled;

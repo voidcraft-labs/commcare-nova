@@ -1,5 +1,5 @@
-import { produce } from "immer";
 import { moduleUuidOfForm } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 import type { CompletedFormSearch } from "./xpathInstances";
 /**
  * After-submit destinations in the running preview.
@@ -626,7 +626,7 @@ function replayInput(input: FormLinkEvaluationInput) {
 	if (!changed) return input;
 	return {
 		...input,
-		doc: produce(doc, (draft) => {
+		doc: settledEditOf(doc, (draft) => {
 			draft.forms[formUuid] = { ...form, formLinks, otherwise };
 		}),
 	};

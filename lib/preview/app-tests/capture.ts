@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { getAuthDb } from "@/lib/auth/db";
 import { readAuthorizedPreviewSearchCatalog } from "@/lib/deployment/previewSearchSettings";
 import { previewDeploymentAnswerFor } from "@/lib/deployment/previewSpace";
@@ -8,6 +7,7 @@ import {
 } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import type { PersistableDoc } from "@/lib/domain";
+import { settledEditOf } from "@/lib/domain/settled";
 import { balancedKeysBetween } from "@/lib/lookup/orderKeys";
 import { readAppTestPlaces } from "@/lib/organization/testProjection";
 import { resolvePreviewSearchFacts } from "@/lib/preview/searchSettings";
@@ -39,7 +39,7 @@ export async function captureAppTestSnapshot(
 	);
 	const assigned = new Set<string>();
 	// The assignments of a test are written onto its personas.
-	const doc = produce(saved, (draft) => {
+	const doc = settledEditOf(saved, (draft) => {
 		for (const assignment of input.assignments ?? []) {
 			const persona = draft.personas?.[assignment.personaUuid];
 			if (!persona || assigned.has(assignment.personaUuid))
