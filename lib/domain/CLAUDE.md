@@ -421,6 +421,11 @@ Messages keep their question identity when their Android confirmation box change
 
 `caseTypes` is a **generation-time catalog**, not a runtime authority: a case type's property defaults bake onto a field when the field is added, so **fields are self-contained**. The catalog is not consulted for a field's own defaults again, though `lib/doc/fieldCaseWriteMutations.ts::planFieldCaseWrite` still reads `caseTypes` to resolve whether a field's destination type is a child of the form's case (`parent_type`).
 
+A case list column supplies translation units for choice labels only
+where the catalog declares options under that property name. The inventory
+checks for those names before resolving relations and writer types. If the
+column could show choices, its effective type still decides whether it does.
+
 ## The table of answers
 
 An answer is what a derivation works out from a document or a part of one:

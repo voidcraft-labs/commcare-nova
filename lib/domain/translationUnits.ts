@@ -737,6 +737,14 @@ export function collectTranslationUnits(
 			context: {},
 		}),
 	];
+	// An inferred type can make the options on an untyped declaration
+	// visible. Neither inference nor a standard or worker property creates
+	// options. A column with no possible labels needs no relation or type
+	// analysis, including during translation cleanup inside a reduction.
+	const optionNames = new Set<string>();
+	for (const type of doc.caseTypes ?? [])
+		for (const property of type.properties)
+			if (property.options?.length) optionNames.add(property.name);
 	const seenCaseOptions = new Set<TranslationUnitId>();
 	let relationTypes: ReturnType<typeof caseTypesWithRelations> | undefined;
 	const dormantBases: TranslationUnit[] = [];
@@ -1094,7 +1102,11 @@ export function collectTranslationUnits(
 					}),
 				);
 			}
-			if (column.kind === "plain" && column.showChoice !== "saved-value") {
+			if (
+				column.kind === "plain" &&
+				column.showChoice !== "saved-value" &&
+				optionNames.has(column.field)
+			) {
 				// A column read through a relation shows the options of the case
 				// its walk reaches.
 				if (column.via !== undefined)

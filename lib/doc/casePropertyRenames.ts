@@ -515,7 +515,12 @@ export function rewriteCasePropertyCarriers(
 			if (destination !== undefined) property.name = destination;
 		}
 	}
-	if (doc.localization !== undefined) {
+	if (
+		doc.localization !== undefined &&
+		Object.values(doc.localization.translations).some(
+			(entries) => Object.keys(entries).length > 0,
+		)
+	) {
 		const translationUnitsBefore = snapshotTranslationUnits(before);
 		const translationUnitsAfter = translationUnitsById(settledCopyOf(doc));
 		for (const translations of Object.values(doc.localization.translations)) {
@@ -523,6 +528,7 @@ export function rewriteCasePropertyCarriers(
 			 * simultaneous swap or cycle, one unit's destination is another unit's
 			 * source key; deleting and assigning in place would overwrite an entry
 			 * before that entry itself had been remapped. */
+			let moved = false;
 			const remapped: typeof translations = {};
 			for (const [oldUnitId, entry] of Object.entries(translations)) {
 				const oldUnit = translationUnitsBefore.get(oldUnitId);
@@ -559,6 +565,7 @@ export function rewriteCasePropertyCarriers(
 				const newUnit = translationUnitsAfter.get(newUnitId);
 				if (
 					newUnit !== undefined &&
+					entry.sourceFingerprint !== newUnit.sourceFingerprint &&
 					translationSourceFingerprintsEqual(
 						entry.sourceFingerprint,
 						oldUnit.sourceFingerprint,
@@ -569,14 +576,20 @@ export function rewriteCasePropertyCarriers(
 				if (
 					newUnit &&
 					entry.workerFallback &&
+					entry.workerFallback.sourceFingerprint !==
+						newUnit.sourceFingerprint &&
 					translationSourceFingerprintsEqual(
 						entry.workerFallback.sourceFingerprint,
 						oldUnit.sourceFingerprint,
 					)
 				)
 					entry.workerFallback.sourceFingerprint = newUnit.sourceFingerprint;
+				if (newUnitId !== oldUnitId) moved = true;
 				remapped[newUnitId] = entry;
 			}
+			// Prose and fingerprint changes were applied directly to their
+			// entries. Only an option key move needs to rebuild the record.
+			if (!moved) continue;
 			for (const oldUnitId of Object.keys(translations)) {
 				delete translations[oldUnitId];
 			}
