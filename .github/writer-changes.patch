@@ -15358,10 +15358,10 @@ index c35b8f88..57c3c7f9 100644
  			register: [
 diff --git a/lib/domain/expression/__tests__/openingTriggers.test.ts b/lib/domain/expression/__tests__/openingTriggers.test.ts
 new file mode 100644
-index 00000000..021f6bd3
+index 00000000..9660f696
 --- /dev/null
 +++ b/lib/domain/expression/__tests__/openingTriggers.test.ts
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,101 @@
 +import { expect, it, vi } from "vitest";
 +import { testUuid } from "@/__tests__/helpers/uuid";
 +import type { Uuid } from "../../uuid";
@@ -15415,6 +15415,25 @@ index 00000000..021f6bd3
 +		}
 +	},
 +);
++
++it.each([8, 128])("shares the interval when %i capture queries arrive in reverse order", (size) => {
++	const early = testUuid("early");
++	const late = testUuid("late");
++	const relays = Array.from({length:size}, (_, i) => testUuid(`capture-${i}`));
++	const defaults = new Map([[early, 0], [late, size + 1]]);
++	const first = new Map(relays.map(id => [id, 0]));
++	const last = new Map(relays.map(id => [id, size + 1]));
++	const reads = new Map(relays.map((id, i) => [id, new Set(i ? [relays[i-1]] : [early, late])]));
++	const next = nearestOpeningTime(defaults, first, last, reads);
++	const visits = vi.spyOn(reads, "get");
++	try {
++		// Start at the shortest suffix and move back toward the form's start.
++		for (const [i,id] of relays.entries()) expect(next(id, size-i)).toBe(size+1);
++		expect(visits.mock.calls.length).toBeLessThanOrEqual(2 * size);
++	} finally {
++		visits.mockRestore();
++	}
++});
 +
 +it("expires a shared answer at its own event and keeps other branches independent", () => {
 +	const [early, both, right, middle, later, end, left, other] =
@@ -18452,10 +18471,10 @@ index 95a9e6a4..66d64e75 100644
  	if (value.kind !== "term") return undefined;
 diff --git a/lib/domain/expression/openingTriggers.ts b/lib/domain/expression/openingTriggers.ts
 new file mode 100644
-index 00000000..1b442a1a
+index 00000000..b4a801cf
 --- /dev/null
 +++ b/lib/domain/expression/openingTriggers.ts
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,109 @@
 +import type { Uuid } from "../uuid";
 +
 +/** When does a calculation next replace its own starting answer?
@@ -18489,34 +18508,50 @@ index 00000000..1b442a1a
 +	const nearest = new Map<K, { after: number; at: number }>();
 +	function known(field: K, start: number) {
 +		const initial = first.get(field);
-+		if (initial !== undefined && initial > start) return initial;
++		if (initial !== undefined && initial > start) return { after: -Infinity, at: initial };
 +		const hit = nearest.get(field);
-+		return hit && hit.after <= start && hit.at > start ? hit.at : undefined;
++		return hit && hit.after <= start && hit.at > start ? hit : undefined;
 +	}
 +
 +	return (target, start) => {
 +		if ((last.get(target) ?? -1) <= start) return undefined;
 +		const prior = known(target, start);
-+		if (prior !== undefined) return prior;
++		if (prior !== undefined) return prior.at;
 +
 +		// Collect only the part of the graph that straddles this time.
 +		const pending = new Set([target]);
 +		const readers = new Map<K, K[]>();
-+		const times: { field: K; at: number }[] = [];
++		const times: { field: K; at: number; after: number }[] = [];
 +		for (const field of pending) {
 +			let at = Infinity;
++			let after = -Infinity;
 +			const unknown: K[] = [];
 +			for (const source of reads.get(field) ?? []) {
 +				const own = defaults.get(source);
-+				if (own !== undefined && own > start) at = Math.min(at, own);
-+				if (at === start + 1) break;
-+				if ((last.get(source) ?? -1) <= start) continue;
++				if (own !== undefined) {
++					if (own > start) at = Math.min(at, own);
++					else after = Math.max(after, own);
++				}
++				const end = last.get(source);
++				if (end === undefined) continue;
++				if (end <= start) {
++					after = Math.max(after, end);
++					continue;
++				}
 +				const next = known(source, start);
 +				if (next === undefined) unknown.push(source);
-+				else at = Math.min(at, next);
++				else {
++					at = Math.min(at, next.at);
++					after = Math.max(after, next.after);
++				}
 +			}
-+			if (at !== Infinity) times.push({ field, at });
-+			if (at === start + 1) continue;
++			if (at === start + 1 && unknown.length) {
++				// No closer time is possible, but an unvisited input might
++				// shorten the interval on the earlier side.
++				times.push({ field, at, after: start });
++				continue;
++			}
++			if (at !== Infinity || after !== -Infinity) times.push({ field, at, after });
 +			for (const source of unknown) {
 +				pending.add(source);
 +				const uses = readers.get(source) ?? [];
@@ -18525,19 +18560,28 @@ index 00000000..1b442a1a
 +			}
 +		}
 +
-+		// Settle every explored branch at its own earliest time, even if
-+		// another branch fired first. Each edge is followed at most once
-+		// on this return walk, including through cycles.
-+		times.sort((a, b) => a.at - b.at);
-+		for (const { field, at } of times) {
-+			const work = [field];
-+			for (const current of work) {
-+				if (!pending.delete(current)) continue;
-+				nearest.set(current, { after: start, at });
-+				for (const reader of readers.get(current) ?? []) work.push(reader);
++		// Settle both ends of the interval on every branch. Captures can
++		// be queried in field storage order, including in reverse. Each
++		// return walk follows every edge at most once, even through cycles.
++		function boundary(side: "after" | "at") {
++			const values = new Map<K, number>();
++			times.sort((a, b) => side === "at" ? a.at - b.at : b.after - a.after);
++			for (const seed of times) {
++				if (!Number.isFinite(seed[side])) continue;
++				const work = [seed.field];
++				for (const current of work) {
++					if (values.has(current)) continue;
++					values.set(current, seed[side]);
++					for (const reader of readers.get(current) ?? []) work.push(reader);
++				}
 +			}
++			return values;
 +		}
-+		return known(target, start);
++		const previous = boundary("after");
++		const following = boundary("at");
++		for (const [field, at] of following)
++			nearest.set(field, { after: previous.get(field) ?? -Infinity, at });
++		return following.get(target);
 +	};
 +}
 diff --git a/lib/domain/expression/profiles.ts b/lib/domain/expression/profiles.ts
