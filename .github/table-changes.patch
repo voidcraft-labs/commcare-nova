@@ -2531,10 +2531,10 @@ index a28eb542..0b1dea9c 100644
  			const include = options?.include;
  			const flips = include
 diff --git a/lib/domain/expression/CLAUDE.md b/lib/domain/expression/CLAUDE.md
-index afd3af43..ccdccf67 100644
+index afd3af43..68ee2ecb 100644
 --- a/lib/domain/expression/CLAUDE.md
 +++ b/lib/domain/expression/CLAUDE.md
-@@ -328,8 +328,19 @@ linked case in another form (`caseWriteMark.ts::deriveTableInputs`).
+@@ -328,8 +328,20 @@ linked case in another form (`caseWriteMark.ts::deriveTableInputs`).
  For that assignment, `openingDayAnswerFacts` runs inference with the
  Project's column types. A case load runs after the form's starting
  assignments. A starting answer can capture an earlier default, while
@@ -2547,8 +2547,9 @@ index afd3af43..ccdccf67 100644
 +opening even if the worker would change the answer before submitting.
 +A default that copies an earlier Text answer in the same form opening
 +or inserted row receives its starting text. Follow those copies, including
-+password and barcode answers. A later question is still blank. The worker
-+can replace any of those answers before submitting.
++password and barcode answers, through calculations triggered by that
++starting answer. A later question is still blank. Treat subsequent worker
++input as editable text. It cannot change a default already captured.
 +Core wraps a native date in the receiving class before casting. A Date bind still needs a day when
 +the source is text. A Date and Time bind can also parse a timestamp.
 +A declared property keeps its type on read. Check the contributing
@@ -2557,7 +2558,7 @@ index afd3af43..ccdccf67 100644
  immutable snapshot (`lookupReferences.ts::lookupTypeIndex`). An unavailable
  or empty snapshot uses the document's own answers. A caller's mutable
 diff --git a/lib/domain/expression/__tests__/openingDayAnswers.test.ts b/lib/domain/expression/__tests__/openingDayAnswers.test.ts
-index a53248f7..60a45c28 100644
+index a53248f7..58b2f00b 100644
 --- a/lib/domain/expression/__tests__/openingDayAnswers.test.ts
 +++ b/lib/domain/expression/__tests__/openingDayAnswers.test.ts
 @@ -17,11 +17,22 @@ import {
@@ -2704,7 +2705,7 @@ index a53248f7..60a45c28 100644
  function loadedStamp(answerType?: "untyped" | "datetime") {
  	const { doc, follow, stamp } = visitWithStamp();
  	const loaded = editDoc(doc, (draft) => {
-@@ -301,6 +418,448 @@ it("casts a loaded day through an explicit timestamp bind without trusting arbit
+@@ -301,6 +418,456 @@ it("casts a loaded day through an explicit timestamp bind without trusting arbit
  	);
  });
  
@@ -2962,6 +2963,8 @@ index a53248f7..60a45c28 100644
 +	{ via: "direct", later: false },
 +	{ via: "text", later: false },
 +	{ via: "hidden", later: false },
++	{ via: "calculate", later: false },
++	{ via: "calculate", later: true },
 +	{ via: "direct", later: true },
 +	{ via: "text", later: true },
 +] as const)(
@@ -2982,7 +2985,9 @@ index a53248f7..60a45c28 100644
 +				addFixtureField(draft, follow, {
 +					uuid: copy,
 +					id: "copied_note",
-+					default_value: term(formField(input)),
++					...(via === "calculate"
++						? {calculate:term(formField(input))}
++						: {default_value:term(formField(input))}),
 +					...(via === "text"
 +						? ({ kind: "text", label: proseText("Copied note") } as const)
 +						: ({ kind: "hidden", answerType: "untyped" } as const)),
@@ -2997,7 +3002,9 @@ index a53248f7..60a45c28 100644
 +			// A copy made before the source runs stays blank, even if the
 +			// source has a value by the time the Date question starts.
 +			const order = via === "direct" ? [stamp] : [copy, stamp];
-+			order.splice(later ? 1 : 0, 0, input);
++			// A calculation, in contrast, runs when its source changes.
++			// Give the source a position on either side of the Date start.
++			order.splice(via === "calculate" ? (later ? 2 : 1) : (later ? 1 : 0), 0, input);
 +			draft.fieldOrder[follow] = order;
 +		});
 +		const write = started.forms[follow].caseOperations?.[0]?.writes?.find(
@@ -3018,7 +3025,9 @@ index a53248f7..60a45c28 100644
 +			const { submittedOutputs } = openingDayAnswerFacts(started, tables);
 +			expect(submittedOutputs?.has(input)).toBe(false);
 +			expect(submittedOutputs?.has(stamp)).toBe(false);
-+			if (via !== "direct")
++			if (via === "calculate")
++				expect(submittedOutputs?.get(copy)?.map(result => result.type)).toEqual(["text"]);
++			else if (via !== "direct")
 +				expect(submittedOutputs?.has(copy)).toBe(via === "hidden");
 +		}
 +	},
@@ -3154,7 +3163,7 @@ index a53248f7..60a45c28 100644
  	const { loaded, stamp, follow } = loadedStamp("untyped");
  	const capture = testUuid("capture-stamp");
 diff --git a/lib/domain/expression/inference.ts b/lib/domain/expression/inference.ts
-index c61e4543..e50e35a8 100644
+index c61e4543..c1b8d5cb 100644
 --- a/lib/domain/expression/inference.ts
 +++ b/lib/domain/expression/inference.ts
 @@ -117,7 +117,8 @@ import {
@@ -3563,17 +3572,16 @@ index c61e4543..e50e35a8 100644
  	>();
  	/** Every written property, by key, with its case type and name. */
  	private readonly written = new Map<
-@@ -1708,6 +1902,9 @@ class Inference {
+@@ -1708,6 +1902,8 @@ class Inference {
  	/** The Hidden Values whose value may read the case catalog: every one
  	 * except those built only from answers, literals and pure operations. */
  	private readonly readsCatalog: ReadonlySet<Uuid>;
-+	/** Only earlier defaults actually read by another starting answer.
-+	 * Calculations see a question's editable type instead. */
++	/** Visible Text read by a default or a calculation in the same scope. */
 +	private readonly textStarts = new Map<Uuid, AnswerSite>();
  	private readonly startingOrder = new Map<
  		Uuid,
  		ReadonlyMap<Uuid, OpeningPosition>
-@@ -1813,10 +2010,13 @@ class Inference {
+@@ -1813,10 +2009,13 @@ class Inference {
  					form.uuid as Uuid,
  					assignment,
  				);
@@ -3588,7 +3596,7 @@ index c61e4543..e50e35a8 100644
  				if (field === undefined || caseType === undefined) continue;
  				const key = propertyKey(caseType, assignment.property);
  				const readers = this.preloadReaders.get(key) ?? new Set<Field>();
-@@ -1998,8 +2198,18 @@ class Inference {
+@@ -1998,8 +2197,18 @@ class Inference {
  			this.passAnalyses.set(uuid, { key, catalogKey, analysis });
  			analyses.set(uuid, analysis);
  		}
@@ -3608,7 +3616,7 @@ index c61e4543..e50e35a8 100644
  				? submittedOutputs(analyses)
  				: new Map<Uuid, readonly SubmittedOutput[]>();
  		const properties = this.resolveProperties(
-@@ -2101,7 +2311,33 @@ class Inference {
+@@ -2101,7 +2310,33 @@ class Inference {
  		for (const [uuid, type] of state.hidden)
  			if (type !== undefined) hiddenTypes.set(uuid, type);
  		const hiddenOpinions = new Map<Uuid, HiddenOpinion>();
@@ -3643,7 +3651,7 @@ index c61e4543..e50e35a8 100644
  		for (const site of this.hiddenSites) {
  			if (site.write === undefined) continue;
  			const analysis = analyses.get(site.field.uuid);
-@@ -2146,6 +2382,8 @@ class Inference {
+@@ -2146,6 +2381,8 @@ class Inference {
  			propertyTypes: this.propertyTypes(state.properties),
  			hiddenOpinions,
  			submittedOutputs: submitted,
@@ -3652,7 +3660,7 @@ index c61e4543..e50e35a8 100644
  		};
  	}
  
-@@ -2307,27 +2545,28 @@ class Inference {
+@@ -2307,27 +2544,44 @@ class Inference {
  		return blank;
  	}
  
@@ -3660,8 +3668,24 @@ index c61e4543..e50e35a8 100644
 +	 * includes those newly discovered sources, once per question. Case
 +	 * loads arrive after these defaults and cannot replace a capture. */
 +	private addTextStarts(analyses: Map<Uuid, HiddenAnalysis>, facts: ExpressionFacts) {
-+		for (const [uuid, site] of this.textStarts)
-+			analyses.set(uuid, {...this.analyseExpression(site, facts), visible: true});
++		for (const [uuid, site] of this.textStarts) {
++			const position = site.form && this.openingPosition(site.form, uuid);
++			if (!position) continue;
++			const node: NodeType = { data: "text", held: "string" };
++			// A change to the starting text triggers calculations immediately.
++			// The editable answer is their later input, after every default.
++			analyses.set(uuid, {
++				visible: true,
++				source: "default_value",
++				position: {scope: position.scope, at: Number.MAX_SAFE_INTEGER},
++				...(site.expression && {opening: this.analyseExpression(site, facts)}),
++				expressionType: "text",
++				whole: node,
++				outputs: [{node, path: [], type: "text", held: "string", blank: false, isoDateText: false, clockLost: false}],
++				opinion: "text",
++				outputsDisagree: false,
++			});
++		}
 +	}
 +
  	private analyse(
@@ -3693,7 +3717,7 @@ index c61e4543..e50e35a8 100644
  		const cast = heldOf(
  			start,
  			undefined,
-@@ -2340,12 +2579,41 @@ class Inference {
+@@ -2340,12 +2594,41 @@ class Inference {
  		// DateTimeData accepts a date without a clock. Neither it nor
  		// DateData proves that arbitrary case text is a valid date. Keep
  		// checking the source in that case, even for an explicit bind.
@@ -3738,7 +3762,7 @@ index c61e4543..e50e35a8 100644
  			startingHeld: held,
  			// No form default can capture this result. It can still capture
  			// the field's earlier default before the record is loaded.
-@@ -2354,7 +2622,7 @@ class Inference {
+@@ -2354,7 +2637,7 @@ class Inference {
  				: undefined,
  			...(site.source === "default_value" && { opening: primary }),
  			expressionType: unproven
@@ -3747,7 +3771,7 @@ index c61e4543..e50e35a8 100644
  				: hiddenAssignmentType(start, node, false),
  			whole: node,
  			outputs: [
-@@ -2374,7 +2642,7 @@ class Inference {
+@@ -2374,7 +2657,7 @@ class Inference {
  	}
  
  	private analyseExpression(
@@ -3756,7 +3780,7 @@ index c61e4543..e50e35a8 100644
  		facts: ExpressionFacts,
  	): HiddenAnalysis {
  		const unknown: HiddenAnalysis = {
-@@ -2397,8 +2665,8 @@ class Inference {
+@@ -2397,8 +2680,8 @@ class Inference {
  		// declaration from the freshly answered branches.
  		const write = site.write;
  		const transparent =
@@ -3767,7 +3791,7 @@ index c61e4543..e50e35a8 100644
  		const destinationType =
  			write && this.declared(write.caseType, write.property)?.data_type;
  		const numericDestination =
-@@ -2406,7 +2674,7 @@ class Inference {
+@@ -2406,7 +2689,7 @@ class Inference {
  				? numericCopyDestination(expression, ctx, destinationType)
  				: undefined;
  		const calculatedClock =
@@ -3776,7 +3800,7 @@ index c61e4543..e50e35a8 100644
  		const startingHeld =
  			site.source === "default_value"
  				? heldOf(
-@@ -2419,7 +2687,14 @@ class Inference {
+@@ -2419,7 +2702,14 @@ class Inference {
  						) === "datetime",
  					)
  				: undefined;
@@ -3791,29 +3815,29 @@ index c61e4543..e50e35a8 100644
  		const position =
  			site.form === undefined
  				? undefined
-@@ -2437,6 +2712,12 @@ class Inference {
+@@ -2437,6 +2727,12 @@ class Inference {
  				formOfField(this.doc, field.uuid) === site.form
  					? field
  					: undefined;
 +			// Worker input follows all the ready actions. Within the same
 +			// form or inserted row a visible answer is still blank unless
 +			// its own default has already run. A parent row may be filled.
-+			const visible = this.tables && site.form && site.source === "default_value" &&
++			const visible = this.tables && site.form &&
 +				field && field.kind !== "hidden" && caseDataTypeForFieldKind(field.kind) !== undefined
 +				? this.openingPosition(site.form, field.uuid) : undefined;
  			// A starting answer can also read the generated count directly.
  			const count =
  				site.source === "default_value" && output.kind === "term"
-@@ -2448,6 +2729,8 @@ class Inference {
+@@ -2448,6 +2744,8 @@ class Inference {
  				(calculatedClock
  					? this.blankClockOutput(output)
  					: isBlankLiteral(output)) ||
-+				(position !== undefined && visible?.scope === position.scope && field !== undefined &&
++				(site.source === "default_value" && position !== undefined && visible?.scope === position.scope && field !== undefined &&
 +					(position.at <= visible.at || !("default_value" in field) || !isExpression(field.default_value))) ||
  				(position !== undefined &&
  					carrier?.scope === position.scope &&
  					!carrier.unresolvedTrigger &&
-@@ -2458,7 +2741,7 @@ class Inference {
+@@ -2458,7 +2756,7 @@ class Inference {
  			const copiedNumber =
  				numericDestination &&
  				copiedNumericOutput(output, ctx, numericDestination);
@@ -3822,19 +3846,18 @@ index c61e4543..e50e35a8 100644
  				source !== undefined &&
  				(isExpression(source.calculate) ||
  					isExpression(source.default_value) ||
-@@ -2467,30 +2750,61 @@ class Inference {
+@@ -2467,30 +2765,60 @@ class Inference {
  				!copiedNumber
  					? source.uuid
  					: undefined;
 +			if (
-+				!blank && position && visible?.scope === position.scope &&
-+				(field?.kind === "text" || field?.kind === "secret" || field?.kind === "barcode") &&
-+				isExpression(field.default_value)
++				!blank && !copiedNumber && position && visible?.scope === position.scope &&
++				(field?.kind === "text" || field?.kind === "secret" || field?.kind === "barcode")
 +			) {
 +				copy = field.uuid;
 +				this.textStarts.set(copy, {
 +					field, form: site.form, source: "default_value",
-+					expression: field.default_value, write: undefined,
++					expression: isExpression(field.default_value) ? field.default_value : undefined, write: undefined,
 +				});
 +			}
  			// BooleanData.uncast() supplies SetValueAction one digit even
@@ -3894,7 +3917,7 @@ index c61e4543..e50e35a8 100644
  				clockLost: node?.clockLost === true,
  			});
  		};
-@@ -2506,7 +2820,7 @@ class Inference {
+@@ -2506,7 +2834,7 @@ class Inference {
  		// Even an always-blank calculation can be read after a setvalue.
  		// SetValueAction casts through DateTimeData on an explicit clock.
  		const openingClock: NodeType | undefined =
@@ -3903,7 +3926,7 @@ index c61e4543..e50e35a8 100644
  				? { data: "datetime", held: "date" }
  				: undefined;
  		const whole =
-@@ -2524,9 +2838,11 @@ class Inference {
+@@ -2524,9 +2852,11 @@ class Inference {
  			opinion === "datetime" &&
  			outputs.every(({ blank, type }) => blank || type === "datetime");
  		return {
@@ -3916,7 +3939,7 @@ index c61e4543..e50e35a8 100644
  			position,
  			...(site.source === "calculate" &&
  				isExpression(site.field.default_value) && {
-@@ -2542,7 +2858,9 @@ class Inference {
+@@ -2542,7 +2872,9 @@ class Inference {
  				}),
  			expressionType: clockType
  				? "datetime"
@@ -3927,7 +3950,7 @@ index c61e4543..e50e35a8 100644
  			whole,
  			outputs,
  			opinion,
-@@ -3221,7 +3539,7 @@ function concreteCatalog(caseTypes: readonly CaseType[]): readonly CaseType[] {
+@@ -3221,7 +3553,7 @@ function concreteCatalog(caseTypes: readonly CaseType[]): readonly CaseType[] {
  }
  
  function heldOf(
@@ -3936,7 +3959,7 @@ index c61e4543..e50e35a8 100644
  	analysis: HiddenAnalysis | undefined,
  	dateTimeBind: boolean,
  	preloaded = false,
-@@ -3231,12 +3549,12 @@ function heldOf(
+@@ -3231,12 +3563,12 @@ function heldOf(
  	if (site.source === undefined && analysis?.startingHeld !== undefined)
  		return analysis.startingHeld;
  	if (site.source === undefined)
@@ -3952,7 +3975,7 @@ index c61e4543..e50e35a8 100644
  			case "int":
  			case "long":
  			case "decimal":
-@@ -3249,7 +3567,7 @@ function heldOf(
+@@ -3249,7 +3581,7 @@ function heldOf(
  		}
  	}
  	return (
@@ -4129,31 +4152,32 @@ index 7bb18f95..7a0492b8 100644
  	{ answerType: "untyped", restoredColumn: "text" },
  	{ answerType: "untyped", restoredColumn: "date" },
 diff --git a/proof/core/test_evaluate.py b/proof/core/test_evaluate.py
-index 169837e1..f1eae9d8 100644
+index 169837e1..370ad8c3 100644
 --- a/proof/core/test_evaluate.py
 +++ b/proof/core/test_evaluate.py
-@@ -599,6 +599,47 @@ def test_starting_answer_captures_the_relay_at_its_own_assignment(core_runner, a
+@@ -599,6 +599,48 @@ def test_starting_answer_captures_the_relay_at_its_own_assignment(core_runner, a
          assert open_form("int") == ["7", "7", expected]
  
  
 +@pytest.mark.parametrize("bind", ["date", "dateTime"])
-+@pytest.mark.parametrize("via_text", [False, True])
-+def test_opening_answer_casts_the_lookup_text_before_the_worker_can_answer(core_runner, bind, via_text):
++@pytest.mark.parametrize("via", ["direct", "text", "calculation"])
++def test_opening_answer_casts_the_lookup_text_before_the_worker_can_answer(core_runner, bind, via):
 +    """SetValueAction sees the same spelling after an earlier Text answer."""
 +    source = "instance('visits')/visits/visit[1]/day"
 +    earlier = ""
-+    if via_text:
++    if via != "direct":
 +        earlier = f'<setvalue event="xforms-ready" ref="/data/note" value="{source}"/>'
-+        source = "/data/note"
++        source = "/data/relay" if via == "calculation" else "/data/note"
 +
 +    def opened(value):
 +        form = (
 +            '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml"'
 +            ' xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
 +            "<h:head><h:title>Visit</h:title><model>"
-+            '<instance><data xmlns="http://example.org/visit"><note/><opened/></data></instance>'
++            '<instance><data xmlns="http://example.org/visit"><note/><relay/><opened/></data></instance>'
 +            f'<instance id="visits"><visits><visit><day>{value}</day></visit></visits></instance>'
 +            '<bind nodeset="/data/note" type="xsd:string"/>'
++            '<bind nodeset="/data/relay" calculate="/data/note"/>'
 +            f'<bind nodeset="/data/opened" type="xsd:{bind}"/>'
 +            f'{earlier}<setvalue event="xforms-ready" ref="/data/opened" value="{source}"/>'
 +            "</model></h:head><h:body/></h:html>"
