@@ -1144,6 +1144,112 @@ def test_calculated_and_formatted_opening_days_stay_unmarked(hq, core_runner, ed
             assert all("reservedName" not in write for write in writes), writes
 
 
+@pytest.mark.parametrize("mode", ["bare", "formatted"])
+def test_preload_only_hidden_clock_saves_opening_day_or_instant(hq, core_runner, editor_driver, tmp_path, mode):
+    """A preload alone supplies the clock. The untyped case row decides whether Core writes its day or the instant."""
+    from corehq.apps.app_manager.models import PreloadAction
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+
+    document = corpus_document("targeted-opening-instant")
+    export = document.exports["minimum"]
+    prior = "2023-03-10T15:45:00.000000Z"
+    day = prior[:10]
+    database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    [patient] = database.cases
+    patient = replace(
+        patient, opened_on=INITIAL, modified_on=INITIAL, properties=(*patient.properties, ("prior_moment", prior)),
+    )
+    database = replace(database, cases=(patient,))
+
+    def preload_only(root, _form):
+        # Keep the exact formatter Nova published, or use Vellum's direct question reference.
+        [clock] = root.xpath("//*[local-name()='bind' and @nodeset='/data/stamp']")
+        assert clock.get("calculate") == "now()"
+        del clock.attrib["calculate"]
+        path = "/data/nova_operations/review/case/update/date_opened"
+        [row] = root.xpath("//*[local-name()='bind' and @nodeset=$path]", path=path)
+        assert row.get("type") is None
+        assert "format-date(coalesce(/data/stamp, '')" in row.get("calculate")
+        if mode == "bare":
+            row.set("calculate", "/data/stamp")
+
+    def load_previous(app):
+        app.get_module(0).get_form(0).actions.case_preload = PreloadAction(preload={"/data/stamp": "prior_moment"})
+
+    with hq_check(export.configuration.hq()) as (unit, record):
+        author = Authoring(unit, {}, f"preloaded-opening-{mode}", editor_driver, unit.operation)
+        with author.step("create-opening-clock"):
+            app_id, refusal, _ = publish.create(unit, export)
+        assert refusal is None, refusal
+        ops.set_form_source(author, app_id, 0, 0, preload_only, what="opening clock without a calculation")
+        _pages.change_app_model(author, app_id, "preload-opening-clock", load_previous)
+
+        def observe(stage):
+            form = operations.held_app(unit, app_id).get_module(0).get_form(0)
+            assert form.actions.case_preload.preload["/data/stamp"] == "prior_moment"
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            xml = etree.fromstring(built.files["modules-0/forms-0.xml"])
+            [opening] = xml.xpath("//*[local-name()='setvalue' and @ref='/data/stamp']")
+            assert opening.get("event") == "xforms-ready"
+            [clock] = xml.xpath("//*[local-name()='bind' and @nodeset='/data/stamp']")
+            assert clock.get("type") == "xsd:dateTime" and clock.get("calculate") is None
+            [stamp] = xml.xpath("//*[local-name()='instance'][1]/*[local-name()='data']/*[local-name()='stamp']")
+            assert not stamp.text
+            runs = _worker_runs(unit, core_runner, built, tmp_path / stage, database, contact_number="321")
+            [run] = [one for one in runs if (step := form_step(one)) and step.get("xmlns") == form.xmlns]
+            if mode == "bare":
+                assert run["end"] == "submitted", run
+                payload, server, restored, evidence = _saved_values(
+                    unit, core_runner, run, database, {"date_opened": day, "phone": "321"}, patient.case_id,
+                )
+                assert server.opened_on == datetime.fromisoformat(f"{day}T00:00:00Z")
+            else:
+                # HQ accepts the whole instant. Core needs a sync before it can read the case's opening day.
+                assert run["end"] == "end-of-form-navigation-failed", run
+                error = form_step(run)["error"]
+                assert error["class"] == "java.lang.NullPointerException" and "IAnswerData" in error["message"]
+                submission, _ = unmarked_submission(run)
+                payload = etree.fromstring(submission)
+                [opened] = payload.iter(f"{CASE}date_opened")
+                assert opened.text == prior
+                applied = operations.process_case_blocks(unit, submission, cases=casedata.hq_cases(database, unit.domain))
+                assert applied.refusal is None and set(applied.touched) == {patient.case_id}, applied.refusal
+                server = applied.touched[patient.case_id].case
+                assert server.opened_on == datetime.fromisoformat(prior)
+                sent, restored, evidence = _fresh_restore(unit, core_runner, server, patient.case_id)
+                assert sent.findtext(f"{CASE}update/{CASE}date_opened") == restored.findtext("date_opened") == day
+                evidence.update({"submission": submission.decode(), "opened": server.opened_on, "error": error})
+            assert datetime.fromisoformat(payload.findtext("{*}stamp")) == datetime.fromisoformat(prior)
+            assert server.case_json == {"prior_moment": prior, "phone": "321"} and not server.closed
+            assert restored.findtext("phone") == "321" and restored.findtext("prior_moment") == prior
+            write_evidence(f"{author.base}-{stage}", evidence)
+
+        observe("source")
+        saved = ops.builder_save(author, app_id, 0, 0)
+        assert saved.loaded and saved.saved and saved.stored_source and not saved.page_errors, saved
+        observe("saved")
+        label = "Confirm patient phone"
+        review = republish_linked_form(
+            author, BASE, app_id, 0, 0, "/data/contact_number", author.base,
+            first_edit=(label, {"label": {"parts": [{"kind": "text", "text": label}]}}),
+        )
+        observe("republished")
+        doc = review()
+        [clock] = [field for field in doc["fields"].values() if field["id"] == "stamp"]
+        assert clock["kind"] == "hidden" and clock["answerType"] == "datetime"
+        assert "calculate" not in clock and "default_value" not in clock
+        [form] = doc["forms"].values()
+        [opening] = form["openingAssignments"]
+        assert opening["field"] == clock["uuid"] and opening["property"] == "prior_moment"
+        assert opening["source"]["kind"] == "own"
+        [write] = [row for op in form["caseOperations"] for row in op.get("writes", [])
+                   if row["property"] == "date_opened"]
+        answer = {"kind": "term", "term": {"kind": "field", "uuid": clock["uuid"]}}
+        assert "reservedName" not in write
+        assert write["value"] == ({"kind": "date-coerce", "value": answer} if mode == "bare" else answer)
+
+
 def test_preloaded_hidden_clock_and_datetime_question_each_save_their_day(hq, core_runner, editor_driver, tmp_path):
     """Core recalculates the preloaded clock. Beside its day, dates share properties with a Boolean and its copy."""
     from corehq.apps.app_manager.models import PreloadAction
