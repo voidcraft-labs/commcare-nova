@@ -101,9 +101,7 @@ export class TargetAdmission {
 		private readonly doc: BlueprintDoc,
 		private readonly mutations: readonly Mutation[],
 		private readonly previous?: PendingTargets,
-	) {
-		this.check = previous?.check;
-	}
+	) {}
 
 	private through(count: number): PendingReduction {
 		// Rebuilding the indexes after a failed extension may first need a
@@ -143,7 +141,9 @@ export class TargetAdmission {
 			const field = this.doc.fields[mutation.uuid];
 			return field === undefined || field.kind !== mutation.targetKind;
 		}
-		this.check ??= targetIndex(this.doc);
+		// Only carry the check when this pass actually advances it. A
+		// scalar-only batch can skip invalid() and still extend the reduction.
+		this.check = this.previous?.check ?? targetIndex(this.doc);
 		const check = this.check;
 		const project = (count: number) => this.through(count).close().doc;
 		const start = this.previous?.check

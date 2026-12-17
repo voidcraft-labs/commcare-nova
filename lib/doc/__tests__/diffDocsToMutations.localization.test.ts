@@ -212,6 +212,46 @@ describe("diffDocsToMutations localization", () => {
 		}
 	});
 
+	it("checks the latest wording after reopening and extending a series of app renames", () => {
+		const base = appliedBatch(doc(), [
+			{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
+		]).doc;
+		const name = (name: string) => ({ kind: "setAppName", name }) as const;
+		const { pending } = PendingEdits.restore(
+			base,
+			admitMutationBatch([name("Care")]),
+		);
+		const renamed = pending.prepare(
+			admitMutationBatch([name("Intake")]),
+		).pending;
+		if (!renamed) throw new Error("Expected a pending app rename");
+		const translate = (source: string) => {
+			const unit = collectTranslationUnits(
+				appliedBatch(base, [name(source)]).doc,
+			).find((unit) => unit.role === "app-name");
+			if (!unit) throw new Error("Expected an app name");
+			return admitMutationBatch([
+				name("Visits"),
+				{
+					kind: "setTranslation",
+					language: "spa",
+					unitId: unit.id,
+					entry: {
+						value: "Visitas",
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
+				},
+			]);
+		};
+		expect(renamed.prepare(translate("Visits")).pending).toBeDefined();
+		expect(
+			renamed.prepare(translate("Intake")).prepared.targetAdmissionIssue,
+		).toBe(true);
+	});
+
 	it("round-trips adding copied translations and removing the last target", () => {
 		const before = doc();
 		const unit = collectTranslationUnits(before).find(

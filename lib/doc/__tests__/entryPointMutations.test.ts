@@ -111,7 +111,7 @@ describe("owned entry-point mutations", () => {
 			sequences.mockClear();
 			writes.mockClear();
 			let current = PendingEdits.restore(doc, admitMutationBatch([])).pending;
-			for (const mutation of all) {
+			for (const mutation of [name("One"), add, name("Two"), change]) {
 				const step = current.prepare(admitMutationBatch([mutation]));
 				if (!step.pending) throw new Error("Expected an admitted step");
 				current = step.pending;
