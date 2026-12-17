@@ -464,3 +464,42 @@ describe("an actual expression slot", () => {
 		).toBe("patient");
 	});
 });
+
+it("keeps a saved slot by address without taking ownership of its member or caller maps", () => {
+	const doc = formFixture();
+	const ref = {
+		entity: "form",
+		uuid: ids.form,
+		slot: "form_link_condition",
+		member: { linkUuid: ids.link },
+	} as const;
+	const saved = slotContext(doc, ref);
+	expect(saved).toBeDefined();
+	expect(slotContext(doc, structuredClone(ref))).toBe(saved);
+	expect(Object.isFrozen(ref.member)).toBe(false);
+	const tables = new Map();
+	const open = slotContext(doc, ref, tables);
+	expect(open?.lookupTables).toBe(tables);
+	expect(slotContext(doc, ref, tables)).not.toBe(open);
+	expect(Object.isFrozen(tables)).toBe(false);
+	const changed = editDoc(doc, (draft) => {
+		draft.forms[ids.form].formLinks = [];
+	});
+	expect(slotContext(changed, ref)).toBeUndefined();
+});
+
+it("shares the menus' typing facts across field edits but refreshes edited options", () => {
+	const doc = formFixture();
+	const ref = { entity: "field", uuid: ids.choice, slot: "relevant" } as const;
+	const before = slotContext(doc, ref);
+	const changed = editDoc(doc, (draft) => {
+		const field = draft.fields[ids.choice];
+		if (field.kind !== "single_select" || field.optionsSource.kind !== "inline")
+			throw new Error("Missing inline choices.");
+		field.optionsSource.options[0].value = "updated";
+	});
+	const after = slotContext(changed, ref);
+	expect(after?.facts.moduleCaseTypes).toBe(before?.facts.moduleCaseTypes);
+	expect(after?.facts.options.get(ids.choice)?.[0].value).toBe("updated");
+	expect(before?.facts.options.get(ids.choice)?.[0].value).toBe("yes");
+});

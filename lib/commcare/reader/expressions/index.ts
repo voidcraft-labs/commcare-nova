@@ -12,14 +12,12 @@
  */
 
 import type { Draft } from "immer";
-import { documentWorkspace } from "@/lib/domain/answers";
 import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import type {
 	ExpressionContext,
 	LookupDefinitionIndex,
-	LookupTypeIndex,
 } from "@/lib/domain/expression/context";
 import { slotContext } from "@/lib/domain/expression/context";
 import {
@@ -1029,24 +1027,6 @@ type SlotContextOf = (
 	ref: SlotContextRef,
 ) => ExpressionContext | undefined;
 
-/**
- * `slotContext` per document, lookup index and slot reference. A context
- * holds the reading's own lookup index (`lookupTypes`) and the registration's
- * own reference, which a kept answer would freeze under their owners, so it
- * is a workspace of the table (`lib/domain/answers.ts::documentWorkspace`):
- * kept unfrozen for the document, and let go when the reading's index is.
- */
-const keptSlotContext = documentWorkspace(
-	"reader slot context",
-	(types: LookupTypeIndex, ref: SlotContextRef) => [types, ref],
-	(doc, types, ref) => ({ context: slotContext(doc, ref, types) }),
-	"fresh",
-);
-
-function slotContexts(types: LookupTypeIndex): SlotContextOf {
-	return (doc, ref) => keptSlotContext(doc, types, ref).context;
-}
-
 export function readExpressions(
 	doc: BlueprintDoc,
 	pending: readonly PendingExpression[],
@@ -1074,7 +1054,7 @@ export function* readExpressionsSteps(
 	previousLayout?: ExpressionReading["bound"],
 ): Generator<void, ExpressionReading, void> {
 	const types = lookupTypes(env);
-	const contextOf = slotContexts(types);
+	const contextOf: SlotContextOf = (doc, ref) => slotContext(doc, ref, types);
 	// A registration that only claims its uses binds nothing (`PendingExpression.usesOnly`).
 	const live = pending.map(
 		(registration) =>

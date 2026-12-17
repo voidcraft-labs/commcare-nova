@@ -15,7 +15,7 @@ export function detailColumnRowScope(
 	doc: BlueprintDoc,
 	mod: Module,
 	column: Column,
-	tables: LookupTypeIndex = new Map(),
+	tables?: LookupTypeIndex,
 ): RowScope | undefined {
 	const tab = detailTabForColumn(mod.caseListConfig, column.uuid);
 	const source = tab?.rowSource;

@@ -13,8 +13,11 @@ import {
 import { lookupExpressionDefinitions } from "@/lib/doc/lookupExpressionContext";
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
-import { documentWorkspace } from "@/lib/domain/answers";
-import type { FormStructure } from "@/lib/domain/expression/formStructure";
+import { documentAnswerBy } from "@/lib/domain/answers";
+import {
+	type FormStructure,
+	formStructure,
+} from "@/lib/domain/expression/formStructure";
 import type {
 	Expression,
 	ProseSlotRef,
@@ -23,6 +26,7 @@ import type {
 import type { ProseAtomPart, ProseValuePart } from "@/lib/domain/prose";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
 import { expressionSlotKey } from "@/lib/domain/referenceSlots";
+import { isDeeplySettled } from "@/lib/domain/settled";
 import { useLookupCommitState } from "../lookupCommitContext";
 import { useBlueprintDoc, useBlueprintDocApi } from "./useBlueprintDoc";
 import {
@@ -183,12 +187,6 @@ interface EditorContextOptions {
  * asks on every change to the document; each reads the one context those
  * produce, whichever mounted editor asks.
  *
- * It is a workspace of the table (`lib/domain/answers.ts::documentWorkspace`)
- * and no answer: the context holds the Project's definition index
- * (`scope.lookup`, and the lookup types its checker reads), which belongs to
- * the lookup snapshot, and a kept answer is frozen all the way down, which
- * would freeze that index under its owner.
- *
  * The lookup context, the form view, the calculated value and the
  * candidate's value are keyed by identity: each is replaced, never changed,
  * so one object always names the same definitions, structure or entity. A
@@ -196,7 +194,7 @@ interface EditorContextOptions {
  * mounts rebuild the wrapper object on every render; `current` is the same
  * object or both absent.
  */
-const keptEditorContext = documentWorkspace(
+const keptEditorContext = documentAnswerBy(
 	"expression editor context",
 	(
 		slot: SlotContextRef,
@@ -217,21 +215,21 @@ const keptEditorContext = documentWorkspace(
 		lookupContext: LookupValidationContext,
 		candidate: ExpressionSlotCandidate | undefined,
 		options: EditorContextOptions,
-	): { readonly context: ExpressionEditorContext | undefined } => {
+	): ExpressionEditorContext | undefined => {
 		const candidateDoc = expressionCandidateDoc(doc, slot, candidate);
-		return {
-			context:
-				candidateDoc === undefined
-					? undefined
-					: buildExpressionEditorContext(candidateDoc, slot, lookupContext, {
-							form: options.form,
-							...(options.current === undefined
-								? {}
-								: { current: options.current }),
-						}),
-		};
+		return (
+			candidateDoc &&
+			buildExpressionEditorContext(
+				candidateDoc,
+				structuredClone(slot),
+				lookupContext,
+				{
+					form: options.form,
+					...(options.current && { current: options.current }),
+				},
+			)
+		);
 	},
-	"fresh",
 );
 
 /** The slot's editor context for one document (`keptEditorContext`). */
@@ -243,10 +241,25 @@ export function expressionEditorContextFor(
 	form?: FormStructure,
 	current?: Expression,
 ): ExpressionEditorContext | undefined {
+	// A pending view or value belongs to the editing surface. Never freeze
+	// either as part of a shared answer.
+	if (
+		(form && form !== formStructure(doc, form.formUuid)) ||
+		(current && !isDeeplySettled(current))
+	) {
+		const candidateDoc = expressionCandidateDoc(doc, slot, candidate);
+		return (
+			candidateDoc &&
+			buildExpressionEditorContext(candidateDoc, slot, lookupContext, {
+				form,
+				...(current && { current }),
+			})
+		);
+	}
 	return keptEditorContext(doc, slot, lookupContext, candidate, {
 		form,
 		current,
-	}).context;
+	});
 }
 
 /** The slot's editor context for the current document, the one every asker

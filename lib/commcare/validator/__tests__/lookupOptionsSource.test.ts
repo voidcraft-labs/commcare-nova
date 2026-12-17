@@ -1254,3 +1254,33 @@ describe("lookup type-context integration", () => {
 		).toBe(true);
 	});
 });
+
+it("keeps types only for settled definitions and owns both levels of the index", () => {
+	const column = {
+		id: TEXT_A,
+		wireName: "label",
+		label: "Label",
+		dataType: "text" as "text" | "int",
+	};
+	const definitions = [definition(TABLE_A, "Sample", [column])];
+	const context = {
+		kind: "available",
+		projectId: "sample",
+		projectRevision: REVISION,
+		definitions,
+	} as const;
+	const types = lookupTypeIndex(context);
+	expect(types.get(TABLE_A)?.get(TEXT_A)).toBe("text");
+	expect(() => (types as Map<unknown, unknown>).clear()).toThrow();
+	const columns = types.get(TABLE_A);
+	if (!columns) throw new Error("Missing column types.");
+	expect(() => (columns as Map<unknown, unknown>).clear()).toThrow();
+	column.dataType = "int";
+	expect(lookupTypeIndex(context).get(TABLE_A)?.get(TEXT_A)).toBe("int");
+	expect(types.get(TABLE_A)?.get(TEXT_A)).toBe("text");
+	Object.freeze(column);
+	Object.freeze(definitions[0].columns);
+	Object.freeze(definitions[0]);
+	Object.freeze(definitions);
+	expect(lookupTypeIndex(context)).toBe(lookupTypeIndex({ ...context }));
+});

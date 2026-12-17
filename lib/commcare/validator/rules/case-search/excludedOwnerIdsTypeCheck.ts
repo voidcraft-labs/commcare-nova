@@ -49,7 +49,7 @@ export function excludedOwnerIdsTypeCheck(
 	const ctx = slotContext(
 		doc,
 		{ entity: "module", uuid: moduleUuid, slot: "excluded_owner_ids" },
-		lookupTables ?? new Map(),
+		lookupTables,
 	);
 	if (ctx === undefined)
 		throw new Error("A saved Search expression has no owning slot.");

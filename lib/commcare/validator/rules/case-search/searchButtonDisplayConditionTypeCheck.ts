@@ -85,7 +85,7 @@ export function searchButtonDisplayConditionTypeCheck(
 			uuid: moduleUuid,
 			slot: "search_button_display_condition",
 		},
-		lookupTables ?? new Map(),
+		lookupTables,
 	);
 	if (ctx === undefined)
 		throw new Error("A saved Search expression has no owning slot.");

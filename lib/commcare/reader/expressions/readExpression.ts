@@ -26,6 +26,7 @@ import {
 } from "@/lib/domain/expression/context";
 import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEquality";
 import { formStructure } from "@/lib/domain/expression/formStructure";
+import { lookupTypeSnapshot } from "@/lib/domain/expression/lookupTypes";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
@@ -40,7 +41,6 @@ import { formOfField } from "@/lib/domain/fieldForm";
 import { isCaptureFieldKind } from "@/lib/domain/fields";
 import type { SelectOptionsSource } from "@/lib/domain/fields/selectOptionsSource";
 import { CASE_LOADING_FORM_TYPES, operationCaseType } from "@/lib/domain/forms";
-import { lookupReadTypes } from "@/lib/domain/lookupRead";
 import {
 	effectiveCaseSearchConfig,
 	moduleFormsReadSearch,
@@ -2599,12 +2599,7 @@ export function lookupTypes(
 ): LookupTypeIndex {
 	let types = typeIndexes.get(env.lookup);
 	if (types === undefined) {
-		types = new Map(
-			[...env.lookup.values()].map((table) => [
-				table.id,
-				lookupReadTypes(table),
-			]),
-		);
+		types = lookupTypeSnapshot(env.lookup.values());
 		typeIndexes.set(env.lookup, types);
 	}
 	return types;

@@ -130,6 +130,15 @@ lookupTypes, {form?})`; missing optional source text does not erase a real slot.
 Missing owners, member UUIDs, or configuration do. The optional `FormStructure`
 is the authoring preparation's complete structural view, not a fake document.
 Lookup types are a Project definition snapshot containing no row data.
+For a saved slot and an index made by `lookupTypeSnapshot`, the table keeps
+the context by document, index and `expressionSlotKey`. An omitted index
+means the shared empty snapshot. Both levels of a snapshot refuse writes,
+and a kept context owns its copy of the address. A caller's own map,
+a pending form view and provisional inference each get fresh contexts.
+The validator keeps the context with form children over that saved answer,
+separately for checks that need the graph of generated case nodes. A field
+edit keeps the menu, operation, worker and place catalogs if their records
+are unchanged. It reads inline choices from the new field records.
 
 `sourceNode` is the actual slot's immutable evaluation node. `contextNode` is the
 lexical node used inside a form-step predicate. `rows` is an immutable scope

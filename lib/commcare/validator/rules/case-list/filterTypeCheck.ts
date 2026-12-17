@@ -38,7 +38,7 @@ export function filterTypeCheck(
 		const ctx = slotContext(
 			doc,
 			{ entity: "module", uuid: moduleUuid, slot },
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		if (ctx === undefined) return [];
 		const errors = semanticCheckErrors(checkExpression(filter, ctx));

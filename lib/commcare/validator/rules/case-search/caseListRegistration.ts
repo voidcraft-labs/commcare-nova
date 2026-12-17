@@ -143,7 +143,7 @@ export function caseListActionVisibility(
 	const context = slotContext(
 		doc,
 		{ entity: "module", uuid: moduleUuid, slot: "case_list_action_condition" },
-		lookupTables ?? new Map(),
+		lookupTables,
 	);
 	if (!context)
 		throw new Error("A saved list form condition has no owning menu.");

@@ -28,7 +28,7 @@ import { assignmentHeldAsTextBesideNumber } from "./typeChecker";
 export function textWritesHeldBesideNumber(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-	lookupTables: LookupTypeIndex = new Map(),
+	lookupTables?: LookupTypeIndex,
 ): ReadonlyMap<Uuid, ReadonlySet<string>> {
 	const held = new Map<Uuid, Set<string>>();
 	const form = doc.forms[formUuid];

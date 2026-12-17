@@ -50,7 +50,7 @@ export function searchRelatedCalculationCompatibility(
 						slot: "case_list_mapping_condition",
 						member: { columnUuid: column.uuid, rowUuid: row.uuid },
 					},
-					lookupTables ?? new Map(),
+					lookupTables,
 				);
 				if (
 					context &&
@@ -82,7 +82,7 @@ export function searchRelatedCalculationCompatibility(
 				slot: "case_list_column_expression",
 				member: { columnUuid: column.uuid },
 			},
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		if (context === undefined) continue;
 		const projection = classifyRelatedCaseSearchExpression(
@@ -122,7 +122,7 @@ export function searchRelatedCalculationCompatibility(
 				slot: "case_list_sort_expression",
 				member: { sortUuid: rule.uuid },
 			},
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		if (!context) continue;
 		const projection = classifyRelatedCaseSearchExpression(

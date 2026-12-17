@@ -79,7 +79,7 @@ export function caseFormContext(
 		const ctx = slotContext(
 			doc,
 			{ entity: "module", uuid, slot: "case_form_context_line" },
-			tables ?? new Map(),
+			tables,
 		);
 		if (!ctx) return invalid("This context needs a case to read.");
 		const [error] = semanticCheckErrors(checkExpression(expression, ctx));

@@ -50,13 +50,13 @@ export function dateAddOnDeviceCompatibility(
 ): ValidationError[] {
 	return collectModuleWireSlotFindings(mod, moduleUuid, {
 		judgePredicate(predicate, slot) {
-			const ctx = slotContext(doc, slot.ref, lookupTables ?? new Map());
+			const ctx = slotContext(doc, slot.ref, lookupTables);
 			if (ctx === undefined) return undefined;
 			const offender = findOnDeviceDateAddIssue(predicate, ctx);
 			return offender === undefined ? undefined : buildError(slot, offender);
 		},
 		judgeCsqlPredicate(predicate, slot) {
-			const ctx = slotContext(doc, slot.ref, lookupTables ?? new Map());
+			const ctx = slotContext(doc, slot.ref, lookupTables);
 			if (ctx === undefined) return undefined;
 			let offender: OnDeviceDateAddIssue | undefined;
 			walkCsqlOnDeviceNodes(predicate, ctx, {
@@ -68,7 +68,7 @@ export function dateAddOnDeviceCompatibility(
 			return offender === undefined ? undefined : buildError(slot, offender);
 		},
 		judgeExpression(expression, slot) {
-			const ctx = slotContext(doc, slot.ref, lookupTables ?? new Map());
+			const ctx = slotContext(doc, slot.ref, lookupTables);
 			if (ctx === undefined) return undefined;
 			const offender = findOnDeviceDateAddIssue(expression, ctx);
 			return offender === undefined ? undefined : buildError(slot, offender);

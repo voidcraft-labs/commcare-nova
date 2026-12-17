@@ -58,7 +58,7 @@ export function searchInputScreenPredicateTypeCheck(
 					slot,
 					member: { searchInputUuid: input.uuid },
 				},
-				lookupTables ?? new Map(),
+				lookupTables,
 			);
 		if (input.kind === "hidden") {
 			const ctx =

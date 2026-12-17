@@ -5,7 +5,13 @@ import {
 	menuEntriesAreAdvanced,
 } from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
-import { answerOver, documentAnswer, documentAnswerBy } from "../answers";
+import {
+	answerOver,
+	documentAnswer,
+	documentAnswerBy,
+	partAnswer,
+	partsAnswer,
+} from "../answers";
 import {
 	basicCaseSlots,
 	basicCreatedNameCalendarDay,
@@ -125,6 +131,7 @@ import {
 	formStructure,
 } from "./formStructure";
 import { type ExpressionInference, inferExpressionTypes } from "./inference";
+import { EMPTY_LOOKUP_TYPES, isLookupTypeSnapshot } from "./lookupTypes";
 import { type RuleSet, type SlotProfile, slotProfile } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import { simplifyForEmission } from "./simplify";
@@ -627,22 +634,44 @@ export type UntypedExpressionFacts = Omit<
 	"caseTypes" | "hiddenTypes" | "hiddenHeld" | "clockLost" | "writerOpinions"
 >;
 
-/** The facts no inference decides, kept for the document
- * (`answers.ts::documentAnswer`). */
-export const untypedExpressionFacts = documentAnswer(
-	"untyped expression facts",
-	deriveUntypedExpressionFacts,
+/** A field edit changes the options index independently of the menus,
+ * operations, worker properties and places used to check every expression. */
+const inlineOptions = partAnswer(
+	"expression inline options",
+	(fields: BlueprintDoc["fields"]) => {
+		const options = new Map<Uuid, readonly SelectOption[]>();
+		for (const field of Object.values(fields))
+			if ("optionsSource" in field && field.optionsSource.kind === "inline")
+				options.set(field.uuid, field.optionsSource.options);
+		return options;
+	},
 );
 
-function deriveUntypedExpressionFacts(
-	doc: BlueprintDoc,
-): UntypedExpressionFacts {
-	const options = new Map<Uuid, readonly SelectOption[]>();
-	for (const field of Object.values(doc.fields))
-		if ("optionsSource" in field && field.optionsSource.kind === "inline")
-			options.set(field.uuid, field.optionsSource.options);
-	const result: UntypedExpressionFacts = {
-		options,
+type Catalogs = Pick<
+	BlueprintDoc,
+	| "modules"
+	| "forms"
+	| "userProperties"
+	| "organizationLevels"
+	| "locationProperties"
+>;
+
+const catalogs = partsAnswer(
+	"expression catalogs",
+	{
+		modules: true,
+		forms: true,
+		userProperties: true,
+		organizationLevels: true,
+		locationProperties: true,
+	},
+	deriveCatalogs,
+);
+
+function deriveCatalogs(
+	doc: Catalogs,
+): Omit<UntypedExpressionFacts, "options"> {
+	return {
 		moduleUuids: new Set(
 			Object.values(doc.modules).map((module) => module.uuid),
 		),
@@ -705,8 +734,15 @@ function deriveUntypedExpressionFacts(
 			}),
 		),
 	};
-	return result;
 }
+
+export const untypedExpressionFacts = documentAnswer(
+	"untyped expression facts",
+	(doc: BlueprintDoc): UntypedExpressionFacts => ({
+		options: inlineOptions(doc.fields),
+		...catalogs(doc),
+	}),
+);
 
 /** A project service returns its own rows rather than a declared type roster. */
 export function readsProjectSearchResults(
@@ -809,7 +845,7 @@ export function recordQueryContext(input: {
 			: input.lookupTableId === undefined
 				? [row]
 				: [{ kind: "table", tableId: input.lookupTableId, capturedCase: row }],
-		lookupTables: input.lookupTables ?? new Map(),
+		lookupTables: input.lookupTables ?? EMPTY_LOOKUP_TYPES,
 		bindings: {
 			formFieldTypes: input.formFieldTypes ?? new Map(),
 			calculationOf: input.calculationOf,
@@ -1432,22 +1468,50 @@ function ownerForm(doc: BlueprintDoc, slot: SlotContextRef): Uuid | undefined {
 export function slotContext(
 	doc: BlueprintDoc,
 	slot: SlotContextRef,
-	lookupTables: LookupTypeIndex,
+	lookupTables: LookupTypeIndex = EMPTY_LOOKUP_TYPES,
 	options: {
 		readonly form?: FormStructure;
 		readonly facts?: ExpressionFacts;
 	} = {},
 ): ExpressionContext | undefined {
-	return resolveSlotContext(doc, slot, lookupTables, options);
+	if (
+		options.facts !== undefined ||
+		!isLookupTypeSnapshot(lookupTables) ||
+		(options.form !== undefined &&
+			(options.form.formUuid !== ownerForm(doc, slot) ||
+				options.form !== formStructure(doc, options.form.formUuid)))
+	)
+		return resolveSlotContext(doc, slot, lookupTables, options);
+	return savedSlotContext(doc, slot, lookupTables);
 }
+
+/** The registry key identifies a saved slot, including its nested member.
+ * Own the address before the table freezes it. Pending structures and
+ * provisional inference can describe a different slot at the same address. */
+const savedSlotContext = documentAnswerBy(
+	"expression slot context",
+	(slot: SlotContextRef, types: LookupTypeIndex) => [
+		types,
+		expressionSlotKey(slot),
+	],
+	(doc, slot, types) =>
+		resolveSlotContext(
+			doc,
+			"member" in slot ? structuredClone(slot) : { ...slot },
+			types,
+			{},
+		),
+);
 
 /** Answer types change during inference, but each form's entry stays
  * fixed. Share its projection for one run, even on an unfinished edit. */
 export function inferenceFieldContext(doc: BlueprintDoc) {
 	const inferenceEntries = new Map<Uuid, EntryDatumSupplies>();
-	const lookupTables: LookupTypeIndex = new Map();
 	return (slot: FieldExpressionSlotRef, facts: ExpressionFacts) =>
-		resolveSlotContext(doc, slot, lookupTables, { facts, inferenceEntries });
+		resolveSlotContext(doc, slot, EMPTY_LOOKUP_TYPES, {
+			facts,
+			inferenceEntries,
+		});
 }
 
 function resolveSlotContext(

@@ -449,14 +449,16 @@ constructors and holds no `WeakMap` and no settled check for it.
   only while every part up to `k` lives, and goes once any of them does. A
   sequence that is empty or starts with `ABSENT_PART` would hang from the
   root, so it is derived for at each ask.
+- `ownedSnapshot` freezes and registers an independently built value, such
+  as a reader's lookup column types. It takes ownership of its entire value.
+  Later answers can hold it without walking every column again.
 - `answerOver` and `answerOverBy`: one answer per answer the table gave out
   (a form's structure, a slice, a plan). Only the root value of a kept answer
   counts; an object nested inside one, or any other object, is derived for
   each time.
 - `documentWorkspace`: the one exception, for the few objects that cannot be
   frozen: the two that keep filling as they are asked (the form link
-  projection context and a form's plan of generated nodes) and the reader's
-  and the editor's slot contexts, which hold their asker's lookup index. It
+  projection context and a form's plan of generated nodes). It
   keeps one per settled document and key, unfrozen, so every caller shares
   it instead of making its own. Each says what an open document gets: a fresh one at each
   ask where the workspace only saves work, an error where its askers read

@@ -3589,7 +3589,7 @@ function validateExpressionSlot(
 	errors: ValidationError[],
 	options: { readonly fieldOwnsAssignment?: boolean } = {},
 ): void {
-	const typeContext = slotContext(ctx.doc, slot, ctx.lookupTables ?? new Map());
+	const typeContext = slotContext(ctx.doc, slot, ctx.lookupTables);
 	if (typeContext === undefined) {
 		errors.push(
 			opError(

@@ -311,7 +311,6 @@ export function platformFeatureUses(
 	const features = options.features;
 	const wanted = (feature: PlatformFeatureId) =>
 		features === undefined || features.has(feature);
-	const lookupTables: LookupTypeIndex = options.lookupTables ?? new Map();
 	const walksExpressions = [...EXPRESSION_FEATURES].some(wanted);
 
 	/** The expression uses one owner's stored slots hold, each with the owner
@@ -364,7 +363,7 @@ export function platformFeatureUses(
 							site: { kind: "expression", ref: value.ref, path },
 						});
 			};
-			const context = slotContext(doc, value.ref, lookupTables);
+			const context = slotContext(doc, value.ref, options.lookupTables);
 			if (context === undefined) continue;
 			if (serverOnlySearchSlot(context.profile)) {
 				// HQ's server evaluates the rest of this slot, which no

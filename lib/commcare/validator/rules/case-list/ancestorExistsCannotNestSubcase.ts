@@ -133,7 +133,7 @@ export function ancestorExistsCannotNestSubcase(
 				uuid: moduleUuid,
 				slot: searchConditionSlot(mod.caseListConfig),
 			},
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		const findings = ctx === undefined ? [] : scanPredicate(filter, ctx);
 		for (const finding of findings) {
@@ -164,7 +164,7 @@ export function ancestorExistsCannotNestSubcase(
 				slot: "search_input_predicate",
 				member: { searchInputUuid: input.uuid },
 			},
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		const findings =
 			ctx === undefined ? [] : scanPredicate(input.predicate, ctx);

@@ -35,7 +35,7 @@ export function searchInputPredicateTypeCheck(
 				slot: "search_input_predicate",
 				member: { searchInputUuid: input.uuid },
 			},
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		if (ctx === undefined) continue;
 		const typeErrors = semanticCheckErrors(

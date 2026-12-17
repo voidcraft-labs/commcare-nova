@@ -375,7 +375,7 @@ export function nativeSearchFilters(
 				slot: "search_filter_value",
 				member: { filterUuid: filter.uuid },
 			},
-			lookups ?? new Map(),
+			lookups,
 		);
 		if (scope) {
 			for (const issue of semanticCheckErrors(

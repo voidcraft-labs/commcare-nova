@@ -217,7 +217,7 @@ function validateCarrier(
 					uuid: carrier.formUuid,
 					slot: "form_display_condition",
 				},
-		lookupTables ?? new Map(),
+		lookupTables,
 	);
 	if (ctx === undefined)
 		throw new Error("A saved display condition has no owning slot.");
@@ -350,7 +350,7 @@ function validateBadge(
 	lookupTables?: LookupTypeIndex,
 ): ValidationError[] {
 	if (badge?.kind !== "calculation") return [];
-	const ctx = slotContext(doc, slot, lookupTables ?? new Map());
+	const ctx = slotContext(doc, slot, lookupTables);
 	if (!ctx) throw new Error("A saved badge has no owning slot.");
 	const errors = semanticCheckErrors(
 		checkExpression(badge.expression, ctx),

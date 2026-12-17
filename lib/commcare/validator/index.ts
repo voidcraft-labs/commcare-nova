@@ -17,6 +17,7 @@ import {
 	type LookupTypeIndex,
 	slotContext,
 } from "@/lib/domain/expression/context";
+import { EMPTY_LOOKUP_TYPES } from "@/lib/domain/expression/lookupTypes";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import {
 	datumRefKey,
@@ -113,7 +114,7 @@ export type DeepValidationError =
 export function validateBlueprintDeep(
 	doc: BlueprintDoc,
 	scope?: ValidationScope,
-	lookupTables: LookupTypeIndex = new Map(),
+	lookupTables: LookupTypeIndex = EMPTY_LOOKUP_TYPES,
 ): DeepValidationError[] {
 	const errors: DeepValidationError[] = [];
 	for (const moduleUuid of doc.moduleOrder) {

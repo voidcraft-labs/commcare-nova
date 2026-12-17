@@ -138,15 +138,9 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   planGeneratedNodes`), another workspace, allocates a clock node's name
   when the emitter first asks for it; it becomes an answer once the clock
   reads it names are derived with the rest of the plan.
-- An expression context holds its asker's lookup index, which a kept answer
-  would freeze under its owner, so the reader's and the editor's slot
-  contexts are workspaces of the table and no answers.
-  A lookup index its maker freezes when it makes it can be held by an
-  answer, and the contexts become answers then.
 - The answers that still cost a walk per ask because their key is a function
   or an object made per call: `caseScalarTextGuards` and its siblings asked
-  with a placement predicate, the type checker's outcomes under a context
-  `resolveSlotContext` makes per check, and the case change edit verdict,
+  with a placement predicate, and the case change edit verdict,
   keyed by its candidate operation's JSON text.
 - One definition each of "this menu is Advanced" and "this menu owns this
   form".
