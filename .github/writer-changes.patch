@@ -115,7 +115,7 @@ index 53ff5024..608010f5 100644
  	};
  }
 diff --git a/lib/case-store/sql/compileExpression.ts b/lib/case-store/sql/compileExpression.ts
-index 684ceab8..38ad6ea6 100644
+index 684ceab8..1d3a19b9 100644
 --- a/lib/case-store/sql/compileExpression.ts
 +++ b/lib/case-store/sql/compileExpression.ts
 @@ -179,7 +179,8 @@ import {
@@ -128,7 +128,7 @@ index 684ceab8..38ad6ea6 100644
  
  // ---------------------------------------------------------------
  // Public types
-@@ -2401,6 +2402,19 @@ function submittedTextOutput(
+@@ -2401,6 +2402,21 @@ function submittedTextOutput(
  		}
  		return;
  	}
@@ -138,7 +138,9 @@ index 684ceab8..38ad6ea6 100644
 +	// or a later calculation can read the answer's timestamp as text.
 +	if (
 +		term.kind === "field" && !term.role && !term.filters &&
-+		ctx.formFieldTypes?.get(term.uuid) === "date" &&
++		(ctx.formFieldTypes?.get(term.uuid) === "date" ||
++			(ctx.formFieldTypes?.get(term.uuid) === undefined &&
++				ctx.bindings.calculatedFieldClasses?.get(term.uuid) === "date")) &&
 +		ctx.formFieldHeld?.get(term.uuid) === "date"
 +	) {
 +		const answer = formAnswersFor(term, ctx.bindings)?.get(term.uuid);
@@ -1274,22 +1276,25 @@ index 945328a5..3584dd1e 100644
  const HQ_INSTANT_TEXT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
  
 diff --git a/lib/preview/CLAUDE.md b/lib/preview/CLAUDE.md
-index 08a34519..00cca43c 100644
+index 08a34519..f0b1ccdc 100644
 --- a/lib/preview/CLAUDE.md
 +++ b/lib/preview/CLAUDE.md
-@@ -982,6 +982,10 @@ An entry whose case changes read a Hidden Value that can return a number or Bool
+@@ -982,6 +982,13 @@ An entry whose case changes read a Hidden Value that can return a number or Bool
  A list with an authored limit above 100 uses the worker's saved collection. It is scoped to the signed-in actor, Project, app, worker, run, and source list. Preview reads and checks choices in pages. Automatic selection keeps datum order and stops before opening a form if the full eligible set exceeds the maximum. The signed opening binds the collection's revision and the selected order. The submission sends that opening evidence and the store rechecks the selection in the write transaction. The older flat selection evidence keeps its bounded verifier so an existing opening can finish. App Tests use a disposable namespace and use the bounded flat path only when the entire configured maximum fits. Direct Web Apps links carry their own ordered case arguments under the same scoped selection header. Each occurrence has its own ordinal and the authorized form opening and submission keep repeats. Choice-page edits and the final launch use revisioned handles, and list selection limits still apply to the list itself.
  
  
 +Preview binds an automatic Hidden Value against the same effective case
 +properties as the exported form. A copy saved to Date opened can keep its
 +clock even when the app never supplied a label for that property.
++When one calculated answer can hold either a day or text under that
++bind, signed replay decides which one ran. An untyped update takes
++the worker's calendar day from a Date and keeps text as submitted.
 +
  A property marked `untypedAnswer` records the worker's history for the
  calculated Hidden Value it copies. A saved metadata leaf also records
  that history for a possible branch of a selection.
 diff --git a/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts b/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
-index a416af56..74bf8f98 100644
+index a416af56..2a24764b 100644
 --- a/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
 +++ b/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
 @@ -71,6 +71,7 @@ import {
@@ -1396,7 +1401,7 @@ index a416af56..74bf8f98 100644
  	it.each([
  		[
  			"2024-02-29",
-@@ -2360,6 +2436,204 @@ describe("engine → builder → executor acceptance", () => {
+@@ -2360,6 +2436,207 @@ describe("engine → builder → executor acceptance", () => {
  		},
  	);
  
@@ -1413,6 +1418,8 @@ index a416af56..74bf8f98 100644
 +		["Android", "labelled today"],
 +		["Web Apps", "mixed day"],
 +		["Android", "mixed day"],
++		["Web Apps", "mixed text"],
++		["Android", "mixed text"],
 +		["Web Apps", "conditional now"],
 +		["Android", "conditional now"],
 +		["Web Apps", "conditional day"],
@@ -1420,7 +1427,7 @@ index a416af56..74bf8f98 100644
 +	] as const)(
 +		"submits an older unmarked opening day from a direct Hidden Value (%s, %s)",
 +		async (platform, source) => {
-+			const mixed = source === "mixed day";
++			const mixed = source === "mixed day" || source === "mixed text";
 +			const calendar = source === "today" || source === "labelled today" || mixed;
 +			const clock = !calendar && source !== "conditional day";
 +			const copy = source === "automatic copy";
@@ -1459,7 +1466,7 @@ index a416af56..74bf8f98 100644
 +					const value = term(formField(uuids.extra));
 +					const selected = ifExpr(eq(formField(uuids.note),literal("other")), today(), value);
 +					const ops = draft.forms[formUuid].caseOperations;
-+					ops?.[0].writes?.push({property:"visit_note",value:source==="today"?value:selected});
++					ops?.find(op=>op.uuid===OP_ROOT)?.writes?.push({property:"visit_note",value:source==="today"?value:selected});
 +					draft.caseTypes?.push({ name:"visit", properties:[] });
 +					ops?.push({
 +						action:"create", uuid:OP_REPEAT,id:"record_visit",caseType:"visit",
@@ -1500,6 +1507,7 @@ index a416af56..74bf8f98 100644
 +			assertAdmittedPreviewDoc(doc);
 +			const store = makeStore(true);
 +			await seedSessionCase(store, doc);
++			if(calendar && !mixed) await store.applySchemaChange({appId:APP_ID, caseType:"visit", caseTypeSchemas:buildCaseTypeMap(doc)});
 +			const device = platform === "Android" ? androidDevice() : webAppsDevice();
 +			const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 +			const { opening, snapshot, boundCases } = await openSignedPatientForm(
@@ -1516,7 +1524,7 @@ index a416af56..74bf8f98 100644
 +			let mutation: Awaited<ReturnType<typeof recordWorkerSubmission>>;
 +			try {
 +				mutation = await recordWorkerSubmission({
-+					history: "absent",
++					history: mixed ? "required" : "absent",
 +					doc,
 +					form: formUuid,
 +					entry: ENTRY_KEY,
@@ -1526,7 +1534,7 @@ index a416af56..74bf8f98 100644
 +					boundCases,
 +					entryChoices: [],
 +					heldEntryValues: opening.resolvedEntries,
-+					answers: conditional ? { "/data/note": "clock" } : undefined,
++					answers: conditional ? { "/data/note": "clock" } : source === "mixed text" ? {"/data/note":"text"} : undefined,
 +				});
 +			} finally {
 +				time.mockRestore();
@@ -1539,7 +1547,7 @@ index a416af56..74bf8f98 100644
 +			// today() in the same date-and-time bind holds local midnight.
 +			// Its bare update must still save only the calendar day.
 +			const midnight = instantDatetimeValue(new Date(day + "T00:00:00").getTime(), zone);
-+			expect(answer?.value).toBe(calendar ? midnight : printed);
++			expect(answer?.value).toBe(source==="mixed text" ? day : calendar ? midnight : printed);
 +			const result = await submitMutation(
 +				doc,
 +				store,
@@ -1622,6 +1630,76 @@ index b1469647..73aec37c 100644
  			this.fieldWrites(field),
  		);
  
+diff --git a/lib/preview/engine/formWorkerHistory.ts b/lib/preview/engine/formWorkerHistory.ts
+index c52eeb99..28047052 100644
+--- a/lib/preview/engine/formWorkerHistory.ts
++++ b/lib/preview/engine/formWorkerHistory.ts
+@@ -7,7 +7,8 @@ import {
+ 	isSavedCaseMetadataWrite,
+ 	type Uuid,
+ } from "@/lib/domain";
+-import { rawCaseFacetSlot } from "@/lib/domain/caseWriteViews";
++import { fieldCaseWriteViews, rawCaseFacetSlot } from "@/lib/domain/caseWriteViews";
++import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+ import { caseWriteNumberText } from "@/lib/domain/expression/caseWriteNumberText";
+ import {
+ 	type ExpressionContext,
+@@ -20,6 +21,7 @@ import {
+ } from "@/lib/domain/expression/typeChecker";
+ import { isFormCaseEffectRead } from "@/lib/domain/expression/types";
+ import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
++import { fieldValueType } from "@/lib/domain/fieldValueType";
+ import { formContentUuid } from "@/lib/domain/formEntryCases";
+ import { operationFormFieldRefs } from "./caseOperationInputs";
+ 
+@@ -103,7 +105,7 @@ export function caseCalculationRoots(
+ 	const { fields } = form;
+ 	const saved = savedCalculationSources(doc, doc.forms[formUuid]);
+ 	const requiresReplay = new Map<Uuid, boolean>();
+-	const canHoldNumberOrBoolean = (uuid: Uuid): boolean => {
++	const needsAnswerClass = (uuid: Uuid): boolean => {
+ 		const field = fields.get(uuid);
+ 		if (field?.held === "number" || field?.held === "boolean") return true;
+ 		if (field?.hiddenValueSource !== "calculate") return false;
+@@ -113,13 +115,19 @@ export function caseCalculationRoots(
+ 		const ref = { entity: "field", uuid, slot: "calculate" } as const;
+ 		const calculation = form.expressionAt(ref);
+ 		if (!calculation) return false;
++		// A day calculation can share a date-and-time bind with text.
++		// Replay that choice before projecting the worker's local day.
++		// A calculation known to return a Date needs no extra history.
++		const ambiguousClock = () => field.held !== "date" &&
++			fieldValueType(doc.fields[uuid],effectiveCaseTypes(doc),fieldCaseWriteViews(doc,uuid)) === "datetime";
+ 		let context: ExpressionContext | undefined;
+ 		let found = false;
+ 		const inspect = (value: Expression) => {
+ 			visitAssignmentOutputs(value, [], (output) => {
+ 				if (found) return;
+ 				if (output.kind === "term" && output.term.kind === "field") {
+-					found = canHoldNumberOrBoolean(output.term.uuid);
++					found = needsAnswerClass(output.term.uuid) ||
++						(fields.get(output.term.uuid)?.held === "date" && ambiguousClock());
+ 					return;
+ 				}
+ 				if (output.kind === "term" && output.term.kind === "form-node") {
+@@ -164,7 +172,7 @@ export function caseCalculationRoots(
+ 				context ??= slotContext(doc, ref, new Map());
+ 				const held = context && typeOf(output, context)?.held;
+ 				const scalar = typeof held === "object" ? held.nodes : held;
+-				found = scalar === "number" || scalar === "boolean";
++				found = scalar === "number" || scalar === "boolean" || (scalar === "date" && ambiguousClock());
+ 			});
+ 		};
+ 		inspect(calculation);
+@@ -178,7 +186,7 @@ export function caseCalculationRoots(
+ 			(saved.has(uuid) ||
+ 				field.type === "decimal" ||
+ 				field.type === "int" ||
+-				canHoldNumberOrBoolean(uuid))
++				needsAnswerClass(uuid))
+ 		)
+ 			roots.add(uuid);
+ 	}
 diff --git a/proof/editors/conftest.py b/proof/editors/conftest.py
 index fe88805b..dbb45bea 100644
 --- a/proof/editors/conftest.py
