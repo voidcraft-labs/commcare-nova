@@ -20,7 +20,6 @@ import {
 	carryAnswer,
 	documentAnswer,
 	documentAnswerBy,
-	documentWorkspace,
 	type Frozen,
 	ownedSnapshot,
 	partAnswer,
@@ -507,55 +506,6 @@ describe("a derivation that throws", () => {
 		expect(flaky(doc)).toEqual(["Visits"]);
 		expect(flaky(doc)).toEqual(["Visits"]);
 		expect(derived).toBe(2);
-	});
-});
-
-describe("documentWorkspace", () => {
-	it("keeps one unfrozen workspace per document and options", () => {
-		let made = 0;
-		const workspace = documentWorkspace(
-			"workspace",
-			(metadataOnly: boolean) => metadataOnly,
-			(doc, metadataOnly) => {
-				made++;
-				return { doc, metadataOnly, filled: new Map<string, number>() };
-			},
-			"fresh",
-		);
-		const doc = clinic();
-		const first = workspace(doc, true);
-		expect(workspace(doc, true)).toBe(first);
-		expect(workspace(doc, false)).not.toBe(first);
-		expect(made).toBe(2);
-		first.filled.set("asked", 1);
-		expect(workspace(doc, true).filled.get("asked")).toBe(1);
-		expect(Object.isFrozen(first)).toBe(false);
-
-		const over = answerOver("over a workspace", (subject: object) => {
-			made++;
-			return Object.keys(subject).length;
-		});
-		over(first);
-		over(first);
-		expect(made).toBe(4);
-
-		const open = mistypedAsSettled(structuredClone(doc));
-		expect(workspace(open, true)).not.toBe(workspace(open, true));
-	});
-
-	it("refuses an open document where its askers share what it holds", () => {
-		const plan = documentWorkspace(
-			"shared plan",
-			(form: string) => form,
-			(_doc, form) => ({ form, taken: new Set<string>() }),
-			"refuse",
-		);
-		const doc = clinic();
-		expect(plan(doc, "a")).toBe(plan(doc, "a"));
-		const open = mistypedAsSettled(structuredClone(doc));
-		expect(() => plan(open, "a")).toThrow(
-			/"shared plan" was asked for a document that can still be written/,
-		);
 	});
 });
 

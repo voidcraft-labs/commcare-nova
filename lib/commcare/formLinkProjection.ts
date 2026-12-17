@@ -1024,7 +1024,7 @@ export const entryProjection = documentAnswerBy(
 		doc,
 		ctx,
 		moduleUuid,
-		formUuid,
+		formUuid?: Uuid,
 	): Readonly<AlignmentReport> & {
 		readonly datums: readonly SessionDatum[];
 	} => {
@@ -1430,7 +1430,7 @@ export const entryDatumIds = documentAnswerBy(
 		moduleUuid,
 		formUuid,
 	],
-	(doc, ctx, moduleUuid, formUuid): readonly EntryDatumId[] => {
+	(doc, ctx, moduleUuid, formUuid?: Uuid): readonly EntryDatumId[] => {
 		contextDocument("entryDatumIds", doc, ctx);
 		if (formUuid !== undefined) {
 			if (

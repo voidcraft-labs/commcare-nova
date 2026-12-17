@@ -895,7 +895,10 @@ function allocateGeneratedNodes(
 	const clockReads = new Map<Uuid, number>();
 	for (const operation of operations) {
 		for (const write of operation.writes ?? []) {
-			if (!holdsClockRead(write.value)) continue;
+			// Linked writes have no Save to Case block. Its property slot
+			// cannot describe the linked destination, even if both cases
+			// declare the same property. Validation reports unsupported writes.
+			if (write.via !== undefined || !holdsClockRead(write.value)) continue;
 			const type =
 				operation.retype ??
 				(operation.action === "own" ? moduleCaseType : operation.caseType);

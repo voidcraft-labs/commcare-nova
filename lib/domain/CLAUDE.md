@@ -456,15 +456,6 @@ constructors and holds no `WeakMap` and no settled check for it.
   (a form's structure, a slice, a plan). Only the root value of a kept answer
   counts; an object nested inside one, or any other object, is derived for
   each time.
-- `documentWorkspace`: the one exception, for the few objects that cannot be
-  frozen: the two that keep filling as they are asked (the form link
-  projection context and a form's plan of generated nodes). It
-  keeps one per settled document and key, unfrozen, so every caller shares
-  it instead of making its own. Each says what an open document gets: a fresh one at each
-  ask where the workspace only saves work, an error where its askers read
-  what each other left in it (the plan), since a fresh one would then be a
-  wrong answer. Emission settles its document once at its door
-  (`lib/commcare/expander.ts`), so it never meets that error.
 - `carryAnswer(answer, from, to)`: lets one document's kept answer stand as
   another's without deriving it. The caller vouches that the derivation would
   give both the same answer, so each call is a claim to read with care. The
