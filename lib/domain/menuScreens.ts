@@ -593,38 +593,42 @@ export function formRouteBeforeCase(
  * names) HQ's frame holds no shared case, and this answer still holds: it is
  * the domain's reading of the shape, and holds wherever the wire's does.
  *
- * Each call reads a view of its own, so the selection projection's per-document
- * cache never outlives a reducer's write to the same draft.
+ * Only settled menus, forms and orders share this answer. A draft gets a
+ * fresh view on every call, so no selection survives a reducer write.
  */
-function firstMenuSelection(doc: EntrySelectionSource) {
-	const view: EntrySelectionSource = {
-		modules: doc.modules,
-		moduleOrder: doc.moduleOrder,
-		forms: doc.forms,
-		formOrder: doc.formOrder,
-	};
-	let shared: ReturnType<typeof entrySelections>[number] | undefined;
-	for (const moduleUuid of projectedModulePreorder(view)) {
-		if (!moduleShowsFormsInMenuAbove(view.modules[moduleUuid])) continue;
-		for (const formUuid of (view.modules[moduleUuid]?.formsFromMenu
-			? menuFormUuidsOf(view, moduleUuid)
-			: view.formOrder[moduleUuid]) ?? []) {
-			if (view.forms[formUuid] === undefined) continue;
-			const choice = entrySelections(view, {
-				kind: "form",
-				module: moduleUuid,
-				form: formUuid,
-			})[0];
-			if (
-				choice === undefined ||
-				(shared !== undefined && choice.key !== shared.key)
-			)
-				return undefined;
-			shared ??= choice;
+const firstMenuSelection = partsAnswer(
+	"first menu selection",
+	{ modules: true, moduleOrder: true, forms: true, formOrder: true },
+	(doc: EntrySelectionSource) => {
+		const view: EntrySelectionSource = {
+			modules: doc.modules,
+			moduleOrder: doc.moduleOrder,
+			forms: doc.forms,
+			formOrder: doc.formOrder,
+		};
+		let shared: ReturnType<typeof entrySelections>[number] | undefined;
+		for (const moduleUuid of projectedModulePreorder(view)) {
+			if (!moduleShowsFormsInMenuAbove(view.modules[moduleUuid])) continue;
+			for (const formUuid of (view.modules[moduleUuid]?.formsFromMenu
+				? menuFormUuidsOf(view, moduleUuid)
+				: view.formOrder[moduleUuid]) ?? []) {
+				if (view.forms[formUuid] === undefined) continue;
+				const choice = entrySelections(view, {
+					kind: "form",
+					module: moduleUuid,
+					form: formUuid,
+				})[0];
+				if (
+					choice === undefined ||
+					(shared !== undefined && choice.key !== shared.key)
+				)
+					return undefined;
+				shared ??= choice;
+			}
 		}
-	}
-	return shared && { choice: shared, view };
-}
+		return shared && { choice: shared, view };
+	},
+);
 
 /** A static module return reads the same datum out of the submitting entry.
  * A survey or registration which never selected it cannot supply it. */

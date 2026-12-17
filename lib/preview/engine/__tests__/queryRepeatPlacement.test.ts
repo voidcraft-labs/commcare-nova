@@ -16,7 +16,6 @@ import { proseText } from "@/lib/domain/prose";
 import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
 import { XPathRuntime } from "../../xpath/workerClient";
 import { deserializeXPathWorkerValue } from "../../xpath/workerProjection";
-import { buildFieldTree } from "../fieldTree";
 import {
 	FormEngine,
 	type FormEngineAsyncEvaluator,
@@ -466,11 +465,7 @@ describe("the dependency graph", () => {
 				children: [{ id: "pick", kind: "text", label: proseText("Pick") }],
 			},
 		]).doc;
-		const cycles = new TriggerDag().reportCycles(
-			buildFieldTree(FORM, doc.fields, doc.fieldOrder),
-			doc,
-			FORM,
-		);
+		const cycles = new TriggerDag().reportCycles(doc, FORM);
 		expect(cycles.length).toBeGreaterThan(0);
 		expect(
 			cycles.some(({ path }) => path.includes("/data/items/item/pick")),

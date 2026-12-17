@@ -6,9 +6,12 @@ import {
 	type LookupReferenceExtractorRegistry,
 	type LookupReferenceOccurrence,
 	type LookupValidationContext,
+	PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
 } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
+import { documentAnswer, documentAnswerBy } from "@/lib/domain/answers";
 import { declaredPlatforms } from "@/lib/domain/platforms";
+import { isDeeplySettled } from "@/lib/domain/settled";
 import {
 	formBuilderTagCollisionSentence,
 	formBuilderTagSuggestion,
@@ -116,6 +119,7 @@ function inDocumentOrder(
 	doc: BlueprintDoc,
 	occurrences: readonly LookupReferenceOccurrence[],
 ): LookupReferenceOccurrence[] {
+	if (occurrences.length < 2) return [...occurrences];
 	const rank = new Map<string, readonly number[]>();
 	doc.moduleOrder.forEach((moduleUuid, moduleIndex) => {
 		rank.set(moduleUuid, [moduleIndex, -1]);
@@ -144,6 +148,24 @@ function inDocumentOrder(
 	);
 }
 
+const orderedReferences = documentAnswer("ordered lookup occurrences", (doc) =>
+	inDocumentOrder(
+		doc,
+		extractLookupReferenceOccurrences(
+			doc,
+			PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
+		),
+	),
+);
+
+const snapshotFindings = documentAnswerBy(
+	"lookup reference findings",
+	(context: LookupValidationContext) =>
+		context.kind === "available" ? [context.definitions] : null,
+	(doc, context: LookupValidationContext) =>
+		findings(doc, context, orderedReferences(doc)),
+);
+
 /**
  * Validate every exact occurrence against one caller-owned definition context.
  * Missing and foreign-Project resources are both represented by absence from
@@ -153,11 +175,25 @@ export function validateLookupReferences(
 	doc: BlueprintDoc,
 	context: LookupValidationContext,
 	registry: LookupReferenceExtractorRegistry,
+): readonly ValidationError[] {
+	// An injected extractor may read external state. A mutable definitions
+	// array must also be checked afresh, against the same ordered references.
+	if (registry !== PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS)
+		return findings(
+			doc,
+			context,
+			inDocumentOrder(doc, extractLookupReferenceOccurrences(doc, registry)),
+		);
+	return context.kind === "unavailable" || isDeeplySettled(context.definitions)
+		? snapshotFindings(doc, context)
+		: findings(doc, context, orderedReferences(doc));
+}
+
+function findings(
+	doc: BlueprintDoc,
+	context: LookupValidationContext,
+	occurrences: readonly LookupReferenceOccurrence[],
 ): ValidationError[] {
-	const occurrences = inDocumentOrder(
-		doc,
-		extractLookupReferenceOccurrences(doc, registry),
-	);
 	if (occurrences.length === 0) return [];
 	if (context.kind === "unavailable") {
 		return occurrences.map(unavailableFinding);

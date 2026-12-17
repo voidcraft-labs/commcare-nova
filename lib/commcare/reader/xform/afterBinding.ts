@@ -609,7 +609,7 @@ function checkCountFeedback(
 	const rows = countRowPaths(doc, formUuid, xform);
 	if (rows.size === 0) return;
 	const raised = new Set<DraftField>();
-	for (const cycle of new TriggerDag().reportCycles([], doc, formUuid)) {
+	for (const cycle of new TriggerDag().reportCycles(doc, formUuid)) {
 		if (cycle.countFeedback === undefined) continue;
 		const repeat = rows.get(cycle.countFeedback);
 		if (repeat === undefined || raised.has(repeat)) continue;

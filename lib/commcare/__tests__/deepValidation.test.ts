@@ -60,22 +60,11 @@ describe("functionRegistry", () => {
 
 // ── TriggerDag Cycle Reporting ──────────────────────────────────────
 
-/**
- * Small adapter: TriggerDag takes a `FieldTreeNode[]`. Tests construct a
- * throwaway doc so we can exercise the DAG without depending on the
- * runner. `buildFieldTree` is the same rose-tree builder the real
- * validator uses.
- */
-function treeFromFields(fields: FieldSpec[]) {
-	const doc = buildDoc({
+function docFromFields(fields: FieldSpec[]) {
+	return buildDoc({
 		appName: "Test",
 		modules: [{ name: "M", forms: [{ name: "F", type: "survey", fields }] }],
 	});
-	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-	return {
-		tree: buildFieldTree(formUuid, doc.fields, doc.fieldOrder),
-		doc,
-	};
 }
 
 const DAG_LOOKUP_TABLE = lookupTableIdSchema.parse(
@@ -111,23 +100,23 @@ describe("TriggerDag.reportCycles", () => {
 	// The leaf the others read (`a`) is a plain user input — a visible `int`.
 	it("returns empty for acyclic graph", () => {
 		const dag = new TriggerDag();
-		const { tree, doc } = treeFromFields([
+		const doc = docFromFields([
 			f({ kind: "int", id: "a", label: proseText("A") }),
 			f({ kind: "hidden", id: "b", calculate: "/data/a + 1" }),
 		]);
-		expect(
-			dag.reportCycles(tree, doc, doc.formOrder[doc.moduleOrder[0]][0]),
-		).toEqual([]);
+		expect(dag.reportCycles(doc, doc.formOrder[doc.moduleOrder[0]][0])).toEqual(
+			[],
+		);
 	});
 
 	it("detects A→B→A cycle", () => {
 		const dag = new TriggerDag();
-		const { tree, doc } = treeFromFields([
+		const doc = docFromFields([
 			f({ kind: "hidden", id: "a", calculate: "/data/b + 1" }),
 			f({ kind: "hidden", id: "b", calculate: "/data/a + 1" }),
 		]);
 		expect(
-			dag.reportCycles(tree, doc, doc.formOrder[doc.moduleOrder[0]][0]).length,
+			dag.reportCycles(doc, doc.formOrder[doc.moduleOrder[0]][0]).length,
 		).toBeGreaterThan(0);
 	});
 
@@ -135,7 +124,7 @@ describe("TriggerDag.reportCycles", () => {
 		"admits a parsed %s rule that reads its own answer",
 		(slot) => {
 			const uuid = testUuid(`self-${slot}`);
-			const { doc } = treeFromFields([
+			const doc = docFromFields([
 				f({ uuid, kind: "text", id: "name", label: "Name" }),
 			]);
 			const parsed = parseFormExpressionForSlot(
@@ -164,7 +153,7 @@ describe("TriggerDag.reportCycles", () => {
 	);
 
 	it("admits required metadata that reads a calculation of the same answer", () => {
-		const { doc } = treeFromFields([
+		const doc = docFromFields([
 			f({ kind: "text", id: "answer", required: "#form/size > 2" }),
 			f({
 				kind: "hidden",
@@ -178,14 +167,13 @@ describe("TriggerDag.reportCycles", () => {
 	it.each(["calculate", "relevant"] as const)(
 		"still rejects a self-read in cascading %s",
 		(slot) => {
-			const { tree, doc } = treeFromFields([
+			const doc = docFromFields([
 				slot === "calculate"
 					? f({ kind: "hidden", id: "self", calculate: "number(.) + 1" })
 					: f({ kind: "text", id: "self", relevant: "string-length(.) > 2" }),
 			]);
 			expect(
 				new TriggerDag().reportCycles(
-					tree,
 					doc,
 					doc.formOrder[doc.moduleOrder[0]][0],
 				),
@@ -195,7 +183,7 @@ describe("TriggerDag.reportCycles", () => {
 
 	it("handles diamond dependency (no cycle)", () => {
 		const dag = new TriggerDag();
-		const { tree, doc } = treeFromFields([
+		const doc = docFromFields([
 			f({ kind: "int", id: "a", label: proseText("A") }),
 			f({ kind: "hidden", id: "b", calculate: "/data/a + 1" }),
 			f({ kind: "hidden", id: "c", calculate: "/data/a + 2" }),
@@ -205,15 +193,15 @@ describe("TriggerDag.reportCycles", () => {
 				calculate: "/data/b + /data/c",
 			}),
 		]);
-		expect(
-			dag.reportCycles(tree, doc, doc.formOrder[doc.moduleOrder[0]][0]),
-		).toEqual([]);
+		expect(dag.reportCycles(doc, doc.formOrder[doc.moduleOrder[0]][0])).toEqual(
+			[],
+		);
 	});
 
 	it("includes field defaults and lookup filters in the authoring-time cycle proof", () => {
 		const fieldA = testUuid("20000000-0000-7000-8000-0000000000a1");
 		const fieldB = testUuid("20000000-0000-7000-8000-0000000000b1");
-		const { tree, doc } = treeFromFields([
+		const doc = docFromFields([
 			f({
 				uuid: fieldA,
 				kind: "text",
@@ -228,7 +216,6 @@ describe("TriggerDag.reportCycles", () => {
 		// (lookup filter edges register during expression collection since
 		// their runtime promotion); assert the cycle itself, not a rotation.
 		const cycles = new TriggerDag().reportCycles(
-			tree,
 			doc,
 			doc.formOrder[doc.moduleOrder[0]][0],
 		);
@@ -246,7 +233,7 @@ describe("TriggerDag.reportCycles", () => {
 	it("detects a calculate-to-options cycle", () => {
 		const fieldA = testUuid("20000000-0000-7000-8000-0000000000a3");
 		const fieldB = testUuid("20000000-0000-7000-8000-0000000000b3");
-		const { tree, doc } = treeFromFields([
+		const doc = docFromFields([
 			f({
 				uuid: fieldA,
 				kind: "hidden",
@@ -257,11 +244,7 @@ describe("TriggerDag.reportCycles", () => {
 		]);
 
 		expect(
-			new TriggerDag().reportCycles(
-				tree,
-				doc,
-				doc.formOrder[doc.moduleOrder[0]][0],
-			),
+			new TriggerDag().reportCycles(doc, doc.formOrder[doc.moduleOrder[0]][0]),
 		).toContainEqual({
 			path: ["/data/a", "/data/b", "/data/a"],
 		});
@@ -271,7 +254,7 @@ describe("TriggerDag.reportCycles", () => {
 		const fieldA = testUuid("20000000-0000-7000-8000-0000000000a4");
 		const fieldB = testUuid("20000000-0000-7000-8000-0000000000b4");
 		const fieldC = testUuid("20000000-0000-7000-8000-0000000000c4");
-		const { tree, doc } = treeFromFields([
+		const doc = docFromFields([
 			f({
 				uuid: fieldA,
 				kind: "text",
@@ -289,11 +272,7 @@ describe("TriggerDag.reportCycles", () => {
 		]);
 
 		expect(
-			new TriggerDag().reportCycles(
-				tree,
-				doc,
-				doc.formOrder[doc.moduleOrder[0]][0],
-			),
+			new TriggerDag().reportCycles(doc, doc.formOrder[doc.moduleOrder[0]][0]),
 		).toContainEqual({
 			path: ["/data/a", "/data/b", "/data/c", "/data/a"],
 		});
@@ -311,7 +290,7 @@ describe("TriggerDag.reportCycles", () => {
 		it("rejects a group whose relevant reads its own child", () => {
 			// The production shape: a quiz group that hides itself once its own
 			// answer is filled in.
-			const { tree, doc } = treeFromFields([
+			const doc = docFromFields([
 				f({
 					kind: "group",
 					id: "question_1_section",
@@ -323,7 +302,6 @@ describe("TriggerDag.reportCycles", () => {
 				}),
 			]);
 			const cycles = new TriggerDag().reportCycles(
-				tree,
 				doc,
 				doc.formOrder[doc.moduleOrder[0]][0],
 			);
@@ -346,7 +324,7 @@ describe("TriggerDag.reportCycles", () => {
 			// field outside the group reads the group's child, and the group
 			// reads that field. Neither authored expression references the
 			// other directly; the loop closes only through the cascade.
-			const { tree, doc } = treeFromFields([
+			const doc = docFromFields([
 				f({
 					kind: "int",
 					id: "first",
@@ -370,7 +348,6 @@ describe("TriggerDag.reportCycles", () => {
 				}),
 			]);
 			const cycles = new TriggerDag().reportCycles(
-				tree,
 				doc,
 				doc.formOrder[doc.moduleOrder[0]][0],
 			);
@@ -395,7 +372,7 @@ describe("TriggerDag.reportCycles", () => {
 		// it, and the runtime must keep the calculate edge rather than the
 		// constraint edge when it breaks that loop.
 		it("does not report a loop that closes only through a constraint", () => {
-			const { tree, doc } = treeFromFields([
+			const doc = docFromFields([
 				f({
 					kind: "text",
 					id: "flag",
@@ -414,7 +391,6 @@ describe("TriggerDag.reportCycles", () => {
 			]);
 			expect(
 				new TriggerDag().reportCycles(
-					tree,
 					doc,
 					doc.formOrder[doc.moduleOrder[0]][0],
 				),
@@ -423,7 +399,7 @@ describe("TriggerDag.reportCycles", () => {
 
 		it("does not report a loop that closes only through a label reference", () => {
 			const childUuid = testUuid("44444444-4444-4444-8444-444444444444");
-			const { tree, doc } = treeFromFields([
+			const doc = docFromFields([
 				f({
 					kind: "text",
 					id: "flag",
@@ -451,7 +427,6 @@ describe("TriggerDag.reportCycles", () => {
 			]);
 			expect(
 				new TriggerDag().reportCycles(
-					tree,
 					doc,
 					doc.formOrder[doc.moduleOrder[0]][0],
 				),
@@ -461,7 +436,7 @@ describe("TriggerDag.reportCycles", () => {
 		it("keeps the calculate edge and drops the constraint edge at runtime", () => {
 			// a calculates from b; b's constraint reads a. The only loop is
 			// through the constraint, so a change to b must still re-run a.
-			const { tree, doc } = treeFromFields([
+			const doc = docFromFields([
 				f({ kind: "hidden", id: "a", calculate: "/data/b + 1" }),
 				f({
 					kind: "int",
@@ -472,7 +447,11 @@ describe("TriggerDag.reportCycles", () => {
 			]);
 			const dag = new TriggerDag();
 			dag.build(
-				tree,
+				buildFieldTree(
+					doc.formOrder[doc.moduleOrder[0]][0],
+					doc.fields,
+					doc.fieldOrder,
+				),
 				formExpressionRuntime(
 					doc,
 					doc.formOrder[doc.moduleOrder[0]][0],
@@ -485,7 +464,7 @@ describe("TriggerDag.reportCycles", () => {
 		});
 
 		it("still re-validates on a constraint edge that closes no loop", () => {
-			const { tree, doc } = treeFromFields([
+			const doc = docFromFields([
 				f({ kind: "int", id: "a", label: proseText("A") }),
 				f({
 					kind: "int",
@@ -496,7 +475,11 @@ describe("TriggerDag.reportCycles", () => {
 			]);
 			const dag = new TriggerDag();
 			dag.build(
-				tree,
+				buildFieldTree(
+					doc.formOrder[doc.moduleOrder[0]][0],
+					doc.fields,
+					doc.fieldOrder,
+				),
 				formExpressionRuntime(
 					doc,
 					doc.formOrder[doc.moduleOrder[0]][0],
@@ -508,7 +491,7 @@ describe("TriggerDag.reportCycles", () => {
 		});
 
 		it("cascades through nested containers to a grandchild", () => {
-			const { tree, doc } = treeFromFields([
+			const doc = docFromFields([
 				f({
 					kind: "group",
 					id: "outer",
@@ -527,7 +510,6 @@ describe("TriggerDag.reportCycles", () => {
 				}),
 			]);
 			const cycles = new TriggerDag().reportCycles(
-				tree,
 				doc,
 				doc.formOrder[doc.moduleOrder[0]][0],
 			);
@@ -537,7 +519,7 @@ describe("TriggerDag.reportCycles", () => {
 		});
 
 		it("applies to a repeat's relevant as well", () => {
-			const { tree, doc } = treeFromFields([
+			const doc = docFromFields([
 				f({
 					kind: "repeat",
 					id: "visits",
@@ -548,7 +530,6 @@ describe("TriggerDag.reportCycles", () => {
 				}),
 			]);
 			const cycles = new TriggerDag().reportCycles(
-				tree,
 				doc,
 				doc.formOrder[doc.moduleOrder[0]][0],
 			);
@@ -562,7 +543,7 @@ describe("TriggerDag.reportCycles", () => {
 		});
 
 		it("accepts a group whose relevant reads only fields outside it", () => {
-			const { tree, doc } = treeFromFields([
+			const doc = docFromFields([
 				f({ kind: "int", id: "age", label: proseText("Age") }),
 				f({
 					kind: "group",
@@ -586,7 +567,6 @@ describe("TriggerDag.reportCycles", () => {
 			]);
 			expect(
 				new TriggerDag().reportCycles(
-					tree,
 					doc,
 					doc.formOrder[doc.moduleOrder[0]][0],
 				),
@@ -598,7 +578,7 @@ describe("TriggerDag.reportCycles", () => {
 			// even when no descendant scalar changes. Runtime therefore re-runs a
 			// descendant expression when the valid-by-construction container changes
 			// relevance.
-			const { tree, doc } = treeFromFields([
+			const doc = docFromFields([
 				f({ kind: "int", id: "age", label: proseText("Age") }),
 				f({
 					kind: "group",
@@ -612,7 +592,11 @@ describe("TriggerDag.reportCycles", () => {
 			]);
 			const dag = new TriggerDag();
 			dag.build(
-				tree,
+				buildFieldTree(
+					doc.formOrder[doc.moduleOrder[0]][0],
+					doc.fields,
+					doc.fieldOrder,
+				),
 				formExpressionRuntime(
 					doc,
 					doc.formOrder[doc.moduleOrder[0]][0],
@@ -630,7 +614,7 @@ describe("TriggerDag.reportCycles", () => {
 		const fieldA = testUuid("20000000-0000-7000-8000-0000000000a2");
 		const fieldB = testUuid("20000000-0000-7000-8000-0000000000b2");
 		const fieldC = testUuid("20000000-0000-7000-8000-0000000000c2");
-		const { tree, doc } = treeFromFields([
+		const doc = docFromFields([
 			f({
 				uuid: fieldA,
 				kind: "text",
@@ -667,7 +651,11 @@ describe("TriggerDag.reportCycles", () => {
 		};
 
 		dag.build(
-			tree,
+			buildFieldTree(
+				doc.formOrder[doc.moduleOrder[0]][0],
+				doc.fields,
+				doc.fieldOrder,
+			),
 			formExpressionRuntime(
 				doc,
 				doc.formOrder[doc.moduleOrder[0]][0],
@@ -689,11 +677,15 @@ describe("TriggerDag.reportCycles", () => {
 		expect(beforeReport.allPaths).not.toEqual([]);
 		/* The cycle proof (defaults included) mutates nothing runtime. */
 		expect(
-			dag.reportCycles(tree, doc, doc.formOrder[doc.moduleOrder[0]][0]),
+			dag.reportCycles(doc, doc.formOrder[doc.moduleOrder[0]][0]),
 		).not.toEqual([]);
 		expect(runtimeSnapshot()).toEqual(beforeReport);
 		dag.rebuild(
-			tree,
+			buildFieldTree(
+				doc.formOrder[doc.moduleOrder[0]][0],
+				doc.fields,
+				doc.fieldOrder,
+			),
 			formExpressionRuntime(
 				doc,
 				doc.formOrder[doc.moduleOrder[0]][0],

@@ -29,7 +29,11 @@ import {
 	searchInputOptions,
 	type Uuid,
 } from "@/lib/domain";
-import { documentAnswer, documentAnswerBy } from "@/lib/domain/answers";
+import {
+	documentAnswer,
+	documentAnswerBy,
+	partAnswer,
+} from "@/lib/domain/answers";
 import {
 	datumRefKey,
 	type Expression,
@@ -193,59 +197,69 @@ export function extractAstLookupReferences(input: {
 	readonly subpath?: readonly LookupReferencePathSegment[];
 	readonly location: LookupReferenceValidationLocation;
 }): ExtractedLookupReference[] {
-	const references: ExtractedLookupReference[] = [];
+	return readsOfExpression(input.ast).map((read) => ({
+		...read,
+		carrierUuid: input.carrierUuid,
+		location: input.location,
+		subpath: [...(input.subpath ?? []), ...read.subpath],
+	}));
+}
 
-	walkExpression(
-		input.ast,
-		{
+// A move or rename can change the owner, path or location without changing
+// the expression. Only the paths inside that tree travel with it.
+const readsOfExpression = partAnswer(
+	"lookup reads in expression",
+	(ast: Expression) => {
+		const references: Omit<
+			ExtractedLookupReference,
+			"carrierUuid" | "location"
+		>[] = [];
+
+		walkExpression(ast, {
 			visitTerm(term, path) {
 				if (term.kind !== "table-column") return;
 				references.push({
-					carrierUuid: input.carrierUuid,
 					subpath: [...path, "columnId"],
 					tableId: term.tableId,
 					read: term.columnId,
-					location: input.location,
 				});
 			},
 			visitExpression(expression, path) {
 				if (expression.kind === "table-lookup")
 					references.push({
-						carrierUuid: input.carrierUuid,
 						subpath: [...path, "resultColumnId"],
 						tableId: expression.tableId,
 						read: expression.resultColumnId,
-						location: input.location,
 					});
 				if (expression.kind === "table-rows")
 					references.push({
-						carrierUuid: input.carrierUuid,
 						subpath: [...path, "tableId"],
 						tableId: expression.tableId,
-						location: input.location,
 					});
 			},
-		},
-		input.subpath ?? [],
-	);
-	return references;
-}
+		});
+		return references;
+	},
+);
 
 function byUuid<T extends { readonly uuid: Uuid }>(left: T, right: T): number {
 	return left.uuid.localeCompare(right.uuid);
 }
 
-function sortedModules(doc: BlueprintDoc): Module[] {
-	return Object.values(doc.modules).sort(byUuid);
-}
+const sortedModules = partAnswer(
+	"lookup sorted modules",
+	(record: BlueprintDoc["modules"]) => Object.values(record).sort(byUuid),
+);
 
-function sortedForms(doc: BlueprintDoc): Form[] {
-	return Object.values(doc.forms).sort(byUuid);
-}
+const sortedForms = partAnswer(
+	"lookup sorted forms",
+	(record: BlueprintDoc["forms"]) => Object.values(record).sort(byUuid),
+);
 
-function sortedFields(doc: BlueprintDoc): Field[] {
-	return Object.values(doc.fields).sort(byUuid);
-}
+const sortedFields = partAnswer(
+	"lookup sorted fields",
+	(record: BlueprintDoc["fields"]) => Object.values(record).sort(byUuid),
+);
 
 function moduleLocation(module: Module): LookupReferenceValidationLocation {
 	return {
@@ -276,10 +290,12 @@ function formLocation(
 	};
 }
 
-function parentByField(doc: BlueprintDoc): ReadonlyMap<Uuid, Uuid> {
+function parentByField(
+	fieldOrder: BlueprintDoc["fieldOrder"],
+): ReadonlyMap<Uuid, Uuid> {
 	const parents = new Map<Uuid, Uuid>();
-	for (const parentUuid of Object.keys(doc.fieldOrder).sort()) {
-		for (const childUuid of doc.fieldOrder[parentUuid] ?? []) {
+	for (const parentUuid of Object.keys(fieldOrder).sort()) {
+		for (const childUuid of fieldOrder[parentUuid] ?? []) {
 			if (!parents.has(childUuid)) parents.set(childUuid, asUuid(parentUuid));
 		}
 	}
@@ -378,8 +394,8 @@ export function collectLookupOptionsSourceCarriers(
 	doc: BlueprintDoc,
 ): readonly LookupOptionsSourceCarrier[] {
 	const carriers: LookupOptionsSourceCarrier[] = [];
-	const parents = parentByField(doc);
-	for (const field of sortedFields(doc)) {
+	const parents = walkParents(doc.fieldOrder);
+	for (const field of sortedFields(doc.fields)) {
 		if (field.kind !== "single_select" && field.kind !== "multi_select") {
 			continue;
 		}
@@ -410,7 +426,7 @@ export function collectLookupOptionsSourceCarriers(
 			location: fieldLocation(doc, field, parents),
 		});
 	}
-	for (const module of sortedModules(doc)) {
+	for (const module of sortedModules(doc.modules)) {
 		for (const input of module.caseListConfig?.searchInputs ?? []) {
 			const query =
 				"options" in input && input.options.kind === "query"
@@ -477,7 +493,7 @@ function extractSearchInputOptions(
 	doc: BlueprintDoc,
 ): ExtractedLookupReference[] {
 	const references: ExtractedLookupReference[] = [];
-	for (const module of sortedModules(doc)) {
+	for (const module of sortedModules(doc.modules)) {
 		for (const input of module.caseListConfig?.searchInputs ?? []) {
 			const location = searchInputOptionsLocation(module, input);
 			if (
@@ -529,9 +545,9 @@ function extractLookupOptionsSources(
 	doc: BlueprintDoc,
 ): ExtractedLookupReference[] {
 	const references: ExtractedLookupReference[] = [];
-	const parents = parentByField(doc);
+	const parents = walkParents(doc.fieldOrder);
 
-	for (const field of sortedFields(doc)) {
+	for (const field of sortedFields(doc.fields)) {
 		if (field.kind !== "single_select" && field.kind !== "multi_select") {
 			continue;
 		}
@@ -591,10 +607,10 @@ function walkRegistered(
 ): RegisteredWalk {
 	const owners =
 		ownerKind === "field"
-			? sortedFields(doc)
+			? sortedFields(doc.fields)
 			: ownerKind === "form"
-				? sortedForms(doc)
-				: sortedModules(doc);
+				? sortedForms(doc.forms)
+				: sortedModules(doc.modules);
 	const bySlot = new Map<
 		SlotContextRef["slot"],
 		{ owner: { readonly uuid: Uuid }; values: ExpressionSlotValue[] }[]
@@ -605,6 +621,7 @@ function walkRegistered(
 			entity: ownerKind,
 			uuid: owner.uuid,
 		})) {
+			if (!readsOfExpression(value.expression).length) continue;
 			let values = held.get(value.ref.slot);
 			if (values === undefined) {
 				values = [];
@@ -622,11 +639,8 @@ function walkRegistered(
 	return { parents, bySlot };
 }
 
-/** Each field's parent, an answer of the document (`lib/domain/answers.ts`)
- *  every walk below shares. */
-const walkParents = documentAnswer("lookup walk field parents", (doc) =>
-	parentByField(doc),
-);
+/** Each field's parent, shared by every walk with this field order. */
+const walkParents = partAnswer("lookup walk field parents", parentByField);
 
 /**
  * One walk of every owner of a kind, an answer of the document per kind
@@ -637,7 +651,7 @@ const registeredWalk = documentAnswerBy(
 	"lookup registered walk",
 	(ownerKind: ExpressionCarrierRef["entity"]) => ownerKind,
 	(doc, ownerKind: ExpressionCarrierRef["entity"]) =>
-		walkRegistered(doc, ownerKind, walkParents(doc)),
+		walkRegistered(doc, ownerKind, walkParents(doc.fieldOrder)),
 );
 
 /** Registered expressions keep one path/address vocabulary across all carriers. */
@@ -835,6 +849,20 @@ function compareOccurrences(
 
 /** Extract deterministic occurrences through an explicit immutable registry. */
 export function extractLookupReferenceOccurrences(
+	doc: BlueprintDoc,
+	registry: LookupReferenceExtractorRegistry,
+): readonly LookupReferenceOccurrence[] {
+	return registry === PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS
+		? productionOccurrences(doc)
+		: extractOccurrences(doc, registry);
+}
+
+const productionOccurrences = documentAnswer(
+	"production lookup occurrences",
+	(doc) => extractOccurrences(doc, PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS),
+);
+
+function extractOccurrences(
 	doc: BlueprintDoc,
 	registry: LookupReferenceExtractorRegistry,
 ): readonly LookupReferenceOccurrence[] {

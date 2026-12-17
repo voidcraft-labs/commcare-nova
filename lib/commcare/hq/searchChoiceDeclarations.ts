@@ -24,11 +24,34 @@ export function searchChoiceDeclarations(
 	formCommand?: Extract<CalloutCommand, { kind: "form" }>,
 ): ReadonlyMap<string, string | null> | undefined {
 	if (!needed.size) return undefined;
+	return searchChoiceDeclarationsForMenus(
+		doc,
+		lookupNaming,
+		new Map([[moduleUuid, needed]]),
+		installationProfileUuid,
+		formCommand,
+	).get(moduleUuid);
+}
+
+/** Each profile prints one suite. Keep every Search's reads in its own
+ * scope, including when two entries ask for the same instance. */
+export function searchChoiceDeclarationsForMenus(
+	doc: BlueprintDoc,
+	lookupNaming: LookupWireNaming,
+	requests: ReadonlyMap<Uuid, ReadonlySet<string>>,
+	installationProfileUuid?: Uuid,
+	formCommand?: Extract<CalloutCommand, { kind: "form" }>,
+): ReadonlyMap<Uuid, ReadonlyMap<string, string | null>> {
 	const plan = emissionPlan(doc);
-	const scope = suiteSearchScope(
-		workerModuleOrder(plan.doc).indexOf(moduleUuid),
-	);
-	const reads = new Map([[scope, needed]]);
+	const scopes = new Map<Uuid, string>();
+	for (const [index, uuid] of workerModuleOrder(plan.doc).entries())
+		if (!scopes.has(uuid)) scopes.set(uuid, suiteSearchScope(index));
+	const reads = new Map<string, ReadonlySet<string>>();
+	for (const [uuid, needed] of requests) {
+		const scope = scopes.get(uuid);
+		if (scope !== undefined) reads.set(scope, needed);
+	}
+
 	const options = {
 		runtimeTarget: {
 			server: "production",
@@ -56,13 +79,18 @@ export function searchChoiceDeclarations(
 						: formCommand.module,
 					formCommand.form,
 				);
-	return (
-		readSuiteDetailSources(
-			serializeXml(el("suite", {}, [...suite])),
-			reads,
-			undefined,
-			true,
-			commandId,
-		)?.get(scope) ?? undefined
+	const sources = readSuiteDetailSources(
+		serializeXml(el("suite", {}, [...suite])),
+		reads,
+		undefined,
+		true,
+		commandId,
 	);
+	const result = new Map<Uuid, ReadonlyMap<string, string | null>>();
+	for (const uuid of requests.keys()) {
+		const scope = scopes.get(uuid);
+		const found = scope === undefined ? undefined : sources?.get(scope);
+		if (found) result.set(uuid, found);
+	}
+	return result;
 }

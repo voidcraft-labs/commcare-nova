@@ -270,28 +270,31 @@ const CLEAN_CASE_WORKSPACE_BOUNDARY: CaseWorkspaceBoundaryVerdicts = {
 	brokenColumnUuids: [],
 };
 
-/**
- * Every lookup reference finding of the document against one Project
- * definition snapshot, an answer of the document per snapshot
- * (`lib/domain/answers.ts`), so each case workspace filters the one
- * extraction rather than running its own. The snapshot is keyed by identity:
- * a context is a snapshot that never changes, and a new snapshot is a new
- * context.
- */
-const lookupReferenceFindings = documentAnswerBy(
-	"lookup reference findings",
-	(lookupContext: LookupValidationContext) => lookupContext,
-	(doc, lookupContext: LookupValidationContext) =>
-		validateLookupReferences(
+// Each workspace uses one immutable context per Project snapshot. Group
+// once so a page of menus doesn't filter the app's findings once per menu.
+const workspaceLookupFindings = documentAnswerBy(
+	"case workspace lookup findings by menu",
+	(context: LookupValidationContext) => context,
+	(doc, context: LookupValidationContext) => {
+		const groups = new Map<Uuid, ValidationError[]>();
+		for (const finding of validateLookupReferences(
 			doc,
-			lookupContext,
+			context,
 			PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
-		),
+		)) {
+			const menu = finding.location.moduleUuid;
+			if (menu === undefined) continue;
+			const group = groups.get(menu);
+			if (group) group.push(finding);
+			else groups.set(menu, [finding]);
+		}
+		return groups;
+	},
 );
 
 /**
  * The case workspace verdicts of one module, an answer of the document per
- * lookup snapshot and module. The snapshot is keyed by identity, as above.
+ * lookup snapshot and module. A context is one immutable snapshot.
  */
 const caseWorkspaceVerdictAnswer = documentAnswerBy(
 	"case workspace boundary verdicts",
@@ -346,9 +349,7 @@ function deriveCaseWorkspaceBoundaryVerdicts(
 		rule(mod, moduleUuid, doc, lookupTables),
 	);
 	findings.push(
-		...lookupReferenceFindings(doc, lookupContext).filter(
-			(finding) => finding.location.moduleUuid === moduleUuid,
-		),
+		...(workspaceLookupFindings(doc, lookupContext).get(moduleUuid) ?? []),
 	);
 
 	for (const finding of findings) {

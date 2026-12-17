@@ -40,7 +40,7 @@ import {
 	advancedMenuChainIndexUnder,
 } from "./advancedModule";
 import { allocateAdvancedTags } from "./advancedTags";
-import { documentAnswerBy } from "./answers";
+import { documentAnswerBy, partsAnswer } from "./answers";
 import {
 	basicCaseSlots,
 	type CaseSlotFacts,
@@ -82,7 +82,10 @@ import {
 	type ResolvedFormLinkTarget,
 	resolveFormLinkTarget,
 } from "./formLinkTargets";
-import { firstOrderedModuleListingForm } from "./formMembership";
+import {
+	firstOrderedModuleListingForm,
+	modulesListingForm,
+} from "./formMembership";
 import {
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
@@ -90,6 +93,7 @@ import {
 	caseHasSubmittedAttribution,
 	caseOperationRunsPerSelectedCase,
 	type Form,
+	type FormLinkEntry,
 	formLinkEntries,
 	isSelectedEntryCaseTarget,
 	opensWithWorkerValue,
@@ -102,7 +106,11 @@ import {
 } from "./forms";
 import { uniqueSlug } from "./idSlug";
 import { documentScope, type LinkScope, scopeAnswerBy } from "./linkScope";
-import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
+import {
+	moduleParent,
+	projectedModulePreorder,
+	projectedModuleSet,
+} from "./moduleHierarchy";
 import type { AdvancedIneligibility, CasePlacement } from "./placements";
 import {
 	isHeldOnlyCaseWriteName,
@@ -944,10 +952,20 @@ function candidateNewCases(
  * ordinal. This can promote the menu to Advanced. Now use that plan's
  * actual positions to match repeated choices. A repeated open takes a
  * position, and an ID minted inside a saved block takes none. */
-function openingPositions(doc: BlueprintDoc, formUuid: Uuid, moduleUuid: Uuid) {
+function openingPositions(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	moduleUuid: Uuid,
+	only?: FormLinkEntry,
+) {
 	const positions = new Map<Uuid, number>();
-	const required = new Set(computeCarriedCreates(doc, formUuid, false).keys());
-	if (computeKindTriggers(doc, moduleUuid, false).length) {
+	const required = new Set(
+		computeCarriedCreates(doc, formUuid, false, only).keys(),
+	);
+	if (
+		computeKindTriggers(doc, moduleUuid, false, only && { formUuid, only })
+			.length
+	) {
 		buildEntryActionPlan(doc, formUuid, required).actions.opens.forEach(
 			(open, index) => {
 				if (!open.repeat) positions.set(open.operationUuid, index);
@@ -1032,14 +1050,25 @@ function targetSelections(
 	];
 }
 
+/** The first listing here follows the projected preorder, which can
+ * differ from the authored menu order on a provisional document. */
+const projectedOrder = partsAnswer(
+	"link source menu order",
+	{ moduleOrder: true, modules: true },
+	(doc: Pick<BlueprintDoc, "moduleOrder" | "modules">) =>
+		projectedModulePreorder(doc),
+);
+
 function linkTargetResolves(
 	doc: BlueprintDoc,
 	target: ResolvedFormLinkTarget,
 ): boolean {
-	if (!projectedModulePreorder(doc).includes(target.moduleUuid)) return false;
+	if (!projectedModuleSet(doc).has(target.moduleUuid)) return false;
 	return (
 		target.type === "module" ||
-		(doc.formOrder[target.moduleUuid] ?? []).includes(target.formUuid)
+		modulesListingForm(doc.formOrder, target.formUuid).includes(
+			target.moduleUuid,
+		)
 	);
 }
 
@@ -1071,25 +1100,37 @@ export const carriedCreates: (
 	(doc, formUuid) => computeCarriedCreates(doc, formUuid),
 );
 
+/** The creates a single link would carry, including the opening order
+ * that link alone requires when several opens have the same type. */
+export function createsCarriedByLink(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	entry: FormLinkEntry,
+): ReadonlyMap<Uuid, Uuid> {
+	return computeCarriedCreates(doc, formUuid, true, entry);
+}
+
 function computeCarriedCreates(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	matchAllocatedTags = true,
+	only?: FormLinkEntry,
 ): ReadonlyMap<Uuid, Uuid> {
 	const form = doc.forms[formUuid];
 	const links =
 		form === undefined
 			? []
-			: formLinkEntries(form).map(({ link }) => ({
+			: (only ? [only] : formLinkEntries(form)).map(({ link }) => ({
 					uuid: link.uuid,
 					condition: "condition" in link ? link.condition : undefined,
 					datums: link.datums,
 					target: resolveFormLinkTarget(doc, formUuid, link.target),
 				}));
 	if (links.length === 0) return new Map();
-	const moduleUuid = projectedModulePreorder(doc).find((uuid) =>
-		(doc.formOrder[uuid] ?? []).includes(formUuid),
-	);
+	const moduleUuid = firstOrderedModuleListingForm(
+		{ moduleOrder: projectedOrder(doc), formOrder: doc.formOrder },
+		formUuid,
+	) as Uuid | undefined;
 	if (moduleUuid === undefined) return new Map();
 	const candidates = candidateNewCases(doc, formUuid, moduleUuid);
 	if (candidates.length === 0) return new Map();
@@ -1100,7 +1141,7 @@ function computeCarriedCreates(
 		new Set(candidates.map((row) => row.caseType)).size < candidates.length;
 	const positions =
 		matchAllocatedTags && repeatedType
-			? openingPositions(doc, formUuid, moduleUuid)
+			? openingPositions(doc, formUuid, moduleUuid, only)
 			: undefined;
 	// A second match can itself call for an Advanced open. Keep the
 	// unplaced alternatives behind the actions that already supply IDs.
@@ -1255,6 +1296,7 @@ function computeKindTriggers(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	matchAllocatedTags = true,
+	probe?: { formUuid: Uuid; only: FormLinkEntry },
 ): readonly AdvancedKindReason[] {
 	const module = doc.modules[moduleUuid];
 	if (module === undefined) return [];
@@ -1275,7 +1317,12 @@ function computeKindTriggers(
 			found.push({ kind: "form-entry", formUuid });
 		const links = matchAllocatedTags
 			? carriedCreates(doc, formUuid)
-			: computeCarriedCreates(doc, formUuid, false);
+			: computeCarriedCreates(
+					doc,
+					formUuid,
+					false,
+					probe?.formUuid === formUuid ? probe.only : undefined,
+				);
 		if (links.size === 0) continue;
 		const carriedSet = new Set(links.keys());
 		for (const [operationUuid, linkUuid] of links)
