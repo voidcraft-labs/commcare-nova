@@ -3,7 +3,7 @@
  * shape the intent observation runs and its judge holds Core to
  * (`proof/observe/intent.py::expectations`, `proof/checks/intent.py::value_differences`).
  *
- * Each expectation names an export (`local`, or `A` or `B` for HQ's build
+ * Each expectation names an export (`local`, or `A`, `B` or `B-edit` for HQ's build
  * under a configuration, `minimum` unless it names one), a form of the
  * document by its Nova uuid, the request Core's `evaluate` op runs there
  * (`proof/core/src/nova/proof/core/Evaluate.java`), and the values Core must
@@ -56,7 +56,7 @@ export interface ExpectedValue {
 
 export interface Expectation {
 	readonly id: string;
-	readonly export: "local" | "A" | "B";
+	readonly export: "local" | "A" | "B" | "B-edit";
 	readonly configuration?: string;
 	readonly form: Uuid;
 	/** A file in the document's directory holding the restore Core runs over. */

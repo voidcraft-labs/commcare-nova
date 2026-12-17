@@ -1856,6 +1856,13 @@ When a worker's answer isn't a date, HQ refuses the form when it's submitted, an
 Preview refuses it the same way. A phone finishes the form only when the answer
 is a calendar day, such as 2024-02-29.
 
+If you change **Date opened** to read a date column in a data table, future
+edits need to give a date too. This also applies when a Hidden Value
+looks up the date for you or another form saves it to a case property.
+Undo can bring back a value the form kept from HQ. For dates you set
+in Nova, Undo checks the columns as they are now. A text column still
+counts as text even if every row looks like a date.
+
 Some HQ forms save two values for a case’s name. A case change can set the
 display name that the device sees and separately save a `name` value. HQ uses
 that second value as the display name on the next sync. Nova preserves both

@@ -113,10 +113,15 @@ describe("the targeted documents", () => {
 			expect(document.source.kind).toBe("targeted");
 			const expected = document.expected as Expected;
 			expect(expected.intent.length).toBeGreaterThan(0);
-			const forms = formsOf(document.doc);
 			const files = new Set(Object.keys(document.files ?? {}));
 			for (const entry of expected.intent) {
-				expect(forms, `${document.id}: ${entry.id}`).toContain(entry.form);
+				const doc =
+					entry.export === "B-edit" ? document.edit?.nextDoc : document.doc;
+				if (!doc)
+					throw new Error(`${document.id}: ${entry.id} needs an edited app.`);
+				expect(formsOf(doc), `${document.id}: ${entry.id}`).toContain(
+					entry.form,
+				);
 				if (entry.restore !== undefined) {
 					expect(files, `${document.id}: ${entry.id}`).toContain(entry.restore);
 				}

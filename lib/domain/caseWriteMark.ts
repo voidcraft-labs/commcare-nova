@@ -10,6 +10,7 @@ import { declaredTypeHolds } from "./casePropertyTypes";
 import { caseDataTypeForFieldKind } from "./caseTypes";
 import { caseWriteValueField } from "./caseWriteViews";
 import {
+	connectCalculationSlot,
 	type ExpressionFacts,
 	expressionFacts,
 	type LookupTypeIndex,
@@ -18,23 +19,38 @@ import {
 import {
 	hiddenWriterVerdict,
 	inferExpressionTypes,
+	openingDayAnswerFacts,
+	openingDayPropertyWriters,
+	repeatCountRead,
 } from "./expression/inference";
+import { isLookupTypeSnapshot } from "./expression/lookupTypes";
 import {
 	type CheckOutcome,
 	checkExpression,
 	STRUCTURAL_LOOKUP_CHECK_CODES,
 	semanticCheckErrors,
 } from "./expression/typeChecker";
-import { type Expression, isExpression } from "./expression/types";
-import { walkExpressionTerms } from "./expression/walk";
+import { type Expression, isExpression, type Term } from "./expression/types";
+import { walkExpression, walkExpressionTerms } from "./expression/walk";
+import type { HiddenField } from "./fields";
+import { openingAssignmentPropertyType } from "./formOpeningAssignments";
 import {
 	type CaseOperation,
 	type CaseOperationWrite,
 	type CaseWriteKey,
+	caseWriteIdOf,
+	caseWriteKeyId,
 	caseWriteKeyOf,
 	type Form,
 	sameCaseWriteKey,
 } from "./forms";
+import { lookupReadType } from "./lookupRead";
+import { visitOpeningProperties } from "./openingDayProperties";
+import {
+	expressionSlotKey,
+	expressionSlotValue,
+	expressionSlotValues,
+} from "./referenceSlots";
 import { settledEditOf } from "./settled";
 import {
 	CASE_OPENED_DAY_PROPERTY,
@@ -42,6 +58,275 @@ import {
 	isStandardCaseListProperty,
 } from "./standardCaseProperties";
 import type { Uuid } from "./uuid";
+
+/** Follow the same generated calculations as the expression checker.
+ * A delivery can have several independent expressions on one activity,
+ * so its field identity alone cannot name the answer being read. */
+function generatedInput(fields: BlueprintDoc["fields"], term: Term) {
+	const count = repeatCountRead(term);
+	if (count) {
+		const repeat = fields[count];
+		if (
+			repeat?.kind === "repeat" &&
+			repeat.repeat_mode === "count_bound" &&
+			isExpression(repeat.repeat_count)
+		)
+			return { uuid: count, key: count, value: repeat.repeat_count };
+	}
+	if (term.kind !== "form-node") return;
+	const slot = connectCalculationSlot(term.node);
+	if (!slot || fields[slot.uuid]?.kind !== "connect_activity") return;
+	const value = expressionSlotValue({ fields, forms: {}, modules: {} }, slot);
+	if (isExpression(value))
+		return { uuid: slot.uuid, key: expressionSlotKey(slot), value };
+}
+
+/** A single expression and the answers it reads. */
+export function visitOpeningInputs(
+	fields: BlueprintDoc["fields"],
+	value: Expression,
+	tables: LookupTypeIndex | undefined,
+	input: (uuid: Uuid, generated?: ReturnType<typeof generatedInput>) => void,
+) {
+	let readsTable = false;
+	let incomplete = false;
+	let readsProperty = false;
+	walkExpression(value, {
+		visitExpression(node) {
+			if (node.kind !== "table-lookup" && node.kind !== "table-rows") return;
+			readsTable = true;
+			const columns = tables?.get(node.tableId);
+			if (
+				!columns ||
+				(node.kind === "table-lookup" &&
+					lookupReadType(columns, node.resultColumnId) === undefined)
+			)
+				incomplete = true;
+		},
+		visitTerm(term) {
+			if (term.kind === "form-case" || term.kind === "prop")
+				readsProperty = true;
+			if (
+				term.kind === "table-column" &&
+				lookupReadType(tables?.get(term.tableId), term.columnId) === undefined
+			)
+				incomplete = true;
+			const generated = generatedInput(fields, term);
+			if (generated) input(generated.uuid, generated);
+			if (term.kind === "field" && term.role === undefined) input(term.uuid);
+		},
+	});
+	return { readsTable, incomplete, readsProperty };
+}
+
+/** Follow the actual input of the update, including copies and starting
+ * answers. A condition on the update itself does not supply its value.
+ * Visit each field once even on an unfinished edit containing a cycle. */
+export function openingDayInputs(
+	doc: Pick<BlueprintDoc, "fields">,
+	value: Expression,
+	tables?: LookupTypeIndex,
+	observePropertyReads?: (value: Expression) => void,
+) {
+	const seen = new Set<Uuid>();
+	const counts = new Map<Uuid, Expression>();
+	const connect = new Map<string, Expression>();
+	const sources: Pick<
+		HiddenField,
+		"uuid" | "calculate" | "default_value" | "answerType"
+	>[] = [];
+	const pending = [value];
+	let readsTable = false;
+	let indirect = false;
+	let incomplete = false;
+	const input = (uuid: Uuid, generated?: ReturnType<typeof generatedInput>) => {
+		if (generated) {
+			if (generated.key === uuid) {
+				if (counts.has(uuid)) return;
+				counts.set(uuid, generated.value);
+			} else {
+				if (connect.has(generated.key)) return;
+				connect.set(generated.key, generated.value);
+			}
+			pending.push(generated.value);
+			return;
+		}
+		if (seen.has(uuid)) return;
+		seen.add(uuid);
+		const field = doc.fields[uuid];
+		if (!field) return;
+		if ("default_value" in field && isExpression(field.default_value))
+			pending.push(field.default_value);
+		if (field.kind !== "hidden") return;
+		const { calculate, default_value, answerType } = field;
+		sources.push({ uuid, calculate, default_value, answerType });
+		if (isExpression(calculate)) pending.push(calculate);
+	};
+	for (const [index, expression] of pending.entries()) {
+		const read = visitOpeningInputs(doc.fields, expression, tables, input);
+		if (read.readsProperty) observePropertyReads?.(expression);
+		readsTable ||= read.readsTable;
+		indirect ||= index > 0 && read.readsTable;
+		incomplete ||= read.incomplete;
+	}
+	return {
+		readsTable,
+		indirect,
+		incomplete,
+		sources,
+		fields: seen,
+		counts,
+		connect,
+	};
+}
+
+/** The same case property can be written by more than one form. Keep
+ * its key distinct from field IDs and generated expression slot keys. */
+export function openingPropertyKey(caseType: string, property: string) {
+	return JSON.stringify(["case", caseType, property]);
+}
+
+/** Propagate table reads and unknown types once along each dependency.
+ * Forms share ordinary properties even when their fields never reference
+ * one another. Do not infer the producers of a case property for a graph
+ * that has no property reads. */
+function deriveTableInputs(
+	doc: BlueprintDoc,
+	tables: LookupTypeIndex | undefined,
+	withProperties: boolean,
+) {
+	const { fields } = doc;
+	const readers = new Map<string, string[]>();
+	const readsTable = new Set<string>();
+	const incomplete = new Set<string>();
+	const edge = (source: string, target: string) => {
+		const list = readers.get(source) ?? [];
+		list.push(target);
+		readers.set(source, list);
+	};
+	const propertyEdge = (caseType: string, property: string, target: string) => {
+		withProperties = true;
+		edge(openingPropertyKey(caseType, property), target);
+	};
+	const inspect = (key: string, value: Expression | undefined) => {
+		if (!isExpression(value)) return;
+		const read = visitOpeningInputs(fields, value, tables, (uuid, generated) =>
+			edge(generated?.key ?? uuid, key),
+		);
+		if (read.readsProperty)
+			visitOpeningProperties(doc, value, (type, property) =>
+				propertyEdge(type, property, key),
+			);
+		if (read.readsTable) readsTable.add(key);
+		if (read.incomplete) incomplete.add(key);
+	};
+	for (const field of Object.values(fields)) {
+		if ("default_value" in field) inspect(field.uuid, field.default_value);
+		if (field.kind === "hidden") inspect(field.uuid, field.calculate);
+		else if (field.kind === "repeat" && field.repeat_mode === "count_bound")
+			inspect(field.uuid, field.repeat_count);
+		else if (field.kind === "connect_activity") {
+			const slots = expressionSlotValues(
+				{ fields, forms: {}, modules: {} },
+				{ entity: "field", uuid: field.uuid },
+			);
+			for (const { ref, expression } of slots)
+				inspect(expressionSlotKey(ref), expression);
+		}
+	}
+	for (const form of Object.values(doc.forms))
+		for (const load of form.openingAssignments ?? []) {
+			const type = openingAssignmentPropertyType(doc, form.uuid, load);
+			if (type !== undefined) propertyEdge(type, load.property, load.field);
+		}
+	if (withProperties)
+		for (const writer of openingDayPropertyWriters(doc))
+			inspect(
+				openingPropertyKey(writer.caseType, writer.property),
+				writer.value,
+			);
+	// A Set's iterator sees additions. A cycle cannot add the same key twice.
+	for (const affected of [readsTable, incomplete])
+		for (const key of affected)
+			for (const reader of readers.get(key) ?? []) affected.add(reader);
+	return { readsTable, incomplete };
+}
+
+const tableInputs = documentAnswerBy(
+	"opening day table inputs",
+	(tables: LookupTypeIndex | undefined, withProperties: boolean) => [
+		tables,
+		withProperties,
+	],
+	deriveTableInputs,
+);
+
+function tableReads(
+	doc: BlueprintDoc,
+	value: Expression,
+	tables?: LookupTypeIndex,
+) {
+	const sources: string[] = [];
+	const direct = visitOpeningInputs(
+		doc.fields,
+		value,
+		tables,
+		(uuid, generated) => {
+			sources.push(generated?.key ?? uuid);
+		},
+	);
+	if (direct.readsProperty)
+		visitOpeningProperties(doc, value, (type, property) =>
+			sources.push(openingPropertyKey(type, property)),
+		);
+	if (!sources.length) return { ...direct, indirect: false };
+	const inputs =
+		tables && !isLookupTypeSnapshot(tables)
+			? deriveTableInputs(doc, tables, direct.readsProperty)
+			: tableInputs(doc, tables, direct.readsProperty);
+	const indirect = sources.some((source) => inputs.readsTable.has(source));
+	return {
+		readsTable: direct.readsTable || indirect,
+		indirect,
+		incomplete:
+			direct.incomplete ||
+			sources.some((source) => inputs.incomplete.has(source)),
+	};
+}
+
+/** Whether an answer supplying the write reads a table. */
+export function openingDayDependsOnTable(doc: BlueprintDoc, value: Expression) {
+	return tableReads(doc, value).indirect;
+}
+
+/** Whether the write reads a table itself or through an answer. */
+export function openingDayReadsTable(doc: BlueprintDoc, value: Expression) {
+	return tableReads(doc, value).readsTable;
+}
+
+function lookupFacts(
+	doc: BlueprintDoc,
+	tables: LookupTypeIndex,
+): ExpressionFacts {
+	return { ...expressionFacts(doc), ...openingDayAnswerFacts(doc, tables) };
+}
+
+const savedLookupFacts = documentAnswerBy(
+	"opening day lookup facts",
+	(tables: LookupTypeIndex) => tables,
+	lookupFacts,
+);
+
+/** The field's own writer rule only knows the document. Where a Hidden
+ * Value needs a Project column, judge the submitted answer at the write. */
+export function openingDayLookupFacts(
+	doc: BlueprintDoc,
+	tables: LookupTypeIndex,
+): ExpressionFacts {
+	return isLookupTypeSnapshot(tables)
+		? savedLookupFacts(doc, tables)
+		: lookupFacts(doc, tables);
+}
 
 /** A Hidden Value's field rule judges only its first destination. A
  * second opening update checks its own assignment unless it saves the
@@ -100,8 +385,9 @@ function openingDayField(doc: BlueprintDoc, write: CaseOperationWrite) {
  *
  * Trace back from those property writes and from other opening writes
  * being compared. An answer used only by a display condition or by an
- * unsaved calculation cannot affect either. A generated node can stand
- * for another expression, so keep separate comparisons when we reach one.
+ * unsaved calculation cannot affect either. Follow generated Connect
+ * values and repeat counts. Other generated nodes can stand for another
+ * expression, so keep separate comparisons when we reach one.
  * Other values keep the original facts and need only the opposite slot.
  */
 function independentWrites(
@@ -114,21 +400,26 @@ function independentWrites(
 	const candidates = writes.filter(
 		(write) =>
 			write.property === CASE_OPENED_DAY_PROPERTY &&
-			(write.reservedName === true) !== marked &&
+			(write.reservedName !== undefined) !== marked &&
 			(openingDayField(doc, write)?.kind === "hidden") === hidden,
 	);
 	if (!candidates.length || (!hidden && candidates.length === 1))
 		return candidates;
-	const pending = new Set<Uuid>();
+	const pending = new Map<string, Expression | undefined>();
 	const inputs = new Set<Uuid>();
 	let generated = false;
 	const visit = (value: Expression | undefined) => {
 		if (!isExpression(value)) return;
 		walkExpressionTerms(value, (term) => {
-			if (term.kind === "form-node") generated = true;
-			if (term.kind !== "field") return;
+			if (term.kind === "form-node") {
+				const source = generatedInput(doc.fields, term);
+				if (source) pending.set(source.key, source.value);
+				else generated = true;
+			}
+			if (term.kind !== "field" || doc.fields[term.uuid]?.kind !== "hidden")
+				return;
 			inputs.add(term.uuid);
-			pending.add(term.uuid);
+			pending.set(term.uuid, undefined);
 		});
 	};
 	if (candidates.length > 1) {
@@ -138,19 +429,24 @@ function independentWrites(
 			else {
 				// Its own write doesn't count. A second destination does.
 				if (pending.has(source.uuid)) inputs.add(source.uuid);
-				pending.add(source.uuid);
+				pending.set(source.uuid, undefined);
 			}
 		}
 	}
 	if (hidden)
 		for (const write of writes)
 			if (!isStandardCaseListProperty(write.property)) visit(write.value);
-	// A Set visits additions too, so chains and cycles need one pass.
-	for (const uuid of pending) {
+	// A Map visits additions too, so chains and cycles need one pass.
+	for (const [uuid, calculation] of pending) {
+		if (calculation) {
+			visit(calculation);
+			continue;
+		}
 		const field = doc.fields[uuid];
-		if (field?.kind !== "hidden") continue;
-		visit(field.calculate);
-		visit(field.default_value);
+		if (field?.kind === "hidden") {
+			visit(field.calculate);
+			visit(field.default_value);
+		}
 	}
 	if (generated) return [];
 	if (!hidden) return candidates;
@@ -218,10 +514,17 @@ export function openingDayWriteNeedsMark(
 			? undefined
 			: caseDataTypeForFieldKind(field.kind);
 	if (given !== undefined && !declaredTypeHolds(given, "date")) return true;
+	// Without a Project snapshot, an older batch judged the assignment
+	// with the answer facts in its document. Preserve that implicit
+	// result on replay. The commit gate defers these writes below.
+	const inputs = lookupTables && tableReads(doc, write.value, lookupTables);
+	if (inputs?.incomplete) return undefined;
 	const sharedFacts =
-		field?.kind === "hidden" ? undefined : (facts?.() ?? expressionFacts(doc));
+		field?.kind === "hidden" || inputs?.indirect
+			? undefined
+			: (facts?.() ?? expressionFacts(doc));
 	const candidateFor = (marked: boolean) => {
-		if ((write.reservedName === true) === marked) return doc;
+		if ((write.reservedName !== undefined) === marked) return doc;
 		const shared = independentOpeningDays(
 			doc,
 			marked,
@@ -250,6 +553,10 @@ export function openingDayWriteNeedsMark(
 				CASE_OPENED_DAY_PROPERTY
 		)
 			return 1;
+		const answers =
+			inputs?.indirect && lookupTables
+				? openingDayLookupFacts(judged, lookupTables)
+				: undefined;
 		const typeContext = slotContext(
 			judged,
 			{
@@ -263,18 +570,37 @@ export function openingDayWriteNeedsMark(
 				},
 			},
 			lookupTables,
-			judged === doc ? undefined : { facts: sharedFacts },
+			answers
+				? { facts: answers }
+				: judged === doc
+					? undefined
+					: { facts: sharedFacts },
 		);
 		if (typeContext === undefined) return 0;
 		const outcome = checkExpression(write.value, typeContext);
+		// An incomplete snapshot is no evidence that the value gives a day.
+		// The structural gate reports the missing table or column itself.
 		if (
-			lookupTables === undefined &&
 			outcome.errors.some(({ code }) => STRUCTURAL_LOOKUP_CHECK_CODES.has(code))
 		)
 			return undefined;
+		// The Project can supply a predicate without supplying the date.
+		// Only a clock retained on every nonblank branch can keep using
+		// the instant formatter. A Text column must still fit the day slot.
+		const outputs =
+			field?.kind === "hidden"
+				? answers?.submittedOutputs?.get(field.uuid)
+				: undefined;
+		const keepsTime =
+			outputs?.some((output) => !output.blank) &&
+			outputs.every(
+				(output) =>
+					output.blank || (output.type === "datetime" && !output.clockLost),
+			);
 		const fieldOwnsAssignment =
 			given !== undefined ||
 			(field?.kind === "hidden" &&
+				(!answers || !!keepsTime) &&
 				!openingDayNeedsSlotCheck(judged, write.property, field.uuid));
 		return slotTypeErrors(outcome, fieldOwnsAssignment).length;
 	};
@@ -315,7 +641,7 @@ export function caseWriteNeedsMark(
 export interface CaseWriteMarkFlip {
 	readonly operation: Uuid;
 	readonly key: CaseWriteKey;
-	readonly held: boolean;
+	readonly held: boolean | "lookup";
 }
 
 /**
@@ -324,9 +650,8 @@ export interface CaseWriteMarkFlip {
  * `mayMark` says a change's writes may take one (the reading of a Save to
  * Case block, never an editor), a write that needs it gains it. The reader
  * gives the reading's data table types (`lookupTables`), so its verdict is
- * exact; the reducer holds no Project's tables, so a write whose verdict
- * rests on a column type keeps the mark it has, which is never one the
- * commit gate needs and finds gone.
+ * exact. The reducer reproduces historical implicit clears. The gate
+ * finishes Project-dependent writes with the commit's column types.
  */
 export function caseWriteMarkFlips(
 	doc: BlueprintDoc,
@@ -343,18 +668,31 @@ export function caseWriteMarkFlips(
 	const initial = original.forms[formUuid]?.caseOperations;
 	return (doc.forms[formUuid]?.caseOperations ?? []).flatMap((operation, i) => {
 		const marks = mayMark(operation);
-		return (operation.writes ?? []).flatMap((write, j) => {
+		return (operation.writes ?? []).flatMap<CaseWriteMarkFlip>((write, j) => {
 			// Trials change only marks. Compare with the original write,
 			// including when a trial took away a mark it still needs.
-			const marked = initial?.[i].writes?.[j].reservedName === true;
+			const marked = initial?.[i].writes?.[j].reservedName ?? false;
 			if (!marked && !marks) return [];
-			if (
-				!marked &&
-				!isHeldOnlyCaseWriteName(write.property) &&
-				write.property !== CASE_OPENED_DAY_PROPERTY
-			)
+			const opening = write.property === CASE_OPENED_DAY_PROPERTY;
+			// A table decision cannot authorize any other reserved name.
+			if (marked === "lookup" && !opening && !marks)
+				return [
+					{
+						operation: operation.uuid,
+						key: caseWriteKeyOf(write),
+						held: false,
+					},
+				];
+			if (!marked && !isHeldOnlyCaseWriteName(write.property) && !opening)
 				return [];
-			const held = caseWriteNeedsMark(
+			const indirect =
+				opening &&
+				(lookupTables !== undefined || marked === "lookup") &&
+				tableReads(doc, write.value, lookupTables).indirect;
+			// A recorded hold already carries the Project decision. A true
+			// mark in an older save still follows the table-free rule below.
+			if (indirect && !lookupTables && marked === "lookup") return [];
+			const needed = caseWriteNeedsMark(
 				doc,
 				formUuid,
 				operation,
@@ -362,6 +700,7 @@ export function caseWriteMarkFlips(
 				documentFacts,
 				lookupTables,
 			);
+			const held = needed && indirect && lookupTables ? "lookup" : needed;
 			return held === undefined || held === marked
 				? []
 				: [{ operation: operation.uuid, key: caseWriteKeyOf(write), held }];
@@ -382,8 +721,10 @@ export function caseWriteMarkPlan(
 	mayMark: (operation: CaseOperation) => boolean,
 	options?: {
 		readonly tables: LookupTypeIndex;
-		readonly visit: () => void;
-		readonly propose: (changes: MarkChanges) => BlueprintDoc;
+		readonly visit?: () => void;
+		readonly propose?: (changes: MarkChanges) => BlueprintDoc;
+		/** Keep historical exceptions outside this edit fixed in every trial. */
+		readonly include?: (form: Uuid, flip: CaseWriteMarkFlip) => boolean;
 	},
 ): MarkChanges | undefined {
 	let current = doc;
@@ -393,16 +734,20 @@ export function caseWriteMarkPlan(
 		const changes = new Map<Uuid, readonly CaseWriteMarkFlip[]>();
 		let dependent = false;
 		for (const uuid of forms) {
-			options?.visit();
+			options?.visit?.();
 			const operations = current.forms[uuid]?.caseOperations;
 			if (!operations?.length) continue;
-			const flips = caseWriteMarkFlips(
+			const proposed = caseWriteMarkFlips(
 				current,
 				uuid,
 				mayMark,
 				options?.tables,
 				doc,
 			);
+			const include = options?.include;
+			const flips = include
+				? proposed.filter((flip) => include(uuid, flip))
+				: proposed;
 			if (!flips.length) continue;
 			changes.set(uuid, flips);
 			dependent ||= operations.some((operation) =>
@@ -419,7 +764,7 @@ export function caseWriteMarkPlan(
 		if (seen.has(state)) return undefined;
 		seen.add(previous);
 		previous = state;
-		current = options
+		current = options?.propose
 			? options.propose(changes)
 			: settledEditOf(doc, (draft) => {
 					for (const [uuid, flips] of changes)
@@ -434,12 +779,27 @@ export function applyCaseWriteMarkFlips(
 	operations: readonly CaseOperation[] | undefined,
 	flips: readonly CaseWriteMarkFlip[],
 ): void {
+	if (!operations || flips.length === 0) return;
+	const byOperation = new Map<Uuid, Map<string, CaseWriteMarkFlip>>();
 	for (const flip of flips) {
-		const write = operations
-			?.find((operation) => operation.uuid === flip.operation)
-			?.writes?.find((one) => sameCaseWriteKey(caseWriteKeyOf(one), flip.key));
-		if (write === undefined) continue;
-		if (flip.held) write.reservedName = true;
-		else delete write.reservedName;
+		const changes =
+			byOperation.get(flip.operation) ?? new Map<string, CaseWriteMarkFlip>();
+		changes.set(caseWriteKeyId(flip.key), flip);
+		byOperation.set(flip.operation, changes);
+	}
+	for (const operation of operations) {
+		const changes = byOperation.get(operation.uuid);
+		if (!changes) continue;
+		for (const write of operation.writes ?? []) {
+			const id = caseWriteIdOf(write);
+			const flip = changes.get(id);
+			if (!flip) continue;
+			if (flip.held) write.reservedName = flip.held;
+			else delete write.reservedName;
+			changes.delete(id);
+			if (!changes.size) break;
+		}
+		byOperation.delete(operation.uuid);
+		if (!byOperation.size) break;
 	}
 }

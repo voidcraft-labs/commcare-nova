@@ -85,6 +85,7 @@ import {
 	admitMutationBatch,
 } from "@/lib/doc/mutationAdmission";
 import { appliedBatch } from "@/lib/doc/mutations";
+import { guardOpeningMarkChanges } from "@/lib/doc/openingDayAssignment";
 import {
 	admittedHoldChanges,
 	holdChangeRestores,
@@ -256,13 +257,14 @@ export type BlueprintDocState = {
 	 * step's content needs because it leaves the current hold unable to
 	 * express its target, is kept; every other hold change is dropped and the
 	 * content is kept. The caller plans identity moves and runs the commit gate
-	 * over the result before `applyHistoryStep` applies it.
+	 * against the current Project before `applyHistoryStep` applies the result.
 	 */
 	historyStepBatch: (action: HistoryAction) => HistoryStepBatch | undefined;
 	/**
 	 * Apply `batch` as the next undo (or redo) step: the batch
 	 * `historyStepBatch` returned, with any hold the identity-move planner
-	 * appended. The step's entry leaves its side of the history. Where `batch`
+	 * appended and any marks the gate settled against the current Project.
+	 * The step's entry leaves its side of the history. Where `batch`
 	 * is the recorded one, the entry moves to the other side unchanged; where
 	 * it differs, the other side records `batch` and the exact inverse of
 	 * what it applied, so the next redo or undo replays what happened.
@@ -878,9 +880,12 @@ export function createBlueprintDocStore() {
 		nonRenameBatchThatMadeFrom: AdmittedMutationBatch,
 	): AdmittedMutationBatch {
 		return admitMutationBatch(
-			diffDocsToMutations(from, to, {
-				nonRenameBatchThatMadePrev: nonRenameBatchThatMadeFrom,
-			}),
+			guardOpeningMarkChanges(
+				to,
+				diffDocsToMutations(from, to, {
+					nonRenameBatchThatMadePrev: nonRenameBatchThatMadeFrom,
+				}),
+			),
 		);
 	}
 

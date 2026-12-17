@@ -17,6 +17,7 @@ import {
 import { log } from "@/lib/logger";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
+import { openingDayExample } from "@/proof/targeted/documents/lookupOpeningDay";
 import { AuthoringInputError, ReadProjectionError } from "../errors";
 import { projectAuthoringReadInContext, type ReadToolName } from "../output";
 
@@ -833,6 +834,29 @@ it("keeps literal hashtags distinct from explicit answer, case and worker insert
 	expect(who.label.parts).toEqual([
 		{ kind: "case-ref", caseType: "client", property: "case_name" },
 	]);
+});
+
+it("reads a table-backed opening day as a held write without exposing its replay mark", async () => {
+	const { doc, lookup } = openingDayExample("hidden");
+	const h = makeAuthoringHarness(
+		{ projectId: lookup.projectId, lookupCatalog: async () => lookup },
+		doc,
+	);
+	const address = { formUuid: "Visit" };
+	const write = { property: "date_opened", value: "#form/opening_day" };
+	expect(await h.call("getForm", address)).toHaveProperty(
+		"form.caseOperations.0.writes",
+		[{ ...write, reservedName: true }],
+	);
+	const changes = await h.call("getCaseOperations", address);
+	expect(changes).toHaveProperty("operations.0.writes", [write]);
+	expect(changes).toMatchObject({
+		operations: [{ readOnly: { "writes.0.reservedName": true } }],
+	});
+	expect(Object.values(h.currentDoc().forms)[0]).toHaveProperty(
+		"caseOperations.0.writes.0.reservedName",
+		"lookup",
+	);
 });
 
 it("reads captured-file case writes through both form and operation reads", async () => {

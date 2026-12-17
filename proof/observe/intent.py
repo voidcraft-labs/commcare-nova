@@ -71,7 +71,7 @@ EXPECTATION_KEYS = frozenset({"id", "export", "form", "request", "expect", "conf
 REQUEST_KEYS = frozenset(
     {"answers", "constraintChecks", "expressions", "instances", "repeats", "session", "caseList", "locale", "clock"}
 )
-EXPORTS = ("local", "A", "B")
+EXPORTS = ("local", "A", "B", "B-edit")
 DEFAULT_CONFIGURATION = "minimum"
 
 
@@ -92,8 +92,8 @@ def expectations(document):
     """The expectations of a targeted document's ``expected.json``, each one the check can run, else refused.
 
     ``{"intent": [{"id", "export", "form", "request", "expect",
-    "configuration"?, "restore"?}]}``: ``export`` is ``local``, or ``A`` or
-    ``B`` for HQ's build under ``configuration`` (``minimum`` unless named),
+    "configuration"?, "restore"?}]}``: ``export`` is ``local``, or ``A``,
+    ``B`` or ``B-edit`` for HQ's build under ``configuration`` (``minimum`` unless named),
     ``form`` a form of the document by its Nova uuid, ``request`` what Core's
     ``evaluate`` takes from an expectation (a case list uses the installed
     suite from that export), and ``expect`` each
@@ -117,7 +117,11 @@ def expectations(document):
             raise CorpusLayoutError(f"{where}: two expectations share the id {entry['id']!r}.")
         ids.add(entry["id"])
         if entry["export"] not in EXPORTS:
-            raise CorpusLayoutError(f"{where}: {entry['id']}'s export is local, A or B, not {entry['export']!r}.")
+            raise CorpusLayoutError(f"{where}: {entry['id']}'s export is local, A, B or B-edit, not {entry['export']!r}.")
+        if entry["export"] == "B-edit":
+            configuration = entry.get("configuration", DEFAULT_CONFIGURATION)
+            if document.edit is None or configuration not in document.edit.exports:
+                raise CorpusLayoutError(f"{where}: {entry['id']} needs an edited publish under {configuration}.")
         unknown = set(entry["request"]) - REQUEST_KEYS
         if unknown:
             raise CorpusLayoutError(
@@ -152,7 +156,7 @@ def _restore_path(document, entry):
 
 
 def _runs_at(document, state, configuration=None):
-    """The expectations that run at ``state`` (``local``, ``A`` or ``B``), under ``configuration`` where named: a
+    """The expectations that run at ``state`` (``local``, ``A``, ``B`` or ``B-edit``), under ``configuration`` where named: a
     targeted document's, and an app made in CommCare HQ's, whose ``expected.json`` the emission writes from the
     hand-written expectations of its base (``proof/matrix/hand/<base>/expectations.json``), one a state each runs
     at."""
@@ -176,7 +180,7 @@ def inputs(document, state):
     requests = [
         {
             **{key: entry.get(key) for key in ("id", "form", "configuration", "request", "restore")},
-            "file": _form_file(document.wire_modules, entry),
+            "file": _form_file(document.edit_wire_modules if state == "B-edit" else document.wire_modules, entry),
         }
         for entry in entries
     ]
@@ -352,7 +356,8 @@ def observe(ctx) -> dict:
     with ExitStack() as scratch:
         archive = None
         for entry in entries:
-            name = _form_file(ctx.document.wire_modules, entry)
+            modules = ctx.document.edit_wire_modules if ctx.state == "B-edit" else ctx.document.wire_modules
+            name = _form_file(modules, entry)
             form = (files or {}).get(name) if name is not None else None
             if form is None:
                 continue

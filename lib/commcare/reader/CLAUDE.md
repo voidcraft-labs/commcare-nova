@@ -360,6 +360,14 @@ other member into the one the reader returns and leaves every other document as 
 export at all. A print collision inside one expression slot is not a row here but a row of
 `expressions/canonical.ts::PRINT_COLLISIONS`, applied through `canonicalExpression`.
 
+In form logic, an unfiltered table lookup and a projection of the first row's
+column both print the row position `[1]` and the same column path. The reader
+binds that path as a projection (`xpath/formPathBinding.ts::instancePath`).
+After `filter-identities` simplifies the lookup's filter, `form-first-row-lookup`
+uses that projection for a `match-all` lookup. A filtered lookup still prints
+its predicate before `[1]`. A record slot keeps the lookup even without a
+filter. The rule leaves existing projections and the rows a count reads intact.
+
 `canon.ts` is the canonical form of a whole document: `CANONICALIZATIONS` wraps each row of
 `READER_CANONICAL_CHOICES`, then `expression-print-collisions`, which applies `canonicalExpression`
 to every expression slot in its own context (`slotContext` with no Project lookup types, the
@@ -1265,6 +1273,15 @@ A change that holds one removes its line.
   Apply the marks together across forms. Check the result again before
   comparing the blocks because changing a Hidden Value's first destination
   can change the type of another property that a later form reads.
+  The mark also hides the opening date from a Hidden Value's automatic bind.
+  `xform/afterBinding.ts::settleHeldOpeningDays` tries the automatic answers
+  together with the settled marks. Keep an automatic clock only for a
+  lookup-backed opening assignment whose mark clears and whose original
+  date and time bind still prints. The reader and its canonical comparison
+  share `automaticLookupOpeningClock`. A bare sibling property must remain
+  untyped and receive only calendar days held as text. Restore any required explicit binds and
+  check the remaining assignments together. A Project table choice reuses
+  that judgment across the affected forms and preserves the reviewed binds.
   When one follow-up writes a whole number and another writes free text to
   the selected case's opening date, both Save to Case blocks claim the
   mixed-writer relation alongside their individual updates. A missing day
@@ -1281,11 +1298,17 @@ A change that holds one removes its line.
   the typed source, the question identity and any relative path. A
   calendar answer saves its day. Where the calculation can return a
   scalar instead, the write carries `untypedAnswer` and contributes text
-  to the catalog. An explicit instant formatter, fixed column or saved
-  metadata write retains its own conversion. A preload alone casts a
-  Hidden Value to its date-and-time bind. Resolve the opening assignment
-  before comparing its Save to Case block so a bare path keeps the day
-  and a formatted path keeps the instant.
+  to the catalog. A second Save to Case block can read the same answer
+  as an opening day. Where every nonblank result through copies and
+  starting assignments is a day held as a string, an ordinary sibling
+  that stays untyped without the annotation already copies that string
+  intact. The automatic answer and the plain sibling then read together.
+  Keep a real clock branch, calendar projection or typed sibling intact.
+  An explicit instant formatter, fixed column or saved metadata write
+  retains its own conversion. A preload alone casts a Hidden Value to
+  its date-and-time bind. Resolve the opening assignment before comparing
+  its Save to Case block so a bare path keeps the day and a formatted
+  path keeps the instant.
 - **A Basic close or child update that names a hidden clock directly saves its day.**
   `caseManagement/basicActions.ts` records that projection on each write. Only the plain
   follow-up can rely on the implicit day of a calculated Hidden Value. Where HQ also

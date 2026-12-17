@@ -19,6 +19,7 @@ import { attributeNameIn } from "./model";
 import { type Element, isTag } from "domhandler";
 import {
 	type BlueprintDoc,
+	casePropertyIn,
 	effectiveCaseTypes,
 	type Field,
 	fieldCaseWriteViews,
@@ -27,14 +28,29 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { documentAnswerBy, ownedSnapshot } from "@/lib/domain/answers";
+import {
+	applyCaseWriteMarkFlips,
+	type CaseWriteMarkFlip,
+	caseWriteMarkPlan,
+	openingDayDependsOnTable,
+} from "@/lib/domain/caseWriteMark";
+import {
+	caseWriteValueField,
+	formCaseWriteViews,
+} from "@/lib/domain/caseWriteViews";
 import { and } from "@/lib/domain/expression/builders";
 import {
+	type ExpressionFacts,
 	expressionFacts,
 	type LookupTypeIndex,
 	referencedCountResults,
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
+import {
+	inferExpressionTypes,
+	openingDayAnswerFacts,
+} from "@/lib/domain/expression/inference";
 import type {
 	Expression,
 	ExpressionSlotRef,
@@ -1188,6 +1204,254 @@ function emittedHiddenBind(
 	);
 }
 
+/** The block reader initially marks every opening day. Apply the same rule
+ * as the commit gate with the reading's table types. Changing a mark can
+ * affect another form, so recheck dependent proposals as a single batch. */
+function settleOpeningDayMarks(
+	doc: BlueprintDoc,
+	forms: readonly Uuid[],
+	tables: LookupTypeIndex,
+): BlueprintDoc | undefined {
+	let proposal: BlueprintDoc | undefined;
+	const propose = (
+		changes: ReadonlyMap<Uuid, readonly CaseWriteMarkFlip[]>,
+	) => {
+		proposal = withCandidate(doc, (draft) => {
+			for (const [uuid, flips] of changes)
+				applyCaseWriteMarkFlips(draft.forms[uuid].caseOperations, flips);
+		});
+		return proposal;
+	};
+	const changes = caseWriteMarkPlan(
+		doc,
+		forms,
+		(operation) => operation.placement?.kind === "save-to-case",
+		{ tables, visit: () => chargeWork("visit", 1), propose },
+	);
+	if (!changes) return;
+	return proposal ?? (changes.size ? propose(changes) : doc);
+}
+
+/** Only a lookup-backed answer can need a different choice when the
+ * Project supplies its column types. Keep ordinary opening clocks explicit
+ * while judging both their binds and their case writes. */
+const lookupOpeningWrites = documentAnswerBy(
+	"lookup answers that supply Date opened in Save to Case",
+	(form: Uuid) => form,
+	(doc, form: Uuid) => {
+		const blocks = new Set<Uuid>();
+		const fields = new Set<Uuid>();
+		for (const op of doc.forms[form]?.caseOperations ?? []) {
+			if (
+				op.placement?.kind !== "save-to-case" ||
+				op.typeExpression ||
+				op.retypeExpression ||
+				(op.action === "create" && op.typeChoice)
+			)
+				continue;
+			blocks.add(op.uuid);
+			for (const write of op.writes ?? []) {
+				if (write.property !== CASE_OPENED_DAY_PROPERTY || write.via) continue;
+				const read = caseWriteValueField(write.value);
+				if (!read || read.link || !openingDayDependsOnTable(doc, write.value))
+					continue;
+				// A lookup can just choose a branch. A native Date result still
+				// needs its original day projection or instant formatter. Only
+				// the column's own submitted text can use the automatic choice.
+				const outputs = inferExpressionTypes(doc).submittedOutputs.get(
+					read.field,
+				);
+				if (
+					!outputs?.some((output) => !output.blank && !output.isoDateText) ||
+					outputs.some(
+						(output) =>
+							!output.blank && (output.held === "date" || output.clockLost),
+					)
+				)
+					continue;
+				fields.add(read.field);
+			}
+		}
+		return { blocks, fields };
+	},
+);
+
+/** The bound document and its one-wire comparison make the same choice.
+ * The Project-aware trial below has to clear the opening mark and prove
+ * any bare sibling stays intact before a lookup clock can be automatic. */
+export function automaticLookupOpeningClock(
+	doc: BlueprintDoc,
+	uuid: Uuid,
+	views: ReturnType<typeof fieldCaseWriteViews>,
+): boolean {
+	return (
+		!views.some((view) => view.calendarDay || view.untypedAnswer) &&
+		views.some((view) => {
+			if (
+				view.property !== CASE_OPENED_DAY_PROPERTY ||
+				view.via ||
+				view.savedMetadata
+			)
+				return false;
+			const { blocks, fields } = lookupOpeningWrites(doc, view.formUuid);
+			return blocks.has(view.operationUuid) && fields.has(uuid);
+		})
+	);
+}
+
+/** A provisional metadata mark hides the opening date from the automatic
+ * bind. A bare sibling update may have acquired untypedAnswer from that
+ * same clock. Recalculate.wrapData keeps calculated strings even under a
+ * clock bind. Only a proven string day going to an otherwise untyped
+ * property can lose that annotation. A real clock needs its conversion. */
+function openingDayClocks(
+	doc: BlueprintDoc,
+	forms: readonly Uuid[],
+	tables: LookupTypeIndex,
+) {
+	const candidates = new Map<
+		Uuid,
+		{
+			blocks: ReadonlySet<Uuid>;
+			writes: ReturnType<typeof formCaseWriteViews>;
+			automatic: Set<Uuid>;
+		}
+	>();
+	let outputs: ExpressionFacts["submittedOutputs"];
+	for (const form of forms) {
+		const { blocks, fields } = lookupOpeningWrites(doc, form);
+		if (!fields.size) continue;
+		const automatic = new Set<Uuid>();
+		const writes = formCaseWriteViews(doc, form);
+		for (const uuid of fields) {
+			const views = writes.get(uuid);
+			const field = doc.fields[uuid];
+			if (
+				field?.kind !== "hidden" ||
+				field.answerType !== "datetime" ||
+				!views ||
+				views.some((view) => view.calendarDay)
+			)
+				continue;
+			const bare = views.filter((view) => view.untypedAnswer);
+			if (bare.length) {
+				if (
+					bare.some(
+						(view) =>
+							view.via ||
+							view.fromLinkedRecord ||
+							view.destination === "worker-record" ||
+							!blocks.has(view.operationUuid),
+					)
+				)
+					continue;
+				outputs ??= openingDayAnswerFacts(doc, tables).submittedOutputs;
+				const results = outputs?.get(uuid);
+				if (
+					!results?.some((result) => !result.blank) ||
+					results.some(
+						(result) =>
+							!result.blank &&
+							(result.clockLost ||
+								result.held !== "string" ||
+								(result.type !== "date" && !result.isoDateText)),
+					)
+				)
+					continue;
+			}
+			automatic.add(uuid);
+		}
+		if (automatic.size) candidates.set(form, { blocks, writes, automatic });
+	}
+	return candidates;
+}
+
+/** Try all automatic clocks and the final marks together. When an answer
+ * still needs its chosen bind, restore it and check the rest against that
+ * catalog. If the trial cannot settle, keep the original explicit binds. */
+export function settleHeldOpeningDays(
+	doc: BlueprintDoc,
+	forms: readonly Uuid[],
+	tables: LookupTypeIndex,
+): BlueprintDoc | undefined {
+	const candidates = openingDayClocks(doc, forms, tables);
+	while (candidates.size) {
+		const candidate = withCandidate(doc, (draft) => {
+			for (const [form, { blocks, automatic }] of candidates) {
+				for (const uuid of automatic) {
+					const field = draft.fields[uuid];
+					if (field?.kind === "hidden") delete field.answerType;
+				}
+				for (const op of draft.forms[form].caseOperations ?? []) {
+					if (!blocks.has(op.uuid)) continue;
+					for (const write of op.writes ?? []) {
+						if (!write.untypedAnswer) continue;
+						const read = caseWriteValueField(write.value);
+						if (read && automatic.has(read.field)) delete write.untypedAnswer;
+					}
+				}
+			}
+		});
+		const trial = settleOpeningDayMarks(candidate, forms, tables);
+		if (!trial) break;
+		const types = effectiveCaseTypes(trial);
+		let reduced = false;
+		for (const [form, { writes, automatic }] of candidates) {
+			const proposed = formCaseWriteViews(trial, form);
+			for (const uuid of automatic) {
+				const views = proposed.get(uuid);
+				if (
+					!views ||
+					!automaticLookupOpeningClock(trial, uuid, views) ||
+					hiddenAnswerTypeOf(
+						emittedHiddenBind(trial, trial.fields[uuid], views),
+					) !== "datetime" ||
+					writes
+						.get(uuid)
+						?.some(
+							(view) =>
+								view.untypedAnswer &&
+								casePropertyIn(types, view.caseType, view.property)
+									?.data_type !== undefined,
+						)
+				) {
+					automatic.delete(uuid);
+					reduced = true;
+				}
+			}
+			if (!automatic.size) candidates.delete(form);
+		}
+		if (!reduced) return trial;
+	}
+	return settleOpeningDayMarks(doc, forms, tables);
+}
+
+/** A table choice rejudges the opening day on an already reviewed reading.
+ * Its current bind is the source bind. Preserve it just as finishForms
+ * does when the new destination changes the automatic answer type. */
+export function projectOpeningDayBindings(
+	doc: BlueprintDoc,
+	forms: readonly Uuid[],
+	tables: LookupTypeIndex,
+): BlueprintDoc | undefined {
+	const settled = settleHeldOpeningDays(doc, forms, tables);
+	if (!settled || settled === doc) return settled;
+	const binds = new Map<Uuid, "text" | "datetime">();
+	for (const form of forms) {
+		for (const [uuid, writes] of formCaseWriteViews(doc, form)) {
+			const field = doc.fields[uuid];
+			if (
+				field?.kind !== "hidden" ||
+				!writes.some((write) => write.property === CASE_OPENED_DAY_PROPERTY)
+			)
+				continue;
+			const source = hiddenAnswerTypeOf(emittedHiddenBind(doc, field, writes));
+			if (source === "text" || source === "datetime") binds.set(uuid, source);
+		}
+	}
+	return withHiddenAnswerTypes(settled, binds, "settled");
+}
+
 /** An intermediate clock can also supply a name or an owner. These
  * facets have fixed storage. Only a property writer can depend on a
  * catalog type that case management still has to settle. */
@@ -1257,7 +1521,7 @@ function hiddenBindings(
 function withHiddenAnswerTypes(
 	doc: BlueprintDoc,
 	binds: HiddenBindings,
-	stage: "intermediate" | "all",
+	stage: "intermediate" | "all" | "settled",
 ): BlueprintDoc {
 	const chosen = new Map<Uuid, "text" | "datetime">();
 	for (const [uuid, source] of binds) {
@@ -1267,10 +1531,12 @@ function withHiddenAnswerTypes(
 		const writes = fieldCaseWriteViews(doc, uuid);
 		// A clock that sets Date opened must keep the source bind when
 		// that update switches between a held leaf and an ordinary write.
-		// Its other destinations must not decide whether we keep it.
+		// Once the Project-aware trial has settled, keep an automatic
+		// lookup bind only if it still prints the source class.
 		if (
 			source === "datetime" &&
-			writes.some((write) => write.property === CASE_OPENED_DAY_PROPERTY)
+			writes.some((write) => write.property === CASE_OPENED_DAY_PROPERTY) &&
+			!(stage === "settled" && automaticLookupOpeningClock(doc, uuid, writes))
 		) {
 			chosen.set(uuid, source);
 			continue;
@@ -1488,7 +1754,7 @@ export function finishForms(ctx: ReadContext): void {
 		ctx.doc = withHiddenAnswerTypes(
 			ctx.doc,
 			hiddenBindings(ctx, ctx.doc, "all"),
-			"all",
+			"settled",
 		);
 	for (const module of ctx.draft.modules)
 		for (const form of module.forms) {

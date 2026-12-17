@@ -684,6 +684,11 @@ async function commitPreparedSyntheticBatch(
 			},
 		);
 	}
+	if (verdict.prepared.caseWritePatches !== undefined) {
+		throw new BlueprintCommitRejectedError(
+			"The requested repair would change how the form saves the case opening day. You can review the data table column and try again.",
+		);
+	}
 	const persistable = toPersistableDoc(verdict.nextDoc);
 	const seq = nextPersistedSequence(
 		fresh.mutation_seq,

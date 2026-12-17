@@ -26,7 +26,8 @@
  * unknown, never text: a copy chain resolves once a real writer's opinion
  * arrives and a cycle stays unknown. The checker's comparison verdicts still
  * read an untyped property as text; inference and writer agreement do not.
- * Data tables are no document fact, so inference reads none.
+ * The document cache never sees a Project's data tables. An opening-day
+ * assignment can ask separately for the answers under its column types.
  *
  * **What Core holds.** A Hidden Value can declare its answer type. Its automatic bind is `xsd:dateTime` when its write
  * destination is a date and time (`fieldValueType`), else `xsd:string`. A
@@ -52,6 +53,7 @@ import {
 	answerOver,
 	answerOverBy,
 	documentAnswer,
+	documentAnswerBy,
 	partAnswer,
 } from "../answers";
 import { caseTypesWithRelations } from "../appCaseRelations";
@@ -86,6 +88,8 @@ import { firstModulesListingForms } from "../formMembership";
 import { openingAssignmentPropertyType } from "../formOpeningAssignments";
 import { type FormSlice, formSliceOf } from "../formSlice";
 import {
+	type CaseOperation,
+	type CaseWriteKey,
 	type Form,
 	orderedCaseOperations,
 	RESERVED_CASE_OPERATION_TYPES,
@@ -93,6 +97,7 @@ import {
 import { declaresAndroid } from "../platforms";
 import { proseText } from "../prose";
 import {
+	CASE_DEVICE_NAME_PROPERTY,
 	CASE_LOCATION_PROPERTY,
 	CASE_OPENED_DAY_PROPERTY,
 	isSavedCaseMetadataWrite,
@@ -108,10 +113,12 @@ import { fixedChoiceText } from "./choiceValue";
 import {
 	type ExpressionFacts,
 	inferenceFieldContext,
+	type LookupTypeIndex,
 	recordQueryContext,
 	untypedExpressionFacts,
 } from "./context";
 import { isIsoDateText } from "./datePattern";
+import { EMPTY_LOOKUP_TYPES, isLookupTypeSnapshot } from "./lookupTypes";
 import { nearestOpeningTime, nextOpeningTriggers } from "./openingTriggers";
 import { resolveRelationDestination } from "./relationDestination";
 import {
@@ -343,6 +350,40 @@ export const inferExpressionTypes = documentAnswer(
 		},
 	},
 );
+
+type OpeningDayAnswerFacts = Pick<
+	ExpressionFacts,
+	"caseTypes" | "hiddenTypes" | "hiddenHeld" | "submittedOutputs" | "clockLost"
+>;
+
+function deriveOpeningDayAnswers(
+	doc: BlueprintDoc,
+	tables: LookupTypeIndex,
+): OpeningDayAnswerFacts {
+	const { caseTypes, hiddenTypes, hiddenHeld, submittedOutputs, clockLost } =
+		tables === EMPTY_LOOKUP_TYPES
+			? inferExpressionTypes(doc)
+			: new Inference(doc, tables).run();
+	return { caseTypes, hiddenTypes, hiddenHeld, submittedOutputs, clockLost };
+}
+
+const openingDayAnswers = documentAnswerBy(
+	"opening day answer facts",
+	(tables: LookupTypeIndex) => tables,
+	deriveOpeningDayAnswers,
+);
+
+/** A column can reach an opening date through a Hidden Value or a property
+ * another form saves. Keep that snapshot's effective catalog together with
+ * its answers, separate from the document's ordinary expression facts. */
+export function openingDayAnswerFacts(
+	doc: BlueprintDoc,
+	tables: LookupTypeIndex,
+): OpeningDayAnswerFacts {
+	return isLookupTypeSnapshot(tables)
+		? openingDayAnswers(doc, tables)
+		: deriveOpeningDayAnswers(doc, tables);
+}
 
 /** A superset of every field uuid inference reads a position of. */
 const EVERY_FIELD = "\u0000every-field";
@@ -855,7 +896,7 @@ interface OpeningPosition {
 	readonly survivesInsert?: true;
 }
 
-function repeatCountRead(term: Term): Uuid | undefined {
+export function repeatCountRead(term: Term): Uuid | undefined {
 	return term.kind === "form-node" &&
 		term.node.kind === "repeat" &&
 		term.node.role === "count-result"
@@ -864,7 +905,7 @@ function repeatCountRead(term: Term): Uuid | undefined {
 }
 
 /** Assignment order and triggers depend only on this form's field tree. */
-const openingPositions = answerOver(
+export const openingPositions = answerOver(
 	"opening assignment positions",
 	deriveOpeningPositions,
 );
@@ -1060,7 +1101,8 @@ function submittedOutputs(
 					if (!copy) continue;
 					const input = analyses.get(copy);
 					if (
-						input?.source !== "calculate" ||
+						!input ||
+						(input.source !== "calculate" && !input.opening) ||
 						input.position?.scope !== position.scope
 					)
 						continue;
@@ -1270,13 +1312,13 @@ function submittedOutputs(
 				) {
 					// An answer first assigned later is still blank here.
 					// A dual-slot field may already hold its own default.
+					// A case load runs later than that default.
 					const origin = nodes.get(source);
 					if (
 						!active.temporary &&
 						!(
-							origin?.opening &&
-							origin.position &&
-							origin.position.at < target.position.at
+							origin?.opening?.position &&
+							origin.opening.position.at < target.position.at
 						)
 					)
 						add(field, {
@@ -1428,9 +1470,205 @@ const operationFieldTypes = answerOverBy(
 	},
 );
 
+interface ResolvedWrite {
+	readonly property: string;
+	readonly value: Expression;
+	readonly caseType: string;
+	readonly via?: CaseWriteKey["via"];
+	readonly name: boolean;
+	readonly untypedAnswer?: true;
+	readonly textBesideNumber?: true;
+}
+
+interface EntryWrites {
+	readonly form: Uuid;
+	readonly entry: Uuid;
+	readonly currentCaseType: string | undefined;
+	readonly operations: {
+		readonly operation: CaseOperation;
+		readonly writes: readonly ResolvedWrite[];
+	}[];
+}
+
+/** Destinations depend on the document alone. A dependency walk can ask
+ * for them before inference, and every column snapshot uses the same ones. */
+const resolvedCaseWrites = documentAnswer(
+	"resolved case writes",
+	(doc: BlueprintDoc) => {
+		const declared = caseTypesWithRelations(doc);
+		const declaredTypes = Object.values(doc.modules).some(
+			(menu) => menu.caseType === USERCASE_CASE_TYPE,
+		)
+			? [
+					...declared.filter((type) => type.name !== USERCASE_CASE_TYPE),
+					usercaseCaseType(doc),
+				]
+			: declared;
+		const entries: EntryWrites[] = [];
+		// Process ordinary content first so a replacement writer cannot change the
+		// question's bind on the one XForm all of its entries share.
+		const forms = Object.values(doc.forms);
+		const owningModule = firstModulesListingForms(doc.formOrder);
+		for (const entry of [
+			...forms.filter((form) => !form.shadowOf),
+			...forms.filter((form) => form.shadowOf),
+		]) {
+			const form = entry.shadowOf ? doc.forms[entry.shadowOf.form] : entry;
+			if (!form || form.shadowOf) continue;
+			const formUuid = form.uuid;
+			const moduleUuid = owningModule(formUuid) as Uuid | undefined;
+			const currentCaseType =
+				moduleUuid === undefined
+					? undefined
+					: doc.modules[moduleUuid]?.caseType;
+			const operations: EntryWrites["operations"] = [];
+			entries.push({
+				form: formUuid,
+				entry: entry.uuid,
+				currentCaseType,
+				operations,
+			});
+			for (const operation of orderedCaseOperations(form)) {
+				// The form's own change has no stored case type: it changes the
+				// case of the form's module.
+				const originalType = operation.caseType ?? currentCaseType;
+				const startingType = entry.shadowOf
+					? entryOperationCaseType(doc, entry.uuid, operation)
+					: originalType;
+				const operationType = operation.retype ?? startingType;
+				if (
+					entry.shadowOf &&
+					operationType === (operation.retype ?? originalType) &&
+					(operation.retypeCondition === undefined ||
+						startingType === originalType)
+				) {
+					if (operation.action === "create")
+						operations.push({ operation, writes: [] });
+					continue;
+				}
+				if (operationType === undefined) continue;
+				const calculatedType =
+					(operation.action === "create" &&
+						operation.typeExpression !== undefined) ||
+					operation.retypeExpression !== undefined;
+				const directTypes = possibleCaseOperationWriteTypes(
+					operation,
+					startingType,
+				);
+				const several =
+					directTypes && directTypes.size > 1
+						? severalTypesOfBlockWrites(operation, startingType)
+						: undefined;
+				const writes: ResolvedWrite[] = [];
+				if ("name" in operation && isExpression(operation.name))
+					writes.push({
+						property: "case_name",
+						value: operation.name,
+						caseType: operationType,
+						name: true,
+					});
+				for (const write of operation.writes ?? []) {
+					if (write.property.length === 0 || write.fromLinkedRecord) continue;
+					// These update leaves neither declare a property nor change
+					// the type of the case metadata a later form reads. A Hidden
+					// Value can still type another property it writes.
+					if (isSavedCaseMetadataWrite(write)) continue;
+					// A write through `via` lands on the case above, as a `prop`
+					// read's ancestor arm resolves it; an unresolved one has no
+					// destination to type.
+					const destination =
+						write.via === undefined
+							? { ok: true as const, caseType: operationType }
+							: resolveRelationDestination(
+									{ kind: "ancestor", via: write.via },
+									operationType,
+									declared,
+								);
+					if (!destination.ok) continue;
+					// The owner of a case above is its owner, as the operation's
+					// own owner facet is, never a property of its type; its name
+					// is the name the case's type holds as text.
+					if (write.via !== undefined && write.property === "owner_id")
+						continue;
+					const types =
+						write.via === undefined
+							? (directTypes ?? [])
+							: [destination.caseType];
+					const held =
+						write.via === undefined &&
+						declaredTextBesideNumber(doc.caseTypes, several, write.property);
+					for (const caseType of types) {
+						if (
+							caseType === "" ||
+							(calculatedType && !caseTypeIn(declaredTypes, caseType))
+						)
+							continue;
+						writes.push({
+							property: write.property,
+							value: write.value,
+							caseType,
+							...(write.via && { via: write.via }),
+							name: write.via !== undefined && write.property === "case_name",
+							...(write.untypedAnswer && { untypedAnswer: true }),
+							...(held &&
+								NUMERIC_DATA_TYPES.has(
+									casePropertyIn(declaredTypes, caseType, write.property)
+										?.data_type ?? "",
+								) && { textBesideNumber: true }),
+						});
+					}
+				}
+				if (writes.length || operation.action === "create")
+					operations.push({ operation, writes });
+			}
+		}
+		return { declaredTypes, entries };
+	},
+);
+
+export interface OpeningDayPropertyWriter {
+	readonly form: Uuid;
+	readonly entry: Uuid;
+	readonly operation: Uuid;
+	readonly caseType: string;
+	readonly property: string;
+	readonly via?: CaseWriteKey["via"];
+	readonly value: Expression;
+}
+
+/** Every source that can supply a property's inferred type, including
+ * peer writers and replacement entries. Metadata reads have fixed types. */
+export const openingDayPropertyWriters = documentAnswer(
+	"opening day property writers",
+	(doc: BlueprintDoc): readonly OpeningDayPropertyWriter[] => {
+		const sources: OpeningDayPropertyWriter[] = [];
+		for (const { form, entry, operations } of resolvedCaseWrites(doc).entries) {
+			for (const { operation, writes } of operations) {
+				for (const { caseType, property, via, value } of writes) {
+					if (
+						isStandardCaseListProperty(property) ||
+						property === CASE_DEVICE_NAME_PROPERTY ||
+						property === CASE_LOCATION_PROPERTY
+					)
+						continue;
+					sources.push({
+						form,
+						entry,
+						operation: operation.uuid,
+						caseType,
+						property,
+						...(via && { via }),
+						value,
+					});
+				}
+			}
+		}
+		return sources;
+	},
+);
+
 class Inference {
 	private readonly fieldContext: ReturnType<typeof inferenceFieldContext>;
-	private readonly relationTypes: readonly CaseType[];
 	private readonly declaredTypes: readonly CaseType[];
 	private readonly untyped: ReturnType<typeof untypedExpressionFacts>;
 	private readonly fieldWriters: readonly FieldWriter[];
@@ -1450,9 +1688,13 @@ class Inference {
 	private stableCopies?: ReadonlyMap<Uuid, Uuid>;
 	/** Every field whose starting value is a property's value, by the
 	 * property's key. */
-	private readonly preloadReaders = new Map<string, Field[]>();
-	/** The fields that can receive an opening answer outside default_value. */
-	private readonly openingAssignments = new Set<Uuid>();
+	private readonly preloadReaders = new Map<string, Set<Field>>();
+	/** Loads run after the form's defaults. Each supply can fill a field
+	 * once, in supply order, so the last one supplies the settled answer. */
+	private readonly openingAssignments = new Map<
+		Uuid,
+		{ readonly caseType: string | undefined; readonly property: string }
+	>();
 	/** Every written property, by key, with its case type and name. */
 	private readonly written = new Map<
 		string,
@@ -1481,133 +1723,20 @@ class Inference {
 		}
 	>();
 
-	constructor(private readonly doc: BlueprintDoc) {
-		this.fieldContext = inferenceFieldContext(doc);
-		this.relationTypes = caseTypesWithRelations(doc);
+	constructor(
+		private readonly doc: BlueprintDoc,
+		private readonly tables?: LookupTypeIndex,
+	) {
+		this.fieldContext = inferenceFieldContext(doc, tables);
+		const { declaredTypes, entries } = resolvedCaseWrites(doc);
+		this.declaredTypes = declaredTypes;
 		this.untyped = untypedExpressionFacts(doc);
-		const declared = this.relationTypes;
-		this.declaredTypes = Object.values(doc.modules).some(
-			(menu) => menu.caseType === USERCASE_CASE_TYPE,
-		)
-			? [
-					...declared.filter((type) => type.name !== USERCASE_CASE_TYPE),
-					usercaseCaseType(doc),
-				]
-			: declared;
 		const fieldWriters: FieldWriter[] = [];
 		const hiddenWrites = new Map<Uuid, HiddenDestination>();
 		const operationWrites: OperationWrite[] = [];
-		// Process ordinary content first so a replacement writer cannot change the
-		// question's bind on the one XForm all of its entries share.
-		const forms = Object.values(doc.forms);
-		const owningModule = firstModulesListingForms(doc.formOrder);
-		for (const entry of [
-			...forms.filter((form) => !form.shadowOf),
-			...forms.filter((form) => form.shadowOf),
-		]) {
-			const form = entry.shadowOf ? doc.forms[entry.shadowOf.form] : entry;
-			if (!form || form.shadowOf) continue;
-			const formUuid = form.uuid;
-			const moduleUuid = owningModule(formUuid) as Uuid | undefined;
-			const currentCaseType =
-				moduleUuid === undefined
-					? undefined
-					: doc.modules[moduleUuid]?.caseType;
+		for (const { form: formUuid, currentCaseType, operations } of entries) {
 			const operationIds = new Set<Uuid>();
-			for (const operation of orderedCaseOperations(form)) {
-				// The form's own change has no stored case type: it changes the
-				// case of the form's module.
-				const originalType = operation.caseType ?? currentCaseType;
-				const startingType = entry.shadowOf
-					? entryOperationCaseType(doc, entry.uuid, operation)
-					: originalType;
-				const operationType = operation.retype ?? startingType;
-				if (
-					entry.shadowOf &&
-					operationType === (operation.retype ?? originalType) &&
-					(operation.retypeCondition === undefined ||
-						startingType === originalType)
-				) {
-					if (operation.action === "create") operationIds.add(operation.uuid);
-					continue;
-				}
-				if (operationType === undefined) continue;
-				const calculatedType =
-					(operation.action === "create" &&
-						operation.typeExpression !== undefined) ||
-					operation.retypeExpression !== undefined;
-				const directTypes = possibleCaseOperationWriteTypes(
-					operation,
-					startingType,
-				);
-				const several =
-					directTypes && directTypes.size > 1
-						? severalTypesOfBlockWrites(operation, startingType)
-						: undefined;
-				const writes: {
-					readonly property: string;
-					readonly value: Expression;
-					readonly caseType: string;
-					readonly name: boolean;
-					readonly untypedAnswer?: true;
-					readonly textBesideNumber?: true;
-				}[] = [];
-				if ("name" in operation && isExpression(operation.name))
-					writes.push({
-						property: "case_name",
-						value: operation.name,
-						caseType: operationType,
-						name: true,
-					});
-				for (const write of operation.writes ?? []) {
-					if (write.property.length === 0 || write.fromLinkedRecord) continue;
-					// These update leaves neither declare a property nor change
-					// the type of the case metadata a later form reads. A Hidden
-					// Value can still type another property it writes.
-					if (isSavedCaseMetadataWrite(write)) continue;
-					// A write through `via` lands on the case above, as a `prop`
-					// read's ancestor arm resolves it; an unresolved one has no
-					// destination to type.
-					const destination =
-						write.via === undefined
-							? { ok: true as const, caseType: operationType }
-							: resolveRelationDestination(
-									{ kind: "ancestor", via: write.via },
-									operationType,
-									this.relationTypes,
-								);
-					if (!destination.ok) continue;
-					// The owner of a case above is its owner, as the operation's
-					// own owner facet is, never a property of its type; its name
-					// is the name the case's type holds as text.
-					if (write.via !== undefined && write.property === "owner_id")
-						continue;
-					const types =
-						write.via === undefined
-							? (directTypes ?? [])
-							: [destination.caseType];
-					const held =
-						write.via === undefined &&
-						declaredTextBesideNumber(doc.caseTypes, several, write.property);
-					for (const caseType of types) {
-						if (
-							caseType === "" ||
-							(calculatedType && !caseTypeIn(this.declaredTypes, caseType))
-						)
-							continue;
-						writes.push({
-							property: write.property,
-							value: write.value,
-							caseType,
-							name: write.via !== undefined && write.property === "case_name",
-							...(write.untypedAnswer && { untypedAnswer: true }),
-							...(held &&
-								NUMERIC_DATA_TYPES.has(
-									this.declared(caseType, write.property)?.data_type ?? "",
-								) && { textBesideNumber: true }),
-						});
-					}
-				}
+			for (const { operation, writes } of operations) {
 				let previousCreates: ReadonlySet<Uuid> | undefined;
 				for (const write of writes) {
 					const key = propertyKey(write.caseType, write.property);
@@ -1650,7 +1779,7 @@ class Inference {
 					if (write.name) continue;
 					previousCreates ??= new Set(operationIds);
 					operationWrites.push({
-						form: formUuid as Uuid,
+						form: formUuid,
 						operation: operation.uuid,
 						...target,
 						value: write.value,
@@ -1669,8 +1798,8 @@ class Inference {
 			const preload = fieldPreload(field);
 			if (preload === undefined) continue;
 			const key = propertyKey(preload.caseType, preload.property);
-			const readers = this.preloadReaders.get(key) ?? [];
-			readers.push(field);
+			const readers = this.preloadReaders.get(key) ?? new Set<Field>();
+			readers.add(field);
 			this.preloadReaders.set(key, readers);
 		}
 		// A form's opening assignment fills its field from a case's property as
@@ -1678,17 +1807,20 @@ class Inference {
 		// answer class, so its field reads that property too.
 		for (const form of Object.values(doc.forms)) {
 			for (const assignment of form.openingAssignments ?? []) {
-				this.openingAssignments.add(assignment.field);
 				const field = doc.fields[assignment.field];
 				const caseType = openingAssignmentPropertyType(
 					doc,
 					form.uuid as Uuid,
 					assignment,
 				);
+				this.openingAssignments.set(assignment.field, {
+					caseType,
+					property: assignment.property,
+				});
 				if (field === undefined || caseType === undefined) continue;
 				const key = propertyKey(caseType, assignment.property);
-				const readers = this.preloadReaders.get(key) ?? [];
-				if (!readers.includes(field)) readers.push(field);
+				const readers = this.preloadReaders.get(key) ?? new Set<Field>();
+				readers.add(field);
 				this.preloadReaders.set(key, readers);
 			}
 		}
@@ -1717,6 +1849,7 @@ class Inference {
 			hiddenSites.flatMap((site) =>
 				// The automatic starting bind can change with its destination.
 				site.field.default_value !== undefined ||
+				(this.tables && this.openingAssignments.has(site.field.uuid)) ||
 				mayReadCatalog(site.expression)
 					? [site.field.uuid]
 					: [],
@@ -2178,6 +2311,72 @@ class Inference {
 		site: HiddenWriterSite,
 		facts: ExpressionFacts,
 	): HiddenAnalysis {
+		const primary = this.analyseExpression(site, facts);
+		// A Project column can supply a late case preload. The reviewed
+		// document still has its original, table-free assignment semantics.
+		// A calculation runs again after the ready actions.
+		if (!this.tables || site.field.calculate !== undefined) return primary;
+		const load = this.openingAssignments.get(site.field.uuid);
+		if (!load) return primary;
+		const data =
+			load.caseType === undefined
+				? undefined
+				: casePropertyIn(facts.caseTypes, load.caseType, load.property)
+						?.data_type;
+		// HQ adds a setvalue reading the case node as text. As with a
+		// default, Core casts through the receiving bind. An untyped
+		// answer retains the property's type, including a calendar day.
+		const node: NodeType | undefined = data && { data, held: "string" };
+		const start: HiddenWriterSite = { ...site, source: "default_value" };
+		const cast = heldOf(
+			start,
+			undefined,
+			fieldValueType(
+				site.field,
+				facts.caseTypes,
+				fieldCaseWriteViews(this.doc, site.field.uuid),
+			) === "datetime",
+		);
+		// DateTimeData accepts a date without a clock. Neither it nor
+		// DateData proves that arbitrary case text is a valid date. Keep
+		// checking the source in that case, even for an explicit bind.
+		const unproven = cast === "date" && data !== "date" && data !== "datetime";
+		const held = unproven ? "string" : cast;
+		const type = unproven ? data : hiddenAssignmentType(start, node, true);
+		return {
+			source: "default_value",
+			bind: site.field.answerType,
+			startingHeld: held,
+			// No form default can capture this result. It can still capture
+			// the field's earlier default before the record is loaded.
+			position: site.form
+				? { scope: site.form, at: Number.MAX_SAFE_INTEGER }
+				: undefined,
+			...(site.source === "default_value" && { opening: primary }),
+			expressionType: unproven
+				? data
+				: hiddenAssignmentType(start, node, false),
+			whole: node,
+			outputs: [
+				{
+					node,
+					path: [],
+					type,
+					held,
+					blank: false,
+					isoDateText: false,
+					clockLost: false,
+				},
+			],
+			opinion: type,
+			outputsDisagree: false,
+		};
+	}
+
+	private analyseExpression(
+		site: HiddenWriterSite,
+		facts: ExpressionFacts,
+	): HiddenAnalysis {
 		const unknown: HiddenAnalysis = {
 			expressionType: undefined,
 			whole: undefined,
@@ -2262,7 +2461,8 @@ class Inference {
 			const copy =
 				source !== undefined &&
 				(isExpression(source.calculate) ||
-					isExpression(source.default_value)) &&
+					isExpression(source.default_value) ||
+					(this.tables && this.openingAssignments.has(source.uuid))) &&
 				!blank &&
 				!copiedNumber
 					? source.uuid
@@ -2330,7 +2530,7 @@ class Inference {
 			position,
 			...(site.source === "calculate" &&
 				isExpression(site.field.default_value) && {
-					opening: this.analyse(
+					opening: this.analyseExpression(
 						{
 							...site,
 							source: "default_value",
@@ -2402,6 +2602,7 @@ class Inference {
 				: casePropertyIn(caseTypes, write.caseType, write.property)?.data_type;
 		const context = recordQueryContext({
 			caseTypes,
+			lookupTables: this.tables,
 			currentCaseType: write.currentCaseType,
 			formFieldTypes: this.formFieldTypes(write.form, hidden),
 			calculationOf: (id) => {
@@ -3027,6 +3228,8 @@ function heldOf(
 ): ScalarHeld {
 	// HQ adds a case preload as its own ready action. SetValueAction
 	// casts a preloaded clock to a Date even without a default or formula.
+	if (site.source === undefined && analysis?.startingHeld !== undefined)
+		return analysis.startingHeld;
 	if (site.source === undefined)
 		return preloaded && (dateTimeBind || site.field.answerType === "date")
 			? "date"

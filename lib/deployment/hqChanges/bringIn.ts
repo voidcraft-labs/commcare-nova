@@ -53,7 +53,7 @@ import {
 } from "@/lib/export/boundaryValidation";
 import { authorizeAssignmentExport } from "@/lib/export/privateAssignments";
 import { log } from "@/lib/logger";
-import { LookupError } from "@/lib/lookup/errors";
+import { LookupError, LookupOpeningDayError } from "@/lib/lookup/errors";
 import { MediaPublishPermissionError } from "@/lib/media/publishReadyMedia";
 import { readOrganizationAuthoringSnapshot } from "@/lib/organization/service";
 import type { FirstPublishChangeId } from "@/lib/publish/firstPublishChangeIds";
@@ -66,6 +66,7 @@ import {
 	hqChangesPublishingStoppedLine,
 	renamedInNovaLine,
 } from "@/lib/publish/hqChangesCopy";
+import { READING_REFUSAL_COPY } from "@/lib/publish/hqReadingCopy";
 import type { DeploymentView } from "../actions";
 import { attachmentUrlTarget } from "../attachmentTarget";
 import {
@@ -644,6 +645,8 @@ async function bringChangesIn(
 			},
 			answeredData,
 			pieces,
+			undefined,
+			first,
 		);
 		if (
 			again.kind !== "checked" ||
@@ -698,7 +701,10 @@ async function bringChangesIn(
 
 	/* The commit, at the head the person reviewed. */
 	const mutations = admitMutationBatch([...batch, ...ownerAnswer]);
-	const writeProjectData = async (tx: Transaction<AppDatabase>) => {
+	const writeProjectData = async (
+		tx: Transaction<AppDatabase>,
+		replacement?: BlueprintDoc,
+	) => {
 		const projectId = scope.projectId;
 		await writeBroughtInLookupTablesInTransaction(
 			tx,
@@ -711,6 +717,7 @@ async function bringChangesIn(
 				origin: answeredData.gathered.origin,
 				tables,
 				readAt: answeredData.gathered.tablesReadAt,
+				replacement,
 			},
 		);
 	};
@@ -767,7 +774,8 @@ async function bringChangesIn(
 				 * back (a moved head, a refused gate, a moved baseline) creates,
 				 * refreshes and adopts no table. */
 				...(tables.length > 0 && {
-					projectDataWrite: ({ tx }) => writeProjectData(tx),
+					projectDataWrite: ({ tx }) =>
+						writeProjectData(tx, answer?.committed ?? targetDoc),
 				}),
 				inTransaction: async ({ tx, seq: at }) => {
 					await recordHqChangesTaken(
@@ -782,6 +790,11 @@ async function bringChangesIn(
 		if (error instanceof AppHeadMovedError)
 			return changedNow(await headMovedBy(scope, fetched.head.seq));
 		if (error instanceof HqChangesBaselineMovedError) return changedNow();
+		if (error instanceof LookupOpeningDayError)
+			return {
+				kind: "refused",
+				message: READING_REFUSAL_COPY.table_opening_day,
+			};
 		/* A table the change introduces or refreshes is no longer what the review showed
 		 * (its revisions, the apps that read it, a tag taken since): the review
 		 * as it now stands. */

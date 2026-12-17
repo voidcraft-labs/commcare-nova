@@ -1967,6 +1967,30 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 		},
 	},
 	{
+		// After filter-identities, an unfiltered lookup prints just [1] on
+		// the row step. In form logic instancePath in formPathBinding.ts
+		// reads that path as a projection. A record keeps the lookup.
+		id: "form-first-row-lookup",
+		rewrite(node, context) {
+			if (
+				node.kind !== "table-lookup" ||
+				node.where.kind !== "match-all" ||
+				context.ruleSet !== "form"
+			)
+				return undefined;
+			const { tableId, resultColumnId } = node;
+			return {
+				kind: "project",
+				of: {
+					kind: "table-rows",
+					tableId,
+					where: [{ kind: "term", term: { kind: "literal", value: 1 } }],
+				},
+				value: { kind: "table-column", tableId, columnId: resultColumnId },
+			};
+		},
+	},
+	{
 		// `and(and(a, b), c)` prints `a and b and c`: the printer groups only a
 		// later operand of the same precedence, so a first clause of the same
 		// junction prints as that many clauses of the outer one.

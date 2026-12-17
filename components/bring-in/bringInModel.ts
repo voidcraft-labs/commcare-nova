@@ -299,6 +299,7 @@ const ANSWER_REFUSALS: ReadonlySet<ReadingRefusal> = new Set<ReadingRefusal>([
 	"name_missing",
 	"choice_missing",
 	"choice_not_offered",
+	"table_opening_day",
 ]);
 
 /** The stages whose stream counts files. */
@@ -1878,6 +1879,7 @@ const REVIEW_REFUSAL_AT = {
 	name_missing: "name",
 	choice_not_offered: "footer",
 	choice_missing: "footer",
+	table_opening_day: "footer",
 	project_changed: "footer",
 	no_project_access: null,
 	invalid_input: null,

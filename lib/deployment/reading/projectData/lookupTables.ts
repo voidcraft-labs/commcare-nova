@@ -53,6 +53,7 @@ import {
 } from "@/lib/lookup/source";
 import type {
 	LookupColumn,
+	LookupDataType,
 	LookupFixtureDataSnapshot,
 	LookupFixtureRow,
 	LookupMember,
@@ -425,7 +426,8 @@ export function lookupBindingNames(
  * CommCare HQ's order, its id from the binding, its wire name the field's
  * name, its label `columnLabelFor` of it and its type `text`; for a tag bound
  * to a Project table as it stands (`asItStands`), that table's own columns
- * with their own types, because that is the table the app will read.
+ * with their own types, because that is the table the app will read. A
+ * comparison with a retained Project table takes only the shared types.
  */
 export function readerLookupCatalog(
 	bound: readonly {
@@ -434,6 +436,7 @@ export function readerLookupCatalog(
 		/** CommCare HQ's field names in its order. */
 		readonly fields: readonly string[];
 		readonly repeatedFields?: ReadonlySet<string>;
+		readonly retainedTypes?: ReadonlyMap<LookupColumnId, LookupDataType>;
 		/** The Project table the tag is bound to as it stands (`same-equal`, or the answer
 		 *  `use-project`); absent for any other binding. */
 		readonly asItStands?: LookupTableDefinition;
@@ -441,7 +444,14 @@ export function readerLookupCatalog(
 ): ReaderLookupCatalog {
 	const byTag = new Map<string, LookupTableBinding>();
 	const definitions = new Map<LookupTableId, IndexedLookupDefinition>();
-	for (const { binding, name, fields, repeatedFields, asItStands } of bound) {
+	for (const {
+		binding,
+		name,
+		fields,
+		repeatedFields,
+		asItStands,
+		retainedTypes,
+	} of bound) {
 		if (byTag.has(binding.tag)) {
 			/* These name a table by its id, never its tag or a field's name: the message
 			 * reaches the route's failed line and Sentry (layer 7's small
@@ -497,7 +507,7 @@ export function readerLookupCatalog(
 					id: binding.columns[field],
 					wireName: field,
 					label: columnLabelFor(field),
-					dataType: "text" as const,
+					dataType: retainedTypes?.get(binding.columns[field]) ?? "text",
 				};
 			}),
 		});

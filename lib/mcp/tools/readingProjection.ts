@@ -1141,6 +1141,7 @@ const READING_REFUSAL_ERRORS = {
 	name_missing: { errorType: "invalid_input", namesProject: false },
 	choice_not_offered: { errorType: "invalid_input", namesProject: false },
 	choice_missing: { errorType: "invalid_input", namesProject: false },
+	table_opening_day: { errorType: "bring_in_refused", namesProject: false },
 	project_changed: { errorType: "bring_in_refused", namesProject: false },
 	app_unavailable: { errorType: "bring_in_refused", namesProject: false },
 	session_ended: { errorType: "permission_denied", namesProject: false },

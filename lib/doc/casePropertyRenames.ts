@@ -332,18 +332,19 @@ export function invertCasePropertyRenameMutation(
 	for (const [formUuid, form] of Object.entries(before.forms)) {
 		for (const operation of form.caseOperations ?? []) {
 			const writes = operation.writes ?? [];
-			if (!writes.some((write) => write.reservedName === true)) continue;
+			if (!writes.some((write) => write.reservedName)) continue;
 			const later = after.forms[formUuid]?.caseOperations?.find(
 				({ uuid }) => uuid === operation.uuid,
 			)?.writes;
 			for (const [index, write] of writes.entries()) {
-				if (write.reservedName !== true) continue;
+				if (!write.reservedName) continue;
 				const now = later?.[index];
-				if (now === undefined || now.reservedName === true) continue;
+				if (now === undefined || now.reservedName) continue;
 				reservedNameWrites.push({
 					formUuid: form.uuid,
 					operationUuid: operation.uuid,
 					key: caseWriteKeyOf(write),
+					...(write.reservedName === "lookup" && { lookup: true as const }),
 				});
 			}
 		}
@@ -389,7 +390,8 @@ export function applyReservedNameWrites(
 ): void {
 	for (const entry of mutation.reservedNameWrites ?? []) {
 		const write = reservedNameWriteOf(draft, entry);
-		if (write !== undefined) write.reservedName = true;
+		if (write !== undefined)
+			write.reservedName = entry.lookup ? "lookup" : true;
 	}
 }
 

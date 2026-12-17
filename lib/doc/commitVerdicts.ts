@@ -74,6 +74,15 @@ import {
 	type CasePropertyRenamePlanIssue,
 	planCasePropertyRenames,
 } from "@/lib/doc/casePropertyRenames";
+import {
+	type OpeningDayIssue,
+	type PendingCaseWrites,
+	pendingLookupWrites,
+	settleLookupCaseWrites,
+} from "@/lib/doc/lookupCaseWrites";
+
+export { settleLookupCaseWrites } from "@/lib/doc/lookupCaseWrites";
+
 import { incrementalValidationScope } from "@/lib/doc/incrementalValidationScope";
 import {
 	type LookupValidationContext,
@@ -525,6 +534,10 @@ export interface PreparedMutationCandidate {
 	readonly mutations: AdmittedMutationBatch;
 	readonly nextDoc: BlueprintDoc;
 	readonly results: MutationResult[];
+	readonly pendingCaseWrites?: PendingCaseWrites;
+	/** The suffix added when the gate finished the Project-dependent writes. */
+	readonly caseWritePatches?: AdmittedMutationBatch;
+	readonly openingDayIssue?: OpeningDayIssue;
 	readonly detailTabMoveIssue?: Uuid;
 	readonly sharedLookupIssue?: ValidationError;
 	readonly identityAdmissionIssue?: MutationIdentityAdmissionIssue;
@@ -765,10 +778,28 @@ function* prepareSteps(
 			sharedLookupIssue,
 		};
 	if (prefix) save?.(prefix);
+	// Copy changes cannot supply an opening date. An implicit mark drop
+	// still needs the Project's verdict, even in a presentation-only batch.
+	const onlyCopy =
+		appScalarsOnly ||
+		mutations.every(
+			(change) =>
+				change.kind === "updateField" &&
+				Object.keys(change.patch).every(
+					(key) => key === "label" || key === "hint" || key === "help",
+				),
+		);
+	const pending =
+		onlyCopy && !applied.implicitMarkDrops?.size
+			? undefined
+			: pendingLookupWrites(prevDoc, applied);
 	return {
 		mutations,
 		nextDoc,
 		results,
+		...(pending !== undefined && {
+			pendingCaseWrites: pending,
+		}),
 		...(renamePlan !== undefined && {
 			casePropertyRenamePlan: renamePlan.plan,
 		}),
@@ -808,10 +839,12 @@ export function evaluatePreparedMutationCandidate(
 ): MutationCommitVerdict {
 	const admission = admissionIssueVerdict(prepared);
 	if (admission !== undefined) return admission;
+	const settled = settleLookupCaseWrites(prepared, lookupContext);
 	const verdict =
-		options?.validationScope === undefined
+		options?.validationScope === undefined ||
+		settled.caseWritePatches !== undefined
 			? evaluateCommit({
-					nextDoc: prepared.nextDoc,
+					nextDoc: settled.nextDoc,
 					lookupContext,
 				})
 			: evaluateScopedCommit({
@@ -819,7 +852,7 @@ export function evaluatePreparedMutationCandidate(
 					lookupContext,
 					scope: options.validationScope,
 				});
-	return candidateVerdict(prepared, verdict);
+	return candidateVerdict(settled, verdict);
 }
 
 /** The verdict of a candidate whose preparation stopped at an admission issue
@@ -966,10 +999,30 @@ function admissionIssueVerdict(
 }
 
 /** A candidate's verdict from the gate's verdict over its document. */
+function openingDayError(issue: OpeningDayIssue) {
+	return validationError(
+		"CASE_OPERATION_EXPRESSION_TYPE",
+		"form",
+		issue.message,
+		{ formUuid: issue.form },
+		{
+			reason: issue.reason,
+			property: "date_opened",
+			...(issue.operation && { operationUuid: issue.operation }),
+		},
+	);
+}
+
 function candidateVerdict(
 	prepared: PreparedMutationCandidate,
 	verdict: CommitVerdict,
 ): MutationCommitVerdict {
+	if (prepared.openingDayIssue)
+		return {
+			ok: false,
+			nextDoc: prepared.nextDoc,
+			findings: [openingDayError(prepared.openingDayIssue)],
+		};
 	return verdict.ok
 		? {
 				ok: true,
@@ -1055,11 +1108,12 @@ export function* evaluatePreparedMutationCandidateSteps(
 ): Generator<void, SteppedCommitVerdict, void> {
 	const admission = admissionIssueVerdict(prepared);
 	if (admission !== undefined) return { verdict: admission };
+	const settled = settleLookupCaseWrites(prepared, lookupContext);
 	const { verdict, boundary } = yield* evaluateCommitAndBoundarySteps({
-		nextDoc: prepared.nextDoc,
+		nextDoc: settled.nextDoc,
 		lookupContext,
 	});
-	const candidate = candidateVerdict(prepared, verdict);
+	const candidate = candidateVerdict(settled, verdict);
 	return candidate.ok
 		? { verdict: candidate, readiness: boundary }
 		: { verdict: candidate };
@@ -1135,12 +1189,21 @@ export function preparedCommitVerdictWithPrevalidation(
 		return evaluatePreparedMutationCandidate(prepared, lookupContext);
 	}
 	if (prevalidated) {
+		const settled = settleLookupCaseWrites(prepared, lookupContext);
+		if (settled.openingDayIssue)
+			return {
+				ok: false,
+				nextDoc: settled.nextDoc,
+				findings: [openingDayError(settled.openingDayIssue)],
+			};
+		if (settled.caseWritePatches)
+			return evaluatePreparedMutationCandidate(settled, lookupContext);
 		return {
 			ok: true,
-			nextDoc: prepared.nextDoc,
-			results: prepared.results,
-			mutations: prepared.mutations,
-			prepared,
+			nextDoc: settled.nextDoc,
+			results: settled.results,
+			mutations: settled.mutations,
+			prepared: settled,
 		};
 	}
 	const footprint = incrementalValidationScope(

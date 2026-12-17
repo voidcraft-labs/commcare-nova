@@ -321,6 +321,23 @@ when the clock comes from a conditional or a copy. Read the corresponding
 formatted update as a direct reference. The same branch check decides
 whether a write from HQ needs its mark.
 
+An opening day can come from a data table through a Hidden Value.
+Follow its calculations and starting answers back through other fields
+and the writers of case properties, including properties supplied by a
+linked case in another form (`caseWriteMark.ts::deriveTableInputs`).
+For that assignment, `openingDayAnswerFacts` runs inference with the
+Project's column types. A case load runs after the form's starting
+assignments. A starting answer can capture an earlier default, while
+a later calculation sees the loaded property. An explicit date and
+time bind alone cannot make arbitrary case text a valid date.
+Every write on the same settled document shares one answer for that
+immutable snapshot (`lookupReferences.ts::lookupTypeIndex`). An unavailable
+or empty snapshot uses the document's own answers. A caller's mutable
+index is read afresh. Only the answer facts feed this slot. The
+document's ordinary inference and case property catalog stay independent
+of the Project. Missing columns leave the mark alone and the lookup check
+reports the problem.
+
 Form positions keep Core's coercions. An equality prints as the bare
 operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
 and time Core holds as a Date (an answer, `now()`; compared by ISO day) and a

@@ -308,8 +308,10 @@ export function isSavedCasePropertySharingMetadata(property: string): boolean {
  * a name with a separate case attribute or transaction value. */
 export function isSavedCaseMetadataWrite(write: {
 	readonly property: string;
-	readonly reservedName?: true;
+	readonly reservedName?: true | "lookup";
 }): boolean {
+	if (write.reservedName === "lookup")
+		return write.property === CASE_OPENED_DAY_PROPERTY;
 	return (
 		write.reservedName === true &&
 		(write.property === CASE_OPENED_DAY_PROPERTY ||

@@ -671,9 +671,12 @@ export const caseOperationWriteSchema = z.strictObject({
 	 * holds as the block saves it. Only the reading sets it, and no editor
 	 * states it; a write keeps it only while it needs it (`caseWriteMark.ts::
 	 * caseWriteMarkFlips`, which the reader settles a reading by and the
-	 * reducer settles every batch by).
+	 * reducer and commit gate settle every batch by). "lookup" records a
+	 * held opening day supplied through a Hidden Value's table read. Older
+	 * batches settled those answers implicitly, without the Project types.
+	 * Their original true marks must still replay by that rule.
 	 */
-	reservedName: z.literal(true).optional(),
+	reservedName: z.union([z.literal(true), z.literal("lookup")]).optional(),
 });
 export type CaseOperationWrite = {
 	property: string;
@@ -685,7 +688,7 @@ export type CaseOperationWrite = {
 	requiresPresentAnswer?: true;
 	nativeScalar?: "raw" | "trimmed";
 	untypedAnswer?: true;
-	reservedName?: true;
+	reservedName?: true | "lookup";
 };
 
 /**
@@ -707,6 +710,23 @@ export function caseWriteKeyOf(write: CaseWriteKey): CaseWriteKey {
 	return write.via === undefined
 		? { property: write.property }
 		: { property: write.property, via: write.via };
+}
+
+/** The map key for an operation's write. Keep the complete path through
+ * the indices, so the key agrees with sameCaseWriteKey. */
+export function caseWriteKeyId(key: CaseWriteKey): string {
+	return JSON.stringify([
+		key.property,
+		(key.via ?? []).map((step) => [
+			step.identifier,
+			step.throughCaseType ?? null,
+		]),
+	]);
+}
+
+/** The string standing for the key `write` saves to. */
+export function caseWriteIdOf(write: CaseOperationWrite): string {
+	return caseWriteKeyId(write);
 }
 
 /** Whether two keys name the same property on the same case. */

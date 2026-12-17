@@ -16,15 +16,50 @@ import { sql } from "kysely";
 import type { MockAgent } from "undici";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readHttpRequestBody } from "@/__tests__/helpers/httpPeer";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { addFixtureField, editDoc } from "@/lib/__tests__/docHelpers";
 import { decrypt } from "@/lib/commcare/encryption";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
-import type { BlueprintDoc } from "@/lib/domain";
+import {
+	commitGuardedBatch,
+	loadApp,
+	repairLookupReferenceEdges,
+} from "@/lib/db/apps";
+import {
+	CLOSED_FIELD,
+	FORM,
+	HELD,
+	heldClosed,
+	historicalOpening,
+	SECOND_CLOSED_FIELD,
+	SECOND_FORM,
+	SECOND_HELD,
+} from "@/lib/doc/__tests__/heldReservedNameFixture";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import type { Mutation } from "@/lib/doc/types";
+import type { BlueprintDoc, Expression } from "@/lib/domain";
+import {
+	dateCoerce,
+	eq,
+	formField,
+	ifExpr,
+	literal,
+	matchAll,
+	tableLookup,
+	term,
+} from "@/lib/domain/expression/builders";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
+import { proseText } from "@/lib/domain/prose";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { readHandBackInventoryStatus } from "@/lib/lookup/generations/read";
 import { cancelInventory } from "@/lib/lookup/generations/store";
 import { readManagedTableReview } from "@/lib/lookup/managed";
 import {
+	addLookupColumn,
+	createLookupRow,
+	createLookupTable,
+	getLookupDefinitions,
 	getLookupManifest,
 	getLookupTable,
 	updateLookupRow,
@@ -56,6 +91,8 @@ import {
 	type ManagedTableOutcome,
 	manageLookupTableInNova,
 	refreshManagedLookupTable,
+	reviewUseHqTable,
+	takeHqTableForLookupTable,
 } from "../managedData";
 import type { PublishOutcome } from "../service";
 import type { DeploymentConfirmationKey, RemoteChangeDiscard } from "../types";
@@ -1001,6 +1038,333 @@ describe("Manage in Nova, and the publish after it", () => {
 			// The hand-back would take north's version, not this change.
 			expect(stopped.remoteChanges[0]?.parts).not.toContain(HAND_BACK_OFFERED);
 		});
+	});
+});
+
+describe("transferring a table that supplies the opening day", () => {
+	const fromHq: ServedTable = {
+		...facilities,
+		fields: [...facilities.fields, "day"],
+		rows: [{ code: "009", name: "East", day: "2026-05-08" }],
+	};
+
+	async function addOpeningDayColumn(tableId: LookupTableId) {
+		await repairLookupReferenceEdges(APP);
+		const table = await getLookupTable(EDITOR_LOOKUP, tableId);
+		const { columnId } = await addLookupColumn(EDITOR_LOOKUP, {
+			tableId,
+			expectedTableRevision: table.tableRevision,
+			column: { wireName: "day", label: "Day", dataType: "date" },
+		});
+		return { columnId, day: tableLookup(tableId, columnId, matchAll()) };
+	}
+
+	/** A second app already reads this table. Changing how it reads the
+	 * opening day moves neither the reviewed app IDs nor the table revisions. */
+	async function openingDayReader(
+		copy: ManagedCopy,
+		source: "direct" | "hidden",
+	) {
+		const { tableId } = copy;
+		const { day, columnId } = await addOpeningDayColumn(tableId);
+		const text = tableLookup(tableId, copy.columns.name, matchAll());
+		const hidden = source === "hidden";
+		const answer = term(formField(CLOSED_FIELD));
+		const doc = editDoc(
+			historicalOpening(hidden ? answer : text, hidden ? "lookup" : true),
+			(draft) => {
+				draft.appName = "Patient follow-up";
+				if (hidden) {
+					draft.fields[CLOSED_FIELD] = {
+						uuid: CLOSED_FIELD,
+						kind: "hidden",
+						id: "visit_day",
+						calculate: text,
+					};
+				}
+			},
+		);
+		const appId = await h.seedAppWithBlueprint(doc, {
+			owner: PUBLISHER,
+			projectId: PROJECT,
+		});
+		await repairLookupReferenceEdges(appId);
+		async function save(value: Expression) {
+			const edit: Mutation = hidden
+				? {
+						kind: "updateField",
+						uuid: CLOSED_FIELD,
+						targetKind: "hidden",
+						patch: { calculate: value },
+					}
+				: {
+						kind: "updateForm",
+						uuid: FORM,
+						patch: {},
+						caseOperationPatch: {
+							operation: "update-write",
+							uuid: HELD,
+							key: { property: "date_opened" },
+							patch: { value },
+						},
+					};
+			const verdict = mutationCommitVerdict(doc, admitMutationBatch([edit]), {
+				kind: "available",
+				...(await getLookupDefinitions(EDITOR_LOOKUP, [tableId])),
+			});
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			await commitGuardedBatch({
+				appId,
+				expectedProjectId: PROJECT,
+				batchId: crypto.randomUUID(),
+				actorUserId: PUBLISHER,
+				kind: "autosave",
+				mutations: verdict.mutations,
+			});
+			const saved = await loadApp(appId);
+			const held = saved?.blueprint.forms[FORM]?.caseOperations?.find(
+				({ uuid }) => uuid === HELD,
+			);
+			expect(held?.writes).toEqual([
+				{ property: "date_opened", value: hidden ? answer : value },
+			]);
+		}
+		return { save, day, columnId };
+	}
+
+	function expectOpeningDayRefusal(result: ManagedTableOutcome) {
+		if (result.ok)
+			throw new Error("The transfer replaced a required Date column.");
+		expect(result.reason).toBe("unsupported");
+		expect(result.message).toContain("Patient follow-up");
+		expect(result.message).toContain("Date opened");
+	}
+
+	it("refuses Use the table from CommCare HQ when another app writes the Date column directly", async () => {
+		await members();
+		const table = await createLookupTable(EDITOR_LOOKUP, {
+			name: "Facilities",
+			tag: facilities.tag,
+			columns: [
+				{ wireName: "code", label: "Code", dataType: "text" },
+				{ wireName: "name", label: "Name", dataType: "text" },
+			],
+		});
+		const [code, name] = table.columns;
+		const tableId = table.id;
+		await createLookupRow(EDITOR_LOOKUP, {
+			tableId,
+			expectedTableRevision: table.tableRevision,
+			toIndex: 0,
+			values: { [code.id]: "001", [name.id]: "North" },
+		});
+		const copy = { tableId, columns: { code: code.id, name: name.id } };
+		const doc = readerOf([copy]);
+		await h.seedAppWithBlueprint(doc, {
+			id: APP,
+			owner: PUBLISHER,
+			projectId: PROJECT,
+		});
+		await withManagedPeer(async (peer) => {
+			createPushingTable(peer, {
+				...facilities,
+				rows: facilities.rows.slice(0, 1),
+			});
+			const sent = await publish(doc);
+			expect(sent.landed, JSON.stringify(sent)).toBe(true);
+		});
+		const { day, save } = await openingDayReader(copy, "direct");
+		await save(day);
+		const before = await getLookupTable(EDITOR_LOOKUP, tableId);
+		await withManagedPeer(async (peer) => {
+			serveTableList(peer, DOMAIN, [fromHq]);
+			serveRows(peer, DOMAIN, fromHq);
+			const review = await reviewUseHqTable(ADMIN_LOOKUP, tableId, TARGET);
+			if (!review.ok) throw new Error(review.message);
+			serveTableList(peer, DOMAIN, [fromHq]);
+			serveRows(peer, DOMAIN, fromHq);
+			expectOpeningDayRefusal(
+				await takeHqTableForLookupTable(
+					ADMIN_LOOKUP,
+					tableId,
+					TARGET,
+					review.review.reviewDigest,
+				),
+			);
+		});
+		expect(await getLookupTable(EDITOR_LOOKUP, tableId)).toEqual(before);
+	});
+
+	it("refuses a hand-back when a Hidden Value switches to the Date column during the HQ read", async () => {
+		const { copy } = await seedApp();
+		const { tableId } = copy;
+		const taken = await manageAsReviewed(ADMIN_LOOKUP, tableId);
+		if (!taken.ok) throw new Error(taken.message);
+		const { day, save } = await openingDayReader(copy, "hidden");
+		const before = await getLookupTable(EDITOR_LOOKUP, tableId);
+		await withManagedPeer(async (peer) => {
+			// HQ has no day field. The referenced column would stay, empty, as Text.
+			serveTableList(peer, DOMAIN, [facilities]);
+			serveRows(peer, DOMAIN, facilities, HOST, () => save(day));
+			expectOpeningDayRefusal(await handBackAsReviewed(ADMIN_LOOKUP, tableId));
+		});
+		expect(await getLookupTable(EDITOR_LOOKUP, tableId)).toEqual(before);
+	});
+
+	it.each(["directly", "through a condition"] as const)(
+		"blocks a hand-back only while a second form saves the table's day through a case property (%s)",
+		async (read) => {
+			const { copy } = await seedApp();
+			const { tableId } = copy;
+			const taken = await manageAsReviewed(ADMIN_LOOKUP, tableId);
+			if (!taken.ok) throw new Error(taken.message);
+			const { day, columnId } = await addOpeningDayColumn(tableId);
+			const history = await createLookupTable(EDITOR_LOOKUP, {
+				name: "History",
+				tag: "history",
+				columns: [
+					{ wireName: "flag", label: "Flag", dataType: "text" },
+					{ wireName: "day", label: "Day", dataType: "date" },
+				],
+			});
+			const [flag, otherDay] = history.columns;
+			const alternate = testUuid("history-day");
+			const stamp = term({
+				kind: "form-case",
+				caseType: "patient",
+				property: "stamp",
+			});
+			const doc = editDoc(heldClosed({ secondForm: true }), (draft) => {
+				draft.appName = "Patient follow-up";
+				draft.caseTypes?.[0].properties.push({
+					name: "stamp",
+					label: proseText("Stamp"),
+				});
+				draft.fields[CLOSED_FIELD] = {
+					uuid: CLOSED_FIELD,
+					kind: "hidden",
+					id: "visit_day",
+					answerType: "untyped",
+					calculate: day,
+				};
+				addFixtureField(draft, FORM, {
+					uuid: alternate,
+					kind: "hidden",
+					id: "history_day",
+					answerType: "untyped",
+					calculate: tableLookup(history.id, otherDay.id, matchAll()),
+				});
+				draft.fields[SECOND_CLOSED_FIELD] = {
+					uuid: SECOND_CLOSED_FIELD,
+					kind: "hidden",
+					id: "opening_day",
+					answerType: "untyped",
+					calculate:
+						read === "directly"
+							? stamp
+							: ifExpr(
+									eq(
+										tableLookup(history.id, flag.id, matchAll()),
+										literal("x"),
+									),
+									stamp,
+									stamp,
+								),
+				};
+				const writer = draft.forms[FORM].caseOperations?.find(
+					(op) => op.uuid === HELD,
+				);
+				const reader = draft.forms[SECOND_FORM].caseOperations?.find(
+					(op) => op.uuid === SECOND_HELD,
+				);
+				if (!writer || !reader) throw new Error("Missing the case updates.");
+				writer.placement = {
+					kind: "save-to-case",
+					path: ["nova_operations", writer.id],
+				};
+				writer.writes = [
+					{ property: "stamp", value: term(formField(CLOSED_FIELD)) },
+				];
+				reader.placement = {
+					kind: "save-to-case",
+					path: ["nova_operations", reader.id],
+				};
+				reader.writes = [
+					{
+						property: "date_opened",
+						value: term(formField(SECOND_CLOSED_FIELD)),
+					},
+				];
+			});
+			const appId = await h.seedAppWithBlueprint(doc, {
+				owner: PUBLISHER,
+				projectId: PROJECT,
+			});
+			await repairLookupReferenceEdges(appId);
+			const handBack = () =>
+				withManagedPeer(async (peer) => {
+					serveTableList(peer, DOMAIN, [fromHq]);
+					serveRows(peer, DOMAIN, fromHq);
+					return handBackAsReviewed(ADMIN_LOOKUP, tableId);
+				});
+			const before = await getLookupTable(EDITOR_LOOKUP, tableId);
+			expectOpeningDayRefusal(await handBack());
+			expect(await getLookupTable(EDITOR_LOOKUP, tableId)).toEqual(before);
+
+			// Both tables still supply Hidden Values. Only the source of stamp
+			// changes, and the second form can keep its unmarked opening day.
+			await commitGuardedBatch({
+				appId,
+				expectedProjectId: PROJECT,
+				batchId: crypto.randomUUID(),
+				actorUserId: PUBLISHER,
+				kind: "autosave",
+				mutations: admitMutationBatch([
+					{
+						kind: "updateForm",
+						uuid: FORM,
+						patch: {},
+						caseOperationPatch: {
+							operation: "update-write",
+							uuid: HELD,
+							key: { property: "stamp" },
+							patch: { value: term(formField(alternate)) },
+						},
+					},
+				]),
+			});
+			const back = await handBack();
+			if (!back.ok) throw new Error(back.message);
+			const after = await getLookupTable(EDITOR_LOOKUP, tableId);
+			expect(after.hq?.managedBy).toBe("commcare-hq");
+			expect(after.columns.find((c) => c.id === columnId)?.dataType).toBe(
+				"text",
+			);
+			expect((await loadApp(appId))?.blueprint.forms[SECOND_FORM]).toEqual(
+				doc.forms[SECOND_FORM],
+			);
+		},
+	);
+
+	it("allows a hand-back when the case write converts the result to a date", async () => {
+		const { copy } = await seedApp();
+		const { tableId } = copy;
+		const taken = await manageAsReviewed(ADMIN_LOOKUP, tableId);
+		if (!taken.ok) throw new Error(taken.message);
+		const { day, save, columnId } = await openingDayReader(copy, "direct");
+		await save(dateCoerce(day));
+		await withManagedPeer(async (peer) => {
+			serveTableList(peer, DOMAIN, [fromHq]);
+			serveRows(peer, DOMAIN, fromHq);
+			const back = await handBackAsReviewed(ADMIN_LOOKUP, tableId);
+			if (!back.ok) throw new Error(back.message);
+		});
+		const after = await getLookupTable(EDITOR_LOOKUP, tableId);
+		expect(after.hq?.managedBy).toBe("commcare-hq");
+		expect(
+			after.columns.find((column) => column.id === columnId)?.dataType,
+		).toBe("text");
+		expect(after.rows[0].values[columnId]).toBe("2026-05-08");
 	});
 });
 

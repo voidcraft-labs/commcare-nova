@@ -1,6 +1,5 @@
 /** Real SDK dispatch through private work, migrated authorization and publication. */
 import type { Client } from "@modelcontextprotocol/client";
-import { produce } from "immer";
 import { sql } from "kysely";
 import { expect, it, vi } from "vitest";
 import { testUuid as profileUuid } from "@/__tests__/helpers/uuid";
@@ -8,8 +7,23 @@ import {
 	buildDoc,
 	caseListConfig,
 	editDoc,
+	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
+import { beginWork, getWorkSnapshot } from "@/lib/agent/authoring/session";
+import { readCheckpointReceipt } from "@/lib/agent/change-set/commit";
+import { canonicalJsonDigest } from "@/lib/agent/change-set/digest";
+import {
+	beginSessionChangeSet,
+	loadChangeSetSteps,
+	lookupStageRequest,
+} from "@/lib/agent/change-set/store";
+import { parseWorkRevision } from "@/lib/agent/change-set/workRevision";
+import { ChangeSetMutationWorkspace } from "@/lib/agent/change-set/workspace";
+import {
+	readToolLookupCatalog,
+	readToolLookupDefinitions,
+} from "@/lib/agent/lookupContext";
 import { buildAppStateMessage } from "@/lib/agent/prompts";
 import { SHARED_TOOL_REGISTRY } from "@/lib/agent/sharedToolRegistry";
 import { withProjectContext } from "@/lib/case-store";
@@ -22,11 +36,24 @@ import {
 } from "@/lib/db/appGenesis";
 import { loadApp } from "@/lib/db/apps";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { appliedBatch } from "@/lib/doc/mutations";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
-import type { BlueprintDoc } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	CaseOperationWrite,
+	PersistableDoc,
+} from "@/lib/domain";
+import {
+	formField,
+	literal,
+	matchAll,
+	tableLookup,
+	term,
+} from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 import { log } from "@/lib/logger";
+import { createLookupTable } from "@/lib/lookup/service";
 import { sectionEntryDoc } from "@/lib/preview/engine/__tests__/fixtures/sectionEntry";
 import { registerSharedTool } from "../adapters/sharedToolAdapter";
 import { MAX_RESULT_SIZE_CHARS } from "../resultSize";
@@ -1026,9 +1053,15 @@ it("pages the entire admitted installation inventory through the shared read and
 	);
 }, 180_000);
 
-/** A published app whose update of the selected case holds the `status`
- *  leaf a reading of CommCare HQ's Save to Case block marks. */
-function heldReservedDoc(): {
+/** A published app with a write marked when reading a Save to Case block. */
+function heldReservedDoc(
+	held: CaseOperationWrite = {
+		property: "status",
+		reservedName: true,
+		value: { kind: "term", term: { kind: "literal", value: "reviewed" } },
+	},
+	...fields: FieldSpec[]
+): {
 	readonly doc: BlueprintDoc;
 	readonly moduleUuid: string;
 	readonly formUuid: string;
@@ -1065,6 +1098,7 @@ function heldReservedDoc(): {
 								id: "nickname",
 								label: proseText("Nickname"),
 							}),
+							...fields,
 						],
 					},
 				],
@@ -1073,7 +1107,7 @@ function heldReservedDoc(): {
 	});
 	const moduleUuid = built.moduleOrder[0];
 	const formUuid = built.formOrder[moduleUuid][0];
-	const withUpdate = produce(built, (draft) => {
+	const withUpdate = editDoc(built, (draft) => {
 		draft.forms[formUuid].caseOperations?.push({
 			uuid: operationUuid,
 			id: "review",
@@ -1085,11 +1119,7 @@ function heldReservedDoc(): {
 					property: "nickname",
 					value: { kind: "term", term: { kind: "field", uuid: answer } },
 				},
-				{
-					property: "status",
-					reservedName: true,
-					value: { kind: "term", term: { kind: "literal", value: "reviewed" } },
-				},
+				held,
 			],
 		});
 	});
@@ -1099,6 +1129,278 @@ function heldReservedDoc(): {
 	]).doc;
 	return { doc, moduleUuid, formUuid, operationUuid, answer };
 }
+
+async function visitTable() {
+	await h.seedProjectMember("creator", PROJECT, "owner");
+	return createLookupTable(
+		{ actorId: "creator", projectId: PROJECT, role: "owner" },
+		{
+			name: "Visits",
+			tag: "visits",
+			columns: [
+				{ wireName: "note", label: "Note", dataType: "text" },
+				{ wireName: "day", label: "Day", dataType: "date" },
+			],
+		},
+	);
+}
+
+function openingDayWrite(
+	app: PersistableDoc | undefined,
+	formUuid: string,
+	operationUuid: string,
+) {
+	return app?.forms[formUuid].caseOperations
+		?.find((op) => op.uuid === operationUuid)
+		?.writes?.find((write) => write.property === "date_opened");
+}
+
+async function openingDayCorrection() {
+	const table = await visitTable();
+	const [note, day] = table.columns;
+	const property = "date_opened";
+	const held = {
+		property,
+		reservedName: true as const,
+		value: tableLookup(table.id, note.id, matchAll()),
+	};
+	const { doc, formUuid, operationUuid } = heldReservedDoc(held);
+	await seedCanonical(doc);
+	const input = {
+		formUuid,
+		operationUuid,
+		operation: {
+			id: "review",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			writes: [
+				{ property: "nickname", value: "#form/nickname" },
+				{ property, value: "lookup('Visits', 'day', true())" },
+			],
+		},
+	};
+	const value = tableLookup(table.id, day.id, matchAll());
+	return { doc, formUuid, operationUuid, input, held, property, value };
+}
+
+it("carries the corrected opening day into the next live private edit exactly once", async () => {
+	const { doc, formUuid, operationUuid, input, property, value } =
+		await openingDayCorrection();
+	const host = { kind: "mcp" } as const;
+	const { workId } = await beginWork({
+		actorUserId: ACTOR,
+		projectId: PROJECT,
+		target: { appId: doc.appId },
+		requestId: "begin",
+		host,
+	});
+	const candidate = await beginSessionChangeSet({
+		actorUserId: ACTOR,
+		authoringSessionId: workId,
+		projectId: PROJECT,
+	});
+	const scope = { projectId: PROJECT, actorId: ACTOR, role: "editor" };
+	// MCP normally reopens the candidate on every request. Keep one workspace
+	// here so the second tool must use the first tool's pending reduction.
+	const workspace = await ChangeSetMutationWorkspace.open(
+		{
+			actorUserId: ACTOR,
+			authoringSessionId: workId,
+			authoringOrigin: host.kind,
+			ordinaryAuthoring: { sessionId: workId, origin: host.kind },
+			allowIdleAuthoringRead: true,
+			runId: workId,
+			lookupDefinitions: (ids) => readToolLookupDefinitions(scope, ids),
+			lookupCatalog: () => readToolLookupCatalog(scope),
+			conversionImpact: async () => {
+				throw new Error("This edit does not convert fields.");
+			},
+		},
+		candidate.id,
+	);
+	const first = await workspace.stageDispatch({
+		toolName: "updateCaseOperation",
+		requestId: "correct-opening-day",
+		input,
+	});
+	expect(first.receipt?.disposition).toBe("staged");
+	const name = "Patient visits";
+	const second = await workspace.stageDispatch({
+		toolName: "updateApp",
+		requestId: "rename",
+		input: { name },
+	});
+	expect(second.receipt?.disposition).toBe("staged");
+	const steps = await loadChangeSetSteps(candidate.id);
+	expect(steps).toHaveLength(2);
+	expect(steps[0].mutations).toHaveLength(2);
+	expect(steps[1].mutations).toEqual([{ kind: "setAppName", name }]);
+	const live = toPersistableDoc(workspace.currentSnapshot().doc);
+	expect(openingDayWrite(live, formUuid, operationUuid)).toEqual({
+		property,
+		value,
+	});
+	const reopened = await getWorkSnapshot({ actorUserId: ACTOR, workId, host });
+	expect(toPersistableDoc(reopened.doc)).toEqual(live);
+});
+
+it("reopens and saves the same private edit when a Date column replaces a Text lookup for the opening day", async () => {
+	const { doc, formUuid, operationUuid, input, held, property, value } =
+		await openingDayCorrection();
+	const opening = (app: PersistableDoc | undefined) =>
+		openingDayWrite(app, formUuid, operationUuid);
+	await withMcpClient(register, async (client) => {
+		const { work_id } = await begin(client, doc.appId);
+		const edit = {
+			work_id,
+			request_id: "correct-opening-day",
+			...input,
+		};
+		const staged = await call(client, "update_case_operation", edit);
+		expect(staged).toMatchObject({
+			ok: true,
+			saved: false,
+			diagnostics: { canCommit: true },
+			operationSemantics: {
+				operations: expect.arrayContaining([
+					expect.objectContaining({
+						operationUuid,
+						writes: ["nickname", property],
+					}),
+				]),
+			},
+		});
+		expect(opening((await loadApp(doc.appId))?.blueprint)).toEqual(held);
+
+		// Replay has no table catalog. Both the new value and the removal
+		// of the old exception must travel in this operation's stage.
+		const { candidateId } = parseWorkRevision(staged.revision);
+		const commands = [{ value }, { reservedName: null }].map((patch) => ({
+			kind: "updateForm",
+			uuid: formUuid,
+			patch: {},
+			caseOperationPatch: {
+				operation: "update-write",
+				uuid: operationUuid,
+				key: { property },
+				...("reservedName" in patch && {
+					openingAssignmentDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+				}),
+				patch,
+			},
+		}));
+		const [step] = await loadChangeSetSteps(candidateId);
+		expect(step.mutations).toEqual(commands);
+		expect(step.stages).toMatchObject([{ mutationStart: 0, mutationCount: 2 }]);
+		const reopened = await getWorkSnapshot({
+			actorUserId: ACTOR,
+			workId: work_id,
+			host: { kind: "mcp" },
+		});
+		const candidate = toPersistableDoc(reopened.doc);
+		expect(opening(candidate)).toEqual({ property, value });
+		const candidateDigest = canonicalJsonDigest(candidate);
+		expect(staged.diagnostics.candidateDigest).toBe(candidateDigest);
+		const request = await lookupStageRequest(candidateId, edit.request_id);
+		expect(request?.receipt).toMatchObject({
+			mutationDigest: step.mutationDigest,
+			diagnostics: { candidateDigest },
+		});
+
+		// Recover from the private step if the session lost its response.
+		await h
+			.db()
+			.updateTable("authoring_session_requests")
+			.set({ result_json: null })
+			.where("ordinary_session_id", "=", work_id)
+			.where("request_id", "=", edit.request_id)
+			.execute();
+		expect(await call(client, "update_case_operation", edit)).toEqual(staged);
+		const saved = await save(client, work_id);
+		expect(saved.success).toBe(true);
+		expect(await readCheckpointReceipt(candidateId)).toMatchObject({
+			batchId: saved.batchId,
+			mutationCount: 2,
+			committedSnapshotDigest: candidateDigest,
+		});
+		expect(await changes(doc.appId)).toMatchObject([
+			{ batch_id: saved.batchId, mutations: commands },
+		]);
+		expect((await loadApp(doc.appId))?.blueprint).toEqual(candidate);
+	});
+});
+
+it("saves a resumed Hidden Value edit whose single command already cleared the opening day exception", async () => {
+	const table = await visitTable();
+	const fieldUuid = profileUuid("visit-day");
+	const write = { property: "date_opened", value: term(formField(fieldUuid)) };
+	const held = { ...write, reservedName: true as const };
+	const { doc, formUuid, operationUuid } = heldReservedDoc(held, {
+		uuid: fieldUuid,
+		kind: "hidden",
+		id: "visit_day",
+		calculate: term(literal("later")),
+	});
+	await seedCanonical(doc);
+	const staged = await withMcpClient(register, async (client) => {
+		const { work_id } = await begin(client, doc.appId);
+		return call(client, "edit_field", {
+			work_id,
+			request_id: "use-visit-day",
+			fieldUuid,
+			updates: {
+				calculate: "instance('visits')/visits_list/visits[true()][1]/day",
+			},
+		});
+	});
+	expect(staged).toMatchObject({ ok: true, saved: false });
+	const before = await loadApp(doc.appId);
+	expect(openingDayWrite(before?.blueprint, formUuid, operationUuid)).toEqual(
+		held,
+	);
+
+	// Before the gate knew column types, changing this calculation cleared
+	// the mark in the reducer. That private step had no case write patch.
+	const { candidateId } = parseWorkRevision(staged.revision);
+	const calculate = tableLookup(table.id, table.columns[1].id, matchAll());
+	const command = {
+		kind: "updateField",
+		uuid: fieldUuid,
+		targetKind: "hidden",
+		patch: { calculate },
+	};
+	const [step] = await loadChangeSetSteps(candidateId);
+	expect(step.mutations).toEqual([command]);
+	await withMcpClient(register, async (client) => {
+		const resumed = await call(client, "get_work", { work_id: staged.work_id });
+		expect(resumed).toMatchObject({
+			revision: staged.revision,
+			pending_changes: 1,
+			diagnostics: {
+				candidateDigest: staged.diagnostics.candidateDigest,
+				canCommit: true,
+			},
+		});
+		const saved = await call(client, "save_work", {
+			work_id: staged.work_id,
+			request_id: "save-visit-day",
+			expected_revision: resumed.revision,
+		});
+		expect(saved.success).toBe(true);
+	});
+	const after = await loadApp(doc.appId);
+	expect(after?.blueprint.fields[fieldUuid]).toMatchObject({ calculate });
+	expect(openingDayWrite(after?.blueprint, formUuid, operationUuid)).toEqual(
+		write,
+	);
+	expect(canonicalJsonDigest(after?.blueprint)).toBe(
+		staged.diagnostics.candidateDigest,
+	);
+	expect((await changes(doc.appId)).map((row) => row.mutations)).toEqual([
+		[command],
+	]);
+});
 
 it("keeps a reserved leaf brought in from CommCare HQ and refuses one an author adds", async () => {
 	const { doc, moduleUuid, formUuid, operationUuid, answer } =

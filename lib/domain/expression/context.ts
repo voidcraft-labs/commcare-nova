@@ -1648,10 +1648,13 @@ const savedSlotContext = documentAnswerBy(
 
 /** Answer types change during inference, but each form's entry stays
  * fixed. Share its projection for one run, even on an unfinished edit. */
-export function inferenceFieldContext(doc: BlueprintDoc) {
+export function inferenceFieldContext(
+	doc: BlueprintDoc,
+	lookupTables: LookupTypeIndex = EMPTY_LOOKUP_TYPES,
+) {
 	const inferenceEntries = new Map<Uuid, EntryDatumSupplies>();
 	return (slot: FieldExpressionSlotRef, facts: ExpressionFacts) =>
-		resolveSlotContext(doc, slot, EMPTY_LOOKUP_TYPES, {
+		resolveSlotContext(doc, slot, lookupTables, {
 			facts,
 			inferenceEntries,
 		});
