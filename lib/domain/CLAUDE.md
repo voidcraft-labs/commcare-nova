@@ -482,6 +482,22 @@ form gives that form a new slice and leaves every other form's as it was. A
 front of it, so a second ask of the same document walks nothing. A form the
 document does not hold has no slice (`undefined`).
 
+The walk indexes each uuid with its parent and the first position beyond
+its branch. Structure and the doc tree skip non-container branches. Layout
+and Preview descend through any held field with an order entry. A repeated
+uuid can occur first beneath a skipped branch. Only then do readers follow
+edges individually to preserve their own first reachable occurrence or
+duplicate children. The same order index serves translated Preview fields.
+
+For a small edit with the same field and order keys, `settledEditOf`
+compares entry identities during the deep settlement check. Each changed
+record can refer weakly to its previous version, with up to eight changed
+keys. `partsAnswerWithLookup` lets a slice consult just a previously kept
+answer with the same form record. If no changed key occurred in the slice,
+its complete sequence is identical and no per-form scan runs. This still
+checks the replaced records at settlement. On a miss, an addition or a
+deletion, the full sequence remains authoritative.
+
 An answer over a slice takes the slice, and named primitives or document
 parts beside it, never the document: what its derivation cannot reach it
 cannot read. The submission layout and the authored case change paths are

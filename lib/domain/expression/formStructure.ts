@@ -3,6 +3,7 @@ import type { BlueprintDoc } from "../blueprint";
 import type { FieldKind, RepeatMode } from "../fields";
 import type { ConnectActivity } from "../fields/connectActivity";
 import type { TextField } from "../fields/text";
+import { visitHeldFields } from "../fieldWalk";
 import { type FormSlice, formSliceOf } from "../formSlice";
 import {
 	type FormBehaviorTexts,
@@ -19,7 +20,6 @@ import {
 import type { LookupTableId } from "../lookupIds";
 import { moduleUuidOfForm } from "../postSubmit";
 import type { QueryRepeatPlacement, RowTiming } from "../queryRepeatPlacement";
-import { ownRecordValue } from "../records";
 import {
 	type ExpressionReadableDoc,
 	expressionSlotValue,
@@ -152,16 +152,14 @@ function deriveFormStructure({
 		? new Map<Uuid, readonly Uuid[]>()
 		: undefined;
 
-	const visiting = new Set<Uuid>();
-	const visit = (parent: Uuid): void => {
-		if (visiting.has(parent)) return;
-		visiting.add(parent);
-		const ordered = ownRecordValue(slice.order, parent) ?? [];
-		controlOrder?.set(parent, ordered);
-
-		for (const uuid of ordered) {
-			const field = ownRecordValue(slice.fields, uuid);
-			if (field === undefined || fields.has(uuid)) continue;
+	controlOrder?.set(formUuid, slice.order[formUuid] ?? []);
+	visitHeldFields(
+		formUuid,
+		slice.fields,
+		slice.order,
+		slice.tree,
+		(uuid, parent, field) => {
+			if (fields.has(uuid)) return false;
 			const choices =
 				"optionsSource" in field ? field.optionsSource : undefined;
 			fields.set(uuid, {
@@ -235,10 +233,11 @@ function deriveFormStructure({
 											: { kind: choices.kind },
 						}),
 			});
-			if (["group", "section", "repeat"].includes(field.kind)) visit(uuid);
-		}
-	};
-	visit(formUuid);
+			if (!["group", "section", "repeat"].includes(field.kind)) return false;
+			controlOrder?.set(uuid, slice.order[uuid] ?? []);
+			return true;
+		},
+	);
 	/* The slots `expressionAt` reads: the form's own record and its own
 	 * fields' records. A slot of anything else reads as absent. */
 	const readable: ExpressionReadableDoc = {

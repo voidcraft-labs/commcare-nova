@@ -154,6 +154,63 @@ export function settledCopyOf(doc: BlueprintDocShape): BlueprintDoc {
 	return asSettled(freeze(copy, true));
 }
 
+/** While settling a replacement field record, compare the very entries
+ * that must be checked for deep settlement. An unchanged key set lets a
+ * reader rule out unrelated edits by looking at just the changed keys.
+ * Never retain history or a large diff. */
+interface RecordEdit {
+	readonly previous: WeakRef<object>;
+	readonly changed: readonly string[];
+}
+const edits = new WeakMap<object, RecordEdit>();
+
+export function recordEditOf<T extends object>(record: T) {
+	const edit = edits.get(record);
+	const previous = edit?.previous.deref();
+	return previous === undefined || edit === undefined
+		? undefined
+		: { previous: previous as T, changed: edit.changed };
+}
+
+function settleRecordEdit(
+	before: Readonly<Record<string, unknown>>,
+	after: Readonly<Record<string, unknown>>,
+) {
+	if (
+		before === after ||
+		deeplySettled.has(after) ||
+		!isSettled(after) ||
+		after instanceof Map ||
+		after instanceof Set ||
+		!deeplySettled.has(before)
+	)
+		return;
+	const keys = Object.keys(after);
+	if (keys.length !== Object.keys(before).length) return;
+	const changed: string[] = [];
+	for (const key of keys) {
+		const value = after[key];
+		if (
+			firstOpen(value) !== undefined ||
+			!Object.hasOwn(before, key) ||
+			before[key] == null ||
+			value == null
+		)
+			return;
+		if (before[key] !== value) {
+			// Comparing a large change against every form could cost more than
+			// simply finding the slice again.
+			if (changed.length === 8) return;
+			changed.push(key);
+		}
+	}
+	deeplySettled.add(after);
+	edits.set(after, {
+		previous: new WeakRef(before),
+		changed: Object.freeze(changed),
+	});
+}
+
 /**
  * `doc` as `recipe` edits it, settled wherever the edit runs.
  *
@@ -177,7 +234,10 @@ export function settledEditOf(
 	doc: BlueprintDoc,
 	recipe: (draft: Draft<BlueprintDoc>) => void,
 ): BlueprintDoc {
-	return settledCopyOf(produce(doc, recipe));
+	const result = produce(doc, recipe);
+	settleRecordEdit(doc.fields, result.fields);
+	settleRecordEdit(doc.fieldOrder, result.fieldOrder);
+	return settledCopyOf(result);
 }
 
 /** The one place a document is given the settled type: `value` is frozen

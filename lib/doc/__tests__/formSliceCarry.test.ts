@@ -24,7 +24,7 @@
  * the first, and as a recipe over the first.
  */
 import * as fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { advancedDocArbitrary } from "@/lib/commcare/__tests__/advancedDocArbitrary";
@@ -43,6 +43,7 @@ import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
+import { buildFieldTree as docTree } from "@/lib/doc/fieldWalk";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { appliedBatch } from "@/lib/doc/mutations";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
@@ -52,11 +53,14 @@ import { formCaseScalarText } from "@/lib/domain/caseScalarTextGuard";
 import { formCaseWriteViews } from "@/lib/domain/caseWriteViews";
 import { formField, gt, literal, term } from "@/lib/domain/expression/builders";
 import { formStructure } from "@/lib/domain/expression/formStructure";
+import * as walks from "@/lib/domain/fieldWalk";
 import { formSliceOf } from "@/lib/domain/formSlice";
 import { proseText } from "@/lib/domain/prose";
 import { queryRepeatPlacementNeeds } from "@/lib/domain/queryRepeatPlacement";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
+import { settledEditOf } from "@/lib/domain/settled";
 import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
+import { buildFieldTree as previewTree } from "@/lib/preview/engine/fieldTree";
 import { endpoint, endpointArb } from "./diffEndpoints";
 
 /** `doc` as stored and read back: a copy that shares no object with it. */
@@ -527,13 +531,39 @@ describe("each kind of edit", () => {
 });
 
 describe("a label edit in one form", () => {
+	it("reads the field sequence only for the form that changed, including a write undone in the same recipe", () => {
+		const before = fixture();
+		const forms = [REGISTER, VISIT, MEMBER_VISIT];
+		for (const form of forms) formSliceOf(before, form);
+		const after = settledEditOf(before, (draft) => {
+			const original = draft.fields[NAME].id;
+			draft.fields[NAME].id = "other";
+			draft.fields[NAME].id = original;
+		});
+		expect(after.fields[NAME]).not.toBe(before.fields[NAME]);
+		const reads = vi.spyOn(walks, "fieldWalkOf");
+		try {
+			for (const form of forms) formSliceOf(after, form);
+			expect(reads.mock.calls.map(([, form]) => form)).toEqual([REGISTER]);
+			expect(formSliceOf(after, REGISTER)?.fields[NAME]).toBe(
+				after.fields[NAME],
+			);
+		} finally {
+			reads.mockRestore();
+		}
+	});
 	it("keeps every other form's slice, structure and layout, and gives the edited form new ones", () => {
 		const before = fixture();
+		for (const form of [REGISTER, VISIT, MEMBER_VISIT])
+			formSliceOf(before, form);
 		const after = byBatch(
 			before,
 			editDoc(before, (draft) => {
 				Object.assign(draft.fields[NAME], { label: proseText("Full name") });
 			}),
+		);
+		expect(formSliceOf(after, REGISTER)?.tree).toBe(
+			walks.fieldWalkOf(before.fieldOrder, REGISTER),
 		);
 		const ask = (doc: BlueprintDoc, form: Uuid) => ({
 			slice: formSliceOf(doc, form),
@@ -548,5 +578,59 @@ describe("a label edit in one form", () => {
 				if (form === REGISTER) expect(now[key]).not.toBe(was[key]);
 				else expect(now[key]).toBe(was[key]);
 		}
+	});
+});
+
+describe("the readers of one field preorder", () => {
+	it("keeps a missing branch out and descends through a leaf only for layout and Preview", () => {
+		const missing = testUuid("missing");
+		const doc = editDoc(fixture(), (draft) => {
+			draft.fieldOrder[REGISTER] = [missing, NAME, GROUP];
+			draft.fieldOrder[missing] = [AGE];
+			draft.fieldOrder[NAME] = [SHOWN];
+			draft.fieldOrder[GROUP] = [];
+		});
+		expect(formSliceOf(doc, REGISTER)?.tree.uuids).toEqual([
+			missing,
+			AGE,
+			NAME,
+			SHOWN,
+			GROUP,
+		]);
+		expect([...(formStructure(doc, REGISTER)?.fields.keys() ?? [])]).toEqual([
+			NAME,
+			GROUP,
+		]);
+		expect([...formSubmissionLayout(doc, REGISTER).controlParents]).toEqual([
+			[NAME, REGISTER],
+			[SHOWN, NAME],
+			[GROUP, REGISTER],
+		]);
+		expect(docTree(doc, REGISTER)).toEqual([
+			doc.fields[NAME],
+			doc.fields[GROUP],
+		]);
+		expect(previewTree(REGISTER, doc.fields, doc.fieldOrder)).toEqual([
+			{ field: doc.fields[NAME], children: [{ field: doc.fields[SHOWN] }] },
+			{ field: doc.fields[GROUP], children: [] },
+		]);
+	});
+	it("finds a second occurrence when the first is unreachable, preserving duplicate children only in the trees", () => {
+		const doc = editDoc(fixture(), (draft) => {
+			draft.fieldOrder[REGISTER] = [NAME, GROUP];
+			draft.fieldOrder[NAME] = [AGE];
+			draft.fieldOrder[GROUP] = [AGE, AGE];
+		});
+		expect(formStructure(doc, REGISTER)?.fields.has(AGE)).toBe(true);
+		expect(formSubmissionLayout(doc, REGISTER).controlParents.get(AGE)).toBe(
+			NAME,
+		);
+		expect(docTree(doc, REGISTER)[1].children).toEqual([
+			doc.fields[AGE],
+			doc.fields[AGE],
+		]);
+		expect(
+			previewTree(REGISTER, doc.fields, doc.fieldOrder)[1].children,
+		).toEqual([{ field: doc.fields[AGE] }, { field: doc.fields[AGE] }]);
 	});
 });

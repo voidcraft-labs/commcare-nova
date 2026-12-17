@@ -578,8 +578,31 @@ export function partsAnswer<V extends object, T>(
 	derive: (view: V) => T,
 	options: AnswerOptions<V, [], T> = {},
 ): (view: V) => Frozen<T> {
-	const owner = slot(name, derive, options);
+	return partsAnswerWithLookup<V, T>(
+		name,
+		parts,
+		(view) => derive(view),
+		options,
+	);
+}
+
+/** As partsAnswer, with a lookup confined to this derivation. An edit
+ * may prove that a previous answer stands. Never derive that answer on
+ * a miss, or return an answer held only until a derivation finishes. */
+export function partsAnswerWithLookup<V extends object, T>(
+	name: string,
+	parts: PartsOf<NoInfer<V>>,
+	derive: (view: V, kept: (other: V) => Frozen<T> | undefined) => T,
+	options: AnswerOptions<V, [], T> = {},
+): (view: V) => Frozen<T> {
 	const keys = Object.keys(parts) as (keyof V)[];
+	const kept = (view: V): Frozen<T> | undefined => {
+		const at = partsStep(owner.root, keys, view);
+		return at === undefined || at.value === NOTHING || heldForNow.includes(at)
+			? undefined
+			: (at.value as Frozen<T>);
+	};
+	const owner: Slot = slot(name, (view: V) => derive(view, kept), options);
 	return (view) => {
 		const at = partsStep(owner.root, keys, view);
 		if (at === undefined) return owner.derive(view) as Frozen<T>;
@@ -631,8 +654,8 @@ export const ABSENT_PART: IdentityKey = Object.freeze(Object.create(null));
  * content, part by part (`formSlice.ts`). The answer is kept only where every
  * part is settled all the way down, and every document whose parts are the
  * very same objects, in the same order, shares it. `derive` reads the parts
- * it is given and nothing else; it receives the asker's array, which it never
- * returns.
+ * and their precomputed projection. The projection must be a pure function
+ * of the sequence alone. It saves the caller deriving it again on a miss.
  *
  * A part is an object, never a primitive: so every level below the root
  * hangs from an object. The level for the parts `[0..k]` is held only by the
@@ -644,19 +667,25 @@ export const ABSENT_PART: IdentityKey = Object.freeze(Object.create(null));
  * sequence with no parts, or whose first part is `ABSENT_PART`, would hang
  * from the root for ever, so it is derived for at each ask and keeps nothing.
  */
-export function partSequenceAnswer<T>(
+export function partSequenceAnswer<T, A extends [] | [unknown] = []>(
 	name: string,
-	derive: (parts: readonly IdentityKey[]) => T,
-	options: AnswerOptions<readonly IdentityKey[], [], T> = {},
-): (parts: readonly IdentityKey[]) => Frozen<T> {
+	derive: (parts: readonly IdentityKey[], ...projection: A) => T,
+	options: AnswerOptions<readonly IdentityKey[], A, T> = {},
+): (parts: readonly IdentityKey[], ...projection: A) => Frozen<T> {
 	const owner = slot(name, derive, options);
-	return (parts) => {
+	return (parts, ...projection: A) => {
 		if (parts.length === 0 || parts[0] === ABSENT_PART)
-			return owner.derive(parts) as Frozen<T>;
+			return owner.derive(parts, projection[0]) as Frozen<T>;
 		let at = owner.root;
 		for (const part of parts) at = step(at, part);
 		if (at.value !== NOTHING) return at.value as Frozen<T>;
-		return settle(owner, at, sequenceSettled(parts), parts) as Frozen<T>;
+		return settle(
+			owner,
+			at,
+			sequenceSettled(parts),
+			parts,
+			projection[0],
+		) as Frozen<T>;
 	};
 }
 

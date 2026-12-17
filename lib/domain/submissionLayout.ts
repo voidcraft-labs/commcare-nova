@@ -1,5 +1,6 @@
 import { answerOver, partsAnswerBy } from "./answers";
 import type { Field, FieldKind } from "./fields";
+import { type FieldWalk, fieldWalkOf, visitHeldFields } from "./fieldWalk";
 import { type FormSlice, type FormSliceSource, formSliceOf } from "./formSlice";
 import { ownRecordValue } from "./records";
 import type { Uuid } from "./uuid";
@@ -72,7 +73,12 @@ interface LayoutParts {
 export const sliceSubmissionLayout = answerOver(
 	"submission layout",
 	(slice: FormSlice): SubmissionLayout =>
-		deriveSubmissionLayout(slice.formUuid, slice.fields, slice.order),
+		deriveSubmissionLayout(
+			slice.formUuid,
+			slice.fields,
+			slice.order,
+			slice.tree,
+		),
 );
 
 /**
@@ -115,19 +121,16 @@ function deriveSubmissionLayout(
 	form: Uuid,
 	fields: Readonly<Record<string, Field>>,
 	controlOrder: Readonly<Record<string, readonly Uuid[]>>,
+	tree: FieldWalk = fieldWalkOf(controlOrder, form),
 ): SubmissionLayout {
 	const controlParents = new Map<Uuid, Uuid>();
 	const walk: Uuid[] = [];
-	const visit = (parent: Uuid): void => {
-		for (const uuid of ownRecordValue(controlOrder, parent) ?? []) {
-			const field = ownRecordValue(fields, uuid);
-			if (field === undefined || controlParents.has(uuid)) continue;
-			controlParents.set(uuid, parent);
-			walk.push(uuid);
-			if (Object.hasOwn(controlOrder, uuid)) visit(uuid);
-		}
-	};
-	visit(form);
+	visitHeldFields(form, fields, controlOrder, tree, (uuid, parent) => {
+		if (controlParents.has(uuid)) return false;
+		controlParents.set(uuid, parent);
+		walk.push(uuid);
+		return true;
+	});
 	const order = (parent: Uuid): Uuid[] =>
 		(ownRecordValue(controlOrder, parent) ?? []).filter((uuid) =>
 			controlParents.has(uuid),
