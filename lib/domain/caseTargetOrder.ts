@@ -1,4 +1,5 @@
 import {
+	isUnplacedSessionGuard,
 	unplacedSessionGuardBlocks,
 	unplacedSessionGuardBlocksUnder,
 } from "./advancedEntryDatums";
@@ -892,14 +893,16 @@ export function caseTypeSourcesAtCaseChanges(
 	);
 }
 
+export type OrderPlacements = ReadonlyMap<
+	Uuid | "own-close",
+	{ readonly placement: Pick<CasePlacement, "kind"> }
+>;
+
 export function analyzeCaseOperationTargetOrder(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
-	placements?: ReadonlyMap<
-		Uuid | "own-close",
-		{ readonly placement: NonNullable<CaseOperation["placement"]> }
-	>,
+	placements?: OrderPlacements,
 ): CaseOperationTargetOrder {
 	return analyzeCaseOperationTargetOrderUnder(
 		documentScope(doc),
@@ -926,10 +929,7 @@ export function analyzeCaseOperationTargetOrderUnder(
 	scope: LinkScope,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
-	placements?: ReadonlyMap<
-		Uuid | "own-close",
-		{ readonly placement: NonNullable<CaseOperation["placement"]> }
-	>,
+	placements?: OrderPlacements,
 ): CaseOperationTargetOrder {
 	const { doc } = scope;
 	const physical = caseOperationsInSubmissionOrder(doc, formUuid, operations);
@@ -1680,6 +1680,56 @@ function rememberTypeChangingTarget(
 	// FormActions cannot inherit enough guards to make that branch disappear,
 	// so alias/final-consumer safety must conservatively see the full history.
 	state.push({ target, caseType, operationUuid });
+}
+
+/** Only three decisions in target order read a planned placement. A link
+ * to a selected case may omit its type assertion on an Advanced action.
+ * Save to Case can add a guard assignment or require the original type of
+ * the form's own case. Assigning the only possible type again is inert.
+ * With one sensitive change, try each distinct combination once per
+ * proposed sequence. With several, plan the actual layout instead of
+ * multiplying alternatives. */
+export function caseOrderPlacements(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	saved: OrderPlacements,
+): readonly OrderPlacements[] {
+	const operations = orderedCaseOperations(doc.forms[formUuid]);
+	const targeted = targetedOperations(operations);
+	const types = initialSessionCaseTypes(doc, formUuid);
+	const uniform =
+		types.length === 1 &&
+		targeted.every(
+			(op) =>
+				op.target.kind === "session" &&
+				op.caseType === types[0] &&
+				assignedCaseType(op) === undefined,
+		);
+	let variants: OrderPlacements[] | undefined;
+	for (const op of operations) {
+		const link = op.links?.some(
+			(item) =>
+				linkAssertsCaseType(item, undefined) &&
+				!linkAssertsCaseType(item, { kind: "advanced" }),
+		);
+		const block =
+			(op.action === "update" && !uniform && isUnplacedSessionGuard(op)) ||
+			(op.action === "own" &&
+				ownOperationRequiresSessionType(doc, formUuid, operations) &&
+				targeted.some(
+					(change) =>
+						change.action === "create" ||
+						assignedCaseType(change) !== undefined,
+				));
+		if (!link && !block) continue;
+		if (variants) return [];
+		const kinds: CasePlacement["kind"][] = ["advanced", "save-to-case"];
+		if (link && block) kinds.push("basic");
+		variants = kinds.map((kind) =>
+			new Map(saved).set(op.uuid, { placement: { kind } }),
+		);
+	}
+	return variants ?? [saved];
 }
 
 /** A loading form can open on the primary case type or a type the menu also offers.

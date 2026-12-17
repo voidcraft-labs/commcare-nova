@@ -95,7 +95,7 @@ import {
 } from "@/lib/domain/expression";
 import {
 	inferenceFingerprint,
-	shareInferenceAcrossMove,
+	moveKeepsExpressionFacts,
 } from "@/lib/domain/expression/inference";
 import {
 	implicitFormSelectionId,
@@ -2194,15 +2194,20 @@ describe("incremental maintenance", () => {
 		// destination reuses the first member and no village gets a guardian.
 		const command = expectLostGuardian(doc, uuid, first, uuid);
 
-		// A similar name that takes no load's place still shares inference.
+		// A similar name that takes no load's place remains legal.
 		const free = edit(doc, {
 			kind: "updateField",
 			uuid,
 			targetKind: "single_select",
 			patch: { id: "case_load_member9" },
 		});
-		const allowed = apply(free, [command]);
-		expect(shareInferenceAcrossMove(free, allowed, new Set([uuid]))).toBe(true);
+		expect(
+			fieldPlacementVerdict(free, {
+				uuid,
+				kind: field.kind,
+				toParentUuid: command.toParentUuid,
+			}),
+		).toEqual({ ok: true });
 	});
 
 	function passingMember(entry: "ordinary" | "shared") {
@@ -4011,7 +4016,9 @@ describe("incremental maintenance", () => {
 				after: convert.uuid,
 			},
 		]).doc;
-		shareInferenceAcrossMove(doc, moved, new Set([link.uuid]));
+		expect(moveKeepsExpressionFacts(doc, new Set([link.uuid]), group)).toBe(
+			false,
+		);
 		expect(inferenceFingerprint(moved)).not.toBe(inferenceFingerprint(doc));
 	});
 

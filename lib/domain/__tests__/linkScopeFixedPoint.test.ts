@@ -670,16 +670,14 @@ function checkWithUpdates(): BlueprintDoc {
 }
 
 describe("the case change move verdicts of a form whose menu reads the chain indexes", () => {
-	it("solve once for the form as it stands and once for each candidate document", () => {
+	it("solve once for every destination in the same form", () => {
 		const doc = checkWithUpdates();
 		const verdicts = caseOperationMoveVerdicts(
 			doc,
 			T,
 			testUuid("oc-check-update-1"),
 		);
-		// Above the form's own case is refused before any analysis; the three
-		// other destinations are each a candidate document whose menu's kind
-		// reads the chain indexes.
+		// The three other destinations all use the same menu and placements.
 		expect(verdicts.get(0)).toMatchObject({ ok: false, reason: "own-first" });
 		expect([2, 3, 4].map((index) => verdicts.get(index)?.ok)).toEqual([
 			true,
@@ -687,12 +685,12 @@ describe("the case change move verdicts of a form whose menu reads the chain ind
 			true,
 		]);
 		expect({ solves: counts.solves, routes: counts.routes }).toEqual({
-			solves: 4,
-			routes: 4,
+			solves: 1,
+			routes: 1,
 		});
 	});
 
-	it("solve as often for a form whose menu chooses under no parent, through the placement plan's case types", () => {
+	it("share the placement plan when another menu chooses under a parent", () => {
 		const doc = editDoc(checkWithUpdates(), (draft) => {
 			const updates = draft.forms[T].caseOperations?.slice(1) ?? [];
 			draft.forms[REG].caseOperations = [
@@ -704,13 +702,13 @@ describe("the case change move verdicts of a form whose menu reads the chain ind
 			] as CaseOperation[];
 		});
 		// The target order of a form in Households reads no index
-		// (`an ask that reads no chain index` above), but each candidate's
+		// (`an ask that reads no chain index` above), but the shared
 		// placement plan asks the effective case types, whose inference reads
 		// the relation catalog, which asks every menu's kind, Members' too.
 		caseOperationMoveVerdicts(doc, REG, testUuid("oc-check-update-1"));
 		expect({ solves: counts.solves, routes: counts.routes }).toEqual({
-			solves: 4,
-			routes: 4,
+			solves: 1,
+			routes: 1,
 		});
 	});
 });

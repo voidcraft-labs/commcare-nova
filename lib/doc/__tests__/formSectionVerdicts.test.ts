@@ -1,6 +1,6 @@
 /** Section and expression prechecks agree with the real move's commit gate. */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
@@ -27,10 +27,12 @@ import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
 } from "@/lib/doc/lookupReferences";
+import * as mutations from "@/lib/doc/mutations";
 import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationSchema, type Uuid } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import { eq, formField, tableColumn, term } from "@/lib/domain/expression";
+import * as contexts from "@/lib/domain/expression/context";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import { proseText } from "@/lib/domain/prose";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
@@ -838,6 +840,85 @@ describe("fieldPlacementVerdict and one-value readers of a repeat", () => {
 		expectManyValuesRefusal(doc, READER, VISITS, READER);
 	});
 
+	it("needs no proposed form to move a question with only plain wording and no readers", () => {
+		const doc = manyFixture({
+			root: [f({ kind: "text", id: "note", uuid: HOLDER, label: "Notes" })],
+		});
+		const ask = vi.spyOn(contexts, "slotContext");
+		try {
+			expect(
+				fieldPlacementVerdict(doc, {
+					uuid: HOLDER,
+					kind: "text",
+					toParentUuid: VISITS,
+				}),
+			).toEqual({ ok: true });
+			expect(ask).not.toHaveBeenCalled();
+		} finally {
+			ask.mockRestore();
+		}
+	});
+	it.each([3, 16])(
+		"shares each proposed form across %i readers and their projections",
+		(count) => {
+			const readers = Array.from({ length: count }, (_, i) =>
+				f({
+					kind: "text",
+					uuid: testUuid(`read-q-${i}`),
+					id: `read_q_${i}`,
+					relevant: "#form/q = 'yes'",
+				}),
+			);
+			const doc = manyFixture({ root: readers });
+			const ask = vi.spyOn(contexts, "slotContext");
+			try {
+				expect(
+					fieldPlacementVerdict(doc, {
+						uuid: Q,
+						kind: "text",
+						toParentUuid: SPOT,
+					}),
+				).toEqual({ ok: true });
+				const forms = new Set(
+					ask.mock.results.flatMap((result) =>
+						result.type === "return" && result.value?.slot.slot === "relevant"
+							? [result.value.form]
+							: [],
+					),
+				);
+				expect([...forms].map((form) => form?.fields.get(Q)?.parent)).toEqual(
+					expect.arrayContaining([MANY, SPOT]),
+				);
+				expect(forms.size).toBe(2);
+				const slots = ask.mock.results.flatMap((result) =>
+					result.type === "return" &&
+					result.value?.slot.slot === "relevant" &&
+					result.value.form?.fields.get(Q)?.parent === SPOT
+						? [result.value]
+						: [],
+				);
+				expect(new Set(slots).size).toBe(count);
+			} finally {
+				ask.mockRestore();
+			}
+		},
+	);
+	it("checks each destination of the repeat count's source on the saved app", () => {
+		const doc = manyFixture({ countSource: "#form/n" });
+		const batch = vi.spyOn(mutations, "appliedBatch");
+		try {
+			expect(
+				[SPOT, COUNTED, VISITS, BOX, SUB].map(
+					(toParentUuid) =>
+						fieldPlacementVerdict(doc, { uuid: N, kind: "int", toParentUuid })
+							.ok,
+				),
+			).toEqual([true, false, false, false, false]);
+			expect(batch).not.toHaveBeenCalled();
+		} finally {
+			batch.mockRestore();
+		}
+	});
 	it("refuses moving an answer into the repeat a repeat count reads it for", () => {
 		const doc = manyFixture({ countSource: "#form/n" });
 		expectManyValuesRefusal(doc, N, COUNTED, COUNTED);
@@ -945,45 +1026,41 @@ describe("fieldPlacementVerdict and the form's own case writes", () => {
 		return doc;
 	}
 
-	it("refuses moving a question that saves to the form's case into a repeat, as the write's many values", () => {
+	it("checks a direct property write at both destinations on the saved app", () => {
 		const doc = caseWriteFixture();
-		const verdict = fieldPlacementVerdict(doc, {
-			uuid: SAVER,
-			kind: "text",
-			toParentUuid: ENTRIES,
-		});
-		expect(verdict).toEqual({
-			ok: false,
-			reason: "expression-many-values",
-			message: expect.stringContaining(
-				'reads an answer from every entry of the repeat "visits" where it needs one value',
-			),
-		});
+		const batch = vi.spyOn(mutations, "appliedBatch");
+		try {
+			const verdict = fieldPlacementVerdict(doc, {
+				uuid: SAVER,
+				kind: "text",
+				toParentUuid: ENTRIES,
+			});
+			expect(verdict).toEqual({
+				ok: false,
+				reason: "expression-many-values",
+				message: expect.stringContaining(
+					'reads an answer from every entry of the repeat "visits" where it needs one value',
+				),
+			});
+			expect(
+				fieldPlacementVerdict(doc, {
+					uuid: SAVER,
+					kind: "text",
+					toParentUuid: ELSEWHERE,
+				}),
+			).toEqual({ ok: true });
+			expect(batch).not.toHaveBeenCalled();
+		} finally {
+			batch.mockRestore();
+		}
 		expect(
 			mutationCommitVerdict(
 				doc,
-				[
-					{
-						kind: "moveField",
-						uuid: SAVER,
-						toParentUuid: ENTRIES,
-						after: null,
-					},
-				],
+				[move(SAVER, ENTRIES)],
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			).ok,
 		).toBe(false);
-	});
-
-	it("admits the same question moving into a group outside the repeat", () => {
-		const doc = caseWriteFixture();
-		expect(
-			fieldPlacementVerdict(doc, {
-				uuid: SAVER,
-				kind: "text",
-				toParentUuid: ELSEWHERE,
-			}),
-		).toEqual({ ok: true });
+		expectAdmittedMove(doc, SAVER, ELSEWHERE);
 	});
 });
 

@@ -456,12 +456,6 @@ constructors and holds no `WeakMap` and no settled check for it.
   (a form's structure, a slice, a plan). Only the root value of a kept answer
   counts; an object nested inside one, or any other object, is derived for
   each time.
-- `carryAnswer(answer, from, to)`: lets one document's kept answer stand as
-  another's without deriving it. The caller vouches that the derivation would
-  give both the same answer, so each call is a claim to read with care. The
-  one caller is a field move's verdict, which shows that a move within a form
-  decides no inferred fact before it carries inference to the move's
-  candidate (`expression/inference.ts::shareInferenceAcrossMove`).
 
 **A form's slice.** `doc.fields` and `doc.fieldOrder` are records of the
 whole app, so any field edit replaces them, and an answer keyed by them is

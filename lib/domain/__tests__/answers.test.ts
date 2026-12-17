@@ -17,7 +17,6 @@ import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
 import {
 	answerOver,
-	carryAnswer,
 	documentAnswer,
 	documentAnswerBy,
 	type Frozen,
@@ -599,45 +598,6 @@ describe("an open subject its derivation does not call a value", () => {
 		expect(renamedInRecipe(clinic())).toEqual([["Visits"], ["Renamed"]]);
 	});
 });
-
-describe("carryAnswer", () => {
-	it("lets one settled document's answer stand for another's", () => {
-		let derived = 0;
-		const names = documentAnswer("carried module names", (doc) => {
-			derived++;
-			return moduleNames(doc);
-		});
-		const doc = clinic();
-		const next = editDoc(doc, (draft) => {
-			draft.appName = "Clinic two";
-		});
-		expect(carryAnswer(names, doc, next)).toBe(true);
-		expect(names(next)).toBe(names(doc));
-		expect(derived).toBe(1);
-		// A document that already has its answer keeps it.
-		expect(carryAnswer(names, next, doc)).toBe(false);
-	});
-
-	it("carries nothing to or from a document still open", () => {
-		const names = documentAnswer("uncarried module names", moduleNames);
-		const doc = clinic();
-		const open = mistypedAsSettled(structuredClone(doc));
-		expect(carryAnswer(names, doc, open)).toBe(false);
-		const next = editDoc(doc, (draft) => {
-			draft.appName = "Clinic two";
-		});
-		expect(carryAnswer(names, open, next)).toBe(false);
-		expect(names(next)).not.toBe(names(doc));
-	});
-
-	it("refuses a function the table did not make", () => {
-		const doc = clinic();
-		expect(() => carryAnswer(moduleNames, doc, doc)).toThrow(
-			/not one documentAnswer returned/,
-		);
-	});
-});
-
 it("walks an owned lookup catalog once across distinct slot answers", () => {
 	let visits = 0;
 	class Columns extends Map<string, string> {

@@ -45,18 +45,10 @@
  * persisted.
  */
 
-import {
-	advancedLoadTags,
-	entryOperationCaseType,
-} from "../advancedEntryDatums";
+import { entryOperationCaseType } from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
 import { advancedCaseBlockName } from "../advancedTags";
-import {
-	answerOver,
-	answerOverBy,
-	carryAnswer,
-	documentAnswer,
-} from "../answers";
+import { answerOver, answerOverBy, documentAnswer } from "../answers";
 import { caseTypesWithRelations } from "../appCaseRelations";
 import type {
 	BlueprintDoc,
@@ -292,8 +284,7 @@ export const inferExpressionTypes = documentAnswer(
 	},
 );
 
-/** Every string a Hidden Value's value or a case operation holds anywhere in
- * its tree: a superset of every field uuid inference reads a position of. */
+/** A superset of every field uuid inference reads a position of. */
 const EVERY_FIELD = "\u0000every-field";
 const namedByInference = documentAnswer(
 	"strings named by inference",
@@ -321,54 +312,51 @@ const namedByInference = documentAnswer(
 				visit(field.calculate);
 				visit(field.default_value);
 			}
-		for (const form of Object.values(doc.forms)) visit(form.caseOperations);
+		for (const form of Object.values(doc.forms)) {
+			for (const { writes, ...operation } of form.caseOperations ?? []) {
+				visit(operation);
+				for (const { value, ...attributes } of writes ?? []) {
+					visit(attributes);
+					// A whole answer types its property by field kind alone.
+					// Hidden Values still need their own context, and the slot
+					// checker still judges whether the write reads one answer.
+					if (
+						attributes.reservedName ||
+						value.kind !== "term" ||
+						value.term.kind !== "field" ||
+						!writerOfValue(doc, value)
+					)
+						visit(value);
+				}
+			}
+		}
 		return named;
 	},
 );
 
-/**
- * Lets `moved`'s inference stand for `candidate`'s, when `candidate` is
- * `moved` with `subtree` moved to another parent in its own form and the move
- * provably decides no inferred fact. A move can change a Hidden Value's
- * context, a writer's repeat, or which case type receives a later link.
- * Even moving an unrelated question can reorder submitted changes in that
- * last case. Returns whether inference was shared.
- */
-export function shareInferenceAcrossMove(
+/** Can the move be judged with the saved expression facts? A move can
+ * change a Hidden Value's context, a writer's repeat or which case receives
+ * a link. A root question can also displace an Android load's generated tag. */
+export function moveKeepsExpressionFacts(
 	moved: BlueprintDoc,
-	candidate: BlueprintDoc,
 	subtree: ReadonlySet<Uuid>,
+	toParentUuid: Uuid,
 ): boolean {
 	const [first] = subtree;
-	if (first !== undefined) {
-		const form = formOfField(moved, first);
-		// A change inside a group can decide which type Android passes
-		// to the form that writes the link, even through a shared entry.
-		if (
-			form !== undefined &&
-			(linkTypesDependOnLayout(moved.forms[form].caseOperations ?? []) ||
-				hasCarryingEntry(moved, form))
-		)
-			return false;
-		// A root question can take a generated load's name. The tag decides
-		// which repeated choice an automatic link carries on Android. A child
-		// menu can take that tag from a root form with no links of its own.
-		if (
-			form !== undefined &&
-			moved.forms[form].caseSelections === undefined &&
-			moved.fieldOrder[form] !== candidate.fieldOrder[form] &&
-			moved.fields[first]?.id.startsWith(advancedCaseBlockName("")) &&
-			declaresAndroid(moved)
-		) {
-			const before = advancedLoadTags(moved, form);
-			const after = advancedLoadTags(candidate, form);
-			if (
-				before.length !== after.length ||
-				before.some((tag, index) => tag !== after[index])
-			)
-				return false;
-		}
-	}
+	const form = first && formOfField(moved, first);
+	if (
+		!form ||
+		linkTypesDependOnLayout(moved.forms[form].caseOperations ?? []) ||
+		hasCarryingEntry(moved, form)
+	)
+		return false;
+	if (
+		moved.forms[form].caseSelections === undefined &&
+		(moved.fieldParent[first] === form || toParentUuid === form) &&
+		moved.fields[first]?.id.startsWith(advancedCaseBlockName("")) &&
+		declaresAndroid(moved)
+	)
+		return false;
 	const named = namedByInference(moved);
 	for (const uuid of subtree) {
 		const field = moved.fields[uuid];
@@ -380,9 +368,7 @@ export function shareInferenceAcrossMove(
 		)
 			return false;
 	}
-	// Only a document nothing can write keeps an answer, and one that already
-	// has its own keeps it: the table carries nothing to either.
-	return carryAnswer(inferExpressionTypes, moved, candidate);
+	return true;
 }
 
 /**

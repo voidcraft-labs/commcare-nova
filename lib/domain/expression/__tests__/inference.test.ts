@@ -23,7 +23,7 @@ import {
 	hiddenWriterVerdicts,
 	inferExpressionTypes,
 	inferenceFingerprint,
-	shareInferenceAcrossMove,
+	moveKeepsExpressionFacts,
 } from "../inference";
 
 const REGISTER = testUuid("inference-register");
@@ -907,7 +907,7 @@ describe("the inference fingerprint", () => {
 	});
 });
 
-describe("sharing inference across a move within a form", () => {
+describe("whether a field move keeps expression facts", () => {
 	const built = () =>
 		doc({
 			register: [
@@ -929,41 +929,36 @@ describe("sharing inference across a move within a form", () => {
 				}),
 			],
 		});
-	const moved = (before: BlueprintDoc, name: string) =>
-		appliedBatch(before, [
-			{
-				kind: "moveField",
-				uuid: uuid(name),
-				toParentUuid: uuid("entries"),
-				after: null,
-			},
-		]).doc;
-
-	it("shares it for a question nothing inference reads, and the shared facts are the candidate's own", () => {
-		const before = built();
-		const shared = moved(before, "plain");
+	it("can use the form structure alone for an unrelated question", () => {
 		expect(
-			shareInferenceAcrossMove(before, shared, new Set([uuid("plain")])),
+			moveKeepsExpressionFacts(
+				built(),
+				new Set([uuid("plain")]),
+				uuid("entries"),
+			),
 		).toBe(true);
-		expect(inferExpressionTypes(shared)).toBe(inferExpressionTypes(before));
-		expect(inferenceFingerprint(shared)).toBe(
-			inferenceFingerprint(moved(before, "plain")),
-		);
 	});
-
+	it("keeps the inferred type of a direct save even when a repeat changes its cardinality", () => {
+		const before = built();
+		const field = uuid("saved");
+		const parent = uuid("entries");
+		expect(moveKeepsExpressionFacts(before, new Set([field]), parent)).toBe(
+			true,
+		);
+		const after = appliedBatch(before, [
+			{ kind: "moveField", uuid: field, toParentUuid: parent, after: null },
+		]).doc;
+		expect(after.fieldOrder[parent]).toContain(field);
+		expect(inferenceFingerprint(after)).toBe(inferenceFingerprint(before));
+	});
 	it.each([
 		["a question a Hidden Value reads", "count"],
 		["a Hidden Value", "copy"],
-		["a case writer", "saved"],
 	])("derives it again for %s", (_, name) => {
 		const before = built();
-		const candidate = moved(before, name);
 		expect(
-			shareInferenceAcrossMove(before, candidate, new Set([uuid(name)])),
+			moveKeepsExpressionFacts(before, new Set([uuid(name)]), uuid("entries")),
 		).toBe(false);
-		expect(inferExpressionTypes(candidate)).not.toBe(
-			inferExpressionTypes(before),
-		);
 	});
 });
 
