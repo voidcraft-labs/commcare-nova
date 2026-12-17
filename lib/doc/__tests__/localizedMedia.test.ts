@@ -7,9 +7,14 @@ import { effectiveAppLocalization } from "@/lib/domain/localization";
 import { remapAssetRefs, walkAuthoredAssetRefs } from "@/lib/domain/mediaRefs";
 import { installedFormMedia, mediaInLanguage } from "@/lib/domain/multimedia";
 import { navigationFilesInLanguage } from "@/lib/domain/navigationMedia";
-import { mutationCommitVerdict } from "../commitVerdicts";
+import {
+	mutationCommitVerdict,
+	PendingEdits,
+	prepareMutationCandidate,
+} from "../commitVerdicts";
 import { diffDocsToMutations } from "../diffDocsToMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "../lookupReferences";
+import { admitMutationBatch } from "../mutationAdmission";
 import {
 	type BlueprintDoc,
 	type BlueprintDocShape,
@@ -134,6 +139,75 @@ function apply(doc: BlueprintDoc, mutations: Mutation[]) {
 }
 
 describe("language-scoped media across editors", () => {
+	it("edits a shared choice image and removes a translated image after resuming a question patch", () => {
+		const base = choiceFixture();
+		const patch = (label: string) => ({
+			kind: "updateField",
+			uuid: CHOICE_FIELD,
+			targetKind: "single_select",
+			patch: { label: proseText(label) },
+		});
+		const add = {
+			kind: "addOption",
+			fieldUuid: CHOICE_FIELD,
+			option: {
+				uuid: testUuid("cream"),
+				label: proseText("Cream"),
+				value: "cream",
+			},
+		};
+		const shared = {
+			kind: "setFieldMedia",
+			fieldUuid: CHOICE_FIELD,
+			slot: "label",
+			optionUuid: CHOICE,
+			sharedOnly: true,
+			media: { image: third },
+		};
+		const clear = {
+			kind: "setFieldMedia",
+			fieldUuid: CHOICE_FIELD,
+			slot: "label",
+			optionUuid: CHOICE,
+			language: "spa",
+			languageEntry: null,
+			media: null,
+		};
+		const prefix = PendingEdits.restore(
+			base,
+			admitMutationBatch([patch("First")]),
+		);
+		for (const before of [[], [add, patch("Second")]]) {
+			const suffix = [...before, shared, clear];
+			const staged = prefix.pending.prepare(admitMutationBatch(suffix));
+			expect(staged.pending).toBeDefined();
+			expect(inlineChoice(staged.prepared.nextDoc, CHOICE).media).toEqual({
+				image: third,
+			});
+			const saved = prepareMutationCandidate(
+				base,
+				admitMutationBatch([patch("First"), ...suffix]),
+			);
+			expect(saved.nextDoc).toEqual(staged.prepared.nextDoc);
+			expect(PendingEdits.restore(base, saved.mutations).doc).toEqual(
+				saved.nextDoc,
+			);
+			expect(inlineChoice(prefix.doc, CHOICE).media).toEqual({
+				image: first,
+				mediaByLanguage: { spa: { image: second } },
+			});
+		}
+		const withoutSpanish = prepareMutationCandidate(
+			base,
+			admitMutationBatch([
+				patch("First"),
+				{ kind: "removeLanguage", code: "spa" },
+			]),
+		);
+		expect(inlineChoice(withoutSpanish.nextDoc, CHOICE).media).toEqual({
+			image: first,
+		});
+	});
 	it("preserves a second editor's translated file when a change from HQ is replayed", () => {
 		const base = fixture();
 		const shared = testMediaAssetId("replacement");

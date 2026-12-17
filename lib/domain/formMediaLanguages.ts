@@ -76,17 +76,33 @@ export function rebaseFormMediaLanguages(
 	oldDefault: LanguageTag,
 	newDefault: LanguageTag,
 ): void {
+	// A question patched earlier in the same batch can retain frozen
+	// choices and media. Rebuild the affected paths from their readings.
+	const rebased = (media: Media) => {
+		const next = { ...media };
+		rebaseBundle(next, source, retained, oldDefault, newDefault);
+		return next;
+	};
 	for (const field of Object.values(fields)) {
-		for (const media of Object.values(field.retainedMedia ?? {}))
-			if (media) rebaseBundle(media, source, retained, oldDefault, newDefault);
-		if ("label_media" in field && field.label_media)
-			rebaseBundle(field.label_media, source, retained, oldDefault, newDefault);
-		if ("help_media" in field && field.help_media)
-			rebaseBundle(field.help_media, source, retained, oldDefault, newDefault);
+		for (const [key, media] of Object.entries(field.retainedMedia ?? {})) {
+			if (media?.mediaByLanguage)
+				field.retainedMedia = { ...field.retainedMedia, [key]: rebased(media) };
+		}
+		if ("label_media" in field && field.label_media?.mediaByLanguage)
+			field.label_media = rebased(field.label_media);
+		if ("help_media" in field && field.help_media?.mediaByLanguage)
+			field.help_media = rebased(field.help_media);
 		if ("optionsSource" in field && field.optionsSource.kind === "inline") {
-			for (const option of field.optionsSource.options)
-				if (option.media)
-					rebaseBundle(option.media, source, retained, oldDefault, newDefault);
+			const options = field.optionsSource.options;
+			if (!options.some((option) => option.media?.mediaByLanguage)) continue;
+			field.optionsSource = {
+				kind: "inline",
+				options: options.map((option) =>
+					option.media?.mediaByLanguage
+						? { ...option, media: rebased(option.media) }
+						: option,
+				),
+			};
 		}
 	}
 }

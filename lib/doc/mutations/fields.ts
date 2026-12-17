@@ -442,18 +442,15 @@ export function applyFieldMutation(
 			let carrier: Record<string, unknown> = field as Record<string, unknown>;
 			let key: string = mediaKey;
 			if (mut.optionUuid !== undefined) {
-				if (
-					!("optionsSource" in field) ||
-					field.optionsSource.kind !== "inline"
-				)
-					return;
-				if (Object.isFrozen(field.optionsSource))
-					field.optionsSource = structuredClone(field.optionsSource);
-				const choice = field.optionsSource.options.find(
+				const source = writableInlineSource(field);
+				if (!source) return;
+				const index = source.options.findIndex(
 					(option) => option.uuid === mut.optionUuid,
 				);
+				const choice = source.options[index];
 				if (!choice) return;
-				carrier = choice;
+				if (Object.isFrozen(choice)) source.options[index] = { ...choice };
+				carrier = source.options[index];
 				key = "media";
 			}
 			if (mut.sharedOnly) {
@@ -502,6 +499,20 @@ export function applyFieldMutation(
 	}
 }
 
+/** A patch can install a plain field sharing frozen parts from an
+ * earlier step. Immer does not proxy nested values of assigned objects.
+ * Copy only the path we write. A choice can itself still be frozen. */
+function writableInlineSource(field: Draft<Field>) {
+	if (!("optionsSource" in field) || field.optionsSource.kind !== "inline")
+		return;
+	const source = field.optionsSource;
+	if (!Object.isFrozen(source) && !Object.isFrozen(source.options))
+		return source;
+	const writable = { ...source, options: [...source.options] };
+	field.optionsSource = writable;
+	return writable;
+}
+
 /**
  * Granular select-option mutations. The `options` array IS the sequence,
  * keyed by per-option `uuid` for addressing, so two
@@ -524,27 +535,18 @@ function applyOptionMutation(
 	>,
 ): void {
 	const field = draft.fields[mut.fieldUuid];
-	if (
-		!field ||
-		!("optionsSource" in field) ||
-		field.optionsSource.kind !== "inline"
-	) {
-		return;
-	}
-	// A prior patch can install a plain field sharing the frozen source
-	// from the old question. Immer does not proxy such assigned objects.
-	if (Object.isFrozen(field.optionsSource))
-		field.optionsSource = structuredClone(field.optionsSource);
-	const options = field.optionsSource.options;
+	const source = field && writableInlineSource(field);
+	if (!source) return;
+	const options = source.options;
 	switch (mut.kind) {
 		case "addOption": {
 			// Idempotent on uuid (a re-applied add is a no-op).
 			if (options.some((o) => o.uuid === mut.option.uuid)) return;
-			field.optionsSource.options = spliceEntryAfter(
+			source.options = spliceEntryAfter(
 				options,
 				structuredClone(mut.option),
 				mut.after,
-			) as typeof field.optionsSource.options;
+			) as typeof source.options;
 			return;
 		}
 		case "updateOption": {
@@ -566,11 +568,11 @@ function applyOptionMutation(
 			// option a peer removed cannot be moved back into it.
 			const opt = options.find((o) => o.uuid === mut.uuid);
 			if (opt === undefined) return;
-			field.optionsSource.options = spliceEntryAfter(
+			source.options = spliceEntryAfter(
 				options,
 				opt,
 				mut.after,
-			) as typeof field.optionsSource.options;
+			) as typeof source.options;
 			return;
 		}
 	}
