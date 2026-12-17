@@ -13,7 +13,7 @@ index dc5edb74..fed63be0 100644
  before transferring the table.
  
 diff --git a/lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts b/lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts
-index 632eb41e..32243e3f 100644
+index 632eb41e..61a27748 100644
 --- a/lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts
 +++ b/lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts
 @@ -18,8 +18,20 @@ import { sql } from "kysely";
@@ -58,7 +58,7 @@ index 632eb41e..32243e3f 100644
  import {
  	lockLookupTablesForReferenceWrite,
  	readStoredLookupReferenceTargets,
-@@ -865,6 +881,103 @@ it("refuses to repair or create an app when locked column types change the promi
+@@ -865,6 +881,109 @@ it("refuses to repair or create an app when locked column types change the promi
  	expect(await loadApp(candidate.appId)).toBeNull();
  });
  
@@ -66,8 +66,8 @@ index 632eb41e..32243e3f 100644
 +	const answer = term(formField(CLOSED_FIELD));
 +	const note = { property: "note", value: answer };
 +	const opening = { property: "date_opened", value: answer };
-+	// The saved entities contain the implicit clear. The old command only
-+	// changed the second write from a Text question to the Hidden Value.
++	// An older edit temporarily gave the second write a Hidden Value.
++	// The current entities contain the subsequent correction to a Date.
 +	const saved = editDoc(heldClosed(), (draft) => {
 +		draft.caseTypes?.[0].properties.push({
 +			name: "note",
@@ -88,7 +88,7 @@ index 632eb41e..32243e3f 100644
 +			kind: "save-to-case",
 +			path: ["nova_operations", block.id],
 +		};
-+		block.writes = [note, opening];
++		block.writes = [note, { ...opening, value: today() }];
 +	});
 +	const appId = await h.seedAppWithBlueprint(saved, {
 +		owner: ACTOR,
@@ -120,7 +120,13 @@ index 632eb41e..32243e3f 100644
 +	const edit = change(answer);
 +	const seq = await appendChangeRow(h.db(), appId, "autosave", edit);
 +	const folded = await foldOpeningDays(appId, before, "historical", seq);
-+	expect(folded).toEqual(head.blueprint);
++	expect(folded.forms[FORM].caseOperations?.find(op => op.uuid === HELD)?.writes).toEqual([note, opening]);
++	const corrected = await appendChangeRow(h.db(), appId, "autosave", change(today()));
++	const context = {
++		kind: "available" as const,
++		...(await h.withTransaction(tx => readLookupDefinitionsInTransaction(tx, PROJECT_A, []))),
++	};
++	expect(await foldOpeningDays(appId, before, context, corrected)).toEqual(head.blueprint);
 +
 +	// A fresh commit checks the second destination. Only the existing
 +	// exception can survive, and the command now records that decision.
@@ -162,7 +168,7 @@ index 632eb41e..32243e3f 100644
  it.each(["date", "text"] as const)(
  	"replays a historical Hidden Value edit to a %s column that implicitly cleared the opening day mark",
  	async (column) => {
-@@ -1347,7 +1460,7 @@ it("folds a restored Date without its obsolete mark and a redone Time with its n
+@@ -1347,7 +1466,7 @@ it("folds a restored Date without its obsolete mark and a redone Time with its n
  async function foldOpeningDays(
  	appId: string,
  	base: Awaited<ReturnType<typeof openingDayApp>>["base"],
@@ -171,7 +177,7 @@ index 632eb41e..32243e3f 100644
  	seq: number,
  ) {
  	const suffix = await h
-@@ -1367,13 +1480,19 @@ async function foldOpeningDays(
+@@ -1367,13 +1486,19 @@ async function foldOpeningDays(
  		.where("seq", ">", base.mutation_seq)
  		.orderBy("seq")
  		.execute();
@@ -2525,10 +2531,10 @@ index a28eb542..0b1dea9c 100644
  			const include = options?.include;
  			const flips = include
 diff --git a/lib/domain/expression/CLAUDE.md b/lib/domain/expression/CLAUDE.md
-index afd3af43..dbb89969 100644
+index afd3af43..ccdccf67 100644
 --- a/lib/domain/expression/CLAUDE.md
 +++ b/lib/domain/expression/CLAUDE.md
-@@ -328,8 +328,16 @@ linked case in another form (`caseWriteMark.ts::deriveTableInputs`).
+@@ -328,8 +328,19 @@ linked case in another form (`caseWriteMark.ts::deriveTableInputs`).
  For that assignment, `openingDayAnswerFacts` runs inference with the
  Project's column types. A case load runs after the form's starting
  assignments. A starting answer can capture an earlier default, while
@@ -2539,8 +2545,11 @@ index afd3af43..dbb89969 100644
 +Time questions have a fixed type. Check their starting answers and case
 +loads after inference settles. Those values can prevent a form from
 +opening even if the worker would change the answer before submitting.
-+Core wraps a native date in
-+the receiving class before casting. A Date bind still needs a day when
++A default that copies an earlier Text answer in the same form opening
++or inserted row receives its starting text. Follow those copies, including
++password and barcode answers. A later question is still blank. The worker
++can replace any of those answers before submitting.
++Core wraps a native date in the receiving class before casting. A Date bind still needs a day when
 +the source is text. A Date and Time bind can also parse a timestamp.
 +A declared property keeps its type on read. Check the contributing
 +writers against that declaration before trusting the read.
@@ -2548,7 +2557,7 @@ index afd3af43..dbb89969 100644
  immutable snapshot (`lookupReferences.ts::lookupTypeIndex`). An unavailable
  or empty snapshot uses the document's own answers. A caller's mutable
 diff --git a/lib/domain/expression/__tests__/openingDayAnswers.test.ts b/lib/domain/expression/__tests__/openingDayAnswers.test.ts
-index a53248f7..fe2bb4e2 100644
+index a53248f7..60a45c28 100644
 --- a/lib/domain/expression/__tests__/openingDayAnswers.test.ts
 +++ b/lib/domain/expression/__tests__/openingDayAnswers.test.ts
 @@ -17,11 +17,22 @@ import {
@@ -2695,7 +2704,7 @@ index a53248f7..fe2bb4e2 100644
  function loadedStamp(answerType?: "untyped" | "datetime") {
  	const { doc, follow, stamp } = visitWithStamp();
  	const loaded = editDoc(doc, (draft) => {
-@@ -301,6 +418,382 @@ it("casts a loaded day through an explicit timestamp bind without trusting arbit
+@@ -301,6 +418,448 @@ it("casts a loaded day through an explicit timestamp bind without trusting arbit
  	);
  });
  
@@ -2949,6 +2958,72 @@ index a53248f7..fe2bb4e2 100644
 +	},
 +);
 +
++it.each([
++	{ via: "direct", later: false },
++	{ via: "text", later: false },
++	{ via: "hidden", later: false },
++	{ via: "direct", later: true },
++	{ via: "text", later: true },
++] as const)(
++	"checks a Date start copied from visible Text ($via, later source $later)",
++	({ via, later }) => {
++		const { doc, follow, stamp } = visitWithStamp();
++		const input = testUuid("visit-text-input");
++		const copy = testUuid("visit-text-copy");
++		const started = editDoc(doc, (draft) => {
++			addFixtureField(draft, follow, {
++				kind: "text",
++				uuid: input,
++				id: "input",
++				label: proseText("Visit note"),
++				default_value: tableLookup(tableId, valueColumnId, matchAll()),
++			});
++			if (via !== "direct")
++				addFixtureField(draft, follow, {
++					uuid: copy,
++					id: "copied_note",
++					default_value: term(formField(input)),
++					...(via === "text"
++						? ({ kind: "text", label: proseText("Copied note") } as const)
++						: ({ kind: "hidden", answerType: "untyped" } as const)),
++				});
++			draft.fields[stamp] = {
++				kind: "date",
++				uuid: stamp,
++				id: "stamp",
++				label: proseText("Visit date"),
++				default_value: term(formField(via === "direct" ? input : copy)),
++			};
++			// A copy made before the source runs stays blank, even if the
++			// source has a value by the time the Date question starts.
++			const order = via === "direct" ? [stamp] : [copy, stamp];
++			order.splice(later ? 1 : 0, 0, input);
++			draft.fieldOrder[follow] = order;
++		});
++		const write = started.forms[follow].caseOperations?.[0]?.writes?.find(
++			(row) => row.property === "date_opened",
++		);
++		if (!write) throw new Error("Missing the opening date.");
++		const dates = lookupTypeIndex(availableLookupContext(columns("date")));
++		const texts = lookupTypeIndex(availableLookupContext(columns("text")));
++		expect(openingDayHasInvalidSource(started, write.value, dates)).toBe(false);
++		expect(openingDayHasInvalidSource(started, write.value, texts)).toBe(!later);
++		expect(openingDayHasInvalidSource(started, write.value, texts, dates)).toBe(
++			!later,
++		);
++		expect(openingDayHasInvalidSource(started, write.value, dates, texts)).toBe(
++			false,
++		);
++		for (const tables of [dates, texts]) {
++			const { submittedOutputs } = openingDayAnswerFacts(started, tables);
++			expect(submittedOutputs?.has(input)).toBe(false);
++			expect(submittedOutputs?.has(stamp)).toBe(false);
++			if (via !== "direct")
++				expect(submittedOutputs?.has(copy)).toBe(via === "hidden");
++		}
++	},
++);
++
 +it("checks the visible Date copied into a Hidden Value while ignoring a changed condition", () => {
 +	const { doc, follow, stamp } = visitWithStamp();
 +	const day = testUuid("visible-visit-date");
@@ -3079,7 +3154,7 @@ index a53248f7..fe2bb4e2 100644
  	const { loaded, stamp, follow } = loadedStamp("untyped");
  	const capture = testUuid("capture-stamp");
 diff --git a/lib/domain/expression/inference.ts b/lib/domain/expression/inference.ts
-index c61e4543..050be816 100644
+index c61e4543..e50e35a8 100644
 --- a/lib/domain/expression/inference.ts
 +++ b/lib/domain/expression/inference.ts
 @@ -117,7 +117,8 @@ import {
@@ -3229,14 +3304,14 @@ index c61e4543..050be816 100644
  	const value = concreteType(node);
  	if (bind === undefined) return value;
  	if (bind === "boolean") return undefined;
-@@ -867,14 +949,22 @@ type HiddenDestination = Pick<
+@@ -867,14 +949,25 @@ type HiddenDestination = Pick<
  	FieldWriter,
  	"caseType" | "property" | "textBesideNumber"
  >;
 -interface HiddenWriterSite {
 -	readonly field: HiddenField;
 +interface AnswerSite {
-+	readonly field: HiddenField | Extract<Field, {kind: "date" | "datetime"}>;
++	readonly field: HiddenField | Extract<Field, {kind: "date" | "datetime" | "text" | "secret" | "barcode"}>;
  	readonly form: Uuid | undefined;
  	readonly source: HiddenValueSource | undefined;
  	readonly expression: Expression | undefined;
@@ -3248,13 +3323,16 @@ index c61e4543..050be816 100644
 +}
 +
 +function answerBind({ field }: AnswerSite): HiddenField["answerType"] {
-+	return field.kind === "hidden" ? field.answerType : field.kind;
++	if (field.kind === "hidden") return field.answerType;
++	// These visible answers are consulted only before worker input.
++	// StringData and UncastData both pass the received spelling through.
++	return field.kind === "date" || field.kind === "datetime" ? field.kind : "untyped";
 +}
 +
  interface OperationWrite {
  	readonly form: Uuid;
  	readonly operation: Uuid;
-@@ -1032,20 +1122,27 @@ function deriveOpeningPositions(slice: FormSlice) {
+@@ -1032,20 +1125,27 @@ function deriveOpeningPositions(slice: FormSlice) {
  	return positions;
  }
  
@@ -3283,7 +3361,7 @@ index c61e4543..050be816 100644
  		readonly truthDigit?: true;
  	})[];
  	readonly opinion: CasePropertyDataType | undefined;
-@@ -1059,6 +1156,8 @@ interface HiddenAnalysis {
+@@ -1059,6 +1159,8 @@ interface HiddenAnalysis {
   * Keep each local path so a field finding names the branch the author sees. */
  function submittedOutputs(
  	analyses: ReadonlyMap<Uuid, HiddenAnalysis>,
@@ -3292,7 +3370,7 @@ index c61e4543..050be816 100644
  ): SubmittedOutputs {
  	// A start and a calculation of the same field are distinct nodes.
  	// A start that survives row initialization can also reach a case write.
-@@ -1070,6 +1169,13 @@ function submittedOutputs(
+@@ -1070,6 +1172,13 @@ function submittedOutputs(
  		nodes.set(opening, opening);
  		openingFields.set(opening, field);
  	}
@@ -3306,16 +3384,16 @@ index c61e4543..050be816 100644
  	const results = new Map<Uuid, SubmittedOutput[]>();
  	const copies = new Map<
  		Source,
-@@ -1152,7 +1258,7 @@ function submittedOutputs(
+@@ -1152,7 +1261,7 @@ function submittedOutputs(
  		event?: Assignment,
  	) => {
  		const uuid = typeof field === "string" ? field : openingFields.get(field);
 -		if (uuid !== undefined && !event?.temporary) {
-+		if (uuid !== undefined && !event?.temporary && !(invalidStartingCasts && analyses.get(uuid)?.visible)) {
++		if (uuid !== undefined && !event?.temporary && !analyses.get(uuid)?.visible) {
  			const values = results.get(uuid) ?? [];
  			values.push(result);
  			results.set(uuid, values);
-@@ -1175,6 +1281,8 @@ function submittedOutputs(
+@@ -1175,6 +1284,8 @@ function submittedOutputs(
  			result.type,
  			result.blank,
  			result.isoDateText,
@@ -3324,7 +3402,7 @@ index c61e4543..050be816 100644
  			result.clockLost,
  			result.held,
  			result.truthDigit,
-@@ -1240,6 +1348,12 @@ function submittedOutputs(
+@@ -1240,6 +1351,12 @@ function submittedOutputs(
  		record(field, result, event);
  	};
  	for (const [field, analysis] of nodes) {
@@ -3337,7 +3415,7 @@ index c61e4543..050be816 100644
  		for (const { copy, path, clockLost, type } of analysis.outputs) {
  			if (copy === undefined) {
  				// Only an independently typed choice can supply a list
-@@ -1271,15 +1385,40 @@ function submittedOutputs(
+@@ -1271,15 +1388,40 @@ function submittedOutputs(
  		}
  	}
  	for (const [field, analysis] of nodes) {
@@ -3379,7 +3457,7 @@ index c61e4543..050be816 100644
  			);
  		}
  	}
-@@ -1335,9 +1474,29 @@ function submittedOutputs(
+@@ -1335,9 +1477,29 @@ function submittedOutputs(
  					bind === undefined ||
  					bind === "untyped" ||
  					(!starting && bind === "text");
@@ -3410,7 +3488,7 @@ index c61e4543..050be816 100644
  					? undefined
  					: bind === "boolean"
  						? "int"
-@@ -1346,11 +1505,37 @@ function submittedOutputs(
+@@ -1346,11 +1508,37 @@ function submittedOutputs(
  								? result.type
  								: assigned
  							: calculatedAssignmentType(bind, result.type, result.held, true);
@@ -3448,7 +3526,7 @@ index c61e4543..050be816 100644
  						// Both BooleanData and its uncast digit in StringData
  						// survive a numeric calculation bind. A choice cast changes it.
  						truthDigit:
-@@ -1371,9 +1556,11 @@ function submittedOutputs(
+@@ -1371,9 +1559,11 @@ function submittedOutputs(
  								: undefined,
  						// SetValueAction casts through the receiving bind, including
  						// an automatic date and time selected by a case write.
@@ -3463,7 +3541,16 @@ index c61e4543..050be816 100644
  						type,
  						clockLost: result.clockLost || clockLost,
  					},
-@@ -1693,7 +1880,11 @@ class Inference {
+@@ -1386,7 +1576,7 @@ function submittedOutputs(
+ 	// A chain ending in a copy cycle with no result supplies no evidence.
+ 	// Keep that branch present even when another branch supplies a day.
+ 	for (const source of copies.keys()) {
+-		if (typeof source === "string" ? results.has(source) : seen.has(source))
++		if (typeof source === "string" && !analyses.get(source)?.visible ? results.has(source) : seen.has(source))
+ 			continue;
+ 		add(source, {
+ 			path: [],
+@@ -1693,7 +1883,11 @@ class Inference {
  	 * once, in supply order, so the last one supplies the settled answer. */
  	private readonly openingAssignments = new Map<
  		Uuid,
@@ -3476,7 +3563,17 @@ index c61e4543..050be816 100644
  	>();
  	/** Every written property, by key, with its case type and name. */
  	private readonly written = new Map<
-@@ -1813,10 +2004,13 @@ class Inference {
+@@ -1708,6 +1902,9 @@ class Inference {
+ 	/** The Hidden Values whose value may read the case catalog: every one
+ 	 * except those built only from answers, literals and pure operations. */
+ 	private readonly readsCatalog: ReadonlySet<Uuid>;
++	/** Only earlier defaults actually read by another starting answer.
++	 * Calculations see a question's editable type instead. */
++	private readonly textStarts = new Map<Uuid, AnswerSite>();
+ 	private readonly startingOrder = new Map<
+ 		Uuid,
+ 		ReadonlyMap<Uuid, OpeningPosition>
+@@ -1813,10 +2010,13 @@ class Inference {
  					form.uuid as Uuid,
  					assignment,
  				);
@@ -3491,7 +3588,27 @@ index c61e4543..050be816 100644
  				if (field === undefined || caseType === undefined) continue;
  				const key = propertyKey(caseType, assignment.property);
  				const readers = this.preloadReaders.get(key) ?? new Set<Field>();
-@@ -2101,7 +2295,31 @@ class Inference {
+@@ -1998,8 +2198,18 @@ class Inference {
+ 			this.passAnalyses.set(uuid, { key, catalogKey, analysis });
+ 			analyses.set(uuid, analysis);
+ 		}
++		const needsSubmitted = this.hiddenWrites.size || this.operationsReadHidden;
++		if (needsSubmitted && this.textStarts.size) {
++			facts ??= this.facts(
++				this.concreteCatalogOf(state.properties),
++				state.hidden,
++				new Map(),
++				new Set(),
++			);
++			this.addTextStarts(analyses, facts);
++		}
+ 		const submitted =
+-			this.hiddenWrites.size || this.operationsReadHidden
++			needsSubmitted
+ 				? submittedOutputs(analyses)
+ 				: new Map<Uuid, readonly SubmittedOutput[]>();
+ 		const properties = this.resolveProperties(
+@@ -2101,7 +2311,33 @@ class Inference {
  		for (const [uuid, type] of state.hidden)
  			if (type !== undefined) hiddenTypes.set(uuid, type);
  		const hiddenOpinions = new Map<Uuid, HiddenOpinion>();
@@ -3519,12 +3636,14 @@ index c61e4543..050be816 100644
 +				}, facts);
 +				analyses.set(field.uuid, { ...analysis, visible: true });
 +			}
++			if (this.textStarts.size)
++				this.addTextStarts(analyses, facts ?? this.facts(concrete, state.hidden, held, clockLost));
 +		}
 +		const submitted = submittedOutputs(analyses, invalidStartingCasts);
  		for (const site of this.hiddenSites) {
  			if (site.write === undefined) continue;
  			const analysis = analyses.get(site.field.uuid);
-@@ -2146,6 +2364,8 @@ class Inference {
+@@ -2146,6 +2382,8 @@ class Inference {
  			propertyTypes: this.propertyTypes(state.properties),
  			hiddenOpinions,
  			submittedOutputs: submitted,
@@ -3533,9 +3652,18 @@ index c61e4543..050be816 100644
  		};
  	}
  
-@@ -2308,26 +2528,19 @@ class Inference {
+@@ -2307,27 +2545,28 @@ class Inference {
+ 		return blank;
  	}
  
++	/** A Text default can itself copy an earlier one. Map iteration
++	 * includes those newly discovered sources, once per question. Case
++	 * loads arrive after these defaults and cannot replace a capture. */
++	private addTextStarts(analyses: Map<Uuid, HiddenAnalysis>, facts: ExpressionFacts) {
++		for (const [uuid, site] of this.textStarts)
++			analyses.set(uuid, {...this.analyseExpression(site, facts), visible: true});
++	}
++
  	private analyse(
 -		site: HiddenWriterSite,
 +		site: AnswerSite,
@@ -3565,7 +3693,7 @@ index c61e4543..050be816 100644
  		const cast = heldOf(
  			start,
  			undefined,
-@@ -2340,12 +2553,41 @@ class Inference {
+@@ -2340,12 +2579,41 @@ class Inference {
  		// DateTimeData accepts a date without a clock. Neither it nor
  		// DateData proves that arbitrary case text is a valid date. Keep
  		// checking the source in that case, even for an explicit bind.
@@ -3610,7 +3738,7 @@ index c61e4543..050be816 100644
  			startingHeld: held,
  			// No form default can capture this result. It can still capture
  			// the field's earlier default before the record is loaded.
-@@ -2354,7 +2596,7 @@ class Inference {
+@@ -2354,7 +2622,7 @@ class Inference {
  				: undefined,
  			...(site.source === "default_value" && { opening: primary }),
  			expressionType: unproven
@@ -3619,7 +3747,7 @@ index c61e4543..050be816 100644
  				: hiddenAssignmentType(start, node, false),
  			whole: node,
  			outputs: [
-@@ -2374,7 +2616,7 @@ class Inference {
+@@ -2374,7 +2642,7 @@ class Inference {
  	}
  
  	private analyseExpression(
@@ -3628,7 +3756,7 @@ index c61e4543..050be816 100644
  		facts: ExpressionFacts,
  	): HiddenAnalysis {
  		const unknown: HiddenAnalysis = {
-@@ -2397,8 +2639,8 @@ class Inference {
+@@ -2397,8 +2665,8 @@ class Inference {
  		// declaration from the freshly answered branches.
  		const write = site.write;
  		const transparent =
@@ -3639,7 +3767,7 @@ index c61e4543..050be816 100644
  		const destinationType =
  			write && this.declared(write.caseType, write.property)?.data_type;
  		const numericDestination =
-@@ -2406,7 +2648,7 @@ class Inference {
+@@ -2406,7 +2674,7 @@ class Inference {
  				? numericCopyDestination(expression, ctx, destinationType)
  				: undefined;
  		const calculatedClock =
@@ -3648,7 +3776,7 @@ index c61e4543..050be816 100644
  		const startingHeld =
  			site.source === "default_value"
  				? heldOf(
-@@ -2419,7 +2661,14 @@ class Inference {
+@@ -2419,7 +2687,14 @@ class Inference {
  						) === "datetime",
  					)
  				: undefined;
@@ -3663,7 +3791,7 @@ index c61e4543..050be816 100644
  		const position =
  			site.form === undefined
  				? undefined
-@@ -2437,6 +2686,12 @@ class Inference {
+@@ -2437,6 +2712,12 @@ class Inference {
  				formOfField(this.doc, field.uuid) === site.form
  					? field
  					: undefined;
@@ -3676,7 +3804,7 @@ index c61e4543..050be816 100644
  			// A starting answer can also read the generated count directly.
  			const count =
  				site.source === "default_value" && output.kind === "term"
-@@ -2448,6 +2703,8 @@ class Inference {
+@@ -2448,6 +2729,8 @@ class Inference {
  				(calculatedClock
  					? this.blankClockOutput(output)
  					: isBlankLiteral(output)) ||
@@ -3685,7 +3813,33 @@ index c61e4543..050be816 100644
  				(position !== undefined &&
  					carrier?.scope === position.scope &&
  					!carrier.unresolvedTrigger &&
-@@ -2473,24 +2730,44 @@ class Inference {
+@@ -2458,7 +2741,7 @@ class Inference {
+ 			const copiedNumber =
+ 				numericDestination &&
+ 				copiedNumericOutput(output, ctx, numericDestination);
+-			const copy =
++			let copy =
+ 				source !== undefined &&
+ 				(isExpression(source.calculate) ||
+ 					isExpression(source.default_value) ||
+@@ -2467,30 +2750,61 @@ class Inference {
+ 				!copiedNumber
+ 					? source.uuid
+ 					: undefined;
++			if (
++				!blank && position && visible?.scope === position.scope &&
++				(field?.kind === "text" || field?.kind === "secret" || field?.kind === "barcode") &&
++				isExpression(field.default_value)
++			) {
++				copy = field.uuid;
++				this.textStarts.set(copy, {
++					field, form: site.form, source: "default_value",
++					expression: field.default_value, write: undefined,
++				});
++			}
+ 			// BooleanData.uncast() supplies SetValueAction one digit even
+ 			// when the starting answer will hold that digit as a string.
+ 			const startingDigit =
  				site.source === "default_value" &&
  				transparent &&
  				scalarHeldOf(node) === "boolean";
@@ -3740,7 +3894,7 @@ index c61e4543..050be816 100644
  				clockLost: node?.clockLost === true,
  			});
  		};
-@@ -2506,7 +2783,7 @@ class Inference {
+@@ -2506,7 +2820,7 @@ class Inference {
  		// Even an always-blank calculation can be read after a setvalue.
  		// SetValueAction casts through DateTimeData on an explicit clock.
  		const openingClock: NodeType | undefined =
@@ -3749,7 +3903,7 @@ index c61e4543..050be816 100644
  				? { data: "datetime", held: "date" }
  				: undefined;
  		const whole =
-@@ -2524,9 +2801,11 @@ class Inference {
+@@ -2524,9 +2838,11 @@ class Inference {
  			opinion === "datetime" &&
  			outputs.every(({ blank, type }) => blank || type === "datetime");
  		return {
@@ -3762,7 +3916,7 @@ index c61e4543..050be816 100644
  			position,
  			...(site.source === "calculate" &&
  				isExpression(site.field.default_value) && {
-@@ -2542,7 +2821,9 @@ class Inference {
+@@ -2542,7 +2858,9 @@ class Inference {
  				}),
  			expressionType: clockType
  				? "datetime"
@@ -3773,7 +3927,7 @@ index c61e4543..050be816 100644
  			whole,
  			outputs,
  			opinion,
-@@ -3221,7 +3502,7 @@ function concreteCatalog(caseTypes: readonly CaseType[]): readonly CaseType[] {
+@@ -3221,7 +3539,7 @@ function concreteCatalog(caseTypes: readonly CaseType[]): readonly CaseType[] {
  }
  
  function heldOf(
@@ -3782,7 +3936,7 @@ index c61e4543..050be816 100644
  	analysis: HiddenAnalysis | undefined,
  	dateTimeBind: boolean,
  	preloaded = false,
-@@ -3231,12 +3512,12 @@ function heldOf(
+@@ -3231,12 +3549,12 @@ function heldOf(
  	if (site.source === undefined && analysis?.startingHeld !== undefined)
  		return analysis.startingHeld;
  	if (site.source === undefined)
@@ -3798,7 +3952,7 @@ index c61e4543..050be816 100644
  			case "int":
  			case "long":
  			case "decimal":
-@@ -3249,7 +3530,7 @@ function heldOf(
+@@ -3249,7 +3567,7 @@ function heldOf(
  		}
  	}
  	return (
@@ -3975,26 +4129,33 @@ index 7bb18f95..7a0492b8 100644
  	{ answerType: "untyped", restoredColumn: "text" },
  	{ answerType: "untyped", restoredColumn: "date" },
 diff --git a/proof/core/test_evaluate.py b/proof/core/test_evaluate.py
-index 169837e1..9033aaa4 100644
+index 169837e1..f1eae9d8 100644
 --- a/proof/core/test_evaluate.py
 +++ b/proof/core/test_evaluate.py
-@@ -599,6 +599,40 @@ def test_starting_answer_captures_the_relay_at_its_own_assignment(core_runner, a
+@@ -599,6 +599,47 @@ def test_starting_answer_captures_the_relay_at_its_own_assignment(core_runner, a
          assert open_form("int") == ["7", "7", expected]
  
  
 +@pytest.mark.parametrize("bind", ["date", "dateTime"])
-+def test_opening_answer_casts_the_lookup_text_before_the_worker_can_answer(core_runner, bind):
-+    """SetValueAction sees the table's text even when the receiving bind is a date."""
++@pytest.mark.parametrize("via_text", [False, True])
++def test_opening_answer_casts_the_lookup_text_before_the_worker_can_answer(core_runner, bind, via_text):
++    """SetValueAction sees the same spelling after an earlier Text answer."""
++    source = "instance('visits')/visits/visit[1]/day"
++    earlier = ""
++    if via_text:
++        earlier = f'<setvalue event="xforms-ready" ref="/data/note" value="{source}"/>'
++        source = "/data/note"
++
 +    def opened(value):
 +        form = (
 +            '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml"'
 +            ' xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
 +            "<h:head><h:title>Visit</h:title><model>"
-+            '<instance><data xmlns="http://example.org/visit"><opened/></data></instance>'
++            '<instance><data xmlns="http://example.org/visit"><note/><opened/></data></instance>'
 +            f'<instance id="visits"><visits><visit><day>{value}</day></visit></visits></instance>'
++            '<bind nodeset="/data/note" type="xsd:string"/>'
 +            f'<bind nodeset="/data/opened" type="xsd:{bind}"/>'
-+            '<setvalue event="xforms-ready" ref="/data/opened"'
-+            ' value="instance(\'visits\')/visits/visit[1]/day"/>'
++            f'{earlier}<setvalue event="xforms-ready" ref="/data/opened" value="{source}"/>'
 +            "</model></h:head><h:body/></h:html>"
 +        ).encode()
 +        result = core_runner.evaluate(
