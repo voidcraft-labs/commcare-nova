@@ -15,6 +15,7 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
 import { fieldCaseWriteViews } from "../../caseWriteViews";
 import { fieldValueType } from "../../fieldValueType";
@@ -937,10 +938,22 @@ describe("whether a field move keeps expression facts", () => {
 			),
 		).toBe(true);
 	});
+	it("keeps the inferred type of a direct save even when a repeat changes its cardinality", () => {
+		const before = built();
+		const field = uuid("saved");
+		const parent = uuid("entries");
+		expect(moveKeepsExpressionFacts(before, new Set([field]), parent)).toBe(
+			true,
+		);
+		const after = appliedBatch(before, [
+			{ kind: "moveField", uuid: field, toParentUuid: parent, after: null },
+		]).doc;
+		expect(after.fieldOrder[parent]).toContain(field);
+		expect(inferenceFingerprint(after)).toBe(inferenceFingerprint(before));
+	});
 	it.each([
 		["a question a Hidden Value reads", "count"],
 		["a Hidden Value", "copy"],
-		["a case writer", "saved"],
 	])("derives it again for %s", (_, name) => {
 		const before = built();
 		expect(

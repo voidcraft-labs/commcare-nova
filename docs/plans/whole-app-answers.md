@@ -124,7 +124,6 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   types every form's operations with nothing carried in, under the indexes
   of the forms no layout decides: answers there that read an index are
   derived once more, and kept for indexes the rounds may never assume.
-- The case change edit verdict still keys by the candidate operation's JSON text.
 - One definition each of "this menu is Advanced" and "this menu owns this
   form".
 - Three reducers derive whole-app answers on a settled copy of the draft
@@ -143,24 +142,10 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   the graph stages only when a summary changed; export bytes unchanged.
 
 **Stage 5. No what-if loops.**
-- A field move's verdict makes a candidate document per destination it is
-  offered and checks every reader of the moved subtree in it
-  (`lib/doc/formSectionVerdicts.ts`). It carries the document's inference to
-  each candidate by a proof of its own (`answers.ts::carryAnswer`); as a
-  parameter of the analysis the move needs neither the candidate nor the
-  carry.
-- Case change move candidates
-  (`lib/doc/caseOperationReview.ts::caseOperationMoveVerdicts`, through
-  `lib/doc/caseOperationMutations.ts::targetTypeViolations`): each
-  destination is a candidate document, and in an app with a menu that
-  chooses its case under a parent with no saved parent link each candidate
-  runs the link scope solve. Its menu's true kind reads the chain indexes,
-  and each candidate's placement plan asks the effective case types, whose
-  inference reads the relation catalog, which asks every menu's kind. On
-  shape i of `linkScopeFixedPoint.test.ts`, moving one of four updates after
-  a form's own case: 4 solves and 4 route analyses (the form as it stands,
-  then each of the three destinations below its own case), whether the form's
-  own menu chooses under a parent or not.
+- Recheck the remaining moves that need a changed document. Moving
+  inferred values, transferring writes, or changing independent submission
+  placement can change facts outside the proposed tree. Case operation
+  orders still use exact placement when the available alternatives disagree.
 - Remove the agent workspace's re-reduction of
   every pending step, admission's replay of a batch one mutation at a time.
 
