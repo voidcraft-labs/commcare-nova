@@ -66,6 +66,23 @@ The recovery path must survive a failing reload GET, a failing blocking PUT, unm
 
 The invariant `displayed === fold(confirmedDoc, [...sentPending, ...humanUncommitted()])` means ANY structural change to `sentPending` must re-fold `displayed`, or the display keeps a stale value the next autosave re-PUTs. `withRefold(change)` captures the ordered uncommitted batch queue, runs the drop, then re-folds every retained segment onto the store. Equality short-circuiting compares canonical documents directly and never asks semantic diff to manufacture a command. If a peer advance makes an explicit queued rename inadmissible, no prefix reduces: the displayed state and exact segment remain intact for authoritative rejection/reload.
 
+The fold reuses the result of an admitted batch on its exact starting
+document (`lib/doc/batchReplay.ts`). For an echo this requires the head
+batch ID and equal stream commands. A changed base, missing result or
+different frame takes the ordinary reducer path. The store records
+`applyMany` and authored gate candidates before notifying subscribers.
+A remote `commitDoc` carries only the frame that caused a refold, so it
+cannot establish the result of applying that frame to the display. The
+reconciler records the actual replay instead. Weak references let history
+retain commands without retaining document versions.
+
+A peer edit still goes through the confirmed document and the ordered
+pending commands. The completed fold shares unchanged document parts and
+equal members of identity records with the display. This keeps a locally
+edited question and its form's answers when a peer edits another form.
+An equal persisted document needs no store write. Reusing the entire
+display also requires equal derived and session state.
+
 ### PUT outcome classification
 
 The provider interprets both HTTP status and the server's semantic response tag.

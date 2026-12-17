@@ -74,6 +74,7 @@
  */
 
 import { v4 as uuidv4 } from "uuid";
+import { rememberApplication, replayBatch } from "@/lib/doc/batchReplay";
 import { CasePropertyRenamePlanError } from "@/lib/doc/casePropertyRenames";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import {
@@ -96,6 +97,11 @@ import type { BlueprintDocStoreApi } from "@/lib/doc/store";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import type { PersistableDoc, Uuid } from "@/lib/domain";
 import { documentKeys } from "@/lib/domain/documentKeys";
+import {
+	isOwnRecord,
+	ownRecordValue,
+	recordFromEntries,
+} from "@/lib/domain/records";
 import { settledEditOf } from "@/lib/domain/settled";
 import type { MutationFrame } from "./mutationFrame";
 
@@ -526,9 +532,46 @@ function foldBatches(
 	let acc = doc;
 	for (const batch of batches) {
 		if (batch.length === 0) continue;
-		acc = appliedBatch(acc, batch).doc;
+		acc = replayBatch(acc, batch);
 	}
 	return acc;
+}
+
+function sharedPart(before: unknown, next: unknown): unknown {
+	if (deepEqual(before, next)) return before;
+	if (!isIdentityRecord(before) || !isIdentityRecord(next)) return next;
+	let shared: Record<string, unknown> | undefined;
+	for (const id of Object.keys(next)) {
+		const old = ownRecordValue(before, id);
+		if (old === next[id] || !deepEqual(old, next[id])) continue;
+		shared ??= recordFromEntries(Object.entries(next));
+		shared[id] = old;
+	}
+	return shared ?? next;
+}
+
+function isIdentityRecord(value: unknown): value is Record<string, unknown> {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		isOwnRecord(value as Record<string, unknown>)
+	);
+}
+
+/** Replaying a local batch over a peer edit creates fresh records even for
+ * a disjoint change. Keep equal parts of the display, including individual
+ * entities and order arrays within the document's identity records. Only
+ * the fold decides membership, order and values. */
+function shareDisplayedParts(
+	previous: BlueprintDoc,
+	target: BlueprintDoc,
+): BlueprintDoc {
+	return settledEditOf(target, (draft) => {
+		for (const key of documentKeys) {
+			const shared = sharedPart(previous[key], target[key]);
+			if (shared !== target[key]) Reflect.set(draft, key, shared);
+		}
+	});
 }
 
 /** Hydrate a raw persisted blueprint into a working doc: the reload GET
@@ -593,10 +636,13 @@ export function createReconciler(
 	}
 	let confirmedDoc = normalizeConfirmed(init.baseDoc);
 	const setPublishedQuestions = (questions: readonly Uuid[] = []) => {
+		const sameBase = confirmedDoc === displayed();
 		confirmedDoc = settledEditOf(confirmedDoc, (draft) => {
 			draft.publishedQuestions = [...questions];
 		});
 		docStore.getState().setPublishedQuestions(questions);
+		if (sameBase && deepEqual(confirmedDoc, displayed()))
+			confirmedDoc = displayed();
 	};
 	setPublishedQuestions(init.publishedQuestions);
 	/** The hold each target's latest recording wrote, as of the last
@@ -729,24 +775,30 @@ export function createReconciler(
 		humanBatches: readonly AdmittedMutationBatch[],
 		projectionProof?: AdmittedMutationBatch,
 	): void {
+		const previous = displayed();
+		const batches = [...pendingBatches(), ...humanBatches];
+		const last = batches.pop();
 		let target: BlueprintDoc;
 		try {
-			target = foldBatches(
-				foldBatches(confirmedDoc, pendingBatches()),
-				humanBatches,
-			);
+			const base = foldBatches(confirmedDoc, batches);
+			target = last ? replayBatch(base, last) : base;
+			if (target === previous) return;
+			if (deepEqual(toPersistableDoc(previous), toPersistableDoc(target))) {
+				// Equal persisted content needs no publish. Sharing the document
+				// itself also requires equal derived and session state.
+				if (deepEqual(previous, target)) {
+					if (last) rememberApplication(base, last, previous);
+					else confirmedDoc = previous;
+				}
+				return;
+			}
+			if (last) {
+				target = shareDisplayedParts(previous, target);
+				rememberApplication(base, last, target);
+			}
 		} catch (error) {
 			if (error instanceof CasePropertyRenamePlanError) return;
 			throw error;
-		}
-		// Short-circuit when the fold already equals the displayed doc — the solo
-		// hot path (an echo with no pending peer edit + no human delta) owes
-		// nothing, so skip the whole-doc `commitDoc` (which would churn the store
-		// subscriber + the auto-save watermark for no change). This is canonical
-		// equality only; reconciliation never asks semantic diff to manufacture
-		// a command from endpoint documents.
-		if (deepEqual(toPersistableDoc(displayed()), toPersistableDoc(target))) {
-			return;
 		}
 		const store = docStore.getState();
 		store.beginRemoteApply();
@@ -1388,7 +1440,12 @@ export function createReconciler(
 	 *  refold keeps the invariant airtight if the human edited since the PUT. */
 	function applyEcho(frame: MutationFrame): void {
 		const humanBatches = humanUncommitted();
-		confirmedDoc = appliedBatch(confirmedDoc, frame.mutations).doc;
+		const head = sentPending[0];
+		confirmedDoc =
+			head?.batchId === frame.batchId &&
+			deepEqual(head.mutations, frame.mutations)
+				? replayBatch(confirmedDoc, head.mutations)
+				: appliedBatch(confirmedDoc, frame.mutations).doc;
 		setCanonicalRevision(frame.seq);
 		dropBatch(frame.batchId);
 		refoldDisplayed(humanBatches, frame.mutations);

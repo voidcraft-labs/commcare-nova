@@ -636,8 +636,47 @@ describe("reconciler", () => {
 			expect(after.baseSeq).toBe(6);
 			expect(after.sentPending).toHaveLength(0);
 			expect(after.confirmedDoc.appName).toBe("Edited");
+			expect(after.confirmedDoc).toBe(h.docStore.getState().doc);
 			// Displayed unchanged (no double-apply).
 			expect(h.docStore.getState().doc.appName).toBe("Edited");
+		});
+
+		it("confirms the exact saved candidate while a later edit stays queued", () => {
+			const h = harness({
+				appId: "app-1",
+				baseSeq: 0,
+				baseDoc: makeDoc(),
+				userId: "self",
+			});
+			const first: Mutation[] = [{ kind: "setAppName", name: "First" }];
+			applyLocal(h, first);
+			const saved = h.docStore.getState().doc;
+			const batchId = h.reconciler.dispatchHumanBatch();
+			const second: Mutation[] = [{ kind: "setAppName", name: "Second" }];
+			applyLocal(h, second);
+			const queued = h.docStore.getState().doc;
+			h.reconciler.onFrame(autosaveFrame(1, batchId as string, "self", first));
+			expect(h.reconciler.getSnapshot().confirmedDoc).toBe(saved);
+			expect(h.docStore.getState().doc).toBe(queued);
+			expect(h.docStore.getState().peekCommandBatches()).toEqual([second]);
+		});
+
+		it("takes the stream commands when only the batch ID matches", () => {
+			const h = harness({
+				appId: "app-1",
+				baseSeq: 0,
+				baseDoc: makeDoc(),
+				userId: "self",
+			});
+			applyLocal(h, [{ kind: "setAppName", name: "Local" }]);
+			const batchId = h.reconciler.dispatchHumanBatch();
+			h.reconciler.onFrame(
+				autosaveFrame(1, batchId as string, "self", [
+					{ kind: "setAppName", name: "Committed" },
+				]),
+			);
+			expect(h.reconciler.getSnapshot().confirmedDoc.appName).toBe("Committed");
+			expect(h.docStore.getState().doc.appName).toBe("Committed");
 		});
 
 		it("no dispatch for an empty delta", () => {
@@ -1070,14 +1109,16 @@ describe("reconciler", () => {
 				userId: "u1",
 			});
 			// A local human edit renames field A's label; PUT in flight.
-			applyLocal(h, [
+			const edit: Mutation[] = [
 				{
 					kind: "updateField",
 					uuid: F_A,
 					targetKind: "text",
 					patch: { label: proseText("A2") },
 				},
-			]);
+			];
+			applyLocal(h, edit);
+			const localField = h.docStore.getState().doc.fields[F_A];
 			const batchId = h.reconciler.dispatchHumanBatch();
 			await h.resolvePut(0, { ok: true, seq: 5 });
 			const projectionRevision =
@@ -1103,11 +1144,14 @@ describe("reconciler", () => {
 			// Displayed shows BOTH — the merge.
 			const displayed = h.docStore.getState();
 			expect(fieldLabel(displayed.doc, F_A)).toBe("A2");
+			expect(displayed.doc.fields[F_A]).toBe(localField);
 			expect(fieldLabel(displayed.doc, F_B)).toBe("B2");
 			// The refold carries the peer frame's exact admitted batch. Two label
 			// edits do not make Preview rebuild its app-wide writer projection.
 			expect(displayed.caseWriteProjectionRevision).toBe(projectionRevision);
-			expect(batchId).toBeDefined();
+			expect(h.reconciler.localBase()).toBe(displayed.doc);
+			h.reconciler.onFrame(autosaveFrame(5, batchId as string, "u1", edit));
+			expect(h.reconciler.getSnapshot().confirmedDoc).toBe(displayed.doc);
 		});
 
 		it("folds a remote batch through the undo stack so an undo target keeps the peer's change", () => {
