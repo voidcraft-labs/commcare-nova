@@ -316,11 +316,12 @@ asks them of the copy: a draft nothing has written reads as the document it
 was drawn from, and so reads that document's kept answers; any other open
 document is copied at each `settledCopyOf`, sharing every settled part, and
 its answers live as long as the copy. Every stored app is hydrated frozen, so
-nothing asks a whole-app question of a draft once per mutation of a long
-batch: a batch reads its whole app a fixed number of times (`lib/doc/CLAUDE.md`).
+the batch can reuse its starting answers and compute closing changes from
+its settled result. Reads of intermediate wording and implicit selections
+are described in `lib/doc/CLAUDE.md`.
 `lib/doc/__tests__/wholeAppDerivationCost.test.ts` holds the count at two app
-sizes for each way a document is held, and `docs/plans/whole-app-answers.md`
-holds what is not built yet.
+sizes for each way a document is held. `docs/architecture/whole-app-answers.md`
+records the dependencies and measurements.
 
 `columnPropertyScope` returns every known
 destination and whether a hop can reach an unknown case. A unique destination
