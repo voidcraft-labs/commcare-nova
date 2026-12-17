@@ -133,11 +133,6 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   is a document of its own, whose answers the batch's end does not share.
 - The old functions stay as the oracle over the proof corpus until they agree
   everywhere, then go.
-- The reconciler's refold commits a document folded from the confirmed
-  lineage (`lib/collab/reconciler.ts::refoldDisplayed`), so after a peer's
-  edit every part touched locally since load is a new object, and every
-  slice of a form touched locally since load changes identity with it, its
-  answers derived again though its content is the same.
 - Check: a structural edit derives the summaries of the forms it touched and
   the graph stages only when a summary changed; export bytes unchanged.
 
@@ -153,10 +148,6 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
 
 - Measure the cross-form dependencies that remain after sharing typed
   field maps, basic action placements, entry supplies and scalar text.
-- The reconciler's echo applies a batch the store already applied, and on
-  equal documents keeps its own object, not the fold
-  (`lib/collab/reconciler.ts::refoldDisplayed`), so the echo's answers are
-  never the store document's.
 - The server runs the full gate on the stored base and target admission
   twice per commit (`lib/db/canonicalCommitKernel.ts`: the base gate of
   `loadStrictAppSnapshotFromRowInTransaction`, and `mutationTargetsInvalid`

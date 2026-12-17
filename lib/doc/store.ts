@@ -72,6 +72,7 @@
 import { type Draft, freeze } from "immer";
 import { create } from "zustand";
 import { devtools, subscribeWithSelector } from "zustand/middleware";
+import { rememberApplication } from "@/lib/doc/batchReplay";
 import { invertCasePropertyRenameMutation } from "@/lib/doc/casePropertyRenames";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
@@ -901,6 +902,7 @@ export function createBlueprintDocStore() {
 							admitted,
 						);
 						const { doc: after, results } = appliedBatch(before, admitted);
+						rememberApplication(before, admitted, after);
 						publishDocument(after, queued, caseWriteProjectionChanged);
 						recordHistoryStep(before, admitted);
 						return results;
@@ -927,11 +929,9 @@ export function createBlueprintDocStore() {
 						const caseWriteProjectionChanged =
 							commands.length === 0 ||
 							batchAffectsCaseWriteProjection(before, commands);
-						publishDocument(
-							settledDocument(next),
-							queued,
-							caseWriteProjectionChanged,
-						);
+						const after = settledDocument(next);
+						if (queued) rememberApplication(before, commands, after);
+						publishDocument(after, queued, caseWriteProjectionChanged);
 						recordHistoryStep(before, commands);
 					},
 
