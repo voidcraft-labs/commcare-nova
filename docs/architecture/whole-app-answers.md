@@ -34,6 +34,14 @@ input that covers every fact the calculation reads.
 See [the answer table](../../lib/domain/CLAUDE.md#the-table-of-answers)
 for key construction, settlement and invalidation.
 
+A single plain Text or Number question can use the same validation scope
+as a field edit. The Builder follows incoming links and checks for changes
+in inferred types, carried cases and settings. If other app state changes
+during cleanup or the addition has richer behavior, it uses the full gate.
+For an isolated new question or form link, undo records the corresponding
+removal directly. If the addition also changed dependent state, undo needs
+the full comparison to restore that state.
+
 ## Edits and alternatives
 
 A batch checks identity, order and live ownership against its starting
@@ -79,30 +87,35 @@ The two apps had 40 questions per form, parent and child cases, form links,
 and a second language. The larger one had 24 menus, 240 forms, 9,600
 questions, 256 case changes and 8,737 translations.
 
-In the larger app, changing a question label rebuilt one form structure
-and one submission layout. The baseline rebuilt 240 of each. Expression
-checks fell from 7,616 to 4,395. Both versions built one reference index
-and one translation inventory. Adding a question built two form structures,
-including the inverse for undo, down from 480.
+The larger app was measured at three points. The middle column of results
+shows the effect of sharing form answers before the changes to structural
+validation, undo and translation cleanup. Each cell is the median of eight
+local samples in milliseconds, without per-answer timing probes. Each edit
+succeeded and changed the stored document. The measurement covers reduction,
+validation and recording history. It excludes rendering, network and
+persistence.
 
-Median milliseconds from six instrumented local samples per edit and
-version, in two runs with the order reversed. The measurement includes
-reduction, validation and the history step. It excludes rendering, network
-and persistence. Each edit succeeded and changed the store document.
+| Edit | Baseline | Before structural changes | After structural changes |
+| --- | ---: | ---: | ---: |
+| Change a label | 400.6 | 291.9 | 281.5 |
+| Change a display condition | 393.2 | 273.6 | 271.3 |
+| Add a plain Number question | 943.7 | 943.1 | 333.8 |
+| Rename a case property | 975.8 | 966.1 | 867.5 |
+| Add a form link | 826.9 | 811.4 | 716.6 |
 
-| Edit | 120 forms, baseline | 120 forms, current | 240 forms, baseline | 240 forms, current |
-| --- | ---: | ---: | ---: | ---: |
-| Change a label | 238.2 | 140.6 | 400.6 | 264.0 |
-| Change a display condition | 211.7 | 138.4 | 398.4 | 274.4 |
-| Add a question | 480.7 | 450.9 | 916.3 | 938.7 |
-| Rename a case property | 496.6 | 490.2 | 957.9 | 963.7 |
-| Add a form link | 409.4 | 404.5 | 853.6 | 821.7 |
+The largest change came from narrowing validation and removing the replay
+that used to construct the inverse of a single question addition. A form
+link can change what a menu carries, so it still takes the full gate.
+Renames can affect many forms and translations. Those timings varied more
+across samples. These measurements describe synthetic apps on one machine.
 
-Label and display condition edits improved at both sizes. Structural edits
-still pay for cross-form checks and undo. Adding a question and renaming a
-property were slightly slower at the larger size. The runs varied enough
-that small timing differences are inconclusive. The counts above are the
-more reliable evidence of reuse.
+Separate runs counted derivations. For a label change, form structure and
+submission layout builds each fell from 240 to one. Expression checks fell
+from 7,616 to 4,395. For a plain Number addition, form structure builds
+fell from 480 to one and expression checks from 30,008 to 4,395. A property
+rename and a link addition still ran 26,408 expression checks each. All
+five edits built one reference index and one translation inventory in
+the answer table.
 
 The export comparison used 35 native proof producer families on both
 versions. Across 1,066 files, the differences were archive packaging in

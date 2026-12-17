@@ -15,6 +15,7 @@ import {
 	mutationCommitVerdictWithPrevalidation,
 	prepareMutationCandidate,
 } from "@/lib/doc/commitVerdicts";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { incrementalValidationScope as actualScope } from "@/lib/doc/incrementalValidationScope";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
@@ -166,12 +167,101 @@ describe("incrementalValidationScope", () => {
 		expect(scope).toEqual({ formUuids: new Set([formUuid]) });
 	});
 
-	it.each([4, 16])(
-		"only rechecks the changed destination and its incoming link among %i linked menus",
-		(count) => {
+	it("checks a new leaf's sibling names and keeps richer additions on the absolute gate", () => {
+		const { doc: base, formUuid } = fixture();
+		const doc = hydratePersistedBlueprint(base);
+		const field = {
+			uuid: testUuid("new-question"),
+			kind: "text",
+			id: "age",
+			label: proseText("Age"),
+		} as const;
+		const add = { kind: "addField", parentUuid: formUuid, field } as const;
+		expect(incrementalValidationScope(doc, [add])).toEqual({
+			formUuids: new Set([formUuid]),
+		});
+		const verdict = expectCommitParity(doc, [add]);
+		expect(verdict.ok).toBe(false);
+		if (!verdict.ok)
+			expect(verdict.findings.map((finding) => finding.code)).toContain(
+				"DUPLICATE_FIELD_ID",
+			);
+		expect(
+			incrementalValidationScope(doc, [
+				{ ...add, field: { ...field, relevant: isBlank(answer(field.uuid)) } },
+			]),
+		).toBeUndefined();
+		expect(
+			incrementalValidationScope(doc, [
+				add,
+				{ kind: "setAppName", name: "New" },
+			]),
+		).toBeUndefined();
+	});
+
+	it("refuses a loose question on a paged form and accepts it on the page", () => {
+		const form = testUuid("paged");
+		const page = testUuid("page");
+		const doc = hydratePersistedBlueprint(
+			buildDoc({
+				appName: "Pages",
+				modules: [
+					{
+						name: "Survey",
+						forms: [
+							{
+								uuid: form,
+								name: "Answers",
+								type: "survey",
+								fields: [
+									f({
+										kind: "section",
+										uuid: page,
+										id: "page",
+										children: [f({ kind: "text", id: "name" })],
+									}),
+								],
+							},
+						],
+					},
+				],
+			}),
+		);
+		const add = {
+			kind: "addField",
+			parentUuid: form,
+			field: {
+				uuid: testUuid("number"),
+				kind: "int",
+				id: "age",
+				label: proseText("Age"),
+			},
+		} as const;
+		const nested = { ...add, parentUuid: page };
+		for (const mutation of [add, nested])
+			expect(incrementalValidationScope(doc, [mutation])).toEqual({
+				formUuids: new Set([form]),
+			});
+		const verdict = expectCommitParity(doc, [add]);
+		expect(verdict.ok).toBe(false);
+		if (!verdict.ok)
+			expect(verdict.findings.map((finding) => finding.code)).toContain(
+				"FORM_SECTIONS_INCOMPLETE",
+			);
+		expect(expectCommitParity(doc, [nested]).ok).toBe(true);
+	});
+
+	it.each(
+		[4, 16].flatMap((count) => [
+			{ count, edit: "rename" },
+			{ count, edit: "add" },
+		]),
+	)(
+		"only rechecks the changed destination and its incoming link among $count linked menus ($edit)",
+		({ count, edit }) => {
 			const menu = (i: number) => testUuid(`menu-${i}`);
 			const form = (i: number) => testUuid(`form-${i}`);
-			const doc = buildDoc({
+			const base = buildDoc({
 				appName: "Linked surveys",
 				modules: Array.from({ length: count }, (_, i) => ({
 					uuid: menu(i),
@@ -195,14 +285,30 @@ describe("incrementalValidationScope", () => {
 					],
 				})),
 			});
-			const mutations: Mutation[] = [
-				{
-					kind: "updateField",
-					uuid: doc.fieldOrder[form(1)][0],
-					targetKind: "text",
-					patch: { label: proseText("Full name") },
-				},
-			];
+			const doc = hydratePersistedBlueprint(base);
+			const mutations: Mutation[] =
+				edit === "add"
+					? [
+							{
+								kind: "addField",
+								parentUuid: form(1),
+								after: null,
+								field: {
+									kind: "int",
+									uuid: testUuid("age"),
+									id: "age",
+									label: proseText("Age"),
+								},
+							},
+						]
+					: [
+							{
+								kind: "updateField",
+								uuid: doc.fieldOrder[form(1)][0],
+								targetKind: "text",
+								patch: { label: proseText("Full name") },
+							},
+						];
 			assertAdmittedDoc(doc);
 			const absolute = mutationCommitVerdict(
 				doc,

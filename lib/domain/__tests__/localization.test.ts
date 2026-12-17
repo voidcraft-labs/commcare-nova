@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
@@ -31,6 +31,7 @@ import {
 	translationValueIntegrityIssue,
 } from "@/lib/domain";
 import { parseLookupRevision } from "@/lib/lookup/schema";
+import * as catalog from "../effectiveCaseTypes";
 import { lookupColumnIdSchema, lookupTableIdSchema } from "../lookupIds";
 
 const TABLE = lookupTableIdSchema.parse("018f3e8a-7b2c-7def-8abc-1234567890ab");
@@ -389,6 +390,64 @@ describe("translation unit inventory", () => {
 			collectTranslationUnits(doc).find((unit) => unit.id.includes(option))
 				?.breadcrumb,
 		).toEqual(["Clinic", "Care", "Patients", "Intake", "Status", "open"]);
+	});
+
+	it("consults the writers of an untyped case column only when there are choice labels to translate", () => {
+		const choices = [{ value: "open", label: proseText("Open") }];
+		const app = (withOptions: boolean) =>
+			buildDoc({
+				appName: "Clinic",
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{
+								name: "visit_state",
+								label: proseText("Status"),
+								...(withOptions && { options: choices }),
+							},
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "visit_state", header: "Status" },
+						]),
+						forms: [
+							{
+								name: "Visit",
+								type: "followup",
+								fields: [
+									f({
+										kind: "single_select",
+										id: "status",
+										label: proseText("Status"),
+										options: choices,
+										caseWrite: { caseType: "patient", property: "visit_state" },
+									}),
+								],
+							},
+						],
+					},
+				],
+			});
+		const empty = app(false);
+		const labeled = app(true);
+		const labels = (doc: typeof empty) =>
+			collectTranslationUnits(doc)
+				.filter((unit) => unit.role === "case-property-option-label")
+				.map((unit) => unit.source);
+		const inference = vi.spyOn(catalog, "effectiveCaseTypes");
+		try {
+			expect(labels(empty)).toEqual([]);
+			expect(inference).not.toHaveBeenCalled();
+			expect(labels(labeled)).toEqual([proseText("Open")]);
+		} finally {
+			inference.mockRestore();
+		}
 	});
 
 	it("gives a stored document's repeated case-property values injective option-label units", () => {

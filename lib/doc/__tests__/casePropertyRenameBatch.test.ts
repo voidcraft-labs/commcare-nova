@@ -135,6 +135,10 @@ describe("a case property rename", () => {
 		};
 		const declared = appliedBatch(doc, [declare]).doc;
 		const renamed = appliedBatch(declared, [rename]).doc;
+		expect(renamed.localization?.translations.fra?.[STAGE_A]?.value).toEqual(
+			EARLY_IN_FRENCH,
+		);
+		expect(renamed.localization).toBe(declared.localization);
 		expect(
 			renamed.caseTypes
 				?.find((caseType) => caseType.name === "patient")

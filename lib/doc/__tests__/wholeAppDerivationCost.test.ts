@@ -898,29 +898,78 @@ describe("one builder edit of an app with a second language", () => {
 		expect(large).toEqual(small);
 	});
 
-	it("derives each whole-app answer once for an added question and once more for its undo step's replay, whatever the app's size", () => {
-		const [small, large] = countsOf((mutations) =>
-			mutations.addField(formOf(0), {
+	const additions = [
+		{
+			kind: "addField",
+			parentUuid: formOf(0),
+			field: {
 				uuid: testUuid("cost-added-question"),
-				kind: "text",
+				kind: "int",
 				id: "added",
 				label: proseText("Added"),
-			}),
-		);
-		// One set for the commit: the closing prune's and the gate's, of the
-		// one document. One more for the undo step: its delta replays the
-		// inverse's structural part over the edited document to diff the
-		// fields it touched (`diffDocsToMutations.ts::diffGranularSteps`), and
-		// that replay is a document of its own, whose closing prune reads its
-		// units.
-		expect(small).toEqual({
-			"translation units": 2,
-			"reference index": 1,
-			"expression inference": 2,
-			"app case relation catalog": 2,
-		});
-		expect(large).toEqual(small);
+			},
+			after: null,
+		},
+		{
+			kind: "addFormLink",
+			formUuid: formOf(0),
+			link: {
+				uuid: testUuid("cost-added-link"),
+				target: {
+					type: "form",
+					moduleUuid: testUuid("visit-menu-1"),
+					formUuid: formOf(1),
+				},
+			},
+		},
+	] satisfies Mutation[];
+
+	it("records no removal when a link is already present or a question’s anchor is gone", () => {
+		const { store } = translatedBuilder(4);
+		for (const edit of additions) {
+			if (edit.kind === "addFormLink") store.getState().applyMany([edit]);
+			const before = store.getState().doc;
+			store
+				.getState()
+				.applyMany([
+					edit.kind === "addField"
+						? { ...edit, after: testUuid("gone") }
+						: edit,
+				]);
+			expect(store.getState().doc).toEqual(before);
+			expect(store.getState().historyStepBatch("undo")?.batch).toEqual([]);
+		}
 	});
+
+	it.each(additions)(
+		"derives each whole-app answer once through recording $kind and keeps the full diff's inverse",
+		(edit) => {
+			for (const size of SIZES) {
+				const { store, mutations } = translatedBuilder(size);
+				const before = store.getState().doc;
+				const counts = wholeAppDerivationsDuring(() => {
+					expect(mutations.commitMany([edit])).toMatchObject({ ok: true });
+				});
+				expect(counts).toEqual({
+					"translation units": 1,
+					"reference index": 1,
+					"expression inference": 1,
+					"app case relation catalog": 1,
+				});
+				const after = store.getState().doc;
+				expect(store.getState().historyStepBatch("undo")?.batch).toEqual(
+					diffDocsToMutations(after, before),
+				);
+				expect(
+					runHistoryStep(store.getState(), "undo", {
+						canEdit: true,
+						lookupCommitState: unmanaged,
+					}).kind,
+				).toBe("applied");
+				expect(store.getState().doc).toEqual(before);
+			}
+		},
+	);
 
 	/** The forms each per-form answer is derived for while `work` runs. */
 	function perFormDerivationsDuring(work: () => void) {
@@ -1029,12 +1078,9 @@ describe("one builder edit of an app with a second language", () => {
 				label: proseText("Added"),
 			}),
 		);
-		// One form, once for the commit and once more where its undo step's
-		// replay makes a document of its own (`diffGranularSteps`), whose
-		// first form holds an order array of its own.
 		expect(small).toEqual({
 			"form structure": [formOf(0)],
-			"submission layout": [formOf(0), formOf(0)],
+			"submission layout": [formOf(0)],
 			"case slot facts": [formOf(0)],
 		});
 		expect(large).toEqual(small);
