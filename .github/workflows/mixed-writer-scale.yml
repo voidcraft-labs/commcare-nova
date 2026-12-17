@@ -37,7 +37,7 @@ jobs:
           git config user.name "$(git show -s --format=%an "$prior")"
           git config user.email "$(git show -s --format=%ae "$prior")"
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "a2cbd04b94ea7b0bee18484fe80a58a427a44e95"
+          test "$(git write-tree)" = "00c731f845ed55020ad6f793691924ac410f52fb"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -72,7 +72,7 @@ jobs:
             echo "Previous reader passed both examples"
             exit 1
           fi
-          grep -E 'Tests +[1-9][0-9]* failed' "$RUNNER_TEMP/preload.log"
+          grep -E 'AssertionError:|Error: .*finding|Error: .*code' "$RUNNER_TEMP/preload.log"
       - name: Exercise saved clock edits, worker submissions and export
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
