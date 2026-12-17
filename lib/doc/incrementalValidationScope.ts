@@ -129,6 +129,7 @@ const frameReaders = partsAnswer(
 				if (parent) add(children, parent, menu.uuid);
 			for (const id of doc.formOrder[menu.uuid] ?? []) {
 				const form = doc.forms[id];
+				if (!form) continue;
 				const routes = formRouteUuids(doc, menu.uuid, id);
 				for (const route of routes)
 					add(menus, form.shadowOf?.form ?? id, route);

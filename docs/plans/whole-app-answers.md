@@ -173,9 +173,7 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   a form's own case: 4 solves and 4 route analyses (the form as it stands,
   then each of the three destinations below its own case), whether the form's
   own menu chooses under a parent or not.
-- The reader's per-link probes (`reader/menus/afterSubmit.ts`), the validator
-  rule that prints the whole app per menu and installation profile
-  (`rules/queriedChoiceSource.ts`), the agent workspace's re-reduction of
+- Remove the agent workspace's re-reduction of
   every pending step, admission's replay of a batch one mutation at a time.
 
 ## Found by measuring one edit, not yet fixed
@@ -184,12 +182,6 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   form derives again for every form: form expression facts, entry datum
   supplies, the case placement plan and what stands on it, the generated
   node plan, and the form node graph of a form-link slot's context.
-- Validation rules that run over the whole app outside the table at every
-  gate (`lib/commcare/validator/runner.ts`: the app rules, the lookup
-  references).
-- A field edit's validation scope takes in every form with a form link
-  (`lib/doc/incrementalValidationScope.ts::addFormLinkSources`), so a scoped
-  gate costs about what the whole one does.
 - The reconciler's echo applies a batch the store already applied, and on
   equal documents keeps its own object, not the fold
   (`lib/collab/reconciler.ts::refoldDisplayed`), so the echo's answers are
@@ -202,4 +194,5 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
 ## Not yet measured
 
 - Each stage of the analysis on an app the size of the largest brought in.
-- How often the reader rebuilds a whole-app answer per read.
+- Reader scaling beyond the automatic link projection, measured at one
+  and twelve links with one route derivation and one basic entry each.
