@@ -1460,9 +1460,13 @@ one per slug the app reads, labelled with its slug, and no definition. A
 translation whose source CommCare HQ reworded keeps its text and provenance,
 takes the new fingerprint and is marked for review. No declared case property
 leaves the catalog, and a declaration CommCare HQ's change moves takes only
-the keys the two readings' effective catalogs give apart, so saved case data
-keeps its definition and the kernel's refusal to remove a property that holds
-saved values is never met. A take check holds the rest: taking the change and
+the keys the two readings' effective catalogs give apart. When different
+writers now share text through inference, remove the old type annotation
+even if the effective type stays text. A Whole Number answer would fail
+against an explicit text annotation. If the earlier app used no form to
+write a declared property, its first writer can also replace a conflicting
+type. Keep the property, its label, its position and its saved values.
+A take check holds the rest: taking the change and
 then reading the document as the reader would must give what reading first and
 taking second gives. Where it fails, the menus and forms the change touches
 take the reader's `one-wire` spelling, which prints the same bytes, and the

@@ -471,6 +471,17 @@ Standard case metadata has one Nova vocabulary — `case_name`, `date_opened`,
 search-only: an advanced Search rule may read it, because neither a device's
 case database nor HQ's search results carry it
 (`SEARCH_ONLY_CASE_PROPERTY_DATA_TYPES`).
+An imported Save to Case update can write a leaf with a metadata name.
+The standard property keeps its read type across forms. Each marked write
+retains the submitted scalar, including the distinction between an integer
+and text with leading zeroes. HQ parses `date_opened` as an instant, while
+an ordinary opening-day assignment accepts a calendar day or its ISO text.
+Core requires the complete day. A year alone may survive HQ processing
+but fail on the device before restore. A leaf named `status` does not close
+the case. A leaf named `case_id` does not replace its identity. HQ keeps
+the submitted `last_modified` property, and the device reads the transaction
+date as its modification date.
+
 `lib/domain/casePropertyName.ts::authoredCasePropertyNameSchema` owns the
 grammar and rejects CommCare's detail aliases `name`, `date-opened`, and
 `external-id` outright; there is no alias-coalescing helper anywhere, because
@@ -4976,6 +4987,14 @@ either update. A saved close with no update leaves the type alone.
 An update that writes only a connection can also assign a case type.
 Preview follows the selected ID and applies these changes in submission
 order. The resulting type determines which case can hold the connection.
+
+HQ's `ShadowForm.source` keeps the parent's XForm. A Save to Case update or
+close that takes a selection ID directly follows the replacement. A lookup
+by case ID and type keeps the parent's filter on the opening case database
+(`xform/caseOps.ts::emitTarget`). A miss cannot widen a property on the
+replacement type. If the block runs with an empty ID, Core rejects the case
+block (`CaseXmlParserUtil.validateMandatoryProperty`) and HQ rejects the
+submission (`casedb_base.py::get`). A condition can omit the block entirely.
 
 ### Automatic location on submitted forms
 

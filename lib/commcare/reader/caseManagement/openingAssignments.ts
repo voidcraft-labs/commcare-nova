@@ -166,7 +166,10 @@ interface Pending {
 	readonly property: string;
 	readonly indices: readonly string[];
 }
-const pending = new WeakMap<DraftForm, Pending[]>();
+const pending = new WeakMap<
+	DraftForm,
+	{ rows: Pending[]; fields: Set<DraftField> }
+>();
 const currentStages = new WeakMap<DraftForm, string>();
 export function holdsEarlierDefault(
 	ctx: ReadContext,
@@ -210,16 +213,18 @@ export function holdsAsOpeningAssignment(
 }
 
 export function recordLateAssignment(form: DraftForm, row: Pending): void {
-	const rows = pending.get(form);
-	if (rows) rows.push(row);
-	else pending.set(form, [row]);
+	const held = pending.get(form);
+	if (held) {
+		held.rows.push(row);
+		held.fields.add(row.field);
+	} else pending.set(form, { rows: [row], fields: new Set([row.field]) });
 }
 
 export function hasPendingOpeningAssignment(
 	form: DraftForm,
 	field: DraftField,
 ): boolean {
-	return pending.get(form)?.some((entry) => entry.field === field) ?? false;
+	return pending.get(form)?.fields.has(field) ?? false;
 }
 
 export function settleOpeningAssignments(
@@ -227,7 +232,7 @@ export function settleOpeningAssignments(
 	form: DraftForm,
 ): void {
 	const doc = ctx.doc;
-	const proposed = pending.get(form);
+	const proposed = pending.get(form)?.rows;
 	if (!doc || !proposed?.length) return;
 	const choices = formCaseSelections(doc, form.uuid);
 	const index = ownFormSelectionIndex(doc, form.uuid);

@@ -636,6 +636,7 @@ function term(input: Term, ctx: Context): WireExpr {
 				input.role === undefined &&
 				!input.rootWildcard &&
 				input.spelling !== "relative" &&
+				!(input.spelling === "current" && ctx.types.savedCaseWrite) &&
 				input.filters === undefined
 					? bindings.formFields?.get(input.uuid)
 					: undefined;

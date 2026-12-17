@@ -37,10 +37,11 @@
  *   the reading does not hold.
  * - `claims`: the reading's claim log in full.
  *
- * A first read may request `emitApplication` for a native witness. This returns the production
- * update JSON under the adopted HQ identities, and bulk ZIPs for files that need a new
- * wire path on that target.
- * Optional mutations pass through the same admission and commit gate as the builder.
+ * `emitApplication` returns the production update JSON under the adopted HQ identities
+ * and bulk ZIPs for files that need a new wire path on that target. A native witness
+ * can keep the published document and identities with `keepDocument`. A clean read
+ * back may then edit that stored document through the same commit gate as a first
+ * publish. The draft just read from HQ only verifies the baseline.
  *
  * Each difference carries the value `expected` holds at its path and the
  * value the reading gave there (`expected`, `found`, `null` for none), which
@@ -56,6 +57,7 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { expandDoc } from "@/lib/commcare/expander";
 import { parseHqAppSource } from "@/lib/commcare/hq/appSource";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
@@ -119,12 +121,14 @@ interface Request {
 	/** A stored document (`document.json`'s `doc`). */
 	readonly expected?: unknown;
 	readonly canon?: boolean;
-	/** Review the changed reading over the previously adopted, unchanged app supplied as expected. */
-	readonly reviewChanges?: boolean;
+	/** Review edits over the adopted app supplied as expected. "commit"
+	 * publishes the document the builder's commit gate actually admitted. */
+	readonly reviewChanges?: boolean | "commit";
 	readonly emitApplication?: {
 		readonly appId: string;
 		readonly domain: string;
 		readonly mutations?: unknown;
+		readonly keepDocument?: boolean;
 	};
 	readonly holds?: readonly Hold[];
 }
@@ -139,6 +143,10 @@ interface Answer {
 	readonly offered?: readonly LaneDeclaration[];
 	readonly review?: ReturnType<typeof reviewChanges>;
 	readonly application?: ReturnType<typeof expandDoc>;
+	readonly document?: {
+		readonly doc: ReturnType<typeof toPersistableDoc>;
+		readonly identity: Extract<LaneReading, { kind: "read" }>["identity"];
+	};
 	readonly mediaUploadZips?: readonly string[];
 	/** Where the owner-rule answers a first reading states are not one for each question it asks:
 	 *  those answers, and the level of each question. */
@@ -294,11 +302,23 @@ function heldOf(
 	});
 }
 
+function lookupContextFor(reading: Extract<LaneReading, { kind: "read" }>) {
+	return reading.lookup
+		? {
+				kind: "available" as const,
+				projectId: reading.lookup.projectId,
+				projectRevision: reading.lookup.projectRevision,
+				definitions: reading.lookup.definitions,
+			}
+		: LOOKUP_CONTEXT_UNAVAILABLE;
+}
+
 /** Apply the production HQ change planner to an adoption with no unpublished edits, then emit
  * the resulting app under its adopted IDs so HQ can read back the actual wire. */
 function reviewChanges(
 	previous: BlueprintDoc | undefined,
 	reading: Extract<LaneReading, { kind: "read" }>,
+	commit: boolean,
 ) {
 	if (previous === undefined)
 		throw new Error("A change review needs the previous adopted document.");
@@ -310,10 +330,18 @@ function reviewChanges(
 		renamesSince: [],
 	});
 	if (plan.kind !== "changes") return plan;
+	const verdict = commit
+		? mutationCommitVerdict(previous, plan.batch, lookupContextFor(reading))
+		: undefined;
+	if (verdict?.ok === false)
+		throw new Error(
+			`The reviewed changes failed admission: ${JSON.stringify(verdict.findings)}`,
+		);
+	const target = verdict?.nextDoc ?? plan.target;
 	return {
 		kind: plan.kind,
-		target: toPersistableDoc(plan.target),
-		application: expandDoc(plan.target, {
+		target: toPersistableDoc(target),
+		application: expandDoc(target, {
 			identity: targetWireIdentity(reading.identity),
 			lookupNaming:
 				reading.lookup && lookupWireNaming(reading.lookup.definitions),
@@ -321,8 +349,9 @@ function reviewChanges(
 	};
 }
 
-async function firstPublishApplication(
+async function publishApplication(
 	reading: Extract<LaneReading, { kind: "read" }>,
+	editBase: BlueprintDoc,
 	input: LaneReadInput,
 	target: NonNullable<Request["emitApplication"]>,
 ) {
@@ -368,28 +397,24 @@ async function firstPublishApplication(
 			];
 		}),
 	);
-	const lookupContext = reading.lookup
-		? {
-				kind: "available" as const,
-				projectId: reading.lookup.projectId,
-				projectRevision: reading.lookup.projectRevision,
-				definitions: reading.lookup.definitions,
-			}
-		: LOOKUP_CONTEXT_UNAVAILABLE;
 	const edited =
 		target.mutations === undefined
 			? undefined
-			: mutationCommitVerdict(reading.doc, target.mutations, lookupContext);
+			: mutationCommitVerdict(
+					editBase,
+					target.mutations,
+					lookupContextFor(reading),
+				);
 	if (edited?.ok === false)
 		throw new Error(
 			`The proof's builder edit was refused: ${JSON.stringify(edited.findings)}`,
 		);
-	const doc = edited?.nextDoc ?? reading.doc;
+	const doc = edited?.nextDoc ?? editBase;
 	const raw = JSON.parse(input.source.body ?? "null");
 	const parsed = parseHqAppSource(raw, { admit: "any" });
 	if (parsed.kind !== "source")
 		throw new Error(
-			"A first publish needs the source of the HQ application it updates.",
+			"A publish needs the source of the HQ application it updates.",
 		);
 	const publishTarget = { ...LANE_TARGET, domain: target.domain };
 	const application = hqImportApplication({
@@ -432,6 +457,9 @@ async function firstPublishApplication(
 	}
 	return {
 		application,
+		...(target.keepDocument && {
+			document: { doc: toPersistableDoc(doc), identity: reading.identity },
+		}),
 		...(mediaUploadZips.length > 0 && { mediaUploadZips }),
 	};
 }
@@ -508,20 +536,46 @@ async function answer(request: Request): Promise<Answer> {
 					}),
 					request.mode === "read-back" ? reading.offered : null,
 				);
+	let editBase = reading.doc;
+	if (
+		request.mode === "read-back" &&
+		(request.emitApplication || request.reviewChanges === "commit")
+	) {
+		if (
+			expectedDoc === undefined ||
+			expectedDoc.appId !== input.appId ||
+			!isDeepStrictEqual(request.expected, valueAt(input.document, ["doc"])) ||
+			!isDeepStrictEqual(
+				reading.identity,
+				valueAt(input.document, ["identity"]),
+			)
+		)
+			throw new Error(
+				"A later edit needs the adopted document and its original menu and form identities.",
+			);
+		editBase = expectedDoc;
+	}
 	return {
 		...base,
 		...(differences !== undefined && { differences }),
-		...(request.mode === "first-read" &&
+		...((request.mode === "first-read" || differences?.length === 0) &&
 			request.emitApplication && {
-				...(await firstPublishApplication(
+				...(await publishApplication(
 					reading,
+					editBase,
 					input,
 					request.emitApplication,
 				)),
-				firstPublishPlaces: reading.firstPublishPlaces,
+				...(request.mode === "first-read" && {
+					firstPublishPlaces: reading.firstPublishPlaces,
+				}),
 			}),
 		...(request.reviewChanges && {
-			review: reviewChanges(expectedDoc, reading),
+			review: reviewChanges(
+				expectedDoc,
+				reading,
+				request.reviewChanges === "commit",
+			),
 		}),
 		...(request.mode === "first-read" && {
 			declaration: reading.declaration,

@@ -24,6 +24,7 @@ import type { FieldKind, Uuid } from "@/lib/domain";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import {
+	evaluateInDeviceZone,
 	javaOffsetMsOnDay,
 	javaZoneNameInstant,
 } from "@/lib/preview/xpath/coreDays";
@@ -292,7 +293,7 @@ function castsToGeopoint(text: string): boolean {
  * spaces (`SelectMultiData`). Text, single choices and untyped nodes never
  * refuse.
  *
- * `zone` is this realm's zone, the one `XPathDate` reads calendars in.
+ * `zone` is the worker's zone, which can differ from the server's.
  */
 export function castAnswerText(
 	type: CoreAnswerType,
@@ -353,12 +354,16 @@ export function castAnswerText(
 				? REFUSED
 				: { ok: true, text: wallTimeText(parsed) };
 		}
-		case "datetime": {
-			const parsed = XPathDate.parse(text);
-			return parsed === null
-				? REFUSED
-				: { ok: true, text: instantDatetimeValue(parsed.instant(), zone) };
-		}
+		case "datetime":
+			// Core keeps the supplied date and moves only the clock. Parsing
+			// in the server's zone and then printing in the worker's can move
+			// the date too. Resolve even a date-only answer's midnight here.
+			return evaluateInDeviceZone(zone, (): AnswerCast => {
+				const parsed = XPathDate.parse(text);
+				return parsed === null
+					? REFUSED
+					: { ok: true, text: instantDatetimeValue(parsed.instant(), zone) };
+			});
 	}
 }
 

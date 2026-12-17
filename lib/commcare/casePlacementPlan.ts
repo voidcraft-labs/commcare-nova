@@ -494,16 +494,18 @@ function buildPlan(
 		// question itself. An app brought in from CommCare HQ whose action
 		// names the question itself names the sibling from its first publish,
 		// which the first-publish register declares (`case-names-checked`).
-		if (isCaseScalarTextProperty(property) && guarded.has(source.field))
-			return trimmedValuePath(nodes, source.field, path).toXPath();
-		// A date and time's moment is read from its sibling; a date-and-time
-		// question saved to a day is read as it is (`writesMoment`).
-		const field = doc.fields[source.field];
 		const views = writeViews.get(source.field) ?? [];
 		const view =
 			at === undefined
 				? undefined
 				: views.find((one) => isViewAt(one, at, property));
+		// Another action can still need a trimmed copy of the same answer.
+		if (view?.basicScalar === "direct") return path.toXPath();
+		if (isCaseScalarTextProperty(property) && guarded.has(source.field))
+			return trimmedValuePath(nodes, source.field, path).toXPath();
+		// A date and time's moment is read from its sibling; a date-and-time
+		// question saved to a day is read as it is (`writesMoment`).
+		const field = doc.fields[source.field];
 		if (
 			field !== undefined &&
 			(view === undefined

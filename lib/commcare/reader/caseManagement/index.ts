@@ -21,7 +21,8 @@ import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
 import { caseScalarTextGuardIsChecked } from "@/lib/domain/caseScalarTextGuard";
 import {
 	applyCaseWriteMarkFlips,
-	caseWriteMarkFlips,
+	type CaseWriteMarkFlip,
+	caseWriteMarkPlan,
 } from "@/lib/domain/caseWriteMark";
 import { and } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
@@ -67,7 +68,7 @@ import {
 	validateCaseOperations,
 } from "../../validator/rules/caseOperations";
 import { multiSelectFormSemantics } from "../../validator/rules/multiSelect";
-import { rethrowWorkStop } from "../../workMeter";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import {
 	type GeneratedNodePurpose,
 	planGeneratedNodes,
@@ -88,6 +89,7 @@ import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { sameXPathText } from "../syntaxCompare";
 import type { DraftField, ReadXForm } from "../xform";
+import { clockBindingTrial } from "../xform/afterBinding";
 import { absolutePath } from "../xform/generated";
 import {
 	advancedCaseNameReads,
@@ -107,19 +109,18 @@ import {
 import {
 	basicCaseReading,
 	ownerQuestionPath,
+	projectLoadedClockDays,
 	readBasicActions,
 	settleDatetimeJoins,
 	settleStraightDays,
 	writeBasicOperations,
 } from "./basicActions";
 import {
-	carryRetypedProperties,
 	everyWriterGivesADay,
 	readCaseCatalog,
-	reconcileKnownWriterTypes,
 	settleLinkOwners,
+	settleWriterDeclarations,
 	settleWriterTypes,
-	takeBackWriterTypedDateTimes,
 } from "./catalog";
 import {
 	conditionFinding,
@@ -127,7 +128,10 @@ import {
 	readActionCondition,
 	statedBack,
 } from "./conditions";
-import { retainOpeningDestinations } from "./openingAssignments";
+import {
+	hasPendingOpeningAssignment,
+	retainOpeningDestinations,
+} from "./openingAssignments";
 import {
 	afterSyncUnwalked,
 	inWireScopeOrder,
@@ -167,6 +171,9 @@ export function readCaseManagement(ctx: ReadContext, app: DraftApp): void {
 			if (form.docType === "Form") {
 				readBasicActions(ctx, module, form);
 				readPreloads(ctx, module, form);
+				projectLoadedClockDays(form, (field) =>
+					hasPendingOpeningAssignment(form, field),
+				);
 			} else readAdvancedActions(ctx, module, form);
 			readSaveToCaseBlocks(ctx, module, form);
 		}
@@ -1026,7 +1033,7 @@ function walkedBesideAdvancedWorkerLoad(
 
 /**
  * `doc` with the reading's mark (`CaseOperationWrite.reservedName`) on each
- * write of `formUuid` exactly where it needs one
+ * write exactly where it needs one
  * (`domain/caseWriteMark.ts::caseWriteMarkFlips`, the rule the reducer
  * settles every batch by): the block reads every write of the recorded
  * opening day marked (`saveToCase.ts::operationOf`), so its value is read as
@@ -1039,18 +1046,36 @@ function walkedBesideAdvancedWorkerLoad(
 function settleHeldOpeningDays(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
-	formUuid: Uuid,
 ): BlueprintDoc {
-	const flips = caseWriteMarkFlips(
+	let proposal: BlueprintDoc | undefined;
+	const propose = (
+		changes: ReadonlyMap<Uuid, readonly CaseWriteMarkFlip[]>,
+	) => {
+		proposal = withCandidate(doc, (draft) => {
+			for (const [uuid, flips] of changes)
+				applyCaseWriteMarkFlips(draft.forms[uuid].caseOperations, flips);
+		});
+		return proposal;
+	};
+	const changes = caseWriteMarkPlan(
 		doc,
-		formUuid,
+		Object.values(doc.forms).map((form) => form.uuid),
 		(operation) => operation.placement?.kind === "save-to-case",
-		lookupTypes({ lookup: ctx.input.lookup.definitions }),
+		{
+			tables: lookupTypes({ lookup: ctx.input.lookup.definitions }),
+			visit: () => chargeWork("visit", 1),
+			propose,
+		},
 	);
-	if (flips.length === 0) return doc;
-	return withCandidate(doc, (draft) => {
-		applyCaseWriteMarkFlips(draft.forms[formUuid]?.caseOperations, flips);
-	});
+	if (!changes) {
+		ctx.accounting.defect(
+			appPlace(),
+			"schema:Form.actions",
+			readerDefect.unsettledCaseWriters(appPlace()),
+		);
+		return doc;
+	}
+	return proposal ?? (changes.size ? propose(changes) : doc);
 }
 
 function settleCaseChanges(
@@ -1082,11 +1107,6 @@ function settleCaseChanges(
 					["mug:SaveToCase"],
 				);
 		}
-	}
-	const marked = settleHeldOpeningDays(ctx, doc, form.uuid);
-	if (marked !== doc) {
-		doc = marked;
-		ctx.doc = doc;
 	}
 	const moduleUuid = moduleUuidOfForm(doc, form.uuid);
 	if (moduleUuid === undefined) return;
@@ -1425,15 +1445,18 @@ function* settleCaseManagementForms(
 				everyWriterGivesADay(ctx, caseType, property),
 			);
 		}
-	if (ctx.doc !== undefined)
-		ctx.doc = effectiveBooleanConditions(
-			carryRetypedProperties(
-				reconcileKnownWriterTypes(
-					ctx,
-					takeBackWriterTypedDateTimes(ctx, ctx.doc),
-				),
-			),
+	if (ctx.doc !== undefined) {
+		const withClocks = clockBindingTrial(ctx, ctx.doc);
+		const settled = settleWriterDeclarations(ctx, ctx.doc, withClocks);
+		// Choose the binding against the settled properties before comparing
+		// the action's question path or the block's calculation with the source.
+		// A provisional mark could print a formatted instant as a bare
+		// answer in the block we compare with the source.
+		ctx.doc = settleHeldOpeningDays(
+			ctx,
+			withClocks(effectiveBooleanConditions(settled)),
 		);
+	}
 	yield;
 	const doc = ctx.doc;
 	if (doc === undefined) {
@@ -1480,8 +1503,7 @@ function* settleCaseManagementForms(
 	settleWriterTypes(ctx, app, ctx.doc ?? doc);
 	// The writers' types settle the catalog a value's type reads, so each
 	// opening day is judged again on the settled document.
-	for (const formUuid of Object.keys((ctx.doc ?? doc).forms) as Uuid[])
-		ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc, formUuid);
+	ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc);
 	claimParentIndicesAgainstSelections(ctx, ctx.doc ?? doc);
 	claimUnlikeDeclarations(ctx, app, ctx.doc ?? doc);
 	for (const module of app.modules)

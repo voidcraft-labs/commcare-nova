@@ -21,14 +21,11 @@
  * as text where text holds every one of them (`ruleSets.ts::joinsAsText`).
  * A starting answer still casts the particular value the case supplies.
  *
- * App-scoped because the multi-writer disagreement check is by
- * definition cross-form: a `text` field and an `int` field that both
- * target `(patient, age)` are individually structurally valid but
- * collectively inconsistent. The runner aggregates writers across
- * every form in the app, partitions them by their `(case_type,
- * property_name)` tuple, and emits one error per writer so each
- * authoring surface highlights the specific field it owns rather
- * than emitting a single composite error against an arbitrary writer.
+ * The runner checks every form and shared entry together. A text question
+ * and a whole number can share an undeclared property as text. A property
+ * declared as a whole number still requires a compatible writer on each
+ * entry. A disagreement names each writer so the author can find the
+ * questions that participate in it.
  *
  * The kind→data_type mapping itself lives at
  * `lib/domain/caseTypes.ts::caseDataTypeForFieldKind`, the single
@@ -50,7 +47,7 @@
  * the write the reading marked (`CaseOperationWrite.reservedName`, set where
  * the write would be refused unmarked, `domain/caseWriteMark.ts::
  * openingDayWriteNeedsMark`) as written, as the write's own slot does
- * (`expression/context.ts::slotContext`, `savedScalar`). The mark is the
+ * (`expression/context.ts::slotContext`, `savedMetadata`). The mark is the
  * document's own fact, never where a publish recorded the change is kept,
  * so the same edit gets the same verdict before and after a publish. CommCare HQ's
  * server parses the value as an ISO 8601 date and refuses the submission
@@ -65,23 +62,28 @@ import {
 	CASE_OPENED_DAY_PROPERTY,
 	type CasePropertyDataType,
 	caseDataTypeForFieldKind,
-	caseWriteKeyOf,
 	entryCaseWriteViews,
 	type FieldKind,
 	isWritableStandardCaseProperty,
-	sameCaseWriteKey,
 	type Uuid,
 } from "@/lib/domain";
-import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
 import {
+	entryOperationCaseType,
+	usesBasicOwnSlot,
+} from "@/lib/domain/advancedEntryDatums";
+import {
+	declaredTypeHolds,
+	NUMERIC_DATA_TYPES,
+} from "@/lib/domain/casePropertyTypes";
+import {
+	declaredTextBesideNumber,
 	severalTypesOfBlockWrites,
-	textHeldBesideNumber,
-	textHoldDeclaration,
 } from "@/lib/domain/caseTypeFormula";
+import { casePropertyIn } from "@/lib/domain/caseTypes";
+import { caseOperationIn } from "@/lib/domain/expression/context";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { agreedStorageType } from "@/lib/domain/expression/ruleSets";
 import { formOfField } from "@/lib/domain/fieldForm";
-import { operationCaseType } from "@/lib/domain/forms";
 import { valueKindPhrase } from "@/lib/domain/valueKindPhrases";
 import { type ValidationError, validationError } from "../errors";
 
@@ -120,10 +122,8 @@ export function fieldKindMatchesPropertyType(
 ): ValidationError[] {
 	const errors: ValidationError[] = [];
 
-	// Read every form's case-write views, collecting writers per `(case_type,
-	// property_name)` tuple. The fully-qualified key (`caseType::id`)
-	// disambiguates a property name shared between two case types —
-	// `(patient, name)` and `(visit, name)` are independent tuples.
+	// A property of a patient and one of a visit can share a name.
+	// Collect each pair of case type and property independently.
 	const writersByTuple = new Map<string, Writer[]>();
 
 	for (const moduleUuid of doc.moduleOrder) {
@@ -136,31 +136,22 @@ export function fieldKindMatchesPropertyType(
 				if (field === undefined) continue;
 				for (const view of views) {
 					if (view.slot === "owner" || view.fromLinkedRecord) continue;
-					const operation = form.caseOperations?.find(
-						(one) => one.uuid === view.operationUuid,
-					);
-					// A `date_opened` leaf the reading of a Save to Case block marked
-					// is held as the block saves it, whatever the question's kind.
-					if (
-						view.slot === "write" &&
-						view.property === CASE_OPENED_DAY_PROPERTY &&
-						operation?.writes?.some(
-							(write) =>
-								write.reservedName === true &&
-								sameCaseWriteKey(caseWriteKeyOf(write), {
-									property: view.property,
-									...(view.via !== undefined && { via: view.via }),
-								}),
-						)
-					)
-						continue;
+					// No agreement with a separate metadata value is required
+					// of a marked leaf, including the recorded opening day.
+					if (view.savedMetadata) continue;
 					const key = encodeTupleKey(view.caseType, view.property);
 					const bucket = writersByTuple.get(key) ?? [];
+					// A shared entry supplies the starting case. The parent
+					// still owns the operation, including any choice of type.
+					const operation = caseOperationIn(
+						doc.forms[view.formUuid],
+						view.operationUuid,
+					);
 					const severalTypes =
 						view.slot === "write" && view.via === undefined && operation
 							? severalTypesOfBlockWrites(
 									operation,
-									operationCaseType(doc, formUuid, operation),
+									entryOperationCaseType(doc, formUuid, operation),
 								)
 							: undefined;
 					bucket.push({
@@ -173,11 +164,16 @@ export function fieldKindMatchesPropertyType(
 						kind: field.kind,
 						...(view.calendarDay && { calendarDay: true }),
 						...(severalTypes !== undefined && { severalTypes }),
-						dataType: view.calendarDay
-							? isWritableStandardCaseProperty(view.property)
+						dataType:
+							view.basicScalar !== undefined &&
+							(operation?.placement !== undefined ||
+								usesBasicOwnSlot(doc, view.formUuid))
 								? "text"
-								: "date"
-							: expectedDataType(field.kind),
+								: view.calendarDay
+									? isWritableStandardCaseProperty(view.property)
+										? "text"
+										: "date"
+									: expectedDataType(field.kind),
 					});
 					writersByTuple.set(key, bucket);
 				}
@@ -191,8 +187,7 @@ export function fieldKindMatchesPropertyType(
 	// targets the tuple.
 	for (const [tupleKey, writers] of writersByTuple) {
 		const [caseType, propertyName] = decodeTupleKey(tupleKey);
-		const ct = doc.caseTypes?.find((c) => c.name === caseType);
-		const property = ct?.properties.find((p) => p.name === propertyName);
+		const property = casePropertyIn(doc.caseTypes, caseType, propertyName);
 		// The two writable standard scalars are always text-shaped even when
 		// the catalog omits their implicit entries, and a case change saves the
 		// recorded opening day as a day, as the write's own slot types it
@@ -206,6 +201,7 @@ export function fieldKindMatchesPropertyType(
 					? "date"
 					: property?.data_type;
 
+		const expectedTypes = new Set<CasePropertyDataType>();
 		for (const writer of writers) {
 			const expected = writer.dataType;
 			if (expected === undefined) continue; // skipped kind — see expectedDataType
@@ -215,23 +211,22 @@ export function fieldKindMatchesPropertyType(
 			// chosen type, may leave its case under this type or one that holds the property as text keeps
 			// its text on each (`caseTypeFormula.ts::textHeldBesideNumber`).
 			if (
+				expected === "text" &&
 				declaredType !== undefined &&
-				!declaredTypeHolds(expected, declaredType) &&
-				!(writer.calendarDay && declaredType === "text") &&
-				!(
-					expected === "text" &&
-					writer.severalTypes !== undefined &&
-					textHeldBesideNumber(
-						[...writer.severalTypes].map((type) =>
-							textHoldDeclaration(
-								doc.caseTypes
-									?.find(({ name }) => name === type)
-									?.properties.find(({ name }) => name === propertyName),
-							),
-						),
-					)
+				NUMERIC_DATA_TYPES.has(declaredType) &&
+				declaredTextBesideNumber(
+					doc.caseTypes,
+					writer.severalTypes,
+					propertyName,
 				)
-			) {
+			)
+				continue;
+			const fits =
+				declaredType !== undefined &&
+				(declaredTypeHolds(expected, declaredType) ||
+					(writer.calendarDay && declaredType === "text"));
+			expectedTypes.add(fits ? declaredType : expected);
+			if (declaredType !== undefined && !fits) {
 				errors.push(
 					validationError(
 						"FIELD_KIND_PROPERTY_TYPE_MISMATCH",
@@ -262,11 +257,6 @@ export function fieldKindMatchesPropertyType(
 		// data types holds every other (`agreedStorageType`); the rule
 		// reports each writer so authors can see every site that
 		// participates in the conflict.
-		const expectedTypes = new Set<CasePropertyDataType>();
-		for (const writer of writers) {
-			const expected = writer.dataType;
-			if (expected !== undefined) expectedTypes.add(expected);
-		}
 		const agreement = inferExpressionTypes(doc)
 			.propertyTypes.get(caseType)
 			?.get(propertyName);

@@ -23,6 +23,7 @@
 import { readFileSync } from "node:fs";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	placementFixture,
@@ -50,7 +51,8 @@ import type {
 } from "@/lib/domain";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-import { dateCoerce, formField, term } from "@/lib/domain/expression";
+import { dateCoerce, formField, literal, term } from "@/lib/domain/expression";
+import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { proseText } from "@/lib/domain/prose";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -145,7 +147,13 @@ async function read(body: Record<string, unknown>) {
 	return readHqApp(await inputFor(body));
 }
 
-function hiddenClockBody(calculation: string, question = false) {
+function hiddenClockBody(
+	calculation: string,
+	question = false,
+	companion?: "child" | "day",
+	blankSource: boolean | "relevant" | "conditional" | "name" = false,
+) {
+	const namesVisit = blankSource === "name";
 	const doc = buildDoc({
 		...(question && {
 			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
@@ -154,6 +162,15 @@ function hiddenClockBody(calculation: string, question = false) {
 			{
 				name: "patient",
 				properties: [
+					...(blankSource
+						? [
+								{
+									name: "empty_day",
+									label: proseText("Empty day"),
+									data_type: "date" as const,
+								},
+							]
+						: []),
 					{
 						name: "seen_on",
 						label: proseText("Visit day"),
@@ -161,6 +178,9 @@ function hiddenClockBody(calculation: string, question = false) {
 					},
 				],
 			},
+			...(companion === "child" || namesVisit
+				? [{ name: "visit", properties: [] }]
+				: []),
 		],
 		modules: [
 			{
@@ -171,6 +191,33 @@ function hiddenClockBody(calculation: string, question = false) {
 						name: "Visit",
 						type: "followup",
 						fields: [
+							...(blankSource
+								? [
+										f({
+											kind: "hidden",
+											id: "empty",
+											answerType: "datetime",
+											...(blankSource === "relevant"
+												? {
+														calculate: "concat('', '')",
+														relevant: "#form/note != ''",
+													}
+												: {
+														calculate: namesVisit
+															? "if(1 = 1, now(), #form/note)"
+															: blankSource === "conditional"
+																? "if(#form/note = 'use', now(), '')"
+																: term(literal("")),
+													}),
+											...(!namesVisit && {
+												caseWrite: {
+													caseType: "patient",
+													property: "empty_day",
+												},
+											}),
+										}),
+									]
+								: []),
 							f({
 								kind: "hidden",
 								id: "seen",
@@ -184,11 +231,63 @@ function hiddenClockBody(calculation: string, question = false) {
 								: []),
 						],
 					},
+					...(companion === "day"
+						? [
+								{
+									name: "Set visit day",
+									type: "followup" as const,
+									fields: [
+										f({
+											kind: "datetime",
+											id: "observed",
+											caseWrite: { caseType: "patient", property: "seen_on" },
+										}),
+									],
+								},
+							]
+						: []),
 				],
 			},
+			...(companion === "child"
+				? [
+						{
+							name: "Visits",
+							caseType: "visit",
+							forms: [
+								{
+									name: "Review the visit",
+									type: "followup" as const,
+									fields: [f({ kind: "text", id: "comment" })],
+								},
+							],
+						},
+					]
+				: []),
 		],
 	});
-	return exportedBody(doc, {
+	const withName = namesVisit
+		? produce(doc, (draft) => {
+				const helper = Object.values(draft.fields).find(
+					({ id }) => id === "empty",
+				);
+				const form = draft.forms[draft.formOrder[draft.moduleOrder[0]][0]];
+				if (!helper || !form.caseOperations)
+					throw new Error("Missing visit calculation.");
+				form.caseOperations.push({
+					uuid: testUuid("clock-named-visit"),
+					id: "new_visit",
+					action: "create",
+					target: { kind: "new" },
+					caseType: "visit",
+					name: term(formField(helper.uuid)),
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "new_visit"],
+					},
+				});
+			})
+		: doc;
+	return exportedBody(withName, {
 		xml: (xml) =>
 			xml.replace(
 				'calculate="now()"',
@@ -236,6 +335,220 @@ it.each([
 		const again = exportedBody(result.draft.doc);
 		expect(update(again.modules).seen_on?.question_path).toBe("/data/seen");
 		expect(source(again)).not.toContain("nova_datetime_seen");
+	},
+);
+
+it.each([
+	"coalesce(now(), /data/note)",
+	"coalesce(if(false(), /data/note, now()), /data/note)",
+	"coalesce(cond(/data/note = 'now', now(), today()), /data/note)",
+	"coalesce('', today(), /data/note)",
+	"if(false(), /data/note, now())",
+	"if(1 = 1, now(), /data/note)",
+	"if('yes' = 'yes', now(), concat('unused', date('soon')))",
+	"if('yes' != 'yes', /data/note, now())",
+	"if(/data/note = 'clock', now(), date('soon'))",
+	"coalesce(/data/empty, now())",
+	"cond(0, /data/note, not(false()), now(), /data/note)",
+])(
+	"keeps %s intact when only a day reaches the shared case property",
+	async (calculation) => {
+		const blankSource = calculation.includes("/data/empty");
+		let body = hiddenClockBody(calculation, false, "day", blankSource);
+		if (blankSource) {
+			expect(Object.keys(update(body.modules))[0]).toBe("empty_day");
+			expect(update(body.modules).empty_day?.question_path).toBe("/data/empty");
+		}
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const clock = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (clock?.kind !== "hidden") throw new Error("Missing hidden clock.");
+			expect(clock.answerType).toBe("datetime");
+			const facts = inferExpressionTypes(doc);
+			expect(facts.hiddenHeld.get(clock.uuid)).toBe("date");
+			expect(facts.hiddenTypes.get(clock.uuid)).toBe("datetime");
+			expect(facts.propertyTypes.get("patient")?.get("seen_on")?.type).toBe(
+				"date",
+			);
+			body = exportedBody(doc);
+			expect(source(body).replaceAll("&apos;", "'")).toContain(
+				`calculate="${calculation}"`,
+			);
+			expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
+			expect(update(body.modules, 1).seen_on?.question_path).toBe(
+				"/data/observed",
+			);
+		}
+	},
+);
+
+it.each([true, "conditional", "name"] as const)(
+	"keeps the clock of an intermediate calculation with no case property write (%s)",
+	async (helper) => {
+		const calculation = "coalesce(/data/empty, today())";
+		let body = hiddenClockBody(calculation, false, "day", helper);
+		delete update(body.modules).empty_day;
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const empty = Object.values(doc.fields).find(({ id }) => id === "empty");
+			const seen = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (empty?.kind !== "hidden" || seen?.kind !== "hidden")
+				throw new Error("Both calculated clocks must survive the reading.");
+			expect(empty.answerType).toBe("datetime");
+			if (helper === "name") {
+				const operations = Object.values(doc.forms).flatMap(
+					(form) => form.caseOperations ?? [],
+				);
+				expect(
+					operations.find(({ action }) => action === "create"),
+				).toMatchObject({
+					name: term(formField(empty.uuid)),
+					placement: { kind: "save-to-case" },
+				});
+			}
+			const facts = inferExpressionTypes(doc);
+			expect(facts.hiddenTypes.get(seen.uuid)).toBe("datetime");
+			expect(facts.hiddenHeld.get(seen.uuid)).toBe("date");
+			expect(facts.propertyTypes.get("patient")?.get("seen_on")?.type).toBe(
+				"date",
+			);
+			body = exportedBody(doc);
+			const xml = source(body).replaceAll("&apos;", "'");
+			expect(xml).toContain(`calculate="${calculation}"`);
+			expect(xml).toContain(
+				helper === "name"
+					? `calculate="if(1 = 1, now(), /data/note)"`
+					: helper === "conditional"
+						? `calculate="if(/data/note = 'use', now(), '')"`
+						: `calculate="''"`,
+			);
+			expect(update(body.modules)).not.toHaveProperty("empty_day");
+			expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
+			expect(update(body.modules, 1).seen_on?.question_path).toBe(
+				"/data/observed",
+			);
+		}
+	},
+);
+
+it.each(["relevant", "default", "preload"])(
+	"keeps a day read from a blank calculation with %s",
+	async (start) => {
+		const calculation = "coalesce(/data/empty, now())";
+		let body = hiddenClockBody(
+			calculation,
+			false,
+			"day",
+			start === "relevant" ? "relevant" : true,
+		);
+		const first = (body.modules as Modules)[0].forms[0];
+		if (start === "preload")
+			first.actions.case_preload.preload["/data/empty"] = "prior_moment";
+		if (start === "default")
+			(body._attachments as Record<string, string>)[`${first.unique_id}.xml`] =
+				source(body).replace(
+					"</model>",
+					'<setvalue event="xforms-ready" ref="/data/empty" value="now()"/></model>',
+				);
+		expect(Object.keys(update(body.modules))[0]).toBe("empty_day");
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const empty = Object.values(doc.fields).find(({ id }) => id === "empty");
+			const seen = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (empty?.kind !== "hidden" || seen?.kind !== "hidden")
+				throw new Error("Both calculated clocks must survive the reading.");
+			const facts = inferExpressionTypes(doc);
+			if (start === "relevant") expect(empty.relevant).toBeDefined();
+			else {
+				expect(facts.hiddenHeld.get(empty.uuid)).toBe("date");
+				if (start === "default")
+					expect(empty.default_value).toMatchObject({ kind: "now" });
+				else
+					expect(
+						doc.forms[doc.formOrder[doc.moduleOrder[0]][0]].openingAssignments,
+					).toMatchObject([{ field: empty.uuid, property: "prior_moment" }]);
+			}
+			expect(facts.hiddenHeld.get(seen.uuid)).toBe("date");
+			expect(facts.hiddenTypes.get(seen.uuid)).toBe("datetime");
+			expect(facts.propertyTypes.get("patient")?.get("seen_on")?.type).toBe(
+				"date",
+			);
+			body = exportedBody(doc);
+			const xml = source(body).replaceAll("&apos;", "'");
+			expect(xml).toContain(
+				start === "relevant" ? `calculate="concat('', '')"` : `calculate="''"`,
+			);
+			expect(xml).toContain(`calculate="${calculation}"`);
+			expect(update(body.modules)).toMatchObject({
+				empty_day: { question_path: "/data/empty" },
+				seen_on: { question_path: "/data/seen" },
+			});
+			expect(update(body.modules, 1).seen_on?.question_path).toBe(
+				"/data/observed",
+			);
+		}
+	},
+);
+
+it.each([
+	["if(1 + 1 = 2, now(), concat('unused', date('soon')))", undefined],
+	["if(1 + 1 = 2, now(), concat('unused', date('soon')))", "day"],
+	["cond(/data/note = 'skip', concat('unused', date('soon')), now())", "day"],
+	[
+		"if(/data/note = 'skip' or string(date('soon')) = 'never', now(), /data/note)",
+		"day",
+	],
+	[
+		"cond(/data/note = 'skip' and string(date('soon')) = 'never', /data/note, now())",
+		"day",
+	],
+] as const)(
+	"keeps the untyped leaf for unresolved clock and text branches in %s with companion %s",
+	async (calculation, companion) => {
+		let body = hiddenClockBody(calculation, false, companion);
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const clock = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (clock?.kind !== "hidden") throw new Error("Missing hidden clock.");
+			expect(clock.answerType).toBe("datetime");
+			const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+			expect(form.caseOperations?.[0].writes).toEqual([
+				{
+					property: "seen_on",
+					value: term(formField(clock.uuid)),
+					untypedAnswer: true,
+				},
+			]);
+			expect(effectiveCaseTypes(doc)[0]?.properties).toContainEqual(
+				expect.objectContaining({ name: "seen_on", data_type: "text" }),
+			);
+			body = exportedBody(doc);
+			expect(source(body).replaceAll("&apos;", "'")).toContain(
+				`calculate="${calculation}"`,
+			);
+			expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
+			if (companion)
+				expect(update(body.modules, 1).seen_on?.question_path).toBe(
+					"/data/observed",
+				);
+			expect(source(body)).not.toContain("nova_datetime_seen");
+		}
 	},
 );
 
@@ -295,6 +608,111 @@ it.each([
 		expect(source(exportedAgain).replaceAll("&apos;", "'")).toContain(
 			`value="${savedExpression}"`,
 		);
+	},
+);
+
+it.each(["close", "child"] as const)(
+	"keeps the day of a Hidden Value in a Basic %s action",
+	async (target) => {
+		let body = hiddenClockBody(
+			"now()",
+			false,
+			target === "child" ? "child" : undefined,
+		);
+		const actions = (body.modules as Modules)[0].forms[0].actions;
+		if (target === "close")
+			Object.assign(actions, {
+				close_case: { doc_type: "FormAction", condition: { type: "always" } },
+			});
+		else {
+			const { seen_on } = actions.update_case.update;
+			delete actions.update_case.update.seen_on;
+			Object.assign(actions, {
+				subcases: [
+					{
+						doc_type: "OpenSubCaseAction",
+						case_type: "visit",
+						name_update: { question_path: "/data/note" },
+						case_properties: { seen_on },
+						condition: { type: "always" },
+						close_condition: { type: "never" },
+						relationship: "child",
+					},
+				],
+			});
+		}
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const clock = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (clock?.kind !== "hidden") throw new Error("Missing hidden clock.");
+			expect(clock.answerType).toBe("datetime");
+			const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+			expect(form.type).toBe(target === "close" ? "close" : "followup");
+			const operation = form.caseOperations?.find(
+				(one) => one.action === (target === "child" ? "create" : "own"),
+			);
+			expect(operation?.writes).toEqual([
+				{ property: "seen_on", value: dateCoerce(term(formField(clock.uuid))) },
+			]);
+			const type = target === "child" ? "visit" : "patient";
+			expect(
+				effectiveCaseTypes(doc)
+					.find(({ name }) => name === type)
+					?.properties.find(({ name }) => name === "seen_on")?.data_type,
+			).toBe("date");
+			body = exportedBody(doc);
+			expect(source(body)).not.toContain("nova_datetime_seen");
+		}
+	},
+);
+
+it.each(["preload", "default"])(
+	"keeps a hidden clock with a %s beside a Date and Time question saving the same day",
+	async (start) => {
+		let body = hiddenClockBody("now()", false, "day");
+		const first = (body.modules as Modules)[0].forms[0];
+		if (start === "preload") {
+			first.actions.case_preload.preload["/data/seen"] = "prior_moment";
+		} else {
+			(body._attachments as Record<string, string>)[`${first.unique_id}.xml`] =
+				source(body).replace(
+					"</model>",
+					'<setvalue event="xforms-ready" ref="/data/seen" value="now()"/></model>',
+				);
+		}
+		for (let pass = 0; pass < 2; pass++) {
+			const result = await read(body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const doc = result.draft.doc;
+			const clock = Object.values(doc.fields).find(({ id }) => id === "seen");
+			if (clock?.kind !== "hidden") throw new Error("Missing hidden clock.");
+			expect(clock.answerType).toBe("datetime");
+			const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+			expect(clock.calculate).toMatchObject({ kind: "now" });
+			if (start === "preload")
+				expect(form.openingAssignments).toMatchObject([
+					{ field: clock.uuid, property: "prior_moment" },
+				]);
+			else expect(clock.default_value).toMatchObject({ kind: "now" });
+			expect(form.caseOperations?.[0].writes).toEqual([
+				{ property: "seen_on", value: dateCoerce(term(formField(clock.uuid))) },
+			]);
+			expect(
+				effectiveCaseTypes(doc)[0].properties.find(
+					({ name }) => name === "seen_on",
+				)?.data_type,
+			).toBe("date");
+			body = exportedBody(doc);
+			expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
+			expect(update(body.modules, 1).seen_on?.question_path).toBe(
+				"/data/observed",
+			);
+		}
 	},
 );
 
@@ -443,6 +861,38 @@ it.each([
 );
 
 it.each([
+	"if((/data/note = 'clock' and false()) or string(date('soon')) = 'never', now(), today())",
+	"if((/data/note = 'clock' or true()) and string(date('soon')) = 'never', now(), today())",
+])(
+	"refuses the mandatory invalid conversion in a chained test %s",
+	async (expression) => {
+		const result = await read(hiddenClockBody(expression, false, "day"));
+		expect(result).toMatchObject({
+			kind: "account",
+			findings: expect.arrayContaining([
+				expect.objectContaining({
+					code: "forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare",
+				}),
+			]),
+		});
+	},
+);
+
+it.each([
+	"/data/note = 'clock' and false() and string(date('soon')) = 'never'",
+	"/data/note = 'clock' or true() or string(date('soon')) = 'never'",
+])("keeps a conversion skipped by the chained test %s", async (test) => {
+	const calculation = `if(${test}, now(), today())`;
+	const result = await read(hiddenClockBody(calculation, false, "day"));
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const exported = exportedBody(result.draft.doc);
+	expect(source(exported).replaceAll("&apos;", "'")).toContain(
+		`calculate="${calculation}"`,
+	);
+	expect(update(exported.modules).seen_on?.question_path).toBe("/data/seen");
+});
+
+it.each([
 	"string(date('soon'))",
 	"concat('clock: ', date('soon'))",
 	"string(date(true()))",
@@ -450,6 +900,13 @@ it.each([
 	"coalesce('pending', date('soon'))",
 	"coalesce(false(), date('soon'))",
 	"coalesce('', now(), date('soon'))",
+	"if('yes' != 'yes', now(), concat('used', date('soon')))",
+	"if(/data/note = 'clock', date('soon'), concat('used', date('soon')))",
+	"cond(/data/note = 'clock', concat('used', date('soon')), date('soon'))",
+	"coalesce(now(), concat('used', date('soon')))",
+	"if(true() and string(date('soon')) = 'never', now(), /data/note)",
+	"if(/data/note = 'skip' or string(date('soon')) = 'never', date('soon'), now())",
+	"cond(/data/note = 'skip' and string(date('soon')) = 'never', now(), date('soon'))",
 ])(
 	"keeps the native invalid-date finding when %s evaluates that argument",
 	async (expression) => {
@@ -642,6 +1099,71 @@ describe("a date-and-time question saved straight to a case", () => {
 		const again = exportedBody(doc);
 		expect(update(again.modules).seen_on?.question_path).toBe("/data/seen");
 	});
+
+	it.each([0, 1])(
+		"keeps an ordinary text answer beside a calendar day when form %i supplies the text",
+		async (textForm) => {
+			let body = exportedBody(visits("date", 2));
+			const key = (body.modules as Modules)[0].forms[textForm].unique_id;
+			const xml = source(body, textForm);
+			expect(xml).toContain('type="xsd:dateTime"');
+			(body._attachments as Record<string, string>)[`${key}.xml`] = xml.replace(
+				'type="xsd:dateTime"',
+				'type="xsd:string"',
+			);
+			for (let pass = 0; pass < 2; pass++) {
+				const result = await read(body);
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				const doc = result.draft.doc;
+				expect(
+					effectiveCaseTypes(doc)[0].properties.find(
+						({ name }) => name === "seen_on",
+					)?.data_type,
+				).toBe("text");
+				const forms = doc.formOrder[doc.moduleOrder[0]];
+				for (const [index, uuid] of forms.entries()) {
+					const [field] = doc.fieldOrder[uuid];
+					const text = index === textForm;
+					expect(doc.fields[field].kind).toBe(text ? "text" : "datetime");
+					const answer = term(formField(field));
+					expect(doc.forms[uuid].caseOperations?.[0].writes).toEqual([
+						{ property: "seen_on", value: text ? answer : dateCoerce(answer) },
+					]);
+				}
+				const { declaration } = result.draft;
+				const android =
+					declaration.kind === "choices" &&
+					declaration.choices.find(
+						(choice) => choice.runsOnlyOn === "android" && !choice.split,
+					);
+				if (!android)
+					throw new Error("Expected the original Android question.");
+				const declared = mutationCommitVerdict(
+					doc,
+					[
+						...android.mutations,
+						{
+							kind: "setCaseProperty",
+							caseType: "patient",
+							property: {
+								name: "seen_on",
+								label: proseText("Seen on"),
+								data_type: "text",
+							},
+						},
+					],
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+				if (!declared.ok) throw new Error(JSON.stringify(declared.findings));
+				body = exportedBody(declared.nextDoc);
+				for (const index of [0, 1])
+					expect(update(body.modules, index).seen_on?.question_path).toBe(
+						"/data/seen",
+					);
+			}
+		},
+	);
 
 	it("keeps a day and a moment as different writes to the same case property", async () => {
 		const body = exportedBody(visits("datetime", 2));

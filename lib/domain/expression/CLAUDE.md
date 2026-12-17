@@ -131,7 +131,8 @@ Missing owners, member UUIDs, or configuration do. The optional `FormStructure`
 is the authoring preparation's complete structural view, not a fake document.
 Lookup types are a Project definition snapshot containing no row data.
 For a saved slot and an index made by `lookupTypeSnapshot`, the table keeps
-the context by document, index and `expressionSlotKey`. An omitted index
+the context by document, index, `expressionSlotKey` and the shared entry
+UUID when that entry supplies a replacement case. An omitted index
 means the shared empty snapshot. Both levels of a snapshot refuse writes,
 and a kept context owns its copy of the address. A caller's own map,
 a mutable parser view and provisional inference each get fresh contexts.
@@ -194,6 +195,127 @@ where its type does not give it (`formFieldHeld`): inference hands an
 operation's write the settled `hiddenHeld` and settles the types again under
 it until it stands, so a writer opinion reads a Hidden Value as the gate does
 (a yes or no Hidden Value stands as an `if`'s condition there too).
+Writes in the same pass share one catalog with standard properties. An
+open catalog lasts only through the enclosing derivation. Each slot reads
+its operation from the form's ordered index and its write by property and
+link path. All slots at the same point in the create order share the set
+of earlier created cases. A target sees none of those cases.
+
+For a case update, infer storage from every result a conditional can
+return. An integer and a fraction need decimal storage in either order.
+A choice and free text need text even if another form saves several
+choices. Check each result against every destination. Two results that
+fit the same storage need no comparison with each other. Keep comparison
+errors in conditions and operands, and keep device clock-loss findings.
+
+A Basic update to the form's own selected case can take its name or
+owner directly from a question. `basicAnswer` on the assignment
+permits the bare answer kinds in `basicScalarAnswer`. Calculations,
+target IDs and link IDs keep their identifier checks. The field rule
+uses the same answer's text projection for the name, external ID and
+location ID. Read the original numeric question for the comparison,
+even when the untyped case bind rounds the submitted value.
+
+The writer set excludes a marked `date_opened`, `last_modified`, `case_id`
+or `status` leaf. Its assignment checks every returned branch of `if`,
+`cond`, `coalesce` and `switch` for a portable scalar and allows different
+branches to supply their own text. A multi-select fed
+through a text operator still fails. An unmarked `date_opened` assignment
+accepts a date or its ISO day text. Both contribute a day to writer
+agreement while the case's read type remains datetime.
+For a block that may leave a property as text or as a declared number,
+the held text contributes the numeric declaration to writer agreement on
+that type alone. A Hidden Value carries the same rule on its first destination,
+in either order of the case types. A separate change that saves the same
+answer to a number must fit that destination independently. For a shared
+entry, `slotContext` keeps the parent's expression and questions and uses
+`sharedEntryUuid` to resolve the record the entry selects before any type
+change or linked write. A mixed Hidden Value can have no single inferred
+type. Each property that casts a saved answer or holds several choices
+checks the individual results in `ExpressionFacts.submittedOutputs`, including
+the ISO day format and blanks. A calculated yes or no still acts as a
+condition in the form. Core submits its value as `1` or `0`, which a
+number or text can hold. Those digits alone leave an undeclared property
+untyped, including when a copy or operation saves them. Even a calculated
+copy with an integer bind preserves the Boolean or its starting answer's
+text digit in Core. A choice bind can cast the text to a choice. A separate
+writer or declaration can supply a numeric type.
+Direct copies carry the results of calculations and starting answers
+through the receiving answer's cast, including an automatic date and
+time bind. A later starting answer can capture an earlier field's
+starting answer before the calculation settles. The assignment immediately
+triggers dependent calculations. A later starting answer can see their
+values too. A field's own default can replace a triggered calculation
+and a later assignment upstream can trigger a fresh calculation. A
+default can capture a value only between its assignment and replacement.
+When it does, it keeps the result for its own case write, and later
+defaults can read it in turn. Compare assignment order within a form
+opening or within one row insertion. A row the worker adds sees the
+settled answers of the enclosing form or row, even if its repeat comes
+first on the form.
+
+Index calculation triggers separately from possible results. Their order
+and dependencies come from the form slice, so editing another form keeps
+that index. A question's
+starting answer can trigger every calculation that reads it, even inside
+a condition and even when the answer is blank. Form opening ends with a
+full calculation pass. A default reading a calculation before its first
+trigger sees a blank unless the field already has a starting answer.
+An explicit answer type casts only a nonblank result. A generated
+repeat count has its own calculation beside the repeat. Its inputs
+trigger the count and in turn any calculation reading it. Keep possible
+results for generated inputs whose assignment timing is unknown.
+The final pass and later worker edits cannot rerun that default. Find
+the first and last triggers in shared walks. Only a calculation triggered
+on both sides of its own default needs its next trigger resolved between
+them. Work in assignment order. Retain the nearest trigger for each
+explored branch until that trigger has passed. Row insertion
+skips the calculations directly
+triggered by its assignments in the last pass. A later assignment or
+another calculation that runs again can still trigger them. Otherwise
+the last default on such a field can be saved, alongside results a later
+worker edit could trigger. Keep temporary results separate from those
+that can reach a case write. Trace default reads back through calculations
+in the same event. Find the next reachable default after the assignment
+and skip a temporary result if it expires before that read. Index direct
+read times and retain both ends of the interval between reads. Calculations
+can be visited in a different order from the form's questions. Expiries
+that exclude the same next reachable read are equivalent. A default
+that reads an unrelated answer cannot distinguish them. For the same
+result and expiry, only an earlier assignment can reach additional
+defaults. Repeated references and cycles cannot make an assignment
+precede itself. A field with no
+source stays blank. A nonblank result of unknown type cannot certify
+text as an ISO day.
+
+Resolve direct copies together when a fixed source reads neither another
+Hidden Value nor the case catalog. Follow automatic, untyped, text and date-and-time
+calculation binds that preserve the source type during typing and the
+source class during held-class inference. A writer, conversion or cycle
+still goes through the ordinary agreement passes.
+
+For list storage, a calculation that gets its choice type from a choice
+answer can return another Hidden Value with no single read type. The
+calculation supplies one choice answer, including through direct copies.
+A type borrowed from the first property the answer writes gives no such
+evidence. Keep the original alternatives and held classes for other casts
+and for `selected()`, which checks its own operand. A real text writer
+can still require text storage. Text inferred before the choice branch
+settles cannot decide the final type on its own.
+Writer agreement uses the same storage results wherever a case write
+returns the answer, including a branch of `if`, `cond`, `coalesce` or `switch`.
+The tests that choose a branch supply no stored values. If one branch
+returns a Hidden Value that can give a number or text, a numeric fallback
+alone cannot make the property a number. A date question and a yes or
+no answer also share a text property where its declaration leaves the
+type open. A declared date still requires a day.
+Text and a single choice check the whole answer. A later whole number
+assignment can accept integers even when the first destination stores
+decimals. A Basic follow-up can save the day of one typed clock to
+several day properties. A Hidden Value writing the opening day has to
+provide a day or ISO day text, including when the catalog holds only a
+label for `date_opened`. The opening instant remains a datetime on reads.
+The same branch check decides whether a write from HQ needs its mark.
 
 Form positions keep Core's coercions. An equality prints as the bare
 operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
@@ -539,6 +661,22 @@ Preview, expression editing and publishing. Nova displays it as
 with the same argument. The presentation spelling is only a form-authoring
 function. An explicit date-and-time bind preserves a calculated clock, and a
 direct Basic calendar-day case write keeps the day in its separate case leaf.
+Inference follows the results an explicitly typed clock calculation can
+return. A fixed `if` or `cond` test excludes unselected branches. A reference
+to another calculated clock that always gives blank stays blank even when
+that field has a display condition. Propagate blanks from proven results
+to their readers once every possible result is blank. A cycle cannot
+prove itself blank. A clock and a day fallback such as
+`today()` agree on the clock bind even before held classes settle. An opening
+assignment can still supply a clock through the field's date-and-time cast. A present
+value such as `now()` or `today()` ends the possible results of `coalesce`,
+including when every reachable result of a conditional is present.
+Core evaluates all its arguments first, so a conversion that always fails
+still stops the reading. A failure behind a short-circuited `and` or `or`
+only stops an evaluation that reached it. When a condition is unresolved,
+an invalid conversion in a text result beside a clock keeps the direct
+update's untyped case leaf.
+The calculation keeps all its arguments on export.
 `device-datetime-default(...)` preserves the native cast of an opening
 assignment. It supplies the whole Date and time starting value. The emitter
 prints the argument itself, which the device assigns to the typed answer.

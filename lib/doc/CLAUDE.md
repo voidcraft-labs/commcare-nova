@@ -242,7 +242,11 @@ What else a batch asks of the whole app, and from which state:
 - The closing prune reads the end's translation units where the end holds a
   translation entry; the mark drop reads the end where a form that held a
   mark before the batch, or that the batch adds or whose case changes it
-  edits, holds a marked write at its end.
+  edits, holds a marked write at its end. A Hidden Value's first destination
+  can change how it types another property. Judge dependent removals
+  together on a settled proposal before dropping any mark. Only marks
+  present at the batch's end are eligible. A trial cannot authorize a new
+  mark or remove one the resulting document still needs.
 
 `__tests__/wholeAppDerivationCost.test.ts` holds these counts flat at two app
 sizes and two batch lengths, and holds one builder edit of a translated app to

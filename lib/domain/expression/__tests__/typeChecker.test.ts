@@ -94,6 +94,7 @@ import {
 import { recordQueryContext, slotContext } from "../context";
 import {
 	type CheckOutcome,
+	caseAssignmentErrors,
 	caseListSearchTextOffered,
 	caseListSearchTextReachable,
 	checkExpression,
@@ -2784,6 +2785,50 @@ describe("valueVerdict — top-level entry", () => {
 });
 
 describe("assignmentVerdict — directional storage compatibility", () => {
+	it.each([8, 64])(
+		"checks the result paths of %i numeric fallbacks in linear work",
+		(count) => {
+			const note = testUuid("assignment-note");
+			const context = recordQueryContext({
+				caseTypes: [],
+				formFieldTypes: new Map([[note, "text"]]),
+			});
+			const value = coalesce(
+				term(formField(note)),
+				...Array.from({ length: count }, (_, i) => term(literal(i))),
+			);
+			const { errors } = inferRecordQuery(value, context);
+			expect(errors).toHaveLength(count);
+			// Each disagreement is at ["values", index]. Counting reads of
+			// that index catches a fresh scan of all earlier results per error.
+			let reads = 0;
+			const measured = errors.map((error) => {
+				const path = [...error.path];
+				Object.defineProperty(path, 1, {
+					get() {
+						reads++;
+						return error.path[1];
+					},
+				});
+				return { ...error, path };
+			});
+			expect(caseAssignmentErrors(value, measured)).toEqual([]);
+			expect(reads).toBeLessThanOrEqual(2 * count);
+		},
+	);
+
+	it("keeps disagreements inside the test and inside a returned operand", () => {
+		const mixed = coalesce(term(literal("saved")), term(literal(1)));
+		const value = ifExpr(isBlank(mixed), term(literal(2)), concat(mixed));
+		const { errors } = inferRecordQuery(value, recordQueryContext(ctx));
+		expect(errors.map(({ path }) => path)).toEqual([
+			["if", "cond", "left", "values", 1],
+			["if", "else", "parts", 0, "values", 1],
+			["if"],
+		]);
+		expect(caseAssignmentErrors(value, errors)).toEqual(errors.slice(0, 2));
+	});
+
 	it("distinguishes storage assignment from symmetric comparison compatibility", () => {
 		expect(
 			assignmentVerdict(term(literal("vip")), ctx, ["multi_select"]).ok,

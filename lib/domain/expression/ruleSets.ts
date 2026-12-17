@@ -3,8 +3,9 @@ import {
 	casePropertyDataTypes,
 	TEXT_JOINED_DATA_TYPES,
 } from "../casePropertyTypes";
+import type { HiddenField } from "../fields";
 import { unhandledKindMessage } from "./errors";
-import type { CheckError, ScalarType } from "./typeChecker";
+import type { CheckError, ScalarHeld, ScalarType } from "./typeChecker";
 import {
 	type CheckPath,
 	type ComparisonKind,
@@ -196,6 +197,33 @@ export function isAnswerWriteAssignable(
 	);
 }
 
+/** Recalculate.wrapData applies these conversions to each calculated
+ * result, including a result copied from another Hidden Value. */
+export function calculatedAssignmentType(
+	bind: HiddenField["answerType"],
+	value: CasePropertyDataType | undefined,
+	held: ScalarHeld | undefined,
+	forStorage: boolean,
+): CasePropertyDataType | undefined {
+	if (bind === undefined) return value;
+	if (held === "number" && bind === "int") return "int";
+	// A property’s whole number fits int4. A 64-bit answer is a number
+	// in expressions, and its submitted digits fit a text property.
+	if (held === "number" && bind === "long")
+		return forStorage ? "text" : "decimal";
+	if (held === "date") {
+		if (bind === "time" || bind === "datetime") return bind;
+		if (bind === "single_select" || bind === "multi_select") return bind;
+		return "date";
+	}
+	if (
+		held === "string" &&
+		(bind === "single_select" || bind === "multi_select")
+	)
+		return bind;
+	return value;
+}
+
 export function isNumeric(t: ResolvedType): boolean {
 	return t === "int" || t === "decimal";
 }
@@ -221,6 +249,7 @@ export function accumulateBranchType(
 	errors.push({
 		path: errorPath,
 		code: "branch-values",
+		reason: "branch-comparison",
 		message: `${errorPrefix}; '${describe(candidate)}' is not comparable with the established '${describe(agreed)}'.`,
 	});
 	return agreed;

@@ -12,18 +12,55 @@
  * the checker's slot context is asked over for the opening day's write.
  */
 import { afterEach, expect, it, vi } from "vitest";
-import { editDoc } from "@/lib/__tests__/docHelpers";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	FORM,
 	HELD,
 	heldClosed,
 } from "@/lib/doc/__tests__/heldReservedNameFixture";
 import { appliedBatch } from "@/lib/doc/mutations";
-import { literal, term } from "@/lib/domain/expression/builders";
+import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import { caseWriteMarkFlips } from "@/lib/domain/caseWriteMark";
+import {
+	coalesce,
+	eq,
+	formField,
+	literal,
+	now,
+	term,
+	today,
+} from "@/lib/domain/expression/builders";
+import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { isDeeplySettled } from "@/lib/domain/settled";
 import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 
-const judged = vi.hoisted(() => ({ settled: [] as boolean[] }));
+const judged = vi.hoisted(
+	(): { checked: BlueprintDoc[]; inferred: BlueprintDoc[] } => ({
+		checked: [],
+		inferred: [],
+	}),
+);
+
+vi.mock("@/lib/domain/answers", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/lib/domain/answers")>();
+	return {
+		...actual,
+		documentAnswer: (
+			name: string,
+			derive: (doc: BlueprintDoc) => unknown,
+			options?: Parameters<typeof actual.documentAnswer>[2],
+		) =>
+			actual.documentAnswer(
+				name,
+				(doc) => {
+					if (name === "expression inference") judged.inferred.push(doc);
+					return derive(doc);
+				},
+				options,
+			),
+	};
+});
 
 vi.mock("@/lib/domain/expression/context", async (importOriginal) => {
 	const actual =
@@ -37,15 +74,18 @@ vi.mock("@/lib/domain/expression/context", async (importOriginal) => {
 				slot.slot === "case_operation_write_value" &&
 				slot.member.property === CASE_OPENED_DAY_PROPERTY
 			)
-				judged.settled.push(isDeeplySettled(doc));
+				judged.checked.push(doc);
 			return actual.slotContext(...args);
 		},
 	};
 });
 
-afterEach(() => {
-	judged.settled = [];
-});
+function resetCounts() {
+	judged.checked = [];
+	judged.inferred = [];
+}
+
+afterEach(resetCounts);
 
 /** The fixture with its held write saving a literal day to the recorded
  *  opening day, under the reading's mark: no question types the write, so
@@ -73,5 +113,201 @@ it("judges a marked opening-day write over settled documents inside a commit", (
 	]).doc;
 	expect(next.forms[FORM]?.name).toBe("Renamed review");
 	// Judged once with the mark and once without.
-	expect(judged.settled).toEqual([true, true]);
+	expect(judged.checked.map(isDeeplySettled)).toEqual([true, true]);
+});
+
+function formsSavingOpeningDays(
+	count: number,
+	source: "day" | "text" | "reused" | "multiple" | "expression",
+) {
+	const forms = Array.from({ length: count }, (_, i) => {
+		const answer = testUuid(`opening-answer-${i}`);
+		const other = testUuid(`other-answer-${i}`);
+		return {
+			uuid: testUuid(`visit-${i}`),
+			name: `Visit ${i}`,
+			type: "followup" as const,
+			fields: [
+				f({
+					kind: "hidden",
+					id: "answer",
+					uuid: answer,
+					calculate: source === "day" ? today() : term(literal("blue")),
+				}),
+				...(source === "reused" || source === "multiple"
+					? [
+							f({
+								kind: "hidden",
+								id: "other",
+								uuid: other,
+								relevant: eq(formField(answer), literal("blue")),
+								calculate: term(literal("green")),
+							}),
+						]
+					: []),
+				...(source === "reused"
+					? ["first", "second"].map((id) =>
+							f({ kind: "hidden", id, calculate: term(formField(answer)) }),
+						)
+					: []),
+			],
+			answer,
+			other,
+		};
+	});
+	const base = buildDoc({
+		caseTypes: [{ name: "patient", properties: [] }],
+		modules: [{ name: "Patients", caseType: "patient", forms }],
+	});
+	const doc = editDoc(base, (draft) => {
+		for (const { uuid, answer, other } of forms) {
+			const own = draft.forms[uuid].caseOperations?.[0];
+			if (!own) throw new Error("Missing the selected case.");
+			own.writes = [
+				{
+					property: CASE_OPENED_DAY_PROPERTY,
+					value:
+						source === "expression"
+							? term(literal("blue"))
+							: term(formField(answer)),
+					...(source !== "day" && { reservedName: true as const }),
+				},
+			];
+			// Passive calculations and a display condition read the opening
+			// answer. Neither supplies the other values saved by this form.
+			if (source === "reused" || source === "multiple")
+				own.writes.push({ property: "note", value: term(literal("ok")) });
+			if (source === "reused")
+				own.writes.push({ property: "color", value: term(formField(other)) });
+			if (source === "multiple")
+				draft.forms[uuid].caseOperations?.push({
+					action: "create",
+					uuid: testUuid(`create-${uuid}`),
+					id: "other_patient",
+					caseType: "patient",
+					name: term(literal("Other patient")),
+					target: { kind: "new" },
+					writes: [
+						{
+							property: CASE_OPENED_DAY_PROPERTY,
+							value: term(formField(other)),
+							reservedName: true,
+						},
+					],
+				});
+		}
+	});
+	resetCounts();
+	return { doc, forms };
+}
+
+// Count the actual derivations, including a Hidden Value's assignment
+// verdict before the slot checker runs. Count checker subjects too: even a
+// slot that reuses old facts can still copy every form for every write.
+for (const count of [4, 24]) {
+	it(`checks valid days in ${count} forms without trying to mark them`, () => {
+		const { doc, forms } = formsSavingOpeningDays(count, "day");
+		for (const { uuid } of forms)
+			expect(caseWriteMarkFlips(doc, uuid, () => true)).toEqual([]);
+		expect(judged.inferred).toHaveLength(1);
+		expect(judged.inferred[0]).toBe(doc);
+		expect(judged.checked).toHaveLength(count);
+		expect(judged.checked.every((one) => one === doc)).toBe(true);
+	});
+
+	it.each(["text", "reused", "multiple", "expression"] as const)(
+		`checks ${count} marked %s writes on a rename with at most two inferences`,
+		(source) => {
+			const { doc, forms } = formsSavingOpeningDays(count, source);
+			const next = appliedBatch(doc, [
+				{ kind: "renameForm", uuid: forms[0].uuid, newId: "Review" },
+			]).doc;
+			const expected = source === "multiple" ? 2 * count : count;
+			const marked = forms.flatMap(({ uuid }) =>
+				(next.forms[uuid].caseOperations ?? []).flatMap((op) =>
+					(op.writes ?? []).filter((write) => write.reservedName),
+				),
+			);
+			expect(marked).toHaveLength(expected);
+			expect(judged.checked.length).toBeGreaterThanOrEqual(expected);
+			expect(judged.inferred.length).toBeGreaterThan(0);
+			expect(judged.inferred.length).toBeLessThanOrEqual(2);
+			expect(new Set([...judged.inferred, ...judged.checked]).size).toBe(2);
+		},
+	);
+
+	it(`finds the marks needed by ${count} imported Hidden Values together`, () => {
+		const { doc, forms } = formsSavingOpeningDays(count, "text");
+		const imported = editDoc(doc, (draft) => {
+			for (const { uuid } of forms) {
+				const write = draft.forms[uuid].caseOperations?.[0].writes?.[0];
+				if (write) delete write.reservedName;
+			}
+		});
+		for (const { uuid } of forms)
+			expect(caseWriteMarkFlips(imported, uuid, () => true)).toEqual([
+				expect.objectContaining({ held: true }),
+			]);
+		expect(judged.inferred).toHaveLength(2);
+		expect(new Set(judged.checked).size).toBe(1);
+	});
+}
+
+it("keeps the first destination of a writer intact while another form reads its property", () => {
+	const { doc, forms } = formsSavingOpeningDays(2, "text");
+	const [writer, reader] = forms;
+	const linked = editDoc(doc, (draft) => {
+		const first = draft.fields[writer.answer];
+		const second = draft.fields[reader.answer];
+		if (first.kind !== "hidden" || second.kind !== "hidden")
+			throw new Error("Expected two Hidden Values.");
+		first.calculate = now();
+		second.calculate = coalesce(
+			term({ kind: "form-case", caseType: "patient", property: "stamp" }),
+			now(),
+		);
+		draft.forms[writer.uuid].caseOperations?.[0].writes?.push({
+			property: "stamp",
+			value: term(formField(writer.answer)),
+		});
+	});
+	for (const { uuid } of forms)
+		expect(caseWriteMarkFlips(linked, uuid, () => true)).toEqual([]);
+	const destinations = judged.inferred.map((candidate) => {
+		const writers = inferExpressionTypes(candidate).hiddenOpinions;
+		return forms.map(({ answer }) => writers.get(answer)?.property);
+	});
+	expect(destinations).toContainEqual([CASE_OPENED_DAY_PROPERTY, undefined]);
+	expect(destinations).toContainEqual(["stamp", CASE_OPENED_DAY_PROPERTY]);
+	expect(destinations).not.toContainEqual([
+		CASE_OPENED_DAY_PROPERTY,
+		CASE_OPENED_DAY_PROPERTY,
+	]);
+});
+
+it("isolates a writer that reaches a property through a calculation and a default", () => {
+	const { doc, forms } = formsSavingOpeningDays(2, "reused");
+	const [writer] = forms;
+	const linked = editDoc(doc, (draft) => {
+		const other = draft.fields[writer.other];
+		const relay = draft.fieldOrder[writer.uuid].find(
+			(uuid) => draft.fields[uuid].id === "first",
+		);
+		if (other.kind !== "hidden" || !relay)
+			throw new Error("Missing the Hidden Value chain.");
+		// The opening answer now reaches color via first and other.
+		delete other.calculate;
+		other.default_value = term(formField(relay));
+	});
+	for (const { uuid } of forms)
+		expect(caseWriteMarkFlips(linked, uuid, () => true)).toEqual([]);
+	const marks = judged.inferred.map((candidate) =>
+		forms.map(({ uuid }) => {
+			const write = candidate.forms[uuid].caseOperations?.[0].writes?.[0];
+			return write?.reservedName === true;
+		}),
+	);
+	expect(marks).toContainEqual([true, false]);
+	expect(marks).toContainEqual([false, true]);
+	expect(marks).not.toContainEqual([false, false]);
 });

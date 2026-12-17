@@ -107,7 +107,7 @@ import {
 	formCaseSelections,
 	menuEmittedAdvanced,
 } from "@/lib/domain/advancedEntryDatums";
-import { documentAnswerBy } from "@/lib/domain/answers";
+import { documentAnswerBy, partAnswer } from "@/lib/domain/answers";
 import {
 	basicOwnExternalIdDayValue,
 	caseSlotFacts,
@@ -132,7 +132,15 @@ import {
 	textHeldBesideNumber,
 	textHoldDeclaration,
 } from "@/lib/domain/caseTypeFormula";
-import { slotTypeErrors } from "@/lib/domain/caseWriteMark";
+import {
+	casePropertyIn,
+	casePropertyOf,
+	caseTypeIn,
+} from "@/lib/domain/caseTypes";
+import {
+	openingDayNeedsSlotCheck,
+	slotTypeErrors,
+} from "@/lib/domain/caseWriteMark";
 import {
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
@@ -146,6 +154,11 @@ import {
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { formNodeGraph } from "@/lib/domain/expression/formNodes";
+import {
+	dayProperties,
+	directHiddenDayWriter,
+	inferExpressionTypes,
+} from "@/lib/domain/expression/inference";
 import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { textWritesHeldBesideNumber } from "@/lib/domain/expression/textHeldBesideNumber";
@@ -270,6 +283,23 @@ export type LinkInvalidReason =
  *  a link's target is, or an expression of the operation reads that case. */
 export type SessionUnavailableReason = "target" | "link-target" | "case-read";
 
+// Every form sees the same effective catalog. Preserve the operation rule's
+// last declaration on a repeated type name while checking a candidate.
+const operationCaseTypes = partAnswer(
+	"operation case types by name",
+	(caseTypes: ReturnType<typeof effectiveCaseTypes>) =>
+		new Map(caseTypes.map((caseType) => [caseType.name, caseType])),
+);
+
+function operationProperty(
+	ctx: OperationRuleContext,
+	caseType: string,
+	property: string,
+) {
+	const type = ctx.caseTypesByName.get(caseType);
+	return type && casePropertyOf(type, property);
+}
+
 function operationRuleContext(
 	doc: BlueprintDoc,
 	form: Form,
@@ -288,9 +318,7 @@ function operationRuleContext(
 		moduleUuid,
 		fields,
 		caseTypes,
-		caseTypesByName: new Map(
-			caseTypes.map((caseType) => [caseType.name, caseType]),
-		),
+		caseTypesByName: operationCaseTypes(caseTypes),
 		sessionCaseAvailable:
 			module.caseType !== undefined && CASE_LOADING_FORM_TYPES.has(form.type),
 		writerTypes: concreteCasePropertyWriterTypes(doc),
@@ -607,7 +635,12 @@ export function validateCaseOperations(
 		operations,
 		placements,
 	);
-	const writeTargets = savedWriteTargets(ctx, placed, placements, targetOrder);
+	const { targets, comparisons } = savedWriteTargets(
+		ctx,
+		placed,
+		placements,
+		targetOrder,
+	);
 	for (const violation of targetOrder.violations) {
 		const operation = operations.find(
 			(candidate) => candidate.uuid === violation.operationUuid,
@@ -710,14 +743,17 @@ export function validateCaseOperations(
 		}
 		seenIds.add(operation.id);
 		validateOperation(ctx, operation, priorCreates, errors);
-		const writtenTypes = typesWrittenBy(
-			operation,
-			writeTargets.get(operation.uuid),
-		);
+		const writtenTypes = typesWrittenBy(operation, targets.get(operation.uuid));
 		if (
 			writtenTypes !== undefined &&
 			writtenTypes.size > 1 &&
-			!writesFitCaseTypes(ctx, operation, writtenTypes, undefined, true)
+			!writesFitCaseTypes(
+				ctx,
+				comparisons.get(operation.uuid) ?? operation,
+				writtenTypes,
+				undefined,
+				true,
+			)
 		)
 			errors.push(
 				opError(
@@ -1726,7 +1762,7 @@ function validateWrites(
 	workerRecord: boolean,
 	errors: ValidationError[],
 ): void {
-	const seenWrites: CaseOperationWrite[] = [];
+	const writesByProperty = new Map<string, CaseOperationWrite[]>();
 	const computesCaseType =
 		(operation.action === "create" && operation.typeExpression !== undefined) ||
 		operation.retypeExpression !== undefined;
@@ -1782,13 +1818,12 @@ function validateWrites(
 					),
 				);
 		}
+		const prior = writesByProperty.get(write.property);
 		if (
-			seenWrites.some(
+			prior?.some(
 				(seen) =>
-					sameCaseWriteKey(caseWriteKeyOf(seen), caseWriteKeyOf(write)) ||
-					(seen.property === write.property &&
-						isParentUserWritePath(seen.via) &&
-						isParentUserWritePath(write.via)),
+					sameCaseWriteKey(seen, write) ||
+					(isParentUserWritePath(seen.via) && isParentUserWritePath(write.via)),
 			)
 		) {
 			errors.push(
@@ -1804,7 +1839,8 @@ function validateWrites(
 				),
 			);
 		}
-		seenWrites.push(write);
+		if (prior) prior.push(write);
+		else writesByProperty.set(write.property, [write]);
 		if (workerRecord)
 			validateWorkerRecordProperty(ctx, operation, write, errors);
 		else if (reached !== undefined && !isFacetWriteThroughIndex(write))
@@ -1893,15 +1929,15 @@ function validateWrites(
 				),
 			);
 
-		if (
+		const clockTarget =
 			read !== undefined &&
-			keepsHiddenClock(ctx.doc.fields[read.field]) &&
-			ctx.doc.caseTypes
-				?.find(({ name }) => name === reached)
-				?.properties.some(
-					({ name, data_type }) =>
-						name === write.property && data_type === "date",
-				) &&
+			reached !== undefined &&
+			keepsHiddenClock(ctx.doc.fields[read.field])
+				? caseTypeIn(ctx.doc.caseTypes, reached)
+				: undefined;
+		if (
+			clockTarget &&
+			dayProperties(clockTarget).has(write.property) &&
 			planPlacements(ctx.doc, ctx.formUuid).placements.get(operation.uuid)
 				?.placement.kind !== "basic"
 		) {
@@ -1929,7 +1965,14 @@ function validateWrites(
 				),
 			);
 		const fieldOwnsAssignment =
-			!computesCaseType && fieldJudgesItsOwnType(ctx, write.value);
+			!computesCaseType &&
+			fieldJudgesItsOwnType(
+				ctx,
+				write.value,
+				write.property,
+				reached,
+				operation.uuid,
+			);
 		const writerTypes =
 			reached === undefined || fieldOwnsAssignment
 				? undefined
@@ -1989,12 +2032,42 @@ function validateWrites(
 function fieldJudgesItsOwnType(
 	ctx: OperationRuleContext,
 	value: Expression | undefined,
+	property?: string,
+	destination?: string,
+	operationUuid?: Uuid,
 ): boolean {
 	const read = caseWriteValueField(value);
 	if (read === undefined || read.link) return false;
 	const field = ctx.fields.get(read.field);
+	// The field rule judges the first destination alone. A separate typed
+	// assignment must fit its own property, even when the first block can
+	// retain text beside a number. A Basic update that saves a clock's day
+	// still receives that day on every property it updates.
+	if (field?.kind === "hidden" && property && destination) {
+		const type = operationProperty(ctx, destination, property)?.data_type;
+		if (type !== undefined && type !== "text") {
+			const first = inferExpressionTypes(ctx.doc).hiddenOpinions.get(
+				read.field,
+			);
+			if (
+				first?.textBesideNumber ||
+				first?.caseType !== destination ||
+				first?.property !== property
+			)
+				return (
+					type === "date" &&
+					first !== undefined &&
+					directHiddenDayWriter(
+						ctx.doc,
+						{ ...first, caseType: destination, property },
+						operationUuid,
+					)
+				);
+		}
+	}
 	return (
 		field !== undefined &&
+		!openingDayNeedsSlotCheck(ctx.doc, property, read.field) &&
 		(field.kind === "hidden" || field.dataType !== undefined)
 	);
 }
@@ -2013,9 +2086,7 @@ function validateWriteProperty(
 	if (isHeldOnlyCaseWriteName(property) && !heldReservedWrite(write)) return;
 	const declared =
 		writerDeclares ||
-		(ctx.doc.caseTypes ?? [])
-			.find((caseType) => caseType.name === destination)
-			?.properties.some((entry) => entry.name === property);
+		casePropertyIn(ctx.doc.caseTypes, destination, property) !== undefined;
 	const invalidPropertyFormat = !isCaseOperationProperty(property);
 	if (!casePropertyNameFitsHqSubmission(property)) {
 		errors.push(
@@ -2916,17 +2987,22 @@ function savedWriteTargets(
 	operations: readonly CaseOperation[],
 	placements: ReturnType<typeof planPlacements>["placements"],
 	order: ReturnType<typeof analyzeCaseOperationTargetOrder>,
-): ReadonlyMap<Uuid, ReadonlySet<string>> {
+): {
+	targets: ReadonlyMap<Uuid, ReadonlySet<string>>;
+	comparisons: ReadonlyMap<Uuid, CaseOperation>;
+} {
+	const comparisons = new Map<Uuid, CaseOperation>();
 	if (!savedWriteTypesDependOnLayout(ctx.doc, ctx.formUuid, operations))
-		return order.directTargetTypes;
+		return { targets: order.directTargetTypes, comparisons };
 	// A plain answer can use a Case Management load before or after
 	// publish. It writes the same carried ID as a Save to Case block.
 	const saved = operations.filter(
 		(op) => op.writes?.length && placements.has(op.uuid),
 	);
-	if (!saved.length) return order.directTargetTypes;
+	if (!saved.length) return { targets: order.directTargetTypes, comparisons };
 	const targets = new Map<Uuid, ReadonlySet<string>>(order.directTargetTypes);
-	for (const entry of caseLinkEntriesOf(ctx.doc, ctx.formUuid)) {
+	const entries = caseLinkEntriesOf(ctx.doc, ctx.formUuid);
+	for (const entry of entries) {
 		const effects = directLinkEffects(
 			ctx.doc,
 			ctx.formUuid,
@@ -3004,7 +3080,41 @@ function savedWriteTargets(
 			);
 		}
 	}
-	return targets;
+	// Previous can hand back a record from a shared entry. Each entry
+	// already checks the direct answers against its own destination.
+	// Unless a new type can arrive, only the other writes still need
+	// agreement across entries. Keep all targets for the ordering checks.
+	if (entries.length > 1) {
+		for (const operation of saved) {
+			const reached = targets.get(operation.uuid);
+			if (
+				!reached ||
+				reached.size < 2 ||
+				order.directTargetTypes.has(operation.uuid) ||
+				operation.action === "create" ||
+				operation.retype ||
+				operation.retypeExpression ||
+				!operation.writes
+			)
+				continue;
+			// A typed lookup, unlike a direct ID, still names the original type.
+			const destinations = new Set(
+				entries.map((entry) =>
+					entryOperationCaseType(ctx.doc, entry, operation),
+				),
+			);
+			if (![...reached].every((type) => destinations.has(type))) continue;
+			const writes = operation.writes.filter(
+				({ value, via }) =>
+					via ||
+					caseWriteValueField(caseWriteCalendarDayRead(ctx.doc, value) ?? value)
+						?.link !== false,
+			);
+			if (writes.length !== operation.writes.length)
+				comparisons.set(operation.uuid, { ...operation, writes });
+		}
+	}
+	return { targets, comparisons };
 }
 
 /** The types `operation`'s writes may reach, given the types its case may
@@ -3129,7 +3239,12 @@ export function changesHeldAcrossUnlikeDeclarations(
 		operations,
 		placements,
 	);
-	const writeTargets = savedWriteTargets(ctx, placed, placements, order);
+	const { targets, comparisons } = savedWriteTargets(
+		ctx,
+		placed,
+		placements,
+		order,
+	);
 	// Android can pass a case whose type no block in this form names.
 	// If only this write uses the property there, the export gives the
 	// reader no declaration. Consult the previous one only for that type.
@@ -3145,12 +3260,8 @@ export function changesHeldAcrossUnlikeDeclarations(
 		}
 		return carried.has(caseType) ? previous : undefined;
 	};
-	const propertyOf = (caseType: string, property: string) =>
-		ctx.caseTypesByName
-			.get(caseType)
-			?.properties.find(({ name }) => name === property);
 	const declaration = (caseType: string, property: string) => {
-		const declared = propertyOf(caseType, property);
+		const declared = operationProperty(ctx, caseType, property);
 		return declared === undefined
 			? undefined
 			: JSON.stringify([
@@ -3189,14 +3300,16 @@ export function changesHeldAcrossUnlikeDeclarations(
 			if (added && declarations.size > 1) return true;
 			if (!carriedTypes.length) return false;
 			for (const type of types) {
-				const current = textHoldDeclaration(propertyOf(type, write.property));
+				const current = textHoldDeclaration(
+					operationProperty(ctx, type, write.property),
+				);
 				if (current !== undefined) carriedTypes.push(current);
 			}
 			return textHeldBesideNumber(carriedTypes);
 		});
 	for (const operation of operations) {
 		const direct = order.directTargetTypes.get(operation.uuid);
-		const saved = writeTargets.get(operation.uuid);
+		const saved = targets.get(operation.uuid);
 		// A skipped conversion can add a destination. Keep the write's own
 		// declaration where that type has none, and leave incompatible
 		// destinations to the ordinary target-type finding.
@@ -3207,10 +3320,11 @@ export function changesHeldAcrossUnlikeDeclarations(
 				direct ?? new Set(declared ? [declared] : []),
 			);
 			const reached = typesWrittenBy(operation, saved);
+			const compare = comparisons.get(operation.uuid) ?? operation;
 			if (
 				reached &&
-				declaredUnlike(operation.writes, reached, prior) &&
-				writesFitCaseTypes(ctx, operation, reached, undefined, true)
+				declaredUnlike(compare.writes, reached, prior) &&
+				writesFitCaseTypes(ctx, compare, reached, undefined, true)
 			)
 				found.add(operation.uuid);
 		}
@@ -3321,9 +3435,7 @@ function writesFitCaseTypes(
 				return !problems.length && destinations.size === 1;
 			}
 			return [...caseTypes].every((type) => {
-				const property = ctx.caseTypesByName
-					.get(type)
-					?.properties.find((entry) => entry.name === write.property);
+				const property = operationProperty(ctx, type, write.property);
 				return (
 					(property?.data_type ?? "text") === "text" &&
 					!property?.options?.length
@@ -3334,9 +3446,7 @@ function writesFitCaseTypes(
 			return true;
 		const signature = (caseType: string) => {
 			if (caseType === ordinarySystemLabel) return JSON.stringify(["text", []]);
-			const property = ctx.caseTypesByName
-				.get(caseType)
-				?.properties.find((property) => property.name === write.property);
+			const property = operationProperty(ctx, caseType, write.property);
 			return property === undefined
 				? undefined
 				: JSON.stringify([
@@ -3589,7 +3699,14 @@ function validateExpressionSlot(
 	errors: ValidationError[],
 	options: { readonly fieldOwnsAssignment?: boolean } = {},
 ): void {
-	const typeContext = slotContext(ctx.doc, slot, ctx.lookupTables);
+	const typeContext = slotContext(
+		ctx.doc,
+		slot,
+		ctx.lookupTables,
+		slot.slot === "case_operation_write_value" && ctx.form.shadowOf
+			? { sharedEntryUuid: ctx.form.uuid }
+			: undefined,
+	);
 	if (typeContext === undefined) {
 		errors.push(
 			opError(

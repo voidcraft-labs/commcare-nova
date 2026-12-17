@@ -19,8 +19,9 @@ import {
 	type Module,
 	type Uuid,
 } from "@/lib/domain";
+import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
 import { caseChoiceRelations } from "@/lib/domain/appCaseRelations";
-import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
+import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import {
 	caseOperationsWithLinkTypes,
 	linkTypesDependOnLayout,
@@ -39,7 +40,11 @@ import {
 	possibleCaseTypeFormulaOutputs,
 	textHeldBesideNumber,
 } from "@/lib/domain/caseTypeFormula";
-import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
+import { casePropertyIn, caseTypeIn } from "@/lib/domain/caseTypes";
+import {
+	caseWriteCalendarDayRead,
+	caseWriteValueField,
+} from "@/lib/domain/caseWriteViews";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import {
 	effectiveCaseTypes,
@@ -48,11 +53,13 @@ import {
 import { dateCoerce, formField, term } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
 import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
+import { formNodeGraph } from "@/lib/domain/expression/formNodes";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import {
 	hiddenWriterVerdicts,
 	inferExpressionTypes,
 } from "@/lib/domain/expression/inference";
+import { repeatHasAtMostOneRow } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import {
 	agreedStorageType,
@@ -71,6 +78,7 @@ import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignments";
 import {
+	type CaseOperationWrite,
 	guardTypeExpressionOf,
 	operationGuardKinds,
 	savedSkippedGuardType,
@@ -86,16 +94,20 @@ import {
 } from "@/lib/domain/referenceSlots";
 import { settledEditOf } from "@/lib/domain/settled";
 import {
+	CASE_OPENED_DAY_PROPERTY,
 	CASE_SCALAR_PROPERTY_NAMES,
 	isStandardCaseListProperty,
 } from "@/lib/domain/standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
+import type { HqPlace } from "@/lib/publish/hqFindings";
 import { planPlacements } from "../../placement";
 import { chargeWork, rethrowWorkStop } from "../../workMeter";
+import { VELLUM_NS } from "../../xmlNamespaces";
 import { withCandidate } from "../candidate";
 import { additionalListTypesOf } from "../caseList/sourceRecordTypes";
-import { defineClaims, refuse, take } from "../claims";
+import { defineClaims, take } from "../claims";
 import type { DraftApp, DraftForm, ReadContext } from "../context";
+import { readerDefect } from "../defects";
 import {
 	agreedComparedTypes,
 	type ComparedEvidence,
@@ -104,8 +116,10 @@ import {
 } from "../expressions/comparedTypes";
 import type { ScannedReads } from "../expressions/scanReads";
 import { appPlace } from "../place";
+import { provisionalDocument } from "../provisional";
 import type { ReaderKnownCaseTypes } from "../types";
 import type { DraftField } from "../xform";
+import { attributeNameIn } from "../xform/model";
 import { advancedCaseReading } from "./advancedActions";
 import { basicCaseReading, boundDateTime } from "./basicActions";
 import { directTargetTypesOf, knownCaseTypesOf } from "./knownCaseTypes";
@@ -157,16 +171,74 @@ export function noteProperty(
 	else type.properties.splice(at, 0, declared);
 }
 
-/** Adds a case type where the catalog holds none of that name and the name
- *  is one a menu may hold. */
-function noteType(caseTypes: Catalog, name: string | undefined): void {
-	if (name === undefined || name === "" || NOT_CATALOGUED.has(name)) return;
-	if (!CASE_TYPE_PATTERN.test(name)) return;
-	if (caseTypes.some((type) => type.name === name)) return;
-	caseTypes.push({ name, properties: [] });
+/** An index owned by one catalog construction. Order new entries once,
+ * after collecting every writer, to avoid shifting the list on each insert. */
+function catalogEdit(catalog: Draft<Catalog>) {
+	type Row = Draft<CatalogType["properties"][number]>;
+	const types = new Map<string, Draft<CatalogType>>();
+	for (const type of catalog)
+		if (!types.has(type.name)) types.set(type.name, type);
+	const indexed = new Map<string, Map<string, Row>>();
+	const added = new Set<Draft<CatalogType>>();
+	const optionValues = new Map<Row, Set<string>>();
+	const addType = (name: string | undefined) => {
+		if (
+			!name ||
+			types.has(name) ||
+			NOT_CATALOGUED.has(name) ||
+			!CASE_TYPE_PATTERN.test(name)
+		)
+			return;
+		const type = { name, properties: [] };
+		types.set(name, type);
+		catalog.push(type);
+	};
+	const property = (caseType: string, name: string, create = false) => {
+		const type = types.get(caseType);
+		if (!type) return;
+		let entries = indexed.get(caseType);
+		if (!entries) {
+			entries = new Map();
+			for (const row of type.properties)
+				if (!entries.has(row.name)) entries.set(row.name, row);
+			indexed.set(caseType, entries);
+		}
+		const found = entries.get(name);
+		if (found || !create || isStandardCaseListProperty(name)) return found;
+		const row: Row = { name, label: proseText(name) };
+		entries.set(name, row);
+		type.properties.push(row);
+		added.add(type);
+		return row;
+	};
+	const choices = (
+		row: Row,
+		options: readonly { value: string; label: ProseTemplate }[],
+	) => {
+		let seen = optionValues.get(row);
+		if (!seen) {
+			seen = new Set(row.options?.map(({ value }) => value));
+			optionValues.set(row, seen);
+		}
+		for (const option of options) {
+			if (seen.has(option.value)) continue;
+			seen.add(option.value);
+			row.options ??= [];
+			row.options.push({
+				value: option.value,
+				label: structuredClone(option.label) as never,
+			});
+		}
+	};
+	const order = () => {
+		for (const type of added)
+			type.properties.sort((a, b) =>
+				a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+			);
+	};
+	return { types, addType, property, choices, order };
 }
 
-/** One link out of a case type, by its identifier. */
 interface ReadLink {
 	readonly children: readonly string[];
 	readonly source?: { readonly form: Uuid; readonly operation: Uuid };
@@ -203,6 +275,7 @@ function noteParents(
 	selections: readonly SelectedRelation[],
 	known: ReaderKnownCaseTypes | undefined,
 ): void {
+	const edit = catalogEdit(caseTypes);
 	const graph = new CaseRelationCatalog([]);
 	for (const link of links)
 		for (const child of link.children)
@@ -246,29 +319,10 @@ function noteParents(
 				});
 		}
 		const edges = graph.edges(type.name);
-		for (const edge of edges) noteType(caseTypes, edge.targetType);
-		const held = edges.filter((edge) =>
-			caseTypes.some((one) => one.name === edge.targetType),
-		);
+		for (const edge of edges) edit.addType(edge.targetType);
+		const held = edges.filter((edge) => edit.types.has(edge.targetType));
 		Object.assign(type, relationMetadata(held));
 	}
-}
-
-/** The inline choices a select question offers, by value, first label kept. */
-function noteChoices<
-	O extends { readonly value: string; readonly label: ProseTemplate },
->(
-	property: Draft<CatalogType["properties"][number]>,
-	options: readonly O[],
-): void {
-	const known = property.options ?? [];
-	for (const option of options)
-		if (!known.some((one) => one.value === option.value))
-			known.push({
-				value: option.value,
-				label: structuredClone(option.label) as never,
-			});
-	if (known.length > 0) property.options = known;
 }
 
 function inlineOptions(field: Readonly<Record<string, unknown>> | undefined) {
@@ -325,53 +379,65 @@ function declareSelectTypes(
 		}
 }
 
-/**
- * Declares on each property of the catalog the type `told` says the document Nova holds declares
- * for it, over what the reading's own rules declared, unless a question that writes it gives values
- * that type cannot hold (the gate's `FIELD_KIND_PROPERTY_TYPE_MISMATCH`, which a change made in
- * CommCare HQ since can make): no print tells a reading a declared type, while every print of a read
- * of the property lowers by it (a sort's comparator, `datetime-coerce`, `format-date`, a comparison
- * of dates and times), so the reading prints the logic as the document it was published from did.
- */
+/** A question added in HQ can contradict a declaration Nova held at
+ * publish (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`). Include linked updates
+ * even where only a later list column or expression names the property. */
+function contradictedDeclarations(
+	told: ReaderKnownCaseTypes | undefined,
+	writes: readonly CatalogWrite[],
+	convertedDays: ReadonlySet<CalendarDayWriter>,
+): ReadonlySet<string> {
+	const conflicts = new Set<string>();
+	if (told === undefined) return conflicts;
+	for (const one of writes) {
+		if (one.read || !one.field) continue;
+		const declared = told.declaredTypeOf(one.caseType, one.property);
+		if (declared === undefined) continue;
+		const given = caseDataTypeForFieldKind(one.field.kind);
+		// A block can choose its own type or receive a case whose earlier
+		// conversion was skipped. Keep the alternate number declaration
+		// so the reader can check the two declarations together.
+		if (
+			given === "text" &&
+			one.severalTypes !== undefined &&
+			textHeldBesideNumber(
+				one.severalTypes.map((type) => told.declaredTypeOf(type, one.property)),
+			)
+		)
+			continue;
+		// A date-and-time question saves its moment through its sibling,
+		// which only a `datetime` property holds, or its day straight. An
+		// explicit day conversion also fits a text annotation, as it does
+		// in fieldKindMatchesPropertyType.
+		if (declared === "text" && projectsDay(one, convertedDays)) continue;
+		if (
+			one.day
+				? declared !== "date"
+				: one.field.kind === "datetime"
+					? declared !== "datetime"
+					: given !== undefined && !declaredTypeHolds(given, declared)
+		)
+			conflicts.add(JSON.stringify([one.caseType, one.property]));
+	}
+	return conflicts;
+}
+
+/** Keep the previous declaration where today's questions still fit it.
+ * No print states the type, but a sort or comparison can lower by it. */
 function declareToldTypes(
 	draft: Draft<Catalog>,
 	told: ReaderKnownCaseTypes | undefined,
-	writes: readonly CatalogWrite[],
+	contradicted: ReadonlySet<string>,
 ): void {
-	if (told === undefined) return;
+	if (!told) return;
 	for (const type of draft)
 		for (const property of type.properties) {
 			const declared = told.declaredTypeOf(type.name, property.name);
-			if (declared === undefined) continue;
-			const contradicted = writes.some((one) => {
-				if (
-					one.read === true ||
-					one.caseType !== type.name ||
-					one.property !== property.name ||
-					one.field === undefined
-				)
-					return false;
-				// A date-and-time question saves its moment through its sibling,
-				// which only a `datetime` property holds, or its day straight.
-				if (one.day === true) return declared !== "date";
-				if (one.field.kind === "datetime") return declared !== "datetime";
-				const given = caseDataTypeForFieldKind(one.field.kind);
-				// A text answer can land on several types, including when an
-				// earlier conversion skips. Keep the number on the alternate
-				// type so the reader can check the two declarations together.
-				if (
-					given === "text" &&
-					one.severalTypes !== undefined &&
-					textHeldBesideNumber(
-						one.severalTypes.map((caseType) =>
-							told.declaredTypeOf(caseType, property.name),
-						),
-					)
-				)
-					return false;
-				return given !== undefined && !declaredTypeHolds(given, declared);
-			});
-			if (!contradicted) property.data_type = declared;
+			if (
+				declared !== undefined &&
+				!contradicted.has(JSON.stringify([type.name, property.name]))
+			)
+				property.data_type = declared;
 		}
 }
 
@@ -433,104 +499,199 @@ interface CatalogWrite {
 	readonly severalTypes?: readonly string[];
 }
 
-/** The writers of `write`'s property, preloads left out. */
-function writersOf(
-	writes: readonly CatalogWrite[],
-	write: CatalogWrite,
-): CatalogWrite[] {
-	return writes.filter(
-		(other) =>
-			other.read !== true &&
-			other.caseType === write.caseType &&
-			other.property === write.property,
-	);
-}
-
-/** Whether a writer gives a property a day: a date-and-time question's
- *  answer saved straight, or a date question's. */
-function writesDay(write: CatalogWrite): boolean {
-	return write.day === true || write.field?.kind === "date";
-}
-
-/**
- * Declares `date` on each property a date-and-time question's answer is
- * saved straight to, where every writer of it gives a day: HQ's build binds
- * the case block's leaf with no type, so Core keeps the answer's day
- * (`Recalculate.wrapData`), and Nova saves a date-and-time question to a
- * `date` property straight (`ruleSets.ts::isAnswerWriteAssignable`). A
- * property another writer gives something else is `mixedDays`'s.
- */
-function declareDays(
-	draft: Draft<Catalog>,
-	writes: readonly CatalogWrite[],
-): void {
-	for (const one of writes) {
-		if (one.day !== true) continue;
-		if (!writersOf(writes, one).every(writesDay)) continue;
-		const property = draft
-			.find((type) => type.name === one.caseType)
-			?.properties.find((candidate) => candidate.name === one.property);
-		if (property !== undefined && property.data_type === undefined)
-			property.data_type = "date";
+/** A shadow replaces the selection for a parent tag, retaining that
+ * load's case_properties (HQ ShadowForm._merge_actions). Resolve the
+ * inherited operations by the same entry identities as writer inference.
+ * Group by the physical form and operation so reading another entry
+ * neither duplicates the operation nor changes its original destination. */
+function replacementTypes(doc: BlueprintDoc) {
+	const result = new Map<Uuid, Map<Uuid, Set<string>>>();
+	for (const entry of Object.values(doc.forms)) {
+		if (!entry.shadowOf) continue;
+		const parent = doc.forms[entry.shadowOf.form];
+		if (!parent || parent.shadowOf) continue;
+		for (const op of parent.caseOperations ?? []) {
+			chargeWork("visit", 1);
+			// A Save to Case close can update properties in its final transaction.
+			if (op.action === "create" || !op.writes?.length) continue;
+			const target = entryOperationCaseType(doc, entry.uuid, op);
+			if (
+				target === undefined ||
+				NOT_CATALOGUED.has(target) ||
+				target === entryOperationCaseType(doc, parent.uuid, op)
+			)
+				continue;
+			const byOperation =
+				result.get(parent.uuid) ?? new Map<Uuid, Set<string>>();
+			const types = byOperation.get(op.uuid) ?? new Set<string>();
+			types.add(target);
+			byOperation.set(op.uuid, types);
+			result.set(parent.uuid, byOperation);
+		}
 	}
+	return result;
+}
+
+/** All entries share the physical question and operation, including
+ * any day projection. Writes through a link already name the reached
+ * type and do not write directly to the replaced selection. */
+function noteEntryWrite(
+	writes: CatalogWrite[],
+	write: CatalogWrite,
+	replacements: ReadonlySet<string> | undefined,
+): void {
+	writes.push(write);
+	if (write.linked || !replacements) return;
+	for (const caseType of replacements) {
+		chargeWork("visit", 1);
+		writes.push({ ...write, caseType });
+	}
+}
+
+/** Each entry has its own starting type. Only alternatives within that
+ * entry's block count as types a single change can reach. */
+function* entryBlocks(
+	form: DraftForm,
+	menuType: string | undefined,
+	replacements: ReadonlyMap<Uuid, ReadonlySet<string>> | undefined,
+) {
+	for (const block of saveToCaseReading(form)?.proposals ?? []) {
+		yield {
+			block,
+			caseType: block.action === "own" ? menuType : block.caseType,
+		};
+		for (const caseType of replacements?.get(block.uuid) ?? []) {
+			chargeWork("visit", 1);
+			yield { block: { ...block, directTargetTypes: [caseType] }, caseType };
+		}
+	}
+}
+
+/** Evidence for each destination, including one read only by preloads.
+ * A property read but never written has no counterexample to allDays.
+ * A date question gives a day but is not a bare date-and-time answer. */
+function writerFacts(writes: readonly CatalogWrite[]) {
+	const days = new Set<string>();
+	const notDays = new Set<string>();
+	const bare = new Set<string>();
+	const other = new Set<string>();
+	const hiddenClocks = new Set<string>();
+	const visible = new Set<string>();
+	for (const write of writes) {
+		chargeWork("visit", 1);
+		const key = JSON.stringify([write.caseType, write.property]);
+		days.add(key);
+		if (write.read) continue;
+		if (write.day) bare.add(key);
+		else {
+			other.add(key);
+			if (write.field?.kind !== "date") notDays.add(key);
+		}
+		if (write.dateTime && !write.day) hiddenClocks.add(key);
+		if (write.field && write.field.kind !== "hidden") visible.add(key);
+	}
+	for (const key of notDays) days.delete(key);
+	for (const key of visible) hiddenClocks.delete(key);
+	return { days, bare, other, hiddenClocks };
+}
+
+type WriterFacts = ReturnType<typeof writerFacts>;
+
+/** HQ's untyped case leaf keeps the day of a date and time. A bare
+ * write needs a date declaration where every writer gives a day. */
+function declareDays(draft: Draft<Catalog>, facts: WriterFacts): void {
+	for (const type of draft)
+		for (const property of type.properties) {
+			const key = JSON.stringify([type.name, property.name]);
+			if (
+				property.data_type === undefined &&
+				facts.bare.has(key) &&
+				facts.days.has(key)
+			)
+				property.data_type = "date";
+		}
+}
+
+/** A projection belongs to the physical write. A later shared entry can
+ * require one even if the parent's other writers all give days. */
+function projectsDay(
+	write: CatalogWrite,
+	converted: ReadonlySet<CalendarDayWriter>,
+): boolean {
+	return (
+		write.explicitDay === true ||
+		(write.retainedDay !== undefined && converted.has(write.retainedDay))
+	);
 }
 
 /** A direct Date and Time write contributes the device's calendar day.
  * Make that conversion explicit when any other writer is not itself a date
  * and time saved straight (a date question among them: a date question gives
  * a day, while the bare date-and-time answer the gate would compare with it
- * gives a moment), then let the ordinary property inference settle all the
- * writers. Where every writer is a date and time saved straight, the property
- * is `date` (`declareDays`) and each answer is held as it came. */
+ * gives a moment). A prior text declaration needs the same conversion
+ * even when only the day writer remains. */
 function retainMixedDays(
 	ctx: ReadContext,
 	writes: readonly CatalogWrite[],
-): ReadonlySet<CatalogWrite> {
-	const converted = new Set<CatalogWrite>();
+	facts: WriterFacts,
+): ReadonlySet<CalendarDayWriter> {
+	const rows = new Map<DraftForm, Map<string, CaseOperationWrite | null>>();
+	const projected = new Set<CalendarDayWriter>();
+	const told = ctx.input.held?.caseTypes;
 	for (const write of writes) {
 		const day = write.retainedDay;
-		if (day === undefined) continue;
-		const others = writersOf(writes, write);
-		if (others.every((other) => other.day === true)) continue;
-		const operation = day.form.form.caseOperations?.find(
-			({ uuid }) => uuid === day.operation,
-		);
-		if (!operation || operation.action === "close" || !operation.writes)
+		if (day === undefined || projectsDay(write, projected)) continue;
+		if (
+			told?.declaredTypeOf(write.caseType, write.property) !== "text" &&
+			!facts.other.has(JSON.stringify([write.caseType, write.property]))
+		)
 			continue;
-		const matching = operation.writes.filter((one) => {
-			const source = caseWriteValueField(one.value);
-			return (
-				one.property === write.property &&
-				(one.via?.map(({ identifier }) => identifier).join("/") ?? "") ===
-					day.path &&
-				source?.field === day.field &&
-				!source.link
-			);
-		});
-		const [row] = matching;
-		if (!row || matching.length !== 1) continue;
+		let indexed = rows.get(day.form);
+		if (!indexed) {
+			indexed = new Map();
+			rows.set(day.form, indexed);
+			for (const op of day.form.form.caseOperations ?? [])
+				for (const row of op.writes ?? []) {
+					chargeWork("visit", 1);
+					const source = caseWriteValueField(row.value);
+					if (!source || source.link) continue;
+					const path =
+						row.via?.map(({ identifier }) => identifier).join("/") ?? "";
+					const key = JSON.stringify([
+						op.uuid,
+						row.property,
+						path,
+						source.field,
+					]);
+					// A duplicate destination does not prove which row to project.
+					indexed.set(key, indexed.has(key) ? null : row);
+				}
+		}
+		const row = indexed.get(
+			JSON.stringify([day.operation, write.property, day.path, day.field]),
+		);
+		if (!row) continue;
 		ctx.writeDraft(() => {
 			row.value = dateCoerce(term(formField(day.field)));
 		});
-		converted.add(write);
+		projected.add(day);
 	}
-	return converted;
+	return projected;
 }
 
-/** Each property a date-and-time question's day is saved straight to beside
- *  a writer that gives it no day: a pair of writers no one type holds
- *  (`any-other-mixed-writer-pair`), once per property. */
+/** A direct answer in a mixed property must have been converted to its
+ * submitted day. Failing to locate the source row loses that projection. */
 function mixedDays(
 	writes: readonly CatalogWrite[],
-	converted: ReadonlySet<CatalogWrite>,
+	facts: WriterFacts,
+	converted: ReadonlySet<CalendarDayWriter>,
 ): { readonly caseType: string; readonly property: string }[] {
 	const mixed = new Map<string, { caseType: string; property: string }>();
 	for (const one of writes) {
 		if (
 			one.day !== true ||
-			converted.has(one) ||
-			one.explicitDay === true ||
-			writersOf(writes, one).every(writesDay)
+			projectsDay(one, converted) ||
+			facts.days.has(JSON.stringify([one.caseType, one.property]))
 		)
 			continue;
 		mixed.set(JSON.stringify([one.caseType, one.property]), {
@@ -541,122 +702,264 @@ function mixedDays(
 	return [...mixed.values()];
 }
 
-/** The `datetime` declarations each reading made before its expressions bound, by type and
- *  property. */
-const DATETIME_DECLARATIONS = new WeakMap<
+/** Types already settled by Case Management, before the provisional
+ * declarations made for binding expressions. The authored catalog omits
+ * some real writers, including updates through a link alone. Resolve the
+ * complete set of destinations from the bound operations instead. */
+export interface InitialWriterDeclarations {
+	readonly fixed: ReadonlySet<string>;
+	readonly contradicted: ReadonlySet<string>;
+	readonly clocks: ReadonlySet<string>;
+}
+
+const INITIAL_DECLARATIONS = new WeakMap<
 	ReadContext,
-	readonly { readonly caseType: string; readonly property: string }[]
+	InitialWriterDeclarations
 >();
 
-/**
- * Declares `datetime` on each property a Hidden Value bound `xsd:dateTime` writes where no
- * question types it: every writer is a Hidden Value or an expression, whose type is known only
- * once the expressions bind. Nova binds a Hidden Value that saves to a case `xsd:dateTime` only
- * where the property is a date and time (`xform/bindType.ts::fieldBindType`), so the bind is the
- * evidence the export carries of a type the catalog declared and no writer gives. Declared before
- * the expression stage, so every slot that reads the property binds against it; the settle takes
- * back each one a writer of the bound document types (`takeBackWriterTypedDateTimes`). Answers
- * what it declared.
- */
+export function initialWriterDeclarations(
+	ctx: ReadContext,
+): InitialWriterDeclarations | undefined {
+	return INITIAL_DECLARATIONS.get(ctx);
+}
+
+/** A Hidden Value's date-and-time bind can come from its destination or
+ * from the question itself. Where no visible question types the property,
+ * use that bind until the calculations can supply a type of their own. */
 function declareHiddenDateTimes(
 	draft: Draft<Catalog>,
-	writes: readonly CatalogWrite[],
-): { caseType: string; property: string }[] {
-	const declared: { caseType: string; property: string }[] = [];
-	for (const one of writes) {
-		if (one.dateTime !== true || one.day === true) continue;
-		const writers = writes.filter(
-			(other) =>
-				other.read !== true &&
-				other.caseType === one.caseType &&
-				other.property === one.property,
-		);
-		if (
-			writers.some(
-				(other) => other.field !== undefined && other.field.kind !== "hidden",
+	facts: WriterFacts,
+): void {
+	for (const type of draft)
+		for (const property of type.properties)
+			if (
+				property.data_type === undefined &&
+				facts.hiddenClocks.has(JSON.stringify([type.name, property.name]))
 			)
-		)
-			continue;
-		const property = draft
-			.find((type) => type.name === one.caseType)
-			?.properties.find((candidate) => candidate.name === one.property);
-		if (property === undefined || property.data_type !== undefined) continue;
-		property.data_type = "datetime";
-		declared.push({ caseType: one.caseType, property: one.property });
-	}
-	return declared;
+				property.data_type = "datetime";
 }
 
-/** `doc` without each `datetime` the reading declared before binding that a writer of the bound
- *  document types without it: the writer's type is the property's, as it is in the document
- *  the source was emitted from. */
-export function takeBackWriterTypedDateTimes(
+type DeclarationPredicate = (
+	caseType: string,
+	property: string,
+	type: CasePropertyDataType,
+) => boolean;
+
+/** A property whose only evidence was a set of contradictory guesses
+ * must not acquire those guesses again on a later projection. */
+interface WriterSettlement {
+	readonly protectedTypes: ReadonlySet<string>;
+	readonly withdrawn: Set<string>;
+	/** One writer may read a Hidden Value whose clock depends on another
+	 * destination. Test each set of declarations with its own bindings. */
+	readonly withSourceClocks: (doc: BlueprintDoc) => BlueprintDoc;
+}
+
+/** Try the bound writers without the declarations under consideration.
+ * Keep every other property, including the types of any values the
+ * calculations read. Where a type change supplies input values, project
+ * them without the hints, before local copies can appear to type them. */
+function withoutWriterTypedHints(
+	doc: BlueprintDoc,
+	temporary: DeclarationPredicate,
+	settlement: WriterSettlement,
+	test?: "retype" | "conflict",
+	basis = doc,
+): BlueprintDoc {
+	const hints = new Set<string>();
+	for (const type of doc.caseTypes ?? [])
+		for (const { name, data_type } of type.properties)
+			if (data_type !== undefined && temporary(type.name, name, data_type))
+				hints.add(JSON.stringify([type.name, name]));
+	if (hints.size === 0) return doc;
+	const without = (source: BlueprintDoc) =>
+		withCandidate(source, (draft) => {
+			for (const type of draft.caseTypes ?? [])
+				for (const property of type.properties)
+					if (hints.has(JSON.stringify([type.name, property.name])))
+						delete property.data_type;
+		});
+	const trial = without(basis);
+	const projected =
+		test === "retype" ? projectRetypedProperties(trial, settlement) : trial;
+	const inferred = inferExpressionTypes(settlement.withSourceClocks(projected));
+	const tested = hints.size;
+	for (const type of doc.caseTypes ?? [])
+		for (const property of type.properties) {
+			const key = JSON.stringify([type.name, property.name]);
+			if (!hints.has(key) || property.data_type === undefined) continue;
+			const actual = inferred.propertyTypes
+				.get(type.name)
+				?.get(property.name)?.type;
+			// An unresolved input normally needs its hint. When competing
+			// hints were the *only* evidence behind a disagreement, copies of
+			// previous case values remain untyped, as in an app without hints.
+			const untyped =
+				test !== undefined &&
+				actual === undefined &&
+				(test === "conflict" || settlement.withdrawn.has(key)) &&
+				!settlement.protectedTypes.has(key) &&
+				inferred.writerOpinions.get(type.name)?.get(property.name)?.size === 0;
+			if (untyped) settlement.withdrawn.add(key);
+			if (
+				(actual === undefined && !untyped) ||
+				(test === "conflict" && actual === property.data_type)
+			)
+				hints.delete(key);
+		}
+	if (hints.size === 0) return doc;
+	if (basis === doc && hints.size === tested) return trial;
+	return without(doc);
+}
+
+/** A calculated destination may be unknown when a Search field, sort
+ * or clock bind first types its property. Judge assignments and settle
+ * the final catalog with the same evidence from the bound writers. */
+function writerDeclarationTrial(
+	doc: BlueprintDoc,
+	held: ReaderKnownCaseTypes | undefined,
+	initial: InitialWriterDeclarations | undefined,
+	withSourceClocks: WriterSettlement["withSourceClocks"],
+) {
+	const temporary: DeclarationPredicate = (caseType, property, type) => {
+		const key = JSON.stringify([caseType, property]);
+		return (
+			initial !== undefined &&
+			!initial.fixed.has(key) &&
+			(held?.declaredTypeOf(caseType, property) !== type ||
+				initial.contradicted.has(key)) &&
+			inferExpressionTypes(doc).writerOpinions.get(caseType)?.has(property) ===
+				true
+		);
+	};
+	const settlement: WriterSettlement = {
+		protectedTypes: new Set([
+			...(initial?.fixed ?? []),
+			...(initial?.clocks ?? []),
+		]),
+		withdrawn: new Set(),
+		withSourceClocks,
+	};
+	const eligible: DeclarationPredicate = (caseType, property, type) =>
+		held?.declaredTypeOf(caseType, property) === type ||
+		temporary(caseType, property, type);
+	return { temporary, eligible, settlement };
+}
+
+/** Retyping can supply missing inputs of a calculation. Reconsider the
+ * remaining hints with those inputs, then propagate newly discovered
+ * writer types along the same type changes. Every retry removes a hint. */
+export function settleWriterDeclarations(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
+	withSourceClocks: WriterSettlement["withSourceClocks"],
 ): BlueprintDoc {
-	const early = DATETIME_DECLARATIONS.get(ctx) ?? [];
-	if (early.length === 0) return doc;
-	const declarationOf = (
-		draft: BlueprintDocShape,
-		one: (typeof early)[number],
-	) =>
-		draft.caseTypes
-			?.find((type) => type.name === one.caseType)
-			?.properties.find((property) => property.name === one.property);
-	const without = withCandidate(doc, (draft) => {
-		for (const one of early) {
-			const declared = declarationOf(draft, one);
-			if (declared?.data_type === "datetime") delete declared.data_type;
-		}
-	});
-	const writerTyped = effectiveCaseTypes(without);
-	const typed = early.filter(
-		(one) =>
-			writerTyped
-				.find((type) => type.name === one.caseType)
-				?.properties.find((property) => property.name === one.property)
-				?.data_type !== undefined,
+	const initial = initialWriterDeclarations(ctx);
+	const { temporary, eligible, settlement } = writerDeclarationTrial(
+		doc,
+		ctx.input.held?.caseTypes,
+		initial,
+		withSourceClocks,
 	);
-	if (typed.length === 0) return doc;
-	return withCandidate(doc, (draft) => {
-		for (const one of typed) {
-			const declared = declarationOf(draft, one);
-			if (declared?.data_type === "datetime") delete declared.data_type;
-		}
-	});
+	// Only an independently typed writer can supersede the clock bind.
+	// Keep it in place while projecting the earlier case's properties.
+	const provisional: DeclarationPredicate = (caseType, property, type) =>
+		temporary(caseType, property, type) &&
+		!settlement.protectedTypes.has(JSON.stringify([caseType, property]));
+	let source = initial?.clocks.size
+		? withoutWriterTypedHints(doc, temporary, settlement)
+		: doc;
+	for (;;) {
+		source = withoutWriterTypedHints(source, provisional, settlement, "retype");
+		const carried = projectRetypedProperties(source, settlement);
+		// A calculation can depend on an input that still needs a hint
+		// (for instance, a form that copies a property back to itself).
+		// Retry only the incompatible destinations with those inputs restored.
+		const next = reconcileKnownWriterTypes(
+			source,
+			carried,
+			eligible,
+			settlement,
+		);
+		if (next === source) return carried;
+		source = next;
+	}
+}
+
+/** Before rejecting an assignment against a provisional type or a previous
+ * publish, try the bound writers together. Only conflicting destinations
+ * change here. The final catalog also settles type changes and copies. */
+export function withKnownWriterTypes(
+	doc: BlueprintDoc,
+	known: ReaderKnownCaseTypes | undefined,
+	initial: InitialWriterDeclarations | undefined,
+	withSourceClocks: WriterSettlement["withSourceClocks"] = (source) => source,
+): BlueprintDoc {
+	if (!known && !initial) return withSourceClocks(doc);
+	const { eligible, settlement } = writerDeclarationTrial(
+		doc,
+		known,
+		initial,
+		withSourceClocks,
+	);
+	let source = doc;
+	for (;;) {
+		const next = reconcileKnownWriterTypes(
+			source,
+			source,
+			eligible,
+			settlement,
+		);
+		if (next === source) return withSourceClocks(source);
+		source = next;
+	}
 }
 
 /**
- * A previously published Nova declaration is a hint about the previous
- * source. HQ can add a writer whose native answer has a different type.
- * Re-infer the storage only where the bound writers require a different
- * type. The completed reader still checks emission and the
- * deployment review accounts for the changed effective case schema.
+ * A previous publish or an input used in a calculation can still supply
+ * a type. Re-infer storage only where writers contradict that type. A
+ * compatible input keeps its declaration throughout this trial.
  */
-export function reconcileKnownWriterTypes(
-	ctx: ReadContext,
+function reconcileKnownWriterTypes(
 	doc: BlueprintDoc,
+	basis: BlueprintDoc,
+	eligible: DeclarationPredicate,
+	settlement: WriterSettlement,
 ): BlueprintDoc {
-	const known = ctx.input.held?.caseTypes;
-	if (known === undefined || doc.caseTypes === null) return doc;
-	const conflicts = new Map<string, Set<string>>();
+	const hints = new Map<string, CasePropertyDataType>();
+	for (const type of doc.caseTypes ?? [])
+		for (const { name, data_type } of type.properties)
+			if (data_type !== undefined && eligible(type.name, name, data_type))
+				hints.set(JSON.stringify([type.name, name]), data_type);
+	if (hints.size === 0) return doc;
+	const conflicts = new Set<string>();
 	const note = (caseType: string, property: string) => {
-		if (known.declaredTypeOf(caseType, property) === undefined) return;
-		const names = conflicts.get(caseType) ?? new Set<string>();
-		names.add(property);
-		conflicts.set(caseType, names);
+		const key = JSON.stringify([caseType, property]);
+		if (hints.has(key)) conflicts.add(key);
 	};
-	const inference = inferExpressionTypes(withoutTextHeldBesideNumber(doc));
+	const typed = settlement.withSourceClocks(basis);
+	const inference = inferExpressionTypes(withoutTextHeldBesideNumber(typed));
 	for (const [caseType, byProperty] of inference.writerOpinions)
 		for (const [property, types] of byProperty) {
-			const previous = known.declaredTypeOf(caseType, property);
+			const previous = hints.get(JSON.stringify([caseType, property]));
+			// Each writer that fits the current destination already gives
+			// that destination as its opinion. A differing text opinion can
+			// stand for several results, such as a number or a note, so
+			// testing the combined type again would lose the number.
+			const destination = inference.propertyTypes
+				.get(caseType)
+				?.get(property)?.type;
 			if (
 				previous !== undefined &&
-				[...types].some((type) => !isWriteAssignable(type, previous, false))
+				[...types].some((type) =>
+					destination === previous
+						? type !== previous
+						: !isWriteAssignable(type, previous, false),
+				)
 			)
 				note(caseType, property);
 		}
-	for (const { writer, findings } of hiddenWriterVerdicts(doc))
+	for (const { writer, findings } of hiddenWriterVerdicts(typed))
 		if (
 			findings.some(
 				({ reason }) => reason === "type" || reason === "clock-lost",
@@ -665,32 +968,13 @@ export function reconcileKnownWriterTypes(
 			note(writer.caseType, writer.property);
 	if (conflicts.size === 0) return doc;
 
-	const withoutHints = withCandidate(doc, (draft) => {
-		for (const type of draft.caseTypes ?? [])
-			for (const property of type.properties)
-				if (
-					conflicts.get(type.name)?.has(property.name) &&
-					property.data_type === known.declaredTypeOf(type.name, property.name)
-				)
-					delete property.data_type;
-	});
-	const inferred = inferExpressionTypes(withoutHints);
-	return withCandidate(doc, (draft) => {
-		for (const type of draft.caseTypes ?? [])
-			for (const property of type.properties) {
-				const updated = inferred.propertyTypes
-					.get(type.name)
-					?.get(property.name);
-				if (
-					conflicts.get(type.name)?.has(property.name) &&
-					property.data_type ===
-						known.declaredTypeOf(type.name, property.name) &&
-					updated?.type !== undefined &&
-					updated.type !== property.data_type
-				)
-					delete property.data_type;
-			}
-	});
+	return withoutWriterTypedHints(
+		doc,
+		(caseType, property) => conflicts.has(JSON.stringify([caseType, property])),
+		settlement,
+		"conflict",
+		basis,
+	);
 }
 
 /**
@@ -726,6 +1010,17 @@ function withoutTextHeldBesideNumber(doc: BlueprintDoc): BlueprintDoc {
  * incoming types, including chains, independently of form order.
  */
 export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
+	return projectRetypedProperties(doc, {
+		protectedTypes: new Set(),
+		withdrawn: new Set(),
+		withSourceClocks: (source) => source,
+	});
+}
+
+function projectRetypedProperties(
+	doc: BlueprintDoc,
+	settlement: WriterSettlement,
+): BlueprintDoc {
 	const changes = new Map<string, Set<string>>();
 	const guardedWrites: {
 		readonly from: ReadonlySet<string> | undefined;
@@ -848,8 +1143,10 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 	if (changes.size === 0 && guardedWrites.length === 0) return doc;
 
 	type PossibleStoredType = CasePropertyDataType | undefined;
+	const typed = settlement.withSourceClocks(doc);
+	const localWrites = inferExpressionTypes(typed).writerOpinions;
 	const own = new Map(
-		materializableCaseTypes(doc).map((type) => [
+		materializableCaseTypes(typed).map((type) => [
 			type.name,
 			new Map(
 				type.properties.flatMap((property) =>
@@ -901,10 +1198,15 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 		const retain = (
 			to: string,
 			property: string,
-			dataType: PossibleStoredType,
+			incoming: PossibleStoredType,
 		) => {
 			chargeWork("visit", 1);
 			if (own.get(to)?.get(property) !== undefined) return;
+			// A later type receives the property, but cannot inherit the
+			// rejected declaration through this intermediate case type.
+			const dataType = settlement.withdrawn.has(JSON.stringify([to, property]))
+				? undefined
+				: incoming;
 			const inheritedTypes =
 				inherited.get(to) ?? new Map<string, Set<PossibleStoredType>>();
 			const choices =
@@ -932,14 +1234,11 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 				retain(to, property, dataType);
 		const materialized = [...inherited].filter(([type]) => own.has(type));
 		if (materialized.length === 0) return doc;
-		return withCandidate(doc, (draft) => {
-			const catalog = draft.caseTypes ?? [];
+		const projected = withCandidate(doc, (draft) => {
+			const edit = catalogEdit(draft.caseTypes ?? []);
 			for (const [caseType, properties] of materialized) {
 				for (const [property, choices] of properties) {
-					noteProperty(catalog, caseType, property);
-					const declared = catalog
-						.find(({ name }) => name === caseType)
-						?.properties.find(({ name }) => name === property);
+					const declared = edit.property(caseType, property, true);
 					if (!declared) continue;
 					const types = [...choices].filter(
 						(type): type is CasePropertyDataType => type !== undefined,
@@ -950,23 +1249,41 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 					if (joined !== undefined) declared.data_type = joined;
 				}
 			}
+			edit.order();
 		});
+		// A local writer may read a property that only this projection
+		// supplied. Keep such inputs available while testing whether the
+		// local writer now decides its destination independently.
+		const carried = (caseType: string, property: string) =>
+			own.get(caseType)?.get(property) === undefined &&
+			localWrites.get(caseType)?.has(property) === true;
+		const updated = withoutWriterTypedHints(projected, carried, settlement);
+		return reconcileKnownWriterTypes(updated, updated, carried, settlement);
 	};
-	resolveGuardedWriters(doc);
-	let current = project();
+	const stableProjection = () => {
+		// A withdrawal can invalidate a downstream copy in this pass.
+		// Reproject before learning any facts from those copies. Each
+		// retry rules out at least one more case type and property pair.
+		for (;;) {
+			const before = settlement.withdrawn.size;
+			const candidate = project();
+			if (before === settlement.withdrawn.size) return candidate;
+		}
+	};
+	resolveGuardedWriters(typed);
+	let current = stableProjection();
 	while (current !== doc) {
-		let learned = resolveGuardedWriters(current);
-		for (const { name, properties } of materializableCaseTypes(current)) {
+		const bound = settlement.withSourceClocks(current);
+		let learned = resolveGuardedWriters(bound);
+		for (const { name, properties } of materializableCaseTypes(bound)) {
 			const starting = own.get(name);
 			if (!starting) continue;
-			const projected = current.caseTypes?.find((type) => type.name === name);
 			for (const { name: property, data_type } of properties) {
 				if (
 					data_type === undefined ||
 					starting.get(property) !== undefined ||
-					projected?.properties.some(
-						(entry) => entry.name === property && entry.data_type !== undefined,
-					)
+					casePropertyIn(current.caseTypes, name, property)?.data_type !==
+						undefined
 				)
 					continue;
 				starting.set(property, data_type);
@@ -976,7 +1293,7 @@ export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 		// Each pass only adds facts inferred from actual writers. Carried
 		// declarations are recalculated from their original contributors.
 		if (!learned) break;
-		current = project();
+		current = stableProjection();
 	}
 	return current;
 }
@@ -1001,7 +1318,12 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 	// catalog gives them.
 	const told = ctx.input.held?.caseTypes;
 	const isTold = (type: string) => told?.hasType?.(type) === true;
-	const first = collectCatalogFacts(app, isTold);
+	const replacements = app.modules.some((module) =>
+		module.forms.some((form) => form.form.shadowOf !== undefined),
+	)
+		? replacementTypes(provisionalDocument(ctx))
+		: undefined;
+	const first = collectCatalogFacts(app, isTold, replacements);
 	const held = new Set([
 		...first.caseTypes.map(({ name }) => name),
 		...first.links.map(({ parent }) => parent),
@@ -1009,7 +1331,11 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 	const { caseTypes, links, writes, linkedWrites } = [
 		...first.unheldNamed,
 	].some((type) => held.has(type))
-		? collectCatalogFacts(app, (type) => isTold(type) || held.has(type))
+		? collectCatalogFacts(
+				app,
+				(type) => isTold(type) || held.has(type),
+				replacements,
+			)
 		: first;
 	finishCaseCatalog(ctx, app, caseTypes, links, writes, linkedWrites);
 }
@@ -1021,6 +1347,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 function collectCatalogFacts(
 	app: DraftApp,
 	heldNamed: (type: string) => boolean,
+	replacements: ReturnType<typeof replacementTypes> | undefined,
 ): {
 	readonly caseTypes: Catalog;
 	readonly links: ReadLink[];
@@ -1030,23 +1357,25 @@ function collectCatalogFacts(
 } {
 	const unheldNamed = new Set<string>();
 	const caseTypes: Catalog = [];
+	const { addType } = catalogEdit(caseTypes);
 	for (const module of app.modules) {
 		const stored = module.module.caseType ?? module.json.peek("case_type");
-		noteType(caseTypes, typeof stored === "string" ? stored : undefined);
+		addType(typeof stored === "string" ? stored : undefined);
 	}
 	for (const module of app.modules)
 		for (const type of additionalListTypesOf(module.json.peek("search_config")))
-			noteType(caseTypes, type);
+			addType(type);
 	const links: ReadLink[] = [];
 	const writes: CatalogWrite[] = [];
 	const linkedWrites: CatalogWrite[] = [];
 	for (const module of app.modules) {
 		const menuType = module.module.caseType;
 		for (const form of module.forms) {
+			const inherited = replacements?.get(form.uuid);
 			for (const op of basicCaseReading(form)?.operations ?? []) {
 				const caseType = op.action === "own" ? menuType : op.caseType;
 				if (caseType === undefined) continue;
-				noteType(caseTypes, caseType);
+				addType(caseType);
 				for (const write of op.writes) {
 					if (write.fromLinkedRecord) continue;
 					const reached = write.via?.at(-1)?.throughCaseType;
@@ -1090,35 +1419,44 @@ function collectCatalogFacts(
 			for (const op of advanced?.operations ?? []) {
 				const caseType = op.action === "own" ? menuType : op.caseType;
 				if (caseType === undefined) continue;
-				noteType(caseTypes, caseType);
+				addType(caseType);
+				const additional = inherited?.get(op.uuid);
+				for (const type of additional ?? []) addType(type);
 				for (const write of op.writes) {
 					if (write.fromLinkedRecord) continue;
 					const reached = write.via?.at(-1)?.throughCaseType;
 					const collection = reached === undefined ? writes : linkedWrites;
-					collection.push({
-						caseType: reached ?? caseType,
-						property: write.property,
-						field: write.value.field,
-						...(!write.value.untypedAnswer &&
-							boundDateTime(form, write.value.field) && { dateTime: true }),
-						...(write.value.day === true && { day: true }),
-						...(write.value.day === true &&
-							(write.via !== undefined ||
-								write.value.field.kind === "hidden" ||
-								op.target?.kind === "worker-record") && { explicitDay: true }),
-						...(write.value.day === true &&
-							write.value.field.uuid !== undefined && {
-								retainedDay: {
-									form,
-									operation: op.uuid,
-									field: write.value.field.uuid,
-									path:
-										write.via?.map(({ identifier }) => identifier).join("/") ??
-										"",
-								},
-							}),
-						...(reached !== undefined && { linked: true }),
-					});
+					noteEntryWrite(
+						collection,
+						{
+							caseType: reached ?? caseType,
+							property: write.property,
+							field: write.value.field,
+							...(!write.value.untypedAnswer &&
+								boundDateTime(form, write.value.field) && { dateTime: true }),
+							...(write.value.day === true && { day: true }),
+							...(write.value.day === true &&
+								(write.via !== undefined ||
+									write.value.field.kind === "hidden" ||
+									op.target?.kind === "worker-record") && {
+									explicitDay: true,
+								}),
+							...(write.value.day === true &&
+								write.value.field.uuid !== undefined && {
+									retainedDay: {
+										form,
+										operation: op.uuid,
+										field: write.value.field.uuid,
+										path:
+											write.via
+												?.map(({ identifier }) => identifier)
+												.join("/") ?? "",
+									},
+								}),
+							...(reached !== undefined && { linked: true }),
+						},
+						additional,
+					);
 				}
 				for (const link of op.links) {
 					const relationships =
@@ -1134,18 +1472,21 @@ function collectCatalogFacts(
 						});
 				}
 			}
-			for (const block of saveToCaseReading(form)?.proposals ?? []) {
-				const caseType = block.action === "own" ? menuType : block.caseType;
-				noteType(caseTypes, caseType);
-				noteType(caseTypes, block.fixedRetypeGuardType);
+			for (const { block, caseType } of entryBlocks(
+				form,
+				menuType,
+				inherited,
+			)) {
+				addType(caseType);
+				addType(block.fixedRetypeGuardType);
 				for (const type of Object.values(block.fixedGuardTypes ?? {}))
-					noteType(caseTypes, type);
-				noteType(caseTypes, block.skippedRetypeGuardType);
+					addType(type);
+				addType(block.skippedRetypeGuardType);
 				for (const type of Object.values(block.skippedGuardTypes ?? {}))
-					noteType(caseTypes, type);
+					addType(type);
 				for (const { text } of block.guardTypeExpressions ?? [])
 					for (const type of linkFormulaTypes(text, []))
-						if (isCatalogTypeName(type)) noteType(caseTypes, type);
+						if (isCatalogTypeName(type)) addType(type);
 				// The types a calculation of the block names that the catalog
 				// holds (`heldNamed`): what Nova writes, Nova reads, so a type
 				// only such a calculation names in the document a reading is
@@ -1186,7 +1527,7 @@ function collectCatalogFacts(
 							: block.retypeCondition === undefined
 								? [block.retype]
 								: [...new Set([...initial, block.retype])];
-				for (const type of destinations) noteType(caseTypes, type);
+				for (const type of destinations) addType(type);
 				// Include every type a direct ID can already have at this
 				// block, as well as every type its own calculation names.
 				// An undeclared type can hold the text beside a told number.
@@ -1205,7 +1546,10 @@ function collectCatalogFacts(
 							property: write.property,
 							...(severalTypes !== undefined && { severalTypes }),
 							...(field !== undefined && { field }),
-							...(boundDateTime(form, field) && { dateTime: true }),
+							...(!(
+								write.value.kind === "answer" && write.value.untypedAnswer
+							) &&
+								boundDateTime(form, field) && { dateTime: true }),
 							...(write.value.kind === "answer" &&
 								write.value.calendarDay && { day: true, explicitDay: true }),
 						});
@@ -1218,10 +1562,9 @@ function collectCatalogFacts(
 						? proposedLinkTypes(block, caseType)
 						: [];
 				if (block.typeExpression || block.retypeExpression)
-					for (const type of owners)
-						if (heldType(type)) noteType(caseTypes, type);
+					for (const type of owners) if (heldType(type)) addType(type);
 				for (const link of block.links) {
-					noteType(caseTypes, link.targetType);
+					addType(link.targetType);
 					if (link.target === null) continue;
 					links.push({
 						children: [...owners],
@@ -1239,7 +1582,7 @@ function collectCatalogFacts(
 					// A case choices nodeset names the type it lists even when no menu owns it.
 					const choices = xform.caseChoices.get(field);
 					if (choices?.caseType !== undefined) {
-						noteType(caseTypes, choices.caseType);
+						addType(choices.caseType);
 						for (const property of [
 							choices.labelProperty,
 							choices.sortProperty,
@@ -1274,17 +1617,14 @@ function collectCatalogFacts(
 	return { caseTypes, links, writes, linkedWrites, unheldNamed };
 }
 
-/** The catalog settled from what `collectCatalogFacts` gave, written into the draft. */
-function finishCaseCatalog(
-	ctx: ReadContext,
-	app: DraftApp,
-	caseTypes: Catalog,
-	links: ReadLink[],
-	writes: CatalogWrite[],
-	linkedWrites: readonly CatalogWrite[],
-): void {
-	// A linked writer participates where its destination has another writer
-	// or needs an explicit calendar-day declaration.
+/** Collect direct writers first, whatever the menu order. A linked answer
+ * contributes its type and choices where another writer names the property.
+ * A saved calendar day needs a declaration even on its own. */
+function appendLinkedWriters<
+	T extends Pick<CatalogWrite, "caseType" | "property" | "read" | "day">,
+>(caseTypes: Catalog, writes: T[], linkedWrites: readonly T[]): void {
+	if (linkedWrites.length === 0) return;
+	const { addType } = catalogEdit(caseTypes);
 	const cataloguedDestinations = new Set(
 		[
 			...writes.filter((write) => write.read !== true),
@@ -1298,15 +1638,39 @@ function finishCaseCatalog(
 			)
 		)
 			continue;
-		noteType(caseTypes, write.caseType);
+		addType(write.caseType);
 		writes.push(write);
 	}
+}
 
+/** A disagreement belongs to the first menu of the type, even after
+ * type changes or several forms in different menus name the property. */
+function firstMenuPlaces(app: DraftApp) {
+	const places = new Map<string, HqPlace>();
+	for (const menu of app.modules) {
+		const type = menu.module.caseType;
+		if (type !== undefined && !places.has(type)) places.set(type, menu.place);
+	}
+	return places;
+}
+
+/** The catalog settled from what `collectCatalogFacts` gave, written into the draft. */
+function finishCaseCatalog(
+	ctx: ReadContext,
+	app: DraftApp,
+	caseTypes: Catalog,
+	links: ReadLink[],
+	writes: CatalogWrite[],
+	linkedWrites: readonly CatalogWrite[],
+): void {
+	const allWrites = [...writes, ...linkedWrites];
+	const told = ctx.input.held?.caseTypes;
+	appendLinkedWriters(caseTypes, writes, linkedWrites);
 	const selections: SelectedRelation[] = [];
+	const byUuid = new Map(app.modules.map((menu) => [menu.uuid, menu]));
 	for (const module of app.modules) {
-		const parent = app.modules.find(
-			(one) => one.uuid === module.module.parentCaseModuleUuid,
-		);
+		const uuid = module.module.parentCaseModuleUuid;
+		const parent = uuid === undefined ? undefined : byUuid.get(uuid);
 		const child = module.module.caseType;
 		const parentType = parent?.module.caseType;
 		if (child !== undefined && parentType !== undefined)
@@ -1322,7 +1686,8 @@ function finishCaseCatalog(
 	// holds every link's (`CASE_OPERATION_UNKNOWN_CASE_TYPE`): an unlink's too,
 	// whose type no other change may name. After every type a change names, so
 	// a type some change names keeps its place.
-	for (const link of links) noteType(caseTypes, link.parent);
+	const { addType } = catalogEdit(caseTypes);
+	for (const link of links) addType(link.parent);
 	noteParents(caseTypes, links, selections, ctx.input.held?.caseTypes);
 	if (links.some((link) => link.source))
 		PROVISIONAL_LINKS.set(ctx, { links, selections, inferred: new Map() });
@@ -1333,40 +1698,47 @@ function finishCaseCatalog(
 				: [{ ...one, kind: one.field?.kind ?? "expression" }],
 		),
 	);
+	const facts = writerFacts(writes);
+	const convertedDays = retainMixedDays(ctx, writes, facts);
+	const contradicted = contradictedDeclarations(told, allWrites, convertedDays);
 	const next = produce(caseTypes, (draft) => {
+		const edit = catalogEdit(draft);
 		for (const write of writes) {
-			noteProperty(draft, write.caseType, write.property);
+			const property = edit.property(write.caseType, write.property, true);
 			const field = write.field;
-			if (field === undefined || !isSelect(field.kind)) continue;
-			const property = draft
-				.find((type) => type.name === write.caseType)
-				?.properties.find((one) => one.name === write.property);
-			if (property === undefined) continue;
-			noteChoices(property, inlineOptions(field.field));
+			if (property && field && isSelect(field.kind))
+				edit.choices(property, inlineOptions(field.field));
 		}
+		edit.order();
 		declareSelectTypes(draft, selects);
-		declareDays(draft, writes);
-		declareToldTypes(draft, ctx.input.held?.caseTypes, writes);
-		DATETIME_DECLARATIONS.set(ctx, declareHiddenDateTimes(draft, writes));
+		declareDays(draft, facts);
+		const fixed = new Set<string>();
+		for (const type of draft)
+			for (const property of type.properties) {
+				const key = JSON.stringify([type.name, property.name]);
+				if (property.data_type !== undefined) fixed.add(key);
+			}
+		const clocks = new Set(
+			allWrites
+				.filter((one) => one.dateTime)
+				.map(({ caseType, property }) => JSON.stringify([caseType, property])),
+		);
+		INITIAL_DECLARATIONS.set(ctx, { fixed, contradicted, clocks });
+		declareToldTypes(draft, told, contradicted);
+		declareHiddenDateTimes(draft, facts);
 	});
-	DAY_PROPERTIES.set(
-		ctx,
-		new Set(
-			writes
-				.filter((one) => writersOf(writes, one).every(writesDay))
-				.map((one) => JSON.stringify([one.caseType, one.property])),
-		),
-	);
-	const convertedDays = retainMixedDays(ctx, writes);
-	for (const mixed of mixedDays(writes, convertedDays)) {
+	DAY_PROPERTIES.set(ctx, facts.days);
+	let places: ReturnType<typeof firstMenuPlaces> | undefined;
+	for (const mixed of mixedDays(writes, facts, convertedDays)) {
 		const key = JSON.stringify([mixed.caseType, mixed.property]);
 		reportedPairs(ctx).add(key);
-		const menu = app.modules.find(
-			(module) => module.module.caseType === mixed.caseType,
+		places ??= firstMenuPlaces(app);
+		const place = places.get(mixed.caseType) ?? appPlace();
+		ctx.accounting.defect(
+			place,
+			"schema:Form.actions",
+			readerDefect.unsettledCaseWriters(place),
 		);
-		ctx.accounting.finding(WRITER_CLAIMS.otherPair, menu?.place ?? appPlace(), {
-			name: mixed.property,
-		});
 	}
 	/* An app with no case type holds no catalog, as a new app does
 	 * (`emptyBlueprintDoc`): an empty one prints the same bytes, and the
@@ -1504,7 +1876,7 @@ export function settleLinkOwners(
 	});
 }
 
-/** The properties each of whose writers gives a day (`writesDay`), by type
+/** The properties each of whose writers gives a day (`writerFacts`), by type
  *  and property, as the reading's catalog found them. */
 const DAY_PROPERTIES = new WeakMap<ReadContext, ReadonlySet<string>>();
 
@@ -1533,13 +1905,131 @@ function reportedPairs(ctx: ReadContext): Set<string> {
 	return reported;
 }
 
+const BLOCK_ROLE = "vellum-markup:model/instance//*@vellum:role";
 const WRITER_CLAIMS = defineClaims("caseManagement.catalog", {
 	mixedNumberOpening: take(
 		"forms-and-case-writes/whole-number-starting-answer-from-free-text",
 		"schema:Form.actions",
 	),
-	otherPair: refuse(`forms-and-case-writes/any-other-mixed-writer-pair`, null),
+	mixedOpening: take(
+		"forms-and-case-writes/any-other-mixed-writer-pair",
+		BLOCK_ROLE,
+	),
 });
+
+/** The date the selected record opened keeps its standard type. Its
+ * separate, untyped updates retain the answers that supplied each one.
+ * Account for the relation on both source blocks beside their own claims. */
+function claimMixedOpeningWriters(
+	ctx: ReadContext,
+	app: DraftApp,
+	doc: BlueprintDoc,
+): void {
+	const byType = new Map<
+		string,
+		{ kind: "int" | "text"; claim: () => void }[]
+	>();
+	for (const module of app.modules) {
+		const type = module.module.caseType;
+		if (
+			module.docType !== "Module" ||
+			type === undefined ||
+			module.module.caseListConfig?.selection?.kind === "multiple"
+		)
+			continue;
+		for (const form of module.forms) {
+			const xform = form.xform;
+			const proposals = saveToCaseReading(form)?.proposals;
+			if (
+				form.docType !== "Form" ||
+				(form.form.type !== "followup" && form.form.type !== "close") ||
+				!xform ||
+				!proposals?.length
+			)
+				continue;
+			// Each block has its own role. Match it to its bound operation,
+			// then find the opening date among that operation's other writes.
+			const operations = new Map(
+				doc.forms[form.uuid]?.caseOperations?.map(
+					(op) => [op.uuid, op] as const,
+				),
+			);
+			for (const proposal of proposals) {
+				if (
+					proposal.block.repeat !== null ||
+					// A possible or open-ended retype can leave the editor's
+					// label intact without establishing the type of this write.
+					proposal.selectedCaseType !== type ||
+					(proposal.editorCaseType ?? proposal.caseType) !== type ||
+					proposal.closes ||
+					proposal.links.length ||
+					proposal.emptyIndex ||
+					proposal.retype !== undefined ||
+					proposal.retypeExpression !== undefined
+				)
+					continue;
+				const op = operations.get(proposal.uuid);
+				if (op?.action !== "update" || op.target.kind !== "session") continue;
+				const row = op.writes?.find(
+					(write) =>
+						write.property === CASE_OPENED_DAY_PROPERTY && !write.via?.length,
+				);
+				if (!row?.reservedName || row.condition !== undefined) continue;
+				const source = caseWriteValueField(row.value);
+				if (!source || source.link) continue;
+				const field = doc.fields[source.field];
+				// The callout itself has an intent bind. Only its other
+				// questions can supply a string or integer bind here.
+				if (field?.kind === "text" && field.androidApp?.kind === "open-app")
+					continue;
+				const kind = field?.kind;
+				if (kind !== "int" && kind !== "text") continue;
+				// A root update needs a single answer across every repeat
+				// it crosses, even when the update itself is outside them.
+				const structure = formStructure(doc, form.uuid);
+				if (!structure) continue;
+				const path = formNodeGraph(structure).path(formField(source.field));
+				if (
+					!path ||
+					path.some(
+						(step) =>
+							step.kind === "field" &&
+							step.role === undefined &&
+							structure.fields.get(step.uuid)?.kind === "repeat" &&
+							!repeatHasAtMostOneRow(structure, step.uuid),
+					)
+				)
+					continue;
+				const { element } = proposal.block;
+				const attribute = attributeNameIn(
+					element,
+					xform.parsed,
+					VELLUM_NS,
+					"role",
+				);
+				if (attribute === undefined) continue;
+				const group = byType.get(type) ?? [];
+				group.push({
+					kind,
+					claim: () =>
+						ctx.accounting.claimEntryClass(
+							{ element, attribute },
+							WRITER_CLAIMS.mixedOpening.entry,
+							BLOCK_ROLE,
+							proposal.place,
+						),
+				});
+				byType.set(type, group);
+			}
+		}
+	}
+	for (const group of byType.values())
+		if (
+			group.some((row) => row.kind === "int") &&
+			group.some((row) => row.kind === "text")
+		)
+			for (const row of group) row.claim();
+}
 
 /**
  * The writers of each property judged over the bound document
@@ -1548,14 +2038,9 @@ const WRITER_CLAIMS = defineClaims("caseManagement.catalog", {
  * `single_select` on `text`, `single_select` with `multi_select` on
  * `multi_select`), or that are saved as text
  * (`ruleSets.ts::joinsAsText`, which adds the one type `text`), are one type
- * Nova holds, with nothing claimed, since those entries name no key; writers
- * that do not are the manifest's row for their pair, one finding per
- * property, at the first menu of its case type. A Hidden Value whose own
- * results agree on no type names each of theirs there, and one the gate
- * refuses beside the property's other writers
- * (`inference.ts::hiddenWriterVerdicts`, reason `type` or
- * `hidden-disagreement`) is the same row, so the reading refuses what the
- * gate refuses.
+ * Nova holds. Any unresolved type after the catalog and calendar-day
+ * projections settle means the reader failed to construct a valid document.
+ * Stop at the first menu of the case type, once per property.
  */
 export function settleWriterTypes(
 	ctx: ReadContext,
@@ -1571,21 +2056,20 @@ export function settleWriterTypes(
 		rethrowWorkStop(error);
 		return;
 	}
+	claimMixedOpeningWriters(ctx, app, doc);
 	const found = reportedPairs(ctx);
-	const finding = (
-		caseType: string,
-		property: string,
-		claim: (typeof WRITER_CLAIMS)[keyof typeof WRITER_CLAIMS],
-	): void => {
+	let places: ReturnType<typeof firstMenuPlaces> | undefined;
+	const finding = (caseType: string, property: string): void => {
 		const key = JSON.stringify([caseType, property]);
 		if (found.has(key)) return;
 		found.add(key);
-		const menu = app.modules.find(
-			(module) => module.module.caseType === caseType,
+		places ??= firstMenuPlaces(app);
+		const place = places.get(caseType) ?? appPlace();
+		ctx.accounting.defect(
+			place,
+			"schema:Form.actions",
+			readerDefect.unsettledCaseWriters(place),
 		);
-		ctx.accounting.finding(claim, menu?.place ?? appPlace(), {
-			name: property,
-		});
 	};
 	for (const [caseType, byProperty] of inference.writerOpinions) {
 		if (NOT_CATALOGUED.has(caseType)) continue;
@@ -1593,7 +2077,7 @@ export function settleWriterTypes(
 			if (types.size < 2 || agreedStorageType(types) !== undefined) continue;
 			const agreement = inference.propertyTypes.get(caseType)?.get(property);
 			if (agreement?.origin?.kind === "joined") continue;
-			finding(caseType, property, WRITER_CLAIMS.otherPair);
+			finding(caseType, property);
 		}
 	}
 	for (const module of app.modules)
@@ -1632,7 +2116,7 @@ export function settleWriterTypes(
 				(one) => one.reason === "type" || one.reason === "hidden-disagreement",
 			)
 		)
-			finding(caseType, property, WRITER_CLAIMS.otherPair);
+			finding(caseType, property);
 	}
 }
 
@@ -1819,9 +2303,7 @@ function recordComparedTypes(
 	const found: ComparedEvidence[] = [];
 	const effective = effectiveCaseTypes(doc);
 	const typeOfProperty = (caseType: string, property: string) =>
-		effective
-			.find((type) => type.name === caseType)
-			?.properties.find((one) => one.name === property)?.data_type;
+		casePropertyIn(effective, caseType, property)?.data_type;
 	const selfProperty = (side: Expression | undefined) =>
 		side?.kind === "term" &&
 		side.term.kind === "prop" &&
@@ -1908,26 +2390,30 @@ export function catalogAsRead(
 						}
 					}
 				});
+	const replacements = replacementTypes(doc);
 	const caseTypes: Catalog = [];
+	const { addType } = catalogEdit(caseTypes);
 	const directTargetTypes = directTargetTypesOf(doc);
+	const known = knownCaseTypesOf(doc, directTargetTypes);
 	const links: ReadLink[] = [];
 	const writes: {
 		caseType: string;
 		property: string;
+		day?: true;
 		options?: readonly { value: string; label: ProseTemplate }[];
 		/** The writing question's kind, or `expression` for any other value. */
 		kind: string;
 	}[] = [];
+	const linkedWrites: typeof writes = [];
 	const selections: SelectedRelation[] = [];
 	const reads: { caseType: string; property: string }[] = [];
-	for (const uuid of doc.moduleOrder)
-		noteType(caseTypes, doc.modules[uuid]?.caseType);
+	for (const uuid of doc.moduleOrder) addType(doc.modules[uuid]?.caseType);
 	// Match collectCatalogFacts. A type offered by another entry's list
 	// may receive a connection even when it has no menu of its own.
 	for (const uuid of doc.moduleOrder)
 		for (const type of doc.modules[uuid]?.caseListConfig?.additionalCaseTypes ??
 			[])
-			noteType(caseTypes, type);
+			addType(type);
 	for (const moduleUuid of doc.moduleOrder) {
 		const module = doc.modules[moduleUuid];
 		const menuType = module?.caseType;
@@ -1956,25 +2442,24 @@ export function catalogAsRead(
 				directTargetTypes.get(formUuid),
 			)) {
 				const caseType = op.action === "own" ? menuType : op.caseType;
-				noteType(caseTypes, caseType);
+				addType(caseType);
 				// The draft declares each saved check in wire order, even if
 				// another check later overwrites its type on the same case.
 				if (op.placement?.kind === "save-to-case") {
 					const guards = operationGuardKinds(op);
-					for (const kind of guards)
-						noteType(caseTypes, fixedRetypeGuardType(op, kind));
+					for (const kind of guards) addType(fixedRetypeGuardType(op, kind));
 					if (op.retypeCondition !== undefined)
 						for (const kind of guards)
 							if (
 								fixedRetypeGuardType(op, kind) === undefined &&
 								guardTypeExpressionOf(op, kind) === undefined
 							)
-								noteType(caseTypes, savedSkippedGuardType(op, kind));
+								addType(savedSkippedGuardType(op, kind));
 					for (const kind of guards) {
 						const formula = guardTypeExpressionOf(op, kind);
 						if (formula === undefined) continue;
 						for (const type of caseTypeFormulaOutputs(formula).names)
-							if (isCatalogTypeName(type)) noteType(caseTypes, type);
+							if (isCatalogTypeName(type)) addType(type);
 					}
 				}
 				const initial =
@@ -1982,34 +2467,63 @@ export function catalogAsRead(
 				const calculatesType =
 					(op.action === "create" && op.typeExpression !== undefined) ||
 					op.retypeExpression !== undefined;
+				const additional = replacements.get(formUuid)?.get(op.uuid);
+				const starting =
+					additional === undefined
+						? initial
+						: new Set([
+								...(typeof initial === "string" ? [initial] : (initial ?? [])),
+								...additional,
+							]);
 				const destinations = [
-					...(possibleCaseOperationWriteTypes(op, initial) ?? []),
+					...(possibleCaseOperationWriteTypes(op, starting) ?? []),
 				].filter(
 					(type) =>
-						!calculatesType || doc.caseTypes?.some(({ name }) => name === type),
+						!calculatesType || caseTypeIn(doc.caseTypes, type) !== undefined,
 				);
-				for (const type of destinations) noteType(caseTypes, type);
+				for (const type of destinations) addType(type);
 				for (const write of op.writes ?? []) {
-					// A write through an index saves to a case above; its type is the
-					// expression stage's to note, by the read it binds.
-					if (write.via !== undefined) continue;
+					if (write.fromLinkedRecord) continue;
 					const value = write.value;
 					const field =
 						value.kind === "term" && value.term.kind === "field"
 							? doc.fields[value.term.uuid]
 							: undefined;
-					for (const type of destinations)
-						writes.push({
-							caseType: type,
-							property: write.property,
-							kind: field?.kind ?? "expression",
-							...(field !== undefined &&
-								isSelect(field.kind) && {
-									options: inlineOptions(
-										field as unknown as Readonly<Record<string, unknown>>,
-									),
-								}),
-						});
+					const writer = {
+						property: write.property,
+						kind: field?.kind ?? "expression",
+						...(field !== undefined &&
+							isSelect(field.kind) && {
+								options: inlineOptions(
+									field as unknown as Readonly<Record<string, unknown>>,
+								),
+							}),
+					};
+					if (write.via === undefined) {
+						for (const type of destinations)
+							writes.push({ ...writer, caseType: type });
+						continue;
+					}
+					const reached = resolveRelationDestination(
+						{ kind: "ancestor", via: write.via },
+						caseType,
+						doc.caseTypes ?? [],
+					);
+					if (!reached.ok) continue;
+					const clock =
+						field?.kind === "datetime" ||
+						(field?.kind === "hidden" && field.answerType === "datetime");
+					const day =
+						caseWriteCalendarDayRead(doc, value) !== undefined ||
+						(clock &&
+							!write.untypedAnswer &&
+							known.declaredTypeOf(reached.caseType, write.property) ===
+								"date");
+					linkedWrites.push({
+						...writer,
+						caseType: reached.caseType,
+						...(day && { day: true }),
+					});
 				}
 				const owners =
 					initial !== undefined &&
@@ -2018,10 +2532,9 @@ export function catalogAsRead(
 						: [];
 				if (calculatesType)
 					for (const type of owners)
-						if (doc.caseTypes?.some(({ name }) => name === type))
-							noteType(caseTypes, type);
+						if (caseTypeIn(doc.caseTypes, type)) addType(type);
 				for (const link of op.links ?? []) {
-					noteType(caseTypes, link.targetType);
+					addType(link.targetType);
 					if (link.target === null) continue;
 					const relationships =
 						link.relationshipQuestion === undefined
@@ -2042,19 +2555,15 @@ export function catalogAsRead(
 				const choices =
 					"optionsSource" in field ? field.optionsSource : undefined;
 				if (choices?.kind !== "cases") continue;
-				noteType(caseTypes, choices.caseType);
+				addType(choices.caseType);
 				for (const property of [choices.labelProperty, choices.sortProperty])
 					if (property !== undefined)
 						reads.push({ caseType: choices.caseType, property });
 			}
 		}
 	}
-	noteParents(
-		caseTypes,
-		links,
-		selections,
-		knownCaseTypesOf(doc, directTargetTypes),
-	);
+	appendLinkedWriters(caseTypes, writes, linkedWrites);
+	noteParents(caseTypes, links, selections, known);
 	const effectiveTypes = effectiveCaseTypes(doc);
 	const subcases = subcaseLinks(doc, effectiveTypes);
 	expressionReads(doc.fields, reads, effectiveTypes);
@@ -2062,13 +2571,10 @@ export function catalogAsRead(
 	expressionReads(doc.modules, reads, effectiveTypes);
 	const selects = selectTypes(writes);
 	const readCatalog = produce(caseTypes, (draft) => {
+		const edit = catalogEdit(draft);
 		for (const write of writes) {
-			noteProperty(draft, write.caseType, write.property);
-			if (write.options === undefined) continue;
-			const property = draft
-				.find((type) => type.name === write.caseType)
-				?.properties.find((one) => one.name === write.property);
-			if (property !== undefined) noteChoices(property, write.options);
+			const row = edit.property(write.caseType, write.property, true);
+			if (row && write.options) edit.choices(row, write.options);
 		}
 		for (const uuid of doc.moduleOrder) {
 			const module = doc.modules[uuid];
@@ -2079,7 +2585,7 @@ export function catalogAsRead(
 					uuid,
 					module,
 				)?.caseType;
-				if (owner !== undefined) noteProperty(draft, owner, lookup);
+				if (owner !== undefined) edit.property(owner, lookup, true);
 			}
 			if (module?.caseType === undefined) continue;
 			for (const one of listProperties(
@@ -2091,25 +2597,19 @@ export function catalogAsRead(
 				// A column read through a relation names the type its walk reaches,
 				// which the list reader declares where nothing else does
 				// (`caseList/details.ts`).
-				if (
-					one.caseType !== module.caseType &&
-					CASE_TYPE_PATTERN.test(one.caseType) &&
-					!NOT_CATALOGUED.has(one.caseType) &&
-					!draft.some((type) => type.name === one.caseType)
-				)
-					draft.push({ name: one.caseType, properties: [] });
-				noteProperty(draft, one.caseType, one.property);
+				if (one.caseType !== module.caseType) edit.addType(one.caseType);
+				edit.property(one.caseType, one.property, true);
 			}
 			for (const filter of module.caseListConfig?.searchFilters ?? [])
 				if ("kind" in filter && filter.kind === "request-record-type")
-					noteType(draft, filter.caseType);
+					edit.addType(filter.caseType);
 			const search = module.caseSearchConfig;
 			if (
 				search &&
 				"relatedRecordIdProperty" in search &&
 				search.relatedRecordIdProperty
 			)
-				noteProperty(draft, module.caseType, search.relatedRecordIdProperty);
+				edit.property(module.caseType, search.relatedRecordIdProperty, true);
 			// A Details tab's child type, and the related type a search requests
 			// beside a tab's own rows, are types the list reader declares
 			// (`caseList/details.ts`).
@@ -2119,16 +2619,11 @@ export function catalogAsRead(
 					source?.kind === "children"
 						? source.caseType
 						: source?.includeChildrenOfType;
-				if (
-					named !== undefined &&
-					CASE_TYPE_PATTERN.test(named) &&
-					!NOT_CATALOGUED.has(named) &&
-					!draft.some((type) => type.name === named)
-				)
-					draft.push({ name: named, properties: [] });
+				edit.addType(named);
 			}
 		}
-		for (const read of reads) noteProperty(draft, read.caseType, read.property);
+		for (const read of reads) edit.property(read.caseType, read.property, true);
+		edit.order();
 		// A walk to the cases under a case names the child type and its parent
 		// where the catalog says neither.
 		for (const link of subcases)
@@ -2142,10 +2637,8 @@ export function catalogAsRead(
 		// lowers by it. The gate holds a declaration to the questions writing the
 		// property (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`), so none contradicts one.
 		for (const type of doc.caseTypes ?? []) {
-			const kept = draft.find((one) => one.name === type.name);
-			if (kept === undefined) continue;
 			for (const property of type.properties) {
-				const entry = kept.properties.find((one) => one.name === property.name);
+				const entry = edit.property(type.name, property.name);
 				if (entry !== undefined && property.data_type !== undefined)
 					entry.data_type = property.data_type;
 			}
@@ -2172,12 +2665,8 @@ export function catalogAsRead(
 					doc.caseTypes ?? [],
 				);
 				if (owner === undefined) continue;
-				const shown = effective
-					.find((type) => type.name === owner)
-					?.properties.find((one) => one.name === column.field);
-				const entry = draft
-					.find((type) => type.name === owner)
-					?.properties.find((one) => one.name === column.field);
+				const shown = casePropertyIn(effective, owner, column.field);
+				const entry = edit.property(owner, column.field);
 				if (shown === undefined || entry === undefined) continue;
 				if (!casePropertyShowsOptionLabels(shown)) continue;
 				const key = `${owner}\u0000${column.field}`;
@@ -2203,22 +2692,17 @@ export function catalogAsRead(
 		});
 	const asRead = effectiveCaseTypes(withRead(readCatalog));
 	const compared = recordComparedTypes(doc, (caseType, property) => {
-		const entry = asRead
-			.find((type) => type.name === caseType)
-			?.properties.find((one) => one.name === property);
+		const entry = casePropertyIn(asRead, caseType, property);
 		return (
 			entry !== undefined &&
 			entry.data_type === undefined &&
-			readCatalog
-				.find((type) => type.name === caseType)
-				?.properties.some((one) => one.name === property) === true
+			casePropertyIn(readCatalog, caseType, property) !== undefined
 		);
 	});
 	const comparedCatalog = produce(readCatalog, (draft) => {
+		const edit = catalogEdit(draft);
 		for (const one of compared) {
-			const property = draft
-				.find((type) => type.name === one.caseType)
-				?.properties.find((entry) => entry.name === one.property);
+			const property = edit.property(one.caseType, one.property);
 			if (property !== undefined && property.data_type === undefined)
 				property.data_type = one.dataType;
 		}

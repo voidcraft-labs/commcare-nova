@@ -40,8 +40,10 @@ import {
 	isCaseOperationProperty,
 	isCaseScalarTextProperty,
 	isHeldOnlyCaseWriteName,
+	isSavedCaseMetadataWrite,
 	isSavedCasePropertySharingMetadata,
 	isSavedFormReservedCaseUpdateProperty,
+	isWritableStandardCaseOperationProperty,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
 	operationWithSharedLookups,
 	ownCaseOperationId,
@@ -179,12 +181,14 @@ import {
 	sourceAdvancedLoadIds,
 } from "./advancedActions";
 import {
+	BASIC_CLAIMS,
 	basicCaseReading,
 	boundDateTime,
 	dropCreateNameRequired,
-	hiddenClockCalculation,
+	hiddenClockAnswer,
 	nameBasicOperationsPast,
 	refusedCaseManagement,
+	repeatOfField,
 } from "./basicActions";
 import { conditionQuestionPath } from "./conditions";
 import {
@@ -964,6 +968,9 @@ type ProposedTarget =
 	| { readonly kind: "session"; readonly text: string }
 	| {
 			readonly kind: "expression";
+			/** The Advanced selection that supplies the ID, directly or
+			 * inside the case lookup that checks its type. */
+			readonly selectionTag?: string;
 			/** For an Advanced selection the stored session reference is the case ID. */
 			readonly selectionCaseType?: string;
 			readonly keepTargetId?: true;
@@ -994,14 +1001,15 @@ interface ProposedRow {
 				readonly readsField?: DraftField;
 		  }
 		| { readonly kind: "capture"; readonly field: DraftField }
-		/** A child's direct answer or a date and time saved as a day. No
+		/** A child's direct answer or a bare read of a date and time. No
 		 *  expression reading binds these, so keep the path spelling here. */
 		| {
 				readonly kind: "answer";
 				readonly field: DraftField;
 				readonly site: ClaimSite;
-				readonly spelling?: "relative";
+				readonly spelling?: "relative" | "current";
 				readonly calendarDay?: true;
+				readonly untypedAnswer?: true;
 		  };
 	readonly condition?: { readonly text: string; readonly site: ClaimSite };
 	/**
@@ -1050,6 +1058,8 @@ export interface ProposedBlock {
 	readonly directTargetTypes?: readonly string[];
 	/** The final check actually paired with this block, before binding formulas. */
 	readonly lastGuard?: GuardKind;
+	/** The proven selected case type for an opening-date claim, before this block. */
+	readonly selectedCaseType?: string;
 	readonly noImplicitUpdate?: true;
 	readonly emptyIndex?: true;
 	readonly rawRename?: true;
@@ -1421,6 +1431,22 @@ function rowAnswer(
 		allowRelative: true,
 	});
 	return path === undefined ? undefined : fieldAt(xform, path);
+}
+
+/** A direct answer bypasses the expression reader. As in bindFieldPaths,
+ * only a question in this row or an enclosing row already uses current().
+ * The final block comparison still checks the full climb from the bind. */
+function directAnswerSpelling(
+	node: FormSyntax | undefined,
+	rowPath: readonly string[],
+	root: string,
+	field: DraftField,
+): "relative" | "current" | undefined {
+	if (!node || relativeContextPathSteps(node) === undefined) return;
+	if (resolveContextPath(node, rowPath, root) === undefined) return "relative";
+	const repeat = repeatOfField(field);
+	if (repeat?.node.path.every((step, index) => rowPath[index] === step)) return;
+	return "current";
 }
 
 /**
@@ -2279,7 +2305,7 @@ function readBlock(
 	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
 	place: HqPlace,
-	earlierCreates: ReadonlyMap<string, true>,
+	earlierCreates: ReadonlyMap<string, SelectedReach>,
 ): BlockRead {
 	const root = xform.parsed.dataRoot.name;
 	const advanced = advancedCaseReading(form);
@@ -2664,8 +2690,11 @@ function readBlock(
 			earlierCreates,
 			site("case/@case_id", "calculate"),
 		);
+		const selection =
+			target.kind === "session" || target.kind === "expression"
+				? selectionForId(target.text)
+				: undefined;
 		if (target.kind === "session") {
-			const selection = selectionForId(idText);
 			if (
 				selection !== undefined &&
 				(selection !== advanced?.ownSelection ||
@@ -2699,6 +2728,8 @@ function readBlock(
 					};
 			}
 		}
+		if (target.kind === "expression" && selection !== undefined)
+			target = { ...target, selectionTag: selection.tag };
 		const usesRawCaseId = target.kind === "expression" && target.keepTargetId;
 		if (parts.has("close")) {
 			if (targetsWorkerRecord(target))
@@ -3088,41 +3119,45 @@ function readBlock(
 			);
 			const requiresPresentAnswer =
 				hasEntryTarget && condition !== bind.attribs.relevant;
-			// A date-and-time answer read bare into the row's untyped leaf keeps
-			// its day: Core wraps the `Date` there as `DateData`
-			// (`Recalculate.java::wrapData`). So does a Hidden Value bound
-			// `xsd:dateTime` whose calculation holds a date (the date-and-time
-			// split's join among them), read as HQ's basic update reads it
-			// (`basicActions.ts::hiddenClockCalculation`).
-			const hiddenDay =
-				readsField?.kind === "hidden" &&
-				boundDateTime(form, readsField) &&
-				hiddenClockCalculation(form, readsField) === "day";
-			const rawDay =
+			// At a bare update leaf Core wraps a Date as DateData but keeps
+			// a calculated string intact, even under an xsd:dateTime bind.
+			// An explicit format or a fixed column has its own conversion.
+			const bare =
 				!fixedText &&
 				readsField !== undefined &&
-				(readsField.kind === "datetime" || hiddenDay) &&
 				sameXPathText(text, value.text, { ruleSet: "form" });
-			// The source bind holds the instant though the leaf saves its day,
-			// so the Hidden Value keeps its chosen date-and-time type, as the
-			// split writes it and HQ's basic update reads it.
-			if (rawDay && hiddenDay && readsField !== undefined) {
+			const clockAnswer =
+				bare && boundDateTime(form, readsField)
+					? hiddenClockAnswer(form, readsField)
+					: undefined;
+			const ordinaryClock =
+				bare &&
+				clockAnswer !== undefined &&
+				!isWritableStandardCaseOperationProperty(property) &&
+				!isSavedCaseMetadataWrite({ property, reservedName: true }) &&
+				xform.binds.get(readsField.node)?.logic.calculate !== undefined;
+			if (ordinaryClock && clockAnswer.result === "invalid")
+				return fail(BASIC_CLAIMS.invalidClockConversion);
+			if (ordinaryClock && clockAnswer.result === "unknown")
+				return fail(BASIC_CLAIMS.datetimeStraight);
+			const rawUntyped = ordinaryClock && !clockAnswer.calendar;
+			const rawDay =
+				bare &&
+				(readsField.kind === "datetime" ||
+					(clockAnswer?.result === "day" && !rawUntyped));
+			if ((rawDay || rawUntyped) && clockAnswer !== undefined) {
 				const clock = readsField;
 				ctx.writeDraft(() => {
 					clock.field.answerType = "datetime";
 				});
 			}
-			// bindFieldPaths supplies current() for an answer in the same or
-			// an enclosing repeat. Only a bare path needs an explicit spelling.
 			const directAnswer = (field: DraftField): ProposedRow["value"] => ({
 				kind: "answer",
 				field,
 				site: { element: bind, attribute: "calculate" },
-				...(valueNode !== undefined &&
-					resolveContextPath(valueNode, rowPath, root) === undefined && {
-						spelling: "relative" as const,
-					}),
+				spelling: directAnswerSpelling(valueNode, rowPath, root, field),
 				...(rawDay && { calendarDay: true as const }),
+				...(rawUntyped && { untypedAnswer: true as const }),
 			});
 			let answerAsIs: ProposedRow["answerAsIs"];
 			if (
@@ -3167,7 +3202,7 @@ function readBlock(
 				property,
 				...(requiresPresentAnswer && { requiresPresentAnswer: true as const }),
 				value: value.value ??
-					(rawDay ? directAnswer(readsField) : undefined) ?? {
+					(rawDay || rawUntyped ? directAnswer(readsField) : undefined) ?? {
 						kind: "text",
 						text: earlierId ?? value.text,
 						site: { element: bind, attribute: "calculate" },
@@ -3587,7 +3622,7 @@ function earlierCaseIdFromContext(
 	node: FormSyntax | undefined,
 	context: readonly string[],
 	root: string,
-	earlier: ReadonlyMap<string, true>,
+	earlier: ReadonlyMap<string, SelectedReach>,
 ): string | undefined {
 	if (node === undefined) return undefined;
 	const steps = relativeContextPathSteps(node);
@@ -3608,7 +3643,7 @@ function readTarget(
 	text: string,
 	context: readonly string[],
 	caseType: string,
-	earlierCreates: ReadonlyMap<string, true>,
+	earlierCreates: ReadonlyMap<string, SelectedReach>,
 	site: ClaimSite,
 ): ProposedTarget {
 	const root = xform.parsed.dataRoot.name;
@@ -4495,6 +4530,14 @@ function createdTargetTypes(
 	return caseTypesAfterChanges(xform, undefined, block, [made, ...changes]);
 }
 
+function createdTypes(made: NonNullable<BlockRead["proposal"]>) {
+	if (made.typeExpression !== undefined)
+		return namedCaseTypesOf(made.typeExpression.text);
+	if (made.typeChoice !== undefined && !made.typeChoice.reapplyPrimaryAtEnd)
+		return [made.caseType, made.typeChoice.otherwise];
+	return made.caseType === "" ? [] : [made.caseType];
+}
+
 export function namedCaseTypesOf(text: string): readonly string[] {
 	const result = finiteCaseTypeResults(parse(text));
 	return result?.every(isCatalogTypeName) ? result : [];
@@ -4610,6 +4653,11 @@ export function proposedLinkTypes(
 		: [...new Set([...retained, ...changed])];
 }
 
+type TypeEffect = NonNullable<BlockRead["proposal"]> & {
+	/** Only opening-date accounting follows possible aliases of the selected ID. */
+	readonly selectedReach?: "direct" | "possible";
+};
+
 /** Keep every type a direct ID can hold when a prior block or its type
  * leaf may be absent. An empty set means the possible types are open.
  * Undefined means the ID does not exist on that branch. As in
@@ -4619,7 +4667,7 @@ function caseTypesAfterChanges(
 	xform: ReadXForm,
 	initial: readonly string[] | undefined,
 	block: ReadSaveToCaseBlock,
-	changes: readonly NonNullable<BlockRead["proposal"]>[],
+	changes: readonly TypeEffect[],
 ): readonly string[] {
 	let actual = initial;
 	const entered: {
@@ -4644,17 +4692,7 @@ function caseTypesAfterChanges(
 		for (const group of groups.slice(shared))
 			entered.push({ ...group, before: actual });
 	};
-	for (const change of changes) {
-		moveTo(sourceGroupConditions(xform, change.block));
-		if (isCall(change.condition?.text, "false")) continue;
-		if (change.kind === "create") {
-			const { caseType, typeChoice, typeExpression } = change;
-			if (typeExpression) actual = namedCaseTypesOf(typeExpression.text);
-			else if (typeChoice && !typeChoice.reapplyPrimaryAtEnd)
-				actual = [caseType, typeChoice.otherwise];
-			else actual = caseType === "" ? [] : [caseType];
-		}
-		if (actual === undefined) continue;
+	const afterTypeWrite = (change: TypeEffect, before: readonly string[]) => {
 		const active =
 			change.retypeExpression !== undefined
 				? namedCaseTypesOf(change.retypeExpression.text)
@@ -4673,10 +4711,10 @@ function caseTypesAfterChanges(
 			fixed === undefined &&
 			independent === undefined
 		)
-			continue;
+			return before;
 		const mainSkipped = isCall(typeCondition, "false");
 		if (mainSkipped && fallback === undefined && independent === undefined)
-			continue;
+			return before;
 		const result =
 			independent !== undefined
 				? namedCaseTypesOf(independent.text)
@@ -4689,16 +4727,34 @@ function caseTypesAfterChanges(
 							: active && active.length > 0
 								? [...new Set([...active, fallback])]
 								: [];
+		return alwaysChanges || fallback !== undefined || independent !== undefined
+			? result
+			: joinCaseTypes(before, result);
+	};
+	for (const change of changes) {
+		moveTo(sourceGroupConditions(xform, change.block));
+		if (isCall(change.condition?.text, "false")) continue;
+		// A later reference to a create's own ID can only run on a branch
+		// where the create ran. A skipped group leaves no earlier case.
+		if (change.kind === "create" && change.selectedReach === undefined) {
+			actual = afterTypeWrite(change, createdTypes(change));
+			continue;
+		}
+		if (actual === undefined) continue;
+		// A create on an existing ID assigns its type before its own update
+		// and guards. Only the final type survives on the matching branch.
+		const result = afterTypeWrite(
+			change,
+			change.kind === "create" ? createdTypes(change) : actual,
+		);
+		if (result === actual) continue;
 		// This pass precedes field identity minting. The draft repeat node
 		// already identifies the same iteration without conflating it with root.
-		const inScope = enclosingCaseEffect(change.block, block);
-		const alwaysRetypes =
-			inScope &&
-			(change.kind === "create" ||
-				change.condition === undefined ||
-				isCall(change.condition.text, "true")) &&
-			(alwaysChanges || fallback !== undefined || independent !== undefined);
-		actual = alwaysRetypes ? result : joinCaseTypes(actual, result);
+		const alwaysApplies =
+			change.selectedReach !== "possible" &&
+			enclosingCaseEffect(change.block, block) &&
+			(change.condition === undefined || isCall(change.condition.text, "true"));
+		actual = alwaysApplies ? result : joinCaseTypes(actual, result);
 	}
 	moveTo(sourceGroupConditions(xform, block));
 	return actual ?? [];
@@ -4916,13 +4972,32 @@ function retainUntypedSelectedLinks(
 	return changed ? { ...proposal, links } : proposal;
 }
 
+function selectedId(text: string): boolean {
+	return sameXPathText(text, serializeForm(sessionDataRef("case_id")), {
+		ruleSet: "form",
+	});
+}
+
 function targetsSelectedCase(target: ProposedTarget): boolean {
-	return (
-		target.kind === "session" &&
-		sameXPathText(target.text, serializeForm(sessionDataRef("case_id")), {
-			ruleSet: "form",
-		})
-	);
+	return target.kind === "session" && selectedId(target.text);
+}
+
+type SelectedReach = "direct" | "possible" | "distinct";
+
+/** As in caseOperationTargetsProvablyDistinct, an answer-keyed create
+ * can overwrite an existing case. A fresh UUID and the worker cannot. */
+function selectedReach(
+	target: ProposedTarget,
+	creates: ReadonlyMap<string, SelectedReach>,
+): SelectedReach {
+	if (targetsWorkerRecord(target)) return "distinct";
+	if (target.kind === "op") return creates.get(target.path) ?? "possible";
+	if (target.kind === "new") {
+		if (target.authoredId !== undefined)
+			return selectedId(target.authoredId.text) ? "direct" : "possible";
+		return target.idFrom === undefined ? "distinct" : "possible";
+	}
+	return targetsSelectedCase(target) ? "direct" : "possible";
 }
 
 /** A subsequent operation's editor label is separate from the actual
@@ -4930,6 +5005,7 @@ function targetsSelectedCase(target: ProposedTarget): boolean {
 function withTargetTypes(
 	proposal: NonNullable<BlockRead["proposal"]>,
 	types: readonly string[],
+	openingTypes: readonly string[],
 ): NonNullable<BlockRead["proposal"]> {
 	const actual = types.includes(proposal.caseType)
 		? proposal.caseType
@@ -4937,6 +5013,7 @@ function withTargetTypes(
 	return {
 		...proposal,
 		...(types.length > 1 && { directTargetTypes: types }),
+		...(openingTypes.length === 1 && { selectedCaseType: openingTypes[0] }),
 		...(actual !== undefined &&
 			actual !== proposal.caseType && {
 				caseType: actual,
@@ -4998,7 +5075,8 @@ export function readSaveToCaseBlocks(
 	};
 	const placeOf = (block: ReadSaveToCaseBlock): HqPlace =>
 		questionPlace(form.place as Extract<HqPlace, { kind: "form" }>, block.path);
-	const earlierCreates = new Map<string, true>();
+	const earlierCreates = new Map<string, SelectedReach>();
+	const openingEffects: TypeEffect[] = [];
 	const proposed: { read: NonNullable<BlockRead["proposal"]> }[] = [];
 	const namedGuards = xform.saveToCaseBlocks.filter((block) => {
 		const role = xform.roles.get(
@@ -5108,10 +5186,11 @@ export function readSaveToCaseBlocks(
 			!guardBeside(xform, proposal.block, guards, "type")
 		)
 			proposal = markIndexLookups(proposal, new Set());
+		const reach = selectedReach(proposal.target, earlierCreates);
 		if (proposal.kind === "create")
 			earlierCreates.set(
 				`/${root}/${[...block.path, "case", "@case_id"].join("/")}`,
-				true,
+				reach,
 			);
 		// The selected case ID decides where a direct update or close lands.
 		// Vellum's type label remains in the editor. The operation uses the
@@ -5224,6 +5303,13 @@ export function readSaveToCaseBlocks(
 											),
 									)
 								: [];
+		const openingTypes =
+			addressesSelectedCase &&
+			!multiple &&
+			block.repeat === null &&
+			proposal.writes.some((row) => row.property === CASE_OPENED_DAY_PROPERTY)
+				? caseTypesAfterChanges(xform, listedTypes, block, openingEffects)
+				: [];
 		proposal = withTargetTypes(
 			retainUntypedSelectedLinks(
 				xform,
@@ -5232,10 +5318,12 @@ export function readSaveToCaseBlocks(
 				module.json.peek("doc_type") === "Module" ? listedTypes : [],
 			),
 			reachableTypes,
+			openingTypes,
 		);
 		// Compare a fixed assignment with the guard this operation would
 		// generate after resolving the ID. A literal matching the editor
 		// label can override an earlier change or a calculated type.
+		let finalGuardType: string | undefined;
 		if (proposal.kind === "update" || proposal.kind === "create") {
 			const defaultLiteral =
 				proposal.retypeCondition === undefined &&
@@ -5263,6 +5351,8 @@ export function readSaveToCaseBlocks(
 			if (guardTypeExpressions.length > 0)
 				proposal = { ...proposal, guardTypeExpressions };
 			const firstType = typeByGuard[0]?.type;
+			const lastType = typeByGuard.at(-1)?.type;
+			if (lastType?.kind === "fixed") finalGuardType = lastType.caseType;
 			if (
 				firstType !== undefined &&
 				typeByGuard.every(
@@ -5295,6 +5385,23 @@ export function readSaveToCaseBlocks(
 					proposal = { ...proposal, skippedGuardTypes };
 			}
 		}
+		// Keep the last physical type assignment before removing an ordering
+		// write. A rename guard can restore a type an earlier alias changed.
+		if (
+			reach !== "distinct" &&
+			(proposal.kind === "create" ||
+				proposal.retype !== undefined ||
+				proposal.retypeExpression !== undefined ||
+				proposal.guardTypeExpressions !== undefined ||
+				finalGuardType !== undefined)
+		)
+			openingEffects.push({
+				...proposal,
+				selectedReach: reach,
+				...(finalGuardType !== undefined && {
+					fixedRetypeGuardType: finalGuardType,
+				}),
+			});
 		proposed.push({
 			read:
 				reachableTypes.length === 1 && advancedTarget === undefined
@@ -6760,18 +6867,20 @@ function placeholder(expectation: "condition" | "value"): Expression {
 /** A question's answer as it is: the question's own term. */
 function answerOf(
 	field: DraftField,
-	spelling?: "relative",
+	spelling?: "relative" | "current",
 ): Expression | undefined {
 	return field.uuid === undefined
 		? undefined
 		: term({ kind: "field", uuid: field.uuid, ...(spelling && { spelling }) });
 }
 
-/** The operation a proposal writes into the draft, its texts as placeholders until the expression stage binds them. */
+/** The operation a proposal writes into the draft. A selected ID already
+ * has an identity. Other texts wait for the expression stage. */
 function operationOf(
 	form: DraftForm,
 	one: ProposedBlock,
 	byPath: ReadonlyMap<string, Uuid>,
+	selections: ReadonlyMap<string, Uuid>,
 	ownerChoice: "absent" | "acting-user",
 	sharedKeys: ReadonlyMap<string, KeyedCaseScope[]>,
 	keyOrigins: ReadonlyMap<string, string>,
@@ -6903,6 +7012,8 @@ function operationOf(
 			...(write.nativeScalar !== undefined && {
 				nativeScalar: write.nativeScalar,
 			}),
+			...(write.value.kind === "answer" &&
+				write.value.untypedAnswer && { untypedAnswer: true as const }),
 			// A leaf of a name CommCare keeps for a case's own information is
 			// held as this block saves it, and only here: no editor can mark a
 			// write (`CaseOperationWrite.reservedName`). The recorded opening
@@ -7085,6 +7196,13 @@ function operationOf(
 			...(forEach !== undefined && { forEach }),
 		} as CaseOperation;
 	}
+	// The catalog needs the same selection as the eventual bound expression
+	// to follow a shared entry's replacements. The registered expression
+	// still binds and checks the source in the ordinary expression pass.
+	const selected =
+		one.target.kind === "expression" && one.target.selectionTag !== undefined
+			? selections.get(one.target.selectionTag)
+			: undefined;
 	const target =
 		one.target.kind === "op"
 			? byPath.has(one.target.path)
@@ -7095,7 +7213,16 @@ function operationOf(
 				: one.target.kind === "session"
 					? { kind: "session" as const }
 					: one.target.kind === "expression"
-						? { kind: "expression" as const, expr: placeholder("value") }
+						? {
+								kind: "expression" as const,
+								expr:
+									selected === undefined
+										? placeholder("value")
+										: term({
+												kind: "session-datum",
+												datum: { kind: "form-selection", selection: selected },
+											}),
+							}
 						: undefined;
 	if (target === undefined) return undefined;
 	return {
@@ -7419,12 +7546,16 @@ export function writeSaveToCaseOperations(
 	const reading = READINGS.get(form);
 	if (reading === undefined) return;
 	const byPath = createPaths(form, reading);
+	const selections = new Map<string, Uuid>();
+	for (const [uuid, tag] of Object.entries(form.form.heldSelectionTags ?? {}))
+		selections.set(tag, uuid as Uuid);
 	const operations: CaseOperation[] = [];
 	for (const one of reading.proposals) {
 		const operation = operationOf(
 			form,
 			one,
 			byPath,
+			selections,
 			"absent",
 			sharedKeys,
 			keyOrigins,

@@ -36,6 +36,7 @@ import type {
 	SqlBool,
 } from "kysely";
 import { expressionBuilder, sql } from "kysely";
+import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
 import {
 	COMMCARE_DATE_FORMAT_TOKENS,
 	COMMCARE_DAY_NAMES_LONG,
@@ -48,6 +49,7 @@ import {
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { expressionChildren } from "@/lib/domain/expression/children";
 import {
+	copiesRestoredCalendarDay,
 	readChosenCaseProperty,
 	restoredPropertyById,
 } from "@/lib/domain/expression/chosenCase";
@@ -66,6 +68,7 @@ import {
 	coercesToDay,
 	instantOperand,
 	literalInstantText,
+	literalStoredInstantText,
 } from "@/lib/domain/expression/instantOperand";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
@@ -125,6 +128,7 @@ import {
 	CASE_SELECTION_CALLS,
 	CASE_UTF16_REWRITE_CALLS,
 } from "@/lib/domain/expressionFunctions";
+import type { Uuid } from "@/lib/domain/uuid";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import {
 	bindOnce,
@@ -213,9 +217,15 @@ export interface ExpressionCompileContext extends TermCompileContext {
 	numericBranchCondition?: Expression<SqlBool>;
 	/** Lexical depth keeps nested private SQL projections from shadowing guards. */
 	numericBranchDepth?: number;
-	/** A case block's Date Modified attribute binds xsd:dateTime. Core keeps
-	 * the clock when wrapping an evaluated Date in this binding. */
-	submissionDateTimeBinding?: true;
+	/** Date Modified binds xsd:dateTime. A formatted property writes the
+	 * stored moment as text. Both retain the clock of a typed Date. */
+	submissionDateTimeBinding?: "modified-at" | "property";
+	/** The output leaf receives the submitted text of a quoted temporal
+	 * literal, including its clock and any written offset. */
+	submissionLiteralText?: true;
+	/** The submitted scalar of a question or calculation at a marked output.
+	 * Reads in a guard or inside another calculation retain their own type. */
+	submittedUpdateAnswer?: (field: Uuid) => string | undefined;
 }
 
 // ---------------------------------------------------------------
@@ -2192,6 +2202,8 @@ function compileCaseCopyWrite(
 ): AliasableExpression<unknown> {
 	const bound = submittedBinding(expr, ctx);
 	if (bound) return bound;
+	const text = submittedTextOutput(expr, ctx);
+	if (text !== undefined) return eb.fn("to_jsonb", [text]);
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx, compileCaseCopyWrite);
 	if (expr.kind === "if")
@@ -2248,8 +2260,15 @@ function compileCaseCopyWrite(
                         from (select ${selection} as v offset 0) as calculated_answer)`;
 		}
 	}
-	const restored = restoredPropertyById(expr);
 	const chosen = readChosenCaseProperty(expr);
+	// A sibling may copy the exact text of a custom timestamp. A built-in
+	// date still reads as a calendar value and has no stored text to copy.
+	if (
+		copiesRestoredCalendarDay(expr) ||
+		(chosen && readingCaseMetadataType(chosen.property, ctx.reading) === "date")
+	)
+		return compileSubmittedBranch(expr, ctx);
+	const restored = restoredPropertyById(expr);
 	const leaf = restored
 		? compileRestoredCaseLeaf(
 				restored.leaf,
@@ -2287,6 +2306,11 @@ export function compileSubmissionValue(
 ): AliasableExpression<unknown> {
 	const bound = submittedBinding(expr, ctx);
 	if (bound) return bound;
+	const outputContext = savedAsText
+		? { ...ctx, submissionLiteralText: true as const }
+		: ctx;
+	const text = submittedTextOutput(expr, outputContext, "direct");
+	if (text !== undefined) return text;
 	if (keepsCaseLeaf) {
 		let mayCopyVerifiedAnswer = false;
 		if (ctx.bindings.calculatedFieldClasses !== undefined)
@@ -2298,7 +2322,7 @@ export function compileSubmissionValue(
 			mayCopyVerifiedAnswer ||
 			hasCaseCopyOutput(expr, (uuid) => ctx.formFieldCalculations?.get(uuid))
 		)
-			return compileCaseCopyWrite(expr, ctx);
+			return compileCaseCopyWrite(expr, outputContext);
 	}
 	// A calculated answer already carries the lexical form written by Core's
 	// Recalculate.wrapData for its actual branch, including dates and strings
@@ -2319,7 +2343,7 @@ export function compileSubmissionValue(
 		expr.kind === "switch" ||
 		(expr.kind === "call" && expr.fn === "cond")
 	)
-		return compileSubmittedBranch(expr, ctx);
+		return compileSubmittedBranch(expr, outputContext);
 	if (savedAsText && canReturnNumericCaseText(expr, ctx))
 		return submittedCaseScalar(expr, ctx);
 	// A question's answer the form holds as text submits the text it holds,
@@ -2338,15 +2362,68 @@ export function compileSubmissionValue(
 	const type = submittedOutputType(expr, ctx);
 	if (type === "int" || type === "decimal")
 		return eb.cast(compileBranchValue(expr, ctx, false), "float8");
-	const compiled = compileExpression(expr, ctx);
+	// A generated leaf and its final write see the same DateData. Project
+	// the SQL day here, before the driver turns it into a local-midnight
+	// Date indistinguishable from an instant. Date Modified keeps its clock.
 	if (
 		type === "datetime" &&
 		!ctx.submissionDateTimeBinding &&
 		!(expr.kind === "term" && expr.term.kind === "field") &&
 		submittedDateIsTyped(expr, ctx)
 	)
-		return compileDeviceDay(expr, ctx);
-	return compiled;
+		return eb.cast(compileDeviceDay(expr, ctx), "text");
+	const compiled = compileExpression(expr, ctx);
+	return type === "date" && !ctx.submissionDateTimeBinding
+		? eb.cast(compiled, "text")
+		: compiled;
+}
+
+/** A quoted temporal literal or a marked answer can supply its
+ * own text in an output position. Keep the typed SQL cast everywhere
+ * that consumes the value, including predicates. */
+function submittedTextOutput(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	source: "direct" | "branch" = "branch",
+) {
+	if (value.kind !== "term") return;
+	const term = value.term;
+	if (ctx.submissionDateTimeBinding === "property") {
+		// The wire folds this literal before Core sees it. Preserve all
+		// six fractional digits without passing through a JS Date.
+		if (
+			term.kind === "literal" &&
+			term.data_type === "datetime" &&
+			typeof term.value === "string"
+		) {
+			const stored = literalStoredInstantText(term.value);
+			if (stored !== undefined) return eb.cast(eb.val(stored), "text");
+		}
+		return;
+	}
+	if (!ctx.submissionLiteralText) return;
+	if (ctx.submittedUpdateAnswer) {
+		const read = caseWriteValueField(value);
+		if (read?.link === false) {
+			// A selected number must keep its class for a later read of the
+			// update. Only a direct field can recover that class after SQL.
+			if (
+				source === "branch" &&
+				ctx.bindings.calculatedFieldClasses?.get(read.field) === "number"
+			)
+				return;
+			const text = ctx.submittedUpdateAnswer(read.field);
+			if (text !== undefined) return eb.cast(eb.val(text), "text");
+		}
+	}
+	if (
+		term.kind === "literal" &&
+		typeof term.value === "string" &&
+		(term.data_type === "datetime" ||
+			term.data_type === "time" ||
+			term.data_type === "date")
+	)
+		return eb.cast(eb.val(term.value), "text");
 }
 
 function submittedCaseScalar(
@@ -2450,6 +2527,8 @@ function compileSubmittedBranch(
 ): AliasableExpression<unknown> {
 	const bound = submittedBinding(expr, ctx);
 	if (bound) return bound;
+	const text = submittedTextOutput(expr, ctx);
+	if (text !== undefined) return eb.fn("to_jsonb", [text]);
 	switch (expr.kind) {
 		case "if":
 			return compileIf(

@@ -6,8 +6,8 @@
 // processor keeps the submitted text and caps it at 255 Unicode code points.
 // Nova writes Core's trimmed value into the form submission and requires a
 // nonblank case name. A visible question carries the check so the worker
-// sees the refusal there. Each such question an action reads gets one
-// trimmed sibling in the form's source, which the action names. The emitter
+// sees the refusal there. A Basic update reading a number, date or time
+// directly needs neither trimming nor a length or whitespace check. The emitter
 // and Preview's form engine both read this one derivation.
 
 import { partsAnswer, partsAnswerBy } from "./answers";
@@ -107,8 +107,8 @@ export interface CaseScalarTextOptions {
  * Value is among them: it takes the trimmed sibling, and no runtime checks a
  * constraint on it.
  *
- * An app brought in from CommCare HQ gains the check and the trimmed sibling
- * at its first publish wherever its source has neither, a change the
+ * An app brought in from CommCare HQ gains the check and any required
+ * trimmed sibling at its first publish, a change the
  * first-publish register declares (`case-names-checked`).
  */
 export function caseScalarTextGuards(
@@ -279,6 +279,9 @@ function deriveFormCaseScalarText(
 				continue;
 			}
 			if (!isCaseScalarTextProperty(view.property)) continue;
+			// A bounded answer needs no trim. Comparing the original
+			// question keeps the numeric comparison for edited answers.
+			if (view.basicScalar === "direct") continue;
 			if (readingSibling?.has(view.operationUuid) ?? true)
 				siblings.add(fieldUuid);
 			if (view.property === "case_name") {

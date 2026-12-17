@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { proseText } from "@/lib/domain/prose";
-import type { CaseType } from "../blueprint";
+import { ownedSnapshot, partAnswer } from "../answers";
+import type { CaseProperty, CaseType } from "../blueprint";
+import { declaredTextBesideNumber } from "../caseTypeFormula";
 import {
 	caseDataTypeForFieldKind,
+	casePropertyIn,
 	caseRefAcceptMap,
+	caseTypeIn,
 	getModuleCaseTypes,
 	reachableCaseTypes,
 	toReachableIndex,
@@ -28,6 +32,62 @@ const TYPES: CaseType[] = [
 		properties: [prop("visit_date")],
 	},
 ];
+
+describe("case declarations read by writers", () => {
+	it("uses the first matching type and property even before duplicate names are rejected", () => {
+		const catalog = ownedSnapshot("duplicate declarations", [
+			{ name: "visit", properties: [prop("score"), prop("score")] },
+			{ name: "visit", properties: [prop("extra")] },
+		]);
+		expect(caseTypeIn(catalog, "visit")).toBe(catalog[0]);
+		expect(casePropertyIn(catalog, "visit", "score")).toBe(
+			catalog[0].properties[0],
+		);
+		expect(casePropertyIn(catalog, "visit", "extra")).toBeUndefined();
+	});
+
+	it.each([8, 64])(
+		"shares the declarations across %i writes on both provisional and settled catalogs",
+		(size) => {
+			let reads = 0;
+			const several = new Set(["visit", "review"]);
+			const types: CaseType[] = [...several].map((name) => ({
+				name,
+				properties: Array.from(
+					{ length: size },
+					(_, index): CaseProperty => ({
+						get name() {
+							reads++;
+							return `result_${index}`;
+						},
+						data_type: name === "visit" ? "int" : "text",
+						label: proseText("Result"),
+					}),
+				),
+			}));
+			const check = (catalog: readonly CaseType[]) => {
+				for (let index = 0; index < size; index++)
+					if (!declaredTextBesideNumber(catalog, several, `result_${index}`))
+						return false;
+				return true;
+			};
+			// One inference pass uses an open catalog. A later pass must
+			// see a change made between the two.
+			const pass = partAnswer("mixed writers", check);
+			expect(pass(types)).toBe(true);
+			expect(reads).toBeLessThanOrEqual(4 * size);
+			types[1].properties[0] = { ...prop("result_0"), data_type: "date" };
+			expect(pass(types)).toBe(false);
+			types[1].properties[0] = prop("result_0");
+			// After settlement, a second walk must read no names at all.
+			const settled = ownedSnapshot("mixed declarations", types);
+			expect(check(settled)).toBe(true);
+			reads = 0;
+			expect(check(settled)).toBe(true);
+			expect(reads).toBe(0);
+		},
+	);
+});
 
 describe("reachableCaseTypes — own + ancestors, depth = parent-index hops", () => {
 	it("own type is depth 0, parent depth 1, grandparent depth 2", () => {

@@ -13,6 +13,8 @@
 
 import type { Draft } from "immer";
 import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
+import { slotTypeErrors } from "@/lib/domain/caseWriteMark";
+import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import type {
@@ -183,6 +185,8 @@ export interface ExpressionReadEnv {
 	/** `ReaderInput.held.caseTypes`: the type the document Nova holds declares for each
 	 *  property step 1 declares (`noteProperty`). */
 	readonly knownCaseTypes?: ReaderKnownCaseTypes;
+	/** Only the full reading checks the bound writers together. */
+	readonly withWriterTypes?: (doc: BlueprintDoc) => BlueprintDoc;
 	/** The properties the search stage typed `date` only for a date range field over them
 	 *  (`search/dateRangeGuesses.ts`), by `guessKey`, which a record slot's comparison types
 	 *  as it compares them. */
@@ -957,7 +961,20 @@ function refusals(
 	context: ExpressionContext,
 ): readonly CheckError[] {
 	const isListFilter = context.slot.slot === "case_list_filter";
-	const errors = checkExpression(tree, context).errors.filter(
+	const result = checkExpression(tree, context);
+	// As in validateNameExpression, a direct Hidden Value's own field rule
+	// judges the assignment. Calculated names and owners still require text.
+	const answer =
+		context.slot.slot === "case_operation_name"
+			? caseWriteValueField(tree)
+			: undefined;
+	const checked =
+		answer &&
+		!answer.link &&
+		context.form?.fields.get(answer.field)?.kind === "hidden"
+			? slotTypeErrors(result, true)
+			: result.errors;
+	const errors = checked.filter(
 		(error) =>
 			!platformLeaf(error) &&
 			!(error.reason === "saved-name-in-search" && isListFilter),
@@ -1197,6 +1214,10 @@ export function* readExpressionsSteps(
 	const refusedTrees = new WeakSet<Expression>();
 	const treesOf = (): Map<number, Expression> =>
 		new Map([...boundTrees()].filter(([, tree]) => !refusedTrees.has(tree)));
+	// A writer's property may now hold text. Another calculation reading
+	// that writer's Hidden Value still reads the original clock.
+	const forChecking = (bound: BlueprintDoc) =>
+		env.withWriterTypes?.(bound) ?? bound;
 	/** `over` holding every tree of `of` the checker admits over it: each
 	 *  tree is checked over the document written so far, and a refused one
 	 *  is left out of it and recorded in `left`, until none more is. Only a
@@ -1215,7 +1236,10 @@ export function* readExpressionsSteps(
 					([, tree]) => !refusedTrees.has(tree) && !left.has(tree),
 				),
 			);
-			const doc = written(over, pending, sites, trees);
+			const bound = written(over, pending, sites, trees);
+			// The staging pass holds only the Hidden Values. Wait until the
+			// case operations also have their calculated values.
+			const doc = left === refusedTrees ? forChecking(bound) : bound;
 			let more = false;
 			for (const [index, tree] of trees) {
 				const context = contextOf(
@@ -1541,12 +1565,16 @@ export function* readExpressionsSteps(
 	}
 	yield;
 	const circumstances: ExpressionReading["circumstances"][number][] = [];
-	const checked = written(
-		base,
-		pending,
-		sites,
-		new Map([...boundTrees(), ...leveled]),
-	);
+	// Reuse the print's document and its writer inference when it holds every
+	// tree unchanged. A refusal or a different spelling needs its own check.
+	const all = boundTrees();
+	const checked =
+		leveled.size === 0 &&
+		![...all.values()].some((tree) => refusedTrees.has(tree))
+			? current
+			: forChecking(
+					written(base, pending, sites, new Map([...all, ...leveled])),
+				);
 
 	yield;
 	// 5. Check every held slot over the document that holds every bound

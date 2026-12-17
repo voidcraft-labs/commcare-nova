@@ -22,6 +22,7 @@ import { partsAnswer } from "./answers";
 import type { BlueprintDoc, CaseType } from "./blueprint";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
 import type { CasePropertyDataType } from "./casePropertyTypes";
+import { basicScalarAnswer } from "./caseTypes";
 import { columnPropertyScope } from "./columnRelation";
 import { copiesRestoredCalendarDay } from "./expression/chosenCase";
 import { isClockKeepingDate } from "./expression/datePattern";
@@ -52,6 +53,10 @@ import {
 	sameCaseWriteKey,
 } from "./forms";
 import { caseSelectionCardinality } from "./modules";
+import {
+	isSavedCaseMetadataWrite,
+	isWritableStandardCaseProperty,
+} from "./standardCaseProperties";
 import type { Uuid } from "./uuid";
 
 /** HQ follows this literal path on the worker's restored case. The app's
@@ -194,7 +199,12 @@ export interface FieldCaseWriteView {
 	readonly link: boolean;
 	/** An explicit projection of the question's calendar day. */
 	readonly calendarDay?: true;
+	/** A Basic question supplying a fixed text column. The gate checks
+	 * the physical slot before the first publish records its placement. */
+	readonly basicScalar?: "direct" | "guarded";
 	readonly untypedAnswer?: true;
+	/** A marked update leaf whose name also identifies case metadata. */
+	readonly savedMetadata?: true;
 	readonly destination: FieldCaseWriteDestination;
 }
 
@@ -475,6 +485,7 @@ export function savesFormattedInstant(
 ): boolean {
 	return (
 		calendarDay === undefined &&
+		!isSavedCaseMetadataWrite(write) &&
 		!copiesRestoredCalendarDay(write.value) &&
 		!write.untypedAnswer &&
 		(destination === "datetime" ||
@@ -508,6 +519,21 @@ export function caseNameCalendarDayRead(
 ): Extract<Expression, { kind: "term" }> | undefined {
 	if (value?.kind !== "format-date" || value.pattern !== "%Y-%m-%d") return;
 	return caseWriteCalendarDayRead(doc, value.date);
+}
+
+/** A Basic update compares the source question before storing the submitted
+ * text. An unplaced update also needs usesBasicOwnSlot. */
+export function basicOwnUpdate(
+	form: FormType,
+	operation: CaseOperation,
+): boolean {
+	return (
+		(form === "registration" || form === "followup" || form === "close") &&
+		operation.action === "own" &&
+		(operation.placement === undefined ||
+			(operation.placement.kind === "basic" &&
+				operation.placement.slot === "own"))
+	);
 }
 
 /** The questions and physical property types a worker saves through this
@@ -546,6 +572,11 @@ function deriveFormViews(
 		const operationType = operation.retype ?? typeOfOperation(operation);
 		if (operationType === undefined) continue;
 		const destination = operationDestination(operation, form.type, ownUuid);
+		const basic = basicOwnUpdate(form.type, operation);
+		const scalarOf = (field: Uuid) => {
+			const basicScalar = basicScalarAnswer(slice.fields[field]?.kind);
+			return basicScalar && { basicScalar };
+		};
 		const slotView = (
 			slot: "name" | "owner",
 			value: Expression | undefined,
@@ -566,6 +597,9 @@ function deriveFormViews(
 							? operation.nameOnlyIfChanged
 							: operation.ownerOnlyIfChanged) === true,
 					link: read.link,
+					// A registration updates the external ID with the same
+					// action, but creates the case with its own name and owner.
+					...(basic && form.type !== "registration" && scalarOf(read.field)),
 					...(day !== undefined && { calendarDay: true }),
 					destination,
 				},
@@ -603,8 +637,13 @@ function deriveFormViews(
 					...(key.via === undefined ? {} : { via: key.via }),
 					onlyIfChanged: write.onlyIfChanged === true,
 					link: read.link,
+					...(basic &&
+						key.via === undefined &&
+						isWritableStandardCaseProperty(write.property) &&
+						scalarOf(read.field)),
 					...(day !== undefined && { calendarDay: true }),
 					...(write.untypedAnswer && { untypedAnswer: true }),
+					...(isSavedCaseMetadataWrite(write) && { savedMetadata: true }),
 					destination: key.via === undefined ? destination : "ancestor",
 				},
 				read.field,

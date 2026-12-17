@@ -1,5 +1,12 @@
 import { z } from "zod";
-import type { BlueprintDoc, Expression, Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	caseWriteValueField,
+	type Expression,
+	type Form,
+	isSavedCaseMetadataWrite,
+	type Uuid,
+} from "@/lib/domain";
 import { rawCaseFacetSlot } from "@/lib/domain/caseWriteViews";
 import { caseWriteNumberText } from "@/lib/domain/expression/caseWriteNumberText";
 import {
@@ -94,6 +101,7 @@ export function caseCalculationRoots(
 	const roots = new Set<Uuid>();
 	if (!form) return roots;
 	const { fields } = form;
+	const saved = savedCalculationSources(doc, doc.forms[formUuid]);
 	const requiresReplay = new Map<Uuid, boolean>();
 	const canHoldNumberOrBoolean = (uuid: Uuid): boolean => {
 		const field = fields.get(uuid);
@@ -167,7 +175,8 @@ export function caseCalculationRoots(
 		const field = fields.get(uuid);
 		if (
 			field?.kind === "hidden" &&
-			(field.type === "decimal" ||
+			(saved.has(uuid) ||
+				field.type === "decimal" ||
 				field.type === "int" ||
 				canHoldNumberOrBoolean(uuid))
 		)
@@ -186,6 +195,29 @@ export function caseCalculationRoots(
 		}
 	}
 	return roots;
+}
+
+/** A marked ordinary update copies a calculated Hidden Value directly.
+ * A saved metadata update can also select one in a branch. Both need
+ * the actual answer class even under a date and time bind. */
+export function savedCalculationSources(
+	doc: BlueprintDoc,
+	form: Form,
+): Set<Uuid> {
+	const sources = new Set<Uuid>();
+	for (const operation of form.caseOperations ?? []) {
+		for (const write of operation.writes ?? []) {
+			if (!write.untypedAnswer && !isSavedCaseMetadataWrite(write)) continue;
+			visitAssignmentOutputs(write.value, [], (output) => {
+				const read = caseWriteValueField(output);
+				if (read?.link !== false) return;
+				const field = doc.fields[read.field];
+				if (field?.kind === "hidden" && field.calculate !== undefined)
+					sources.add(read.field);
+			});
+		}
+	}
+	return sources;
 }
 
 /** Record exactly the forms whose Hidden Values need submission replay. */

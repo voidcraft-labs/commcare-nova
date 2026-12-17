@@ -26,6 +26,7 @@ import {
 	type ProseTemplate,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy, ownedSnapshot } from "@/lib/domain/answers";
 import { and } from "@/lib/domain/expression/builders";
 import {
 	expressionFacts,
@@ -53,7 +54,7 @@ import { planLanguageWire } from "../../languageWire";
 import { commCareLocalization } from "../../localization";
 import { inertLookupWireNaming } from "../../lookup/naming";
 import { type SourceTable, tableOf } from "../../sourceKeys";
-import { rethrowWorkStop } from "../../workMeter";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { fieldBindType, hiddenAnswerTypeOf } from "../../xform/bindType";
 import { protectConstraintMessage } from "../../xform/constraintMessage";
 import { questionDatetimeCaseValue } from "../../xform/datetimeCaseValue";
@@ -73,6 +74,7 @@ import { datetimeSpelling, G, HOLE, matchesHoles, sameTree } from "./generated";
 import {
 	type DraftField,
 	expressionEnvOf,
+	inDocumentOrder,
 	type ReadSourceNames,
 	type ReadXForm,
 } from "./index";
@@ -213,18 +215,6 @@ function readsOf(
 	};
 	visit(expression);
 	return read;
-}
-
-function fieldsOf(form: ReadXForm): DraftField[] {
-	const order: DraftField[] = [];
-	const walk = (parent: DraftField | null) => {
-		for (const field of form.childrenOf(parent)) {
-			order.push(field);
-			walk(field);
-		}
-	};
-	walk(null);
-	return order;
 }
 
 /** Whether the expression stage held what a bind's attribute registered. */
@@ -373,7 +363,7 @@ function defaultUnread(
 function settleBothSources(ctx: ReadContext, form: DraftForm): void {
 	const xform = form.xform;
 	if (xform === null) return;
-	for (const field of fieldsOf(xform)) {
+	for (const field of inDocumentOrder(xform)) {
 		if (field.bothSources === undefined) continue;
 		const doc = ctx.doc;
 		const unread =
@@ -579,7 +569,7 @@ function countRowPaths(
 	const form = formStructure(doc, formUuid);
 	if (form === undefined) return paths;
 	const projection = formNodeProjection(doc, form, { surface: "wire" });
-	for (const field of fieldsOf(xform)) {
+	for (const field of inDocumentOrder(xform)) {
 		const uuid = field.uuid;
 		if (field.kind !== "repeat" || uuid === undefined) continue;
 		const coordinates = projection.graph.path({ kind: "field", uuid });
@@ -1183,14 +1173,78 @@ function sameFormValues(
 function emittedHiddenBind(
 	doc: BlueprintDoc,
 	field: Field,
+	views?: ReturnType<typeof fieldCaseWriteViews>,
 ): string | undefined {
+	if (field.kind === "hidden" && field.answerType !== undefined)
+		return fieldBindType(field, [], []) ?? undefined;
+	const writes = views ?? fieldCaseWriteViews(doc, field.uuid);
 	return (
 		fieldBindType(
 			field,
-			effectiveCaseTypes(doc),
-			fieldCaseWriteViews(doc, field.uuid),
+			writes.length === 0 ? [] : effectiveCaseTypes(doc),
+			writes,
 		) ?? undefined
 	);
+}
+
+/** An intermediate clock can also supply a name or an owner. These
+ * facets have fixed storage. Only a property writer can depend on a
+ * catalog type that case management still has to settle. */
+export function settleIntermediateClocks(ctx: ReadContext): void {
+	const doc = ctx.doc;
+	if (doc === undefined) return;
+	ctx.doc = withHiddenAnswerTypes(
+		doc,
+		hiddenBindings(ctx, doc, "clocks"),
+		"intermediate",
+	);
+}
+
+type HiddenBindings = ReadonlyMap<Uuid, "text" | "datetime">;
+
+const withClockBindings = documentAnswerBy(
+	"reader document with source clocks",
+	// Each trial owns an immutable snapshot. Two readings can have different
+	// source binds even when they try the same document.
+	(clocks: HiddenBindings) => clocks,
+	(doc, clocks: HiddenBindings) => withHiddenAnswerTypes(doc, clocks, "all"),
+);
+
+/** A calculation can read a clock even if the Hidden Value saves nothing
+ * itself. Check each candidate against the source binds before judging
+ * assignments, including the ones that supply a property type. */
+export function clockBindingTrial(ctx: ReadContext, doc: BlueprintDoc) {
+	const clocks = ownedSnapshot(
+		"Hidden Value clock binds",
+		hiddenBindings(ctx, doc, "clocks"),
+	);
+	return (candidate: BlueprintDoc) =>
+		clocks.size === 0 ? candidate : withClockBindings(candidate, clocks);
+}
+
+function hiddenBindings(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	include: "clocks" | "all",
+): HiddenBindings {
+	const binds = new Map<Uuid, "text" | "datetime">();
+	for (const module of ctx.draft.modules)
+		for (const { uuid, xform } of module.forms) {
+			if (xform === null || doc.forms[uuid] === undefined) continue;
+			for (const field of inDocumentOrder(xform)) {
+				chargeWork("visit", 1);
+				if (
+					field.kind !== "hidden" ||
+					field.standIn ||
+					field.uuid === undefined
+				)
+					continue;
+				const source = hiddenAnswerTypeOf(xform.binds.get(field.node)?.type);
+				if (source === "datetime" || (include === "all" && source === "text"))
+					binds.set(field.uuid, source);
+			}
+		}
+	return binds;
 }
 
 /** A Hidden Value whose source binds the text or date-and-time class, which
@@ -1199,24 +1253,32 @@ function emittedHiddenBind(
  * becomes the chosen answer type, so the export binds what the source binds.
  * Where it writes the same class the value stays automatic, which is how
  * Nova's own export of an automatic Hidden Value reads back. */
-function settleHiddenAnswerTypes(
-	ctx: ReadContext,
-	xform: ReadXForm,
+function withHiddenAnswerTypes(
 	doc: BlueprintDoc,
-): void {
+	binds: HiddenBindings,
+	stage: "intermediate" | "all",
+): BlueprintDoc {
 	const chosen = new Map<Uuid, "text" | "datetime">();
-	for (const field of fieldsOf(xform)) {
-		if (field.kind !== "hidden" || field.standIn || field.uuid === undefined)
-			continue;
-		const source = hiddenAnswerTypeOf(xform.binds.get(field.node)?.type);
-		if (source !== "text" && source !== "datetime") continue;
-		const stored = doc.fields[field.uuid];
+	for (const [uuid, source] of binds) {
+		chargeWork("visit", 1);
+		const stored = doc.fields[uuid];
 		if (stored?.kind !== "hidden" || stored.answerType !== undefined) continue;
-		if (hiddenAnswerTypeOf(emittedHiddenBind(doc, stored)) !== source)
-			chosen.set(field.uuid, source);
+		const writes = fieldCaseWriteViews(doc, uuid);
+		if (
+			stage === "intermediate" &&
+			writes.some(
+				(write) =>
+					write.slot === "write" &&
+					!write.fromLinkedRecord &&
+					!write.savedMetadata,
+			)
+		)
+			continue;
+		if (hiddenAnswerTypeOf(emittedHiddenBind(doc, stored, writes)) !== source)
+			chosen.set(uuid, source);
 	}
-	if (chosen.size === 0) return;
-	ctx.doc = withCandidate(doc, (draft) => {
+	if (chosen.size === 0) return doc;
+	return withCandidate(doc, (draft) => {
 		for (const [uuid, answerType] of chosen) {
 			const held = draft.fields[uuid];
 			if (held?.kind === "hidden") held.answerType = answerType;
@@ -1235,7 +1297,7 @@ function recordHiddenAnswerSpellings(
 ): void {
 	const readId =
 		ctx.input.source.modules[form.menu]?.forms[form.index]?.readUniqueId;
-	for (const field of fieldsOf(xform)) {
+	for (const field of inDocumentOrder(xform)) {
 		if (field.kind !== "hidden" || field.standIn || field.uuid === undefined)
 			continue;
 		const spelling = xform.binds.get(field.node)?.type;
@@ -1409,6 +1471,14 @@ function retainCountCarriers(
 /** Stage 10: the checks of each form that need the bound document. */
 export function finishForms(ctx: ReadContext): void {
 	const types = lookupTypes(expressionEnvOf(ctx));
+	// Decide all forms against the same catalog. Editing the fields once per
+	// form would invalidate whole-app inference before checking the next.
+	if (ctx.doc !== undefined)
+		ctx.doc = withHiddenAnswerTypes(
+			ctx.doc,
+			hiddenBindings(ctx, ctx.doc, "all"),
+			"all",
+		);
 	for (const module of ctx.draft.modules)
 		for (const form of module.forms) {
 			const xform = form.xform;
@@ -1416,8 +1486,7 @@ export function finishForms(ctx: ReadContext): void {
 			const doc = ctx.doc;
 			if (doc === undefined || xform === null) continue;
 			if (doc.forms[form.uuid] === undefined) continue;
-			settleHiddenAnswerTypes(ctx, xform, doc);
-			const bound = retainCountCarriers(ctx.doc ?? doc, form.uuid, xform);
+			const bound = retainCountCarriers(doc, form.uuid, xform);
 			ctx.doc = bound;
 			recordHiddenAnswerSpellings(ctx, form, xform, bound);
 			settleChoices(ctx, bound, xform, types);

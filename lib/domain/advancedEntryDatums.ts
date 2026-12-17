@@ -44,12 +44,14 @@ import { documentAnswerBy, partsAnswer } from "./answers";
 import {
 	basicCaseSlots,
 	type CaseSlotFacts,
+	caseSlotFacts,
 	type FormCaseScope,
 	formCaseScope,
 	heldOwnOrCreateBlockExpresses,
 	isWorkerRecordUpdate,
 	needsCaseBlock,
 	ownSlotReasons,
+	saveToCasePlacementHasScope,
 	sharingCloses,
 	stateCondition,
 } from "./basicCaseSlots";
@@ -379,33 +381,64 @@ export function entryOperationCaseType(
 	op: CaseOperation,
 ): string | undefined {
 	const shared = doc.forms[entryUuid]?.shadowOf;
-	const contentUuid = shared?.form ?? entryUuid;
-	const original = operationCaseType(doc, contentUuid, op);
-	const parent = doc.forms[contentUuid];
-	if (!shared || !parent || parent.shadowOf || op.action === "create")
-		return original;
-	if (op.action === "own" || op.target.kind === "session")
-		return formEntryRecord(doc, entryUuid).caseType;
-	const index =
-		op.target.kind === "worker-record"
-			? sharedWorkerSelectionIndex(doc, parent, op)
-			: chainLoadOfTarget(doc, parent.uuid, op.target);
-	if (index === undefined) return original;
-	const selection = formCaseSelections(doc, parent.uuid)[index]?.uuid;
-	return shared.selections.find(
-		(row) => row.kind === "replace" && row.selection === selection,
-	)?.caseType;
+	return shared
+		? sharedOperationType({ doc, entryUuid, shared, op })
+		: operationCaseType(doc, entryUuid, op);
 }
 
-/** The parent's worker update can be an independent XForm block, or an
- * update of an opening choice. Only the latter follows a replacement. */
-function sharedWorkerSelectionIndex(
+// Eligibility for an Advanced load checks every write. Each write's
+// assignment asks for the same destination. Callers may propose a different
+// placement under the same operation UUID, so the operation is a subject.
+interface SharedOperation {
+	readonly doc: BlueprintDoc;
+	readonly entryUuid: Uuid;
+	readonly shared: NonNullable<Form["shadowOf"]>;
+	readonly op: CaseOperation;
+}
+
+const sharedOperationType = partsAnswer(
+	"shared entry operation case type",
+	{ doc: true, entryUuid: true, shared: true, op: true },
+	({ doc, entryUuid, shared, op }: SharedOperation) => {
+		const original = operationCaseType(doc, shared.form, op);
+		const parent = doc.forms[shared.form];
+		if (!parent || parent.shadowOf || op.action === "create") return original;
+		if (op.action === "own" || op.target.kind === "session")
+			return formEntryRecord(doc, entryUuid).caseType;
+		const index = sharedSelectionIndex(doc, parent, op);
+		if (index === undefined) return original;
+		const selection = formCaseSelections(doc, parent.uuid)[index]?.uuid;
+		return shared.selections.find(
+			(row) => row.kind === "replace" && row.selection === selection,
+		)?.caseType;
+	},
+);
+
+/** ShadowForm.source keeps the parent's XForm. A selected ID can be
+ * the input to a typed case lookup. A different type then yields no
+ * ID, never a write to the replacement. Only an Advanced load or a
+ * block taking the ID directly follows that choice. Include changes
+ * whose placement the next publish will determine. */
+function sharedSelectionIndex(
 	doc: BlueprintDoc,
 	parent: Form,
 	op: CaseOperation,
 ): number | undefined {
+	if (op.target?.kind !== "expression" && op.target?.kind !== "worker-record")
+		return undefined;
+	if (
+		op.target.kind === "expression" &&
+		op.placement?.kind === "save-to-case" &&
+		(op.placement.directSelectionId || op.placement.keepTargetId)
+	)
+		return chainLoadOfTarget(doc, parent.uuid, op.target);
 	const facts = formCaseScope(doc, parent.uuid);
-	if (heldWorkerBlockExpresses(facts, op)) return undefined;
+	if (
+		facts.positionedOperations.has(op.uuid) ||
+		needsCaseBlock(op) ||
+		heldUpdateOrCloseBlockExpresses(facts, op)
+	)
+		return undefined;
 	const load = advancedLoadOf(facts, op);
 	if (!load || loadClause(facts, op, load) !== undefined) return undefined;
 	return load.kind === "chain"
@@ -424,7 +457,7 @@ export function sharedWorkerTarget(
 	const parent = shared && doc.forms[shared.form];
 	if (!shared || !parent || parent.shadowOf || !isWorkerRecordUpdate(op))
 		return undefined;
-	const index = sharedWorkerSelectionIndex(doc, parent, op);
+	const index = sharedSelectionIndex(doc, parent, op);
 	if (index === undefined) return undefined;
 	const id = formCaseSelections(doc, parent.uuid)[index]?.uuid;
 	if (
@@ -1389,6 +1422,17 @@ export function menuEntriesAreAdvanced(
 	);
 }
 
+/** A newly authored or duplicated mapping has no hold yet. Check the
+ * physical action before accepting a value only Basic can carry. */
+export function usesBasicOwnSlot(doc: BlueprintDoc, formUuid: Uuid): boolean {
+	const { moduleUuid } = caseSlotFacts(doc, formUuid);
+	return (
+		moduleUuid !== undefined &&
+		!menuEntriesAreAdvanced(doc, moduleUuid) &&
+		basicCaseSlots(doc, formUuid).ownBasic
+	);
+}
+
 // ── The advanced form's actions ─────────────────────────────────────────
 
 /** One open action of an advanced form, in `open_cases` order. */
@@ -1406,12 +1450,10 @@ export interface AdvancedEntryActions {
 	readonly workerLoad: boolean;
 }
 
-/** Whether a held Save to Case block of a `worker-record` update still
- *  expresses it (`placement.ts::saveToCaseReasons`). The update's block
- *  counts a condition group for its own condition. It excludes conditions
- *  inherited from a create it reads (`caseTargetOrder.ts::
- *  caseOperationConditionalGuardUuids`). */
-function heldWorkerBlockExpresses(
+/** Whether a held update or close stays in its Save to Case block.
+ * The placement validator checks the full path, including inherited
+ * conditions (`xform/caseOps.ts::saveToCaseBlockShape`). */
+function heldUpdateOrCloseBlockExpresses(
 	f: CaseSlotFacts,
 	operation: CaseOperation,
 ): boolean {
@@ -1420,7 +1462,13 @@ function heldWorkerBlockExpresses(
 	const writes = operation.writes ?? [];
 	if (operationSavesOnlyChanged(operation)) return false;
 	if (writes.some((write) => write.via !== undefined)) return false;
-	if (held.repeat !== operation.forEach?.repeat) return false;
+	if (!saveToCasePlacementHasScope(f, held, operation.forEach?.repeat))
+		return false;
+	// A lookup after a conditional type change inherits its condition
+	// group even when the update has no condition of its own. Trust the
+	// held expression block here. Guessing its path length can turn a
+	// typed lookup into a direct write on the shared entry's selection.
+	if (operation.target?.kind === "expression") return true;
 	const shape =
 		(f.severalCases && caseOperationRunsPerSelectedCase(operation) ? 2 : 0) +
 		(operation.action !== "own" &&
@@ -1544,7 +1592,7 @@ function buildEntryActionPlan(
 			!carriedSet.has(op.uuid) &&
 			(op.action === "own" || op.action === "create"
 				? heldOwnOrCreateBlockExpresses(f, op)
-				: heldWorkerBlockExpresses(f, op))
+				: heldUpdateOrCloseBlockExpresses(f, op))
 		)
 			continue;
 		if (f.positionedOperations.has(op.uuid) || needsCaseBlock(op)) continue;

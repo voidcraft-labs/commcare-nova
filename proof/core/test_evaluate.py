@@ -552,6 +552,123 @@ def test_a_later_load_time_value_reads_a_default_its_calculate_replaces(core_run
     assert [value["value"] for value in result["values"]] == ["C", "D"]
 
 
+@pytest.mark.parametrize(
+    ("assignments", "expected"),
+    [
+        (("captured",), ""),
+        (("captured", "stage"), ""),
+        (("stage", "captured"), "blue"),
+        (("stage", "captured", "relay"), "blue"),
+        (("stage", "relay", "captured"), "7"),
+    ],
+)
+def test_starting_answer_captures_the_relay_at_its_own_assignment(core_runner, assignments, expected):
+    """Setting stage triggers the relay before the next ready action. The relay's own starting
+    answer can overwrite that temporary result. Looking only at its final 7 would miss a form
+    that cannot open when a case property's integer bind receives the temporary text."""
+    starts = {"stage": "'blue'", "relay": "7", "captured": "current()/../relay"}
+    actions = "".join(
+        f'<setvalue event="xforms-ready" ref="/data/{name}" value="{starts[name]}"/>' for name in assignments
+    )
+
+    def open_form(bind):
+        form = (
+            '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml"'
+            ' xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
+            "<h:head><h:title>Opening values</h:title><model>"
+            '<instance><data xmlns="http://example.org/opening"><stage/><relay/><captured/></data></instance>'
+            '<bind nodeset="/data/stage" type="xsd:string" calculate="7"/>'
+            '<bind nodeset="/data/relay" type="xsd:string" calculate="/data/stage"/>'
+            f'<bind nodeset="/data/captured" type="xsd:{bind}"/>'
+            f"{actions}</model></h:head><h:body/></h:html>"
+        ).encode()
+        result = core_runner.evaluate(
+            restoreBase64=restore64(),
+            formBase64=base64.b64encode(form).decode(),
+            expressions=["string(/data/stage)", "string(/data/relay)", "string(/data/captured)"],
+        )
+        return [value["value"] for value in result["values"]]
+
+    assert open_form("string") == ["7", "7", expected]
+    if expected == "blue":
+        with pytest.raises(CoreRunnerError) as raised:
+            open_form("int")
+        message = raised.value.detail["message"]
+        assert "captured" in message and "Invalid cast of data [blue] to type Integer" in message
+    else:
+        assert open_form("int") == ["7", "7", expected]
+
+
+@pytest.mark.parametrize("stamp, clock", [
+    ("2024-03-01T00:10:15+05:30", "2024-03-01 18:40"),
+    ("2024-02-29T18:40:15Z", "2024-02-29 18:40"),
+    ("2024-02-29T23:10:15-08:00", "2024-02-29 07:10"),
+])
+def test_opening_clock_projects_its_day_but_text_keeps_the_supplied_offset(core_runner, stamp, clock):
+    """SetValueAction casts through DateUtils.parseTimeAndStore. The offset
+    adjusts only the time, even across midnight. A text preload keeps its spelling."""
+    restore = etree.fromstring(BASIC_RESTORE.read_bytes())
+    case = next(restore.iter(f"{{{CASE_XMLNS}}}case"))
+    update = etree.SubElement(case, f"{{{CASE_XMLNS}}}update")
+    etree.SubElement(update, f"{{{CASE_XMLNS}}}prior_moment").text = stamp
+    value = f"instance('casedb')/casedb/case[@case_id = '{case.get('case_id')}']/prior_moment"
+    form = (
+        '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml"'
+        ' xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
+        "<h:head><h:title>Preload</h:title><model>"
+        f'<instance><data xmlns="http://example.org/preload"><prior>{stamp}</prior>'
+        '<clock/><note/><copied/><update><last_modified/><case_id/></update></data></instance>'
+        '<instance id="casedb" src="jr://instance/casedb"/>'
+        '<bind nodeset="/data/clock" type="xsd:dateTime"/>'
+        '<bind nodeset="/data/copied" type="xsd:dateTime"/>'
+        '<bind nodeset="/data/note" type="xsd:string"/>'
+        '<bind nodeset="/data/update/last_modified" calculate="/data/clock"/>'
+        '<bind nodeset="/data/update/case_id" calculate="/data/note"/>'
+        f'<setvalue event="xforms-ready" ref="/data/clock" value="{value}"/>'
+        f'<setvalue event="xforms-ready" ref="/data/note" value="{value}"/>'
+        '<setvalue event="xforms-ready" ref="/data/copied" value="/data/prior"/>'
+        "</model></h:head><h:body/></h:html>"
+    ).encode()
+    result = core_runner.evaluate(
+        restoreBase64=restore64(etree.tostring(restore)),
+        formBase64=base64.b64encode(form).decode(),
+        expressions=[
+            "string(/data/update/last_modified)", "string(/data/update/case_id)",
+            # expandDateSafe calls toDate on a nodeset, rounding the date to
+            # midnight. coalesce unpacks the held Date before that check.
+            "format-date(/data/clock, '%Y-%m-%d %H:%M')",
+            "format-date(coalesce(/data/clock, ''), '%Y-%m-%d %H:%M')",
+            "format-date(coalesce(/data/copied, ''), '%Y-%m-%d %H:%M')",
+        ],
+    )
+    assert [value["value"] for value in result["values"]] == [clock[:10], stamp, clock[:10] + " 00:00", clock, clock]
+
+
+@pytest.mark.parametrize("first, expected", [(True, "2"), (False, "")])
+def test_starting_answer_can_follow_a_generated_count(core_runner, first, expected):
+    """The generated repeat count relays the starting number to another
+    calculation. A copy sees that chain only if the number was already set."""
+    number = '<setvalue event="xforms-ready" ref="/data/n" value="1"/>'
+    copy = '<setvalue event="xforms-ready" ref="/data/captured" value="/data/relay"/>'
+    form = (
+        '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml"'
+        ' xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
+        "<h:head><h:title>Count</h:title><model>"
+        '<instance><data xmlns="http://example.org/count"><n/><rows_count/><relay/><captured/></data></instance>'
+        '<bind nodeset="/data/n" type="xsd:int"/>'
+        '<bind nodeset="/data/rows_count" type="xsd:int" calculate="/data/n + 1"/>'
+        '<bind nodeset="/data/relay" calculate="/data/rows_count"/>'
+        '<bind nodeset="/data/captured" type="xsd:int"/>'
+        f"{number + copy if first else copy + number}</model></h:head><h:body/></h:html>"
+    ).encode()
+    result = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(form).decode(),
+        expressions=["string(/data/rows_count)", "string(/data/relay)", "string(/data/captured)"],
+    )
+    assert [value["value"] for value in result["values"]] == ["2", "2", expected]
+
+
 SEVERAL_FORM = (
     '<h:html xmlns="http://www.w3.org/2002/xforms" xmlns:h="http://www.w3.org/1999/xhtml">'
     "<h:head><h:title>Chosen</h:title><model>"

@@ -3,10 +3,11 @@
  * Keep a saved leaf at its own path, and report an unsupported block structure
  * at the precise XML node that caused the finding.
  */
+import { findAll } from "domutils";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
 	committed,
 	readingOf,
@@ -35,29 +36,38 @@ import {
 	fieldCaseWriteViews,
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
+	type Uuid,
 } from "@/lib/domain";
 import { caseWriteMarkFlips } from "@/lib/domain/caseWriteMark";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	arith,
 	coalesce,
+	dateCoerce,
 	type Expression,
 	eq,
+	formatDate,
 	formField,
+	ifExpr,
 	literal,
+	now,
 	tableLookup,
 	term,
 	today,
 } from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
 import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/workerRecordTarget";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import { lookupTypeIndex } from "../../../validator/lookupTypeContext";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
+import { parseXml } from "../../../xmlParse";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import type { ClaimRecord } from "../../accounting";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
+import { readCases } from "./caseReading";
 import { readHqApp } from "./heldReading";
 
 const FORM = testUuid("block-keys-form");
@@ -68,6 +78,144 @@ const NAME = testUuid("block-keys-name");
 type WrittenKind = "int" | "decimal" | "date" | "datetime" | "time";
 /** The property the emitted block writes, renamed in the source to each key. */
 const WRITTEN = "sizzz";
+
+it.each([false, true])(
+	"rechecks dependent opening days before judging their blocks (reader first %s)",
+	async (readerFirst) => {
+		const writer = testUuid("blank-writer");
+		const reader = testUuid("copy-reader");
+		const forms = (readerFirst ? [reader, writer] : [writer, reader]).map(
+			(uuid) => ({ uuid }),
+		);
+		function appWithMarks(
+			markWriter: boolean,
+			markReader: boolean,
+			startingText = "",
+		) {
+			return buildDoc(
+				{
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [{ name: "stamp", label: "Stamp" }],
+						},
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: forms.map(({ uuid }) => ({
+								uuid,
+								name: uuid === writer ? "Start" : "Visit",
+								type: "followup" as const,
+								fields: [
+									f({
+										kind: "hidden",
+										id: "answer",
+										uuid: testUuid(`answer-${uuid}`),
+										answerType: "untyped",
+										calculate:
+											uuid === writer
+												? term(literal(startingText))
+												: term({
+														kind: "form-case",
+														caseType: "patient",
+														property: "stamp",
+													}),
+									}),
+								],
+							})),
+						},
+					],
+				},
+				(draft) => {
+					for (const { uuid } of forms) {
+						const value = term(formField(testUuid(`answer-${uuid}`)));
+						draft.forms[uuid].caseOperations = [
+							{
+								uuid: testUuid(`save-${uuid}`),
+								id: "record_day",
+								action: "update",
+								caseType: "patient",
+								target: { kind: "session" },
+								placement: {
+									kind: "save-to-case",
+									path: ["nova_operations", "record_day"],
+								},
+								writes: [
+									{
+										property: "date_opened",
+										value,
+										...((uuid === writer ? markWriter : markReader) && {
+											reservedName: true as const,
+										}),
+									},
+									...(uuid === writer ? [{ property: "stamp", value }] : []),
+								],
+							},
+						];
+					}
+				},
+			);
+		}
+		// When the first answer saves a blank to stamp directly, it supplies
+		// no type. After the first write loses its mark, stamp is a secondary
+		// destination. Its whole expression supplies text to the other form.
+		const original = appWithMarks(true, true);
+		for (const { uuid } of forms)
+			expect(caseWriteMarkFlips(original, uuid, () => true)).toEqual([
+				expect.objectContaining({ held: false }),
+			]);
+		const trial = appWithMarks(false, false);
+		expect(caseWriteMarkFlips(trial, reader, () => true)).toEqual([
+			expect.objectContaining({ held: true }),
+		]);
+		const settled = appWithMarks(false, true);
+		for (const { uuid } of forms)
+			expect(caseWriteMarkFlips(settled, uuid, () => true)).toEqual([]);
+		const { whole } = await readCases(settled);
+		if (whole?.kind !== "read")
+			throw new Error(JSON.stringify(whole?.findings));
+		for (const form of Object.values(whole.draft.doc.forms)) {
+			const write = form.caseOperations
+				?.flatMap((op) => op.writes ?? [])
+				.find((row) => row.property === "date_opened");
+			expect(write).toBeDefined();
+			expect(write?.reservedName === true).toBe(form.name === "Visit");
+		}
+		// The same two forms can start with a text result that requires
+		// both marks. Clearing that result may only drop the writer's.
+		const before = appWithMarks(true, true, "later");
+		for (const { uuid } of forms)
+			expect(caseWriteMarkFlips(before, uuid, () => true)).toEqual([]);
+		expect(committed(before, []).forms).toEqual(before.forms);
+		const edit: Mutation = {
+			kind: "updateField",
+			uuid: testUuid(`answer-${writer}`),
+			targetKind: "hidden",
+			patch: { calculate: term(literal("")) },
+		};
+		const after = committed(before, [edit]);
+		expect(after.forms[reader].caseOperations).toEqual(
+			settled.forms[reader].caseOperations,
+		);
+		expect(after.forms[writer].caseOperations).toEqual(
+			settled.forms[writer].caseOperations,
+		);
+		const store = createBlueprintDocStore();
+		store.getState().load(before);
+		store.getState().startTracking();
+		store.getState().applyMany(admitMutationBatch([edit]));
+		expect(store.getState().doc.forms).toEqual(after.forms);
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.forms).toEqual(before.forms);
+		takeHistoryStep(store, "redo");
+		expect(store.getState().doc.forms).toEqual(after.forms);
+	},
+);
 
 const RESERVED =
 	"questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts";
@@ -264,6 +412,7 @@ it.each<[WrittenKind, boolean]>([
 	["decimal", true],
 	["time", true],
 	["date", false],
+	["datetime", false],
 ])(
 	"marks a Save to Case write of a %s question to date_opened only where Nova's own change can't save it (%s)",
 	async (kind, marked) => {
@@ -271,7 +420,19 @@ it.each<[WrittenKind, boolean]>([
 		expect(result.defects).toEqual([]);
 		if (result.kind !== "read")
 			throw new Error(JSON.stringify(result.findings));
-		const doc = result.draft.doc;
+		const { declaration } = result.draft;
+		const platform = kind === "datetime" ? "android" : undefined;
+		const choice =
+			declaration.kind === "choices" &&
+			declaration.choices.find((one) => one.runsOnlyOn === platform);
+		if (!choice) throw new Error("Missing platform for the saved question.");
+		const verdict = mutationCommitVerdict(
+			result.draft.doc,
+			choice.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const doc = verdict.nextDoc;
 		const written = (from: BlueprintDoc) =>
 			(from.forms[FORM]?.caseOperations ?? []).flatMap((operation) =>
 				(operation.writes ?? []).filter(
@@ -281,12 +442,216 @@ it.each<[WrittenKind, boolean]>([
 		expect(written(doc).map((write) => write.reservedName === true)).toEqual([
 			marked,
 		]);
-		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
-		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 		const back = readHqApp(await readBackInput(doc, servedExport(doc)));
 		expect(back.defects).toEqual([]);
 		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
 		expect(written(back.draft.doc)).toEqual(written(doc));
+		expect(
+			readBackDifferences(doc, {
+				doc: back.draft.doc,
+				choices:
+					back.draft.declaration.kind === "choices"
+						? back.draft.declaration.choices
+						: [],
+			}),
+		).toEqual([]);
+	},
+);
+
+// Independent changes to the same type of case. HQ lets each form choose
+// what it saves in a block, including a Hidden Value that gives no day.
+function sharedWriters(
+	reverse: boolean,
+	calculation?: (kind: string, answer: Uuid, name: Uuid) => Expression,
+) {
+	const kinds = calculation
+		? (["text", "date"] as const)
+		: (["int", "hidden", "text", "date"] as const);
+	const forms = kinds.map((kind) => {
+		const uuid = testUuid(`writer-${kind}`);
+		const answer = testUuid(`answer-${kind}`);
+		const name = testUuid(`name-${kind}`);
+		const operation: CaseOperation = {
+			action: "create",
+			uuid: testUuid(`create-${kind}`),
+			id: "photo",
+			caseType: "photo",
+			target: { kind: "new" },
+			name: term(formField(name)),
+			writes: [
+				...(reverse && kind === "hidden"
+					? [{ property: "color", value: term(formField(answer)) }]
+					: []),
+				{
+					property: WRITTEN,
+					value: calculation?.(kind, answer, name) ?? term(formField(answer)),
+				},
+			],
+		};
+		return {
+			uuid,
+			operation,
+			name: `Visit ${kind}`,
+			type: "followup" as const,
+			fields: [
+				f({ kind: "text", id: "case_name", uuid: name }),
+				kind === "hidden"
+					? f({
+							kind,
+							id: "answer",
+							uuid: answer,
+							calculate: term(literal("blue")),
+						})
+					: f({ kind, id: "answer", uuid: answer }),
+			],
+		};
+	});
+	if (reverse) forms.reverse();
+	return buildDoc(
+		{
+			appId: "app-1",
+			caseTypes: [
+				{ name: "patient", properties: [] },
+				{ name: "photo", properties: [{ name: WRITTEN, label: "Size" }] },
+			],
+			modules: [{ name: "Patients", caseType: "patient", forms }],
+		},
+		(built) => {
+			for (const { uuid, operation } of forms)
+				built.forms[uuid].caseOperations = [operation];
+		},
+	);
+}
+
+function writesTo(doc: BlueprintDoc, property: string) {
+	return exportedBody(doc, {
+		xml: (xml) => xml.replaceAll(WRITTEN, property),
+		modules: (modules) =>
+			JSON.parse(
+				JSON.stringify(modules).replaceAll(WRITTEN, property),
+			) as Record<string, unknown>[],
+	});
+}
+
+it.each([false, true])(
+	"keeps a calculated day and an ISO day as unmarked opening days (reverse %s)",
+	async (reverse) => {
+		const doc = sharedWriters(reverse, (kind) =>
+			kind === "date" ? today() : formatDate(today(), "%Y-%m-%d"),
+		);
+		let body = writesTo(doc, "date_opened");
+		for (let pass = 0; pass < 2; pass++) {
+			const result = readHqApp(await inputFor(body));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const held = result.draft.doc;
+			const writes = Object.values(held.forms)
+				.flatMap((form) => form.caseOperations ?? [])
+				.flatMap((one) => one.writes ?? []);
+			expect(writes.map(({ value }) => value.kind).sort()).toEqual([
+				"format-date",
+				"today",
+			]);
+			for (const write of writes) {
+				expect(write.property).toBe("date_opened");
+				expect(write.reservedName).toBeUndefined();
+			}
+			const photo = effectiveCaseTypes(held).find(
+				({ name }) => name === "photo",
+			);
+			expect(
+				photo?.properties.find(({ name }) => name === "date_opened")?.data_type,
+			).toBe("datetime");
+			body = exportedBody(held);
+		}
+	},
+);
+
+it.each(["status", "case_id", "last_modified"])(
+	"keeps number and text branches beside a text question saved to %s",
+	async (property) => {
+		const doc = sharedWriters(false, (kind, answer, name) =>
+			kind === "text"
+				? term(formField(answer))
+				: ifExpr(
+						eq(formField(name), literal("count")),
+						term(literal(42)),
+						term(literal("reviewed")),
+					),
+		);
+		const result = readHqApp(await inputFor(writesTo(doc, property)));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const held = result.draft.doc;
+		const writes = Object.values(held.forms)
+			.flatMap((form) => form.caseOperations ?? [])
+			.flatMap((one) => one.writes ?? []);
+		expect(writes.map(({ value }) => value.kind).sort()).toEqual([
+			"if",
+			"term",
+		]);
+		for (const write of writes)
+			expect(write).toMatchObject({ property, reservedName: true });
+		const back = readHqApp(await readBackInput(held, servedExport(held)));
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(
+			readBackDifferences(held, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	},
+);
+
+// A six-digit UTC literal also looks like the value Nova stores for a
+// datetime property. This update saves ordinary text alongside a text answer.
+it.each([
+	"2025-04-05T12:34:56.000000Z",
+	"2025-04-05T12:34:56.000Z",
+	"2025-04-05T12:34:56.123456Z",
+	"2025-04-05T18:04:56.000+05:30",
+])(
+	"keeps the exact text %s saved beside a text answer to last_modified",
+	async (text) => {
+		const source = sharedWriters(false, (kind, answer) =>
+			kind === "text" ? term(formField(answer)) : term(literal(text)),
+		);
+		const body = writesTo(source, "last_modified");
+		const calculations = (app: Record<string, unknown>) =>
+			Object.values(app._attachments as Record<string, string>)
+				.flatMap((xml) =>
+					findAll(
+						(node) =>
+							node.name === "bind" &&
+							node.attribs.nodeset ===
+								"/data/nova_operations/photo/case/update/last_modified",
+						parseXml(xml).children,
+					).map((node) => node.attribs.calculate),
+				)
+				.sort();
+		const expected = [`'${text}'`, "/data/answer"];
+		expect(calculations(body)).toEqual(expected);
+		const result = readHqApp(await inputFor(body));
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const doc = result.draft.doc;
+		const answer = Object.values(doc.fields).find(
+			(field) => field.id === "answer" && field.kind === "text",
+		);
+		if (!answer) throw new Error("Missing the text answer.");
+		const writes = Object.values(doc.forms)
+			.flatMap((form) => form.caseOperations ?? [])
+			.flatMap((operation) => operation.writes ?? []);
+		const marked = { property: "last_modified", reservedName: true };
+		expect(writes).toHaveLength(2);
+		expect(writes).toContainEqual({ ...marked, value: term(literal(text)) });
+		expect(writes).toContainEqual({
+			...marked,
+			value: term(formField(answer.uuid)),
+		});
+		const published = servedExport(doc);
+		expect(calculations(published.body)).toEqual(expected);
+		const back = readHqApp(await readBackInput(doc, published));
+		expect(back.defects).toEqual([]);
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
 		expect(
 			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
 		).toEqual([]);
@@ -335,6 +700,261 @@ it.each<[string, boolean]>([
 		expect(
 			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
 		).toEqual([]);
+	},
+);
+
+function mixedClockSave(
+	key: "last_modified" | "visit_mark",
+	spelling?: "relative" | "current",
+) {
+	return produce(app(WRITTEN, "datetime"), (draft) => {
+		draft.fields[NOTE] = {
+			kind: "hidden",
+			uuid: NOTE,
+			id: "note",
+			answerType: "datetime",
+			calculate: ifExpr(
+				eq(formField(NAME), literal("clock")),
+				now(),
+				term(formField(NAME)),
+			),
+		};
+		const operation = draft.forms[FORM].caseOperations?.find(
+			(one) => one.action === "create",
+		);
+		const write = operation?.writes?.[0];
+		if (!operation || !write) throw new Error("Expected a saved write.");
+		operation.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", "photo"],
+		};
+		write.property = key;
+		if (key === "last_modified") write.reservedName = true;
+		else write.untypedAnswer = true;
+		if (spelling) write.value = term({ kind: "field", uuid: NOTE, spelling });
+	});
+}
+
+it("retains the standard clock type when a marked update shares its display label", () => {
+	const label = proseText("Most recent change");
+	const doc = produce(mixedClockSave("last_modified"), (draft) => {
+		const photo = draft.caseTypes?.find(({ name }) => name === "photo");
+		if (!photo) throw new Error("Expected the photo case type.");
+		photo.properties.push({ name: "last_modified", label });
+	});
+	const photo = effectiveCaseTypes(doc).find(({ name }) => name === "photo");
+	expect(
+		photo?.properties.find(({ name }) => name === "last_modified"),
+	).toMatchObject({
+		label,
+		data_type: "datetime",
+	});
+});
+
+it.each([
+	["last_modified", undefined],
+	["last_modified", "current"],
+	["visit_mark", undefined],
+	["visit_mark", "relative"],
+	["visit_mark", "current"],
+] as const)(
+	"keeps a bare clock or literal in Save to Case for %s (spelling %s)",
+	async (property, spelling) => {
+		const source = mixedClockSave(property, spelling);
+		let input = await inputFor(exportedBody(source));
+		for (let pass = 0; pass < 2; pass++) {
+			const result = readHqApp(input);
+			expect(result.defects).toEqual([]);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const held = result.draft.doc;
+			const field = Object.values(held.fields).find(({ id }) => id === "note");
+			if (!field) throw new Error("Missing hidden answer.");
+			expect(field).toMatchObject({
+				kind: "hidden",
+				answerType: "datetime",
+				calculate: { kind: "if" },
+			});
+			expect(
+				Object.values(held.forms).flatMap((form) =>
+					(form.caseOperations ?? []).flatMap(
+						(operation) => operation.writes ?? [],
+					),
+				),
+			).toContainEqual({
+				property,
+				...(property === "last_modified"
+					? { reservedName: true }
+					: { untypedAnswer: true }),
+				value: spelling
+					? term({ kind: "field", uuid: field.uuid, spelling })
+					: term(formField(field.uuid)),
+			});
+			const photo = effectiveCaseTypes(held).find(
+				({ name }) => name === "photo",
+			);
+			expect(
+				photo?.properties.find(({ name }) => name === property)?.data_type,
+			).toBe(property === "last_modified" ? "datetime" : "text");
+			const published = servedExport(held);
+			const [xml] = Object.values(
+				published.body._attachments as Record<string, string>,
+			);
+			expect(xml).not.toContain("nova_datetime_note");
+			if (spelling === "current")
+				expect(xml).toContain('calculate="current()/../../../../../note"');
+			if (pass === 0) input = await readBackInput(held, published);
+		}
+	},
+);
+
+it("keeps a current() day from a calculated Hidden Value", async () => {
+	const answer = term({ kind: "field", uuid: NOTE, spelling: "current" });
+	const source = produce(mixedClockSave("visit_mark", "current"), (draft) => {
+		const clock = draft.fields[NOTE];
+		if (clock.kind !== "hidden") throw new Error("Missing hidden clock.");
+		const write = draft.forms[FORM].caseOperations
+			?.find((operation) => operation.action === "create")
+			?.writes?.find((row) => row.property === "visit_mark");
+		if (!write) throw new Error("Missing visit_mark write on the new case.");
+		clock.calculate = now();
+		delete write.untypedAnswer;
+		write.value = dateCoerce(answer);
+	});
+	const published = servedExport(source);
+	const [xml] = Object.values(
+		published.body._attachments as Record<string, string>,
+	);
+	expect(xml).toContain('calculate="current()/../../../../../note"');
+	const result = readHqApp(await readBackInput(source, published));
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const read = result.draft.doc;
+	expect(read.fields[NOTE]).toMatchObject({
+		kind: "hidden",
+		answerType: "datetime",
+		calculate: now(),
+	});
+	expect(
+		read.forms[FORM].caseOperations?.flatMap(
+			(operation) => operation.writes ?? [],
+		),
+	).toContainEqual({ property: "visit_mark", value: dateCoerce(answer) });
+});
+
+it("keeps a current() Date answer as an ordinary opening day", async () => {
+	const calculate = 'calculate="current()/../../../../../note"';
+	const result = await readWith(
+		"date_opened",
+		WRITTEN,
+		(xml) => xml.replace('calculate="/data/note"', calculate),
+		"date",
+	);
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const read = result.draft.doc;
+	expect(
+		read.forms[FORM].caseOperations?.flatMap(
+			(operation) => operation.writes ?? [],
+		),
+	).toContainEqual({
+		property: "date_opened",
+		value: term({ kind: "field", uuid: NOTE, spelling: "current" }),
+	});
+	const [xml] = Object.values(
+		exportedBody(read)._attachments as Record<string, string>,
+	);
+	expect(xml).toContain(calculate);
+});
+
+it("refuses a bare Save to Case clock whose conversion cannot succeed", async () => {
+	const body = exportedBody(mixedClockSave("visit_mark"), {
+		xml: (xml) =>
+			xml.replace(
+				/(<bind [^>]*nodeset="\/data\/note"[^>]*calculate=")[^"]+"/,
+				"$1date('soon')\"",
+			),
+	});
+	const result = readHqApp(await inputFor(body));
+	expect(result).toMatchObject({
+		kind: "account",
+		findings: expect.arrayContaining([
+			expect.objectContaining({
+				code: "forms-and-case-writes/typed-hidden-clock-cannot-convert-in-commcare",
+			}),
+		]),
+	});
+});
+
+it.each(["date_opened", "last_modified", "status", "case_id"])(
+	"keeps different answers saved to %s separate from its standard read type",
+	async (property) => {
+		for (const reverse of [false, true]) {
+			const body = writesTo(sharedWriters(reverse), property);
+			const result = readHqApp(await inputFor(body));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			const calendar =
+				property === "date_opened" || property === "last_modified";
+			const photo = effectiveCaseTypes(doc).find(
+				({ name }) => name === "photo",
+			);
+			expect(
+				photo?.properties.find(({ name }) => name === property)?.data_type,
+			).toBe(calendar ? "datetime" : "text");
+			if (reverse)
+				expect(
+					photo?.properties.find(({ name }) => name === "color")?.data_type,
+				).toBe("text");
+			const answers = Object.values(doc.fields).filter(
+				({ id }) => id === "answer",
+			);
+			expect(answers.map(({ kind }) => kind).sort()).toEqual([
+				"date",
+				"hidden",
+				"int",
+				"text",
+			]);
+			for (const answer of answers) {
+				const view = fieldCaseWriteViews(doc, answer.uuid).find(
+					(one) => one.property === property,
+				);
+				if (!view) throw new Error("Missing the saved answer.");
+				const write = doc.forms[view.formUuid].caseOperations
+					?.find((one) => one.uuid === view.operationUuid)
+					?.writes?.find((one) => one.property === property);
+				expect(write?.value).toEqual(term(formField(answer.uuid)));
+				expect(write?.reservedName === true).toBe(
+					property !== "date_opened" || answer.kind !== "date",
+				);
+			}
+			const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+			if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+			expect(back.defects).toEqual([]);
+			expect(
+				readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+			).toEqual([]);
+			const unmarked = produce(doc, (draft) => {
+				for (const form of Object.values(draft.forms))
+					for (const operation of form.caseOperations ?? [])
+						for (const write of operation.writes ?? [])
+							delete write.reservedName;
+			});
+			const verdict = mutationCommitVerdict(
+				unmarked,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok).toBe(false);
+			if (!verdict.ok && property === "date_opened")
+				expect(verdict.findings.map(({ code }) => code)).toContain(
+					reverse
+						? "CASE_OPERATION_EXPRESSION_TYPE"
+						: "HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
+				);
+		}
 	},
 );
 

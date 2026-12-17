@@ -81,8 +81,17 @@ separate from the declared case property schema. The migration adds an empty
 object to existing rows and App Test namespaces. The device casedb exposes
 the saved status child and the lifecycle status attribute. It reads the
 built-in modification date even when the form writes an ordinary
-`last_modified` property. Signed submissions keep the separate server and
-device values through receipt replay and the next restore.
+`last_modified` property. The marked leaf keeps the scalar each branch
+submits. A typed date and time gives the viewer's day and a text answer
+keeps its spelling. A later calculation reading that update sees this same
+value before Core or HQ applies it. Signed submissions keep the separate server and device
+values through receipt replay and the next restore.
+
+An imported Save to Case update to `date_opened` uses the submitted answer
+text. An integer question removes leading zeroes as Core does, while a text
+question keeps them. HQ can parse a year alone as January 1. Core needs the
+calendar day, so the local opening date remains invalid until restore. An
+opening date HQ cannot parse rejects the transaction.
 
 **The case-type map is the MATERIALIZABLE view.** `buildCaseTypeMap` builds from `lib/domain/effectiveCaseTypes.ts::materializableCaseTypes` — writer-DERIVED property types included, whether the writer is a field or a typed case operation (the compiler's casts stay in lockstep with the type checker), and implicit standard entries excluded. A Hidden Value writer contributes the type inferred for its calculation (`lib/domain/expression/inference.ts`); one whose value does not fit the property it writes is refused at the commit gate (`HIDDEN_VALUE_WRITER_TYPE_MISMATCH`), so no materialized type rests on a disagreement. Writers that agree on no one type are materialized as `text` where inference joins them (`ruleSets.ts::joinsAsText`), and the executor stores each value as the text a device submits for it: a write to a text property compiles a number as `float8` (`sql/compileExpression.ts::compileSubmissionValue`) and stores `numberLiteral.ts::numericAnswerText` of it, the text `Recalculate.wrapData` holds, and a date as its day (`postgres/submissionEnvelope.ts::storageValueFromEvaluation`). Its arithmetic is a device's binary64 (`nova_device_float_math`, below), so a sum such as `0.1 + 0.2` stores `0.30000000000000004`, the text a device holds for that double. A standard entry explicitly declared in the catalog remains for its authoring metadata and order, but `caseTypeToJsonSchema` filters every `CASE_SCALAR_PROPERTY_NAMES` member from the closed JSONB schema. Standard-name references resolve through `sql/dataTypeTokens.ts::RESERVED_SCALAR_COLUMN_BY_PROPERTY` — the exact Nova name→column map (`case_name`→`case_name`, `date_opened`→`opened_on`, `last_modified`→`modified_on`, `external_id`→`external_id`, plus `status`/`owner_id`/`case_id`/`case_type`) — consumed by `compileTerm`, the predicate `is-blank` arm (timestamp columns collapse it to plain `IS NULL`), and the preview display seam (`caseRowDisplayValue`), so a standard name every checker admits also queries, filters, and displays from its first-class column. No live alternate-name projection exists.
 
@@ -413,6 +422,14 @@ submits the same digits. A conditional returns the selected value, so a
 later comparison or calculation still uses its type. An empty leaf counts
 as one node, and an omitted update as none.
 
+`submissionEnvelope.ts::savedUpdateReader` projects a marked answer for
+both its write and a later calculation reading the generated update.
+An ordinary `untypedAnswer` must copy a calculated Hidden Value with its
+verified answer class. A saved metadata leaf may also use an ordinary
+question. A date contributes the worker's day. Text with the same clock
+and offset keeps its spelling in the form and on the device. HQ normalizes
+a timestamp on receipt after the form's calculations have run.
+
 A case ID calculated in a repeat has both a stored ID and a value for
 expressions that read the attribute. Keep both on the same allocation,
 including for each selected case. A later link or change that names that
@@ -447,6 +464,12 @@ even if both submit the same digits. A saved property and a later read
 of its update use the same comparison. A Hidden Value holding the number
 7 leaves `007` unchanged, while the text `7` replaces it. A trimmed external
 ID compares as text, so changing `007` to `7` still emits the update.
+A Basic follow-up or close action saving a Whole Number or Decimal directly to the
+case name, external ID or location ID compares the question as a number.
+The answer `7` keeps an existing `007` when saving only changes. A later
+calculation sees the same omitted update. The owner update compares the
+absent `owner_id` child and submits the answer's text independently
+of the current owner attribute. Fixed column length checks still apply.
 
 For a form that updates several selected cases, the shared update group
 tests each source independently of its write condition (`blankSavesNothing`).
