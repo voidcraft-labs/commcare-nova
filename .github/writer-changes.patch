@@ -206,10 +206,10 @@ index e208c161..227b6cc6 100644
  	},
 diff --git a/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts b/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
 new file mode 100644
-index 00000000..4dc7b822
+index 00000000..d67ae073
 --- /dev/null
 +++ b/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,318 @@
 +import { findAll } from "domutils";
 +import { expect, it } from "vitest";
 +import { testUuid } from "@/__tests__/helpers/uuid";
@@ -424,10 +424,11 @@ index 00000000..4dc7b822
 +	["conditional", false, /if\(.*now\(\).*today\(\)/],
 +	["copy", false, "/data/source"],
 +	["chain", true, "/data/relay"],
++	["automatic chain", false, "/data/relay"],
 +	["choice", false, /if\(.*source.*now\(\)/],
 +	["two sources", true, /if\(.*source.*other/],
 +] as const)("keeps bare and formatted opening updates distinct through two publishes (%s, own %s)", async (kind, own, formula) => {
-+	const source = editDoc(followUp("datetime", !own), draft => {
++	const source = editDoc(followUp(kind === "automatic chain" ? "automatic" : "datetime", !own), draft => {
 +		const addClock = (id: string, calculate: Expression) => {
 +			const uuid = testUuid(`opening-${id}`);
 +			draft.fields[uuid] = {kind:"hidden",id,uuid,answerType:"datetime",calculate};
@@ -444,7 +445,7 @@ index 00000000..4dc7b822
 +		else {
 +			const first = addClock("source",mixed);
 +			if (kind === "copy") field.calculate = first;
-+			if (kind === "chain") field.calculate = addClock("relay", first);
++			if (kind === "chain" || kind === "automatic chain") field.calculate = addClock("relay", first);
 +			if (kind === "choice") field.calculate = ifExpr(when("1"), first, now());
 +			if (kind === "two sources") {
 +				const other = addClock("other", ifExpr(when("2"),today(),now()));
@@ -885,7 +886,7 @@ index 66d64e75..b059fbd9 100644
  					: state.properties.get(propertyKey(writer.caseType, writer.property))
  							?.type;
 diff --git a/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts b/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
-index a416af56..d0eb5be2 100644
+index a416af56..a3ebce81 100644
 --- a/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
 +++ b/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
 @@ -131,6 +131,7 @@ import {
@@ -904,13 +905,17 @@ index a416af56..d0eb5be2 100644
  } from "@/lib/domain/expression";
  import {
  	CASEDB_READING,
-@@ -2360,6 +2362,147 @@ describe("engine → builder → executor acceptance", () => {
+@@ -2360,6 +2362,163 @@ describe("engine → builder → executor acceptance", () => {
  		},
  	);
  
 +	it.each([
 +		["Web Apps", "now"],
 +		["Android", "now"],
++		["Web Apps", "automatic now"],
++		["Android", "automatic now"],
++		["Web Apps", "automatic copy"],
++		["Android", "automatic copy"],
 +		["Web Apps", "today"],
 +		["Android", "today"],
 +		["Web Apps", "conditional now"],
@@ -920,8 +925,9 @@ index a416af56..d0eb5be2 100644
 +	] as const)(
 +		"submits an older unmarked opening day from a direct Hidden Value (%s, %s)",
 +		async (platform, source) => {
-+			const clock = source === "now" || source === "conditional now";
-+			const conditional = source === "conditional now" || source === "conditional day";
++			const clock = source !== "today" && source !== "conditional day";
++			const copy = source === "automatic copy";
++			const conditional = copy || source === "conditional now" || source === "conditional day";
 +			const {
 +				doc: base,
 +				formUuid,
@@ -943,12 +949,7 @@ index a416af56..d0eb5be2 100644
 +			// Older saves could leave this direct assignment unmarked even
 +			// when the Hidden Value's bind preserved the clock.
 +			const doc = editDoc(base, (draft) => {
-+				draft.fields[uuids.extra] = fieldSchema.parse({
-+					kind: "hidden",
-+					uuid: uuids.extra,
-+					id: "stamp",
-+					...(source !== "today" && { answerType: "datetime" }),
-+					calculate: conditional
++				const calculate = conditional
 +						? ifExpr(
 +								eq(formField(uuids.note), literal("clock")),
 +								now(),
@@ -956,7 +957,23 @@ index a416af56..d0eb5be2 100644
 +							)
 +						: clock
 +							? now()
-+							: today(),
++							: today();
++				const relay = testUuid("clock-relay");
++				if (copy) {
++					const first = testUuid("clock-source");
++					draft.fields[first] = { kind:"hidden", uuid:first, id:"source", answerType:"datetime", calculate };
++					draft.fields[relay] = { kind:"hidden", uuid:relay, id:"relay", answerType:"datetime", calculate:term(formField(first)) };
++					draft.fieldParent[first] = formUuid;
++					draft.fieldParent[relay] = formUuid;
++					const order = draft.fieldOrder[formUuid];
++					order.splice(order.indexOf(uuids.extra), 0, first, relay);
++				}
++				draft.fields[uuids.extra] = fieldSchema.parse({
++					kind: "hidden",
++					uuid: uuids.extra,
++					id: "stamp",
++					...((source === "now" || source === "conditional now" || source === "conditional day") && { answerType: "datetime" }),
++					calculate: copy ? term(formField(relay)) : calculate,
 +				});
 +			});
 +			assertAdmittedPreviewDoc(doc);
@@ -1052,6 +1069,27 @@ index a416af56..d0eb5be2 100644
  	it.each(["calendar", "copy"])(
  		"selects restored calendar days or the original timestamp in a signed case update (%s)",
  		async (answer) => {
+diff --git a/lib/preview/engine/formEngine.ts b/lib/preview/engine/formEngine.ts
+index b1469647..73aec37c 100644
+--- a/lib/preview/engine/formEngine.ts
++++ b/lib/preview/engine/formEngine.ts
+@@ -119,6 +119,7 @@ import {
+ 	proseSource,
+ } from "@/lib/domain";
+ import type { SubmittedActivity } from "@/lib/domain/connectSubmissionFacts";
++import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+ import { isMatchAll, isMatchNone } from "@/lib/domain/expression/builders";
+ import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
+ import {
+@@ -2578,7 +2579,7 @@ export class FormEngine {
+ 	private readonly bindTypeOf = (field: Field) =>
+ 		fieldBindType(
+ 			field,
+-			this.caseWriteDoc.caseTypes ?? [],
++			effectiveCaseTypes(this.caseWriteDoc),
+ 			this.fieldWrites(field),
+ 		);
+ 
 diff --git a/proof/editors/conftest.py b/proof/editors/conftest.py
 index fe88805b..dbb45bea 100644
 --- a/proof/editors/conftest.py
