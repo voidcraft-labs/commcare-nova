@@ -2,26 +2,26 @@
 	"commcare-hq": {
 		"repository": "https://github.com/dimagi/commcare-hq.git",
 		"defaultBranch": "master",
-		"commit": "d6c6e16d8ae12a5d0680fe6cce5c51a8b4c8708b"
+		"commit": "df093bea9f10ba55043f69b9d7a0e364f2f4f5f3"
 	},
 	"commcare-core": {
 		"repository": "https://github.com/dimagi/commcare-core.git",
 		"defaultBranch": "master",
-		"commit": "8e9ba8d908e95f4dc71c9ade0467c6ebfbfbd305"
+		"commit": "11526bc457a5a934d370eda96336f1476f65ed4a"
 	},
 	"commcare-android": {
 		"repository": "https://github.com/dimagi/commcare-android.git",
 		"defaultBranch": "master",
-		"commit": "7a5584475580529392f7cb8853a87b2d414e9a6c"
+		"commit": "3f93b3e22be600971d6fb57bd71f968fd89d0f1f"
 	},
 	"commcare-connect": {
 		"repository": "https://github.com/dimagi/commcare-connect.git",
 		"defaultBranch": "main",
-		"commit": "046c7fd7808142856ba84364205b4241feb084fa"
+		"commit": "0300e1dbbfe21a8977ec72d57f4f33a16b28e660"
 	},
 	"formplayer": {
 		"repository": "https://github.com/dimagi/formplayer.git",
 		"defaultBranch": "master",
-		"commit": "24383ac71bfbac9da8246afdfea8c2db22c8208b"
+		"commit": "3d25e3cd82f59c956344f6c550267f21be211a81"
 	}
 }
