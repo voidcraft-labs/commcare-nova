@@ -34,6 +34,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
+import { placedCaseScalarText, planPlacements } from "@/lib/commcare/placement";
 import {
 	mutationCommitVerdict,
 	prepareMutationCandidate,
@@ -58,7 +59,12 @@ import {
 	entityTargetKey,
 } from "@/lib/domain";
 import { advancedChainIndex } from "@/lib/domain/advancedModule";
-import { formField, literal, term } from "@/lib/domain/expression/builders";
+import {
+	concat,
+	formField,
+	literal,
+	term,
+} from "@/lib/domain/expression/builders";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { proseText } from "@/lib/domain/prose";
@@ -141,6 +147,21 @@ vi.mock("@/lib/domain/answers", async (importOriginal) => {
 	};
 	return {
 		...actual,
+		partsAnswerBy: ((name, parts, key, derive, options) =>
+			actual.partsAnswerBy(
+				name,
+				parts,
+				key,
+				counted(name, derive),
+				options,
+			)) as typeof actual.partsAnswerBy,
+		answerOverBy: ((name, key, derive, options) =>
+			actual.answerOverBy(
+				name,
+				key,
+				counted(name, derive),
+				options,
+			)) as typeof actual.answerOverBy,
 		partsAnswer: ((name, parts, derive, options) =>
 			actual.partsAnswer(
 				name,
@@ -923,6 +944,64 @@ describe("one builder edit of an app with a second language", () => {
 			});
 		});
 	}
+
+	it.each(SIZES)(
+		"shares typed fields, entries, action placements and text checks through a label edit at %i menus",
+		(size) => {
+			const { mutations, store } = translatedBuilder(size);
+			const read = () => {
+				const doc = store.getState().doc;
+				for (let i = 0; i < size; i++) {
+					const form = formOf(i);
+					formExpressionFacts(doc, form);
+					planPlacements(doc, form, { moduleKind: "basic" });
+					placedCaseScalarText(doc, form, true);
+				}
+			};
+			read();
+			perForm.byName = new Map();
+			expect(
+				mutations.updateField(noteOf(0), "text", {
+					label: proseText("Remark"),
+				}),
+			).toMatchObject({ ok: true });
+			read();
+			expect(perForm.byName.get("typed fields of a form")).toEqual([formOf(0)]);
+			expect(perForm.byName.get("basic entry datum supplies") ?? []).toEqual(
+				[],
+			);
+			expect(perForm.byName.get("basic action placements")).toHaveLength(1);
+			expect(
+				perForm.byName.get("case scalar text by selected operations"),
+			).toEqual([formOf(0)]);
+		},
+	);
+
+	it.each(SIZES)(
+		"rebuilds the operation field inventory of just the edited form at %i menus",
+		(size) => {
+			const doc = editDoc(storedApp(size), (draft) => {
+				for (let i = 0; i < size; i++) {
+					const write = draft.forms[formOf(i)].caseOperations?.[0].writes?.[0];
+					if (!write) throw new Error("Every visit saves its note.");
+					write.value = concat(term(formField(noteOf(i))), term(literal("!")));
+				}
+			});
+			perForm.byName = new Map();
+			inferExpressionTypes(doc);
+			expect(perForm.byName.get("operation field inventory")).toHaveLength(
+				size,
+			);
+			const edited = editDoc(doc, (draft) => {
+				Object.assign(draft.fields[noteOf(0)], { label: proseText("Remark") });
+			});
+			perForm.byName = new Map();
+			inferExpressionTypes(edited);
+			expect(perForm.byName.get("operation field inventory")).toEqual([
+				formOf(0),
+			]);
+		},
+	);
 
 	it("derives a form's own answers for the one form a label edit touches, whatever the app's size", () => {
 		const [small, large] = perFormCountsOf((mutations) =>

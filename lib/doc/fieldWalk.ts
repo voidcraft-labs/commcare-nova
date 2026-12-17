@@ -17,7 +17,9 @@ import type { BlueprintDoc, Field, Uuid } from "@/lib/domain";
 import { isContainer, ownRecordValue } from "@/lib/domain";
 import {
 	descendantFieldUuids,
+	fieldWalkOf,
 	orderedFieldUuids,
+	visitHeldFields,
 } from "@/lib/domain/fieldWalk";
 import {
 	type ExpressionSlotValue,
@@ -134,17 +136,26 @@ export function buildFieldTree(
 	doc: BlueprintDoc,
 	parentUuid: Uuid,
 ): FieldWithChildren[] {
-	const ordered = orderedFieldUuids(doc, parentUuid);
 	const out: FieldWithChildren[] = [];
-	for (const uuid of ordered) {
-		const field = ownRecordValue(doc.fields, uuid);
-		if (!field) continue;
-		if (isContainer(field)) {
-			const children = buildFieldTree(doc, uuid);
-			out.push(children.length > 0 ? { ...field, children } : field);
-		} else {
-			out.push(field);
-		}
-	}
+	const groups = new Map<Uuid, FieldWithChildren>();
+	visitHeldFields(
+		parentUuid,
+		doc.fields,
+		doc.fieldOrder,
+		fieldWalkOf(doc.fieldOrder, parentUuid),
+		(uuid, parent, field) => {
+			const group = groups.get(parent);
+			if (group) group.children ??= [];
+			const list = group?.children ?? out;
+			if (!isContainer(field)) {
+				list.push(field);
+				return false;
+			}
+			const node = { ...field };
+			list.push(node);
+			groups.set(uuid, node);
+			return true;
+		},
+	);
 	return out;
 }

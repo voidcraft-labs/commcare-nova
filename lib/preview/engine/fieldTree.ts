@@ -13,6 +13,7 @@
  * / schema refresh and uses it for every internal traversal.
  */
 import type { Field, Uuid } from "@/lib/domain";
+import { fieldWalkOf, visitHeldFields } from "@/lib/domain/fieldWalk";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { rebaseOntoContext, stripIndices } from "./instancePaths";
 
@@ -49,24 +50,26 @@ export function buildFieldTree(
 	fields: Record<string, Field>,
 	fieldOrder: Record<string, readonly Uuid[]>,
 ): FieldTreeNode[] {
-	// The membership array is the one authored sibling sequence.
-	const order = [...(fieldOrder[parentUuid] ?? [])];
 	const nodes: FieldTreeNode[] = [];
-	for (const uuid of order) {
-		const field = fields[uuid];
-		if (!field) continue;
-		// Containers carry a fieldOrder entry even when empty — leaf fields
-		// do not, so presence of an entry is the signal for recursion.
-		const nestedOrder = fieldOrder[uuid];
-		if (nestedOrder !== undefined) {
-			nodes.push({
-				field,
-				children: buildFieldTree(uuid, fields, fieldOrder),
-			});
-		} else {
-			nodes.push({ field });
-		}
-	}
+	const lists = new Map<Uuid, FieldTreeNode[]>([[parentUuid, nodes]]);
+	visitHeldFields(
+		parentUuid,
+		fields,
+		fieldOrder,
+		fieldWalkOf(fieldOrder, parentUuid),
+		(uuid, parent, field) => {
+			const list = lists.get(parent);
+			if (!list) return false;
+			if (fieldOrder[uuid] === undefined) {
+				list.push({ field });
+				return false;
+			}
+			const children: FieldTreeNode[] = [];
+			list.push({ field, children });
+			lists.set(uuid, children);
+			return true;
+		},
+	);
 	return nodes;
 }
 

@@ -154,6 +154,76 @@ export function settledCopyOf(doc: BlueprintDocShape): BlueprintDoc {
 	return asSettled(freeze(copy, true));
 }
 
+/** While settling a replacement field record, compare the very entries
+ * that must be checked for deep settlement. An unchanged key set lets a
+ * reader rule out unrelated edits by looking at just the changed keys.
+ * Never retain history or a large diff. */
+interface RecordEdit {
+	readonly previous: object;
+	readonly changed: readonly string[];
+}
+const edits = new WeakMap<object, RecordEdit>();
+const recordKeys = new WeakMap<object, object>();
+
+/** Each record asked for by the slice table gets a unique, empty key.
+ * Keeping the key alive keeps neither the record nor its own edit alive.
+ * In particular, a synchronous replay may discard every intermediate
+ * dictionary immediately, even when each step asked for a slice. */
+export function recordKeyOf(record: object): object {
+	let key = recordKeys.get(record);
+	if (key === undefined) {
+		key = Object.freeze({});
+		recordKeys.set(record, key);
+	}
+	return key;
+}
+export function recordEditOf(record: object): RecordEdit | undefined {
+	return edits.get(record);
+}
+
+function settleRecordEdit(
+	before: Readonly<Record<string, unknown>>,
+	after: Readonly<Record<string, unknown>>,
+) {
+	if (
+		before === after ||
+		deeplySettled.has(after) ||
+		!isSettled(after) ||
+		after instanceof Map ||
+		after instanceof Set ||
+		!deeplySettled.has(before)
+	)
+		return;
+	// A record never asked for cannot have reusable slices. Leave its
+	// settlement to the ordinary walk and allocate no diff.
+	const previous = recordKeys.get(before);
+	if (previous === undefined) return;
+	const keys = Object.keys(after);
+	if (keys.length !== Object.keys(before).length) return;
+	const changed: string[] = [];
+	for (const key of keys) {
+		const value = after[key];
+		if (
+			firstOpen(value) !== undefined ||
+			!Object.hasOwn(before, key) ||
+			before[key] == null ||
+			value == null
+		)
+			return;
+		if (before[key] !== value) {
+			// Comparing a large change against every form could cost more than
+			// simply finding the slice again.
+			if (changed.length === 8) return;
+			changed.push(key);
+		}
+	}
+	deeplySettled.add(after);
+	edits.set(
+		after,
+		Object.freeze({ previous, changed: Object.freeze(changed) }),
+	);
+}
+
 /**
  * `doc` as `recipe` edits it, settled wherever the edit runs.
  *
@@ -177,7 +247,10 @@ export function settledEditOf(
 	doc: BlueprintDoc,
 	recipe: (draft: Draft<BlueprintDoc>) => void,
 ): BlueprintDoc {
-	return settledCopyOf(produce(doc, recipe));
+	const result = produce(doc, recipe);
+	settleRecordEdit(doc.fields, result.fields);
+	settleRecordEdit(doc.fieldOrder, result.fieldOrder);
+	return settledCopyOf(result);
 }
 
 /** The one place a document is given the settled type: `value` is frozen

@@ -1,4 +1,6 @@
+import { partAnswerBy } from "./answers";
 import type { PersistableDoc } from "./blueprint";
+import type { Field } from "./fields";
 import { ownRecordValue } from "./records";
 import type { Uuid } from "./uuid";
 
@@ -32,35 +34,83 @@ export function descendantFieldUuids(
 	return uuids;
 }
 
-/**
- * The one walk of a form's tree, the one a form's slice is made by
- * (`formSlice.ts`): from the form's own order entry, each uuid in order,
- * then everything under it where the order holds an entry for it. A uuid is
- * walked under an order entry whatever it is, a field with no record
- * included, so the walk reaches everything any walk of the form reads: a
- * walk that descends only into containers (`expression/formStructure.ts`,
- * `lib/doc/fieldWalk.ts::buildFieldTree`) or only into a field it holds
- * (`submissionLayout.ts`, `lib/preview/engine/fieldTree.ts`) reaches a part
- * of it. Each uuid is walked once, where an order first names it, so a uuid
- * two orders name, or an order that names its own ancestor, ends.
- *
- * `visit` receives each uuid before anything under it, and `order` is read
- * for a uuid only after `visit` has returned for it: a walk that fills
- * `order` as it goes reads what it filled.
- */
-export function walkFormTree(
-	order: Readonly<Record<string, readonly Uuid[]>>,
-	formUuid: Uuid,
-	visit: (uuid: Uuid, parent: Uuid) => void,
-): void {
-	const walked = new Set<Uuid>([formUuid]);
-	const under = (parent: Uuid): void => {
+type Order = Readonly<Record<string, readonly Uuid[]>>;
+
+/** Preorder, including missing records. The first index after a branch
+ * lets a reader skip it without looking up its descendants. */
+export interface FieldWalk {
+	readonly uuids: readonly Uuid[];
+	readonly parents: readonly Uuid[];
+	readonly ends: readonly number[];
+	readonly repeated: boolean;
+}
+
+function walkFormTree(order: Order, root: Uuid): FieldWalk {
+	const seen = new Set([root]);
+	const uuids: Uuid[] = [];
+	const parents: Uuid[] = [];
+	const ends: number[] = [];
+	let repeated = false;
+	const under = (parent: Uuid) => {
 		for (const uuid of ownRecordValue(order, parent) ?? []) {
-			if (walked.has(uuid)) continue;
-			walked.add(uuid);
-			visit(uuid, parent);
+			if (seen.has(uuid)) {
+				repeated = true;
+				continue;
+			}
+			seen.add(uuid);
+			const index = uuids.length;
+			uuids.push(uuid);
+			parents.push(parent);
 			if (Object.hasOwn(order, uuid)) under(uuid);
+			ends[index] = uuids.length;
 		}
 	};
-	under(formUuid);
+	under(root);
+	return { uuids, parents, ends, repeated };
+}
+
+/** Also serves callers holding just the records (including translated Preview). */
+export const fieldWalkOf = partAnswerBy(
+	"field preorder",
+	(root: Uuid) => root,
+	(order: Order, root) => walkFormTree(order, root),
+);
+
+/** Return true to descend. A repeated uuid may first occur under a branch
+ * the reader skips. Only on that malformed input follow the actual edges,
+ * preserving duplicate siblings for tree builders and stopping cycles. */
+export function visitHeldFields(
+	root: Uuid,
+	fields: Readonly<Record<string, Field>>,
+	order: Order,
+	walk: FieldWalk,
+	visit: (uuid: Uuid, parent: Uuid, field: Field) => boolean,
+) {
+	if (walk.repeated) {
+		const active = new Set<Uuid>([root]);
+		const under = (parent: Uuid) => {
+			for (const uuid of ownRecordValue(order, parent) ?? []) {
+				const field = ownRecordValue(fields, uuid);
+				if (
+					field === undefined ||
+					active.has(uuid) ||
+					!visit(uuid, parent, field)
+				)
+					continue;
+				active.add(uuid);
+				under(uuid);
+				active.delete(uuid);
+			}
+		};
+		under(root);
+		return;
+	}
+	for (let i = 0; i < walk.uuids.length; ) {
+		const uuid = walk.uuids[i];
+		const field = ownRecordValue(fields, uuid);
+		i =
+			field !== undefined && visit(uuid, walk.parents[i], field)
+				? i + 1
+				: walk.ends[i];
+	}
 }

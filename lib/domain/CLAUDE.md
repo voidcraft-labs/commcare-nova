@@ -482,6 +482,24 @@ form gives that form a new slice and leaves every other form's as it was. A
 front of it, so a second ask of the same document walks nothing. A form the
 document does not hold has no slice (`undefined`).
 
+The walk indexes each uuid with its parent and the first position beyond
+its branch. Structure and the doc tree skip non-container branches. Layout
+and Preview descend through any held field with an order entry. A repeated
+uuid can occur first beneath a skipped branch. Only then do readers follow
+edges individually to preserve their own first reachable occurrence or
+duplicate children. The same order index serves translated Preview fields.
+
+For a small edit with the same field and order keys, `settledEditOf`
+compares entry identities during the deep settlement check only if the
+slice table asked for the previous record. The comparison allocates temporary
+key arrays proportional to the record size. A changed record keeps up to
+eight changed keys and the previous record's empty lookup key. This key
+holds no record or predecessor, so synchronous replay retains no lineage. `partsAnswerWithLookup` lets a slice consult just a previously kept
+answer with the same form record. If no changed key occurred in the slice,
+its complete sequence is identical and no per-form scan runs. This still
+checks the replaced records at settlement. On a miss, an addition or a
+deletion, the full sequence remains authoritative.
+
 An answer over a slice takes the slice, and named primitives or document
 parts beside it, never the document: what its derivation cannot reach it
 cannot read. The submission layout and the authored case change paths are
@@ -492,6 +510,20 @@ type, whether it selects several cases and the shared set of case types
 derived from the modules record,
 and its basic case slots are an answer over the facts; the write views and
 the case scalar text take the slice, the own arm's case type and `caseTypes`.
+A placement predicate is sampled on the operations that write questions.
+The resulting ordered operation IDs key the three sets of case text checks.
+Ordinary basic action placements follow the slot choices. A mixed plan still
+resolves its generated paths in the document, and the check of held
+placements always reads the current document.
+
+The typed fields of a form take its structure and, in field order, the type
+and held value of each Hidden Value. The operation reader takes its field
+inventory from the slice and fills in the Hidden Value types of each pass.
+The context that resolves a calculation still belongs to the document.
+A form entry takes the selections, root alignment, parent supplies and the
+worker and new case IDs its actions supply. A prepared form of the saved
+type asks for the same entry as the saved form.
+
 The facts hold no document: an analysis that reads beyond the form takes a
 `FormCaseScope` (`basicCaseSlots.ts::formCaseScope`), the facts with the
 document beside them, which no answer keeps. A structure's `expressionAt`

@@ -10,7 +10,7 @@
 // trimmed sibling in the form's source, which the action names. The emitter
 // and Preview's form engine both read this one derivation.
 
-import { partsAnswer } from "./answers";
+import { partsAnswer, partsAnswerBy } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import { type FormViewInputs, formViewInputs, viewsOf } from "./caseWriteViews";
 import {
@@ -148,12 +148,8 @@ export function caseScalarTextSiblings(
 /**
  * The three sets, derived in one pass. Without a caller's predicates they are
  * one answer per form, of the document parts the pass reads (`answers.ts`).
- * With predicates the pass runs at each ask: a predicate is a function, and a
- * function is no key. A caller that passes the document's own placement asks
- * `lib/commcare/placement.ts::placedCaseScalarText` instead, which keeps the
- * three sets per document, form and predicates. A caller with predicates of
- * its own making derives them each time; the write views the pass reads are
- * answers of their own (`caseWriteViews.ts`).
+ * Predicates are sampled on every ask. Only their answers for operations
+ * that write questions enter the key, in the stable order of the views.
  */
 export function formCaseScalarText(
 	doc: GuardDoc,
@@ -162,13 +158,14 @@ export function formCaseScalarText(
 ): FormCaseScalarText {
 	const inputs = formViewInputs(doc, formUuid);
 	if (inputs === undefined) return NO_SCALAR_TEXT;
-	if (options.placedBasic !== undefined || options.readsSibling !== undefined)
-		return deriveFormCaseScalarText(
-			inputs,
-			options.placedBasic,
-			options.readsSibling,
-		);
-	return candidateCaseScalarText(inputs);
+	if (options.placedBasic === undefined && options.readsSibling === undefined)
+		return candidateCaseScalarText(inputs);
+	const operations = writtenOperations(inputs);
+	return selectedCaseScalarText(
+		inputs,
+		options.placedBasic && operations.filter(options.placedBasic),
+		options.readsSibling && operations.filter(options.readsSibling),
+	);
 }
 
 /** A form the document does not hold has no case changes. */
@@ -186,11 +183,35 @@ const candidateCaseScalarText = partsAnswer(
 	(inputs: FormViewInputs) => deriveFormCaseScalarText(inputs),
 );
 
+const writtenOperations = partsAnswer(
+	"operations writing questions",
+	{ slice: true, ownCaseType: true, caseTypes: true },
+	(inputs: FormViewInputs) => [
+		...new Set(
+			[...viewsOf(inputs)].flatMap(([, views]) =>
+				views.map((view) => view.operationUuid),
+			),
+		),
+	],
+);
+
+const selectedCaseScalarText = partsAnswerBy(
+	"case scalar text by selected operations",
+	{ slice: true, ownCaseType: true, caseTypes: true },
+	(
+		placed: readonly Uuid[] | undefined,
+		reading: readonly Uuid[] | undefined,
+	) => [placed?.join(","), reading?.join(",")],
+	deriveFormCaseScalarText,
+);
+
 function deriveFormCaseScalarText(
 	inputs: FormViewInputs,
-	placedBasic?: (operationUuid: Uuid) => boolean,
-	readsSibling?: (operationUuid: Uuid) => boolean,
+	basic?: readonly Uuid[],
+	sibling?: readonly Uuid[],
 ): FormCaseScalarText {
+	const placed = basic && new Set(basic);
+	const readingSibling = sibling && new Set(sibling);
 	const guards = new Map<Uuid, CaseScalarTextGuard>();
 	const createNames = new Set<Uuid>();
 	const siblings = new Set<Uuid>();
@@ -225,22 +246,7 @@ function deriveFormCaseScalarText(
 				: [],
 		),
 	);
-	const written = [...viewsOf(inputs)];
-	// The caller's predicates, answered once per operation into plain sets.
-	const operations = [
-		...new Set(
-			written.flatMap(([, views]) => views.map((view) => view.operationUuid)),
-		),
-	];
-	const placed =
-		placedBasic === undefined
-			? undefined
-			: new Set(operations.filter(placedBasic));
-	const readingSibling =
-		readsSibling === undefined
-			? undefined
-			: new Set(operations.filter(readsSibling));
-	for (const [fieldUuid, views] of written) {
+	for (const [fieldUuid, views] of viewsOf(inputs)) {
 		for (const view of views) {
 			// Only a basic or an advanced action reads the trimmed sibling. Any
 			// other operation is a Save to Case block, which trims and checks its

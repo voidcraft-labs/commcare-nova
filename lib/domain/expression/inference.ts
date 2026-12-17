@@ -51,7 +51,12 @@ import {
 } from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
 import { advancedCaseBlockName } from "../advancedTags";
-import { carryAnswer, documentAnswer } from "../answers";
+import {
+	answerOver,
+	answerOverBy,
+	carryAnswer,
+	documentAnswer,
+} from "../answers";
 import { caseTypesWithRelations } from "../appCaseRelations";
 import type {
 	BlueprintDoc,
@@ -77,6 +82,7 @@ import type { Field, HiddenField } from "../fields";
 import { fieldValueType, keepsHiddenClock } from "../fieldValueType";
 import { firstModulesListingForms } from "../formMembership";
 import { openingAssignmentPropertyType } from "../formOpeningAssignments";
+import { type FormSlice, formSliceOf } from "../formSlice";
 import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
 import { declaresAndroid } from "../platforms";
 import { proseText } from "../prose";
@@ -743,6 +749,51 @@ interface TypingState {
 
 const propertyKey = (caseType: string, property: string): string =>
 	`${caseType}\u0000${property}`;
+
+/** Preserve the operation reader's reverse order, including its stop at
+ * a missing field. Inference can change the Hidden Values in each pass.
+ * The rest of this inventory belongs to the slice. */
+const operationFields = answerOver(
+	"operation field inventory",
+	(slice: FormSlice) => {
+		const hidden: Uuid[] = [];
+		const types = new Map<Uuid, CasePropertyDataType | "_any">();
+		const stack = [...(slice.order[slice.formUuid] ?? [])];
+		const seen = new Set<Uuid>();
+		while (stack.length) {
+			const uuid = stack.pop();
+			if (uuid === undefined) break;
+			if (seen.has(uuid)) continue;
+			seen.add(uuid);
+			const field = slice.fields[uuid];
+			if (!field) continue;
+			if (field.kind === "hidden") {
+				hidden.push(uuid);
+				types.set(uuid, ANY_TYPE);
+			} else {
+				const dataType = caseDataTypeForFieldKind(field.kind);
+				if (dataType !== undefined) types.set(uuid, dataType);
+			}
+			stack.push(...(slice.order[uuid] ?? []));
+		}
+		return { types, hidden };
+	},
+);
+
+const operationFieldTypes = answerOverBy(
+	"operation field types",
+	(hidden: readonly (CasePropertyDataType | undefined)[]) => hidden,
+	(
+		inventory: ReturnType<typeof operationFields>,
+		hidden: readonly (CasePropertyDataType | undefined)[],
+	) => {
+		if (hidden.length === 0) return inventory.types;
+		const result = new Map(inventory.types);
+		for (const [index, uuid] of inventory.hidden.entries())
+			result.set(uuid, hidden[index] ?? ANY_TYPE);
+		return result;
+	},
+);
 
 class Inference {
 	private readonly fieldContext: ReturnType<typeof inferenceFieldContext>;
@@ -1490,21 +1541,15 @@ class Inference {
 		}
 		const cached = byForm.get(formUuid);
 		if (cached !== undefined) return cached;
-		const result = new Map<Uuid, CasePropertyDataType | "_any" | undefined>();
-		const stack = [...(this.doc.fieldOrder[formUuid] ?? [])];
-		while (stack.length > 0) {
-			const uuid = stack.pop();
-			if (uuid === undefined) break;
-			const field = this.doc.fields[uuid];
-			if (field === undefined) continue;
-			if (field.kind === "hidden")
-				result.set(uuid, hidden.get(uuid) ?? ANY_TYPE);
-			else {
-				const dataType = caseDataTypeForFieldKind(field.kind);
-				if (dataType !== undefined) result.set(uuid, dataType);
-			}
-			stack.push(...(this.doc.fieldOrder[uuid] ?? []));
-		}
+		const slice = formSliceOf(this.doc, formUuid);
+		const inventory = slice && operationFields(slice);
+		const result =
+			inventory === undefined
+				? new Map<Uuid, CasePropertyDataType>()
+				: operationFieldTypes(
+						inventory,
+						inventory.hidden.map((uuid) => hidden.get(uuid)),
+					);
 		byForm.set(formUuid, result);
 		return result;
 	}

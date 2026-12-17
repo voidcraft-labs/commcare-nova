@@ -684,7 +684,7 @@ const queryReadsOf = partsAnswer(
 			uuid: slice.formUuid,
 		}))
 			visit(value.expression);
-		for (const uuid of slice.tree)
+		for (const uuid of slice.tree.uuids)
 			for (const value of expressionSlotValues(doc, { entity: "field", uuid }))
 				visit(value.expression);
 		return { positions };

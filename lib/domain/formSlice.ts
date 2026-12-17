@@ -22,12 +22,13 @@ import {
 	ABSENT_PART,
 	type IdentityKey,
 	partSequenceAnswer,
-	partsAnswerBy,
+	partsAnswerWithLookup,
 } from "./answers";
 import type { Field } from "./fields";
-import { walkFormTree } from "./fieldWalk";
+import { type FieldWalk, fieldWalkOf } from "./fieldWalk";
 import type { Form } from "./forms";
 import { ownRecordValue } from "./records";
+import { recordEditOf, recordKeyOf } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -47,7 +48,7 @@ export interface FormSlice {
 	readonly order: Readonly<Record<Uuid, readonly Uuid[]>>;
 	/** Every uuid of the tree, absent ones included, in walk order: each
 	 *  before everything under it (`fieldWalk.ts::walkFormTree`). */
-	readonly tree: readonly Uuid[];
+	readonly tree: FieldWalk;
 }
 
 /** What a slice is taken from: a document, or any holder of its three parts. */
@@ -72,56 +73,108 @@ interface SliceRecords {
  * array, `ABSENT_PART` for either it lacks. `sliceOfParts` reads them back by
  * the same walk.
  */
-function sliceParts(records: SliceRecords): SequencePart[] {
+function sliceParts(records: SliceRecords, tree: FieldWalk): SequencePart[] {
 	const { form, fields, fieldOrder } = records;
 	const parts: SequencePart[] = [
 		form,
 		ownRecordValue(fieldOrder, form.uuid) ?? ABSENT_PART,
 	];
-	walkFormTree(fieldOrder, form.uuid, (uuid) => {
+	for (const uuid of tree.uuids) {
 		parts.push(
 			ownRecordValue(fields, uuid) ?? ABSENT_PART,
 			ownRecordValue(fieldOrder, uuid) ?? ABSENT_PART,
 		);
-	});
+	}
 	return parts;
 }
 
 /** The slice the parts spell, read back by the walk that wrote them. */
-function sliceOfParts(parts: readonly SequencePart[]): FormSlice {
+function sliceOfParts(
+	parts: readonly SequencePart[],
+	tree: FieldWalk,
+): FormSlice {
 	const form = parts[0] as Form;
 	const fields: Record<Uuid, Field> = Object.create(null);
 	const order: Record<Uuid, readonly Uuid[]> = Object.create(null);
-	const tree: Uuid[] = [];
+
 	let at = 1;
 	const formOrder = parts[at++];
 	if (formOrder !== ABSENT_PART) order[form.uuid] = formOrder as Uuid[];
-	walkFormTree(order, form.uuid, (uuid) => {
-		tree.push(uuid);
+	for (const uuid of tree.uuids) {
 		const record = parts[at++];
 		const own = parts[at++];
 		if (record !== ABSENT_PART) fields[uuid] = record as Field;
 		if (own !== ABSENT_PART) order[uuid] = own as Uuid[];
-	});
+	}
 	return { formUuid: form.uuid, form, fields, order, tree };
 }
 
 /** One slice per sequence of the form's own parts (`answers.ts`). */
-const sliceOfSequence = partSequenceAnswer("form slice", sliceOfParts);
+const sliceOfSequence = partSequenceAnswer<FormSlice, [FieldWalk]>(
+	"form slice",
+	sliceOfParts,
+);
 
-/**
- * The slice, kept for the form record and the two field records it was taken
- * from: where a document holds the very same three objects as the last one
- * asked, the slice comes back with no walk. Where `fields` or `fieldOrder` is
- * new, the walk runs and the sequence finds the slice the form's parts
- * already have.
- */
-const sliceOfRecords = partsAnswerBy(
+/** Small edits of the two field records come with their exact changed
+ * keys and an unchanged key set. If none of those entries were read in
+ * the previous slice, the walk must visit exactly the same nodes again:
+ * it starts at the same form and every order array it follows is identical.
+ * Absent records cannot have appeared. A miss always uses the full sequence. */
+const sliceOfRecords = partsAnswerWithLookup<SliceRecords, FormSlice>(
 	"form slice of records",
 	{ form: true, fields: true, fieldOrder: true },
-	(formUuid: Uuid) => formUuid,
-	(records: SliceRecords, _formUuid: Uuid) =>
-		sliceOfSequence(sliceParts(records)),
+	({ form, fields, fieldOrder }) => ({
+		form,
+		fields: recordKeyOf(fields),
+		fieldOrder: recordKeyOf(fieldOrder),
+	}),
+	(records, kept) => {
+		const fields = recordEditOf(records.fields);
+		const order = recordEditOf(records.fieldOrder);
+		// The unchanged record can itself carry an edit from a prior batch.
+		// Try single-record predecessors first, then a batch that changed both.
+		if (fields) {
+			const previous = kept({
+				form: records.form,
+				fieldOrder: recordKeyOf(records.fieldOrder),
+				fields: fields.previous,
+			});
+			if (
+				previous &&
+				!fields.changed.some((key) => Object.hasOwn(previous.fields, key))
+			)
+				return previous;
+		}
+		if (order) {
+			const previous = kept({
+				form: records.form,
+				fields: recordKeyOf(records.fields),
+				fieldOrder: order.previous,
+			});
+			if (
+				previous &&
+				!order.changed.some((key) => Object.hasOwn(previous.order, key))
+			)
+				return previous;
+		}
+		if (fields && order) {
+			const previous = kept({
+				form: records.form,
+				fields: fields.previous,
+				fieldOrder: order.previous,
+			});
+			if (
+				previous &&
+				!fields.changed.some((key) => Object.hasOwn(previous.fields, key)) &&
+				!order.changed.some((key) => Object.hasOwn(previous.order, key))
+			)
+				return previous;
+		}
+		// The form uuid seeds the walk. Each next edge is given by an array in
+		// the sequence, so an identical sequence always spells this exact tree.
+		const tree = fieldWalkOf(records.fieldOrder, records.form.uuid);
+		return sliceOfSequence(sliceParts(records, tree), tree);
+	},
 );
 
 /**
@@ -136,8 +189,9 @@ export function formSliceOf(
 ): FormSlice | undefined {
 	const form = ownRecordValue(source.forms, formUuid);
 	if (form === undefined || form.uuid !== formUuid) return undefined;
-	return sliceOfRecords(
-		{ form, fields: source.fields, fieldOrder: source.fieldOrder },
-		formUuid,
-	) as FormSlice;
+	return sliceOfRecords({
+		form,
+		fields: source.fields,
+		fieldOrder: source.fieldOrder,
+	});
 }

@@ -59,9 +59,14 @@ import {
 	opensCase,
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
-import { documentAnswer, documentAnswerBy } from "@/lib/domain/answers";
+import {
+	answerOverBy,
+	documentAnswer,
+	documentAnswerBy,
+} from "@/lib/domain/answers";
 import {
 	appendedNameTaken,
+	type BasicCaseSlots,
 	basicCaseSlots,
 	type CaseSlotFacts,
 	type ConditionScope,
@@ -271,6 +276,49 @@ interface CoreOptions {
 	readonly carried: ReadonlySet<Uuid>;
 }
 
+/** A form placed entirely in ordinary own and child actions needs only its
+ * slot choices. A mixed plan uses these same choices in operation order and
+ * resolves generated paths and held blocks against the current document. */
+const basicActions = answerOverBy(
+	"basic action placements",
+	(facts: CaseSlotFacts) => facts,
+	(slots: BasicCaseSlots, facts: CaseSlotFacts): CorePlan => {
+		const placements = new Map<PlacementSubjectKey, PlannedPlacement>();
+		const { subcases, sharers, ownBasic } = slots;
+		const own = slots.own;
+		if (own?.kind === "basic") {
+			for (const op of facts.operations)
+				if (op.action === "own") {
+					placements.set(op.uuid, {
+						placement:
+							own.held &&
+							op.placement?.kind === "basic" &&
+							op.placement.slot === "own"
+								? op.placement
+								: { kind: "basic", slot: "own" },
+						held: own.held,
+					});
+				}
+		}
+		const byUuid = new Map(
+			subcases.map((subcase) => [subcase.operationUuid, subcase]),
+		);
+		for (const op of facts.operations) {
+			if (op.action !== "create") continue;
+			const choice = slots.creates.get(op.uuid);
+			const subcase = byUuid.get(op.uuid);
+			if (choice?.kind !== "basic" || !subcase || subcase.inSource) continue;
+			placements.set(op.uuid, {
+				placement: subcase.row
+					? { kind: "basic", slot: "subcase-row" }
+					: { kind: "basic", slot: "subcase", index: subcase.index },
+				held: choice.held,
+			});
+		}
+		return { formKind: "basic", placements, subcases, ownBasic, sharers };
+	},
+);
+
 function planCore(f: FormCaseScope, options: CoreOptions): CorePlan {
 	const placements = new Map<PlacementSubjectKey, PlannedPlacement>();
 	const nodes = planGeneratedNodes(f.doc, f.formUuid);
@@ -281,6 +329,9 @@ function planCore(f: FormCaseScope, options: CoreOptions): CorePlan {
 			forceBasic: options.forceBasic,
 		}),
 	});
+	const actions = basicActions(slots, caseSlotFacts(f.doc, f.formUuid));
+	if (!f.closesOwn && actions.placements.size === f.operations.length)
+		return actions;
 	const excluded = (uuid: Uuid) =>
 		options.forceBasic !== uuid && options.exclude.has(uuid);
 	const derivedPath = (subject: PlacementSubject): SaveToCasePlacement =>
@@ -321,20 +372,10 @@ function planCore(f: FormCaseScope, options: CoreOptions): CorePlan {
 	let usercaseTaken = false;
 	for (const op of f.operations) {
 		if (op.action === "own") {
-			const choice = slots.own;
 			placements.set(
 				op.uuid,
-				choice?.kind === "basic"
-					? {
-							placement:
-								choice.held &&
-								op.placement?.kind === "basic" &&
-								op.placement.slot === "own"
-									? op.placement
-									: { kind: "basic", slot: "own" },
-							held: choice.held,
-						}
-					: saveToCaseOf(op, choice?.held === true),
+				actions.placements.get(op.uuid) ??
+					saveToCaseOf(op, slots.own?.held === true),
 			);
 		} else if (isWorkerRecordUpdate(op)) {
 			const eligible =
@@ -370,38 +411,31 @@ function planCore(f: FormCaseScope, options: CoreOptions): CorePlan {
 		if (op.action !== "create") continue;
 		const choice = slots.creates.get(op.uuid);
 		const subcase = subcaseByUuid.get(op.uuid);
-		if (choice?.kind === "basic" && subcase !== undefined) {
-			if (subcase.inSource) {
-				const scope =
-					op.forEach === undefined
-						? FormPath.root(f.form.dataRootName)
-						: (repeatRowPath(f.doc, f.formUuid, op.forEach.repeat) ??
-							FormPath.root(f.form.dataRootName));
-				// The block runs once per selected case, in the selected-case
-				// row's operations group, named in the operations namespace of
-				// its authored scope.
-				const path: SaveToCasePlacement["path"] = [
-					nodes.selectedCases(scope),
-					"item",
-					nodes.operations(
-						scope.child(nodes.selectedCases(scope)).child("item"),
-					),
-					nodes.subcase(subcase.index, scope),
-				];
-				placements.set(op.uuid, {
-					placement: {
-						kind: "save-to-case",
-						...(op.forEach !== undefined && { repeat: op.forEach.repeat }),
-						path,
-					},
-					held: false,
-				});
-			} else {
-				const placement: CasePlacement = subcase.row
-					? { kind: "basic", slot: "subcase-row" }
-					: { kind: "basic", slot: "subcase", index: subcase.index };
-				placements.set(op.uuid, { placement, held: choice.held });
-			}
+		const action = actions.placements.get(op.uuid);
+		if (action !== undefined) placements.set(op.uuid, action);
+		else if (choice?.kind === "basic" && subcase?.inSource) {
+			const scope =
+				op.forEach === undefined
+					? FormPath.root(f.form.dataRootName)
+					: (repeatRowPath(f.doc, f.formUuid, op.forEach.repeat) ??
+						FormPath.root(f.form.dataRootName));
+			// The block runs once per selected case, in the selected-case
+			// row's operations group, named in the operations namespace of
+			// its authored scope.
+			const path: SaveToCasePlacement["path"] = [
+				nodes.selectedCases(scope),
+				"item",
+				nodes.operations(scope.child(nodes.selectedCases(scope)).child("item")),
+				nodes.subcase(subcase.index, scope),
+			];
+			placements.set(op.uuid, {
+				placement: {
+					kind: "save-to-case",
+					...(op.forEach !== undefined && { repeat: op.forEach.repeat }),
+					path,
+				},
+				held: false,
+			});
 		} else {
 			placements.set(op.uuid, saveToCaseOf(op, choice?.held === true));
 		}
