@@ -2186,10 +2186,9 @@ the saved app, then parses that candidate and checks that its module owns the
 requested configuration. Expression contexts, SQL type catalogs and immutable
 worker-property names come from the same candidate, preserving edits made
 before autosave. Localized display projections stay in the UI; requests carry
-the canonical module configuration. `usePreviewMenuSource` selects the stable
-in-memory document through `pickBlueprintDoc`, preserving nested identities;
-store methods, history flags and store-only indexes never restart an unchanged
-request. At action dispatch, `toRscSerializableDoc` makes the plain-object copy
+the canonical module configuration. `usePreviewMenuSource` reads the store's document, which is a
+new object only when the document changes, so a write of the store's flags
+never restarts an unchanged request. At action dispatch, `toRscSerializableDoc` makes the plain-object copy
 React Flight accepts, including records the store holds with a null prototype.
 Raw identity reads need no candidate.
 

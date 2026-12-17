@@ -71,7 +71,7 @@ export function ProjectSearchSettings({
 		{ value: "create", label: "New project space search" },
 	];
 	const changing = selected !== (active?.searchUuid ?? "ordinary");
-	const doc = api.getState();
+	const doc = api.getState().doc;
 	const fields = doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [];
 	const used = new Set(
 		Object.values(doc.modules).map(
@@ -86,7 +86,7 @@ export function ProjectSearchSettings({
 	const send = (change: Parameters<typeof projectSearchEditBatch>[2]) => {
 		try {
 			const result = commitMany(
-				projectSearchEditBatch(api.getState(), moduleUuid, change),
+				projectSearchEditBatch(api.getState().doc, moduleUuid, change),
 			);
 			if (!result.ok) {
 				setError(result.messages.join(" "));
@@ -104,7 +104,7 @@ export function ProjectSearchSettings({
 		}
 	};
 	const update = (edit: (existing: Defaults) => Defaults) => {
-		const current = projectSearchOf(api.getState().modules[moduleUuid]);
+		const current = projectSearchOf(api.getState().doc.modules[moduleUuid]);
 		if (!current || current.searchUuid !== active?.searchUuid) {
 			setError(
 				"The menu's search changed. Review its current values before editing.",

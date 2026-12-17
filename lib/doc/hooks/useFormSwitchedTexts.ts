@@ -17,7 +17,7 @@ export function useFormSwitchedTexts(
 ): () => readonly ProseTemplate[] {
 	const api = useBlueprintDocApi();
 	return useCallback(
-		() => formSwitchedTexts(api.getState(), formUuid),
+		() => formSwitchedTexts(api.getState().doc, formUuid),
 		[api, formUuid],
 	);
 }

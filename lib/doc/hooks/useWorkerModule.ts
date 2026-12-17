@@ -1,7 +1,6 @@
 "use client";
 import { useCallback } from "react";
-import type { BlueprintDocState } from "@/lib/doc/store";
-import type { LanguageTag, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, LanguageTag, Uuid } from "@/lib/domain";
 import { resolveAppLanguage } from "@/lib/domain";
 import { projectWorkerModule } from "@/lib/preview/workerModule";
 import { useBlueprintDocEq } from "./useBlueprintDoc";
@@ -25,7 +24,7 @@ export function useWorkerModule(
 	profileUuid?: Uuid,
 ) {
 	const select = useCallback(
-		(doc: BlueprintDocState) =>
+		(doc: BlueprintDoc) =>
 			uuid === undefined
 				? undefined
 				: projectWorkerModule(

@@ -214,7 +214,7 @@ window.sectionPagingAudit = {
 				note: controller?.store.getState()[NOTE]?.value,
 				name: controller?.store.getState()[NAME]?.value,
 			},
-			document: JSON.stringify(toPersistableDoc(docStore.getState())),
+			document: JSON.stringify(toPersistableDoc(docStore.getState().doc)),
 			pathname: window.location.pathname,
 			moduleUuid: MODULE,
 			formUuid: FORM,

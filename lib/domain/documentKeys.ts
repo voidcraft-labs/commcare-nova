@@ -1,10 +1,9 @@
 // The keys a document holds.
 //
-// A document is often held on an object that has more on it. The doc store
-// keeps its actions, its undo flags and its revision counters as keys beside
-// its document's. Whatever asks what document such an object holds reads
-// these keys and no others, so a counter that moves is no change to the
-// document.
+// A document can be held on an object that has more on it: a copy that adds
+// its holder's own bookkeeping beside the document's keys. Whatever asks what
+// document such an object holds reads these keys and no others, so a key that
+// is not the document's is no change to the document.
 //
 // The list is written out, not read from the schema: this module is read
 // while the schema's own modules are still loading. The compiler holds it to

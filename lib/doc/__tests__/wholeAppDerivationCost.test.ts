@@ -45,6 +45,7 @@ import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
+import { createBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
@@ -58,18 +59,87 @@ import {
 	type CaseOperationWrite,
 	entityTargetKey,
 } from "@/lib/domain";
+import { advancedChainIndex } from "@/lib/domain/advancedModule";
 import { formField, literal, term } from "@/lib/domain/expression/builders";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { proseText } from "@/lib/domain/prose";
 import { settledCopyOf } from "@/lib/domain/settled";
+import { runHistoryStep } from "@/lib/routing/historyStep";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const derivations = vi.hoisted(() => ({
 	count: 0,
 	indexBuilds: 0,
 	firstMenuReads: 0,
+	inferences: 0,
+	linkWalks: 0,
 }));
+
+/** Every candidate the commit gate accepted, in order. */
+const gate = vi.hoisted(() => ({ candidates: [] as unknown[] }));
+
+vi.mock("@/lib/doc/commitVerdicts", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/doc/commitVerdicts")>();
+	const recording =
+		<Args extends unknown[], Verdict extends { ok: boolean }>(
+			verdictOf: (...args: Args) => Verdict,
+		) =>
+		(...args: Args): Verdict => {
+			const verdict = verdictOf(...args);
+			if (verdict.ok && "nextDoc" in verdict)
+				gate.candidates.push(verdict.nextDoc);
+			return verdict;
+		};
+	return {
+		...actual,
+		mutationCommitVerdict: recording(actual.mutationCommitVerdict),
+		mutationCommitVerdictWithPrevalidation: recording(
+			actual.mutationCommitVerdictWithPrevalidation,
+		),
+		preparedCommitVerdictWithPrevalidation: recording(
+			actual.preparedCommitVerdictWithPrevalidation,
+		),
+	};
+});
+
+/** Expression types are counted as each new answer the accessor hands out:
+ *  a remembered answer is the object it handed out before. */
+vi.mock("@/lib/domain/expression/inference", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/domain/expression/inference")>();
+	const handedOut = new WeakSet<object>();
+	return {
+		...actual,
+		inferExpressionTypes: (
+			...args: Parameters<typeof actual.inferExpressionTypes>
+		) => {
+			const inference = actual.inferExpressionTypes(...args);
+			if (!handedOut.has(inference)) {
+				handedOut.add(inference);
+				derivations.inferences++;
+			}
+			return inference;
+		},
+	};
+});
+
+/** The links a parent read follows (`advancedModule.ts::linkFactsOf`) walk
+ *  every form's case operations once per build, through this one call. */
+vi.mock("@/lib/domain/caseLinkOwners", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/domain/caseLinkOwners")>();
+	return {
+		...actual,
+		caseOperationsWithLinkTypes: (
+			...args: Parameters<typeof actual.caseOperationsWithLinkTypes>
+		) => {
+			derivations.linkWalks++;
+			return actual.caseOperationsWithLinkTypes(...args);
+		},
+	};
+});
 
 vi.mock("@/lib/domain/retainedCaseChoices", async (importOriginal) => {
 	const actual =
@@ -115,6 +185,9 @@ afterEach(() => {
 	derivations.count = 0;
 	derivations.indexBuilds = 0;
 	derivations.firstMenuReads = 0;
+	derivations.inferences = 0;
+	derivations.linkWalks = 0;
+	gate.candidates = [];
 });
 
 const formOf = (index: number) => testUuid(`visit-form-${index}`);
@@ -365,7 +438,7 @@ describe("whole-app derivations", () => {
 
 	it("run as often for the doc store's live document whatever the app's size", () => {
 		const [small, large] = SIZES.map((size) =>
-			askingEveryForm(storeOf(size).getState(), size),
+			askingEveryForm(storeOf(size).getState().doc, size),
 		);
 		expect(small).toBeGreaterThan(0);
 		expect(large).toBe(small);
@@ -374,7 +447,7 @@ describe("whole-app derivations", () => {
 	it("run as often for the doc store's document after an edit whatever the app's size", () => {
 		const [small, large] = SIZES.map((size) => {
 			const store = storeOf(size);
-			askingEveryForm(store.getState(), size);
+			askingEveryForm(store.getState().doc, size);
 			store.getState().applyMany([
 				{
 					kind: "updateField",
@@ -383,7 +456,7 @@ describe("whole-app derivations", () => {
 					patch: { hint: proseText("As the family said it") },
 				},
 			]);
-			return askingEveryForm(store.getState(), size);
+			return askingEveryForm(store.getState().doc, size);
 		});
 		expect(small).toBeGreaterThan(0);
 		expect(large).toBe(small);
@@ -497,12 +570,12 @@ describe("whole-app derivations", () => {
 	});
 
 	// The gate derives a candidate's answers before the store holds it. The
-	// store then holds the candidate's keys on its own state object, beside
-	// its actions: the same document, so the same answers.
+	// store then holds the candidate itself as its document, so the answers
+	// are the gate's.
 	it("answer the doc store's document with what the gate derived for its candidate", () => {
 		const store = storeOf(4);
 		const candidate = prepareMutationCandidate(
-			store.getState(),
+			store.getState().doc,
 			admitMutationBatch([
 				{
 					kind: "updateField",
@@ -515,13 +588,104 @@ describe("whole-app derivations", () => {
 		const forCandidate = inferExpressionTypes(candidate.nextDoc);
 		const facts = formExpressionFacts(candidate.nextDoc, formOf(0));
 		store.getState().commitDoc(candidate.nextDoc, candidate.mutations);
-		const live = store.getState();
-		expect(live).not.toBe(candidate.nextDoc);
+		const live = store.getState().doc;
+		expect(live).toBe(candidate.nextDoc);
 		expect(inferExpressionTypes(live)).toBe(forCandidate);
 		expect(inferExpressionTypes(settledCopyOf(live))).toBe(forCandidate);
 		expect(derivationsDuring(() => formExpressionFacts(live, formOf(0)))).toBe(
 			0,
 		);
 		expect(formExpressionFacts(live, formOf(0))).toBe(facts);
+	});
+});
+
+/** Every whole-app answer the builder reads after a commit, counted. */
+function answerCounts() {
+	return {
+		routes: derivations.count,
+		referenceIndex: derivations.indexBuilds,
+		firstMenu: derivations.firstMenuReads,
+		inference: derivations.inferences,
+		linkFacts: derivations.linkWalks,
+	};
+}
+
+/** Read, of `doc`, what the builder reads after a commit: every form's
+ *  expression facts (the app's entry routes), the reference index, the
+ *  expression types, and the links a parent read follows. */
+function readBuilderAnswers(doc: BlueprintDoc, size: number) {
+	for (let index = 0; index < size; index++)
+		formExpressionFacts(doc, formOf(index));
+	referencingCarrierUuids(doc, entityTargetKey(noteOf(0)));
+	inferExpressionTypes(doc);
+	advancedChainIndex(doc, "visit", "household");
+}
+
+describe("the doc store after a gated write", () => {
+	const unmanaged = {
+		kind: "unmanaged",
+		lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+	} as const;
+
+	const size = 4;
+
+	function builder() {
+		const store = createBlueprintDocStore();
+		store.getState().load(toPersistableDoc(storedApp(size)));
+		store.getState().startTracking();
+		const mutations = createBlueprintMutations(store, {
+			canEdit: true,
+			authoringLanguage: null,
+			lookupCommitState: unmanaged,
+		});
+		return { store, mutations };
+	}
+
+	/** Run `write`, then read the builder's answers of the store's document:
+	 *  the document is the candidate the gate last accepted, and the read
+	 *  derives nothing the gate did not. */
+	function expectGateAnswers(
+		store: ReturnType<typeof createBlueprintDocStore>,
+		write: () => void,
+	) {
+		gate.candidates = [];
+		write();
+		const candidate = gate.candidates.at(-1);
+		expect(candidate, "The gate accepted no candidate.").toBeDefined();
+		expect.soft(store.getState().doc).toBe(candidate);
+		const afterGate = answerCounts();
+		readBuilderAnswers(store.getState().doc, size);
+		expect(answerCounts()).toEqual(afterGate);
+	}
+
+	it("holds the candidate of an edit, undo and redo, with every answer the gate derived", () => {
+		const { store, mutations } = builder();
+		// The answers of the loaded document are derived once, so each step
+		// below counts only what that step's candidate needs. Each read here
+		// derives an answer of a document not yet asked, so a step that
+		// published another document would count it again.
+		const before = answerCounts();
+		readBuilderAnswers(store.getState().doc, size);
+		const loaded = answerCounts();
+		expect(loaded.routes).toBeGreaterThan(before.routes);
+		expect(loaded.referenceIndex).toBeGreaterThan(before.referenceIndex);
+		expect(loaded.inference).toBeGreaterThan(before.inference);
+		expect(loaded.linkFacts).toBeGreaterThan(before.linkFacts);
+		expectGateAnswers(store, () => {
+			expect(
+				mutations.updateField(noteOf(0), "text", {
+					hint: proseText("As the family said it"),
+				}),
+			).toMatchObject({ ok: true });
+		});
+		for (const action of ["undo", "redo"] as const)
+			expectGateAnswers(store, () => {
+				expect(
+					runHistoryStep(store.getState(), action, {
+						canEdit: true,
+						lookupCommitState: unmanaged,
+					}).kind,
+				).toBe("applied");
+			});
 	});
 });

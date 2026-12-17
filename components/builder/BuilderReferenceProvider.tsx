@@ -46,7 +46,7 @@ export function BuilderReferenceProvider({
 	const getContextForForm = useCallback(
 		(formUuid: string) =>
 			docStore
-				? buildFormReferenceContext(docStore.getState(), asUuid(formUuid))
+				? buildFormReferenceContext(docStore.getState().doc, asUuid(formUuid))
 				: undefined,
 		[docStore],
 	);
@@ -64,7 +64,10 @@ export function BuilderReferenceProvider({
 		(listener: () => void) => {
 			if (!docStore) return () => {};
 			return docStore.subscribe((current, previous) => {
-				if (referenceContextChanged(current, previous)) {
+				if (
+					current.doc !== previous.doc &&
+					referenceContextChanged(current.doc, previous.doc)
+				) {
 					listener();
 				}
 			});

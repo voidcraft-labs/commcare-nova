@@ -306,7 +306,7 @@ export function FieldTypePickerPopup({
 	 * a split; a sectionless root offers the kinds plus "Split into
 	 * sections". Reading the doc imperatively here matches `handleSelect`. */
 	const gestures = docStore
-		? sectionGestureItems(docStore.getState(), parentUuid, atIndex)
+		? sectionGestureItems(docStore.getState().doc, parentUuid, atIndex)
 		: undefined;
 
 	const pageGap = gestures?.context === "sectioned-root";
@@ -323,7 +323,7 @@ export function FieldTypePickerPopup({
 	const handleGesture = useCallback(
 		(item: SectionGestureItem) => {
 			if (!docStore) return;
-			const doc = docStore.getState();
+			const doc = docStore.getState().doc;
 			const formUuid =
 				doc.forms[parentUuid] !== undefined
 					? parentUuid
@@ -368,7 +368,7 @@ export function FieldTypePickerPopup({
 			 * CommCare requires unique IDs across the entire form, not just
 			 * siblings, so we scan the full field entity map. */
 			const newId = uniqueFieldId(
-				docStore.getState(),
+				docStore.getState().doc,
 				preset === undefined ? kind : PRESET_ROWS[preset].idBase,
 			);
 
@@ -384,7 +384,7 @@ export function FieldTypePickerPopup({
 			 * instead of offering a guaranteed refusal. */
 			const onOneScreen =
 				docStore !== null &&
-				landingFieldListOf(docStore.getState(), parentUuid) !== undefined;
+				landingFieldListOf(docStore.getState().doc, parentUuid) !== undefined;
 			const newField =
 				preset === "phone-number"
 					? newPhoneNumber(newId, "New Phone Number")
@@ -431,7 +431,7 @@ export function FieldTypePickerPopup({
 	 *  and land on the date question. */
 	const handleTwoQuestions = useCallback(() => {
 		if (!docStore) return;
-		const id = uniqueFieldId(docStore.getState(), "datetime");
+		const id = uniqueFieldId(docStore.getState().doc, "datetime");
 		const outcome = addDatetimeAsTwoQuestions(
 			parentUuid,
 			{ id, label: `New ${fieldRegistry.datetime.label}` },

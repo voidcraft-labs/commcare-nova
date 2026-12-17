@@ -27,6 +27,7 @@ import {
 	type SaveSignal,
 } from "@/lib/collab/reconciler";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
+import { takeHistoryStep } from "@/lib/doc/__tests__/takeHistoryStep";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -43,7 +44,6 @@ import {
 import {
 	type BlueprintDocStoreApi,
 	createBlueprintDocStore,
-	isDocDataKey,
 } from "@/lib/doc/store";
 import type { BlueprintDoc, Mutation, Uuid } from "@/lib/doc/types";
 import {
@@ -53,6 +53,7 @@ import {
 	fieldCaseWriteViews,
 	proseTemplateText,
 } from "@/lib/domain";
+import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 
 import {
@@ -82,8 +83,13 @@ const CANONICALITY_OUTCOME: PutOutcome = {
 
 /** A doc with one module, one form, two text fields — enough surface for
  *  scalar (`setAppName`) and structural (field label / reorder) merges.
- *  `savesA` saves field `a` to the patient's property `a`. */
-function makeDoc(appName = "App", savesA = false): BlueprintDoc {
+ *  `savesA` saves field `a` to the patient's property `a`; `closes` makes
+ *  the form close its case when `a` is "done". */
+function makeDoc(
+	appName = "App",
+	savesA = false,
+	closes = false,
+): BlueprintDoc {
 	return buildDoc(
 		{
 			appId: "app-1",
@@ -103,7 +109,15 @@ function makeDoc(appName = "App", savesA = false): BlueprintDoc {
 							uuid: FORM,
 							id: "f",
 							name: "Form",
-							type: "followup",
+							...(closes
+								? {
+										type: "close",
+										closeCondition: eq(
+											term(formField(F_A)),
+											term(literal("done")),
+										),
+									}
+								: { type: "followup" }),
 							fields: [
 								{
 									uuid: F_A,
@@ -338,9 +352,9 @@ function makeHarness(init: {
 		canEdit: true,
 	});
 	// The reconciler is seeded with the hydrated store doc, exactly as the
-	// provider does (`baseDoc: docStore.getState()`), so confirmed and displayed
+	// provider does (`baseDoc: docStore.getState().doc`), so confirmed and displayed
 	// documents share the same membership-array sequences.
-	const seededInit = { ...init, baseDoc: docStore.getState() };
+	const seededInit = { ...init, baseDoc: docStore.getState().doc };
 
 	const puts: Harness["puts"] = [];
 	const ownedTasks: Promise<unknown>[] = [];
@@ -517,7 +531,7 @@ function harness(init: {
  * control transport outcomes, not document validity or gate answers. */
 function applyLocal(h: Harness, mutations: Mutation[]): void {
 	const verdict = mutationCommitVerdict(
-		h.docStore.getState(),
+		h.docStore.getState().doc,
 		mutations,
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
@@ -526,8 +540,8 @@ function applyLocal(h: Harness, mutations: Mutation[]): void {
 	h.docStore.getState().commitDoc(verdict.nextDoc, verdict.mutations);
 }
 
-/** Apply a batch to a doc off-store (for building expected values). Returns a
- *  clean `PersistableDoc` (store-only action keys + derived fields stripped). */
+/** Apply a batch to a doc off-store (for building expected values). Returns
+ *  the folded document's comparable data (`docData`). */
 function fold(
 	doc: BlueprintDoc,
 	batches: readonly (readonly Mutation[])[],
@@ -537,24 +551,13 @@ function fold(
 	const tmp = createBlueprintDocStore();
 	tmp.getState().load(toPersistableDoc(doc));
 	for (const b of batches) if (b.length) tmp.getState().applyMany(b);
-	return docData(tmp.getState());
+	return docData(tmp.getState().doc);
 }
 
-/** The comparable doc-data of a store state / working doc: `toPersistableDoc`
- *  drops `fieldParent`; this also drops the store-only action
- *  closures + `remoteFrameApplyInProgress` so two folds compare cleanly. */
+/** The comparable data of a document: `toPersistableDoc` drops
+ *  `fieldParent`, which a fold derives, so two folds compare cleanly. */
 function docData(doc: BlueprintDoc): BlueprintDoc {
-	const persistable = toPersistableDoc(doc) as unknown as Record<
-		string,
-		unknown
-	>;
-	const clean: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(persistable)) {
-		// The SHARED definition, not a copy of it — a bookkeeping field added to
-		// one and not the other is what makes this comparison wrong.
-		if (isDocDataKey(k, v)) clean[k] = v;
-	}
-	return clean as unknown as BlueprintDoc;
+	return toPersistableDoc(doc) as unknown as BlueprintDoc;
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────
@@ -633,7 +636,7 @@ describe("reconciler", () => {
 			expect(after.sentPending).toHaveLength(0);
 			expect(after.confirmedDoc.appName).toBe("Edited");
 			// Displayed unchanged (no double-apply).
-			expect(h.docStore.getState().appName).toBe("Edited");
+			expect(h.docStore.getState().doc.appName).toBe("Edited");
 		});
 
 		it("no dispatch for an empty delta", () => {
@@ -723,7 +726,7 @@ describe("reconciler", () => {
 				userId: "u1",
 			});
 			applyLocal(h, [renameProperty("a", "b")]);
-			h.docStore.getState().undo();
+			takeHistoryStep(h.docStore, "undo");
 
 			h.reconciler.dispatchHumanBatch();
 			expect(
@@ -749,7 +752,7 @@ describe("reconciler", () => {
 			);
 			// Replaying a→b over the peer's a→c base is inadmissible. The local
 			// display and exact queued command remain intact; no partial fold.
-			expect(savedTo(h.docStore.getState(), F_A)).toEqual({
+			expect(savedTo(h.docStore.getState().doc, F_A)).toEqual({
 				caseType: "patient",
 				property: "b",
 			});
@@ -926,9 +929,9 @@ describe("reconciler", () => {
 			expect(h.reconciler.getSnapshot().sentPending).toHaveLength(0);
 			expect(h.docStore.getState().peekCommandBatches()).toEqual([]);
 			expect(h.docStore.getState().canUndo).toBe(false);
-			expect(h.docStore.getState().appName).toBe("Base");
-			expect(h.docStore.getState().forms[FORM].purpose).toBeUndefined();
-			expect(savedTo(h.docStore.getState(), F_A)).toEqual({
+			expect(h.docStore.getState().doc.appName).toBe("Base");
+			expect(h.docStore.getState().doc.forms[FORM].purpose).toBeUndefined();
+			expect(savedTo(h.docStore.getState().doc, F_A)).toEqual({
 				caseType: "patient",
 				property: "a",
 			});
@@ -967,9 +970,9 @@ describe("reconciler", () => {
 			expect(h.reconciler.getSnapshot().sentPending).toHaveLength(0);
 			expect(h.docStore.getState().peekCommandBatches()).toEqual([]);
 			expect(h.docStore.getState().canUndo).toBe(false);
-			expect(h.docStore.getState().appName).toBe("Base");
-			expect(h.docStore.getState().forms[FORM].purpose).toBeUndefined();
-			expect(fieldLabel(h.docStore.getState(), F_A)).toBe("A");
+			expect(h.docStore.getState().doc.appName).toBe("Base");
+			expect(h.docStore.getState().doc.forms[FORM].purpose).toBeUndefined();
+			expect(fieldLabel(h.docStore.getState().doc, F_A)).toBe("A");
 		});
 	});
 
@@ -1098,8 +1101,8 @@ describe("reconciler", () => {
 			expect(snap.sentPending).toHaveLength(1);
 			// Displayed shows BOTH — the merge.
 			const displayed = h.docStore.getState();
-			expect(fieldLabel(displayed, F_A)).toBe("A2");
-			expect(fieldLabel(displayed, F_B)).toBe("B2");
+			expect(fieldLabel(displayed.doc, F_A)).toBe("A2");
+			expect(fieldLabel(displayed.doc, F_B)).toBe("B2");
 			// The refold carries the peer frame's exact admitted batch. Two label
 			// edits do not make Preview rebuild its app-wide writer projection.
 			expect(displayed.caseWriteProjectionRevision).toBe(projectionRevision);
@@ -1137,10 +1140,10 @@ describe("reconciler", () => {
 				]),
 			);
 			// Undo the local A edit. The restored state must still carry B-peer.
-			h.docStore.getState().undo();
+			takeHistoryStep(h.docStore, "undo");
 			const afterUndo = h.docStore.getState();
-			expect(fieldLabel(afterUndo, F_A)).toBe("A");
-			expect(fieldLabel(afterUndo, F_B)).toBe("B-peer");
+			expect(fieldLabel(afterUndo.doc, F_A)).toBe("A");
+			expect(fieldLabel(afterUndo.doc, F_B)).toBe("B-peer");
 		});
 
 		it("does not refold a pending stale-kind automation patch onto a peer's replacement kind", () => {
@@ -1180,7 +1183,7 @@ describe("reconciler", () => {
 			);
 
 			expect(h.reconciler.getSnapshot().sentPending).toHaveLength(1);
-			expect(h.docStore.getState().automations?.[AUTOMATION]).toEqual(
+			expect(h.docStore.getState().doc.automations?.[AUTOMATION]).toEqual(
 				peerAlert,
 			);
 		});
@@ -1247,10 +1250,10 @@ describe("reconciler", () => {
 				);
 
 				expect(h.reconciler.getSnapshot().sentPending).toHaveLength(1);
-				expect(h.docStore.getState().automations?.[AUTOMATION]).toEqual(
+				expect(h.docStore.getState().doc.automations?.[AUTOMATION]).toEqual(
 					peerAlert,
 				);
-				expect(h.docStore.getState().automationOrder).toEqual([
+				expect(h.docStore.getState().doc.automationOrder).toEqual([
 					AUTOMATION,
 					otherUuid,
 				]);
@@ -1279,7 +1282,7 @@ describe("reconciler", () => {
 			expect(h.reconciler.getSnapshot().confirmedDoc.appName).toBe(
 				"FromOtherTab",
 			);
-			expect(h.docStore.getState().appName).toBe("FromOtherTab");
+			expect(h.docStore.getState().doc.appName).toBe("FromOtherTab");
 		});
 
 		it("a chat frame with this tab's actorId + active runId is a self-echo", async () => {
@@ -1353,14 +1356,14 @@ describe("reconciler", () => {
 					},
 				]),
 			});
-			expect(fieldLabel(h.docStore.getState(), F_B)).toBe("B-mcp");
+			expect(fieldLabel(h.docStore.getState().doc, F_B)).toBe("B-mcp");
 			// Undo the local A edit — the restored state must still carry the MCP
 			// change (an echo-classification would have skipped the rebase, and
 			// this undo would silently revert the committed MCP edit).
-			h.docStore.getState().undo();
+			takeHistoryStep(h.docStore, "undo");
 			const afterUndo = h.docStore.getState();
-			expect(fieldLabel(afterUndo, F_A)).toBe("A");
-			expect(fieldLabel(afterUndo, F_B)).toBe("B-mcp");
+			expect(fieldLabel(afterUndo.doc, F_A)).toBe("A");
+			expect(fieldLabel(afterUndo.doc, F_B)).toBe("B-mcp");
 		});
 	});
 
@@ -1554,7 +1557,7 @@ describe("reconciler", () => {
 			const snap = h.reconciler.getSnapshot();
 			expect(snap.baseSeq).toBe(3);
 			expect(snap.sentPending).toHaveLength(0);
-			expect(h.docStore.getState().appName).toBe("Published");
+			expect(h.docStore.getState().doc.appName).toBe("Published");
 			expect(h.puts).toHaveLength(1);
 			expect(h.placementReplays).toHaveLength(1);
 			expect(
@@ -1626,7 +1629,7 @@ describe("reconciler", () => {
 			const snap = h.reconciler.getSnapshot();
 			expect(snap.baseSeq).toBe(3);
 			expect(snap.sentPending).toHaveLength(0);
-			expect(h.docStore.getState().appName).toBe("ServerWins");
+			expect(h.docStore.getState().doc.appName).toBe("ServerWins");
 			expect(h.puts).toHaveLength(1);
 			expect(h.placementReplays).toHaveLength(0);
 		});
@@ -1665,7 +1668,7 @@ describe("reconciler", () => {
 				expect(h.reconciler.getSnapshot().sentPending[0]?.batchId).toBe(
 					batchId,
 				);
-				expect(h.docStore.getState().appName).toBe("Waiting edit");
+				expect(h.docStore.getState().doc.appName).toBe("Waiting edit");
 				expect(h.puts).toHaveLength(1);
 				expect(signals.at(-1)).toEqual({ kind: "accessChanged" });
 			},
@@ -1723,7 +1726,7 @@ describe("reconciler", () => {
 			await Promise.resolve();
 
 			expect(h.puts).toHaveLength(0);
-			expect(h.docStore.getState().appName).toBe("Waiting unbatched edit");
+			expect(h.docStore.getState().doc.appName).toBe("Waiting unbatched edit");
 			expect(h.sessionApi.getState()).toMatchObject({
 				canEdit: false,
 				hasWaitingAccessChanges: true,
@@ -1884,8 +1887,8 @@ describe("reconciler", () => {
 			expect(snap.sentPending[0].ackedSeq).toBe(8);
 			// Displayed carries the reloaded A6 AND the still-pending B8.
 			const displayed = h.docStore.getState();
-			expect(fieldLabel(displayed, F_A)).toBe("A6");
-			expect(fieldLabel(displayed, F_B)).toBe("B8");
+			expect(fieldLabel(displayed.doc, F_A)).toBe("A6");
+			expect(fieldLabel(displayed.doc, F_B)).toBe("B8");
 		});
 
 		it("a server-written change's reload re-folds an unacknowledged edit onto the new head and clears history", async () => {
@@ -1921,9 +1924,9 @@ describe("reconciler", () => {
 			);
 
 			const displayed = h.docStore.getState();
-			expect(displayed.appName).toBe("From HQ");
-			expect(fieldLabel(displayed, F_A)).toBe("Sent label");
-			expect(displayed.forms[FORM].purpose).toBe("Local purpose");
+			expect(displayed.doc.appName).toBe("From HQ");
+			expect(fieldLabel(displayed.doc, F_A)).toBe("Sent label");
+			expect(displayed.doc.forms[FORM].purpose).toBe("Local purpose");
 			expect(displayed.canUndo).toBe(false);
 			// Both stay unacknowledged; an editor's landed reload sends the
 			// queued one at once.
@@ -2033,7 +2036,7 @@ describe("reconciler", () => {
 			expect(
 				h.reconciler.getSnapshot().sentPending[0].ackedSeq,
 			).toBeUndefined();
-			expect(h.docStore.getState().appName).toBe("Interrupted");
+			expect(h.docStore.getState().doc.appName).toBe("Interrupted");
 
 			// A restored page resumes: the deferred reload runs on the tick, and
 			// the landed reload re-sends the same batch.
@@ -2042,7 +2045,7 @@ describe("reconciler", () => {
 			expect(h.reloadCalls).toBe(1);
 			await vi.waitFor(() => expect(h.puts).toHaveLength(2));
 			expect(h.puts[1].batchId).toBe(batchId);
-			expect(h.docStore.getState().appName).toBe("Interrupted");
+			expect(h.docStore.getState().doc.appName).toBe("Interrupted");
 			await h.resolvePut(1, { ok: true, seq: 3 });
 			expect(signals).toEqual(["saving", "saving", "saved"]);
 			expect(h.saveErrors).toEqual([]);
@@ -2780,7 +2783,7 @@ describe("reconciler", () => {
 			await h.resolvePut(idx, { ok: true, seq: 2 });
 
 			const displayed = h.docStore.getState();
-			expect(fieldLabel(displayed, F_A)).toBe("Peer");
+			expect(fieldLabel(displayed.doc, F_A)).toBe("Peer");
 			// The batch is gone — nothing left to re-PUT the stale "Mine".
 			expect(h.reconciler.getSnapshot().sentPending).toHaveLength(0);
 		});
@@ -2836,7 +2839,7 @@ describe("reconciler", () => {
 				});
 			}).not.toThrow();
 			// The store reconciled to the final snapshot (bracket-safe commitDoc).
-			expect(h.docStore.getState().appName).toBe("Built");
+			expect(h.docStore.getState().doc.appName).toBe("Built");
 		});
 
 		// A 409-rejected batch is never re-sent while its reload is
@@ -2930,7 +2933,7 @@ describe("reconciler", () => {
 			h.reconciler.activate({
 				appId: "app-1",
 				baseSeq: 7,
-				baseDoc: h.docStore.getState(),
+				baseDoc: h.docStore.getState().doc,
 			});
 			const snap = h.reconciler.getSnapshot();
 			expect(snap.dormant).toBe(false);
@@ -2976,7 +2979,7 @@ describe("reconciler", () => {
 			// The committed chat batch (acked 2 <= 2) is dropped.
 			expect(snap.sentPending).toHaveLength(0);
 			expect(snap.confirmedDoc.appName).toBe("Final");
-			expect(h.docStore.getState().appName).toBe("Final");
+			expect(h.docStore.getState().doc.appName).toBe("Final");
 			// The agent bracket is still open (it closes at stream close) — and
 			// nothing of the SA's own is left owing.
 			h.docStore.getState().endAgentWrite();
@@ -3019,7 +3022,7 @@ describe("reconciler", () => {
 			});
 			// The reseed folds the author's un-persisted edit over the server's
 			// snapshot instead of discarding it...
-			expect(h.docStore.getState().appName).toBe("Mine");
+			expect(h.docStore.getState().doc.appName).toBe("Mine");
 			// ...and it is still owed, so the next auto-save sends it.
 			expect(h.docStore.getState().peekCommandBatches()).toEqual([
 				[{ kind: "setAppName", name: "Mine" }],
@@ -3203,8 +3206,8 @@ describe("reconciler", () => {
 			assertInvariant(h);
 			// End state: both edits present, no pending.
 			const displayed = h.docStore.getState();
-			expect(fieldLabel(displayed, F_A)).toBe("LA");
-			expect(fieldLabel(displayed, F_B)).toBe("PB");
+			expect(fieldLabel(displayed.doc, F_A)).toBe("LA");
+			expect(fieldLabel(displayed.doc, F_B)).toBe("PB");
 			expect(h.reconciler.getSnapshot().sentPending).toHaveLength(0);
 		});
 
@@ -3251,16 +3254,18 @@ describe("reconciler", () => {
 			);
 			assertInvariant(h);
 			const displayed = h.docStore.getState();
-			expect(fieldLabel(displayed, F_A)).toBe("LA");
-			expect(fieldLabel(displayed, F_B)).toBe("PB");
+			expect(fieldLabel(displayed.doc, F_A)).toBe("LA");
+			expect(fieldLabel(displayed.doc, F_B)).toBe("PB");
 		});
 	});
 
 	// ── Recorded holds ──────────────────────────────────────────────────
 	describe("recorded holds", () => {
+		/** Where a publish keeps the conditional close of `makeDoc`'s form
+		 *  when it closes its case. */
 		const OWN_CLOSE_PLACEMENT = {
 			kind: "save-to-case",
-			path: ["close_case"],
+			path: ["nova_operations", "nova_condition_close", "nova_close"],
 		} as const satisfies CasePlacement;
 		const OWN_CLOSE: PlacementHold = {
 			target: "own-close",
@@ -3389,10 +3394,13 @@ describe("reconciler", () => {
 		}
 
 		it("folds a publish-placement frame from the tab's own user as remote, re-folding pending work and keeping undo", async () => {
+			// The form closes its case, so a publish has its own close to hold.
+			const baseDoc = makeDoc("App", false, true);
+			assertAdmittedDoc(baseDoc);
 			const h = harness({
 				appId: "app-1",
 				baseSeq: 3,
-				baseDoc: makeDoc(),
+				baseDoc,
 				userId: "u1",
 			});
 			// One edit sent and awaiting its echo, one still queued.
@@ -3429,20 +3437,20 @@ describe("reconciler", () => {
 			expect(snap.sentPending).toHaveLength(1);
 			expect(h.reloadCalls).toBe(0);
 			const displayed = h.docStore.getState();
-			expect(displayed.forms[FORM]?.ownClosePlacement).toEqual(
+			expect(displayed.doc.forms[FORM]?.ownClosePlacement).toEqual(
 				OWN_CLOSE.placement,
 			);
-			expect(fieldLabel(displayed, F_A)).toBe("A2");
-			expect(fieldLabel(displayed, F_B)).toBe("B2");
+			expect(fieldLabel(displayed.doc, F_A)).toBe("A2");
+			expect(fieldLabel(displayed.doc, F_B)).toBe("B2");
 			expect(displayed.peekCommandBatches()).toHaveLength(1);
 
 			// Both undo steps survive the fold, and undoing leaves the hold.
 			expect(displayed.canUndo).toBe(true);
-			h.docStore.getState().undo();
-			expect(fieldLabel(h.docStore.getState(), F_B)).toBe("B");
-			h.docStore.getState().undo();
-			expect(fieldLabel(h.docStore.getState(), F_A)).toBe("A");
-			expect(h.docStore.getState().forms[FORM]?.ownClosePlacement).toEqual(
+			takeHistoryStep(h.docStore, "undo");
+			expect(fieldLabel(h.docStore.getState().doc, F_B)).toBe("B");
+			takeHistoryStep(h.docStore, "undo");
+			expect(fieldLabel(h.docStore.getState().doc, F_A)).toBe("A");
+			expect(h.docStore.getState().doc.forms[FORM]?.ownClosePlacement).toEqual(
 				OWN_CLOSE.placement,
 			);
 		});
@@ -3474,7 +3482,7 @@ describe("reconciler", () => {
 			h.reconciler.activate({
 				appId: "app-new",
 				baseSeq: 1,
-				baseDoc: h.docStore.getState(),
+				baseDoc: h.docStore.getState().doc,
 			});
 			expect(h.reconciler.getSnapshot().recordedHolds.size).toBe(0);
 			expect(h.docStore.getState().recordedHolds.size).toBe(0);

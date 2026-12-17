@@ -9,7 +9,7 @@
  * requires a non-empty `formOrder`), every call site updates in lockstep.
  *
  * The type signature intentionally structurally narrows to the fields
- * actually inspected, so a caller can pass a `BlueprintDocState`, a
+ * actually inspected, so a caller can pass the doc store's document, a
  * `PersistableDoc`, or a synthetic test fixture without an unsafe cast.
  */
 
@@ -20,7 +20,7 @@
  *
  * Structural param typing: we only need to read `moduleOrder.length`,
  * so accepting any shape that exposes a `readonly unknown[]` there lets
- * both the doc-store state and the persisted snapshot satisfy it
+ * both the doc store's document and the persisted snapshot satisfy it
  * without duplication or casts.
  */
 export function docHasData(doc: {

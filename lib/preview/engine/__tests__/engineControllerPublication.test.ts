@@ -235,7 +235,7 @@ function fixture(sectioned = false) {
 	store.getState().load(admittedControllerDoc(doc));
 	store.getState().startTracking();
 	const unitId = makeTranslationUnitId("field", fields.greeting.uuid, "label");
-	const unit = collectTranslationUnits(store.getState()).find(
+	const unit = collectTranslationUnits(store.getState().doc).find(
 		(item) => item.id === unitId,
 	);
 	if (!unit)
@@ -586,7 +586,7 @@ describe("same-entry runtime publication", () => {
 			]);
 			for (const uuid of [name, spaces]) {
 				const unitId = makeTranslationUnitId("field", uuid, "validate_msg");
-				const unit = collectTranslationUnits(store.getState()).find(
+				const unit = collectTranslationUnits(store.getState().doc).find(
 					(item) => item.id === unitId,
 				);
 				if (!unit)
@@ -799,7 +799,7 @@ describe("same-entry runtime publication", () => {
 			const publications: (typeof previous)[] = [];
 			unsubscribe = ctrl.store.subscribe((state) => {
 				publications.push(state);
-				expect(ctrl.presentationDocument).toBe(store.getState());
+				expect(ctrl.presentationDocument).toBe(store.getState().doc);
 				expect(state["/data/encounter/journeys[1]/detail"]?.value).toBe(
 					"Second visit",
 				);

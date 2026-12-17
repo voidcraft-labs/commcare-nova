@@ -67,7 +67,7 @@ export function applyControllerEdit(
 	mutations: Mutation[],
 ): void {
 	const verdict = mutationCommitVerdict(
-		store.getState(),
+		store.getState().doc,
 		mutations,
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);

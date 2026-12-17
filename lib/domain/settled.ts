@@ -25,15 +25,14 @@
 // (`lib/commcare/reader/candidate.ts`) freeze only what they made: a
 // candidate of a settled document is settled, one of an open document is not.
 //
-// Many holders keep settled parts on an object that is not settled itself:
-// the doc store's state (its document's keys beside its actions and
-// bookkeeping), the candidate the commit gate checks before it, a copy that
-// changes one key. Such a document stands at a settled value all the same,
-// one value for every holder of the same parts, and every derivation that
-// remembers an answer by document reads that value first (`documentValue`).
-// So an answer derived for the gate's candidate is the answer the builder's
-// hooks read after the commit, and a question asked once per form or slot is
-// derived once whichever of them asks.
+// Some holders keep settled parts on an object that is not settled itself: a
+// copy that changes one key, a copy made to narrow a type, a document beside
+// its holder's own keys. Such a document stands at a settled value all the
+// same, one value for every holder of the same parts, and every derivation
+// that remembers an answer by document reads that value first
+// (`documentValue`). So a question asked once per form or slot is derived
+// once whichever holder asks. The doc store is no such holder: its document
+// is the candidate the commit gate checked, itself.
 //
 // A derivation that walks the whole app never takes the scan for it: handed a
 // document with a part still open, it reads `settledCopyOf` it, where each
@@ -118,8 +117,7 @@ function detached(value: unknown): unknown {
 }
 
 /** The document `doc` holds, by key (`documentKeys`), whatever else its
- * holder keeps beside it. A key held as `undefined` is a key not held: the
- * doc store blanks a key its next document drops. */
+ * holder keeps beside it. A key held as `undefined` is a key not held. */
 function documentParts(doc: object): Map<string, unknown> {
 	const parts = new Map<string, unknown>();
 	for (const key of documentKeys) {
@@ -150,9 +148,9 @@ interface ValueShelf {
 /**
  * Every document value, found by the objects it holds. A part settled all
  * the way down can never change, so two documents that hold the same parts
- * are the same document, whatever object each is held on: the doc store's
- * state and the candidate the commit gate checked before it, a copy made to
- * narrow a type, a document beside its holder's bookkeeping. They share one
+ * are the same document, whatever object each is held on: a copy that
+ * changes one key, a copy made to narrow a type, a document beside its
+ * holder's bookkeeping. They share one
  * value here, the first of them asked for, so what is remembered for one is
  * remembered for all of them.
  *

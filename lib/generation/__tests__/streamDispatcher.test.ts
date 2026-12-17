@@ -56,7 +56,7 @@ function makeReconciler(docStore: BlueprintDocStoreApi): Reconciler {
 		{
 			appId: "test-app-id",
 			baseSeq: 0,
-			baseDoc: docStore.getState(),
+			baseDoc: docStore.getState().doc,
 			userId: "u1",
 		},
 		INERT_DEPS,
@@ -129,8 +129,11 @@ describe("applyStreamEvent", () => {
 		sessionStore = stores.sessionStore;
 		hydrateDoc(docStore, { ...MINIMAL_DOC, appName: "Before" });
 		expect(
-			mutationCommitVerdict(docStore.getState(), [], LOOKUP_CONTEXT_UNAVAILABLE)
-				.ok,
+			mutationCommitVerdict(
+				docStore.getState().doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			).ok,
 		).toBe(true);
 		signalGrid.reset();
 	});
@@ -161,7 +164,7 @@ describe("applyStreamEvent", () => {
 			);
 
 			/* Doc reseeded to the authoritative snapshot. */
-			const doc = docStore.getState();
+			const doc = docStore.getState().doc;
 			expect(doc.appName).toBe("Test App");
 			expect(doc.moduleOrder).toHaveLength(1);
 
@@ -182,7 +185,7 @@ describe("applyStreamEvent", () => {
 				{
 					appId: undefined,
 					baseSeq: 0,
-					baseDoc: docStore.getState(),
+					baseDoc: docStore.getState().doc,
 					userId: "u1",
 				},
 				INERT_DEPS,
@@ -200,7 +203,7 @@ describe("applyStreamEvent", () => {
 					undefined,
 				);
 			}).not.toThrow();
-			expect(docStore.getState().appName).toBe("Test App");
+			expect(docStore.getState().doc.appName).toBe("Test App");
 		});
 	});
 

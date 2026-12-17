@@ -226,7 +226,7 @@ export function useExpressionSlotContextBuilder() {
 	return useCallback(
 		(slot: ExpressionSlotRef, candidate?: ExpressionSlotCandidate) => {
 			const candidateDoc = expressionCandidateDoc(
-				api.getState(),
+				api.getState().doc,
 				slot,
 				candidate,
 			);

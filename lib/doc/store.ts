@@ -4,20 +4,32 @@
  * Middleware stack (outer → inner):
  *   devtools               Redux-DevTools inspection, named "BlueprintDoc"
  *   subscribeWithSelector  fine-grained subscriptions used by domain hooks
- *   immer                  structural-sharing mutable-syntax updates
+ *
+ * The state holds ONE document, `doc`, beside the store's own flags, counters
+ * and actions. `doc` is a whole, settled value (`lib/domain/settled.ts`): frozen
+ * all the way down from the store's creation on, and replaced whole, only by
+ * this file's actions. A write the commit gate checked publishes the gate's
+ * candidate itself, so the document the builder reads is the document the gate
+ * derived its answers for. A write of flags or counters alone leaves `doc` the
+ * same object, so a reader of the document sees no change.
+ *
+ * Redux DevTools' time travel sets the state it recorded, a JSON copy whose
+ * document is neither frozen nor built from null-prototype records. It is no
+ * supported way to write the document: use it to inspect, never to replay.
  *
  * Undo is a COMMAND LOG.
  *   Every authored write records `{ forward, inverse }` — the batch applied,
- *   and the batch that takes the document back. Undo applies the inverse
- *   through the ordinary write path, so it queues for persistence like any
- *   other edit; redo applies the forward batch the same way.
+ *   and the batch that takes the document back. Undo publishes the document
+ *   the commit gate checked for the inverse through the ordinary write path,
+ *   so it queues for persistence like any other edit; redo does the same with
+ *   the forward batch.
  *
  *   A command carries its own anchors — "put X after Y" — so a peer's
  *   concurrent insert cannot move where an undo lands, and the history needs no
  *   rebasing when a remote frame arrives.
  *
- *   A step carries held placements like any other content, and the builder's
- *   undo and redo apply it through `historyStepBatch` / `applyHistoryStep`,
+ *   A step carries held placements like any other content, and every undo
+ *   and redo takes it through `historyStepBatch` / `applyHistoryStep`,
  *   which keep only the hold changes the commit kernel's placement rule admits
  *   over `recordedHolds` (the holds the latest recordings wrote) and record the
  *   exact inverse of what was applied.
@@ -57,9 +69,9 @@
  * the author's, and its own step.
  */
 
+import { type Draft, freeze, produce } from "immer";
 import { create } from "zustand";
 import { devtools, subscribeWithSelector } from "zustand/middleware";
-import { immer } from "zustand/middleware/immer";
 import { invertCasePropertyRenameMutation } from "@/lib/doc/casePropertyRenames";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
@@ -89,42 +101,47 @@ import type {
 	MutationResult,
 	PlacementHoldEntry,
 } from "@/lib/doc/types";
-import { FIELD_PROSE_SLOTS, recordFromEntries } from "@/lib/domain";
+import { FIELD_PROSE_SLOTS, recordFromEntries, type Uuid } from "@/lib/domain";
 import {
 	APP_GENESIS_FALLBACK_NAME,
 	NEW_APP_SETTINGS,
 	type PersistableDoc,
 } from "@/lib/domain/blueprint";
+import { isDeeplySettled, settledCopyOf } from "@/lib/domain/settled";
 
 export { rebuildFieldParent };
 
 /**
- * The complete public state surface of the BlueprintDoc store.
+ * The complete public state surface of the BlueprintDoc store: the document,
+ * the store's own flags and counters, and the actions that write them.
  *
- * Extends `BlueprintDoc` (pure data) with the action methods that
- * components and engine code call. Separating data from actions here
- * keeps the type as the single source of truth — no need for a separate
- * interface listing only the actions.
+ * `doc` is the only place the document is held. Every reader of the document
+ * reads `state.doc`, and every reader that asks whether the document changed
+ * compares `state.doc`, never the state object, which is new on every
+ * publication of a flag too.
  */
-export type BlueprintDocState = BlueprintDoc & {
+export type BlueprintDocState = {
+	/** The document: settled all the way down, replaced whole by this store's
+	 *  actions alone. */
+	doc: BlueprintDoc;
 	/**
-	 * The ONLY write path into the store.
+	 * Reduce a batch over the current document and publish the result.
 	 *
-	 * Applies every mutation in the array to a single Immer draft inside one
-	 * `set()` call, so the whole batch is one history entry regardless of
-	 * length — a single user edit and a multi-step agent write are each one
-	 * step the author can take back.
+	 * Applies every mutation in the array to one Immer draft of `doc` and
+	 * publishes the produced document in one write, so the whole batch is one
+	 * history entry regardless of length: a single user edit and a multi-step
+	 * agent write are each one step the author can take back.
 	 *
 	 * Returns one `undefined` entry per input mutation. The positional array is
 	 * retained for batch accounting; reducers expose no side-channel metadata.
 	 */
 	applyMany: (muts: unknown) => MutationResult[];
 	/**
-	 * Commit a gate-validated candidate doc as one undo entry — the
-	 * gated-dispatch twin of `applyMany`, called only by
-	 * `useBlueprintMutations`' gate with a verdict's `nextDoc` (produced
-	 * by the same reducer). See the implementation note for why this
-	 * exists instead of a second `applyMany` run.
+	 * Publish a whole document as one undo entry. The commit gate hands it the
+	 * candidate it checked, which is published as it is, so `doc` is that
+	 * candidate afterwards. A document that is not settled all the way down
+	 * (the reconciler's confirmed document, built by spreads) is published as
+	 * its settled copy (`settledCopyOf`).
 	 */
 	commitDoc: (next: BlueprintDoc, commands?: AdmittedMutationBatch) => void;
 	/**
@@ -216,16 +233,6 @@ export type BlueprintDocState = BlueprintDoc & {
 	/** Close the remote-apply bracket (decrements `suppressionDepth` and the
 	 *  replay depth, and clears `remoteFrameApplyInProgress`). */
 	endRemoteApply: () => void;
-	/** The batch an `undo()` applies, or `undefined` when the history is empty.
-	 *  Callers verdict it through the commit gate before applying. */
-	undoBatch: () => AdmittedMutationBatch | undefined;
-	/** The batch a `redo()` applies, or `undefined` when nothing is redoable. */
-	redoBatch: () => AdmittedMutationBatch | undefined;
-	/** Apply `undoBatch()` through the ordinary write path, so it queues for
-	 *  persistence like any other edit, and move the entry to the redo side. */
-	undo: () => void;
-	/** The mirror of `undo()`. */
-	redo: () => void;
 	/**
 	 * The batch an undo or a redo may apply, or `undefined` when that history
 	 * is empty: the recorded batch keeping each `holdPlacements` entry only
@@ -241,15 +248,19 @@ export type BlueprintDocState = BlueprintDoc & {
 	/**
 	 * Apply `batch` as the next undo (or redo) step: the batch
 	 * `historyStepBatch` returned, with any hold the identity-move planner
-	 * appended. The cursor moves as `undo()` / `redo()` move it. Where `batch`
+	 * appended. The step's entry leaves its side of the history. Where `batch`
 	 * is the recorded one, the entry moves to the other side unchanged; where
 	 * it differs, the other side records `batch` and the exact inverse of
 	 * what it applied, so the next redo or undo replays what happened.
 	 * Returns `undefined`, applying nothing, when that history is empty.
+	 *
+	 * `candidate` is the document the commit gate checked for `batch`, and is
+	 * published as it is: the step reduces nothing itself.
 	 */
 	applyHistoryStep: (
 		action: HistoryAction,
 		batch: AdmittedMutationBatch,
+		candidate: BlueprintDoc,
 	) => HistoryStepOutcome | undefined;
 	/**
 	 * The hold each target's latest recording wrote (a publish, a cutover's
@@ -269,10 +280,23 @@ export type BlueprintDocState = BlueprintDoc & {
 	 * recorded hold.
 	 */
 	recordPlacementHolds: (holds: readonly PlacementHoldEntry[]) => void;
+	/**
+	 * Hold `questions` as the questions a publish of this app has sent
+	 * (`doc.publishedQuestions`). A record of the deployment kept beside the
+	 * blueprint, not an edit: it is no undo step, is not queued, and does not
+	 * wake autosave.
+	 */
+	setPublishedQuestions: (questions: readonly Uuid[]) => void;
+	/**
+	 * Hold `appId` as the document's app id (`doc.appId`), for a store whose
+	 * document arrives later than its app id. Not an edit: no undo step, no
+	 * queue, no autosave.
+	 */
+	setAppId: (appId: string) => void;
 	/** Drop both histories — a new baseline (a reload, a `data-done` reseed) has
 	 *  nothing the author can take back. */
 	clearHistory: () => void;
-	/** Whether `undo()` / `redo()` would do anything. Store state rather than
+	/** Whether an undo / a redo has a step to take. Store state rather than
 	 *  closure state so the toolbar re-renders when either flips. */
 	canUndo: boolean;
 	canRedo: boolean;
@@ -330,107 +354,38 @@ export interface HistoryStepOutcome {
  * (surveys and empty apps may omit the catalog entirely).
  *
  * Identity-keyed records start with null prototypes, matching the post-hydrate
- * and post-mutation invariant before the first write has happened.
+ * and post-mutation invariant before the first write has happened. Frozen all
+ * the way down, so the document of a store no write has reached is settled.
  */
-const EMPTY_DOC: BlueprintDoc = {
-	appId: "",
-	appName: APP_GENESIS_FALLBACK_NAME,
-	connectRoles: [],
-	caseTypes: null,
-	appSettings: { ...NEW_APP_SETTINGS },
-	modules: recordFromEntries([]),
-	forms: recordFromEntries([]),
-	fields: recordFromEntries([]),
-	moduleOrder: [],
-	formOrder: recordFromEntries([]),
-	fieldOrder: recordFromEntries([]),
-	fieldParent: recordFromEntries([]),
-};
+const EMPTY_DOC: BlueprintDoc = freeze<BlueprintDoc>(
+	{
+		appId: "",
+		appName: APP_GENESIS_FALLBACK_NAME,
+		connectRoles: [],
+		caseTypes: null,
+		appSettings: { ...NEW_APP_SETTINGS },
+		modules: recordFromEntries([]),
+		forms: recordFromEntries([]),
+		fields: recordFromEntries([]),
+		moduleOrder: [],
+		formOrder: recordFromEntries([]),
+		fieldOrder: recordFromEntries([]),
+		fieldParent: recordFromEntries([]),
+	},
+	true,
+);
 const EMPTY_ADMITTED_MUTATIONS = admitMutationBatch([]);
 
-/**
- * Overlay a whole target doc onto the state draft, BLANKING every data key the
- * target no longer carries (a cleared `logo`).
- *
- * The blank is `= undefined`, deliberately NOT `delete`: the produced state is
- * shallow-MERGED over the previous one by zustand's top-level `setState`
- * (`Object.assign({}, prev, next)`), so a key deleted on the draft is silently
- * RESURRECTED from `prev` — a reconciler reseed whose server-hydrated target
- * legitimately lacks an optional slot would keep the stale value displayed,
- * and the next autosave diff would re-commit it server-side (un-deleting a
- * peer's clear with no conflict signal). An explicit `undefined` survives the
- * merge, and every reader treats an `undefined` slot as absent (serialization
- * strips it).
- *
- * Skipped: action methods (functions living alongside data on the state) and
- * the store's own bookkeeping flag `remoteFrameApplyInProgress` — a reseed
- * runs INSIDE a remote-apply bracket, and blanking the raised flag would let
- * the synchronous store subscriber bounce the server's own write back out as
- * a PUT (the exact loop the flag exists to prevent).
- */
-function overlayDoc(draft: Record<string, unknown>, next: object): void {
-	for (const key of Object.keys(draft)) {
-		// A bookkeeping key is skipped before its value is read: reading a
-		// value through the draft drafts it, and `recordedHolds` is a Map.
-		if (BOOKKEEPING_KEYS.has(key) || !isDocDataKey(key, draft[key])) continue;
-		if (!(key in next)) draft[key] = undefined;
-	}
-	for (const [key, value] of Object.entries(next)) {
-		if (!isDocDataKey(key, value)) continue;
-		draft[key] = value;
-	}
+/** `doc` itself where it is settled all the way down, so the gate's candidate
+ *  is published as the very object the gate checked; otherwise its settled
+ *  copy, made once. */
+function settledDocument(doc: BlueprintDoc): BlueprintDoc {
+	return isDeeplySettled(doc) ? doc : settledCopyOf(doc);
 }
-
-/** The non-draft twin of `overlayDoc`, for an already-frozen validated Immer
- * candidate. Zustand shallow-merges this patch over the current state, keeping
- * action methods and explicitly blanking dropped optional document keys. */
-function docOverlayPatch(
-	current: Record<string, unknown>,
-	next: object,
-): Record<string, unknown> {
-	const patch: Record<string, unknown> = {};
-	for (const key of Object.keys(current)) {
-		if (!isDocDataKey(key, current[key])) continue;
-		if (!(key in next)) patch[key] = undefined;
-	}
-	for (const [key, value] of Object.entries(next)) {
-		if (!isDocDataKey(key, value)) continue;
-		patch[key] = value;
-	}
-	return patch;
-}
-
-/**
- * Whether a store-state key is DOC DATA — as opposed to an action method or
- * the store's own bookkeeping. The ONE definition every doc-shaped state walker
- * uses: `overlayDoc` above (which must not blank a bookkeeping field, since an
- * incoming document never carries one) and the reconciler's
- * `normalizeConfirmed` (which must not let bookkeeping leak into
- * `confirmedDoc`) — a field handled in one but not the other reopens exactly
- * one of those two failure modes.
- *
- * EVERY bookkeeping field must be listed. Missing one means an inbound frame's
- * overlay blanks it: `canUndo` left out here reads as `undefined` the moment a
- * peer's edit or the author's own echo arrives, and the toolbar's Undo control
- * goes dead while the history behind it is intact.
- */
-const BOOKKEEPING_KEYS = new Set([
-	"remoteFrameApplyInProgress",
-	"canUndo",
-	"canRedo",
-	"commandQueueRevision",
-	"caseWriteProjectionRevision",
-	"recordedHolds",
-]);
 
 /** How many steps back the author can reach. Bounds a long session's memory;
  *  an entry is two mutation batches, so the whole history is small. */
 const HISTORY_LIMIT = 100;
-
-export function isDocDataKey(key: string, value: unknown): boolean {
-	if (typeof value === "function") return false;
-	return !BOOKKEEPING_KEYS.has(key);
-}
 
 /** Whether one admitted command can change the document surface consumed by
  * `materializableCaseTypes` or by Preview's case-write inventory. Every known
@@ -624,7 +579,7 @@ export function createBlueprintDocStore() {
 	}
 	let undoStack: HistoryEntry[] = [];
 	let redoStack: HistoryEntry[] = [];
-	/** True while `undo()`/`redo()` is applying, so the write it performs
+	/** True while `applyHistoryStep` is publishing, so the write it performs
 	 *  persists like any other edit without becoming a new history entry. */
 	let applyingHistory = false;
 
@@ -699,7 +654,7 @@ export function createBlueprintDocStore() {
 	 * inside a REPLAY bracket, and nothing else does — so an edit made while an
 	 * SA run streams queues normally.
 	 *
-	 * MUST run before the `set()` that applies the write. `set()` notifies
+	 * MUST run before the write publishes. Publishing notifies
 	 * subscribers synchronously and `useAutoSave` is one of them, reading the
 	 * queue the instant the document changes; a queue filled afterwards leaves
 	 * every save one edit behind, and a lone edit unsaved entirely.
@@ -785,18 +740,19 @@ export function createBlueprintDocStore() {
 				: undefined;
 		const scalarInverse =
 			rename === undefined
-				? directFieldPatchInverse(before, store.getState(), forward)
+				? directFieldPatchInverse(before, store.getState().doc, forward)
 				: undefined;
 		undoStack.push({
 			forward,
 			inverse:
 				rename === undefined
-					? (scalarInverse ?? deltaBetween(store.getState(), before, forward))
+					? (scalarInverse ??
+						deltaBetween(store.getState().doc, before, forward))
 					: admitMutationBatch([
 							invertCasePropertyRenameMutation(
 								rename,
 								before,
-								store.getState(),
+								store.getState().doc,
 							),
 						]),
 		});
@@ -870,12 +826,43 @@ export function createBlueprintDocStore() {
 		);
 	}
 
+	/**
+	 * Publish `doc` as the document, advancing the persistence watermark when
+	 * the write queued and the case-write watermark when it reached what
+	 * Preview's case-write projection reads. Publishes nothing when neither the
+	 * document nor a counter moved, so a subscriber sees a write only where
+	 * there is one.
+	 */
+	function publishDocument(
+		doc: BlueprintDoc,
+		queued: boolean,
+		caseWriteProjectionChanged: boolean,
+	): void {
+		const state = store.getState();
+		const patch: Partial<BlueprintDocState> = {};
+		if (doc !== state.doc) patch.doc = doc;
+		if (queued) patch.commandQueueRevision = state.commandQueueRevision + 1;
+		if (caseWriteProjectionChanged) {
+			patch.caseWriteProjectionRevision = state.caseWriteProjectionRevision + 1;
+		}
+		if (Object.keys(patch).length > 0) store.setState(patch);
+	}
+
+	/** Publish the document `recipe` writes over the current one: a record
+	 *  kept beside the blueprint (the app id, the questions a publish sent),
+	 *  which is no edit, so no history, no queue and no counter moves. */
+	function publishBesideBlueprint(
+		recipe: (draft: Draft<BlueprintDoc>) => void,
+	) {
+		publishDocument(produce(store.getState().doc, recipe), false, false);
+	}
+
 	const store = create<BlueprintDocState>()(
 		devtools(
 			subscribeWithSelector(
-				immer((set) => ({
+				(): BlueprintDocState => ({
 					// ── Initial state ──────────────────────────────────────────
-					...EMPTY_DOC,
+					doc: EMPTY_DOC,
 					/* Off unless a `beginRemoteApply` bracket is currently open —
 					 * an inbound reconciler frame's synchronous write window. */
 					remoteFrameApplyInProgress: false,
@@ -887,139 +874,58 @@ export function createBlueprintDocStore() {
 					// ── Mutation actions ───────────────────────────────────────
 
 					/**
-					 * Apply multiple mutations in a single `set()` call — the
-					 * ONLY write path into the store.
+					 * Reduce a batch over the current document with one Immer
+					 * `produce` and publish the result: one write, so the batch is
+					 * one history entry whatever its length. `produce` over a
+					 * settled document freezes what it writes, so the result is
+					 * settled all the way down.
 					 *
-					 * One `set()` per call, so the batch is one history entry
-					 * whatever its length: a per-action dispatch, a compound edit,
-					 * and a whole agent write are each one step.
-					 *
-					 * Returns one `undefined` entry per input in the same order. The
-					 * `let` variable pattern captures the inner return synchronously — by the time
-					 * `set()` returns, `results` has been assigned.
+					 * Returns one `undefined` entry per input in the same order.
 					 */
 					applyMany: (muts: unknown): MutationResult[] => {
 						const admitted = admitMutationBatch(muts);
-						const before = store.getState();
+						const before = store.getState().doc;
 						const queued = queueForPersistence(admitted);
 						const caseWriteProjectionChanged = batchAffectsCaseWriteProjection(
 							before,
 							admitted,
 						);
 						let results: MutationResult[] = [];
-						set((draft) => {
-							if (queued) draft.commandQueueRevision += 1;
-							if (caseWriteProjectionChanged) {
-								draft.caseWriteProjectionRevision += 1;
-							}
-							// `draft` includes action methods alongside data fields,
-							// but `applyMutations` is typed for `Draft<BlueprintDoc>`.
-							// The extra action fields are structurally harmless — Immer
-							// will not attempt to track the function references.
-							results = applyMutations(
-								draft as unknown as Parameters<typeof applyMutations>[0],
-								admitted,
-							);
+						const after = produce(before, (draft) => {
+							results = applyMutations(draft, admitted);
 						});
+						publishDocument(after, queued, caseWriteProjectionChanged);
 						recordHistoryStep(before, admitted);
 						return results;
 					},
 
 					/**
-					 * Commit a doc the validity gate already produced AND
-					 * validated — the gated-dispatch twin of `applyMany`.
+					 * Publish a whole document: the gated-dispatch twin of
+					 * `applyMany`.
 					 *
-					 * `useBlueprintMutations`' gate runs the batch through the
-					 * shared reducer once to build its candidate; committing
-					 * that candidate here (instead of re-running `applyMany`)
-					 * keeps every UI dispatch a single reducer run and makes
-					 * the committed doc EXACTLY the doc the gate validated.
-					 *
-					 * One `set()` call, so the commit is one history entry, same
-					 * as `applyMany`. The key walk handles the candidate's
-					 * structure faithfully: assignments copy every doc field
-					 * (structural sharing keeps unchanged maps the same
-					 * reference), and optional doc keys the candidate dropped
-					 * (e.g. a cleared `logo`) are BLANKED to `undefined` — a
-					 * plain `Object.assign` would leave them stale, and a
-					 * `delete` is resurrected by zustand's shallow setState
-					 * merge (see `overlayDoc`).
-					 *
-					 * Only the mutation hook's gate should call this; every
-					 * other writer routes through `applyMany` so the reducer
-					 * stays the one mutation interpreter.
+					 * The commit gate reduces the batch once to build its candidate
+					 * and derives its answers for that candidate; publishing the
+					 * candidate itself (instead of reducing again) keeps every
+					 * Builder dispatch one reducer run and makes `doc` EXACTLY the
+					 * document the gate checked, answers included. A document that
+					 * is not settled all the way down is published as its settled
+					 * copy, which holds the document's keys and nothing else.
 					 */
 					commitDoc: (
 						next: BlueprintDoc,
 						commands = EMPTY_ADMITTED_MUTATIONS,
 					): void => {
-						const before = store.getState();
+						const before = store.getState().doc;
 						const queued = queueForPersistence(commands);
 						const caseWriteProjectionChanged =
 							commands.length === 0 ||
 							batchAffectsCaseWriteProjection(before, commands);
-						if (Object.isFrozen(next)) {
-							/* `prepareMutationCandidate` already produced and froze this
-							 * exact document with Immer. Publish it directly: wrapping the
-							 * same candidate in a second Immer transaction used to proxy and
-							 * finalize a large app twice for every accepted Builder edit. */
-							const patch = docOverlayPatch(
-								before as unknown as Record<string, unknown>,
-								next,
-							);
-							if (queued) {
-								patch.commandQueueRevision = before.commandQueueRevision + 1;
-							}
-							if (caseWriteProjectionChanged) {
-								patch.caseWriteProjectionRevision =
-									before.caseWriteProjectionRevision + 1;
-							}
-							store.setState(patch as Partial<BlueprintDocState>);
-						} else {
-							/* Hydration/reconciler callers can supply a mutable plain doc;
-							 * retain the Immer path so the published store snapshot remains
-							 * immutable. */
-							set((draft) => {
-								if (queued) draft.commandQueueRevision += 1;
-								if (caseWriteProjectionChanged) {
-									draft.caseWriteProjectionRevision += 1;
-								}
-								overlayDoc(draft as unknown as Record<string, unknown>, next);
-							});
-						}
+						publishDocument(
+							settledDocument(next),
+							queued,
+							caseWriteProjectionChanged,
+						);
 						recordHistoryStep(before, commands);
-					},
-
-					undoBatch: (): AdmittedMutationBatch | undefined =>
-						undoStack.at(-1)?.inverse,
-
-					redoBatch: (): AdmittedMutationBatch | undefined =>
-						redoStack.at(-1)?.forward,
-
-					undo: (): void => {
-						const entry = undoStack.pop();
-						if (entry === undefined) return;
-						applyingHistory = true;
-						try {
-							store.getState().applyMany(entry.inverse);
-						} finally {
-							applyingHistory = false;
-						}
-						redoStack.push(entry);
-						syncHistoryFlags();
-					},
-
-					redo: (): void => {
-						const entry = redoStack.pop();
-						if (entry === undefined) return;
-						applyingHistory = true;
-						try {
-							store.getState().applyMany(entry.forward);
-						} finally {
-							applyingHistory = false;
-						}
-						undoStack.push(entry);
-						syncHistoryFlags();
 					},
 
 					historyStepBatch: (
@@ -1032,7 +938,7 @@ export function createBlueprintDocStore() {
 						if (recorded === undefined) return undefined;
 						const state = store.getState();
 						const batch = admittedHoldChanges(
-							state,
+							state.doc,
 							recorded,
 							state.recordedHolds,
 						);
@@ -1046,19 +952,22 @@ export function createBlueprintDocStore() {
 					applyHistoryStep: (
 						action: HistoryAction,
 						batch: AdmittedMutationBatch,
+						candidate: BlueprintDoc,
 					): HistoryStepOutcome | undefined => {
 						const from = action === "undo" ? undoStack : redoStack;
 						const entry = from.pop();
 						if (entry === undefined) return undefined;
 						const recorded = action === "undo" ? entry.inverse : entry.forward;
-						const before = store.getState();
+						const state = store.getState();
+						const before = state.doc;
+						const recordedHolds = state.recordedHolds;
 						applyingHistory = true;
 						try {
-							before.applyMany(batch);
+							state.commitDoc(candidate, batch);
 						} finally {
 							applyingHistory = false;
 						}
-						const after = store.getState();
+						const after = store.getState().doc;
 						const sameAsRecorded = deepEqual(batch, recorded);
 						// The other side replays exactly what this step applied.
 						const moved: HistoryEntry = sameAsRecorded
@@ -1076,7 +985,7 @@ export function createBlueprintDocStore() {
 						syncHistoryFlags();
 						return {
 							restoredHold: placementHoldChanges(before, after).some((change) =>
-								holdChangeRestores(change, before.recordedHolds),
+								holdChangeRestores(change, recordedHolds),
 							),
 							droppedHoldChange:
 								!sameAsRecorded && dropsHoldChange(recorded, batch),
@@ -1084,6 +993,26 @@ export function createBlueprintDocStore() {
 					},
 
 					recordedHolds: NO_RECORDED_HOLDS,
+
+					setPublishedQuestions: (questions: readonly Uuid[]): void => {
+						const held = store.getState().doc.publishedQuestions;
+						if (
+							held !== undefined &&
+							held.length === questions.length &&
+							held.every((uuid, index) => uuid === questions[index])
+						) {
+							return;
+						}
+						publishBesideBlueprint((draft) => {
+							draft.publishedQuestions = [...questions];
+						});
+					},
+
+					setAppId: (appId: string): void => {
+						publishBesideBlueprint((draft) => {
+							draft.appId = appId;
+						});
+					},
 
 					setRecordedPlacementHolds: (holds: RecordedPlacementHolds): void => {
 						store.setState({ recordedHolds: new Map(holds) });
@@ -1153,17 +1082,13 @@ export function createBlueprintDocStore() {
 						// prototypes, and rebuild the nonpersisted `fieldParent` index.
 						// Persisted identities and membership arrays are already final;
 						// load never mints, repairs, or reorders authorable state.
-						const hydrated = hydratePersistedBlueprint(doc);
-						set((draft) => {
-							// Overlay EVERY doc field in one pass, blanking data keys the
-							// incoming doc no longer carries (a prior load's `logo` must
-							// not survive a load whose doc lacks one) — see `overlayDoc`
-							// for why the blank must be `undefined`, not `delete`. A
-							// hand-listed field-by-field assignment silently drops any
-							// top-level slot it omits; the overlay can't forget a field.
-							overlayDoc(draft as unknown as Record<string, unknown>, hydrated);
-							draft.caseWriteProjectionRevision += 1;
-						});
+						// The hydrated document replaces the old one whole, so a slot
+						// the incoming document lacks (a prior load's `logo`) is gone.
+						publishDocument(
+							settledDocument(hydratePersistedBlueprint(doc)),
+							false,
+							true,
+						);
 						// A load is a fresh baseline: nothing before it is a step the
 						// author can take back, and the depth returns to its paused base
 						// so the provider's `startTracking()` can release it again.
@@ -1218,7 +1143,7 @@ export function createBlueprintDocStore() {
 					endRemoteApply: () => {
 						closeBracket(true);
 					},
-				})),
+				}),
 			),
 			{ name: "BlueprintDoc", enabled: process.env.NODE_ENV === "development" },
 		),

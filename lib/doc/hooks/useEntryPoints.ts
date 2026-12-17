@@ -39,11 +39,11 @@ export function useEntryPointOnRoute(target: EntryPointTarget) {
 }
 
 export function useEntryPoints() {
-	const doc = useBlueprintDoc((state) => state);
+	const doc = useBlueprintDoc((doc) => doc);
 	const api = useBlueprintDocApi();
 	const actions = useEntryPointActions();
 	const selectedLanguage = useContext(BlueprintAuthoringLanguageContext);
-	const isCurrent = useCallback(() => api.getState() === doc, [api, doc]);
+	const isCurrent = useCallback(() => api.getState().doc === doc, [api, doc]);
 	const canonicalDestinations = useMemo(
 		() => entryPointDestinations(doc),
 		[doc],
@@ -96,7 +96,7 @@ export function useEntryPointActions() {
 			operations: readonly Uuid[],
 			base: readonly Uuid[],
 		) {
-			const current = api.getState();
+			const current = api.getState().doc;
 			if (!holdsEntryCaseCreations(current, target, base))
 				return {
 					ok: false,
@@ -107,7 +107,7 @@ export function useEntryPointActions() {
 			return commit(planFormEntryCaseCreations(current, target, operations));
 		},
 		add(target: EntryPointTarget): CommitOutcome & { uuid?: Uuid } {
-			const current = api.getState();
+			const current = api.getState().doc;
 			const destination = entryPointDestination(current, target);
 			if (destination.issue)
 				return { ok: false, messages: [destination.issue] };
@@ -120,7 +120,7 @@ export function useEntryPointActions() {
 			base: FormEntryPoint,
 			patch: Extract<Mutation, { kind: "updateEntryPoint" }>["patch"],
 		): CommitOutcome {
-			const current = api.getState();
+			const current = api.getState().doc;
 			const entry = entryPointInventory(current).find(
 				(item) => item.entryPoint.uuid === base.uuid,
 			)?.entryPoint;
@@ -134,7 +134,7 @@ export function useEntryPointActions() {
 			return commit(planEntryPointUpdate(current, base.uuid, patch));
 		},
 		remove(uuid: Uuid) {
-			return commit(planEntryPointRemove(api.getState(), uuid));
+			return commit(planEntryPointRemove(api.getState().doc, uuid));
 		},
 	};
 }

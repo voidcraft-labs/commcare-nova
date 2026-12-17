@@ -70,7 +70,7 @@ function renamedStore(fixture = heldClosed()) {
 	store.getState().load(toPersistableDoc(original) as PersistableDoc);
 	store.getState().startTracking();
 	const verdict = mutationCommitVerdict(
-		store.getState(),
+		store.getState().doc,
 		[HELD_CLOSED_RENAME],
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
@@ -83,16 +83,18 @@ function renamedStore(fixture = heldClosed()) {
 describe("undoing a rename of a write held under a name CommCare keeps", () => {
 	it("drops the mark on the rename and gives it back on undo", () => {
 		const { store, original } = renamedStore();
-		expect(heldWrite(store.getState())).toEqual(RENAMED);
+		expect(heldWrite(store.getState().doc)).toEqual(RENAMED);
 
 		expect(runHistoryStep(store.getState(), "undo", ready)).toEqual(APPLIED);
-		expect(heldWrite(store.getState())).toEqual(MARKED);
-		expect(persistedForms(store.getState())).toEqual(persistedForms(original));
+		expect(heldWrite(store.getState().doc)).toEqual(MARKED);
+		expect(persistedForms(store.getState().doc)).toEqual(
+			persistedForms(original),
+		);
 	});
 
 	it("persists the undo as one rename that a peer replays to the same document", () => {
 		const { store, original } = renamedStore();
-		const renamedDoc = toPersistableDoc(store.getState()) as PersistableDoc;
+		const renamedDoc = toPersistableDoc(store.getState().doc) as PersistableDoc;
 		expect(runHistoryStep(store.getState(), "undo", ready)).toEqual(APPLIED);
 		const queued = store.getState().takeCommandBatches();
 		// The undo is one batch holding the one rename, so the rename stays
@@ -122,22 +124,24 @@ describe("undoing a rename of a write held under a name CommCare keeps", () => {
 		} finally {
 			peer.getState().endRemoteApply();
 		}
-		expect(persistedForms(peer.getState())).toEqual(persistedForms(original));
+		expect(persistedForms(peer.getState().doc)).toEqual(
+			persistedForms(original),
+		);
 	});
 
 	it("drops the mark again on redo and gives it back on a second undo", () => {
 		const { store, original } = renamedStore();
 		for (let round = 0; round < 2; round++) {
 			expect(runHistoryStep(store.getState(), "undo", ready)).toEqual(APPLIED);
-			expect(heldWrite(store.getState())).toEqual(MARKED);
-			expect(persistedForms(store.getState())).toEqual(
+			expect(heldWrite(store.getState().doc)).toEqual(MARKED);
+			expect(persistedForms(store.getState().doc)).toEqual(
 				persistedForms(original),
 			);
 			expect(runHistoryStep(store.getState(), "redo", ready)).toEqual(APPLIED);
-			expect(heldWrite(store.getState())).toEqual(RENAMED);
+			expect(heldWrite(store.getState().doc)).toEqual(RENAMED);
 		}
 		expect(runHistoryStep(store.getState(), "undo", ready)).toEqual(APPLIED);
-		expect(heldWrite(store.getState())).toEqual(MARKED);
+		expect(heldWrite(store.getState().doc)).toEqual(MARKED);
 		expect(store.getState().canUndo).toBe(false);
 	});
 
@@ -151,18 +155,18 @@ describe("undoing a rename of a write held under a name CommCare keeps", () => {
 				renames: [{ caseType: "patient", from: "phone", to: "mobile" }],
 			},
 		]);
-		expect(store.getState().undoBatch()).toEqual([
+		expect(store.getState().historyStepBatch("undo")?.batch).toEqual([
 			{
 				kind: "renameCaseProperties",
 				renames: [{ caseType: "patient", from: "mobile", to: "phone" }],
 			},
 		]);
-		expect(heldWrite(store.getState())).toEqual(MARKED);
+		expect(heldWrite(store.getState().doc)).toEqual(MARKED);
 	});
 
 	it("admits the marks a rename gives back only on the rename, alone in its batch", () => {
 		const { store } = renamedStore();
-		const inverse = store.getState().undoBatch();
+		const inverse = store.getState().historyStepBatch("undo")?.batch;
 		expect(inverse).toBeDefined();
 		const restoring = inverse?.[0];
 		expect(restoring).toMatchObject({
@@ -179,7 +183,7 @@ describe("undoing a rename of a write held under a name CommCare keeps", () => {
 
 	it("undoes the rename after a co-member removes a write the inverse names", () => {
 		const { store } = renamedStore(heldClosed({ secondForm: true }));
-		const restoring = store.getState().undoBatch()?.[0];
+		const restoring = store.getState().historyStepBatch("undo")?.batch[0];
 		if (restoring?.kind !== "renameCaseProperties")
 			throw new Error("expected the inverse rename");
 		expect(restoring.reservedNameWrites).toHaveLength(2);
@@ -192,21 +196,23 @@ describe("undoing a rename of a write held under a name CommCare keeps", () => {
 		} finally {
 			store.getState().endRemoteApply();
 		}
-		expect(store.getState().forms[SECOND_FORM]).toBeUndefined();
+		expect(store.getState().doc.forms[SECOND_FORM]).toBeUndefined();
 
 		// The server admits the persisted undo over that document: the entry
 		// naming the removed form's write is nothing to restore.
-		expect(mutationTargetsInvalid(store.getState(), [restoring])).toBe(false);
+		expect(mutationTargetsInvalid(store.getState().doc, [restoring])).toBe(
+			false,
+		);
 		expect(runHistoryStep(store.getState(), "undo", ready)).toEqual(APPLIED);
-		expect(heldWrite(store.getState())).toEqual(MARKED);
-		expect(persistedForms(store.getState())).toEqual(
+		expect(heldWrite(store.getState().doc)).toEqual(MARKED);
+		expect(persistedForms(store.getState().doc)).toEqual(
 			persistedForms(heldClosed()),
 		);
 	});
 
 	it("gives no mark for an entry whose write the rename doesn't leave", () => {
 		const { store } = renamedStore();
-		const restoring = store.getState().undoBatch()?.[0];
+		const restoring = store.getState().historyStepBatch("undo")?.batch[0];
 		if (restoring?.kind !== "renameCaseProperties")
 			throw new Error("expected the inverse rename");
 		const stray = {
@@ -217,11 +223,11 @@ describe("undoing a rename of a write held under a name CommCare keeps", () => {
 			})),
 		};
 		expect(restoring.reservedNameWrites).toHaveLength(1);
-		expect(mutationTargetsInvalid(store.getState(), [stray])).toBe(false);
+		expect(mutationTargetsInvalid(store.getState().doc, [stray])).toBe(false);
 		// Without the mark the renamed-back `closed` is a reserved name no
 		// editor may write, so the gate refuses the batch.
 		const verdict = mutationCommitVerdict(
-			store.getState(),
+			store.getState().doc,
 			[stray],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);

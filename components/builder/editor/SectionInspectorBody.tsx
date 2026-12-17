@@ -127,7 +127,7 @@ function PageSection({ sectionUuid }: { readonly sectionUuid: Uuid }) {
 	const { setPending } = useScrollIntoView();
 	const mergeReasonId = useId();
 
-	const formUuid = docApi.getState().fieldParent[sectionUuid];
+	const formUuid = docApi.getState().doc.fieldParent[sectionUuid];
 	const sections =
 		formUuid === undefined
 			? []
@@ -157,7 +157,7 @@ function PageSection({ sectionUuid }: { readonly sectionUuid: Uuid }) {
 	const onMerge = useCallback(() => {
 		const previous = sections[index - 1];
 		const outcome = applyFormSectionPlan(
-			mergeWithPrevious(docApi.getState(), sectionUuid),
+			mergeWithPrevious(docApi.getState().doc, sectionUuid),
 		);
 		if (outcome.ok) landOn(previous);
 	}, [applyFormSectionPlan, docApi, sectionUuid, sections, index, landOn]);
@@ -165,7 +165,7 @@ function PageSection({ sectionUuid }: { readonly sectionUuid: Uuid }) {
 	const onRemoveKeepingQuestions = useCallback(() => {
 		const neighbour = isFirst ? sections[1] : sections[index - 1];
 		const outcome = applyFormSectionPlan(
-			removeSectionKeepingQuestions(docApi.getState(), sectionUuid),
+			removeSectionKeepingQuestions(docApi.getState().doc, sectionUuid),
 		);
 		if (outcome.ok) landOn(neighbour);
 	}, [

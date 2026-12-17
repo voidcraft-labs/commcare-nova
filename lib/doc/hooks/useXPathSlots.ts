@@ -116,7 +116,7 @@ export function useParseProseValue(
 					"This text's place in the app changed. Reopen it to use the latest version.",
 				);
 			const parsed = parseFormExpressionForSlot(
-				api.getState(),
+				api.getState().doc,
 				slot,
 				text,
 				lookupExpressionDefinitions(lookupContext),
@@ -147,7 +147,7 @@ export function useParseFormExpression(
 			const doc =
 				slot === undefined
 					? undefined
-					: expressionCandidateDoc(api.getState(), slot, candidate);
+					: expressionCandidateDoc(api.getState().doc, slot, candidate);
 			if (doc === undefined || slot === undefined)
 				throw new Error(
 					"This expression's place in the app changed. Reopen it to use the latest version.",
@@ -269,7 +269,7 @@ export function useExpressionEditorContext(
 			slot === undefined
 				? undefined
 				: expressionEditorContextFor(
-						api.getState(),
+						api.getState().doc,
 						slot,
 						lookupContext,
 						candidate,

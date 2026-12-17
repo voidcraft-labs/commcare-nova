@@ -1003,7 +1003,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		/* Search with nothing to fill in opens on its results: the planner
 		 * writes Results first in the same batch. */
 		const outcome = commitMany(
-			withWorkflowAfterInputChange(docApi.getState(), [
+			withWorkflowAfterInputChange(docApi.getState().doc, [
 				enableCaseSearchMutation(
 					requireRetainedModuleUuid(moduleUuid),
 					searchConfig,
@@ -1117,7 +1117,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		];
 		// The carry is planned over the column's update as the worker-language
 		// lens will shape it, which is what the gate reads before the carry.
-		const doc = docApi.getState();
+		const doc = docApi.getState().doc;
 		const shaped = projectBuilderLanguageMutations(
 			doc,
 			authoringLanguage === null
@@ -1432,7 +1432,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		if (mutations.length !== updates.length) return;
 		// Hiding the last visible field opens the menu on its results.
 		return commitMany(
-			withWorkflowAfterInputChange(docApi.getState(), mutations),
+			withWorkflowAfterInputChange(docApi.getState().doc, mutations),
 		);
 	};
 	const removeInput = (uuid: SearchInputDef["uuid"]) => {
@@ -1470,7 +1470,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		}
 		// Removing the last visible field opens the menu on its results.
 		const outcome = commitMany(
-			withWorkflowAfterInputChange(docApi.getState(), mutations),
+			withWorkflowAfterInputChange(docApi.getState().doc, mutations),
 		);
 		if (!outcome.ok) return;
 		setInputRemovalReview(null);
@@ -1591,7 +1591,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 				inputRemovalReview.inputUuid,
 			).length +
 			searchInputFormFieldDependencies(
-				docApi.getState(),
+				docApi.getState().doc,
 				requireRetainedModuleUuid(moduleUuid),
 				inputRemovalReview.inputUuid,
 			).length;
@@ -1634,7 +1634,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	const insertSearchField = (seed: SearchInputDef) => {
 		const retainedModuleUuid = requireRetainedModuleUuid(moduleUuid);
 		const outcome = commitMany(
-			withWorkflowAfterInputChange(docApi.getState(), [
+			withWorkflowAfterInputChange(docApi.getState().doc, [
 				enableCaseSearchMutation(retainedModuleUuid, searchConfig),
 				{
 					kind: "addSearchInput",
@@ -1701,7 +1701,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	};
 	const updateSearchGroups = (groups: readonly SearchGroupLayout[]) => {
 		const uuid = requireRetainedModuleUuid(moduleUuid);
-		const current = docApi.getState().modules[uuid]?.caseListConfig;
+		const current = docApi.getState().doc.modules[uuid]?.caseListConfig;
 		if (current === undefined) return;
 		const change = planSearchInputGroups(uuid, current, groups);
 		if ("mutations" in change) inline.commitMany(change.mutations);
@@ -1810,7 +1810,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 				commitMany([
 					...planTileLayoutDisable(requireRetainedModuleUuid(moduleUuid)),
 					...retireCaseFormContextTile(
-						docApi.getState(),
+						docApi.getState().doc,
 						requireRetainedModuleUuid(moduleUuid),
 					),
 				]).ok
@@ -1925,7 +1925,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 						? document.activeElement
 						: null);
 			}
-			const doc = docApi.getState();
+			const doc = docApi.getState().doc;
 			const source = doc.modules[moduleUuid];
 			if (source?.caseListConfig === undefined) return;
 			const current = source.caseListConfig.selection;
@@ -2046,7 +2046,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	const confirmCaseSelection = useCallback(() => {
 		const review = caseSelectionReview;
 		if (review === null || review.blockers.length > 0) return;
-		const doc = docApi.getState();
+		const doc = docApi.getState().doc;
 		const plan = planCaseSelectionTransition(doc, {
 			sourceModuleUuid: review.sourceModuleUuid,
 			selection: review.requested,
@@ -3109,7 +3109,7 @@ function resolveInspector(args: ResolveInspectorArgs): {
 				...(args.moduleUuid === undefined
 					? []
 					: searchInputFormFieldDependencies(
-							args.docApi.getState(),
+							args.docApi.getState().doc,
 							args.moduleUuid,
 							input.uuid,
 						)),

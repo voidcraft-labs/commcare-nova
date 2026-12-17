@@ -88,7 +88,7 @@ export function useBuilderShortcuts(setPreviewing: SetPreviewing): Shortcut[] {
 						transitionPreview(false);
 						return true;
 					}
-					const loc = readBuilderLocation(docApi.getState());
+					const loc = readBuilderLocation(docApi.getState().doc);
 					if (loc.kind === "form" && loc.selectedUuid) {
 						select(undefined);
 						return true;
@@ -110,9 +110,9 @@ export function useBuilderShortcuts(setPreviewing: SetPreviewing): Shortcut[] {
 				key: "Tab",
 				handler: () => {
 					if (previewing) return false;
-					const loc = readBuilderLocation(docApi.getState());
+					const loc = readBuilderLocation(docApi.getState().doc);
 					if (loc.kind !== "form" || !loc.selectedUuid) return false;
-					const refs = flattenFieldRefs(docApi.getState(), loc.formUuid);
+					const refs = flattenFieldRefs(docApi.getState().doc, loc.formUuid);
 					if (!refs.length) return false;
 					const curIdx = refs.findIndex((r) => r.uuid === loc.selectedUuid);
 					if (curIdx < 0) return false;
@@ -126,9 +126,9 @@ export function useBuilderShortcuts(setPreviewing: SetPreviewing): Shortcut[] {
 				shift: true,
 				handler: () => {
 					if (previewing) return false;
-					const loc = readBuilderLocation(docApi.getState());
+					const loc = readBuilderLocation(docApi.getState().doc);
 					if (loc.kind !== "form" || !loc.selectedUuid) return false;
-					const refs = flattenFieldRefs(docApi.getState(), loc.formUuid);
+					const refs = flattenFieldRefs(docApi.getState().doc, loc.formUuid);
 					if (!refs.length) return false;
 					const curIdx = refs.findIndex((r) => r.uuid === loc.selectedUuid);
 					if (curIdx < 0) return false;
@@ -141,7 +141,7 @@ export function useBuilderShortcuts(setPreviewing: SetPreviewing): Shortcut[] {
 			{
 				key: "Delete",
 				handler: () => {
-					const loc = readBuilderLocation(docApi.getState());
+					const loc = readBuilderLocation(docApi.getState().doc);
 					if (loc.kind !== "form" || !loc.selectedUuid) return false;
 					deleteSelected();
 					return true;
@@ -150,7 +150,7 @@ export function useBuilderShortcuts(setPreviewing: SetPreviewing): Shortcut[] {
 			{
 				key: "Backspace",
 				handler: () => {
-					const loc = readBuilderLocation(docApi.getState());
+					const loc = readBuilderLocation(docApi.getState().doc);
 					if (loc.kind !== "form" || !loc.selectedUuid) return false;
 					deleteSelected();
 					return true;
@@ -161,7 +161,7 @@ export function useBuilderShortcuts(setPreviewing: SetPreviewing): Shortcut[] {
 				key: "d",
 				meta: true,
 				handler: () => {
-					const loc = readBuilderLocation(docApi.getState());
+					const loc = readBuilderLocation(docApi.getState().doc);
 					if (loc.kind !== "form" || !loc.selectedUuid) return false;
 					const result = duplicateField(asUuid(loc.selectedUuid));
 					/* A gate rejection was still handled by Nova (and may show a
@@ -176,10 +176,10 @@ export function useBuilderShortcuts(setPreviewing: SetPreviewing): Shortcut[] {
 			{
 				key: "ArrowUp",
 				handler: () => {
-					const loc = readBuilderLocation(docApi.getState());
+					const loc = readBuilderLocation(docApi.getState().doc);
 					if (loc.kind !== "form" || !loc.selectedUuid) return false;
 					const { beforeUuid } = getFieldMoveTargets(
-						docApi.getState(),
+						docApi.getState().doc,
 						asUuid(loc.selectedUuid),
 					);
 					if (!beforeUuid) return false;
@@ -190,10 +190,10 @@ export function useBuilderShortcuts(setPreviewing: SetPreviewing): Shortcut[] {
 			{
 				key: "ArrowDown",
 				handler: () => {
-					const loc = readBuilderLocation(docApi.getState());
+					const loc = readBuilderLocation(docApi.getState().doc);
 					if (loc.kind !== "form" || !loc.selectedUuid) return false;
 					const { afterUuid } = getFieldMoveTargets(
-						docApi.getState(),
+						docApi.getState().doc,
 						asUuid(loc.selectedUuid),
 					);
 					if (!afterUuid) return false;
@@ -206,10 +206,10 @@ export function useBuilderShortcuts(setPreviewing: SetPreviewing): Shortcut[] {
 				key: "ArrowUp",
 				shift: true,
 				handler: () => {
-					const loc = readBuilderLocation(docApi.getState());
+					const loc = readBuilderLocation(docApi.getState().doc);
 					if (loc.kind !== "form" || !loc.selectedUuid) return false;
 					const { up } = getCrossLevelFieldMoveTargets(
-						docApi.getState(),
+						docApi.getState().doc,
 						asUuid(loc.selectedUuid),
 					);
 					if (!up) return false;
@@ -225,10 +225,10 @@ export function useBuilderShortcuts(setPreviewing: SetPreviewing): Shortcut[] {
 				key: "ArrowDown",
 				shift: true,
 				handler: () => {
-					const loc = readBuilderLocation(docApi.getState());
+					const loc = readBuilderLocation(docApi.getState().doc);
 					if (loc.kind !== "form" || !loc.selectedUuid) return false;
 					const { down } = getCrossLevelFieldMoveTargets(
-						docApi.getState(),
+						docApi.getState().doc,
 						asUuid(loc.selectedUuid),
 					);
 					if (!down) return false;

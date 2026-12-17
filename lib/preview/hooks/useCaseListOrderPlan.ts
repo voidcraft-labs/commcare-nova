@@ -14,7 +14,6 @@ import {
 	useBlueprintDocApi,
 } from "@/lib/doc/hooks/useBlueprintDoc";
 import type { CaseListConfig, CaseListOrderPlan } from "@/lib/domain";
-import { pickBlueprintDoc } from "@/lib/preview/engine/caseDataBindingClient";
 import { previewWorkerCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
 
 export function useCaseListOrderPlan(
@@ -36,7 +35,7 @@ export function useCaseListOrderPlan(
 	);
 	return useMemo(() => {
 		if (mod === undefined || config === undefined) return undefined;
-		const doc = { ...pickBlueprintDoc(api.getState()), caseTypes };
+		const doc = { ...api.getState().doc, caseTypes };
 		return previewWorkerCaseListOrderPlan(
 			mod.formsFromMenu ? { ...mod, caseType: sourceCaseType } : mod,
 			doc,

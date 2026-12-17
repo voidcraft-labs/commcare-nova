@@ -101,7 +101,7 @@ function setup() {
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<BlueprintDocContext value={store}>{children}</BlueprintDocContext>
 	);
-	return { doc: store.getState(), field, store, wrapper };
+	return { doc: store.getState().doc, field, store, wrapper };
 }
 
 const pending: Promise<unknown>[] = [];
@@ -182,7 +182,7 @@ describe("useCaseWriteChoiceVerdicts", () => {
 
 		act(() => {
 			const verdict = mutationCommitVerdict(
-				store.getState(),
+				store.getState().doc,
 				[{ kind: "setAppName", name: "Changed" }],
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			);

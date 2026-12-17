@@ -138,7 +138,7 @@ function expectOwnOnly(records: object[]): void {
 
 describe("prototype-safe document boundaries", () => {
 	it("starts a new store without inherited record membership", () => {
-		const doc = createBlueprintDocStore().getState();
+		const doc = createBlueprintDocStore().getState().doc;
 		expectOwnOnly([
 			doc.modules,
 			doc.forms,

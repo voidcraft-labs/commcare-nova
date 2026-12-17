@@ -674,7 +674,7 @@ describe("EngineController async runtime", () => {
 		const entryKey = ctrl.entryKey;
 		if (entryKey === undefined) throw new Error("Expected entry");
 		requests.length = 0;
-		const before = store.getState();
+		const before = store.getState().doc;
 
 		// The answer now saves to `nickname` in place of `age`: the own case's
 		// write moves, and nothing a worker evaluates changes.
@@ -706,9 +706,9 @@ describe("EngineController async runtime", () => {
 		]);
 		await ctrl.awaitSettled();
 
-		expect(store.getState().caseTypes).toBe(before.caseTypes);
-		expect(store.getState().fields).toBe(before.fields);
-		expect(store.getState().fieldOrder).toBe(before.fieldOrder);
+		expect(store.getState().doc.caseTypes).toBe(before.caseTypes);
+		expect(store.getState().doc.fields).toBe(before.fields);
+		expect(store.getState().doc.fieldOrder).toBe(before.fieldOrder);
 		expect(
 			requests.map((request) => ({
 				profile: request.profile,
@@ -716,7 +716,7 @@ describe("EngineController async runtime", () => {
 			})),
 		).toEqual([]);
 		const snapshot = await ctrl.computeSubmissionMutationAsync({}, entryKey);
-		expect(snapshot?.documentState).toBe(store.getState());
+		expect(snapshot?.documentState).toBe(store.getState().doc);
 		const own = snapshot?.documentState.forms[FORM_UUID]?.caseOperations?.[0];
 		expect(own?.writes?.map((write) => write.property)).toEqual(["nickname"]);
 		expect(snapshot?.mutation.kind).toBe("registration");
@@ -777,7 +777,7 @@ describe("EngineController async runtime", () => {
 		await Promise.all([firstEdit, secondEdit]);
 
 		const snapshot = await ctrl.computeSubmissionMutationAsync({}, entryKey);
-		expect(snapshot?.documentState).toBe(store.getState());
+		expect(snapshot?.documentState).toBe(store.getState().doc);
 		expect(ctrl.store.getState()[RESULT_FIELD_UUID]?.value).toBe("second");
 		expect(ctrl.entryStore.getState().fault).toBeUndefined();
 		ctrl.dispose();
@@ -874,7 +874,7 @@ describe("EngineController async runtime", () => {
 			},
 		]);
 		expect(
-			materializableCaseTypes(store.getState())[0]?.properties.find(
+			materializableCaseTypes(store.getState().doc)[0]?.properties.find(
 				(property) => property.name === "score",
 			)?.data_type,
 		).toBe("text");
@@ -885,7 +885,7 @@ describe("EngineController async runtime", () => {
 		const entryKey = ctrl.entryKey;
 		if (entryKey === undefined) throw new Error("Expected entry");
 		const snapshot = await ctrl.computeSubmissionMutationAsync({}, entryKey);
-		expect(snapshot?.documentState).toBe(store.getState());
+		expect(snapshot?.documentState).toBe(store.getState().doc);
 		expect(snapshot?.mutation.kind).toBe("registration");
 		expect(
 			snapshot?.mutation.operationAnswers?.root.find(
@@ -1220,7 +1220,7 @@ describe("EngineController async runtime", () => {
 		store.getState().load(admittedControllerDoc(doc));
 		store.getState().startTracking();
 		const unitId = makeTranslationUnitId("field", SECOND_FIELD_UUID, "label");
-		const unit = collectTranslationUnits(store.getState()).find(
+		const unit = collectTranslationUnits(store.getState().doc).find(
 			(candidate) => candidate.id === unitId,
 		);
 		if (unit === undefined) throw new Error("Expected translation unit");

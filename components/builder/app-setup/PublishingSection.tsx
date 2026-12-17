@@ -248,7 +248,7 @@ function DeploymentNoticeNote({
 	const docApi = useBlueprintDocApi();
 	const kept = publishingCardNoticeEntries(entries, view);
 	if (kept.length === 0) return null;
-	const names = documentNoticeNames(docApi.getState());
+	const names = documentNoticeNames(docApi.getState().doc);
 	return (
 		<aside
 			aria-label="What the next publish here does once"

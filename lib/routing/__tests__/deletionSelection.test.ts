@@ -31,7 +31,7 @@ function fixture() {
 			],
 		}),
 	);
-	const doc = store.getState();
+	const doc = store.getState().doc;
 	const form = doc.formOrder[doc.moduleOrder[0]][0];
 	const [first, group, hidden, last] = doc.fieldOrder[form];
 	const child = doc.fieldOrder[group][0];
@@ -39,9 +39,14 @@ function fixture() {
 }
 
 function remove(h: ReturnType<typeof fixture>, uuid: Uuid) {
-	const before = h.store.getState();
+	const before = h.store.getState().doc;
 	h.store.getState().applyMany([{ kind: "removeField", uuid }]);
-	return selectionAfterFieldDeletion(before, h.store.getState(), h.form, uuid);
+	return selectionAfterFieldDeletion(
+		before,
+		h.store.getState().doc,
+		h.form,
+		uuid,
+	);
 }
 
 it("uses visible depth-first order, crossing container boundaries and skipping hidden fields", () => {
@@ -55,12 +60,12 @@ it("uses visible depth-first order, crossing container boundaries and skipping h
 it("skips every descendant removed with its selected container", () => {
 	const h = fixture();
 	expect(remove(h, h.group)).toBe(h.last);
-	expect(h.store.getState().fields[h.child]).toBeUndefined();
+	expect(h.store.getState().doc.fields[h.child]).toBeUndefined();
 	expect(remove(h, h.last)).toBe(h.first);
 });
 
 it("clears a hidden selection without jumping to the first visible field", () => {
 	const h = fixture();
 	expect(remove(h, h.hidden)).toBeUndefined();
-	expect(h.store.getState().fields[h.first]).toBeDefined();
+	expect(h.store.getState().doc.fields[h.first]).toBeDefined();
 });

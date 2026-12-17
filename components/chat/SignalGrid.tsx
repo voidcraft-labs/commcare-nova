@@ -98,7 +98,7 @@ export function SignalGrid({ controller, messages }: SignalGridProps) {
 		prevContentLenRef.current = contentLen;
 
 		const s = sessionApiRef.current.getState();
-		const doc = docStoreRef.current?.getState();
+		const doc = docStoreRef.current?.getState().doc;
 		/* `derivePostBuildEdit` returns true only while a run is in
 		 * progress (events buffer non-empty), so a separate "agent
 		 * active" check would be redundant. */

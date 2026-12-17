@@ -72,7 +72,6 @@ import {
 import {
 	blueprintRevisionDigest,
 	caseRowDisplayValue,
-	pickBlueprintDoc,
 } from "../caseDataBindingClient";
 import { EngineController } from "../engineController";
 import { appReadsPlaces } from "../expressionCaseReads";
@@ -3362,7 +3361,7 @@ it("keeps the Details of an inline Search again when the Search runs again after
 		const edited = createBlueprintDocStore();
 		edited.getState().load(doc);
 		edited.getState().applyMany([{ kind: "setAppName", name: "Home visits" }]);
-		const after = pickBlueprintDoc(edited.getState());
+		const after = edited.getState().doc;
 		const again = await keepStandingSearchAction({
 			appId: APP,
 			caseType: "patient",
@@ -6290,7 +6289,7 @@ it("opens a form only on a Search run on the saved app", async () => {
 		edited.getState().load(doc);
 		const rename = { kind: "setAppName" as const, name: "Home visits" };
 		edited.getState().applyMany([rename]);
-		const unsaved = pickBlueprintDoc(edited.getState());
+		const unsaved = edited.getState().doc;
 		const ahead = await search(unsaved, { name: "Old name" });
 		expect(ahead.result).toMatchObject({ kind: "rows" });
 		expect(await open(ahead.frame)).toMatchObject({
@@ -6353,7 +6352,7 @@ it("opens a form on the Search run again for the saved edit", async () => {
 		edited.getState().load(doc);
 		const rename = { kind: "setAppName" as const, name: "Home visits" };
 		edited.getState().applyMany([rename]);
-		const saved = pickBlueprintDoc(edited.getState());
+		const saved = edited.getState().doc;
 		await applyBlueprintChangeProposal({
 			appId: APP,
 			userId: ACTOR,

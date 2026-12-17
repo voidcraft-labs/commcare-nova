@@ -172,8 +172,11 @@ export function useClaimSearchedCases(
 					sealed.set(asUuid(selection.source.moduleUuid), selection);
 				const priorSelections: PreviewPriorClaimHandle[] = [];
 				const required = new Set<Uuid>();
-				const state = doc.getState();
-				const blueprint = { ...state, caseTypes: effectiveCaseTypes(state) };
+				const document = doc.getState().doc;
+				const blueprint = {
+					...document,
+					caseTypes: effectiveCaseTypes(document),
+				};
 				for (const module of [...bySource.keys(), ...sealed.keys()]) {
 					let parent = previewMenuCaseContext(
 						blueprint,
@@ -271,7 +274,7 @@ export function useClaimSearchedCases(
 				(result.kind === "claimed-selection" &&
 					(result.created > 0 || rules.claimThenSync));
 			if (rereads) {
-				for (const caseType of effectiveCaseTypes(doc.getState()))
+				for (const caseType of effectiveCaseTypes(doc.getState().doc))
 					invalidateCaseData(appId, caseType.name);
 				if (rules.claimThenSync) markSynced(Date.now());
 			}

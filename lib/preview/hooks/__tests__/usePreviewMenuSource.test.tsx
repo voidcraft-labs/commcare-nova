@@ -121,11 +121,11 @@ it("sends plain live records to Results and Details after tile edits without rel
 	expect(Object.values(sent).some((value) => typeof value === "function")).toBe(
 		false,
 	);
-	expect(fieldParent).toEqual(docStore.getState().fieldParent);
+	expect(fieldParent).toEqual(docStore.getState().doc.fieldParent);
 	assertAdmittedPreviewDoc(sent);
 	expectPlainRecords(sent);
 	expectPlainRecords(vi.mocked(loadCaseDataAction).mock.calls[0]?.[11]);
-	expect(Object.getPrototypeOf(docStore.getState().modules)).toBeNull();
+	expect(Object.getPrototypeOf(docStore.getState().doc.modules)).toBeNull();
 
 	const firstSource = hook.result.current.source;
 	hook.rerender();
@@ -162,9 +162,9 @@ it("sends plain live records to Results and Details after tile edits without rel
 		expect(transported?.modules[moduleUuid].caseListConfig?.tile).toEqual({
 			persistOnForms: true,
 		});
-		expect(transported?.modules).toEqual(docStore.getState().modules);
-		expect(transported?.modules).not.toBe(docStore.getState().modules);
+		expect(transported?.modules).toEqual(docStore.getState().doc.modules);
+		expect(transported?.modules).not.toBe(docStore.getState().doc.modules);
 	}
 	expect(sent.modules[moduleUuid].caseListConfig?.tile).toBeUndefined();
-	expect(Object.getPrototypeOf(docStore.getState().modules)).toBeNull();
+	expect(Object.getPrototypeOf(docStore.getState().doc.modules)).toBeNull();
 });

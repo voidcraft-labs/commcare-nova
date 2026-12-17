@@ -65,7 +65,7 @@ export function ConnectActivityEditor({
 	function change(
 		update: (current: ConnectActivity) => ConnectActivity | undefined,
 	): CommitOutcome {
-		const current = store.getState().fields[field.uuid];
+		const current = store.getState().doc.fields[field.uuid];
 		const next =
 			current?.kind === "connect_activity" &&
 			current.activity.kind === value.kind

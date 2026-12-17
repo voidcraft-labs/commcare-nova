@@ -10,7 +10,7 @@ function documentAt(state: unknown) {
 	let current = state;
 	return {
 		subscribe: () => () => {},
-		getState: () => current,
+		getState: () => ({ doc: current }),
 		commit(next: unknown) {
 			current = next;
 		},

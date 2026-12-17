@@ -24,7 +24,6 @@ import {
 	mapFilterPreviewError,
 	mapPopulateSampleCasesError,
 	mapSubmitFormError,
-	pickBlueprintDoc,
 } from "../caseDataBindingClient";
 
 const APP_ID = "app-binding";
@@ -329,8 +328,8 @@ describe("caseRowDisplayValue", () => {
 	);
 });
 
-describe("pickBlueprintDoc", () => {
-	it("projects a real store state into serializable app data with the actual parent index", () => {
+describe("the doc store's document", () => {
+	it("is serializable app data with the actual parent index, beside none of the store's actions", () => {
 		const form = testUuid("projection-form"),
 			group = testUuid("projection-group"),
 			field = testUuid("projection-field");
@@ -360,7 +359,7 @@ describe("pickBlueprintDoc", () => {
 		assertAdmittedPreviewDoc(doc);
 		const store = createBlueprintDocStore();
 		store.getState().load(doc);
-		const projected = pickBlueprintDoc(store.getState());
+		const projected = store.getState().doc;
 		expect(projected.appName).toBe("Projection");
 		expect(projected.fieldParent).toEqual({ [group]: form, [field]: group });
 		expect(projected.fields).toEqual(doc.fields);

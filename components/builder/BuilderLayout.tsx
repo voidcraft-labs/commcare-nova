@@ -266,7 +266,7 @@ export const BuilderLayout = memo(function BuilderLayout({
 		/* `hasModules` comes from the doc store: it owns blueprint entity data.
 		 * Reading imperatively (no subscription) since we only branch on the
 		 * condition at effect time; the effect re-runs on phase change. */
-		const hasModules = (docStore?.getState().moduleOrder.length ?? 0) > 0;
+		const hasModules = (docStore?.getState().doc.moduleOrder.length ?? 0) > 0;
 		if (!isReady || !hasModules) return;
 
 		const scrollContainer = document.querySelector(

@@ -1416,9 +1416,9 @@ server-side, then either `resolveAuthorizedPreviewContext` for persona-aware
 reads/writes or `gatedCaseStore` for member-only operations; both
 membership-gate the app's Project and construct an explicit
 `withProjectContext(projectId, actorUserId, ownerId)` store). The
-`pickBlueprintDoc` projection in the helpers package strips
-function values off the doc-store state before the wire crosses
-into a Server Action so React's RSC serializer accepts it.
+document a client sends is the doc store's `state.doc`, which holds no
+function; `toRscSerializableDoc` copies its null-prototype records into the
+plain objects React's RSC serializer accepts.
 
 ### Automatic case selection
 

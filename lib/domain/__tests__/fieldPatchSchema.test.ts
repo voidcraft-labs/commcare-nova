@@ -68,7 +68,7 @@ function apply(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
 	const store = createBlueprintDocStore();
 	store.getState().load(toPersistableDoc(doc));
 	store.getState().applyMany(mutations);
-	return store.getState();
+	return store.getState().doc;
 }
 
 function storedRepeat(doc: BlueprintDoc, uuid = REPEAT) {

@@ -173,7 +173,7 @@ window.previewGeopointAudit = {
 		entryKey: controller.entryKey,
 		language: new URL(window.location.href).searchParams.get("lang") ?? "eng",
 		toasts: toastStore.toasts.map(({ title, message }) => ({ title, message })),
-		document: JSON.stringify(toPersistableDoc(docStore.getState())),
+		document: JSON.stringify(toPersistableDoc(docStore.getState().doc)),
 	}),
 	refresh() {
 		const epoch = session.getState().beginAccessRefresh();

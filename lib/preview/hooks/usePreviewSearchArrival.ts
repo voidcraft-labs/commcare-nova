@@ -62,7 +62,7 @@ export function usePreviewSearchArrival(
 		void standingOnEntry;
 		void contextsOnEntry;
 		const state = session.getState();
-		const docState = doc.getState();
+		const docState = doc.getState().doc;
 		const selections = state.previewMenuCaseSelections;
 		const screen = previewSearchScreenOf(docState, loc, {
 			menuSelections: selections,

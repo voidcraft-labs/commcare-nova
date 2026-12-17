@@ -97,7 +97,7 @@ export function RepeatRowsEditor({
 	const revision = useExpressionScopeRevision();
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the revision is what a change to the repeat's place, its menu or its query moves; the read is the store's current document.
 	const view = useMemo(() => {
-		const doc = docApi.getState();
+		const doc = docApi.getState().doc;
 		return {
 			options: repeatRowsModeOptions(doc, field),
 			placement: queryRepeatPlacementLines(doc, field.uuid),
@@ -127,7 +127,7 @@ export function RepeatRowsEditor({
 
 	const choose = useCallback(
 		(next: RepeatMode) => {
-			const verdict = repeatRowsModeSwitch(docApi.getState(), field, next);
+			const verdict = repeatRowsModeSwitch(docApi.getState().doc, field, next);
 			if (verdict.kind === "unchanged") return;
 			if (verdict.kind === "refused") {
 				setRejection(verdict.reason);

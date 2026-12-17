@@ -11,7 +11,7 @@ import { useBlueprintDoc } from "./useBlueprintDoc";
  *  A calculated value prints under the Project's live lookup definitions, as
  *  its chip does. */
 export function useLocalizationWorkspace(language: LanguageTag) {
-	const doc = useBlueprintDoc((state) => state);
+	const doc = useBlueprintDoc((doc) => doc);
 	const { lookupContext } = useLookupCommitState();
 	return useMemo(
 		() =>

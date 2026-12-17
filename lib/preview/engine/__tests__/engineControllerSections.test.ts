@@ -94,7 +94,7 @@ function liveController() {
 }
 
 function splitLive(store: ReturnType<typeof createBlueprintDocStore>) {
-	const plan = splitIntoSections(store.getState(), FORM_UUID, {
+	const plan = splitIntoSections(store.getState().doc, FORM_UUID, {
 		atFieldUuid: Q2_UUID,
 		sectionUuids: [SECTION_A, SECTION_B],
 	});
@@ -165,7 +165,7 @@ describe("EngineController with a form split into pages while it runs", () => {
 				patch: { required: matchAll() },
 			},
 		]);
-		expect(store.getState().fields[Q2_UUID]).toMatchObject({
+		expect(store.getState().doc.fields[Q2_UUID]).toMatchObject({
 			required: matchAll(),
 		});
 		expect(ctrl.store.getState()[Q2_UUID].required).toBe(true);

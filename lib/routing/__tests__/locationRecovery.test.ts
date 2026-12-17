@@ -39,7 +39,7 @@ function fixture() {
 		form,
 		field,
 		visit: (segments: string[]) => {
-			const doc = store.getState();
+			const doc = store.getState().doc;
 			const result = advanceLocationRecovery(
 				previous,
 				segments,
@@ -101,7 +101,7 @@ describe("location recovery", () => {
 	});
 	it("keeps the chosen listing route and recovers its parent if that route is removed", () => {
 		const h = fixture();
-		const doc = toPersistableDoc(h.store.getState());
+		const doc = toPersistableDoc(h.store.getState().doc);
 		const listing = testUuid("listed visit route");
 		h.store.getState().load({
 			...doc,

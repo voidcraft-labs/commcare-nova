@@ -178,13 +178,18 @@ export function SearchWorkflowSetting({
 	const choose = (workflow: SearchWorkflow) => {
 		if (workflow === current) return;
 		commitMany(
-			searchWorkflowMutations(docApi.getState(), moduleUuid, workflow, value),
+			searchWorkflowMutations(
+				docApi.getState().doc,
+				moduleUuid,
+				workflow,
+				value,
+			),
 		);
 	};
 	const setFormsReadSearch = (on: boolean) => {
 		if (on === formsOn) return;
 		const mutations = formsReadSearchMutations(
-			docApi.getState(),
+			docApi.getState().doc,
 			moduleUuid,
 			on,
 		);

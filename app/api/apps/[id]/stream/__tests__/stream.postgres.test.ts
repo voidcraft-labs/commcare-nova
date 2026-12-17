@@ -659,7 +659,7 @@ describe("/stream relay (Postgres LISTEN/NOTIFY)", () => {
 			{
 				appId,
 				baseSeq: GENESIS_SEQ,
-				baseDoc: docStore.getState(),
+				baseDoc: docStore.getState().doc,
 				/* A different user makes these historical frames remote, matching a
 				 * normal reconnecting collaborator rather than a pending self-echo. */
 				userId: "reconnecting-receiver",
@@ -696,7 +696,7 @@ describe("/stream relay (Postgres LISTEN/NOTIFY)", () => {
 				expect(rawMutation.patch).toEqual({ optionsSource: expectedSource });
 
 				reconciler.onFrame(rawFrame);
-				const field = docStore.getState().fields[LOOKUP_FIELD];
+				const field = docStore.getState().doc.fields[LOOKUP_FIELD];
 				if (field?.kind !== "single_select") {
 					throw new Error("lookup receiver field is missing");
 				}

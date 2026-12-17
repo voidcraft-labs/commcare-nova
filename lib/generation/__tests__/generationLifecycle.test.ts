@@ -2,6 +2,7 @@
 import { afterEach, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { createReconciler, type Reconciler } from "@/lib/collab/reconciler";
+import { takeHistoryStep } from "@/lib/doc/__tests__/takeHistoryStep";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -82,7 +83,7 @@ function setup(initialBuild = false) {
 	owned.push({ reconciler, endRun });
 	function deliver(mutations: readonly Mutation[], stage: string, seq: number) {
 		const verdict = mutationCommitVerdict(
-			docStore.getState(),
+			docStore.getState().doc,
 			mutations,
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
@@ -121,7 +122,7 @@ function setup(initialBuild = false) {
 		return verdict.nextDoc;
 	}
 	const phase = () =>
-		derivePhase(sessionStore.getState(), docHasData(docStore.getState()));
+		derivePhase(sessionStore.getState(), docHasData(docStore.getState().doc));
 	return { docStore, sessionStore, reconciler, phase, endRun, deliver };
 }
 
@@ -158,8 +159,8 @@ it("materialized build stays locked between slices, then actual data-done seeds 
 	sessionStore.getState().acknowledgeCompletion();
 	expect(phase()).toBe(BuilderPhase.Ready);
 	docStore.getState().applyMany([{ kind: "setAppName", name: "User rename" }]);
-	docStore.getState().undo();
-	expect(docStore.getState().appName).toBe("Completed visits");
+	takeHistoryStep(docStore, "undo");
+	expect(docStore.getState().doc.appName).toBe("Completed visits");
 	expect(docStore.getState().canUndo).toBe(false);
 });
 
@@ -198,7 +199,9 @@ it("an edit stays ready and a terminal conversation error preserves the admitted
 		message: "Provider unavailable",
 		severity: "failed",
 	});
-	expect(toPersistableDoc(docStore.getState())).toEqual(toPersistableDoc(doc));
+	expect(toPersistableDoc(docStore.getState().doc)).toEqual(
+		toPersistableDoc(doc),
+	);
 	endRun();
 	expect(sessionStore.getState().runCompletedAt).toBeUndefined();
 	expect(phase()).toBe(BuilderPhase.Ready);

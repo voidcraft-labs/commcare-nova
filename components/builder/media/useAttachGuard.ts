@@ -49,7 +49,7 @@ export function useAttachGuard(): (
 				};
 			const platformError = attachPlatformSentence(
 				candidate,
-				declaredPlatforms(docApi.getState()),
+				declaredPlatforms(docApi.getState().doc),
 			);
 			if (platformError !== null) return { ok: false, error: platformError };
 			// The candidate's own row is known-good metadata: record it so a

@@ -53,8 +53,8 @@ import { shallow } from "zustand/shallow";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import type { BlueprintDocStore } from "@/lib/doc/provider";
-import type { BlueprintDocState } from "@/lib/doc/store";
 import {
+	type BlueprintDoc,
 	type CaptureFieldKind,
 	caseSelectionCardinality,
 	type Field,
@@ -143,12 +143,13 @@ export type RuntimeState = FieldState;
 /** The Zustand store shape — flat map of UUID → RuntimeState. */
 export type RuntimeStoreState = Record<string, RuntimeState>;
 
-/** One submission mutation paired with the exact blueprint store revision its
- * reconciled engine consumed. Callers must retain this state identity through
- * their save barrier and derive the submitted blueprint from this snapshot. */
+/** One submission mutation paired with the exact document its reconciled
+ * engine consumed (the doc store's `state.doc`). Callers must retain this
+ * document's identity through their save barrier and derive the submitted
+ * blueprint from it. */
 export interface EngineSubmissionSnapshot {
 	readonly mutation: SubmissionMutation;
-	readonly documentState: BlueprintDocState;
+	readonly documentState: BlueprintDoc;
 }
 
 /** Only a completed validation can judge answers. Resource preparation and
@@ -178,7 +179,7 @@ interface EngineValidationScope {
 	readonly formUuid: Uuid;
 	readonly entryKey: string;
 	readonly generation: number;
-	readonly documentState: BlueprintDocState | undefined;
+	readonly documentState: BlueprintDoc | undefined;
 	readonly caseDatabaseState: CaseDatabaseControllerState | undefined;
 	readonly rebuildWork: Promise<void>;
 }
@@ -380,7 +381,7 @@ export const DEFAULT_RUNTIME_STATE: RuntimeState = Object.freeze({
  * avg_forms_per_module) and complexity stays well inside the budget.
  */
 function findModuleForForm(
-	state: Pick<BlueprintDocState, "moduleOrder" | "formOrder">,
+	state: Pick<BlueprintDoc, "moduleOrder" | "formOrder">,
 	formUuid: Uuid,
 ): Uuid | undefined {
 	for (const moduleUuid of state.moduleOrder) {
@@ -577,8 +578,8 @@ function classifyChange(
  * to rediscover that fact.
  */
 function activeFormTopologyChanged(
-	current: BlueprintDocState,
-	previous: BlueprintDocState,
+	current: BlueprintDoc,
+	previous: BlueprintDoc,
 	formUuid: Uuid,
 	trackedUuids: ReadonlySet<string>,
 ): boolean {
@@ -623,8 +624,8 @@ function activeFormTopologyChanged(
  * slot of the form counts, compared by identity.
  */
 function formRuntimeChanged(
-	current: BlueprintDocState["forms"][string] | undefined,
-	previous: BlueprintDocState["forms"][string] | undefined,
+	current: BlueprintDoc["forms"][string] | undefined,
+	previous: BlueprintDoc["forms"][string] | undefined,
 ): boolean {
 	if (current === previous) return false;
 	if (current === undefined || previous === undefined) return true;
@@ -641,8 +642,8 @@ function formRuntimeChanged(
 }
 
 function activeFormRuntimeChanged(
-	current: BlueprintDocState,
-	previous: BlueprintDocState,
+	current: BlueprintDoc,
+	previous: BlueprintDoc,
 	formUuid: Uuid,
 	trackedUuids: ReadonlySet<string>,
 	presentationLanguage: LanguageTag | null,
@@ -777,15 +778,16 @@ export class EngineController {
 	/** Reference to the doc store — installed by SyncBridge when the
 	 *  BlueprintDocProvider mounts, cleared on unmount. */
 	private docStore: BlueprintDocStore | undefined;
-	/** Exact Zustand revision the active engine has fully reconciled. This is
-	 * the submission-side bridge between ephemeral answers and their owning
-	 * blueprint; a newer publication makes the pair unusable until reconciliation
-	 * installs that newer state here. */
-	private reconciledDocumentState: BlueprintDocState | undefined;
-	/** A writer-affecting publication may be followed immediately by a Zustand
-	 * metadata-only publication (for example the undo flag). Carry the dirtiness
-	 * until the newest exact document revision refreshes the submission projection
-	 * so dropping a superseded queue item cannot also drop its required work. */
+	/** Exact document (`state.doc`) the active engine has fully reconciled.
+	 * This is the submission-side bridge between ephemeral answers and their
+	 * owning blueprint; a newer document makes the pair unusable until
+	 * reconciliation installs it here. A write of the store's flags alone
+	 * leaves the document, and so the pair, as it is. */
+	private reconciledDocumentState: BlueprintDoc | undefined;
+	/** A case-write-affecting publication may be followed immediately by
+	 * another document publication. Carry the dirtiness until the newest exact
+	 * document refreshes the submission projection so dropping a superseded
+	 * queue item cannot also drop its required work. */
 	private caseWriteProjectionDirty = false;
 
 	/** The resolved identity `#user/*` and future identity-backed reads
@@ -891,7 +893,7 @@ export class EngineController {
 		| {
 				readonly engine: FormEngine;
 				readonly uuidToPath: ReadonlyMap<string, string>;
-				readonly document: BlueprintDocState;
+				readonly document: BlueprintDoc;
 		  }
 		| undefined;
 	/** Completion identity is private to this controller. Callers cannot turn a
@@ -966,7 +968,7 @@ export class EngineController {
 	/** Build the mounted entry's session map. Without a session input (an
 	 * entry no running app opened) no datum is valued. */
 	private mountEntrySession(
-		state: BlueprintDocState,
+		state: BlueprintDoc,
 		formUuid: Uuid,
 		entryKey: string,
 		caseDatabase: CaseDatabaseSnapshot | null | undefined,
@@ -1003,7 +1005,7 @@ export class EngineController {
 		| "device"
 		| "caseListLookupCounts"
 	> {
-		const doc = this.docStore?.getState();
+		const doc = this.docStore?.getState().doc;
 		const device = {
 			...(doc === undefined
 				? {}
@@ -1029,7 +1031,7 @@ export class EngineController {
 	 * and a later rebuild of the same waiting entry, which has no engine left
 	 * to checkpoint, keeps the first one's. */
 	private awaitsLookupCoverage(
-		state: BlueprintDocState,
+		state: BlueprintDoc,
 		formUuid: Uuid,
 		resume?: LookupWaitResume,
 	): boolean {
@@ -1066,10 +1068,10 @@ export class EngineController {
 		if (docStore === undefined) return;
 		/* A subscription installed inside another listener can receive the
 		 * publication already being dispatched; only a later document counts. */
-		let seen = docStore.getState();
+		let seen = docStore.getState().doc;
 		this.stopWatchingLookupWait = docStore.subscribe((current) => {
-			if (current === seen) return;
-			seen = current;
+			if (current.doc === seen) return;
+			seen = current.doc;
 			this.resumeLookupWait();
 		});
 	}
@@ -1090,7 +1092,7 @@ export class EngineController {
 		 * has no newer read coming, so a table or column it still lacks is not
 		 * there to load. Any other snapshot is followed by a read for them. */
 		const requested = this.lookupRequestedTableIds;
-		const docState = this.docStore?.getState();
+		const docState = this.docStore?.getState().doc;
 		if (
 			this.lookupData !== null &&
 			requested !== undefined &&
@@ -1124,7 +1126,7 @@ export class EngineController {
 			this.docStore === undefined
 		)
 			return false;
-		const state = this.docStore.getState();
+		const state = this.docStore.getState().doc;
 		if (
 			state.forms[wait.formUuid] !== undefined &&
 			!formLogicLookupsCovered(
@@ -1304,9 +1306,9 @@ export class EngineController {
 			docStore !== undefined &&
 			this.requestedActivation?.formUuid === refusal.formUuid
 		) {
-			const refusedState = docStore.getState();
+			const refusedDocument = docStore.getState().doc;
 			const unsubscribe = docStore.subscribe((current) => {
-				if (current === refusedState) return;
+				if (current.doc === refusedDocument) return;
 				this.reopenRefusedEntry();
 			});
 			this.stopWatchingRefusal = unsubscribe;
@@ -1722,7 +1724,8 @@ export class EngineController {
 			const descriptor = await engine.savedFormDescriptor(evaluate);
 			if (this.currentEntryKey !== entryKey || this.engine !== engine) return;
 			const documentState = this.reconciledDocumentState;
-			if (!documentState || this.docStore?.getState() !== documentState) return;
+			if (!documentState || this.docStore?.getState().doc !== documentState)
+				return;
 			if (kind === "incomplete") this.syncAllPathsSelectively();
 			return {
 				descriptor,
@@ -1901,9 +1904,9 @@ export class EngineController {
 	/** The device an entry runs on: the installed one, else the platform
 	 *  the document previews on by default, with this controller's own
 	 *  install id. */
-	private previewDeviceOrDefault(state?: BlueprintDocState): PreviewDevice {
+	private previewDeviceOrDefault(state?: BlueprintDoc): PreviewDevice {
 		if (this.previewDevice !== undefined) return this.previewDevice;
-		const doc = state ?? this.docStore?.getState();
+		const doc = state ?? this.docStore?.getState().doc;
 		return {
 			...defaultPreviewDevice(doc, this.presentationLanguage),
 			androidDeviceId: this.defaultAndroidDeviceId,
@@ -1917,7 +1920,7 @@ export class EngineController {
 	 *  worker requests it makes outside a form engine (Search screen checks
 	 *  and after-submit links). */
 	private previewRules(): PreviewPlatformRules {
-		const doc = this.docStore?.getState();
+		const doc = this.docStore?.getState().doc;
 		const platform =
 			this.previewDevice?.platform ??
 			effectivePreviewPlatform(
@@ -2431,15 +2434,26 @@ export class EngineController {
 		 * publishing it. The ordinary subscriptions cover the tiny hand-off after
 		 * this temporary watch is removed. */
 		const docStore = this.docStore;
-		const state = docStore.getState();
+		const state = docStore.getState().doc;
+		/* The store's case-write watermark can move in a publication that
+		 * leaves the document the same object (a command that writes what the
+		 * document already holds), so the watch follows the watermark too. */
+		const caseWriteRevision = docStore.getState().caseWriteProjectionRevision;
+		const caseWritesMovedSinceActivation = (): boolean =>
+			docStore.getState().caseWriteProjectionRevision !== caseWriteRevision;
 		let documentChangedDuringActivation = false;
 		let watchingActivation = true;
 		const unsubscribeActivation = docStore.subscribe((current) => {
 			/* Zustand iterates a live listener Set. A subscription installed from
 			 * inside another listener can receive the publication already being
-			 * dispatched; that publication is exactly the captured `state`, not a
-			 * later edit, and must not trigger an endless rebuild loop. */
-			if (current !== state) documentChangedDuringActivation = true;
+			 * dispatched; that publication holds exactly the captured `state`, not
+			 * a later edit, and must not trigger an endless rebuild loop. A write
+			 * of the store's flags alone leaves both as they are. */
+			if (
+				current.doc !== state ||
+				current.caseWriteProjectionRevision !== caseWriteRevision
+			)
+				documentChangedDuringActivation = true;
 		});
 		const stopWatchingActivation = (): void => {
 			if (!watchingActivation) return;
@@ -2557,7 +2571,8 @@ export class EngineController {
 
 					if (
 						!documentChangedDuringActivation &&
-						docStore.getState() === state
+						docStore.getState().doc === state &&
+						!caseWritesMovedSinceActivation()
 					) {
 						this.reconciledDocumentState = state;
 						this.entryReady = true;
@@ -2571,7 +2586,7 @@ export class EngineController {
 		}
 		if (entryKey !== this.currentEntryKey || engine !== this.engine)
 			return false;
-		if (!docStore.getState().forms[formUuid]) {
+		if (!docStore.getState().doc.forms[formUuid]) {
 			this.clearActiveForm();
 			this.publishEntryState();
 			return false;
@@ -2593,7 +2608,7 @@ export class EngineController {
 			entryKey === this.currentEntryKey &&
 			engine === this.engine
 		) {
-			const current = docStore.getState();
+			const current = docStore.getState().doc;
 			this.reconcileAuthoredTopology(formUuid, current, state);
 			const previousUuids = collectFormUuids(
 				formContentUuid(state, formUuid),
@@ -2632,7 +2647,12 @@ export class EngineController {
 					() => undefined,
 				);
 			}
-			this.reconcileDocumentRuntime(formUuid, current, state);
+			this.reconcileDocumentRuntime(
+				formUuid,
+				current,
+				state,
+				caseWritesMovedSinceActivation(),
+			);
 			for (;;) {
 				const pending = this.pendingWork;
 				await pending;
@@ -2742,7 +2762,7 @@ export class EngineController {
 			return;
 		}
 
-		const s = this.docStore.getState();
+		const s = this.docStore.getState().doc;
 		// Bail out silently if the form no longer exists — the hook uses an
 		// effect-based lifecycle so a transient "form deleted during
 		// re-render" window is normal; the next effect tick reactivates
@@ -2973,8 +2993,8 @@ export class EngineController {
 	}
 
 	/** The document that names the currently published controls and paths. */
-	get presentationDocument(): BlueprintDocState | undefined {
-		return this.retainedPresentation?.document ?? this.docStore?.getState();
+	get presentationDocument(): BlueprintDoc | undefined {
+		return this.retainedPresentation?.document ?? this.docStore?.getState().doc;
 	}
 
 	/** Author-side check of the settled answer world, separate from native
@@ -3255,7 +3275,7 @@ export class EngineController {
 	): string | undefined {
 		const engine = this.engine;
 		const formUuid = this.activeFormUuid;
-		const document = this.docStore?.getState();
+		const document = this.docStore?.getState().doc;
 		const field = document?.fields[target.fieldUuid];
 		if (
 			engine === undefined ||
@@ -3478,7 +3498,7 @@ export class EngineController {
 			scope.formUuid === this.activeFormUuid &&
 			scope.entryKey === this.currentEntryKey &&
 			scope.generation === this.lifecycleGeneration &&
-			scope.documentState === this.docStore?.getState() &&
+			scope.documentState === this.docStore?.getState().doc &&
 			scope.rebuildWork === this.pendingRebuildWork &&
 			(scope.caseDatabaseState === undefined ||
 				scope.caseDatabaseState === this.caseDatabaseState) &&
@@ -3529,7 +3549,7 @@ export class EngineController {
 			formUuid,
 			entryKey,
 			generation: this.lifecycleGeneration,
-			documentState: this.docStore?.getState(),
+			documentState: this.docStore?.getState().doc,
 			// A linked task owns its explicit device world. Refreshing the provider's
 			// base cache does not replace that captured world.
 			caseDatabaseState:
@@ -4170,7 +4190,7 @@ export class EngineController {
 	 *  modes whose cardinality is frozen. */
 	private isUserControlledRepeat(uuid: string): boolean {
 		if (!this.docStore) return false;
-		const field = this.docStore.getState().fields[uuid];
+		const field = this.docStore.getState().doc.fields[uuid];
 		if (field?.kind !== "repeat") return false;
 		return field.repeat_mode === "user_controlled";
 	}
@@ -4272,7 +4292,7 @@ export class EngineController {
 		if (
 			engine === undefined ||
 			documentState === undefined ||
-			this.docStore?.getState() !== documentState ||
+			this.docStore?.getState().doc !== documentState ||
 			this.currentEntryKey !== expectedEntryKey ||
 			this.settling ||
 			this.rebuilding ||
@@ -4285,7 +4305,7 @@ export class EngineController {
 		if (
 			engine !== this.engine ||
 			documentState !== this.reconciledDocumentState ||
-			this.docStore?.getState() !== documentState ||
+			this.docStore?.getState().doc !== documentState ||
 			pending !== this.pendingWork ||
 			this.currentEntryKey !== expectedEntryKey ||
 			this.settling
@@ -4381,7 +4401,7 @@ export class EngineController {
 	 * Reconcile the complete pre/post path projection once per committed doc
 	 * batch, before any per-field listener observes that commit.
 	 *
-	 * `applyMany` publishes one final Zustand state. Two fields can therefore
+	 * `applyMany` publishes one final document. Two fields can therefore
 	 * rename together, or a whole subtree can move across group/repeat
 	 * parents, without there being a meaningful per-field intermediate map.
 	 * Materialize every old path first, move them in one engine call, then
@@ -4391,15 +4411,16 @@ export class EngineController {
 		if (!this.docStore) return;
 		const store = this.docStore;
 		const unsub = store.subscribe((current, previous) => {
-			this.reconcileAuthoredTopology(formUuid, current, previous);
+			if (current.doc === previous.doc) return;
+			this.reconcileAuthoredTopology(formUuid, current.doc, previous.doc);
 		});
 		this.unsubscribers.push(unsub);
 	}
 
 	private reconcileAuthoredTopology(
 		formUuid: Uuid,
-		current: BlueprintDocState,
-		previous: BlueprintDocState,
+		current: BlueprintDoc,
+		previous: BlueprintDoc,
 	): void {
 		const engine = this.engine;
 		if (!engine) return;
@@ -4580,7 +4601,7 @@ export class EngineController {
 			this.trackedUuids.add(uuid);
 
 			const unsub = store.subscribe(
-				(s) => s.fields[uuid],
+				(s) => s.doc.fields[uuid],
 				(current, previous) => this.reconcileField(uuid, current, previous),
 			);
 
@@ -4651,7 +4672,8 @@ export class EngineController {
 		const store = this.docStore;
 
 		const unsub = store.subscribe(
-			(s) => collectFormUuids(formContentUuid(s, formUuid), s.fieldOrder),
+			(s) =>
+				collectFormUuids(formContentUuid(s.doc, formUuid), s.doc.fieldOrder),
 			(currentUuids, previousUuids) => {
 				this.contain("document-update", formUuid, undefined, () => {
 					const currentSet = new Set(currentUuids);
@@ -4679,10 +4701,10 @@ export class EngineController {
 		if (!this.docStore) return;
 		const store = this.docStore;
 		this.engine?.refreshRepeatCountNames(
-			repeatCountNamesOf(store.getState(), formUuid),
+			repeatCountNamesOf(store.getState().doc, formUuid),
 		);
 		const unsub = store.subscribe(
-			(s) => repeatCountNamesOf(s, formUuid),
+			(s) => repeatCountNamesOf(s.doc, formUuid),
 			(names) => {
 				this.contain("document-update", formUuid, undefined, () =>
 					this.engine?.refreshRepeatCountNames(names),
@@ -4701,11 +4723,11 @@ export class EngineController {
 		const unsub = store.subscribe(
 			(s) => {
 				const formUuid = this.activeFormUuid;
-				const form = formUuid ? s.forms[formUuid] : undefined;
+				const form = formUuid ? s.doc.forms[formUuid] : undefined;
 				const moduleUuid = formUuid
-					? findModuleForForm(s, formUuid)
+					? findModuleForForm(s.doc, formUuid)
 					: undefined;
-				const mod = moduleUuid ? s.modules[moduleUuid] : undefined;
+				const mod = moduleUuid ? s.doc.modules[moduleUuid] : undefined;
 				return {
 					formType: form?.type,
 					caseType: mod?.caseType,
@@ -4755,7 +4777,7 @@ export class EngineController {
 	private setupUserPropertySubscription(): void {
 		if (!this.docStore) return;
 		const unsub = this.docStore.subscribe(
-			(s) => s.userProperties,
+			(s) => s.doc.userProperties,
 			() => {
 				const formUuid = this.activeFormUuid;
 				if (formUuid !== undefined) {
@@ -4784,7 +4806,7 @@ export class EngineController {
 	private setupLocalizationSubscription(): void {
 		if (!this.docStore || this.presentationLanguage === null) return;
 		const unsub = this.docStore.subscribe(
-			(s) => s.localization,
+			(s) => s.doc.localization,
 			() => {
 				const formUuid = this.activeFormUuid;
 				if (formUuid !== undefined) {
@@ -4810,26 +4832,31 @@ export class EngineController {
 	private setupAsyncReconciliationSubscription(formUuid: Uuid): void {
 		if (!this.docStore) return;
 		const store = this.docStore;
-		const unsub = store.subscribe((current, previous) =>
-			this.reconcileDocumentRuntime(formUuid, current, previous),
-		);
+		const unsub = store.subscribe((current, previous) => {
+			const caseWritesMoved =
+				current.caseWriteProjectionRevision !==
+				previous.caseWriteProjectionRevision;
+			if (current.doc === previous.doc && !caseWritesMoved) return;
+			this.reconcileDocumentRuntime(
+				formUuid,
+				current.doc,
+				previous.doc,
+				caseWritesMoved,
+			);
+		});
 		this.unsubscribers.push(unsub);
 	}
 
 	private reconcileDocumentRuntime(
 		formUuid: Uuid,
-		documentState: BlueprintDocState,
-		previousDocumentState: BlueprintDocState,
+		documentState: BlueprintDoc,
+		previousDocumentState: BlueprintDoc,
+		caseWritesMoved: boolean,
 	): void {
 		const engine = this.engine;
 		const entryKey = this.currentEntryKey;
 		if (engine === undefined || entryKey === undefined) return;
-		if (
-			documentState.caseWriteProjectionRevision !==
-			previousDocumentState.caseWriteProjectionRevision
-		) {
-			this.caseWriteProjectionDirty = true;
-		}
+		if (caseWritesMoved) this.caseWriteProjectionDirty = true;
 		if (this.xpathRuntime === undefined) {
 			if (this.caseWriteProjectionDirty) {
 				const input = buildEngineInput(
@@ -4947,7 +4974,7 @@ export class EngineController {
 				this.syncAllPathsSelectively();
 				if (
 					this.caseWriteProjectionDirty &&
-					this.docStore?.getState() === documentState
+					this.docStore?.getState().doc === documentState
 				) {
 					const reconciledInput = buildEngineInput(
 						documentState,
@@ -4972,7 +4999,7 @@ export class EngineController {
 	 * later and overwrite this newer, already-compatible document snapshot.
 	 */
 	private queueRuntimeNeutralDocumentState(
-		documentState: BlueprintDocState,
+		documentState: BlueprintDoc,
 		engine: FormEngine,
 		entryKey: string,
 		formUuid: Uuid,
@@ -4984,7 +5011,7 @@ export class EngineController {
 				generation === this.lifecycleGeneration &&
 				engine === this.engine &&
 				entryKey === this.currentEntryKey &&
-				this.docStore?.getState() === documentState
+				this.docStore?.getState().doc === documentState
 			) {
 				if (this.caseWriteProjectionDirty) {
 					const input = buildEngineInput(
@@ -5019,7 +5046,7 @@ export class EngineController {
 		if (!this.docStore) return undefined;
 		const formUuid = this.activeFormUuid;
 		if (!formUuid) return undefined;
-		const s = this.docStore.getState();
+		const s = this.docStore.getState().doc;
 		return buildEngineInput(s, formUuid, this.presentationLanguage);
 	}
 

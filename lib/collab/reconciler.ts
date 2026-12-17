@@ -93,9 +93,10 @@ import {
 	type RecordedPlacementHolds,
 	readPlacementHolds,
 } from "@/lib/doc/placementHolds";
-import { type BlueprintDocStoreApi, isDocDataKey } from "@/lib/doc/store";
+import type { BlueprintDocStoreApi } from "@/lib/doc/store";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import type { PersistableDoc, Uuid } from "@/lib/domain";
+import { documentKeys } from "@/lib/domain/documentKeys";
 import type { MutationFrame } from "./mutationFrame";
 
 export type { MutationFrame } from "./mutationFrame";
@@ -541,25 +542,23 @@ function foldBatches(
 }
 
 /** Hydrate a raw persisted blueprint into a working doc: the reload GET
- *  returns a `PersistableDoc` with no `fieldParent`, and `commitDoc` overlays
- *  exactly the keys the target carries, so a target missing it would drop it
+ *  returns a `PersistableDoc` with no `fieldParent`, and `commitDoc` publishes
+ *  the target as the whole document, so a target missing it would drop it
  *  from the store. */
 function hydrateConfirmed(persisted: PersistableDoc): BlueprintDoc {
 	return hydratePersistedBlueprint(persisted);
 }
 
-/** Normalize a `baseDoc` seed into a clean working doc. The provider passes
- *  `docStore.getState()`, which carries the store's action closures +
- *  `remoteFrameApplyInProgress` alongside the doc data; those must not become
- *  part of `confirmedDoc` (a later `structuredClone` on it would throw). Keep
- *  `fieldParent` (the seed is already hydrated). */
+/** A `baseDoc` seed as a working doc of the document's keys alone
+ *  (`documentKeys`), so nothing its holder keeps beside it becomes part of
+ *  `confirmedDoc` (a later `structuredClone` would throw on a function). A
+ *  key held as `undefined` is a key not held. Keeps `fieldParent` (the seed
+ *  is already hydrated). */
 function normalizeConfirmed(doc: BlueprintDoc): BlueprintDoc {
 	const clean: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(
-		doc as unknown as Record<string, unknown>,
-	)) {
-		if (!isDocDataKey(k, v)) continue;
-		clean[k] = v;
+	for (const key of documentKeys) {
+		const value = doc[key];
+		if (value !== undefined) clean[key] = value;
 	}
 	return clean as unknown as BlueprintDoc;
 }
@@ -606,7 +605,7 @@ export function createReconciler(
 	const setPublishedQuestions = (questions: readonly Uuid[] = []) => {
 		const publishedQuestions = [...questions];
 		confirmedDoc = { ...confirmedDoc, publishedQuestions };
-		docStore.setState({ publishedQuestions });
+		docStore.getState().setPublishedQuestions(publishedQuestions);
 	};
 	setPublishedQuestions(init.publishedQuestions);
 	/** The hold each target's latest recording wrote, as of the last
@@ -686,7 +685,7 @@ export function createReconciler(
 
 	// ── Displayed-doc helpers ────────────────────────────────────────────
 	function displayed(): BlueprintDoc {
-		return docStore.getState();
+		return docStore.getState().doc;
 	}
 
 	function pendingBatches(): AdmittedMutationBatch[] {
@@ -1567,7 +1566,7 @@ export function createReconciler(
 		rejectedCausalBatchId = undefined;
 
 		// Reseed confirmed at M from the fresh blueprint (hydrated so it carries
-		// fieldParent: commitDoc overlays exactly the target's keys),
+		// fieldParent: commitDoc publishes the target as the whole document),
 		// re-fold the remaining un-acked batches + the captured human delta, clear
 		// undo, and resubscribe at M. Reseed via a suppressed commitDoc — NOT
 		// `load()`, which would trip the open-bracket assert if a reload lands
@@ -1645,7 +1644,7 @@ export function createReconciler(
 		}
 	}
 
-	/** Overlay the current `confirmedDoc ⊕ sentPending ⊕ humanDelta` onto the
+	/** Publish the current `confirmedDoc ⊕ sentPending ⊕ humanDelta` to the
 	 *  store inside a remote-apply bracket, optionally clearing the undo stacks
 	 *  (a reload / data-done reseed is a new baseline). */
 	function reseedConfirmed(

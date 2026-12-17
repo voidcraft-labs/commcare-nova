@@ -222,7 +222,8 @@ export function OtherwiseChooser({
 		/* The form-type default needs no stored slot: storing it would be a
 		 * second spelling of the same after-submit. */
 		const stored =
-			choice.destination === defaultPostSubmitOf(docApi.getState(), formUuid)
+			choice.destination ===
+			defaultPostSubmitOf(docApi.getState().doc, formUuid)
 				? null
 				: choice.destination;
 		report(

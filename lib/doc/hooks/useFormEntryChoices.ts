@@ -52,7 +52,7 @@ export function useSharedFormOrigin(formUuid: Uuid) {
 }
 
 export function useFormEntryChoices(formUuid: Uuid) {
-	const doc = useBlueprintDoc((state) => state);
+	const doc = useBlueprintDoc((doc) => doc);
 	const api = useBlueprintDocApi();
 	const { inline } = useBlueprintMutations();
 	const choices = useMemo(
@@ -140,7 +140,7 @@ export function useFormEntryChoices(formUuid: Uuid) {
 		dependents,
 		commit,
 		add(list: (typeof menus)[number] | undefined) {
-			const current = api.getState();
+			const current = api.getState().doc;
 			const name = list?.name ?? "Worker’s record";
 			return commit({
 				operation: "add-choice",

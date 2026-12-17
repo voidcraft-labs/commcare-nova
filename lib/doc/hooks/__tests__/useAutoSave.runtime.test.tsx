@@ -65,7 +65,7 @@ function setup() {
 		{
 			appId: doc.appId,
 			baseSeq: 0,
-			baseDoc: store.getState(),
+			baseDoc: store.getState().doc,
 			userId: "author",
 		},
 		{
@@ -107,7 +107,7 @@ function setup() {
 	const hook = renderHook(useAutoSave, { wrapper });
 	function commit(mutations: Mutation[]) {
 		const verdict = mutationCommitVerdict(
-			store.getState(),
+			store.getState().doc,
 			mutations,
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);

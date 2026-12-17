@@ -19,6 +19,7 @@ import { referencingCarrierUuids } from "../referenceIndex";
 import { createBlueprintDocStore } from "../store";
 import { type Mutation, mutationSchema } from "../types";
 import { assertAdmittedDoc } from "./admittedDoc";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 function apply(doc: BlueprintDoc, mutations: Mutation[]) {
 	const verdict = mutationCommitVerdict(
@@ -55,9 +56,11 @@ it("admits valid source replacements through replay and undo, and refuses dangli
 	store.getState().load(toPersistableDoc(doc));
 	store.getState().startTracking();
 	store.getState().applyMany([mutation]);
-	expect(store.getState().fields[fieldUuid]).toEqual(next.fields[fieldUuid]);
-	store.getState().undo();
-	expect(store.getState().fields[fieldUuid]).toEqual(doc.fields[fieldUuid]);
+	expect(store.getState().doc.fields[fieldUuid]).toEqual(
+		next.fields[fieldUuid],
+	);
+	takeHistoryStep(store, "undo");
+	expect(store.getState().doc.fields[fieldUuid]).toEqual(doc.fields[fieldUuid]);
 	for (const invalid of [
 		{ ...source, caseType: "missing" },
 		{ ...source, labelProperty: "missing" },

@@ -298,7 +298,7 @@ function createChatInstance(
 	 * cleared the events buffer), so a disagreement warn server-side means a
 	 * real drift, not a known one. */
 	const requestFields = () => {
-		const doc = docStoreRef.current?.getState();
+		const doc = docStoreRef.current?.getState().doc;
 		const session = sessionStoreRef.current;
 		if (!session) return {};
 		const sessionState = session.getState();

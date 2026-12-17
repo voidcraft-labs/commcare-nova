@@ -80,15 +80,14 @@ const IDLE_STATE: SaveState = { status: "idle", savedAt: null };
  * command can deliberately leave identical Blueprint bytes while still owing
  * a saved-row operation, so command admission itself must wake auto-save.
  *
- * Excluded by design: `fieldParent` (derived, stripped on save) and `appId`
- * (bookkeeping — set once on load, never a user edit). The
+ * Excluded by design: `fieldParent` (derived, stripped on save), `appId`
+ * (set once on load, never a user edit) and `publishedQuestions` (what a
+ * publish sent, held beside the blueprint and never saved with it). The
  * `projectSaveSlice` regression test holds the remaining keys against the
  * persisted schema so a newly-added field can't be dropped from saves
  * unnoticed.
  */
-export function projectSaveSlice(
-	s: BlueprintDoc & { readonly commandQueueRevision?: number },
-) {
+export function projectSaveSlice(s: BlueprintDoc, commandQueueRevision = 0) {
 	return {
 		modules: s.modules,
 		forms: s.forms,
@@ -114,7 +113,7 @@ export function projectSaveSlice(
 		locationPropertyOrder: s.locationPropertyOrder,
 		automations: s.automations,
 		automationOrder: s.automationOrder,
-		commandQueueRevision: s.commandQueueRevision ?? 0,
+		commandQueueRevision,
 	};
 }
 
@@ -358,9 +357,10 @@ export function useAutoSave(): SaveState {
 
 		/* Subscribe to doc entity map changes — fires only when a map gets a new
 		 * Immer reference. Shallow equality on the projected slice short-circuits
-		 * unrelated doc updates (e.g. appId bookkeeping). */
+		 * document writes nothing saves (the app id, the published questions)
+		 * and every publication of the store's flags. */
 		const unsub = docStore.subscribe(
-			projectSaveSlice,
+			(state) => projectSaveSlice(state.doc, state.commandQueueRevision),
 			() => {
 				/* Gate on `remoteFrameApplyInProgress` FIRST — this subscriber fires
 				 * SYNCHRONOUSLY from `applyMany`, including when the reconciler
@@ -379,7 +379,7 @@ export function useAutoSave(): SaveState {
 				 * deliberately NOT gated out — it is a `humanUncommitted` delta the
 				 * reconciler diffs + PUTs on the next tick (the run's own batches
 				 * are in `sentPending`). */
-				const docSnap = docStore.getState();
+				const docSnap = docStore.getState().doc;
 				const phase = derivePhase(sessionState, docHasData(docSnap));
 				if (phase !== BuilderPhase.Ready && phase !== BuilderPhase.Completed)
 					return;

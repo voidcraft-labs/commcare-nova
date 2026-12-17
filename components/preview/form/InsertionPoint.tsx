@@ -198,7 +198,7 @@ function InsertionPointContent({
 	 * be. */
 	const docApi = useBlueprintDocApi();
 	const insertLabel = sectionGestureItems(
-		docApi.getState(),
+		docApi.getState().doc,
 		parentUuid,
 		atIndex,
 	).insertLabel;

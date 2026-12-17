@@ -110,7 +110,7 @@ function apply(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
 	const store = createBlueprintDocStore();
 	store.getState().load(toPersistableDoc(doc));
 	store.getState().applyMany(mutations);
-	const next = store.getState();
+	const next = store.getState().doc;
 	assertAdmittedDoc(next);
 	return next;
 }
@@ -232,7 +232,7 @@ describe("derived field parents across actual store transitions", () => {
 	it("retains the derived index by identity for scalar edits and form moves", () => {
 		const store = createBlueprintDocStore();
 		store.getState().load(toPersistableDoc(fixture()));
-		const parents = store.getState().fieldParent;
+		const parents = store.getState().doc.fieldParent;
 		const edits: Mutation[] = [
 			{
 				kind: "updateField",
@@ -243,12 +243,15 @@ describe("derived field parents across actual store transitions", () => {
 			{ kind: "moveForm", uuid: F1, toModuleUuid: M2, after: F3 },
 		];
 		expect(
-			mutationCommitVerdict(store.getState(), edits, LOOKUP_CONTEXT_UNAVAILABLE)
-				.ok,
+			mutationCommitVerdict(
+				store.getState().doc,
+				edits,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			).ok,
 		).toBe(true);
 		store.getState().applyMany(edits);
-		expect(store.getState().fieldParent).toBe(parents);
-		expect(store.getState().fieldParent).toEqual(initialParents);
+		expect(store.getState().doc.fieldParent).toBe(parents);
+		expect(store.getState().doc.fieldParent).toEqual(initialParents);
 	});
 
 	it("loads the persisted nested tree and excludes derived and transient fields from persistence", () => {
@@ -257,11 +260,11 @@ describe("derived field parents across actual store transitions", () => {
 		expect(Object.hasOwn(persisted, "fieldParent")).toBe(false);
 		expect(Object.hasOwn(persisted, "refIndex")).toBe(false);
 		store.getState().load(persisted);
-		expect(store.getState().fieldParent).toEqual(initialParents);
-		expect(toPersistableDoc(store.getState())).toEqual(persisted);
-		expect(Object.hasOwn(toPersistableDoc(store.getState()), "applyMany")).toBe(
-			false,
-		);
+		expect(store.getState().doc.fieldParent).toEqual(initialParents);
+		expect(toPersistableDoc(store.getState().doc)).toEqual(persisted);
+		expect(
+			Object.hasOwn(toPersistableDoc(store.getState().doc), "applyMany"),
+		).toBe(false);
 	});
 
 	it("hydrates a stored app settled, with what is held beside it, and leaves the stored value as it was", () => {

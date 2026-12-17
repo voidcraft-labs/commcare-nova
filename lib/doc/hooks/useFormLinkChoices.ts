@@ -24,7 +24,7 @@ type ProjectedLink = FormLinkEntry["link"] & {
 /** A link can point at any menu or form, and whether HQ offers a menu reads
  *  every menu's parent and case type, so the choices read the whole doc. */
 export function useFormLinkTargetChoices(formUuid: Uuid) {
-	const doc = useBlueprintDoc((state) => state);
+	const doc = useBlueprintDoc((doc) => doc);
 	return useMemo(
 		() => ({
 			choices: formLinkTargetChoices(doc, formUuid),
@@ -43,7 +43,7 @@ const EMPTY_FORM_LINK_PROJECTION = {
 /** Resolve a link against its owning form, or stay empty off a form route. */
 export function useFormLinkProjection(formUuid: Uuid | undefined) {
 	const { lookupContext } = useLookupCommitState();
-	const doc = useBlueprintDoc((state) => state);
+	const doc = useBlueprintDoc((doc) => doc);
 	return useMemo(() => {
 		if (formUuid === undefined || doc.forms[formUuid] === undefined)
 			return EMPTY_FORM_LINK_PROJECTION;

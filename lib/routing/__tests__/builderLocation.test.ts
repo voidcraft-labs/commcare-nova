@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
+import { takeHistoryStep } from "@/lib/doc/__tests__/takeHistoryStep";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { proseText } from "@/lib/domain/prose";
 import {
@@ -34,9 +35,9 @@ function fixture() {
 			],
 		}),
 	);
-	const moduleUuid = store.getState().moduleOrder[0];
-	const [formUuid] = store.getState().formOrder[moduleUuid];
-	const [first, second] = store.getState().fieldOrder[formUuid];
+	const moduleUuid = store.getState().doc.moduleOrder[0];
+	const [formUuid] = store.getState().doc.formOrder[moduleUuid];
+	const [first, second] = store.getState().doc.fieldOrder[formUuid];
 	let segments: string[] = [first];
 	const listeners = new Set<() => void>();
 	const source = createBuilderLocationSource({
@@ -120,7 +121,7 @@ describe("Builder location source", () => {
 			observations.push(h.source.getSnapshot(h.store)),
 		);
 		try {
-			h.source.getSnapshot(h.store);
+			const initial = h.source.getSnapshot(h.store);
 			expect(
 				h.store.getState().applyMany([
 					{
@@ -131,17 +132,22 @@ describe("Builder location source", () => {
 					},
 				]),
 			).toEqual([undefined]);
-			expect(observations.at(-1)).toEqual({
+			// The moved field is still where the URL finds it: the location is
+			// re-resolved against the new document and comes out the same, so
+			// it is the same snapshot and no reader is told of a change.
+			expect(h.source.getSnapshot(h.store)).toEqual({
 				kind: "form",
 				moduleUuid: h.moduleUuid,
 				formUuid: h.formUuid,
 				selectedUuid: h.first,
 			});
+			expect(h.source.getSnapshot(h.store)).toBe(initial);
+			expect(observations).toEqual([]);
 			expect(
 				h.store.getState().applyMany([{ kind: "removeField", uuid: h.first }]),
 			).toEqual([undefined]);
 			expect(observations.at(-1)).toEqual({ kind: "home" });
-			h.store.getState().undo();
+			takeHistoryStep(h.store, "undo");
 			expect(observations.at(-1)).toEqual({
 				kind: "form",
 				moduleUuid: h.moduleUuid,
@@ -153,7 +159,7 @@ describe("Builder location source", () => {
 		}
 		const before = observations.length;
 		h.navigate([]);
-		h.store.getState().undo();
+		takeHistoryStep(h.store, "undo");
 		expect(observations).toHaveLength(before);
 	});
 
@@ -172,5 +178,68 @@ describe("Builder location source", () => {
 		expect(h.source.getSnapshot(h.store)).toEqual({ kind: "home" });
 		h.navigate([]);
 		expect(h.source.getSnapshot(h.store)).toEqual({ kind: "home" });
+	});
+
+	it("follows an edit that changes which forms a menu lists from another, though no order changes", () => {
+		// A second menu lists the first menu's forms, and the URL opens the
+		// intake form through it.
+		const store = createBlueprintDocStore();
+		const built = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Intake",
+							type: "survey",
+							fields: [f({ kind: "text", id: "one" })],
+						},
+					],
+				},
+				{ name: "Visits again", forms: [] },
+			],
+		});
+		const [source, route] = built.moduleOrder;
+		const [formUuid] = built.formOrder[source];
+		store.getState().load(
+			editDoc(built, (doc) => {
+				doc.modules[route].formsFromMenu = { menuUuid: source };
+			}),
+		);
+		const locations = createBuilderLocationSource({
+			getSegments: () => [route, "forms", formUuid],
+			subscribe: () => () => {},
+		});
+		const observations: Location[] = [];
+		const unsubscribe = locations.subscribe(store, () =>
+			observations.push(locations.getSnapshot(store)),
+		);
+		try {
+			expect(locations.getSnapshot(store)).toEqual({
+				kind: "form",
+				moduleUuid: route,
+				formUuid,
+			});
+			const orders = store.getState().doc.formOrder;
+			// The second menu stops listing the intake form: only that menu's
+			// list of forms changes.
+			store.getState().applyMany([
+				{
+					kind: "updateModule",
+					uuid: route,
+					patch: {},
+					listedForm: { sourceUuid: source, formUuid, included: false },
+				},
+			]);
+			expect(
+				store.getState().doc.modules[route].formsFromMenu?.excludedFormUuids,
+			).toEqual([formUuid]);
+			expect(store.getState().doc.formOrder).toBe(orders);
+			const opened: Location = { kind: "module", moduleUuid: route };
+			expect(locations.getSnapshot(store)).toEqual(opened);
+			expect(observations).toEqual([opened]);
+		} finally {
+			unsubscribe();
+		}
 	});
 });

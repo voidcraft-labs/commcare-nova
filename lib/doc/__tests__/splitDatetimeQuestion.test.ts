@@ -26,6 +26,7 @@ import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import { toastStore } from "@/lib/ui/toastStore";
 import { assertAdmittedDoc } from "./admittedDoc";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 const MODULE = testUuid("split-gesture-module");
 const FORM = testUuid("split-gesture-form");
@@ -85,7 +86,7 @@ function setup(doc: BlueprintDoc) {
 }
 
 function kindsOf(store: BlueprintDocStoreApi, parent: Uuid): string[] {
-	const doc = store.getState();
+	const doc = store.getState().doc;
 	return (doc.fieldOrder[parent] ?? []).map(
 		(uuid) => doc.fields[uuid]?.kind ?? "missing",
 	);
@@ -96,8 +97,8 @@ afterEach(() => toastStore.clear());
 describe("asking for a date-and-time question's date and time separately", () => {
 	it("commits the split as one batch that one undo reverts", () => {
 		const { store, api } = setup(appDoc(true));
-		const fieldsBefore = store.getState().fields;
-		const orderBefore = store.getState().fieldOrder[FORM];
+		const fieldsBefore = store.getState().doc.fields;
+		const orderBefore = store.getState().doc.fieldOrder[FORM];
 		const queued = store.getState().peekCommandBatches().length;
 
 		const outcome = api.splitDatetimeQuestion(VISIT_AT);
@@ -105,15 +106,15 @@ describe("asking for a date-and-time question's date and time separately", () =>
 		expect(outcome.ok).toBe(true);
 		if (!outcome.ok) return;
 		expect(kindsOf(store, FORM)).toEqual(["text", "date", "time", "hidden"]);
-		expect(store.getState().fields[outcome.dateUuid]?.kind).toBe("date");
-		expect(store.getState().fields[outcome.timeUuid]?.kind).toBe("time");
+		expect(store.getState().doc.fields[outcome.dateUuid]?.kind).toBe("date");
+		expect(store.getState().doc.fields[outcome.timeUuid]?.kind).toBe("time");
 		// The joining Hidden Value keeps the original's identity.
-		expect(store.getState().fields[VISIT_AT]?.kind).toBe("hidden");
+		expect(store.getState().doc.fields[VISIT_AT]?.kind).toBe("hidden");
 		expect(store.getState().peekCommandBatches().slice(queued)).toHaveLength(1);
 
-		store.getState().undo();
-		expect(store.getState().fieldOrder[FORM]).toEqual(orderBefore);
-		expect(store.getState().fields).toEqual(fieldsBefore);
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.fieldOrder[FORM]).toEqual(orderBefore);
+		expect(store.getState().doc.fields).toEqual(fieldsBefore);
 		expect(store.getState().canUndo).toBe(false);
 	});
 
@@ -156,7 +157,7 @@ describe("asking for a date-and-time question's date and time separately", () =>
 describe("adding a date and a time as two questions", () => {
 	it("commits a date, a time and the hidden value joining them in an app that runs on both", () => {
 		const { store, api } = setup(appDoc(false));
-		const fieldsBefore = store.getState().fields;
+		const fieldsBefore = store.getState().doc.fields;
 		const queued = store.getState().peekCommandBatches().length;
 
 		const outcome = api.addDatetimeAsTwoQuestions(
@@ -168,18 +169,18 @@ describe("adding a date and a time as two questions", () => {
 		expect(outcome.ok).toBe(true);
 		if (!outcome.ok) return;
 		expect(kindsOf(store, FORM)).toEqual(["text", "date", "time", "hidden"]);
-		expect(store.getState().fields[outcome.uuid]?.kind).toBe("hidden");
-		expect(store.getState().fields[outcome.dateUuid]?.kind).toBe("date");
-		expect(store.getState().fields[outcome.timeUuid]?.kind).toBe("time");
+		expect(store.getState().doc.fields[outcome.uuid]?.kind).toBe("hidden");
+		expect(store.getState().doc.fields[outcome.dateUuid]?.kind).toBe("date");
+		expect(store.getState().doc.fields[outcome.timeUuid]?.kind).toBe("time");
 		expect(
-			Object.values(store.getState().fields).some(
+			Object.values(store.getState().doc.fields).some(
 				(field) => field?.kind === "datetime",
 			),
 		).toBe(false);
 		expect(store.getState().peekCommandBatches().slice(queued)).toHaveLength(1);
 
-		store.getState().undo();
-		expect(store.getState().fields).toEqual(fieldsBefore);
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.fields).toEqual(fieldsBefore);
 		expect(kindsOf(store, FORM)).toEqual(["text"]);
 	});
 

@@ -87,7 +87,7 @@ function Surface() {
 	const catalog = useBuilderLookupCatalog();
 	useLayoutEffect(() => {
 		const binding = {
-			snapshot: () => toPersistableDoc(api.getState()),
+			snapshot: () => toPersistableDoc(api.getState().doc),
 			refresh: async () => {
 				if (catalog.kind === "ready" || catalog.kind === "error")
 					await catalog.retry();

@@ -73,7 +73,7 @@ export function FieldPlacementDialog({
 			// answer under a question inside a group.
 			if (submittedParent === form && uuid !== form) return false;
 			if (
-				!fieldPlacementVerdict(api.getState(), {
+				!fieldPlacementVerdict(api.getState().doc, {
 					uuid: field.uuid,
 					kind: field.kind,
 					toParentUuid: uuid,

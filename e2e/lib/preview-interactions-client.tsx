@@ -84,7 +84,7 @@ function Row({ uuid, index }: { uuid: Uuid; index: number }) {
 		cycleTargetContainerUuid: FORM,
 		buildDropData,
 	});
-	const field = store.getState().fields[uuid];
+	const field = store.getState().doc.fields[uuid];
 	return (
 		<div
 			ref={ref}
@@ -96,7 +96,10 @@ function Row({ uuid, index }: { uuid: Uuid; index: number }) {
 	);
 }
 function DragCanvas() {
-	const current = useSyncExternalStore(store.subscribe, store.getState);
+	const current = useSyncExternalStore(
+		store.subscribe,
+		() => store.getState().doc,
+	);
 	const rows = buildFormRows(current, FORM, {
 		includeInsertionPoints: true,
 		collapsed: new Set(),
@@ -191,7 +194,7 @@ if (element === null) throw new Error("Missing native root");
 const root = createRoot(element);
 window.previewInteractionsAudit = {
 	ids,
-	order: () => [...store.getState().fieldOrder[FORM]],
+	order: () => [...store.getState().doc.fieldOrder[FORM]],
 	unmountCanvas: () => unmountCanvas?.(),
 	dispose: () => root.unmount(),
 };

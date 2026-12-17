@@ -52,6 +52,7 @@ import { eq, literal, term } from "@/lib/domain/expression/builders";
 import type { SessionUserRef } from "@/lib/domain/expression/types";
 import { toastStore } from "@/lib/ui/toastStore";
 import { assertAdmittedDoc } from "./admittedDoc";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 const SURVEY_MODULE = testUuid("rebind-survey-module");
 const SURVEY_FORM = testUuid("rebind-survey-form");
@@ -351,12 +352,14 @@ describe("declaring worker information a read already names", () => {
 			slug: "region",
 		});
 		expect(renamed).toEqual({ ok: true });
-		expect(workerReads(store.getState())).toEqual([`id:${DISTRICT}`]);
+		expect(workerReads(store.getState().doc)).toEqual([`id:${DISTRICT}`]);
 		expect(store.getState().peekCommandBatches().slice(queued)).toHaveLength(1);
 
-		store.getState().undo();
-		expect(workerReads(store.getState())).toEqual(["name:region"]);
-		expect(store.getState().userProperties?.[DISTRICT]?.slug).toBe("district");
+		takeHistoryStep(store, "undo");
+		expect(workerReads(store.getState().doc)).toEqual(["name:region"]);
+		expect(store.getState().doc.userProperties?.[DISTRICT]?.slug).toBe(
+			"district",
+		);
 
 		const added = api.inline.addUserProperty({
 			slug: "region",
@@ -364,7 +367,7 @@ describe("declaring worker information a read already names", () => {
 		});
 		expect(added.ok).toBe(true);
 		if (!added.ok) return;
-		expect(workerReads(store.getState())).toEqual([`id:${added.uuid}`]);
+		expect(workerReads(store.getState().doc)).toEqual([`id:${added.uuid}`]);
 	});
 
 	it("rebinds the source text while the builder shows the worker a translation", () => {
@@ -388,7 +391,7 @@ describe("declaring worker information a read already names", () => {
 		expect(api.inline.updateUserProperty(DISTRICT, { slug: "region" })).toEqual(
 			{ ok: true },
 		);
-		const renamed = store.getState();
+		const renamed = store.getState().doc;
 		expect(workerReads(renamed)).toEqual([`id:${DISTRICT}`]);
 		const unit = labelUnit(renamed);
 		const spanish = renamed.localization?.translations.spa?.[unit.id];
@@ -412,13 +415,13 @@ describe("declaring worker information a read already names", () => {
 			},
 		});
 
-		store.getState().undo();
+		takeHistoryStep(store, "undo");
 		const added = api.inline.addUserProperty({
 			slug: "region",
 			label: "Region",
 		});
 		expect(added).toEqual({ ok: true, uuid: expect.any(String) });
 		if (!added.ok) return;
-		expect(workerReads(store.getState())).toEqual([`id:${added.uuid}`]);
+		expect(workerReads(store.getState().doc)).toEqual([`id:${added.uuid}`]);
 	});
 });

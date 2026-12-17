@@ -1662,7 +1662,7 @@ details and previous/next traversal are view capability, while handles, add,
 remove, and every authored control remain edit capability.
 
 `useCaseOperations` treats the render snapshot as intent, never as commit state.
-Every callback reads `docApi.getState()` at invocation. Full-shape edits rebase
+Every callback reads `docApi.getState().doc` at invocation. Full-shape edits rebase
 only changed scalar/write/link slots onto that fresh operation, refusing a
 peer-deleted logical target or same-key peer add before local mutation. Adds,
 removes, and moves resolve their targets against the same fresh snapshot; move

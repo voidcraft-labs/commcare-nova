@@ -33,7 +33,7 @@ export function usePreviewModeTransition(
 	const navigate = useNavigate();
 	return useCallback(
 		(on: boolean) => {
-			const loc = readBuilderLocation(docApi.getState());
+			const loc = readBuilderLocation(docApi.getState().doc);
 			const change = previewModeNavigation(on, loc);
 			if (change) navigate[change.method](change.location);
 			/* The session store does not know the location (the URL owns it),

@@ -168,16 +168,24 @@ interface BoundaryProps {
 	readonly children: React.ReactNode;
 }
 
-/** A document store: each commit replaces its state. */
+/** What a document store publishes: its document beside state of its own. */
+interface RefusalDocState {
+	readonly doc: unknown;
+}
+
+/** A document store: each commit replaces its document, and a write of the
+ *  store's own flags publishes the same document again. */
 interface RefusalDoc {
-	readonly subscribe: (listener: () => void) => () => void;
-	readonly getState: () => unknown;
+	readonly subscribe: (
+		listener: (state: RefusalDocState, previous: RefusalDocState) => void,
+	) => () => void;
+	readonly getState: () => RefusalDocState;
 }
 
 interface BoundaryState {
 	readonly error: unknown;
 	readonly caughtWith: readonly unknown[] | undefined;
-	/** The document's state when the refusal was caught. */
+	/** The document when the refusal was caught. */
 	readonly caughtAt: unknown;
 }
 
@@ -207,7 +215,7 @@ export function refusalWatchStep(args: {
 	if (watched === doc) return { unwatch: false, next: "none" };
 	return {
 		unwatch: watched !== undefined,
-		next: doc.getState() === args.caughtAt ? "watch" : "retry",
+		next: doc.getState().doc === args.caughtAt ? "watch" : "retry",
 	};
 }
 
@@ -275,7 +283,10 @@ export class PreviewDataRefusalBoundary extends React.Component<
 	): Partial<BoundaryState> | null {
 		if (state.error === undefined) return null;
 		if (state.caughtWith === undefined)
-			return { caughtWith: props.resetKeys, caughtAt: props.doc.getState() };
+			return {
+				caughtWith: props.resetKeys,
+				caughtAt: props.doc.getState().doc,
+			};
 		const changed =
 			state.caughtWith.length !== props.resetKeys.length ||
 			state.caughtWith.some((key, index) => key !== props.resetKeys[index]);
@@ -314,7 +325,9 @@ export class PreviewDataRefusalBoundary extends React.Component<
 		else if (step.next === "watch")
 			this.#watch = {
 				doc,
-				stop: doc.subscribe(() => this.setState(RETRY)),
+				stop: doc.subscribe((state, previous) => {
+					if (state.doc !== previous.doc) this.setState(RETRY);
+				}),
 			};
 	}
 

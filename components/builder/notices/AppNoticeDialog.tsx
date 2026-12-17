@@ -113,7 +113,7 @@ function NoticeSections({
 	notices: readonly AppMigrationNotice[];
 	onFollow: () => void;
 }) {
-	const doc = useBlueprintDocApi().getState();
+	const doc = useBlueprintDocApi().getState().doc;
 	const navigate = useNavigate();
 	const sections = noticeDialogSections(notices, documentNoticeNames(doc));
 

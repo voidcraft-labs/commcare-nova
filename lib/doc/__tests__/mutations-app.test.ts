@@ -15,6 +15,7 @@ import {
 import { collectTranslationUnits, proseText } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression";
 import { assertAdmittedDoc } from "./admittedDoc";
+import { takeHistoryStep } from "./takeHistoryStep";
 
 function fixture(): BlueprintDoc {
 	const doc = buildDoc({
@@ -168,18 +169,18 @@ describe("app settings commits", () => {
 		store.getState().load(toPersistableDoc(next));
 		store.getState().startTracking();
 		const verdict = mutationCommitVerdict(
-			store.getState(),
+			store.getState().doc,
 			[{ kind: "setAppSettings", settings: { showSavedForms: true } }],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
 		if (!verdict.ok) throw new Error("The settings edit must be admitted.");
 		store.getState().applyMany(verdict.mutations);
-		expect(store.getState().appSettings).toEqual({
+		expect(store.getState().doc.appSettings).toEqual({
 			showSavedForms: true,
 			showIncompleteForms: true,
 		});
-		store.getState().undo();
-		expect(store.getState().appSettings).toEqual({
+		takeHistoryStep(store, "undo");
+		expect(store.getState().doc.appSettings).toEqual({
 			showSavedForms: false,
 			showIncompleteForms: true,
 		});

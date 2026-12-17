@@ -29,7 +29,7 @@ export function useDragIntent({
 	useEffect(() => {
 		if (!docStore) return;
 		const session = createFormDragSession({
-			getDoc: () => docStore.getState(),
+			getDoc: () => docStore.getState().doc,
 			getRows: () => baseRowsRef.current,
 			onChange: setSnapshot,
 		});

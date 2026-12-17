@@ -4909,8 +4909,8 @@ describe("loadFilterPreviewAction", () => {
 	});
 
 	it("parses a filter-preview blueprint carrying the in-memory fieldParent index instead of rejecting it as an unrecognized key", async () => {
-		// The Filters-section live preview ships a `pickBlueprintDoc`
-		// snapshot (with `fieldParent` re-attached) and runs the same
+		// The Filters-section live preview ships the doc store's document
+		// (which carries `fieldParent`) and runs the same
 		// strict `blueprintDocSchema.safeParse`, so it carried the same
 		// "Blueprint is malformed" failure. The action must strip the
 		// derived index before the parse.
