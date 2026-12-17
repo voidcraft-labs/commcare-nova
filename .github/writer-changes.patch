@@ -1,5 +1,109 @@
+diff --git a/lib/commcare/reader/CLAUDE.md b/lib/commcare/reader/CLAUDE.md
+index 586e6cdc..4ac60ec8 100644
+--- a/lib/commcare/reader/CLAUDE.md
++++ b/lib/commcare/reader/CLAUDE.md
+@@ -1257,7 +1257,10 @@ A change that holds one removes its line.
+   same typed clock that saves its day retains the calendar projection.
+   Keep the date and time bind explicit when the answer supplies Date opened.
+   `assemble.ts` gives the same spelling to an automatic clock with that
+-  bind. A Basic or Advanced action naming this reserved property remains
++  bind. A calculation choosing a day or ISO day text can need a mark
++  once that bind becomes explicit. A second bare Save to Case row into
++  a text property keeps the answer class that ran. A Basic or Advanced
++  action naming this reserved property remains
+   refused at the action key.
+   Apply the marks together across forms. Check the result again before
+   comparing the blocks because changing a Hidden Value's first destination
+diff --git a/lib/commcare/reader/assemble.ts b/lib/commcare/reader/assemble.ts
+index 3f3b1d4b..7bd401ac 100644
+--- a/lib/commcare/reader/assemble.ts
++++ b/lib/commcare/reader/assemble.ts
+@@ -48,7 +48,7 @@ import {
+ import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
+ import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+ import { dateCoerce } from "@/lib/domain/expression/builders";
+-import { inferExpressionTypes } from "@/lib/domain/expression/inference";
++import { hiddenWriterVerdict, inferExpressionTypes } from "@/lib/domain/expression/inference";
+ import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
+ import { connectActivityRole } from "@/lib/domain/fields/connectActivity";
+ import { openingAssignmentsInRunOrder } from "@/lib/domain/formOpeningAssignments";
+@@ -85,7 +85,7 @@ import {
+ 	recordFromEntries,
+ } from "@/lib/domain/records";
+ import { canonicalSearchAnswerColumn } from "@/lib/domain/searchResultDetail";
+-import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
++import { CASE_OPENED_DAY_PROPERTY, isWritableStandardCaseOperationProperty } from "@/lib/domain/standardCaseProperties";
+ import {
+ 	designerScreenOrder,
+ 	formSubmissionLayout,
+@@ -452,6 +452,7 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
+ 			const automatic: Uuid[] = [];
+ 			const clocks: Uuid[] = [];
+ 			const days = new Set<Uuid>();
++			const isoDays = new Set<Uuid>();
+ 			for (const field of hidden) {
+ 				const writes = fieldCaseWriteViews(doc, field.uuid);
+ 				const { answerType, ...rest } = field;
+@@ -464,15 +465,19 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
+ 				) {
+ 					if (answerType === undefined) clocks.push(field.uuid);
+ 					const facts = inferExpressionTypes(doc);
++					const outputs = facts.hiddenOpinions.get(field.uuid)?.outputs;
+ 					if (
+ 						facts.hiddenHeld.get(field.uuid) === "date" &&
+ 						facts.hiddenTypes.get(field.uuid) === "date"
+ 					)
+ 						days.add(field.uuid);
++					else if (field.calculate && outputs?.some(output=>output.isoDateText) &&
++						outputs.every(output=>output.blank || output.type==="date" || output.isoDateText))
++						isoDays.add(field.uuid);
+ 				} else if (answerType === inferred) automatic.push(field.uuid);
+ 			}
+-			if (!automatic.length && !clocks.length && !days.size) return doc;
+-			return withCandidate(doc, (draft) => {
++			if (!automatic.length && !clocks.length && !days.size && !isoDays.size) return doc;
++			const bound = withCandidate(doc, (draft) => {
+ 				for (const uuid of automatic) {
+ 					const field = draft.fields[uuid];
+ 					if (field.kind === "hidden") delete field.answerType;
+@@ -481,7 +486,17 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
+ 					const field = draft.fields[uuid];
+ 					if (field.kind === "hidden") field.answerType = "datetime";
+ 				}
+-				if (!days.size) return;
++			});
++			if (!days.size && !isoDays.size) return bound;
++			// In a clock bind, today() becomes a datetime answer but ISO
++			// text stays text. The bare update accepts their submitted
++			// days. Only retain its exception if the explicit clock would
++			// otherwise fail the Hidden Value's own assignment check.
++			const held = new Set<Uuid>();
++			for (const uuid of isoDays)
++				if (hiddenWriterVerdict(bound, uuid)?.writer.property === CASE_OPENED_DAY_PROPERTY)
++					held.add(uuid);
++			return withCandidate(bound, draft=>{
+ 				// The source bind belongs to the answer. Every bare Save
+ 				// to Case row reading that same day sees the same projection.
+ 				for (const [formUuid, { placements }] of appPlacements(doc))
+@@ -495,8 +510,15 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
+ 							)
+ 								continue;
+ 							const read = caseWriteValueField(write.value);
+-							if (read && !read.link && days.has(read.field))
++							if (!read || read.link) continue;
++							if (days.has(read.field))
+ 								write.value = dateCoerce(write.value);
++							else if (isoDays.has(read.field)) {
++								if (write.property === CASE_OPENED_DAY_PROPERTY) {
++									if (held.has(read.field)) write.reservedName = true;
++								} else if (!isWritableStandardCaseOperationProperty(write.property))
++									write.untypedAnswer = true;
++							}
+ 						}
+ 			});
+ 		},
 diff --git a/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts b/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
-index 4c2a5c00..b0e89245 100644
+index 4c2a5c00..f08c87c2 100644
 --- a/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
 +++ b/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
 @@ -23,6 +23,7 @@ import {
@@ -10,7 +114,7 @@ index 4c2a5c00..b0e89245 100644
  	formField,
  	ifExpr,
  	literal,
-@@ -360,6 +361,36 @@ it.each([false, true])(
+@@ -360,6 +361,40 @@ it.each([false, true])(
  	},
  );
  
@@ -38,6 +142,10 @@ index 4c2a5c00..b0e89245 100644
 +			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
 +			const expected = canonDocument(doc);
 +			doc = read.draft.doc;
++			expect(rows(doc)).toEqual([
++				{ ...key, value:instant, ...(mixed && {reservedName:true}) },
++				...(sibling ? [{property:"visit_day",value:instant,untypedAnswer:true}] : []),
++			]);
 +			expect(rows(doc)).toEqual(rows(expected));
 +			expect(doc.fields[CLOCK]).toEqual(expected.fields[CLOCK]);
 +		}
