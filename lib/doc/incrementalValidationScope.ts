@@ -319,7 +319,7 @@ export function incrementalValidationScope(
 	mutations: readonly Mutation[],
 	nextDoc: BlueprintDoc,
 ): IncrementalValidationScope | undefined {
-	const scope = mutationFootprint(doc, mutations);
+	const scope = mutationFootprint(doc, mutations, nextDoc);
 	if (scope === undefined) return undefined;
 	if (
 		nextDoc !== doc &&
@@ -432,6 +432,7 @@ function addScreenContributors(
 function mutationFootprint(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
+	nextDoc: BlueprintDoc,
 ): MutableScope | undefined {
 	if (mutations.length === 0) return undefined;
 	const hasMixedRecordLists = Object.values(doc.modules).some(
@@ -450,6 +451,32 @@ function mutationFootprint(
 
 	for (const mutation of mutations) {
 		switch (mutation.kind) {
+			/* A single fresh leaf with plain wording introduces no reads, case
+			 * writes or containers. Existing references are by identity, so
+			 * sibling order, names and layout need the same readers as a field
+			 * edit. Resolve its owner on the candidate. If closing the batch
+			 * rebased held groups, changed write marks or normalized other
+			 * state, the leaf alone no longer describes the edit. */
+			case "addField": {
+				const { field } = mutation;
+				if (
+					mutations.length !== 1 ||
+					(field.kind !== "text" && field.kind !== "int") ||
+					Object.keys(field).some(
+						(key) => !["uuid", "kind", "id", "label"].includes(key),
+					) ||
+					field.label?.parts.some((part) => part.kind !== "text") ||
+					doc.fields[field.uuid] !== undefined ||
+					nextDoc.fieldParent[field.uuid] !== mutation.parentUuid ||
+					doc.forms !== nextDoc.forms ||
+					doc.modules !== nextDoc.modules ||
+					doc.appSettings !== nextDoc.appSettings ||
+					doc.localization !== nextDoc.localization ||
+					!addFieldForm(nextDoc, field.uuid, scope)
+				)
+					return undefined;
+				break;
+			}
 			/* A field scalar or option edit can alter field/form/deep findings in
 			 * its containing form. Cross-form writer/type/translation and lookup
 			 * constraints are app-wide or lookup rules, which always run. */
