@@ -25,14 +25,13 @@ import type {
 } from "@/lib/agent/workspace/types";
 import type { ChatRunHolderCapability } from "@/lib/db/apps";
 import { loadAssetsByIds } from "@/lib/db/mediaAssets";
-import { parsePersistedMutationBatchText } from "@/lib/db/persistedJson";
 import { withAppTx } from "@/lib/db/pg";
 import {
 	describeCommitFindings,
 	evaluatePreparedMutationCandidate,
 	exportReadinessFindings,
+	type PendingEdits,
 	type PreparedMutationCandidate,
-	prepareMutationCandidate,
 } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
@@ -51,7 +50,6 @@ import {
 	type AdmittedMutationStageSlice,
 	admitMutationBatch,
 	admitMutationStages,
-	encodeAdmittedMutationEnvelope,
 	MutationWireCanonicalityError,
 } from "@/lib/doc/mutationAdmission";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -193,6 +191,7 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 	private changeSet: DesignChangeSet;
 	private steps: ChangeSetStep[];
 	private overlayDoc: BlueprintDoc;
+	private pendingEdits: PendingEdits;
 	private baseDoc: BlueprintDoc;
 	private lastSummaryFingerprints: readonly string[] = [];
 	private readonly host: ChangeSetWorkspaceHost;
@@ -207,11 +206,13 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 		steps: ChangeSetStep[];
 		baseDoc: BlueprintDoc;
 		overlayDoc: BlueprintDoc;
+		pendingEdits: PendingEdits;
 	}) {
 		this.host = args.host;
 		this.changeSet = args.changeSet;
 		this.steps = args.steps;
 		this.overlayDoc = args.overlayDoc;
+		this.pendingEdits = args.pendingEdits;
 		this.baseDoc = args.baseDoc;
 	}
 
@@ -231,6 +232,7 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 			steps: [...rehydrated.steps],
 			baseDoc: rehydrated.baseDoc,
 			overlayDoc: rehydrated.overlay.doc,
+			pendingEdits: rehydrated.pending,
 		});
 	}
 
@@ -707,6 +709,7 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 		this.changeSet = changeSet;
 		this.steps = [...rehydrated.steps];
 		this.overlayDoc = rehydrated.overlay.doc;
+		this.pendingEdits = rehydrated.pending;
 		this.baseDoc = rehydrated.baseDoc;
 		this.lastSummaryFingerprints = [];
 	}
@@ -881,17 +884,10 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 		 * steps. Overlay-only admission could accept an unrecoverable reuse that
 		 * every later save rejects. Validator findings may still remain private. */
 		let prepared: PreparedMutationCandidate;
+		let extension: ReturnType<PendingEdits["prepare"]>;
 		try {
-			prepared = prepareMutationCandidate(
-				this.baseDoc,
-				parsePersistedMutationBatchText(
-					encodeAdmittedMutationEnvelope([
-						...this.steps.flatMap((step) => [...step.mutations]),
-						...args.mutations,
-					]).json,
-					`change set ${this.changeSet.id} pending batch`,
-				),
-			);
+			extension = this.pendingEdits.prepare(args.mutations);
+			prepared = extension.prepared;
 		} catch (error) {
 			return reject(
 				"REDUCER_FAILURE",
@@ -905,7 +901,9 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 				? "IDENTITY_COLLISION"
 				: prepared.sequenceAdmissionIssue !== undefined
 					? "SEQUENCE_ANCHOR_INVALID"
-					: prepared.targetAdmissionIssue === true
+					: prepared.targetAdmissionIssue === true ||
+							prepared.detailTabMoveIssue !== undefined ||
+							prepared.sharedLookupIssue !== undefined
 						? "TARGET_INVALID"
 						: prepared.renamePlanIssue !== undefined
 							? "RENAME_PLAN_INVALID"
@@ -925,6 +923,9 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 			);
 		}
 
+		const pending = extension.pending;
+		if (!pending)
+			throw new Error("An accepted stage needs its pending reduction.");
 		// Resolve what the candidate references now. The canonical commit repeats
 		// these checks under resource locks; past reads are not save conditions.
 		const lookupContext = await this.lookupContextFor(
@@ -1006,6 +1007,7 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 				/* Durable truth advanced — adopt the staged state in memory so the
 				 * next invocation builds on it. */
 				this.overlayDoc = prepared.nextDoc;
+				this.pendingEdits = pending;
 				this.steps = nextSteps;
 				this.lastSummaryFingerprints = summary.findingFingerprints;
 				this.changeSet = {

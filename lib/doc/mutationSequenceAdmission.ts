@@ -1,11 +1,9 @@
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import { isContainer } from "@/lib/domain";
-import { formOfField } from "@/lib/domain/fieldForm";
-import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 import { assertNever } from "@/lib/utils/assertNever";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
-import { appliedBatch } from "./mutations";
+import { convertedOptionsIn } from "./convertedOptions";
 
 export interface MutationSequenceAdmissionIssue {
 	readonly mutationIndex: number;
@@ -285,6 +283,23 @@ function seedOperation(
 	);
 }
 
+/** Submission layout gives a child list to the form and each reachable
+ * field with a control-order slot. Placing an answer changes none of those
+ * slots. Follow the live screen parents, including earlier moves. */
+function containingForm(
+	state: SequenceState,
+	uuid: string,
+): string | undefined {
+	let owner: string | undefined = uuid;
+	const seen = new Set<string>();
+	while (owner !== undefined && !seen.has(owner)) {
+		if (state.formOwner.has(owner)) return owner;
+		seen.add(owner);
+		owner = state.fieldOwner.get(owner);
+	}
+	return undefined;
+}
+
 function removeFieldTree(state: SequenceState, fieldUuid: string): void {
 	for (const child of [...(state.fieldOrder.get(fieldUuid) ?? [])]) {
 		removeFieldTree(state, child);
@@ -373,39 +388,10 @@ export function mutationSequenceAdmissionIssue(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): MutationSequenceAdmissionIssue | undefined {
-	// A submitted move names a group of the data tree as it stands at that
-	// operation, including the effects of earlier edits in this batch, and no
-	// anchor: the answer's place among that group's values is derived
-	// (`submissionLayout`).
-	if (
-		mutations.some((m) => m.kind === "moveField" && m.where === "submission")
-	) {
-		let current = doc;
-		for (const [index, mutation] of mutations.entries()) {
-			if (mutation.kind === "moveField" && mutation.where === "submission") {
-				const form = formOfField(current, mutation.uuid);
-				const layout =
-					form === undefined ? undefined : formSubmissionLayout(current, form);
-				if (
-					layout?.children.has(mutation.toParentUuid) !== true ||
-					mutation.after !== null
-				)
-					return issue(
-						mutation,
-						index,
-						`submitted values of ${mutation.toParentUuid}`,
-						mutation.after,
-					);
-			} else {
-				const refused = mutationSequenceAdmissionIssue(current, [mutation]);
-				if (refused !== undefined) return { ...refused, mutationIndex: index };
-			}
-			current = appliedBatch(current, [mutation]).doc;
-		}
-		return;
-	}
 	const state = stateFromDoc(doc);
+	const convertedOptions = convertedOptionsIn(doc);
 	for (const [mutationIndex, mutation] of mutations.entries()) {
+		const converted = convertedOptions(mutation);
 		switch (mutation.kind) {
 			case "addModule":
 				if (
@@ -696,6 +682,24 @@ export function mutationSequenceAdmissionIssue(
 				removeFieldTree(state, mutation.uuid);
 				break;
 			case "moveField": {
+				if (mutation.where === "submission") {
+					const form = containingForm(state, mutation.uuid);
+					if (
+						mutation.after !== null ||
+						form === undefined ||
+						!state.fieldOwner.has(mutation.uuid) ||
+						(mutation.toParentUuid !== form &&
+							(!state.fieldOrder.has(mutation.toParentUuid) ||
+								containingForm(state, mutation.toParentUuid) !== form))
+					)
+						return issue(
+							mutation,
+							mutationIndex,
+							`submitted values of ${mutation.toParentUuid}`,
+							mutation.after,
+						);
+					break;
+				}
 				const currentOwner = state.fieldOwner.get(mutation.uuid);
 				const target = state.fieldOrder.get(mutation.toParentUuid) ?? [];
 				if (!place(target, mutation.uuid, mutation.after)) {
@@ -730,12 +734,12 @@ export function mutationSequenceAdmissionIssue(
 				}
 				break;
 			case "convertField":
-				if (mutation.optionsSource?.kind === "inline") {
+				if (converted?.kind === "inline") {
 					state.optionOrder.set(
 						mutation.uuid,
-						mutation.optionsSource.options.map((option) => option.uuid),
+						converted.options.map((option) => option.uuid),
 					);
-				} else if (mutation.optionsSource !== undefined) {
+				} else if (converted !== undefined) {
 					state.optionOrder.delete(mutation.uuid);
 				}
 				break;

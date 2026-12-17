@@ -601,11 +601,13 @@ async function sample(
 	const D = plant(endpoint(a));
 	const edit = diffDocsToMutations(endpoint(a), endpoint(b));
 	const between = committed(D, edit);
-	const M = [
-		...edit,
-		...diffDocsToMutations(between, withRespellings(between, edits)),
-	];
+	// HQ supplies one final document. Plan its changes from the original
+	// base, as the reader does. Joining two independent diffs could put a
+	// formatting patch after an option edit and restore the old choices.
+	const expected = withRespellings(between, edits);
+	const M = expected === between ? edit : diffDocsToMutations(D, expected);
 	const DM = committed(D, M);
+	expect(toPersistableDoc(DM)).toEqual(toPersistableDoc(expected));
 	const T = await readingWithIds(DM, D);
 	return {
 		D,

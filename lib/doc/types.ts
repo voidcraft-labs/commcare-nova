@@ -2141,7 +2141,14 @@ export type Mutation = z.infer<typeof mutationSchema>;
 // and returns its refusal; the commit gate refuses the whole batch on it
 // (`prepareMutationCandidate`), so a batch never commits with one of its
 // edits left out. Replaying an accepted log never meets one.
+// A guarded reduction also reports when replay would overwrite an earlier
+// field edit. Replay still reproduces the historical document in this case.
 export type MutationRefusal =
+	| {
+			readonly refused: "field-patch-overwrites-edit";
+			readonly fieldUuid: Uuid;
+			readonly slot: string;
+	  }
 	| {
 			readonly refused: "case-operation-incomplete";
 			readonly formUuid: Uuid;

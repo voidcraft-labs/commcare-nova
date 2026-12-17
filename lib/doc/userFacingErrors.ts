@@ -1134,6 +1134,8 @@ const USER_MESSAGE_BY_CODE: Record<
 		"That field-name change conflicts with another case-property change in the same save. Reload the app and make one unambiguous change.",
 	MUTATION_CASE_OPERATION_INCOMPLETE: () =>
 		"That edit would leave a case change without something its action needs, so nothing was saved. Open the case change, check its action and target, and make the edit again.",
+	MUTATION_FIELD_PATCH_OVERWRITES_EDIT: () =>
+		"This edit would undo an earlier change to the question. You can save that change first, then edit the question again.",
 	MUTATION_FIELD_PATCH_INVALID: () =>
 		"That edit gives a question a value its kind can't hold, so nothing was saved. Open the question, check the value you changed, and make the edit again.",
 	MUTATION_WIRE_CANONICALITY_INVALID: () =>

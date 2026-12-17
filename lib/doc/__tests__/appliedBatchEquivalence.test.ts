@@ -34,7 +34,7 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { appliedBatch } from "@/lib/doc/mutations";
+import { appliedBatch, PendingReduction } from "@/lib/doc/mutations";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import type { Mutation, MutationResult } from "@/lib/doc/types";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
@@ -99,7 +99,13 @@ describe("a batch applied in two steps", () => {
 					const next = stored(draw);
 					const empty = emptyBlueprintDoc(next.appId);
 					const birth = diffDocsToMutations(empty, next);
-					sameBothWays(empty, birth);
+					const expected = sameBothWays(empty, birth);
+					const prefix = PendingReduction.start(
+						empty,
+						birth.slice(0, cut % (birth.length + 1)),
+					);
+					prefix.close();
+					expect(prefix.append(birth).close().doc).toEqual(expected);
 					/* An earlier state of the same app: its birth batch cut short,
 					 * so the diff to the whole one adds what the cut left. */
 					const earlier = sameBothWays(

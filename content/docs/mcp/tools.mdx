@@ -75,6 +75,10 @@ HQ keeps published answers, and `save_work` repeats them. Each move carries a
 Reuse a request ID only to retry the same request after a lost response.
 Changing its input requires a new ID.
 
+If editing a question would undo a pending change to its choices or media,
+Nova refuses the edit. You can save the earlier change first, then make the
+question edit in a new candidate.
+
 Save checks both the complete candidate and its exact saved-app base. If another
 editor changed the saved app, the save refuses and keeps your candidate. Inspect
 both versions, then explicitly discard and restart the changes from the current

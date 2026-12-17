@@ -5,7 +5,8 @@
  * handle a related family of mutations. This top-level switch routes on
  * `kind` and delegates.
  *
- * `appliedBatch` is the one way a batch is applied: to a settled document,
+ * `appliedBatch` and its resumable form `PendingReduction` share the
+ * same reduction and cleanup. Both apply a batch to a settled document,
  * giving the settled document every reader of the batch's result reads (the
  * commit gate, the doc store, the server's commit, the agent's workspaces,
  * the reader, the diff's replays) and one `MutationResult` per mutation.
@@ -52,7 +53,7 @@ import { normalizeBlueprintOwnRecords } from "../ownRecords";
 import { applyAppMutation } from "./app";
 import { applyAutomationMutation } from "./automations";
 import { applyEntryPointMutation } from "./entryPoints";
-import { applyFieldMutation } from "./fields";
+import { applyFieldMutation, type FieldBatch } from "./fields";
 import { applyFormMutation } from "./forms";
 import { noteFieldParent } from "./helpers";
 import { applyModuleMutation, FirstMenuCaseBatch } from "./modules";
@@ -73,6 +74,7 @@ import { applyUserMutation } from "./users";
 function dispatchMutation(
 	draft: Draft<BlueprintDocShape>,
 	mut: Mutation,
+	fieldBatch: FieldBatch,
 ): MutationResult {
 	switch (mut.kind) {
 		case "addEntryPoint":
@@ -158,7 +160,7 @@ function dispatchMutation(
 		case "updateOption":
 		case "removeOption":
 		case "moveOption":
-			return applyFieldMutation(draft, mut);
+			return applyFieldMutation(draft, mut, fieldBatch);
 		case "addUserProperty":
 		case "updateUserProperty":
 		case "removeUserProperty":
@@ -200,11 +202,12 @@ function dispatchMutation(
 function applyOne(
 	draft: Draft<BlueprintDocShape>,
 	mut: Mutation,
+	fieldBatch: FieldBatch,
 ): MutationResult {
 	const born =
 		mut.kind === "addField" &&
 		ownRecordValue(draft.fields, mut.field.uuid) === undefined;
-	const result = dispatchMutation(draft, mut);
+	const result = dispatchMutation(draft, mut, fieldBatch);
 	/* A field this batch placed is found through its hint for the rest of the
 	 * batch, rather than by a scan of every membership array. */
 	if (born) noteFieldParent(draft, mut.field.uuid, mut.parentUuid);
@@ -335,6 +338,17 @@ function rebaseCaseChangeGroupAnchor(
 	return next ?? "end";
 }
 
+export type TargetGuard = (
+	doc: Draft<BlueprintDocShape>,
+	mutation: Mutation,
+) => void;
+
+interface Reduction {
+	readonly fieldBatch: FieldBatch;
+	readonly firstMenuCase: FirstMenuCaseBatch;
+	readonly results: MutationResult[];
+}
+
 /**
  * Step one of a batch (`appliedBatch`): everything the batch does to its
  * draft that reads the draft alone and asks no whole-app answer.
@@ -354,9 +368,12 @@ function rebaseCaseChangeGroupAnchor(
  * whoever needs it.
  */
 function reduceBatch(
+	base: BlueprintDoc,
 	draft: Draft<BlueprintDocShape>,
 	muts: readonly Mutation[],
-): MutationResult[] {
+	check?: TargetGuard,
+	previous?: Reduction,
+): Reduction {
 	if (
 		muts.length > 1 &&
 		muts.some((mutation) => mutation.kind === "renameCaseProperties")
@@ -367,7 +384,40 @@ function reduceBatch(
 	// Whether every form listed from a menu above opens one chosen case, as
 	// the batch finds it: the batch's end carries each form that reads it
 	// across what the batch did to it.
-	const firstMenuCase = new FirstMenuCaseBatch(draft, muts);
+	const firstMenuCase = new FirstMenuCaseBatch(
+		draft,
+		muts,
+		previous?.firstMenuCase,
+	);
+	normalizeBlueprintOwnRecords(draft);
+	const fieldBatch: FieldBatch = {
+		base,
+		replaced: new Set(previous?.fieldBatch.replaced),
+		admitting: check !== undefined,
+	};
+	const results: MutationResult[] = previous ? [...previous.results] : [];
+	// A reducer may retain nested payload values in the candidate document.
+	// Always reduce a detached copy so the candidate never aliases the admitted
+	// command and never inherits its non-enumerable serialization protectors.
+	// The authoritative batch itself remains frozen and byte-stable for its
+	// accepted-row, event, stream, and tool-result consumers.
+	const reductionMutations = structuredClone(muts) as Mutation[];
+	for (const mut of reductionMutations) {
+		check?.(draft, mut);
+		results.push(applyOne(draft, mut, fieldBatch));
+		firstMenuCase.after(draft, mut);
+	}
+	return { firstMenuCase, results, fieldBatch };
+}
+
+/** Cleanup always starts from the raw edits and reads the original batch
+ * base for layout anchors, even after a private workspace resumes a prefix. */
+function finishBatch(
+	base: BlueprintDoc,
+	draft: Draft<BlueprintDocShape>,
+	muts: readonly Mutation[],
+	{ firstMenuCase }: Reduction,
+) {
 	const fieldTopologyChanged = muts.some((mutation) => {
 		switch (mutation.kind) {
 			case "removeModule":
@@ -380,37 +430,25 @@ function reduceBatch(
 				return false;
 		}
 	});
-	normalizeBlueprintOwnRecords(draft);
-	const results: MutationResult[] = [];
-	// A reducer may retain nested payload values in the candidate document.
-	// Always reduce a detached copy so the candidate never aliases the admitted
-	// command and never inherits its non-enumerable serialization protectors.
-	// The authoritative batch itself remains frozen and byte-stable for its
-	// accepted-row, event, stream, and tool-result consumers.
-	const reductionMutations = structuredClone(muts) as Mutation[];
 	const layoutChanges =
 		fieldTopologyChanged ||
 		muts.some(
 			(mutation) =>
 				mutation.kind === "updateField" &&
 				(Object.hasOwn(mutation.patch, "submissionPlacement") ||
-					draft.fields[mutation.uuid]?.kind !== mutation.targetKind),
+					base.fields[mutation.uuid]?.kind !== mutation.targetKind),
 		);
 	const heldGroupNeighbors = new Map<
 		Uuid,
 		ReturnType<typeof caseChangeGroupNeighbors>
 	>();
 	if (layoutChanges)
-		for (const form of Object.values(draft.forms))
+		for (const form of Object.values(base.forms))
 			if (form.caseChangeGroups)
 				heldGroupNeighbors.set(
 					form.uuid,
-					caseChangeGroupNeighbors(draft, form.uuid),
+					caseChangeGroupNeighbors(base, form.uuid),
 				);
-	for (const mut of reductionMutations) {
-		results.push(applyOne(draft, mut));
-		firstMenuCase.after(draft, mut);
-	}
 	firstMenuCase.end(draft);
 	dropUncheckedGuardTypeExpressions(draft, muts);
 	if (draft.appSettings.retainedMenuOrder !== undefined) {
@@ -556,7 +594,6 @@ function reduceBatch(
 	if (fieldTopologyChanged) {
 		rebuildFieldParent(draft);
 	}
-	return results;
 }
 
 /** A batch applied: the settled document it gives, and one result per
@@ -627,11 +664,84 @@ function closingChanges(
 export function appliedBatch(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
+	check?: TargetGuard,
 ): AppliedBatch {
 	let results: MutationResult[] = [];
 	const end = settledEditOf(doc, (draft) => {
-		results = reduceBatch(draft, mutations);
+		const reduced = reduceBatch(doc, draft, mutations, check);
+		results = reduced.results;
+		finishBatch(doc, draft, mutations, reduced);
 	});
+	return closeBatch(doc, mutations, end, results);
+}
+
+/** A private batch can grow after its closed result has been inspected.
+ * Keep just its latest unclosed edits. Closing may prune translations,
+ * adjust destinations and change placement anchors, none of which can
+ * feed the next edit until the whole batch commits. */
+export class PendingReduction {
+	private constructor(
+		readonly base: BlueprintDoc,
+		readonly mutations: readonly Mutation[],
+		private readonly raw: BlueprintDoc,
+		private readonly reduced: Reduction,
+	) {}
+
+	static start(
+		base: BlueprintDoc,
+		mutations: readonly Mutation[],
+		check?: TargetGuard,
+	): PendingReduction {
+		return PendingReduction.reduce(base, mutations, check);
+	}
+
+	append(
+		mutations: readonly Mutation[],
+		check?: TargetGuard,
+	): PendingReduction {
+		if (
+			mutations.length < this.mutations.length ||
+			this.mutations.some((mutation, i) => mutation !== mutations[i])
+		)
+			throw new Error(
+				"The pending batch must extend its exact admitted prefix.",
+			);
+		return PendingReduction.reduce(this.base, mutations, check, this);
+	}
+
+	private static reduce(
+		base: BlueprintDoc,
+		mutations: readonly Mutation[],
+		check?: TargetGuard,
+		prefix?: PendingReduction,
+	): PendingReduction {
+		let reduced!: Reduction;
+		const raw = settledEditOf(prefix?.raw ?? base, (draft) => {
+			reduced = reduceBatch(
+				base,
+				draft,
+				mutations.slice(prefix?.mutations.length ?? 0),
+				check,
+				prefix?.reduced,
+			);
+		});
+		return new PendingReduction(base, mutations, raw, reduced);
+	}
+
+	close(): AppliedBatch {
+		const end = settledEditOf(this.raw, (draft) =>
+			finishBatch(this.base, draft, this.mutations, this.reduced),
+		);
+		return closeBatch(this.base, this.mutations, end, this.reduced.results);
+	}
+}
+
+function closeBatch(
+	doc: BlueprintDoc,
+	mutations: readonly Mutation[],
+	end: BlueprintDoc,
+	results: MutationResult[],
+): AppliedBatch {
 	const closing = closingChanges(doc, mutations, end);
 	if (closing === undefined) return { doc: end, results };
 	return {

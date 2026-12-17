@@ -23,6 +23,8 @@ import {
 	term,
 } from "@/lib/domain/expression/builders";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { mutationSequenceAdmissionIssue } from "../mutationSequenceAdmission";
+import * as fieldReducers from "../mutations/fields";
 import { assertAdmittedDoc } from "./admittedDoc";
 import { holdFixture } from "./placementHoldFixture";
 
@@ -465,6 +467,37 @@ describe("field topology and identity", () => {
 		});
 		expect(next.fieldParent[children[0]]).toBe(groupPlan.cloneUuid);
 		expect(duplicateFieldMutations(next, Q("gone"))).toBeUndefined();
+	});
+	it("judges submitted parents after earlier edits without moving questions or running their reducers", () => {
+		const doc = fixture();
+		const writes = vi.spyOn(fieldReducers, "applyFieldMutation");
+		const move: Mutation = {
+			kind: "moveField",
+			where: "submission",
+			uuid: Q("a"),
+			toParentUuid: Q("group"),
+			after: null,
+		};
+		const remove: Mutation = { kind: "removeField", uuid: Q("group") };
+		try {
+			expect(
+				mutationSequenceAdmissionIssue(doc, [
+					move,
+					{
+						kind: "addField",
+						parentUuid: F,
+						after: Q("a"),
+						field: textField("extra"),
+					},
+				]),
+			).toBeUndefined();
+			expect(mutationSequenceAdmissionIssue(doc, [remove, move])).toMatchObject(
+				{ mutationIndex: 1 },
+			);
+			expect(writes).not.toHaveBeenCalled();
+		} finally {
+			writes.mockRestore();
+		}
 	});
 	it("carries ordinary answers on screen moves and keeps explicitly placed answers in their groups", () => {
 		const source = commit(fixture(), [

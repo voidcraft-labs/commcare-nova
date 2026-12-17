@@ -18,9 +18,9 @@ import type { Kysely, Transaction } from "kysely";
 import { parsePersistedMutationBatchText } from "@/lib/db/persistedJson";
 import { type AppDatabase, getAppDb } from "@/lib/db/pg";
 import { publishedQuestions } from "@/lib/deployment/publishedQuestions";
+import { PendingEdits } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { encodeAdmittedMutationEnvelope } from "@/lib/doc/mutationAdmission";
-import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, PersistableDoc } from "@/lib/domain";
 import { settledEditOf } from "@/lib/domain/settled";
 import { emptyGenesisBase, loadPrivateEditBase } from "./baseLoader";
@@ -40,6 +40,10 @@ export function replayStepsOverBase(
 	base: BlueprintDoc,
 	steps: readonly ChangeSetStep[],
 ): RehydratedOverlay {
+	return restoreSteps(base, steps).overlay;
+}
+
+function restoreSteps(base: BlueprintDoc, steps: readonly ChangeSetStep[]) {
 	// Staging and checkpoint commits reduce one complete batch. In particular,
 	// reducer cleanup (such as pruning translations) must run at that same
 	// boundary, not once per historical tool invocation.
@@ -48,9 +52,9 @@ export function replayStepsOverBase(
 			.json,
 		"private authoring replay batch",
 	);
-	let doc: BlueprintDoc;
+	let restored: ReturnType<typeof PendingEdits.restore>;
 	try {
-		doc = appliedBatch(base, batch).doc;
+		restored = PendingEdits.restore(base, batch);
 	} catch (error) {
 		throw new ChangeSetIntegrityError(
 			`The pending authoring batch no longer replays over its base: ${
@@ -58,12 +62,17 @@ export function replayStepsOverBase(
 			}`,
 		);
 	}
+	const { doc, pending } = restored;
 	const snapshot = toPersistableDoc(doc);
-	return { doc, snapshot, candidateDigest: canonicalJsonDigest(snapshot) };
+	return {
+		pending,
+		overlay: { doc, snapshot, candidateDigest: canonicalJsonDigest(snapshot) },
+	};
 }
 
 export interface RehydratedChangeSet {
 	readonly overlay: RehydratedOverlay;
+	readonly pending: PendingEdits;
 	readonly baseDoc: BlueprintDoc;
 	readonly steps: readonly ChangeSetStep[];
 }
@@ -125,9 +134,8 @@ export async function rehydrateChangeSet(
 		}
 		baseDoc = base.doc;
 	}
-	const overlay = replayStepsOverBase(baseDoc, steps);
 	return {
-		overlay,
+		...restoreSteps(baseDoc, steps),
 		baseDoc,
 		steps,
 	};

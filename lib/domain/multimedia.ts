@@ -35,6 +35,7 @@ import {
 	ownRecordSchema,
 	ownRecordValue,
 	recordFromEntries,
+	recordWithoutKey,
 	recordWithValue,
 } from "./records";
 import type { Uuid } from "./uuid";
@@ -1355,7 +1356,7 @@ export function replaceMediaLanguageEntry<T>(
 			structuredClone(value),
 		);
 	} else if (carrier.mediaByLanguage) {
-		delete carrier.mediaByLanguage[tag];
+		carrier.mediaByLanguage = recordWithoutKey(carrier.mediaByLanguage, tag);
 		if (!Object.keys(carrier.mediaByLanguage).length)
 			delete carrier.mediaByLanguage;
 	}

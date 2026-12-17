@@ -1,7 +1,11 @@
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { mutationIdentityAdmissionIssue } from "@/lib/doc/mutationIdentityAdmission";
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
-import { appliedBatch } from "@/lib/doc/mutations";
+import {
+	appliedBatch,
+	PendingReduction,
+	type TargetGuard,
+} from "@/lib/doc/mutations";
 import { spliceAfter } from "@/lib/doc/mutations/sequence";
 import { type Mutation, placementTargetKey } from "@/lib/doc/types";
 import {
@@ -17,12 +21,12 @@ import {
 	ownRecordValue,
 	reviewedTranslationValueMode,
 	type SearchFilter,
+	type SelectOptionsSource,
 	type TranslationEntry,
 	type TranslationUnitId,
 	translationEntryIntegrityIssue,
 	translationValueIntegrityIssue,
 } from "@/lib/domain";
-import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import {
 	reboundLanguageCodes,
 	translationSourceFingerprintsEqual,
@@ -31,6 +35,7 @@ import { projectSearchOf } from "@/lib/domain/modules";
 import { hasGeneratedWording } from "@/lib/domain/translationUnits";
 import { assertNever } from "@/lib/utils/assertNever";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
+import { currentCaseSelections } from "./formEntryMutations";
 import { wordingSourceUnit } from "./localizationWorkspace";
 
 type SearchFilterKind = "order" | "value";
@@ -50,7 +55,7 @@ function searchFilterPatchKind(patch: object): SearchFilterKind {
  * on `doc` (accounting for entities the batch itself adds/removes along the
  * way).
  *
- * This is document-aware admission, not reducer behavior. It runs before every
+ * This is document-aware admission, not reducer behavior. It runs before and during
  * candidate reduction so a missing or wrong-scope target cannot become a
  * successful unchanged document. A batch that adds an entity then edits it is
  * valid because the simulated live set tracks same-batch births.
@@ -63,130 +68,248 @@ export function mutationTargetsInvalid(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): boolean {
-	// Entry points are owned singletons: simulate the complete ordered batch so
-	// same-batch owner births/removals and singleton replacements cannot go stale.
 	if (
-		mutations.some(
-			(m) =>
-				(m.kind === "setModuleMedia" && m.caseListItem === true) ||
-				(m.kind === "setFormMedia" && m.registrationOf !== undefined) ||
-				(m.kind === "updateForm" && m.entryChange !== undefined) ||
-				m.kind === "addEntryPoint" ||
-				m.kind === "updateEntryPoint" ||
-				m.kind === "removeEntryPoint" ||
-				(mutations.length > 1 &&
-					m.kind === "updateModule" &&
-					Object.hasOwn(m.patch, "formsFromMenu")),
-		)
+		mutations.length === 1 &&
+		mutations[0]?.kind === "updateField" &&
+		!("optionsSource" in mutations[0].patch)
+	)
+		return doc.fields[mutations[0].uuid]?.kind !== mutations[0].targetKind;
+	if (mutationIdentityAdmissionIssue(doc, mutations) !== undefined) return true;
+	if (mutationSequenceAdmissionIssue(doc, mutations) !== undefined) return true;
+	const targets = new TargetAdmission(doc, mutations);
+	return (
+		targets.invalid() || (needsOrderedTargets(mutations) && !targets.apply())
+	);
+}
+
+type Translations = Map<string, Map<string, TranslationEntry>>;
+
+export interface PendingTargets {
+	readonly reduction: PendingReduction;
+	readonly translations?: Translations;
+}
+
+/** A translation fingerprint may need the app as of an earlier point
+ * in the batch. Advance to that point once. A closed view is only for
+ * reading, and later writes resume the unclosed reduction. */
+export class TargetAdmission {
+	private reduction: PendingReduction | undefined;
+	private translations?: Translations;
+	constructor(
+		private readonly doc: BlueprintDoc,
+		private readonly mutations: readonly Mutation[],
+		private readonly previous?: PendingTargets,
 	) {
-		if (mutationIdentityAdmissionIssue(doc, mutations) !== undefined)
-			return true;
-		if (mutationSequenceAdmissionIssue(doc, mutations) !== undefined)
-			return true;
-		let current = doc;
-		for (const mutation of mutations) {
-			if (mutation.kind === "setModuleMedia" && mutation.caseListItem) {
-				if (
-					!current.modules[mutation.uuid]?.caseListMenuItem ||
-					mutationTargetsInvalid(current, [
-						{ ...mutation, caseListItem: undefined },
-					])
-				)
-					return true;
-			} else if (mutation.kind === "setFormMedia" && mutation.registrationOf) {
-				const registration =
-					current.modules[mutation.registrationOf]?.caseListRegistrationForm;
-				if (
-					!registration ||
-					registration.formUuid !== mutation.uuid ||
-					mutationTargetsInvalid(current, [
-						{ ...mutation, registrationOf: undefined },
-					])
-				)
-					return true;
-			} else if (mutation.kind === "updateForm" && mutation.entryChange) {
-				const form = ownRecordValue(current.forms, mutation.uuid);
-				if (!form) return true;
-				const change = mutation.entryChange;
-				const members: readonly { readonly uuid: string }[] =
-					change.operation.endsWith("-value")
-						? (form.computedDatums ?? [])
-						: change.operation.endsWith("-assignment")
-							? (form.openingAssignments ?? [])
-							: formCaseSelections(current, form.uuid);
-				if (change.operation === "restore-shared-choice") {
-					// A restored choice is one of the parent's this entry left out.
-					const parent = form.shadowOf?.form;
-					if (
-						parent === undefined ||
-						members.some((row) => row.uuid === change.uuid) ||
-						!formCaseSelections(current, parent).some(
-							(row) => row.uuid === change.uuid,
-						)
-					)
-						return true;
-				} else if (
-					"uuid" in change &&
-					!members.some((row) => row.uuid === change.uuid)
-				)
-					return true;
-				if (change.operation === "change-shared-form") {
-					const parent = ownRecordValue(current.forms, change.parentFormUuid);
-					if (!form.shadowOf || !parent || parent.shadowOf) return true;
-				}
-				const added =
-					"value" in change && "uuid" in change.value
-						? change.value.uuid
-						: undefined;
-				if (added !== undefined && members.some((row) => row.uuid === added))
-					return true;
-				if (
-					"after" in change &&
-					change.after != null &&
-					(("uuid" in change && change.uuid === change.after) ||
-						!members.some((row) => row.uuid === change.after))
-				)
-					return true;
-			} else if (mutation.kind === "addEntryPoint") {
-				const target = mutation.target;
-				if (
-					!ownRecordValue(current.modules, target.moduleUuid) ||
-					entryPointAt(current, target)
-				)
-					return true;
-				if (
-					target.kind === "form" &&
-					current.modules[target.moduleUuid].formsFromMenu &&
-					mutation.entryPoint.ignoreDisplayConditions
-				)
-					return true;
-				if (
-					target.kind === "form" &&
-					(!ownRecordValue(current.forms, target.formUuid) ||
-						!current.formOrder[
-							current.modules[target.moduleUuid].formsFromMenu?.menuUuid ??
-								target.moduleUuid
-						]?.includes(target.formUuid))
-				)
-					return true;
-			} else if (
-				mutation.kind === "updateEntryPoint" ||
-				mutation.kind === "removeEntryPoint"
-			) {
-				const item = entryPointByUuid(current, mutation.entryPointUuid);
-				if (
-					!item ||
-					(mutation.kind === "updateEntryPoint" &&
-						mutation.patch.ignoreDisplayConditions &&
-						item.target.kind === "form" &&
-						current.modules[item.target.moduleUuid]?.formsFromMenu)
-				)
-					return true;
-			} else if (mutationTargetsInvalid(current, [mutation])) return true;
-			current = appliedBatch(current, [mutation]).doc;
-		}
-		return false;
+		this.reduction = previous?.reduction;
 	}
+
+	private through(count: number): PendingReduction {
+		if (this.reduction?.mutations.length === count) return this.reduction;
+		const edits =
+			count === this.mutations.length
+				? this.mutations
+				: this.mutations.slice(0, count);
+		this.reduction = this.reduction
+			? this.reduction.append(edits, checkOrderedTarget)
+			: PendingReduction.start(this.doc, edits, checkOrderedTarget);
+		return this.reduction;
+	}
+
+	invalid(): boolean {
+		return (
+			checkingOrderedTargets(() =>
+				indexedTargetsInvalid(
+					this.doc,
+					this.mutations,
+					(count) => this.through(count).close().doc,
+					this.previous,
+					(entries) => {
+						this.translations = entries;
+					},
+				),
+			) ?? true
+		);
+	}
+
+	apply() {
+		return checkingOrderedTargets(() =>
+			this.reduction
+				? this.through(this.mutations.length).close()
+				: appliedBatch(this.doc, this.mutations, checkOrderedTarget),
+		);
+	}
+
+	pending(): PendingTargets | undefined {
+		return checkingOrderedTargets(() => ({
+			reduction: this.through(this.mutations.length),
+			translations: this.translations,
+		}));
+	}
+}
+
+function needsOrderedTargets(mutations: readonly Mutation[]): boolean {
+	return mutations.some(
+		(m) =>
+			(m.kind === "setModuleMedia" && m.caseListItem === true) ||
+			(m.kind === "setFormMedia" && m.registrationOf !== undefined) ||
+			(m.kind === "updateForm" && m.entryChange !== undefined) ||
+			m.kind === "addEntryPoint" ||
+			m.kind === "updateEntryPoint" ||
+			m.kind === "removeEntryPoint" ||
+			m.kind === "holdPlacements" ||
+			(m.kind === "updateModule" && Object.hasOwn(m.patch, "formsFromMenu")),
+	);
+}
+
+class InvalidTarget extends Error {}
+
+/** Abort the reduction on the first stale owner. Only the target guard
+ * throws this refusal. Other exceptions are reducer failures. */
+function checkingOrderedTargets<T>(apply: () => T): T | undefined {
+	try {
+		return apply();
+	} catch (error) {
+		if (error instanceof InvalidTarget) return undefined;
+		throw error;
+	}
+}
+
+const checkOrderedTarget: TargetGuard = (current, mutation) => {
+	if (orderedTargetInvalid(current, mutation)) throw new InvalidTarget();
+};
+
+/** Singleton ownership and derived choices depend on earlier edits. Read
+ * them immediately before each command, in the batch's one reduction. */
+function orderedTargetInvalid(
+	current: Parameters<TargetGuard>[0],
+	mutation: Mutation,
+): boolean {
+	if (mutation.kind === "setModuleMedia" && mutation.caseListItem) {
+		return !current.modules[mutation.uuid]?.caseListMenuItem;
+	} else if (
+		mutation.kind === "setFormMedia" &&
+		mutation.registrationOf !== undefined
+	) {
+		return (
+			current.modules[mutation.registrationOf]?.caseListRegistrationForm
+				?.formUuid !== mutation.uuid
+		);
+	} else if (
+		mutation.kind === "updateModule" &&
+		Object.hasOwn(mutation.patch, "formsFromMenu")
+	) {
+		const source = current.modules[mutation.uuid]?.formsFromMenu;
+		return (
+			source?.menuUuid !== mutation.patch.formsFromMenu?.menuUuid &&
+			!!source?.entryPoints?.length
+		);
+	} else if (mutation.kind === "holdPlacements") {
+		for (const hold of mutation.holds) {
+			if (hold.target === "query-repeat") {
+				const field = ownRecordValue(current.fields, hold.fieldUuid);
+				if (field?.kind !== "repeat" || field.repeat_mode !== "query_bound")
+					return true;
+			}
+			if (
+				hold.target === "form-selection" &&
+				hold.placement !== null &&
+				!currentCaseSelections(current, hold.formUuid).some(
+					(row) => row.uuid === hold.selectionUuid,
+				)
+			)
+				return true;
+		}
+	} else if (mutation.kind === "updateForm" && mutation.entryChange) {
+		const form = ownRecordValue(current.forms, mutation.uuid);
+		if (!form) return true;
+		const change = mutation.entryChange;
+		const members: readonly { readonly uuid: string }[] =
+			change.operation.endsWith("-value")
+				? (form.computedDatums ?? [])
+				: change.operation.endsWith("-assignment")
+					? (form.openingAssignments ?? [])
+					: currentCaseSelections(current, form.uuid);
+		if (change.operation === "restore-shared-choice") {
+			// A restored choice is one of the parent's this entry left out.
+			const parent = form.shadowOf?.form;
+			if (
+				parent === undefined ||
+				members.some((row) => row.uuid === change.uuid) ||
+				!currentCaseSelections(current, parent).some(
+					(row) => row.uuid === change.uuid,
+				)
+			)
+				return true;
+		} else if (
+			"uuid" in change &&
+			!members.some((row) => row.uuid === change.uuid)
+		)
+			return true;
+		if (change.operation === "change-shared-form") {
+			const parent = ownRecordValue(current.forms, change.parentFormUuid);
+			if (!form.shadowOf || !parent || parent.shadowOf) return true;
+		}
+		const added =
+			"value" in change && "uuid" in change.value
+				? change.value.uuid
+				: undefined;
+		if (added !== undefined && members.some((row) => row.uuid === added))
+			return true;
+		if (
+			"after" in change &&
+			change.after != null &&
+			(("uuid" in change && change.uuid === change.after) ||
+				!members.some((row) => row.uuid === change.after))
+		)
+			return true;
+	} else if (mutation.kind === "addEntryPoint") {
+		const target = mutation.target;
+		if (
+			!ownRecordValue(current.modules, target.moduleUuid) ||
+			entryPointAt(current, target)
+		)
+			return true;
+		if (
+			target.kind === "form" &&
+			current.modules[target.moduleUuid].formsFromMenu &&
+			mutation.entryPoint.ignoreDisplayConditions
+		)
+			return true;
+		if (
+			target.kind === "form" &&
+			(!ownRecordValue(current.forms, target.formUuid) ||
+				!current.formOrder[
+					current.modules[target.moduleUuid].formsFromMenu?.menuUuid ??
+						target.moduleUuid
+				]?.includes(target.formUuid))
+		)
+			return true;
+	} else if (
+		mutation.kind === "updateEntryPoint" ||
+		mutation.kind === "removeEntryPoint"
+	) {
+		const item = entryPointByUuid(current, mutation.entryPointUuid);
+		if (
+			!item ||
+			(mutation.kind === "updateEntryPoint" &&
+				mutation.patch.ignoreDisplayConditions &&
+				item.target.kind === "form" &&
+				current.modules[item.target.moduleUuid]?.formsFromMenu)
+		)
+			return true;
+	}
+	return false;
+}
+
+/** Target simulation after the identity and sequence fences. The ordered
+ * checks run with the reduction, so they never replay each preceding edit. */
+function indexedTargetsInvalid(
+	doc: BlueprintDoc,
+	mutations: readonly Mutation[],
+	project: (count: number) => BlueprintDoc,
+	previous: PendingTargets | undefined,
+	remember: (translations: Translations) => void,
+): boolean {
 	/* A scalar field edit cannot create, remove, move, or claim an authored
 	 * identity. It also cannot alter a sequence. The general admission path
 	 * below materializes every live collection in the document so it can
@@ -202,21 +325,18 @@ export function mutationTargetsInvalid(
 		const field = doc.fields[mutation.uuid];
 		return field === undefined || field.kind !== mutation.targetKind;
 	}
-	if (mutationIdentityAdmissionIssue(doc, mutations) !== undefined) return true;
-	if (mutationSequenceAdmissionIssue(doc, mutations) !== undefined) return true;
 	const modules = new Set(Object.keys(doc.modules));
 	const searchStates = new Map<string, ReturnType<typeof projectSearchOf>>();
 
 	const moduleParents = new Map<string, string | null>();
 	const routeSources = new Map<string, string>();
-	const hasRouteFormLinks = new Set<string>();
+
 	const moduleChildren = new Map<string, Set<string>>();
 	for (const module of Object.values(doc.modules)) {
 		const parent = module.parentModuleUuid ?? null;
 		if (module.formsFromMenu)
 			routeSources.set(module.uuid, module.formsFromMenu.menuUuid);
-		if (module.formsFromMenu?.entryPoints?.length)
-			hasRouteFormLinks.add(module.uuid);
+
 		moduleParents.set(module.uuid, parent);
 		moduleChildren.set(module.uuid, new Set());
 	}
@@ -293,17 +413,20 @@ export function mutationTargetsInvalid(
 			searchInputOwners.set(input.uuid, mod.uuid);
 		}
 	}
-	const optionOwners = new Map<string, string>();
-	const inlineOptionFields = new Set<string>();
-	for (const field of Object.values(doc.fields)) {
-		if (!("optionsSource" in field) || field.optionsSource.kind !== "inline") {
-			continue;
-		}
-		inlineOptionFields.add(field.uuid);
-		for (const opt of field.optionsSource.options) {
-			optionOwners.set(opt.uuid, field.uuid);
-		}
+	// An empty set still owns inline choices and can receive a new one.
+	// A source replacement retires all omitted choices in one operation.
+	const choices = new Map<string, Set<string>>();
+	function replaceChoices(
+		uuid: string,
+		source: SelectOptionsSource | null | undefined,
+	) {
+		if (source?.kind === "inline")
+			choices.set(uuid, new Set(source.options.map((option) => option.uuid)));
+		else choices.delete(uuid);
 	}
+	for (const field of Object.values(doc.fields))
+		if ("optionsSource" in field)
+			replaceChoices(field.uuid, field.optionsSource);
 	// The three flat user collections, tracked at the same item granularity:
 	// an update or remove against an entity a peer concurrently removed is a
 	// conflict, because the reducer would silently no-op on it.
@@ -459,10 +582,7 @@ export function mutationTargetsInvalid(
 		fields.delete(fieldUuid);
 		fieldKinds.delete(fieldUuid);
 		containerFields.delete(fieldUuid);
-		inlineOptionFields.delete(fieldUuid);
-		for (const [optionUuid, owner] of optionOwners) {
-			if (owner === fieldUuid) optionOwners.delete(optionUuid);
-		}
+		choices.delete(fieldUuid);
 	}
 	const removeFormTree = (formUuid: string): void => {
 		for (const fieldUuid of fieldChildren.get(formUuid) ?? []) {
@@ -485,7 +605,7 @@ export function mutationTargetsInvalid(
 		}
 		modules.delete(moduleUuid);
 		routeSources.delete(moduleUuid);
-		hasRouteFormLinks.delete(moduleUuid);
+
 		moduleParents.delete(moduleUuid);
 		moduleChildren.delete(moduleUuid);
 		modulesWithConfig.delete(moduleUuid);
@@ -525,7 +645,7 @@ export function mutationTargetsInvalid(
 	const wireCodes = new Map<string, string>(
 		Object.entries(initialLocalization.wireCodes),
 	);
-	const translations = new Map<string, Map<string, TranslationEntry>>(
+	let translations = new Map<string, Map<string, TranslationEntry>>(
 		Object.entries(initialLocalization.translations).map(
 			([language, entries]) => [language, new Map(Object.entries(entries))],
 		),
@@ -534,10 +654,13 @@ export function mutationTargetsInvalid(
 		sourceLanguage,
 		new Map(Object.entries(initialLocalization.generatedSourceWording ?? {})),
 	);
-	let translationUnits = new Map(
-		collectTranslationUnits(doc).map((unit) => [unit.id, unit]),
-	);
-	const admittedPrefix: Mutation[] = [];
+	const unitsOf = (at: BlueprintDoc) =>
+		new Map(collectTranslationUnits(at).map((unit) => [unit.id, unit]));
+	let translationUnits: ReturnType<typeof unitsOf> | undefined;
+	const validated = previous?.translations
+		? previous.reduction.mutations.length
+		: 0;
+	let index = 0;
 	let translationDoc = doc;
 	let translationUnitsDirty = false;
 	/* Units whose original wording an admitted mutation changed since the
@@ -549,7 +672,7 @@ export function mutationTargetsInvalid(
 	 * per entry. */
 	const wordingChanged = new Set<TranslationUnitId>();
 	const sourceUnit = (unitId: TranslationUnitId) => {
-		if (!translationUnitsDirty && wordingChanged.size > 0) {
+		if (translationUnits && !translationUnitsDirty && wordingChanged.size > 0) {
 			const held = translationUnits.get(unitId);
 			const base = held?.generated?.base;
 			if (
@@ -561,18 +684,28 @@ export function mutationTargetsInvalid(
 				translationUnitsDirty = true;
 		}
 		if (translationUnitsDirty) {
-			const projected = appliedBatch(doc, admittedPrefix).doc;
+			const projected = project(index);
 			translationDoc = projected;
-			translationUnits = new Map(
-				collectTranslationUnits(projected).map((unit) => [unit.id, unit]),
-			);
+			translationUnits = unitsOf(projected);
 			translationUnitsDirty = false;
 			wordingChanged.clear();
 		}
+		translationUnits ??= unitsOf(translationDoc);
 		const raw = translationUnits.get(unitId);
 		return raw && wordingSourceUnit(translationDoc, raw);
 	};
 	for (const m of mutations) {
+		if (index === validated && previous?.translations) {
+			// The prefix may have provisionally pruned entries. Admission
+			// needs its actual live translation targets before cleanup.
+			translations = new Map(
+				[...previous.translations].map(([tag, entries]) => [
+					tag,
+					new Map(entries),
+				]),
+			);
+			translationUnitsDirty = true;
+		}
 		switch (m.kind) {
 			case "addEntryPoint":
 			case "updateEntryPoint":
@@ -592,8 +725,7 @@ export function mutationTargetsInvalid(
 					modules.add(m.module.uuid);
 					if (m.module.formsFromMenu)
 						routeSources.set(m.module.uuid, m.module.formsFromMenu.menuUuid);
-					if (m.module.formsFromMenu?.entryPoints?.length)
-						hasRouteFormLinks.add(m.module.uuid);
+
 					moduleParents.set(m.module.uuid, parent);
 					moduleChildren.set(m.module.uuid, new Set());
 					if (parent !== null) moduleChildren.get(parent)?.add(m.module.uuid);
@@ -640,11 +772,7 @@ export function mutationTargetsInvalid(
 				if (Object.hasOwn(m.patch, "formsFromMenu")) {
 					const source = m.patch.formsFromMenu?.menuUuid;
 					if (source !== routeSources.get(m.uuid)) {
-						if (
-							hasRouteFormLinks.has(m.uuid) ||
-							(source && !modules.has(source))
-						)
-							return true;
+						if (source && !modules.has(source)) return true;
 						if (source) routeSources.set(m.uuid, source);
 						else routeSources.delete(m.uuid);
 					}
@@ -901,15 +1029,8 @@ export function mutationTargetsInvalid(
 					containerFields.add(m.field.uuid);
 					fieldChildren.set(m.field.uuid, new Set());
 				}
-				if (
-					"optionsSource" in m.field &&
-					m.field.optionsSource.kind === "inline"
-				) {
-					inlineOptionFields.add(m.field.uuid);
-					for (const option of m.field.optionsSource.options) {
-						optionOwners.set(option.uuid, m.field.uuid);
-					}
-				}
+				if ("optionsSource" in m.field)
+					replaceChoices(m.field.uuid, m.field.optionsSource);
 				break;
 			case "removeField":
 				if (!fields.has(m.uuid)) return true;
@@ -942,6 +1063,8 @@ export function mutationTargetsInvalid(
 			case "updateField":
 				if (!fields.has(m.uuid)) return true;
 				if (fieldKinds.get(m.uuid) !== m.targetKind) return true;
+				if ("optionsSource" in m.patch)
+					replaceChoices(m.uuid, m.patch.optionsSource);
 				if (Object.hasOwn(m.patch, "id")) {
 					if (typeof m.patch.id !== "string") return true;
 				}
@@ -976,19 +1099,11 @@ export function mutationTargetsInvalid(
 				)
 					return true;
 				fieldKinds.set(m.uuid, m.toKind);
-				if (!fieldKindDeclaresKey(m.toKind, "optionsSource")) {
-					inlineOptionFields.delete(m.uuid);
-					for (const [optionUuid, owner] of optionOwners) {
-						if (owner === m.uuid) optionOwners.delete(optionUuid);
-					}
-				} else if (m.optionsSource?.kind === "inline") {
-					inlineOptionFields.add(m.uuid);
-					for (const [optionUuid, owner] of optionOwners) {
-						if (owner === m.uuid) optionOwners.delete(optionUuid);
-					}
-					for (const option of m.optionsSource.options) {
-						optionOwners.set(option.uuid, m.uuid);
-					}
+				if (currentKind !== m.toKind) {
+					if (!fieldKindDeclaresKey(m.toKind, "optionsSource"))
+						choices.delete(m.uuid);
+					else if (m.optionsSource !== undefined)
+						replaceChoices(m.uuid, m.optionsSource);
 				}
 				break;
 			}
@@ -1017,7 +1132,7 @@ export function mutationTargetsInvalid(
 					m.optionUuid !== undefined &&
 					((m.language === undefined && m.sharedOnly !== true) ||
 						m.slot !== "label" ||
-						optionOwners.get(m.optionUuid) !== m.fieldUuid)
+						!choices.get(m.fieldUuid)?.has(m.optionUuid))
 				)
 					return true;
 				const currentKind = fieldKinds.get(m.fieldUuid);
@@ -1151,19 +1266,18 @@ export function mutationTargetsInvalid(
 				}
 				break;
 			// ── Granular select options (field-owned) ──────────────────
-			case "addOption":
-				if (!inlineOptionFields.has(m.fieldUuid)) return true;
-				if (m.option.uuid !== undefined) {
-					optionOwners.set(m.option.uuid, m.fieldUuid);
-				}
+			case "addOption": {
+				const live = choices.get(m.fieldUuid);
+				if (!live) return true;
+				live.add(m.option.uuid);
 				break;
+			}
 			case "removeOption":
-				if (optionOwners.get(m.uuid) !== m.fieldUuid) return true;
-				optionOwners.delete(m.uuid);
+				if (!choices.get(m.fieldUuid)?.delete(m.uuid)) return true;
 				break;
 			case "updateOption":
 			case "moveOption":
-				if (optionOwners.get(m.uuid) !== m.fieldUuid) return true;
+				if (!choices.get(m.fieldUuid)?.has(m.uuid)) return true;
 				break;
 			// ── User properties, user types, personas ──────────────────
 			case "addUserProperty":
@@ -1481,7 +1595,11 @@ export function mutationTargetsInvalid(
 					!languages.includes(m.to)
 				)
 					return true;
-				const projected = appliedBatch(doc, [...admittedPrefix, m]).doc;
+				if (index < validated) {
+					sourceLanguage = m.to;
+					break;
+				}
+				const projected = project(index + 1);
 				const localization = effectiveAppLocalization(projected.localization);
 				if (localization.sourceLanguage !== m.to) return true;
 				sourceLanguage = localization.sourceLanguage;
@@ -1507,6 +1625,7 @@ export function mutationTargetsInvalid(
 				break;
 			}
 			case "setTranslation": {
+				if (index < validated) break;
 				const unit = sourceUnit(m.unitId);
 				const target = translations.get(m.language);
 				if (
@@ -1561,6 +1680,7 @@ export function mutationTargetsInvalid(
 				break;
 			}
 			case "reviewTranslation": {
+				if (index < validated) break;
 				const unit = sourceUnit(m.unitId);
 				if (
 					unit === undefined ||
@@ -1606,12 +1726,6 @@ export function mutationTargetsInvalid(
 				// unseen. A later mutation may hold it again: private work
 				// concatenates its steps, and a later step can take back a move
 				// an earlier one made.
-				let projected: BlueprintDoc | undefined;
-				const current = () =>
-					(projected ??=
-						admittedPrefix.length === 0
-							? doc
-							: appliedBatch(doc, admittedPrefix).doc);
 				const heldTargets = new Set<string>();
 				for (const hold of m.holds) {
 					const key = placementTargetKey(hold);
@@ -1625,20 +1739,8 @@ export function mutationTargetsInvalid(
 							fieldKinds.get(hold.fieldUuid) !== "repeat"
 						)
 							return true;
-						const field = ownRecordValue(current().fields, hold.fieldUuid);
-						if (field?.kind !== "repeat" || field.repeat_mode !== "query_bound")
-							return true;
 					} else {
 						if (!forms.has(hold.formUuid)) return true;
-						if (
-							hold.target === "form-selection" &&
-							hold.placement !== null &&
-							!formCaseSelections(current(), hold.formUuid).some(
-								(row) => row.uuid === hold.selectionUuid,
-							)
-						)
-							return true;
-
 						if (
 							hold.target === "case-operation" &&
 							!caseOperationsByForm.get(hold.formUuid)?.has(hold.operationUuid)
@@ -1651,7 +1753,7 @@ export function mutationTargetsInvalid(
 			default:
 				assertNever(m, "mutationTargetsInvalid");
 		}
-		admittedPrefix.push(m);
+		index++;
 		if (
 			m.kind !== "relabelSourceLanguage" &&
 			m.kind !== "addLanguage" &&
@@ -1666,5 +1768,6 @@ export function mutationTargetsInvalid(
 			translationUnitsDirty = true;
 		}
 	}
+	remember(translations);
 	return false;
 }
