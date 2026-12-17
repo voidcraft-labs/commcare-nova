@@ -21,6 +21,7 @@ export type Hostname = (typeof HOSTNAMES)[keyof typeof HOSTNAMES];
 
 /** Exact path Cloud Run's instance-local startup probe may request. */
 export const STARTUP_PROBE_PATH = "/warmup";
+export const SENTRY_TUNNEL_PATH = "/api/monitoring";
 
 /**
  * Origin + URL constants OAuth and MCP URL construction reference:
@@ -146,9 +147,7 @@ export const HOSTNAME_ALLOWLIST = {
 		"/api/design-sessions",
 		"/api/log",
 		"/api/media",
-		/* Sentry browser-event tunnel (`tunnelRoute` in next.config.ts) — not a
-		 * route handler; a Next rewrite forwards the POST to Sentry ingest. */
-		"/api/monitoring",
+		SENTRY_TUNNEL_PATH,
 		"/api/projects",
 		"/api/user",
 		"/api/admin",
@@ -184,7 +183,7 @@ export const HOSTNAME_ALLOWLIST = {
 	 * that bypass the rewrite. Page-path coverage is the proxy's job.
 	 * `/api/monitoring` is the Sentry browser-event tunnel — docs pages
 	 * load the client SDK too, and the tunnel POST is same-origin. */
-	[HOSTNAMES.docs]: ["/api/search", "/api/monitoring", "/_next", "/favicon"],
+	[HOSTNAMES.docs]: ["/api/search", SENTRY_TUNNEL_PATH, "/_next", "/favicon"],
 } as const satisfies Record<Hostname, readonly string[]>;
 
 /** Normalize the Host header: lowercase, strip trailing dot, strip :80 / :443. */

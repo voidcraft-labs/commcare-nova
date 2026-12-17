@@ -68,7 +68,7 @@ export default async function Page({ params }: PageProps) {
 		notFound();
 	}
 
-	const MDX = page.data.body;
+	const { body: MDX, toc } = await page.data.load();
 	const markdownUrl = llmMarkdownUrl(slug);
 
 	/* `createRelativeLink` rewrites href values that point at sibling
@@ -80,7 +80,7 @@ export default async function Page({ params }: PageProps) {
 	 * Server-component-only API. */
 	return (
 		<DocsPage
-			toc={page.data.toc}
+			toc={toc}
 			/* Disable the built-in breadcrumb slot so we can render it
 			 * inline with the page-actions row (right-aligned Copy +
 			 * View buttons). The slot accepts a custom FC, but slot

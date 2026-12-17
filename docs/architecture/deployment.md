@@ -382,6 +382,11 @@ benchmark cannot establish either release target.
 
 ## Correlating error reports
 
+The browser sends Sentry envelopes to `/api/monitoring` on the app or docs
+host. The server SDK leaves interception off so Nova checks the host first.
+The route uses Sentry's POST handler with the server's own DSN. The MCP
+host has no monitoring endpoint.
+
 Server `log.error` and `log.critical` preserve the original thrown value for
 Sentry exception grouping and attach the SDK's returned event ID to the Cloud
 Logging record as `labels.sentryEventId`. Search Cloud Logging by that exact ID

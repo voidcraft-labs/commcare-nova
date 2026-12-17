@@ -167,24 +167,12 @@ export default withSentryConfig(withMDX(nextConfig), {
 	/* Only print source-map upload logs in CI. */
 	silent: !process.env.CI,
 
-	/* Upload the widened source-map set so stack traces symbolicate beyond
-	 * the app's own frames. Uploading happens inside `next build` when
-	 * SENTRY_AUTH_TOKEN is set (Cloud Build passes it from Secret Manager
-	 * as a Docker build arg); without a token the plugin skips the upload
-	 * and the build still succeeds. */
+	/* scripts/build-app.mjs uploads native debug-ID maps after type-checking,
+	 * then removes them from every output. During its credential-free compile
+	 * the SDK needs delete: false to enable maps for that later upload. */
+	sourcemaps:
+		process.env.NOVA_DEFER_SENTRY_UPLOAD === "true"
+			? { upload: false, delete: false }
+			: { delete: true },
 	widenClientFileUpload: true,
-
-	/* The production build uploads native-debug-ID maps after the type check,
-	 * then removes them before the image is assembled. */
-	sourcemaps: {
-		deleteSourcemapsAfterUpload:
-			process.env.NOVA_DEFER_SENTRY_UPLOAD !== "true",
-	},
-
-	/* Browser events POST to this same-origin path and the server forwards
-	 * them to Sentry ingest, so ad-blockers can't drop them and the CSP
-	 * `connect-src 'self'` already covers it. Lives under `/api` so the
-	 * proxy's API short-circuit applies (no CSP assembly, no auth
-	 * redirect); the path is allowlisted per-host in `lib/hostnames.ts`. */
-	tunnelRoute: "/api/monitoring",
 });

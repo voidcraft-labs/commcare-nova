@@ -3,6 +3,7 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
+import { SENTRY_TUNNEL_PATH } from "./lib/hostnames";
 import { serverDataCollection } from "./sentry.dataCollection";
 
 // withSentryConfig inlines this value in application code. The native server
@@ -15,6 +16,13 @@ Reflect.set(
 );
 
 Sentry.init({
+	// Let the hostname proxy run before app/api/monitoring forwards the POST.
+	integrations: [
+		Sentry.serveTunnelIntegration({
+			path: SENTRY_TUNNEL_PATH,
+			intercept: false,
+		}),
+	],
 	dsn: "https://1c43ea684bc94e3c53926a2ca3ab9a51@o4511537737039872.ingest.us.sentry.io/4511537747918848",
 	release: process.env.NOVA_BUILD_ID || undefined,
 
