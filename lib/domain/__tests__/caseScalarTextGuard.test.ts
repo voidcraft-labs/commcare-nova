@@ -248,3 +248,18 @@ it("checks a location and an hq_user_id, which HQ keeps in 255-character columns
 		visit_name: "reject",
 	});
 });
+
+it("shares equal placement decisions and resamples a predicate after its decision changes", () => {
+	const doc = app("registration");
+	let includeVisit = false;
+	const placedBasic = (uuid: Uuid) => includeVisit || uuid !== VISIT;
+	const first = caseScalarTextGuards(doc, FORM, { placedBasic });
+	expect(
+		caseScalarTextGuards(doc, FORM, { placedBasic: (uuid) => uuid !== VISIT }),
+	).toBe(first);
+	includeVisit = true;
+	expect(
+		byId(doc, caseScalarTextGuards(doc, FORM, { placedBasic })),
+	).toHaveProperty("visit_name", "reject");
+	expect(byId(doc, first)).not.toHaveProperty("visit_name");
+});

@@ -303,24 +303,134 @@ function suppliedAtEntry(
 	const { doc } = scope;
 	const mod = menuWithInheritedCaseSettings(doc, entry.module);
 	if (mod === undefined || visiting.has(entry.module)) return EMPTY_SUPPLIES;
-	const refs = new Map<string, { ref: DatumRef; scalar: boolean }>();
-	const add = (ref: DatumRef, scalar = true): void => {
-		refs.set(datumRefKey(ref), { ref, scalar });
-	};
 	if (
 		menuEmittedAdvancedUnder(scope, mod.formsFromMenu?.menuUuid ?? entry.module)
 	) {
 		const advanced = suppliedAtAdvancedEntry(scope, entry, visiting, prepared);
 		if (advanced !== undefined) return advanced;
 	}
-	const selected = selectionModules(doc, entry, prepared);
+	const alignment = rootSelectionAlignment(doc, entry, prepared);
+	const parent =
+		alignment.parentEntry &&
+		suppliedAtEntry(
+			scope,
+			alignment.parentEntry,
+			new Set([...visiting, entry.module]),
+		);
+	let mints = false;
+	let worker = false;
+	let children: ReturnType<typeof rootBasicSubcaseCreates> = [];
+	if (entry.kind === "form") {
+		const form =
+			prepared?.formUuid === entry.form ? prepared : doc.forms[entry.form];
+		if (form === undefined) return EMPTY_SUPPLIES;
+		// A prepared structure carries no case operations: what a form saves
+		// is its saved operations, which the commit gate checks again over
+		// the committed document. The case a registration creates, and each
+		// child it creates at the root, has a session value only where its
+		// change takes a slot of Case Management (`basicCaseSlots.ts`).
+		const saved = doc.forms[entry.form];
+		if (
+			form.type === "registration" &&
+			mod.caseType !== undefined &&
+			(saved === undefined ||
+				saved.type !== "registration" ||
+				registrationMintsOwnCaseId(doc, entry.form))
+		)
+			mints = true;
+		if (saved !== undefined) {
+			// Every answer checks its entry. On an unfinished edit the slot
+			// plan walks the whole form each time, so only ask for it when
+			// an operation can supply the corresponding ID.
+			const operations = saved.caseOperations ?? [];
+			// HQ adds this datum when its Basic action has an update map.
+			// Save to Case writes address the worker in the restore directly.
+			const workerAction = operations.some(isWorkerRecordUpdate)
+				? basicWorkerAction(caseSlotFacts(doc, entry.form))
+				: undefined;
+			if (
+				workerAction !== undefined &&
+				((workerAction.writes?.length ?? 0) > 0 ||
+					workerAction.rename !== undefined ||
+					workerAction.owner !== undefined)
+			)
+				worker = true;
+			if (
+				mod.caseType !== undefined &&
+				(form.type === "registration" ||
+					caseSelectionCardinality(mod) === "single") &&
+				operations.some(
+					(op) => op.action === "create" && !op.forEach && generatedCreate(op),
+				)
+			)
+				children = rootBasicSubcaseCreates(doc, entry.form);
+		}
+	}
+	return basicEntrySupplies(
+		{ modules: doc.modules, alignment, parent, mints, worker },
+		entry,
+		selectionModules(doc, entry, prepared),
+		children,
+	);
+}
+
+interface EntryInputs {
+	readonly alignment: RootSelectionAlignment;
+	readonly parent: EntryDatumSupplies | undefined;
+	readonly mints: boolean;
+	readonly worker: boolean;
+}
+
+interface BasicEntryInputs extends EntryInputs {
+	readonly modules: BlueprintDoc["modules"];
+}
+
+type Children = readonly {
+	readonly operationUuid: Uuid;
+	readonly caseType: string;
+}[];
+
+/** The menus decide the selections. A change elsewhere can also change
+ * what the parent supplies or which creates receive a session id. */
+const basicEntrySupplies = partsAnswerBy(
+	"basic entry datum supplies",
+	{
+		modules: true,
+		alignment: true,
+		parent: true,
+		mints: true,
+		worker: true,
+	},
+	(entry: DatumEntry, selected: readonly Uuid[], children: Children) => [
+		entry.kind,
+		entry.module,
+		entry.kind === "form" ? entry.form : undefined,
+		selected.length,
+		...selected,
+		...children.flatMap((child) => [child.operationUuid, child.caseType]),
+	],
+	deriveBasicEntry,
+);
+
+function deriveBasicEntry(
+	doc: BasicEntryInputs,
+	entry: DatumEntry,
+	selected: readonly Uuid[],
+	children: Children,
+): EntryDatumSupplies {
+	const { parent, mints, worker, alignment } = doc;
+	const mod = menuWithInheritedCaseSettings(doc, entry.module);
+	if (!mod) return EMPTY_SUPPLIES;
+	const refs = new Map<string, { ref: DatumRef; scalar: boolean }>();
+	const add = (ref: DatumRef, scalar = true): void => {
+		refs.set(datumRefKey(ref), { ref, scalar });
+	};
 	const sources = new Map(
 		basicMenuSelectionPath(doc, entry.module).map((row) => [
 			row.detail,
 			row.source,
 		]),
 	);
-	const alignment = rootSelectionAlignment(doc, entry, prepared);
 	for (const module of selected) {
 		const source = sources.get(module) ?? module;
 		const scalar =
@@ -344,12 +454,7 @@ function suppliedAtEntry(
 		if (match !== undefined)
 			add({ kind: "selected-case", module: match.sourceModuleUuid }, scalar);
 	}
-	if (alignment.parentEntry !== undefined) {
-		const parent = suppliedAtEntry(
-			scope,
-			alignment.parentEntry,
-			new Set([...visiting, entry.module]),
-		);
+	if (parent !== undefined) {
 		for (const supplied of parent.refs) {
 			if (
 				supplied.ref.kind === "worker-record" ||
@@ -359,50 +464,9 @@ function suppliedAtEntry(
 		}
 	}
 	if (entry.kind === "form") {
-		const form =
-			prepared?.formUuid === entry.form ? prepared : doc.forms[entry.form];
-		if (form === undefined) return EMPTY_SUPPLIES;
-		// A prepared structure carries no case operations: what a form saves
-		// is its saved operations, which the commit gate checks again over
-		// the committed document. The case a registration creates, and each
-		// child it creates at the root, has a session value only where its
-		// change takes a slot of Case Management (`basicCaseSlots.ts`).
-		const saved = doc.forms[entry.form];
-		if (
-			form.type === "registration" &&
-			mod.caseType !== undefined &&
-			(saved === undefined ||
-				saved.type !== "registration" ||
-				registrationMintsOwnCaseId(doc, entry.form))
-		)
-			add({ kind: "new-case" });
-		if (saved !== undefined) {
-			// Every answer checks its entry. On an unfinished edit the slot
-			// plan walks the whole form each time, so only ask for it when
-			// an operation can supply the corresponding ID.
-			const operations = saved.caseOperations ?? [];
-			// HQ adds this datum when its Basic action has an update map.
-			// Save to Case writes address the worker in the restore directly.
-			const workerAction = operations.some(isWorkerRecordUpdate)
-				? basicWorkerAction(caseSlotFacts(doc, entry.form))
-				: undefined;
-			if (
-				workerAction !== undefined &&
-				((workerAction.writes?.length ?? 0) > 0 ||
-					workerAction.rename !== undefined ||
-					workerAction.owner !== undefined)
-			)
-				add({ kind: "worker-record" });
-			if (
-				mod.caseType !== undefined &&
-				(form.type === "registration" ||
-					caseSelectionCardinality(mod) === "single") &&
-				operations.some(
-					(op) => op.action === "create" && !op.forEach && generatedCreate(op),
-				)
-			)
-				addNewChildCaseSupplies(rootBasicSubcaseCreates(doc, entry.form), add);
-		}
+		if (mints) add({ kind: "new-case" });
+		if (worker) add({ kind: "worker-record" });
+		addNewChildCaseSupplies(children, add);
 		if (
 			selected.includes(entry.module) &&
 			mod.caseListConfig?.tile?.grouping !== undefined
@@ -459,16 +523,15 @@ function suppliedAtAdvancedEntry(
 	prepared?: FormStructure,
 ): EntryDatumSupplies | undefined {
 	const { doc } = scope;
-	const refs = new Map<string, { ref: DatumRef; scalar: boolean }>();
-	const add = (ref: DatumRef): void => {
-		refs.set(datumRefKey(ref), { ref, scalar: true });
-	};
 	if (entry.kind === "browse") {
 		const mod = doc.modules[entry.module];
 		if (mod === undefined || !moduleHasCaseListMenuItem(mod) || !mod.caseType)
 			return undefined;
-		add({ kind: "selected-case", module: entry.module });
-		return { refs: [...refs.values()] };
+		return {
+			refs: [
+				{ ref: { kind: "selected-case", module: entry.module }, scalar: true },
+			],
+		};
 	}
 	const saved = doc.forms[entry.form];
 	if (
@@ -478,63 +541,101 @@ function suppliedAtAdvancedEntry(
 		return undefined;
 	const alignment = rootSelectionAlignment(doc, entry, prepared);
 	const explicit = entrySelectionSettings(saved);
-	for (const selection of explicit ?? []) {
-		add({ kind: "form-selection", selection: selection.uuid });
-		if (selection.source.kind === "worker-record")
-			add({ kind: "worker-record" });
-	}
-	for (const datum of saved.computedDatums ?? [])
-		add({ kind: "entry-value", datum: datum.uuid });
 	const menus =
 		explicit === undefined
 			? advancedLoadChainUnder(scope, entry.form).map((row) => row.moduleUuid)
 			: explicit.flatMap((row) =>
 					row.source.kind === "choose" ? [row.source.module] : [],
 				);
-	for (const moduleUuid of menus) {
-		if (explicit === undefined)
-			add({
-				kind: "form-selection",
-				selection: implicitFormSelectionId(entry.form, moduleUuid),
-			});
-		if (menus.indexOf(moduleUuid) !== menus.lastIndexOf(moduleUuid)) continue;
-		add({ kind: "selected-case", module: moduleUuid });
-		const match = alignment.matches.find(
-			(pair) => pair.targetModuleUuid === moduleUuid,
-		);
-		if (match !== undefined)
-			add({ kind: "selected-case", module: match.sourceModuleUuid });
-	}
-	if (alignment.parentEntry !== undefined) {
-		const parent = suppliedAtEntry(
+	const parent =
+		alignment.parentEntry &&
+		suppliedAtEntry(
 			scope,
 			alignment.parentEntry,
 			new Set([...visiting, entry.module]),
 		);
-		for (const supplied of parent.refs)
-			if (
-				supplied.ref.kind === "worker-record" ||
-				supplied.ref.kind === "tile-group-parents"
-			)
-				refs.set(datumRefKey(supplied.ref), supplied);
-	}
 	const actions = advancedEntryActionsUnder(scope, entry.form);
-	if (actions.workerLoad) {
-		add({ kind: "worker-record" });
-		if (explicit === undefined)
-			add({
-				kind: "form-selection",
-				selection: implicitFormSelectionId(entry.form, "worker-record"),
-			});
-	}
 	const rootOpens = actions.opens.filter((open) => open.repeat === undefined);
-	if (rootOpens.some((open) => open.own)) add({ kind: "new-case" });
-	addNewChildCaseSupplies(
+	return advancedEntrySupplies(
+		{
+			saved,
+			alignment,
+			parent,
+			worker: actions.workerLoad,
+			mints: rootOpens.some((open) => open.own),
+		},
+		entry.form,
+		menus,
 		rootOpens.filter((open) => !open.own),
-		add,
 	);
-	return { refs: [...refs.values()] };
 }
+
+interface AdvancedEntryInputs extends EntryInputs {
+	readonly saved: BlueprintDoc["forms"][Uuid];
+}
+
+const advancedEntrySupplies = partsAnswerBy(
+	"advanced entry datum supplies",
+	{ saved: true, alignment: true, parent: true, worker: true, mints: true },
+	(form: Uuid, menus: readonly Uuid[], children: Children) => [
+		form,
+		menus.length,
+		...menus,
+		...children.flatMap((child) => [child.operationUuid, child.caseType]),
+	],
+	(
+		{ saved, alignment, parent, worker, mints }: AdvancedEntryInputs,
+		form: Uuid,
+		menus: readonly Uuid[],
+		children: Children,
+	): EntryDatumSupplies => {
+		const explicit = entrySelectionSettings(saved);
+		const refs = new Map<string, { ref: DatumRef; scalar: boolean }>();
+		const add = (ref: DatumRef): void => {
+			refs.set(datumRefKey(ref), { ref, scalar: true });
+		};
+		for (const selection of explicit ?? []) {
+			add({ kind: "form-selection", selection: selection.uuid });
+			if (selection.source.kind === "worker-record")
+				add({ kind: "worker-record" });
+		}
+		for (const datum of saved.computedDatums ?? [])
+			add({ kind: "entry-value", datum: datum.uuid });
+		for (const moduleUuid of menus) {
+			if (explicit === undefined)
+				add({
+					kind: "form-selection",
+					selection: implicitFormSelectionId(form, moduleUuid),
+				});
+			if (menus.indexOf(moduleUuid) !== menus.lastIndexOf(moduleUuid)) continue;
+			add({ kind: "selected-case", module: moduleUuid });
+			const match = alignment.matches.find(
+				(pair) => pair.targetModuleUuid === moduleUuid,
+			);
+			if (match !== undefined)
+				add({ kind: "selected-case", module: match.sourceModuleUuid });
+		}
+		if (parent !== undefined) {
+			for (const supplied of parent.refs)
+				if (
+					supplied.ref.kind === "worker-record" ||
+					supplied.ref.kind === "tile-group-parents"
+				)
+					refs.set(datumRefKey(supplied.ref), supplied);
+		}
+		if (worker) {
+			add({ kind: "worker-record" });
+			if (explicit === undefined)
+				add({
+					kind: "form-selection",
+					selection: implicitFormSelectionId(form, "worker-record"),
+				});
+		}
+		if (mints) add({ kind: "new-case" });
+		addNewChildCaseSupplies(children, add);
+		return { refs: [...refs.values()] };
+	},
+);
 
 /** A module target contributes its command only. Each ancestor contributes
  * the selections common to every real form entry. Case-loading forms share
@@ -924,7 +1025,12 @@ export function entryDatumSupplies(
 	point: EntryDatumPoint,
 	prepared?: FormStructure,
 ): EntryDatumSupplies {
-	return prepared === undefined
+	// At a form entry the prepared structure supplies only its type.
+	// An unchanged type resolves through the saved entry even during inference.
+	return prepared === undefined ||
+		(point.kind === "form" &&
+			(point.form !== prepared.formUuid ||
+				doc.forms[point.form]?.type === prepared.type))
 		? suppliesAt(doc, point)
 		: deriveEntryDatumSupplies(doc, point, prepared);
 }

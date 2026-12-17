@@ -31,6 +31,7 @@ import { advancedDocArbitrary } from "@/lib/commcare/__tests__/advancedDocArbitr
 import { menuScreenDocArbitrary } from "@/lib/commcare/__tests__/menuScreenDocArbitrary";
 import { suiteDocArbitrary } from "@/lib/commcare/__tests__/suiteDocArbitrary";
 import { blueprintDocArbitrary } from "@/lib/commcare/__tests__/xformDocArbitrary";
+import { placedCaseScalarText, planPlacements } from "@/lib/commcare/placement";
 import { authoredCaseChangePaths } from "@/lib/commcare/xform/caseOps";
 import {
 	formItextUnits,
@@ -51,7 +52,9 @@ import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { basicCaseSlots, caseSlotFacts } from "@/lib/domain/basicCaseSlots";
 import { formCaseScalarText } from "@/lib/domain/caseScalarTextGuard";
 import { formCaseWriteViews } from "@/lib/domain/caseWriteViews";
+import { entryDatumSupplies } from "@/lib/domain/entryDatumSupplies";
 import { formField, gt, literal, term } from "@/lib/domain/expression/builders";
+import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import * as walks from "@/lib/domain/fieldWalk";
 import { formSliceOf } from "@/lib/domain/formSlice";
@@ -121,6 +124,20 @@ function formAnswers(doc: BlueprintDoc, formUuid: Uuid) {
 		answers.basicSlots = outcome(() => basicCaseSlots(doc, formUuid));
 	}
 	if (structure !== undefined) {
+		answers.typedFields = outcome(
+			() => formExpressionFacts(doc, formUuid)?.fields,
+		);
+		answers.entry = outcome(() =>
+			entryDatumSupplies(doc, {
+				kind: "form",
+				module: structure.moduleUuid,
+				form: formUuid,
+			}),
+		);
+		answers.placement = outcome(() => planPlacements(doc, formUuid).placements);
+		answers.placedText = outcome(() =>
+			placedCaseScalarText(doc, formUuid, true),
+		);
 		answers.repeatCountNames = outcome(() => planRepeatCountNames(structure));
 		answers.queryRepeatNames = outcome(() => planQueryRepeatNames(structure));
 		answers.itextUnits = outcome(() => formItextUnits(structure));
@@ -588,6 +605,25 @@ describe("a label edit in one form", () => {
 		expect(formSliceOf(after, REGISTER)?.tree).toBe(
 			walks.fieldWalkOf(before.fieldOrder, REGISTER),
 		);
+		for (const form of [VISIT, MEMBER_VISIT]) {
+			const point = {
+				kind: "form" as const,
+				module: form === VISIT ? HOUSEHOLDS : MEMBERS,
+				form,
+			};
+			expect(entryDatumSupplies(after, point)).toBe(
+				entryDatumSupplies(before, point),
+			);
+			expect(formExpressionFacts(after, form)?.fields).toBe(
+				formExpressionFacts(before, form)?.fields,
+			);
+			expect(planPlacements(after, form).placements).toBe(
+				planPlacements(before, form).placements,
+			);
+			expect(placedCaseScalarText(after, form, true)).toBe(
+				placedCaseScalarText(before, form, true),
+			);
+		}
 		const ask = (doc: BlueprintDoc, form: Uuid) => ({
 			slice: formSliceOf(doc, form),
 			structure: formStructure(doc, form),

@@ -510,6 +510,20 @@ type, whether it selects several cases and the shared set of case types
 derived from the modules record,
 and its basic case slots are an answer over the facts; the write views and
 the case scalar text take the slice, the own arm's case type and `caseTypes`.
+A placement predicate is sampled on the operations that write questions.
+The resulting ordered operation IDs key the three sets of case text checks.
+Ordinary basic action placements follow the slot choices. A mixed plan still
+resolves its generated paths in the document, and the check of held
+placements always reads the current document.
+
+The typed fields of a form take its structure and, in field order, the type
+and held value of each Hidden Value. The operation reader takes its field
+inventory from the slice and fills in the Hidden Value types of each pass.
+The context that resolves a calculation still belongs to the document.
+A form entry takes the selections, root alignment, parent supplies and the
+worker and new case IDs its actions supply. A prepared form of the saved
+type asks for the same entry as the saved form.
+
 The facts hold no document: an analysis that reads beyond the form takes a
 `FormCaseScope` (`basicCaseSlots.ts::formCaseScope`), the facts with the
 document beside them, which no answer keeps. A structure's `expressionAt`

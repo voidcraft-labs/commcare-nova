@@ -7,6 +7,7 @@ import {
 import { ancestorWalk } from "../advancedModule";
 import {
 	answerOver,
+	answerOverBy,
 	documentAnswer,
 	documentAnswerBy,
 	partAnswer,
@@ -1173,33 +1174,70 @@ export function connectCalculationSlot(
 	}
 }
 
+/** A changed writer in another form can change the type or the held value
+ * of a Hidden Value here. Only those two columns of inference enter this
+ * map. Producer contexts below still close over the current document. */
+const hiddenFieldsOf = answerOver(
+	"hidden fields of a form",
+	(structure: FormStructure) =>
+		[...structure.fields].flatMap(([uuid, field]) =>
+			field.kind === "hidden" ? [uuid] : [],
+		),
+);
+
+interface HiddenFieldType {
+	readonly type: CasePropertyDataType | undefined;
+	readonly held: ScalarHeld;
+}
+
+const typedFieldsOf = answerOverBy(
+	"typed fields of a form",
+	(hidden: readonly HiddenFieldType[]) =>
+		hidden.flatMap(({ type, held }) => [type, held]),
+	(
+		structure: FormStructure,
+		hidden: readonly HiddenFieldType[],
+	): FormExpressionFacts["fields"] => {
+		let index = 0;
+		const fields = new Map<
+			Uuid,
+			FormExpressionFacts["fields"] extends ReadonlyMap<Uuid, infer F>
+				? F
+				: never
+		>();
+		const repeatsByField = repeatsOf(structure);
+		for (const [uuid, field] of structure.fields) {
+			const inferred = field.kind === "hidden" ? hidden[index++] : undefined;
+			const type =
+				inferred !== undefined
+					? inferred.type
+					: caseDataTypeForFieldKind(field.kind);
+			const held: Held =
+				inferred !== undefined ? inferred.held : visibleHeld(type);
+			fields.set(uuid, {
+				...field,
+				type,
+				held,
+				repeats: repeatsByField.get(uuid) ?? [],
+			});
+		}
+		return fields;
+	},
+);
+
 function buildFormFacts(
 	doc: BlueprintDoc,
 	structure: FormStructure,
 	facts: ExpressionFacts,
 ): FormExpressionFacts {
 	const module = doc.modules[structure.moduleUuid];
-	const fields = new Map<
-		Uuid,
-		FormExpressionFacts["fields"] extends ReadonlyMap<Uuid, infer F> ? F : never
-	>();
-	const repeatsByField = repeatsOf(structure);
-	for (const [uuid, field] of structure.fields) {
-		const type =
-			field.kind === "hidden"
-				? facts.hiddenTypes.get(uuid)
-				: caseDataTypeForFieldKind(field.kind);
-		const held: Held =
-			field.kind === "hidden"
-				? (facts.hiddenHeld.get(uuid) ?? "string")
-				: visibleHeld(type);
-		fields.set(uuid, {
-			...field,
-			type,
-			held,
-			repeats: repeatsByField.get(uuid) ?? [],
-		});
-	}
+	const fields = typedFieldsOf(
+		structure,
+		hiddenFieldsOf(structure).map((uuid) => ({
+			type: facts.hiddenTypes.get(uuid),
+			held: facts.hiddenHeld.get(uuid) ?? "string",
+		})),
+	);
 	const supplied = loadedSearchModules(
 		entryDatumSupplies(
 			doc,
