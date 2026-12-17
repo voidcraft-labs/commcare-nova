@@ -808,6 +808,116 @@ it.each([
 	},
 );
 
+// HQ adds the preload at build time. The source holds an empty typed node
+// and the Save to Case calculation that reads it.
+function preloadedOpeningCalculation(
+	body: Record<string, unknown>,
+	basic: boolean,
+) {
+	const preload = { "/data/stamp": "prior_moment" };
+	expect(body.modules).toMatchObject([
+		{
+			forms: [
+				basic
+					? {
+							doc_type: "Form",
+							requires: "case",
+							actions: { case_preload: { preload } },
+						}
+					: {
+							doc_type: "AdvancedForm",
+							actions: { load_update_cases: [{ preload }] },
+						},
+			],
+		},
+	]);
+	const [xml] = Object.values(body._attachments as Record<string, string>);
+	const { children } = parseXml(xml);
+	const bind = (path: string) => {
+		const found = findAll(
+			(node) => node.name === "bind" && node.attribs.nodeset === path,
+			children,
+		);
+		expect(found).toHaveLength(1);
+		return found[0].attribs;
+	};
+	const stamp = bind("/data/stamp");
+	expect(stamp.type).toBe("xsd:dateTime");
+	expect(stamp.calculate).toBeUndefined();
+	const values = findAll((node) => node.name === "stamp", children);
+	expect(values).toHaveLength(1);
+	expect(values[0].children).toHaveLength(0);
+	expect(
+		findAll(
+			(node) => node.name === "setvalue" && node.attribs.ref === "/data/stamp",
+			children,
+		),
+	).toEqual([]);
+	return bind("/data/nova_operations/photo/case/update/date_opened").calculate;
+}
+
+it.each([
+	["bare", true],
+	["formatted", true],
+	["bare", false],
+	["formatted", false],
+] as const)(
+	"keeps a %s date_opened write from a preloaded Hidden Value (Basic %s)",
+	async (mode, basic) => {
+		const source = produce(app("date_opened", "datetime"), (draft) => {
+			draft.fields[NOTE] = {
+				uuid: NOTE,
+				id: "stamp",
+				kind: "hidden",
+				answerType: "datetime",
+			};
+			const form = draft.forms[FORM];
+			if (basic) form.heldBasicOpening = true;
+			form.openingAssignments = [
+				{
+					uuid: testUuid("preload-stamp"),
+					field: NOTE,
+					source: { kind: "own" },
+					property: "prior_moment",
+				},
+			];
+			const write = form.caseOperations?.find((one) => one.action === "create")
+				?.writes?.[0];
+			if (!write) throw new Error("Missing the photo's opening day.");
+			if (mode === "bare") write.value = dateCoerce(term(formField(NOTE)));
+		});
+		const body = exportedBody(source);
+		const calculation = preloadedOpeningCalculation(body, basic);
+		if (mode === "bare") expect(calculation).toBe("/data/stamp");
+		else expect(calculation).toContain("format-date(coalesce(/data/stamp, '')");
+
+		const result = readHqApp(await inputFor(body));
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const doc = result.draft.doc;
+		const stamp = Object.values(doc.fields).find(({ id }) => id === "stamp");
+		if (stamp?.kind !== "hidden") throw new Error("Missing the Hidden Value.");
+		expect(stamp.answerType).toBe("datetime");
+		expect(stamp.calculate).toBeUndefined();
+		expect(stamp.default_value).toBeUndefined();
+		const [form] = Object.values(doc.forms);
+		expect(form.openingAssignments).toMatchObject([
+			{ field: stamp.uuid, source: { kind: "own" }, property: "prior_moment" },
+		]);
+		const answer = term(formField(stamp.uuid));
+		expect(form.caseOperations?.flatMap((one) => one.writes ?? [])).toEqual([
+			{
+				property: "date_opened",
+				value: mode === "bare" ? dateCoerce(answer) : answer,
+			},
+		]);
+		expect(preloadedOpeningCalculation(exportedBody(doc), basic)).toBe(
+			calculation,
+		);
+	},
+);
+
 it("keeps a current() day from a calculated Hidden Value", async () => {
 	const answer = term({ kind: "field", uuid: NOTE, spelling: "current" });
 	const source = produce(mixedClockSave("visit_mark", "current"), (draft) => {

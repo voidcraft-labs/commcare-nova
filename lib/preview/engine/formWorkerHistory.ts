@@ -7,7 +7,11 @@ import {
 	isSavedCaseMetadataWrite,
 	type Uuid,
 } from "@/lib/domain";
-import { rawCaseFacetSlot } from "@/lib/domain/caseWriteViews";
+import {
+	fieldCaseWriteViews,
+	rawCaseFacetSlot,
+} from "@/lib/domain/caseWriteViews";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { caseWriteNumberText } from "@/lib/domain/expression/caseWriteNumberText";
 import {
 	type ExpressionContext,
@@ -20,6 +24,7 @@ import {
 } from "@/lib/domain/expression/typeChecker";
 import { isFormCaseEffectRead } from "@/lib/domain/expression/types";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
+import { fieldValueType } from "@/lib/domain/fieldValueType";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationFormFieldRefs } from "./caseOperationInputs";
 
@@ -103,7 +108,7 @@ export function caseCalculationRoots(
 	const { fields } = form;
 	const saved = savedCalculationSources(doc, doc.forms[formUuid]);
 	const requiresReplay = new Map<Uuid, boolean>();
-	const canHoldNumberOrBoolean = (uuid: Uuid): boolean => {
+	const needsAnswerClass = (uuid: Uuid): boolean => {
 		const field = fields.get(uuid);
 		if (field?.held === "number" || field?.held === "boolean") return true;
 		if (field?.hiddenValueSource !== "calculate") return false;
@@ -113,13 +118,25 @@ export function caseCalculationRoots(
 		const ref = { entity: "field", uuid, slot: "calculate" } as const;
 		const calculation = form.expressionAt(ref);
 		if (!calculation) return false;
+		// A day calculation can share a date-and-time bind with text.
+		// Replay that choice before projecting the worker's local day.
+		// A calculation known to return a Date needs no extra history.
+		const ambiguousClock = () =>
+			field.held !== "date" &&
+			fieldValueType(
+				doc.fields[uuid],
+				effectiveCaseTypes(doc),
+				fieldCaseWriteViews(doc, uuid),
+			) === "datetime";
 		let context: ExpressionContext | undefined;
 		let found = false;
 		const inspect = (value: Expression) => {
 			visitAssignmentOutputs(value, [], (output) => {
 				if (found) return;
 				if (output.kind === "term" && output.term.kind === "field") {
-					found = canHoldNumberOrBoolean(output.term.uuid);
+					found =
+						needsAnswerClass(output.term.uuid) ||
+						(fields.get(output.term.uuid)?.held === "date" && ambiguousClock());
 					return;
 				}
 				if (output.kind === "term" && output.term.kind === "form-node") {
@@ -164,7 +181,10 @@ export function caseCalculationRoots(
 				context ??= slotContext(doc, ref, new Map());
 				const held = context && typeOf(output, context)?.held;
 				const scalar = typeof held === "object" ? held.nodes : held;
-				found = scalar === "number" || scalar === "boolean";
+				found =
+					scalar === "number" ||
+					scalar === "boolean" ||
+					(scalar === "date" && ambiguousClock());
 			});
 		};
 		inspect(calculation);
@@ -178,7 +198,7 @@ export function caseCalculationRoots(
 			(saved.has(uuid) ||
 				field.type === "decimal" ||
 				field.type === "int" ||
-				canHoldNumberOrBoolean(uuid))
+				needsAnswerClass(uuid))
 		)
 			roots.add(uuid);
 	}

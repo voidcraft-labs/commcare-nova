@@ -128,6 +128,7 @@ import {
 	CASE_SELECTION_CALLS,
 	CASE_UTF16_REWRITE_CALLS,
 } from "@/lib/domain/expressionFunctions";
+import { calendarDayText } from "@/lib/domain/temporalValues";
 import type { Uuid } from "@/lib/domain/uuid";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import {
@@ -179,7 +180,7 @@ import {
 import { caseLeafJsonText } from "./restoredCaseText";
 import { SLEEP_NEGATIVE } from "./sleepWait";
 import { UUID_TOO_LONG } from "./uuidLength";
-import { sqlViewerTimeZone } from "./viewerTimeZone";
+import { resolveViewerTimeZone, sqlViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
 // Public types
@@ -2400,6 +2401,31 @@ function submittedTextOutput(
 			if (stored !== undefined) return eb.cast(eb.val(stored), "text");
 		}
 		return;
+	}
+	// A Hidden Value calculating a day may have a date-and-time bind.
+	// Its answer keeps local midnight, but an untyped update receives
+	// DateData. Apply that cast at each selected output, before a copy
+	// or a later calculation can read the answer's timestamp as text.
+	if (
+		term.kind === "field" &&
+		!term.role &&
+		!term.filters &&
+		(ctx.formFieldTypes?.get(term.uuid) === "date" ||
+			(ctx.formFieldTypes?.get(term.uuid) === undefined &&
+				ctx.bindings.calculatedFieldClasses?.get(term.uuid) === "date")) &&
+		ctx.formFieldHeld?.get(term.uuid) === "date"
+	) {
+		const answer = formAnswersFor(term, ctx.bindings)?.get(term.uuid);
+		if (typeof answer === "string" && answer.includes("T"))
+			return eb.cast(
+				eb.val(
+					calendarDayText(
+						answer,
+						resolveViewerTimeZone(ctx.bindings.viewerTimeZone),
+					),
+				),
+				"text",
+			);
 	}
 	if (!ctx.submissionLiteralText) return;
 	if (ctx.submittedUpdateAnswer) {

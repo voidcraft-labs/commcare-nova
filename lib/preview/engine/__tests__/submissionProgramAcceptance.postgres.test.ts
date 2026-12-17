@@ -71,6 +71,7 @@ import {
 import { planPlacements } from "@/lib/commcare/placement";
 import { placementsToHold } from "@/lib/commcare/placementHolds";
 import { serializeXml } from "@/lib/commcare/serializeXml";
+import { buildXForm } from "@/lib/commcare/xform";
 import { parseXml } from "@/lib/commcare/xmlParse";
 import type { AppDatabase } from "@/lib/db/pg";
 import { addCaseOperationMutations } from "@/lib/doc/caseOperationMutations";
@@ -131,6 +132,7 @@ import {
 	matchesPattern,
 	matchNone,
 	neq,
+	now,
 	or,
 	prop,
 	qualifiedLiteral,
@@ -140,6 +142,7 @@ import {
 	tableColumn,
 	tableLookup,
 	term,
+	today,
 } from "@/lib/domain/expression";
 import {
 	CASEDB_READING,
@@ -2153,6 +2156,86 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	it.each([false, true])(
+		"keeps a generated opening day in a later Save to Case calculation (custom label %s)",
+		async (labelled) => {
+			const { doc: base, formUuid } = acceptanceDoc(() => [
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_day",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_day"],
+					},
+					writes: [
+						{ property: "date_opened", value: today() },
+						{
+							property: "op_status",
+							value: concat(
+								term(literal("seen=")),
+								savedUpdateLeaf("date_opened"),
+							),
+						},
+					],
+				},
+			]);
+			const doc = labelled
+				? editDoc(base, (draft) => {
+						draft.caseTypes?.[0].properties.push({
+							name: "date_opened",
+							label: proseText("Enrollment date"),
+						});
+					})
+				: base;
+			assertAdmittedPreviewDoc(doc);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+				undefined,
+				{ viewerTimeZone: "UTC" },
+			);
+			const utcDay = () => new Date().toISOString().slice(0, 10);
+			const before = utcDay();
+			const result = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				"UTC",
+				opening,
+			);
+			const saved = await loadCase(store, SESSION_CASE);
+			const day = saved?.opened_on?.toISOString().slice(0, 10);
+			expect([before, utcDay()]).toContain(day);
+			// The second calculation reads the generated update leaf before
+			// HQ receives the day as an instant at midnight.
+			expect(saved?.properties.op_status).toBe(`seen=${day}`);
+			const local = result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			);
+			expect(local?.properties.op_status).toBe(`seen=${day}`);
+			const xml = parseXml(
+				buildXForm(doc, formUuid, {
+					xmlns: "http://openrosa.org/formdesigner/opening-day",
+					moduleCaseType: "patient",
+				}),
+			);
+			const bind = findOne(
+				(node) =>
+					node.name === "bind" &&
+					node.attribs.nodeset?.endsWith("/update/date_opened") === true,
+				xml.children,
+			);
+			expect(bind?.attribs.calculate).toBe("today()");
+		},
+	);
+
 	it.each([
 		[
 			"2024-02-29",
@@ -2357,6 +2440,271 @@ describe("engine → builder → executor acceptance", () => {
 					rows: [{ case_id: SESSION_CASE, opened_on: new Date(serverDate) }],
 				});
 			}
+		},
+	);
+
+	it.each([
+		["Web Apps", "now"],
+		["Android", "now"],
+		["Web Apps", "automatic now"],
+		["Android", "automatic now"],
+		["Web Apps", "automatic copy"],
+		["Android", "automatic copy"],
+		["Web Apps", "today"],
+		["Android", "today"],
+		["Web Apps", "labelled today"],
+		["Android", "labelled today"],
+		["Web Apps", "mixed day"],
+		["Android", "mixed day"],
+		["Web Apps", "mixed text"],
+		["Android", "mixed text"],
+		["Web Apps", "conditional now"],
+		["Android", "conditional now"],
+		["Web Apps", "conditional day"],
+		["Android", "conditional day"],
+	] as const)(
+		"submits an older unmarked opening day from a direct Hidden Value (%s, %s)",
+		async (platform, source) => {
+			const mixed = source === "mixed day" || source === "mixed text";
+			const calendar =
+				source === "today" || source === "labelled today" || mixed;
+			const clock = !calendar && source !== "conditional day";
+			const copy = source === "automatic copy";
+			const conditional =
+				copy || source === "conditional now" || source === "conditional day";
+			const {
+				doc: base,
+				formUuid,
+				uuids,
+			} = acceptanceDoc(({ extra }) => [
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_date",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_date"],
+					},
+					writes: [
+						{
+							property: "date_opened",
+							value:
+								source === "conditional day"
+									? dateCoerce(term(formField(extra)))
+									: term(formField(extra)),
+						},
+						{
+							property: "op_status",
+							value: concat(
+								term(literal("seen=")),
+								savedUpdateLeaf("date_opened"),
+							),
+						},
+					],
+				},
+			]);
+			// Older saves could leave this direct assignment unmarked even
+			// when the Hidden Value's bind preserved the clock.
+			const doc = editDoc(base, (draft) => {
+				if (source === "labelled today") {
+					draft.caseTypes?.[0].properties.push({
+						name: "date_opened",
+						label: proseText("Enrollment date"),
+					});
+				}
+				if (calendar && !mixed) {
+					const value = term(formField(uuids.extra));
+					const selected = ifExpr(
+						eq(formField(uuids.note), literal("other")),
+						today(),
+						value,
+					);
+					const ops = draft.forms[formUuid].caseOperations;
+					ops
+						?.find((op) => op.uuid === OP_ROOT)
+						?.writes?.push({
+							property: "visit_note",
+							value: source === "today" ? value : selected,
+						});
+					draft.caseTypes?.push({ name: "visit", properties: [] });
+					ops?.push({
+						action: "create",
+						uuid: OP_REPEAT,
+						id: "record_visit",
+						caseType: "visit",
+						name: term(literal("Visit")),
+						target: { kind: "new" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "record_visit"],
+						},
+						writes: [{ property: "date_opened", value: selected }],
+					});
+				}
+				const calculate = mixed
+					? ifExpr(
+							eq(formField(uuids.note), literal("text")),
+							formatDate(today(), "%Y-%m-%d"),
+							today(),
+						)
+					: conditional
+						? ifExpr(
+								eq(formField(uuids.note), literal("clock")),
+								now(),
+								today(),
+							)
+						: clock
+							? now()
+							: today();
+				const relay = testUuid("clock-relay");
+				if (copy) {
+					const first = testUuid("clock-source");
+					draft.fields[first] = {
+						kind: "hidden",
+						uuid: first,
+						id: "source",
+						answerType: "datetime",
+						calculate,
+					};
+					draft.fields[relay] = {
+						kind: "hidden",
+						uuid: relay,
+						id: "relay",
+						answerType: "datetime",
+						calculate: term(formField(first)),
+					};
+					draft.fieldParent[first] = formUuid;
+					draft.fieldParent[relay] = formUuid;
+					const order = draft.fieldOrder[formUuid];
+					order.splice(order.indexOf(uuids.extra), 0, first, relay);
+				}
+				draft.fields[uuids.extra] = fieldSchema.parse({
+					kind: "hidden",
+					uuid: uuids.extra,
+					id: "stamp",
+					...((source === "now" ||
+						source === "conditional now" ||
+						source === "conditional day") && { answerType: "datetime" }),
+					calculate: copy ? term(formField(relay)) : calculate,
+				});
+			});
+			assertAdmittedPreviewDoc(doc);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			if (calendar && !mixed)
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "visit",
+					caseTypeSchemas: buildCaseTypeMap(doc),
+				});
+			const device = platform === "Android" ? androidDevice() : webAppsDevice();
+			const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+			const { opening, snapshot, boundCases } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+				undefined,
+				{ device, viewerTimeZone: zone },
+			);
+			const instant = Date.parse("2025-04-05T23:24:47.125Z");
+			const printed = instantDatetimeValue(instant, zone);
+			const day = printed.slice(0, 10);
+			const time = vi.spyOn(Date, "now").mockReturnValue(instant);
+			let mutation: Awaited<ReturnType<typeof recordWorkerSubmission>>;
+			try {
+				mutation = await recordWorkerSubmission({
+					history: mixed ? "required" : "absent",
+					doc,
+					form: formUuid,
+					entry: ENTRY_KEY,
+					device,
+					caseDatabase: snapshot,
+					caseId: SESSION_CASE,
+					boundCases,
+					entryChoices: [],
+					heldEntryValues: opening.resolvedEntries,
+					answers: conditional
+						? { "/data/note": "clock" }
+						: source === "mixed text"
+							? { "/data/note": "text" }
+							: undefined,
+				});
+			} finally {
+				time.mockRestore();
+			}
+			const answer = mutation.operationAnswers?.root.find(
+				(entry) => entry.fieldUuid === uuids.extra,
+			);
+			// The conditional took its now() branch. Its Hidden Value holds
+			// the instant even when the update takes only its calendar day.
+			// today() in the same date-and-time bind holds local midnight.
+			// Its bare update must still save only the calendar day.
+			const midnight = instantDatetimeValue(
+				new Date(day + "T00:00:00").getTime(),
+				zone,
+			);
+			expect(answer?.value).toBe(
+				source === "mixed text" ? day : calendar ? midnight : printed,
+			);
+			const result = await submitMutation(
+				doc,
+				store,
+				mutation,
+				undefined,
+				zone,
+				opening,
+				device,
+			);
+			// HQ accepts the full instant. Core needs a calendar day, so a
+			// timestamp blocks the local read until the next restore.
+			const received = clock ? new Date(instant) : new Date(day);
+			const saved = await loadCase(store, SESSION_CASE);
+			expect(saved?.opened_on).toEqual(received);
+			const submitted = clock ? "2025-04-05T23:24:47.125000Z" : day;
+			expect(saved?.properties.op_status).toBe(`seen=${submitted}`);
+			if (calendar && !mixed) {
+				expect(saved?.properties.visit_note).toBe(day);
+				const created = result.caseDatabasePatch?.rows.find(
+					(row) => row.case_type === "visit",
+				);
+				expect(created?.opened_on).toEqual(received);
+				expect(created?.deviceInvalidOpenedOn).toBeUndefined();
+			}
+			const local = result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			);
+			expect(local?.opened_on).toEqual(clock ? null : received);
+			expect(local?.deviceInvalidOpenedOn).toBe(clock ? true : undefined);
+			const read = {
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				restoreScope: { ownerIds: [ACTOR] },
+				tileGrouping: "flat" as const,
+				page: { offset: 0, limit: 10 },
+			};
+			const restored = {
+				kind: "rows",
+				rows: [{ case_id: SESSION_CASE, opened_on: received }],
+			};
+			await expect(
+				readDeviceCaseList(store, {
+					...read,
+					deviceCasePatch: result.caseDatabasePatch,
+				}),
+			).resolves.toMatchObject(
+				clock
+					? {
+							kind: "data-refused",
+							reason: { kind: "invalid-case-opened-date" },
+						}
+					: restored,
+			);
+			await expect(readDeviceCaseList(store, read)).resolves.toMatchObject(
+				restored,
+			);
 		},
 	);
 

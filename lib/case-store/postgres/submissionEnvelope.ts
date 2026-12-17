@@ -149,10 +149,10 @@ import {
 } from "@/lib/domain/expression/walk";
 import { loadUpdateKey } from "@/lib/domain/forms";
 import {
+	calendarDayText,
 	caseDatetimeValue,
 	caseInstantText,
 	instantDatetimeValue,
-	storageDatetimeValue,
 	wireTimeOfDay,
 } from "@/lib/domain/temporalValues";
 import { readNumericAnswer } from "@/lib/preview/numericAnswer";
@@ -1806,7 +1806,7 @@ export function storageValueFromEvaluation(
 		}
 		case "date": {
 			if (value instanceof Date) return localDayText(value);
-			return dayText(String(value), zone);
+			return calendarDayText(String(value), zone);
 		}
 		case "datetime": {
 			// A date and time on a case is the text CommCare HQ stores, UTC
@@ -1852,22 +1852,6 @@ export function storageValueFromEvaluation(
 			);
 		}
 	}
-}
-
-/**
- * The day a `date` property keeps of a value's text. A date and time (a
- * date-and-time question's answer saved to a day,
- * `ruleSets.ts::isAnswerWriteAssignable`) keeps the day of its moment where
- * the device is: Core wraps it as `DateData` (`Recalculate.java::wrapData`),
- * which a device writes as its day in its own zone, the viewer's here
- * (`zone`). Any other text is kept as it is, for the schema to judge.
- */
-function dayText(text: string, zone: string): string {
-	const trimmed = text.trim();
-	if (!trimmed.includes("T")) return text;
-	const instant = Date.parse(storageDatetimeValue(trimmed, zone));
-	if (Number.isNaN(instant)) return text;
-	return instantDatetimeValue(instant, zone).slice(0, 10);
 }
 
 /** node-postgres parses a `date` column in LOCAL time; read the local
@@ -1927,11 +1911,19 @@ function propertyDateTimeBinding(
 	const write = envelope.operation.writes?.[index];
 	if (!write) return;
 	const source = caseWriteValueField(write.value);
+	// Date opened takes a calendar day unless the form saves an
+	// actual timestamp answer. Giving the built-in property a label
+	// adds it to the storage catalog as a datetime. That read type
+	// must not turn today() into a formatted instant on an update.
+	const destination =
+		write.property === CASE_OPENED_DAY_PROPERTY
+			? "text"
+			: writeDataType(program, envelope, index);
 	if (
 		savesFormattedInstant(
 			write,
 			write.value.kind === "date-coerce" ? write.value : undefined,
-			writeDataType(program, envelope, index),
+			destination,
 			source?.link === false
 				? program.formFieldTypes?.get(source.field)
 				: undefined,
@@ -3793,7 +3785,10 @@ function savedUpdateReader(
 		// A marked property needs the actual calculated answer below.
 		if (!metadata && replayed === undefined) return;
 		if ((replayed ?? program.formFieldHeld?.get(field)) === "date")
-			return dayText(answer, resolveViewerTimeZone(program.viewerTimeZone));
+			return calendarDayText(
+				answer,
+				resolveViewerTimeZone(program.viewerTimeZone),
+			);
 		if (replayed !== undefined) return answer;
 	};
 }

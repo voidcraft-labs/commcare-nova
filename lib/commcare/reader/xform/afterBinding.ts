@@ -46,6 +46,7 @@ import {
 } from "@/lib/domain/localization";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
+import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 import { TriggerDag } from "@/lib/preview/engine/triggerDag";
 import { availableCasesNodeset, caseOptionsNodeset } from "../../caseOptions";
 
@@ -1264,6 +1265,16 @@ function withHiddenAnswerTypes(
 		const stored = doc.fields[uuid];
 		if (stored?.kind !== "hidden" || stored.answerType !== undefined) continue;
 		const writes = fieldCaseWriteViews(doc, uuid);
+		// A clock that sets Date opened must keep the source bind when
+		// that update switches between a held leaf and an ordinary write.
+		// Its other destinations must not decide whether we keep it.
+		if (
+			source === "datetime" &&
+			writes.some((write) => write.property === CASE_OPENED_DAY_PROPERTY)
+		) {
+			chosen.set(uuid, source);
+			continue;
+		}
 		if (
 			stage === "intermediate" &&
 			writes.some(

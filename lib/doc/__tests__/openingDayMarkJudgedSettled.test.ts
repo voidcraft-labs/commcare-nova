@@ -27,7 +27,6 @@ import {
 	eq,
 	formField,
 	literal,
-	now,
 	term,
 	today,
 } from "@/lib/domain/expression/builders";
@@ -261,10 +260,11 @@ it("keeps the first destination of a writer intact while another form reads its 
 		const second = draft.fields[reader.answer];
 		if (first.kind !== "hidden" || second.kind !== "hidden")
 			throw new Error("Expected two Hidden Values.");
-		first.calculate = now();
+		// A number cannot supply the day or a formatted timestamp.
+		first.calculate = term(literal(1));
 		second.calculate = coalesce(
 			term({ kind: "form-case", caseType: "patient", property: "stamp" }),
-			now(),
+			term(literal(2)),
 		);
 		draft.forms[writer.uuid].caseOperations?.[0].writes?.push({
 			property: "stamp",

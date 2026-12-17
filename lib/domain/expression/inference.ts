@@ -605,10 +605,19 @@ function judgeWriters(
 		const agreement = inference.propertyTypes
 			.get(writer.caseType)
 			?.get(writer.property) ?? { type: undefined, origin: undefined };
-		// A case's opening instant is read as datetime, while its write
-		// takes a day. Use the same contract as the operation slot.
+		// A direct Hidden Value can already save a full opening instant.
+		// The formatted write must keep its clock. A bare HQ day reads as
+		// date(field) and a calendar calculation still takes the day slot.
+		const opening =
+			writer.property === CASE_OPENED_DAY_PROPERTY &&
+			agreement.type === "datetime";
+		const heldType = inference.hiddenTypes.get(writer.field);
+		const lostInstant =
+			opening &&
+			inference.clockLost.has(writer.field) &&
+			(heldType === "datetime" || heldType === undefined);
 		const property =
-			writer.property === CASE_OPENED_DAY_PROPERTY
+			opening && writer.opinion !== "datetime" && !lostInstant
 				? { ...agreement, type: "date" as const }
 				: agreement;
 		const findings: HiddenWriterFinding[] = [];
@@ -2928,7 +2937,7 @@ class Inference {
 			const hiddenWriter = hiddenOpinions.get(writer.field.uuid);
 			const opinion = hiddenWriter?.opinion;
 			const destination =
-				writer.property === CASE_OPENED_DAY_PROPERTY
+				writer.property === CASE_OPENED_DAY_PROPERTY && opinion !== "datetime"
 					? "date"
 					: state.properties.get(propertyKey(writer.caseType, writer.property))
 							?.type;

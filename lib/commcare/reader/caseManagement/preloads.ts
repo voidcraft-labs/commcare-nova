@@ -50,7 +50,6 @@ import {
 	holdsAsOpeningAssignment,
 	holdsEarlierDefault,
 	recordLateAssignment,
-	settleOpeningAssignments,
 } from "./openingAssignments";
 
 const F = "forms-and-case-writes";
@@ -936,7 +935,6 @@ function workerRecordRead(
  * load a later load-time value reads is the finding that it would move.
  */
 export function settlePreloads(ctx: ReadContext, form: DraftForm): void {
-	settleOpeningAssignments(ctx, form);
 	const candidates = CANDIDATES.get(form);
 	if (candidates === undefined || ctx.doc === undefined) return;
 	const ownType = ctx.draft.modules.find((one) => one.forms.includes(form))

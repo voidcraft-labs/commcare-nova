@@ -1284,6 +1284,7 @@ function clockStartingValue(form: DraftForm, field: DraftField) {
 export function hiddenClockAnswer(
 	form: DraftForm,
 	field: DraftField,
+	preloaded?: (form: DraftForm, field: DraftField) => boolean,
 	known = new Map<DraftField, ClockAnswer>(),
 ): ClockAnswer {
 	const cached = known.get(field);
@@ -1298,7 +1299,13 @@ export function hiddenClockAnswer(
 	const assignment =
 		calculate === undefined ? clockStartingValue(form, field) : undefined;
 	const expression = calculate ?? assignment;
-	if (expression === undefined) return UNKNOWN_ANSWER;
+	// A case preload is a ready action added by HQ at build. Its
+	// setvalue casts to the clock bind even with no authored default.
+	if (expression === undefined) {
+		const answer = preloaded?.(form, field) ? DAY_ANSWER : UNKNOWN_ANSWER;
+		known.set(field, answer);
+		return answer;
+	}
 	const parsed = sharedFormSyntax(expression);
 	if (!parsed.ok || !parsed.node) return UNKNOWN_ANSWER;
 	const readAnswer = (syntax: FormSyntax): ClockAnswer => {
@@ -1317,7 +1324,7 @@ export function hiddenClockAnswer(
 		if (answer?.kind === "datetime" || answer?.kind === "date")
 			return DAY_ANSWER;
 		if (answer !== undefined && boundDateTime(form, answer))
-			return hiddenClockAnswer(form, answer, known);
+			return hiddenClockAnswer(form, answer, preloaded, known);
 		return SCALAR_ANSWER;
 	};
 	const held = nativeClockAnswer(

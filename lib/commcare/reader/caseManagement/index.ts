@@ -131,6 +131,7 @@ import {
 import {
 	hasPendingOpeningAssignment,
 	retainOpeningDestinations,
+	settleOpeningAssignments,
 } from "./openingAssignments";
 import {
 	afterSyncUnwalked,
@@ -1484,6 +1485,9 @@ function* settleCaseManagementForms(
 			}
 			if (form.docType === "AdvancedForm")
 				settleAdvancedForm(ctx, ctx.doc ?? doc, form);
+			// The selected case is known now. A clock supplied by a
+			// preload alone must be typed before comparing its update.
+			settleOpeningAssignments(ctx, form);
 			settleSaveToCase(ctx, form);
 			settlePreloads(ctx, form);
 		}

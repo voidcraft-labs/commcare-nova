@@ -191,6 +191,7 @@ import {
 	repeatOfField,
 } from "./basicActions";
 import { conditionQuestionPath } from "./conditions";
+import { hasPendingOpeningAssignment } from "./openingAssignments";
 import {
 	blockTreesEqual,
 	type EarlierSpelling,
@@ -3128,7 +3129,7 @@ function readBlock(
 				sameXPathText(text, value.text, { ruleSet: "form" });
 			const clockAnswer =
 				bare && boundDateTime(form, readsField)
-					? hiddenClockAnswer(form, readsField)
+					? hiddenClockAnswer(form, readsField, hasPendingOpeningAssignment)
 					: undefined;
 			const ordinaryClock =
 				bare &&
