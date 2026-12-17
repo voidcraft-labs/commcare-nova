@@ -71,7 +71,7 @@ export function detailTabTypeCheck(
 				slot,
 				member: { tabUuid: tab.uuid },
 			} as const;
-			const context = slotContext(doc, ref, tables ?? new Map());
+			const context = slotContext(doc, ref, tables);
 			const errors = context
 				? semanticCheckErrors(checkExpression(expr, context))
 				: ([

@@ -1,3 +1,4 @@
+import { freeze } from "immer";
 import type { LookupDefinitionIndex } from "@/lib/domain/expression/context";
 import type { LookupValidationContext } from "./lookupReferences";
 
@@ -13,8 +14,15 @@ export function lookupExpressionDefinitions(
 	if (context.kind === "unavailable") return "unavailable";
 	const cached = DEFINITION_INDEXES.get(context);
 	if (cached !== undefined) return cached;
-	const definitions: LookupDefinitionIndex = new Map(
-		context.definitions.map((table) => [table.id, table]),
+	// The editor holds this index in a frozen answer. Own its definitions
+	// before freezing, including the nested columns and their properties.
+	const definitions: LookupDefinitionIndex = freeze(
+		new Map(
+			structuredClone(context.definitions).map(
+				(table) => [table.id, table] as const,
+			),
+		),
+		true,
 	);
 	DEFINITION_INDEXES.set(context, definitions);
 	return definitions;

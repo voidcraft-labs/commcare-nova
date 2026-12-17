@@ -10,6 +10,7 @@ import {
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import { type BlueprintDocShape, NEW_APP_SETTINGS } from "@/lib/domain";
+import { slotContext, typeOf } from "@/lib/domain/expression";
 import {
 	formFixture,
 	ids,
@@ -53,7 +54,12 @@ import type {
 	FieldExpressionSlotRef,
 } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
-import { checkFormLogicSlot, formLogicFindings } from "../formLogicFindings";
+import {
+	checkFormLogicSlot,
+	formLogicFindings,
+	withFormChildren,
+} from "../formLogicFindings";
+import { lookupTypeIndex } from "../lookupTypeContext";
 import { runValidation } from "../runner";
 
 const field = (uuid: typeof ids.time): Expression => ({
@@ -1157,4 +1163,27 @@ describe("the session and search reads a form makes", () => {
 			findings(calculateOf(READS_HIDDEN), term(input(READS_INPUT))),
 		).toEqual([]);
 	});
+});
+
+it("checks the same saved calculation only once per reading across repeated validation", () => {
+	const doc = formFixture();
+	const field = doc.fields[ids.hidden];
+	if (field.kind !== "hidden" || !field.calculate)
+		throw new Error("Missing saved calculation.");
+	const contexts = new Set();
+	const types = new Set();
+	for (let i = 0; i < 20; i++) {
+		const ctx = slotContext(
+			doc,
+			{ entity: "field", uuid: ids.hidden, slot: "calculate" },
+			lookupTypeIndex(LOOKUP_CONTEXT_UNAVAILABLE),
+		);
+		if (!ctx) throw new Error("Missing calculation context.");
+		const reading = withFormChildren(doc, ctx);
+		contexts.add(reading);
+		types.add(typeOf(field.calculate, reading));
+	}
+	expect(contexts.size).toBe(1);
+	expect(types.size).toBe(1);
+	expect(types.has(undefined)).toBe(false);
 });

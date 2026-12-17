@@ -58,7 +58,7 @@ export function matchModeOnDeviceCompatibility(
 			return offender === undefined ? undefined : buildError(slot, offender);
 		},
 		judgeCsqlPredicate(predicate, slot) {
-			const context = slotContext(doc, slot.ref, lookupTables ?? new Map());
+			const context = slotContext(doc, slot.ref, lookupTables);
 			if (context === undefined) return undefined;
 			let offender: MatchPredicate | undefined;
 			walkCsqlOnDeviceNodes(predicate, context, {

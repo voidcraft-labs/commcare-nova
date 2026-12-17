@@ -22,6 +22,7 @@ import {
 	documentAnswerBy,
 	documentWorkspace,
 	type Frozen,
+	ownedSnapshot,
 	partAnswer,
 	partAnswerBy,
 	partsAnswer,
@@ -685,4 +686,31 @@ describe("carryAnswer", () => {
 			/not one documentAnswer returned/,
 		);
 	});
+});
+
+it("walks an owned lookup catalog once across distinct slot answers", () => {
+	let visits = 0;
+	class Columns extends Map<string, string> {
+		override values() {
+			visits++;
+			return super.values();
+		}
+	}
+	const table = new Columns([["age", "number"]]);
+	const index = ownedSnapshot(
+		"lookup column types",
+		new Map([["people", table]]),
+	);
+	const afterSnapshot = visits;
+	expect(afterSnapshot).toBeGreaterThan(0);
+	const context = documentAnswerBy(
+		"slot with catalog",
+		(key: string) => key,
+		(_doc: BlueprintDoc, key: string) => ({ key, index }),
+	);
+	const doc = clinic();
+	for (const key of ["a", "b", "c"])
+		expect(context(doc, key).index).toBe(index);
+	expect(visits).toBe(afterSnapshot);
+	expect(() => table.delete("age")).toThrow();
 });

@@ -40,7 +40,7 @@ export function searchInputDefaultTypeCheck(
 				slot: "search_input_default",
 				member: { searchInputUuid: input.uuid },
 			},
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		if (ctx === undefined) continue;
 		const checked = semanticCheckErrors(checkExpression(inputDefault, ctx));

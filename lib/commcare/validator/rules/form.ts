@@ -1,3 +1,4 @@
+import { EMPTY_LOOKUP_TYPES } from "@/lib/domain/expression/lookupTypes";
 import { routeContainsForm } from "@/lib/domain/listedForms";
 import { retainedNavigationPackageProblem } from "@/lib/domain/mediaPlacement";
 /**
@@ -474,7 +475,7 @@ function ownCaseConditionValidation(
 		const typeContext = slotContext(
 			doc,
 			{ entity: "form", uuid: ctx.formUuid, slot },
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		if (typeContext === undefined)
 			throw new Error(
@@ -739,7 +740,7 @@ function formLinkValidation(
 	form: Form,
 	ctx: FormContext,
 	mod: Module,
-	lookupTables: LookupTypeIndex = new Map(),
+	lookupTables: LookupTypeIndex = EMPTY_LOOKUP_TYPES,
 ): ValidationError[] {
 	const links = form.formLinks;
 	const otherwise = form.otherwise;

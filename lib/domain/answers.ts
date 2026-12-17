@@ -288,6 +288,19 @@ function slot(
  * subjects. */
 const givenOut = new WeakSet<object>();
 
+/** Finish a freshly built value owned by the caller, such as the lookup
+ * catalog a reader supplies to every slot. Check and freeze it once, so
+ * answers that contain it do not walk the whole catalog again. Never pass
+ * borrowed state: this freezes the value and its contents in place. */
+export function ownedSnapshot<T extends object>(
+	name: string,
+	value: T,
+): Frozen<T> {
+	freezeAnswer(name, value, new Set());
+	givenOut.add(value);
+	return value as Frozen<T>;
+}
+
 /** The levels being derived, innermost last. */
 const deriving: Level[] = [];
 
@@ -320,10 +333,7 @@ function settle(
 		const value = owner.derive(subject, a, b, c, d);
 		if (at.state === DERIVING) {
 			if (keep) {
-				if (owner.freezes) {
-					freezeAnswer(owner.name, value, new Set());
-					if (isObject(value)) givenOut.add(value);
-				}
+				if (owner.freezes && isObject(value)) ownedSnapshot(owner.name, value);
 				at.value = value;
 			} else if (depth > 0 && owner.holds && !isDraft(subject)) {
 				at.value = value;
@@ -718,11 +728,7 @@ export function answerOverBy<S extends object, A extends AnswerArgs, T>(
  * - a form's plan of generated nodes (`lib/commcare/xform/generatedNodes.ts::
  *   planGeneratedNodes`), one per document and form, which takes a clock
  *   node's name the first time the emitter asks for it and records it among
- *   the plan's nodes;
- * - the reader's slot contexts (`lib/commcare/reader/expressions/index.ts`)
- *   and the editor's (`lib/doc/hooks/useXPathSlots.ts`), one per document,
- *   lookup index and slot, each of which holds its asker's own lookup
- *   index, an object its owner would find frozen.
+ *   the plan's nodes.
  *
  * Each caller asks for the one kept object instead of making its own.
  * `whenOpen` says what an ask with a document still open gets: "fresh", a

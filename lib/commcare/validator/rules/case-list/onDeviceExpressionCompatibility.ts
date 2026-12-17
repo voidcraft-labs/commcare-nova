@@ -63,7 +63,7 @@ export function onDeviceExpressionCompatibility(
 		slot: ModuleWireSlotIdentity,
 		mode: "condition" | "value" | "csql",
 	) => {
-		const ctx = slotContext(doc, slot.ref, lookupTables ?? new Map());
+		const ctx = slotContext(doc, slot.ref, lookupTables);
 		if (ctx === undefined) return undefined;
 		const issue = findSlotIssue(expression, ctx, mode);
 		return issue === undefined ? undefined : buildError(slot, issue);

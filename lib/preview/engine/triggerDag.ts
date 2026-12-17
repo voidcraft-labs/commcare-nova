@@ -1455,10 +1455,10 @@ export class TriggerDag {
 				// Required is a triggerable, but cannot cascade: its result
 				// changes only metadata. It cannot close a native value cycle.
 				if (ref.slot === "relevant" || ref.slot === "calculate") {
-					const target = slotContext(doc, ref, new Map(), { form })?.sourceNode;
+					const target = slotContext(doc, ref, undefined, { form })?.sourceNode;
 					if (target !== undefined) add(expression, target, ref.slot);
 				} else if (field.kind === "connect_activity") {
-					const target = slotContext(doc, ref, new Map(), { form })?.sourceNode;
+					const target = slotContext(doc, ref, undefined, { form })?.sourceNode;
 					if (target !== undefined) add(expression, target, "calculate");
 				} else if (!countFeedback && ref.slot === "default_value")
 					add(expression, row, "calculate", false);
@@ -1579,7 +1579,7 @@ export class TriggerDag {
 			if (field.kind !== "group" && field.kind !== "repeat") continue;
 			const ref = { entity: "field", uuid, slot: "relevant" } as const;
 			if (expressionAt(doc, ref) === undefined) continue;
-			const target = slotContext(doc, ref, new Map(), { form })?.sourceNode;
+			const target = slotContext(doc, ref, undefined, { form })?.sourceNode;
 			const container = target === undefined ? undefined : pathOf(target);
 			if (target === undefined || container === undefined) continue;
 			const descend = (node: FormNodeRef): void => {

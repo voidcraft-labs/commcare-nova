@@ -73,7 +73,7 @@ export function calculatedColumnTypeCheck(
 						slot: "case_list_mapping_condition",
 						member: { columnUuid: column.uuid, rowUuid: row.uuid },
 					},
-					lookupTables ?? new Map(),
+					lookupTables,
 				);
 				if (!ctx) continue;
 				for (const problem of semanticCheckErrors(
@@ -155,7 +155,7 @@ export function calculatedColumnTypeCheck(
 					slot: "case_list_column_expression",
 					member: { columnUuid: column.uuid, branch: "search-result" },
 				},
-				lookupTables ?? new Map(),
+				lookupTables,
 			);
 			if (resultContext)
 				for (const error of semanticCheckErrors(
@@ -209,7 +209,7 @@ export function calculatedColumnTypeCheck(
 				slot: "case_list_column_expression",
 				member: { columnUuid: column.uuid },
 			},
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		if (ctx === undefined) continue;
 		const scopes = [ctx];
@@ -280,7 +280,7 @@ export function calculatedColumnTypeCheck(
 				slot: "case_list_sort_expression",
 				member: { sortUuid: rule.uuid },
 			},
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		if (!context) continue;
 		for (const error of semanticCheckErrors(

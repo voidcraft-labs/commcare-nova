@@ -18,6 +18,7 @@ import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { proseText } from "@/lib/domain";
 import type { ProseSlotRef } from "@/lib/domain/expression/types";
+import type { LookupRevision, LookupTableId } from "@/lib/lookup/types";
 import { expressionEditorContextFor } from "../useXPathSlots";
 
 const SUMMARY = testUuid("editor-context-summary");
@@ -124,4 +125,29 @@ describe("one editor context per calculated value", () => {
 		expect(fresh).not.toBe(first);
 		expect(fresh?.scope.current).toBeUndefined();
 	});
+});
+
+it("owns the lookup definitions and address it keeps for lint and completion", () => {
+	const doc = labelWithTwoValues();
+	const slot = { ...LABEL };
+	const table = {
+		id: "00000000-0000-7000-8000-0000000000a1" as LookupTableId,
+		tag: "areas",
+		name: "Areas",
+		definitionRevision: "1" as LookupRevision,
+		columns: [],
+	};
+	const lookup = {
+		kind: "available",
+		projectRevision: table.definitionRevision,
+		projectId: "sample",
+		definitions: [table],
+	} as const;
+	const ctx = expressionEditorContextFor(doc, slot, lookup);
+	if (!ctx || ctx.scope.lookup === "unavailable")
+		throw new Error("Expected editor lookup definitions.");
+	expect(Object.isFrozen(ctx)).toBe(true);
+	expect(Object.isFrozen(slot)).toBe(false);
+	table.name = "New name";
+	expect(ctx.scope.lookup.get(table.id)?.name).toBe("Areas");
 });

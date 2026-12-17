@@ -152,7 +152,7 @@ function expressionReadsSelectedCase(
 	slot: SlotContextRef,
 	expression: Expression,
 ): boolean {
-	const context = slotContext(doc, slot, new Map());
+	const context = slotContext(doc, slot);
 	if (context === undefined) return false;
 	const root = activeRowScope(context);
 	let found = false;

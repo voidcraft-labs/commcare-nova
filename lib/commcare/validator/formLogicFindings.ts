@@ -1,9 +1,11 @@
+import { answerOverBy } from "@/lib/domain/answers";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import {
 	type ExpressionContext,
 	type LookupTypeIndex,
 	slotContext,
 } from "@/lib/domain/expression/context";
+import { EMPTY_LOOKUP_TYPES } from "@/lib/domain/expression/lookupTypes";
 import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
 import { expressionSlotLabel } from "@/lib/domain/expression/slotLabels";
 import {
@@ -760,20 +762,28 @@ export function withFormChildren(
 	ctx: ExpressionContext,
 	readsCaseEffect = false,
 ): ExpressionContext {
-	const form = ctx.form;
-	if (!doc || !form) return ctx;
-	let projection: ReturnType<typeof formNodeProjection> | undefined;
-	const projected = () =>
-		(projection ??= formNodeProjection(doc, form, {
-			surface: "wire",
-			tolerateInvalidCaseLayout: true,
-		}));
-	return {
-		...ctx,
-		...(readsCaseEffect && { formNodeGraph: projected().graph }),
-		formChildren: (parent) => projected().orderedChildren?.(parent) ?? [],
-	};
+	return doc && ctx.form ? projectedContext(ctx, doc, readsCaseEffect) : ctx;
 }
+
+const projectedContext = answerOverBy(
+	"expression context with form children",
+	(doc: BlueprintDoc, readsCaseEffect: boolean) => [doc, readsCaseEffect],
+	(ctx: ExpressionContext, doc, readsCaseEffect): ExpressionContext => {
+		const form = ctx.form;
+		if (!form) return ctx;
+		let projection: ReturnType<typeof formNodeProjection> | undefined;
+		const projected = () =>
+			(projection ??= formNodeProjection(doc, form, {
+				surface: "wire",
+				tolerateInvalidCaseLayout: true,
+			}));
+		return {
+			...ctx,
+			...(readsCaseEffect && { formNodeGraph: projected().graph }),
+			formChildren: (parent) => projected().orderedChildren?.(parent) ?? [],
+		};
+	},
+);
 
 export function formLogicFindings(
 	expression: Expression,
@@ -953,7 +963,7 @@ export function checkFormLogicSlot(
 	doc: BlueprintDoc,
 	slot: SlotContextRef,
 	expression: Expression,
-	lookupTables: LookupTypeIndex = new Map(),
+	lookupTables: LookupTypeIndex = EMPTY_LOOKUP_TYPES,
 	preparedContext?: ExpressionContext,
 ): readonly ValidationError[] {
 	const ctx = preparedContext ?? slotContext(doc, slot, lookupTables);

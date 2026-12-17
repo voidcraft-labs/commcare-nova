@@ -73,7 +73,7 @@ export function csqlPredicateRepresentability(
 				uuid: moduleUuid,
 				slot: searchConditionSlot(mod.caseListConfig),
 			},
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		if (effective !== undefined && context !== undefined) {
 			slots.push({
@@ -104,7 +104,7 @@ export function csqlPredicateRepresentability(
 				slot: "search_input_predicate",
 				member: { searchInputUuid: input.uuid },
 			},
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		if (context === undefined) continue;
 		slots.push({

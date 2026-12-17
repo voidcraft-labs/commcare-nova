@@ -40,7 +40,7 @@ export function caseListDeviceLookup(
 		slotContext(
 			doc,
 			{ entity: "module", uuid: moduleUuid, slot: "device_lookup_result_key" },
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 	const invalidExtra = config.deviceLookup.extras.some((extra) => {
 		if ("legacyText" in extra) {
@@ -63,7 +63,7 @@ export function caseListDeviceLookup(
 				slot: "device_lookup_extra_value",
 				member: { extraUuid: extra.uuid },
 			},
-			lookupTables ?? new Map(),
+			lookupTables,
 		);
 		return (
 			!context || checkExpression(extra.formula, context).errors.length > 0
