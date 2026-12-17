@@ -1,5 +1,5 @@
 diff --git a/content/docs/project-data.mdx b/content/docs/project-data.mdx
-index dc5edb74..5e695ce7 100644
+index dc5edb74..fed63be0 100644
 --- a/content/docs/project-data.mdx
 +++ b/content/docs/project-data.mdx
 @@ -434,7 +434,8 @@ reading it.
@@ -7,13 +7,13 @@ index dc5edb74..5e695ce7 100644
  back to CommCare HQ could change that column to text. Nova leaves the
  table with your Project if the change would stop the app from supplying
 -a date. This also applies when a Hidden Value looks up the date.
-+a date. Nova also checks a Hidden Value’s starting answer and any
-+other form that saves the date to a case property.
++a date. Nova also checks starting answers for questions and Hidden Values,
++including dates saved to a case property by another form.
  You can keep the table in Nova or choose another source for the date
  before transferring the table.
  
 diff --git a/lib/deployment/__tests__/managedTables.postgres.test.ts b/lib/deployment/__tests__/managedTables.postgres.test.ts
-index 36f8b351..d669336e 100644
+index 36f8b351..423436ab 100644
 --- a/lib/deployment/__tests__/managedTables.postgres.test.ts
 +++ b/lib/deployment/__tests__/managedTables.postgres.test.ts
 @@ -39,6 +39,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -34,12 +34,16 @@ index 36f8b351..d669336e 100644
  import type { LookupTableId } from "@/lib/domain/lookupIds";
  import { proseText } from "@/lib/domain/prose";
  import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
-@@ -1063,24 +1067,35 @@ describe("transferring a table that supplies the opening day", () => {
+@@ -1063,24 +1067,42 @@ describe("transferring a table that supplies the opening day", () => {
  	 * opening day moves neither the reviewed app IDs nor the table revisions. */
  	async function openingDayReader(
  		copy: ManagedCopy,
 -		source: "direct" | "hidden",
-+		source: "direct" | "hidden" | "date" | "datetime",
++		source:
++			| "direct"
++			| "hidden"
++			| { kind: "hidden"; answerType: "date" | "datetime" }
++			| { kind: "date" | "datetime" },
  	) {
  		const { tableId } = copy;
  		const { day, columnId } = await addOpeningDayColumn(tableId);
@@ -63,18 +67,21 @@ index 36f8b351..d669336e 100644
  						id: "visit_day",
  						calculate: text,
  					};
-+				} else if (source === "date" || source === "datetime") {
++				} else if (typeof source === "object") {
++					if (source.kind === "datetime")
++						draft.appSettings.runsOnlyOn = "android";
 +					draft.fields[CLOSED_FIELD] = {
 +						uuid: CLOSED_FIELD,
-+						kind: "hidden",
 +						id: "visit_day",
-+						answerType: source,
++						...(source.kind === "hidden"
++							? source
++							: { ...source, label: proseText("Visit day") }),
 +						default_value: day,
 +					};
  				}
  			},
  		);
-@@ -1090,7 +1105,7 @@ describe("transferring a table that supplies the opening day", () => {
+@@ -1090,7 +1112,7 @@ describe("transferring a table that supplies the opening day", () => {
  		});
  		await repairLookupReferenceEdges(appId);
  		async function save(value: Expression) {
@@ -83,7 +90,7 @@ index 36f8b351..d669336e 100644
  				? {
  						kind: "updateField",
  						uuid: CLOSED_FIELD,
-@@ -1126,10 +1141,10 @@ describe("transferring a table that supplies the opening day", () => {
+@@ -1126,10 +1148,10 @@ describe("transferring a table that supplies the opening day", () => {
  				({ uuid }) => uuid === HELD,
  			);
  			expect(held?.writes).toEqual([
@@ -96,29 +103,45 @@ index 36f8b351..d669336e 100644
  	}
  
  	function expectOpeningDayRefusal(result: ManagedTableOutcome) {
-@@ -1211,9 +1226,44 @@ describe("transferring a table that supplies the opening day", () => {
+@@ -1211,9 +1233,60 @@ describe("transferring a table that supplies the opening day", () => {
  		expect(await getLookupTable(EDITOR_LOOKUP, tableId)).toEqual(before);
  	});
  
 -	it.each(["directly", "through a condition"] as const)(
 -		"blocks a hand-back only while a second form saves the table's day through a case property (%s)",
 -		async (read) => {
-+	it.each(["date", "datetime"] as const)(
-+		"refuses a hand-back when Date opened uses a Hidden Value starting from the Date column (%s)",
-+		async (answerType) => {
++	it.each([
++		["a Hidden Value", "date"],
++		["a Hidden Value", "datetime"],
++		["a visible question", "date"],
++		["a visible question", "datetime"],
++	] as const)(
++		"refuses a hand-back when Date opened uses %s starting from the Date column (%s)",
++		async (source, type) => {
 +			const { copy } = await seedApp();
 +			const { tableId } = copy;
 +			const taken = await manageAsReviewed(ADMIN_LOOKUP, tableId);
 +			if (!taken.ok) throw new Error(taken.message);
-+			const { appId, save, day } = await openingDayReader(copy, answerType);
-+			await save(term(formField(CLOSED_FIELD)));
++			const field =
++				source === "a Hidden Value"
++					? { kind: "hidden" as const, answerType: type }
++					: { kind: type };
++			const { appId, save, day, columnId } = await openingDayReader(
++				copy,
++				field,
++			);
++			const answer = term(formField(CLOSED_FIELD));
++			await save(field.kind === "datetime" ? dateCoerce(answer) : answer);
 +			const app = await loadApp(appId);
 +			if (!app) throw new Error("Missing the app that saves the opening day.");
 +			expect(app.blueprint.fields[CLOSED_FIELD]).toMatchObject({
-+				answerType,
++				...field,
 +				default_value: day,
 +			});
 +			const before = await getLookupTable(EDITOR_LOOKUP, tableId);
++			expect(
++				before.columns.find((column) => column.id === columnId)?.dataType,
++			).toBe("date");
 +			await withManagedPeer(async (peer) => {
 +				serveTableList(peer, DOMAIN, [fromHq]);
 +				serveRows(peer, DOMAIN, fromHq);
@@ -144,7 +167,7 @@ index 36f8b351..d669336e 100644
  			const { copy } = await seedApp();
  			const { tableId } = copy;
  			const taken = await manageAsReviewed(ADMIN_LOOKUP, tableId);
-@@ -1229,6 +1279,8 @@ describe("transferring a table that supplies the opening day", () => {
+@@ -1229,6 +1302,8 @@ describe("transferring a table that supplies the opening day", () => {
  			});
  			const [flag, otherDay] = history.columns;
  			const alternate = testUuid("history-day");
@@ -153,7 +176,7 @@ index 36f8b351..d669336e 100644
  			const stamp = term({
  				kind: "form-case",
  				caseType: "patient",
-@@ -1239,6 +1291,7 @@ describe("transferring a table that supplies the opening day", () => {
+@@ -1239,6 +1314,7 @@ describe("transferring a table that supplies the opening day", () => {
  				draft.caseTypes?.[0].properties.push({
  					name: "stamp",
  					label: proseText("Stamp"),
@@ -161,7 +184,7 @@ index 36f8b351..d669336e 100644
  				});
  				draft.fields[CLOSED_FIELD] = {
  					uuid: CLOSED_FIELD,
-@@ -1252,7 +1305,7 @@ describe("transferring a table that supplies the opening day", () => {
+@@ -1252,7 +1328,7 @@ describe("transferring a table that supplies the opening day", () => {
  					kind: "hidden",
  					id: "history_day",
  					answerType: "untyped",
@@ -170,7 +193,7 @@ index 36f8b351..d669336e 100644
  				});
  				draft.fields[SECOND_CLOSED_FIELD] = {
  					uuid: SECOND_CLOSED_FIELD,
-@@ -1278,12 +1331,44 @@ describe("transferring a table that supplies the opening day", () => {
+@@ -1278,12 +1354,44 @@ describe("transferring a table that supplies the opening day", () => {
  					(op) => op.uuid === SECOND_HELD,
  				);
  				if (!writer || !reader) throw new Error("Missing the case updates.");
@@ -216,7 +239,7 @@ index 36f8b351..d669336e 100644
  				];
  				reader.placement = {
  					kind: "save-to-case",
-@@ -1308,31 +1393,73 @@ describe("transferring a table that supplies the opening day", () => {
+@@ -1308,31 +1416,73 @@ describe("transferring a table that supplies the opening day", () => {
  					return handBackAsReviewed(ADMIN_LOOKUP, tableId);
  				});
  			const before = await getLookupTable(EDITOR_LOOKUP, tableId);
@@ -314,7 +337,7 @@ index 36f8b351..d669336e 100644
  			const back = await handBack();
  			if (!back.ok) throw new Error(back.message);
  			const after = await getLookupTable(EDITOR_LOOKUP, tableId);
-@@ -1340,9 +1467,12 @@ describe("transferring a table that supplies the opening day", () => {
+@@ -1340,9 +1490,12 @@ describe("transferring a table that supplies the opening day", () => {
  			expect(after.columns.find((c) => c.id === columnId)?.dataType).toBe(
  				"text",
  			);
@@ -702,7 +725,7 @@ index cd0b07f1..160be9cc 100644
  			return differs({
  				check: "replay",
 diff --git a/lib/deployment/reading/__tests__/lookupAnswer.test.ts b/lib/deployment/reading/__tests__/lookupAnswer.test.ts
-index 0f3c50fa..cbb94245 100644
+index 0f3c50fa..aee02bd5 100644
 --- a/lib/deployment/reading/__tests__/lookupAnswer.test.ts
 +++ b/lib/deployment/reading/__tests__/lookupAnswer.test.ts
 @@ -1,6 +1,6 @@
@@ -727,11 +750,30 @@ index 0f3c50fa..cbb94245 100644
  } from "@/lib/domain/expression";
  import { proseText } from "@/lib/domain/prose";
  import { parseLookupRevision } from "@/lib/lookup/schema";
-@@ -278,75 +280,146 @@ it.each([false, true])(
+@@ -278,75 +280,212 @@ it.each([false, true])(
  	},
  );
  
-+function openingFromVisits(visits: ReturnType<typeof days>, history: ReturnType<typeof days>, read: "directly" | "through a condition") {
+-it.each(["directly", "through a condition"] as const)(
+-	"checks Date opened when the selected table is read only by another form saving a case property (%s)",
+-	(read) => {
+-		const { history, visits, data, answered } = reviewDays([
+-			days("calendar", "date"),
+-		]);
+-		// The form reader returns an unfiltered lookup as the first row's column.
+-		const first = (table: typeof visits): Expression => ({
+-			kind: "project",
+-			of: {
+-				kind: "table-rows",
+-				tableId: table.id,
+-				where: [term(literal(1))],
+-			},
+-			value: tableColumn(table.id, table.columns[0].id),
++function openingFromVisits(
++	visits: ReturnType<typeof days>,
++	history: ReturnType<typeof days>,
++	read: "directly" | "through a condition",
++) {
 +	// The form reader returns an unfiltered lookup as the first row's column.
 +	const first = (table: ReturnType<typeof days>): Expression => ({
 +		kind: "project",
@@ -751,7 +793,11 @@ index 0f3c50fa..cbb94245 100644
 +		draft.caseTypes?.[0].properties.push({
 +			name: "stamp",
 +			label: proseText("Stamp"),
-+		});
+ 		});
+-		const stamp = term({
+-			kind: "form-case",
+-			caseType: "patient",
+-			property: "stamp",
 +		draft.fields[CLOSED_FIELD] = {
 +			uuid: CLOSED_FIELD,
 +			id: "visit_day",
@@ -799,97 +845,76 @@ index 0f3c50fa..cbb94245 100644
 +
 +it("checks the writer behind a declared Date when accepting or changing a lookup in another form", () => {
 +	const { visits, history } = reviewDays();
-+	const declared = editDoc(openingFromVisits(visits, history, "directly"), draft => {
-+		const property = draft.caseTypes?.[0].properties.find(({ name }) => name === "stamp");
-+		const opening = draft.forms[SECOND_FORM].caseOperations?.find(op => op.uuid === SECOND_HELD)?.writes?.[0];
-+		if (!opening || !property) throw new Error("Missing the visit date.");
-+		property.data_type = "date";
-+		delete opening.reservedName;
-+	});
-+	const changed = editDoc(declared, draft => {
++	const declared = editDoc(
++		openingFromVisits(visits, history, "directly"),
++		(draft) => {
++			const property = draft.caseTypes?.[0].properties.find(
++				({ name }) => name === "stamp",
++			);
++			const opening = draft.forms[SECOND_FORM].caseOperations?.find(
++				(op) => op.uuid === SECOND_HELD,
++			)?.writes?.[0];
++			if (!opening || !property) throw new Error("Missing the visit date.");
++			property.data_type = "date";
++			delete opening.reservedName;
++		},
++	);
++	const changed = editDoc(declared, (draft) => {
 +		const writer = draft.fields[CLOSED_FIELD];
 +		if (writer.kind !== "hidden") throw new Error("Missing the writer.");
-+		writer.calculate = tableLookup(history.id, history.columns[0].id, matchAll());
++		writer.calculate = tableLookup(
++			history.id,
++			history.columns[0].id,
++			matchAll(),
++		);
 +	});
 +	const check = (before: BlueprintDoc, after: BlueprintDoc) =>
-+		evaluatePreparedMutationCandidate(prepareMutationCandidate(before, admitMutationBatch(diffDocsToMutations(before, after))), {
-+			kind: "available",
-+			projectId: "project",
-+			projectRevision: revision,
-+			definitions: [visits, history],
-+		});
++		evaluatePreparedMutationCandidate(
++			prepareMutationCandidate(
++				before,
++				admitMutationBatch(diffDocsToMutations(before, after)),
++			),
++			{
++				kind: "available",
++				projectId: "project",
++				projectRevision: revision,
++				definitions: [visits, history],
++			},
++		);
 +	const empty = emptyBlueprintDoc(declared.appId);
 +	expect(check(empty, declared)).toMatchObject({ ok: true });
 +	for (const before of [empty, declared]) {
 +		expect(check(before, changed)).toMatchObject({
 +			ok: false,
-+			findings: expect.arrayContaining([expect.objectContaining({
-+				code: "CASE_OPERATION_EXPRESSION_TYPE",
-+				details: expect.objectContaining({ property: "date_opened", reason: "opening-day-column" }),
-+			})]),
-+		});
++			findings: expect.arrayContaining([
++				expect.objectContaining({
++					code: "CASE_OPERATION_EXPRESSION_TYPE",
++					details: expect.objectContaining({
++						property: "date_opened",
++						reason: "opening-day-column",
++					}),
++				}),
++			]),
+ 		});
+-		const doc = editDoc(heldClosed({ secondForm: true }), (draft) => {
 +	}
 +});
 +
 +it("refuses a second incompatible declaration even when an earlier writer is already invalid", () => {
 +	const { history } = reviewDays();
 +	const prior = testUuid("previous-date");
-+	const read = (property: string) => term({ kind: "form-case", caseType: "patient", property });
-+	const old = editDoc(openingFromVisits(history, history, "directly"), draft => {
-+		draft.caseTypes?.[0].properties.push({ name: "prior", data_type: "date", label: proseText("Prior visit") });
-+		addFixtureField(draft, FORM, {
-+			id: "earlier", uuid: prior, kind: "hidden", answerType: "untyped",
-+			calculate: tableLookup(history.id, history.columns[0].id, matchAll()),
-+		});
-+		const writer = draft.forms[FORM].caseOperations?.find(op => op.uuid === HELD);
-+		const opening = draft.forms[SECOND_FORM].caseOperations?.find(op => op.uuid === SECOND_HELD)?.writes?.[0];
-+		const answer = draft.fields[SECOND_CLOSED_FIELD];
-+		if (!writer?.writes || !opening || answer.kind !== "hidden") throw new Error("Missing the dates.");
-+		writer.writes.push({ property:"prior", value:term(formField(prior)) });
-+		answer.calculate = ifExpr(isBlank(read("prior")), today(), ifExpr(isBlank(read("stamp")), today(), today()));
-+		delete opening.reservedName;
-+	});
-+	const change = (name: string) => evaluatePreparedMutationCandidate(
-+		prepareMutationCandidate(old, admitMutationBatch([{
-+			kind:"setCaseProperty", caseType:"patient", property:{ name, label:proseText("Visit day"), data_type:"date" },
-+		}])),
-+		{kind:"available", projectId:"project", projectRevision:revision, definitions:[history]},
-+	);
-+	expect(change("stamp")).toMatchObject({
-+		ok: false,
-+		findings: expect.arrayContaining([expect.objectContaining({
-+			code:"CASE_OPERATION_EXPRESSION_TYPE", details:expect.objectContaining({ reason:"opening-day-column" }),
-+		})]),
-+	});
-+	expect(change("unrelated")).toMatchObject({ok:true});
-+});
-+
- it.each(["directly", "through a condition"] as const)(
- 	"checks Date opened when the selected table is read only by another form saving a case property (%s)",
- 	(read) => {
- 		const { history, visits, data, answered } = reviewDays([
- 			days("calendar", "date"),
- 		]);
--		// The form reader returns an unfiltered lookup as the first row's column.
--		const first = (table: typeof visits): Expression => ({
--			kind: "project",
--			of: {
--				kind: "table-rows",
--				tableId: table.id,
--				where: [term(literal(1))],
--			},
--			value: tableColumn(table.id, table.columns[0].id),
--		});
--		const stamp = term({
--			kind: "form-case",
--			caseType: "patient",
--			property: "stamp",
--		});
--		const doc = editDoc(heldClosed({ secondForm: true }), (draft) => {
--			draft.caseTypes?.[0].properties.push({
++	const read = (property: string) =>
++		term({ kind: "form-case", caseType: "patient", property });
++	const old = editDoc(
++		openingFromVisits(history, history, "directly"),
++		(draft) => {
+ 			draft.caseTypes?.[0].properties.push({
 -				name: "stamp",
 -				label: proseText("Stamp"),
--			});
++				name: "prior",
++				data_type: "date",
++				label: proseText("Prior visit"),
+ 			});
 -			draft.fields[CLOSED_FIELD] = {
 -				uuid: CLOSED_FIELD,
 -				id: "visit_day",
@@ -900,19 +925,34 @@ index 0f3c50fa..cbb94245 100644
 -			draft.fields[SECOND_CLOSED_FIELD] = {
 -				uuid: SECOND_CLOSED_FIELD,
 -				id: "opening_day",
--				kind: "hidden",
--				answerType: "untyped",
++			addFixtureField(draft, FORM, {
++				id: "earlier",
++				uuid: prior,
+ 				kind: "hidden",
+ 				answerType: "untyped",
 -				calculate:
 -					read === "directly"
 -						? stamp
 -						: ifExpr(eq(first(history), literal("x")), stamp, stamp),
 -			};
--			const writer = draft.forms[FORM].caseOperations?.find(
--				(op) => op.uuid === HELD,
--			);
++				calculate: tableLookup(history.id, history.columns[0].id, matchAll()),
++			});
+ 			const writer = draft.forms[FORM].caseOperations?.find(
+ 				(op) => op.uuid === HELD,
+ 			);
 -			const reader = draft.forms[SECOND_FORM].caseOperations?.find(
--				(op) => op.uuid === SECOND_HELD,
--			);
++			const opening = draft.forms[SECOND_FORM].caseOperations?.find(
+ 				(op) => op.uuid === SECOND_HELD,
++			)?.writes?.[0];
++			const answer = draft.fields[SECOND_CLOSED_FIELD];
++			if (!writer?.writes || !opening || answer.kind !== "hidden")
++				throw new Error("Missing the dates.");
++			writer.writes.push({ property: "prior", value: term(formField(prior)) });
++			answer.calculate = ifExpr(
++				isBlank(read("prior")),
++				today(),
++				ifExpr(isBlank(read("stamp")), today(), today()),
+ 			);
 -			if (!writer || !reader) throw new Error("Missing the case updates.");
 -			writer.placement = {
 -				kind: "save-to-case",
@@ -933,6 +973,50 @@ index 0f3c50fa..cbb94245 100644
 -				},
 -			];
 -		});
++			delete opening.reservedName;
++		},
++	);
++	const change = (name: string) =>
++		evaluatePreparedMutationCandidate(
++			prepareMutationCandidate(
++				old,
++				admitMutationBatch([
++					{
++						kind: "setCaseProperty",
++						caseType: "patient",
++						property: {
++							name,
++							label: proseText("Visit day"),
++							data_type: "date",
++						},
++					},
++				]),
++			),
++			{
++				kind: "available",
++				projectId: "project",
++				projectRevision: revision,
++				definitions: [history],
++			},
++		);
++	expect(change("stamp")).toMatchObject({
++		ok: false,
++		findings: expect.arrayContaining([
++			expect.objectContaining({
++				code: "CASE_OPERATION_EXPRESSION_TYPE",
++				details: expect.objectContaining({ reason: "opening-day-column" }),
++			}),
++		]),
++	});
++	expect(change("unrelated")).toMatchObject({ ok: true });
++});
++
++it.each(["directly", "through a condition"] as const)(
++	"checks Date opened when the selected table is read only by another form saving a case property (%s)",
++	(read) => {
++		const { history, visits, data, answered } = reviewDays([
++			days("calendar", "date"),
++		]);
 +		const doc = openingFromVisits(visits, history, read);
  		// Both formulas return stamp. Visits supplies Text in HQ and Date
  		// in the Project. History can only choose between identical branches.
@@ -951,28 +1035,33 @@ index 3e9c6f10..6e2efb19 100644
  writers share a component digest. Each component refers to the digests
  of its inputs, so a chain of Hidden Values feeding several properties
 diff --git a/lib/doc/__tests__/openingDaySources.test.ts b/lib/doc/__tests__/openingDaySources.test.ts
-index c9268e8f..668aa0f0 100644
+index c9268e8f..1280b7fc 100644
 --- a/lib/doc/__tests__/openingDaySources.test.ts
 +++ b/lib/doc/__tests__/openingDaySources.test.ts
-@@ -16,7 +16,7 @@ import {
+@@ -16,7 +16,10 @@ import {
  import * as walks from "@/lib/domain/expression/walk";
  import { proseText } from "@/lib/domain/prose";
  import { prepareMutationCandidate } from "../commitVerdicts";
 -import { admitMutationBatch } from "../mutationAdmission";
-+import { admitMutationBatch, concatAdmittedMutationBatches } from "../mutationAdmission";
++import {
++	admitMutationBatch,
++	concatAdmittedMutationBatches,
++} from "../mutationAdmission";
  import {
  	openingAssignment,
  	openingAssignmentDigest,
-@@ -123,6 +123,21 @@ it("follows a changed Project column through a cycle of saved case properties",
+@@ -123,6 +126,23 @@ it("follows a changed Project column through a cycle of saved case properties",
  		expect(value).not.toBe(before[index]);
  });
  
 +it("guards an opening date against a changed declaration on a contributing property", () => {
 +	const { doc, inspect } = assignments(3);
 +	const declared = (name: string, data_type?: "date") =>
-+		editDoc(doc, draft => {
++		editDoc(doc, (draft) => {
 +			draft.caseTypes?.[0].properties.push({
-+				name, label: proseText("Visit date"), ...(data_type && { data_type }),
++				name,
++				label: proseText("Visit date"),
++				...(data_type && { data_type }),
 +			});
 +		});
 +	const before = inspect(doc);
@@ -985,7 +1074,7 @@ index c9268e8f..668aa0f0 100644
  it("checks a shared chain of case properties once for all opening assignments", () => {
  	const measure = (count: number) => {
  		const { doc, inspect } = assignments(count);
-@@ -270,9 +285,10 @@ it("shares the Hidden Value chain across property writers when checking another
+@@ -270,9 +290,10 @@ it("shares the Hidden Value chain across property writers when checking another
  	expect(measure(64)).toBeLessThanOrEqual(9 * small);
  });
  
@@ -997,7 +1086,7 @@ index c9268e8f..668aa0f0 100644
  	const doc = buildDoc(
  		{
  			caseTypes: [{ name: "visit", properties: [] }],
-@@ -288,6 +304,12 @@ it("does not walk a different form's calculations while editing a question label
+@@ -288,6 +309,12 @@ it("does not walk a different form's calculations while editing a question label
  							fields: [
  								f({ kind: "date", id: "opened", uuid: today }),
  								f({ kind: "text", id: "note", uuid: question }),
@@ -1010,7 +1099,7 @@ index c9268e8f..668aa0f0 100644
  							],
  						},
  						{
-@@ -311,7 +333,20 @@ it("does not walk a different form's calculations while editing a question label
+@@ -311,7 +338,20 @@ it("does not walk a different form's calculations while editing a question label
  					uuid: testUuid("save-date"),
  					id: "record",
  					action: "own",
@@ -1032,7 +1121,7 @@ index c9268e8f..668aa0f0 100644
  				},
  			];
  		},
-@@ -325,14 +360,69 @@ it("does not walk a different form's calculations while editing a question label
+@@ -325,14 +365,72 @@ it("does not walk a different form's calculations while editing a question label
  			patch: { label },
  		},
  	]);
@@ -1098,14 +1187,17 @@ index c9268e8f..668aa0f0 100644
 +	const { doc, batch, stamp, today } = questionLabelEdit(true);
 +	const prepared = prepareMutationCandidate(
 +		doc,
-+		concatAdmittedMutationBatches(batch, admitMutationBatch([
-+			{
-+				kind: "updateField",
-+				uuid: stamp,
-+				targetKind: "hidden",
-+				patch: { calculate: term(formField(today)) },
-+			},
-+		])),
++		concatAdmittedMutationBatches(
++			batch,
++			admitMutationBatch([
++				{
++					kind: "updateField",
++					uuid: stamp,
++					targetKind: "hidden",
++					patch: { calculate: term(formField(today)) },
++				},
++			]),
++		),
 +	);
 +	expect(prepared.nextDoc.forms[source].caseOperations?.[0].writes).toEqual([
 +		{ ...key, value: term(formField(stamp)) },
@@ -1143,7 +1235,7 @@ index 5fcf4149..27f565f2 100644
  		onlyCopy && !applied.implicitMarkDrops?.size
  			? undefined
 diff --git a/lib/doc/lookupCaseWrites.ts b/lib/doc/lookupCaseWrites.ts
-index 86361555..7f0e8dd8 100644
+index 86361555..18a9f20b 100644
 --- a/lib/doc/lookupCaseWrites.ts
 +++ b/lib/doc/lookupCaseWrites.ts
 @@ -23,6 +23,7 @@ import {
@@ -1154,7 +1246,7 @@ index 86361555..7f0e8dd8 100644
  	openingDayReadsTable,
  	openingDayWriteNeedsMark,
  } from "@/lib/domain/caseWriteMark";
-@@ -157,21 +158,22 @@ function invalidOpening(
+@@ -157,21 +158,27 @@ function invalidOpening(
  		const writes = openingWritesOf(doc.forms[form]);
  		if (!writes) continue;
  		for (const [id, { operation, write }] of writes) {
@@ -1163,7 +1255,11 @@ index 86361555..7f0e8dd8 100644
 -			if (!openingDayWriteNeedsMark(doc, form, operation, write, tables))
 +			if (!openingDayDependsOnTable(doc, write.value)) continue;
 +			const upstream = openingDayHasInvalidSource(doc, write.value, tables);
-+			if (!upstream && (write.reservedName || !openingDayWriteNeedsMark(doc, form, operation, write, tables)))
++			if (
++				!upstream &&
++				(write.reservedName ||
++					!openingDayWriteNeedsMark(doc, form, operation, write, tables))
++			)
  				continue;
  			const prior = openingWritesOf(before.forms[form])?.get(id);
  			if (
@@ -1178,17 +1274,18 @@ index 86361555..7f0e8dd8 100644
 -				) &&
 +				(upstream
 +					? openingDayHasInvalidSource(before, prior.write.value, tables)
-+					: !prior.write.reservedName && openingDayWriteNeedsMark(
-+						before,
-+						form,
-+						prior.operation,
-+						prior.write,
-+						tables,
-+					)) &&
++					: !prior.write.reservedName &&
++						openingDayWriteNeedsMark(
++							before,
++							form,
++							prior.operation,
++							prior.write,
++							tables,
++						)) &&
  				deepEqual(
  					openingAssignment(before, form, operation.uuid, write),
  					openingAssignment(doc, form, operation.uuid, write),
-@@ -182,8 +184,9 @@ function invalidOpening(
+@@ -182,8 +189,9 @@ function invalidOpening(
  				form,
  				operation: operation.uuid,
  				reason: "opening-day-column",
@@ -1291,7 +1388,7 @@ index f05c5fe3..d7205da6 100644
  commands settled a true mark implicitly without knowing a Hidden Value's
  column type. The reducer reproduces those commands and the commit gate
 diff --git a/lib/domain/__tests__/openingDayLookup.test.ts b/lib/domain/__tests__/openingDayLookup.test.ts
-index 15864c3d..7e3f4f89 100644
+index 15864c3d..ad3655c3 100644
 --- a/lib/domain/__tests__/openingDayLookup.test.ts
 +++ b/lib/domain/__tests__/openingDayLookup.test.ts
 @@ -6,6 +6,7 @@ import {
@@ -1315,22 +1412,32 @@ index 15864c3d..7e3f4f89 100644
  
  const table = lookupTableIdSchema.parse("00000000-0000-7000-8000-0000000000c1");
  const column = lookupColumnIdSchema.parse(
-@@ -210,6 +213,36 @@ for (const count of [4, 24]) {
+@@ -210,6 +213,54 @@ for (const count of [4, 24]) {
  		}
  	});
  
 +	it(`checks a declared date writer once for ${count} consuming forms`, () => {
 +		const { doc, forms } = visits(count + 1);
 +		const [source, ...consumers] = forms;
-+		const app = editDoc(doc, draft => {
-+			draft.caseTypes?.[0].properties.push({name: "stamp", data_type: "date", label: proseText("Visit date")});
++		const app = editDoc(doc, (draft) => {
++			draft.caseTypes?.[0].properties.push({
++				name: "stamp",
++				data_type: "date",
++				label: proseText("Visit date"),
++			});
 +			const own = draft.forms[source.uuid].caseOperations?.[0];
 +			if (!own) throw new Error("Missing the source.");
-+			own.writes = [{ property: "stamp", value: tableLookup(table, column, matchAll()) }];
++			own.writes = [
++				{ property: "stamp", value: tableLookup(table, column, matchAll()) },
++			];
 +			for (const { chain } of consumers) {
 +				const field = draft.fields[chain[0]];
 +				if (field.kind !== "hidden") throw new Error("Missing the consumer.");
-+				field.calculate = term({ kind: "form-case", caseType: "patient", property: "stamp" });
++				field.calculate = term({
++					kind: "form-case",
++					caseType: "patient",
++					property: "stamp",
++				});
 +			}
 +		});
 +		const slots = vi.spyOn(context, "slotContext");
@@ -1340,10 +1447,18 @@ index 15864c3d..7e3f4f89 100644
 +				for (const { uuid } of consumers) {
 +					const day = app.forms[uuid].caseOperations?.[0].writes?.[0];
 +					if (!day) throw new Error("Missing the opening date.");
-+					expect(openingDayHasInvalidSource(app, day.value, tables)).toBe(type === "text");
++					expect(openingDayHasInvalidSource(app, day.value, tables)).toBe(
++						type === "text",
++					);
 +				}
 +			}
-+			expect(slots.mock.calls.filter(([, ref]) => ref.slot === "case_operation_write_value" && ref.uuid === source.uuid)).toHaveLength(2);
++			expect(
++				slots.mock.calls.filter(
++					([, ref]) =>
++						ref.slot === "case_operation_write_value" &&
++						ref.uuid === source.uuid,
++				),
++			).toHaveLength(2);
 +		} finally {
 +			slots.mockRestore();
 +		}
@@ -1353,7 +1468,7 @@ index 15864c3d..7e3f4f89 100644
  		const { doc, forms } = visits(1, count);
  		const expressions = vi.spyOn(walk, "walkExpression");
 diff --git a/lib/domain/caseWriteMark.ts b/lib/domain/caseWriteMark.ts
-index a28eb542..dd16fea5 100644
+index a28eb542..bb8e43d1 100644
 --- a/lib/domain/caseWriteMark.ts
 +++ b/lib/domain/caseWriteMark.ts
 @@ -7,7 +7,7 @@
@@ -1377,7 +1492,7 @@ index a28eb542..dd16fea5 100644
  	openingDayAnswerFacts,
  	openingDayPropertyWriters,
  	repeatCountRead,
-@@ -180,10 +183,39 @@ export function openingDayInputs(
+@@ -180,10 +183,76 @@ export function openingDayInputs(
  	};
  }
  
@@ -1388,8 +1503,17 @@ index a28eb542..dd16fea5 100644
 +/** Forms share a property's writers. An unchanged writer can become
 + * invalid when its declaration changes. Include that type in the assignment
 + * guard without depending on labels or unrelated catalog entries. */
-+export function openingPropertyKey(doc: BlueprintDoc, caseType: string, property: string) {
-+	return JSON.stringify(["case", caseType, property, casePropertyIn(doc.caseTypes, caseType, property)?.data_type]);
++export function openingPropertyKey(
++	doc: BlueprintDoc,
++	caseType: string,
++	property: string,
++) {
++	return JSON.stringify([
++		"case",
++		caseType,
++		property,
++		casePropertyIn(doc.caseTypes, caseType, property)?.data_type,
++	]);
 +}
 +
 +/** A declaration decides how a property reads even if the value a form
@@ -1404,24 +1528,52 @@ index a28eb542..dd16fea5 100644
 +) {
 +	const { form, entry, operation, property, via, caseType, value } = writer;
 +	const read = caseWriteValueField(value);
-+	if (read && !read.link && doc.fields[read.field]?.kind === "hidden" &&
-+		casePropertyIn(doc.caseTypes, caseType, property)?.data_type === "date") {
++	if (
++		read &&
++		!read.link &&
++		doc.fields[read.field]?.kind === "hidden" &&
++		casePropertyIn(doc.caseTypes, caseType, property)?.data_type === "date"
++	) {
 +		const outputs = facts.submittedOutputs?.get(read.field);
-+		if (outputs && directHiddenDayWriter(doc, {
-+			form, field: read.field, caseType, property,
-+			holdsCalendarValues: outputs.every(output => output.blank || output.held === "date"),
-+		}, operation)) return false;
++		if (
++			outputs &&
++			directHiddenDayWriter(
++				doc,
++				{
++					form,
++					field: read.field,
++					caseType,
++					property,
++					holdsCalendarValues: outputs.every(
++						(output) => output.blank || output.held === "date",
++					),
++				},
++				operation,
++			)
++		)
++			return false;
 +	}
-+	const slot = slotContext(doc, {
-+		entity: "form", uuid: form, slot: "case_operation_write_value",
-+		member: { operationUuid: operation, property, ...(via && { via }) },
-+	}, tables, { facts, ...(entry !== form && { sharedEntryUuid: entry }) });
-+	return slot !== undefined && semanticCheckErrors(checkExpression(value, slot))
-+		.some(error => error.code === "expected-value");
++	const slot = slotContext(
++		doc,
++		{
++			entity: "form",
++			uuid: form,
++			slot: "case_operation_write_value",
++			member: { operationUuid: operation, property, ...(via && { via }) },
++		},
++		tables,
++		{ facts, ...(entry !== form && { sharedEntryUuid: entry }) },
++	);
++	return (
++		slot !== undefined &&
++		semanticCheckErrors(checkExpression(value, slot)).some(
++			(error) => error.code === "expected-value",
++		)
++	);
  }
  
  /** Propagate table reads and unknown types once along each dependency.
-@@ -194,6 +226,7 @@ function deriveTableInputs(
+@@ -194,6 +263,7 @@ function deriveTableInputs(
  	doc: BlueprintDoc,
  	tables: LookupTypeIndex | undefined,
  	withProperties: boolean,
@@ -1429,7 +1581,7 @@ index a28eb542..dd16fea5 100644
  ) {
  	const { fields } = doc;
  	const readers = new Map<string, string[]>();
-@@ -206,7 +239,7 @@ function deriveTableInputs(
+@@ -206,7 +276,7 @@ function deriveTableInputs(
  	};
  	const propertyEdge = (caseType: string, property: string, target: string) => {
  		withProperties = true;
@@ -1438,7 +1590,7 @@ index a28eb542..dd16fea5 100644
  	};
  	const inspect = (key: string, value: Expression | undefined) => {
  		if (!isExpression(value)) return;
-@@ -239,24 +272,54 @@ function deriveTableInputs(
+@@ -239,25 +309,65 @@ function deriveTableInputs(
  			const type = openingAssignmentPropertyType(doc, form.uuid, load);
  			if (type !== undefined) propertyEdge(type, load.property, load.field);
  		}
@@ -1452,7 +1604,11 @@ index a28eb542..dd16fea5 100644
 +	if (withProperties) {
 +		for (const writer of openingDayPropertyWriters(doc)) {
 +			const target = openingPropertyKey(doc, writer.caseType, writer.property);
-+			if (tables && casePropertyIn(doc.caseTypes, writer.caseType, writer.property)?.data_type !== undefined) {
++			if (
++				tables &&
++				casePropertyIn(doc.caseTypes, writer.caseType, writer.property)
++					?.data_type !== undefined
++			) {
 +				// Only judge writers reached by a table. A peer can supply
 +				// the same property without reading any columns at all.
 +				const key = JSON.stringify(["writer", declared.size]);
@@ -1478,13 +1634,19 @@ index a28eb542..dd16fea5 100644
 +		// Compare each source before propagating. A historical problem
 +		// elsewhere on the same property must never hide a new one.
 +		for (const [source, field] of openingCastFailures(facts, prior)) {
-+			if (readsTable.has(field) && !incomplete.has(field) && !prior?.invalidStartingCasts.has(source))
++			if (
++				readsTable.has(field) &&
++				!incomplete.has(field) &&
++				!prior?.invalidStartingCasts.has(source)
++			)
 +				incompatible.add(field);
 +		}
 +		for (const [key, writer] of declared) {
 +			if (!readsTable.has(key) || incomplete.has(key)) continue;
-+			if (incompatibleWriter(doc, writer, tables, facts) &&
-+				!(before && prior && incompatibleWriter(doc, writer, before, prior)))
++			if (
++				incompatibleWriter(doc, writer, tables, facts) &&
++				!(before && prior && incompatibleWriter(doc, writer, before, prior))
++			)
 +				incompatible.add(key);
 +		}
 +	}
@@ -1495,14 +1657,18 @@ index a28eb542..dd16fea5 100644
  const tableInputs = documentAnswerBy(
  	"opening day table inputs",
 -	(tables: LookupTypeIndex | undefined, withProperties: boolean) => [
-+	(tables: LookupTypeIndex | undefined, withProperties: boolean, before?: LookupTypeIndex) => [
- 		tables,
- 		withProperties,
-+		before,
- 	],
+-		tables,
+-		withProperties,
+-	],
++	(
++		tables: LookupTypeIndex | undefined,
++		withProperties: boolean,
++		before?: LookupTypeIndex,
++	) => [tables, withProperties, before],
  	deriveTableInputs,
  );
-@@ -265,6 +328,7 @@ function tableReads(
+ 
+@@ -265,6 +375,7 @@ function tableReads(
  	doc: BlueprintDoc,
  	value: Expression,
  	tables?: LookupTypeIndex,
@@ -1510,7 +1676,7 @@ index a28eb542..dd16fea5 100644
  ) {
  	const sources: string[] = [];
  	const direct = visitOpeningInputs(
-@@ -277,23 +341,31 @@ function tableReads(
+@@ -277,23 +388,38 @@ function tableReads(
  	);
  	if (direct.readsProperty)
  		visitOpeningProperties(doc, value, (type, property) =>
@@ -1518,19 +1684,21 @@ index a28eb542..dd16fea5 100644
 +			sources.push(openingPropertyKey(doc, type, property)),
  		);
 -	if (!sources.length) return { ...direct, indirect: false };
-+	if (!sources.length) return { ...direct, indirect: false, incompatible: false };
++	if (!sources.length)
++		return { ...direct, indirect: false, incompatible: false };
  	const inputs =
 -		tables && !isLookupTypeSnapshot(tables)
 -			? deriveTableInputs(doc, tables, direct.readsProperty)
 -			: tableInputs(doc, tables, direct.readsProperty);
-+		(tables && !isLookupTypeSnapshot(tables)) || (before && !isLookupTypeSnapshot(before))
++		(tables && !isLookupTypeSnapshot(tables)) ||
++		(before && !isLookupTypeSnapshot(before))
 +			? deriveTableInputs(doc, tables, direct.readsProperty, before)
 +			: tableInputs(doc, tables, direct.readsProperty, before);
  	const indirect = sources.some((source) => inputs.readsTable.has(source));
  	return {
  		readsTable: direct.readsTable || indirect,
  		indirect,
-+		incompatible: sources.some(source => inputs.incompatible.has(source)),
++		incompatible: sources.some((source) => inputs.incompatible.has(source)),
  		incomplete:
  			direct.incomplete ||
  			sources.some((source) => inputs.incomplete.has(source)),
@@ -1540,23 +1708,31 @@ index a28eb542..dd16fea5 100644
 +/** A held opening date can keep its own submitted text. It cannot
 + * exempt a separate declared property or a starting answer from its
 + * type. On hand-back, report only sources the change would break. */
-+export function openingDayHasInvalidSource(doc: BlueprintDoc, value: Expression, tables: LookupTypeIndex, before?: LookupTypeIndex) {
++export function openingDayHasInvalidSource(
++	doc: BlueprintDoc,
++	value: Expression,
++	tables: LookupTypeIndex,
++	before?: LookupTypeIndex,
++) {
 +	return tableReads(doc, value, tables, before).incompatible;
 +}
 +
  /** Whether an answer supplying the write reads a table. */
  export function openingDayDependsOnTable(doc: BlueprintDoc, value: Expression) {
  	return tableReads(doc, value).indirect;
-@@ -307,7 +379,7 @@ export function openingDayReadsTable(doc: BlueprintDoc, value: Expression) {
- function lookupFacts(
- 	doc: BlueprintDoc,
- 	tables: LookupTypeIndex,
+@@ -304,10 +430,7 @@ export function openingDayReadsTable(doc: BlueprintDoc, value: Expression) {
+ 	return tableReads(doc, value).readsTable;
+ }
+ 
+-function lookupFacts(
+-	doc: BlueprintDoc,
+-	tables: LookupTypeIndex,
 -): ExpressionFacts {
-+) {
++function lookupFacts(doc: BlueprintDoc, tables: LookupTypeIndex) {
  	return { ...expressionFacts(doc), ...openingDayAnswerFacts(doc, tables) };
  }
  
-@@ -322,7 +394,7 @@ const savedLookupFacts = documentAnswerBy(
+@@ -322,7 +445,7 @@ const savedLookupFacts = documentAnswerBy(
  export function openingDayLookupFacts(
  	doc: BlueprintDoc,
  	tables: LookupTypeIndex,
@@ -1565,7 +1741,7 @@ index a28eb542..dd16fea5 100644
  	return isLookupTypeSnapshot(tables)
  		? savedLookupFacts(doc, tables)
  		: lookupFacts(doc, tables);
-@@ -644,12 +716,14 @@ export interface CaseWriteMarkFlip {
+@@ -644,12 +767,14 @@ export interface CaseWriteMarkFlip {
  	readonly held: boolean | "lookup";
  }
  
@@ -1581,7 +1757,7 @@ index a28eb542..dd16fea5 100644
   * exact. The reducer reproduces historical implicit clears. The gate
   * finishes Project-dependent writes with the commit's column types.
   */
-@@ -657,9 +731,10 @@ export function caseWriteMarkFlips(
+@@ -657,9 +782,10 @@ export function caseWriteMarkFlips(
  	doc: BlueprintDoc,
  	formUuid: Uuid,
  	mayMark: (operation: CaseOperation) => boolean,
@@ -1593,7 +1769,7 @@ index a28eb542..dd16fea5 100644
  	let facts: ExpressionFacts | undefined;
  	const documentFacts = () => {
  		facts ??= expressionFacts(doc);
-@@ -685,6 +760,10 @@ export function caseWriteMarkFlips(
+@@ -685,6 +811,10 @@ export function caseWriteMarkFlips(
  				];
  			if (!marked && !isHeldOnlyCaseWriteName(write.property) && !opening)
  				return [];
@@ -1604,7 +1780,7 @@ index a28eb542..dd16fea5 100644
  			const indirect =
  				opening &&
  				(lookupTables !== undefined || marked === "lookup") &&
-@@ -720,7 +799,7 @@ export function caseWriteMarkPlan(
+@@ -720,7 +850,7 @@ export function caseWriteMarkPlan(
  	forms: ReadonlySet<Uuid> | readonly Uuid[],
  	mayMark: (operation: CaseOperation) => boolean,
  	options?: {
@@ -1614,17 +1790,21 @@ index a28eb542..dd16fea5 100644
  		readonly propose?: (changes: MarkChanges) => BlueprintDoc;
  		/** Keep historical exceptions outside this edit fixed in every trial. */
 diff --git a/lib/domain/expression/CLAUDE.md b/lib/domain/expression/CLAUDE.md
-index afd3af43..1a2cab85 100644
+index afd3af43..dbb89969 100644
 --- a/lib/domain/expression/CLAUDE.md
 +++ b/lib/domain/expression/CLAUDE.md
-@@ -328,8 +328,12 @@ linked case in another form (`caseWriteMark.ts::deriveTableInputs`).
+@@ -328,8 +328,16 @@ linked case in another form (`caseWriteMark.ts::deriveTableInputs`).
  For that assignment, `openingDayAnswerFacts` runs inference with the
  Project's column types. A case load runs after the form's starting
  assignments. A starting answer can capture an earlier default, while
 -a later calculation sees the loaded property. An explicit date and
 -time bind alone cannot make arbitrary case text a valid date.
 +a later calculation sees the loaded property. Check the source of each
-+temporal starting answer, including a copy. Core wraps a native date in
++temporal starting answer, including a copy. Visible Date and Date and
++Time questions have a fixed type. Check their starting answers and case
++loads after inference settles. Those values can prevent a form from
++opening even if the worker would change the answer before submitting.
++Core wraps a native date in
 +the receiving class before casting. A Date bind still needs a day when
 +the source is text. A Date and Time bind can also parse a timestamp.
 +A declared property keeps its type on read. Check the contributing
@@ -1633,15 +1813,16 @@ index afd3af43..1a2cab85 100644
  immutable snapshot (`lookupReferences.ts::lookupTypeIndex`). An unavailable
  or empty snapshot uses the document's own answers. A caller's mutable
 diff --git a/lib/domain/expression/__tests__/openingDayAnswers.test.ts b/lib/domain/expression/__tests__/openingDayAnswers.test.ts
-index a53248f7..4fb348dc 100644
+index a53248f7..2329d3b2 100644
 --- a/lib/domain/expression/__tests__/openingDayAnswers.test.ts
 +++ b/lib/domain/expression/__tests__/openingDayAnswers.test.ts
-@@ -17,11 +17,21 @@ import {
+@@ -17,11 +17,22 @@ import {
  	LOOKUP_CONTEXT_UNAVAILABLE,
  	lookupTypeIndex,
  } from "@/lib/doc/lookupReferences";
 -import { openingDayWriteNeedsMark } from "../../caseWriteMark";
 +import { lookupColumnIdSchema } from "@/lib/domain/lookupIds";
++import { proseText } from "@/lib/domain/prose";
  import {
 +	openingDayHasInvalidSource,
 +	openingDayWriteNeedsMark,
@@ -1659,7 +1840,7 @@ index a53248f7..4fb348dc 100644
  	prop,
  	tableLookup,
  	term,
-@@ -33,6 +43,7 @@ import {
+@@ -33,6 +44,7 @@ import {
  	openingDayPropertyWriters,
  } from "../inference";
  import { EMPTY_LOOKUP_TYPES } from "../lookupTypes";
@@ -1667,7 +1848,7 @@ index a53248f7..4fb348dc 100644
  
  const { tableId, valueColumnId, definition } = DESTINATIONS_LOOKUP;
  const answer = (index: number) => testUuid(`day-copy-${index}`);
-@@ -240,6 +251,103 @@ it("types a lookup saved by an operation and read by another form under each col
+@@ -240,6 +252,111 @@ it("types a lookup saved by an operation and read by another form under each col
  	).toBeUndefined();
  });
  
@@ -1706,7 +1887,13 @@ index a53248f7..4fb348dc 100644
 +		const facts = openingDayAnswerFacts(started, tables);
 +		return {
 +			outputs: facts.submittedOutputs?.get(stamp),
-+			needsMark: openingDayWriteNeedsMark(started, follow, operation, write, tables),
++			needsMark: openingDayWriteNeedsMark(
++				started,
++				follow,
++				operation,
++				write,
++				tables,
++			),
 +		};
 +	};
 +}
@@ -1748,7 +1935,9 @@ index a53248f7..4fb348dc 100644
 +	(text) => {
 +		const supplied = isBlank(tableLookup(tableId, valueColumnId, matchAll()));
 +		const answer = ifExpr(supplied, term(literal(text)), term(literal("")));
-+		expect(startedStamp(answer, "datetime", false)("date").needsMark).toBe(true);
++		expect(startedStamp(answer, "datetime", false)("date").needsMark).toBe(
++			true,
++		);
 +		expect(startedStamp(answer, "date", true)("date").needsMark).toBe(true);
 +	},
 +);
@@ -1771,7 +1960,7 @@ index a53248f7..4fb348dc 100644
  function loadedStamp(answerType?: "untyped" | "datetime") {
  	const { doc, follow, stamp } = visitWithStamp();
  	const loaded = editDoc(doc, (draft) => {
-@@ -301,6 +409,249 @@ it("casts a loaded day through an explicit timestamp bind without trusting arbit
+@@ -301,6 +418,358 @@ it("casts a loaded day through an explicit timestamp bind without trusting arbit
  	);
  });
  
@@ -1810,7 +1999,8 @@ index a53248f7..4fb348dc 100644
 +						...definition,
 +						columns: definition.columns.map((column) => ({
 +							...column,
-+							dataType: column.id === valueColumnId ? ("date" as const) : initial,
++							dataType:
++								column.id === valueColumnId ? ("date" as const) : initial,
 +						})),
 +					},
 +				]),
@@ -1884,7 +2074,9 @@ index a53248f7..4fb348dc 100644
 +					columns: definition.columns.map((column) => ({
 +						...column,
 +						dataType:
-+							column.id === valueColumnId ? ("text" as const) : ("date" as const),
++							column.id === valueColumnId
++								? ("text" as const)
++								: ("date" as const),
 +					})),
 +				},
 +			]),
@@ -1903,10 +2095,20 @@ index a53248f7..4fb348dc 100644
 +				{ type: "datetime", held: "date", blank: false, clockLost: false },
 +			]);
 +		expect(
-+			openingDayHasInvalidSource(doc, write.value, changedTables, startingTables),
++			openingDayHasInvalidSource(
++				doc,
++				write.value,
++				changedTables,
++				startingTables,
++			),
 +		).toBe(true);
 +		expect(
-+			openingDayHasInvalidSource(doc, write.value, startingTables, changedTables),
++			openingDayHasInvalidSource(
++				doc,
++				write.value,
++				startingTables,
++				changedTables,
++			),
 +		).toBe(false);
 +	},
 +);
@@ -1915,7 +2117,10 @@ index a53248f7..4fb348dc 100644
 +	"01912d68-783e-7000-8000-00000000c003",
 +);
 +
-+function branchTables(day: "date" | "time" | "text", condition: "date" | "text") {
++function branchTables(
++	day: "date" | "time" | "text",
++	condition: "date" | "text",
++) {
 +	return lookupTypeIndex(
 +		availableLookupContext([
 +			{
@@ -1935,6 +2140,94 @@ index a53248f7..4fb348dc 100644
 +		]),
 +	);
 +}
++
++it.each([
++	{ kind: "date", source: "default" },
++	{ kind: "datetime", source: "default" },
++	{ kind: "date", source: "case load" },
++	{ kind: "datetime", source: "case load" },
++] as const)(
++	"checks a visible $kind question supplying Date opened through a $source",
++	({ kind, source }) => {
++		const { doc, follow, stamp } = visitWithStamp();
++		const started = editDoc(doc, (draft) => {
++			draft.fields[stamp] = {
++				kind,
++				uuid: stamp,
++				id: "stamp",
++				label: proseText("Visit date"),
++				...(source === "default" && {
++					default_value: tableLookup(tableId, valueColumnId, matchAll()),
++				}),
++			};
++			if (source === "case load")
++				draft.forms[follow].openingAssignments = [
++					{
++						uuid: testUuid("load-visit-date"),
++						field: stamp,
++						source: { kind: "own" },
++						property: "stamp",
++					},
++				];
++		});
++		const write = started.forms[follow].caseOperations?.[0]?.writes?.find(
++			(row) => row.property === "date_opened",
++		);
++		if (!write) throw new Error("Missing the opening date.");
++		const dates = lookupTypeIndex(availableLookupContext(columns("date")));
++		const texts = lookupTypeIndex(availableLookupContext(columns("text")));
++		const unchanged = lookupTypeIndex(availableLookupContext(columns("text")));
++		expect(openingDayHasInvalidSource(started, write.value, dates)).toBe(false);
++		expect(openingDayHasInvalidSource(started, write.value, texts, dates)).toBe(
++			true,
++		);
++		expect(
++			openingDayHasInvalidSource(started, write.value, unchanged, texts),
++		).toBe(false);
++		expect(openingDayHasInvalidSource(started, write.value, dates, texts)).toBe(
++			false,
++		);
++	},
++);
++
++it("checks the visible Date copied into a Hidden Value while ignoring a changed condition", () => {
++	const { doc, follow, stamp } = visitWithStamp();
++	const day = testUuid("visible-visit-date");
++	const started = editDoc(doc, (draft) => {
++		addFixtureField(draft, follow, {
++			kind: "date",
++			uuid: day,
++			id: "visit_day",
++			label: proseText("Visit date"),
++			default_value: ifExpr(
++				isBlank(tableLookup(tableId, conditionColumnId, matchAll())),
++				term(literal("")),
++				tableLookup(tableId, DESTINATIONS_LOOKUP.labelColumnId, matchAll()),
++			),
++		});
++		draft.fieldOrder[follow] = [day, stamp];
++		draft.fields[stamp] = {
++			kind: "hidden",
++			uuid: stamp,
++			id: "stamp",
++			calculate: term(formField(day)),
++		};
++	});
++	const write = started.forms[follow].caseOperations?.[0]?.writes?.find(
++		(row) => row.property === "date_opened",
++	);
++	if (!write) throw new Error("Missing the opening date.");
++	const before = branchTables("date", "date");
++	const changed = branchTables("text", "date");
++	const conditionOnly = branchTables("date", "text");
++	expect(openingDayHasInvalidSource(started, write.value, before)).toBe(false);
++	expect(
++		openingDayHasInvalidSource(started, write.value, changed, before),
++	).toBe(true);
++	expect(
++		openingDayHasInvalidSource(started, write.value, conditionOnly, before),
++	).toBe(false);
++});
 +
 +it.each([
 +	{ textFirst: true, relay: false },
@@ -1973,7 +2266,10 @@ index a53248f7..4fb348dc 100644
 +					uuid: copy,
 +					id: "relay",
 +					...(relay === true
-+						? { answerType: "untyped" as const, default_value: term(formField(input)) }
++						? {
++								answerType: "untyped" as const,
++								default_value: term(formField(input)),
++							}
 +						: { answerType: relay, calculate: term(formField(input)) }),
 +				});
 +			draft.fieldOrder[follow] = relay ? [input, copy, stamp] : [input, stamp];
@@ -1994,7 +2290,9 @@ index a53248f7..4fb348dc 100644
 +		const changed = branchTables("text", "date");
 +		const conditionOnly = branchTables("date", "text");
 +		const time = branchTables("time", "date");
-+		expect(openingDayHasInvalidSource(started, write.value, changed, time)).toBe(false);
++		expect(
++			openingDayHasInvalidSource(started, write.value, changed, time),
++		).toBe(false);
 +		for (const tables of [starting, changed]) {
 +			const facts = openingDayAnswerFacts(started, tables);
 +			expect(facts.submittedOutputs?.get(stamp)).toMatchObject([
@@ -2022,7 +2320,7 @@ index a53248f7..4fb348dc 100644
  	const { loaded, stamp, follow } = loadedStamp("untyped");
  	const capture = testUuid("capture-stamp");
 diff --git a/lib/domain/expression/inference.ts b/lib/domain/expression/inference.ts
-index c61e4543..f932ca3a 100644
+index c61e4543..13669934 100644
 --- a/lib/domain/expression/inference.ts
 +++ b/lib/domain/expression/inference.ts
 @@ -117,7 +117,8 @@ import {
@@ -2074,6 +2372,10 @@ index c61e4543..f932ca3a 100644
  	tables: LookupTypeIndex,
  ): OpeningDayAnswerFacts {
 -	const { caseTypes, hiddenTypes, hiddenHeld, submittedOutputs, clockLost } =
+-		tables === EMPTY_LOOKUP_TYPES
+-			? inferExpressionTypes(doc)
+-			: new Inference(doc, tables).run();
+-	return { caseTypes, hiddenTypes, hiddenHeld, submittedOutputs, clockLost };
 +	const {
 +		caseTypes,
 +		hiddenTypes,
@@ -2082,11 +2384,9 @@ index c61e4543..f932ca3a 100644
 +		clockLost,
 +		invalidStartingCasts = new Map<string, Uuid>(),
 +		castInputs,
-+	} =
- 		tables === EMPTY_LOOKUP_TYPES
- 			? inferExpressionTypes(doc)
- 			: new Inference(doc, tables).run();
--	return { caseTypes, hiddenTypes, hiddenHeld, submittedOutputs, clockLost };
++	} = tables === EMPTY_LOOKUP_TYPES
++		? inferExpressionTypes(doc)
++		: new Inference(doc, tables).run();
 +	return {
 +		caseTypes,
 +		hiddenTypes,
@@ -2107,14 +2407,15 @@ index c61e4543..f932ca3a 100644
 +	after: OpeningDayAnswerFacts,
 +	before?: OpeningDayAnswerFacts,
 +): ReadonlyMap<string, Uuid> {
-+	if (!after.castInputs || !before?.castInputs) return after.invalidStartingCasts;
++	if (!after.castInputs || !before?.castInputs)
++		return after.invalidStartingCasts;
 +	const failures = new Map<string, Uuid>();
 +	submittedOutputs(after.castInputs, failures, before.castInputs);
 +	return failures;
  }
  
  const openingDayAnswers = documentAnswerBy(
-@@ -786,6 +831,39 @@ function concreteType(
+@@ -786,15 +831,52 @@ function concreteType(
  		: data;
  }
  
@@ -2124,12 +2425,16 @@ index c61e4543..f932ca3a 100644
 +	const text = value.term.value;
 +	// DateUtils checks days in the month. Its setvalue parser also
 +	// requires a capital T between date and time and a capital Z for UTC.
-+	if (typeof text !== "string" || literalInstantMicros(text) === undefined) return;
++	if (typeof text !== "string" || literalInstantMicros(text) === undefined)
++		return;
 +	if (text.length === 10) return "date";
 +	if (text[10] === "T" && !text.endsWith("z")) return "datetime";
 +}
 +
-+type CastInput = Pick<SubmittedOutput, "type" | "held" | "isoDateText" | "castText">;
++type CastInput = Pick<
++	SubmittedOutput,
++	"type" | "held" | "isoDateText" | "castText"
++>;
 +
 +/** SetValueAction casts wrapData's uncast value. A native Date is wrapped
 + * as the receiving class first. DateData accepts only a day string, while
@@ -2154,7 +2459,54 @@ index c61e4543..f932ca3a 100644
  /** The value reaching a case writer after a hidden assignment. Starting
   * answers cast into their declared type. Calculations keep the expression's
   * own class, except for the numeric and boolean coercions in wrapData. */
-@@ -1040,12 +1118,17 @@ interface HiddenAnalysis {
+ function hiddenAssignmentType(
+-	site: HiddenWriterSite,
++	site: AnswerSite,
+ 	node: NodeType | undefined,
+ 	forStorage: boolean,
+ ): CasePropertyDataType | undefined {
+-	const bind = site.field.answerType;
++	const bind = answerBind(site);
+ 	const value = concreteType(node);
+ 	if (bind === undefined) return value;
+ 	if (bind === "boolean") return undefined;
+@@ -867,14 +949,22 @@ type HiddenDestination = Pick<
+ 	FieldWriter,
+ 	"caseType" | "property" | "textBesideNumber"
+ >;
+-interface HiddenWriterSite {
+-	readonly field: HiddenField;
++interface AnswerSite {
++	readonly field: HiddenField | Extract<Field, {kind: "date" | "datetime"}>;
+ 	readonly form: Uuid | undefined;
+ 	readonly source: HiddenValueSource | undefined;
+ 	readonly expression: Expression | undefined;
+ 	/** The first case write whose whole value reads it (`writerOfValue`). */
+ 	readonly write: HiddenDestination | undefined;
+ }
++interface HiddenWriterSite extends AnswerSite {
++	readonly field: HiddenField;
++}
++
++function answerBind({ field }: AnswerSite): HiddenField["answerType"] {
++	return field.kind === "hidden" ? field.answerType : field.kind;
++}
++
+ interface OperationWrite {
+ 	readonly form: Uuid;
+ 	readonly operation: Uuid;
+@@ -1032,20 +1122,27 @@ function deriveOpeningPositions(slice: FormSlice) {
+ 	return positions;
+ }
+ 
+-/** One Hidden Value typed over one set of provisional facts. */
++/** The answers and temporary values seen during form opening. */
+ interface HiddenAnalysis {
++	/** A worker can replace this question's starting answer. */
++	readonly visible?: true;
+ 	readonly bind?: HiddenField["answerType"];
+ 	readonly source?: HiddenValueSource;
+ 	/** A starting answer seen by a later setvalue or retained on insert. */
  	readonly opening?: HiddenAnalysis;
  	readonly position?: OpeningPosition;
  	readonly startingHeld?: ScalarHeld;
@@ -2172,7 +2524,7 @@ index c61e4543..f932ca3a 100644
  		readonly truthDigit?: true;
  	})[];
  	readonly opinion: CasePropertyDataType | undefined;
-@@ -1059,6 +1142,8 @@ interface HiddenAnalysis {
+@@ -1059,6 +1156,8 @@ interface HiddenAnalysis {
   * Keep each local path so a field finding names the branch the author sees. */
  function submittedOutputs(
  	analyses: ReadonlyMap<Uuid, HiddenAnalysis>,
@@ -2181,7 +2533,7 @@ index c61e4543..f932ca3a 100644
  ): SubmittedOutputs {
  	// A start and a calculation of the same field are distinct nodes.
  	// A start that survives row initialization can also reach a case write.
-@@ -1070,6 +1155,13 @@ function submittedOutputs(
+@@ -1070,6 +1169,13 @@ function submittedOutputs(
  		nodes.set(opening, opening);
  		openingFields.set(opening, field);
  	}
@@ -2195,7 +2547,16 @@ index c61e4543..f932ca3a 100644
  	const results = new Map<Uuid, SubmittedOutput[]>();
  	const copies = new Map<
  		Source,
-@@ -1175,6 +1267,8 @@ function submittedOutputs(
+@@ -1152,7 +1258,7 @@ function submittedOutputs(
+ 		event?: Assignment,
+ 	) => {
+ 		const uuid = typeof field === "string" ? field : openingFields.get(field);
+-		if (uuid !== undefined && !event?.temporary) {
++		if (uuid !== undefined && !event?.temporary && !(invalidStartingCasts && analyses.get(uuid)?.visible)) {
+ 			const values = results.get(uuid) ?? [];
+ 			values.push(result);
+ 			results.set(uuid, values);
+@@ -1175,6 +1281,8 @@ function submittedOutputs(
  			result.type,
  			result.blank,
  			result.isoDateText,
@@ -2204,7 +2565,7 @@ index c61e4543..f932ca3a 100644
  			result.clockLost,
  			result.held,
  			result.truthDigit,
-@@ -1240,6 +1334,12 @@ function submittedOutputs(
+@@ -1240,6 +1348,12 @@ function submittedOutputs(
  		record(field, result, event);
  	};
  	for (const [field, analysis] of nodes) {
@@ -2217,13 +2578,15 @@ index c61e4543..f932ca3a 100644
  		for (const { copy, path, clockLost, type } of analysis.outputs) {
  			if (copy === undefined) {
  				// Only an independently typed choice can supply a list
-@@ -1271,15 +1371,31 @@ function submittedOutputs(
+@@ -1271,15 +1385,40 @@ function submittedOutputs(
  		}
  	}
  	for (const [field, analysis] of nodes) {
-+		const prior = before && (typeof field === "string"
-+			? before.get(field)
-+			: before.get(openingFields.get(field) as Uuid)?.opening);
++		const prior =
++			before &&
++			(typeof field === "string"
++				? before.get(field)
++				: before.get(openingFields.get(field) as Uuid)?.opening);
 +		let index = -1;
  		for (const { node: _node, copy, ...output } of analysis.outputs) {
 +			index++;
@@ -2231,12 +2594,19 @@ index c61e4543..f932ca3a 100644
 +			const previous = prior?.outputs[index];
 +			// Compare the same branch on the unchanged document. Separate
 +			// only results whose earlier class a copy could distinguish.
-+			const previousCast: CastInput | undefined = previous &&
-+				(previous.type !== output.type || previous.held !== output.held ||
-+				previous.isoDateText !== output.isoDateText || previous.castText !== output.castText)
-+				? { type: previous.type, held: previous.held,
-+					isoDateText: previous.isoDateText, castText: previous.castText }
-+				: undefined;
++			const previousCast: CastInput | undefined =
++				previous &&
++				(previous.type !== output.type ||
++					previous.held !== output.held ||
++					previous.isoDateText !== output.isoDateText ||
++					previous.castText !== output.castText)
++					? {
++							type: previous.type,
++							held: previous.held,
++							isoDateText: previous.isoDateText,
++							castText: previous.castText,
++						}
++					: undefined;
  			// Recalculate.wrapData keeps BooleanData even on a string bind.
  			// XFormAnswerDataSerializer submits it as one integer digit.
  			add(
@@ -2250,7 +2620,7 @@ index c61e4543..f932ca3a 100644
  			);
  		}
  	}
-@@ -1335,9 +1451,27 @@ function submittedOutputs(
+@@ -1335,9 +1474,29 @@ function submittedOutputs(
  					bind === undefined ||
  					bind === "untyped" ||
  					(!starting && bind === "text");
@@ -2266,8 +2636,10 @@ index c61e4543..f932ca3a 100644
 +				if (unproven && invalidStartingCasts)
 +					failedCast(
 +						field,
-+						result.previousCast && !unprovenDateCast(target.startingCast, result.previousCast)
-+							? "changed-start" : "start",
++						result.previousCast &&
++							!unprovenDateCast(target.startingCast, result.previousCast)
++							? "changed-start"
++							: "start",
 +						path,
 +						typeof source === "string" ? source : openingFields.get(source),
 +						typeof source === "string" ? nodes.get(source)?.source : "opening",
@@ -2279,7 +2651,7 @@ index c61e4543..f932ca3a 100644
  					? undefined
  					: bind === "boolean"
  						? "int"
-@@ -1346,11 +1480,30 @@ function submittedOutputs(
+@@ -1346,11 +1505,37 @@ function submittedOutputs(
  								? result.type
  								: assigned
  							: calculatedAssignmentType(bind, result.type, result.held, true);
@@ -2287,15 +2659,21 @@ index c61e4543..f932ca3a 100644
 +				// A calculation wraps the input's class even on a typed
 +				// question. A starting answer casts through the bind.
 +				const previous = result.previousCast;
-+				const previousCast = !previous || bind === "boolean" || (starting && !transparent)
-+					? undefined
-+					: starting
-+						? { ...previous, held: target.startingHeld }
-+						: {
-+							...previous,
-+							type: calculatedAssignmentType(bind, previous.type, previous.held, true),
-+							held: calculatedHeld(bind, previous.held),
-+						};
++				const previousCast =
++					!previous || bind === "boolean" || (starting && !transparent)
++						? undefined
++						: starting
++							? { ...previous, held: target.startingHeld }
++							: {
++									...previous,
++									type: calculatedAssignmentType(
++										bind,
++										previous.type,
++										previous.held,
++										true,
++									),
++									held: calculatedHeld(bind, previous.held),
++								};
  				add(
  					field,
  					{
@@ -2304,13 +2682,14 @@ index c61e4543..f932ca3a 100644
 +						...(previous && { previousCast }),
 +						// Any further copy reads the new answer, not the
 +						// literal spelling that supplied this cast.
-+						...(target?.startingCast && result.castText && {
-+							castText: undefined,
-+						}),
++						...(target?.startingCast &&
++							result.castText && {
++								castText: undefined,
++							}),
  						// Both BooleanData and its uncast digit in StringData
  						// survive a numeric calculation bind. A choice cast changes it.
  						truthDigit:
-@@ -1371,9 +1524,11 @@ function submittedOutputs(
+@@ -1371,9 +1556,11 @@ function submittedOutputs(
  								: undefined,
  						// SetValueAction casts through the receiving bind, including
  						// an automatic date and time selected by a case write.
@@ -2325,7 +2704,7 @@ index c61e4543..f932ca3a 100644
  						type,
  						clockLost: result.clockLost || clockLost,
  					},
-@@ -1693,7 +1848,11 @@ class Inference {
+@@ -1693,7 +1880,11 @@ class Inference {
  	 * once, in supply order, so the last one supplies the settled answer. */
  	private readonly openingAssignments = new Map<
  		Uuid,
@@ -2338,31 +2717,55 @@ index c61e4543..f932ca3a 100644
  	>();
  	/** Every written property, by key, with its case type and name. */
  	private readonly written = new Map<
-@@ -1813,10 +1972,9 @@ class Inference {
+@@ -1813,10 +2004,13 @@ class Inference {
  					form.uuid as Uuid,
  					assignment,
  				);
 -				this.openingAssignments.set(assignment.field, {
--					caseType,
--					property: assignment.property,
--				});
 +				const loads = this.openingAssignments.get(assignment.field) ?? [];
-+				loads.push({ uuid: assignment.uuid, caseType, property: assignment.property });
++				loads.push({
++					uuid: assignment.uuid,
+ 					caseType,
+ 					property: assignment.property,
+ 				});
 +				this.openingAssignments.set(assignment.field, loads);
  				if (field === undefined || caseType === undefined) continue;
  				const key = propertyKey(caseType, assignment.property);
  				const readers = this.preloadReaders.get(key) ?? new Set<Field>();
-@@ -2101,7 +2259,8 @@ class Inference {
+@@ -2101,7 +2295,31 @@ class Inference {
  		for (const [uuid, type] of state.hidden)
  			if (type !== undefined) hiddenTypes.set(uuid, type);
  		const hiddenOpinions = new Map<Uuid, HiddenOpinion>();
 -		const submitted = submittedOutputs(analyses);
-+		const invalidStartingCasts = this.tables ? new Map<string, Uuid>() : undefined;
++		const invalidStartingCasts = this.tables
++			? new Map<string, Uuid>()
++			: undefined;
++		// A visible date keeps its question type regardless of the starting
++		// value. Judge its ready actions once after types have settled. It
++		// can receive copies, but its default never represents what the
++		// worker submits and never contributes to a property agreement.
++		if (this.tables) {
++			let facts: ExpressionFacts | undefined;
++			for (const field of Object.values(this.doc.fields)) {
++				if (field.kind !== "date" && field.kind !== "datetime") continue;
++				const value = field.default_value;
++				if (!isExpression(value) && !this.openingAssignments.has(field.uuid)) continue;
++				facts ??= this.facts(concrete, state.hidden, held, clockLost);
++				const analysis = this.analyse({
++					field,
++					form: formOfField(this.doc, field.uuid),
++					source: isExpression(value) ? "default_value" : undefined,
++					expression: isExpression(value) ? value : undefined,
++					write: undefined,
++				}, facts);
++				analyses.set(field.uuid, { ...analysis, visible: true });
++			}
++		}
 +		const submitted = submittedOutputs(analyses, invalidStartingCasts);
  		for (const site of this.hiddenSites) {
  			if (site.write === undefined) continue;
  			const analysis = analyses.get(site.field.uuid);
-@@ -2146,6 +2305,8 @@ class Inference {
+@@ -2146,6 +2364,8 @@ class Inference {
  			propertyTypes: this.propertyTypes(state.properties),
  			hiddenOpinions,
  			submittedOutputs: submitted,
@@ -2371,7 +2774,14 @@ index c61e4543..f932ca3a 100644
  		};
  	}
  
-@@ -2314,19 +2475,12 @@ class Inference {
+@@ -2308,26 +2528,19 @@ class Inference {
+ 	}
+ 
+ 	private analyse(
+-		site: HiddenWriterSite,
++		site: AnswerSite,
+ 		facts: ExpressionFacts,
+ 	): HiddenAnalysis {
  		const primary = this.analyseExpression(site, facts);
  		// A Project column can supply a late case preload. The reviewed
  		// document still has its original, table-free assignment semantics.
@@ -2391,10 +2801,12 @@ index c61e4543..f932ca3a 100644
  		// default, Core casts through the receiving bind. An untyped
  		// answer retains the property's type, including a calendar day.
 -		const node: NodeType | undefined = data && { data, held: "string" };
- 		const start: HiddenWriterSite = { ...site, source: "default_value" };
+-		const start: HiddenWriterSite = { ...site, source: "default_value" };
++		const start: AnswerSite = { ...site, source: "default_value" };
  		const cast = heldOf(
  			start,
-@@ -2340,12 +2494,38 @@ class Inference {
+ 			undefined,
+@@ -2340,12 +2553,41 @@ class Inference {
  		// DateTimeData accepts a date without a clock. Neither it nor
  		// DateData proves that arbitrary case text is a valid date. Keep
  		// checking the source in that case, even for an explicit bind.
@@ -2410,11 +2822,14 @@ index c61e4543..f932ca3a 100644
 +							?.data_type;
 +			unproven =
 +				cast === "date" &&
-+				unprovenDateCast(site.field.answerType === "date" ? "date" : "datetime", {
-+					type: data,
-+					held: "string",
-+					isoDateText: false,
-+				});
++				unprovenDateCast(
++					answerBind(site) === "date" ? "date" : "datetime",
++					{
++						type: data,
++						held: "string",
++						isoDateText: false,
++					},
++				);
 +			if (unproven) {
 +				invalidLoads ??= [];
 +				invalidLoads.push(load.uuid);
@@ -2422,7 +2837,7 @@ index c61e4543..f932ca3a 100644
 +		}
 +		// All loads must run, even if the last load or a later calculation
 +		// is the only value a case update will see.
-+		if (site.field.calculate !== undefined)
++		if (site.field.kind === "hidden" && site.field.calculate !== undefined)
 +			return invalidLoads ? { ...primary, invalidLoads } : primary;
 +		const node: NodeType | undefined = data && { data, held: "string" };
  		const held = unproven ? "string" : cast;
@@ -2430,12 +2845,13 @@ index c61e4543..f932ca3a 100644
 +		const type = unproven ? "text" : hiddenAssignmentType(start, node, true);
  		return {
  			source: "default_value",
- 			bind: site.field.answerType,
+-			bind: site.field.answerType,
++			bind: answerBind(site),
 +			invalidLoads,
  			startingHeld: held,
  			// No form default can capture this result. It can still capture
  			// the field's earlier default before the record is loaded.
-@@ -2354,7 +2534,7 @@ class Inference {
+@@ -2354,7 +2596,7 @@ class Inference {
  				: undefined,
  			...(site.source === "default_value" && { opening: primary }),
  			expressionType: unproven
@@ -2444,13 +2860,42 @@ index c61e4543..f932ca3a 100644
  				: hiddenAssignmentType(start, node, false),
  			whole: node,
  			outputs: [
-@@ -2419,7 +2599,14 @@ class Inference {
+@@ -2374,7 +2616,7 @@ class Inference {
+ 	}
+ 
+ 	private analyseExpression(
+-		site: HiddenWriterSite,
++		site: AnswerSite,
+ 		facts: ExpressionFacts,
+ 	): HiddenAnalysis {
+ 		const unknown: HiddenAnalysis = {
+@@ -2397,8 +2639,8 @@ class Inference {
+ 		// declaration from the freshly answered branches.
+ 		const write = site.write;
+ 		const transparent =
+-			site.field.answerType === undefined ||
+-			site.field.answerType === "untyped";
++			answerBind(site) === undefined ||
++			answerBind(site) === "untyped";
+ 		const destinationType =
+ 			write && this.declared(write.caseType, write.property)?.data_type;
+ 		const numericDestination =
+@@ -2406,7 +2648,7 @@ class Inference {
+ 				? numericCopyDestination(expression, ctx, destinationType)
+ 				: undefined;
+ 		const calculatedClock =
+-			site.source === "calculate" && site.field.answerType === "datetime";
++			site.source === "calculate" && answerBind(site) === "datetime";
+ 		const startingHeld =
+ 			site.source === "default_value"
+ 				? heldOf(
+@@ -2419,7 +2661,14 @@ class Inference {
  						) === "datetime",
  					)
  				: undefined;
 +		const startingCast =
 +			this.tables && startingHeld === "date"
-+				? site.field.answerType === "date"
++				? answerBind(site) === "date"
 +					? "date"
 +					: "datetime"
 +				: undefined;
@@ -2459,7 +2904,7 @@ index c61e4543..f932ca3a 100644
  		const position =
  			site.form === undefined
  				? undefined
-@@ -2473,6 +2660,29 @@ class Inference {
+@@ -2473,24 +2722,44 @@ class Inference {
  				site.source === "default_value" &&
  				transparent &&
  				scalarHeldOf(node) === "boolean";
@@ -2489,11 +2934,12 @@ index c61e4543..f932ca3a 100644
  			outputs.push({
  				path,
  				node,
-@@ -2480,17 +2690,14 @@ class Inference {
+ 				...(startingDigit && { truthDigit: true as const }),
  				held:
  					site.source === "calculate"
- 						? calculatedHeld(site.field.answerType, scalarHeldOf(node))
+-						? calculatedHeld(site.field.answerType, scalarHeldOf(node))
 -						: startingHeld,
++						? calculatedHeld(answerBind(site), scalarHeldOf(node))
 +						: unproven
 +							? "string"
 +							: startingHeld,
@@ -2513,8 +2959,21 @@ index c61e4543..f932ca3a 100644
  				clockLost: node?.clockLost === true,
  			});
  		};
-@@ -2527,6 +2734,8 @@ class Inference {
- 			bind: site.field.answerType,
+@@ -2506,7 +2775,7 @@ class Inference {
+ 		// Even an always-blank calculation can be read after a setvalue.
+ 		// SetValueAction casts through DateTimeData on an explicit clock.
+ 		const openingClock: NodeType | undefined =
+-			calculatedClock && this.hasOpeningAnswer(site.field)
++			calculatedClock && site.field.kind === "hidden" && this.hasOpeningAnswer(site.field)
+ 				? { data: "datetime", held: "date" }
+ 				: undefined;
+ 		const whole =
+@@ -2524,9 +2793,11 @@ class Inference {
+ 			opinion === "datetime" &&
+ 			outputs.every(({ blank, type }) => blank || type === "datetime");
+ 		return {
+-			bind: site.field.answerType,
++			bind: answerBind(site),
  			source: site.source,
  			startingHeld,
 +			startingCast,
@@ -2522,7 +2981,7 @@ index c61e4543..f932ca3a 100644
  			position,
  			...(site.source === "calculate" &&
  				isExpression(site.field.default_value) && {
-@@ -2542,7 +2751,9 @@ class Inference {
+@@ -2542,7 +2813,9 @@ class Inference {
  				}),
  			expressionType: clockType
  				? "datetime"
@@ -2533,6 +2992,40 @@ index c61e4543..f932ca3a 100644
  			whole,
  			outputs,
  			opinion,
+@@ -3221,7 +3494,7 @@ function concreteCatalog(caseTypes: readonly CaseType[]): readonly CaseType[] {
+ }
+ 
+ function heldOf(
+-	site: HiddenWriterSite,
++	site: AnswerSite,
+ 	analysis: HiddenAnalysis | undefined,
+ 	dateTimeBind: boolean,
+ 	preloaded = false,
+@@ -3231,12 +3504,12 @@ function heldOf(
+ 	if (site.source === undefined && analysis?.startingHeld !== undefined)
+ 		return analysis.startingHeld;
+ 	if (site.source === undefined)
+-		return preloaded && (dateTimeBind || site.field.answerType === "date")
++		return preloaded && (dateTimeBind || answerBind(site) === "date")
+ 			? "date"
+ 			: "string";
+-	if (site.field.answerType === "boolean") return "boolean";
++	if (answerBind(site) === "boolean") return "boolean";
+ 	if (site.source === "default_value") {
+-		switch (site.field.answerType) {
++		switch (answerBind(site)) {
+ 			case "int":
+ 			case "long":
+ 			case "decimal":
+@@ -3249,7 +3522,7 @@ function heldOf(
+ 		}
+ 	}
+ 	return (
+-		calculatedHeld(site.field.answerType, scalarHeldOf(analysis?.whole)) ??
++		calculatedHeld(answerBind(site), scalarHeldOf(analysis?.whole)) ??
+ 		"string"
+ 	);
+ }
 diff --git a/lib/lookup/CLAUDE.md b/lib/lookup/CLAUDE.md
 index 337a5e09..799502cd 100644
 --- a/lib/lookup/CLAUDE.md
@@ -2585,7 +3078,7 @@ index 0d5ef6df..73322188 100644
  				throw new LookupOpeningDayError({
  					appId,
 diff --git a/lib/routing/__tests__/openingDayHistory.test.ts b/lib/routing/__tests__/openingDayHistory.test.ts
-index 7bb18f95..c7de529b 100644
+index 7bb18f95..7a0492b8 100644
 --- a/lib/routing/__tests__/openingDayHistory.test.ts
 +++ b/lib/routing/__tests__/openingDayHistory.test.ts
 @@ -75,15 +75,19 @@ const write = (doc: PersistableDoc) =>
@@ -2611,7 +3104,7 @@ index 7bb18f95..c7de529b 100644
  		};
  	});
  }
-@@ -800,6 +804,89 @@ it.each([
+@@ -800,6 +804,88 @@ it.each([
  	},
  );
  
@@ -2642,8 +3135,7 @@ index 7bb18f95..c7de529b 100644
 +						draft.fieldOrder[FORM].unshift(target);
 +						draft.fieldParent[target] = FORM;
 +						const opening = draft.fields[CLOSED_FIELD];
-+						if (opening.kind !== "hidden")
-+							throw new Error("Missing the copy.");
++						if (opening.kind !== "hidden") throw new Error("Missing the copy.");
 +						opening.default_value = term(formField(target));
 +					});
 +		const patch = { default_value: lookup(labelColumnId) };
