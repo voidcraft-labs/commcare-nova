@@ -912,7 +912,7 @@ function admissionIssueVerdict(
 						? validationError(
 								"MUTATION_FIELD_PATCH_OVERWRITES_EDIT",
 								"field",
-								`This question edit would undo an earlier change to ${refusal.slot}. Save the earlier change first, then edit the question separately.`,
+								"This edit would undo an earlier change to the question. You can save that change first, then edit the question again.",
 								{ fieldUuid: refusal.fieldUuid },
 								{ mutationIndex: String(mutationIndex), slot: refusal.slot },
 							)
