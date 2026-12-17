@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 4
+          fetch-depth: 2
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -29,22 +29,20 @@ jobs:
         id: candidate
         run: |
           set -euo pipefail
-          git show HEAD~3:.github/table-changes.patch > "$RUNNER_TEMP/old-clocks.patch"
-          git show HEAD^:.github/table-changes.patch > "$RUNNER_TEMP/old.patch"
           cp .github/table-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=72901b24102b785f66e3e7eddc8fff8cc04a118e
-          prior=72901b24102b785f66e3e7eddc8fff8cc04a118e
+          base=8cbde6d036abec87cc22a199a5b7268d78e94d24
+          prior=8cbde6d036abec87cc22a199a5b7268d78e94d24
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
           git config user.name "$(git show -s --format=%an "$prior")"
           git config user.email "$(git show -s --format=%ae "$prior")"
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "8015c60fa49a8bd3ae1896e9d4835c1f0d0efeda"
+          test "$(git write-tree)" = "46d0e1962cef0b7f29916ab076e2702e5be1cd26"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Keep opening dates consistent with the Project table column across edits and Undo' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Check the sources supplying a case opening date before changing column types' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -57,35 +55,19 @@ jobs:
           path: ${{ runner.temp }}/candidate.bundle
           if-no-files-found: error
           retention-days: 3
-      - name: Compare the effect of editing a downstream writer
+      - uses: ./.github/actions/pull-test-image
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Reproduce the earlier judgments on date writers, history and label work
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
           set -euo pipefail
           next=$(git rev-parse HEAD)
-          prior=72901b24102b785f66e3e7eddc8fff8cc04a118e
+          prior=8cbde6d036abec87cc22a199a5b7268d78e94d24
           git switch --detach "$prior"
-          git apply --index "$RUNNER_TEMP/old.patch"
-          test "$(git write-tree)" = 999e3b228f9531abd79a6dd86d597efe4fe644cc
-          paths=(lib/doc/__tests__/openingDaySources.test.ts)
+          test "$(git write-tree)" = b6060cb0c99a623c23552fba3f716f53c2e0afc2
+          paths=(lib/domain/expression/__tests__/openingDayAnswers.test.ts lib/routing/__tests__/openingDayHistory.test.ts lib/deployment/__tests__/managedTables.postgres.test.ts lib/deployment/reading/__tests__/lookupAnswer.test.ts lib/doc/__tests__/openingDaySources.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts)
           git restore --source="$next" --staged --worktree -- "${paths[@]}"
-          if NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'shares the Hidden Value chain'; then
-            echo "No difference for the earlier writer model"
-          fi
-          git restore --source="$prior" --staged --worktree -- .
-          git switch --detach "$next"
-          git diff --exit-code HEAD
-      - name: Compare conditional round trips
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          next=$(git rev-parse HEAD)
-          prior=72901b24102b785f66e3e7eddc8fff8cc04a118e
-          git switch --detach "$prior"
-          git apply --index "$RUNNER_TEMP/old-clocks.patch"
-          test "$(git write-tree)" = 03a94c688f8c3a50d670d98e1679e80e32a4abd7
-          paths=(lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts)
-          git restore --source="$next" --staged --worktree -- "${paths[@]}"
-          if NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'condition through two publishes'; then
+          if NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'checks the column supplying a|declared Date|Date opened uses a Hidden Value starting|checks the writer behind|different form|label|checks the column before casting|checks every result of a temporal|distinguishes a native clock|takes a changed opening day supplied|checks the calendar and clock|existing Text writer'; then
             echo "No difference for the earlier writer model"
           fi
           git restore --source="$prior" --staged --worktree -- .
@@ -94,20 +76,23 @@ jobs:
       - name: Check table types
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: npm run typecheck
-      - uses: ./.github/actions/pull-test-image
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
       - name: Exercise opening dates, history, HQ adoption and durable edits
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           npm test -- --maxWorkers=2
+          lib/domain/__tests__/openingDayProperties.test.ts
           lib/domain/__tests__/openingDayLookup.test.ts
           lib/domain/expression/__tests__/openingDayAnswers.test.ts
+          lib/commcare/reader/expressions/__tests__/printCollisions.test.ts
           lib/doc/__tests__/openingDayMarkJudgedSettled.test.ts
           lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts
           lib/routing/__tests__/openingDayHistory.test.ts
           lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
           lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts
+          lib/deployment/__tests__/managedTables.postgres.test.ts
           lib/deployment/reading/__tests__/lookupAnswer.test.ts
-          lib/doc/__tests__/openingDaySources.test.ts
           lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
+          lib/doc/__tests__/openingDaySources.test.ts
           lib/domain/expression/__tests__/inference.test.ts
+          lib/deployment/hqChanges/__tests__/plan.test.ts
+          lib/commcare/__tests__/formLinkProjection.property.test.ts
