@@ -1144,6 +1144,71 @@ def test_calculated_and_formatted_opening_days_stay_unmarked(hq, core_runner, ed
             assert all("reservedName" not in write for write in writes), writes
 
 
+def test_mixed_hidden_clock_saves_opening_and_visit_days(hq, core_runner, editor_driver, tmp_path):
+    """The two untyped case leaves read one Hidden Value whether its calculation returns ISO text or a date."""
+    from proof.matrix.variants.questions import MENU_CASE, _block, _replaced, _with_blocks
+
+    calculation = "if(/data/note = 'text', format-date(today(), '%Y-%m-%d'), today())"
+    days = {"date_opened": DAY, "visit_day": DAY}
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE"})) as (unit, record):
+        author = Authoring(unit, {}, "mixed-opening-and-visit-days", editor_driver, unit.operation)
+        app_id = _households(author, _source(("note", "Visit note", "string")))
+        original = operations.held_app(unit, app_id).get_module(0).get_form(1).source
+
+        def visit_source(_name):
+            block = _block(
+                "visit", "household", "<update><date_opened/><visit_day/></update>", MENU_CASE,
+                [(f"update/{key}", 'calculate="/data/stamp"') for key in days],
+            )
+            source = _with_blocks(
+                original, [block], data_before="<note />", binds_before="<itext>", group_after="<h:body>",
+            )
+            hidden = f'<bind nodeset="/data/stamp" type="xsd:dateTime" calculate="{calculation}"/>'
+            return _replaced(source, [
+                ("<note />", "<note /><stamp />", 1),
+                ("<itext>", hidden + "<itext>", 1),
+            ])
+
+        ops.upload_form_source(author, app_id, 0, 1, visit_source, author.base)
+
+        def observe(stage):
+            forms = operations.held_app(unit, app_id).get_module(0).forms
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            xml = etree.fromstring(built.files["modules-0/forms-1.xml"])
+            [stamp] = xml.xpath("//*[local-name()='bind' and @nodeset='/data/stamp']")
+            assert stamp.get("type") == "xsd:dateTime"
+            if stage == "source":
+                assert stamp.get("calculate") == calculation
+            for key in days:
+                path = f"/data/nova_operations/visit/case/update/{key}"
+                [leaf] = xml.xpath("//*[local-name()='bind' and @nodeset=$path]", path=path)
+                assert leaf.get("calculate") == "/data/stamp" and leaf.get("type") is None
+            evidence = []
+            for answer in ("text", "date"):
+                [run] = _followups(unit, core_runner, built, tmp_path / stage / answer, forms, SEED, note=answer)
+                payload, server, _, row = _saved_values(unit, core_runner, run, SEED, days)
+                assert payload.findtext("{*}note") == answer
+                assert server.opened_on == datetime.fromisoformat(f"{DAY}T00:00:00Z")
+                assert server.case_json == {"visit_day": DAY}
+                evidence.append({"answer": answer, **row})
+            write_evidence(f"{author.base}-{stage}-worker", evidence)
+
+        for doc in _round_trip(author, app_id, "note", observe):
+            [stamp] = [field for field in doc["fields"].values() if field["id"] == "stamp"]
+            assert (stamp["kind"], stamp["answerType"]) == ("hidden", "datetime")
+            value = stamp["calculate"]
+            assert (value["kind"], value["then"]["kind"], value["else"]["kind"]) == ("if", "format-date", "today")
+            [writer] = [op for form in doc["forms"].values() for op in form.get("caseOperations", [])
+                        if any(write["property"] == "date_opened" for write in op.get("writes", []))]
+            writes = {write["property"]: write for write in writer["writes"]}
+            assert len(writer["writes"]) == 2 and set(writes) == set(days)
+            assert writes["date_opened"]["reservedName"] is True
+            assert writes["visit_day"]["untypedAnswer"] is True
+            for write in writes.values():
+                assert write["value"] == {"kind": "term", "term": {"kind": "field", "uuid": stamp["uuid"]}}
+
+
 @pytest.mark.parametrize("mode", ["bare", "formatted"])
 def test_preload_only_hidden_clock_saves_opening_day_or_instant(hq, core_runner, editor_driver, tmp_path, mode):
     """A preload alone supplies the clock. The untyped case row decides whether Core writes its day or the instant."""
