@@ -12,7 +12,10 @@ import {
 } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { Mutation } from "@/lib/doc/types";
-import { previewMenuCaseContext } from "@/lib/preview/menuProjection";
+import {
+	previewMenuCaseContext,
+	previewMenuSourceOf,
+} from "@/lib/preview/menuProjection";
 import { expandDoc } from "../expander";
 import {
 	entrySessionDatums,
@@ -168,11 +171,8 @@ describe("explicit parent record selection", () => {
 		).toHaveLength(1);
 		expect(basicModule(expandDoc(doc), 2).parent_select.active).toBe(false);
 		expect(
-			previewMenuCaseContext(
-				{ ...doc, caseTypes: doc.caseTypes ?? [] },
-				CHILD,
-				{},
-			).requiredParentCase,
+			previewMenuCaseContext(previewMenuSourceOf(doc), CHILD, {})
+				.requiredParentCase,
 		).toBeUndefined();
 		const selected = mutationCommitVerdict(
 			doc,
@@ -193,11 +193,8 @@ describe("explicit parent record selection", () => {
 			wire.modules[1].unique_id,
 		);
 		expect(
-			previewMenuCaseContext(
-				{ ...next, caseTypes: next.caseTypes ?? [] },
-				CHILD,
-				{},
-			).requiredParentCase,
+			previewMenuCaseContext(previewMenuSourceOf(next), CHILD, {})
+				.requiredParentCase,
 		).toEqual({ caseType: "garden", moduleUuid: SECOND });
 		expect(
 			entrySessionDatums(

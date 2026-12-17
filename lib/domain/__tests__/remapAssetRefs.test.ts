@@ -20,7 +20,6 @@ import { proseText } from "@/lib/domain/prose";
 import { blueprintDocSchema } from "../blueprint";
 import { builtinIconRef } from "../builtinIcons";
 import {
-	asWalkableDoc,
 	collectAssetRefs,
 	collectAuthoredAssetRefs,
 	describeCarrier,
@@ -184,7 +183,7 @@ describe("remapAssetRefs", () => {
 		const fullMap = new Map(
 			names.map((name) => [media(name), media(`${name}-moved`)]),
 		);
-		expect(collectAssetRefs(asWalkableDoc(doc))).toEqual(
+		expect(collectAssetRefs(doc)).toEqual(
 			new Set([BUILTIN_REF, ...fullMap.keys()]),
 		);
 		const directExpected: unknown = JSON.parse(
@@ -214,7 +213,7 @@ describe("remapAssetRefs", () => {
 		const logo = media("logo");
 		const optionImage = media("opt-img");
 		const remapped = remapAssetRefs(doc, new Map([[logo, remappedLogo]]));
-		const ids = collectAssetRefs(asWalkableDoc(remapped));
+		const ids = collectAssetRefs(remapped);
 		expect(ids.has(remappedLogo)).toBe(true);
 		expect(ids.has(logo)).toBe(false);
 		expect(ids.has(BUILTIN_REF)).toBe(true); // built-in untouched
@@ -326,7 +325,7 @@ function docWithDormantImageMap() {
 
 describe("collectAuthoredAssetRefs", () => {
 	it("walks a case list menu entry's media beside forms, where the entry is emitted", () => {
-		const doc = asWalkableDoc(docWithCaseListEntryBesideForm());
+		const doc = docWithCaseListEntryBesideForm();
 		const gated = collectAssetRefs(doc);
 		expect(gated.has(media("beside-cl-icon"))).toBe(true);
 		expect(gated.has(media("beside-cl-audio"))).toBe(true);
@@ -340,7 +339,7 @@ describe("collectAuthoredAssetRefs", () => {
 	});
 
 	it("is a superset of the gated walk (never drops a rendered ref)", () => {
-		const doc = asWalkableDoc(fixtureDoc());
+		const doc = fixtureDoc();
 		const movable = collectAuthoredAssetRefs(doc);
 		for (const id of collectAssetRefs(doc)) {
 			expect(movable.has(id)).toBe(true);
@@ -348,7 +347,7 @@ describe("collectAuthoredAssetRefs", () => {
 	});
 
 	it("keeps dormant image-map media movable without validating or emitting it", () => {
-		const doc = asWalkableDoc(docWithDormantImageMap());
+		const doc = docWithDormantImageMap();
 		expect(collectAssetRefs(doc).has(media("dormant-image"))).toBe(false);
 		expect(collectAuthoredAssetRefs(doc).has(media("dormant-image"))).toBe(
 			true,
@@ -419,7 +418,7 @@ function docWithRegisterButtonMedia() {
 describe("the Register button's media", () => {
 	it("is walked for export, named by its carrier, and moved with the app", () => {
 		const persisted = docWithRegisterButtonMedia();
-		const doc = asWalkableDoc(persisted);
+		const doc = persisted;
 		const refs = [...walkAssetRefs(doc)].filter(
 			(ref) =>
 				ref.location.kind === "case_list_registration_icon" ||

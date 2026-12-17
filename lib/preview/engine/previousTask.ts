@@ -39,7 +39,7 @@ import type {
 	PreviewMenuCaseSelection,
 	PreviewTaskContinuation,
 } from "@/lib/session/types";
-import { previewMenuCaseContext } from "../menuProjection";
+import { previewMenuCaseContext, previewMenuSourceOf } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import { searchSelectionSource } from "../workerModule";
 import { caseRowToFormPreload } from "./caseDataBindingClient";
@@ -583,7 +583,7 @@ export function previousTaskFormSelectors(
 	// Explicit choices are walked by the signed entry. A second choice can
 	// even use the same list as the first without sharing its selected ID.
 	if (entrySelectionSettings(doc.forms[formUuid]) !== undefined) return [];
-	const source = { ...doc, caseTypes: doc.caseTypes ?? [] };
+	const source = previewMenuSourceOf(doc);
 	return projectTaskFormSelections(doc, formUuid, routeModuleUuid).flatMap(
 		(required) => {
 			const menu = previousTaskSelectionMenu(
@@ -806,7 +806,7 @@ export function resolvePreviousTask(args: {
 						cases: args.submittedCaseIds.map((caseId) => ({ caseId })),
 					}
 				: previewMenuCaseContext(
-						{ ...args.doc, caseTypes: args.doc.caseTypes ?? [] },
+						previewMenuSourceOf(args.doc),
 						retained.moduleUuid,
 						args.selections,
 						formMenu,

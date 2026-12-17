@@ -3,9 +3,10 @@
 // Each case types an expression in a real slot of one document and asserts
 // the finding the slot's targets and the node's search position decide.
 
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { caseListConfig } from "@/lib/__tests__/docHelpers";
+import { caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -17,6 +18,7 @@ import {
 import type { BlueprintDoc } from "../../blueprint";
 import { advancedSearchInputDef } from "../../modules";
 import { proseText } from "../../prose";
+import { settledCopyOf } from "../../settled";
 import {
 	ancestorPath,
 	arith,
@@ -103,7 +105,7 @@ function searchDoc(): BlueprintDoc {
 			],
 		},
 	};
-	return doc;
+	return settledCopyOf(freeze(doc, true));
 }
 
 const FILTER = (module: (typeof chosen)[keyof typeof chosen]) =>
@@ -550,8 +552,9 @@ describe("the case chosen in an earlier menu", () => {
 				},
 			},
 		]);
-		const parentless = searchDoc();
-		parentless.modules[chosen.members].parentCaseModuleUuid = undefined;
+		const parentless = editDoc(searchDoc(), (draft) => {
+			draft.modules[chosen.members].parentCaseModuleUuid = undefined;
+		});
 		expect(findings(PREDICATE, villageOfHousehold, parentless)).toMatchObject([
 			{
 				code: "datum-not-supplied",
@@ -561,22 +564,18 @@ describe("the case chosen in an earlier menu", () => {
 		]);
 	});
 	it("refuses a several-case menu's choice and a forms-first menu", () => {
-		const several = searchDoc();
-		several.modules[chosen.households] = {
-			...several.modules[chosen.households],
-			caseListConfig: {
+		const several = editDoc(searchDoc(), (draft) => {
+			draft.modules[chosen.households].caseListConfig = {
 				...caseListConfig([]),
 				selection: { kind: "multiple", maximum: 3 },
-			},
-		};
+			};
+		});
 		expect(
 			findings(FILTER(chosen.members), villageOfHousehold, several),
 		).toMatchObject([{ code: "datum-not-supplied", reason: "several-cases" }]);
-		const formsFirst = searchDoc();
-		formsFirst.forms[chosen.memberForm] = {
-			...formsFirst.forms[chosen.memberForm],
-			type: "registration",
-		};
+		const formsFirst = editDoc(searchDoc(), (draft) => {
+			draft.forms[chosen.memberForm].type = "registration";
+		});
 		expect(
 			findings(
 				DISPLAY,
@@ -724,7 +723,9 @@ describe("a read of the saved `name` leaf", () => {
 		doc.caseTypes
 			?.find((type) => type.name === "member")
 			?.properties.push({ name: "name", label: proseText("Saved name") });
-		expect(findings(FILTER(chosen.members), leaf, doc)).toEqual([]);
+		expect(
+			findings(FILTER(chosen.members), leaf, settledCopyOf(freeze(doc, true))),
+		).toEqual([]);
 	});
 	it("leaves the case's name readable in a search, in either of HQ's words", () => {
 		for (const searchNameAlias of [undefined, true] as const)
@@ -747,20 +748,13 @@ describe("a read of the saved `name` leaf", () => {
 
 /** `doc` with the Members list filtered by `filter`. */
 function withFilter(doc: BlueprintDoc, filter: Expression): BlueprintDoc {
-	const members = doc.modules[chosen.members];
-	return {
-		...doc,
-		modules: {
-			...doc.modules,
-			[chosen.members]: {
-				...members,
-				caseListConfig: {
-					...(members.caseListConfig ?? caseListConfig([])),
-					filter,
-				},
-			},
-		},
-	} as BlueprintDoc;
+	return editDoc(doc, (draft) => {
+		const members = draft.modules[chosen.members];
+		members.caseListConfig = {
+			...(members.caseListConfig ?? caseListConfig([])),
+			filter,
+		};
+	});
 }
 
 describe("what both search slots refuse wherever the value sits", () => {

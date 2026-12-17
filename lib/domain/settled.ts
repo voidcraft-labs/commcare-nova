@@ -14,16 +14,17 @@
 //
 // Which documents are settled: every document read from storage
 // (`lib/doc/fieldParent.ts::hydratePersistedBlueprint`, frozen whole), every
-// result of Immer's default `produce`, which deep-freezes what it returns
-// (the doc store's documents and the commit gate's candidates), and the
-// reader's working documents
-// (`lib/commcare/reader/expressions/index.ts::cloned`, frozen whole).
-// Documents made with Immer's freezing turned off are not. Acceptance's
-// document under a declaration choice (`acceptance.ts::underDeclaration`) and
-// `lib/doc/platformDeclaration.ts`'s keep an open root and open copies of
-// what the choice changed. The reader's candidates
-// (`lib/commcare/reader/candidate.ts`) freeze only what they made: a
-// candidate of a settled document is settled, one of an open document is not.
+// result of Immer's default `produce` over a settled document, which
+// deep-freezes what it writes (the doc store's documents, the commit gate's
+// candidates, the reader's candidates), and every copy `settledCopyOf`
+// makes. The compiler holds this: `BlueprintDoc` carries a mark no literal,
+// spread, clone or draft has (`lib/domain/blueprint.ts`), and `settledCopyOf`
+// is the one function that gives the mark to a `BlueprintDocShape`. No Immer
+// with freezing turned off makes a document anywhere.
+//
+// The checks below still look at the value itself, so a document the types
+// call settled and is not (one made before the type said so) costs a scan,
+// never a wrong answer.
 //
 // Some holders keep settled parts on an object that is not settled itself: a
 // copy that changes one key, a copy made to narrow a type, a document beside
@@ -39,6 +40,7 @@
 // answer is derived once and kept for the copy alone.
 
 import { current, freeze, isDraft } from "immer";
+import type { BlueprintDoc, BlueprintDocShape } from "./blueprint";
 import { documentKeys } from "./documentKeys";
 
 /** An object no write can reach directly: frozen, and no Immer draft. */
@@ -305,13 +307,25 @@ export function documentValue<T extends object>(doc: T): T {
  * many questions of one open document copies it once, and walks what it
  * holds open at each question after.
  */
-export function settledCopyOf<T extends object>(doc: T): T {
-	const value = settledValueOf(doc);
+export function settledCopyOf(doc: BlueprintDocShape): BlueprintDoc {
+	// The one place a document is given the settled type: what comes back is
+	// frozen all the way down.
+	return settledHolderOf(doc) as BlueprintDoc;
+}
+
+/**
+ * `settledCopyOf` for a holder that is no whole document: some of a
+ * document's keys (the `Pick` a narrow derivation takes), or a test's sample.
+ * Its type comes back as it went in, so it gives the settled type to nothing
+ * that did not have it.
+ */
+export function settledHolderOf<T extends object>(holder: T): T {
+	const value = settledValueOf(holder);
 	if (value !== undefined) return value;
-	const parts = documentParts(doc);
-	const open = !isDraft(doc);
+	const parts = documentParts(holder);
+	const open = !isDraft(holder);
 	if (open) {
-		const last = lastCopies.get(doc);
+		const last = lastCopies.get(holder);
 		if (last !== undefined && standsAt(parts, last)) return last as T;
 	}
 	const copy: Record<string, unknown> = {};
@@ -319,7 +333,7 @@ export function settledCopyOf<T extends object>(doc: T): T {
 	// A draft nothing has written yet, and a document whose open parts hold
 	// nothing open, copy to the very parts a settled document holds: the copy
 	// stands at that document's value, and so reads what it remembers.
-	const settled = settledValueOf(freeze(copy, true)) as T;
-	if (open) lastCopies.set(doc, settled);
-	return settled;
+	const settled = settledValueOf(freeze(copy, true)) ?? copy;
+	if (open) lastCopies.set(holder, settled);
+	return settled as T;
 }

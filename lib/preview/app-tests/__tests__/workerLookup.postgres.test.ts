@@ -2,7 +2,7 @@ import { sql } from "kysely";
 import { v7 } from "uuid";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { appTestNamespace } from "@/lib/case-store/appTestNamespace";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { listAppTests, readAppTestSteps } from "@/lib/db/appTests";
@@ -64,8 +64,8 @@ it("captures assigned rows per identity, reopens the original receipt under a cu
 	const table = created.tables[0],
 		tableId = lookupTableIdSchema.parse(table.tableId),
 		col = lookupColumnIdSchema.parse(table.columnIds[0].id);
-	const doc = {
-		...buildDoc({
+	const doc = editDoc(
+		buildDoc({
 			modules: [
 				{
 					name: "Visits",
@@ -91,12 +91,15 @@ it("captures assigned rows per identity, reopens the original receipt under a cu
 				},
 			],
 		}),
-		personas: {
-			[kaia]: { uuid: kaia, name: "Kaia" },
-			[jo]: { uuid: jo, name: "Jo" },
+		(draft) => {
+			draft.personas = {
+				[kaia]: { uuid: kaia, name: "Kaia" },
+				[jo]: { uuid: jo, name: "Jo" },
+			};
+			draft.personaOrder = [kaia, jo];
 		},
-		personaOrder: [kaia, jo],
-	};
+	);
+
 	await h.seedAppWithBlueprint(doc, {
 		id: appId,
 		projectId,

@@ -37,6 +37,7 @@ import {
 import type { Mutation, PlacementHoldEntry } from "@/lib/doc/types";
 import type {
 	BlueprintDoc,
+	BlueprintDocShape,
 	CaseOperation,
 	Field,
 	OwnClosePlacement,
@@ -70,7 +71,7 @@ function holdEntries(batch: readonly Mutation[]): PlacementHoldEntry[] {
 }
 
 function holdOn(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	formUuid: Uuid,
 	uuid: Uuid,
 	placement: CaseOperation["placement"],
@@ -81,7 +82,7 @@ function holdOn(
 }
 
 function holdQueryRepeat(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	placement: "model-iteration" | "count",
 ): void {
 	doc.fields[VISITS] = { ...doc.fields[VISITS], placement } as Field;

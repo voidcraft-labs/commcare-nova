@@ -21,7 +21,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { referenceContextChanged } from "@/components/builder/referenceContextChanged";
 import { buildFieldEntries } from "@/components/ui/FieldPicker";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import {
 	parseFormExpressionForSlot,
@@ -674,10 +674,11 @@ it("offers and reparses the picked answer after its submitted address changes", 
 	);
 	if (!original.ok || !original.expression)
 		throw new Error("The original selected answer did not bind.");
-	const changed = structuredClone(doc);
-	changed.forms[form.uuid].dataRootName = "screening";
-	changed.fields[chosen].submissionPlacement = { parent: right };
-	changed.fields[other].submissionPlacement = { parent: left };
+	const changed = editDoc(doc, (draft) => {
+		draft.forms[form.uuid].dataRootName = "screening";
+		draft.fields[chosen].submissionPlacement = { parent: right };
+		draft.fields[other].submissionPlacement = { parent: left };
+	});
 	expect(referenceContextChanged(changed, doc)).toBe(true);
 	const reference = buildFormReferenceContext(changed, form.uuid);
 	const paths = dataPathSource(() => reference)(ctxFor("/screening/right"));

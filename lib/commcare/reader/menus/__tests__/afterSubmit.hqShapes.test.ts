@@ -8,6 +8,7 @@
  * case empty; and each workflow word HQ's build refuses, told apart from a
  * word HQ's page does not offer.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -28,6 +29,7 @@ import {
 	codesOf,
 	formNamed,
 	type JsonObject,
+	readDoc,
 	readMenusOf as readMenusOfDoc,
 } from "./menuReading";
 
@@ -82,7 +84,7 @@ describe("the otherwise written as a last link", () => {
 			links(app).push({ ...first, xpath: `not(${first?.xpath as string})` });
 		});
 		expect(codesOf(reading)).toEqual([]);
-		const check = formNamed(reading.doc as BlueprintDoc, "Check");
+		const check = formNamed(readDoc(reading), "Check");
 		expect(check.formLinks).toHaveLength(1);
 		expect(check.otherwise).toEqual(
 			expect.objectContaining({
@@ -92,7 +94,7 @@ describe("the otherwise written as a last link", () => {
 		);
 		// Written back in HQ's order: the destination, then the otherwise link.
 		const stored = links(reading.app).map((one) => one.xpath);
-		const written = expandDoc(reading.doc as BlueprintDoc).modules[0]?.forms[0]
+		const written = expandDoc(readDoc(reading)).modules[0]?.forms[0]
 			?.form_links as unknown as JsonObject[];
 		expect(written.map((one) => one.xpath)).toEqual(stored);
 	});
@@ -104,9 +106,7 @@ describe("the otherwise written as a last link", () => {
 				"module";
 		});
 		expect(codesOf(reading)).toEqual([]);
-		expect(
-			formNamed(reading.doc as BlueprintDoc, "Check").otherwise,
-		).toBeUndefined();
+		expect(formNamed(readDoc(reading), "Check").otherwise).toBeUndefined();
 	});
 });
 
@@ -141,14 +141,13 @@ describe("held-case guards", () => {
 			if (first !== undefined) first.xpath = "";
 		});
 		expect(codesOf(reading)).toEqual([]);
-		const [link] =
-			formNamed(reading.doc as BlueprintDoc, "Check").formLinks ?? [];
+		const [link] = formNamed(readDoc(reading), "Check").formLinks ?? [];
 		expect(link?.condition).toBeUndefined();
 		expect(link?.datums).toHaveLength(1);
 		expect(rewrites(reading)).toContain("link-held-case-guards-added");
 		// The stored link is marked as one whose guard the first publish adds, and the publish
 		// writes the guard Nova's own link holds.
-		const read = reading.doc as BlueprintDoc;
+		const read = readDoc(reading);
 		const check = formNamed(read, "Check");
 		if (link === undefined) throw new Error("The link reads back.");
 		expect(linkGuards(read, check.uuid, link, "").guards).toBe("added");
@@ -205,7 +204,7 @@ describe("the workflow word `default`", () => {
 				form.post_form_workflow = "default";
 		});
 		expect(codesOf(reading)).toEqual([]);
-		const doc = reading.doc as BlueprintDoc;
+		const doc = readDoc(reading);
 		expect(formNamed(doc, "Visit").postSubmit).toBe("app_home");
 		expect(formNamed(doc, "Register").postSubmit).toBeUndefined();
 	});
@@ -213,13 +212,12 @@ describe("the workflow word `default`", () => {
 	it("is absent where it is the form's own default (default-post-submit-is-absent)", () => {
 		const doc = app();
 		const visit = formNamed(doc, "Visit");
-		const stored = {
-			...doc,
-			forms: {
+		const stored = produce(doc, (draft) => {
+			draft.forms = {
 				...doc.forms,
 				[visit.uuid]: { ...visit, postSubmit: "previous" as const },
-			},
-		};
+			};
+		});
 		const canonical = defaultPostSubmitAbsent(stored);
 		expect(formNamed(canonical, "Visit").postSubmit).toBeUndefined();
 		expect(defaultPostSubmitAbsent(canonical)).toBe(canonical);
@@ -308,9 +306,9 @@ describe("links HQ's build or a running app refuses", () => {
 			(json.modules[1]?.forms[0] as JsonObject).post_form_workflow = "root";
 		});
 		expect(codesOf(reading)).toEqual([]);
-		expect(
-			formNamed(reading.doc as BlueprintDoc, "Check household").postSubmit,
-		).toBe("firstMenu");
+		expect(formNamed(readDoc(reading), "Check household").postSubmit).toBe(
+			"firstMenu",
+		);
 	});
 
 	describe("a workflow word HQ's build refuses, never one HQ's page does not offer", () => {

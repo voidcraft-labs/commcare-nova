@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import {
 	generatedSearchChecks,
 	searchRowsWire,
@@ -393,10 +394,9 @@ export function workerListDocument(
 		purpose,
 		searchResults,
 	);
-	return {
-		...doc,
-		modules: { ...doc.modules, [moduleUuid]: { ...module, caseListConfig } },
-	};
+	return produce(doc, (draft) => {
+		draft.modules[moduleUuid] = { ...module, caseListConfig };
+	});
 }
 
 /** The menu whose cases a list on `moduleUuid` chooses from where it

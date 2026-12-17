@@ -7,6 +7,7 @@
  * a basic subcase moved to another index.
  */
 import fc from "fast-check";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { editDoc } from "@/lib/__tests__/docHelpers";
@@ -571,14 +572,15 @@ describe("externalIdentityMap's keys", () => {
 	it("refuses a document two of whose entities share one key", () => {
 		const doc = everyKindDoc();
 		const second = testUuid("map-user-property-again");
-		const twice = {
-			...doc,
-			userProperties: {
-				...doc.userProperties,
-				[second]: { uuid: second, slug: "district", label: "District" },
-			} as unknown as BlueprintDoc["userProperties"],
-			userPropertyOrder: [USER_PROPERTY, second],
-		};
+		const twice = produce(doc, (draft) => {
+			draft.userProperties ??= {};
+			draft.userProperties[second] = {
+				uuid: second,
+				slug: "district",
+				label: "District",
+			};
+			draft.userPropertyOrder = [USER_PROPERTY, second];
+		});
 		expect(() => externalIdentityMap(twice, DERIVED_WIRE_IDENTITY)).toThrow(
 			/share one userProperty key/,
 		);
@@ -589,10 +591,10 @@ describe("externalIdentityMap under edits", () => {
 	it("moves the key of a renamed question and its descendants, and no other", () => {
 		const { doc } = placementFixture("survey");
 		const before = externalIdentityMap(doc, DERIVED_WIRE_IDENTITY);
-		const renamed = (uuid: Uuid, id: string): BlueprintDoc => ({
-			...doc,
-			fields: { ...doc.fields, [uuid]: { ...doc.fields[uuid], id } },
-		});
+		const renamed = (uuid: Uuid, id: string): BlueprintDoc =>
+			produce(doc, (draft) => {
+				draft.fields[uuid].id = id;
+			});
 		expect(
 			movedKeys(
 				before,
@@ -629,24 +631,14 @@ describe("externalIdentityMap under edits", () => {
 		const withColumns = (
 			columns: Column[],
 			listColumnOrder: Uuid[],
-		): BlueprintDoc => {
-			const module = doc.modules[moduleUuid];
-			return {
-				...doc,
-				modules: {
-					...doc.modules,
-					[moduleUuid]: {
-						...module,
-						caseListConfig: {
-							...(module.caseListConfig as CaseListConfig),
-							columns,
-							listColumnOrder,
-							detailColumnOrder: [...listColumnOrder],
-						},
-					},
-				},
-			};
-		};
+		): BlueprintDoc =>
+			produce(doc, (draft) => {
+				const config = draft.modules[moduleUuid].caseListConfig;
+				if (config === undefined) throw new Error("The menu lists cases.");
+				config.columns = columns;
+				config.listColumnOrder = listColumnOrder;
+				config.detailColumnOrder = [...listColumnOrder];
+			});
 		const columns = [name, ageA, ageB, phone];
 		const order = columns.map((column) => column.uuid);
 		const before = externalIdentityMap(
@@ -699,16 +691,9 @@ describe("externalIdentityMap under edits", () => {
 		});
 		const [ownArm, a, b, c] = doc.forms[formUuid].caseOperations ?? [];
 		const moved = {
-			doc: {
-				...doc,
-				forms: {
-					...doc.forms,
-					[formUuid]: {
-						...doc.forms[formUuid],
-						caseOperations: [ownArm, b, a, c],
-					},
-				},
-			},
+			doc: produce(doc, (draft) => {
+				draft.forms[formUuid].caseOperations = [ownArm, b, a, c];
+			}),
 		};
 		const indexOf = (subject: BlueprintDoc, key: string) =>
 			planPlacements(subject, formUuid).placements.get(OP(key))?.placement;

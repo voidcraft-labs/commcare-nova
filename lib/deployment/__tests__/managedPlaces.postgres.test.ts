@@ -110,8 +110,8 @@ const CONFIRM_ALL: readonly DeploymentConfirmationKey[] = [
 ];
 
 function document(): BlueprintDoc {
-	return {
-		...buildDoc({
+	return editDoc(
+		buildDoc({
 			appName: "Places",
 			modules: [
 				{
@@ -126,23 +126,25 @@ function document(): BlueprintDoc {
 				},
 			],
 		}),
-		organizationLevels: {
-			[REGION]: {
-				uuid: REGION,
-				code: "region",
-				name: "Region",
-				caseFlow: {
-					workers: "assigned",
-					ownsCases: true,
-					descendantCases: { kind: "none" },
+		(draft) => {
+			draft.organizationLevels = {
+				[REGION]: {
+					uuid: REGION,
+					code: "region",
+					name: "Region",
+					caseFlow: {
+						workers: "assigned",
+						ownsCases: true,
+						descendantCases: { kind: "none" },
+					},
+					addressBook: { reach: "own-branch" },
 				},
-				addressBook: { reach: "own-branch" },
-			},
+			};
+			draft.organizationLevelOrder = [REGION];
+			draft.personas = { [AMINA]: { uuid: AMINA, name: "Amina" } };
+			draft.personaOrder = [AMINA];
 		},
-		organizationLevelOrder: [REGION],
-		personas: { [AMINA]: { uuid: AMINA, name: "Amina" } },
-		personaOrder: [AMINA],
-	};
+	);
 }
 
 /** The app, with Nova's copy of CommCare HQ's places, as a bring-in writes it. */
@@ -408,8 +410,8 @@ it("still asks the organization plan feature and the flat list where the app's o
 		},
 		value: { kind: "location-field", field: "name" },
 	};
-	const reads: BlueprintDoc = {
-		...buildDoc({
+	const reads = editDoc(
+		buildDoc({
 			appName: "Places",
 			modules: [
 				{
@@ -427,11 +429,13 @@ it("still asks the organization plan feature and the flat list where the app's o
 				},
 			],
 		}),
-		organizationLevels: visit.organizationLevels,
-		organizationLevelOrder: visit.organizationLevelOrder,
-		personas: visit.personas,
-		personaOrder: visit.personaOrder,
-	};
+		(draft) => {
+			draft.organizationLevels = visit.organizationLevels;
+			draft.organizationLevelOrder = visit.organizationLevelOrder;
+			draft.personas = visit.personas;
+			draft.personaOrder = visit.personaOrder;
+		},
+	);
 	const needs = await publishConfirmationNeeds(
 		SCOPE,
 		reads,
@@ -493,16 +497,15 @@ it("asks before it stands a persona at a level of places CommCare HQ manages, th
 		serveSource(peer, "clinic", "source-after-create-then-update");
 		expect((await publish(doc, MANAGING)).landed).toBe(true);
 	});
-	const assigned: BlueprintDoc = {
-		...doc,
-		personas: {
+	const assigned = editDoc(doc, (draft) => {
+		draft.personas = {
 			[AMINA]: {
 				uuid: AMINA,
 				name: "Amina",
 				locations: { primaryUuid: place.id },
 			},
-		},
-	};
+		};
+	});
 	const provision = (
 		confirmWorkerLevels?: readonly string[],
 		username = "amina",
@@ -643,16 +646,15 @@ it("refuses, before any account exists, a persona standing in a managed place Co
 		.set({ hq_gone_at: new Date("2026-11-05T08:00:00.000Z") })
 		.where("id", "=", place.id)
 		.execute();
-	const assigned: BlueprintDoc = {
-		...doc,
-		personas: {
+	const assigned = editDoc(doc, (draft) => {
+		draft.personas = {
 			[AMINA]: {
 				uuid: AMINA,
 				name: "Amina",
 				locations: { primaryUuid: place.id },
 			},
-		},
-	};
+		};
+	});
 	const outcome = await withManagedPeer(async (peer) => {
 		const result = await provisionWorkers({
 			scope: SCOPE,

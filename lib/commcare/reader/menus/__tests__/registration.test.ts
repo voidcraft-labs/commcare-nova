@@ -22,6 +22,7 @@ import {
 	inSpanish,
 	type JsonObject,
 	moduleNamed,
+	readDoc,
 	readMenusOf,
 	stagesOver,
 } from "./menuReading";
@@ -128,7 +129,7 @@ describe("the hidden registration menu", () => {
 	it("folds into its host, the form last among the host's forms", async () => {
 		const reading = await readMenusOf(afterEmptySearch());
 		expect(codesOf(reading)).toEqual([]);
-		const doc = reading.doc as BlueprintDoc;
+		const doc = readDoc(reading);
 		expect(doc.moduleOrder).toHaveLength(1);
 		const host = moduleNamed(doc, "Patients");
 		expect(host.caseListRegistrationForm).toEqual({
@@ -156,7 +157,7 @@ describe("the hidden registration menu", () => {
 			};
 		});
 		expect(codesOf(reading)).toEqual([]);
-		const host = moduleNamed(reading.doc as BlueprintDoc, "Patients");
+		const host = moduleNamed(readDoc(reading), "Patients");
 		expect(host.caseListRegistrationForm?.kind).toBe("after-empty-search");
 	});
 
@@ -165,7 +166,7 @@ describe("the hidden registration menu", () => {
 			afterEmptySearch(undefined, "register-first"),
 		);
 		expect(codesOf(reading)).toEqual([]);
-		const doc = reading.doc as BlueprintDoc;
+		const doc = readDoc(reading);
 		const host = moduleNamed(doc, "Patients");
 		const forms = doc.formOrder[host.uuid] ?? [];
 		expect(forms.map((uuid) => doc.forms[uuid]?.name)).toEqual([
@@ -254,8 +255,7 @@ describe("the hidden registration menu", () => {
 		});
 		expect(codesOf(reading)).toEqual([]);
 		expect(
-			moduleNamed(reading.doc as BlueprintDoc, "Patients")
-				.caseListRegistrationForm,
+			moduleNamed(readDoc(reading), "Patients").caseListRegistrationForm,
 		).toMatchObject({
 			kind: "after-empty-search",
 			afterSubmit: "new-case",
@@ -301,11 +301,10 @@ describe("a list that always offers another menu's registration when its search 
 		const reading = await readMenusOf(emptySearchAlways());
 		expect(codesOf(reading)).toEqual([]);
 		expect(
-			moduleNamed(reading.doc as BlueprintDoc, "Patients")
-				.caseListRegistrationForm,
+			moduleNamed(readDoc(reading), "Patients").caseListRegistrationForm,
 		).toEqual({
 			kind: "always",
-			formUuid: formNamed(reading.doc as BlueprintDoc, "Register").uuid,
+			formUuid: formNamed(readDoc(reading), "Register").uuid,
 			afterSubmit: "case-list",
 			showWhen: { kind: "empty-search" },
 		});
@@ -320,8 +319,7 @@ describe("a stored registration block, read by the first rule that matches", () 
 		});
 		expect(codesOf(reading)).toEqual([]);
 		expect(
-			moduleNamed(reading.doc as BlueprintDoc, "Patients")
-				.caseListRegistrationForm,
+			moduleNamed(readDoc(reading), "Patients").caseListRegistrationForm,
 		).toBeUndefined();
 	});
 
@@ -423,7 +421,7 @@ describe("a stored registration block, read by the first rule that matches", () 
 					registration.forms[0].post_form_workflow = "root";
 			});
 			expect(codesOf(reading)).toEqual([]);
-			const doc = reading.doc as BlueprintDoc;
+			const doc = readDoc(reading);
 			const dormant = moduleNamed(doc, "Extra visits").dormantRegistrationMedia;
 			expect(dormant?.postSubmit).toEqual(hasReturn ? "new-case" : undefined);
 		},
@@ -456,7 +454,7 @@ describe("a stored registration block, read by the first rule that matches", () 
 				];
 			});
 			expect(codesOf(reading)).toEqual([]);
-			const doc = reading.doc as BlueprintDoc;
+			const doc = readDoc(reading);
 			expect(
 				moduleNamed(doc, "Patients").caseListRegistrationForm,
 			).toMatchObject({
@@ -480,7 +478,7 @@ describe("a stored registration block, read by the first rule that matches", () 
 				}),
 			);
 			expect(codesOf(reading)).toEqual([]);
-			const doc = reading.doc as BlueprintDoc;
+			const doc = readDoc(reading);
 			const child = moduleNamed(doc, "New members").caseListRegistrationForm;
 			const parent = moduleNamed(
 				doc,
@@ -514,7 +512,7 @@ describe("a stored registration block, read by the first rule that matches", () 
 			);
 			expect(codesOf(source)).toEqual([]);
 			const slot = moduleNamed(
-				source.doc as BlueprintDoc,
+				readDoc(source),
 				"Patients",
 			).caseListRegistrationForm;
 			expect(slot?.kind).toBe("always");
@@ -643,8 +641,7 @@ describe("a stored registration block, read by the first rule that matches", () 
 		const reading = await readMenusOf(always());
 		expect(codesOf(reading)).toEqual([]);
 		expect(
-			moduleNamed(reading.doc as BlueprintDoc, "Patients")
-				.caseListRegistrationForm,
+			moduleNamed(readDoc(reading), "Patients").caseListRegistrationForm,
 		).toEqual({
 			kind: "always",
 			formUuid: expect.any(String),
@@ -715,7 +712,7 @@ describe("the rows a block meets after its own registration", () => {
 			};
 		});
 		expect(codesOf(reading)).toEqual([]);
-		const adopted = reading.doc as BlueprintDoc;
+		const adopted = readDoc(reading);
 		const patients = moduleNamed(adopted, "Patients");
 		const others = moduleNamed(adopted, "Others");
 		const formUuid = patients.caseListRegistrationForm?.formUuid;
@@ -758,7 +755,7 @@ describe("the rows a block meets after its own registration", () => {
 		);
 		const reading = await readMenusOf(doc);
 		expect(codesOf(reading)).toEqual([]);
-		const saved = reading.doc as BlueprintDoc;
+		const saved = readDoc(reading);
 		expect(
 			moduleNamed(saved, "Follow up").caseListRegistrationForm,
 		).toMatchObject({
@@ -824,7 +821,7 @@ describe("the rows a block meets after its own registration", () => {
 			});
 			const reading = await readMenusOf(doc);
 			expect(codesOf(reading)).toEqual([]);
-			const saved = reading.doc as BlueprintDoc;
+			const saved = readDoc(reading);
 			expect(moduleNamed(saved, name).heldKind).toBe("advanced");
 			expect(
 				moduleNamed(saved, "Patients").caseListRegistrationForm,
@@ -930,8 +927,7 @@ describe("the Register label", () => {
 		);
 		expect(codesOf(reading)).toEqual([]);
 		expect(
-			moduleNamed(reading.doc as BlueprintDoc, "Patients")
-				.caseListRegistrationForm?.label,
+			moduleNamed(readDoc(reading), "Patients").caseListRegistrationForm?.label,
 		).toBe("Create a new Case");
 		expect(rewrites(reading)).toContain("registration-label-fixed");
 	});
@@ -943,7 +939,7 @@ describe("the Register label", () => {
 			block(app, 1).label = { en: "" };
 		});
 		expect(codesOf(reading)).toEqual([]);
-		const doc = reading.doc as BlueprintDoc;
+		const doc = readDoc(reading);
 		const registration = moduleNamed(doc, "Patients").caseListRegistrationForm;
 		const formName =
 			registration === undefined
@@ -963,7 +959,7 @@ describe("the Register label", () => {
 			false,
 		);
 		expect(codesOf(reading)).toEqual([]);
-		const doc = reading.doc as BlueprintDoc;
+		const doc = readDoc(reading);
 		const host = moduleNamed(doc, "Patients");
 		expect(host.caseListRegistrationForm?.label).toBe("New patient");
 		expect(
@@ -983,7 +979,7 @@ describe("the Register label", () => {
 			block(app, 1).label = { en: "New patient" };
 		});
 		expect(codesOf(reading)).toEqual([]);
-		const doc = reading.doc as BlueprintDoc;
+		const doc = readDoc(reading);
 		const host = moduleNamed(doc, "Patients");
 		expect(host.caseListRegistrationForm?.label).toBe("New patient");
 		expect(
@@ -1002,8 +998,7 @@ describe("the Register label", () => {
 		const own = await readMenusOf(afterEmptySearch("New patient"));
 		expect(codesOf(own)).toEqual([]);
 		expect(
-			moduleNamed(own.doc as BlueprintDoc, "Patients").caseListRegistrationForm
-				?.label,
+			moduleNamed(readDoc(own), "Patients").caseListRegistrationForm?.label,
 		).toBe("New patient");
 		expect(rewrites(own)).not.toContain("registration-label-fixed");
 	});
@@ -1014,10 +1009,9 @@ describe("registration-form-last", () => {
 		const doc = afterEmptySearch();
 		const [host] = doc.moduleOrder;
 		const forms = doc.formOrder[host as string] ?? [];
-		const reordered = {
-			...doc,
-			formOrder: { ...doc.formOrder, [host as string]: [...forms].reverse() },
-		};
+		const reordered = produce(doc, (draft) => {
+			draft.formOrder[host as string] = [...forms].reverse();
+		});
 		const canonical = registrationFormLast(reordered);
 		const after = canonical.formOrder[host as string] ?? [];
 		expect(canonical.forms[after[after.length - 1] as string]?.name).toBe(

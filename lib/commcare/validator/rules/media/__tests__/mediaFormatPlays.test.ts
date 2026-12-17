@@ -4,6 +4,7 @@
  * the platform named, and nothing else is this rule's to judge.
  */
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import {
 	mediaIds,
@@ -17,10 +18,9 @@ import { mediaFormatPlays } from "../mediaFormatPlays";
 
 function declared(doc: BlueprintDoc, runsOnlyOn?: Platform): BlueprintDoc {
 	const { runsOnlyOn: _, ...rest } = doc.appSettings;
-	return {
-		...doc,
-		appSettings: runsOnlyOn ? { ...rest, runsOnlyOn } : rest,
-	};
+	return produce(doc, (draft) => {
+		draft.appSettings = runsOnlyOn ? { ...rest, runsOnlyOn } : rest;
+	});
 }
 
 /** The fixture's rows with its video recorded as HEVC, which only Android plays. */

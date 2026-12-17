@@ -23,6 +23,7 @@
  * parent read as `unrecognized` (what the reader did before), or such a key
  * on another load read as the own case's write.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -229,9 +230,8 @@ describe("a write through the own load's parent link", () => {
 
 	it("keeps a direct user index from the first selected record to the declared ordinary case", async () => {
 		const base = memberFollowup();
-		const source = {
-			...base,
-			caseTypes: [
+		const source = produce(base, (draft) => {
+			draft.caseTypes = [
 				...(base.caseTypes ?? []).map((type) =>
 					type.name === "household"
 						? {
@@ -247,8 +247,8 @@ describe("a write through the own load's parent link", () => {
 						: type,
 				),
 				{ name: "district", properties: [] },
-			],
-		};
+			];
+		});
 		const outcome = await reading(source, (loads) => {
 			const own = loads.at(-1) as Load;
 			const first = loads[0] as Load;
@@ -270,9 +270,8 @@ describe("a write through the own load's parent link", () => {
 	// applies the worker record's key rules there.
 	it("follows a direct user index from the first selected record to the worker's own record", async () => {
 		const base = memberFollowup();
-		const source = {
-			...base,
-			caseTypes: (base.caseTypes ?? []).map((type) =>
+		const source = produce(base, (draft) => {
+			draft.caseTypes = (base.caseTypes ?? []).map((type) =>
 				type.name === "household"
 					? {
 							...type,
@@ -285,8 +284,8 @@ describe("a write through the own load's parent link", () => {
 							],
 						}
 					: type,
-			),
-		};
+			);
+		});
 		const outcome = await reading(source, (loads) => {
 			const own = loads.at(-1) as Load;
 			const first = loads[0] as Load;

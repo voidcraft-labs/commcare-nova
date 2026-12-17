@@ -161,6 +161,7 @@ import {
 } from "@/lib/doc/caseOperationOrder";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { entryPointRequirements } from "@/lib/doc/entryPointProjection";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	asUuid,
 	type BlueprintDoc,
@@ -199,7 +200,6 @@ import {
 	orderedColumns,
 	organizationLevelsOf,
 	ownCaseOperationHasEffects,
-	type PersistableDoc,
 	parentUserWriteCaseTypes,
 	searchInputRequestKey,
 	searchInputRuntimeValueType,
@@ -252,7 +252,6 @@ import {
 	deviceLocationSchema,
 } from "@/lib/domain/locationCapture";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
-import { asWalkableDoc } from "@/lib/domain/mediaRefs";
 import { rewriteExpressionSlotValues } from "@/lib/domain/referenceSlots";
 import { generatedCaseTypes } from "@/lib/domain/saveToCaseActions";
 import { log } from "@/lib/logger";
@@ -2980,7 +2979,11 @@ interface AppTestCaseOpening {
 
 export async function buildSubmissionOperationProgram(args: {
 	readonly appId: string;
-	readonly committedApp: Pick<AppDoc, "blueprint" | "mutation_seq">;
+	/** The committed app, its blueprint hydrated where it was loaded. */
+	readonly committedApp: {
+		readonly blueprint: BlueprintDoc;
+		readonly mutation_seq: AppDoc["mutation_seq"];
+	};
 	readonly blueprintDigest: string;
 	readonly opening?: FormOpeningProjection;
 	readonly searchFrames?: readonly CompletedFormSearch[];
@@ -3017,6 +3020,7 @@ export async function buildSubmissionOperationProgram(args: {
 	});
 
 	const app = args.committedApp;
+	const doc = app.blueprint;
 	if (app.blueprint.forms[args.projection.formUuid] === undefined) {
 		throw new CaptureSubmissionRejectedError(
 			"The submitted form no longer exists in the committed app.",
@@ -3043,7 +3047,7 @@ export async function buildSubmissionOperationProgram(args: {
 	const built = await buildCaseOperationProgramWithRuntime({
 		workerGroups: args.testWorkerGroups ?? workerScope?.groups,
 		workerScopeRevision: workerScope?.revisions,
-		blueprint: app.blueprint,
+		blueprint: doc,
 		mutation: args.mutation,
 		projection: args.projection,
 		identity: args.identity,
@@ -3082,7 +3086,7 @@ export async function buildSubmissionOperationProgram(args: {
 	 * retry replay instead of repeating its case effects. */
 	const withLookups = await withProgramLookupTableSchemas(
 		built,
-		app.blueprint,
+		doc,
 		args.lookupScope,
 		args.opening
 			? workerLookupSchemas(
@@ -3177,7 +3181,7 @@ export async function buildSubmissionOperationProgram(args: {
  */
 async function withProgramLookupTableSchemas(
 	built: BuiltSubmissionOperations,
-	blueprint: AppDoc["blueprint"],
+	blueprint: BlueprintDoc,
 	lookupScope: PreviewLookupScope,
 	pinnedSchemas?: LookupTableSchemas,
 ): Promise<BuiltSubmissionOperations> {
@@ -3187,7 +3191,7 @@ async function withProgramLookupTableSchemas(
 		(await loadLookupTableSchemas(
 			lookupScope,
 			caseOperationProgramLookupTableIds(
-				asWalkableDoc(blueprint),
+				blueprint,
 				built.program.operations.map(({ operation }) => operation.uuid),
 			),
 		));
@@ -3235,7 +3239,13 @@ function committedProgramForm(
 	readonly closeCondition?: Expression;
 } {
 	const form = structuredClone(doc.forms[formUuid]);
-	const projected = { ...doc, forms: { ...doc.forms, [formUuid]: form } };
+	// The slots rewritten are the cloned form's own: the rest is read only.
+	const projected = {
+		fields: doc.fields,
+		modules: doc.modules,
+		localization: doc.localization,
+		forms: { ...doc.forms, [formUuid]: form },
+	};
 	const options = expressionFacts(doc).options;
 	rewriteExpressionSlotValues(
 		projected,
@@ -3266,7 +3276,10 @@ function committedProgramForm(
  */
 interface CaseOperationProgramInput {
 	readonly currentOwnerIds?: readonly string[];
-	readonly blueprint: PersistableDoc;
+	/** The committed app, hydrated where it was loaded: the form facts the
+	 * program carries (each answer's type and what CommCare holds it as) read
+	 * the form's structure, field parents included. */
+	readonly blueprint: BlueprintDoc;
 	readonly opening?: FormOpeningProjection;
 	readonly searchFrames?: readonly CompletedFormSearch[];
 	readonly testOpening?: AppTestCaseOpening;
@@ -3323,19 +3336,8 @@ function* deriveCaseOperationProgram(
 > {
 	const { mutation } = args;
 	const entryUuid = args.projection.formUuid;
-	const blueprint = args.blueprint;
-	const formUuid = formContentUuid(blueprint, entryUuid);
-	// The form facts the program carries (each answer's type and what CommCare
-	// holds it as) read the form's structure, so the doc keeps its field
-	// parents, which a persisted blueprint leaves out.
-	const doc: BlueprintDoc = {
-		...asWalkableDoc(blueprint),
-		fieldParent: Object.fromEntries(
-			Object.entries(blueprint.fieldOrder).flatMap(([parent, children]) =>
-				children.map((child) => [child, parent]),
-			),
-		) as BlueprintDoc["fieldParent"],
-	};
+	const doc = args.blueprint;
+	const formUuid = formContentUuid(doc, entryUuid);
 	const form = doc.forms[formUuid];
 	if (form === undefined) {
 		throw new CaptureSubmissionRejectedError(
@@ -3347,7 +3349,7 @@ function* deriveCaseOperationProgram(
 			`The submitted form says it is ${args.mutation.kind}, but the committed form is ${form.type}. Reload the form and submit again.`,
 		);
 	}
-	const caseTypeSchemas = buildCaseTypeMap(blueprint);
+	const caseTypeSchemas = buildCaseTypeMap(doc);
 	const record = formEntryRecord(doc, entryUuid);
 	// A calculated ID or a choice already accepted by a signed entry can
 	// replace the primary record. Only its own IDs carry that authority.
@@ -3832,7 +3834,7 @@ function* deriveCaseOperationProgram(
 		const viaCaseTypes = viaDestinationTypes(
 			operation,
 			actualType,
-			blueprint.caseTypes ?? [],
+			doc.caseTypes ?? [],
 		);
 
 		const indexDatums =
@@ -4494,7 +4496,7 @@ export async function withSchemaHeal<T>(
 			// `synced_seq` gate would pair a later seq with an earlier schema.
 			await materializeCaseStoreSchemas({
 				appId: args.appId,
-				blueprint: app.blueprint,
+				blueprint: hydratePersistedBlueprint(app.blueprint),
 				syncedSeq: app.mutation_seq,
 			});
 		} catch (healErr) {

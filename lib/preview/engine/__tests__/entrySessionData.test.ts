@@ -23,7 +23,7 @@ import {
 } from "@/lib/commcare/__tests__/nestedMenuWireFixture";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
 import {
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	datumRefKey,
 	tileCell,
 	USERCASE_CASE_TYPE,
@@ -246,27 +246,24 @@ describe("entrySessionData", () => {
 		const owner = testUuid("mod-patients");
 		const listing = testUuid("mod-listed-patients");
 		const otherParent = testUuid("mod-reviewed-households");
-		const route = {
-			...doc,
-			moduleOrder: [...doc.moduleOrder, otherParent, listing],
-			modules: {
-				...doc.modules,
-				[otherParent]: {
-					...doc.modules[HOUSEHOLDS],
-					uuid: otherParent,
-					name: "Reviewed households",
-				},
-				[listing]: {
-					...doc.modules[owner],
-					uuid: listing,
-					name: "Listed patients",
-					caseType: undefined,
-					formsFromMenu: { menuUuid: owner },
-					parentCaseModuleUuid: otherParent,
-				},
-			},
-			formOrder: { ...doc.formOrder, [otherParent]: [], [listing]: [] },
-		};
+		const route = editDoc(doc, (draft) => {
+			draft.moduleOrder = [...doc.moduleOrder, otherParent, listing];
+			draft.modules[otherParent] = {
+				...doc.modules[HOUSEHOLDS],
+				uuid: otherParent,
+				name: "Reviewed households",
+			};
+			draft.modules[listing] = {
+				...doc.modules[owner],
+				uuid: listing,
+				name: "Listed patients",
+				caseType: undefined,
+				formsFromMenu: { menuUuid: owner },
+				parentCaseModuleUuid: otherParent,
+			};
+			draft.formOrder[otherParent] = [];
+			draft.formOrder[listing] = [];
+		});
 		const menuSelections = {
 			[HOUSEHOLDS]: {
 				caseType: "household",
@@ -334,16 +331,12 @@ describe("entrySessionData", () => {
 			uuid: testUuid("another-patient-action"),
 			id: "other_patient",
 		};
-		const two = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[REGISTER]: {
-					...form,
-					caseOperations: [...(form.caseOperations ?? []), sibling],
-				},
-			},
-		};
+		const two = editDoc(doc, (draft) => {
+			draft.forms[REGISTER] = {
+				...form,
+				caseOperations: [...(form.caseOperations ?? []), sibling],
+			};
+		});
 		const added = session(two, REGISTER);
 		const siblingKey = datumRefKey({
 			kind: "new-child-case",
@@ -553,7 +546,7 @@ describe("entrySessionData", () => {
 	it("passes the group key from the first connection that survives the ordered filters", () => {
 		const built = tileFixture("grouped-one", "parent");
 		const moduleUuid = built.moduleOrder[0];
-		const groupingOf = (doc: BlueprintDoc) => {
+		const groupingOf = (doc: BlueprintDocShape) => {
 			const grouping = doc.modules[moduleUuid].caseListConfig?.tile?.grouping;
 			if (!grouping) throw Error("Expected a grouped tile");
 			return grouping;

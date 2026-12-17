@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CaseStore } from "@/lib/case-store";
-import type { PersistableDoc } from "@/lib/domain";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 
 const { withSchemaContext } = vi.hoisted(() => ({
 	withSchemaContext: vi.fn(),
@@ -12,7 +12,7 @@ vi.mock("@/lib/case-store", async (importOriginal) => ({
 
 import { materializeCaseStoreSchemas } from "../materializeCaseStoreSchemas";
 
-const blueprint: PersistableDoc = {
+const blueprint = hydratePersistedBlueprint({
 	appId: "app",
 	appName: "Materialize",
 	connectRoles: [],
@@ -24,7 +24,7 @@ const blueprint: PersistableDoc = {
 	moduleOrder: [],
 	formOrder: {},
 	fieldOrder: {},
-};
+});
 const emptyReport = {
 	migrated: 0,
 	reshaped: 0,

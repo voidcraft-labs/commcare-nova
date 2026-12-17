@@ -1,13 +1,14 @@
 /**
  * The structural lookups as they were written before their answers were
  * remembered by settled document parts (`lib/domain/settled.ts`): one scan of
- * `formOrder`, or one walk of the module preorder, per question. The property
- * tests hold each fast path equal to these, so the oracle is independent of
- * the paths under test.
+ * `formOrder`, or one walk of the module preorder, per question. They read
+ * structure only, so they take any document shape, a draft or an open copy
+ * too. The property tests hold each fast path equal to these, so the oracle
+ * is independent of the paths under test.
  */
 import { expect } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { BlueprintDocShape } from "@/lib/domain/blueprint";
 import { menuFormUuidsOf } from "@/lib/domain/menuForms";
 import {
 	type MenuScreen,
@@ -54,13 +55,13 @@ export const scan = {
 
 /** What each menu screen lists, by one walk of the module preorder per question. */
 export const screensScan = {
-	contributors(doc: BlueprintDoc, screen: MenuScreen): Uuid[] {
+	contributors(doc: BlueprintDocShape, screen: MenuScreen): Uuid[] {
 		const key = menuScreenKey(screen);
 		return projectedModulePreorder(doc).filter(
 			(moduleUuid) => menuScreenKey(menuScreenOf(doc, moduleUuid)) === key,
 		);
 	},
-	entries(doc: BlueprintDoc, screen: MenuScreen) {
+	entries(doc: BlueprintDocShape, screen: MenuScreen) {
 		const key = menuScreenKey(screen);
 		const entries: unknown[] = [];
 		for (const moduleUuid of projectedModulePreorder(doc)) {
@@ -82,7 +83,7 @@ export const screensScan = {
 };
 
 /** Every screen of `doc`: the first menu, each module's, and one absent. */
-function screensOf(doc: BlueprintDoc): MenuScreen[] {
+function screensOf(doc: BlueprintDocShape): MenuScreen[] {
 	return [
 		{ kind: "first-menu" },
 		...Object.keys(doc.modules).map((moduleUuid) => ({
@@ -95,8 +96,8 @@ function screensOf(doc: BlueprintDoc): MenuScreen[] {
 
 /** Each screen of `doc` lists what the walk over `oracle` lists. */
 export function expectScreensAgree(
-	doc: BlueprintDoc,
-	oracle: BlueprintDoc,
+	doc: BlueprintDocShape,
+	oracle: BlueprintDocShape,
 ): void {
 	for (const screen of screensOf(doc)) {
 		expect(menuScreenContributors(doc, screen)).toEqual(

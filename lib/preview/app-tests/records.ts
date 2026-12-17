@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import type { AppTestScope } from "@/lib/db/appTests";
 import {
 	afterEmptySearchRegistrationFormOf,
@@ -119,16 +120,12 @@ export async function recheckAppTestEntryChoice(
 		search && !search.formsReadSearch
 			? {
 					...context,
-					doc: {
-						...context.doc,
-						modules: {
-							...context.doc.modules,
-							[screen.moduleUuid]: {
-								...menu,
-								caseSearchConfig: { ...search, workflow: "listFirst" as const },
-							},
-						},
-					},
+					doc: produce(context.doc, (draft) => {
+						draft.modules[screen.moduleUuid] = {
+							...menu,
+							caseSearchConfig: { ...search, workflow: "listFirst" },
+						};
+					}),
 				}
 			: context;
 	const { read } = await prepareAppTestRecords(local, scope, {

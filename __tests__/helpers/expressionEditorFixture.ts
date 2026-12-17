@@ -1,6 +1,11 @@
 import { editorAxesOf } from "@/components/builder/shared/editorAxes";
 import type { PredicateEditContext } from "@/components/builder/shared/editorSchemas";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	advancedSearchInputDef,
 	type CaseOperation,
@@ -124,7 +129,7 @@ export function expressionEditorFixture<T extends FixtureVocabulary>(
 			}),
 		);
 	}
-	let doc = buildDoc({
+	const built = buildDoc({
 		caseTypes,
 		modules: [
 			{
@@ -154,39 +159,30 @@ export function expressionEditorFixture<T extends FixtureVocabulary>(
 		target: { kind: "new" },
 		name: term(literal("Record")),
 	}));
-	doc = {
-		...doc,
-		forms: {
-			...doc.forms,
-			[FORM]: {
-				...doc.forms[FORM],
-				caseOperations: [
-					...creates,
-					{
-						uuid: OPERATION,
-						id: "save_record",
-						action: "update",
-						caseType,
-						target: { kind: "session" },
-						writes: [{ property: "fixture_result", value: term(literal("")) }],
-					},
-				],
+	const doc = editDoc(built, (draft) => {
+		draft.forms[FORM].caseOperations = [
+			...creates,
+			{
+				uuid: OPERATION,
+				id: "save_record",
+				action: "update",
+				caseType,
+				target: { kind: "session" },
+				writes: [{ property: "fixture_result", value: term(literal("")) }],
 			},
-		},
-		...(vocabulary.userProperties === undefined
-			? {}
-			: {
-					userProperties: Object.fromEntries(
-						vocabulary.userProperties.map((property) => [
-							property.uuid,
-							property,
-						]),
-					),
-					userPropertyOrder: vocabulary.userProperties.map(
-						(property) => property.uuid,
-					),
-				}),
-	};
+		];
+		const properties = vocabulary.userProperties;
+		if (properties !== undefined) {
+			// The vocabulary stays the caller's: the document holds copies.
+			draft.userProperties = Object.fromEntries(
+				properties.map((property) => [
+					property.uuid,
+					structuredClone(property),
+				]),
+			);
+			draft.userPropertyOrder = properties.map((property) => property.uuid);
+		}
+	});
 	const slot: ExpressionSlotRef =
 		carrier === "selected-case-condition"
 			? { entity: "form", uuid: FORM, slot: "form_display_condition" }

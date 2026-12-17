@@ -71,22 +71,15 @@ describe("recording the opening choices that existed on a deployment before this
 			{ form, selection: selection.uuid, tag: selection.tag },
 		]);
 		const sibling = testUuid("new-unpublished-form");
-		const head = {
-			...published,
-			forms: {
-				...published.forms,
-				[sibling]: {
-					...published.forms[form],
-					uuid: sibling,
-					id: "later_visit",
-					name: "Later visit",
-				},
-			},
-			formOrder: {
-				...published.formOrder,
-				[menu]: [sibling, form],
-			},
-		};
+		const head = editDoc(published, (draft) => {
+			draft.forms[sibling] = {
+				...published.forms[form],
+				uuid: sibling,
+				id: "later_visit",
+				name: "Later visit",
+			};
+			draft.formOrder[menu] = [sibling, form];
+		});
 		const converted = applyOriginalSelectionTags(
 			head,
 			{ ...scope, originalRevision: 6 },
@@ -122,7 +115,9 @@ describe("recording the opening choices that existed on a deployment before this
 		expect(() =>
 			readOriginalSelectionTags(
 				scope,
-				{ ...published, appName: "Changed" },
+				editDoc(published, (draft) => {
+					draft.appName = "Changed";
+				}),
 				source,
 				DERIVED_WIRE_IDENTITY,
 			),

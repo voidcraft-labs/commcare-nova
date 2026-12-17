@@ -15,6 +15,7 @@ import AdmZip from "adm-zip";
 import { type Element, isTag } from "domhandler";
 import { findAll } from "domutils";
 import { parseDocument } from "htmlparser2";
+import { produce } from "immer";
 import { SaxesParser } from "saxes";
 import { describe, expect, it } from "vitest";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
@@ -325,29 +326,23 @@ describe("an extension child no link carries", () => {
 		const { formUuid, op } = recordCare(doc);
 		const form = doc.forms[formUuid];
 		const episode = op("episode");
-		const held: BlueprintDoc = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: {
-					...form,
-					caseOperations: (form?.caseOperations ?? []).map((operation) =>
-						operation.uuid === episode
-							? {
-									...operation,
-									placement: {
-										kind: "save-to-case" as const,
-										path: ["nova_subcases", "nova_subcase_0"] as [
-											string,
-											...string[],
-										],
-									},
-								}
-							: operation,
-					),
-				},
-			},
-		};
+		const held = produce(doc, (draft) => {
+			draft.forms[formUuid].caseOperations = (form?.caseOperations ?? []).map(
+				(operation) =>
+					operation.uuid === episode
+						? {
+								...operation,
+								placement: {
+									kind: "save-to-case" as const,
+									path: ["nova_subcases", "nova_subcase_0"] as [
+										string,
+										...string[],
+									],
+								},
+							}
+						: operation,
+			);
+		});
 		expect(runValidation(held, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const plan = planFormCaseWire(held, formUuid);
 		expect(

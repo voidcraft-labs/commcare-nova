@@ -19,7 +19,11 @@ import {
 } from "@/lib/doc/formLinkReview";
 import { formLinkTargetChoices } from "@/lib/doc/formLinkTargetChoices";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc, FormLinkTarget } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	FormLinkTarget,
+} from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedDoc } from "./admittedDoc";
@@ -169,7 +173,7 @@ function fixture(): BlueprintDoc {
  * so the follow-ups' mood questions no longer open with the case's mood once
  * their menu chooses several cases.
  */
-function dropOneCasePreloads(draft: Draft<BlueprintDoc>): void {
+function dropOneCasePreloads(draft: Draft<BlueprintDocShape>): void {
 	for (const formUuid of [VISIT, VISIT_AGAIN]) {
 		for (const fieldUuid of draft.fieldOrder[formUuid] ?? []) {
 			const field = draft.fields[fieldUuid];

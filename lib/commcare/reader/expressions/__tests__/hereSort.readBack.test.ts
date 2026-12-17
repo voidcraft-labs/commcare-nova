@@ -16,6 +16,7 @@
  * reads as its own, and a `plain` row loses its text one, which under
  * Android writes `int` where HQ stored `plain`.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
@@ -151,10 +152,9 @@ describe("an order calculation that reads here()", () => {
 			]);
 		expect(
 			publishFindings(
-				{
-					...read,
-					appSettings: { ...read.appSettings, runsOnlyOn: "android" },
-				},
+				produce(read, (draft) => {
+					draft.appSettings = { ...read.appSettings, runsOnlyOn: "android" };
+				}),
 				undefined,
 			),
 		).toEqual([]);

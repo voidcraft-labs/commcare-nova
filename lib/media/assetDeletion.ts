@@ -24,12 +24,8 @@ import {
 	hasReadyExtractForProjectAndHash,
 	type MediaAssetRecord,
 } from "@/lib/db/mediaAssets";
-import type { BlueprintDoc } from "@/lib/domain";
-import {
-	asWalkableDoc,
-	describeCarrier,
-	walkAuthoredAssetRefs,
-} from "@/lib/domain/mediaRefs";
+import type { PersistableDoc } from "@/lib/domain";
+import { describeCarrier, walkAuthoredAssetRefs } from "@/lib/domain/mediaRefs";
 import {
 	EXTRACTOR_VERSION,
 	extractObjectKeyForAsset,
@@ -53,7 +49,10 @@ const APP_REF_LIMIT = 5;
  * (`describeAppReference`). Keeping it one function is what stops the two refusal
  * messages from drifting on how carriers are phrased or de-duplicated.
  */
-export function carriersForAsset(doc: BlueprintDoc, assetId: string): string[] {
+export function carriersForAsset(
+	doc: PersistableDoc,
+	assetId: string,
+): string[] {
 	return [
 		...new Set(
 			[...walkAuthoredAssetRefs(doc)]
@@ -82,7 +81,7 @@ async function describeAppReference(
 	if (!app || app.project_id !== projectId || app.deleted_at !== null) {
 		return null;
 	}
-	const carriers = carriersForAsset(asWalkableDoc(app.blueprint), assetId);
+	const carriers = carriersForAsset(app.blueprint, assetId);
 	if (carriers.length === 0) return null;
 	return `"${app.app_name}" (${appId}) on ${carriers.join("; ")}`;
 }

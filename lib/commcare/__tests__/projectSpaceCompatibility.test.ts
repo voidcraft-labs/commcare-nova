@@ -1,9 +1,11 @@
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type Automation,
 	automationMessageText,
+	type BlueprintDocShape,
 	type CaseOperation,
 	type CaseOperationWrite,
 	type Column,
@@ -21,6 +23,7 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { type ProsePart, proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	decodeProjectSpaceCompatibilityReport,
 	encodeProjectSpaceCompatibilityReport,
@@ -44,16 +47,21 @@ type CompatibilityInput = Parameters<
 /* A Connect app runs only on Android, so every Connect document declares it. */
 const ANDROID_ONLY = { ...NEW_APP_SETTINGS, runsOnlyOn: "android" } as const;
 
-function doc(overrides: Partial<CompatibilityInput> = {}): CompatibilityInput {
-	return {
-		...buildDoc(),
-		connectRoles: [],
-		modules: {},
-		forms: {},
-		fields: {},
-		formOrder: {},
-		...overrides,
-	};
+function doc(overrides: Partial<BlueprintDocShape> = {}): CompatibilityInput {
+	return settledCopyOf(
+		freeze<BlueprintDocShape>(
+			{
+				...buildDoc(),
+				connectRoles: [],
+				modules: {},
+				forms: {},
+				fields: {},
+				formOrder: {},
+				...overrides,
+			},
+			true,
+		),
+	);
 }
 
 function module(overrides: Partial<Module> = {}): Module {
@@ -90,15 +98,25 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 		if (!config) throw new Error("The fixture needs a case list.");
 		const input = doc({ modules: { [patient.uuid]: patient } });
 		expect(projectSpaceCompatibilityProbePlan(input).capabilities).toEqual([]);
-		config.calculatedSorts = [
-			{
-				uuid: testUuid("appointment-order"),
-				expression: term(prop("patient", "appointment")),
-				direction: "asc",
-				priority: 0,
+		const sorted = doc({
+			modules: {
+				[patient.uuid]: {
+					...patient,
+					caseListConfig: {
+						...config,
+						calculatedSorts: [
+							{
+								uuid: testUuid("appointment-order"),
+								expression: term(prop("patient", "appointment")),
+								direction: "asc",
+								priority: 0,
+							},
+						],
+					},
+				},
 			},
-		];
-		const plan = projectSpaceCompatibilityProbePlan(input);
+		});
+		const plan = projectSpaceCompatibilityProbePlan(sorted);
 		expect(
 			plan.capabilities.map(({ capability, featureFlags }) => ({
 				id: capability.id,
@@ -110,9 +128,9 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 				flags: [domainFeatureFlag("SORT_CALCULATION_IN_CASE_LIST").slug],
 			},
 		]);
-		expect(requiredProjectSpaceCapabilities(input).map(({ id }) => id)).toEqual(
-			["calculated-case-order"],
-		);
+		expect(
+			requiredProjectSpaceCapabilities(sorted).map(({ id }) => id),
+		).toEqual(["calculated-case-order"]);
 	});
 
 	it("checks only base Search for a zero-input Search", () => {

@@ -23,7 +23,7 @@
  * `declaredForContent`, which applies a `declared` plan and throws on any
  * other.
  */
-import { Immer, produce } from "immer";
+import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	PLATFORM_FEATURE_IDS,
@@ -152,11 +152,6 @@ export function planContentDeclaration(
 	};
 }
 
-/** The applier leaves its result as mutable as the document it was given:
- * a fuzz draw goes on to `fuzzSample.ts::afterDraw`, which edits it in
- * place. */
-const UNFROZEN = new Immer({ autoFreeze: false });
-
 /** A document whose content no declaration admits as it stands. */
 export class PlatformDeclarationBlocked extends Error {
 	constructor(
@@ -176,13 +171,10 @@ export class PlatformDeclarationBlocked extends Error {
  *  naming the plan's kind and its blocking feature ids or field, on any kind
  *  but `declared`. Deterministic and idempotent. */
 export function declaredForContent(doc: BlueprintDoc): BlueprintDoc {
-	// The split planner applies each split to a working copy with Immer, which
-	// freezes what the copy shares with its source; planning over a clone
-	// keeps the given document as mutable as it came.
-	const plan = planContentDeclaration(structuredClone(doc));
+	const plan = planContentDeclaration(doc);
 	if (plan.kind !== "declared") throw new PlatformDeclarationBlocked(plan);
 	if (plan.mutations.length === 0) return doc;
-	return UNFROZEN.produce(doc, (draft) => {
+	return produce(doc, (draft) => {
 		applyMutations(draft, plan.mutations);
 	});
 }
@@ -254,17 +246,13 @@ export function planDeclarationChoices(
 	const holdsDatetime = Object.values(doc.fields).some(
 		(field) => field.kind === "datetime",
 	);
-	// The split planner and the draft below share structure with the document
-	// they are given and freeze it; planning over a clone leaves the caller's
-	// document as mutable as it came, as `declaredForContent` does.
-	const working = holdsDatetime ? structuredClone(doc) : doc;
-	const splitPlan = holdsDatetime ? planDatetimeSplits(working) : undefined;
+	const splitPlan = holdsDatetime ? planDatetimeSplits(doc) : undefined;
 	const split =
 		splitPlan?.ok === true
 			? {
 					mutations: splitPlan.mutations,
 					splits: splitPlan.splits,
-					doc: produce(working, (draft) => {
+					doc: produce(doc, (draft) => {
 						applyMutations(draft, splitPlan.mutations);
 					}),
 				}

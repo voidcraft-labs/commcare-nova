@@ -165,6 +165,7 @@ import {
 	previewMenuHeldSelections,
 	previewMenuScreenChoice,
 	previewMenuScreenLanding,
+	previewMenuSourceOf,
 	previewModuleOwnVisibility,
 	previewModuleScreenIsBareCaseList,
 	previewRequestedForm,
@@ -525,7 +526,7 @@ function entryVisibility(
 		deviceCases: deviceSnapshot(doc, read.cases),
 		selectedCaseOf: (entry) => {
 			const cases = previewMenuCaseContext(
-				{ ...doc, caseTypes: doc.caseTypes ?? [] },
+				previewMenuSourceOf(doc),
 				entry.moduleUuid,
 				selections,
 			).selectedCase?.cases;
@@ -742,11 +743,8 @@ function landsOnCaseList(doc: BlueprintDoc, screen: MenuScreen): boolean {
 	if (screen.kind !== "menu") return false;
 	const { moduleUuid } = screen;
 	if (
-		previewMenuCaseContext(
-			{ ...doc, caseTypes: doc.caseTypes ?? [] },
-			moduleUuid,
-			{},
-		).requiredParentCase !== undefined &&
+		previewMenuCaseContext(previewMenuSourceOf(doc), moduleUuid, {})
+			.requiredParentCase !== undefined &&
 		previewParentCaseBeforeMenu(doc, moduleUuid)
 	)
 		return true;
@@ -867,7 +865,7 @@ function stepBacksOf(
 			 * the selection the list wrote for it (`ModuleScreen`). */
 			const listModuleUuid =
 				screen.kind === "menu" ? screen.moduleUuid : entry.moduleUuid;
-			const source = { ...doc, doc, caseTypes: doc.caseTypes ?? [] };
+			const source = previewMenuSourceOf(doc);
 			const listsOwnFormMenu =
 				previewCaseListContinuation(doc, listModuleUuid) === "form-menu";
 			const selections =
@@ -2213,14 +2211,13 @@ function tileWalksOf(
 	}[],
 ) {
 	const ctx = formLinkProjectionContext(doc);
-	const source = { ...doc, caseTypes: doc.caseTypes ?? [] };
 	const heldOn = (
 		screen: TileScreen,
 		selections: Readonly<Record<string, PreviewMenuCaseSelection>>,
 	) =>
 		screen.surface === "case-list"
-			? previewSelectionsBefore(source, screen.listModuleUuid, selections)
-			: previewMenuHeldSelections(source, screen.moduleUuid, selections);
+			? previewSelectionsBefore(doc, screen.listModuleUuid, selections)
+			: previewMenuHeldSelections(doc, screen.moduleUuid, selections);
 	return walks.map((walk) => {
 		let selections: Record<string, PreviewMenuCaseSelection> = {};
 		const steps = walk.steps.map((step) => {
@@ -2242,7 +2239,7 @@ function tileWalksOf(
 					details = pinnedTileOf(
 						doc,
 						ctx,
-						previewSelectionsBefore(source, step.listModuleUuid, selections),
+						previewSelectionsBefore(doc, step.listModuleUuid, selections),
 						"case-details",
 						{
 							moduleUuid: step.listModuleUuid,

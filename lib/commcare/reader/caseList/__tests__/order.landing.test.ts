@@ -6,6 +6,7 @@
  * either. The failure it catches: a canonical choice that moves a rule to a column whose rule
  * prints another export, or to one the reader does not read it on.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -23,6 +24,7 @@ import {
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import { proseText } from "@/lib/domain/prose";
 import { runValidation } from "../../../validator/runner";
+import { boundDoc } from "../../context";
 import { rulesOnTheColumnsTheyLandOn } from "../order";
 import { patients, uuid } from "./fixtures";
 import { codes, emittedApp, listOf, readLists } from "./listReading";
@@ -347,7 +349,7 @@ describe("a rule on the later of two shown image maps over the case's id with on
 			expect(ruledHeaders(orderedColumns(read, "list"))).toEqual(
 				ruledHeaders(orderedColumns(docList(doc), "list")),
 			);
-			expect(await exportedList(reading.ctx.doc as BlueprintDoc)).toEqual(
+			expect(await exportedList(boundDoc(reading.ctx))).toEqual(
 				await exportedList(doc),
 			);
 		}
@@ -377,9 +379,8 @@ function statusLabels(ruled: 2 | 3): BlueprintDoc {
 			ruled === 3 ? { sort: columnSort("asc", 0) } : {},
 		),
 	]);
-	return {
-		...doc,
-		caseTypes: [
+	return produce(doc, (draft) => {
+		draft.caseTypes = [
 			{
 				name: "patient",
 				properties: [
@@ -395,8 +396,8 @@ function statusLabels(ruled: 2 | 3): BlueprintDoc {
 					},
 				],
 			},
-		],
-	};
+		];
+	});
 }
 
 /**
@@ -425,7 +426,7 @@ describe("a rule on the later of two shown label columns over status", () => {
 			expect(ruledHeaders(orderedColumns(listOf(reading), "list"))).toEqual(
 				ruledHeaders(orderedColumns(docList(doc), "list")),
 			);
-			expect(await exportedList(reading.ctx.doc as BlueprintDoc)).toEqual(
+			expect(await exportedList(boundDoc(reading.ctx))).toEqual(
 				await exportedList(doc),
 			);
 		}

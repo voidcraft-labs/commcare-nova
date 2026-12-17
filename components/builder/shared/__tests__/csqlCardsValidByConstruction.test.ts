@@ -7,6 +7,7 @@
 // search and Postgres only), the search-enabled case list filter and the
 // plain case list filter (a device evaluates both). No React renderer.
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { expressionEditorFixture } from "@/__tests__/helpers/expressionEditorFixture";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -108,37 +109,34 @@ function slot(carrier: Carrier): {
 		valueColumnId: COLUMN,
 		labelColumnId: COLUMN,
 	};
-	const doc = {
-		...fixture.doc,
-		modules: {
-			...fixture.doc.modules,
-			[module.uuid]: {
-				...module,
-				caseListConfig: {
-					...module.caseListConfig,
-					searchInputs: [
-						...module.caseListConfig.searchInputs,
-						advancedSearchInputDef(
-							PICK_INPUT,
-							"pick",
-							"Pick",
-							"select",
-							matchAll(),
-							{ options },
-						),
-						advancedSearchInputDef(
-							PICKS_INPUT,
-							"picks",
-							"Picks",
-							"multi-select",
-							matchAll(),
-							{ options },
-						),
-					],
-				},
+	const config = module.caseListConfig;
+	const doc = produce(fixture.doc, (draft) => {
+		draft.modules[module.uuid] = {
+			...module,
+			caseListConfig: {
+				...config,
+				searchInputs: [
+					...config.searchInputs,
+					advancedSearchInputDef(
+						PICK_INPUT,
+						"pick",
+						"Pick",
+						"select",
+						matchAll(),
+						{ options },
+					),
+					advancedSearchInputDef(
+						PICKS_INPUT,
+						"picks",
+						"Picks",
+						"multi-select",
+						matchAll(),
+						{ options },
+					),
+				],
 			},
-		},
-	};
+		};
+	});
 	const lookupTables = new Map(fixture.lookupTables);
 	lookupTables.set(TABLE, new Map([[COLUMN, "text"]]));
 	const context = slotContext(doc, fixture.slot, lookupTables);
@@ -276,9 +274,8 @@ describe("the choices card adds a value worked out at run time", () => {
 		// Members chooses a household first; its case list filter runs on the
 		// device after that choice.
 		const base = chosenCaseDoc();
-		const doc = {
-			...base,
-			caseTypes: (base.caseTypes ?? []).map((type) =>
+		const doc = produce(base, (draft) => {
+			draft.caseTypes = (base.caseTypes ?? []).map((type) =>
 				type.name === "household"
 					? {
 							...type,
@@ -306,8 +303,8 @@ describe("the choices card adds a value worked out at run time", () => {
 								],
 							}
 						: type,
-			),
-		};
+			);
+		});
 		const context = slotContext(
 			doc,
 			{ entity: "module", uuid: chosen.members, slot: "case_list_filter" },

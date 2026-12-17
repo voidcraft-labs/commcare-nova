@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import type { CaseOperation } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
@@ -93,10 +93,9 @@ function docWithCaptures(
 				}
 			: {}),
 	};
-	return {
-		...doc,
-		forms: { ...doc.forms, [form.uuid]: { ...form, caseOperations: [own] } },
-	};
+	return editDoc(doc, (draft) => {
+		draft.forms[form.uuid].caseOperations = [own];
+	});
 }
 
 describe("exportAdvisories", () => {

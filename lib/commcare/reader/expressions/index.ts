@@ -11,13 +11,8 @@
  * changed in place. Pure; it never throws for an app's content.
  */
 
-import { freeze, produce } from "immer";
-import {
-	hydratePersistedBlueprint,
-	hydrateWritableBlueprint,
-	toPersistableDoc,
-} from "@/lib/doc/fieldParent";
-import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import { type Draft, produce } from "immer";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import type {
@@ -66,7 +61,6 @@ import {
 	FORM_REFERENCE_SLOTS,
 	MODULE_REFERENCE_SLOTS,
 } from "@/lib/domain/referenceSlots";
-import { isDeeplySettled } from "@/lib/domain/settled";
 import { USERCASE_BUILT_IN_KEYS } from "@/lib/domain/usercase";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { FindingDetail, HqPlace } from "@/lib/publish/hqFindings";
@@ -302,30 +296,18 @@ export const EXPRESSION_ROUND_LIMIT = 64;
 
 // ── Documents ────────────────────────────────────────────────────────
 
-/** A whole new document with `change` applied, never the one given; deeply
- *  frozen, so the lookups a whole-document pass makes once per form or field
- *  (which menu lists a form) answer from one derivation per document rather
- *  than a scan per call.
- *
- *  A document the reading made is frozen all the way down, and a change
- *  writes slots and the case catalog, never a record's membership, so the new
- *  document is the old one with the change applied and every part it leaves
- *  alone shared: the same values a copy and a fresh hydration give, its
- *  field parents unchanged, and the work only what the change touches.
- *  Anything else is copied and hydrated whole. Exported for its test. */
+/** `doc` with `change` applied: `doc` itself where the change writes
+ *  nothing, else a new document sharing every part the change leaves alone,
+ *  frozen all the way down, so the lookups a whole-document pass makes once
+ *  per form or field (which menu lists a form) answer from one derivation per
+ *  document rather than a scan per call. A change writes slots and the case
+ *  catalog, never a record's membership, so the field parents are the ones
+ *  `doc` holds. Exported for its test. */
 export function cloned(
 	doc: BlueprintDoc,
-	change: (draft: BlueprintDoc) => void,
+	change: (draft: Draft<BlueprintDocShape>) => void,
 ): BlueprintDoc {
-	if (isDeeplySettled(doc)) {
-		const next = produce(doc, (draft) => {
-			change(draft as BlueprintDoc);
-		});
-		return freeze(next === doc ? { ...doc } : next, true);
-	}
-	const draft = hydrateWritableBlueprint(toPersistableDoc(doc));
-	change(draft);
-	return hydratePersistedBlueprint(toPersistableDoc(draft));
+	return produce(doc, change);
 }
 
 type Holder = Record<string, unknown>;
@@ -387,7 +369,7 @@ function namedElement(element: unknown, ref: SlotContextRef): boolean {
  *  slot registry's path, or undefined where the document lacks the owner or
  *  a member. */
 function slotHolder(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	ref: SlotContextRef,
 ): { readonly holder: Holder; readonly key: string } | undefined {
 	const owner =
@@ -438,7 +420,7 @@ function slotHolder(
 
 /** The template of a prose slot. */
 function proseTemplate(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	ref: SlotContextRef,
 ): ProseTemplate | undefined {
 	if (!isProseSlotRef(ref)) return undefined;
@@ -1158,7 +1140,9 @@ export function* readExpressionsSteps(
 	const base =
 		layout === doc
 			? forBinding
-			: freeze({ ...doc, caseTypes: forBinding.caseTypes }, true);
+			: produce(doc, (draft) => {
+					draft.caseTypes = forBinding.caseTypes;
+				});
 	yield;
 	const declaredProperties = missing.filter((read) =>
 		(base.caseTypes ?? []).some(

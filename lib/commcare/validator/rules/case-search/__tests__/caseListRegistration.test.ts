@@ -7,6 +7,7 @@
  * names the form in `details.formUuid` and `details.formName`.
  */
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -21,6 +22,7 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	type CaseOperation,
 	type Module,
@@ -281,20 +283,20 @@ describe("caseListRegistrationForm", () => {
 				},
 			],
 		};
-		const withParent = (doc: BlueprintDoc): BlueprintDoc => ({
-			...doc,
-			caseTypes: [
-				...(doc.caseTypes ?? []).map((caseType) =>
-					caseType.name === "patient"
-						? { ...caseType, parent_type: "household" }
-						: caseType,
-				),
-				{
-					name: "household",
-					properties: [{ name: "case_name", label: proseText("Name") }],
-				},
-			],
-		});
+		const withParent = (doc: BlueprintDoc): BlueprintDoc =>
+			produce(doc, (draft) => {
+				draft.caseTypes = [
+					...(doc.caseTypes ?? []).map((caseType) =>
+						caseType.name === "patient"
+							? { ...caseType, parent_type: "household" }
+							: caseType,
+					),
+					{
+						name: "household",
+						properties: [{ name: "case_name", label: proseText("Name") }],
+					},
+				];
+			});
 		// A parent type does not make registration select an existing parent.
 		// Native explicit-child routing is covered by the no-matches corpus.
 		const formless = withParent(
@@ -547,7 +549,7 @@ interface AlwaysShape {
 	/** Extra modules, after Clinic. */
 	readonly more?: readonly ModuleSpec[];
 	readonly caseTypes?: NonNullable<Parameters<typeof buildDoc>[0]>["caseTypes"];
-	readonly configure?: (doc: BlueprintDoc) => void;
+	readonly configure?: (doc: BlueprintDocShape) => void;
 }
 
 const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
@@ -862,19 +864,16 @@ describe("caseListRegistrationApp: the always arm", () => {
 				one.id === "case_name" && doc.fieldOrder[REG]?.includes(one.uuid),
 		);
 		if (field === undefined) throw new Error("missing registration name field");
-		const withRead = {
-			...doc,
-			fields: {
-				...doc.fields,
-				[field.uuid]: {
-					...field,
-					default_value: {
-						kind: "term" as const,
-						term: { kind: "input" as const, searchInputUuid: NAME_INPUT },
-					},
-				},
+		const reading = {
+			...field,
+			default_value: {
+				kind: "term" as const,
+				term: { kind: "input" as const, searchInputUuid: NAME_INPUT },
 			},
 		};
+		const withRead = produce(doc, (draft) => {
+			draft.fields[field.uuid] = reading;
+		});
 		expect(runValidation(withRead, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
 			expect.objectContaining({
 				code: "INVALID_SEARCH_REF",

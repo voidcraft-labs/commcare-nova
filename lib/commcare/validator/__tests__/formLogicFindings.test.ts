@@ -9,7 +9,7 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
-import { NEW_APP_SETTINGS } from "@/lib/domain";
+import { type BlueprintDocShape, NEW_APP_SETTINGS } from "@/lib/domain";
 import {
 	formFixture,
 	ids,
@@ -250,7 +250,7 @@ const CARRIERS = ["field", "form-link", "connect"] as const;
 function atCarrier(
 	carrier: Carrier,
 	expression: Expression,
-	configure?: (doc: ReturnType<typeof formFixture>) => void,
+	configure?: (doc: BlueprintDocShape) => void,
 ) {
 	const doc = editDoc(formFixture(), (doc) => {
 		configure?.(doc);
@@ -303,7 +303,7 @@ const caseRead = (property: string): Expression => ({
 });
 /** The fixture's case type with a date, a date-and-time, a number and a
  * text property. */
-function withCaseProperties(doc: ReturnType<typeof formFixture>): void {
+function withCaseProperties(doc: BlueprintDocShape): void {
 	const patient = doc.caseTypes?.find((type) => type.name === "patient");
 	if (patient === undefined)
 		throw new Error("The patient case type fixture is missing.");
@@ -476,7 +476,7 @@ describe("comparisons a device can't run between two moments", () => {
 	});
 
 	it("names the Hidden Value whose clock is gone, beside date() on both sides", () => {
-		const keepsNow = (doc: ReturnType<typeof formFixture>) => {
+		const keepsNow = (doc: BlueprintDocShape) => {
 			const hidden = doc.fields[ids.hidden];
 			if (hidden.kind !== "hidden")
 				throw new Error("The hidden value fixture is missing.");

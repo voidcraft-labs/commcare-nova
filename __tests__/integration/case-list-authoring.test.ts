@@ -4,6 +4,7 @@ import { parseDocument } from "htmlparser2";
 // No database or browser behavior is inferred from these pipeline checks.
 
 import AdmZip from "adm-zip";
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -30,6 +31,7 @@ import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseListConfig,
 	type Column,
 	calculatedColumn,
@@ -50,6 +52,7 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	APP_ID,
 	buildFixtureDoc,
@@ -349,7 +352,7 @@ describe("wire emission", () => {
 				searchInputs: [],
 			}),
 		};
-		const doc: BlueprintDoc = {
+		const written: BlueprintDocShape = {
 			appId: APP_ID,
 			appName: "Visibility",
 			connectRoles: [],
@@ -379,6 +382,7 @@ describe("wire emission", () => {
 			fieldOrder: { [formUuid]: [] },
 			fieldParent: {},
 		};
+		const doc = settledCopyOf(freeze(written, true));
 		const shortResult = emitShortDetail({ module: mod, moduleIndex: 0, doc });
 		const longResult = emitLongDetail({ module: mod, moduleIndex: 0, doc });
 
@@ -460,7 +464,7 @@ describe("calc-column comparator-type fallback", () => {
 				searchInputs: [],
 			}),
 		};
-		const doc: BlueprintDoc = {
+		const written: BlueprintDocShape = {
 			appId: APP_ID,
 			appName: "Calc Fallback",
 			connectRoles: [],
@@ -474,6 +478,7 @@ describe("calc-column comparator-type fallback", () => {
 			fieldOrder: {},
 			fieldParent: {},
 		};
+		const doc = settledCopyOf(freeze(written, true));
 		return { mod, doc };
 	}
 
@@ -669,7 +674,7 @@ describe("orphan Search-input identity surfaces a validator error", () => {
 		// The filter references an immutable UUID with no matching
 		// declaration in `searchInputs`; the validator reports the
 		// owning filter slot without inventing a mutable-name fallback.
-		const doc: BlueprintDoc = {
+		const written: BlueprintDocShape = {
 			appId: APP_ID,
 			appName: "Orphan Input",
 			connectRoles: [],
@@ -727,6 +732,7 @@ describe("orphan Search-input identity surfaces a validator error", () => {
 			fieldOrder: { [formUuid]: [] },
 			fieldParent: {},
 		};
+		const doc = settledCopyOf(freeze(written, true));
 		const errors = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(errors.some((e) => e.code === "CASE_LIST_FILTER_TYPE_ERROR")).toBe(
 			true,

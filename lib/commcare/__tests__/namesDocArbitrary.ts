@@ -18,7 +18,7 @@
  * meets the itext key's doubled hyphen at any depth.
  */
 import * as fc from "fast-check";
-import { Immer } from "immer";
+import { produce } from "immer";
 import { expect } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { planDatetimeSplits } from "@/lib/doc/datetimeSplit";
@@ -27,6 +27,7 @@ import { holdsUserRepeat } from "@/lib/doc/groupFieldLists";
 import { applyMutations } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseOperation,
 	effectiveSimpleSearchModeKind,
 	type Field,
@@ -50,6 +51,7 @@ import {
 	resolveArbitraryDocument,
 	sectionRoot,
 	sectionsChoiceArb,
+	settledAssembly,
 } from "./xformDocArbitrary";
 
 export const NAMES_FIELD_IDS = [
@@ -139,16 +141,17 @@ function withCaseTypes(
 	return out;
 }
 
+/** A new, open copy of `doc` with its case types renamed by position. */
 function renameCaseTypes(
 	doc: BlueprintDoc,
 	draws: readonly string[],
-): BlueprintDoc {
+): BlueprintDocShape {
 	const renamed = new Map<string, string>();
 	(doc.caseTypes ?? []).forEach((caseType, index) => {
 		const name = draws[index];
 		if (name !== undefined) renamed.set(caseType.name, name);
 	});
-	const next = withCaseTypes(doc, renamed) as BlueprintDoc;
+	const next = withCaseTypes(doc, renamed) as BlueprintDocShape;
 	return {
 		...next,
 		caseTypes:
@@ -166,7 +169,7 @@ function renameCaseTypes(
  *  container's first child is named `a-b`, so a container the draws name `a`
  *  holds `a-b` and meets the itext key's doubled hyphen. */
 function renameChildren(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	parentUuid: Uuid,
 	ids: readonly string[],
 ): void {
@@ -197,7 +200,7 @@ function renameChildren(
 }
 
 /** Give every form's field tree the drawn ids, at every depth. */
-function renameFields(doc: BlueprintDoc, ids: readonly string[]): void {
+function renameFields(doc: BlueprintDocShape, ids: readonly string[]): void {
 	for (const formUuid of Object.keys(doc.forms) as Uuid[])
 		renameChildren(doc, formUuid, ids);
 }
@@ -205,7 +208,7 @@ function renameFields(doc: BlueprintDoc, ids: readonly string[]): void {
 /** Add, to the first form, a single select over the drawn choices and a text
  *  question whose answer its own case change writes to each drawn property. */
 function addChoicesAndWrites(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	choiceValues: readonly string[],
 	properties: readonly string[],
 ): void {
@@ -233,7 +236,7 @@ function addChoicesAndWrites(
 	}
 	for (const [uuid, form] of Object.entries(doc.forms) as [
 		Uuid,
-		BlueprintDoc["forms"][Uuid],
+		BlueprintDocShape["forms"][Uuid],
 	][]) {
 		const own = form.caseOperations?.[0];
 		if (own?.action !== "own") continue;
@@ -284,7 +287,7 @@ function takesAnotherName(input: SearchInputDef): boolean {
 
 /** Name `first-name` the first Search field, of the first menu holding one,
  *  whose name may differ from the property it searches. */
-function renameSearchField(doc: BlueprintDoc): void {
+function renameSearchField(doc: BlueprintDocShape): void {
 	for (const moduleUuid of doc.moduleOrder) {
 		const mod = doc.modules[moduleUuid];
 		const inputs = mod?.caseListConfig?.searchInputs ?? [];
@@ -337,11 +340,9 @@ class FormCoreMinter extends IdMinter {
 }
 
 /** The document's first form, the one the form core and the choices join. */
-function firstFormUuid(doc: BlueprintDoc): Uuid | undefined {
+function firstFormUuid(doc: BlueprintDocShape): Uuid | undefined {
 	return Object.keys(doc.forms)[0] as Uuid | undefined;
 }
-
-const UNFROZEN = new Immer({ autoFreeze: false });
 
 /** The document with each date-and-time question split where the app it
  *  was drawn for runs in Web Apps, which has no entry for one: the drawn
@@ -350,10 +351,10 @@ const UNFROZEN = new Immer({ autoFreeze: false });
  *  platform declaration makes). */
 function runsWhereDrawn(doc: BlueprintDoc): BlueprintDoc {
 	if (doc.appSettings.runsOnlyOn === "android") return doc;
-	const split = planDatetimeSplits(structuredClone(doc));
+	const split = planDatetimeSplits(doc);
 	if (!split.ok) throw new Error(split.message);
 	if (split.mutations.length === 0) return doc;
-	return UNFROZEN.produce(doc, (draft) => {
+	return produce(doc, (draft) => {
 		applyMutations(draft, split.mutations);
 	});
 }
@@ -362,9 +363,12 @@ function runsWhereDrawn(doc: BlueprintDoc): BlueprintDoc {
  *  form, each under a sibling-pool id no root sibling holds, their drawn
  *  expressions bound and mapped as every generator maps a draw, and run
  *  where the drawn app runs. */
-function withFormCore(doc: BlueprintDoc, core: FormCoreDraw): BlueprintDoc {
+function withFormCore(
+	doc: BlueprintDocShape,
+	core: FormCoreDraw,
+): BlueprintDoc {
 	const formUuid = firstFormUuid(doc);
-	if (formUuid === undefined) return doc;
+	if (formUuid === undefined) return settledAssembly(doc);
 	const fieldOrder = doc.fieldOrder;
 	fieldOrder[formUuid] ??= [];
 	const ctx: FieldBuildCtx = {
@@ -383,12 +387,14 @@ function withFormCore(doc: BlueprintDoc, core: FormCoreDraw): BlueprintDoc {
 		taken.add(id);
 		buildField(ctx, formUuid, id, spec);
 	}
-	return runsWhereDrawn(mappedAsTheCutoverMaps(resolveArbitraryDocument(doc)));
+	return runsWhereDrawn(
+		mappedAsTheCutoverMaps(settledAssembly(resolveArbitraryDocument(doc))),
+	);
 }
 
 /** Page the first form as `xformDocArbitrary` pages a form, after every
  *  question has joined it, where it holds no repeat workers add rows to. */
-function pageFirstForm(doc: BlueprintDoc, core: FormCoreDraw): void {
+function pageFirstForm(doc: BlueprintDocShape, core: FormCoreDraw): void {
 	const formUuid = firstFormUuid(doc);
 	if (
 		formUuid === undefined ||
@@ -422,7 +428,7 @@ export function withNames(
 	renameSearchField(doc);
 	pageFirstForm(doc, core);
 	rebuildFieldParent(doc);
-	return doc;
+	return settledAssembly(doc);
 }
 
 /**

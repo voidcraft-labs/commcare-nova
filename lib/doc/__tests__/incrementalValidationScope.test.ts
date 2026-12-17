@@ -18,7 +18,7 @@ import {
 import { incrementalValidationScope as actualScope } from "@/lib/doc/incrementalValidationScope";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { asUuid, type Mutation } from "@/lib/doc/types";
+import { asUuid, type BlueprintDocShape, type Mutation } from "@/lib/doc/types";
 import {
 	type CaseOperation,
 	type Column,
@@ -1118,7 +1118,7 @@ describe("scoped commits under document-wide inference", () => {
 		readonly author: ReturnType<typeof f>[];
 		readonly reader: ReturnType<typeof f>[];
 		readonly readerCaseList?: ReturnType<typeof dateColumnConfig>;
-		readonly configure?: (doc: ReturnType<typeof buildDoc>) => void;
+		readonly configure?: (doc: BlueprintDocShape) => void;
 	}) {
 		return buildDoc(
 			{
@@ -1692,16 +1692,14 @@ describe("edits that decide a menu's kind", () => {
 			},
 		} as Mutation;
 		expect(incrementalValidationScope(doc, [removeOwn])).not.toBeUndefined();
-		const linked = structuredClone(doc);
-		linked.forms[formUuid] = {
-			...linked.forms[formUuid],
-			formLinks: [
+		const linked = editDoc(doc, (draft) => {
+			draft.forms[formUuid].formLinks = [
 				{
 					uuid: testUuid("kind-scope-held-link"),
 					target: { type: "module", moduleUuid },
 				},
-			],
-		};
+			];
+		});
 		expect(actualScope(linked, [removeOwn], linked)).toBeUndefined();
 	});
 });

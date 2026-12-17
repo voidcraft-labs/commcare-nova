@@ -17,6 +17,7 @@
  */
 
 import AdmZip from "adm-zip";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
@@ -248,7 +249,9 @@ describe("the logo in the HQ import file", () => {
 			wirePath: "commcare/logo-only.jpg",
 		};
 		const assets: AssetManifest = new Map([...ONE_ASSET, [logoId, logoAsset]]);
-		const logoDoc = { ...doc, logo: logoId };
+		const logoDoc = produce(doc, (draft) => {
+			draft.logo = logoId;
+		});
 		const readme = renderManualImportGuide(
 			hqImportFileGuide({
 				appName: "Media proof",
@@ -277,7 +280,9 @@ describe("the logo in the HQ import file", () => {
 	});
 
 	it("holds no logo member for an app without a logo", () => {
-		const noLogo = { ...doc, logo: undefined };
+		const noLogo = produce(doc, (draft) => {
+			draft.logo = undefined;
+		});
 		const archive = buildHqJsonExportArchive(
 			"Media proof",
 			noLogo,
@@ -498,26 +503,22 @@ it("carries per-installation worker setup in the manual-import archive and encod
 	const uuid = testUuid("practice-install");
 	const other = testUuid("regular-install");
 	const base = localizationWireFixture("bilingual");
-	const blueprint = {
-		...base,
-		appSettings: {
-			...base.appSettings,
-			installationProfiles: {
-				[uuid]: {
-					uuid,
-					name: "Practice visits",
-					languages: ["eng"],
-					requiresPracticeWorker: true,
-				},
-				[other]: {
-					uuid: other,
-					name: "Regular visits",
-					languages: ["eng"],
-					requiresPracticeWorker: false,
-				},
+	const blueprint = produce(base, (draft) => {
+		draft.appSettings.installationProfiles = {
+			[uuid]: {
+				uuid,
+				name: "Practice visits",
+				languages: ["eng"],
+				requiresPracticeWorker: true,
 			},
-		},
-	};
+			[other]: {
+				uuid: other,
+				name: "Regular visits",
+				languages: ["eng"],
+				requiresPracticeWorker: false,
+			},
+		};
+	});
 	const guide = hqImportFileGuide({
 		appName: "Team",
 		doc: blueprint,

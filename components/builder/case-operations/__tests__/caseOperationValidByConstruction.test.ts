@@ -299,20 +299,16 @@ function operationContext(
 	operation: CaseOperation,
 	ref: ExpressionSlotRef,
 ): ExpressionContext {
-	const doc = {
-		...shape.doc,
-		forms: {
-			...shape.doc.forms,
-			[shape.formUuid]: {
-				...shape.doc.forms[shape.formUuid],
-				caseOperations: [
-					...ownCase(shape.doc, shape.formUuid),
-					priorCreate(),
-					operation,
-				],
-			},
-		},
-	};
+	const doc = editDoc(shape.doc, (draft) => {
+		draft.forms[shape.formUuid] = {
+			...shape.doc.forms[shape.formUuid],
+			caseOperations: [
+				...ownCase(shape.doc, shape.formUuid),
+				priorCreate(),
+				operation,
+			],
+		};
+	});
 	const context = slotContext(doc, ref, new Map());
 	if (context === undefined)
 		throw new Error("The operation fixture has no expression slot.");

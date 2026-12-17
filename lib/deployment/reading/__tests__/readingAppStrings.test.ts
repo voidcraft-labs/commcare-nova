@@ -11,6 +11,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { localAppStringTable } from "@/lib/commcare/appStrings";
 import {
 	hydrated,
@@ -92,10 +93,9 @@ describe("readingAppStrings", () => {
 		const question = found.doc.fields[first];
 		if (question === undefined || sibling === undefined)
 			throw new Error(`${document.id} holds both questions.`);
-		const doc = {
-			...found.doc,
-			fields: { ...found.doc.fields, [first]: { ...question, id: sibling.id } },
-		};
+		const doc = editDoc(found.doc, (draft) => {
+			draft.fields[first].id = sibling.id;
+		});
 		const context = lookupContextOf(document.lookup);
 		expect(readingAppStrings(context)(doc, [])).toBeNull();
 		/* Nova's build of that document, asked without the gate, throws. */

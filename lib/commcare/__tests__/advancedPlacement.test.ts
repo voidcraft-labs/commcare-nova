@@ -13,6 +13,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import {
 	type AdvancedIneligibility,
@@ -617,21 +618,14 @@ describe("the advanced procedure", () => {
 			kind: "advanced",
 			tag: "load_worker1",
 		});
-		const published = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: {
-					...doc.forms[formUuid],
-					caseOperations: doc.forms[formUuid].caseOperations?.map(
-						(operation) =>
-							operation.uuid === OP("worker") && planned !== undefined
-								? { ...operation, placement: planned.placement }
-								: operation,
-					),
-				},
-			},
-		};
+		const published = produce(doc, (draft) => {
+			const form = draft.forms[formUuid];
+			form.caseOperations = form.caseOperations?.map((operation) =>
+				operation.uuid === OP("worker") && planned !== undefined
+					? { ...operation, placement: planned.placement }
+					: operation,
+			);
+		});
 		const codes = (snapshot: typeof doc) =>
 			runValidation(snapshot, LOOKUP_CONTEXT_UNAVAILABLE).map(
 				({ code }) => code,
@@ -663,10 +657,10 @@ describe("the advanced procedure", () => {
 				(finding) => finding.code,
 			),
 		).toEqual([]);
-		const withLabel = (variant: typeof label) => ({
-			...doc,
-			fields: { ...doc.fields, [label.uuid]: variant },
-		});
+		const withLabel = (variant: typeof label) =>
+			produce(doc, (draft) => {
+				draft.fields[label.uuid] = variant;
+			});
 		expect(placed(withLabel({ ...label, selectableText: true }))).toEqual(
 			placed(doc),
 		);
@@ -682,23 +676,17 @@ describe("the advanced procedure", () => {
 		]) {
 			expect(placed(withLabel(variant))?.kind).toBe("save-to-case");
 		}
-		const openingValue = (field: Uuid) => ({
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: {
-					...doc.forms[formUuid],
-					openingAssignments: [
-						{
-							uuid: OP("before-visit"),
-							field,
-							source: { kind: "own" as const },
-							property: "notes",
-						},
-					],
-				},
-			},
-		});
+		const openingValue = (field: Uuid) =>
+			produce(doc, (draft) => {
+				draft.forms[formUuid].openingAssignments = [
+					{
+						uuid: OP("before-visit"),
+						field,
+						source: { kind: "own" },
+						property: "notes",
+					},
+				];
+			});
 		expect(placed(openingValue(U("name")))).toEqual(placed(doc));
 		expect(placed(openingValue(label.uuid))).toEqual(placed(doc));
 	});

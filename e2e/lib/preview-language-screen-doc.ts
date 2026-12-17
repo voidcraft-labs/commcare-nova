@@ -1,6 +1,7 @@
+import { produce } from "immer";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
-import { hydrateWritableBlueprint } from "@/lib/doc/fieldParent";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	collectTranslationUnits,
 	makeTranslationUnitId,
@@ -134,63 +135,65 @@ export function languageScreenDoc(localizedMedia = false, inlineVideo = false) {
 			},
 		};
 	});
-	const source = hydrateWritableBlueprint(admittedControllerDoc(doc));
+	const admitted = hydratePersistedBlueprint(admittedControllerDoc(doc));
 	const unitId = makeTranslationUnitId("field", GREETING, "label");
-	const unit = collectTranslationUnits(source).find(
+	const unit = collectTranslationUnits(admitted).find(
 		(item) => item.id === unitId,
 	);
 	if (!unit) throw new Error("Expected the admitted greeting translation unit");
 	const validationUnitId = makeTranslationUnitId("field", NAME, "validate_msg");
-	const validationUnit = collectTranslationUnits(source).find(
+	const validationUnit = collectTranslationUnits(admitted).find(
 		(item) => item.id === validationUnitId,
 	);
 	if (!validationUnit)
 		throw new Error("Expected the admitted validation translation unit");
-	source.localization = {
-		sourceLanguage: "eng",
-		defaultLanguage: "eng",
-		languageOrder: ["eng", "spa"],
-		wireCodes: { eng: "en", spa: "es" },
-		translations: {
-			spa: {
-				[validationUnitId]: {
-					value: {
-						parts: [{ kind: "text", text: "Ingrese un nombre con letras." }],
+	const source = produce(admitted, (draft) => {
+		draft.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: {
+				spa: {
+					[validationUnitId]: {
+						value: {
+							parts: [{ kind: "text", text: "Ingrese un nombre con letras." }],
+						},
+						sourceFingerprint: validationUnit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
 					},
-					sourceFingerprint: validationUnit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
-				},
-				[unitId]: {
-					value: {
-						parts: [
-							{ kind: "text", text: "Hola " },
-							{ kind: "field-ref", uuid: NAME },
-						],
+					[unitId]: {
+						value: {
+							parts: [
+								{ kind: "text", text: "Hola " },
+								{ kind: "field-ref", uuid: NAME },
+							],
+						},
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
 					},
-					sourceFingerprint: unit.sourceFingerprint,
-					origin: "human",
-					review: "reviewed",
-					translatedFrom: "eng",
 				},
 			},
-		},
-	};
-	if (localizedMedia) {
-		const name = source.fields[NAME];
-		if (name.kind !== "text") throw Error("The name is not a text question.");
-		name.label_media = {
-			image: ENGLISH_IMAGE,
-			mediaByLanguage: { spa: { image: SPANISH_IMAGE } },
 		};
-	}
-	if (inlineVideo) {
-		// One inline video every language shares: Spanish has none of its own.
-		const name = source.fields[NAME];
-		if (name.kind !== "text") throw Error("The name is not a text question.");
-		name.label_media = { ...name.label_media, videoInline: INLINE_VIDEO };
-	}
+		if (localizedMedia) {
+			const name = draft.fields[NAME];
+			if (name.kind !== "text") throw Error("The name is not a text question.");
+			name.label_media = {
+				image: ENGLISH_IMAGE,
+				mediaByLanguage: { spa: { image: SPANISH_IMAGE } },
+			};
+		}
+		if (inlineVideo) {
+			// One inline video every language shares: Spanish has none of its own.
+			const name = draft.fields[NAME];
+			if (name.kind !== "text") throw Error("The name is not a text question.");
+			name.label_media = { ...name.label_media, videoInline: INLINE_VIDEO };
+		}
+	});
 	// Re-admit the complete translated document; no test reaches a renderer
 	// with field topology or localization that the product would reject.
 	return admittedControllerDoc(source);

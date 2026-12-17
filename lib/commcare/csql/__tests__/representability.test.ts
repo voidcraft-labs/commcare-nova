@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { csqlStaticQuoteFixture } from "@/lib/commcare/__tests__/csqlStaticQuoteFixture";
@@ -531,10 +532,11 @@ describe("the three system dates", () => {
 
 describe("the system dates at the gate", () => {
 	function searchFiltering(filter: Expression) {
-		const doc = structuredClone(searchEmissionFixture("remote"));
-		const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
-		if (!config) throw new Error("Search fixture needs a case list");
-		config.filter = filter;
+		const doc = produce(searchEmissionFixture("remote"), (draft) => {
+			const config = draft.modules[draft.moduleOrder[0]].caseListConfig;
+			if (!config) throw new Error("Search fixture needs a case list");
+			config.filter = filter;
+		});
 		return runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			(error) => error.details?.reason === "system-datetime-value",
 		);

@@ -7,7 +7,10 @@ import {
 	f,
 } from "@/lib/__tests__/docHelpers";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
-import { previewMenuCaseContext } from "@/lib/preview/menuProjection";
+import {
+	previewMenuCaseContext,
+	previewMenuSourceOf,
+} from "@/lib/preview/menuProjection";
 import type { BreadcrumbItem } from "@/lib/routing/breadcrumbs";
 import {
 	type PreviewTrailForm,
@@ -853,12 +856,11 @@ describe("previewBreadcrumbTrail over the session's own selections", () => {
 				},
 			],
 		});
-		const doc = membersUnderHouseholds
+		return membersUnderHouseholds
 			? editDoc(built, (doc) => {
 					doc.modules[MEMBERS].parentModuleUuid = HOUSEHOLDS;
 				})
 			: built;
-		return { ...doc, caseTypes };
 	}
 	const crumb = (uuid: typeof HOUSEHOLDS, label: string): BreadcrumbItem => ({
 		key: `m:${uuid}`,
@@ -1045,7 +1047,8 @@ describe("previewBreadcrumbTrail over the session's own selections", () => {
 		// parent case it goes on with and asks for none.
 		expect(previewBreadcrumbLetGo(roots, selections, boCrumb)).toEqual([]);
 		expect(
-			previewMenuCaseContext(roots, MEMBERS, selections).requiredParentCase,
+			previewMenuCaseContext(previewMenuSourceOf(roots), MEMBERS, selections)
+				.requiredParentCase,
 		).toBeUndefined();
 		// Members' own crumb, before the household's, asks for it again.
 		expect(previewBreadcrumbLetGo(roots, selections, form[1])).toEqual([
@@ -1169,10 +1172,9 @@ describe("previewBreadcrumbLetGo: a menu after a parent case chosen off the trai
 			},
 		],
 	});
-	const doc = editDoc(built, (doc) => {
+	const source = editDoc(built, (doc) => {
 		doc.modules[VISITS].parentModuleUuid = MEMBERS;
 	});
-	const source = { ...doc, caseTypes };
 	const selections = {
 		[HOUSEHOLDS]: {
 			caseType: "household",
@@ -1260,8 +1262,11 @@ describe("previewBreadcrumbLetGo: a menu after a parent case chosen off the trai
 			);
 		};
 		expect(
-			previewMenuCaseContext(source, MEMBERS, after(trail[3]))
-				.requiredParentCase,
+			previewMenuCaseContext(
+				previewMenuSourceOf(source),
+				MEMBERS,
+				after(trail[3]),
+			).requiredParentCase,
 		).toBeUndefined();
 		expect(previewBreadcrumbLetGo(source, selections, trail[2])).toEqual([
 			MEMBERS,

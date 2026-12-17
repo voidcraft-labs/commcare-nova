@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { moduleUuidOfForm } from "@/lib/domain";
 import type { CompletedFormSearch } from "./xpathInstances";
 /**
@@ -625,10 +626,9 @@ function replayInput(input: FormLinkEvaluationInput) {
 	if (!changed) return input;
 	return {
 		...input,
-		doc: {
-			...doc,
-			forms: { ...doc.forms, [formUuid]: { ...form, formLinks, otherwise } },
-		},
+		doc: produce(doc, (draft) => {
+			draft.forms[formUuid] = { ...form, formLinks, otherwise };
+		}),
 	};
 }
 

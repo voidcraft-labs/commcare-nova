@@ -20,7 +20,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { caseChoiceRelations } from "@/lib/domain/appCaseRelations";
-import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
 import {
 	caseOperationsWithLinkTypes,
 	linkTypesDependOnLayout,
@@ -594,13 +594,16 @@ export function takeBackWriterTypedDateTimes(
 ): BlueprintDoc {
 	const early = DATETIME_DECLARATIONS.get(ctx) ?? [];
 	if (early.length === 0) return doc;
-	const declarationOf = (draft: BlueprintDoc, one: (typeof early)[number]) =>
+	const declarationOf = (
+		draft: BlueprintDocShape,
+		one: (typeof early)[number],
+	) =>
 		draft.caseTypes
 			?.find((type) => type.name === one.caseType)
 			?.properties.find((property) => property.name === one.property);
 	const without = withCandidate(doc, (draft) => {
 		for (const one of early) {
-			const declared = declarationOf(draft as BlueprintDoc, one);
+			const declared = declarationOf(draft, one);
 			if (declared?.data_type === "datetime") delete declared.data_type;
 		}
 	});
@@ -615,7 +618,7 @@ export function takeBackWriterTypedDateTimes(
 	if (typed.length === 0) return doc;
 	return withCandidate(doc, (draft) => {
 		for (const one of typed) {
-			const declared = declarationOf(draft as BlueprintDoc, one);
+			const declared = declarationOf(draft, one);
 			if (declared?.data_type === "datetime") delete declared.data_type;
 		}
 	});
@@ -2189,24 +2192,27 @@ export function catalogAsRead(
 				}));
 			}
 		}
-		// A property the record slots compare, still untyped, takes the type
-		// the comparison gives it.
-		const asRead = effectiveCaseTypes({
-			...doc,
-			caseTypes: draft as Catalog,
-		} as BlueprintDoc);
-		const compared = recordComparedTypes(doc, (caseType, property) => {
-			const entry = asRead
-				.find((type) => type.name === caseType)
-				?.properties.find((one) => one.name === property);
-			return (
-				entry !== undefined &&
-				entry.data_type === undefined &&
-				draft
-					.find((type) => type.name === caseType)
-					?.properties.some((one) => one.name === property) === true
-			);
+	});
+	// A property the record slots compare, still untyped, takes the type
+	// the comparison gives it.
+	const withRead = (catalog: Catalog): BlueprintDoc =>
+		produce(doc, (draft) => {
+			draft.caseTypes = catalog;
 		});
+	const asRead = effectiveCaseTypes(withRead(readCatalog));
+	const compared = recordComparedTypes(doc, (caseType, property) => {
+		const entry = asRead
+			.find((type) => type.name === caseType)
+			?.properties.find((one) => one.name === property);
+		return (
+			entry !== undefined &&
+			entry.data_type === undefined &&
+			readCatalog
+				.find((type) => type.name === caseType)
+				?.properties.some((one) => one.name === property) === true
+		);
+	});
+	const comparedCatalog = produce(readCatalog, (draft) => {
 		for (const one of compared) {
 			const property = draft
 				.find((type) => type.name === one.caseType)
@@ -2214,11 +2220,11 @@ export function catalogAsRead(
 			if (property !== undefined && property.data_type === undefined)
 				property.data_type = one.dataType;
 		}
-	}) as Catalog;
+	});
 	// A changed case keeps its properties under its later type, as the
 	// reading holds them (`settleCaseManagement`).
-	return (carryRetypedProperties({
-		...doc,
-		caseTypes: readCatalog,
-	} as BlueprintDoc).caseTypes ?? readCatalog) as Catalog;
+	return (
+		carryRetypedProperties(withRead(comparedCatalog)).caseTypes ??
+		comparedCatalog
+	);
 }

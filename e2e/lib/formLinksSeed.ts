@@ -23,6 +23,7 @@
  * row: the native attempt selects its own `form-links` profile.
  */
 
+import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { asUuid, type BlueprintDoc, plainColumn } from "@/lib/domain";
 import { formField, term } from "@/lib/domain/expression";
@@ -170,31 +171,27 @@ export function buildFormLinksBlueprint(appId = "test-app"): BlueprintDoc {
 	/* Attached in its stored shape, as `caseChangesSeed` does: the form's own
 	 * case saves the note, which the link's condition reads back once the
 	 * submission has landed. */
-	return {
-		...doc,
-		forms: {
-			...doc.forms,
-			[FORM_LINKS_SEED.visit.formUuid]: {
-				...visit,
-				submissionConfirmation: {
-					text: `**${FORM_LINKS_SEED.visit.confirmation}**`,
-				},
-				caseOperations: [
-					{
-						uuid: FORM_LINKS_SEED.visit.operationUuid,
-						id: "patient",
-						action: "own",
-						writes: [
-							{
-								property: FORM_LINKS_SEED.property,
-								value: term(formField(FORM_LINKS_SEED.visit.noteFieldUuid)),
-							},
-						],
-					},
-				],
+	return produce(doc, (draft) => {
+		draft.forms[FORM_LINKS_SEED.visit.formUuid] = {
+			...visit,
+			submissionConfirmation: {
+				text: `**${FORM_LINKS_SEED.visit.confirmation}**`,
 			},
-		},
-	};
+			caseOperations: [
+				{
+					uuid: FORM_LINKS_SEED.visit.operationUuid,
+					id: "patient",
+					action: "own",
+					writes: [
+						{
+							property: FORM_LINKS_SEED.property,
+							value: term(formField(FORM_LINKS_SEED.visit.noteFieldUuid)),
+						},
+					],
+				},
+			],
+		};
+	});
 }
 
 /** The canonical relative path to the Visit form's After submit screen. */

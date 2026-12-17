@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	resolveCaseListConfig,
+} from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
 	columnSort,
@@ -232,16 +236,15 @@ describe("a search's title unit", () => {
 		const unit = translationUnitsById(doc).get(title);
 		expect(unit?.source).toBe("");
 		if (unit === undefined) throw new Error("Expected the title unit.");
-		const withSpanish = {
-			...doc,
-			localization: {
+		const withSpanish = editDoc(doc, (draft) => {
+			draft.localization = {
 				sourceLanguage: "eng",
 				defaultLanguage: "eng",
 				languageOrder: ["eng", "spa"],
 				translations: {},
 				wireCodes: { eng: "en", spa: "es" },
-			},
-		};
+			};
+		});
 		expect(localizeTranslationUnit(withSpanish, "spa", unit)).toMatchObject({
 			effective: "",
 			status: "ready",

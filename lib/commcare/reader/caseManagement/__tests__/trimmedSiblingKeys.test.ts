@@ -17,6 +17,7 @@
  * question at its first re-read (the matrix row
  * `hq-case-management/location-id-write`).
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -61,26 +62,16 @@ function savedTwice(key: "location_id" | "hq_user_id"): BlueprintDoc {
 	const own = form?.caseOperations?.find((one) => one.action === "own");
 	if (field === undefined || form === undefined || own === undefined)
 		throw new Error("The form saves its question to its own case.");
-	return {
-		...doc,
-		forms: {
-			...doc.forms,
-			[formUuid as string]: {
-				...form,
-				caseOperations: (form.caseOperations ?? []).map((one) =>
-					one === own
-						? {
-								...own,
-								writes: [
-									...(own.writes ?? []),
-									{ property: key, value: term(formField(field.uuid)) },
-								],
-							}
-						: one,
-				),
-			},
-		},
-	} as BlueprintDoc;
+	return produce(doc, (draft) => {
+		const written = draft.forms[formUuid as string]?.caseOperations?.find(
+			(one) => one.uuid === own.uuid,
+		);
+		if (written === undefined) throw new Error("The form keeps its own case.");
+		written.writes = [
+			...(written.writes ?? []),
+			{ property: key, value: term(formField(field.uuid)) },
+		];
+	});
 }
 
 describe("a question saved to an ordinary property and to a guarded key", () => {

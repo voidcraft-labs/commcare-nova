@@ -4,12 +4,13 @@ import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import {
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	plainColumn,
 	proseText,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import { matchAll, today } from "@/lib/domain/expression";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { addCaseListColumnsTool } from "../addCaseListColumns";
 import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
@@ -202,7 +203,7 @@ describe("addCaseListColumns", () => {
 			"case_name",
 		);
 		const seededFilter = matchAll();
-		const docWithConfig: BlueprintDoc = {
+		const docWithConfigShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -215,6 +216,7 @@ describe("addCaseListColumns", () => {
 				},
 			},
 		};
+		const docWithConfig = settledCopyOf(docWithConfigShape);
 
 		const h = makeCaseListFixture(docWithConfig);
 		await h.runTool(addCaseListColumnsTool, {
@@ -234,7 +236,7 @@ describe("addCaseListColumns", () => {
 			"existing",
 			"Existing",
 		);
-		const docWithConfig: BlueprintDoc = {
+		const docWithConfigShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -246,6 +248,7 @@ describe("addCaseListColumns", () => {
 				},
 			},
 		};
+		const docWithConfig = settledCopyOf(docWithConfigShape);
 
 		const h = makeCaseListFixture(docWithConfig);
 		await h.runTool(addCaseListColumnsTool, {
@@ -275,7 +278,7 @@ describe("addCaseListColumns", () => {
 				"Second",
 			),
 		};
-		const docWithConfig: BlueprintDoc = {
+		const docWithConfigShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -291,6 +294,7 @@ describe("addCaseListColumns", () => {
 				},
 			},
 		};
+		const docWithConfig = settledCopyOf(docWithConfigShape);
 
 		const h = makeCaseListFixture(docWithConfig);
 		await h.runTool(addCaseListColumnsTool, {

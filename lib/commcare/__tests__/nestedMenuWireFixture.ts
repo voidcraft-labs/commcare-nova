@@ -9,7 +9,12 @@ import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
 } from "@/lib/doc/lookupReferences";
-import { type BlueprintDoc, blueprintDocSchema, type Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type BlueprintDocShape,
+	blueprintDocSchema,
+	type Uuid,
+} from "@/lib/domain";
 import { eq, literal, prop, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { runValidation } from "../validator/runner";
@@ -22,7 +27,7 @@ export function admitNestedDoc(
 	if (findings.length) throw new Error(JSON.stringify(findings, null, 2));
 	return doc;
 }
-export function nestSecondModule(doc: BlueprintDoc): {
+export function nestSecondModule(doc: BlueprintDocShape): {
 	root: Uuid;
 	child: Uuid;
 	childForm?: Uuid;
@@ -283,7 +288,7 @@ export function sameTypeFormlessRootDoc(): BlueprintDoc {
 }
 
 /** A form over several cases has shared answers; scalar case reads are invalid. */
-export function setSharedFormAnswers(doc: BlueprintDoc, moduleUuid: Uuid) {
+export function setSharedFormAnswers(doc: BlueprintDocShape, moduleUuid: Uuid) {
 	for (const formUuid of doc.formOrder[moduleUuid]) {
 		const form = doc.forms[formUuid];
 		delete form.displayCondition;

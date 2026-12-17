@@ -70,6 +70,7 @@ import {
 	codesOf,
 	formNamed,
 	type AppJson as MenuAppJson,
+	readDoc,
 	readMenusOf as readMenusOfDoc,
 } from "../../menus/__tests__/menuReading";
 import {
@@ -2162,43 +2163,43 @@ describe("an advanced form's loads and open actions", () => {
 
 	/** `doc` with a member create linked to its household under each of two
 	 *  names in every follow-up: no one chain index, the `chain-index` blocker. */
-	const withTwoLinkNames = (doc: BlueprintDoc): BlueprintDoc => ({
-		...doc,
-		forms: {
-			...doc.forms,
-			...Object.fromEntries(
-				Object.entries(doc.forms).map(([uuid, form]) => [
-					uuid,
-					form.type === "registration" || form.type === "survey"
-						? form
-						: {
-								...form,
-								caseOperations: [
-									...(form.caseOperations ?? []),
-									...(["parent", "household"] as const).map(
-										(identifier): CaseOperation => ({
-											uuid: OP(`link-${uuid}-${identifier}`),
-											id: `link_${identifier}`,
-											action: "create",
-											caseType: "member",
-											target: { kind: "new" },
-											name: read("name"),
-											links: [
-												{
-													identifier,
-													targetType: "household",
-													target: { kind: "session" },
-													relationship: "child",
-												},
-											],
-										}),
-									),
-								],
-							},
-				]),
-			),
-		},
-	});
+	const withTwoLinkNames = (doc: BlueprintDoc): BlueprintDoc =>
+		produce(doc, (draft) => {
+			draft.forms = {
+				...doc.forms,
+				...Object.fromEntries(
+					Object.entries(doc.forms).map(([uuid, form]) => [
+						uuid,
+						form.type === "registration" || form.type === "survey"
+							? form
+							: {
+									...form,
+									caseOperations: [
+										...(form.caseOperations ?? []),
+										...(["parent", "household"] as const).map(
+											(identifier): CaseOperation => ({
+												uuid: OP(`link-${uuid}-${identifier}`),
+												id: `link_${identifier}`,
+												action: "create",
+												caseType: "member",
+												target: { kind: "new" },
+												name: read("name"),
+												links: [
+													{
+														identifier,
+														targetType: "household",
+														target: { kind: "session" },
+														relationship: "child",
+													},
+												],
+											}),
+										),
+									],
+								},
+					]),
+				),
+			};
+		});
 
 	/** The members follow-up whose update names the household by `household`,
 	 *  read, with its members menu. */
@@ -2524,7 +2525,7 @@ describe("a chain through a basic menu", () => {
 		// selections and the loads are all it has of them.
 		const reading = await readMenusOf(doc, undefined, true, "first");
 		expect(menuCodes(reading)).toEqual([]);
-		const read = reading.doc as BlueprintDoc;
+		const read = readDoc(reading);
 		const named = (name: string) =>
 			Object.values(read.modules).find((one) => one.name === name);
 		expect(named("Visits")?.heldKind).toBe("advanced");
@@ -2545,9 +2546,7 @@ describe("a chain through a basic menu", () => {
 		const held = await readMenusOf(doc);
 		expect(menuCodes(held)).toEqual([]);
 		expect(
-			(held.doc as BlueprintDoc).caseTypes?.find(
-				(type) => type.name === "visit",
-			),
+			readDoc(held).caseTypes?.find((type) => type.name === "visit"),
 		).toMatchObject({ parent_type: "member" });
 		// The loads the reading's chain gives are the ones the source stores, tag by tag.
 		const visitsUuid = named("Visits")?.uuid as string;

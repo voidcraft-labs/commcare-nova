@@ -17,7 +17,7 @@
  * kernel's refusal already read.
  */
 
-import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { PersistableDoc } from "@/lib/domain/blueprint";
 import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
 import {
 	type AssetRef,
@@ -107,7 +107,7 @@ export function missingFrom(
  * and a row with no format.
  */
 export function unplayableReferences(
-	doc: BlueprintDoc,
+	doc: PersistableDoc,
 	formats: ReadonlyMap<
 		string,
 		{ readonly mediaFormat?: MediaFormatValue; readonly mimeType: string }

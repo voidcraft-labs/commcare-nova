@@ -26,7 +26,7 @@ import {
 	PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS,
 } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
-import type { Uuid } from "@/lib/domain";
+import type { BlueprintDocShape, Uuid } from "@/lib/domain";
 import { eq, literal, tableColumn, tableLookup } from "@/lib/domain/expression";
 import { prepareExportBoundaryWithReads } from "@/lib/export/boundaryValidation";
 import { parseLookupRevision } from "@/lib/lookup/schema";
@@ -34,10 +34,7 @@ import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
 
 const PROJECT = "project-form-logic-lookups";
 
-function fieldUuid(
-	doc: ReturnType<typeof instanceReadFixture>["doc"],
-	id: string,
-): Uuid {
+function fieldUuid(doc: BlueprintDocShape, id: string): Uuid {
 	const field = Object.values(doc.fields).find((field) => field.id === id);
 	if (field === undefined) throw new Error(`No field ${id}`);
 	return field.uuid;

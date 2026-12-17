@@ -5,7 +5,12 @@
 // through the production entry points against a real database.
 
 import { describe, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
 	commitGuardedBatch,
@@ -20,12 +25,14 @@ import type { Mutation } from "@/lib/doc/types";
 import {
 	asUuid,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type OrganizationLevel,
 	type Persona,
 	type Uuid,
 } from "@/lib/domain";
 import { ownerLocationAtLevel, term } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	managedOrganizationCommitRefusal,
 	managedPlacesLeftOut,
@@ -118,7 +125,7 @@ function managedDoc(): BlueprintDoc {
 	const personas: Record<string, Persona> = {
 		[PERSONA_ASHA]: { uuid: PERSONA_ASHA, name: "Asha" },
 	};
-	return {
+	const shape: BlueprintDocShape = {
 		...doc,
 		appId: APP_ID,
 		organizationLevels: {
@@ -134,6 +141,7 @@ function managedDoc(): BlueprintDoc {
 		personas,
 		personaOrder: [PERSONA_ASHA],
 	};
+	return settledCopyOf(shape);
 }
 
 function scope(): OrganizationScope {
@@ -1472,7 +1480,9 @@ it("pages a 10,004-place adoption by revision and reads only the assigned worker
 	const simulated = { ...persona, locations: { primaryUuid: syntheticId } };
 	const projected = await readAppTestPlaces(
 		scope(),
-		{ ...managedDoc(), personas: { [PERSONA_ASHA]: simulated } },
+		editDoc(managedDoc(), (draft) => {
+			draft.personas = { [PERSONA_ASHA]: simulated };
+		}),
 		[
 			{
 				uuid: syntheticId,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
-import type { Automation, BlueprintDoc } from "@/lib/domain";
+import type { Automation, BlueprintDocShape } from "@/lib/domain";
 import {
 	assembleBlueprint,
 	blueprintScalars,
@@ -39,7 +39,7 @@ describe("automation entity-row persistence", () => {
 			],
 			closeCase: true,
 		};
-		const doc: BlueprintDoc = {
+		const doc: BlueprintDocShape = {
 			appId: "automation-row-app",
 			appName: "Referral",
 			connectRoles: [],

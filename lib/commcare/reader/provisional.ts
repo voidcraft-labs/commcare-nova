@@ -6,7 +6,7 @@
  * is memoized by the document object.
  */
 
-import { freeze } from "immer";
+import { produce } from "immer";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type {
 	BlueprintDoc,
@@ -382,7 +382,7 @@ export function provisionalDocument(ctx: ReadContext): BlueprintDoc {
 	const known = PROVISIONAL.get(ctx);
 	if (known !== undefined && known.revision === ctx.draftRevision)
 		return known.doc;
-	const doc = freeze(documentFromDrafts(ctx), true);
+	const doc = documentFromDrafts(ctx);
 	PROVISIONAL.set(ctx, { revision: ctx.draftRevision, doc });
 	return doc;
 }
@@ -1070,7 +1070,7 @@ export function applyExpressionReading(
 	reading: ExpressionReading,
 	searchRows: readonly PendingExpression[] = [],
 ): void {
-	ctx.doc = freeze(reading.doc, true);
+	ctx.doc = reading.doc;
 	if (reading.parentLinks) rememberReadParents(ctx, reading.parentLinks);
 	ctx.pending.answer(reading.bound, reading.claims, reading.levels);
 	const pending = ctx.pending.list();
@@ -1441,10 +1441,9 @@ export function* bindExpressionsSteps(
 					ctx.draft.userProperties = trial.userProperties;
 					ctx.draft.locationProperties = trial.locationProperties;
 				});
-				next = freeze(
-					{ ...provisionalDocument(ctx), caseTypes: catalog.caseTypes },
-					true,
-				);
+				next = produce(provisionalDocument(ctx), (draft) => {
+					draft.caseTypes = catalog.caseTypes;
+				});
 			}
 		}
 		// Only carry the original property declarations and the revised

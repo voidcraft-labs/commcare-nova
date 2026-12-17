@@ -9,7 +9,7 @@
  * admission refuses it), and a born target whose hold lands before the
  * target exists.
  */
-import { produce } from "immer";
+import { freeze, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
@@ -18,6 +18,7 @@ import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	holdFixture,
 	OPEN_PATIENTS,
@@ -148,7 +149,8 @@ describe("diffDocsToMutations and held placements", () => {
 		).toBe(false);
 
 		// Documents whose holds agree emit no holdPlacements at all.
-		expect(holdsOf(diffDocsToMutations(to, structuredClone(to)))).toEqual([]);
+		const equal = settledCopyOf(freeze(structuredClone(to), true));
+		expect(holdsOf(diffDocsToMutations(to, equal))).toEqual([]);
 	});
 
 	it("emits nothing for a hold removed with its owner", () => {
@@ -233,13 +235,13 @@ describe("diffDocsToMutations and held placements", () => {
 				repeat_mode: "query_bound",
 				data_source: { ids_query: OPEN_PATIENTS },
 				placement: "count",
-			} as BlueprintDoc["fields"][string];
+			};
 			draft.fields[SECOND_NOTE] = {
 				uuid: SECOND_NOTE,
 				kind: "text",
 				id: "second_note",
 				label: proseText("Second note"),
-			} as BlueprintDoc["fields"][string];
+			};
 			draft.fieldOrder[formUuid] = [
 				...(draft.fieldOrder[formUuid] ?? []),
 				SECOND,

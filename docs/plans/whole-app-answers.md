@@ -16,7 +16,9 @@ Three things were wrong with how they are derived. The first two are fixed.
 1. **An answer was remembered for one exact frozen object.** Fixed: an answer
    is remembered for the document's value, which every holder of the same
    settled parts shares (`lib/domain/settled.ts::documentValue`). A document
-   with a part still open, and a draft, still get none.
+   with a part still open, and a draft, still get none, and the compiler keeps
+   them from a derivation: a whole-app derivation takes a `BlueprintDoc`,
+   which only a settled document is (`lib/domain/CLAUDE.md`).
 2. **A mutation batch asked whole-app questions of the draft it was
    writing.** Fixed: the reference index is an answer of the document, built
    once per document value, and no batch keeps it current. No answer is kept
@@ -77,18 +79,12 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
 
 ## Stages
 
-**Stage 3. One document value everywhere, one table of answers.**
-- Every birth is frozen (`emptyBlueprintDoc`, the writable hydration's
-  callers, the test documents still made by copying a fixture and writing to
-  the copy); the six private Immers with freezing off go.
-- Each root spread becomes a frozen derived document or disappears with the
-  key it added (`fieldParent`, `caseTypes ?? []`).
-- A nominal type for a document value; every whole-app derivation takes it.
+**Stage 3. One table of answers.**
 - Every memo keyed by a document moves into one table per layer, which alone
   decides when an answer is kept. The shelves in `settled.ts` then have
-  nothing to do and go with the `isDeeplySettled` gates.
-- Check: a typecheck file where a draft, a spread and a plain object are each
-  refused; a lint rule against a memo keyed by a document outside the tables.
+  nothing to do and go with the `isDeeplySettled` gates and the runtime checks
+  that still look at the value a `BlueprintDoc` holds.
+- Check: a lint rule against a memo keyed by a document outside the tables.
 
 **Stage 4. The staged analysis.**
 - `caseLinkOwners.ts`, `retainedCaseChoices.ts`, `advancedModule.ts`,

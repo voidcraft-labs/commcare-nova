@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	describeCommitFindings,
 	mutationCommitVerdict,
@@ -168,10 +168,9 @@ describe("the declaration through the gate", () => {
 				? []
 				: refused.findings.map((finding) => finding.details?.feature),
 		).toEqual(["search-field-single-date"]);
-		const webApps = {
-			...both,
-			appSettings: { ...both.appSettings, runsOnlyOn: "web-apps" as const },
-		};
+		const webApps = editDoc(both, (draft) => {
+			draft.appSettings.runsOnlyOn = "web-apps";
+		});
 		const verdict = mutationCommitVerdictWithPrevalidation(
 			webApps,
 			[addDateField],

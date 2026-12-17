@@ -168,7 +168,7 @@ export function makeTestContext(
  * shape change touches one place.
  */
 export function makeMinimalDoc(): BlueprintDoc {
-	return {
+	return hydratePersistedBlueprint({
 		appId: "test-app",
 		appName: "",
 		connectRoles: [],
@@ -180,8 +180,7 @@ export function makeMinimalDoc(): BlueprintDoc {
 		moduleOrder: [],
 		formOrder: {},
 		fieldOrder: {},
-		fieldParent: {},
-	};
+	});
 }
 
 /**
@@ -194,7 +193,7 @@ export function makeCanonicalGenesisDoc(
 	appName = "Test app",
 	appId = "test-app",
 ): BlueprintDoc {
-	const empty: BlueprintDoc = {
+	const empty = hydratePersistedBlueprint({
 		appId,
 		appName: "",
 		connectRoles: [],
@@ -206,8 +205,7 @@ export function makeCanonicalGenesisDoc(
 		moduleOrder: [],
 		formOrder: {},
 		fieldOrder: {},
-		fieldParent: {},
-	};
+	});
 	const genesis = canonicalAppGenesis(empty, appName);
 	const verdict = mutationCommitVerdict(
 		empty,

@@ -14,7 +14,7 @@ import {
 	appCaseRelationCatalog,
 	caseRelationsForReadBack,
 } from "../appCaseRelations";
-import type { BlueprintDoc } from "../blueprint";
+import type { BlueprintDoc, BlueprintDocShape } from "../blueprint";
 import { directLinkEffects } from "../caseLinkOwners";
 import { analyzeCaseOperationTargetOrder } from "../caseTargetOrder";
 import {
@@ -120,7 +120,7 @@ function linkedVisits() {
 
 /** The case change `uuid` of `formUuid` in `doc`. */
 function operationIn(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	formUuid: Uuid,
 	uuid: Uuid,
 ): CaseOperation {
@@ -233,11 +233,7 @@ it("applies the registration open after a block that uses its new case ID", () =
 	expect(reviewed()).toEqual([referral]);
 });
 
-function repeatReviews(
-	doc: ReturnType<typeof linkedVisits>["doc"],
-	form: Uuid,
-	parent = form,
-) {
+function repeatReviews(doc: BlueprintDocShape, form: Uuid, parent = form) {
 	const repeat = testUuid("reviews");
 	addFixtureField(doc, parent, {
 		uuid: repeat,
@@ -338,7 +334,9 @@ function queuedVisit(
 	// A populated update and a lookup leave the actual type in place.
 	const answer = formField(base.fieldOrder[finish.formUuid][0]);
 	/** The queue, with what `edit` writes to it, given the Start form. */
-	const build = (edit: (doc: BlueprintDoc, start: Form) => void = () => {}) =>
+	const build = (
+		edit: (doc: BlueprintDocShape, start: Form) => void = () => {},
+	) =>
 		editDoc(base, (doc) => {
 			doc.appSettings.runsOnlyOn = "android";
 			const start = doc.forms[first.formUuid];
@@ -535,7 +533,7 @@ it.each(["visit-1", "visit-2"])(
 
 /** Make `survey`'s menu and form in the writable `doc` a bare survey. */
 function unboundSurvey(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	survey: ReturnType<typeof visitMenu>,
 ) {
 	const menu = doc.modules[survey.moduleUuid];
@@ -1276,7 +1274,7 @@ it.each(["literal", "authored key"] as const)(
 				(type) => graph.edges(type, "referral").length,
 			);
 		};
-		const edit = (change: (doc: BlueprintDoc) => void) => {
+		const edit = (change: (doc: BlueprintDocShape) => void) => {
 			doc = editDoc(doc, change);
 		};
 		// A previously retyped visit can already have the supplied ID.
@@ -1478,7 +1476,7 @@ it("filters typed changes by their opening type through a chain of updates", () 
 			(type) => graph.edges(type, "referral").length,
 		);
 	};
-	const edit = (change: (doc: BlueprintDoc) => void) => {
+	const edit = (change: (doc: BlueprintDocShape) => void) => {
 		doc = editDoc(doc, change);
 	};
 	// A clinic lookup alone cannot touch the visit. After the conversion
@@ -1594,7 +1592,7 @@ it("carries the last change when two typed lookups read the same answer", () => 
 			(type) => graph.edges(type, "referral").length,
 		);
 	};
-	const edit = (change: (doc: BlueprintDoc) => void) => {
+	const edit = (change: (doc: BlueprintDocShape) => void) => {
 		doc = editDoc(doc, change);
 	};
 	// The answer may name a different visit. If it names the selected
@@ -2093,7 +2091,7 @@ it("keeps one opening ID across creates that read the same Text answer", () => {
 			(type) => graph.edges(type, "referral").length,
 		);
 	};
-	const edit = (change: (doc: BlueprintDoc) => void) => {
+	const edit = (change: (doc: BlueprintDocShape) => void) => {
 		doc = editDoc(doc, change);
 	};
 	// Both creates capture visit-1. If that is the selected visit,
@@ -2573,7 +2571,7 @@ it("includes additional types only for selectable Advanced Search results on And
 	const visits = linkedVisits();
 	const { last, check } = visits;
 	let doc = visits.doc;
-	const edit = (change: (menu: Module, doc: BlueprintDoc) => void) => {
+	const edit = (change: (menu: Module, doc: BlueprintDocShape) => void) => {
 		doc = editDoc(doc, (doc) => {
 			change(doc.modules[last.moduleUuid], doc);
 		});

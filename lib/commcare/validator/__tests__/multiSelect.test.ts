@@ -102,7 +102,7 @@ function directCollectionLinkDoc(
 			},
 		],
 	});
-	expectAdmittedDoc({ ...doc });
+	expectAdmittedDoc(doc);
 	const own = ownArms(doc.forms[SOURCE_FORM]);
 	return editDoc(doc, (doc) => {
 		doc.forms[SOURCE_FORM].caseOperations = [...own, ...caseOperations];
@@ -161,7 +161,7 @@ function restorePossiblySelectedExpression(): CaseOperation {
 }
 
 function codes(doc: ReturnType<typeof buildDoc>): string[] {
-	return runValidation({ ...doc }, LOOKUP_CONTEXT_UNAVAILABLE).map(
+	return runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(
 		(error) => error.code,
 	);
 }
@@ -412,7 +412,7 @@ describe("multi-select absolute validation", () => {
 			doc.modules[childUuid].parentModuleUuid = parentUuid;
 		});
 
-		expectAdmittedDoc({ ...doc });
+		expectAdmittedDoc(doc);
 
 		const fewer = editDoc(doc, (doc) => {
 			doc.modules[childUuid].caseListConfig = multipleConfig(4);
@@ -769,7 +769,7 @@ describe("multi-select absolute validation", () => {
 			restoreSelected(),
 		]);
 
-		expectAdmittedDoc({ ...doc });
+		expectAdmittedDoc(doc);
 	});
 
 	it("refuses the carry when an expression-target retype may address a selected case", () => {
@@ -792,7 +792,7 @@ describe("multi-select absolute validation", () => {
 			restorePossiblySelectedExpression(),
 		]);
 
-		expectAdmittedDoc({ ...doc });
+		expectAdmittedDoc(doc);
 	});
 
 	it("ignores a retype of a generated case that cannot alias the selection", () => {
@@ -815,7 +815,7 @@ describe("multi-select absolute validation", () => {
 			},
 		]);
 
-		expectAdmittedDoc({ ...doc });
+		expectAdmittedDoc(doc);
 	});
 
 	it("the conservative type analysis excludes generated identities when alias branches overflow", () => {
@@ -1080,7 +1080,7 @@ describe("multi-select absolute validation", () => {
 			],
 		});
 
-		expectAdmittedDoc({ ...doc });
+		expectAdmittedDoc(doc);
 	});
 });
 
@@ -1106,16 +1106,18 @@ describe("a translation that shows values of its own in a form over a set of cas
 				},
 			],
 		});
+		// The label's unit is the same in every language, so it is found in
+		// the document before Spanish is added.
+		const unit = collectTranslationUnits(doc).find(
+			(one) =>
+				one.owner.kind === "field" &&
+				one.owner.fieldUuid === GREET &&
+				one.role === "field-label",
+		);
 		return produce(doc, (draft) => {
 			applyMutations(draft, [
 				{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
 			]);
-			const unit = collectTranslationUnits(draft).find(
-				(one) =>
-					one.owner.kind === "field" &&
-					one.owner.fieldUuid === GREET &&
-					one.role === "field-label",
-			);
 			if (unit === undefined || draft.localization === undefined)
 				throw new Error("Missing the label's translation unit.");
 			draft.localization.translations.spa[unit.id] = {

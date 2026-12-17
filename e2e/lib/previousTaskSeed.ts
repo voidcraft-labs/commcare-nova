@@ -1,4 +1,5 @@
 /** Previous tasks and linked forms over saved real records. */
+import { produce } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
@@ -155,23 +156,19 @@ export function buildPreviousTaskBlueprint(appId: string): BlueprintDoc {
 	/* Its one destination has a condition, so the form may hold an
 	 * otherwise: the Previous screen, where the form goes whenever the repair
 	 * is not being transferred. */
-	return {
-		...doc,
-		localization: {
+	return produce(doc, (draft) => {
+		draft.localization = {
 			sourceLanguage: "eng",
 			defaultLanguage: "eng",
 			languageOrder: ["eng", "spa"],
 			wireCodes: { eng: "en", spa: "es" },
 			translations: { spa: {} },
-		},
-		forms: {
-			...doc.forms,
-			[formsFirst.formUuid]: {
-				...update,
-				otherwise: { kind: "destination", destination: "previous" },
-			},
-		},
-	};
+		};
+		draft.forms[formsFirst.formUuid] = {
+			...update,
+			otherwise: { kind: "destination", destination: "previous" },
+		};
+	});
 }
 
 export function previousTaskRoutes(appId: string) {

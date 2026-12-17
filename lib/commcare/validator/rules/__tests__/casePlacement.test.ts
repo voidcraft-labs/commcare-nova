@@ -27,6 +27,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import type {
 	BlueprintDoc,
+	BlueprintDocShape,
 	CaseOperation,
 	CasePlacement,
 	Uuid,
@@ -435,7 +436,7 @@ describe("CASE_PLACEMENT_KIND", () => {
 });
 
 describe("HELD_PLACEMENT_INEXPRESSIBLE for a menu's held kind", () => {
-	const formsReadSearch = (doc: BlueprintDoc) => {
+	const formsReadSearch = (doc: BlueprintDocShape) => {
 		doc.modules[HOUSEHOLDS] = {
 			...doc.modules[HOUSEHOLDS],
 			caseSearchConfig: { formsReadSearch: true },

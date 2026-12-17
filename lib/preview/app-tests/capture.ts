@@ -1,8 +1,9 @@
+import { produce } from "immer";
 import { getAuthDb } from "@/lib/auth/db";
 import { readAuthorizedPreviewSearchCatalog } from "@/lib/deployment/previewSearchSettings";
 import { previewDeploymentAnswerFor } from "@/lib/deployment/previewSpace";
 import {
-	hydrateWritableBlueprint,
+	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
@@ -28,33 +29,35 @@ export async function captureAppTestSnapshot(
 		.where("id", "=", scope.actorUserId)
 		.executeTakeFirst();
 	if (!user) throw new Error("The signed-in author is unavailable.");
-	// Writable: the assignments of a test are written onto its personas.
-	const doc = hydrateWritableBlueprint(blueprint);
+	const saved = hydratePersistedBlueprint(blueprint);
 	const lookup = await captureAppTestLookup(
 		scope,
-		doc,
-		extractLookupReferenceTargets(doc).tableIds,
+		saved,
+		extractLookupReferenceTargets(saved).tableIds,
 		input,
 		checks,
 	);
 	const assigned = new Set<string>();
-	for (const assignment of input.assignments ?? []) {
-		const persona = doc.personas?.[assignment.personaUuid];
-		if (!persona || assigned.has(assignment.personaUuid))
-			throw new Error(
-				"Each test assignment must name one saved Preview identity, once.",
-			);
-		assigned.add(assignment.personaUuid);
-		const [primaryUuid, ...additionalUuids] = [
-			...new Set(assignment.locationUuids),
-		];
-		if (primaryUuid === undefined) delete persona.locations;
-		else
-			persona.locations = {
-				primaryUuid,
-				...(additionalUuids.length ? { additionalUuids } : {}),
-			};
-	}
+	// The assignments of a test are written onto its personas.
+	const doc = produce(saved, (draft) => {
+		for (const assignment of input.assignments ?? []) {
+			const persona = draft.personas?.[assignment.personaUuid];
+			if (!persona || assigned.has(assignment.personaUuid))
+				throw new Error(
+					"Each test assignment must name one saved Preview identity, once.",
+				);
+			assigned.add(assignment.personaUuid);
+			const [primaryUuid, ...additionalUuids] = [
+				...new Set(assignment.locationUuids),
+			];
+			if (primaryUuid === undefined) delete persona.locations;
+			else
+				persona.locations = {
+					primaryUuid,
+					...(additionalUuids.length ? { additionalUuids } : {}),
+				};
+		}
+	});
 	const testPlaces = input.places ?? [];
 	const organization = await readAppTestPlaces(
 		scope,

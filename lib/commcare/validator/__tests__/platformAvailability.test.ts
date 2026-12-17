@@ -18,6 +18,7 @@
  * its forms' location.
  */
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -45,15 +46,14 @@ const REFUSABLE = PLATFORM_FEATURE_IDS.filter(
 const DECLARATIONS = [undefined, "web-apps", "android"] as const;
 
 function declared(doc: BlueprintDoc, runsOnlyOn: Platform | undefined) {
-	return {
-		...doc,
-		appSettings: {
+	return produce(doc, (draft) => {
+		draft.appSettings = {
 			...NEW_APP_SETTINGS,
 			showSavedForms: doc.appSettings.showSavedForms,
 			showIncompleteForms: doc.appSettings.showIncompleteForms,
 			...(runsOnlyOn === undefined ? {} : { runsOnlyOn }),
-		},
-	};
+		};
+	});
 }
 
 describe.each(REFUSABLE)("%s", (feature) => {

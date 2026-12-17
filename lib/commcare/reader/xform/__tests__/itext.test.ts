@@ -15,6 +15,7 @@
  * bind type is compared beside another finding of its form.
  */
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { type BlueprintDoc, proseText } from "@/lib/domain";
 import { formBehaviorRoles } from "@/lib/domain/forms";
@@ -675,14 +676,12 @@ describe("pragma rows", () => {
 			carrier: { field: firstBack, role: "field-label" },
 			alsoUsedBy: [{ field: secondBack, role: "field-label" }],
 		});
-		const field = doc.fields[second];
-		const changed = {
-			...doc,
-			fields: {
-				...doc.fields,
-				[second]: { ...field, label: proseText("Different label") },
-			},
-		};
+		const changed = produce(doc, (draft) => {
+			const field = draft.fields[second];
+			if (field === undefined || !("label" in field))
+				throw new Error("The second question has a label.");
+			field.label = proseText("Different label");
+		});
 		expect(formBehaviorTextIssue(changed, form.uuid)).toMatchObject({
 			reason: "shared-text-differs",
 		});

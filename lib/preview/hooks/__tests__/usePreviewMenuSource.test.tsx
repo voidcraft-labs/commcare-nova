@@ -9,6 +9,7 @@ import { BlueprintDocContext } from "@/lib/doc/provider";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { tileCell } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import { BuilderSessionContext } from "@/lib/session/provider";
 import { createBuilderSessionStore } from "@/lib/session/store";
@@ -122,7 +123,7 @@ it("sends plain live records to Results and Details after tile edits without rel
 		false,
 	);
 	expect(fieldParent).toEqual(docStore.getState().doc.fieldParent);
-	assertAdmittedPreviewDoc(sent);
+	assertAdmittedPreviewDoc(settledCopyOf(sent));
 	expectPlainRecords(sent);
 	expectPlainRecords(vi.mocked(loadCaseDataAction).mock.calls[0]?.[11]);
 	expect(Object.getPrototypeOf(docStore.getState().doc.modules)).toBeNull();
@@ -157,7 +158,7 @@ it("sends plain live records to Results and Details after tile edits without rel
 		expect(transported).toBeDefined();
 		if (transported === undefined)
 			throw new Error("The changed tile's document was not sent.");
-		assertAdmittedPreviewDoc(transported);
+		assertAdmittedPreviewDoc(settledCopyOf(transported));
 		expectPlainRecords(transported);
 		expect(transported?.modules[moduleUuid].caseListConfig?.tile).toEqual({
 			persistOnForms: true,

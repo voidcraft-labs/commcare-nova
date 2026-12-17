@@ -10,6 +10,7 @@
  * name, recording the blank entry the first publish drops from Android's Sort by.
  * Each same-state reading records its first-publish row.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { type BlueprintDoc, type Column, proseText } from "@/lib/domain";
@@ -23,6 +24,7 @@ import {
 } from "@/lib/domain/modules";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
+import { boundDoc } from "../../context";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { patients, uuid } from "./fixtures";
@@ -89,7 +91,7 @@ describe("CommCare HQ's sort elements", () => {
 			config.calculatedSorts?.[1]?.expression,
 		);
 		expect(registers(reading)).not.toContain("sort-rule-kept-as-hidden-column");
-		const written = await emittedApp(reading.ctx.doc as BlueprintDoc);
+		const written = await emittedApp(boundDoc(reading.ctx));
 		expect(
 			written.modules[0]?.case_details.short.sort_elements.map((rule) => [
 				rule.field,
@@ -103,7 +105,7 @@ describe("CommCare HQ's sort elements", () => {
 			["notes", "", "int", ""],
 			["", "notes", "double", "Visit number"],
 		]);
-		const canonical = await readLists(reading.ctx.doc as BlueprintDoc);
+		const canonical = await readLists(boundDoc(reading.ctx));
 		expect(closedCodes(canonical)).toEqual([]);
 		expect(
 			canonical.ctx.facts.sameStateRewrites.filter((fact) =>
@@ -135,7 +137,7 @@ describe("CommCare HQ's sort elements", () => {
 			"Earlier visits",
 			"Later visits",
 		]);
-		const emitted = await emittedApp(first.ctx.doc as BlueprintDoc);
+		const emitted = await emittedApp(boundDoc(first.ctx));
 		expect(
 			emitted.modules[0].case_details.short.sort_elements.map(
 				(rule) => rule.sort_calculation,
@@ -247,7 +249,7 @@ describe("CommCare HQ's sort elements", () => {
 		};
 		expect(read.list[0]?.sort).toEqual(columnSort("asc", 0));
 		expect(registers(reading)).toContain("list-settings-respelled");
-		const written = await emittedApp(reading.ctx.doc as BlueprintDoc);
+		const written = await emittedApp(boundDoc(reading.ctx));
 		expect(
 			written.modules[0]?.case_details.short.sort_elements.map((one) => [
 				one.field,
@@ -271,8 +273,8 @@ describe("CommCare HQ's sort elements", () => {
 			},
 		});
 		expect(closedCodes(reading)).toEqual([]);
-		const output = (await emittedApp(reading.ctx.doc as BlueprintDoc))
-			.modules[0].case_details.short;
+		const output = (await emittedApp(boundDoc(reading.ctx))).modules[0]
+			.case_details.short;
 		expect(output.columns.map((column) => column.field)).toEqual([
 			"name",
 			"phone",
@@ -316,8 +318,8 @@ describe("CommCare HQ's sort elements", () => {
 			},
 		});
 		expect(closedCodes(reading)).toEqual([]);
-		const output = (await emittedApp(reading.ctx.doc as BlueprintDoc))
-			.modules[0].case_details.short;
+		const output = (await emittedApp(boundDoc(reading.ctx))).modules[0]
+			.case_details.short;
 		expect(output.columns.map((column) => column.field)).toEqual(["name"]);
 		expect(
 			output.sort_elements.map((rule) => [rule.field, rule.direction]),
@@ -326,7 +328,7 @@ describe("CommCare HQ's sort elements", () => {
 			["notes", "ascending"],
 			["phone", "descending"],
 		]);
-		const reread = await readLists(reading.ctx.doc as BlueprintDoc);
+		const reread = await readLists(boundDoc(reading.ctx));
 		expect(closedCodes(reread)).toEqual([]);
 		expect(
 			reread.ctx.facts.sameStateRewrites.filter((fact) =>
@@ -627,7 +629,9 @@ describe("CommCare HQ's sort elements", () => {
 			}),
 		]);
 		const reading = await readLists(
-			{ ...doc, appSettings: { ...doc.appSettings, runsOnlyOn: "android" } },
+			produce(doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "android";
+			}),
 			{
 				edit: (app) => {
 					const first = app.modules[0]?.case_details.short.sort_elements[0];
@@ -637,7 +641,7 @@ describe("CommCare HQ's sort elements", () => {
 		);
 		expect(closedCodes(reading)).toEqual([]);
 		expect(listOf(reading).columns[0]?.sort?.comparator).toBe("distance");
-		const written = await emittedApp(reading.ctx.doc as BlueprintDoc);
+		const written = await emittedApp(boundDoc(reading.ctx));
 		expect(written.modules[0]?.case_details.short.sort_elements[0]?.type).toBe(
 			"distance",
 		);
@@ -662,7 +666,7 @@ describe("CommCare HQ's sort elements", () => {
 		).toContain(
 			"menus-and-case-lists/type-int-or-double-differing-from-the-derived-type-on-a-column",
 		);
-		const written = await emittedApp(reading.ctx.doc as BlueprintDoc);
+		const written = await emittedApp(boundDoc(reading.ctx));
 		expect(written.modules[0]?.case_details.short.sort_elements[0]?.type).toBe(
 			"int",
 		);
@@ -770,7 +774,7 @@ describe("a text comparison over a whole-number property", () => {
 				listOf(reading)?.columns.find((column) => column.sort)?.sort
 					?.comparator,
 			).toBe("text");
-			const written = await emittedApp(reading.ctx.doc as BlueprintDoc);
+			const written = await emittedApp(boundDoc(reading.ctx));
 			expect(
 				written.modules[0]?.case_details.short.sort_elements[0]?.type,
 			).toBe("plain");
@@ -789,7 +793,7 @@ describe("a text comparison over a whole-number property", () => {
 		expect(closedCodes(reading)).toEqual([]);
 		expect(registers(reading)).toContain("list-settings-respelled");
 		expect(registers(reading)).not.toContain("sort-rule-kept-as-hidden-column");
-		const written = await emittedApp(reading.ctx.doc as BlueprintDoc);
+		const written = await emittedApp(boundDoc(reading.ctx));
 		expect(written.modules[0]?.case_details.short.sort_elements[0]?.type).toBe(
 			"plain",
 		);
@@ -825,7 +829,7 @@ describe("a text comparison over a whole-number property", () => {
 		expect(
 			listOf(reading)?.columns.find((column) => column.sort)?.sort?.comparator,
 		).toBe("text");
-		const written = await emittedApp(reading.ctx.doc as BlueprintDoc);
+		const written = await emittedApp(boundDoc(reading.ctx));
 		expect(written.modules[0]?.case_details.short.sort_elements[0]?.type).toBe(
 			"plain",
 		);

@@ -49,6 +49,7 @@
  * twice") and `unrecognized` findings for the nodes around it, or a reading
  * the gate refuses with no finding, which `heldReading.ts` fails.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -872,9 +873,8 @@ describe("a change of a case's type to one that holds none of a property", () =>
 				"case_name",
 				"Name",
 			);
-			const doc = {
-				...base,
-				modules: {
+			const doc = produce(base, (draft) => {
+				draft.modules = {
 					...base.modules,
 					[first]: {
 						...base.modules[first],
@@ -886,9 +886,9 @@ describe("a change of a case's type to one that holds none of a property", () =>
 							searchInputs: [],
 						},
 					},
-				},
-				fields: { ...base.fields, [DAY]: { ...field, kind: dataType } },
-			};
+				};
+				draft.fields = { ...base.fields, [DAY]: { ...field, kind: dataType } };
+			});
 			expect(gateCodes(doc)).toEqual([]);
 			const result = await readBack(doc);
 			expect(account(result)).toEqual([]);
@@ -1011,21 +1011,20 @@ describe("a survey's date replaces a newly created case's text", () => {
 		if (day?.kind !== "date")
 			throw new Error("The survey must hold its date question.");
 		const menuUuid = doc.moduleOrder[0];
-		return {
-			...doc,
-			modules: {
+		return produce(doc, (draft) => {
+			draft.modules = {
 				...doc.modules,
 				[menuUuid]: { ...doc.modules[menuUuid], caseType: undefined },
-			},
-			fields: {
+			};
+			draft.fields = {
 				...doc.fields,
 				[DAY]: {
 					...day,
 					...(mode !== "optional" && { required: matchAll() }),
 					...(mode === "hidden" && { relevant: onYes }),
 				},
-			},
-		};
+			};
+		});
 	}
 
 	it.each(["required", "optional"] as const)(

@@ -29,6 +29,7 @@ import {
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseOperationLink,
 	effectiveCaseSearchConfig,
 	type FormCaseSelection,
@@ -1479,13 +1480,13 @@ describe("two entries opening the same questions", () => {
 
 describe("a parent and its shared entries changing choices together", () => {
 	/** `doc` with its forms keyed in the order `first` names first. */
-	const keyed = (doc: BlueprintDoc, first: Uuid): BlueprintDoc => ({
-		...doc,
-		forms: Object.fromEntries([
-			[first, doc.forms[first]],
-			...Object.entries(doc.forms).filter(([uuid]) => uuid !== first),
-		]) as BlueprintDoc["forms"],
-	});
+	const keyed = (doc: BlueprintDoc, first: Uuid): BlueprintDoc =>
+		produce(doc, (draft) => {
+			draft.forms = Object.fromEntries([
+				[first, doc.forms[first]],
+				...Object.entries(doc.forms).filter(([uuid]) => uuid !== first),
+			]) as BlueprintDocShape["forms"];
+		});
 	const replace = (
 		doc: BlueprintDoc,
 		parent: Uuid,

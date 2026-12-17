@@ -39,7 +39,6 @@ import { suiteDocArbitrary } from "@/lib/commcare/__tests__/suiteDocArbitrary";
 import { blueprintDocArbitrary } from "@/lib/commcare/__tests__/xformDocArbitrary";
 import type { ReadGeneratedNode } from "@/lib/commcare/reader/types";
 import type { AttachmentUrlTarget } from "@/lib/commcare/xform/captureUrlNode";
-import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import {
 	emittedGeneratedNodes,
@@ -116,7 +115,6 @@ describe("the reader's generated nodes and the emitter's", () => {
 		for (const arbitrary of [blueprintDocArbitrary, suiteDocArbitrary])
 			await fc.assert(
 				fc.asyncProperty(arbitrary, async (doc) => {
-					rebuildFieldParent(doc);
 					nodes += await holdsParity(doc);
 				}),
 				{ seed: 20261115, numRuns: 40 },

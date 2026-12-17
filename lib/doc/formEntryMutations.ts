@@ -1,6 +1,6 @@
-import { current, type Draft, isDraft } from "immer";
+import type { Draft } from "immer";
 import { z } from "zod";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDocShape } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import {
 	type ComputedEntryValue,
@@ -15,6 +15,7 @@ import {
 	type FormOpeningAssignment,
 	formOpeningAssignmentSchema,
 } from "@/lib/domain/forms";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { type Uuid, uuidSchema } from "@/lib/domain/uuid";
 import { spliceEntryAfter } from "./mutations/sequence";
 
@@ -95,7 +96,7 @@ export type FormEntryChange = z.infer<typeof formEntryChangeSchema>;
 /** Each command touches one position or the named properties of one supply.
  * Replaying an update to a retired target leaves the remaining collection alone. */
 export function applyFormEntryChange(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	formUuid: Uuid,
 	change: FormEntryChange,
 ): void {
@@ -103,14 +104,11 @@ export function applyFormEntryChange(
 	if (!form) return;
 	const choices = (): FormCaseSelection[] =>
 		form.caseSelections ?? [
-			...formCaseSelections(isDraft(draft) ? current(draft) : draft, formUuid),
+			...formCaseSelections(settledCopyOf(draft), formUuid),
 		];
 	const parentRows = () =>
 		form.shadowOf
-			? formCaseSelections(
-					isDraft(draft) ? current(draft) : draft,
-					form.shadowOf.form,
-				)
+			? formCaseSelections(settledCopyOf(draft), form.shadowOf.form)
 			: [];
 	const saveChoices = (rows: FormCaseSelection[]) => {
 		if (!form.shadowOf) {
@@ -141,7 +139,7 @@ export function applyFormEntryChange(
 			const before = rows?.find((row) => row.uuid === change.uuid);
 			if (!rows || !before) return;
 			const edited = { ...structuredClone(change.value), uuid: before.uuid };
-			const snapshot = isDraft(draft) ? current(draft) : draft;
+			const snapshot = settledCopyOf(draft);
 			const rankOf = (source: FormOpeningAssignment["source"]) =>
 				openingAssignmentSource(snapshot, formUuid, source).rank;
 			const rank = rankOf(edited.source);

@@ -383,16 +383,18 @@ it("starts a listed child with its source child's localized navigation files", (
 });
 
 it("gives a listed child's detail, search and wording settings their own identities", () => {
-	const before: BlueprintDoc = {
-		...apply(twoMenus(), [{ kind: "removeModule", uuid: ROUTE }]),
-		localization: {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "fra"],
-			wireCodes: { eng: "en", fra: "fr" },
-			translations: { fra: {} },
+	const before = editDoc(
+		apply(twoMenus(), [{ kind: "removeModule", uuid: ROUTE }]),
+		(draft) => {
+			draft.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "fra"],
+				wireCodes: { eng: "en", fra: "fr" },
+				translations: { fra: {} },
+			};
 		},
-	};
+	);
 	const scaffold = caseListModuleMutations(before, {
 		caseType: "patient",
 		name: "Neighborhood",

@@ -5,7 +5,7 @@ import { insertThreadFixture } from "@/__tests__/helpers/threadFixture";
 
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
@@ -240,7 +240,9 @@ describe("media acceptance by the platforms an app runs on, through the commit k
 	it("refuses the genesis of an app that runs on both platforms holding an ICO", async () => {
 		await seedVariant(ICO, "ico");
 		await h.seedProjectMember(OWNER, PROJECT, "owner");
-		const doc = { ...visitDoc(), logo: ICO };
+		const doc = editDoc(visitDoc(), (draft) => {
+			draft.logo = ICO;
+		});
 		const candidate = prepareGenesisCandidate({
 			appId: doc.appId,
 			projectId: PROJECT,

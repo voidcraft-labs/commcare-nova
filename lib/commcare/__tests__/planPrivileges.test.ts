@@ -12,6 +12,7 @@
  */
 
 import * as fc from "fast-check";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -666,10 +667,9 @@ describe("each privilege's reasons", () => {
 				],
 			});
 			const field = Object.values(doc.fields)[0];
-			const locked = {
-				...doc,
-				fields: { ...doc.fields, [field.uuid]: { ...field, lockedInHq: true } },
-			};
+			const locked = produce(doc, (draft) => {
+				draft.fields[field.uuid] = { ...field, lockedInHq: true };
+			});
 			holdsWire(locked);
 			expect(reasonsOf(locked, "locked_admin_questions")).toEqual([
 				"Visit holds a question locked in CommCare HQ.",

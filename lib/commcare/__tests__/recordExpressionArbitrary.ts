@@ -36,10 +36,11 @@
  */
 
 import * as fc from "fast-check";
+import { produce } from "immer";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import { calculatedColumn } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import type { SlotContextRef } from "@/lib/domain/expression";
@@ -71,6 +72,7 @@ import {
 import { BUILT_IN_USER_PROPERTY_SLUGS } from "@/lib/domain/users";
 import type { Uuid } from "@/lib/domain/uuid";
 import { suiteDocArbitrary } from "./suiteDocArbitrary";
+import { settledAssembly } from "./xformDocArbitrary";
 
 // ── Placeholders ──────────────────────────────────────────────────
 
@@ -1079,9 +1081,9 @@ const addedColumnUuid = (moduleUuid: Uuid) =>
  *  draw removes again. */
 const PENDING: Expression = Object.freeze({ kind: "match-none" });
 
-/** `doc` with the slots a draw adds, each holding `PENDING`, and the
- *  properties it adds declared on every case type. */
-function withAddedSlots(doc: BlueprintDoc): BlueprintDoc {
+/** An open copy of `doc` with the slots a draw adds, each holding `PENDING`,
+ *  and the properties it adds declared on every case type. */
+function withAddedSlots(doc: BlueprintDoc): BlueprintDocShape {
 	const next = structuredClone(doc);
 	for (const type of next.caseTypes ?? [])
 		for (const added of ADDED_PROPERTIES)
@@ -1139,7 +1141,7 @@ function withAddedSlots(doc: BlueprintDoc): BlueprintDoc {
 
 /** `doc` with every slot still `PENDING` removed: a column, a starting value,
  *  a condition. */
-function withoutPending(doc: BlueprintDoc): BlueprintDoc {
+function withoutPending(doc: BlueprintDocShape): BlueprintDocShape {
 	for (const module of Object.values(doc.modules)) {
 		if (module.displayCondition === PENDING) delete module.displayCondition;
 		const config = module.caseListConfig;
@@ -1203,7 +1205,7 @@ export function requestOf(
 }
 
 /** The owners whose slots a draw rewrites: every module, then every form. */
-function owners(doc: BlueprintDoc): {
+function owners(doc: BlueprintDocShape): {
 	readonly owner: { entity: "module" | "form"; uuid: Uuid };
 	readonly module: Uuid;
 	readonly form?: Uuid;
@@ -1292,7 +1294,7 @@ function placed(
 					: held
 				: structuredClone(tree);
 		});
-	return withoutPending(next);
+	return settledAssembly(withoutPending(next));
 }
 
 /** Whether a slot holds the stand-in (by shape: a clone of the document
@@ -1318,13 +1320,14 @@ export function withPool(
 	doc: BlueprintDoc,
 	pool: ExpressionPool,
 ): BlueprintDoc {
-	const added = withAddedSlots(doc);
+	const open = withAddedSlots(doc);
 	// The stand-in is a condition a removed slot never prints; the copy the
 	// placement writes back is matched by shape, so swap it for the frozen one.
-	for (const { owner } of owners(added))
-		rewriteExpressionSlotValues(added, owner, (held) =>
+	for (const { owner } of owners(open))
+		rewriteExpressionSlotValues(open, owner, (held) =>
 			isPending(held) ? PENDING : held,
 		);
+	const added = settledAssembly(open);
 	const all = placementsOf(added, pool);
 	const whole = placed(added, all);
 	if (admitted(whole)) return whole;
@@ -1360,10 +1363,9 @@ export function withParentSelections(doc: BlueprintDoc): BlueprintDoc {
 				current.modules[chooser]?.caseType !== parentType
 			)
 				continue;
-			const next = structuredClone(current);
-			const routed = next.modules[moduleUuid];
-			if (routed === undefined) continue;
-			routed.parentCaseModuleUuid = chooser;
+			const next = produce(current, (draft) => {
+				draft.modules[moduleUuid].parentCaseModuleUuid = chooser;
+			});
 			if (admitted(next)) {
 				current = next;
 				break;

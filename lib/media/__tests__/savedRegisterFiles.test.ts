@@ -24,7 +24,6 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, proseText } from "@/lib/domain";
 import {
-	asWalkableDoc,
 	collectAssetRefs,
 	collectRealAssetRefs,
 	remapAssetRefs,
@@ -124,7 +123,7 @@ describe("a menu's saved Register files", () => {
 
 		// A Project move copies each file and repoints the block at the copy.
 		const persisted = toPersistableDoc(doc);
-		expect(collectRealAssetRefs(asWalkableDoc(persisted))).toEqual(
+		expect(collectRealAssetRefs(persisted)).toEqual(
 			expect.arrayContaining([ICON, AUDIO]),
 		);
 		const copy = testMediaAssetId("saved-register-icon-copy");
@@ -132,7 +131,7 @@ describe("a menu's saved Register files", () => {
 		expect(
 			moved.modules[HOST]?.dormantRegistrationMedia?.filesByCode.en,
 		).toEqual({ icon: copy, audioLabel: AUDIO });
-		expect(collectRealAssetRefs(asWalkableDoc(moved))).toContain(copy);
+		expect(collectRealAssetRefs(moved)).toContain(copy);
 
 		// The export manifest carries the files only while they are emitted.
 		const exported = collectAssetRefs(doc);

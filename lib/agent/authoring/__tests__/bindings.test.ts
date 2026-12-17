@@ -1,7 +1,7 @@
 import { v7 as uuidv7 } from "uuid";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { makeCanonicalGenesisDoc } from "@/lib/agent/__tests__/fixtures";
 import {
 	ROUTE,
@@ -309,10 +309,11 @@ it("resolves identically named columns within the requested table and preserves 
 
 it("rejects ambiguous field names and binds authored worker information by stable identity", () => {
 	const uuid = testUuid("region");
-	const doc = {
-		...makeCanonicalGenesisDoc(),
-		userProperties: { [uuid]: { uuid, slug: "region", label: "Region" } },
-	};
+	const doc = editDoc(makeCanonicalGenesisDoc(), (draft) => {
+		draft.userProperties = {
+			[uuid]: { uuid, slug: "region", label: "Region" },
+		};
+	});
 	const a = testUuid("a"),
 		b = testUuid("b");
 	const scope = new AuthoringScope({
@@ -343,10 +344,12 @@ it("rejects ambiguous field names and binds authored worker information by stabl
 	expect(() => parseQueryValue("user('Region')", scope)).toThrow(
 		"capitalization",
 	);
-	doc.userProperties = {
-		[uuid]: { ...doc.userProperties[uuid], slug: "district" },
-	};
-	const renamed = new AuthoringScope({ doc });
+	const renamed = new AuthoringScope({
+		doc: editDoc(doc, (draft) => {
+			const property = draft.userProperties?.[uuid];
+			if (property) property.slug = "district";
+		}),
+	});
 	expect(queryPrinter(renamed).value(value)).toBe("user('district')");
 	expect(parseQueryValue(queryPrinter(renamed).value(value), renamed)).toEqual(
 		value,
@@ -408,10 +411,11 @@ it("roundtrips message text and binds parent versus host references without chan
 
 it("keeps literal opening braces separate from an adjacent prose or message reference", () => {
 	const uuid = testUuid("region");
-	const doc = {
-		...makeCanonicalGenesisDoc(),
-		userProperties: { [uuid]: { uuid, slug: "region", label: "Region" } },
-	};
+	const doc = editDoc(makeCanonicalGenesisDoc(), (draft) => {
+		draft.userProperties = {
+			[uuid]: { uuid, slug: "region", label: "Region" },
+		};
+	});
 	for (const text of ["{", "{{", "\\{", "{{prefix"]) {
 		const prose = {
 			parts: [

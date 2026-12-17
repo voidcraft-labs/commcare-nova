@@ -4,7 +4,7 @@ import {
 	spliceEntryAfter,
 	withoutEntry,
 } from "@/lib/doc/mutations/sequence";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type { BlueprintDocShape, Mutation } from "@/lib/doc/types";
 import {
 	type CaseListConfig,
 	caseSearchConfigAfterFinalInputRemoval,
@@ -41,7 +41,7 @@ import { cascadeDeleteForm, dropCaseListRegistrationsNaming } from "./helpers";
 type ModuleParent = Uuid | null;
 
 function moduleParentOf(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	uuid: Uuid,
 ): ModuleParent | undefined {
 	const module = draft.modules[uuid];
@@ -50,7 +50,7 @@ function moduleParentOf(
 }
 
 function moduleSiblings(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	parentModuleUuid: ModuleParent,
 	excluding?: Uuid,
 ): Uuid[] {
@@ -61,7 +61,7 @@ function moduleSiblings(
 }
 
 function moduleChildren(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	parentModuleUuid: Uuid,
 ): Uuid[] {
 	return moduleSiblings(draft, parentModuleUuid);
@@ -72,7 +72,7 @@ function moduleChildren(
  * replay input returns undefined so parentage and preorder remain unchanged.
  */
 function placedModuleOrder(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	uuid: Uuid,
 	destinationParent: ModuleParent,
 	after: Uuid | null | undefined,
@@ -154,7 +154,7 @@ function placedModuleOrder(
 
 /** Apply a placement to an imported worker order without moving other routes. */
 function updateRetainedMenuOrder(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	moved: readonly Uuid[],
 ): void {
 	const held = draft.appSettings.retainedMenuOrder;
@@ -239,7 +239,7 @@ type ModuleMutation = Extract<
 >;
 
 export function applyModuleMutation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mut: ModuleMutation,
 ): void {
 	reduceModuleMutation(draft, mut);
@@ -276,7 +276,10 @@ function writtenListModule(mut: ModuleMutation): Uuid | undefined {
  * running. Every module write that can change either side settles it here,
  * so a batch settles to what the same writes reach one commit at a time.
  */
-function holdSearchAnswerColumns(draft: Draft<BlueprintDoc>, uuid: Uuid): void {
+function holdSearchAnswerColumns(
+	draft: Draft<BlueprintDocShape>,
+	uuid: Uuid,
+): void {
 	const module = draft.modules[uuid] as Module | undefined;
 	const config = module?.caseListConfig;
 	if (module === undefined || config === undefined) return;
@@ -291,7 +294,7 @@ function holdSearchAnswerColumns(draft: Draft<BlueprintDoc>, uuid: Uuid): void {
 }
 
 function reduceModuleMutation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mut: ModuleMutation,
 ): void {
 	switch (mut.kind) {
@@ -963,7 +966,7 @@ function reduceModuleMutation(
  * with destinations maps to `undefined`: it has no after-submit destination,
  * and only its built-in otherwise is reconciled. */
 export function postSubmitBefore(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	formUuids: readonly Uuid[],
 	firstMenuCase: FirstMenuCaseRead = firstMenuCaseRead(draft),
 ): ReadonlyMap<Uuid, PostSubmitDestination | undefined> {
@@ -978,7 +981,7 @@ export function postSubmitBefore(
 /** The forms whose offered set reads whether every form listed from a menu
  *  above opens one chosen case (`menu-opens-with-first-menu-case`): the
  *  forms of each menu that keeps its screen under a menu above. */
-function formsReadingFirstMenuCase(draft: Draft<BlueprintDoc>): Uuid[] {
+function formsReadingFirstMenuCase(draft: Draft<BlueprintDocShape>): Uuid[] {
 	const forms: Uuid[] = [];
 	for (const moduleUuid of draft.moduleOrder) {
 		const mod = draft.modules[moduleUuid];
@@ -1034,7 +1037,7 @@ export class FirstMenuCaseBatch {
 	private readonly otherwiseUnder = new Map<Uuid, boolean>();
 
 	/** Read before the batch's first write. */
-	constructor(draft: Draft<BlueprintDoc>, muts: readonly Mutation[]) {
+	constructor(draft: Draft<BlueprintDocShape>, muts: readonly Mutation[]) {
 		this.found = muts.some((mut) => MENU_AND_FORM_WRITES.has(mut.kind))
 			? firstMenuOpensOneCase(draft)
 			: undefined;
@@ -1042,7 +1045,7 @@ export class FirstMenuCaseBatch {
 	}
 
 	/** Called with the draft after `mut`'s reducer ran. */
-	after(draft: Draft<BlueprintDoc>, mut: Mutation): void {
+	after(draft: Draft<BlueprintDocShape>, mut: Mutation): void {
 		if (this.found === undefined || !MENU_AND_FORM_WRITES.has(mut.kind)) return;
 		const postSubmitOnly =
 			mut.kind === "updateForm" &&
@@ -1100,13 +1103,13 @@ export class FirstMenuCaseBatch {
 		}
 	}
 
-	private read(draft: Draft<BlueprintDoc>): boolean {
+	private read(draft: Draft<BlueprintDocShape>): boolean {
 		this.now ??= firstMenuOpensOneCase(draft);
 		return this.now;
 	}
 
 	/** Called once, after the batch's last mutation. */
-	end(draft: Draft<BlueprintDoc>): void {
+	end(draft: Draft<BlueprintDocShape>): void {
 		const found = this.found;
 		if (found === undefined) return;
 		const forms = formsReadingFirstMenuCase(draft);
@@ -1205,7 +1208,7 @@ const MENU_AND_FORM_WRITES: ReadonlySet<Mutation["kind"]> = new Set([
 /** The forms of a module and of each of its child modules: the forms whose
  * offered destinations read the module's selection mode and its flag. */
 export function formsOfModuleAndChildren(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	moduleUuid: Uuid,
 ): Uuid[] {
 	return [moduleUuid, ...moduleChildren(draft, moduleUuid)].flatMap(
@@ -1280,7 +1283,7 @@ function nearestOfferedOtherwise(
  * otherwise it needs.
  */
 export function reconcilePostSubmitWithMenuShape(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	before: ReadonlyMap<Uuid, PostSubmitDestination | undefined>,
 	firstMenuCase: FirstMenuCaseRead = firstMenuCaseRead(draft),
 	keepOtherwise: ReadonlySet<Uuid> = new Set(),
@@ -1336,7 +1339,7 @@ export function reconcilePostSubmitWithMenuShape(
  * and no-ops when absent; the guarded commit rejects that case as a conflict.
  */
 function ensureCaseListConfig(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	moduleUuid: string,
 ): Draft<CaseListConfig> | undefined {
 	const mod = draft.modules[moduleUuid];

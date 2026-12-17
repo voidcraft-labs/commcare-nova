@@ -122,11 +122,9 @@ describe("collectExportBoundaryViolations media arm", () => {
 			}),
 		]);
 		const doc = validDoc(testMediaAssetId("ico-asset"));
-		const both = {
-			...doc,
-			appSettings: { ...doc.appSettings, runsOnlyOn: undefined },
-		};
-		delete both.appSettings.runsOnlyOn;
+		const both = editDoc(doc, (draft) => {
+			delete draft.appSettings.runsOnlyOn;
+		});
 		const errors = await collectBoundaryViolations(both, PROJECT);
 		expect(errors.map((error) => error.code)).toEqual([
 			"MEDIA_FORMAT_NOT_PLAYED",
@@ -134,7 +132,9 @@ describe("collectExportBoundaryViolations media arm", () => {
 		expect(errors[0]?.details).toMatchObject({ missingPlatforms: "android" });
 		expect(
 			await collectBoundaryViolations(
-				{ ...doc, appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" } },
+				editDoc(doc, (draft) => {
+					draft.appSettings.runsOnlyOn = "web-apps";
+				}),
 				PROJECT,
 			),
 		).toEqual([]);

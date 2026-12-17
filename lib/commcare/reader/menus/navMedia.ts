@@ -8,6 +8,7 @@ import { type Element, isTag } from "domhandler";
 import { textContent } from "domutils";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	effectiveAppLocalization,
 	type MediaKind,
 } from "@/lib/domain";
@@ -1259,7 +1260,7 @@ function packagedNavigationClaim(
 
 function adoptedNavigationCarrier(
 	ctx: ReadContext,
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	{ place, carrierClass }: Pick<AcceptedOverride, "place" | "carrierClass">,
 ) {
 	const menu =

@@ -1,17 +1,20 @@
+import { freeze } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import type { BlueprintDoc } from "@/lib/domain";
+import { editDoc } from "@/lib/__tests__/docHelpers";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import {
 	collectTranslationUnits,
 	makeTranslationUnitId,
 	proseText,
 } from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 export function buildFixture(): BlueprintDoc {
 	const MOD = testUuid("module-aaaa-0000-0000-000000000000");
 	const FORM = testUuid("form-bbbb-0000-0000-000000000000");
 	const Q_NAME = testUuid("q-name-0000-0000-0000-000000000000");
 	const Q_AGE = testUuid("q-age-0000-0000-0000-000000000000");
 
-	return {
+	const shape: BlueprintDocShape = {
 		appId: "search-test",
 		appName: "Search Test",
 		connectRoles: [],
@@ -47,6 +50,7 @@ export function buildFixture(): BlueprintDoc {
 		fieldOrder: { [FORM]: [Q_NAME, Q_AGE] },
 		fieldParent: { [Q_NAME]: FORM, [Q_AGE]: FORM },
 	};
+	return settledCopyOf(freeze(shape, true));
 }
 export function withSpanishFieldLabel(doc: BlueprintDoc): BlueprintDoc {
 	const fieldUuid = testUuid("q-name-0000-0000-0000-000000000000");
@@ -55,9 +59,8 @@ export function withSpanishFieldLabel(doc: BlueprintDoc): BlueprintDoc {
 		(candidate) => candidate.id === unitId,
 	);
 	if (unit === undefined) throw new Error("Expected field-label unit.");
-	return {
-		...doc,
-		localization: {
+	return editDoc(doc, (draft) => {
+		draft.localization = {
 			sourceLanguage: "eng",
 			defaultLanguage: "eng",
 			languageOrder: ["eng", "spa"],
@@ -73,6 +76,6 @@ export function withSpanishFieldLabel(doc: BlueprintDoc): BlueprintDoc {
 					},
 				},
 			},
-		},
-	};
+		};
+	});
 }

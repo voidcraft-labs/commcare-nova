@@ -7,7 +7,11 @@
 
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { caseTypesWithRelations } from "./appCaseRelations";
-import type { BlueprintDoc, CaseProperty } from "./blueprint";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	CaseProperty,
+} from "./blueprint";
 import { caseMappingTextUnit } from "./caseMappingRows";
 import { columnPropertyCaseType } from "./columnRelation";
 import { effectiveCaseTypes } from "./effectiveCaseTypes";
@@ -410,13 +414,13 @@ function unit(
 	};
 }
 
-function proseLabel(field: Field, doc: BlueprintDoc): string {
+function proseLabel(field: Field, doc: BlueprintDocShape): string {
 	if (!("label" in field) || field.label === undefined) return field.id;
 	return projectProseTemplate(field.label, doc).text || field.id;
 }
 
 function moduleMenuBreadcrumb(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	module: Module,
 ): readonly string[] {
 	const parent =
@@ -455,7 +459,7 @@ function fieldUnits(
  *  children own their own. Returns the field's label, the breadcrumb its
  *  children's units carry. */
 function ownFieldUnits(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	context: FormWalkContext,
 	field: Field,
 	ancestorLabels: readonly string[],
@@ -586,7 +590,7 @@ function ownFieldUnits(
  * `fieldParent` is rebuilt only at the batch's end.
  */
 export function fieldTranslationUnit(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	unitId: TranslationUnitId,
 	formOf: (fieldUuid: Uuid) => Uuid | undefined = (fieldUuid) =>
 		formOfField(doc, fieldUuid),
@@ -1829,7 +1833,7 @@ export function calculatedSortLabelTexts(
 }
 
 export function calculatedSortForLabel(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	unit: TranslationUnit,
 ): CalculatedSort | undefined {
 	if (unit.role !== "case-list-sort-label" || unit.owner.kind !== "module")

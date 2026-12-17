@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -182,27 +183,23 @@ export function noMatchesWireFixture(
 	});
 	if (scenario === "parent" || scenario === "parent-bare") {
 		const base = doc;
-		doc = {
-			...base,
-			modules: {
-				...base.modules,
-				[HOUSEHOLD_MODULE]: {
-					...base.modules[HOST_MODULE],
-					uuid: HOUSEHOLD_MODULE,
-					id: "households",
-					name: "Households",
-					caseListMenuItem: {},
-					caseType: "household",
-					caseSearchConfig: undefined,
-					caseListRegistrationForm: undefined,
-					caseListConfig: caseListConfig([
-						{ field: "case_name", header: "Name" },
-					]),
-				},
-			},
-			moduleOrder: [...base.moduleOrder, HOUSEHOLD_MODULE],
-			formOrder: { ...base.formOrder, [HOUSEHOLD_MODULE]: [] },
-			caseTypes: [
+		doc = produce(base, (draft) => {
+			draft.modules[HOUSEHOLD_MODULE] = {
+				...base.modules[HOST_MODULE],
+				uuid: HOUSEHOLD_MODULE,
+				id: "households",
+				name: "Households",
+				caseListMenuItem: {},
+				caseType: "household",
+				caseSearchConfig: undefined,
+				caseListRegistrationForm: undefined,
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+			};
+			draft.moduleOrder.push(HOUSEHOLD_MODULE);
+			draft.formOrder[HOUSEHOLD_MODULE] = [];
+			draft.caseTypes = [
 				...(base.caseTypes ?? []).map((caseType) =>
 					caseType.name === "patient"
 						? { ...caseType, parent_type: "household" }
@@ -212,76 +209,41 @@ export function noMatchesWireFixture(
 					name: "household",
 					properties: [{ name: "case_name", label: proseText("Name") }],
 				},
-			],
-		};
+			];
+		});
 	}
-	// Each edit makes a new document: plans are memoized per document object,
-	// and `noMatchesDoc` has already planned the one it returned.
+	// Each edit makes a new document: plans are remembered per document, and
+	// `noMatchesDoc` has already planned the one it returned.
 	if (scenario === "home" || scenario === "multiple-home") {
-		const base = doc;
-		doc = {
-			...base,
-			forms: {
-				...base.forms,
-				[REGISTER_FORM]: {
-					...base.forms[REGISTER_FORM],
-					postSubmit: "firstMenu",
-				},
-			},
-		};
+		doc = produce(doc, (draft) => {
+			draft.forms[REGISTER_FORM].postSubmit = "firstMenu";
+		});
 	}
 	if (scenario === "second-list") {
 		const second = testUuid("second-list");
-		doc = {
-			...doc,
-			modules: {
-				...doc.modules,
-				[second]: {
-					...doc.modules[second],
-					caseListRegistrationForm: {
-						kind: "always",
-						formUuid: REGISTER_FORM,
-						afterSubmit: "new-case",
-					},
-				},
-			},
-		};
+		doc = produce(doc, (draft) => {
+			draft.modules[second].caseListRegistrationForm = {
+				kind: "always",
+				formUuid: REGISTER_FORM,
+				afterSubmit: "new-case",
+			};
+		});
 	}
 	if (scenario === "new-case") {
-		const host = doc.modules[HOST_MODULE];
-		doc = {
-			...doc,
-			modules: {
-				...doc.modules,
-				[HOST_MODULE]: {
-					...host,
-					caseListRegistrationForm: {
-						kind: "after-empty-search",
-						formUuid: REGISTER_FORM,
-						afterSubmit: "new-case",
-					},
-				},
-			},
-		};
+		doc = produce(doc, (draft) => {
+			draft.modules[HOST_MODULE].caseListRegistrationForm = {
+				kind: "after-empty-search",
+				formUuid: REGISTER_FORM,
+				afterSubmit: "new-case",
+			};
+		});
 	}
 	if (scenario === "multiple-home") {
-		const base = doc;
-		const host = base.modules[HOST_MODULE];
-		const config = host.caseListConfig;
-		if (!config) throw new Error("Missing search case list");
-		doc = {
-			...base,
-			modules: {
-				...base.modules,
-				[HOST_MODULE]: {
-					...host,
-					caseListConfig: {
-						...config,
-						selection: { kind: "multiple", maximum: 5 },
-					},
-				},
-			},
-		};
+		doc = produce(doc, (draft) => {
+			const config = draft.modules[HOST_MODULE].caseListConfig;
+			if (!config) throw new Error("Missing search case list");
+			config.selection = { kind: "multiple", maximum: 5 };
+		});
 	}
 	admitNoMatchesDoc(doc);
 	return doc;

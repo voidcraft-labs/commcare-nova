@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { DeploymentEntryPointLinks } from "@/components/builder/app-setup/DeploymentEntryPointLinks";
@@ -55,36 +56,27 @@ const withInstallations = params.has("installations");
 // Several-case entry is Web Apps only. Use single-case entry for downloads
 // that also exercise an Android-capable app.
 const fixture = endpointWireFixture(withInstallations ? "single" : "multiple");
-const baseDoc =
-	params.get("persona") === "true"
-		? {
-				...fixture,
-				personas: {
-					[PERSONA_UUID]: { uuid: PERSONA_UUID, name: "Nurse" },
-				},
-				personaOrder: [PERSONA_UUID],
-				organizationLevels: { [LEVEL_UUID]: LEVEL },
-				organizationLevelOrder: [LEVEL_UUID],
-			}
-		: fixture;
-const doc = {
-	...baseDoc,
-	appSettings: {
-		...baseDoc.appSettings,
-		...(params.has("webOnly") && { runsOnlyOn: "web-apps" as const }),
-		...(withInstallations && {
-			installationProfiles: Object.fromEntries(
-				["", "Team", "Team"].map((name, i) => {
-					const uuid = asUuid(`0199a000-0000-7000-8000-00000000a00${i}`);
-					return [
-						uuid,
-						{ uuid, name, languages: ["eng"], requiresPracticeWorker: i === 2 },
-					];
-				}),
-			),
-		}),
-	},
-};
+const doc = produce(fixture, (draft) => {
+	if (params.get("persona") === "true") {
+		draft.personas = {
+			[PERSONA_UUID]: { uuid: PERSONA_UUID, name: "Nurse" },
+		};
+		draft.personaOrder = [PERSONA_UUID];
+		draft.organizationLevels = { [LEVEL_UUID]: LEVEL };
+		draft.organizationLevelOrder = [LEVEL_UUID];
+	}
+	if (params.has("webOnly")) draft.appSettings.runsOnlyOn = "web-apps";
+	if (withInstallations)
+		draft.appSettings.installationProfiles = Object.fromEntries(
+			["", "Team", "Team"].map((name, i) => {
+				const uuid = asUuid(`0199a000-0000-7000-8000-00000000a00${i}`);
+				return [
+					uuid,
+					{ uuid, name, languages: ["eng"], requiresPracticeWorker: i === 2 },
+				];
+			}),
+		);
+});
 const viewer = params.get("viewer") === "true";
 /* The member's Project role: `admin` may stop publishing, `editor` may not. */
 const role = params.get("role") ?? undefined;

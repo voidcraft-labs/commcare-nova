@@ -2,7 +2,7 @@ import { type Draft, isDraft, original } from "immer";
 import { holdsUserRepeat } from "@/lib/doc/groupFieldLists";
 import { spliceAfter, spliceEntryAfter } from "@/lib/doc/mutations/sequence";
 import type {
-	BlueprintDoc,
+	BlueprintDocShape,
 	Mutation,
 	MutationResult,
 	Uuid,
@@ -39,7 +39,7 @@ import {
  *   - convertField: kind conversion
  */
 export function applyFieldMutation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mut: Extract<
 		Mutation,
 		{
@@ -164,10 +164,7 @@ export function applyFieldMutation(
 		}
 		case "removeField": {
 			if (draft.fields[mut.uuid] === undefined) return;
-			const parent = findFieldParent(
-				draft as unknown as BlueprintDoc,
-				mut.uuid,
-			);
+			const parent = findFieldParent(draft, mut.uuid);
 			if (parent) {
 				const order = draft.fieldOrder[parent.parentUuid];
 				if (order) {
@@ -175,7 +172,7 @@ export function applyFieldMutation(
 					draft.fieldOrder[parent.parentUuid] = order;
 				}
 			}
-			cascadeDeleteField(draft as unknown as BlueprintDoc, mut.uuid);
+			cascadeDeleteField(draft, mut.uuid);
 			// An answer placed in a group that left the form returns to its own
 			// question's group.
 			for (const remaining of Object.values(draft.fields)) {
@@ -188,7 +185,7 @@ export function applyFieldMutation(
 		case "moveField": {
 			const field = draft.fields[mut.uuid];
 			if (!field || mut.after === mut.uuid) return;
-			const doc = draft as unknown as BlueprintDoc;
+			const doc = draft;
 			const form = findContainingForm(doc, mut.uuid);
 			const layout =
 				form === undefined
@@ -231,10 +228,7 @@ export function applyFieldMutation(
 				);
 			// A same-parent move is a pure reorder. A cross-parent move needs
 			// the complete destination, subtree, and same-form checks below.
-			const currentParent = findFieldParent(
-				draft as unknown as BlueprintDoc,
-				mut.uuid,
-			);
+			const currentParent = findFieldParent(draft, mut.uuid);
 			if (currentParent?.parentUuid === mut.toParentUuid) {
 				draft.fieldOrder[mut.toParentUuid] = spliceAfter(
 					draft.fieldOrder[mut.toParentUuid] ?? [],
@@ -259,10 +253,7 @@ export function applyFieldMutation(
 						break;
 					}
 					seen.add(cursor);
-					const ancestor = findFieldParent(
-						draft as unknown as BlueprintDoc,
-						cursor,
-					);
+					const ancestor = findFieldParent(draft, cursor);
 					cursor =
 						ancestor !== undefined &&
 						draft.forms[ancestor.parentUuid] === undefined
@@ -278,16 +269,10 @@ export function applyFieldMutation(
 				}
 			}
 
-			const sourceFormUuid = findContainingForm(
-				draft as unknown as BlueprintDoc,
-				mut.uuid,
-			);
+			const sourceFormUuid = findContainingForm(draft, mut.uuid);
 			const destFormUuid = destIsForm
 				? mut.toParentUuid
-				: findContainingForm(
-						draft as unknown as BlueprintDoc,
-						mut.toParentUuid,
-					);
+				: findContainingForm(draft, mut.toParentUuid);
 			if (
 				sourceFormUuid === undefined ||
 				destFormUuid === undefined ||
@@ -300,10 +285,7 @@ export function applyFieldMutation(
 				return;
 			}
 
-			const sourceParent = findFieldParent(
-				draft as unknown as BlueprintDoc,
-				mut.uuid,
-			);
+			const sourceParent = findFieldParent(draft, mut.uuid);
 			if (sourceParent) {
 				const srcOrder = draft.fieldOrder[sourceParent.parentUuid];
 				if (srcOrder) {
@@ -387,10 +369,7 @@ export function applyFieldMutation(
 				reconciled.kind === "group" &&
 				groupBornFieldList({
 					label: reconciled.label,
-					holdsUserRepeat: holdsUserRepeat(
-						draft as unknown as BlueprintDoc,
-						mut.uuid,
-					),
+					holdsUserRepeat: holdsUserRepeat(draft, mut.uuid),
 				})
 			) {
 				reconciled.fieldList = true;
@@ -499,7 +478,7 @@ export function applyFieldMutation(
  * array position, which an update never touches.
  */
 function applyOptionMutation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mut: Extract<
 		Mutation,
 		{ kind: "addOption" | "updateOption" | "removeOption" | "moveOption" }

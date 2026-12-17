@@ -118,16 +118,12 @@ export function acceptanceDoc(
 		(operation) => operation.action === "own",
 	);
 	return {
-		doc: {
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: {
-					...form,
-					caseOperations: [...own, ...operationsFor(uuids)],
-				},
-			},
-		},
+		doc: editDoc(doc, (draft) => {
+			draft.forms[formUuid] = {
+				...form,
+				caseOperations: [...own, ...operationsFor(uuids)],
+			};
+		}),
 		formUuid,
 		uuids,
 	};

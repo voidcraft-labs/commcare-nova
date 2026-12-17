@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import {
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseSearchConfig,
 	effectiveCaseSearchConfig,
 	emptyCaseListConfig,
@@ -18,7 +18,7 @@ import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
 const TARGET_UUID = testUuid("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 const SIBLING_UUID = testUuid("cccccccc-cccc-cccc-cccc-cccccccccccc");
 
-function fixtureWithInputs(): BlueprintDoc {
+function fixtureWithInputs(): BlueprintDocShape {
 	const doc = makeCaseListDoc();
 	return {
 		...doc,
@@ -99,7 +99,7 @@ describe("removeSearchInput", () => {
 					},
 				},
 			},
-		} satisfies BlueprintDoc;
+		} satisfies BlueprintDocShape;
 		const h = makeCaseListFixture(withOne);
 		const result = await h.runTool(removeSearchInputTool, {
 			moduleUuid: MOD_A,
@@ -133,7 +133,7 @@ describe("removeSearchInput", () => {
 					},
 				},
 			},
-		} satisfies BlueprintDoc;
+		} satisfies BlueprintDocShape;
 
 		const h = makeCaseListFixture(customized);
 		const result = await h.runTool(removeSearchInputTool, {
@@ -164,7 +164,7 @@ describe("removeSearchInput", () => {
 
 	describe("when a search filter keeps Search on", () => {
 		/** The final field beside one search filter, under `caseSearchConfig`. */
-		function withFilter(caseSearchConfig: CaseSearchConfig): BlueprintDoc {
+		function withFilter(caseSearchConfig: CaseSearchConfig): BlueprintDocShape {
 			const doc = fixtureWithInputs();
 			const onlyInput = doc.modules[MOD_A].caseListConfig?.searchInputs[0];
 			if (onlyInput === undefined) throw new Error("fixture input missing");
@@ -188,7 +188,7 @@ describe("removeSearchInput", () => {
 						},
 					},
 				},
-			} satisfies BlueprintDoc;
+			} satisfies BlueprintDocShape;
 		}
 
 		it("keeps the Search action the filter still sends", async () => {

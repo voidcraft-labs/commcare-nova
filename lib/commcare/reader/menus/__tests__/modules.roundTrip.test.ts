@@ -33,6 +33,7 @@ import {
 	inSpanish,
 	type JsonObject,
 	moduleNamed,
+	readDoc,
 	readMenusOf,
 	stagesOver,
 } from "./menuReading";
@@ -114,7 +115,7 @@ describe("a menu read back from Nova's emission", () => {
 	it("keeps HQ's order, names, case types and the case list menu item", async () => {
 		const reading = await readMenusOf(app());
 		expect(codesOf(reading)).toEqual([]);
-		const doc = reading.doc as BlueprintDoc;
+		const doc = readDoc(reading);
 		expect(doc.moduleOrder.map((uuid) => doc.modules[uuid]?.name)).toEqual([
 			"Patients",
 			"Follow up",
@@ -130,7 +131,7 @@ describe("a menu read back from Nova's emission", () => {
 	it("keeps a child menu under its parent, one tier deep", async () => {
 		const reading = await readMenusOf(nested(app()));
 		expect(codesOf(reading)).toEqual([]);
-		const doc = reading.doc as BlueprintDoc;
+		const doc = readDoc(reading);
 		expect(moduleNamed(doc, "Follow up").parentModuleUuid).toBe(
 			moduleNamed(doc, "Patients").uuid,
 		);
@@ -142,7 +143,7 @@ describe("a menu read back from Nova's emission", () => {
 			json.modules = [first, third, second] as typeof json.modules;
 		});
 		expect(codesOf(reading)).toEqual([]);
-		const doc = reading.doc as BlueprintDoc;
+		const doc = readDoc(reading);
 		const [first, second, third] = doc.moduleOrder;
 		expect(doc.appSettings.retainedMenuOrder).toEqual([first, third, second]);
 	});
@@ -157,11 +158,11 @@ describe("a menu read back from Nova's emission", () => {
 		});
 		const reading = await readMenusOf(doc);
 		expect(codesOf(reading)).toEqual([]);
-		expect(
-			moduleNamed(reading.doc as BlueprintDoc, "Follow up").caseListMenuItem,
-		).toEqual({
-			label: "All patients",
-		});
+		expect(moduleNamed(readDoc(reading), "Follow up").caseListMenuItem).toEqual(
+			{
+				label: "All patients",
+			},
+		);
 	});
 
 	it("reads a menu and a form off the menu, with and without a condition for when they are back", async () => {
@@ -189,7 +190,7 @@ describe("a menu read back from Nova's emission", () => {
 		});
 		const reading = await readMenusOf(doc);
 		expect(codesOf(reading)).toEqual([]);
-		const read = reading.doc as BlueprintDoc;
+		const read = readDoc(reading);
 		const survey = moduleNamed(read, "Survey");
 		expect(survey.hiddenFromMenu).toBe(true);
 		expect(survey.displayCondition).toBeUndefined();
@@ -214,9 +215,7 @@ describe("a menu read back from Nova's emission", () => {
 		});
 		const reading = await readMenusOf(doc);
 		expect(codesOf(reading)).toEqual([]);
-		expect(
-			moduleNamed(reading.doc as BlueprintDoc, "Survey").formsInMenuAbove,
-		).toBe(true);
+		expect(moduleNamed(readDoc(reading), "Survey").formsInMenuAbove).toBe(true);
 	});
 
 	it("reads a case list label blank in every language as HQ's words, and records the respelling", async () => {
@@ -225,11 +224,11 @@ describe("a menu read back from Nova's emission", () => {
 			list.label = { en: "" };
 		});
 		expect(codesOf(reading)).toEqual([]);
-		expect(
-			moduleNamed(reading.doc as BlueprintDoc, "Follow up").caseListMenuItem,
-		).toEqual({
-			label: "Case List",
-		});
+		expect(moduleNamed(readDoc(reading), "Follow up").caseListMenuItem).toEqual(
+			{
+				label: "Case List",
+			},
+		);
 		const outcome = reading.outcome;
 		expect(
 			outcome.kind === "read" && outcome.draft.facts.sameStateRewrites,
@@ -286,7 +285,7 @@ describe("a menu read back from Nova's emission", () => {
 		});
 		const reading = await readMenusOf(withSelection);
 		expect(codesOf(reading)).toEqual([]);
-		const read = reading.doc as BlueprintDoc;
+		const read = readDoc(reading);
 		expect(moduleNamed(read, "Members").parentCaseModuleUuid).toBe(
 			moduleNamed(read, "Households").uuid,
 		);
@@ -300,10 +299,8 @@ describe("a menu's kind", () => {
 		const reading = await readMenusOf(doc);
 		expect(codesOf(reading)).toEqual([]);
 		expect(
-			moduleNamed(
-				reading.doc as BlueprintDoc,
-				doc.modules[moduleUuid]?.name ?? "",
-			).heldKind,
+			moduleNamed(readDoc(reading), doc.modules[moduleUuid]?.name ?? "")
+				.heldKind,
 		).toBe("advanced");
 	});
 });
@@ -321,7 +318,7 @@ describe("names in two languages", () => {
 			),
 		);
 		expect(codesOf(reading)).toEqual([]);
-		const read = reading.doc as BlueprintDoc;
+		const read = readDoc(reading);
 		const module = moduleNamed(read, "Patients");
 		expect(
 			read.localization?.translations.spa?.[
@@ -339,7 +336,7 @@ describe("names in two languages", () => {
 			},
 		);
 		expect(codesOf(reading)).toEqual([]);
-		const read = reading.doc as BlueprintDoc;
+		const read = readDoc(reading);
 		const module = moduleNamed(read, "Follow up");
 		expect(module.caseListMenuItem).toEqual({ label: "Case List" });
 		expect(
@@ -362,9 +359,7 @@ describe("names in two languages", () => {
 			en: "List is empty.",
 			es: "List is empty.",
 		});
-		expect(
-			moduleNamed(reading.doc as BlueprintDoc, "Survey").caseType,
-		).toBeUndefined();
+		expect(moduleNamed(readDoc(reading), "Survey").caseType).toBeUndefined();
 	});
 
 	it("reads past a menu with no case type whose empty list says other words, which no worker reads", async () => {
@@ -376,7 +371,7 @@ describe("names in two languages", () => {
 			};
 		});
 		expect(codesOf(reading)).toEqual([]);
-		const survey = moduleNamed(reading.doc as BlueprintDoc, "Survey");
+		const survey = moduleNamed(readDoc(reading), "Survey");
 		expect(survey.caseListConfig).toBeUndefined();
 	});
 });
@@ -419,7 +414,7 @@ describe("a case list's own words", () => {
 			en: "Visit these patients",
 			es: "Visitar a estos pacientes",
 		});
-		const read = reading.doc as BlueprintDoc;
+		const read = readDoc(reading);
 		const patients = moduleNamed(read, "Patients");
 		expect(patients.caseListConfig?.emptyText).toBe("No patients yet");
 		expect(patients.caseListConfig?.selectButtonText).toBe(
@@ -446,7 +441,7 @@ describe("a case list's own words", () => {
 			},
 		);
 		expect(codesOf(reading)).toEqual([]);
-		const read = reading.doc as BlueprintDoc;
+		const read = readDoc(reading);
 		const patients = moduleNamed(read, "Patients");
 		// The source keeps HQ's default; Spanish holds its own words.
 		expect(patients.caseListConfig?.emptyText).toBe("List is empty.");
@@ -466,7 +461,7 @@ describe("a case list's own words", () => {
 			},
 		);
 		expect(codesOf(reading)).toEqual([]);
-		const patients = moduleNamed(reading.doc as BlueprintDoc, "Patients");
+		const patients = moduleNamed(readDoc(reading), "Patients");
 		expect(patients.caseListConfig?.selectButtonText).toBeUndefined();
 	});
 });
@@ -633,7 +628,7 @@ describe("a child menu of another case type under a root with no forms", () => {
 			}
 		});
 		expect(codesOf(reading)).toEqual([]);
-		const read = reading.doc as BlueprintDoc;
+		const read = readDoc(reading);
 		expect(moduleNamed(read, "Members").parentModuleUuid).toBe(
 			moduleNamed(read, "Households").uuid,
 		);
@@ -737,9 +732,7 @@ describe("a form's display condition that reads its case", () => {
 	it("reads it on a menu's own screen, where every form opens a chosen case", async () => {
 		const reading = await readingWith([visit], false);
 		expect(codesOf(reading)).toEqual([]);
-		expect(
-			formNamed(reading.doc as BlueprintDoc, "Visit").displayCondition,
-		).toBeDefined();
+		expect(formNamed(readDoc(reading), "Visit").displayCondition).toBeDefined();
 	});
 });
 
@@ -816,10 +809,7 @@ describe("faster loading", () => {
 			expect(
 				(short.columns as JsonObject[]).map((one) => one.optimization),
 			).toEqual([undefined, hq]);
-			const list = moduleNamed(
-				reading.doc as BlueprintDoc,
-				"Patients",
-			).caseListConfig;
+			const list = moduleNamed(readDoc(reading), "Patients").caseListConfig;
 			expect(list?.optimizations).toBe(true);
 			expect(
 				list?.columns.map((one) =>
@@ -835,7 +825,7 @@ describe("faster loading", () => {
 			const reading = await readMenusOf(optimized(behavior, true));
 			expect(codesOf(reading)).toEqual([]);
 			const column = moduleNamed(
-				reading.doc as BlueprintDoc,
+				readDoc(reading),
 				"Patients",
 			).caseListConfig?.columns.find((one) => one.header === "Record");
 			expect(column?.kind).toBe("link");
@@ -865,7 +855,7 @@ describe("faster loading", () => {
 		});
 		expect(codesOf(reading)).toEqual([]);
 		const column = moduleNamed(
-			reading.doc as BlueprintDoc,
+			readDoc(reading),
 			"Patients",
 		).caseListConfig?.columns.find((one) => one.header === "Visits");
 		expect(column?.kind).toBe("calculated");
@@ -882,10 +872,7 @@ describe("faster loading", () => {
 			module.show_case_list_optimization_options = false;
 		});
 		expect(codesOf(reading)).toEqual([]);
-		const list = moduleNamed(
-			reading.doc as BlueprintDoc,
-			"Patients",
-		).caseListConfig;
+		const list = moduleNamed(readDoc(reading), "Patients").caseListConfig;
 		expect(list?.optimizations).toBeUndefined();
 		expect(list?.columns.some((one) => "loadBehavior" in one)).toBe(false);
 	});

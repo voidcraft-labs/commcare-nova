@@ -11,7 +11,7 @@
  * difference and the walk does not descend.
  */
 
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDocShape } from "@/lib/domain";
 import { toPersistableDoc } from "./fieldParent";
 
 /** One differing path of two documents, as the keys from the document's root. */
@@ -78,8 +78,8 @@ function walk(
 
 /** Every differing path of two documents, in a depth-first walk with object keys sorted. */
 export function documentDifferences(
-	expected: BlueprintDoc,
-	actual: BlueprintDoc,
+	expected: BlueprintDocShape,
+	actual: BlueprintDocShape,
 ): readonly DocumentDifference[] {
 	const out: DocumentDifference[] = [];
 	walk(toPersistableDoc(expected), toPersistableDoc(actual), [], out);

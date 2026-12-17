@@ -26,6 +26,7 @@ import { applyMutations } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	effectivePostSubmit,
 	NEW_APP_SETTINGS,
 	type OtherwiseDestination,
@@ -297,7 +298,7 @@ function nested(
 }
 
 const several = { kind: "multiple" as const, maximum: 5 };
-const linkFrom = (doc: BlueprintDoc, formUuid: typeof PARENT_FORM) => {
+const linkFrom = (doc: BlueprintDocShape, formUuid: typeof PARENT_FORM) => {
 	doc.forms[formUuid].formLinks = [
 		{
 			uuid: LINK,
@@ -308,7 +309,7 @@ const linkFrom = (doc: BlueprintDoc, formUuid: typeof PARENT_FORM) => {
 };
 
 const otherwiseOn = (
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	formUuid: typeof PARENT_FORM,
 	destination: OtherwiseDestination,
 ) => {

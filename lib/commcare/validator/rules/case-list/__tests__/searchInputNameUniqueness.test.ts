@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -18,20 +19,13 @@ function candidate(names: string[]) {
 			"case_name",
 		),
 	);
-	const doc = {
-		...base,
-		modules: {
-			...base.modules,
-			[id]: {
-				...module,
-				caseListConfig: {
-					...module.caseListConfig,
-
-					searchInputs,
-				},
-			},
-		},
-	};
+	const config = module.caseListConfig;
+	const doc = produce(base, (draft) => {
+		draft.modules[id] = {
+			...module,
+			caseListConfig: { ...config, searchInputs },
+		};
+	});
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	return { doc, searchInputs };
 }

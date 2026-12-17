@@ -12,6 +12,7 @@ import { setFormSections } from "@/lib/doc/formSectionMutations";
 import { applyMutations } from "@/lib/doc/mutations";
 import { blueprintDocSchema, type PersistableDoc } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression/builders";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	inspectAuthoringBaseline,
 	repairAuthoringBaselineInTransaction,
@@ -83,7 +84,7 @@ function authoredApp(id: string): PersistableDoc {
 			},
 		},
 	]);
-	const sections = setFormSections(doc, formUuid, [
+	const sections = setFormSections(settledCopyOf(doc), formUuid, [
 		{ fields: [...(doc.fieldOrder[formUuid] ?? [])] },
 	]);
 	if (!sections.ok) throw new Error(sections.reason);

@@ -19,6 +19,7 @@ import { mappingIdentityAt } from "./mappingIdentity";
 import { type Draft, produce } from "immer";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseListConfig,
 	type CaseListDeviceLookup,
 	type CaseProperty,
@@ -2241,16 +2242,19 @@ export function settleLargeSelectionLimits(
 ): void {
 	const awaiting = deferredLargeSelectionLimits.get(ctx);
 	if (!awaiting) return;
+	// The document as it runs on Web Apps only, which a reading that holds it
+	// so asks the bounded selection of.
+	const onWebApps = webAppsOnly
+		? produce(doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+			})
+		: undefined;
 	for (const { module, short } of awaiting) {
-		const candidate = {
-			...doc,
-			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" as const },
-		};
 		const formUuid = doc.formOrder[module.uuid]?.[0];
 		const bounded =
-			webAppsOnly &&
+			onWebApps !== undefined &&
 			formUuid !== undefined &&
-			authoredBoundedFlatSelection(candidate, module.uuid, formUuid);
+			authoredBoundedFlatSelection(onWebApps, module.uuid, formUuid);
 		const claim =
 			bounded && formUuid
 				? doc.forms[formUuid].type === "close"
@@ -3715,7 +3719,7 @@ function remappedCaseTileRefs(
 /** `config`'s columns renamed by `renamed` in the draft, in both orders and with the
  *  translations each one's print holds. */
 function renameColumns(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	config: Draft<CaseListConfig>,
 	renamed: ReadonlyMap<Uuid, Uuid>,
 ): void {
@@ -4212,16 +4216,18 @@ export function columnsOfAMenuThatListsNoCases(
 			makeTranslationUnitId("column", list.listColumnOrder[0] ?? "", "header"),
 		),
 	);
-	return withCandidate(doc, (draft) => {
+	const listed = withCandidate(doc, (draft) => {
 		for (const [uuid, list] of lists) {
 			const module = draft.modules[uuid];
 			if (module === undefined) continue;
 			module.caseListConfig = structuredClone(list);
 			delete module.caseSearchConfig;
 		}
-		// The units the pair carries no text for: those of what the menus no longer hold, and the
-		// shell column's header, the same word in every language.
-		const after = translationUnitsById(draft as BlueprintDoc);
+	});
+	// The units the pair carries no text for: those of what the menus no longer hold, and the
+	// shell column's header, the same word in every language.
+	const after = translationUnitsById(listed);
+	return withCandidate(listed, (draft) => {
 		for (const targets of Object.values(draft.localization?.translations ?? {}))
 			for (const unit of Object.keys(targets ?? {}) as TranslationUnitId[])
 				if (shellHeaders.has(unit) || (before.has(unit) && !after.has(unit)))

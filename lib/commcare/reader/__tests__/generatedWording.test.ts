@@ -3,6 +3,7 @@
  * survive adoption, a publish and read-back. */
 import { DOMParser } from "@xmldom/xmldom";
 import AdmZip from "adm-zip";
+import { produce } from "immer";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
@@ -335,12 +336,13 @@ it("keeps Search group worker wording on the route’s group when menus and grou
 		expect(projected(source, "eng")).toBe("Source details");
 	}
 	const [route, source] = adopted.moduleOrder;
-	const reordered = structuredClone(adopted);
-	reordered.moduleOrder = [source, route];
-	const list = reordered.modules[route].caseListConfig;
-	if (!list?.searchInputGroups) throw Error("The route lost its headings");
-	list.searchInputGroups.reverse();
-	list.searchInputs.reverse();
+	const reordered = produce(adopted, (draft) => {
+		draft.moduleOrder = [source, route];
+		const list = draft.modules[route].caseListConfig;
+		if (!list?.searchInputGroups) throw Error("The route lost its headings");
+		list.searchInputGroups.reverse();
+		list.searchInputs.reverse();
+	});
 	const changed = mutationCommitVerdict(
 		adopted,
 		diffDocsToMutations(adopted, reordered),
@@ -986,23 +988,11 @@ it("reads the wording of a generated Search guard as a heading caption", async (
 	const originalModule = seed.modules[seed.moduleOrder[0]];
 	const list = originalModule.caseListConfig;
 	if (!list) throw Error("Expected Search settings");
-	const seedWithoutAuthoredValidation: BlueprintDoc = {
-		...seed,
-		modules: {
-			...seed.modules,
-			[originalModule.uuid]: {
-				...originalModule,
-				caseListConfig: {
-					...list,
-					searchInputs: list.searchInputs.map((one) => {
-						if (one.kind === "hidden" || one.name !== "status") return one;
-						const { validation: _validation, ...rest } = one;
-						return rest;
-					}),
-				},
-			},
-		},
-	};
+	const seedWithoutAuthoredValidation = produce(seed, (draft) => {
+		for (const one of draft.modules[originalModule.uuid].caseListConfig
+			?.searchInputs ?? [])
+			if (one.kind !== "hidden" && one.name === "status") delete one.validation;
+	});
 	const body = exportedBody(seedWithoutAuthoredValidation);
 	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
 	const rows = menus[0].search_config.properties;
@@ -1043,13 +1033,11 @@ it("reads the wording of a generated Search guard as a heading caption", async (
 it("keeps a menu badge override separate from its ordinary badge in the editor and the worker", async () => {
 	const source = localizationWireFixture("bilingual");
 	const uuid = source.moduleOrder[0];
-	const raw = exportedBody({
-		...source,
-		modules: {
-			...source.modules,
-			[uuid]: { ...source.modules[uuid], badge: { kind: "text", text: "New" } },
-		},
-	});
+	const raw = exportedBody(
+		produce(source, (draft) => {
+			draft.modules[uuid].badge = { kind: "text", text: "New" };
+		}),
+	);
 	const modules = raw.modules as ReturnType<typeof expandDoc>["modules"];
 	const text = { en: "New", es: "Nuevo" };
 	modules[0].custom_icons = [
@@ -1253,24 +1241,19 @@ it("keeps a form badge on its source command and every listed route", async () =
 	expect(preview(sourceUuid, visit, true)).toBe("Ready");
 	expect(preview(sourceUuid, register)).toBe("New");
 
-	const reordered = { ...doc, moduleOrder: [sourceUuid, routeUuid] };
+	const reordered = produce(doc, (draft) => {
+		draft.moduleOrder = [sourceUuid, routeUuid];
+	});
 	expect(expandDoc(reordered).translations?.en["forms.m0f1.badge"]).toBe(
 		"Urgent",
 	);
 	expect(expandDoc(reordered).translations?.en[key]).toBeUndefined();
-	const calculated: BlueprintDoc = {
-		...doc,
-		forms: {
-			...doc.forms,
-			[visit]: {
-				...doc.forms[visit],
-				badge: {
-					kind: "calculation",
-					expression: { kind: "term", term: { kind: "literal", value: 3 } },
-				},
-			},
-		},
-	};
+	const calculated = produce(doc, (draft) => {
+		draft.forms[visit].badge = {
+			kind: "calculation",
+			expression: { kind: "term", term: { kind: "literal", value: 3 } },
+		};
+	});
 	expect(snapshotTranslationUnits(calculated).get(id)?.generated?.dormant).toBe(
 		true,
 	);
@@ -1489,20 +1472,16 @@ it.each([true, false])(
 		);
 		if (explicitBlank) {
 			const profile = testUuid("french-only-installation");
-			const installed = {
-				...doc,
-				appSettings: {
-					...doc.appSettings,
-					installationProfiles: {
-						[profile]: {
-							uuid: profile,
-							name: "French",
-							languages: ["fra" as const],
-							requiresPracticeWorker: false,
-						},
+			const installed = produce(doc, (draft) => {
+				draft.appSettings.installationProfiles = {
+					[profile]: {
+						uuid: profile,
+						name: "French",
+						languages: ["fra"],
+						requiresPracticeWorker: false,
 					},
-				},
-			};
+				};
+			});
 			expect(workerWording(installed, "fra", unit, false, profile)).toBe(
 				"\u00a0",
 			);
@@ -1651,16 +1630,10 @@ it("owns a lookup heading on its list route, including the short Search detail's
 	if (!list || !lookup) throw Error("The route lost its lookup.");
 	const id = generatedWordingId(route, "lookupResultHeading");
 	for (const disabled of [undefined, { ...lookup, resultHeading: undefined }]) {
-		const off = {
-			...adopted,
-			modules: {
-				...adopted.modules,
-				[route]: {
-					...mod,
-					caseListConfig: { ...list, deviceLookup: disabled },
-				},
-			},
-		};
+		const off = produce(adopted, (draft) => {
+			const config = draft.modules[route].caseListConfig;
+			if (config !== undefined) config.deviceLookup = disabled;
+		});
 		expect(snapshotTranslationUnits(off).get(id)?.generated?.dormant).toBe(
 			true,
 		);
@@ -1671,7 +1644,11 @@ it("owns a lookup heading on its list route, including the short Search detail's
 				?.resultHeading,
 		).toBeUndefined();
 	}
-	const reordered = expandDoc({ ...adopted, moduleOrder: [source, route] });
+	const reordered = expandDoc(
+		produce(adopted, (draft) => {
+			draft.moduleOrder = [source, route];
+		}),
+	);
 	expect(reordered.translations?.en[key]).toBeUndefined();
 	expect(reordered.translations?.en["case_lists.m1.callout.header"]).toBe(
 		"Match score",
@@ -2282,11 +2259,12 @@ it("reads a form menu label's own wording back as it was written, beside or with
 		["both, equal", "Registrar", "Registrar"],
 	];
 	for (const [label, named, titled] of cases) {
-		const doc = structuredClone(base);
-		const spanish = doc.localization?.translations.spa;
-		if (spanish === undefined) throw new Error("The fixture holds Spanish.");
-		if (named === undefined) delete spanish[name];
-		if (titled !== undefined) spanish[title] = wording(titled);
+		const doc = produce(base, (draft) => {
+			const spanish = draft.localization?.translations.spa;
+			if (spanish === undefined) throw new Error("The fixture holds Spanish.");
+			if (named === undefined) delete spanish[name];
+			if (titled !== undefined) spanish[title] = wording(titled);
+		});
 		const result = readHqApp(
 			await inputFor(exportedBody(doc), {
 				appStrings: (read) => localAppStringTable(read, []),

@@ -8,6 +8,7 @@
  * group an earlier starting value hides. A query, a row condition or a group
  * condition that can change after opening is ordinary input to the capture.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
@@ -318,13 +319,9 @@ describe("QUERY_REPEAT_MODEL_ITERATION_SHAPE", () => {
 		]);
 		const size = doc.fields[ANSWER];
 		if (size?.kind !== "int") throw new Error("The form holds its size.");
-		const hidden: BlueprintDoc = {
-			...doc,
-			fields: {
-				...doc.fields,
-				[ANSWER]: { ...size, default_value: term(literal(0)) },
-			},
-		};
+		const hidden = produce(doc, (draft) => {
+			draft.fields[ANSWER] = { ...size, default_value: term(literal(0)) };
+		});
 		const found = finding(hidden);
 		expect(found?.details).toMatchObject({
 			reason: "ancestor-condition-changes",

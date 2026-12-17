@@ -8,7 +8,7 @@ import {
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingErrors } from "@/lib/doc/userFacingErrors";
-import { blueprintDocSchema } from "@/lib/domain";
+import { type BlueprintDocShape, blueprintDocSchema } from "@/lib/domain";
 import { concat, literal, term } from "@/lib/domain/expression";
 import { compileCcz } from "../compiler";
 import { expandDoc } from "../expander";
@@ -17,7 +17,7 @@ import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
 import { searchEmissionFixture } from "./searchEmissionFixture";
 import { onlyXml, readXmlEvidence, xmlChildren } from "./xmlEvidence";
 
-function source(doc: ReturnType<typeof searchEmissionFixture>) {
+function source(doc: BlueprintDocShape) {
 	const form = doc.forms[doc.formOrder[doc.moduleOrder[1]][0]];
 	const link = form.formLinks?.[0];
 	if (!link) throw new Error("Fixture has a link");

@@ -30,6 +30,7 @@ import {
 	whenInput,
 } from "@/lib/domain/expression";
 import { proseTemplateText, proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { caseListConfigVerdicts } from "../configValidity";
 import { admittedWorkspace } from "./admittedWorkspace";
 
@@ -65,7 +66,7 @@ function verdicts(partial: Partial<CaseListConfig>) {
 		doc.modules[moduleUuid].caseListConfig = candidate;
 		// The candidate declares the platform its content runs on, as `buildDoc`
 		// declares a fixture's.
-		const [only, ...others] = contentRunsOn(doc);
+		const [only, ...others] = contentRunsOn(settledCopyOf(doc));
 		if (only !== undefined && others.length === 0)
 			doc.appSettings = { ...doc.appSettings, runsOnlyOn: only };
 	});
@@ -384,8 +385,9 @@ describe("caseListConfigVerdicts", () => {
 		);
 		expect(onDevice.filterBroken).toBe(false);
 		expect(onDevice.errorAreas).toEqual(CLEAN);
-		const searchDoc = structuredClone(doc);
-		searchDoc.modules[moduleUuid].caseSearchConfig = {};
+		const searchDoc = editDoc(doc, (draft) => {
+			draft.modules[moduleUuid].caseSearchConfig = {};
+		});
 		const searchBacked = caseListConfigVerdicts(
 			candidate,
 			CASE_TYPES,

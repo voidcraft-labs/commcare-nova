@@ -1,3 +1,4 @@
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -6,8 +7,9 @@ import {
 	f,
 	lowerFixtureCaseWrites,
 } from "@/lib/__tests__/docHelpers";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { analyzeBlueprint, extractLogicFields } from "../blueprint-stats";
 
 const MODULE = testUuid("61000000-0000-4000-8000-000000000000");
@@ -17,7 +19,7 @@ const COLUMN = testUuid("64000000-0000-4000-8000-000000000000");
 const OPERATION = testUuid("65000000-0000-4000-8000-000000000000");
 
 function fixture(property: string, fieldId = "case_name"): BlueprintDoc {
-	const doc: BlueprintDoc = {
+	const doc: BlueprintDocShape = {
 		appId: "stats-app",
 		appName: "Stats",
 		connectRoles: [],
@@ -74,9 +76,14 @@ function fixture(property: string, fieldId = "case_name"): BlueprintDoc {
 		fieldOrder: { [FORM]: [FIELD] },
 		fieldParent: { [FIELD]: FORM },
 	};
-	return lowerFixtureCaseWrites(
-		doc,
-		new Map([[FIELD, { caseType: "patient", property }]]),
+	return settledCopyOf(
+		freeze(
+			lowerFixtureCaseWrites(
+				doc,
+				new Map([[FIELD, { caseType: "patient", property }]]),
+			),
+			true,
+		),
 	);
 }
 
@@ -105,11 +112,10 @@ describe("blueprint stats case-write quality", () => {
 	});
 
 	it("recognizes an advanced case operation as persisted form work", () => {
-		const doc = fixture("nickname");
-		doc.forms[FORM] = {
-			...doc.forms[FORM],
-			type: "followup",
-			caseOperations: [
+		const doc = editDoc(fixture("nickname"), (draft) => {
+			const form = draft.forms[FORM];
+			form.type = "followup";
+			form.caseOperations = [
 				{
 					uuid: OPERATION,
 					id: "create_visit",
@@ -121,8 +127,8 @@ describe("blueprint stats case-write quality", () => {
 						term: { kind: "literal", value: "Visit", data_type: "text" },
 					},
 				},
-			],
-		};
+			];
+		});
 
 		const stats = analyzeBlueprint(doc);
 

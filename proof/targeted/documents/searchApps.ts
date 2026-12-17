@@ -65,6 +65,7 @@
  * enters (`./echo.ts`).
  */
 
+import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
@@ -243,18 +244,14 @@ export function searchWithFormsAbove() {
 	const id = "targeted-search-forms-above";
 	const { doc, form } = claimedVisits(id);
 	const moduleId = targetedUuid(id, "module");
-	const module = doc.modules[moduleId];
-	if (!module) throw new Error("The witness needs its Visits menu.");
+	if (!doc.modules[moduleId])
+		throw new Error("The witness needs its Visits menu.");
 	return targetedDocument({
 		id,
 		rows: ["ordinary search where the menu shows its forms above"],
-		doc: {
-			...doc,
-			modules: {
-				...doc.modules,
-				[moduleId]: { ...module, formsInMenuAbove: true },
-			},
-		},
+		doc: produce(doc, (draft) => {
+			draft.modules[moduleId].formsInMenuAbove = true;
+		}),
 		expected: noteHeld(form),
 	});
 }
@@ -268,10 +265,9 @@ export function syncOnFormEntryWebApps() {
 			"21",
 			"20, sync on form entry (an app for Web Apps only, where Nova asks nothing)",
 		],
-		doc: {
-			...doc,
-			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
-		},
+		doc: produce(doc, (draft) => {
+			draft.appSettings.runsOnlyOn = "web-apps";
+		}),
 		expected: {
 			intent: [
 				answerHeld("note-held", form, "/data/note", "seen", "A", {

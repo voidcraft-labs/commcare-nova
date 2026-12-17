@@ -45,7 +45,7 @@ import {
 	type LookupValidationContext,
 } from "@/lib/doc/lookupReferences";
 import type { Mutation } from "@/lib/doc/types";
-import type { BlueprintDoc, PersistableDoc } from "@/lib/domain";
+import type { BlueprintDocShape, PersistableDoc } from "@/lib/domain";
 import { mediaAssetIdSchema } from "@/lib/domain/multimedia";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
 import type { FirstPublishChangeId } from "@/lib/publish/firstPublishChangeIds";
@@ -582,7 +582,7 @@ export function lookupContextOf(
 }
 
 /** A hydrated document in its stored form, rebuilt as plain JSON. */
-export function storedDocument(doc: BlueprintDoc): PersistableDoc {
+export function storedDocument(doc: BlueprintDocShape): PersistableDoc {
 	return JSON.parse(JSON.stringify(toPersistableDoc(doc))) as PersistableDoc;
 }
 

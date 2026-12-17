@@ -1,4 +1,5 @@
 import { type Element, isTag } from "domhandler";
+import { produce } from "immer";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -121,13 +122,17 @@ it.each([
 
 it("adopts the action, sent expression, typed destination and ordinary input together", async () => {
 	const action = "org.example.MEASURE";
-	const doc = structuredClone(appWithQuestion(action));
-	const configured = doc.fields[question];
-	if (configured?.kind !== "text" || configured.androidApp?.kind !== "open-app")
-		throw new Error("Expected an Android app question.");
-	configured.androidApp.send.unshift({
-		name: "unit",
-		value: toExpression(literal("per hour")),
+	const doc = produce(appWithQuestion(action), (draft) => {
+		const configured = draft.fields[question];
+		if (
+			configured?.kind !== "text" ||
+			configured.androidApp?.kind !== "open-app"
+		)
+			throw new Error("Expected an Android app question.");
+		configured.androidApp.send.unshift({
+			name: "unit",
+			value: toExpression(literal("per hour")),
+		});
 	});
 	const body = exportedBody(doc);
 	const outcome = readHqApp(await inputFor(body));

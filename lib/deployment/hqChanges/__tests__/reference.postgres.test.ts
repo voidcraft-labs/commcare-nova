@@ -24,7 +24,12 @@ import { gzipSync } from "node:zlib";
 import type { Kysely } from "kysely";
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { writeHqRoundTripHorizon } from "@/lib/agent/change-set/__tests__/foldHorizonFixture";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
@@ -558,7 +563,9 @@ async function publishedRenameCase(
 	};
 	const revision = await writeHqRoundTripHorizon(h.db(), appId, "Published");
 	const remoteId = crypto.randomUUID().replaceAll("-", "");
-	const deployed = { ...source, appId };
+	const deployed = editDoc(source, (draft) => {
+		draft.appId = appId;
+	});
 	const baseline = expandDoc(deployed);
 	const when = new Date().toISOString();
 	await foldDeploymentAttempt(
@@ -631,7 +638,9 @@ async function reviewRenameCase({
 			ref: ref.doc,
 			now: now.doc,
 			base: ref.doc,
-			theirs: { ...ref.doc, appName: "Renamed in HQ" },
+			theirs: editDoc(ref.doc, (draft) => {
+				draft.appName = "Renamed in HQ";
+			}),
 			renamesSince: ref.renamesSince,
 		}),
 	};
@@ -994,7 +1003,9 @@ describe("published comparisons at a new fold", () => {
 				ref: ref.doc,
 				now: await headDoc(appId),
 				base: ref.doc,
-				theirs: { ...ref.doc, appName: "HQ editor renamed this" },
+				theirs: editDoc(ref.doc, (draft) => {
+					draft.appName = "HQ editor renamed this";
+				}),
 				renamesSince: ref.renamesSince,
 			});
 			expect(plan).toMatchObject({

@@ -3,13 +3,18 @@
  * per-form projection over the plan's document then shares. The remembered
  * plan must be the plan a fresh derivation gives, and a document that can
  * still change (an open object, an Immer draft) must get a fresh plan each
- * time, or a later write would be emitted under an earlier plan.
+ * time, or a later write would be emitted under an earlier plan. Such a
+ * document is no `BlueprintDoc`, so the compiler keeps a typed caller from
+ * asking with one; a value that gets past it at run time (a payload nobody
+ * hydrated, a value through `any`) is handed in here through
+ * `mistypedAsSettled`.
  */
 import * as fc from "fast-check";
-import { produce } from "immer";
+import { current, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
 import { emissionPlan } from "@/lib/commcare/emissionPlan";
 import type { BlueprintDoc } from "@/lib/domain";
 
@@ -73,12 +78,12 @@ describe("the emission plan of a document", () => {
 			fc.property(hostsArb, (hosts) => {
 				// A writable copy: an open document is this test's subject, and
 				// `buildDoc` hands out a settled one.
-				const open = structuredClone(hostsDoc(hosts));
+				const open = mistypedAsSettled(structuredClone(hostsDoc(hosts)));
 				const fresh = planOf(open);
 				// An open document gets a new plan each time it is asked.
 				expect(emissionPlan(open)).not.toBe(emissionPlan(open));
 
-				const settled = produce(hostsDoc(hosts), () => {});
+				const settled = hostsDoc(hosts);
 				expect(planOf(settled)).toEqual(fresh);
 				const remembered = emissionPlan(settled);
 				expect(emissionPlan(settled)).toBe(remembered);
@@ -86,7 +91,7 @@ describe("the emission plan of a document", () => {
 
 				// A draft written after a question was asked of it.
 				produce(settled, (draft) => {
-					const doc = draft as unknown as BlueprintDoc;
+					const doc = mistypedAsSettled(draft);
 					expect(planOf(doc)).toEqual(fresh);
 					const [moduleUuid] = draft.moduleOrder;
 					if (moduleUuid === undefined) return;
@@ -95,7 +100,7 @@ describe("the emission plan of a document", () => {
 					mod.caseSearchConfig = { formsReadSearch: true };
 					mod.caseType = "patient";
 					expect(planOf(doc)).toEqual(
-						planOf(JSON.parse(JSON.stringify(doc)) as BlueprintDoc),
+						planOf(mistypedAsSettled(structuredClone(current(draft)))),
 					);
 				});
 			}),
@@ -104,12 +109,9 @@ describe("the emission plan of a document", () => {
 	});
 
 	it("lowers a case list registration form into the module it plans", () => {
-		const doc = produce(
-			hostsDoc([
-				{ forms: 2, readsSearch: true, registration: true, caseType: true },
-			]),
-			() => {},
-		);
+		const doc = hostsDoc([
+			{ forms: 2, readsSearch: true, registration: true, caseType: true },
+		]);
 		const plan = emissionPlan(doc);
 		expect(plan.synthetic.size).toBe(1);
 		expect(plan.doc.moduleOrder).toHaveLength(2);

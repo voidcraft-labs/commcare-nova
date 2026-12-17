@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import type { NovaUIMessage } from "@/lib/chat/attachmentRefs";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { canonicalAppGenesis } from "@/lib/doc/scaffolds";
-import type { BlueprintDoc } from "@/lib/doc/types";
 import { asMediaAssetId } from "@/lib/domain/multimedia";
 import {
 	adoptTranscriptKeepingRicherLocal,
@@ -544,7 +546,7 @@ describe("new-app Project handoff", () => {
 	});
 
 	it("accepts only a complete authoritative activation receipt", () => {
-		const empty: BlueprintDoc = {
+		const empty = hydratePersistedBlueprint({
 			appId: "app-1",
 			appName: "",
 			connectRoles: [],
@@ -556,8 +558,7 @@ describe("new-app Project handoff", () => {
 			moduleOrder: [],
 			formOrder: {},
 			fieldOrder: {},
-			fieldParent: {},
-		};
+		});
 		const genesis = canonicalAppGenesis(empty);
 		const verdict = mutationCommitVerdict(
 			empty,

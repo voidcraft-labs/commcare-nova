@@ -2,6 +2,7 @@ import type { Draft } from "immer";
 import type {
 	AppLocalization,
 	BlueprintDoc,
+	BlueprintDocShape,
 	LanguageTag,
 	LocalizedValue,
 	TranslationEntry,
@@ -59,7 +60,10 @@ function withValueModeAgainst(
 
 import { NO_SEARCH_SCREEN_TITLE } from "@/lib/domain/modules";
 
-type SlotWriter = (draft: Draft<BlueprintDoc>, value: LocalizedValue) => void;
+type SlotWriter = (
+	draft: Draft<BlueprintDocShape>,
+	value: LocalizedValue,
+) => void;
 
 /** Where a unit's source text lives in the document, as a writer of that slot; undefined for a
  *  unit whose source is Nova's own sentence (a system unit), which no document holds. */
@@ -391,7 +395,7 @@ export function staleSourceTranslation(
  * defaults belong to their generator: their language-specific wording travels
  * with the language, including saved drafts, review and worker fallbacks. */
 export function rebaseSourceLanguage(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	doc: BlueprintDoc,
 	target: LanguageTag,
 	mode: "saved-document" | "reading",

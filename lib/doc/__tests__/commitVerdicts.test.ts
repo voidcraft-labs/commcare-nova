@@ -16,7 +16,12 @@ import { assertAdmittedDoc } from "./admittedDoc";
  */
 
 import { describe, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { validationError } from "@/lib/commcare/validator/errors";
 import {
 	describeCommitFindings,
@@ -655,13 +660,12 @@ describe("expressionEditVerdict names the platform that refuses a read", () => {
 			currentCaseType: "patient",
 			knownInputs: [],
 		});
-		const doc: BlueprintDoc =
+		const doc =
 			runsOnlyOn === undefined
 				? fixture.doc
-				: {
-						...fixture.doc,
-						appSettings: { ...fixture.doc.appSettings, runsOnlyOn },
-					};
+				: editDoc(fixture.doc, (draft) => {
+						draft.appSettings.runsOnlyOn = runsOnlyOn;
+					});
 		const context = slotContext(doc, fixture.slot, fixture.lookupTables);
 		if (context === undefined) throw new Error("The column has no slot.");
 		return context;

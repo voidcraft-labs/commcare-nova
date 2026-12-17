@@ -87,7 +87,16 @@
 				"**/lib/ui/**",
 				"!**/__tests__/**"
 			]
-		}
+		},
+		{
+			"path": "./lib/lint/settledDocumentCast.grit",
+			"includes": [
+				"**",
+				"!**/lib/domain/settled.ts",
+				"!**/lib/__tests__/mistypedAsSettled.ts"
+			]
+		},
+		"./lib/lint/immerAutoFreeze.grit"
 	],
 	"overrides": [
 		{

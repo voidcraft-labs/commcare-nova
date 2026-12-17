@@ -7,9 +7,10 @@
  * difference is ever filed under no line.
  */
 import * as fc from "fast-check";
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	CASE_LIST_KEY_PARTS,
 	type DocumentChanges,
@@ -21,6 +22,7 @@ import {
 import { documentDifferences } from "@/lib/doc/documentDifferences";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	caseListConfigSchema,
 	formSchema,
@@ -30,6 +32,7 @@ import {
 	type TranslationEntry,
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { documentChangeLines } from "@/lib/publish/documentChangeCopy";
 import { endpoint, endpointArb } from "./diffEndpoints";
 
@@ -139,18 +142,17 @@ function build(): BlueprintDoc {
  */
 const BASE = build();
 
+/** A settled copy of `BASE` of its own, equal to it and to every other. */
 function base(): BlueprintDoc {
-	return structuredClone(BASE);
+	return settledCopyOf(freeze(structuredClone(BASE), true));
 }
 
 /** `base()` with an edit made straight to the stored shape. */
-function edited(edit: (doc: BlueprintDoc) => void): BlueprintDoc {
-	const doc = base();
-	edit(doc);
-	return doc;
+function edited(edit: (doc: BlueprintDocShape) => void): BlueprintDoc {
+	return editDoc(base(), edit);
 }
 
-function relabel(doc: BlueprintDoc, field: string, label: string): void {
+function relabel(doc: BlueprintDocShape, field: string, label: string): void {
 	const held = doc.fields[field as typeof EDD];
 	if (!("label" in held)) throw new Error("the fixture's field has a label");
 	held.label = proseText(label);
@@ -166,7 +168,7 @@ function linesOf(changes: DocumentChanges) {
 describe("documentChanges", () => {
 	it("is empty for one document and for no differences given", () => {
 		const doc = base();
-		const none = documentChanges(doc, structuredClone(doc));
+		const none = documentChanges(doc, base());
 		expect(none.count).toBe(0);
 		expect(linesOf(none)).toEqual({ hq: [], nova: [] });
 		const other = edited((d) => {

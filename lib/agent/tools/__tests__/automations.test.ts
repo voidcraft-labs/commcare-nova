@@ -14,7 +14,7 @@ import type { PreparedMutationCandidate } from "@/lib/doc/commitVerdicts";
 import {
 	type Automation,
 	automationMessageText,
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	type Uuid,
 } from "@/lib/domain";
 
@@ -39,7 +39,7 @@ import {
 const RULE_UUID = testUuid("tool-automation");
 const UPDATE_UUID = testUuid("tool-automation-update");
 
-function makeHarness(initialDoc: BlueprintDoc): ToolWorkspaceHarness {
+function makeHarness(initialDoc: BlueprintDocShape): ToolWorkspaceHarness {
 	return makeToolWorkspaceHarness(expectAdmittedDoc(initialDoc), {
 		appId: "app-automations",
 		userId: "member",
@@ -47,7 +47,9 @@ function makeHarness(initialDoc: BlueprintDoc): ToolWorkspaceHarness {
 	});
 }
 
-function doc(): BlueprintDoc {
+/** An open copy of the fixture: each test writes it before the harness
+ * settles it. */
+function doc(): BlueprintDocShape {
 	const value = structuredClone(
 		makeCanonicalGenesisDoc("Automations", "app-automations"),
 	);
@@ -524,8 +526,9 @@ describe("automation shared tools", () => {
 			[peerRule.uuid]: peerRule,
 		};
 		authoritativeDoc.automationOrder = [RULE_UUID, peerRule.uuid];
+		const authoritative = expectAdmittedDoc(authoritativeDoc);
 		mocks.readAuthoring.mockResolvedValue({
-			blueprint: expectAdmittedDoc(authoritativeDoc),
+			blueprint: authoritative,
 			blueprintSeq: 9,
 			organization: { revision: "4", locations: [] },
 		});
@@ -536,7 +539,7 @@ describe("automation shared tools", () => {
 		});
 
 		expect(updated.mutations).toEqual([]);
-		expect(h.currentDoc()).toBe(authoritativeDoc);
+		expect(h.currentDoc()).toBe(authoritative);
 		expect(h.currentDoc().automations?.[peerRule.uuid]).toEqual(peerRule);
 		expect(updated.result).toMatchObject({
 			ok: true,
@@ -566,8 +569,9 @@ describe("automation shared tools", () => {
 		const peerAutomation = authoritativeDoc.automations?.[RULE_UUID];
 		if (peerAutomation === undefined) throw new Error("missing automation");
 		peerAutomation.name = "Peer renamed this rule";
+		const authoritative = expectAdmittedDoc(authoritativeDoc);
 		mocks.readAuthoring.mockResolvedValue({
-			blueprint: expectAdmittedDoc(authoritativeDoc),
+			blueprint: authoritative,
 			blueprintSeq: 10,
 			organization: { revision: "5", locations: [] },
 		});
@@ -584,7 +588,7 @@ describe("automation shared tools", () => {
 					"This automation changed concurrently. Read automations again and retry from the current complete state.",
 			},
 		});
-		expect(h.currentDoc()).toBe(authoritativeDoc);
+		expect(h.currentDoc()).toBe(authoritative);
 		expect(h.recordMutations).not.toHaveBeenCalled();
 		expect(mocks.readOrganization).not.toHaveBeenCalled();
 		expect(mocks.readAuthoring).toHaveBeenCalledTimes(1);

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { AutomationHostAmbiguityError } from "@/lib/case-store";
-import { automationSchema, type BlueprintDoc } from "@/lib/domain";
+import { automationSchema } from "@/lib/domain";
 import { OrganizationError } from "@/lib/organization/errors";
 
 const mocks = vi.hoisted(() => ({
@@ -48,7 +48,7 @@ function fixture() {
 				],
 			},
 		],
-	}) as BlueprintDoc;
+	});
 	const automation = automationSchema.parse({
 		uuid: AUTOMATION_UUID,
 		kind: "case-update",

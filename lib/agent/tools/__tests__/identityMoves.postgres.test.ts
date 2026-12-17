@@ -48,9 +48,7 @@ const VISITS = U("visits");
 /** The follow-up's query repeat as a publish recorded it: its rows set
  *  when the form opens. */
 function published(): BlueprintDoc {
-	return expectAdmittedDoc({
-		...holdVisits(moveFixture(), "model-iteration"),
-	});
+	return expectAdmittedDoc(holdVisits(moveFixture(), "model-iteration"));
 }
 
 /** The query as an author writes it into the repeat. */

@@ -532,10 +532,10 @@ async function readBack(doc: BlueprintDoc, edits: ExportEdits = {}) {
 }
 
 describe("every place Nova keeps a case operation in", () => {
-	it.each(Object.keys(DOCUMENTS))(
+	it.each(Object.entries(DOCUMENTS))(
 		"reads %s back to the canonical document, with no finding",
-		async (name) => {
-			const doc = (DOCUMENTS[name] as () => BlueprintDoc)();
+		async (_name, make) => {
+			const doc = make();
 			const outcome = await readBack(doc);
 			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
 			expect(outcome.defects).toEqual([]);
@@ -567,10 +567,10 @@ describe("every place Nova keeps a case operation in", () => {
 		},
 	);
 
-	it.each(Object.keys(UPDATES_BESIDE_A_BARE_OWN))(
+	it.each(Object.entries(UPDATES_BESIDE_A_BARE_OWN))(
 		"prints an update beside a bare own arm, %s, as the own arm it is read as",
-		(name) => {
-			const doc = (UPDATES_BESIDE_A_BARE_OWN[name] as () => BlueprintDoc)();
+		(_name, make) => {
+			const doc = make();
 			const own = updateBesideBareOwnAsOwnArm(doc);
 			expect(own).not.toBe(doc);
 			const ownArm = own.forms[id("form")]?.caseOperations?.[0];
@@ -618,10 +618,10 @@ describe("every place Nova keeps a case operation in", () => {
 			}),
 	};
 
-	it.each(Object.keys(KEEPING_UPDATES))(
+	it.each(Object.entries(KEEPING_UPDATES))(
 		"keeps an update beside a bare own arm stating %s",
-		async (name) => {
-			const doc = (KEEPING_UPDATES[name] as () => BlueprintDoc)();
+		async (_name, make) => {
+			const doc = make();
 			expect(updateBesideBareOwnAsOwnArm(doc)).toBe(doc);
 			const outcome = await readBack(doc);
 			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);

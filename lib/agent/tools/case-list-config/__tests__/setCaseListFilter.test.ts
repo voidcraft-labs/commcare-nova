@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import {
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	plainColumn,
 	simpleSearchInputDef,
 } from "@/lib/domain";
@@ -19,6 +19,7 @@ import {
 	prop,
 	relationStep,
 } from "@/lib/domain/expression";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { setCaseListFilterTool } from "../setCaseListFilter";
 import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
 
@@ -279,7 +280,7 @@ describe("setCaseListFilter", () => {
 		const baseDoc = makeCaseListDoc();
 		const existingConfig = baseDoc.modules[MOD_A].caseListConfig;
 		if (!existingConfig) throw new Error("fixture case list missing");
-		const doc: BlueprintDoc = {
+		const docShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				...baseDoc.modules,
@@ -293,6 +294,7 @@ describe("setCaseListFilter", () => {
 				},
 			},
 		};
+		const doc = settledCopyOf(docShape);
 
 		const h = makeCaseListFixture(doc);
 		const result = await h.runTool(setCaseListFilterTool, {

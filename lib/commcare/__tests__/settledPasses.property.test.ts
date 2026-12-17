@@ -9,22 +9,26 @@
  *
  * The open and the settled copy are each a `structuredClone` of the draw, so
  * freezing is the one difference between them. The membership oracle is the
- * scan each fast path replaced (`structuralScans.ts`).
+ * scan each fast path replaced (`structuralScans.ts`). An open copy or a
+ * draft handed to a pass that takes a settled document is what the compiler
+ * cannot rule out at run time, so it reaches the pass through
+ * `mistypedAsSettled`, and the pass's own runtime check must keep it from
+ * taking a remembered answer.
  */
 import * as fc from "fast-check";
 import { current, freeze, produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
 import { emissionPlan } from "@/lib/commcare/emissionPlan";
 import { expandDoc } from "@/lib/commcare/expander";
 import { runValidation } from "@/lib/commcare/validator/runner";
-import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	expectScreensAgree,
 	scan,
 } from "@/lib/domain/__tests__/structuralScans";
 import { caseSlotFacts } from "@/lib/domain/basicCaseSlots";
-import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain/blueprint";
 import {
 	firstModuleListingForm,
 	firstOrderedModuleListingForm,
@@ -33,6 +37,7 @@ import {
 } from "@/lib/domain/formMembership";
 import { operationCaseType, orderedCaseOperations } from "@/lib/domain/forms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
+import { settledCopyOf } from "@/lib/domain/settled";
 import type { Uuid } from "@/lib/domain/uuid";
 import { advancedDocArbitrary } from "./advancedDocArbitrary";
 import { manifestFor } from "./compilerEvidence";
@@ -46,6 +51,12 @@ function outcome<T>(run: () => T): { value: T } | { threw: string } {
 	} catch (error) {
 		return { threw: error instanceof Error ? error.message : String(error) };
 	}
+}
+
+/** A settled copy of `doc` that shares no part with it, so nothing is
+ *  remembered for it yet. */
+function freshCopy(doc: BlueprintDoc): BlueprintDoc {
+	return settledCopyOf(freeze(structuredClone(doc), true));
 }
 
 /** The plan with its maps as plain entries, for comparison. */
@@ -63,7 +74,10 @@ function planOf(doc: BlueprintDoc) {
 }
 
 /** Every per-form lookup of `doc` answers as the scan over `oracle` does. */
-function expectFormLookupsAgree(doc: BlueprintDoc, oracle: BlueprintDoc) {
+function expectFormLookupsAgree(
+	doc: BlueprintDocShape,
+	oracle: BlueprintDocShape,
+) {
 	for (const formUuid of Object.keys(oracle.forms) as Uuid[]) {
 		expect(firstModuleListingForm(doc.formOrder, formUuid)).toBe(
 			scan.first(oracle.formOrder, formUuid),
@@ -92,21 +106,40 @@ function expectFormLookupsAgree(doc: BlueprintDoc, oracle: BlueprintDoc) {
 					: operation.caseType,
 			);
 		}
-		expect([...caseSlotFacts(doc, formUuid).moduleCaseTypes].sort()).toEqual(
-			[
-				...new Set(
-					Object.values(oracle.modules).flatMap((mod) =>
-						mod.caseType ? [mod.caseType] : [],
-					),
-				),
-			].sort(),
-		);
 	}
+}
+
+/** Each form's case slot facts of `doc` name the case types `oracle`'s
+ *  modules name. */
+function expectCaseSlotFactsAgree(
+	doc: BlueprintDoc,
+	oracle: BlueprintDocShape,
+) {
+	const moduleCaseTypes = [
+		...new Set(
+			Object.values(oracle.modules).flatMap((mod) =>
+				mod.caseType ? [mod.caseType] : [],
+			),
+		),
+	].sort();
+	for (const formUuid of Object.keys(oracle.forms) as Uuid[])
+		expect([...caseSlotFacts(doc, formUuid).moduleCaseTypes].sort()).toEqual(
+			moduleCaseTypes,
+		);
+}
+
+/** The emission plan and the validator run over `doc` give what they give
+ *  over `plain`, a copy no remembered answer serves. */
+function expectPassesAgree(doc: BlueprintDoc, plain: BlueprintDoc): void {
+	expect(planOf(doc)).toEqual(planOf(plain));
+	expect(outcome(() => runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE))).toEqual(
+		outcome(() => runValidation(plain, LOOKUP_CONTEXT_UNAVAILABLE)),
+	);
 }
 
 /** A write that moves the first listed form of the first menu listing one
  *  to the last menu, and gives that menu another case type. */
-function rearrange(draft: BlueprintDoc): void {
+function rearrange(draft: BlueprintDocShape): void {
 	const from = draft.moduleOrder.find(
 		(moduleUuid) => (draft.formOrder[moduleUuid]?.length ?? 0) > 0,
 	);
@@ -133,22 +166,16 @@ describe("a whole-document pass over a settled document", () => {
 		async (_name, arbitrary, numRuns) => {
 			await fc.assert(
 				fc.property(arbitrary, (draw) => {
-					rebuildFieldParent(draw);
-					const open = structuredClone(draw);
-					const settled = freeze(structuredClone(draw), true);
+					const open = mistypedAsSettled(structuredClone(draw));
+					const settled = freshCopy(draw);
 
 					expectFormLookupsAgree(settled, open);
 					expectFormLookupsAgree(settled, open);
+					expectCaseSlotFactsAgree(settled, open);
 					expectScreensAgree(settled, open);
 
-					expect(planOf(settled)).toEqual(planOf(open));
+					expectPassesAgree(settled, open);
 					expect(emissionPlan(settled)).toBe(emissionPlan(settled));
-
-					expect(
-						outcome(() => runValidation(settled, LOOKUP_CONTEXT_UNAVAILABLE)),
-					).toEqual(
-						outcome(() => runValidation(open, LOOKUP_CONTEXT_UNAVAILABLE)),
-					);
 					expect(
 						outcome(() => expandDoc(settled, { assets: manifestFor(settled) })),
 					).toEqual(
@@ -156,20 +183,20 @@ describe("a whole-document pass over a settled document", () => {
 					);
 
 					produce(settled, (draft) => {
-						const doc = draft as unknown as BlueprintDoc;
-						expectFormLookupsAgree(doc, current(draft) as BlueprintDoc);
-						expectScreensAgree(doc, current(draft) as BlueprintDoc);
-						rearrange(doc);
-						const written = current(draft) as BlueprintDoc;
-						expectFormLookupsAgree(doc, written);
-						expectScreensAgree(doc, written);
-						expect(planOf(doc)).toEqual(planOf(written));
-						expect(
-							outcome(() => runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)),
-						).toEqual(
-							outcome(() => runValidation(written, LOOKUP_CONTEXT_UNAVAILABLE)),
-						);
+						const doc = mistypedAsSettled(draft);
+						expectFormLookupsAgree(draft, current(draft));
+						expectCaseSlotFactsAgree(doc, current(draft));
+						expectScreensAgree(draft, current(draft));
+						rearrange(draft);
+						const written = mistypedAsSettled(current(draft));
+						expectFormLookupsAgree(draft, written);
+						expectCaseSlotFactsAgree(doc, written);
+						expectScreensAgree(draft, written);
+						expectPassesAgree(doc, written);
 					});
+					const written = produce(settled, rearrange);
+					expectCaseSlotFactsAgree(written, structuredClone(written));
+					expectPassesAgree(written, freshCopy(written));
 				}),
 				{ numRuns, seed: 20261119 },
 			);

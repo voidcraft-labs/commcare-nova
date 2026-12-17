@@ -20,7 +20,12 @@ import type {
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { wirePathFor } from "@/lib/commcare/multimedia/assetWirePath";
 import { DERIVED_WIRE_IDENTITY } from "@/lib/commcare/wireIdentity";
-import type { BlueprintDoc, TargetedCaseOperation, Uuid } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	TargetedCaseOperation,
+	Uuid,
+} from "@/lib/domain";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { eq, literal } from "@/lib/domain/expression";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
@@ -212,7 +217,7 @@ describe("adoptedIdentityRows", () => {
 // ── Keyed case ids ───────────────────────────────────────────────────────
 
 /** The keyed create of the operation fixture, and the form that holds it. */
-function keyedCreate(doc: BlueprintDoc): {
+function keyedCreate(doc: BlueprintDocShape): {
 	readonly formUuid: Uuid;
 	readonly create: TargetedCaseOperation;
 } {
@@ -313,9 +318,10 @@ describe("keyed case ids", () => {
 	});
 
 	it("takes the derivation once the operation creates another type", () => {
-		const retyped = structuredClone(doc);
+		const retyped = editDoc(doc, (draft) => {
+			keyedCreate(draft).create.caseType = "patient";
+		});
 		const moved = keyedCreate(retyped).create;
-		moved.caseType = "patient";
 		const prefixes = keyedCaseIdPrefixesFor(retyped, rows);
 		expect(prefixes.size).toBe(0);
 		const emitted = emittedForms(retyped, prefixes);
@@ -333,32 +339,27 @@ describe("keyed case ids", () => {
 	it.each([false, true])(
 		"keeps one destination wire key for a joined namespace and separates a split (qualified rows: %s)",
 		(qualified) => {
-			const app = structuredClone(doc);
-			const writer = keyedCreate(app).create;
-			const other = {
-				...writer,
-				uuid: testUuid("second-key-writer"),
-				id: "other_writer",
-			};
+			const writer = keyedCreate(doc).create;
+			const otherUuid = testUuid("second-key-writer");
 			const otherSource = authoredCaseIdPrefix({
 				appId: "hq-other-source-app",
 				formUuid,
-				operationUuid: other.uuid,
-				caseType: other.caseType,
+				operationUuid: otherUuid,
+				caseType: writer.caseType,
 			});
 			const retained = qualified
 				? authoredCaseIdPrefix({
 						appId: "same-namespace-on-a-different-destination",
 						formUuid,
-						operationUuid: other.uuid,
-						caseType: other.caseType,
+						operationUuid: otherUuid,
+						caseType: writer.caseType,
 					})
 				: otherSource;
 			const destination = [
 				...rows,
 				{
-					operationUuid: other.uuid,
-					caseType: other.caseType,
+					operationUuid: otherUuid,
+					caseType: writer.caseType,
 					prefix: otherSource,
 					...(qualified && { localPrefix: retained }),
 				},
@@ -372,12 +373,19 @@ describe("keyed case ids", () => {
 					newNamespace: true as const,
 				},
 			});
-			writer.placement = place(retained);
-			other.placement = { ...place(retained), path: ["other_case_block"] };
-			app.forms[formUuid]?.caseOperations?.push(other);
+			const app = editDoc(doc, (draft) => {
+				const held = keyedCreate(draft).create;
+				held.placement = place(retained);
+				draft.forms[formUuid]?.caseOperations?.push({
+					...writer,
+					uuid: otherUuid,
+					id: "other_writer",
+					placement: { ...place(retained), path: ["other_case_block"] },
+				});
+			});
 			const joined = keyedCaseIdPrefixesFor(app, destination);
 			expect(joined.get(writer.uuid)).toBe(otherSource);
-			expect(joined.get(other.uuid)).toBe(otherSource);
+			expect(joined.get(otherUuid)).toBe(otherSource);
 
 			const split = authoredCaseIdPrefix({
 				appId: "a-new-key-space",
@@ -385,15 +393,17 @@ describe("keyed case ids", () => {
 				operationUuid: writer.uuid,
 				caseType: writer.caseType,
 			});
-			writer.placement = place(split);
-			const separated = keyedCaseIdPrefixesFor(app, destination);
+			const splitApp = editDoc(app, (draft) => {
+				keyedCreate(draft).create.placement = place(split);
+			});
+			const separated = keyedCaseIdPrefixesFor(splitApp, destination);
 			expect(separated.has(writer.uuid)).toBe(false);
-			expect(separated.get(other.uuid)).toBe(otherSource);
-			const recovered = keyedCaseIdPrefixesFor(app, destination.slice(1), [
+			expect(separated.get(otherUuid)).toBe(otherSource);
+			const recovered = keyedCaseIdPrefixesFor(splitApp, destination.slice(1), [
 				{ wirePrefix: sourcePrefix, localPrefix: split },
 			]);
 			expect(recovered.get(writer.uuid)).toBe(sourcePrefix);
-			expect(recovered.get(other.uuid)).toBe(otherSource);
+			expect(recovered.get(otherUuid)).toBe(otherSource);
 		},
 	);
 
@@ -426,12 +436,13 @@ describe("keyed case ids", () => {
 	});
 
 	it("passes nothing for an operation the document no longer holds", () => {
-		const removed = structuredClone(doc);
-		const form = removed.forms[formUuid];
-		if (form === undefined) throw new Error("The fixture lost its form.");
-		form.caseOperations = form.caseOperations?.filter(
-			(operation) => operation.uuid !== create.uuid,
-		);
+		const removed = editDoc(doc, (draft) => {
+			const form = draft.forms[formUuid];
+			if (form === undefined) throw new Error("The fixture lost its form.");
+			form.caseOperations = form.caseOperations?.filter(
+				(operation) => operation.uuid !== create.uuid,
+			);
+		});
 		expect(keyedCaseIdPrefixesFor(removed, rows).size).toBe(0);
 	});
 });
@@ -843,7 +854,9 @@ describe("adoptedAppBaselineWrite", () => {
 				field.label_media = { image: picture };
 			},
 		);
-		const withLogo = { ...doc, logo };
+		const withLogo = editDoc(doc, (draft) => {
+			draft.logo = logo;
+		});
 		const asset = (assetId: MediaAssetId, wirePath: string) =>
 			[
 				assetId,

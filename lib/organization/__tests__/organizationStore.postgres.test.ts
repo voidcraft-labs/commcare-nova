@@ -7,6 +7,7 @@
 // these rows rather than a fourth thing to re-tenant. None of that can be
 // asserted about SQL a test merely composed.
 
+import { produce } from "immer";
 import { sql } from "kysely";
 import { Client } from "pg";
 import { describe, expect, it } from "vitest";
@@ -38,6 +39,7 @@ import {
 	asUuid,
 	automationMessageText,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type OrganizationLevel,
 	type Persona,
 	type Uuid,
@@ -48,6 +50,7 @@ import {
 	term,
 } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	assertLocationOwnerTargetsValid,
 	assertPersonaAssignmentsValid,
@@ -118,7 +121,7 @@ function orgDoc(): BlueprintDoc {
 		[PERSONA_ASHA]: { uuid: PERSONA_ASHA, name: "Asha" },
 		[PERSONA_BIMAL]: { uuid: PERSONA_BIMAL, name: "Bimal" },
 	};
-	return {
+	const shape: BlueprintDocShape = {
 		...base,
 		organizationLevels: {
 			[REGION]: level(REGION, "region", "Region"),
@@ -129,6 +132,7 @@ function orgDoc(): BlueprintDoc {
 		personas,
 		personaOrder: [PERSONA_ASHA, PERSONA_BIMAL],
 	};
+	return settledCopyOf(shape);
 }
 
 function workflowOrgDoc(): BlueprintDoc {
@@ -2812,11 +2816,18 @@ describe("locations store — archived places hold nothing", () => {
 
 describe("locations store — the doc round-trips its collections", () => {
 	it("keeps organization levels out of the persisted doc when empty", async () => {
-		const doc = orgDoc();
-		delete (doc as { organizationLevels?: unknown }).organizationLevels;
-		delete (doc as { organizationLevelOrder?: unknown }).organizationLevelOrder;
-		delete (doc as { personas?: unknown }).personas;
-		delete (doc as { personaOrder?: unknown }).personaOrder;
+		const doc = produce(orgDoc(), (draft) => {
+			const bare: {
+				organizationLevels?: unknown;
+				organizationLevelOrder?: unknown;
+				personas?: unknown;
+				personaOrder?: unknown;
+			} = draft;
+			delete bare.organizationLevels;
+			delete bare.organizationLevelOrder;
+			delete bare.personas;
+			delete bare.personaOrder;
+		});
 		await h.seedAppWithBlueprint(doc, {
 			id: "bare-app",
 			owner: ACTOR_A,

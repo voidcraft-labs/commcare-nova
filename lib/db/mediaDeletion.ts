@@ -3,11 +3,7 @@
 import type { Transaction } from "kysely";
 import { type AppCapability, roleAllowsApp } from "@/lib/auth/projectRoles";
 import type { MediaAssetId } from "@/lib/domain";
-import {
-	asWalkableDoc,
-	describeCarrier,
-	walkAuthoredAssetRefs,
-} from "@/lib/domain/mediaRefs";
+import { describeCarrier, walkAuthoredAssetRefs } from "@/lib/domain/mediaRefs";
 import { type MediaAssetRecord, mediaAssetRecordFromRow } from "./mediaAssets";
 import {
 	hydrateReferenceApp,
@@ -116,7 +112,7 @@ async function persistedAppReferencesInTransaction(
 		const doc = hydrateReferenceApp(app);
 		const carriers = [
 			...new Set(
-				[...walkAuthoredAssetRefs(asWalkableDoc(doc))]
+				[...walkAuthoredAssetRefs(doc)]
 					.filter((ref) => ref.assetId === args.assetId)
 					.map(describeCarrier),
 			),

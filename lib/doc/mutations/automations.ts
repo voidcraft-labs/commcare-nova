@@ -1,6 +1,6 @@
 import type { Draft } from "immer";
 import { spliceAfter } from "@/lib/doc/mutations/sequence";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type { BlueprintDocShape, Mutation } from "@/lib/doc/types";
 import {
 	type Automation,
 	ownRecordValue,
@@ -99,7 +99,7 @@ function applyPatch(
 }
 
 function removeAutomation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	uuid: string,
 	targetKind: Automation["kind"],
 ): void {
@@ -116,7 +116,7 @@ function removeAutomation(
 }
 
 export function applyAutomationMutation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mut: AutomationMutation,
 ): void {
 	switch (mut.kind) {

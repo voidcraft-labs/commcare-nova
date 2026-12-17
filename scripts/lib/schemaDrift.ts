@@ -37,7 +37,7 @@
 import type { Kysely } from "kysely";
 import type { Database } from "../../lib/case-store/postgres/connection";
 import { buildCaseTypeMap } from "../../lib/case-store/store";
-import { type PersistableDoc, USERCASE_CASE_TYPE } from "../../lib/domain";
+import { type BlueprintDoc, USERCASE_CASE_TYPE } from "../../lib/domain";
 import {
 	type CasePropertyDataType,
 	casePropertyDataTypes,
@@ -167,7 +167,7 @@ function canonicalJson(value: unknown): string {
 export async function computeSchemaDrift(
 	db: Kysely<Database>,
 	appId: string,
-	blueprint: PersistableDoc,
+	blueprint: BlueprintDoc,
 ): Promise<CaseTypeDrift[]> {
 	const storedRows = await db
 		.selectFrom("case_type_schemas")
@@ -189,7 +189,7 @@ export async function computeSchemaDrift(
  * drift scan and the drift writer get.
  */
 export function compareStoredSchemas(
-	blueprint: PersistableDoc,
+	blueprint: BlueprintDoc,
 	storedByType: ReadonlyMap<string, unknown>,
 	linkedProperties: ReadonlyMap<string, readonly string[]>,
 ): CaseTypeDrift[] {

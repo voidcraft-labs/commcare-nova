@@ -1,0 +1,19 @@
+or {
+	or {
+		JsPropertyObjectMember(name=$key, value=$value) where {
+			$key <: r"[\"']?autoFreeze[\"']?",
+			! $value <: `true`
+		},
+		JsShorthandPropertyObjectMember() as $member where {
+			$member <: r"autoFreeze"
+		}
+	} as $option where {
+		register_diagnostic(span=$option, message="This gives Immer an autoFreeze option other than true. A document such an Immer writes stays open, and an open document is not one a derivation can remember answers for: each whole-app question of it is answered again by copying or scanning, which shows up as a slow edit on a large app far from this line. Use immer's default produce, which freezes what it writes, and settle a document assembled by hand with settledCopyOf (lib/domain/settled.ts).")
+	},
+	or {
+		`setAutoFreeze($_)`,
+		`$_.setAutoFreeze($_)`
+	} as $call where {
+		register_diagnostic(span=$call, message="This changes whether Immer freezes what it writes, for every produce in the process. A document written while freezing is off stays open, and an open document is not one a derivation can remember answers for: each whole-app question of it is answered again by copying or scanning, which shows up as a slow edit on a large app far from this line. Leave Immer's freezing on, and settle a document assembled by hand with settledCopyOf (lib/domain/settled.ts).")
+	}
+}

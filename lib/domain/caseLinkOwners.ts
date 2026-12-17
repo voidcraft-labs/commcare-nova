@@ -13,7 +13,7 @@ import {
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
 } from "./basicCaseSlots";
-import type { BlueprintDoc, PersistableDoc } from "./blueprint";
+import type { BlueprintDoc } from "./blueprint";
 import {
 	type CaseTypeFlow,
 	caseEffectLayout,
@@ -67,7 +67,6 @@ import {
 	menuWithInheritedCaseSettings,
 	routeContainsForm,
 } from "./listedForms";
-import { asWalkableDoc } from "./mediaRefs";
 import {
 	effectiveCaseSearchConfig,
 	isOwnerOnlyCaseSearchConfig,
@@ -153,10 +152,10 @@ interface Routes {
 	frames: ReturnType<typeof caseFrames>;
 	additional: boolean;
 }
-const routesByDoc = new WeakMap<PersistableDoc, Routes>();
+const routesByDoc = new WeakMap<BlueprintDoc, Routes>();
 
 /** Group entries once per document value. */
-function entryRoutes(given: PersistableDoc): Routes {
+function entryRoutes(given: BlueprintDoc): Routes {
 	const doc = documentValue(given);
 	const cached = routesByDoc.get(doc);
 	if (cached) return cached;
@@ -201,7 +200,7 @@ function entryRoutes(given: PersistableDoc): Routes {
 		const links = destinations(entry);
 		const submitted: Uuid[] = [];
 		for (const { target, otherwise } of links) {
-			if (otherwise && !otherwiseMayRun(frameDoc(doc), entry)) continue;
+			if (otherwise && !otherwiseMayRun(doc, entry)) continue;
 			const id = target.type === "form" ? target.formUuid : entry.uuid;
 			add(routes.incoming, id, entry.uuid);
 			for (const earlier of submitted) waitFor(earlier, id);
@@ -232,7 +231,7 @@ function entryRoutes(given: PersistableDoc): Routes {
 	return routes;
 }
 
-function hasAndroidCarry(doc: PersistableDoc, entry: Uuid) {
+function hasAndroidCarry(doc: BlueprintDoc, entry: Uuid) {
 	const form = doc.forms[entry];
 	if (!form || !declaresAndroid(doc)) return false;
 	const routes = entryRoutes(doc);
@@ -247,7 +246,7 @@ function hasAndroidCarry(doc: PersistableDoc, entry: Uuid) {
 /** Basic browse includes the other types on both platforms. An Advanced
  * manual datum lists just its own type. After standalone Search Android
  * keeps the result. Formplayer replays it against that narrower list. */
-function additionalTypes(doc: BlueprintDoc | PersistableDoc, entry: Uuid) {
+function additionalTypes(doc: BlueprintDoc, entry: Uuid) {
 	let advanced: boolean | undefined;
 	return (menu: Uuid) => {
 		const source = menuWithInheritedCaseSettings(doc, menu);
@@ -258,10 +257,7 @@ function additionalTypes(doc: BlueprintDoc | PersistableDoc, entry: Uuid) {
 			const module = owner === undefined ? undefined : doc.modules[owner];
 			advanced =
 				module !== undefined &&
-				advancedKindTriggers(
-					"fieldParent" in doc ? doc : asWalkableDoc(doc),
-					module.uuid,
-				).length > 0;
+				advancedKindTriggers(doc, module.uuid).length > 0;
 		}
 		if (!advanced) return others;
 		if (
@@ -285,11 +281,11 @@ type SelectionId = "session" | "waiting" | `selection:${Uuid}`;
 type FrameId = SelectionId | Uuid;
 
 /** The original form and each entry that shares its case changes. */
-export function caseLinkEntriesOf(doc: PersistableDoc, form: Uuid) {
+export function caseLinkEntriesOf(doc: BlueprintDoc, form: Uuid) {
 	return [form, ...(entryRoutes(doc).shared.get(form) ?? [])];
 }
 
-export function hasCarryingEntry(doc: PersistableDoc, form: Uuid) {
+export function hasCarryingEntry(doc: BlueprintDoc, form: Uuid) {
 	return (
 		declaresAndroid(doc) &&
 		caseLinkEntriesOf(doc, form).some(
@@ -352,10 +348,6 @@ function observedTypes(
 	return result;
 }
 
-function frameDoc(doc: BlueprintDoc | PersistableDoc): BlueprintDoc {
-	return "fieldParent" in doc ? doc : asWalkableDoc(doc);
-}
-
 interface Allocation {
 	readonly operationUuid: Uuid;
 	readonly caseType: string;
@@ -366,7 +358,7 @@ interface Allocation {
 /** Only root opens get an ID in the entry. A Basic child gets one even
  * when its creation is disabled. Another block can use that same ID. */
 function frameAllocations(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	entry: Uuid,
 	operations: readonly CaseOperation[],
 ): readonly Allocation[] {
@@ -383,16 +375,15 @@ function frameAllocations(
 	const owner = firstModuleListingForm(doc.formOrder, entry);
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu) return [];
-	const source = frameDoc(doc);
 	// A parent selector's final eligibility itself depends on these
 	// connections. Read only the triggers, as for the entry's choices.
-	if (advancedKindTriggers(source, menu.uuid).length)
-		return advancedEntryActions(source, entry).opens.flatMap((open, index) =>
+	if (advancedKindTriggers(doc, menu.uuid).length)
+		return advancedEntryActions(doc, entry).opens.flatMap((open, index) =>
 			open.repeat ? [] : [{ ...open, index }],
 		);
 	const own = operations.find((op) => op.action === "own");
 	const registration =
-		own && menu.caseType && registrationMintsOwnCaseId(source, entry)
+		own && menu.caseType && registrationMintsOwnCaseId(doc, entry)
 			? [
 					{
 						operationUuid: own.uuid,
@@ -404,7 +395,7 @@ function frameAllocations(
 			: [];
 	return [
 		...registration,
-		...rootBasicSubcaseCreates(source, entry).map((child) => ({
+		...rootBasicSubcaseCreates(doc, entry).map((child) => ({
 			...child,
 			index: child.index + registration.length,
 			own: false,
@@ -460,7 +451,7 @@ function namesChoice(name: FormLinkDatumName, choice: FrameChoice) {
  * checks the type then, before any earlier frame has submitted changes.
  * Automatic links consume the destination key, not the matched key. */
 function handoffs(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	entry: Uuid,
 	choices: FrameChoice[],
 	allocations: readonly Allocation[],
@@ -470,8 +461,7 @@ function handoffs(
 	const queued: QueuedForm[] = [];
 	let fallback: QueuedForm | undefined;
 	for (const link of destinations(doc.forms[entry])) {
-		if (link.otherwise && !otherwiseMayRun(frameDoc(doc), doc.forms[entry]))
-			continue;
+		if (link.otherwise && !otherwiseMayRun(doc, doc.forms[entry])) continue;
 		const dest = link.target;
 		if (
 			dest.type === "form" &&
@@ -481,7 +471,7 @@ function handoffs(
 		const target = dest.type === "form" ? dest.formUuid : entry;
 		let unused = choices;
 		const supplied: Binding[] = [];
-		const guarded = guardedLinkDatums(frameDoc(doc), entry, link.link);
+		const guarded = guardedLinkDatums(doc, entry, link.link);
 		const checks: string[] = [];
 		for (const choice of frames.choices(target)) {
 			let from: FrameId | undefined;
@@ -524,7 +514,7 @@ function handoffs(
 			};
 			supplied.push(binding);
 		}
-		const checked = formLinkMayNotRun(frameDoc(doc), entry, link.link);
+		const checked = formLinkMayNotRun(doc, entry, link.link);
 		// Every case check runs at dispatch, before the first destination
 		// can change the case. Reaching this form proves the same check
 		// passed on earlier links, but says nothing about extra conditions.
@@ -560,7 +550,7 @@ function handoffs(
 /** Apply this entry's changes to all possible opening types, or just
  * the type already bound to one particular waiting case. */
 function automaticSource(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	entry: Uuid,
 	unbound?: UnboundCaseConditions,
 	routes = entryRoutes(doc),
@@ -632,13 +622,13 @@ interface QueuedChoice {
 }
 
 type Carry = NonNullable<ReturnType<typeof automaticSource>>;
-const carriedByDoc = new WeakMap<PersistableDoc, Map<Uuid, Carried>>();
+const carriedByDoc = new WeakMap<BlueprintDoc, Map<Uuid, Carried>>();
 
 /** The types that earlier forms can supply before any change in this
  * form runs. A later guard can restore the same final type even when
  * an edit changes which types receive a property write. */
 export function automaticCarriedTypes(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	entry: Uuid,
 	unbound?: UnboundCaseConditions,
 ): Carried | undefined {
@@ -844,7 +834,7 @@ function interveningTypes(
 /** Find sources first, then propagate submitted types forward until
  * no new opening type reaches any choice in this part of the app. */
 function carriedTypes(
-	given: PersistableDoc,
+	given: BlueprintDoc,
 	entry: Uuid,
 	routes: Routes,
 	unbound?: UnboundCaseConditions,
@@ -946,7 +936,7 @@ type Origins = ReadonlySet<SelectionId> | null;
 /** A bare answer names the same case wherever its supplying row is in
  * scope. A wildcard can miss an answer change, and a filter or a formula
  * can return a different value at each use. */
-function caseAddresses(doc: PersistableDoc, formUuid: Uuid) {
+function caseAddresses(doc: BlueprintDoc, formUuid: Uuid) {
 	let parents: ReadonlyMap<Uuid, Uuid> | undefined;
 	const answerScope = (answer: Uuid) => {
 		parents ??= submissionLayout(formUuid, doc.fields, doc.fieldOrder).parents;
@@ -996,7 +986,7 @@ function allocatedId(
 /** A root create takes its ID while starting answers are still running.
  * An update, close or repeated create reads the settled calculation. */
 function allocatedIdSources(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	allocations: readonly Allocation[],
 	pendingGroups?: ReadonlySet<Uuid>,
@@ -1075,12 +1065,12 @@ function allocatedIdSources(
 // Nested entries can read one choice through their own menu or the
 // containing menu. Match the entry's references before following any
 // calculated choice. A shared form body uses its original menu aliases.
-function menuAliases(doc: PersistableDoc, form: Uuid) {
+function menuAliases(doc: BlueprintDoc, form: Uuid) {
 	const owner = firstModuleListingForm(doc.formOrder, form);
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu?.parentModuleUuid) return;
 	const aliases = new Map<Uuid, Uuid[]>();
-	for (const row of entrySelections(frameDoc(doc), {
+	for (const row of entrySelections(doc, {
 		kind: "form",
 		module: menu.uuid,
 		form,
@@ -1101,7 +1091,7 @@ function menuAliases(doc: PersistableDoc, form: Uuid) {
 }
 
 function openingChoices(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	moduleType: string | undefined,
 	operations: readonly CaseOperation[],
@@ -1469,7 +1459,7 @@ function openingChoices(
  * Check one entry for a finding, or all entries for the app's links.
  * The gate supplies planned operations before the first publish. */
 export function caseEntryTypes(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	entryUuid?: Uuid,
 	operations: readonly CaseOperation[] = orderedCaseOperations(
@@ -1878,7 +1868,7 @@ function canWriteOpeningCase(op: CaseOperation): boolean {
 /** A form link can supply another type even if the receiving form
  * writes no index. Avoid tracing a form that has no incoming route. */
 export function savedWriteTypesDependOnLayout(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 ): boolean {
@@ -1897,7 +1887,7 @@ export function savedWriteTypesDependOnLayout(
  * Keep the types that can actually reach the change separate from the
  * types that determined the shape of its generated update. */
 export function directLinkEffects(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	moduleType: string | undefined,
 	order: Order,
@@ -1955,7 +1945,7 @@ function linkOutcomes(
  * the link to run. Follow each ID once per distinct set of prerequisites
  * on its links. The first link's UUID identifies that set in the walk. */
 function linkedCaseTypes(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 	moduleType: string | undefined,
@@ -2519,7 +2509,7 @@ function linkedCaseTypes(
 /** A direct link can inherit conditions that narrow the types reaching it.
  * The live catalog and the reader follow the same submission order. */
 export function* caseOperationsWithLinkTypes(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	moduleType: string | undefined,
 	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,

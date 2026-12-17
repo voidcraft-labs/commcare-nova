@@ -30,7 +30,12 @@ import {
 	retainedReadingRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { commCareLocalization } from "@/lib/commcare/localization";
 import { exportedBody } from "@/lib/commcare/reader/__tests__/novaExport";
 import { sourceFromBody } from "@/lib/commcare/reader/__tests__/readerInput";
@@ -417,7 +422,9 @@ describe("acceptReading over sources CommCare HQ could hold", () => {
 	it("accepts an app with a Web Apps logo", async () => {
 		const logo = testMediaAssetId("logo");
 		const path = "jr://file/commcare/logo/data/hq_logo_web_apps.png";
-		const doc = { ...SHAPES, logo };
+		const doc = editDoc(SHAPES, (draft) => {
+			draft.logo = logo;
+		});
 		const source = await sourceFromBody(
 			exportedBody(doc, {
 				expand: { attachmentTarget: { origin: HOST, domain: DOMAIN } },

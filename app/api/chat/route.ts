@@ -116,10 +116,7 @@ import {
 	upsertThreadTurn,
 } from "@/lib/db/threads";
 import { getMonthlyUsage, UsageAccumulator } from "@/lib/db/usage";
-import {
-	hydratePersistedBlueprint,
-	toPersistableDoc,
-} from "@/lib/doc/fieldParent";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc, PersistableDoc } from "@/lib/domain";
 import { LogWriter } from "@/lib/log/writer";
 import { log } from "@/lib/logger";
@@ -2840,7 +2837,7 @@ export async function POST(req: Request) {
 								}
 								await materializeCaseStoreSchemas({
 									appId,
-									blueprint: finalApp.blueprint,
+									blueprint: hydratePersistedBlueprint(finalApp.blueprint),
 									syncedSeq: expectedSeq,
 								});
 								const head = await completeBuildOrchestration({
@@ -3683,7 +3680,7 @@ export async function POST(req: Request) {
 							try {
 								await materializeCaseStoreSchemas({
 									appId,
-									blueprint: toPersistableDoc(editDoc),
+									blueprint: editDoc,
 									...(editSeq !== undefined && { syncedSeq: editSeq }),
 								});
 							} catch (error) {

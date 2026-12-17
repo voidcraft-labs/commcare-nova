@@ -29,6 +29,7 @@ import {
 } from "../lib/case-store/postgres/connection";
 import { loadApp } from "../lib/db/apps";
 import { getAppDb, withAppTx } from "../lib/db/pg";
+import { hydratePersistedBlueprint } from "../lib/doc/fieldParent";
 import { runMain } from "./lib/main";
 import { computeSchemaDrift } from "./lib/schemaDrift";
 import { prepareSchemaDriftRepairInAppTransaction } from "./lib/schemaDriftMigration";
@@ -84,7 +85,11 @@ async function main() {
 			if (!execute) {
 				const appDoc = await loadApp(id);
 				if (appDoc === null) continue;
-				const drifts = await computeSchemaDrift(caseDb, id, appDoc.blueprint);
+				const drifts = await computeSchemaDrift(
+					caseDb,
+					id,
+					hydratePersistedBlueprint(appDoc.blueprint),
+				);
 				if (drifts.length === 0) continue;
 				console.log(`${id} (${appDoc.app_name || "unnamed"})`);
 				for (const drift of drifts) {

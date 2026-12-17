@@ -8,7 +8,7 @@ import { PreviewIdentityMenu } from "@/components/builder/PreviewIdentityMenu";
 import { useBuilderShortcuts } from "@/components/builder/useBuilderShortcuts";
 import { Button } from "@/components/shadcn/button";
 import { Input } from "@/components/shadcn/input";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { useBlueprintDoc } from "@/lib/doc/hooks/useBlueprintDoc";
@@ -35,8 +35,8 @@ import {
 import { useKeyboardShortcuts } from "@/lib/ui/hooks/useKeyboardShortcuts";
 
 const personaUuid = asUuid("10000000-0000-4000-8000-000000007100");
-const source = {
-	...buildDoc({
+const source = editDoc(
+	buildDoc({
 		appId: "native-session",
 		modules: [
 			{
@@ -56,11 +56,13 @@ const source = {
 			},
 		],
 	}),
-	personas: { [personaUuid]: { uuid: personaUuid, name: "Asha" } },
-	personaOrder: [personaUuid],
-};
+	(draft) => {
+		draft.personas = { [personaUuid]: { uuid: personaUuid, name: "Asha" } };
+		draft.personaOrder = [personaUuid];
+	},
+);
 const admitted = evaluateCommit({
-	nextDoc: structuredClone(source),
+	nextDoc: source,
 	lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 });
 if (!admitted.ok) throw new Error(JSON.stringify(admitted));

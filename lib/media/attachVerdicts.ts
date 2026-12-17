@@ -46,7 +46,7 @@
 import type { Kysely } from "kysely";
 import { loadAssetsByIds, type MediaAssetRecord } from "@/lib/db/mediaAssets";
 import type { AppDatabase } from "@/lib/db/pg";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { PersistableDoc } from "@/lib/domain";
 import { walkAuthoredAssetRefs } from "@/lib/domain/mediaRefs";
 import type {
 	AssetKind,
@@ -164,7 +164,7 @@ export function describeMediaExpectationFailures(
  */
 export async function mediaAttachVerdict(args: {
 	projectId: string;
-	doc: BlueprintDoc;
+	doc: Pick<PersistableDoc, "appSettings">;
 	expectations: readonly MediaAttachExpectation[];
 }): Promise<MediaAttachVerdict> {
 	const { projectId, doc, expectations } = args;
@@ -213,7 +213,7 @@ export type MediaDeclarationVerdict =
  */
 export async function mediaDeclarationVerdict(args: {
 	projectId: string;
-	doc: BlueprintDoc;
+	doc: PersistableDoc;
 	db?: Kysely<AppDatabase>;
 }): Promise<MediaDeclarationVerdict> {
 	const { projectId, doc, db } = args;

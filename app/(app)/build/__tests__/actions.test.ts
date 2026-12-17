@@ -3,10 +3,12 @@ import { parseAppMaterializationReceipt } from "@/components/chat/chatLifecycle"
 import { AppAccessError } from "@/lib/db/appAccess";
 import { CommitReauthError } from "@/lib/db/commitGuard";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { canonicalAppGenesis } from "@/lib/doc/scaffolds";
-import type { BlueprintDoc } from "@/lib/doc/types";
 
 const mocks = vi.hoisted(() => {
 	return {
@@ -33,7 +35,7 @@ import { createStarterApp } from "../actions";
 /** What `createExplicitBlankApp` really hands back: the canonical starter, admitted through
  *  the same gate the database write runs behind. */
 function canonicalReceipt(appId: string) {
-	const empty: BlueprintDoc = {
+	const empty = hydratePersistedBlueprint({
 		appId,
 		appName: "",
 		connectRoles: [],
@@ -45,8 +47,7 @@ function canonicalReceipt(appId: string) {
 		moduleOrder: [],
 		formOrder: {},
 		fieldOrder: {},
-		fieldParent: {},
-	};
+	});
 	const genesis = canonicalAppGenesis(empty);
 	const verdict = mutationCommitVerdict(
 		empty,

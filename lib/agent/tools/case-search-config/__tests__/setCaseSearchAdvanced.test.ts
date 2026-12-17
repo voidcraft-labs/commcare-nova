@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseSearchConfig,
 	isOrdinaryCaseSearchConfig,
 	isOwnerOnlyCaseSearchConfig,
@@ -12,6 +12,7 @@ import {
 	type OwnerOnlyCaseSearchConfig,
 } from "@/lib/domain";
 import { matchAll, prop, term } from "@/lib/domain/expression";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { setCaseSearchAdvancedTool } from "../setCaseSearchAdvanced";
 import { MOD_A, makeCaseSearchDoc, makeCaseSearchFixture } from "./fixtures";
 
@@ -118,7 +119,7 @@ describe("setCaseSearchAdvanced", () => {
 		// `key: undefined` — same convention as `setCaseListFilter`'s
 		// null-clear test.
 		const baseDoc = makeCaseSearchDoc();
-		const seededDoc: BlueprintDoc = {
+		const seededDocShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -132,6 +133,7 @@ describe("setCaseSearchAdvanced", () => {
 				},
 			},
 		};
+		const seededDoc = settledCopyOf(seededDocShape);
 
 		const h = makeCaseSearchFixture(seededDoc);
 		const result = await h.runTool(setCaseSearchAdvancedTool, {
@@ -155,7 +157,7 @@ describe("setCaseSearchAdvanced", () => {
 		// independent. Setting one cluster must NOT clobber any slot
 		// owned by the other.
 		const baseDoc = makeCaseSearchDoc();
-		const seededDoc: BlueprintDoc = {
+		const seededDocShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -168,6 +170,7 @@ describe("setCaseSearchAdvanced", () => {
 				},
 			},
 		};
+		const seededDoc = settledCopyOf(seededDocShape);
 
 		const h = makeCaseSearchFixture(seededDoc);
 		await h.runTool(setCaseSearchAdvancedTool, {
@@ -206,12 +209,13 @@ describe("setCaseSearchAdvanced", () => {
 	it("initializes the caseSearchConfig when the module has none", async () => {
 		const baseDoc = makeCaseSearchDoc();
 		const baseMod = baseDoc.modules[MOD_A];
-		const docWithoutConfig: BlueprintDoc = {
+		const docWithoutConfigShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: { ...baseMod, caseSearchConfig: undefined },
 			},
 		};
+		const docWithoutConfig = settledCopyOf(docWithoutConfigShape);
 
 		const h = makeCaseSearchFixture(docWithoutConfig);
 		await h.runTool(setCaseSearchAdvancedTool, {
@@ -231,7 +235,7 @@ describe("setCaseSearchAdvanced", () => {
 		if (mod?.caseListConfig === undefined) {
 			throw new Error("fixture must carry a case-list config");
 		}
-		const ownerOnlyDoc: BlueprintDoc = {
+		const ownerOnlyDocShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -244,6 +248,7 @@ describe("setCaseSearchAdvanced", () => {
 				},
 			},
 		};
+		const ownerOnlyDoc = settledCopyOf(ownerOnlyDocShape);
 		const h = makeCaseSearchFixture(ownerOnlyDoc);
 		await h.runTool(setCaseSearchAdvancedTool, {
 			moduleUuid: MOD_A,
@@ -263,7 +268,7 @@ describe("setCaseSearchAdvanced", () => {
 		if (mod?.caseListConfig === undefined) {
 			throw new Error("fixture must carry a case-list config");
 		}
-		const ownerOnlyDoc: BlueprintDoc = {
+		const ownerOnlyDocShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -279,6 +284,7 @@ describe("setCaseSearchAdvanced", () => {
 				},
 			},
 		};
+		const ownerOnlyDoc = settledCopyOf(ownerOnlyDocShape);
 		const h = makeCaseSearchFixture(ownerOnlyDoc);
 		const result = await h.runTool(setCaseSearchAdvancedTool, {
 			moduleUuid: MOD_A,
@@ -482,7 +488,7 @@ describe("setCaseSearchAdvanced", () => {
 		if (mod?.caseListConfig === undefined) {
 			throw new Error("fixture must carry a case-list config");
 		}
-		const ownerOnlyDoc: BlueprintDoc = {
+		const ownerOnlyDocShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -498,6 +504,7 @@ describe("setCaseSearchAdvanced", () => {
 				},
 			},
 		};
+		const ownerOnlyDoc = settledCopyOf(ownerOnlyDocShape);
 		const h = makeCaseSearchFixture(ownerOnlyDoc);
 		const result = await h.runTool(setCaseSearchAdvancedTool, {
 			moduleUuid: MOD_A,

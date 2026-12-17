@@ -85,7 +85,7 @@ interface DocOptions {
 }
 
 function orgDoc(options: DocOptions = {}): BlueprintDoc {
-	const doc = buildDoc() as BlueprintDoc;
+	const doc = buildDoc();
 	const flow = (uuid: string, fallback: OrganizationLevel["caseFlow"]) =>
 		options.caseFlow?.[uuid] ?? fallback;
 	const book = (uuid: string): LevelAddressBook =>

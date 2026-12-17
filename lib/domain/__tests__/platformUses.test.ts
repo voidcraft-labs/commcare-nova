@@ -110,18 +110,11 @@ describe("a search title in another language", () => {
 			FIXTURE_MODULE,
 			"search-title",
 		);
-		const mod = doc.modules[FIXTURE_MODULE];
-		if (mod === undefined) throw new Error("The fixture holds a menu.");
-		return {
-			...doc,
-			modules: {
-				...doc.modules,
-				[FIXTURE_MODULE]: {
-					...mod,
-					caseSearchConfig: { searchScreenTitle: NO_SEARCH_SCREEN_TITLE },
-				},
-			},
-			localization: {
+		return editDoc(doc, (draft) => {
+			const mod = draft.modules[FIXTURE_MODULE];
+			if (mod === undefined) throw new Error("The fixture holds a menu.");
+			mod.caseSearchConfig = { searchScreenTitle: NO_SEARCH_SCREEN_TITLE };
+			draft.localization = {
 				sourceLanguage: "eng",
 				defaultLanguage: "eng",
 				languageOrder: ["eng", "spa"],
@@ -134,14 +127,14 @@ describe("a search title in another language", () => {
 								"text",
 								fingerprintOf,
 							),
-							origin: "human" as const,
-							review: "reviewed" as const,
+							origin: "human",
+							review: "reviewed",
 							translatedFrom: "eng",
 						},
 					},
 				},
-			},
-		};
+			};
+		});
 	}
 
 	it("is a use where that language's text is current, and none where it is stale", () => {
@@ -519,13 +512,9 @@ describe("text shown as typed", () => {
 
 		const formUuid = doc.formOrder[doc.moduleOrder[0] ?? ""]?.[0];
 		if (formUuid === undefined) throw new Error("The fixture has no form.");
-		const switchedOff = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: { ...doc.forms[formUuid], plainText: true as const },
-			},
-		};
+		const switchedOff = editDoc(doc, (draft) => {
+			draft.forms[formUuid].plainText = true;
+		});
 		expect(sites(switchedOff)).toEqual([
 			["form", "plainText"],
 			["field", "plainHelp"],

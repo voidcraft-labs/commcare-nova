@@ -1,4 +1,5 @@
 /** Patch form metadata and navigation through the shared canonical workspace. */
+import { produce } from "immer";
 import { z } from "zod";
 import {
 	formBehaviorTextChoices,
@@ -12,12 +13,7 @@ import {
 	setFormHiddenFromMenuMutation,
 } from "@/lib/doc/displayConditionMutations";
 import { formRecordNameMutations } from "@/lib/doc/formRecordName";
-import type {
-	BlueprintDoc,
-	Form,
-	PostSubmitDestination,
-	Uuid,
-} from "@/lib/domain";
+import type { BlueprintDoc, PostSubmitDestination, Uuid } from "@/lib/domain";
 import {
 	afterEmptySearchRegistrationFormOf,
 	moduleFormsReadSearch,
@@ -224,16 +220,20 @@ function freeBehaviorText(
 	formUuid: Uuid,
 	patch: Parameters<typeof updateFormMutations>[2],
 ): ItextUnit | undefined {
-	const form = doc.forms[formUuid];
-	if (form === undefined) return undefined;
-	const others: Form = { ...form };
-	for (const role of formBehaviorRoles) {
-		if (role === "automaticSubmissionText" || patch[role] === undefined)
-			continue;
-		const value = patch[role];
-		if (value === null) delete others[role];
-		else others[role] = value;
-	}
+	if (doc.forms[formUuid] === undefined) return undefined;
+	// The app as `patch` leaves the form's other behaviors. Each value is
+	// copied in, because `produce` freezes what it is given and the patch
+	// goes on to the mutations.
+	const others = produce(doc, (draft) => {
+		const form = draft.forms[formUuid];
+		for (const role of formBehaviorRoles) {
+			if (role === "automaticSubmissionText" || patch[role] === undefined)
+				continue;
+			const value = patch[role];
+			if (value === null) delete form[role];
+			else form[role] = structuredClone(value);
+		}
+	});
 	const options = formBehaviorTextChoices(doc, formUuid);
 	const ranked = [
 		...options.filter((option) => option.questionLabel),
@@ -242,16 +242,11 @@ function freeBehaviorText(
 	return ranked.find(
 		(option) =>
 			formBehaviorTextIssue(
-				{
-					...doc,
-					forms: {
-						...doc.forms,
-						[formUuid]: {
-							...others,
-							automaticSubmissionText: { carrier: option.unit },
-						},
-					},
-				},
+				produce(others, (draft) => {
+					draft.forms[formUuid].automaticSubmissionText = {
+						carrier: structuredClone(option.unit),
+					};
+				}),
 				formUuid,
 			) === undefined,
 	)?.unit;

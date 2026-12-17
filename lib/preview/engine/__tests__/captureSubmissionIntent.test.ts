@@ -5,7 +5,7 @@ import type { CaseOperation } from "@/lib/domain";
 import { formField, literal, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
-import { buildDoc, f } from "../../../__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "../../../__tests__/docHelpers";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
 import { validateCaptureSubmissionProjection } from "../captureSubmissionValidation";
 import {
@@ -104,11 +104,9 @@ function repeatScopedOperationDoc(opts: { readsVisitNote?: boolean } = {}) {
 			},
 		],
 	});
-	return assertAdmittedPreviewDoc({
-		...doc,
-		forms: {
-			...doc.forms,
-			[FORM_UUID]: {
+	return assertAdmittedPreviewDoc(
+		editDoc(doc, (draft) => {
+			draft.forms[FORM_UUID] = {
 				...doc.forms[FORM_UUID],
 				caseOperations: [
 					{
@@ -123,9 +121,9 @@ function repeatScopedOperationDoc(opts: { readsVisitNote?: boolean } = {}) {
 							: term(literal("Visit")),
 					},
 				] satisfies CaseOperation[],
-			},
-		},
-	});
+			};
+		}),
+	);
 }
 
 function emptyCaptureMutation(): SubmissionMutation {

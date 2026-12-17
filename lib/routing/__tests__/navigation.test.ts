@@ -1,6 +1,8 @@
+import type { Draft } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
+import type { BlueprintDocShape } from "@/lib/domain";
 import type { PreviewHeldCaseListMenu } from "@/lib/preview/menuProjection";
 import {
 	createNavigateActions,
@@ -61,7 +63,7 @@ function fixture() {
 	};
 	return {
 		/** Commit `change` to the document the port reads. */
-		edit: (change: (draft: typeof doc) => void) => {
+		edit: (change: (draft: Draft<BlueprintDocShape>) => void) => {
 			doc = editDoc(doc, change);
 		},
 		moduleUuid,

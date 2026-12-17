@@ -140,6 +140,17 @@ it rewrites matching protected prose tokens in target entries, remaps the
 semantic case-property-option unit ids, and advances the fingerprint only for
 entries that were current before that rename.
 
+**Reducers take the shape; whole-app answers take a settled document.** A
+reducer and every helper it hands its draft to are typed over
+`Draft<BlueprintDocShape>` or `BlueprintDocShape` (`lib/domain/blueprint.ts`)
+and read structure beside what they write. Where one needs a whole-app answer
+it asks it of a `BlueprintDoc`: the batch's settled copy, or
+`settledCopyOf(draft)` for the state the draft is in, never `current(draft)`
+and never a cast. A planner's what-if document is `produce(doc, ...)`. The store's empty
+document, `scaffolds.ts::emptyBlueprintDoc` and `fieldParent.ts::hydratePersistedBlueprint`
+return settled documents; `hydrateWritableBlueprint` returns a shape its
+caller settles before deriving from it.
+
 **A batch reads its whole app a fixed number of times, whatever its length.**
 Nothing in `applyMutations` remembers an answer under the draft or reads the
 reference index. What it still asks of the whole app, and from which state:

@@ -5,7 +5,7 @@ import {
 	newCaseUpdate,
 } from "@/components/builder/app-setup/automationEditorModel";
 import { Button } from "@/components/shadcn/button";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { useAutomations } from "@/lib/doc/hooks/useAutomationCollections";
@@ -18,8 +18,8 @@ import { BuilderSessionProvider } from "@/lib/session/provider";
 
 const caseUpdate = { ...newCaseUpdate("visit"), name: "Close resolved visits" };
 const alert = { ...newAlert("visit"), name: "Send follow-up" };
-const source = {
-	...buildDoc({
+const source = editDoc(
+	buildDoc({
 		appName: "Care",
 		caseTypes: [
 			{
@@ -47,19 +47,24 @@ const source = {
 			},
 		],
 	}),
-	automations: { [caseUpdate.uuid]: caseUpdate, [alert.uuid]: alert },
-	automationOrder: [caseUpdate.uuid, alert.uuid],
-	userProperties: {
-		[asUuid("10000000-0000-4000-8000-000000006900")]: {
-			uuid: asUuid("10000000-0000-4000-8000-000000006900"),
-			label: "Region",
-			slug: "region",
-		},
+	(draft) => {
+		draft.automations = {
+			[caseUpdate.uuid]: caseUpdate,
+			[alert.uuid]: alert,
+		};
+		draft.automationOrder = [caseUpdate.uuid, alert.uuid];
+		draft.userProperties = {
+			[asUuid("10000000-0000-4000-8000-000000006900")]: {
+				uuid: asUuid("10000000-0000-4000-8000-000000006900"),
+				label: "Region",
+				slug: "region",
+			},
+		};
+		draft.userPropertyOrder = [asUuid("10000000-0000-4000-8000-000000006900")];
 	},
-	userPropertyOrder: [asUuid("10000000-0000-4000-8000-000000006900")],
-};
+);
 const admission = evaluateCommit({
-	nextDoc: structuredClone(source),
+	nextDoc: source,
 	lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 });
 if (!admission.ok) throw new Error(JSON.stringify(admission));

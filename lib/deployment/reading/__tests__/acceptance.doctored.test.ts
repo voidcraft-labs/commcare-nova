@@ -119,10 +119,10 @@ function withField(
 ): BlueprintDoc {
 	const field = Object.values(doc.fields).find((one) => one.id === id);
 	if (field === undefined) throw new Error(`The document holds ${id}.`);
-	return {
-		...doc,
-		fields: { ...doc.fields, [field.uuid]: change(field) },
-	};
+	const changed = change(field);
+	return editDoc(doc, (draft) => {
+		draft.fields[field.uuid] = changed;
+	});
 }
 
 function fieldOf(doc: BlueprintDoc, id: string): Field {
@@ -432,16 +432,10 @@ describe("check 3, the fixed point", () => {
 			const form = formUuid === undefined ? undefined : doc.forms[formUuid];
 			if (formUuid === undefined || form === undefined)
 				throw new Error("The reading holds a form.");
-			return {
-				...doc,
-				forms: {
-					...doc.forms,
-					[formUuid]: {
-						...form,
-						postSubmit: effectivePostSubmit(doc, formUuid),
-					},
-				},
-			};
+			const postSubmit = effectivePostSubmit(doc, formUuid);
+			return editDoc(doc, (draft) => {
+				draft.forms[formUuid].postSubmit = postSubmit;
+			});
 		});
 		const accepted = refused(acceptReading(input));
 		expect(accepted.check).toBe("fixed-point");
@@ -530,16 +524,10 @@ describe("check 3, the fixed point", () => {
 		const form = formUuid === undefined ? undefined : splitDoc.forms[formUuid];
 		if (formUuid === undefined || form === undefined)
 			throw new Error("The split document holds a form.");
-		const doctored = {
-			...splitDoc,
-			forms: {
-				...splitDoc.forms,
-				[formUuid]: {
-					...form,
-					postSubmit: effectivePostSubmit(splitDoc, formUuid),
-				},
-			},
-		};
+		const postSubmit = effectivePostSubmit(splitDoc, formUuid);
+		const doctored = editDoc(splitDoc, (draft) => {
+			draft.forms[formUuid].postSubmit = postSubmit;
+		});
 		const choices = input.choices.choices.map((choice, index) =>
 			index === at
 				? {
@@ -720,7 +708,9 @@ describe("check 4, identity", () => {
 					},
 				]),
 			);
-			return { ...doc, forms } as BlueprintDoc;
+			return editDoc(doc, (draft) => {
+				draft.forms = forms;
+			});
 		});
 		const accepted = refused(acceptReading(input));
 		expect(accepted.check).toBe("identity");
@@ -737,14 +727,13 @@ describe("check 5, CommCare HQ's summary", () => {
 			const external = fieldOf(doc, "external");
 			if (!("label" in name) || !("label" in external))
 				throw new Error("Both questions hold a label.");
-			return {
-				...doc,
-				fields: {
-					...doc.fields,
-					[name.uuid]: { ...name, label: external.label } as Field,
-					[external.uuid]: { ...external, label: name.label } as Field,
-				},
-			};
+			return editDoc(doc, (draft) => {
+				draft.fields[name.uuid] = { ...name, label: external.label } as Field;
+				draft.fields[external.uuid] = {
+					...external,
+					label: name.label,
+				} as Field;
+			});
 		});
 		const accepted = refused(acceptReading(input));
 		expect(accepted.check).toBe("summary");

@@ -15,6 +15,7 @@
  */
 
 import * as fc from "fast-check";
+import { produce } from "immer";
 import { beforeAll, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { arithmeticFixture } from "@/lib/commcare/__tests__/arithmeticFixture";
@@ -84,7 +85,6 @@ import { runValidation } from "@/lib/commcare/validator/runner";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import {
 	hydratePersistedBlueprint,
-	rebuildFieldParent,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -264,10 +264,8 @@ function sampledDocuments(): EditCorpusDocument[] {
 			seed: SEED,
 			numRuns: FUZZ_SAMPLES_PER_GENERATOR,
 		})
-		.entries()) {
-		rebuildFieldParent(raw);
+		.entries())
 		documents.push(stored(`xform-fuzz-${index}`, raw));
-	}
 	for (const [index, raw] of fc
 		.sample(suiteDocArbitrary, {
 			seed: SEED,
@@ -277,12 +275,13 @@ function sampledDocuments(): EditCorpusDocument[] {
 		// The suite fuzz nests its second module under its first inside the
 		// property; the corpus document is that nested document.
 		const [root, child] = raw.moduleOrder;
-		const childModule = child === undefined ? undefined : raw.modules[child];
-		if (root !== undefined && childModule !== undefined) {
-			childModule.parentModuleUuid = root;
-		}
-		rebuildFieldParent(raw);
-		documents.push(stored(`suite-fuzz-${index}`, raw));
+		const nested =
+			root === undefined || child === undefined || !raw.modules[child]
+				? raw
+				: produce(raw, (draft) => {
+						draft.modules[child].parentModuleUuid = root;
+					});
+		documents.push(stored(`suite-fuzz-${index}`, nested));
 	}
 	return documents;
 }
@@ -705,7 +704,6 @@ describe("the publish-side checks the commit gate does not cover", () => {
 			.sample(blueprintDocArbitrary, { seed: SEED, numRuns: 40 })
 			.find((doc) => doc.logo !== undefined);
 		if (raw === undefined) throw new Error("No sampled document has a logo.");
-		rebuildFieldParent(raw);
 		const input = stored("logo", raw);
 		const doc = hydrateAdmittedDocument(input);
 		const logo = doc.logo;

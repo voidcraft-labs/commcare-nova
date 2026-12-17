@@ -1414,21 +1414,23 @@ export function settleRegistrations(
  * form is on no menu either way; the reader returns this one.
  */
 export function registrationFormLast(doc: BlueprintDoc): BlueprintDoc {
-	let changed = false;
-	const formOrder = recordFromEntries(Object.entries(doc.formOrder));
+	const moved = new Map<Uuid, Uuid[]>();
 	for (const moduleUuid of doc.moduleOrder) {
 		const slot = doc.modules[moduleUuid]?.caseListRegistrationForm;
 		if (slot?.kind !== "after-empty-search") continue;
 		const forms = doc.formOrder[moduleUuid] ?? [];
 		const at = forms.indexOf(slot.formUuid);
 		if (at === -1 || at === forms.length - 1) continue;
-		formOrder[moduleUuid] = [
+		moved.set(moduleUuid, [
 			...forms.filter((uuid) => uuid !== slot.formUuid),
 			slot.formUuid,
-		];
-		changed = true;
+		]);
 	}
-	return changed ? { ...doc, formOrder } : doc;
+	if (moved.size === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const [moduleUuid, forms] of moved)
+			draft.formOrder[moduleUuid] = forms;
+	});
 }
 
 /**

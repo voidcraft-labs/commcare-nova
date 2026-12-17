@@ -309,10 +309,15 @@ describe("planFormCaseWire", () => {
 		});
 		if (!parsed.ok || parsed.expression === undefined)
 			throw new Error(JSON.stringify(parsed));
-		const edited = editDoc(doc, (doc) => {
-			doc.fields[field.uuid] = { ...field, calculate: parsed.expression };
-			rewriteCasePropertyCarriers(doc, (type, property) =>
-				type === "patient" && property === "age" ? "age_at_visit" : undefined,
+		const calculated = editDoc(doc, (draft) => {
+			draft.fields[field.uuid] = { ...field, calculate: parsed.expression };
+		});
+		const edited = editDoc(calculated, (draft) => {
+			rewriteCasePropertyCarriers(
+				draft,
+				(type, property) =>
+					type === "patient" && property === "age" ? "age_at_visit" : undefined,
+				calculated,
 			);
 		});
 		const updated = edited.fields[field.uuid];

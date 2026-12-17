@@ -20,6 +20,7 @@
  * plan is deterministic and the HQ-JSON oracle can name it.
  */
 
+import { produce } from "immer";
 import { v5 as uuidv5 } from "uuid";
 import {
 	afterEmptySearchRegistrationFormOf,
@@ -139,20 +140,6 @@ export function emissionPlan(doc: BlueprintDoc): EmissionPlan {
 		);
 	const plan = derivePlan(doc);
 	if (!planInputsSettled(doc)) return plan;
-	/* A remembered plan is shared by every caller, so nothing of it may
-	 * change: the parts it made are frozen (the rest are `doc`'s, settled). */
-	if (plan.doc !== doc) {
-		for (const mod of Object.values(plan.doc.modules)) Object.freeze(mod);
-		for (const order of Object.values(plan.doc.formOrder)) Object.freeze(order);
-		Object.freeze(plan.doc.modules);
-		Object.freeze(plan.doc.formOrder);
-		Object.freeze(plan.doc.moduleOrder);
-		if (plan.doc.appSettings !== doc.appSettings) {
-			Object.freeze(plan.doc.appSettings.retainedMenuOrder);
-			Object.freeze(plan.doc.appSettings);
-		}
-		Object.freeze(plan.doc);
-	}
 	plans.set(doc, plan);
 	return plan;
 }
@@ -204,27 +191,25 @@ function derivePlan(doc: BlueprintDoc): EmissionPlan {
 			moduleUuid,
 		]),
 	);
-	return {
-		doc: {
-			...doc,
-			modules,
-			moduleOrder: [...doc.moduleOrder, ...appended],
-			...(doc.appSettings.retainedMenuOrder && {
-				appSettings: {
-					...doc.appSettings,
-					retainedMenuOrder: physicalMenuOrder(doc).flatMap((uuid) => {
-						const emitted = Object.hasOwn(doc.modules, uuid)
-							? uuid
-							: foldedModules.get(uuid);
-						return emitted === undefined ? [] : [emitted];
-					}),
+	/* The plan's document is born settled: `produce` freezes the modules, orders
+	 * and settings it writes, and the rest are `doc`'s own settled parts. */
+	const planned = produce(doc, (draft) => {
+		draft.modules = modules;
+		draft.moduleOrder = [...doc.moduleOrder, ...appended];
+		draft.formOrder = formOrder;
+		const retained = doc.appSettings.retainedMenuOrder;
+		if (retained) {
+			draft.appSettings.retainedMenuOrder = physicalMenuOrder(doc).flatMap(
+				(uuid) => {
+					const emitted = Object.hasOwn(doc.modules, uuid)
+						? uuid
+						: foldedModules.get(uuid);
+					return emitted === undefined ? [] : [emitted];
 				},
-			}),
-			formOrder,
-		},
-		synthetic,
-		caseListRegistrationOf,
-	};
+			);
+		}
+	});
+	return { doc: planned, synthetic, caseListRegistrationOf };
 }
 
 /**

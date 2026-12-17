@@ -92,7 +92,7 @@ it("refuses a search whose row the server can't work out, as the browser does", 
 	const outcome = await serverRecordsRead(
 		{
 			device: webAppsDevice(),
-			doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+			doc: doc,
 			language: "eng",
 			projectId: "test-project",
 			appId: "app",

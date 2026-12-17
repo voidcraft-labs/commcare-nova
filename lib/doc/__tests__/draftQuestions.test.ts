@@ -20,6 +20,7 @@ import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { plainColumn } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	casePropertyOptionTranslationUnitId,
 	translationUnitsById,
@@ -115,7 +116,7 @@ describe("a question asked of a batch's draft", () => {
 				applyMutations(draft, birth.slice(0, asked));
 				// Expression types, which the effective catalog and so every case
 				// property's choice units are read from, asked midway.
-				inferExpressionTypes(draft);
+				inferExpressionTypes(settledCopyOf(draft));
 				applyMutations(draft, birth.slice(asked));
 			});
 			expect(

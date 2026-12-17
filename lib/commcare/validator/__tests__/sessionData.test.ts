@@ -93,10 +93,7 @@ describe("session datum admission", () => {
 				(operation) => operation.action !== "own",
 			);
 		});
-		const findings = runValidation(
-			structuredClone(doc),
-			LOOKUP_CONTEXT_UNAVAILABLE,
-		);
+		const findings = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 		expect(findings).toHaveLength(1);
 		expect(findings[0]).toMatchObject({
 			code: "SESSION_DATUM_NOT_SUPPLIED",
@@ -318,7 +315,7 @@ describe("the case chosen in an earlier menu, read by a record slot", () => {
 		});
 	};
 	const validate = (doc: BlueprintDoc) =>
-		runValidation(structuredClone(doc), LOOKUP_CONTEXT_UNAVAILABLE);
+		runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
 
 	it("admits a child's case list filter reading the household its entries chose", () => {
 		expect(validate(chosenCaseDoc())).toEqual([]);

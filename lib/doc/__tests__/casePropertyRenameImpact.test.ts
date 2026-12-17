@@ -1,12 +1,14 @@
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { casePropertyRenameImpact } from "@/lib/doc/casePropertyRenameImpact";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc } from "@/lib/doc/types";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/doc/types";
 import { fieldCaseWriteViews } from "@/lib/domain";
 import { formField, literal, term } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const MODULE = testUuid("51000000-0000-4000-8000-000000000000");
@@ -18,7 +20,7 @@ const OWN = testUuid("54000000-0000-4000-8000-000000000001");
 const COLUMN = testUuid("55000000-0000-4000-8000-000000000000");
 
 function fixture(): BlueprintDoc {
-	const doc: BlueprintDoc = {
+	const shape: BlueprintDocShape = {
 		appId: "impact-app",
 		appName: "Impact",
 		connectRoles: [],
@@ -103,6 +105,7 @@ function fixture(): BlueprintDoc {
 		fieldOrder: { [FORM]: [FIELD_A, FIELD_B] },
 		fieldParent: { [FIELD_A]: FORM, [FIELD_B]: FORM },
 	};
+	const doc = settledCopyOf(freeze(shape, true));
 	assertAdmittedDoc(doc);
 	return doc;
 }

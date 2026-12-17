@@ -1,5 +1,10 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { proseText } from "@/lib/domain/prose";
 /** Finite, seeded construction sequences through the actual shared commands,
@@ -1226,10 +1231,9 @@ async function growConnectPrelude(ctx: FuzzHost): Promise<BlueprintDoc> {
 	);
 	// A Connect app runs on Android alone, so the app declares it before the
 	// tool turns Connect on.
-	let doc: BlueprintDoc = {
-		...base,
-		appSettings: { ...base.appSettings, runsOnlyOn: "android" },
-	};
+	let doc = editDoc(base, (draft) => {
+		draft.appSettings.runsOnlyOn = "android";
+	});
 	const lessonsModuleUuid = doc.moduleOrder[0];
 
 	const feedbackModuleUuid = doc.moduleOrder.find(

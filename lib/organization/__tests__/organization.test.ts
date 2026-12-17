@@ -10,6 +10,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid as asUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { makeCanonicalGenesisDoc } from "@/lib/agent/__tests__/fixtures";
 import {
 	removeOrganizationLevelPlan,
@@ -40,14 +41,12 @@ import {
 import { planPersonaUnassignment } from "@/lib/organization/service";
 
 function docWithPersonas(personas: Persona[]): BlueprintDoc {
-	const base = structuredClone(makeCanonicalGenesisDoc("Organization", "app"));
-	return {
-		...base,
-		personaOrder: personas.map((persona) => persona.uuid),
-		personas: Object.fromEntries(
+	return editDoc(makeCanonicalGenesisDoc("Organization", "app"), (draft) => {
+		draft.personaOrder = personas.map((persona) => persona.uuid);
+		draft.personas = Object.fromEntries(
 			personas.map((persona) => [persona.uuid, persona]),
-		),
-	};
+		);
+	});
 }
 
 function level(
@@ -414,9 +413,10 @@ describe("organization authoring input identity", () => {
 describe("removeOrganizationLevelPlan", () => {
 	it("gives a workable recovery when archived rows still occupy the level", () => {
 		const region = asUuid("11111111-1111-4111-8111-111111111111");
-		const doc = docWithPersonas([]);
-		doc.organizationLevels = { [region]: level(region, "Region") };
-		doc.organizationLevelOrder = [region];
+		const doc = editDoc(docWithPersonas([]), (doc) => {
+			doc.organizationLevels = { [region]: level(region, "Region") };
+			doc.organizationLevelOrder = [region];
+		});
 
 		expect(
 			removeOrganizationLevelPlan(doc, region, new Set([region])),
@@ -431,18 +431,19 @@ describe("removeOrganizationLevelPlan", () => {
 	it("refuses to broaden a property that applies only to the removed level", () => {
 		const region = asUuid("11111111-1111-4111-8111-111111111111");
 		const property = asUuid("22222222-2222-4222-8222-222222222222");
-		const doc = docWithPersonas([]);
-		doc.organizationLevels = { [region]: level(region, "Region") };
-		doc.organizationLevelOrder = [region];
-		doc.locationProperties = {
-			[property]: {
-				uuid: property,
-				slug: "phone",
-				label: "Phone",
-				levelUuids: [region],
-			},
-		};
-		doc.locationPropertyOrder = [property];
+		const doc = editDoc(docWithPersonas([]), (doc) => {
+			doc.organizationLevels = { [region]: level(region, "Region") };
+			doc.organizationLevelOrder = [region];
+			doc.locationProperties = {
+				[property]: {
+					uuid: property,
+					slug: "phone",
+					label: "Phone",
+					levelUuids: [region],
+				},
+			};
+			doc.locationPropertyOrder = [property];
+		});
 
 		expect(removeOrganizationLevelPlan(doc, region)).toMatchObject({
 			ok: false,
@@ -456,39 +457,40 @@ describe("removeOrganizationLevelPlan", () => {
 		const recipientUuid = asUuid("44444444-4444-4444-8444-444444444444");
 		const eventUuid = asUuid("55555555-5555-4555-8555-555555555555");
 		const locationUuid = asUuid("66666666-6666-4666-8666-666666666666");
-		const doc = docWithPersonas([]);
-		doc.organizationLevels = { [region]: level(region, "Region") };
-		doc.organizationLevelOrder = [region];
-		doc.automations = {
-			[automationUuid]: {
-				uuid: automationUuid,
-				kind: "conditional-alert",
-				name: "Regional reminder",
-				caseType: "patient",
-				criteriaOperator: "all",
-				criteria: [],
-				setupOnlyCriteria: [],
-				recipients: [{ uuid: recipientUuid, kind: "location", locationUuid }],
-				schedule: {
-					kind: "immediate",
-					events: [
-						{
-							uuid: eventUuid,
-							minutesToWait: 0,
-							content: {
-								kind: "sms",
-								message: automationMessageText("Follow up"),
+		const doc = editDoc(docWithPersonas([]), (doc) => {
+			doc.organizationLevels = { [region]: level(region, "Region") };
+			doc.organizationLevelOrder = [region];
+			doc.automations = {
+				[automationUuid]: {
+					uuid: automationUuid,
+					kind: "conditional-alert",
+					name: "Regional reminder",
+					caseType: "patient",
+					criteriaOperator: "all",
+					criteria: [],
+					setupOnlyCriteria: [],
+					recipients: [{ uuid: recipientUuid, kind: "location", locationUuid }],
+					schedule: {
+						kind: "immediate",
+						events: [
+							{
+								uuid: eventUuid,
+								minutesToWait: 0,
+								content: {
+									kind: "sms",
+									message: automationMessageText("Follow up"),
+								},
 							},
-						},
-					],
+						],
+					},
+					includeDescendantLocations: true,
+					locationLevelUuids: [region],
+					userDataFilters: [],
+					useUserCaseForFilter: false,
 				},
-				includeDescendantLocations: true,
-				locationLevelUuids: [region],
-				userDataFilters: [],
-				useUserCaseForFilter: false,
-			},
-		};
-		doc.automationOrder = [automationUuid];
+			};
+			doc.automationOrder = [automationUuid];
+		});
 
 		expect(removeOrganizationLevelPlan(doc, region)).toEqual({
 			ok: false,
@@ -720,31 +722,31 @@ describe("extractLocationReferenceTargets", () => {
 
 	it("includes fixed case-owner terms in the same exact edge set", () => {
 		const locationUuid = asUuid("loc-fixed");
-		const doc = docWithPersonas([persona("p1", "Asha")]);
-		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
-		doc.forms[formUuid] = {
-			...doc.forms[formUuid],
-			caseOperations: [
-				{
-					uuid: asUuid("owner-operation"),
-					id: "create_visit",
-					caseType: "visit",
-					action: "create",
-					target: { kind: "new" },
-					name: term(literal("Visit")),
-					owner: term(fixedLocation(locationUuid)),
-				},
-			],
-		};
+		const doc = editDoc(docWithPersonas([persona("p1", "Asha")]), (doc) => {
+			const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+			doc.forms[formUuid] = {
+				...doc.forms[formUuid],
+				caseOperations: [
+					{
+						uuid: asUuid("owner-operation"),
+						id: "create_visit",
+						caseType: "visit",
+						action: "create",
+						target: { kind: "new" },
+						name: term(literal("Visit")),
+						owner: term(fixedLocation(locationUuid)),
+					},
+				],
+			};
+		});
 		expect(extractLocationReferenceTargets(doc)).toEqual([locationUuid]);
 	});
 
 	it("includes automation location conditions in the same exact edge set", () => {
 		const locationUuid = asUuid("loc-automation-condition");
 		const automationUuid = asUuid("automation-location-condition");
-		const doc = {
-			...docWithPersonas([]),
-			automations: {
+		const doc = editDoc(docWithPersonas([]), (draft) => {
+			draft.automations = {
 				[automationUuid]: {
 					uuid: automationUuid,
 					kind: "case-update",
@@ -763,9 +765,9 @@ describe("extractLocationReferenceTargets", () => {
 					updates: [],
 					closeCase: true,
 				},
-			},
-			automationOrder: [automationUuid],
-		} satisfies BlueprintDoc;
+			};
+			draft.automationOrder = [automationUuid];
+		});
 		expect(extractLocationReferenceTargets(doc)).toEqual([locationUuid]);
 	});
 });

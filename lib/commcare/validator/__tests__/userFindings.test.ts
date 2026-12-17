@@ -1,5 +1,6 @@
 // Complete-runner diagnostics on deliberately invalid user collections. These
 // candidates are not claimed to have passed schema or persistence admission.
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -188,30 +189,30 @@ describe("user finding identity and scoping", () => {
 		// `reverse` flips the RECORDS' key order while every sequence stays put:
 		// the sequence decides what the author sees, so the findings must not
 		// move when the storage map happens to enumerate the other way.
-		const make = (reverse: boolean): BlueprintDoc => ({
-			...expectAdmittedDoc(surveyFixture()),
-			userProperties: Object.fromEntries(
-				(reverse ? [...properties].reverse() : properties).map((property) => [
-					property.uuid,
-					property,
-				]),
-			),
-			userPropertyOrder: properties.map((property) => property.uuid),
-			userTypes: Object.fromEntries(
-				(reverse ? [...roles].reverse() : roles).map((role) => [
-					role.uuid,
-					role,
-				]),
-			),
-			userTypeOrder: roles.map((role) => role.uuid),
-			personas: Object.fromEntries(
-				(reverse ? [...personas].reverse() : personas).map((persona) => [
-					persona.uuid,
-					persona,
-				]),
-			),
-			personaOrder: personas.map((persona) => persona.uuid),
-		});
+		const make = (reverse: boolean): BlueprintDoc =>
+			produce(expectAdmittedDoc(surveyFixture()), (draft) => {
+				draft.userProperties = Object.fromEntries(
+					(reverse ? [...properties].reverse() : properties).map((property) => [
+						property.uuid,
+						property,
+					]),
+				);
+				draft.userPropertyOrder = properties.map((property) => property.uuid);
+				draft.userTypes = Object.fromEntries(
+					(reverse ? [...roles].reverse() : roles).map((role) => [
+						role.uuid,
+						role,
+					]),
+				);
+				draft.userTypeOrder = roles.map((role) => role.uuid);
+				draft.personas = Object.fromEntries(
+					(reverse ? [...personas].reverse() : personas).map((persona) => [
+						persona.uuid,
+						persona,
+					]),
+				);
+				draft.personaOrder = personas.map((persona) => persona.uuid);
+			});
 		const duplicateFindings = (doc: BlueprintDoc) =>
 			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter((finding) =>
 				[

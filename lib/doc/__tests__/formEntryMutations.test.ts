@@ -234,21 +234,16 @@ describe("editing a form's incoming records and values", () => {
 			b = choice("second"),
 			c = choice("third"),
 			d = choice("fourth");
-		const withRows = (rows: FormCaseSelection[]) => ({
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: {
-					...doc.forms[formUuid],
-					caseSelections: rows,
-					computedDatums: rows.map((row) => ({
-						uuid: testUuid(`formula-${row.tag}`),
-						key: `value_${row.tag}`,
-						value: term(literal(row.name)),
-					})),
-				},
-			},
-		});
+		const withRows = (rows: FormCaseSelection[]) =>
+			produce(doc, (draft) => {
+				const form = draft.forms[formUuid];
+				form.caseSelections = rows;
+				form.computedDatums = rows.map((row) => ({
+					uuid: testUuid(`formula-${row.tag}`),
+					key: `value_${row.tag}`,
+					value: term(literal(row.name)),
+				}));
+			});
 		const before = withRows([a, b, c]),
 			after = withRows([c, d, { ...b, name: "Updated" }, a]);
 		for (const [from, to] of [
@@ -296,16 +291,10 @@ describe("editing a form's incoming records and values", () => {
 			"household",
 			"commcare-user",
 		]);
-		const explicit = (doc: BlueprintDoc): BlueprintDoc => ({
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: {
-					...doc.forms[formUuid],
-					caseSelections: [derived[0], choice("second")],
-				},
-			},
-		});
+		const explicit = (doc: BlueprintDoc): BlueprintDoc =>
+			produce(doc, (draft) => {
+				draft.forms[formUuid].caseSelections = [derived[0], choice("second")];
+			});
 		for (const [from, to] of [
 			[withWorker.doc, explicit(ownOnly)],
 			[ownOnly, explicit(withWorker.doc)],

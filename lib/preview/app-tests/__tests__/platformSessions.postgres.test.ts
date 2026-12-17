@@ -106,8 +106,9 @@ it("refuses a platform the saved app does not run on, naming the one it does", a
 		[{ name: "Surveys", forms: [{ name: "Survey", type: "survey" }] }],
 		[],
 	);
-	const webOnly = structuredClone(doc);
-	webOnly.appSettings = { ...webOnly.appSettings, runsOnlyOn: "web-apps" };
+	const webOnly = editDoc(doc, (draft) => {
+		draft.appSettings.runsOnlyOn = "web-apps";
+	});
 	await seed(webOnly);
 	const refusal = startAppTest(scope, {
 		requestId: "start",

@@ -1,6 +1,6 @@
 import type { Draft } from "immer";
 import { spliceAfter } from "@/lib/doc/mutations/sequence";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type { BlueprintDocShape, Mutation } from "@/lib/doc/types";
 import {
 	ownRecordValue,
 	recordWithoutKey,
@@ -32,7 +32,7 @@ import { assertNever } from "@/lib/utils/assertNever";
  * always did, and lets a concurrent edit to a different collection merge.
  */
 export function applyUserMutation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mut: Extract<
 		Mutation,
 		{
@@ -198,7 +198,7 @@ const ORDER_SLOT = {
 
 /** Remove the record entry and its matching membership element together. */
 function dropEntry(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	slot: "userProperties" | "userTypes" | "personas",
 	uuid: string,
 ): void {

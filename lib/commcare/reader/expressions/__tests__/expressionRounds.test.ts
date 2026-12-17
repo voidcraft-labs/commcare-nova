@@ -10,12 +10,9 @@
  * returns, the text it was read from.
  */
 import { isDeepStrictEqual } from "node:util";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import {
-	hydrateWritableBlueprint,
-	toPersistableDoc,
-} from "@/lib/doc/fieldParent";
 import { slotContext } from "@/lib/domain/expression/context";
 import type {
 	Expression,
@@ -204,9 +201,10 @@ describe("a later round that changes a Hidden Value's type", () => {
 				right: term({ kind: "field", uuid: q1 }),
 			},
 		};
-		const asProposed = hydrateWritableBlueprint(toPersistableDoc(provisional));
-		(asProposed.fields[hidden] as { calculate?: Expression }).calculate =
-			visitTime;
+		const asProposed = produce(provisional, (draft) => {
+			(draft.fields[hidden] as { calculate?: Expression }).calculate =
+				visitTime;
+		});
 		const before: Expression = {
 			kind: "lt",
 			left: term({ kind: "field", uuid: hidden }),
@@ -302,8 +300,10 @@ describe("a later round that changes a Hidden Value's type", () => {
 				right: term({ kind: "field", uuid: q1 }),
 			},
 		};
-		const asNova = hydrateWritableBlueprint(toPersistableDoc(provisional));
-		(asNova.fields[hidden] as { calculate?: Expression }).calculate = visitTime;
+		const asNova = produce(provisional, (draft) => {
+			(draft.fields[hidden] as { calculate?: Expression }).calculate =
+				visitTime;
+		});
 		const before: Expression = {
 			kind: "lt",
 			left: term({ kind: "field", uuid: hidden }),

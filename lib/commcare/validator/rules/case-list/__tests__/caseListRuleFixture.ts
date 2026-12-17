@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { expect } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -72,22 +73,15 @@ export function withColumns(
 	columns = [...columns, anchor];
 	order = [...order, anchor.uuid];
 	const id = doc.moduleOrder[0];
-	const result = {
-		...doc,
-		modules: {
-			...doc.modules,
-			[id]: {
-				...doc.modules[id],
-				caseListConfig: {
-					...doc.modules[id].caseListConfig,
-					columns,
-					listColumnOrder: order,
-					detailColumnOrder: [...order],
-					searchInputs: doc.modules[id].caseListConfig?.searchInputs ?? [],
-				},
-			},
-		},
-	};
+	const result = produce(doc, (draft) => {
+		draft.modules[id].caseListConfig = {
+			...doc.modules[id].caseListConfig,
+			columns,
+			listColumnOrder: order,
+			detailColumnOrder: [...order],
+			searchInputs: doc.modules[id].caseListConfig?.searchInputs ?? [],
+		};
+	});
 	blueprintDocSchema.parse(toPersistableDoc(result));
 	return result;
 }
@@ -100,16 +94,10 @@ export function withSearchInputs(
 	const id = doc.moduleOrder[0];
 	const module = doc.modules[id];
 	if (!module.caseListConfig) throw new Error("Missing admitted config");
-	const result = {
-		...doc,
-		modules: {
-			...doc.modules,
-			[id]: {
-				...module,
-				caseListConfig: { ...module.caseListConfig, searchInputs },
-			},
-		},
-	};
+	const caseListConfig = module.caseListConfig;
+	const result = produce(doc, (draft) => {
+		draft.modules[id].caseListConfig = { ...caseListConfig, searchInputs };
+	});
 	blueprintDocSchema.parse(toPersistableDoc(result));
 	return result;
 }

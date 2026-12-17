@@ -1,0 +1,15 @@
+or {
+	TsAsExpression(ty=$type),
+	TsTypeAssertionExpression(ty=$type)
+} as $cast where {
+	$type <: contains TsReferenceType(name=$name) as $reference where {
+		$name <: r"(?:[A-Za-z_$][A-Za-z0-9_$]*\.)*BlueprintDoc",
+		! $reference <: within TsIndexedAccessType(),
+		! $reference <: within TsTypeOperatorType() as $op where {
+			$op <: r"keyof.*"
+		},
+		! $reference <: within JsFormalParameter(),
+		! $reference <: within TsReferenceType(name=r"Pick|Omit|Partial|Readonly|Required|Draft|WritableDraft")
+	},
+	register_diagnostic(span=$cast, message="This casts a value to BlueprintDoc. A BlueprintDoc is a document frozen all the way down, and that is what lets a derivation remember its answers for it; the cast says so without making it so, and an open document that reaches a derivation is copied or scanned again at every question, which shows up as a slow edit on a large app far from this line. Make the document through a door: settledCopyOf (lib/domain/settled.ts), produce over a BlueprintDoc, hydratePersistedBlueprint for a stored one, or buildDoc and editDoc in a test. A function that only reads structure takes BlueprintDocShape instead.")
+}

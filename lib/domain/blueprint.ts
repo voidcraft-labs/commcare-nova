@@ -924,7 +924,16 @@ export type PersistedBlueprint = PersistableDoc & {
 	publishedQuestions?: never;
 };
 
-export type BlueprintDoc = PersistableDoc & {
+/**
+ * What an in-memory document holds, whether or not anything can still write
+ * it: the persisted shape plus what a session derives or holds beside it.
+ *
+ * This is the type of a reducer's draft (`Draft<BlueprintDocShape>`), of a
+ * working copy a caller is still writing (`hydrateWritableBlueprint`), and of
+ * a parameter that reads structure only, beside whatever it is handed. A
+ * function that derives a whole-app answer takes `BlueprintDoc` instead.
+ */
+export type BlueprintDocShape = PersistableDoc & {
 	/** Reverse index: field uuid → parent uuid (form or container). Maintained
 	 *  atomically by every mutation that touches fieldOrder. Rebuilt by
 	 *  rebuildFieldParent() on load. Not persisted. */
@@ -933,3 +942,27 @@ export type BlueprintDoc = PersistableDoc & {
 	 * by the authorized deployment snapshot and excluded from persistence. */
 	publishedQuestions?: Uuid[];
 };
+
+/**
+ * The mark only a settled document carries. It is a private member, so no
+ * object literal, spread, `Omit`, `Readonly` or Immer `Draft` of a document
+ * has it: those are documents something can still write, or copies nobody
+ * froze. It exists in types alone.
+ */
+declare class Settled {
+	private readonly settledDocument: true;
+}
+
+/**
+ * A document nothing can write any more: frozen all the way down
+ * (`lib/domain/settled.ts`), so every whole-app answer derived from it can be
+ * remembered for it.
+ *
+ * One comes only from a door: `settledCopyOf` (`lib/domain/settled.ts`, the
+ * one place the mark is asserted), Immer's default `produce` over a
+ * `BlueprintDoc` (it freezes what it writes over a frozen base), and what is
+ * built on those (`hydratePersistedBlueprint`, `emptyBlueprintDoc`, the doc
+ * store). A literal, a spread, a `structuredClone` or a draft is a
+ * `BlueprintDocShape`, and becomes a `BlueprintDoc` through `settledCopyOf`.
+ */
+export type BlueprintDoc = BlueprintDocShape & Settled;

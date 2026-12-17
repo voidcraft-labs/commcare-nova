@@ -3,7 +3,6 @@ import {
 	type CalloutInstanceScopes,
 	compileCalloutInstanceScopes,
 } from "@/lib/commcare/suite/case-list/calloutInstanceScope";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import type { Uuid } from "@/lib/domain/uuid";
@@ -23,16 +22,15 @@ export async function androidCalloutInstanceScope(
 	list: Uuid,
 	profile?: Uuid,
 ) {
-	const saved = context.blueprint;
+	const doc = context.blueprint;
 	if (
 		!previewPlatformRules(context.device.platform).caseListDeviceLookup ||
-		saved === undefined ||
-		!Object.hasOwn(saved.modules, command.module) ||
-		!saved.modules[list]?.caseListConfig?.deviceLookup
+		doc === undefined ||
+		!Object.hasOwn(doc.modules, command.module) ||
+		!doc.modules[list]?.caseListConfig?.deviceLookup
 	) {
 		throw new Error("Reopen the case list to load its lookup data.");
 	}
-	const doc = hydratePersistedBlueprint(saved);
 	const { tableIds } = extractLookupReferenceTargets(doc);
 	const catalog = await getLookupDefinitions(context.scope, tableIds);
 	const key = JSON.stringify([

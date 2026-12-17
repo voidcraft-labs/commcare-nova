@@ -36,7 +36,7 @@ import {
 	provisionWorkers,
 } from "@/lib/deployment/workers";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDocShape } from "@/lib/domain";
 import { log } from "@/lib/logger";
 import { createLocation } from "@/lib/organization/service";
 import { loadAppBlueprint } from "../loadApp";
@@ -71,7 +71,7 @@ const requested = [
 beforeEach(() => {
 	vi.mocked(decrypt).mockResolvedValue("fixture-key");
 });
-function document(organization = false): BlueprintDoc {
+function document(organization = false): BlueprintDocShape {
 	return {
 		...buildDoc({
 			modules: [

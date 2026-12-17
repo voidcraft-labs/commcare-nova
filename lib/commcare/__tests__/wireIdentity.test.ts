@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { syntheticModuleUuid } from "@/lib/commcare/emissionPlan";
@@ -109,15 +110,11 @@ describe("derived wire identity", () => {
 		const doc = twoMenus();
 		const before = idsByEntity(doc, expandDoc(doc));
 		const [intake, followUp] = doc.moduleOrder;
-		const edited: BlueprintDoc = {
-			...doc,
-			appName: "Clinic visits",
-			moduleOrder: [followUp, intake],
-			formOrder: {
-				...doc.formOrder,
-				[intake]: [...doc.formOrder[intake]].reverse(),
-			},
-		};
+		const edited = produce(doc, (draft) => {
+			draft.appName = "Clinic visits";
+			draft.moduleOrder = [followUp, intake];
+			draft.formOrder[intake] = [...doc.formOrder[intake]].reverse();
+		});
 		assertAdmittedDoc(edited);
 		expect(idsByEntity(edited, expandDoc(edited))).toEqual(before);
 	});

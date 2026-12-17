@@ -17,8 +17,7 @@ import {
 	documentDifferences,
 } from "@/lib/doc/documentDifferences";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
-import type { BlueprintDoc } from "@/lib/domain";
-import { recordFromEntries } from "@/lib/domain/records";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 
 /** One differing path between the document a read back must give and the one it gave. */
 export type ReadBackDifference = DocumentDifference;
@@ -36,6 +35,13 @@ export interface ReadBack {
 
 type KindWithNoExternalKey = (typeof KINDS_WITH_NO_EXTERNAL_KEY)[number];
 
+/** The document keys a document may leave out. */
+type OmissibleKey = {
+	[K in keyof BlueprintDocShape]-?: undefined extends BlueprintDocShape[K]
+		? K
+		: never;
+}[keyof BlueprintDocShape];
+
 /**
  * The document keys that hold each kind CommCare HQ's app holds nothing of:
  * its record and the membership array that orders it. A kind nested in
@@ -45,7 +51,7 @@ type KindWithNoExternalKey = (typeof KINDS_WITH_NO_EXTERNAL_KEY)[number];
  * compiles.
  */
 const KEYS_OF_KIND: Readonly<
-	Record<KindWithNoExternalKey, readonly (keyof BlueprintDoc)[]>
+	Record<KindWithNoExternalKey, readonly OmissibleKey[]>
 > = {
 	userType: ["userTypes", "userTypeOrder"],
 	persona: ["personas", "personaOrder"],
@@ -59,19 +65,26 @@ const KEYS_OF_KIND: Readonly<
 };
 
 /** Every document key a reading never returns, because no wire carries its kind. */
-export const KEYS_WITH_NO_EXTERNAL_KEY: ReadonlySet<keyof BlueprintDoc> =
-	new Set(KINDS_WITH_NO_EXTERNAL_KEY.flatMap((kind) => KEYS_OF_KIND[kind]));
+export const KEYS_WITH_NO_EXTERNAL_KEY: ReadonlySet<OmissibleKey> = new Set(
+	KINDS_WITH_NO_EXTERNAL_KEY.flatMap((kind) => KEYS_OF_KIND[kind]),
+);
 
-/** `doc` less every key `KEYS_WITH_NO_EXTERNAL_KEY` names, and less its declaration where asked. */
-function compared(doc: BlueprintDoc, dropDeclaration: boolean): BlueprintDoc {
-	const kept = recordFromEntries(
-		Object.entries(doc).filter(
-			([key]) => !KEYS_WITH_NO_EXTERNAL_KEY.has(key as keyof BlueprintDoc),
-		),
-	) as unknown as BlueprintDoc;
-	if (!dropDeclaration || doc.appSettings.runsOnlyOn === undefined) return kept;
-	const { runsOnlyOn: _declared, ...appSettings } = doc.appSettings;
-	return { ...kept, appSettings };
+/**
+ * `doc` less every key `KEYS_WITH_NO_EXTERNAL_KEY` names, and less its
+ * declaration where asked: a shape the comparison reads, never a document
+ * anything derives from.
+ */
+function compared(
+	doc: BlueprintDoc,
+	dropDeclaration: boolean,
+): BlueprintDocShape {
+	const kept: BlueprintDocShape = { ...doc };
+	for (const key of KEYS_WITH_NO_EXTERNAL_KEY) delete kept[key];
+	if (dropDeclaration && doc.appSettings.runsOnlyOn !== undefined) {
+		const { runsOnlyOn: _declared, ...appSettings } = doc.appSettings;
+		kept.appSettings = appSettings;
+	}
+	return kept;
 }
 
 /**

@@ -29,7 +29,7 @@ thrown message, which can quote the app.
 A reading's work is counted, never timed: every part of every stage runs under the reading's
 work meter (`lib/commcare/workMeter.ts`), which the reader's few doors charge by the size of
 what each handles: a grammar read its text's characters (`parse`, `syntaxRead.ts`), a
-candidate document the objects it makes and freezes (`propose`, `candidate.ts::withCandidate`),
+candidate document the objects its patch makes (`propose`, `candidate.ts::withCandidate`),
 a print the characters the XPath and XML serializers write and the documents an emission plan
 reads (`print`), a comparison the nodes it compares (`compare`, `jsonCursor.ts::sameJson`,
 `syntaxCompare.ts`), and a walk the reader makes of a collection the source holds the members it
@@ -85,9 +85,12 @@ the form, and an app whose forms together pass a reading's total never reaches t
 
 Every recognition is a proposal the production emitter prints back. A reader stage proposes the
 Nova content it believes a piece of the source is, builds the candidate document
-(`candidate.ts::withCandidate`, a new frozen object, so the emitter's per-document memos never see
-a half-built draft), prints the candidate through the same function the export uses (the XForm
-builder, `planFormCaseWire`, `projectCaseListForHq`, `toWire` in the slot's own mode), and
+(`candidate.ts::withCandidate`, Immer's `produce` over the settled document it proposes against:
+a settled document of its own, sharing every part the proposal leaves alone, or that document
+itself when the proposal changes nothing, so the emitter's per-document memos never see a
+half-built draft and answer an unchanged proposal from what they already hold), prints the
+candidate through the same function the export uses (the XForm builder, `planFormCaseWire`,
+`projectCaseListForHq`, `toWire` in the slot's own mode), and
 compares the parsed trees with the source's. A match is the reading; a mismatch is a finding or
 the next candidate. Nothing is recognized by a text pattern, and no XPath is read with a regular
 expression: XPath text is read through `syntaxRead.ts` and compared through

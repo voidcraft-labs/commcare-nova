@@ -471,11 +471,10 @@ function withOrganization(doc: BlueprintDoc): BlueprintDoc {
 		},
 		addressBook: { reach: "own-branch" },
 	};
-	return {
-		...doc,
-		organizationLevels: { [REGION]: level },
-		organizationLevelOrder: [REGION],
-	};
+	return editDoc(doc, (draft) => {
+		draft.organizationLevels = { [REGION]: level };
+		draft.organizationLevelOrder = [REGION];
+	});
 }
 
 async function seedPlace() {
@@ -5969,17 +5968,19 @@ describe("named installations on a destination", () => {
 				(await readTargetIdentity(SCOPE, TARGET)).installationProfiles,
 			).toMatchObject([{ uuid, key: "newKey" }]);
 
-			const desired = structuredClone(doc);
-			desired.localization = {
-				sourceLanguage: "eng",
-				defaultLanguage: "eng",
-				languageOrder: ["eng", "spa"],
-				wireCodes: { eng: "en", spa: "es" },
-				translations: {},
-			};
-			if (!desired.appSettings.installationProfiles)
+			if (!doc.appSettings.installationProfiles)
 				throw new Error("Lost the current installation.");
-			desired.appSettings.installationProfiles[uuid].languages = ["spa"];
+			const desired = editDoc(doc, (draft) => {
+				draft.localization = {
+					sourceLanguage: "eng",
+					defaultLanguage: "eng",
+					languageOrder: ["eng", "spa"],
+					wireCodes: { eng: "en", spa: "es" },
+					translations: {},
+				};
+				const profiles = draft.appSettings.installationProfiles;
+				if (profiles) profiles[uuid].languages = ["spa"];
+			});
 			const previous = {
 				...working,
 				langs: ["en", "fra"],

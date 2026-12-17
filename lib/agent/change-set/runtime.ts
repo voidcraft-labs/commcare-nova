@@ -103,16 +103,16 @@ export async function rehydrateChangeSet(
 				`Change set ${changeSet.id} recorded base Project ${changeSet.baseProjectId}, but the fold at sequence ${changeSet.baseSeq} arrives in ${base.projectId}.`,
 			);
 		}
-		baseDoc = {
-			...base.doc,
-			publishedQuestions: await publishedQuestions(
-				db,
-				changeSet.appId,
-				base.projectId,
-				changeSet.baseSeq,
-				base.snapshot,
-			),
-		};
+		const published = await publishedQuestions(
+			db,
+			changeSet.appId,
+			base.projectId,
+			changeSet.baseSeq,
+			base.snapshot,
+		);
+		baseDoc = produce(base.doc, (draft) => {
+			draft.publishedQuestions = published;
+		});
 	} else {
 		if (changeSet.proposedAppId === null) {
 			throw new ChangeSetIntegrityError(

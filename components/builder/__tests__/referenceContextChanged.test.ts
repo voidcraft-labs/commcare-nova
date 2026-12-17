@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { buildFormReferenceContext } from "@/lib/codemirror/formReferenceContext";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -37,13 +37,12 @@ function referenceDoc(doc: BlueprintDoc) {
 describe("Builder reference-context invalidation", () => {
 	it("does not invalidate for a field edit that leaves the actual reference projection unchanged", () => {
 		const { doc, field, form } = fixture();
-		const next: BlueprintDoc = {
-			...doc,
-			fields: {
-				...doc.fields,
-				[field.uuid]: { ...field, hint: proseText("Their full name") },
-			},
-		};
+		const next = editDoc(doc, (draft) => {
+			draft.fields[field.uuid] = {
+				...field,
+				hint: proseText("Their full name"),
+			};
+		});
 		expect(buildFormReferenceContext(referenceDoc(next), form.uuid)).toEqual(
 			buildFormReferenceContext(referenceDoc(doc), form.uuid),
 		);
@@ -52,10 +51,9 @@ describe("Builder reference-context invalidation", () => {
 
 	it("invalidates a field rename whose actual reference context changes", () => {
 		const { doc, field, form } = fixture();
-		const next: BlueprintDoc = {
-			...doc,
-			fields: { ...doc.fields, [field.uuid]: { ...field, id: "full_name" } },
-		};
+		const next = editDoc(doc, (draft) => {
+			draft.fields[field.uuid] = { ...field, id: "full_name" };
+		});
 		expect(
 			buildFormReferenceContext(referenceDoc(next), form.uuid),
 		).not.toEqual(buildFormReferenceContext(referenceDoc(doc), form.uuid));

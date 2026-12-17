@@ -347,10 +347,6 @@ describe("an actual expression slot", () => {
 		expect(checkExpression(query, ctx).errors).toEqual([]);
 	});
 	it("keeps the form's selected record distinct from the row of a case-choice filter", () => {
-		const base = formFixture();
-		const choice = base.fields[ids.choice];
-		if (choice.kind !== "single_select")
-			throw new Error("The choice fixture is missing.");
 		const filter: Expression = {
 			kind: "eq",
 			left: {
@@ -362,21 +358,17 @@ describe("an actual expression slot", () => {
 				term: { kind: "form-case", caseType: "patient", property: "case_id" },
 			},
 		};
-		const doc = {
-			...base,
-			fields: {
-				...base.fields,
-				[ids.choice]: {
-					...choice,
-					optionsSource: {
-						kind: "cases" as const,
-						caseType: "patient",
-						labelProperty: "case_name",
-						filter,
-					},
-				},
-			},
-		};
+		const doc = editDoc(formFixture(), (draft) => {
+			const choice = draft.fields[ids.choice];
+			if (choice.kind !== "single_select")
+				throw new Error("The choice fixture is missing.");
+			choice.optionsSource = {
+				kind: "cases",
+				caseType: "patient",
+				labelProperty: "case_name",
+				filter,
+			};
+		});
 		const choiceContext = requireContext(doc, {
 			entity: "field",
 			uuid: ids.choice,

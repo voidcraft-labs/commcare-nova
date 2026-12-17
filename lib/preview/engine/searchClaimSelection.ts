@@ -17,7 +17,7 @@ import {
 import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
-import { previewMenuCaseContext } from "../menuProjection";
+import { previewMenuCaseContext, previewMenuSourceOf } from "../menuProjection";
 import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
 import { reportUnexpectedActionError } from "./caseDataBindingTelemetry";
 import type { ClaimSearchedCasesResult } from "./caseDataBindingTypes";
@@ -271,7 +271,11 @@ export async function searchClaimMemberships(
 	const parents = async (moduleUuid: Uuid) => {
 		if (visiting.has(moduleUuid)) throw new SearchChoiceUnavailable();
 		visiting.add(moduleUuid);
-		const frame = previewMenuCaseContext(world.doc, moduleUuid, supplied);
+		const frame = previewMenuCaseContext(
+			previewMenuSourceOf(world.doc),
+			moduleUuid,
+			supplied,
+		);
 		if (frame.requiredParentCase) throw new SearchChoiceUnavailable();
 		const id = frame.parentModuleUuid;
 		if (id && !selections[id]) {

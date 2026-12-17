@@ -6,6 +6,7 @@
  * read as a calculated one, a select property's label column read as calculated, a column that
  * changes screens on the way back.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
@@ -186,10 +187,8 @@ describe("a case list Nova emits reads back as the columns it was emitted from",
 		columns: Column[],
 		dataType?: "single_select",
 	): BlueprintDoc {
-		const doc = app(columns);
-		return {
-			...doc,
-			caseTypes: [
+		return produce(app(columns), (draft) => {
+			draft.caseTypes = [
 				{
 					name: "patient",
 					properties: [
@@ -204,8 +203,8 @@ describe("a case list Nova emits reads back as the columns it was emitted from",
 						},
 					],
 				},
-			],
-		};
+			];
+		});
 	}
 
 	for (const dataType of [undefined, "single_select"] as const)

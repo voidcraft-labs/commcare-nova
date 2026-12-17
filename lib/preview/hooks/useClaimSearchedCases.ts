@@ -44,7 +44,10 @@ import type { ClaimSearchedCasesResult } from "@/lib/preview/engine/caseDataBind
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { useBuilderFormEngine } from "@/lib/preview/engine/provider";
 import type { CaseDatabaseSnapshot } from "@/lib/preview/engine/xpathInstances";
-import { previewMenuCaseContext } from "@/lib/preview/menuProjection";
+import {
+	previewMenuCaseContext,
+	previewMenuSourceOf,
+} from "@/lib/preview/menuProjection";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import {
 	useMarkPreviewDeviceSynced,
@@ -172,11 +175,7 @@ export function useClaimSearchedCases(
 					sealed.set(asUuid(selection.source.moduleUuid), selection);
 				const priorSelections: PreviewPriorClaimHandle[] = [];
 				const required = new Set<Uuid>();
-				const document = doc.getState().doc;
-				const blueprint = {
-					...document,
-					caseTypes: effectiveCaseTypes(document),
-				};
+				const blueprint = previewMenuSourceOf(doc.getState().doc);
 				for (const module of [...bySource.keys(), ...sealed.keys()]) {
 					let parent = previewMenuCaseContext(
 						blueprint,

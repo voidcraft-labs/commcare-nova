@@ -150,15 +150,14 @@ it("retains the previous effective language text by durable unit identity during
 	const dropped = "cmn-Hant";
 	const { [dropped]: originalText, ...translations } = local.translations;
 	const { [dropped]: code, ...wireCodes } = local.wireCodes;
-	const desired = {
-		...prior,
-		localization: {
+	const desired = editDoc(prior, (draft) => {
+		draft.localization = {
 			...local,
 			languageOrder: local.languageOrder.filter((tag) => tag !== dropped),
 			translations,
 			wireCodes,
-		},
-	};
+		};
+	});
 	const interim = intermediateInstallationDoc(desired, prior, [code]);
 	if ("issue" in interim) throw new Error(interim.issue);
 	expect(originalText).toBeDefined();
@@ -173,7 +172,7 @@ it("retains the previous effective language text by durable unit identity during
 				: storedTranslationValue(prior, dropped, unit),
 		);
 	}
-	expect(desired.localization.languageOrder).not.toContain(dropped);
+	expect(desired.localization?.languageOrder).not.toContain(dropped);
 	expect(
 		intermediateInstallationDoc(desired, prior, ["unknown"]),
 	).toHaveProperty("issue");

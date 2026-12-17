@@ -1025,11 +1025,12 @@ it("compares mapped lookup owners by their native IDs across local apps", async 
 	];
 	for (const { app, persona } of people) {
 		await h.seedAppWithBlueprint(
-			{
-				...canonicalTestBlueprint(app),
-				personas: { [persona]: { uuid: persona, name: "District worker" } },
-				personaOrder: [persona],
-			},
+			editDoc(canonicalTestBlueprint(app), (draft) => {
+				draft.personas = {
+					[persona]: { uuid: persona, name: "District worker" },
+				};
+				draft.personaOrder = [persona];
+			}),
 			{ id: app, owner: admin.actorId, projectId: admin.projectId },
 		);
 		const {
@@ -1105,11 +1106,12 @@ it("keeps who CommCare HQ gives each surviving row to when a person discards an 
 	const app = "discard-owner";
 	const persona = asUuid(v7());
 	await h.seedAppWithBlueprint(
-		{
-			...canonicalTestBlueprint(app),
-			personas: { [persona]: { uuid: persona, name: "District worker" } },
-			personaOrder: [persona],
-		},
+		editDoc(canonicalTestBlueprint(app), (draft) => {
+			draft.personas = {
+				[persona]: { uuid: persona, name: "District worker" },
+			};
+			draft.personaOrder = [persona];
+		}),
 		{ id: app, owner: admin.actorId, projectId: admin.projectId },
 	);
 	const {
@@ -1210,11 +1212,10 @@ it("reads 501 assigned tables and the selected worker's groups even without an i
 		username: "north@clinic.commcarehq.org",
 	};
 	await h.seedAppWithBlueprint(
-		{
-			...canonicalTestBlueprint(appId),
-			personas: { [persona]: { uuid: persona, name: "North worker" } },
-			personaOrder: [persona],
-		},
+		editDoc(canonicalTestBlueprint(appId), (draft) => {
+			draft.personas = { [persona]: { uuid: persona, name: "North worker" } };
+			draft.personaOrder = [persona];
+		}),
 		{ id: appId, owner: scope.actorId, projectId: scope.projectId },
 	);
 	const deployment = await sql<{
@@ -2529,14 +2530,13 @@ it.each([
 				};
 			});
 		}
-		const app = {
-			...blueprint,
-			personas: {
+		const app = editDoc(blueprint, (draft) => {
+			draft.personas = {
 				[ada]: { uuid: ada, name: readsLookup ? "Ada" : "Worker" },
 				[bea]: { uuid: bea, name: readsLookup ? "Bea" : "Worker" },
-			},
-			personaOrder: [ada, bea],
-		};
+			};
+			draft.personaOrder = [ada, bea];
+		});
 		await h.seedAppWithBlueprint(app, {
 			id: appId,
 			owner: separates ? "copy-app-owner" : scope.actorId,

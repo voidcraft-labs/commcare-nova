@@ -30,6 +30,7 @@ import {
 	type AppSettings,
 	advancedSearchInputDef,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	calculatedColumn,
 	dateColumn,
@@ -923,19 +924,22 @@ describe("registration admission", () => {
 	it.each(["case-type", "reserved-property", "name-write"] as const)(
 		"rejects one %s corruption of an admitted registration",
 		(fault) => {
-			const doc = structuredClone(registrationDoc);
-			expandDoc(doc);
-			const module = doc.modules[doc.moduleOrder[0]];
-			const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
-			const own = form?.caseOperations?.find(
-				(operation) => operation.action === "own",
-			);
-			const write = own?.writes?.[0];
-			if (own?.name === undefined || write === undefined)
-				throw new Error("Missing the registration's own case");
-			if (fault === "case-type") delete module.caseType;
-			else if (fault === "reserved-property") write.property = "name";
-			else delete own.name;
+			// The admitted document is emitted first, so whatever its emission
+			// remembers is there before the corruption is judged.
+			expandDoc(registrationDoc);
+			const doc = produce(registrationDoc, (draft) => {
+				const module = draft.modules[draft.moduleOrder[0]];
+				const form = draft.forms[draft.formOrder[draft.moduleOrder[0]][0]];
+				const own = form?.caseOperations?.find(
+					(operation) => operation.action === "own",
+				);
+				const write = own?.writes?.[0];
+				if (own?.name === undefined || write === undefined)
+					throw new Error("Missing the registration's own case");
+				if (fault === "case-type") delete module.caseType;
+				else if (fault === "reserved-property") write.property = "name";
+				else delete own.name;
+			});
 			const codes = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(
 				(finding) => finding.code,
 			);
@@ -3686,7 +3690,7 @@ function withOtherwise(
 	formSpecUuid: string,
 	destination: "firstMenu" | "module" | "parentMenu" | "previous",
 ) {
-	return (doc: BlueprintDoc) => {
+	return (doc: BlueprintDocShape) => {
 		const form = doc.forms[testUuid(formSpecUuid)];
 		if (form === undefined) throw new Error(`No form ${formSpecUuid}.`);
 		doc.forms[form.uuid] = {
@@ -5904,7 +5908,9 @@ describe("the app-level keys of the HQ import file", () => {
 			{ showSavedForms: false, showIncompleteForms: true },
 			{ showSavedForms: true, showIncompleteForms: false },
 		]) {
-			const doc = { ...registrationDoc, appSettings };
+			const doc = produce(registrationDoc, (draft) => {
+				draft.appSettings = appSettings;
+			});
 			const properties = expandDoc(doc).profile?.properties ?? {};
 			expect(Object.entries(properties)).toEqual(
 				appProfileProperties(doc).map(({ key, value }) => [key, value]),
@@ -5948,10 +5954,11 @@ describe("the app-level keys of the HQ import file", () => {
 		for (const { doc } of connectWireFixtures()) {
 			expect(expandDoc(doc).auto_gps_capture).toBe(doc.connectRoles.length > 0);
 			expect(
-				expandDoc({
-					...doc,
-					appSettings: { ...doc.appSettings, captureLocation: true },
-				}).auto_gps_capture,
+				expandDoc(
+					produce(doc, (draft) => {
+						draft.appSettings.captureLocation = true;
+					}),
+				).auto_gps_capture,
 			).toBe(true);
 		}
 	});
@@ -5981,10 +5988,9 @@ describe("expandAppShell", () => {
 			...([true, false] as const).map(
 				(caseSharing) =>
 					[
-						{
-							...registrationDoc,
-							appSettings: { ...registrationDoc.appSettings, caseSharing },
-						},
+						produce(registrationDoc, (draft) => {
+							draft.appSettings.caseSharing = caseSharing;
+						}),
 						false,
 					] as const,
 			),
@@ -6012,20 +6018,16 @@ describe("expandAppShell", () => {
 
 	it("keeps the same empty shell shape with an optional named installation", () => {
 		const uuid = testUuid("first-installation");
-		const doc = {
-			...registrationDoc,
-			appSettings: {
-				...registrationDoc.appSettings,
-				installationProfiles: {
-					[uuid]: {
-						uuid,
-						name: "Training",
-						languages: ["eng"],
-						requiresPracticeWorker: false,
-					},
+		const doc = produce(registrationDoc, (draft) => {
+			draft.appSettings.installationProfiles = {
+				[uuid]: {
+					uuid,
+					name: "Training",
+					languages: ["eng"],
+					requiresPracticeWorker: false,
 				},
-			},
-		};
+			};
+		});
 		const shell = expandAppShell(doc);
 		expect(Object.keys(shell)).toEqual([
 			...Object.keys(expandAppShell(registrationDoc)),

@@ -10,7 +10,7 @@ import {
 	setPreviewSearchSettings,
 } from "@/lib/deployment/previewSearchSettings";
 import { endDeployment } from "@/lib/deployment/store";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	ANDROID_DEVICE_ID_PREFIX,
 	WEB_APPS_DEVICE_ID,
@@ -101,9 +101,9 @@ async function openRegistration(appId: string, device: PreviewDevice) {
 	});
 	if (context.kind !== "ready" || context.blueprint === undefined)
 		throw new Error(`Preview refused: ${context.kind}`);
+	const doc = context.blueprint;
 	/* The stored document, as the submission checks it. */
-	const stored = context.blueprint;
-	const doc = hydratePersistedBlueprint(stored);
+	const stored = toPersistableDoc(doc);
 	const form = Object.values(doc.forms).find(
 		(item) => item.name === "Register",
 	);

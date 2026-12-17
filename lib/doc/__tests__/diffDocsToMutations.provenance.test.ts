@@ -95,10 +95,9 @@ function apply(
 describe("a delta between two readings of CommCare HQ's app", () => {
 	it("replays surviving case properties in their new positions and preserves their declarations", () => {
 		const base = start();
-		const prev = {
-			...base,
-			caseTypes: [
-				...(base.caseTypes ?? []),
+		const prev = produce(base, (draft) => {
+			draft.caseTypes = [
+				...(draft.caseTypes ?? []),
 				{
 					name: "member",
 					properties: ["left", "reborn", "right"].map((name) => ({
@@ -106,10 +105,10 @@ describe("a delta between two readings of CommCare HQ's app", () => {
 						label: proseText(name),
 					})),
 				},
-			],
-		};
+			];
+		});
 		const next = produce(prev, (draft) => {
-			const type = draft.caseTypes.find(
+			const type = draft.caseTypes?.find(
 				(candidate) => candidate.name === "member",
 			);
 			if (!type) throw new Error("Expected the member catalog");

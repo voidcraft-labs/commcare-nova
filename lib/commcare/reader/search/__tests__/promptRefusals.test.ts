@@ -858,10 +858,11 @@ it("keeps an address default when enabling automatic Search or connecting a rece
 		),
 	).toEqual([]);
 	expect(
-		requiredProjectSpaceCapabilities({
-			...doc,
-			appSettings: { ...doc.appSettings, runsOnlyOn: "android" },
-		}),
+		requiredProjectSpaceCapabilities(
+			produce(doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "android";
+			}),
+		),
 	).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({
@@ -2376,10 +2377,11 @@ describe("a plain native parent Search field", () => {
 					via: Array.from({ length: hops }, () => ({ identifier: "parent" })),
 				},
 			});
-			const printed = exportedBody({
-				...doc,
-				appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
-			});
+			const printed = exportedBody(
+				produce(doc, (draft) => {
+					draft.appSettings.runsOnlyOn = "web-apps";
+				}),
+			);
 			expect(promptsOf(printed).at(-1)).toMatchObject({
 				name: key,
 				input_: "date",
@@ -2444,10 +2446,11 @@ describe("a plain native parent Search field", () => {
 });
 
 it("emits the original Search context in the saved Android check", async () => {
-	const body = exportedBody({
-		...PROMPTS,
-		appSettings: { ...PROMPTS.appSettings, runsOnlyOn: "android" },
-	});
+	const body = exportedBody(
+		produce(PROMPTS, (draft) => {
+			draft.appSettings.runsOnlyOn = "android";
+		}),
+	);
 	const test = "string-length(current()) <= 20";
 	first(body).validations = [
 		{ test, text: { en: "Use up to twenty characters" } },
@@ -2708,10 +2711,11 @@ describe("a Search field Nova cannot hold", () => {
 	});
 
 	it("keeps a field's unmatched heading key and its siblings' membership on Android", async () => {
-		const body = exportedBody({
-			...PROMPTS,
-			appSettings: { ...PROMPTS.appSettings, runsOnlyOn: "android" },
-		});
+		const body = exportedBody(
+			produce(PROMPTS, (draft) => {
+				draft.appSettings.runsOnlyOn = "android";
+			}),
+		);
 		const prompts = promptsOf(body);
 		for (const prompt of prompts) prompt.group_key = "g";
 		prompts[0].group_key = "unknown_heading";

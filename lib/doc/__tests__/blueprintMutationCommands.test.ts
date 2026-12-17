@@ -1,3 +1,4 @@
+import { freeze } from "immer";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -18,11 +19,17 @@ import {
 	type BlueprintDocStoreApi,
 	createBlueprintDocStore,
 } from "@/lib/doc/store";
-import type { BlueprintDoc, Mutation, Uuid } from "@/lib/doc/types";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	Mutation,
+	Uuid,
+} from "@/lib/doc/types";
 import { type Automation, fieldCaseWriteViews, uuidSchema } from "@/lib/domain";
 import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
 import type { Choice } from "@/lib/domain/expression/types";
 import { printProseTemplate, proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { buildEngineInput } from "@/lib/preview/engine/engineInput";
 import { FormEngine } from "@/lib/preview/engine/formEngine";
 import { runHistoryStep } from "@/lib/routing/historyStep";
@@ -111,27 +118,23 @@ const bp = buildDoc({
 	],
 });
 const LESSON = testUuid("builder-connect-lesson");
-const connectBp: BlueprintDoc = {
-	...bp,
-	connectRoles: ["learn"],
-	appSettings: { ...bp.appSettings, runsOnlyOn: "android" },
-	fields: {
-		...bp.fields,
-		[LESSON]: {
-			uuid: LESSON,
-			id: "intro",
-			kind: "connect_activity",
-			activity: {
-				kind: "learning-module",
-				name: "Introduction",
-				description: "Initial content",
-				estimatedHours: 5,
-			},
+const connectBp = editDoc(bp, (draft) => {
+	draft.connectRoles = ["learn"];
+	draft.appSettings.runsOnlyOn = "android";
+	draft.fields[LESSON] = {
+		uuid: LESSON,
+		id: "intro",
+		kind: "connect_activity",
+		activity: {
+			kind: "learning-module",
+			name: "Introduction",
+			description: "Initial content",
+			estimatedHours: 5,
 		},
-	},
-	fieldParent: { ...bp.fieldParent, [LESSON]: FORM1 },
-	fieldOrder: { ...bp.fieldOrder, [FORM1]: [...bp.fieldOrder[FORM1], LESSON] },
-};
+	};
+	draft.fieldParent[LESSON] = FORM1;
+	draft.fieldOrder[FORM1].push(LESSON);
+});
 function setup(doc: BlueprintDoc = bp) {
 	assertAdmittedDoc(doc);
 	const store = createBlueprintDocStore();
@@ -393,7 +396,7 @@ describe("Builder mutation commands", () => {
 		const CP_PEER = testUuid("cp-peer-uuid");
 		const CP_BLOCKER = testUuid("cp-blocker-uuid");
 		const CP_COLUMN = testUuid("cp-column-uuid");
-		const peerDoc: BlueprintDoc = {
+		const peerShape: BlueprintDocShape = {
 			appId: "t",
 			appName: "Test",
 			connectRoles: [],
@@ -470,13 +473,13 @@ describe("Builder mutation commands", () => {
 					id: "age",
 					kind: "text",
 					label: proseText("Age"),
-				} as BlueprintDoc["fields"][typeof CP_PRIMARY],
+				},
 				[CP_PEER]: {
 					uuid: CP_PEER,
 					id: "age",
 					kind: "text",
 					label: proseText("Age"),
-				} as BlueprintDoc["fields"][typeof CP_PEER],
+				},
 				// This sibling blocks only a local rename of CP_PEER, not the
 				// unrelated primary field in F1.
 				[CP_BLOCKER]: {
@@ -484,7 +487,7 @@ describe("Builder mutation commands", () => {
 					id: "age_new",
 					kind: "text",
 					label: proseText("Existing"),
-				} as BlueprintDoc["fields"][typeof CP_BLOCKER],
+				},
 			},
 			moduleOrder: [CP_M],
 			formOrder: {
@@ -500,6 +503,7 @@ describe("Builder mutation commands", () => {
 				[CP_BLOCKER]: CP_F2,
 			},
 		};
+		const peerDoc = settledCopyOf(freeze(peerShape, true));
 		const { mutations, store } = setup(peerDoc);
 		const captured: {
 			value?: ReturnType<typeof mutations.renameField>;
@@ -670,27 +674,23 @@ describe("Builder mutation commands", () => {
 		expect(JSON.parse(JSON.stringify(commands))).toEqual(commands);
 	});
 	it("adds a delivery and its distinct recipient question together, and runs both repeat rows", () => {
-		const initial: BlueprintDoc = {
-			...bp,
-			connectRoles: ["deliver"],
-			appSettings: { ...bp.appSettings, runsOnlyOn: "android" },
-			fields: {
-				...bp.fields,
-				[Q_G]: {
-					uuid: Q_G,
-					kind: "repeat",
-					id: "visits",
-					label: proseText("Visits"),
-					repeat_mode: "user_controlled",
-				},
-				[Q_C]: {
-					uuid: Q_C,
-					kind: "text",
-					id: "recipient_id",
-					label: proseText("Old recipient"),
-				},
-			},
-		};
+		const initial = editDoc(bp, (draft) => {
+			draft.connectRoles = ["deliver"];
+			draft.appSettings.runsOnlyOn = "android";
+			draft.fields[Q_G] = {
+				uuid: Q_G,
+				kind: "repeat",
+				id: "visits",
+				label: proseText("Visits"),
+				repeat_mode: "user_controlled",
+			};
+			draft.fields[Q_C] = {
+				uuid: Q_C,
+				kind: "text",
+				id: "recipient_id",
+				label: proseText("Old recipient"),
+			};
+		});
 		const { mutations, store } = setup(initial);
 		const created = mutations.addDeliveryWithRecipient(Q_G, "visit", 0);
 		assert(created.ok);
@@ -1660,9 +1660,8 @@ describe("Builder command admission", () => {
 			],
 			closeCase: false,
 		};
-		const automationDoc: BlueprintDoc = {
-			...bp,
-			caseTypes: [
+		const automationDoc = editDoc(bp, (draft) => {
+			draft.caseTypes = [
 				{
 					name: "visit",
 					properties: [
@@ -1673,12 +1672,10 @@ describe("Builder command admission", () => {
 						},
 					],
 				},
-			],
-			automations: {
-				[automationUuid]: automation,
-			},
-			automationOrder: [automationUuid],
-		};
+			];
+			draft.automations = { [automationUuid]: automation };
+			draft.automationOrder = [automationUuid];
+		});
 		const { mutations, store } = setup(automationDoc);
 		const duplicateUuid = testUuid("hook-gate-automation-duplicate");
 		const outcome = mutations.inline.addAutomation({
@@ -1731,9 +1728,8 @@ describe("Builder command admission", () => {
 			],
 			closeCase: false,
 		};
-		const automationDoc: BlueprintDoc = {
-			...bp,
-			caseTypes: [
+		const automationDoc = editDoc(bp, (draft) => {
+			draft.caseTypes = [
 				{
 					name: "visit",
 					properties: [
@@ -1744,12 +1740,10 @@ describe("Builder command admission", () => {
 						},
 					],
 				},
-			],
-			automations: {
-				[automationUuid]: automation,
-			},
-			automationOrder: [automationUuid],
-		};
+			];
+			draft.automations = { [automationUuid]: automation };
+			draft.automationOrder = [automationUuid];
+		});
 		const { mutations, store } = setup(automationDoc);
 		const openedFingerprint = JSON.stringify(automation);
 		mutations.updateAutomation({
@@ -1807,9 +1801,8 @@ describe("Builder command admission", () => {
 			],
 			closeCase: false,
 		};
-		const automationDoc: BlueprintDoc = {
-			...bp,
-			caseTypes: [
+		const automationDoc = editDoc(bp, (draft) => {
+			draft.caseTypes = [
 				{
 					name: "visit",
 					properties: [
@@ -1820,12 +1813,10 @@ describe("Builder command admission", () => {
 						},
 					],
 				},
-			],
-			automations: {
-				[automationUuid]: automation,
-			},
-			automationOrder: [automationUuid],
-		};
+			];
+			draft.automations = { [automationUuid]: automation };
+			draft.automationOrder = [automationUuid];
+		});
 		const { mutations, store } = setup(automationDoc);
 		mutations.removeAutomation(automationUuid, JSON.stringify(automation));
 		expect(store.getState().doc.automations).toBeUndefined();

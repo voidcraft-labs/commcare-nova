@@ -16,11 +16,13 @@
 // shape the SA emits. uuids are minted here so the caller can navigate to the
 // new entity after the gated commit.
 
+import { freeze } from "immer";
 import { v4 as uuidv4 } from "uuid";
 import { anchorForIndex } from "@/lib/doc/mutations/sequence";
 import {
 	asUuid,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	CASE_CLAIM_CASE_TYPE,
 	CASE_SCALAR_PROPERTY_NAMES,
 	type CaseListConfig,
@@ -54,6 +56,7 @@ import {
 	replacementFormSelection,
 	sharedEntryValues,
 } from "@/lib/domain/formEntryCases";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { addModuleMutation } from "./addModuleMutation";
 import type { CaseTypeRetirement } from "./caseTypeRetirement";
 import { orderedFormUuids } from "./fieldWalk";
@@ -587,10 +590,11 @@ export { APP_GENESIS_FALLBACK_NAME };
  * from. Never persisted: it is the reducer input for the explicit-blank
  * starter batch and the exact replay base a genesis change set records its
  * digest over — which is why there is exactly one spelling. A drifted copy
- * would silently split the digest a materialization proves against.
+ * would silently split the digest a materialization proves against. It is
+ * settled (`lib/domain/settled.ts`), as every document a derivation reads is.
  */
 export function emptyBlueprintDoc(appId: string): BlueprintDoc {
-	return {
+	const empty: BlueprintDocShape = {
 		appId,
 		appName: APP_GENESIS_FALLBACK_NAME,
 		connectRoles: [],
@@ -604,6 +608,8 @@ export function emptyBlueprintDoc(appId: string): BlueprintDoc {
 		fieldOrder: {},
 		fieldParent: {},
 	};
+	// Frozen whole first, so the settled document is this one, not a copy.
+	return settledCopyOf(freeze(empty, true));
 }
 
 /**

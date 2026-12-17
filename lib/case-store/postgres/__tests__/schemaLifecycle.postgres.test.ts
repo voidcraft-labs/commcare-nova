@@ -86,39 +86,38 @@ describe("case-schema lifecycle and drift repair", () => {
 			caseTypeSchemas: schema("text"),
 			syncedSeq: 3,
 		});
-		const desired = toPersistableDoc(
-			buildDoc({
-				appId: APP_ID,
-				appName: "Schema lifecycle",
-				caseTypes: [
-					{
-						name: "patient",
-						properties: [
-							{
-								name: "value",
-								label: "Value",
-								data_type: "int",
-							},
-						],
-					},
-				],
-				modules: [
-					{
-						name: "Patients",
-						caseType: "patient",
-						caseListMenuItem: {},
-						caseListConfig: caseListConfig([
-							{ field: "case_name", header: "Name" },
-						]),
-					},
-				],
-			}),
-		);
+		const desiredDoc = buildDoc({
+			appId: APP_ID,
+			appName: "Schema lifecycle",
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{
+							name: "value",
+							label: "Value",
+							data_type: "int",
+						},
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListMenuItem: {},
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+				},
+			],
+		});
+		const desired = toPersistableDoc(desiredDoc);
 		// The search claim's row, which the app holds from its first save.
 		await caseStore.applySchemaChange({
 			appId: APP_ID,
 			caseType: CASE_CLAIM_CASE_TYPE,
-			caseTypeSchemas: buildCaseTypeMap(desired),
+			caseTypeSchemas: buildCaseTypeMap(desiredDoc),
 			syncedSeq: 3,
 		});
 		const appDb = database.db as unknown as Kysely<AppDatabase>;

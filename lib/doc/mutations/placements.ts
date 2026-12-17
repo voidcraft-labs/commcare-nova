@@ -9,14 +9,14 @@
  */
 
 import type { Draft } from "immer";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type { BlueprintDocShape, Mutation } from "@/lib/doc/types";
 import { ownRecordValue } from "@/lib/domain";
 import { recordWithoutKey, recordWithValue } from "@/lib/domain/records";
 
 type HoldPlacementsMutation = Extract<Mutation, { kind: "holdPlacements" }>;
 
 export function applyHoldPlacements(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mutation: HoldPlacementsMutation,
 ): void {
 	for (const hold of mutation.holds) {

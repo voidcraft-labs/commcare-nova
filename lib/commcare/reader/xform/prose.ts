@@ -11,9 +11,10 @@ import { isCaptureFieldKind } from "@/lib/domain/fields";
 
 import type { ChildNode, Element } from "domhandler";
 import { isTag } from "domhandler";
-import type { Draft } from "immer";
+import { type Draft, freeze } from "immer";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	canonicalProseTemplate,
 	caseScalarTextGuards,
 	effectiveAppLocalization,
@@ -42,6 +43,7 @@ import {
 } from "@/lib/domain/localization";
 import { EMPTY_PROSE_TEMPLATE, proseTemplateIsEmpty } from "@/lib/domain/prose";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	filledProse,
 	TRANSLATION_FILL_ROLES,
@@ -655,7 +657,7 @@ const FILL_SLOT_OF: SourceTable<TextSlot | LabelTextSlot> = tableOf({
 /** Writes a form text's source value into its slot: a question's label, hint, help text or
  *  validation message, or a choice's label. */
 function writeSourceProse(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	unit: TranslationUnit,
 	value: ProseTemplate,
 ): void {
@@ -2166,7 +2168,7 @@ export function unitOf(owner: ItextOwner): ItextUnit | undefined {
 
 /** The template a slot holds in a document. */
 function templateIn(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	owner: ItextOwner,
 	unit: ItextUnit,
 ): ProseTemplate | undefined {
@@ -2183,7 +2185,7 @@ function templateIn(
 }
 
 function writeTemplate(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	owner: ItextOwner,
 	unit: ItextUnit,
 	template: ProseTemplate,
@@ -2201,15 +2203,6 @@ function writeTemplate(
 	)?.options;
 	const option = options?.find((one) => one.uuid === unit.option);
 	if (option !== undefined) option.label = template;
-}
-
-function deepFreeze<T>(value: T): T {
-	if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
-		Object.freeze(value);
-		for (const child of Object.values(value as Record<string, unknown>))
-			deepFreeze(child);
-	}
-	return value;
 }
 
 /** The registration index of each output the forms stage registered, by its element. */
@@ -2269,7 +2262,9 @@ function recordTextOutputs(
 export function finishText(ctx: ReadContext): void {
 	const doc = ctx.doc;
 	if (doc === undefined) return;
-	const next = structuredClone(doc) as BlueprintDoc;
+	// An open copy the texts are written into, settled once below before
+	// anything derives from it.
+	const next = structuredClone(doc);
 	const localization = next.localization;
 	const source = localization?.sourceLanguage;
 	const indexOf = registrations(ctx);
@@ -2471,7 +2466,8 @@ export function finishText(ctx: ReadContext): void {
 	}
 
 	if (!changed) return;
-	const units = snapshotTranslationUnits(next);
+	const settled = settledCopyOf(freeze(next, true));
+	const units = snapshotTranslationUnits(settled);
 	const order = localization?.languageOrder ?? [];
 	for (const one of written) {
 		const unit = units.get(one.unit as never);
@@ -2489,7 +2485,7 @@ export function finishText(ctx: ReadContext): void {
 			),
 		);
 	}
-	ctx.doc = deepFreeze(next);
+	ctx.doc = settled;
 }
 
 /** Claims an output another language or a markdown copy holds as its twin was claimed: the

@@ -256,7 +256,11 @@ describe("language and translation commits", () => {
 	});
 	it("admits a translation against source text changed earlier in the same batch", () => {
 		const before = fixture();
-		const unit = appUnit({ ...before, appName: "Updated" });
+		const unit = appUnit(
+			editDoc(before, (draft) => {
+				draft.appName = "Updated";
+			}),
+		);
 		const next = commit(before, [
 			{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
 			{ kind: "setAppName", name: "Updated" },
@@ -288,15 +292,11 @@ describe("language and translation commits", () => {
 			kind: "text" as const,
 			label: proseText("Patient name"),
 		};
-		const projected = {
-			...before,
-			fields: { ...before.fields, [field.uuid]: field },
-			fieldOrder: {
-				...before.fieldOrder,
-				[formUuid]: [...before.fieldOrder[formUuid], field.uuid],
-			},
-			fieldParent: { ...before.fieldParent, [field.uuid]: formUuid },
-		};
+		const projected = editDoc(before, (draft) => {
+			draft.fields[field.uuid] = { ...field };
+			draft.fieldOrder[formUuid].push(field.uuid);
+			draft.fieldParent[field.uuid] = formUuid;
+		});
 		assertAdmittedDoc(projected);
 		const unit = collectTranslationUnits(projected).find(
 			(unit) =>

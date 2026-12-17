@@ -87,7 +87,7 @@ import type {
 	PersistableDoc,
 	PersistedBlueprint,
 } from "../domain/blueprint";
-import { asWalkableDoc, walkAuthoredAssetRefs } from "../domain/mediaRefs";
+import { walkAuthoredAssetRefs } from "../domain/mediaRefs";
 import { asMediaAssetId } from "../domain/multimedia";
 import { declaredPlatforms } from "../domain/platforms";
 import {
@@ -491,7 +491,7 @@ export function blueprintMediaRequirements(
 	doc: BlueprintDoc | PersistableDoc,
 ): MediaReferenceRequirement[] {
 	const platforms = declaredPlatforms(doc);
-	return [...walkAuthoredAssetRefs(asWalkableDoc(doc))]
+	return [...walkAuthoredAssetRefs(doc)]
 		.filter((ref) => !isBuiltinIconRef(ref.assetId))
 		.map((ref) => ({
 			assetId: asMediaAssetId(ref.assetId),
@@ -561,7 +561,7 @@ export async function admitExactMediaReferences(
 			throw new BlueprintCommitRejectedError(
 				describeUnplayableReferences(
 					unplayableReferences(
-						asWalkableDoc(args.candidateDoc),
+						args.candidateDoc,
 						error.formats,
 						declaredPlatforms(args.candidateDoc),
 					),

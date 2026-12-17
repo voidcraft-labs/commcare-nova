@@ -777,14 +777,13 @@ describe("Create a separate table", () => {
 		});
 		const [northWorker, southWorker] = [asUuid(v7()), asUuid(v7())];
 		await seedReader(
-			{
-				...reader,
-				personas: {
+			editDoc(reader, (draft) => {
+				draft.personas = {
 					[northWorker]: { uuid: northWorker, name: "North worker" },
 					[southWorker]: { uuid: southWorker, name: "South worker" },
-				},
-				personaOrder: [northWorker, southWorker],
-			},
+				};
+				draft.personaOrder = [northWorker, southWorker];
+			}),
 			APP,
 		);
 		if (assigned) {

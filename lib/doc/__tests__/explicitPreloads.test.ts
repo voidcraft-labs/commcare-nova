@@ -4,7 +4,7 @@
 // Value given a starting value beside its calculation, and a batch the gate
 // would refuse.
 
-import { Immer } from "immer";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -102,12 +102,10 @@ function fixture(): BlueprintDoc {
 	return doc;
 }
 
-const UNFROZEN = new Immer({ autoFreeze: false });
-
 describe("planExplicitPreloads", () => {
 	it("gives each listed own-case writer the case's value, replacing its default", () => {
 		const doc = fixture();
-		const next = UNFROZEN.produce(doc, (draft) => {
+		const next = produce(doc, (draft) => {
 			applyMutations(
 				draft,
 				planExplicitPreloads(doc, FUP, [NOTE, STAGE, NAME]),
@@ -131,7 +129,7 @@ describe("planExplicitPreloads", () => {
 
 	it("plans nothing for a writer that already opens with the case's value", () => {
 		const doc = fixture();
-		const next = UNFROZEN.produce(doc, (draft) => {
+		const next = produce(doc, (draft) => {
 			applyMutations(draft, planExplicitPreloads(doc, FUP, [STAGE]));
 		});
 		expect(planExplicitPreloads(next, FUP, [STAGE, STAGE])).toEqual([]);

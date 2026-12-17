@@ -16,6 +16,7 @@
 // Conditionality is the presence of an Expression; an empty source never
 // persists.
 
+import { produce } from "immer";
 import {
 	type BlueprintDoc,
 	defaultPostSubmit,
@@ -154,7 +155,7 @@ const sameJson = (left: unknown, right: unknown): boolean =>
  * The document as it reads with `formUuid`'s after-submit slots replaced,
  * for the "may not run" question a planner asks of its own result: a
  * destination's carried case is guarded by what its target selects, which
- * reads the whole document. A shallow candidate; it is never stored.
+ * reads the whole document. It is never stored.
  */
 function withAfterSubmit(
 	doc: BlueprintDoc,
@@ -177,7 +178,9 @@ function withAfterSubmit(
 		...(slots.formLinks.length > 0 && { formLinks: [...slots.formLinks] }),
 		...(slots.otherwise !== undefined && { otherwise: slots.otherwise }),
 	};
-	return { ...doc, forms: { ...doc.forms, [formUuid]: next } };
+	return produce(doc, (draft) => {
+		draft.forms[formUuid] = next;
+	});
 }
 
 /** Whether some destination of `links` may not run in `candidate`. */

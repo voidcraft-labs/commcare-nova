@@ -9,6 +9,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withSocketHttpPeer } from "@/__tests__/helpers/httpPeer";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { lookupManifestFrameSchema } from "@/lib/collab/lookupManifestFrame";
 import type { PresenceFrame } from "@/lib/collab/presenceTypes";
 import { presenceFrameSchema } from "@/lib/collab/presenceTypes";
@@ -20,7 +21,10 @@ import type {
 	PlacementConflictReplay,
 	SaveSignal,
 } from "@/lib/collab/reconciler";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import {
 	type PlacementHold,
 	placementTargetKey,
@@ -90,8 +94,8 @@ const DESTINATION_PRESENCE = presenceFrameSchema.parse([
 ]);
 
 function emptyDoc(): BlueprintDoc {
-	return {
-		...blueprintDocSchema.parse({
+	return hydratePersistedBlueprint(
+		blueprintDocSchema.parse({
 			appId: "app-1",
 			appName: "App",
 			connectRoles: [],
@@ -104,8 +108,7 @@ function emptyDoc(): BlueprintDoc {
 			formOrder: {},
 			fieldOrder: {},
 		}),
-		fieldParent: {},
-	};
+	);
 }
 
 const effects: ReconcilerBrowserEffects = {
@@ -2097,8 +2100,9 @@ describe("placement conflicts and publish frames", () => {
 
 	it("a holdPlacements frame does not refetch case data", () => {
 		vi.stubGlobal("EventSource", FakeEventSource);
-		const doc = emptyDoc();
-		doc.caseTypes = [{ name: "patient", properties: [] }];
+		const doc = editDoc(emptyDoc(), (draft) => {
+			draft.caseTypes = [{ name: "patient", properties: [] }];
+		});
 		const { runtime } = editorRuntime(doc);
 		runtime.start();
 		const stream = FakeEventSource.instances[0];

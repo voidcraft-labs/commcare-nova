@@ -9690,25 +9690,23 @@ it.each(["browse", "search"] as const)(
 		) as LaneReadInput;
 		const reading = await readForLane({ ...source, claims: "counts" });
 		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
-		const original = produce(
-			{ ...reading.doc, appId: scope.appId },
-			(draft) => {
-				if (entry !== "search") return;
-				const household = draft.modules[draft.moduleOrder[0]];
-				if (!household.caseListConfig)
-					throw new Error("The source has no case list.");
-				household.caseListConfig.searchInputs = [
-					simpleSearchInputDef(
-						testUuid("member-details-household-search"),
-						"household_name",
-						"Name",
-						"text",
-						"case_name",
-					),
-				];
-				household.caseSearchConfig = {};
-			},
-		);
+		const original = produce(reading.doc, (draft) => {
+			draft.appId = scope.appId;
+			if (entry !== "search") return;
+			const household = draft.modules[draft.moduleOrder[0]];
+			if (!household.caseListConfig)
+				throw new Error("The source has no case list.");
+			household.caseListConfig.searchInputs = [
+				simpleSearchInputDef(
+					testUuid("member-details-household-search"),
+					"household_name",
+					"Name",
+					"text",
+					"case_name",
+				),
+			];
+			household.caseSearchConfig = {};
+		});
 		const [menu] = original.moduleOrder;
 		const [, form] = original.formOrder[menu];
 		const tab = original.modules[menu].caseListConfig?.detailTabs?.find(
@@ -9855,7 +9853,9 @@ it("uses the HQ language value in signed Preview list and Details calculations",
 	) as LaneReadInput;
 	const reading = await readForLane({ ...source, claims: "counts" });
 	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
-	const original = { ...reading.doc, appId: scope.appId };
+	const original = produce(reading.doc, (draft) => {
+		draft.appId = scope.appId;
+	});
 	const [menu] = original.moduleOrder;
 	const [, form] = original.formOrder[menu];
 	const edit = mutationCommitVerdict(

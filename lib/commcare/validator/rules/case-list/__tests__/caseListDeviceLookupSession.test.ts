@@ -17,6 +17,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
@@ -247,13 +248,15 @@ describe("an Android lookup value that reads the worker's session", () => {
 	});
 
 	// The gate asks for every menu of every candidate the commit gate and a
-	// reading's acceptance validate, and a document under a declaration
-	// choice is open, so nothing is remembered between asks: the cost of one
-	// ask is what every validation pays.
+	// reading's acceptance validate, and a document that reaches it open (a
+	// value the compiler could not rule out at run time) has nothing
+	// remembered between asks: the cost of one ask is what every validation
+	// pays.
 	describe("what the gate's verdict costs", () => {
-		/** `doc` as a document under a declaration choice holds it: open, so
-		 *  no verdict on it is remembered. */
-		const open = (doc: BlueprintDoc): BlueprintDoc => structuredClone(doc);
+		/** `doc` as a value that reaches the gate open: no verdict on it is
+		 *  remembered. */
+		const open = (doc: BlueprintDoc): BlueprintDoc =>
+			mistypedAsSettled(structuredClone(doc));
 		/** Every build Nova makes to decide the column, nested ones included. */
 		function counted<T>(ask: () => T): { result: T; builds: number } {
 			let builds = 0;

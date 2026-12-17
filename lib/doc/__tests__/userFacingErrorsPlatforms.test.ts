@@ -10,22 +10,18 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import type { ValidationError } from "@/lib/commcare/validator/errors";
 import { platformFeatureAvailability } from "@/lib/commcare/validator/rules/platforms";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
-import {
-	type BlueprintDoc,
-	NEW_APP_SETTINGS,
-	type PlatformFeatureId,
-} from "@/lib/domain";
+import { NEW_APP_SETTINGS, type PlatformFeatureId } from "@/lib/domain";
 import { PLATFORM_FEATURE_FIXTURES } from "@/lib/domain/__tests__/platformFeatureFixtures";
 
 /** The fixture's document declaring both, and the rule's one finding on it. */
 function finding(feature: PlatformFeatureId): ValidationError {
-	const doc: BlueprintDoc = {
-		...PLATFORM_FEATURE_FIXTURES[feature].with(),
-		appSettings: { ...NEW_APP_SETTINGS },
-	};
+	const doc = editDoc(PLATFORM_FEATURE_FIXTURES[feature].with(), (draft) => {
+		draft.appSettings = { ...NEW_APP_SETTINGS };
+	});
 	const found = platformFeatureAvailability(doc).filter(
 		(error) => error.details?.feature === feature,
 	);
@@ -82,10 +78,10 @@ describe("each refusable structural feature in the builder's words", () => {
 	it("refuses no menu whose forms read the search, which Android opens for a case the phone holds", () => {
 		// `platforms.ts`: Android reads `forms-read-search` as different, not
 		// unavailable (8f35eec3, `proof/android/test_case_lists.py`).
-		const doc: BlueprintDoc = {
-			...PLATFORM_FEATURE_FIXTURES["forms-read-search"].with(),
-			appSettings: { ...NEW_APP_SETTINGS },
-		};
+		const fixture = PLATFORM_FEATURE_FIXTURES["forms-read-search"].with();
+		const doc = editDoc(fixture, (draft) => {
+			draft.appSettings = { ...NEW_APP_SETTINGS };
+		});
 		expect(
 			platformFeatureAvailability(doc).filter(
 				(error) => error.details?.feature === "forms-read-search",

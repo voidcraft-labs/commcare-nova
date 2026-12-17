@@ -29,7 +29,7 @@ import {
 	parentCaseConstraint,
 	previewCaseSelectionPath,
 } from "../caseSelectionNavigation";
-import { previewMenuCaseContext } from "../menuProjection";
+import { previewMenuCaseContext, previewMenuSourceOf } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import {
 	menuWithWorkerSelection,
@@ -65,7 +65,7 @@ import type {
 
 /** The session a server-side records read stands in. */
 export interface ServerSearchWorld {
-	readonly doc: BlueprintDoc & { readonly caseTypes: readonly CaseType[] };
+	readonly doc: BlueprintDoc;
 	readonly language: LanguageTag;
 	readonly appId: string;
 	readonly projectId: string;
@@ -231,7 +231,7 @@ export async function serverRecordsRead(
 			rules,
 		}) !== "search";
 	const caseContext = previewMenuCaseContext(
-		world.doc,
+		previewMenuSourceOf(world.doc),
 		request.moduleUuid,
 		world.selections,
 		request.selectingForModuleUuid,

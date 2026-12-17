@@ -531,8 +531,8 @@ export function settleEntryCaseCreations(
 			const value = form.json.peek("function_datum_endpoints");
 			return Array.isArray(value) && value.length > 0;
 		});
-	if (forms.length === 0 || ctx.doc === undefined) return;
-	const doc = ctx.doc as BlueprintDoc;
+	const doc = ctx.doc;
+	if (forms.length === 0 || doc === undefined) return;
 	const projection = formLinkProjectionContext(doc, {
 		entryMetadataOnly: true,
 	});

@@ -17,6 +17,7 @@ import {
 import type { PlacementHoldEntry } from "@/lib/doc/types";
 import type {
 	BlueprintDoc,
+	BlueprintDocShape,
 	CaseOperation,
 	CasePlacement,
 	Form,
@@ -92,7 +93,7 @@ export interface HoldFixture {
 
 /** The fixture, with `configure` writing holds or shapes onto it. */
 export function holdFixture(
-	configure: (doc: BlueprintDoc, formUuid: Uuid) => void = () => {},
+	configure: (doc: BlueprintDocShape, formUuid: Uuid) => void = () => {},
 	operations: () => CaseOperation[] = () => [own(), update()],
 	formType: Form["type"] = "followup",
 ): HoldFixture {

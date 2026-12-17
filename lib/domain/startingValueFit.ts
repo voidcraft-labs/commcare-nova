@@ -21,7 +21,7 @@
  * `XFormCaseBlock.add_case_updates`, Core's `CaseXmlParser.updateCase`).
  */
 
-import type { PersistableDoc } from "./blueprint";
+import type { BlueprintDoc } from "./blueprint";
 import type { CasePropertyDataType } from "./casePropertyTypes";
 import { inferExpressionTypes } from "./expression/inference";
 import type { Field } from "./fields";
@@ -87,7 +87,7 @@ export function startingValueMisfitOfType(
 /** Why `field` can't open on the value of `caseType`'s `property`, as its
  *  agreed type says; undefined where it can. */
 export function startingValueMisfit(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	field: Field,
 	caseType: string,
 	property: string,
@@ -102,7 +102,7 @@ export function startingValueMisfit(
 /** The type a property's values can be: its declaration, else the one its
  *  writers agree on; undefined where nothing types it. */
 export function propertyAgreedType(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	caseType: string,
 	property: string,
 ): CasePropertyDataType | undefined {

@@ -28,6 +28,7 @@ import {
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type Mutation,
 	mutationSchema,
 } from "@/lib/doc/types";
@@ -62,7 +63,7 @@ const answered = (uuid: typeof REG_NAME, value: string): Expression => ({
 	right: { kind: "term", term: { kind: "literal", value } },
 });
 
-function fixture(configure?: (doc: BlueprintDoc) => void): BlueprintDoc {
+function fixture(configure?: (doc: BlueprintDocShape) => void): BlueprintDoc {
 	const doc = buildDoc(
 		{
 			caseTypes: [

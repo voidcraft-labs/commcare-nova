@@ -7,7 +7,12 @@ import { projectFormExpression } from "@/lib/doc/expressionText";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
-import { type BlueprintDoc, proseText, type SelectOption } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type BlueprintDocShape,
+	proseText,
+	type SelectOption,
+} from "@/lib/domain";
 import { eq, formField, term } from "@/lib/domain/expression/builders";
 import type { Choice } from "@/lib/domain/expression/types";
 import { projectProseTemplate } from "@/lib/domain/prose";
@@ -36,8 +41,8 @@ const OPTIONS: SelectOption[] = [
 	{ uuid: MAYBE, value: "maybe", label: proseText("Maybe") },
 ];
 
-function fixture(configure?: (doc: BlueprintDoc) => void): BlueprintDoc {
-	const withOwnCase = (doc: BlueprintDoc) => {
+function fixture(configure?: (doc: BlueprintDocShape) => void): BlueprintDoc {
+	const withOwnCase = (doc: BlueprintDocShape) => {
 		doc.forms[FORM].caseOperations = [{ ...OWN_CASE }];
 		configure?.(doc);
 	};

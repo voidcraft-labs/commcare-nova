@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import { summarizeBlueprint } from "../summarizeBlueprint";
 import { makeAuthoringHarness } from "./authoringHarness";
@@ -108,11 +109,12 @@ it("reads a held placement as its rows and never as the stored placement", async
 	const { doc, openVisits } = await queryRepeats();
 	// A publish or a migration holds the count placement on a repeat the rule
 	// would place by model iteration; the held one wins.
-	const held = structuredClone(doc);
-	const field = held.fields[openVisits];
-	if (field?.kind !== "repeat" || field.repeat_mode !== "query_bound")
-		throw new Error("The fixture's query repeat is missing.");
-	held.fields[openVisits] = { ...field, placement: "count" };
+	const held = editDoc(doc, (draft) => {
+		const field = draft.fields[openVisits];
+		if (field?.kind !== "repeat" || field.repeat_mode !== "query_bound")
+			throw new Error("The fixture's query repeat is missing.");
+		field.placement = "count";
+	});
 	expect(repeatLine(held, "open_visits")).toMatch(
 		/\[rows follow query, kept\]$/,
 	);

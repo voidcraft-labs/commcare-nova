@@ -5,6 +5,7 @@
  * opens the link's target on an empty case. So each trigger and each
  * blocker is shown with a twin that differs only in it.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -20,6 +21,7 @@ import {
 } from "@/lib/commcare/moduleKind";
 import type {
 	BlueprintDoc,
+	BlueprintDocShape,
 	CaseOperation,
 	CaseOperationLink,
 	FormLink,
@@ -98,7 +100,7 @@ function carriedDoc(
 }
 
 function patchModule(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	uuid: typeof HOUSEHOLDS,
 	patch: Partial<Module>,
 ): void {
@@ -139,8 +141,8 @@ describe("emittedModuleKind", () => {
 	const blockers: ReadonlyArray<{
 		readonly name: string;
 		readonly menu: "households" | "members";
-		readonly block: (doc: BlueprintDoc) => void;
-		readonly twin: (doc: BlueprintDoc) => void;
+		readonly block: (doc: BlueprintDocShape) => void;
+		readonly twin: (doc: BlueprintDocShape) => void;
 	}> = [
 		{
 			name: "several cases",
@@ -415,13 +417,9 @@ describe("advancedModulesWithCaseListMenuItem", () => {
 
 	it("returns an advanced menu whose case list menu item sits beside its forms", () => {
 		const base = advancedFixture({ formType: "followup" }).doc;
-		const doc = {
-			...base,
-			modules: {
-				...base.modules,
-				[HOUSEHOLDS]: { ...base.modules[HOUSEHOLDS], caseListMenuItem: {} },
-			},
-		};
+		const doc = produce(base, (draft) => {
+			draft.modules[HOUSEHOLDS].caseListMenuItem = {};
+		});
 		expect(emittedModuleKind(doc, HOUSEHOLDS)).toBe("advanced");
 		expect(advancedModulesWithCaseListMenuItem(doc)).toEqual([HOUSEHOLDS]);
 	});

@@ -12,6 +12,7 @@ import {
 	type Database,
 } from "../lib/case-store/postgres/connection";
 import { getAppDb } from "../lib/db/pg";
+import { hydratePersistedBlueprint } from "../lib/doc/fieldParent";
 import { findCaseTypeSchemaRetirementFindings } from "./lib/caseTypeSchemaRetirement";
 import { loadPersistedBlueprintReadOnly } from "./lib/loadPersistedBlueprint";
 import { runMain } from "./lib/main";
@@ -93,7 +94,7 @@ async function main() {
 					return findCaseTypeSchemaRetirementFindings(
 						tx as unknown as Transaction<Database>,
 						app.id,
-						blueprint,
+						hydratePersistedBlueprint(blueprint),
 					);
 				});
 			if (findings.length === 0) continue;

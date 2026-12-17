@@ -6,6 +6,7 @@
 // worker would be asked to run a Search again that cannot help.
 import { beforeEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	HOST_MODULE,
 	noMatchesDoc,
@@ -38,22 +39,18 @@ function listingDoc(): BlueprintDoc {
 	const doc = noMatchesDoc();
 	const host = doc.modules[HOST_MODULE];
 	const { caseType: _type, ...listed } = host;
-	return {
-		...doc,
-		modules: {
-			...doc.modules,
-			[LISTING]: {
-				...listed,
-				uuid: LISTING,
-				name: "Listing",
-				formsFromMenu: { menuUuid: HOST_MODULE },
-				...(host.caseListConfig && {
-					caseListConfig: { ...host.caseListConfig, selection: undefined },
-				}),
-			},
-		},
-		moduleOrder: [...doc.moduleOrder, LISTING],
-	};
+	return editDoc(doc, (draft) => {
+		draft.modules[LISTING] = {
+			...listed,
+			uuid: LISTING,
+			name: "Listing",
+			formsFromMenu: { menuUuid: HOST_MODULE },
+			...(host.caseListConfig && {
+				caseListConfig: { ...host.caseListConfig, selection: undefined },
+			}),
+		};
+		draft.moduleOrder = [...doc.moduleOrder, LISTING];
+	});
 }
 
 beforeEach(() => {

@@ -29,6 +29,7 @@ import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseListConfig,
 	type Column,
 	type TranslationEntry,
@@ -62,7 +63,7 @@ import { patients, uuid } from "./fixtures";
 import { closedCodes, comparableList, listOf, readLists } from "./listReading";
 
 /** The first menu's list. */
-function firstList(doc: BlueprintDoc): CaseListConfig {
+function firstList(doc: BlueprintDocShape): CaseListConfig {
 	const config = doc.modules[doc.moduleOrder[0] ?? ""]?.caseListConfig;
 	if (config === undefined) throw new Error("The document holds no list.");
 	return config;

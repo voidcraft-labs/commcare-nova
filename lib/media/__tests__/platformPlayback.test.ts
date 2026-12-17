@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import type { MediaFormatValue } from "@/lib/domain/multimedia";
@@ -111,13 +111,9 @@ function withDeclaration(
 	doc: BlueprintDoc,
 	runsOnlyOn?: Platform,
 ): BlueprintDoc {
-	return {
-		...doc,
-		appSettings: {
-			...doc.appSettings,
-			...(runsOnlyOn ? { runsOnlyOn } : {}),
-		},
-	};
+	return editDoc(doc, (draft) => {
+		if (runsOnlyOn) draft.appSettings.runsOnlyOn = runsOnlyOn;
+	});
 }
 
 describe("unplayableReferences and describeUnplayableReferences", () => {

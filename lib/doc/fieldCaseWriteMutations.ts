@@ -26,6 +26,7 @@
 // update with no writes. A new case left with writes and no name is refused,
 // since it could not be created.
 
+import { produce } from "immer";
 import { v4 as uuidv4 } from "uuid";
 import {
 	asUuid,
@@ -1066,13 +1067,9 @@ export function planFieldCaseWrite(
 		removesOwnSave(born.property) &&
 		!(keepsProperty && born.property === destination?.property);
 	const offerDoc: BlueprintDoc = bornOfRemoved
-		? {
-				...doc,
-				fields: {
-					...doc.fields,
-					[fieldUuid]: withoutDefault(field),
-				},
-			}
+		? produce(doc, (next) => {
+				next.fields[fieldUuid] = withoutDefault(field);
+			})
 		: doc;
 	if (destination !== null) {
 		const original =
@@ -1196,16 +1193,9 @@ export function planFieldCaseWrite(
 		} as Mutation);
 		notes.push(
 			startsBlankNote(
-				{
-					...offerDoc,
-					forms: {
-						...offerDoc.forms,
-						[ctx.formUuid]: {
-							...offerDoc.forms[ctx.formUuid],
-							caseOperations: draft.operations,
-						},
-					},
-				},
+				produce(offerDoc, (next) => {
+					next.forms[ctx.formUuid].caseOperations = draft.operations;
+				}),
 				field,
 				ctx,
 			),

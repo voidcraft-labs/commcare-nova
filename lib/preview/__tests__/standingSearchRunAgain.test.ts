@@ -8,7 +8,12 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	admitNoMatchesDoc,
 	HOST_MODULE,
@@ -332,16 +337,12 @@ describe("after an edit, the standing Search runs again", () => {
 			const host = doc.modules[HOST_MODULE];
 			const config = host.caseListConfig;
 			if (!config) throw new Error("Expected the Search settings.");
-			const edited = {
-				...doc,
-				modules: {
-					...doc.modules,
-					[HOST_MODULE]: {
-						...host,
-						caseListConfig: { ...config, searchInputs: [input] },
-					},
-				},
-			};
+			const edited = editDoc(doc, (draft) => {
+				draft.modules[HOST_MODULE] = {
+					...host,
+					caseListConfig: { ...config, searchInputs: [input] },
+				};
+			});
 			return standingSearchesToRunAgain(
 				edited,
 				{
@@ -422,22 +423,18 @@ describe("after an edit, the standing Search runs again", () => {
 		const host = renamed.modules[HOST_MODULE];
 		const config = host.caseListConfig;
 		if (!config) throw new Error("Expected the Search settings.");
-		const edited: BlueprintDoc = {
-			...renamed,
-			modules: {
-				...renamed.modules,
-				[HOST_MODULE]: {
-					...host,
-					caseListConfig: {
-						...config,
-						searchInputs: config.searchInputs.map((field) => ({
-							...field,
-							name: "patient_nickname",
-						})),
-					},
+		const edited = editDoc(renamed, (draft) => {
+			draft.modules[HOST_MODULE] = {
+				...host,
+				caseListConfig: {
+					...config,
+					searchInputs: config.searchInputs.map((field) => ({
+						...field,
+						name: "patient_nickname",
+					})),
 				},
-			},
-		};
+			};
+		});
 		expect(
 			standingSearchesToRunAgain(
 				edited,
@@ -448,10 +445,9 @@ describe("after an edit, the standing Search runs again", () => {
 		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
 		// The menu's forms no longer read its Search.
 		const { caseSearchConfig: _read, ...searchOnly } = host;
-		const unread: BlueprintDoc = {
-			...renamed,
-			modules: { ...renamed.modules, [HOST_MODULE]: searchOnly },
-		};
+		const unread = editDoc(renamed, (draft) => {
+			draft.modules[HOST_MODULE] = searchOnly;
+		});
 		expect(
 			standingSearchesToRunAgain(
 				unread,
@@ -472,22 +468,18 @@ describe("after an edit, the standing Search runs again", () => {
 			const host = before.modules[HOST_MODULE];
 			const config = host.caseListConfig;
 			if (!config) throw new Error("Expected the Search settings.");
-			return {
-				...before,
-				modules: {
-					...before.modules,
-					[HOST_MODULE]: {
-						...host,
-						caseListConfig: {
-							...config,
-							searchCondition: eq(
-								prop("patient", "case_name"),
-								sessionUser(field),
-							),
-						},
+			return editDoc(before, (draft) => {
+				draft.modules[HOST_MODULE] = {
+					...host,
+					caseListConfig: {
+						...config,
+						searchCondition: eq(
+							prop("patient", "case_name"),
+							sessionUser(field),
+						),
 					},
-				},
-			};
+				};
+			});
 		};
 		const clinic = reading("clinic");
 		const searched = {
@@ -498,7 +490,9 @@ describe("after an edit, the standing Search runs again", () => {
 			},
 		};
 		// An edit elsewhere in the app keeps the values: the search runs.
-		const renamed: BlueprintDoc = { ...clinic, appName: "Registry North" };
+		const renamed = editDoc(clinic, (draft) => {
+			draft.appName = "Registry North";
+		});
 		expect(
 			standingSearchesToRunAgain(
 				renamed,
@@ -796,22 +790,18 @@ describe("a menu listing another menu's forms keeps its Search on its own docume
 		const doc = noMatchesDoc();
 		const host = doc.modules[HOST_MODULE];
 		const { caseType: _type, ...listed } = host;
-		return {
-			...doc,
-			modules: {
-				...doc.modules,
-				[LISTING]: {
-					...listed,
-					uuid: LISTING,
-					name: "Listing",
-					formsFromMenu: { menuUuid: HOST_MODULE },
-					...(host.caseListConfig && {
-						caseListConfig: { ...host.caseListConfig, selection: undefined },
-					}),
-				},
-			},
-			moduleOrder: [...doc.moduleOrder, LISTING],
-		};
+		return editDoc(doc, (draft) => {
+			draft.modules[LISTING] = {
+				...listed,
+				uuid: LISTING,
+				name: "Listing",
+				formsFromMenu: { menuUuid: HOST_MODULE },
+				...(host.caseListConfig && {
+					caseListConfig: { ...host.caseListConfig, selection: undefined },
+				}),
+			};
+			draft.moduleOrder = [...doc.moduleOrder, LISTING];
+		});
 	}
 
 	it("reads the listed menu's case type on the document its Results list sends", async () => {
@@ -959,27 +949,26 @@ describe("the parent list of a listing menu's entry keeps its Search on the docu
 				},
 			],
 		});
-		return {
-			...doc,
-			modules: {
-				...doc.modules,
-				[HOUSEHOLDS]: {
-					...doc.modules[HOUSEHOLDS],
-					searchResultsName: "households",
-				},
-				[VILLAGES]: { ...doc.modules[VILLAGES], searchResultsName: "villages" },
-				[LISTED]: {
-					uuid: LISTED,
-					id: "listed_visits",
-					name: "Listed visits",
-					formsFromMenu: { menuUuid: MEMBERS },
-					parentCaseModuleUuid: VILLAGES,
-					caseListConfig: list(),
-				},
-			},
-			moduleOrder: [...doc.moduleOrder, LISTED],
-			formOrder: { ...doc.formOrder, [LISTED]: [] },
-		};
+		return editDoc(doc, (draft) => {
+			draft.modules[HOUSEHOLDS] = {
+				...doc.modules[HOUSEHOLDS],
+				searchResultsName: "households",
+			};
+			draft.modules[VILLAGES] = {
+				...doc.modules[VILLAGES],
+				searchResultsName: "villages",
+			};
+			draft.modules[LISTED] = {
+				uuid: LISTED,
+				id: "listed_visits",
+				name: "Listed visits",
+				formsFromMenu: { menuUuid: MEMBERS },
+				parentCaseModuleUuid: VILLAGES,
+				caseListConfig: list(),
+			};
+			draft.moduleOrder = [...doc.moduleOrder, LISTED];
+			draft.formOrder = { ...doc.formOrder, [LISTED]: [] };
+		});
 	}
 
 	const searched: Completed = {

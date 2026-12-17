@@ -4,17 +4,18 @@ import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { proseText, type SelectOption } from "@/lib/domain";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
-import {
-	asWalkableDoc,
-	remapAssetRefs,
-	walkAuthoredAssetRefs,
-} from "@/lib/domain/mediaRefs";
+import { remapAssetRefs, walkAuthoredAssetRefs } from "@/lib/domain/mediaRefs";
 import { installedFormMedia, mediaInLanguage } from "@/lib/domain/multimedia";
 import { navigationFilesInLanguage } from "@/lib/domain/navigationMedia";
 import { mutationCommitVerdict } from "../commitVerdicts";
 import { diffDocsToMutations } from "../diffDocsToMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "../lookupReferences";
-import { type BlueprintDoc, type Mutation, mutationSchema } from "../types";
+import {
+	type BlueprintDoc,
+	type BlueprintDocShape,
+	type Mutation,
+	mutationSchema,
+} from "../types";
 
 const FIELD = testUuid("photo-label");
 const MODULE = testUuid("visits");
@@ -111,7 +112,7 @@ function choiceFixture() {
 		};
 	});
 }
-function inlineChoice(doc: BlueprintDoc, uuid: string): SelectOption {
+function inlineChoice(doc: BlueprintDocShape, uuid: string): SelectOption {
 	const field = doc.fields[CHOICE_FIELD];
 	if (!("optionsSource" in field) || field.optionsSource.kind !== "inline")
 		throw Error("The question lost its own choices.");
@@ -202,7 +203,7 @@ describe("language-scoped media across editors", () => {
 		]);
 		const reassigned = remapAssetRefs(merged, new Map([[third, second]]));
 		expect(
-			[...walkAuthoredAssetRefs(asWalkableDoc(reassigned))].some(
+			[...walkAuthoredAssetRefs(reassigned)].some(
 				(ref) => ref.assetId === third,
 			),
 		).toBe(false);

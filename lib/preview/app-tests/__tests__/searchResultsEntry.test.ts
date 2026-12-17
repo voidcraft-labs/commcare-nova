@@ -90,7 +90,7 @@ function journey() {
 		locations: [],
 		testPlaceIds: [],
 		testAssignmentPersonaIds: [],
-		doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+		doc: doc,
 		store,
 		identity,
 		caseTypeSchemas: buildCaseTypeMap(doc),

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	ROUTE,
 	SOURCE,
@@ -34,15 +39,15 @@ function withClinics(doc: BlueprintDoc): BlueprintDoc {
 			},
 		],
 	});
-	return {
-		...doc,
-		modules: { ...doc.modules, ...clinics.modules },
-		forms: { ...doc.forms, ...clinics.forms },
-		fields: { ...doc.fields, ...clinics.fields },
-		formOrder: { ...doc.formOrder, ...clinics.formOrder },
-		fieldOrder: { ...doc.fieldOrder, ...clinics.fieldOrder },
-		moduleOrder: [...doc.moduleOrder, ...clinics.moduleOrder],
-	};
+	return editDoc(doc, (draft) => {
+		Object.assign(draft.modules, clinics.modules);
+		Object.assign(draft.forms, clinics.forms);
+		Object.assign(draft.fields, clinics.fields);
+		Object.assign(draft.formOrder, clinics.formOrder);
+		Object.assign(draft.fieldOrder, clinics.fieldOrder);
+		Object.assign(draft.fieldParent, clinics.fieldParent);
+		draft.moduleOrder.push(...clinics.moduleOrder);
+	});
 }
 
 describe("caseParentSelectionVerdict", () => {
@@ -67,10 +72,11 @@ describe("caseParentSelectionVerdict", () => {
 	});
 
 	it("refuses a selection route that returns to the menu itself", () => {
-		const doc = withClinics(twoMenus());
-		const clinics = doc.modules[CLINICS];
-		if (!clinics) throw new Error("fixture lost its menu");
-		doc.modules[CLINICS] = { ...clinics, parentCaseModuleUuid: SOURCE };
+		const doc = editDoc(withClinics(twoMenus()), (draft) => {
+			const clinics = draft.modules[CLINICS];
+			if (!clinics) throw new Error("fixture lost its menu");
+			clinics.parentCaseModuleUuid = SOURCE;
+		});
 		expect(caseParentSelectionVerdict(doc, SOURCE, CLINICS)).toMatchObject({
 			ok: false,
 			message:

@@ -15,6 +15,7 @@ import { caseSlotFacts, stateCondition } from "@/lib/domain/basicCaseSlots";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
+import { withCandidate } from "../candidate";
 import { type Claim, defineClaims, refuse, take } from "../claims";
 import type { DraftForm, ReadContext } from "../context";
 import { isJsonObject, pointerToken } from "../jsonCursor";
@@ -366,7 +367,10 @@ export function conditionReadsAnswerAlone(
  * conditions take Core's coercions and are left as they are.
  */
 export function effectiveBooleanConditions(doc: BlueprintDoc): BlueprintDoc {
-	let forms: BlueprintDoc["forms"] | undefined;
+	const revised = new Map<
+		string,
+		NonNullable<BlueprintDoc["forms"][string]["caseOperations"]>
+	>();
 	for (const [uuid, form] of Object.entries(doc.forms)) {
 		const operations = form?.caseOperations;
 		if (form === undefined || operations === undefined) continue;
@@ -395,9 +399,13 @@ export function effectiveBooleanConditions(doc: BlueprintDoc): BlueprintDoc {
 				},
 			};
 		});
-		if (!changed) continue;
-		forms ??= { ...doc.forms };
-		forms[uuid as Uuid] = { ...form, caseOperations: next };
+		if (changed) revised.set(uuid, next);
 	}
-	return forms === undefined ? doc : { ...doc, forms };
+	if (revised.size === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const [uuid, next] of revised) {
+			const form = draft.forms[uuid];
+			if (form !== undefined) form.caseOperations = next;
+		}
+	});
 }

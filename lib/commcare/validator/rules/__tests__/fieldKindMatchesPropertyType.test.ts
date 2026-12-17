@@ -1,14 +1,18 @@
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { type FieldSpec, f } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
+	type BlueprintDoc,
+	type BlueprintDocShape,
 	blueprintDocSchema,
 	type CasePropertyDataType,
 	effectiveCaseTypes,
 	fieldCaseWriteViews,
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	admittedCaseListDoc,
 	findings,
@@ -16,9 +20,11 @@ import {
 
 const mismatch = "FIELD_KIND_PROPERTY_TYPE_MISMATCH";
 const disagree = "FIELD_KIND_WRITERS_DISAGREE";
-function checked<T extends Parameters<typeof findings>[0]>(doc: T): T {
-	blueprintDocSchema.parse(toPersistableDoc(doc));
-	return doc;
+/** `doc`, assembled here and written no more, settled and held to the schema. */
+function checked(doc: BlueprintDocShape): BlueprintDoc {
+	const settled = settledCopyOf(freeze(doc, true));
+	blueprintDocSchema.parse(toPersistableDoc(settled));
+	return settled;
 }
 
 describe("case writer type admission", () => {

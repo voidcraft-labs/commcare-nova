@@ -92,7 +92,6 @@ it("emits the same HQ body and .ccz bytes but for the version with placementsToH
 	const census = { total: 0, held: 0, queryRepeats: 0 };
 	assertGenerated(
 		fc.property(blueprintDocArbitrary, (doc) => {
-			rebuildFieldParent(doc);
 			census.total++;
 			const holds = placementsToHold(doc);
 			if (holds.length === 0) return;

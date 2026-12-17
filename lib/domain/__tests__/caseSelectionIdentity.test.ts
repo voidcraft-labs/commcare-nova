@@ -44,8 +44,9 @@ describe("case identities available before link resolution", () => {
 			expect(orderSelectionIndex(doc, form, session)).toBe(2);
 		};
 		check();
-		doc = editDoc(doc, (doc) => {
-			doc.forms[form].caseSelections = [...formCaseSelections(doc, form)];
+		const derived = formCaseSelections(doc, form);
+		doc = editDoc(doc, (draft) => {
+			draft.forms[form].caseSelections = [...derived];
 		});
 		check();
 	});

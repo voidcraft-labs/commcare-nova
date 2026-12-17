@@ -21,7 +21,12 @@ import {
 	toolStatus,
 } from "@/lib/chat/toolSummary";
 import { CommitReauthError } from "@/lib/db/commitGuard";
-import { type BlueprintDoc, type Uuid, uuidSchema } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type BlueprintDocShape,
+	type Uuid,
+	uuidSchema,
+} from "@/lib/domain";
 import { OrganizationError } from "@/lib/organization/errors";
 import * as organizationPages from "@/lib/organization/pages";
 import * as organizationService from "@/lib/organization/service";
@@ -44,7 +49,7 @@ import {
 
 const APP_ID = "organization-tool-app";
 
-function makeHarness(initialDoc: BlueprintDoc): ToolWorkspaceHarness {
+function makeHarness(initialDoc: BlueprintDocShape): ToolWorkspaceHarness {
 	return makeToolWorkspaceHarness(expectAdmittedDoc(initialDoc), {
 		appId: APP_ID,
 		userId: "member",

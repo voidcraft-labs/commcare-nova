@@ -336,7 +336,7 @@ async function verifyNamedOpeningChoices(
 				);
 			const records = await serverRecordsRead(
 				{
-					doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+					doc,
 					language,
 					appId: readAppId,
 					projectId: world.projectId,
@@ -617,7 +617,7 @@ export async function formSearchContext(
 			"This form reads what its module's search found, and test records give the search nothing to run over. Leave out the scenario to search the app's records, or start an app test that runs the search before opening the form.",
 		);
 	const searchWorld = {
-		doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+		doc,
 		language: resolveAppLanguage(doc.localization, form.language),
 		appId: world.appId ?? doc.appId,
 		projectId: world.projectId,

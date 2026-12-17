@@ -18,6 +18,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseListConfig,
 	type Column,
 	calculatedColumn,
@@ -69,7 +70,7 @@ function app(behavior?: "cache"): BlueprintDoc {
 	});
 }
 
-const moduleOf = (doc: BlueprintDoc) => doc.moduleOrder[0] as Uuid;
+const moduleOf = (doc: BlueprintDocShape) => doc.moduleOrder[0] as Uuid;
 const listOf = (doc: BlueprintDoc): CaseListConfig => {
 	const config = doc.modules[moduleOf(doc)]?.caseListConfig;
 	if (config === undefined) throw new Error("The menu has no case list.");

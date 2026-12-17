@@ -10,6 +10,7 @@
  * a held slot reads dropped from it; a tag the catalog lacks missing from
  * `unreadTables`, or a tag only declared listed there.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
@@ -375,9 +376,8 @@ describe("the scan of an app's expressions", () => {
 	it.each(["unknown", "ambiguous"])(
 		"leaves an %s parent destination untyped",
 		(kind) => {
-			const app = {
-				...doc(true),
-				caseTypes: [
+			const app = produce(doc(true), (draft) => {
+				draft.caseTypes = [
 					{ name: "household", properties: [] },
 					{ name: "office", properties: [] },
 					{
@@ -391,8 +391,8 @@ describe("the scan of an app's expressions", () => {
 										{ identifier: "parent", targetType: "office" },
 									],
 					},
-				],
-			};
+				];
+			});
 			const slot: SlotContextRef = {
 				entity: "field",
 				uuid: fieldNamed(app, "q1"),
@@ -453,17 +453,16 @@ describe("the scan of an app's expressions", () => {
 	);
 
 	it("follows a named index from an explicitly typed query and declares the projected property at its destination", () => {
-		const app = {
-			...doc(),
-			caseTypes: [
+		const app = produce(doc(), (draft) => {
+			draft.caseTypes = [
 				{ name: "household", properties: [] },
 				{
 					name: "patient",
 					properties: [],
 					relations: [{ identifier: "home", targetType: "household" }],
 				},
-			],
-		};
+			];
+		});
 		const slot: SlotContextRef = {
 			entity: "field",
 			uuid: fieldNamed(app, "q1"),

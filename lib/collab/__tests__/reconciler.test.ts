@@ -51,6 +51,7 @@ import {
 	automationMessageText,
 	type CasePlacement,
 	fieldCaseWriteViews,
+	type PersistableDoc,
 	proseTemplateText,
 } from "@/lib/domain";
 import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
@@ -551,13 +552,13 @@ function fold(
 	const tmp = createBlueprintDocStore();
 	tmp.getState().load(toPersistableDoc(doc));
 	for (const b of batches) if (b.length) tmp.getState().applyMany(b);
-	return docData(tmp.getState().doc);
+	return tmp.getState().doc;
 }
 
 /** The comparable data of a document: `toPersistableDoc` drops
  *  `fieldParent`, which a fold derives, so two folds compare cleanly. */
-function docData(doc: BlueprintDoc): BlueprintDoc {
-	return toPersistableDoc(doc) as unknown as BlueprintDoc;
+function docData(doc: BlueprintDoc): PersistableDoc {
+	return toPersistableDoc(doc);
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────

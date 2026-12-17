@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { DESTINATIONS_LOOKUP } from "@/lib/__tests__/lookupFixtures";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
@@ -182,16 +182,17 @@ it("uses each predicate's current candidate positions in ordinary and streamed l
 		[[onlyDistrict, second], 1],
 		[[second, onlyDistrict], 0],
 	] as const) {
-		const edited = structuredClone(doc);
-		const changed = edited.fields[field.uuid];
-		if (changed.kind !== "single_select")
-			throw new Error("The district choice changed kind.");
-		changed.optionsSource = {
-			kind: "query",
-			rows: { kind: "table-rows", tableId: table.id, where: [...predicates] },
-			rowValue: rowColumn(code),
-			rowLabel: rowColumn(label),
-		};
+		const edited = editDoc(doc, (draft) => {
+			const changed = draft.fields[field.uuid];
+			if (changed.kind !== "single_select")
+				throw new Error("The district choice changed kind.");
+			changed.optionsSource = {
+				kind: "query",
+				rows: { kind: "table-rows", tableId: table.id, where: [...predicates] },
+				rowValue: rowColumn(code),
+				rowLabel: rowColumn(label),
+			};
+		});
 		const findings = lookupSelectSourceRowFindings(edited, {
 			...context,
 			rowsByTable: new Map([[table.id, source.map((r) => r.row)]]),

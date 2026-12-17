@@ -267,8 +267,8 @@ export interface HiddenWriterVerdict {
 	readonly findings: readonly HiddenWriterFinding[];
 }
 
-const INFERENCE_CACHE = new WeakMap<PersistableDoc, ExpressionInference>();
-const IN_PROGRESS = new WeakSet<PersistableDoc>();
+const INFERENCE_CACHE = new WeakMap<BlueprintDoc, ExpressionInference>();
+const IN_PROGRESS = new WeakSet<BlueprintDoc>();
 
 /**
  * Every fact inference decides for `given`. The answer is derived from, and
@@ -277,9 +277,7 @@ const IN_PROGRESS = new WeakSet<PersistableDoc>();
  * copy of it as it stands, so a draft or a document with an open part keeps
  * nothing and is asked afresh each time.
  */
-export function inferExpressionTypes(
-	given: PersistableDoc,
-): ExpressionInference {
+export function inferExpressionTypes(given: BlueprintDoc): ExpressionInference {
 	const doc = settledCopyOf(given);
 	const cached = INFERENCE_CACHE.get(doc);
 	if (cached !== undefined) return cached;
@@ -287,34 +285,22 @@ export function inferExpressionTypes(
 		throw new Error(
 			"Expression inference read the document's own inferred facts while computing them. Inference must type each Hidden Value over its provisional facts.",
 		);
-	// A document without its field parents reads them from a copy that holds
-	// them; the copy's answer is kept for it too, so a derivation that
-	// settles to that copy finds it.
-	const view = settledCopyOf(withFieldParent(doc));
-	const viewed = INFERENCE_CACHE.get(view);
-	if (viewed !== undefined) {
-		INFERENCE_CACHE.set(doc, viewed);
-		return viewed;
-	}
 	IN_PROGRESS.add(doc);
-	IN_PROGRESS.add(view);
 	try {
-		const built = new Inference(view).run();
-		INFERENCE_CACHE.set(view, built);
+		const built = new Inference(doc).run();
 		INFERENCE_CACHE.set(doc, built);
 		return built;
 	} finally {
 		IN_PROGRESS.delete(doc);
-		IN_PROGRESS.delete(view);
 	}
 }
 
-const NAMED_BY_INFERENCE = new WeakMap<PersistableDoc, ReadonlySet<string>>();
+const NAMED_BY_INFERENCE = new WeakMap<BlueprintDoc, ReadonlySet<string>>();
 
 /** Every string a Hidden Value's value or a case operation holds anywhere in
  * its tree: a superset of every field uuid inference reads a position of. */
 const EVERY_FIELD = "\u0000every-field";
-function namedByInference(given: PersistableDoc): ReadonlySet<string> {
+function namedByInference(given: BlueprintDoc): ReadonlySet<string> {
 	const doc = documentValue(given);
 	const cached = NAMED_BY_INFERENCE.get(doc);
 	if (cached !== undefined) return cached;
@@ -355,8 +341,8 @@ function namedByInference(given: PersistableDoc): ReadonlySet<string> {
  * last case. Returns whether inference was shared.
  */
 export function shareInferenceAcrossMove(
-	moved: PersistableDoc,
-	candidate: PersistableDoc,
+	moved: BlueprintDoc,
+	candidate: BlueprintDoc,
 	subtree: ReadonlySet<Uuid>,
 ): boolean {
 	// Only a document nothing can write keeps an answer.
@@ -364,8 +350,7 @@ export function shareInferenceAcrossMove(
 	if (!isDeeplySettled(kept) || INFERENCE_CACHE.has(kept)) return false;
 	const [first] = subtree;
 	if (first !== undefined) {
-		const source = withFieldParent(moved);
-		const form = formOfField(source, first);
+		const form = formOfField(moved, first);
 		// A change inside a group can decide which type Android passes
 		// to the form that writes the link, even through a shared entry.
 		if (
@@ -384,8 +369,8 @@ export function shareInferenceAcrossMove(
 			moved.fields[first]?.id.startsWith(advancedCaseBlockName("")) &&
 			declaresAndroid(moved)
 		) {
-			const before = advancedLoadTags(source, form);
-			const after = advancedLoadTags(withFieldParent(candidate), form);
+			const before = advancedLoadTags(moved, form);
+			const after = advancedLoadTags(candidate, form);
 			if (
 				before.length !== after.length ||
 				before.some((tag, index) => tag !== after[index])
@@ -408,7 +393,7 @@ export function shareInferenceAcrossMove(
 	return true;
 }
 
-const FINGERPRINT_CACHE = new WeakMap<PersistableDoc, string>();
+const FINGERPRINT_CACHE = new WeakMap<BlueprintDoc, string>();
 
 /**
  * The expression facts that can reach another form or module include each
@@ -417,12 +402,11 @@ const FINGERPRINT_CACHE = new WeakMap<PersistableDoc, string>();
  * data type, held class and clock, and every writer opinion. A change to any
  * of them needs a whole-app check.
  */
-export function inferenceFingerprint(given: PersistableDoc): string {
+export function inferenceFingerprint(given: BlueprintDoc): string {
 	const doc = documentValue(given);
 	const cached = FINGERPRINT_CACHE.get(doc);
 	if (cached !== undefined) return cached;
 	const inference = inferExpressionTypes(doc);
-	const view = withFieldParent(doc);
 	const sorted = <T>(entries: Iterable<[string, T]>) =>
 		[...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 	const isWriter = (uuid: Uuid) => inference.hiddenOpinions.has(uuid);
@@ -437,7 +421,7 @@ export function inferenceFingerprint(given: PersistableDoc): string {
 				const walk =
 					parent_type === undefined
 						? undefined
-						: ancestorWalk(view, name, parent_type);
+						: ancestorWalk(doc, name, parent_type);
 				return [
 					name,
 					[
@@ -482,7 +466,7 @@ export function inferenceFingerprint(given: PersistableDoc): string {
 
 /** HQ's untyped basic update leaf wraps the typed source's instant as a day. */
 function directHiddenDayWriter(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 	writer: HiddenOpinion,
 ): boolean {
 	const field = doc.fields[writer.field];
@@ -534,7 +518,7 @@ function directHiddenDayWriter(
  * question casts.
  */
 export function hiddenWriterVerdicts(
-	doc: PersistableDoc,
+	doc: BlueprintDoc,
 ): readonly HiddenWriterVerdict[] {
 	const inference = inferExpressionTypes(doc);
 	const verdicts: HiddenWriterVerdict[] = [];
@@ -638,16 +622,6 @@ const FITTED_PROPERTY_TYPES: ReadonlySet<CasePropertyDataType> = new Set([
 	...CASTING_PROPERTY_TYPES,
 	"multi_select",
 ]);
-
-/** A persisted document carries no `fieldParent`; slot contexts need it. */
-function withFieldParent(doc: PersistableDoc): BlueprintDoc {
-	const existing = (doc as Partial<BlueprintDoc>).fieldParent;
-	if (existing !== undefined) return doc as BlueprintDoc;
-	const fieldParent: Record<Uuid, Uuid> = {};
-	for (const [parent, children] of Object.entries(doc.fieldOrder))
-		for (const child of children) fieldParent[child] = parent as Uuid;
-	return { ...doc, fieldParent } as BlueprintDoc;
-}
 
 function concreteType(
 	type: NodeType | undefined,

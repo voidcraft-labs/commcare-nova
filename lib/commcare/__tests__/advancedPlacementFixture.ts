@@ -18,6 +18,7 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseOperation,
 	type Form,
 	proseText,
@@ -50,7 +51,7 @@ export interface AdvancedFixtureOptions {
 	readonly heldKind?: boolean;
 	/** Makes Members a menu inside Households, aligned with its root menu. */
 	readonly nested?: boolean;
-	readonly configure?: (doc: BlueprintDoc) => void;
+	readonly configure?: (doc: BlueprintDocShape) => void;
 }
 
 export interface AdvancedFixture {

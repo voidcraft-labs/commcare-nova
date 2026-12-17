@@ -5,6 +5,7 @@
  * does not make are written as the stored shape holds them.
  */
 
+import { freeze } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
@@ -16,6 +17,7 @@ import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWi
 import {
 	type Automation,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	columnSort,
 	makeTranslationUnitId,
 	plainColumn,
@@ -26,6 +28,7 @@ import {
 } from "@/lib/domain";
 import { authoredBlueprintIdentities } from "@/lib/domain/authoredIdentities";
 import { searchRuntimeValidationMessage } from "@/lib/domain/searchRuntimeValidationMessages";
+import { settledCopyOf } from "@/lib/domain/settled";
 
 const U = (name: string) => testUuid(`read-back-${name}`) as Uuid;
 
@@ -162,7 +165,10 @@ export function everyKindDocument(): BlueprintDoc {
 		},
 	};
 	doc.automationOrder = [U("update"), U("alert")];
-	return doc as unknown as BlueprintDoc;
+	// The entities a fixture builder does not make are written as the stored
+	// shape holds them, so the document holds parts no schema reads: it is a
+	// shape for the read-back comparison's structural walk alone.
+	return settledCopyOf(freeze(doc as unknown as BlueprintDocShape, true));
 }
 
 /**
@@ -261,31 +267,30 @@ export function worldDocument(): BlueprintDoc {
 			],
 		},
 	} as Record<string, Automation>;
-	return {
-		...built,
-		userProperties: {
+	return editDoc(built, (draft) => {
+		draft.userProperties = {
 			[property]: { uuid: property, slug: "district", label: "District" },
-		},
-		userPropertyOrder: [property],
-		userTypes: {
+		};
+		draft.userPropertyOrder = [property];
+		draft.userTypes = {
 			[U("world-type")]: {
 				uuid: U("world-type"),
 				name: "Nurse",
 				values: { [property]: "north" },
 			},
-		},
-		userTypeOrder: [U("world-type")],
-		personas: {
+		};
+		draft.userTypeOrder = [U("world-type")];
+		draft.personas = {
 			[U("world-persona")]: {
 				uuid: U("world-persona"),
 				name: "Ana",
 				userTypeUuid: U("world-type"),
 			},
-		},
-		personaOrder: [U("world-persona")],
-		automations,
-		automationOrder: [update, alert],
-	} as BlueprintDoc;
+		};
+		draft.personaOrder = [U("world-persona")];
+		draft.automations = automations;
+		draft.automationOrder = [update, alert];
+	});
 }
 
 /**
@@ -317,9 +322,8 @@ export function unexportedTextDocument(): BlueprintDoc {
 		],
 	});
 	const menu = doc.moduleOrder[0] as Uuid;
-	return {
-		...doc,
-		localization: {
+	return editDoc(doc, (draft) => {
+		draft.localization = {
 			sourceLanguage: "eng",
 			defaultLanguage: "eng",
 			languageOrder: ["eng", "fra"],
@@ -335,8 +339,8 @@ export function unexportedTextDocument(): BlueprintDoc {
 					},
 				},
 			},
-		},
-	} as BlueprintDoc;
+		};
+	});
 }
 
 /**
@@ -375,9 +379,8 @@ export function sortNamedHiddenColumnDocument(): BlueprintDoc {
 		visibleInDetail: false,
 		sort: columnSort("desc", 0, undefined, "Heaviest first"),
 	};
-	return {
-		...doc,
-		modules: {
+	return editDoc(doc, (draft) => {
+		draft.modules = {
 			...doc.modules,
 			[menu]: {
 				...module,
@@ -388,8 +391,8 @@ export function sortNamedHiddenColumnDocument(): BlueprintDoc {
 					detailColumnOrder: [...config.detailColumnOrder, hidden.uuid],
 				},
 			},
-		},
-	};
+		};
+	});
 }
 
 /**
@@ -474,14 +477,14 @@ function holders(value: unknown, uuid: string): Record<string, unknown>[] {
 
 /** `doc` with one change planted inside the entity `uuid`, on a copy. */
 export function plantedInside(doc: BlueprintDoc, uuid: string): BlueprintDoc {
-	const copy = JSON.parse(JSON.stringify(doc)) as BlueprintDoc;
-	// A Project search's UUID is the record key, not a property of its value.
-	const holder: Record<string, unknown> | undefined =
-		holders(copy, uuid)[0] ?? copy.appSettings.projectSearches?.[uuid];
-	if (holder === undefined)
-		throw new Error(`The document holds no entity ${uuid}.`);
-	holder.planted = true;
-	return copy;
+	return editDoc(doc, (draft) => {
+		// A Project search's UUID is the record key, not a property of its value.
+		const holder: Record<string, unknown> | undefined =
+			holders(draft, uuid)[0] ?? draft.appSettings.projectSearches?.[uuid];
+		if (holder === undefined)
+			throw new Error(`The document holds no entity ${uuid}.`);
+		holder.planted = true;
+	});
 }
 
 /** Every entity of `doc` with its kind. */

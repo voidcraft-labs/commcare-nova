@@ -2,12 +2,11 @@
 // choices by the physical keys the entries share, never by form-local UUID.
 import { advancedKindTriggers, advancedLoadTags } from "./advancedEntryDatums";
 import { otherwiseMayRun } from "./afterSubmit";
-import type { BlueprintDoc, PersistableDoc } from "./blueprint";
+import type { BlueprintDoc } from "./blueprint";
 import { orderCaseSelections } from "./caseSelectionIdentity";
 import { entrySelections } from "./entryDatumSupplies";
 import { firstModuleListingForm } from "./formMembership";
 import { menuFormUuidsOf } from "./listedForms";
-import { asWalkableDoc } from "./mediaRefs";
 import { menuScreenKey, menuScreenOf } from "./menuScreens";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
 import { moduleShowsFormsInMenuAbove } from "./modules";
@@ -26,17 +25,16 @@ interface Frame {
 	readonly choices: readonly FrameChoice[];
 }
 
-function frameOf(doc: BlueprintDoc | PersistableDoc, entry: Uuid): Frame {
+function frameOf(doc: BlueprintDoc, entry: Uuid): Frame {
 	const owner = firstModuleListingForm(doc.formOrder, entry);
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu || !doc.forms[entry]) return { keys: [], choices: [] };
-	const source = "fieldParent" in doc ? doc : asWalkableDoc(doc);
 	const selections = entrySelections(
-		source,
+		doc,
 		{ kind: "form", module: menu.uuid, form: entry },
 		(form, owner) =>
-			advancedKindTriggers(source, owner).length > 0
-				? advancedLoadTags(source, form)
+			advancedKindTriggers(doc, owner).length > 0
+				? advancedLoadTags(doc, form)
 				: undefined,
 	);
 	// The list for an earlier choice can be missing during an edit.
@@ -52,9 +50,7 @@ function frameOf(doc: BlueprintDoc | PersistableDoc, entry: Uuid): Frame {
 		// A calculated load has a position in the common prefix but
 		// supplies no case to the automatic link matcher.
 		if (choice.source.kind !== "choose") {
-			keys.push(
-				JSON.stringify(["tag", advancedLoadTags(source, entry)[index]]),
-			);
+			keys.push(JSON.stringify(["tag", advancedLoadTags(doc, entry)[index]]));
 			continue;
 		}
 		const key = names.get(choice.uuid) ?? names.get(choice.source.module);
@@ -85,7 +81,7 @@ interface KeptCase {
 
 /** A single walk owns its frame cache. In particular, the reference
  * index can ask about an unsettled edit, before any of it is frozen. */
-export function caseFrames(doc: PersistableDoc) {
+export function caseFrames(doc: BlueprintDoc) {
 	const frames = new Map<Uuid, Frame>();
 	const previous = new Map<Uuid, ReturnRoute[]>();
 	const frame = (entry: Uuid) => {
@@ -180,7 +176,7 @@ export function caseFrames(doc: PersistableDoc) {
 					!(
 						form.otherwise?.kind === "destination" &&
 						form.otherwise.destination === "previous" &&
-						otherwiseMayRun(asWalkableDoc(doc), form)
+						otherwiseMayRun(doc, form)
 					) &&
 					effectivePostSubmit(doc, id) !== "previous"
 				)

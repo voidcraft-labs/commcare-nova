@@ -17,6 +17,7 @@ import {
 import type { Database } from "../../lib/case-store/postgres/connection";
 import { loadAppInTransaction } from "../../lib/db/apps";
 import type { AppDatabase } from "../../lib/db/pg";
+import { hydratePersistedBlueprint } from "../../lib/doc/fieldParent";
 import { type CaseTypeDrift, computeSchemaDrift } from "./schemaDrift";
 
 export interface PreparedSchemaDriftRepair {
@@ -36,7 +37,8 @@ export async function prepareSchemaDriftRepairInAppTransaction(
 	const app = await loadAppInTransaction(tx, appId);
 	if (app === null) return null;
 	const caseTx = tx as unknown as Transaction<Database>;
-	const drifts = await computeSchemaDrift(caseTx, appId, app.blueprint);
+	const blueprint = hydratePersistedBlueprint(app.blueprint);
+	const drifts = await computeSchemaDrift(caseTx, appId, blueprint);
 	if (drifts.length === 0) {
 		return {
 			appName: app.app_name,
@@ -58,7 +60,7 @@ export async function prepareSchemaDriftRepairInAppTransaction(
 		);
 	}
 
-	const caseTypeSchemas = buildCaseTypeMap(app.blueprint);
+	const caseTypeSchemas = buildCaseTypeMap(blueprint);
 	const repairs: Array<{
 		drift: CaseTypeDrift;
 		report: MigrationReport;

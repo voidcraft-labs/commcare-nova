@@ -11,6 +11,7 @@
 
 import type {
 	BlueprintDoc,
+	BlueprintDocShape,
 	Expression,
 	SearchInputDef,
 	Uuid,
@@ -789,13 +790,8 @@ export function fieldConditionsOfAnotherFieldAreItsOwn(
 				)
 					continue;
 				const moved = withCandidate(out, (draft) => {
-					withoutPredicateClause(
-						draft as BlueprintDoc,
-						moduleUuid,
-						field.uuid,
-						clause,
-					);
-					setPredicate(draft as BlueprintDoc, moduleUuid, first.uuid, clause);
+					withoutPredicateClause(draft, moduleUuid, field.uuid, clause);
+					setPredicate(draft, moduleUuid, first.uuid, clause);
 				});
 				if (
 					sameJson(
@@ -852,13 +848,8 @@ export function fieldConditionsOverOtherFieldsAreTheFilters(
 				if (!topLevel(field.predicate).some((one) => sameJson(one, clause)))
 					continue;
 				const moved = withCandidate(out, (draft) => {
-					withoutPredicateClause(
-						draft as BlueprintDoc,
-						moduleUuid,
-						field.uuid,
-						clause,
-					);
-					setFilter(draft as BlueprintDoc, moduleUuid, clause);
+					withoutPredicateClause(draft, moduleUuid, field.uuid, clause);
+					setFilter(draft, moduleUuid, clause);
 				});
 				if (
 					sameJson(
@@ -909,13 +900,8 @@ export function fieldConditionsReadingNoFieldAreTheFilters(
 				const list = out.modules[moduleUuid]?.caseListConfig;
 				if (!joinKeepsDeviceFilter(list?.filter, clause)) continue;
 				const moved = withCandidate(out, (draft) => {
-					withoutPredicateClause(
-						draft as BlueprintDoc,
-						moduleUuid,
-						field.uuid,
-						clause,
-					);
-					setFilter(draft as BlueprintDoc, moduleUuid, clause);
+					withoutPredicateClause(draft, moduleUuid, field.uuid, clause);
+					setFilter(draft, moduleUuid, clause);
 				});
 				if (
 					sameJson(
@@ -1689,7 +1675,7 @@ function deviceRunsList(
 }
 
 function setFilter(
-	draft: BlueprintDoc,
+	draft: BlueprintDocShape,
 	moduleUuid: Uuid,
 	clause: Expression,
 ): void {
@@ -1699,7 +1685,7 @@ function setFilter(
 }
 
 function setPredicate(
-	draft: BlueprintDoc,
+	draft: BlueprintDocShape,
 	moduleUuid: Uuid,
 	input: Uuid,
 	clause: Expression,
@@ -1723,7 +1709,7 @@ function setPredicate(
 /** `clause` among the list filter's top-level clauses, before `before` where the filter holds it,
  *  else last. */
 function insertFilterClause(
-	draft: BlueprintDoc,
+	draft: BlueprintDocShape,
 	moduleUuid: Uuid,
 	clause: Expression,
 	before: Expression | undefined,
@@ -1751,7 +1737,7 @@ function insertFilterClause(
 /** A simple field read as a derivation, turned back into the excluded field whose condition is
  *  no row of its own. */
 function asExcludedField(
-	draft: BlueprintDoc,
+	draft: BlueprintDocShape,
 	moduleUuid: Uuid,
 	input: Uuid,
 ): void {
@@ -1774,7 +1760,7 @@ function asExcludedField(
 
 /** Takes `clause` back out of an advanced field's condition, which `setPredicate` added it to. */
 function withoutPredicateClause(
-	draft: BlueprintDoc,
+	draft: BlueprintDocShape,
 	moduleUuid: Uuid,
 	input: Uuid,
 	clause: Expression,
@@ -2249,12 +2235,7 @@ export function classifySearchRows(
 				keepsOrder(simple, "derived") === false &&
 				keepsOrder(
 					withCandidate(doc, (draft) =>
-						setPredicate(
-							draft as BlueprintDoc,
-							module.uuid,
-							prompt.uuid,
-							conjunct,
-						),
+						setPredicate(draft, module.uuid, prompt.uuid, conjunct),
 					),
 					"field",
 				) === true;
@@ -2315,12 +2296,7 @@ export function classifySearchRows(
 						kind: "advanced",
 						predicate: derivation.conjunct,
 					} as SearchInputDef;
-					setPredicate(
-						draft as BlueprintDoc,
-						module.uuid,
-						derivation.input,
-						conjunct,
-					);
+					setPredicate(draft, module.uuid, derivation.input, conjunct);
 				}),
 			});
 			// A field that holds no condition (a simple or a hidden one) takes no conjunct: a
@@ -2333,18 +2309,13 @@ export function classifySearchRows(
 					from: "field",
 					input: field.uuid,
 					doc: withCandidate(doc, (draft) =>
-						setPredicate(
-							draft as BlueprintDoc,
-							module.uuid,
-							field.uuid,
-							conjunct,
-						),
+						setPredicate(draft, module.uuid, field.uuid, conjunct),
 					),
 				});
 			// The list filter holding the conjunct, where a device runs it: a list filter is
 			// evaluated on the device, which runs no clause only HQ's search can (a fuzzy match).
 			const filterDoc = withCandidate(doc, (draft) =>
-				setFilter(draft as BlueprintDoc, module.uuid, conjunct),
+				setFilter(draft, module.uuid, conjunct),
 			);
 			const listHolds = deviceRunsList(doc, filterDoc, module.uuid);
 			const filterCandidate = () => {
@@ -2620,19 +2591,14 @@ export function classifySearchRows(
 			return withCandidate(doc, (draft) => {
 				for (const one of chosen) {
 					if (one.from === "field")
-						withoutPredicateClause(
-							draft as BlueprintDoc,
-							module.uuid,
-							one.input,
-							one.conjunct,
-						);
-					else asExcludedField(draft as BlueprintDoc, module.uuid, one.input);
+						withoutPredicateClause(draft, module.uuid, one.input, one.conjunct);
+					else asExcludedField(draft, module.uuid, one.input);
 					// Before the first clause a later row's conjunct put in the list filter.
 					const later = [...fromFilter]
 						.sort((a, b) => a - b)
 						.find((index) => index > one.at);
 					insertFilterClause(
-						draft as BlueprintDoc,
+						draft,
 						module.uuid,
 						one.conjunct,
 						later === undefined ? undefined : conjuncts[later]?.predicate,

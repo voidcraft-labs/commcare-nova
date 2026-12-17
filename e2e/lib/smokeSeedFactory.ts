@@ -73,6 +73,7 @@ import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import {
 	asUuid,
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	NEW_APP_SETTINGS,
 	organizationLevelSchema,
 	simpleSearchInputDef,
@@ -643,7 +644,7 @@ export async function createSmokeBuilders(
 		});
 		await materializeCaseStoreSchemas({
 			appId: caseWorkspaceAppId,
-			blueprint: caseWorkspaceDoc,
+			blueprint: hydratePersistedBlueprint(caseWorkspaceDoc),
 			syncedSeq: caseWorkspaceGenesisSeq + 1,
 		});
 		const caseStore = await withProjectContext(
@@ -865,9 +866,11 @@ export async function createSmokeBuilders(
 		};
 	}
 
+	/* `build` hands back what is stored: its structure, read once into the
+	 * persisted shape. */
 	async function seedRuntimeApp(
 		name: string,
-		build: (appId: string) => BlueprintDoc,
+		build: (appId: string) => BlueprintDocShape,
 	) {
 		const { appId, baseSeq } = await createExplicitBlankApp(
 			SEED.userId,
@@ -884,7 +887,7 @@ export async function createSmokeBuilders(
 		});
 		await materializeCaseStoreSchemas({
 			appId,
-			blueprint,
+			blueprint: hydratePersistedBlueprint(blueprint),
 			syncedSeq: baseSeq + 1,
 		});
 		return appId;
@@ -1434,7 +1437,7 @@ export async function createSmokeBuilders(
 			});
 			await materializeCaseStoreSchemas({
 				appId: caseChangesAppId,
-				blueprint: caseChangesDoc,
+				blueprint: hydratePersistedBlueprint(caseChangesDoc),
 				syncedSeq: caseChangesGenesisSeq + 1,
 			});
 			const caseChangesPatient = await caseStore.insert({
@@ -1479,7 +1482,7 @@ export async function createSmokeBuilders(
 			});
 			await materializeCaseStoreSchemas({
 				appId: formLinksAppId,
-				blueprint: formLinksDoc,
+				blueprint: hydratePersistedBlueprint(formLinksDoc),
 				syncedSeq: formLinksGenesisSeq + 1,
 			});
 			const formLinksPatient = await caseStore.insert({
@@ -1518,7 +1521,7 @@ export async function createSmokeBuilders(
 			});
 			await materializeCaseStoreSchemas({
 				appId,
-				blueprint,
+				blueprint: hydratePersistedBlueprint(blueprint),
 				syncedSeq: baseSeq + 1,
 			});
 			const rows = caseChoiceSnapshot().rows;
@@ -1585,7 +1588,7 @@ export async function createSmokeBuilders(
 			});
 			await materializeCaseStoreSchemas({
 				appId,
-				blueprint,
+				blueprint: hydratePersistedBlueprint(blueprint),
 				syncedSeq: baseSeq + 1,
 			});
 			for (const task of [
@@ -1793,7 +1796,7 @@ export async function createSmokeBuilders(
 			});
 			await materializeCaseStoreSchemas({
 				appId,
-				blueprint,
+				blueprint: hydratePersistedBlueprint(blueprint),
 				syncedSeq: baseSeq + 1,
 			});
 			const distractor = await caseStore.insert({
@@ -1893,7 +1896,7 @@ export async function createSmokeBuilders(
 			});
 			await materializeCaseStoreSchemas({
 				appId,
-				blueprint: doc,
+				blueprint: hydratePersistedBlueprint(doc),
 				syncedSeq: baseSeq + 1,
 			});
 			return {

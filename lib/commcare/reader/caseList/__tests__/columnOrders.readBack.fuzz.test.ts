@@ -25,7 +25,6 @@ import {
 	servedExport,
 } from "@/lib/deployment/reading/__tests__/novaReading";
 import { readBackDifferences } from "@/lib/deployment/reading/readBack";
-import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { withCandidate } from "../../candidate";
 import { canonDocument } from "../../canon";
@@ -71,7 +70,6 @@ describe("a read back of a fuzz document whose case lists hold their orders apar
 	}, async () => {
 		await fc.assert(
 			fc.asyncProperty(suiteDocArbitrary, ORDER_KEYS, async (drawn, keys) => {
-				rebuildFieldParent(drawn);
 				const doc = withOrders(drawn, keys);
 				const outcome = readHqApp(await readBackInput(doc, servedExport(doc)));
 				expect(outcome.defects).toEqual([]);

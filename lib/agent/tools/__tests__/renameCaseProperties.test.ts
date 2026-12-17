@@ -5,11 +5,13 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { makeToolWorkspaceHarness } from "@/lib/agent/__tests__/fixtures";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	fieldCaseWriteViews,
 	heldOnlyCaseWriteNameSentence,
 } from "@/lib/domain";
 import { formField, literal, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { expectAdmittedDoc } from "../../__tests__/admittedFixture";
 import {
 	renameCasePropertiesInputSchema,
@@ -26,7 +28,7 @@ const HELD = testUuid("70000000-0000-4000-8000-000000000000");
 const CLOSED_FIELD = testUuid("80000000-0000-4000-8000-000000000000");
 
 function fixture(): BlueprintDoc {
-	return {
+	const shape: BlueprintDocShape = {
 		appId: "app",
 		appName: "App",
 		connectRoles: [],
@@ -107,6 +109,7 @@ function fixture(): BlueprintDoc {
 		fieldOrder: { [FORM]: [FIELD] },
 		fieldParent: { [FIELD]: FORM },
 	};
+	return settledCopyOf(shape);
 }
 
 describe("renameCaseProperties shared SA/MCP tool", () => {
@@ -225,7 +228,7 @@ describe("renameCaseProperties shared SA/MCP tool", () => {
 	// its own name only (`CaseOperationWrite.reservedName`).
 	function heldClosed(): BlueprintDoc {
 		const doc = fixture();
-		return {
+		const shape: BlueprintDocShape = {
 			...doc,
 			forms: {
 				...doc.forms,
@@ -262,6 +265,7 @@ describe("renameCaseProperties shared SA/MCP tool", () => {
 			fieldOrder: { [FORM]: [FIELD, CLOSED_FIELD] },
 			fieldParent: { ...doc.fieldParent, [CLOSED_FIELD]: FORM },
 		};
+		return settledCopyOf(shape);
 	}
 
 	const heldWrite = (doc: BlueprintDoc) =>

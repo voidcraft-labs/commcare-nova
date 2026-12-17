@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	type CaseSearchConfig,
 	isOrdinaryCaseSearchConfig,
 	type OrdinaryCaseSearchConfig,
@@ -18,6 +18,7 @@ import {
 	sessionUser,
 	term,
 } from "@/lib/domain/expression";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { setCaseSearchDisplayTool } from "../setCaseSearchDisplay";
 import { MOD_A, makeCaseSearchDoc, makeCaseSearchFixture } from "./fixtures";
 
@@ -95,7 +96,7 @@ describe("setCaseSearchDisplay", () => {
 		// across the board. The persisted shape must omit each cleared
 		// key rather than carry an explicit `key: undefined`.
 		const baseDoc = makeCaseSearchDoc();
-		const seededDoc: BlueprintDoc = {
+		const seededDocShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -108,6 +109,7 @@ describe("setCaseSearchDisplay", () => {
 				},
 			},
 		};
+		const seededDoc = settledCopyOf(seededDocShape);
 
 		const h = makeCaseSearchFixture(seededDoc);
 		const result = await h.runTool(setCaseSearchDisplayTool, {
@@ -131,7 +133,7 @@ describe("setCaseSearchDisplay", () => {
 		// owned by the other.
 		const baseDoc = makeCaseSearchDoc();
 		const seededOwners = term({ kind: "literal", value: "owner-x owner-y" });
-		const seededDoc: BlueprintDoc = {
+		const seededDocShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -142,6 +144,7 @@ describe("setCaseSearchDisplay", () => {
 				},
 			},
 		};
+		const seededDoc = settledCopyOf(seededDocShape);
 
 		const h = makeCaseSearchFixture(seededDoc);
 		await h.runTool(setCaseSearchDisplayTool, {
@@ -168,7 +171,7 @@ describe("setCaseSearchDisplay", () => {
 		if (mod?.caseListConfig === undefined) {
 			throw new Error("fixture must carry a case-list config");
 		}
-		const ownerOnlyDoc: BlueprintDoc = {
+		const ownerOnlyDocShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: {
@@ -184,6 +187,7 @@ describe("setCaseSearchDisplay", () => {
 				},
 			},
 		};
+		const ownerOnlyDoc = settledCopyOf(ownerOnlyDocShape);
 		const h = makeCaseSearchFixture(ownerOnlyDoc);
 		await h.runTool(setCaseSearchDisplayTool, {
 			moduleUuid: MOD_A,
@@ -221,12 +225,13 @@ describe("setCaseSearchDisplay", () => {
 		// the shape strict-parses cleanly.
 		const baseDoc = makeCaseSearchDoc();
 		const baseMod = baseDoc.modules[MOD_A];
-		const docWithoutConfig: BlueprintDoc = {
+		const docWithoutConfigShape: BlueprintDocShape = {
 			...baseDoc,
 			modules: {
 				[MOD_A]: { ...baseMod, caseSearchConfig: undefined },
 			},
 		};
+		const docWithoutConfig = settledCopyOf(docWithoutConfigShape);
 
 		const h = makeCaseSearchFixture(docWithoutConfig);
 		await h.runTool(setCaseSearchDisplayTool, {

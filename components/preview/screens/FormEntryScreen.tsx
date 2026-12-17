@@ -64,6 +64,7 @@ import {
 	dependentMenuSelectionUuids,
 	previewCaseListReturn,
 	previewMenuCaseContext,
+	previewMenuSourceOf,
 	previewSearchAgainReturn,
 	searchListParentCase,
 } from "@/lib/preview/menuProjection";
@@ -152,7 +153,7 @@ export function FormEntryScreen({
 	const continuation = usePreviewTaskContinuation();
 	const menus = usePreviewMenuCaseSelections();
 	const carried = previewMenuCaseContext(
-		{ ...doc, caseTypes: doc.caseTypes ?? [] },
+		previewMenuSourceOf(doc),
 		screen.moduleUuid,
 		menus,
 	).selectedCase;

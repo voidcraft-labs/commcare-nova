@@ -1,3 +1,4 @@
+import { freeze } from "immer";
 import {
 	lowerFixtureCaseWrites,
 	resolveDocExpressions,
@@ -13,6 +14,7 @@ import type { Mutation } from "@/lib/doc/types";
 import type { Field, Uuid } from "@/lib/domain";
 import type { PersistableDoc } from "@/lib/domain/blueprint";
 import type { Expression } from "@/lib/domain/expression/types";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { assertAdmittedPreviewDoc } from "../../../__tests__/fixtures/admittedDoc";
 
 type SourceSlot =
@@ -58,8 +60,9 @@ export function admittedControllerDoc(
 	const doc = hydrateWritableBlueprint(source as PersistableDoc);
 	resolveDocExpressions(doc);
 	lowerFixtureCaseWrites(doc, caseWrites);
-	assertAdmittedPreviewDoc(doc, lookupContext);
-	return doc;
+	const settled = settledCopyOf(freeze(doc, true));
+	assertAdmittedPreviewDoc(settled, lookupContext);
+	return settled;
 }
 
 export function applyControllerEdit(

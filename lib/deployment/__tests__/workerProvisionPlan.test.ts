@@ -19,7 +19,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { asUuid, type BlueprintDoc } from "@/lib/domain";
 import type { DeploymentResource } from "../types";
 import type {
@@ -586,31 +586,29 @@ describe("what a write to an account says", () => {
 });
 
 describe("required worker information", () => {
-	const doc: BlueprintDoc = {
-		...buildDoc({}),
-		userProperties: {
+	const doc: BlueprintDoc = editDoc(buildDoc({}), (draft) => {
+		draft.userProperties = {
 			[CADRE]: { uuid: CADRE, slug: "cadre", label: "Cadre", required: true },
-		},
-		userPropertyOrder: [CADRE],
-		userTypes: {
+		};
+		draft.userPropertyOrder = [CADRE];
+		draft.userTypes = {
 			[CHW]: { uuid: CHW, name: "CHW", values: { [CADRE]: "community" } },
-		},
-		userTypeOrder: [CHW],
-		personas: {
+		};
+		draft.userTypeOrder = [CHW];
+		draft.personas = {
 			[AMINA]: { uuid: AMINA, name: "Amina", userTypeUuid: CHW },
 			[JOSEPH]: { uuid: JOSEPH, name: "Joseph" },
-		},
-		personaOrder: [AMINA, JOSEPH],
-	};
+		};
+		draft.personaOrder = [AMINA, JOSEPH];
+	});
 
 	it("counts a role's default as a value the persona has", () => {
 		expect([...requiredWorkerDataGaps(doc).keys()]).toEqual([JOSEPH]);
 	});
 
 	it("reads a blank override as no value at all", () => {
-		const blanked: BlueprintDoc = {
-			...doc,
-			personas: {
+		const blanked: BlueprintDoc = editDoc(doc, (draft) => {
+			draft.personas = {
 				...doc.personas,
 				[AMINA]: {
 					uuid: AMINA,
@@ -618,8 +616,8 @@ describe("required worker information", () => {
 					userTypeUuid: CHW,
 					values: { [CADRE]: "  " },
 				},
-			},
-		};
+			};
+		});
 		expect([...requiredWorkerDataGaps(blanked).keys()].sort()).toEqual(
 			[AMINA, JOSEPH].sort(),
 		);
@@ -631,17 +629,16 @@ describe("required worker information", () => {
 });
 
 describe("plannedWorkersFor", () => {
-	const doc: BlueprintDoc = {
-		...buildDoc({}),
-		userProperties: {
+	const doc: BlueprintDoc = editDoc(buildDoc({}), (draft) => {
+		draft.userProperties = {
 			[CADRE]: { uuid: CADRE, slug: "cadre", label: "Cadre" },
-		},
-		userPropertyOrder: [CADRE],
-		userTypes: {
+		};
+		draft.userPropertyOrder = [CADRE];
+		draft.userTypes = {
 			[CHW]: { uuid: CHW, name: "CHW", values: { [CADRE]: "community" } },
-		},
-		userTypeOrder: [CHW],
-		personas: {
+		};
+		draft.userTypeOrder = [CHW];
+		draft.personas = {
 			[AMINA]: {
 				uuid: AMINA,
 				name: "Amina",
@@ -649,9 +646,9 @@ describe("plannedWorkersFor", () => {
 				locations: { primaryUuid: DENVER },
 			},
 			[JOSEPH]: { uuid: JOSEPH, name: "Joseph" },
-		},
-		personaOrder: [AMINA, JOSEPH],
-	};
+		};
+		draft.personaOrder = [AMINA, JOSEPH];
+	});
 
 	it("keys the worker data by each property's current slug", () => {
 		const [projected] = plannedWorkersFor(doc, [

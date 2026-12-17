@@ -6,7 +6,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import { applyMutations } from "@/lib/doc/mutations";
 import {
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	type Column,
 	collectTranslationUnits,
 	idMappingColumn,
@@ -16,6 +16,7 @@ import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
 import { literal, prop, term } from "@/lib/domain/expression";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { translationSourceFingerprint } from "@/lib/domain/localization";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { columnUpdateInputSchema, stampColumnUuid } from "../shared";
 import { updateCaseListColumnTool } from "../updateCaseListColumn";
 import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
@@ -23,7 +24,7 @@ import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
 const TARGET_UUID = testUuid("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 const SIBLING_UUID = testUuid("cccccccc-cccc-cccc-cccc-cccccccccccc");
 
-function fixtureWithColumn(): BlueprintDoc {
+function fixtureWithColumn(): BlueprintDocShape {
 	const doc = makeCaseListDoc();
 	const target = plainColumn(TARGET_UUID, "case_name", "Patient");
 	const sibling = plainColumn(SIBLING_UUID, "phone", "Phone");
@@ -45,7 +46,7 @@ const ROW = testUuid("dddddddd-dddd-dddd-dddd-dddddddddddd");
 
 /** A label table with one row that has an identity and one saved before rows
  *  carried identities. */
-function fixtureWithMapping(): BlueprintDoc {
+function fixtureWithMapping(): BlueprintDocShape {
 	const doc = fixtureWithColumn();
 	const config = doc.modules[MOD_A]?.caseListConfig;
 	if (config === undefined) throw new Error("The fixture has a list.");
@@ -69,7 +70,9 @@ function fixtureWithMapping(): BlueprintDoc {
 	};
 }
 
-function mappingOf(doc: BlueprintDoc): Extract<Column, { kind: "id-mapping" }> {
+function mappingOf(
+	doc: BlueprintDocShape,
+): Extract<Column, { kind: "id-mapping" }> {
 	const column = doc.modules[MOD_A]?.caseListConfig?.columns.find(
 		(one) => one.uuid === SIBLING_UUID,
 	);
@@ -148,7 +151,7 @@ describe("updateCaseListColumn", () => {
 		// A row saved before rows carried identities is keyed by its value, so a new value moves
 		// its label to another unit; the row is the same row, and so are its words in every
 		// language, as the Builder's column editor keeps them (`mappingRowTranslationCarry`).
-		const base = produce(fixtureWithMapping(), (draft) => {
+		const base = produce(settledCopyOf(fixtureWithMapping()), (draft) => {
 			applyMutations(draft, [
 				{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
 			]);
@@ -224,7 +227,7 @@ describe("updateCaseListColumn", () => {
 		},
 	])
 		it(`commits ${name}, carrying the row's words as an out-of-date draft`, async () => {
-			const base = produce(fixtureWithMapping(), (draft) => {
+			const base = produce(settledCopyOf(fixtureWithMapping()), (draft) => {
 				applyMutations(draft, [
 					{
 						kind: "addLanguage",

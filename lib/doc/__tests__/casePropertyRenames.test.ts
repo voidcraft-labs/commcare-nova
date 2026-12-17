@@ -1,6 +1,7 @@
-import { produce } from "immer";
+import { freeze, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
 	CasePropertyRenamePlanError,
 	planCasePropertyRenames,
@@ -22,7 +23,11 @@ import {
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import { referencingSlotsOf } from "@/lib/doc/referenceIndex";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	Mutation,
+} from "@/lib/doc/types";
 import {
 	casePropertyTargetKey,
 	collectTranslationUnits,
@@ -38,6 +43,7 @@ import {
 	term,
 } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const MODULE = testUuid("10000000-0000-4000-8000-000000000000");
@@ -49,7 +55,7 @@ const OPERATION = testUuid("40000000-0000-4000-8000-000000000000");
 const OWN = testUuid("40000000-0000-4000-8000-000000000001");
 
 function fixture(): BlueprintDoc {
-	const doc: BlueprintDoc = {
+	const shape: BlueprintDocShape = {
 		appId: "app",
 		appName: "App",
 		connectRoles: [],
@@ -129,14 +135,16 @@ function fixture(): BlueprintDoc {
 		fieldOrder: { [FORM]: [FIELD_A, FIELD_B] },
 		fieldParent: { [FIELD_A]: FORM, [FIELD_B]: FORM },
 	};
+	const doc = settledCopyOf(freeze(shape, true));
 	assertAdmittedDoc(doc);
 	return doc;
 }
 
 function catalogOnlyFixture(): BlueprintDoc {
-	const doc = fixture();
-	delete doc.forms[FORM].caseOperations;
-	doc.forms[FORM].type = "survey";
+	const doc = editDoc(fixture(), (draft) => {
+		delete draft.forms[FORM].caseOperations;
+		draft.forms[FORM].type = "survey";
+	});
 	assertAdmittedDoc(doc);
 	return doc;
 }
@@ -204,22 +212,23 @@ function expectRoundTrip(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 
 describe("explicit app-wide case-property rename", () => {
 	it("keeps a grouped tile's case property attached when the property is renamed", () => {
-		const start = fixture();
-		const config = start.modules[MODULE]?.caseListConfig;
-		if (!config) throw new Error("Expected case-list settings.");
-		config.columns[0].tile = tileCell(0, 0, 6, 1);
-		config.tile = {
-			grouping: {
-				identifier: "parent",
-				headerRows: 1,
-				test: {
-					kind: "match-text",
-					operation: "=",
-					value: { kind: "case-leaf", leaf: { name: "a" } },
-					pattern: { kind: "text", value: "review" },
+		const start = editDoc(fixture(), (start) => {
+			const config = start.modules[MODULE]?.caseListConfig;
+			if (!config) throw new Error("Expected case-list settings.");
+			config.columns[0].tile = tileCell(0, 0, 6, 1);
+			config.tile = {
+				grouping: {
+					identifier: "parent",
+					headerRows: 1,
+					test: {
+						kind: "match-text",
+						operation: "=",
+						value: { kind: "case-leaf", leaf: { name: "a" } },
+						pattern: { kind: "text", value: "review" },
+					},
 				},
-			},
-		};
+			};
+		});
 		const renamed = apply(
 			start,
 			admittedRename({ caseType: "patient", from: "a", to: "fresh" }),
@@ -238,17 +247,18 @@ describe("explicit app-wide case-property rename", () => {
 	});
 
 	it("renames the typed property that matches an Android companion's case-list results", () => {
-		const start = fixture();
-		const config = start.modules[MODULE]?.caseListConfig;
-		if (!config) throw new Error("expected case-list settings");
-		config.deviceLookup = {
-			action: "org.example.LOOKUP",
-			label: "Find a case",
-			resultHeading: "Confidence",
-			resultProperty: "a",
-			extras: [{ name: "mode", value: "scan" }],
-			responses: ["key"],
-		};
+		const start = editDoc(fixture(), (start) => {
+			const config = start.modules[MODULE]?.caseListConfig;
+			if (!config) throw new Error("expected case-list settings");
+			config.deviceLookup = {
+				action: "org.example.LOOKUP",
+				label: "Find a case",
+				resultHeading: "Confidence",
+				resultProperty: "a",
+				extras: [{ name: "mode", value: "scan" }],
+				responses: ["key"],
+			};
+		});
 		const renamed = apply(
 			start,
 			admittedRename({ caseType: "patient", from: "a", to: "fresh" }),
@@ -265,43 +275,45 @@ describe("explicit app-wide case-property rename", () => {
 	});
 
 	it("rewrites target prose tokens and keeps a current translation current", () => {
-		const start = fixture();
-		const field = start.fields[FIELD_A];
-		expect(field.kind).toBe("text");
-		if (field.kind !== "text") return;
-		field.label = {
-			parts: [
-				{ kind: "text", text: "Current " },
-				{ kind: "case-ref", caseType: "patient", property: "a" },
-			],
-		};
-		const beforeUnit = collectTranslationUnits(start).find(
+		const labelled = editDoc(fixture(), (draft) => {
+			const field = draft.fields[FIELD_A];
+			if (field.kind !== "text") throw new Error("The fixture's A is text.");
+			field.label = {
+				parts: [
+					{ kind: "text", text: "Current " },
+					{ kind: "case-ref", caseType: "patient", property: "a" },
+				],
+			};
+		});
+		const beforeUnit = collectTranslationUnits(labelled).find(
 			(unit) => unit.owner.kind === "field" && unit.owner.fieldUuid === FIELD_A,
 		);
 		expect(beforeUnit).toBeDefined();
 		if (beforeUnit === undefined) return;
-		start.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: {
-				spa: {
-					[beforeUnit.id]: {
-						value: {
-							parts: [
-								{ kind: "case-ref", caseType: "patient", property: "a" },
-								{ kind: "text", text: " actual" },
-							],
+		const start = editDoc(labelled, (start) => {
+			start.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: {
+					spa: {
+						[beforeUnit.id]: {
+							value: {
+								parts: [
+									{ kind: "case-ref", caseType: "patient", property: "a" },
+									{ kind: "text", text: " actual" },
+								],
+							},
+							sourceFingerprint: beforeUnit.sourceFingerprint,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
 						},
-						sourceFingerprint: beforeUnit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
 					},
 				},
-			},
-		};
+			};
+		});
 
 		const renamed = apply(
 			start,
@@ -322,9 +334,6 @@ describe("explicit app-wide case-property rename", () => {
 	});
 
 	it("renames a property a calculated value reads, in the source and in its translation", () => {
-		const start = fixture();
-		const field = start.fields[FIELD_A];
-		if (field.kind !== "text") throw new Error("The fixture's A is text.");
 		const reads = (property: string) => ({
 			kind: "value" as const,
 			expression: concat(
@@ -332,34 +341,40 @@ describe("explicit app-wide case-property rename", () => {
 				term(literal("!")),
 			),
 		});
-		field.label = { parts: [{ kind: "text", text: "Seen " }, reads("a")] };
-		const unit = collectTranslationUnits(start).find(
+		const labelled = editDoc(fixture(), (draft) => {
+			const field = draft.fields[FIELD_A];
+			if (field.kind !== "text") throw new Error("The fixture's A is text.");
+			field.label = { parts: [{ kind: "text", text: "Seen " }, reads("a")] };
+		});
+		const unit = collectTranslationUnits(labelled).find(
 			(candidate) =>
 				candidate.owner.kind === "field" &&
 				candidate.owner.fieldUuid === FIELD_A &&
 				candidate.role === "field-label",
 		);
 		if (unit === undefined) throw new Error("The label has no unit.");
-		start.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: {
-				spa: {
-					[unit.id]: {
-						value: { parts: [reads("a"), { kind: "text", text: " visto" }] },
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
+		const start = editDoc(labelled, (draft) => {
+			draft.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: {
+					spa: {
+						[unit.id]: {
+							value: { parts: [reads("a"), { kind: "text", text: " visto" }] },
+							sourceFingerprint: unit.sourceFingerprint,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+						},
 					},
 				},
-			},
-		};
+			};
+		});
 
 		const renamed = apply(
-			structuredClone(start),
+			start,
 			admittedRename({ caseType: "patient", from: "a", to: "fresh" }),
 		);
 		const label = renamed.fields[FIELD_A];
@@ -379,28 +394,37 @@ describe("explicit app-wide case-property rename", () => {
 	});
 
 	it("preserves every translated option through a simultaneous property swap", () => {
-		const start = catalogOnlyFixture();
-		const patient = start.caseTypes?.[0];
-		if (patient === undefined) throw new Error("missing patient type");
-		for (const property of patient.properties) {
-			if (property.name !== "a" && property.name !== "b") continue;
-			property.data_type = "single_select";
-			property.options = [
-				{
-					value: "yes",
-					label: proseText(`Yes for ${property.name}`),
-				},
-			];
-		}
-		const columnA = plainColumn(testUuid("translated-swap-column-a"), "a", "A");
-		const columnB = plainColumn(testUuid("translated-swap-column-b"), "b", "B");
-		start.modules[MODULE].caseListConfig = {
-			...emptyCaseListConfig(),
-			columns: [columnA, columnB],
-			listColumnOrder: [columnA.uuid, columnB.uuid],
-			detailColumnOrder: [columnA.uuid, columnB.uuid],
-		};
-		const beforeUnits = collectTranslationUnits(start);
+		const options = editDoc(catalogOnlyFixture(), (start) => {
+			const patient = start.caseTypes?.[0];
+			if (patient === undefined) throw new Error("missing patient type");
+			for (const property of patient.properties) {
+				if (property.name !== "a" && property.name !== "b") continue;
+				property.data_type = "single_select";
+				property.options = [
+					{
+						value: "yes",
+						label: proseText(`Yes for ${property.name}`),
+					},
+				];
+			}
+			const columnA = plainColumn(
+				testUuid("translated-swap-column-a"),
+				"a",
+				"A",
+			);
+			const columnB = plainColumn(
+				testUuid("translated-swap-column-b"),
+				"b",
+				"B",
+			);
+			start.modules[MODULE].caseListConfig = {
+				...emptyCaseListConfig(),
+				columns: [columnA, columnB],
+				listColumnOrder: [columnA.uuid, columnB.uuid],
+				detailColumnOrder: [columnA.uuid, columnB.uuid],
+			};
+		});
+		const beforeUnits = collectTranslationUnits(options);
 		const optionUnit = (property: string) =>
 			beforeUnits.find(
 				(unit) =>
@@ -414,30 +438,32 @@ describe("explicit app-wide case-property rename", () => {
 		if (beforeA === undefined || beforeB === undefined) {
 			throw new Error("missing option translation units");
 		}
-		start.localization = {
-			sourceLanguage: "eng",
-			defaultLanguage: "eng",
-			languageOrder: ["eng", "spa"],
-			wireCodes: { eng: "en", spa: "es" },
-			translations: {
-				spa: {
-					[beforeA.id]: {
-						value: proseText("Sí para A"),
-						sourceFingerprint: beforeA.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
-					},
-					[beforeB.id]: {
-						value: proseText("Sí para B"),
-						sourceFingerprint: beforeB.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
+		const start = editDoc(options, (start) => {
+			start.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: {
+					spa: {
+						[beforeA.id]: {
+							value: proseText("Sí para A"),
+							sourceFingerprint: beforeA.sourceFingerprint,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+						},
+						[beforeB.id]: {
+							value: proseText("Sí para B"),
+							sourceFingerprint: beforeB.sourceFingerprint,
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+						},
 					},
 				},
-			},
-		};
+			};
+		});
 
 		const swapped = apply(
 			start,
@@ -519,189 +545,198 @@ describe("explicit app-wide case-property rename", () => {
 	});
 
 	it("rewrites every structured automation carrier and exact message token", () => {
-		const start = fixture();
-		const parentType = {
-			name: "household",
-			properties: [
-				{
-					name: "parent_a",
-					label: proseText("Parent A"),
-					data_type: "text" as const,
-				},
-			],
-		};
-		const patient = start.caseTypes?.[0];
-		if (patient === undefined) throw new Error("missing patient type");
-		patient.properties.push(
-			{ name: "start_date", label: proseText("Start date"), data_type: "date" },
-			{ name: "stop_date", label: proseText("Stop date"), data_type: "date" },
-			{ name: "event_time", label: proseText("Event time"), data_type: "time" },
-		);
-		patient.parent_type = "household";
-		patient.relationship = "child";
-		start.caseTypes = [...(start.caseTypes ?? []), parentType];
 		const updateUuid = testUuid("rename-automation-update");
 		const updateItemUuid = testUuid("rename-automation-update-item");
 		const alertUuid = testUuid("rename-automation-alert");
-		start.automations = {
-			[updateUuid]: {
-				uuid: updateUuid,
-				kind: "case-update",
-				name: "Copy parent",
-				caseType: "patient",
-				criteriaOperator: "all",
-				criteria: [
+		const resetUuid = testUuid("rename-reset-alert");
+		const start = editDoc(fixture(), (start) => {
+			const parentType = {
+				name: "household",
+				properties: [
 					{
-						uuid: testUuid("rename-automation-criterion"),
-						kind: "match-property",
-						scope: "parent",
-						property: "parent_a",
-						matchType: "has-value",
+						name: "parent_a",
+						label: proseText("Parent A"),
+						data_type: "text" as const,
 					},
 				],
-				setupOnlyCriteria: [],
-				updates: [
-					{
-						uuid: updateItemUuid,
-						target: { scope: "parent", property: "parent_a" },
-						value: {
-							kind: "case-property",
-							source: { scope: "case", property: "a" },
-						},
-					},
-				],
-				closeCase: false,
-			},
-			[alertUuid]: {
-				uuid: alertUuid,
-				kind: "conditional-alert",
-				name: "Patient alert",
-				caseType: "patient",
-				criteriaOperator: "all",
-				criteria: [],
-				setupOnlyCriteria: [],
-				recipients: [
-					{
-						uuid: testUuid("rename-automation-recipient"),
-						kind: "case-property-user-id",
-						property: "a",
-					},
-				],
-				schedule: {
-					kind: "timed",
-					repeatEvery: 7,
-					totalIterations: 2,
-					startOffsetDays: 0,
-					startDayOfWeek: -1,
-					start: { kind: "case-property", property: "start_date" },
-					events: [
+			};
+			const patient = start.caseTypes?.[0];
+			if (patient === undefined) throw new Error("missing patient type");
+			patient.properties.push(
+				{
+					name: "start_date",
+					label: proseText("Start date"),
+					data_type: "date",
+				},
+				{ name: "stop_date", label: proseText("Stop date"), data_type: "date" },
+				{
+					name: "event_time",
+					label: proseText("Event time"),
+					data_type: "time",
+				},
+			);
+			patient.parent_type = "household";
+			patient.relationship = "child";
+			start.caseTypes = [...(start.caseTypes ?? []), parentType];
+			start.automations = {
+				[updateUuid]: {
+					uuid: updateUuid,
+					kind: "case-update",
+					name: "Copy parent",
+					caseType: "patient",
+					criteriaOperator: "all",
+					criteria: [
 						{
-							uuid: testUuid("rename-automation-event"),
-							day: 0,
-							timing: { kind: "case-property-time", property: "event_time" },
-							content: {
-								kind: "email",
-								subject: {
-									parts: [
-										{ kind: "text", text: "For " },
-										{
-											kind: "case-property",
-											scope: "case",
-											caseType: "patient",
-											property: "a",
-										},
-										{ kind: "text", text: " literal {case.a}" },
-									],
-								},
-								body: {
-									kind: "rich-text",
-									html: {
+							uuid: testUuid("rename-automation-criterion"),
+							kind: "match-property",
+							scope: "parent",
+							property: "parent_a",
+							matchType: "has-value",
+						},
+					],
+					setupOnlyCriteria: [],
+					updates: [
+						{
+							uuid: updateItemUuid,
+							target: { scope: "parent", property: "parent_a" },
+							value: {
+								kind: "case-property",
+								source: { scope: "case", property: "a" },
+							},
+						},
+					],
+					closeCase: false,
+				},
+				[alertUuid]: {
+					uuid: alertUuid,
+					kind: "conditional-alert",
+					name: "Patient alert",
+					caseType: "patient",
+					criteriaOperator: "all",
+					criteria: [],
+					setupOnlyCriteria: [],
+					recipients: [
+						{
+							uuid: testUuid("rename-automation-recipient"),
+							kind: "case-property-user-id",
+							property: "a",
+						},
+					],
+					schedule: {
+						kind: "timed",
+						repeatEvery: 7,
+						totalIterations: 2,
+						startOffsetDays: 0,
+						startDayOfWeek: -1,
+						start: { kind: "case-property", property: "start_date" },
+						events: [
+							{
+								uuid: testUuid("rename-automation-event"),
+								day: 0,
+								timing: { kind: "case-property-time", property: "event_time" },
+								content: {
+									kind: "email",
+									subject: {
 										parts: [
-											{ kind: "text", text: "<p>" },
+											{ kind: "text", text: "For " },
 											{
 												kind: "case-property",
 												scope: "case",
 												caseType: "patient",
 												property: "a",
 											},
-											{ kind: "text", text: " / " },
-											{
-												kind: "case-property",
-												scope: "parent",
-												caseType: "household",
-												property: "parent_a",
-											},
-											{
-												kind: "text",
-												text: " / {case.owner.name}</p>",
-											},
+											{ kind: "text", text: " literal {case.a}" },
 										],
+									},
+									body: {
+										kind: "rich-text",
+										html: {
+											parts: [
+												{ kind: "text", text: "<p>" },
+												{
+													kind: "case-property",
+													scope: "case",
+													caseType: "patient",
+													property: "a",
+												},
+												{ kind: "text", text: " / " },
+												{
+													kind: "case-property",
+													scope: "parent",
+													caseType: "household",
+													property: "parent_a",
+												},
+												{
+													kind: "text",
+													text: " / {case.owner.name}</p>",
+												},
+											],
+										},
 									},
 								},
 							},
+						],
+					},
+					includeDescendantLocations: false,
+					locationLevelUuids: [],
+					userDataFilters: [
+						{
+							uuid: testUuid("rename-automation-user-filter"),
+							userPropertyUuid: testUuid("rename-worker-property"),
+							values: [
+								{ kind: "literal", value: "literal {a}" },
+								{
+									kind: "case-property",
+									caseType: "patient",
+									property: "a",
+								},
+							],
+						},
+					],
+					useUserCaseForFilter: false,
+					stopDateCaseProperty: "stop_date",
+				},
+			};
+			const originalAlert = start.automations[alertUuid];
+			if (
+				originalAlert.kind !== "conditional-alert" ||
+				originalAlert.schedule.kind !== "timed"
+			)
+				throw new Error("Expected timed alert");
+			start.automations[resetUuid] = {
+				...originalAlert,
+				uuid: resetUuid,
+				name: "Resettable alert",
+				recipients: [
+					{
+						uuid: testUuid("rename-reset-recipient"),
+						kind: "case-property-user-id",
+						property: "a",
+					},
+				],
+				userDataFilters: [],
+				resetCaseProperty: "a",
+				schedule: {
+					...originalAlert.schedule,
+					start: { kind: "rule-trigger" },
+					events: [
+						{
+							...originalAlert.schedule.events[0],
+							uuid: testUuid("rename-reset-event"),
 						},
 					],
 				},
-				includeDescendantLocations: false,
-				locationLevelUuids: [],
-				userDataFilters: [
-					{
-						uuid: testUuid("rename-automation-user-filter"),
-						userPropertyUuid: testUuid("rename-worker-property"),
-						values: [
-							{ kind: "literal", value: "literal {a}" },
-							{
-								kind: "case-property",
-								caseType: "patient",
-								property: "a",
-							},
-						],
-					},
-				],
-				useUserCaseForFilter: false,
-				stopDateCaseProperty: "stop_date",
-			},
-		};
-		const resetUuid = testUuid("rename-reset-alert");
-		const originalAlert = start.automations[alertUuid];
-		if (
-			originalAlert.kind !== "conditional-alert" ||
-			originalAlert.schedule.kind !== "timed"
-		)
-			throw new Error("Expected timed alert");
-		start.automations[resetUuid] = {
-			...originalAlert,
-			uuid: resetUuid,
-			name: "Resettable alert",
-			recipients: [
-				{
-					uuid: testUuid("rename-reset-recipient"),
-					kind: "case-property-user-id",
-					property: "a",
+			};
+			start.automationOrder = [updateUuid, alertUuid, resetUuid];
+			start.userProperties = {
+				[testUuid("rename-worker-property")]: {
+					uuid: testUuid("rename-worker-property"),
+					slug: "team",
+					label: "Team",
 				},
-			],
-			userDataFilters: [],
-			resetCaseProperty: "a",
-			schedule: {
-				...originalAlert.schedule,
-				start: { kind: "rule-trigger" },
-				events: [
-					{
-						...originalAlert.schedule.events[0],
-						uuid: testUuid("rename-reset-event"),
-					},
-				],
-			},
-		};
-		start.automationOrder = [updateUuid, alertUuid, resetUuid];
-		start.userProperties = {
-			[testUuid("rename-worker-property")]: {
-				uuid: testUuid("rename-worker-property"),
-				slug: "team",
-				label: "Team",
-			},
-		};
-		start.userPropertyOrder = [testUuid("rename-worker-property")];
+			};
+			start.userPropertyOrder = [testUuid("rename-worker-property")];
+		});
 
 		const next = apply(
 			start,
@@ -794,56 +829,57 @@ describe("explicit app-wide case-property rename", () => {
 	});
 
 	it("indexes and renames automatic-update parent properties through an extension edge", () => {
-		const start = fixture();
-		const patient = start.caseTypes?.[0];
-		if (patient === undefined) throw new Error("missing patient type");
-		patient.parent_type = "household";
-		patient.relationship = "extension";
-		start.caseTypes = [
-			patient,
-			{
-				name: "household",
-				properties: [
-					{
-						name: "state",
-						label: proseText("State"),
-						data_type: "text",
-					},
-				],
-			},
-		];
 		const automationUuid = testUuid("rename-extension-parent-automation");
-		start.automations = {
-			[automationUuid]: {
-				uuid: automationUuid,
-				kind: "case-update",
-				name: "Update extension parent",
-				caseType: "patient",
-				criteriaOperator: "all",
-				criteria: [
-					{
-						uuid: testUuid("rename-extension-parent-criterion"),
-						kind: "match-property",
-						scope: "parent",
-						property: "state",
-						matchType: "has-value",
-					},
-				],
-				setupOnlyCriteria: [],
-				updates: [
-					{
-						uuid: testUuid("rename-extension-parent-update"),
-						target: { scope: "parent", property: "state" },
-						value: {
-							kind: "case-property",
-							source: { scope: "parent", property: "state" },
+		const start = editDoc(fixture(), (start) => {
+			const patient = start.caseTypes?.[0];
+			if (patient === undefined) throw new Error("missing patient type");
+			patient.parent_type = "household";
+			patient.relationship = "extension";
+			start.caseTypes = [
+				patient,
+				{
+					name: "household",
+					properties: [
+						{
+							name: "state",
+							label: proseText("State"),
+							data_type: "text",
 						},
-					},
-				],
-				closeCase: false,
-			},
-		};
-		start.automationOrder = [automationUuid];
+					],
+				},
+			];
+			start.automations = {
+				[automationUuid]: {
+					uuid: automationUuid,
+					kind: "case-update",
+					name: "Update extension parent",
+					caseType: "patient",
+					criteriaOperator: "all",
+					criteria: [
+						{
+							uuid: testUuid("rename-extension-parent-criterion"),
+							kind: "match-property",
+							scope: "parent",
+							property: "state",
+							matchType: "has-value",
+						},
+					],
+					setupOnlyCriteria: [],
+					updates: [
+						{
+							uuid: testUuid("rename-extension-parent-update"),
+							target: { scope: "parent", property: "state" },
+							value: {
+								kind: "case-property",
+								source: { scope: "parent", property: "state" },
+							},
+						},
+					],
+					closeCase: false,
+				},
+			};
+			start.automationOrder = [automationUuid];
+		});
 		expect(
 			referencingSlotsOf(
 				start,
@@ -1092,12 +1128,13 @@ describe("case-property placement anchors", () => {
 		["wrong case type", "household_only"],
 		["self", "fresh"],
 	] as const)("rejects a %s anchor", (_label, after) => {
-		const start = fixture();
-		start.caseTypes?.push({
-			name: "household",
-			properties: [
-				{ name: "household_only", label: proseText("Household only") },
-			],
+		const start = editDoc(fixture(), (start) => {
+			start.caseTypes?.push({
+				name: "household",
+				properties: [
+					{ name: "household_only", label: proseText("Household only") },
+				],
+			});
 		});
 		expect(
 			mutationTargetsInvalid(start, [
@@ -1339,29 +1376,29 @@ describe("endpoint ambiguity and exact command provenance", () => {
 
 describe("a related property read across different case types", () => {
 	function relatedDoc(open: boolean) {
-		const doc = fixture();
-		const patient = doc.caseTypes?.[0];
-		const config = doc.modules[MODULE].caseListConfig;
-		if (!patient || !config || !doc.caseTypes)
-			throw new Error("Missing catalog");
-		doc.caseTypes.push({
-			name: "household",
-			properties: [{ name: "a", label: proseText("A"), data_type: "text" }],
+		return editDoc(fixture(), (doc) => {
+			const patient = doc.caseTypes?.[0];
+			const config = doc.modules[MODULE].caseListConfig;
+			if (!patient || !config || !doc.caseTypes)
+				throw new Error("Missing catalog");
+			doc.caseTypes.push({
+				name: "household",
+				properties: [{ name: "a", label: proseText("A"), data_type: "text" }],
+			});
+			if (!open)
+				patient.relations = ["patient", "household"].map((targetType) => ({
+					identifier: "site",
+					targetType,
+					relationship: "child",
+				}));
+			const col = {
+				...plainColumn(testUuid("related-rename"), "a", "Site status"),
+				via: [{ identifier: "site" }] as [{ identifier: string }],
+			};
+			config.columns.push(col);
+			config.listColumnOrder.push(col.uuid);
+			config.detailColumnOrder.push(col.uuid);
 		});
-		if (!open)
-			patient.relations = ["patient", "household"].map((targetType) => ({
-				identifier: "site",
-				targetType,
-				relationship: "child",
-			}));
-		const col = {
-			...plainColumn(testUuid("related-rename"), "a", "Site status"),
-			via: [{ identifier: "site" }] as [{ identifier: string }],
-		};
-		config.columns.push(col);
-		config.listColumnOrder.push(col.uuid);
-		config.detailColumnOrder.push(col.uuid);
-		return doc;
 	}
 	it.each([false, true])(
 		"names the dependent if a single rename could change a different case's value (open %s)",

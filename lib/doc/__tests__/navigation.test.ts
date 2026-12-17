@@ -1,3 +1,4 @@
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -7,12 +8,14 @@ import {
 } from "@/lib/doc/navigation";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type Field,
 	fieldSchema,
 	proseText,
 	type Uuid,
 } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression/builders";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 /** Descriptor notation authors the topology; every fixture is schema and full-gate admitted. */
@@ -62,7 +65,7 @@ function buildDoc(formUuid: Uuid, descs: FieldDesc[]): BlueprintDoc {
 	fieldOrder[formUuid] = rootOrder;
 
 	const moduleUuid = testUuid("navigation-module");
-	const doc: BlueprintDoc = {
+	const shape: BlueprintDocShape = {
 		appId: "test-app",
 		appName: "Nav Test",
 		connectRoles: [],
@@ -85,6 +88,7 @@ function buildDoc(formUuid: Uuid, descs: FieldDesc[]): BlueprintDoc {
 		fieldOrder,
 		fieldParent,
 	};
+	const doc = settledCopyOf(freeze(shape, true));
 	assertAdmittedDoc(doc);
 	return doc;
 }

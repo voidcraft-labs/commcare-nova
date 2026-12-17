@@ -47,7 +47,7 @@ import {
 	sameCaseWriteKey,
 } from "./forms";
 import { caseSelectionCardinality } from "./modules";
-import { settledCopyOf } from "./settled";
+import { settledHolderOf } from "./settled";
 import type { Uuid } from "./uuid";
 
 /** HQ follows this literal path on the worker's restored case. The app's
@@ -275,12 +275,12 @@ export function fieldCaseWriteViews(
 }
 
 /** Every field's view in one form, keyed by the field's uuid. Derived from,
- * and kept for, a document nothing can write (`settled.ts::settledCopyOf`). */
+ * and kept for, a document nothing can write (`settled.ts::settledHolderOf`). */
 export function formCaseWriteViews(
 	given: ViewDoc,
 	formUuid: Uuid,
 ): ReadonlyMap<Uuid, readonly FieldCaseWriteView[]> {
-	const doc = settledCopyOf(given);
+	const doc = settledHolderOf(given);
 	let forms = derived.get(doc);
 	if (forms === undefined) {
 		forms = new Map();

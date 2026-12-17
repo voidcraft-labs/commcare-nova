@@ -9,7 +9,11 @@ import { describe, expect, it } from "vitest";
 import { editDoc } from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	CaseOperation,
+} from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression";
 import { caseOperationFixture } from "./caseOperationFixture";
 
@@ -26,7 +30,7 @@ function linkDocument(): { doc: BlueprintDoc; operation: CaseOperation } {
 function editOperation(
 	doc: BlueprintDoc,
 	operation: CaseOperation,
-	edit: (operation: CaseOperation, doc: BlueprintDoc) => void,
+	edit: (operation: CaseOperation, doc: BlueprintDocShape) => void,
 ): BlueprintDoc {
 	return editDoc(doc, (doc) => {
 		const draft = Object.values(doc.forms)

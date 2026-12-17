@@ -3,6 +3,7 @@ import AdmZip from "adm-zip";
 import { isTag } from "domhandler";
 import { findAll } from "domutils";
 import { parseDocument } from "htmlparser2";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import {
 	buildDoc,
@@ -270,13 +271,9 @@ describe("a list column that reads a search's results", () => {
 			expect(outcome.defects).toEqual([]);
 			if (outcome.kind !== "read")
 				throw new Error(JSON.stringify(outcome.findings));
-			const doc: BlueprintDoc = {
-				...outcome.draft.doc,
-				appSettings: {
-					...outcome.draft.doc.appSettings,
-					runsOnlyOn: "web-apps",
-				},
-			};
+			const doc = produce(outcome.draft.doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+			});
 			assertAdmittedDoc(doc);
 			const menu = doc.modules[doc.moduleOrder[0]];
 			if (tabs) expect(menu.caseListConfig?.detailTabs).toHaveLength(1);
@@ -353,10 +350,9 @@ describe("a list column that reads a search's results", () => {
 			];
 			for (const change of cases) {
 				const changed = { ...menu, ...change };
-				const candidate = {
-					...doc,
-					modules: { ...doc.modules, [menu.uuid]: changed },
-				};
+				const candidate = produce(doc, (draft) => {
+					draft.modules = { ...doc.modules, [menu.uuid]: changed };
+				});
 				expect(
 					calculatedColumnTypeCheck(changed, menu.uuid, candidate),
 				).toContainEqual(
@@ -403,13 +399,9 @@ describe("a list column that reads a search's results", () => {
 			expect(outcome.defects).toEqual([]);
 			if (outcome.kind !== "read")
 				throw new Error(JSON.stringify(outcome.findings));
-			const doc = {
-				...outcome.draft.doc,
-				appSettings: {
-					...outcome.draft.doc.appSettings,
-					runsOnlyOn: "web-apps" as const,
-				},
-			};
+			const doc = produce(outcome.draft.doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+			});
 			assertAdmittedDoc(doc);
 			expect(
 				doc.modules[doc.moduleOrder[0]]?.caseListConfig?.columns[0],

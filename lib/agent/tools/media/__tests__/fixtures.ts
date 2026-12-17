@@ -6,6 +6,7 @@ import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { lowerFixtureCaseWrites } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	type Field,
 	type Form,
 	type Module,
@@ -187,7 +188,7 @@ export function makeMediaDoc(): BlueprintDoc {
 		kind: "hidden",
 		calculate: term(literal(0)),
 	};
-	const doc: BlueprintDoc = {
+	const doc: BlueprintDocShape = {
 		appId: "test-app",
 		appName: "Clinic Intake",
 		connectRoles: [],

@@ -7,10 +7,10 @@
 //
 // The list is written out, not read from the schema: this module is read
 // while the schema's own modules are still loading. The compiler holds it to
-// the document's type, so a key added to or taken from `BlueprintDoc` fails
+// the document's type, so a key added to or taken from `BlueprintDocShape` fails
 // here until the list follows.
 
-import type { BlueprintDoc } from "./blueprint";
+import type { BlueprintDocShape } from "./blueprint";
 
 const DOCUMENT_KEYS = {
 	appId: true,
@@ -40,9 +40,9 @@ const DOCUMENT_KEYS = {
 	userPropertyOrder: true,
 	userTypeOrder: true,
 	userTypes: true,
-} as const satisfies Record<keyof BlueprintDoc, true>;
+} as const satisfies Record<keyof BlueprintDocShape, true>;
 
 /** Every key of a document, in one fixed order. */
-export const documentKeys: readonly (keyof BlueprintDoc)[] = Object.freeze(
-	Object.keys(DOCUMENT_KEYS) as (keyof BlueprintDoc)[],
+export const documentKeys: readonly (keyof BlueprintDocShape)[] = Object.freeze(
+	Object.keys(DOCUMENT_KEYS) as (keyof BlueprintDocShape)[],
 );

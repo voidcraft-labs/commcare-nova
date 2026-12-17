@@ -53,6 +53,7 @@ import {
 	upsertThreadTurn,
 } from "@/lib/db/threads";
 import { UsageAccumulator } from "@/lib/db/usage";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { asMediaAssetId, gcsObjectKeyFor } from "@/lib/domain/multimedia";
 import { MODEL_ROLES } from "@/lib/models";
 import { createProject } from "@/lib/projects/manage";
@@ -856,7 +857,7 @@ async function main() {
 						throw new Error("The final app changed before completion.");
 					await materializeCaseStoreSchemas({
 						appId: completion.appId,
-						blueprint: app.blueprint,
+						blueprint: hydratePersistedBlueprint(app.blueprint),
 						syncedSeq: completion.expectedSeq,
 					});
 					const head = await completeBuildOrchestration({

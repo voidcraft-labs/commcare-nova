@@ -188,6 +188,13 @@ const create = (extra: object = {}) =>
 		...extra,
 	}) as CaseOperation;
 
+/** The document of `key`. */
+function docOf(key: string): BlueprintDoc {
+	const make = docs[key];
+	if (make === undefined) throw new Error(`No document is named ${key}.`);
+	return make();
+}
+
 const docs: Record<string, () => BlueprintDoc> = {
 	heldWrite: () =>
 		app([
@@ -831,7 +838,7 @@ describe("a create's id read by the create block's absolute path", () => {
 	] as const;
 	for (const [name, key, from, to] of held)
 		it(`holds the read of ${name}, as the read Nova prints from current()`, async () => {
-			const doc = docs[key]?.() as BlueprintDoc;
+			const doc = docOf(key);
 			expect(gateCodes(doc).filter((code) => code.startsWith("CASE_"))).toEqual(
 				[],
 			);
@@ -873,7 +880,7 @@ describe("a create's id read by the create block's absolute path", () => {
 	] as const;
 	for (const [name, key, code, from, to] of refused)
 		it(`refuses ${name} under the entry its current() spelling takes, as one finding`, async () => {
-			const doc = docs[key]?.() as BlueprintDoc;
+			const doc = docOf(key);
 			expect(gateCodes(doc)).toContain(code);
 			const printed = await readBack(doc);
 			const edited = await readBack(doc, absolute(from, to));

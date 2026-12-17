@@ -10,13 +10,19 @@
  */
 
 import { freeze } from "immer";
-import { asUuid, type BlueprintDoc, type Uuid } from "@/lib/doc/types";
+import {
+	asUuid,
+	type BlueprintDoc,
+	type BlueprintDocShape,
+	type Uuid,
+} from "@/lib/doc/types";
 import {
 	blueprintDocSchema,
 	blueprintTopologyIssues,
 	type PersistableDoc,
 	recordFromEntries,
 } from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { normalizeBlueprintOwnRecords } from "./ownRecords";
 
 /**
@@ -34,7 +40,7 @@ import { normalizeBlueprintOwnRecords } from "./ownRecords";
  * container. Rebuilding refuses an invalid document rather than manufacturing
  * an orphan sentinel that could survive into UI or persistence.
  */
-export function rebuildFieldParent(doc: BlueprintDoc): void {
+export function rebuildFieldParent(doc: BlueprintDocShape): void {
 	const topologyIssues = blueprintTopologyIssues(doc);
 	if (topologyIssues.length > 0) {
 		throw new Error(
@@ -64,7 +70,7 @@ export function rebuildFieldParent(doc: BlueprintDoc): void {
  * every boundary that persists a doc or ships it over an SSE payload
  * consumed by clients that rebuild their own indexes.
  */
-export function toPersistableDoc(doc: BlueprintDoc): PersistableDoc {
+export function toPersistableDoc(doc: BlueprintDocShape): PersistableDoc {
 	const source = doc as unknown as Record<string, unknown>;
 	return Object.fromEntries(
 		Object.keys(blueprintDocSchema.shape).flatMap((key) =>
@@ -88,12 +94,12 @@ export function toPersistableDoc(doc: BlueprintDoc): PersistableDoc {
  * never invents, normalizes, or repairs identity.
  *
  * The document it returns is frozen all the way down, so it is settled
- * (`lib/domain/settled.ts`): every answer derived from it is remembered by its
+ * (`lib/domain/settled.ts`), a `BlueprintDoc`: every answer derived from it is remembered by its
  * identity. A whole-document pass over a document that can still be written
  * (the commit gate, the reference index build, an export) derives each of
  * those answers again at every question, which costs the square of the app's
  * size. A document changes by a new document: an Immer `produce` over this
- * one, or a spread of it frozen again. What a session holds beside the
+ * one. What a session holds beside the
  * blueprint goes in as `held`. A caller that builds a document by writing to
  * it takes `hydrateWritableBlueprint`.
  *
@@ -108,7 +114,8 @@ export function hydratePersistedBlueprint(
 	const doc = hydrateWritableBlueprint(persisted);
 	if (held.publishedQuestions !== undefined)
 		doc.publishedQuestions = [...held.publishedQuestions];
-	return freeze(doc, true);
+	// Frozen whole first, so the settled document is this one, not a copy.
+	return settledCopyOf(freeze(doc, true));
 }
 
 /** What a session holds beside the stored blueprint and reads off the
@@ -123,15 +130,17 @@ export interface HeldBesideBlueprint {
 /**
  * The same hydration as an open working copy, for a caller that goes on
  * writing to the document before anything asks a question of the whole of it
- * (the reader's assembly). Nothing derived from an open document is
- * remembered, so freeze it (`freeze(doc, true)`) before validating, indexing
- * or emitting it.
+ * (the reader's assembly). It is a `BlueprintDocShape`: nothing whole-app is
+ * derived from it until it is settled (`settledCopyOf`, or `freeze(doc,
+ * true)` then `settledCopyOf`, which then copies nothing).
  */
 export function hydrateWritableBlueprint(
 	persisted: PersistableDoc,
-): BlueprintDoc {
-	const doc = structuredClone(persisted) as unknown as BlueprintDoc;
-	doc.fieldParent = recordFromEntries([]) as Record<Uuid, Uuid>;
+): BlueprintDocShape {
+	const doc: BlueprintDocShape = {
+		...structuredClone(persisted),
+		fieldParent: recordFromEntries([]) as Record<Uuid, Uuid>,
+	};
 	normalizeBlueprintOwnRecords(doc);
 	rebuildFieldParent(doc);
 	return doc;

@@ -29,7 +29,7 @@ import { expandDoc } from "../../../expander";
 import { withCandidate } from "../../candidate";
 import { canonicalExpression } from "../../expressions/canonical";
 import { searchLinkGuardsAreCarriedValues } from "../afterSubmit";
-import { codesOf, readMenusOf } from "./menuReading";
+import { codesOf, readDoc, readMenusOf } from "./menuReading";
 
 /** The producer document whose end-of-form link carries the case it registers into a menu
  *  whose forms read the search. */
@@ -120,7 +120,7 @@ describe("a link into a menu whose forms read the search", () => {
 		const doc = searchLinkDoc();
 		const reading = await readMenusOf(doc);
 		expect(codesOf(reading)).toEqual([]);
-		const read = reading.doc as BlueprintDoc;
+		const read = readDoc(reading);
 		// The reading mints its own identities, so a carried value names its menu by name. The
 		// stored value is taken as its canonical tree in its own slot, as every read-back is
 		// judged: two values that print one datum read back as one.

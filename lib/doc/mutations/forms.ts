@@ -5,7 +5,11 @@ import {
 } from "@/lib/doc/caseOperationSettle";
 import { caseWriteIdOf, caseWriteKeyId } from "@/lib/doc/caseWriteKeys";
 import { spliceAfter, spliceEntryAfter } from "@/lib/doc/mutations/sequence";
-import type { BlueprintDoc, Mutation, MutationResult } from "@/lib/doc/types";
+import type {
+	BlueprintDocShape,
+	Mutation,
+	MutationResult,
+} from "@/lib/doc/types";
 import {
 	caseChangeGroupsAfterOperationMove,
 	caseOperationSchema,
@@ -92,7 +96,7 @@ function storeEveryTimeAsAbsent(form: Draft<Form>): void {
 }
 
 export function applyFormMutation(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mut: Extract<
 		Mutation,
 		{
@@ -219,7 +223,7 @@ export function applyFormMutation(
 			}
 			dropCaseListRegistrationsNaming(draft, new Set([mut.uuid]));
 			dropListedFormSettings(draft, mut.uuid);
-			cascadeDeleteForm(draft as unknown as BlueprintDoc, mut.uuid);
+			cascadeDeleteForm(draft, mut.uuid);
 			return;
 		}
 		case "moveForm": {
@@ -652,7 +656,7 @@ export function applyFormMutation(
 /** Delete `moduleUuid`'s `after-empty-search` slot when it names
  * `formUuid`, the form leaving the module. */
 function clearCaseListRegistrationNaming(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	moduleUuid: string,
 	formUuid: string,
 ): void {
@@ -664,7 +668,10 @@ function clearCaseListRegistrationNaming(
 
 /** A removed or moved form leaves the routes of its old owner, including its
  * previously hidden links. The form keeps its own link when it moves. */
-function dropListedFormSettings(doc: Draft<BlueprintDoc>, uuid: Uuid): void {
+function dropListedFormSettings(
+	doc: Draft<BlueprintDocShape>,
+	uuid: Uuid,
+): void {
 	for (const menu of Object.values(doc.modules)) {
 		const source = menu.formsFromMenu;
 		if (!source) continue;

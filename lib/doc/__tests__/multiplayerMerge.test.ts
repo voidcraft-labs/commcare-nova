@@ -8,7 +8,12 @@ import { proseText } from "@/lib/domain/prose";
 
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { updateColumnMutation } from "@/lib/agent/blueprintHelpers";
 import { mutationTargetsInvalid } from "@/lib/db/commitGuard";
 import {
@@ -2211,9 +2216,11 @@ describe("user-data value multiplayer convergence", () => {
 		const propertyA = testUuid("property-a");
 		const propertyB = testUuid("property-b");
 		const roleUuid = testUuid("role");
-		const base: BlueprintDoc = {
-			...buildDoc({ modules: [{ name: "Survey", forms: [survey()] }] }),
-			userProperties: {
+		const built = buildDoc({
+			modules: [{ name: "Survey", forms: [survey()] }],
+		});
+		const base = editDoc(built, (draft) => {
+			draft.userProperties = {
 				[propertyA]: {
 					uuid: propertyA,
 					slug: "region",
@@ -2224,17 +2231,17 @@ describe("user-data value multiplayer convergence", () => {
 					slug: "cadre",
 					label: "Cadre",
 				},
-			},
-			userPropertyOrder: [propertyA, propertyB],
-			userTypes: {
+			};
+			draft.userPropertyOrder = [propertyA, propertyB];
+			draft.userTypes = {
 				[roleUuid]: {
 					uuid: roleUuid,
 					name: "CHW",
 					values: { [propertyA]: "north", [propertyB]: "community" },
 				},
-			},
-			userTypeOrder: [roleUuid],
-		};
+			};
+			draft.userTypeOrder = [roleUuid];
+		});
 		const left = apply(
 			base,
 			updateUserTypeValueMutations(base, roleUuid, propertyA, "south"),

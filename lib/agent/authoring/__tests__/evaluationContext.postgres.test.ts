@@ -82,7 +82,9 @@ it("checks shared opening choices against the worker's filtered lists in real an
 		owner: actor,
 		projectId,
 	});
-	const doc = { ...source, appId };
+	const doc = editDoc(source, (draft) => {
+		draft.appId = appId;
+	});
 	const schema = await withSchemaContext();
 	await schema.applySchemaChange({
 		appId,
@@ -198,7 +200,9 @@ it("uses the authorized worker's records and makes no case or blueprint writes",
 		owner: actor,
 		projectId,
 	});
-	const doc = { ...source, appId };
+	const doc = editDoc(source, (draft) => {
+		draft.appId = appId;
+	});
 	const schema = await withSchemaContext();
 	await schema.applySchemaChange({
 		appId,
@@ -463,7 +467,9 @@ it("runs the module's search for a form that reads what it found", async () => {
 		owner: actor,
 		projectId,
 	});
-	const doc = { ...source, appId };
+	const doc = editDoc(source, (draft) => {
+		draft.appId = appId;
+	});
 	const schema = await withSchemaContext();
 	await schema.applySchemaChange({
 		appId,
@@ -585,7 +591,9 @@ it("runs a check on the platform it names, with that platform's session values a
 		owner: actor,
 		projectId,
 	});
-	const doc = { ...source, appId };
+	const doc = editDoc(source, (draft) => {
+		draft.appId = appId;
+	});
 	const workspace = makeToolWorkspaceHarness(doc, {
 		appId,
 		userId: actor,
@@ -656,7 +664,9 @@ it("refuses a check on a platform the app does not run on", async () => {
 		projectId,
 	});
 	const workspace = makeToolWorkspaceHarness(
-		{ ...source, appId },
+		editDoc(source, (draft) => {
+			draft.appId = appId;
+		}),
 		{ appId, userId: actor, projectId },
 	).workspace;
 	await expect(

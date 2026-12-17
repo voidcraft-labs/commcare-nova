@@ -51,6 +51,7 @@ import {
 } from "@/lib/commcare/wireIdentity";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	isOrdinaryCaseSearchConfig,
 	NEW_APP_SETTINGS,
 } from "@/lib/domain";
@@ -395,7 +396,7 @@ describe("both readings of one app", () => {
 			const initial = readHqApp(await readBackInput(before, served));
 			if (initial.kind !== "read")
 				throw new Error(JSON.stringify(initial.findings));
-			const ruleOf = (doc: BlueprintDoc, index = 0) => {
+			const ruleOf = (doc: BlueprintDocShape, index = 0) => {
 				const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
 				const sort = config?.calculatedSorts?.[index];
 				if (sort?.expression.kind === "if")

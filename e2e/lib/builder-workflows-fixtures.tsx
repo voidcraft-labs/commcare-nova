@@ -94,7 +94,7 @@ const OPERATIONS_BUILT = buildDoc({
 });
 function admitted(doc: BlueprintDoc) {
 	const verdict = evaluateCommit({
-		nextDoc: structuredClone(doc),
+		nextDoc: doc,
 		lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
 	});
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict));

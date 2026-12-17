@@ -4,6 +4,7 @@
  * reading by and the reducer settles every batch by, so a document never
  * holds a mark the reading of its own publish would not.
  */
+import { produce } from "immer";
 import type { BlueprintDoc } from "./blueprint";
 import { declaredTypeHolds } from "./casePropertyTypes";
 import { caseDataTypeForFieldKind } from "./caseTypes";
@@ -95,35 +96,24 @@ export function openingDayWriteNeedsMark(
 	const errors = (marked: boolean): number | undefined => {
 		const form = doc.forms[formUuid];
 		if (form === undefined) return 0;
-		const judged: BlueprintDoc = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: {
-					...form,
-					caseOperations: (form.caseOperations ?? []).map((candidate) =>
-						candidate.uuid !== operation.uuid
-							? candidate
-							: {
-									...candidate,
-									writes: (candidate.writes ?? []).map((one) => {
-										if (
-											!sameCaseWriteKey(
-												caseWriteKeyOf(one),
-												caseWriteKeyOf(write),
-											)
-										)
-											return one;
-										const { reservedName: _held, ...unmarked } = one;
-										return marked
-											? { ...unmarked, reservedName: true as const }
-											: unmarked;
-									}),
-								},
-					),
-				},
-			},
-		};
+		const caseOperations = (form.caseOperations ?? []).map((candidate) =>
+			candidate.uuid !== operation.uuid
+				? candidate
+				: {
+						...candidate,
+						writes: (candidate.writes ?? []).map((one) => {
+							if (!sameCaseWriteKey(caseWriteKeyOf(one), caseWriteKeyOf(write)))
+								return one;
+							const { reservedName: _held, ...unmarked } = one;
+							return marked
+								? { ...unmarked, reservedName: true as const }
+								: unmarked;
+						}),
+					},
+		);
+		const judged = produce(doc, (draft) => {
+			draft.forms[formUuid].caseOperations = caseOperations;
+		});
 		const typeContext = slotContext(
 			judged,
 			{

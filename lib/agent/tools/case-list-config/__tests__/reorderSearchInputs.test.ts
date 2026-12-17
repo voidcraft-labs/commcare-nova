@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import {
-	type BlueprintDoc,
+	type BlueprintDocShape,
 	plainColumn,
 	simpleSearchInputDef,
 } from "@/lib/domain";
@@ -15,7 +15,7 @@ const A = testUuid("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 const B = testUuid("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 const C = testUuid("cccccccc-cccc-cccc-cccc-cccccccccccc");
 
-function fixtureWithThreeInputs(): BlueprintDoc {
+function fixtureWithThreeInputs(): BlueprintDocShape {
 	const doc = makeCaseListDoc();
 	return {
 		...doc,

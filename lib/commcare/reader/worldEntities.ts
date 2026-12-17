@@ -17,6 +17,7 @@ import {
 } from "@/lib/doc/slotReadRewrites";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	BUILT_IN_USER_PROPERTY_SLUGS,
 	type LocationProperty,
 	levelDescendantCases,
@@ -32,7 +33,6 @@ import {
 } from "@/lib/domain";
 import type { Term } from "@/lib/domain/expression/types";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
-import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	isSavedCasePropertySharingMetadata,
 	isStandardCaseListProperty,
@@ -663,19 +663,17 @@ export function worldPropertiesAsRead(doc: BlueprintDoc): BlueprintDoc {
  */
 function rebindWorkerReads(
 	doc: BlueprintDoc,
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	named: ReadonlyMap<Uuid, string>,
 	bound: ReadonlyMap<string, Uuid>,
 ): void {
 	if (named.size === 0 && bound.size === 0) return;
-	/* One settled document, so every key below reads one index. */
-	const settled = settledCopyOf(doc);
 	const carriers = new Set<string>();
 	for (const key of [
 		...[...named.keys()].map(userPropertyTargetKey),
 		...[...bound.keys()].map(workerFieldNameTargetKey),
 	])
-		for (const carrier of referencingCarrierUuids(settled, key))
+		for (const carrier of referencingCarrierUuids(doc, key))
 			carriers.add(carrier);
 	if (carriers.size === 0) return;
 	const byName = (slug: string, source: unknown): Term => {
@@ -716,7 +714,7 @@ function rebindWorkerReads(
 				: { kind: "user-property-ref", userPropertyUuid: uuid };
 		},
 	};
-	const mutations = slotReadRewriteMutations(settled, carriers, rewrite);
+	const mutations = slotReadRewriteMutations(doc, carriers, rewrite);
 	if (mutations.length === 0) return;
 	applyMutations(draft, mutations);
 }

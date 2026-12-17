@@ -21,6 +21,7 @@ import {
 	retainedBodyJson,
 	retainedGroupRead,
 } from "@/__tests__/helpers/retainedHqReads";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { heldAppOf, type ReadOutcome, readHqApp } from "@/lib/commcare/reader";
 import {
@@ -109,13 +110,10 @@ describe("fixedPointDifferences", () => {
 		if (formUuid === undefined || form === undefined)
 			throw new Error("The reading holds a form.");
 		expect(form.postSubmit).toBeUndefined();
-		const expected = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: { ...form, postSubmit: effectivePostSubmit(doc, formUuid) },
-			},
-		};
+		const postSubmit = effectivePostSubmit(doc, formUuid);
+		const expected = editDoc(doc, (draft) => {
+			draft.forms[formUuid].postSubmit = postSubmit;
+		});
 		const moduleUuid = doc.moduleOrder.find((uuid) =>
 			(doc.formOrder[uuid] ?? []).includes(formUuid),
 		);

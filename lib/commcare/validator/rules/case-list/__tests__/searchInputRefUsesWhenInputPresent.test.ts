@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -48,13 +49,15 @@ const bare = "CASE_LIST_BARE_SEARCH_INPUT_REF";
 function configured(
 	change: (config: CaseListConfig, module: Module) => void,
 ): BlueprintDoc {
-	const doc = structuredClone(
+	const doc = produce(
 		withSearchInputs(admittedCaseListDoc(), [first, second]),
+		(draft) => {
+			const module = draft.modules[draft.moduleOrder[0]];
+			const config = module.caseListConfig;
+			if (!config) throw new Error("Missing admitted config");
+			change(config, module);
+		},
 	);
-	const module = doc.modules[doc.moduleOrder[0]];
-	const config = module.caseListConfig;
-	if (!config) throw new Error("Missing admitted config");
-	change(config, module);
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	return doc;
 }

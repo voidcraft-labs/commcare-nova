@@ -23,6 +23,7 @@
  * that: every row fits on one screen and traversal never has to carry anyone.
  */
 
+import { produce } from "immer";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	asUuid,
@@ -432,16 +433,12 @@ export function buildCaseChangesBlueprint(
 	 * authoring shorthand, while these operations are already in their stored
 	 * shape. Array position IS the sequence, so the order written below is the
 	 * order the list and the runtime both read. */
-	return {
-		...doc,
-		forms: {
-			...doc.forms,
-			[CASE_CHANGES_SEED.formUuid]: {
-				...form,
-				caseOperations: caseOperations(lookupCarrier),
-			},
-		},
-	};
+	return produce(doc, (draft) => {
+		draft.forms[CASE_CHANGES_SEED.formUuid] = {
+			...form,
+			caseOperations: caseOperations(lookupCarrier),
+		};
+	});
 }
 
 /**

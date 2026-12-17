@@ -25,6 +25,7 @@ import {
 	type JsonObject,
 	type MenuReading,
 	moduleNamed,
+	readDoc,
 	readMenusOf,
 } from "./menuReading";
 
@@ -259,9 +260,7 @@ describe("a display condition that keeps a menu or a form off its menu", () => {
 			form.form_filter = "false()";
 		});
 		expect(codesOf(reading)).toEqual([]);
-		expect(
-			moduleNamed(reading.doc as BlueprintDoc, "Tools").hiddenFromMenu,
-		).toBe(true);
+		expect(moduleNamed(readDoc(reading), "Tools").hiddenFromMenu).toBe(true);
 		expect(
 			counted(
 				reading,

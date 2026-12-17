@@ -82,6 +82,7 @@ import {
 } from "@/lib/doc/lookupReferences";
 import type {
 	BlueprintDoc,
+	BlueprintDocShape,
 	CaseListConfig,
 	CasePropertyDataType,
 	CaseType,
@@ -353,19 +354,21 @@ import {
 // down Next's RSC tree.
 
 /**
- * Strip the in-memory `fieldParent` reverse index a document carries
- * on the wire: the persisted `blueprintDocSchema` is strict and would
- * reject the undeclared key. A non-object input (a malformed wire payload:
- * `null`, `undefined`, a bare string) passes through untouched so the caller's
- * strict `safeParse` reports it as the typed `invalid-blueprint` arm
- * rather than `toPersistableDoc`'s destructure throwing on it. The
- * action re-attaches `fieldParent` from the original value after a
- * successful parse for `buildCaseTypeMap`'s type.
+ * Keep only the persisted keys of a document as it comes over the wire (the
+ * same keys `toPersistableDoc` keeps), dropping the in-memory `fieldParent`
+ * reverse index it carries: the persisted `blueprintDocSchema` is strict and
+ * would reject the undeclared key. A non-object input (a malformed wire
+ * payload: `null`, `undefined`, a bare string) passes through untouched so the
+ * caller's strict `safeParse` reports it as the typed `invalid-blueprint` arm.
  */
 function stripDerivedFieldParent(blueprint: unknown): unknown {
-	return typeof blueprint === "object" && blueprint !== null
-		? toPersistableDoc(blueprint as BlueprintDoc)
-		: blueprint;
+	if (typeof blueprint !== "object" || blueprint === null) return blueprint;
+	return Object.fromEntries(
+		Object.entries(blueprint).filter(
+			([key, value]) =>
+				Object.hasOwn(blueprintDocSchema.shape, key) && value !== undefined,
+		),
+	);
 }
 
 /** The live document a read names, as the server reads it; undefined when
@@ -384,7 +387,7 @@ function candidateDocument(blueprint: unknown): BlueprintDoc | undefined {
  * find, so for a search (`exact`) each setting the read runs on is that
  * module's own, and one left out stands only for one the module lacks. */
 function candidateSearchEnvironment(args: {
-	blueprint?: BlueprintDoc;
+	blueprint?: BlueprintDocShape;
 	moduleUuid?: string;
 	caseType: string;
 	caseListConfig?: CaseListConfig;
@@ -471,7 +474,7 @@ function candidateSearchEnvironment(args: {
  * (the selection check by `caseIds`) has no order plan.
  */
 function caseStoreOrder(
-	blueprint: PersistableDoc | undefined,
+	doc: BlueprintDoc | undefined,
 	args: {
 		readonly caseType: string;
 		readonly caseListConfig?: CaseListConfig;
@@ -482,13 +485,12 @@ function caseStoreOrder(
 	searched = false,
 ): CaseStoreOrder | undefined {
 	if (
-		blueprint === undefined ||
+		doc === undefined ||
 		args.caseListConfig === undefined ||
 		args.moduleUuid === undefined
 	) {
 		return undefined;
 	}
-	const doc = hydratePersistedBlueprint(blueprint);
 	const mod = doc.modules[args.moduleUuid];
 	if (mod === undefined) return undefined;
 	return previewCaseStoreOrder(
@@ -603,8 +605,9 @@ type RunningCaseReadArgs = {
 	caseType: string;
 	/** Exact selected identities for a bounded, authoritative validation read. */
 	caseIds?: readonly string[];
-	/** The actual live document that owns an expression-bearing list read. */
-	blueprint?: BlueprintDoc;
+	/** The actual live document that owns an expression-bearing list read,
+	 *  as the client sent it: read only through `candidateDocument`. */
+	blueprint?: BlueprintDocShape;
 	caseListConfig?: CaseListConfig;
 	inputValues?: SearchInputValuesWire;
 	excludedOwnerIdsExpression?: Expression;
@@ -1132,7 +1135,7 @@ function selectionAudience(
 		{ kind: "ready" }
 	>,
 ): PreviewSelectionAudience | undefined {
-	const doc = context.blueprint && hydratePersistedBlueprint(context.blueprint);
+	const doc = context.blueprint;
 	if (
 		!context.sessionId ||
 		!doc ||
@@ -1179,9 +1182,7 @@ export async function openPreviewSelectionAction(
 		if (prepared.kind === "matched-none") return prepared.answer;
 		if (prepared.kind !== "read") return prepared;
 		const audience = selectionAudience(request.data, prepared.context);
-		const committed =
-			prepared.context.blueprint &&
-			hydratePersistedBlueprint(prepared.context.blueprint);
+		const committed = prepared.context.blueprint;
 		const saved =
 			committed &&
 			menuWithInheritedCaseSettings(committed, request.data.moduleUuid)
@@ -2018,8 +2019,7 @@ export async function loadCasesAction(
 		const boundedFlatClose =
 			selection.maximum > STANDARD_CASE_SELECTION_MAXIMUM;
 		if (boundedFlatClose) {
-			const blueprint = prepared.context.blueprint;
-			const doc = blueprint && hydratePersistedBlueprint(blueprint);
+			const doc = prepared.context.blueprint;
 			const savedModule =
 				doc && moduleUuid ? doc.modules[moduleUuid] : undefined;
 			const profile =
@@ -2175,8 +2175,8 @@ export async function loadSearchResultsSnapshotAction(
 			if (
 				snapshot.totalMatches > 0 &&
 				args.formUuid &&
-				args.blueprint &&
-				formReadsSearchScore(args.blueprint, args.formUuid)
+				ranOn &&
+				formReadsSearchScore(ranOn, args.formUuid)
 			)
 				throw new CaseSearchUnavailableError({ kind: "hit-score-unavailable" });
 			return { kind: "data", snapshot };
@@ -2296,14 +2296,26 @@ export async function loadSearchResultsSnapshotAction(
 					message:
 						"This module doesn't open on a search, so its forms have no search results to read.",
 				};
+			/* Whether the form reads a search score is asked of the document
+			 * the read was checked against: the candidate the settings were
+			 * matched in, or, for a read with no list settings, the payload
+			 * hydrated the same way. A payload that is no document refuses as
+			 * the settings check refuses it. */
+			let readsScore = false;
+			if (args.formUuid && args.blueprint !== undefined) {
+				const scoredOn = environment?.doc ?? candidateDocument(args.blueprint);
+				if (scoredOn === undefined)
+					return {
+						kind: "invalid-search",
+						message:
+							"We couldn't match these settings to the current app. Reload the app and try again.",
+					};
+				readsScore = formReadsSearchScore(scoredOn, args.formUuid);
+			}
 			snapshot = await readSearchResultsSnapshot(
 				prepared.store,
 				{ ...read, searchPopulation },
-				Boolean(
-					args.formUuid &&
-						args.blueprint &&
-						formReadsSearchScore(args.blueprint, args.formUuid),
-				),
+				readsScore,
 			);
 		}
 		if (!rerun || menu === undefined || !environment)
@@ -2821,7 +2833,7 @@ export async function claimSearchedCasesAction(args: {
 		if (context.kind !== "ready") return context;
 		if (!context.blueprint || context.baseSeq === undefined)
 			throw new SearchChoiceUnavailable();
-		const doc = hydratePersistedBlueprint(context.blueprint);
+		const doc = context.blueprint;
 		const localization = effectiveAppLocalization(doc.localization);
 		const language = localization.languageOrder.find(
 			(tag) => localization.wireCodes[tag] === context.device.appLanguage,
@@ -2868,7 +2880,7 @@ export async function claimSearchedCasesAction(args: {
 			restoreScope: context.restoreScope,
 		});
 		const world: ServerSearchWorld = {
-			doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+			doc,
 			language,
 			appId: parsed.appId,
 			projectId: context.scope.projectId,
@@ -3130,7 +3142,7 @@ export async function loadCaseDataAction(
 	/** Selected nested-menu parents. When present, the identity read must belong
 	 * to their direct non-extension case-index population. */
 	parentCase?: ParentCaseSelection,
-	blueprint?: BlueprintDoc,
+	blueprint?: BlueprintDocShape,
 	moduleUuid?: string,
 	/** The case was chosen from the Results of a search of `moduleUuid`, so a
 	 *  device-scoped read reads it as the search found it. */
@@ -3547,12 +3559,7 @@ export async function populateSampleCasesAction(
 		return await seedSampleCases(context.store, {
 			appId,
 			caseType,
-			...sampleParentLink(
-				context.blueprint === undefined
-					? undefined
-					: hydratePersistedBlueprint(context.blueprint),
-				caseType,
-			),
+			...sampleParentLink(context.blueprint, caseType),
 		});
 	} catch (err) {
 		// A Project-membership denial (`resolveAppScope` → `AppAccessError`)
@@ -3607,12 +3614,7 @@ export async function resetSampleCasesAction(
 		return await resetSampleCases(context.store, {
 			appId,
 			caseType,
-			...sampleParentLink(
-				context.blueprint === undefined
-					? undefined
-					: hydratePersistedBlueprint(context.blueprint),
-				caseType,
-			),
+			...sampleParentLink(context.blueprint, caseType),
 		});
 	} catch (err) {
 		// A Project-membership denial (`resolveAppScope` → `AppAccessError`)
@@ -3812,7 +3814,7 @@ export async function replaceParkedValueAction(args: {
 export async function loadFilterPreviewAction(args: {
 	appId: string;
 	caseType: string;
-	blueprint: BlueprintDoc;
+	blueprint: BlueprintDocShape;
 	caseListConfig: CaseListConfig;
 	/** The module whose list this is, so the sample follows its order. */
 	moduleUuid?: string;
@@ -3858,6 +3860,7 @@ export async function loadFilterPreviewAction(args: {
 					: "Blueprint is malformed.";
 			return { kind: "invalid-blueprint", message };
 		}
+		const candidateDoc = hydratePersistedBlueprint(parsedBlueprint.data);
 
 		const {
 			store,
@@ -3914,17 +3917,16 @@ export async function loadFilterPreviewAction(args: {
 		);
 		/* The builder's sample is the author's view of stored data, read with
 		 * the session values of the platform the app previews on by default. */
-		const sampleDevice = defaultPreviewDevice(parsedBlueprint.data, undefined);
+		const sampleDevice = defaultPreviewDevice(candidateDoc, undefined);
 		const searchSession: PreviewSearchSessionValues = {
 			...previewSessionValues(boundIdentity, sampleDevice),
 			// This action intentionally previews the parsed candidate document,
 			// so immutable worker references must resolve through that candidate's
 			// catalog. Authorization still belongs to the server-resolved member.
 			userPropertySlugs: recordFromEntries(
-				userPropertySlugsByUuid(parsedBlueprint.data),
+				userPropertySlugsByUuid(candidateDoc),
 			),
 		};
-		const candidateDoc = hydratePersistedBlueprint(parsedBlueprint.data);
 		const candidateModule =
 			args.moduleUuid === undefined
 				? undefined
@@ -3960,8 +3962,6 @@ export async function loadFilterPreviewAction(args: {
 							excludedLookupData,
 						),
 					);
-		// `buildCaseTypeMap` reads only `caseTypes`, so the parsed
-		// persistable shape goes through directly.
 		return await readFilterPreview(store, {
 			appId: args.appId,
 			caseType: args.caseType,
@@ -3986,14 +3986,14 @@ export async function loadFilterPreviewAction(args: {
 				/* The builder's sample is the author's view of stored data, not
 				 * a worker standing somewhere: `here()` reads blank. */
 				null,
-				hydratePersistedBlueprint(parsedBlueprint.data),
+				candidateDoc,
 			),
 			excludedOwnerIds,
 			listOwnerClause:
 				args.excludedOwnerIdsExpression !== undefined &&
 				excludedOwnerClauseWritten(args.excludedOwnerIdsExpression),
-			caseTypeSchemas: buildCaseTypeMap(parsedBlueprint.data),
-			order: caseStoreOrder(parsedBlueprint.data, {
+			caseTypeSchemas: buildCaseTypeMap(candidateDoc),
+			order: caseStoreOrder(candidateDoc, {
 				caseType: args.caseType,
 				caseListConfig: parsedConfig.data,
 				moduleUuid: args.moduleUuid,
@@ -4234,9 +4234,8 @@ async function submitFormWithinRequest(
 			);
 		}
 		if (
-			canonicalJsonDigest(
-				toPersistableDoc(authorized.app.blueprint as BlueprintDoc),
-			) !== expectedBlueprintDigest
+			canonicalJsonDigest(stripDerivedFieldParent(authorized.app.blueprint)) !==
+			expectedBlueprintDigest
 		) {
 			return {
 				kind: "blueprint-changed",
@@ -4448,7 +4447,10 @@ async function submitFormWithinRequest(
 			opening,
 			searchFrames,
 			appId,
-			committedApp: authorized.app,
+			committedApp: {
+				blueprint: committed,
+				mutation_seq: authorized.app.mutation_seq,
+			},
 			blueprintDigest: expectedBlueprintDigest,
 			identity,
 			device: admitted.device,

@@ -1,3 +1,4 @@
+import { freeze } from "immer";
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -21,6 +22,7 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	androidDevice,
 	webAppsDevice,
@@ -149,10 +151,9 @@ it("derives the exact fresh-case date overwrite only from the committed required
 	).toEqual([undefined, "kept"]);
 	const field = doc.fields[date];
 	if (field?.kind !== "date") throw new Error("Expected the committed date.");
-	const optional = {
-		...doc,
-		fields: { ...doc.fields, [date]: { ...field, required: undefined } },
-	};
+	const optional = editDoc(doc, (draft) => {
+		draft.fields[date] = { ...field, required: undefined };
+	});
 	expect(
 		build(optional, engine, webAppsDevice())?.operations.map(
 			({ requiredDateRetypeProperty }) => requiredDateRetypeProperty,
@@ -164,17 +165,13 @@ it("derives the exact fresh-case date overwrite only from the committed required
 		),
 	).toEqual([undefined, "kept"]);
 
-	const conditionalDate = {
-		...optional,
-		fields: {
-			...optional.fields,
-			[date]: {
-				...field,
-				required: undefined,
-				relevant: eq(formField(source), literal("Show date")),
-			},
-		},
-	};
+	const conditionalDate = editDoc(optional, (draft) => {
+		draft.fields[date] = {
+			...field,
+			required: undefined,
+			relevant: eq(formField(source), literal("Show date")),
+		};
+	});
 	const conditionalEngine = engineFor(conditionalDate, formUuid);
 	conditionalEngine.setValue("/data/written_text", "Show date");
 	conditionalEngine.setValue("/data/written_date", "2025-12-01");
@@ -233,13 +230,12 @@ describe("automatic submission location", () => {
 		const { doc, formUuid } = ordinaryAuthorityDoc();
 		const mutation = ordinaryAuthorityMutation(doc, formUuid);
 		const fix = { latitude: 12, longitude: -73, altitude: 7, accuracy: 4 };
-		const requested = {
-			...doc,
-			forms: {
-				...doc.forms,
-				[formUuid]: { ...doc.forms[formUuid], captureLocation: true as const },
-			},
-		};
+		const requested = editDoc(doc, (draft) => {
+			draft.forms[formUuid] = {
+				...doc.forms[formUuid],
+				captureLocation: true as const,
+			};
+		});
 		const build = async (
 			blueprint: typeof doc,
 			device: ReturnType<typeof webAppsDevice>,
@@ -329,13 +325,12 @@ describe("automatic submission location on a shared entry", () => {
 		);
 		if (!entry?.shadowOf) throw new Error("Expected the referral entry.");
 		const parent = entry.shadowOf.form;
-		const asking = {
-			...shared,
-			forms: {
-				...shared.forms,
-				[parent]: { ...shared.forms[parent], captureLocation: true as const },
-			},
-		};
+		const asking = editDoc(shared, (draft) => {
+			draft.forms[parent] = {
+				...shared.forms[parent],
+				captureLocation: true as const,
+			};
+		});
 		const fix = { latitude: 12, longitude: -73, altitude: 7, accuracy: 4 };
 		const build = async (
 			blueprint: typeof shared,
@@ -635,35 +630,31 @@ it("runs a several-case form's root selected-case changes after its repeat rows,
 		(operation) => operation.action === "own",
 	);
 	if (!own) throw new Error("The follow-up needs its own case change.");
-	const doc = {
-		...base,
-		forms: {
-			...base.forms,
-			[formUuid]: {
-				...base.forms[formUuid],
-				caseOperations: [
-					own,
-					{
-						uuid: atRoot,
-						id: "at_root",
-						action: "update",
-						caseType: "patient",
-						target: { kind: "session" },
-						writes: [{ property: "flag", value: term(literal("root")) }],
-					},
-					{
-						uuid: inRow,
-						id: "in_row",
-						action: "update",
-						caseType: "patient",
-						target: { kind: "session" },
-						forEach: { repeat: records },
-						writes: [{ property: "flag", value: term(literal("row")) }],
-					},
-				] satisfies CaseOperation[],
-			},
-		},
-	};
+	const doc = editDoc(base, (draft) => {
+		draft.forms[formUuid] = {
+			...base.forms[formUuid],
+			caseOperations: [
+				own,
+				{
+					uuid: atRoot,
+					id: "at_root",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [{ property: "flag", value: term(literal("root")) }],
+				},
+				{
+					uuid: inRow,
+					id: "in_row",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					forEach: { repeat: records },
+					writes: [{ property: "flag", value: term(literal("row")) }],
+				},
+			] satisfies CaseOperation[],
+		};
+	});
 	// The installed form: the repeat, then the root's selected-cases group.
 	expect(
 		devicePrimaryInstance(doc, formUuid, identityLookupWireNaming())
@@ -794,10 +785,10 @@ it("binds nested operation order to the committed repeat and the enclosing answe
 		).toThrow("could not match its nested repeat rows");
 	}
 
-	const placed = structuredClone(doc);
+	const writable = structuredClone(doc);
 	const group = testUuid("conditional-case-group");
-	const field = testUuid("placed-change");
-	const beforeInner = testUuid("placed-before-inner");
+	const field = testUuid("writable-change");
+	const beforeInner = testUuid("writable-before-inner");
 	const insideInner = testUuid("generated-inner");
 	const afterInner = testUuid("generated-outer");
 	const update = (
@@ -813,27 +804,28 @@ it("binds nested operation order to the committed repeat and the enclosing answe
 		forEach: { repeat },
 		writes: [{ property: "seen", value: term(literal(id)) }],
 	});
-	const form = placed.forms[formUuid];
+	const form = writable.forms[formUuid];
 	form.caseOperations = [
 		...(form.caseOperations ?? []),
 		update(insideInner, "nested", inner),
 		update(afterInner, "last", outer),
-		update(beforeInner, "placed", outer),
+		update(beforeInner, "writable", outer),
 	];
-	addFixtureField(placed, outer, {
+	addFixtureField(writable, outer, {
 		uuid: group,
 		id: "optional",
 		kind: "group",
 		label: proseText("Optional"),
 		relevant: eq(formField(answer), literal("one")),
 	});
-	addFixtureField(placed, group, {
+	addFixtureField(writable, group, {
 		uuid: field,
 		id: "case_change",
 		kind: "case_change",
 		operationUuid: beforeInner,
 	});
-	placed.fieldOrder[outer] = [answer, group, inner];
+	writable.fieldOrder[outer] = [answer, group, inner];
+	const placed = settledCopyOf(freeze(writable, true));
 	const authored = engineFor(placed, formUuid);
 	authored.addRepeat("/data/visits");
 	authored.addRepeat("/data/visits");
@@ -894,16 +886,12 @@ describe("an own-case answer that takes no part in the submission", () => {
 	it("saves nothing to the case while its question is not relevant, as the wire's update does", () => {
 		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
 		const shown = eq(formField(uuids.note), literal("show"));
-		const gated = {
-			...doc,
-			fields: {
-				...doc.fields,
-				[uuids.externalCode]: {
-					...doc.fields[uuids.externalCode],
-					relevant: shown,
-				},
-			},
-		} as typeof doc;
+		const gated = editDoc(doc, (draft) => {
+			const external = draft.fields[uuids.externalCode];
+			if (external?.kind !== "text")
+				throw new Error("Expected the external code question.");
+			external.relevant = shown;
+		});
 		const ownWrites = (note: string) => {
 			const engine = engineFor(gated, formUuid);
 			engine.setValue("/data/note", note);

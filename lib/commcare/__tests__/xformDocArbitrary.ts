@@ -18,7 +18,7 @@
  */
 
 import * as fc from "fast-check";
-import { Immer } from "immer";
+import { freeze, produce } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	generatedStartingValueAdmitted,
@@ -39,6 +39,7 @@ import { planRepeatCountWraps } from "@/lib/doc/repeatCountWraps";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
+	type BlueprintDocShape,
 	CASE_LOADING_FORM_TYPES,
 	type CaseType,
 	type ConnectRole,
@@ -61,6 +62,7 @@ import {
 import { walkAssetRefs } from "@/lib/domain/mediaRefs";
 import { asMediaAssetId, type MediaAssetId } from "@/lib/domain/multimedia";
 import { proseTemplateIsEmpty, proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	filledProse,
 	TRANSLATION_FILL_ROLES,
@@ -250,16 +252,29 @@ type UnparsedExpressions<T> = T extends Expression
 			? { [Key in keyof T]: UnparsedExpressions<T[Key]> }
 			: T;
 export type FieldDraft = UnparsedExpressions<Field>;
-type DocumentDraft = Omit<BlueprintDoc, "fields" | "forms"> & {
+type DocumentDraft = Omit<BlueprintDocShape, "fields" | "forms"> & {
 	fields: Record<Uuid, FieldDraft>;
 	forms: Record<Uuid, UnparsedExpressions<Form>>;
 };
 
-/** The source-bearing draft never escapes the parser boundary as a document. */
-export function resolveArbitraryDocument(draft: DocumentDraft): BlueprintDoc {
-	const doc = draft as BlueprintDoc;
+/** The source-bearing draft never escapes the parser boundary as a document.
+ *  It comes back still open, for a generator that writes more before
+ *  settling it once (`settledAssembly`). */
+export function resolveArbitraryDocument(
+	draft: DocumentDraft,
+): BlueprintDocShape {
+	const doc = draft as BlueprintDocShape;
 	rebuildFieldParent(doc);
 	return resolveDocExpressions(doc);
+}
+
+/**
+ * A document a generator has finished assembling, settled where it stands:
+ * frozen in place, with no copy, so a property drawing thousands of documents
+ * pays one freeze for each. Nothing may write `doc` after this.
+ */
+export function settledAssembly(doc: BlueprintDocShape): BlueprintDoc {
+	return settledCopyOf(freeze(doc, true));
 }
 
 /**
@@ -1475,36 +1490,32 @@ function lowerToDoc(spec: DocGenSpec): BlueprintDoc {
 	// with no further random call: each step 5 shape as the cutover maps a
 	// stored app (`mappedAsTheCutoverMaps`), then the platforms the drawn
 	// content runs on (`declaredForContent`).
-	return declaredForContent(
-		mappedAsTheCutoverMaps(
-			resolveArbitraryDocument(
-				convertReleasedActivities(
-					{
-						appId: "fuzz-app",
-						appName: "Fuzz App",
-						connectType: spec.connectType,
-						appSettings: { ...NEW_APP_SETTINGS },
-						caseTypes,
-						modules,
-						forms,
-						fields,
-						moduleOrder,
-						formOrder,
-						fieldOrder,
-						// Resolution builds ancestry before binding the drawn expression source.
-						fieldParent: {},
-						...(logo ? { logo } : {}),
-					},
-					{},
-					{ appId: "fuzz-app" },
-				),
-			),
-			caseWrites,
+	const drawn = resolveArbitraryDocument(
+		convertReleasedActivities(
+			{
+				appId: "fuzz-app",
+				appName: "Fuzz App",
+				connectType: spec.connectType,
+				appSettings: { ...NEW_APP_SETTINGS },
+				caseTypes,
+				modules,
+				forms,
+				fields,
+				moduleOrder,
+				formOrder,
+				fieldOrder,
+				// Resolution builds ancestry before binding the drawn expression source.
+				fieldParent: {},
+				...(logo ? { logo } : {}),
+			},
+			{},
+			{ appId: "fuzz-app" },
 		),
 	);
+	return declaredForContent(
+		mappedAsTheCutoverMaps(settledAssembly(drawn), caseWrites),
+	);
 }
-
-const UNFROZEN = new Immer({ autoFreeze: false });
 
 /**
  * A drawn document with each step 5 shape mapped as the cutover maps a
@@ -1545,7 +1556,7 @@ export function mappedAsTheCutoverMaps(
 	let mapped = doc;
 	const apply = (mutations: readonly Mutation[]) => {
 		if (mutations.length === 0) return;
-		mapped = UNFROZEN.produce(mapped, (draft) => {
+		mapped = produce(mapped, (draft) => {
 			applyMutations(draft, [...mutations]);
 		});
 	};
@@ -1690,20 +1701,21 @@ export const sessionReadDocArbitrary: fc.Arbitrary<SessionReadDoc> = fc
 		wantsDeclared: fc.boolean(),
 	})
 	.map(({ doc: drawn, formPick, datumPick, wantsDeclared }) => {
-		// fast-check may hand one drawn value to this mapper more than once.
-		const doc = structuredClone(drawn);
-		rebuildFieldParent(doc);
-		const forms = doc.moduleOrder.flatMap((moduleUuid) =>
-			(doc.formOrder[moduleUuid] ?? []).map((formUuid) => ({
+		const forms = drawn.moduleOrder.flatMap((moduleUuid) =>
+			(drawn.formOrder[moduleUuid] ?? []).map((formUuid) => ({
 				moduleUuid,
 				formUuid,
 			})),
 		);
 		const target = forms[formPick % forms.length];
 		if (target === undefined) {
-			return { doc, datumRef: UNSUPPLIED_SESSION_DATUM, declared: false };
+			return {
+				doc: drawn,
+				datumRef: UNSUPPLIED_SESSION_DATUM,
+				declared: false,
+			};
 		}
-		const declaredRefs = entryDatumSupplies(doc, {
+		const declaredRefs = entryDatumSupplies(drawn, {
 			kind: "form",
 			module: target.moduleUuid,
 			form: target.formUuid,
@@ -1717,22 +1729,28 @@ export const sessionReadDocArbitrary: fc.Arbitrary<SessionReadDoc> = fc
 		const datumRef = declared
 			? (declaredRefs[datumPick % declaredRefs.length] as DatumRef)
 			: UNSUPPLIED_SESSION_DATUM;
-		// A sectioned root admits only sections, so the read goes on the
-		// first page there.
-		const rootOrder = doc.fieldOrder[target.formUuid] ?? [];
-		const first = rootOrder[0];
-		const parentUuid =
-			first !== undefined && doc.fields[first]?.kind === "section"
-				? first
-				: target.formUuid;
-		const uuid = testUuid("session-read");
-		doc.fields[uuid] = {
-			uuid,
-			kind: "hidden",
-			id: "session_read",
-			calculate: term({ kind: "session-datum", datum: datumRef }),
-		};
-		doc.fieldOrder[parentUuid] = [...(doc.fieldOrder[parentUuid] ?? []), uuid];
-		rebuildFieldParent(doc);
+		// fast-check may hand one drawn value to this mapper more than once, so
+		// the read goes on a new document and `drawn` stays as drawn.
+		const doc = produce(drawn, (draft) => {
+			// A sectioned root admits only sections, so the read goes on the
+			// first page there.
+			const first = (draft.fieldOrder[target.formUuid] ?? [])[0];
+			const parentUuid =
+				first !== undefined && draft.fields[first]?.kind === "section"
+					? first
+					: target.formUuid;
+			const uuid = testUuid("session-read");
+			draft.fields[uuid] = {
+				uuid,
+				kind: "hidden",
+				id: "session_read",
+				calculate: term({ kind: "session-datum", datum: datumRef }),
+			};
+			draft.fieldOrder[parentUuid] = [
+				...(draft.fieldOrder[parentUuid] ?? []),
+				uuid,
+			];
+			rebuildFieldParent(draft);
+		});
 		return { doc, datumRef, declared };
 	});

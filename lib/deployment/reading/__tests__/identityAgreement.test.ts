@@ -62,7 +62,6 @@ import {
 import { sourceFromBody } from "@/lib/commcare/reader/__tests__/readerInput";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
 import { kindAppearanceToken } from "@/lib/commcare/xform/appearance";
-import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { type BlueprintDoc, proseText } from "@/lib/domain";
 import { acceptReading } from "../acceptance";
 import { readingEmission } from "../emission";
@@ -236,8 +235,9 @@ describe("identityDifferences", () => {
 		expect(
 			Object.values(later.outcome.draft.doc.fields).map((f) => f.uuid),
 		).toEqual(Object.values(first.outcome.draft.doc.fields).map((f) => f.uuid));
-		const other = structuredClone(doc);
-		Object.values(other.forms)[0].dataRootName = "round";
+		const other = editDoc(doc, (draft) => {
+			Object.values(draft.forms)[0].dataRootName = "round";
+		});
 		const switched = await servedSource(other);
 		const differences = identityDifferences({
 			source: switched,
@@ -771,7 +771,6 @@ describe("protected worker presentations", () => {
 		timeout: 120_000,
 	}, () => {
 		const holdsOnlyNovas = (doc: BlueprintDoc): void => {
-			rebuildFieldParent(doc);
 			const identity = sourceIdentity(
 				expandDoc(doc, { assets: manifestFor(doc) }),
 			);

@@ -82,9 +82,8 @@ function apply(
 }
 
 function makeCatalogDoc(): BlueprintDoc {
-	return {
-		...makeDoc(),
-		caseTypes: [
+	return editDoc(makeDoc(), (draft) => {
+		draft.caseTypes = [
 			{
 				name: "patient",
 				properties: ["a", "b", "c"].map((name) => ({
@@ -92,8 +91,8 @@ function makeCatalogDoc(): BlueprintDoc {
 					label: proseText(name.toUpperCase()),
 				})),
 			},
-		],
-	};
+		];
+	});
 }
 
 const CASE_WRITE_OWN = testUuid("case-write-own");
@@ -163,9 +162,8 @@ function makeCaseWriteDoc(): {
 	return {
 		fieldUuid,
 		formUuid,
-		doc: {
-			...makeDoc({ appName: "Case writes" }),
-			caseTypes: [
+		doc: editDoc(makeDoc({ appName: "Case writes" }), (draft) => {
+			draft.caseTypes = [
 				{
 					name: "patient",
 					properties: ["old_value", "new_value"].map((name) => ({
@@ -173,8 +171,8 @@ function makeCaseWriteDoc(): {
 						label: proseText(name),
 					})),
 				},
-			],
-			modules: {
+			];
+			draft.modules = {
 				[moduleUuid]: {
 					uuid: moduleUuid,
 					id: "patients",
@@ -184,8 +182,8 @@ function makeCaseWriteDoc(): {
 						{ field: "case_name", header: "Name" },
 					]),
 				},
-			},
-			forms: {
+			};
+			draft.forms = {
 				[formUuid]: {
 					uuid: formUuid,
 					id: "visit",
@@ -200,8 +198,8 @@ function makeCaseWriteDoc(): {
 						},
 					],
 				},
-			},
-			fields: {
+			};
+			draft.fields = {
 				[testUuid("spare")]: {
 					uuid: testUuid("spare"),
 					id: "spare",
@@ -214,12 +212,15 @@ function makeCaseWriteDoc(): {
 					id: "answer",
 					label: proseText("Answer"),
 				},
-			},
-			moduleOrder: [moduleUuid],
-			formOrder: { [moduleUuid]: [formUuid] },
-			fieldOrder: { [formUuid]: [fieldUuid, testUuid("spare")] },
-			fieldParent: { [fieldUuid]: formUuid, [testUuid("spare")]: formUuid },
-		},
+			};
+			draft.moduleOrder = [moduleUuid];
+			draft.formOrder = { [moduleUuid]: [formUuid] };
+			draft.fieldOrder = { [formUuid]: [fieldUuid, testUuid("spare")] };
+			draft.fieldParent = {
+				[fieldUuid]: formUuid,
+				[testUuid("spare")]: formUuid,
+			};
+		}),
 	};
 }
 
@@ -376,13 +377,15 @@ describe("case-write projection watermark", () => {
 	});
 
 	it("advances for a Hidden Value's value, which types what an operation reading it saves", () => {
-		const { doc, fieldUuid } = makeCaseWriteDoc();
-		doc.fields[fieldUuid] = {
-			uuid: testUuid(fieldUuid),
-			kind: "hidden",
-			id: "answer",
-			calculate: term(literal("initial")),
-		};
+		const { doc: written, fieldUuid } = makeCaseWriteDoc();
+		const doc = editDoc(written, (draft) => {
+			draft.fields[fieldUuid] = {
+				uuid: testUuid(fieldUuid),
+				kind: "hidden",
+				id: "answer",
+				calculate: term(literal("initial")),
+			};
+		});
 		const store = createBlueprintDocStore();
 		assertAdmittedDoc(doc);
 		store.getState().load(toPersistableDoc(doc));
@@ -402,13 +405,15 @@ describe("case-write projection watermark", () => {
 	});
 
 	it("ignores a stale hidden-field update after the displayed field was removed", () => {
-		const { doc, fieldUuid } = makeCaseWriteDoc();
-		doc.fields[fieldUuid] = {
-			uuid: testUuid(fieldUuid),
-			kind: "hidden",
-			id: "answer",
-			calculate: term(literal("initial")),
-		};
+		const { doc: written, fieldUuid } = makeCaseWriteDoc();
+		const doc = editDoc(written, (draft) => {
+			draft.fields[fieldUuid] = {
+				uuid: testUuid(fieldUuid),
+				kind: "hidden",
+				id: "answer",
+				calculate: term(literal("initial")),
+			};
+		});
 		const store = createBlueprintDocStore();
 		assertAdmittedDoc(doc);
 		store.getState().load(toPersistableDoc(doc));
@@ -439,10 +444,11 @@ describe("case-write projection watermark", () => {
 		const store = createBlueprintDocStore();
 		store.getState().load(makeDoc());
 		const baseline = store.getState().caseWriteProjectionRevision;
-		store.getState().commitDoc({
-			...makeDoc(),
-			appName: "Reseeded",
-		});
+		store.getState().commitDoc(
+			editDoc(makeDoc(), (draft) => {
+				draft.appName = "Reseeded";
+			}),
+		);
 		expect(store.getState().caseWriteProjectionRevision).toBe(baseline + 1);
 	});
 });
@@ -473,10 +479,9 @@ describe("createBlueprintDocStore", () => {
 		// a doc with every field set and assert the store reflects each one, so
 		// the hydration can't silently lose a slot (it lost `logo` before).
 		const store = createBlueprintDocStore();
-		const doc: BlueprintDoc = {
-			...makeDoc({ appName: "Loaded" }),
-			logo: testMediaAssetId("logo"),
-		};
+		const doc = editDoc(makeDoc({ appName: "Loaded" }), (draft) => {
+			draft.logo = testMediaAssetId("logo");
+		});
 		assertAdmittedDoc(doc);
 		store.getState().load(toPersistableDoc(doc));
 		const state = store.getState().doc;

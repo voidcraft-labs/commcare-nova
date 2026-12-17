@@ -20,7 +20,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import type { Mutation } from "@/lib/doc/types";
-import { type BlueprintDoc, plainColumn } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type BlueprintDocShape,
+	plainColumn,
+} from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { commitGuardedBatchProposal as commitGuardedBatch } from "./admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "./appStateTestDb";
 
@@ -38,7 +43,7 @@ const COLUMN_UUID = testUuid("44444444-4444-4444-8444-444444444444");
 
 /** One module + one survey form carrying every clearable nullable field. */
 function populatedBlueprint(): BlueprintDoc {
-	const doc = {
+	const doc: BlueprintDocShape = {
 		appId: APP_ID,
 		appName: "Blueprint clear test app",
 		connectRoles: [],
@@ -104,7 +109,7 @@ function populatedBlueprint(): BlueprintDoc {
 		fieldOrder: { [FORM_UUID]: [FIELD_UUID] },
 		fieldParent: { [FIELD_UUID]: FORM_UUID },
 	};
-	return doc as unknown as BlueprintDoc;
+	return settledCopyOf(doc);
 }
 
 /** The RAW `data` jsonb of the persisted form entity — the wire-level key set,

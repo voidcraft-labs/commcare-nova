@@ -16,6 +16,7 @@
  * output and gives the base back CommCare HQ's text, so the next publish changes nothing there.
  */
 
+import { produce } from "immer";
 import { type Kysely, sql, type Transaction } from "kysely";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { heldAppOf, readHqApp } from "@/lib/commcare/reader";
@@ -42,7 +43,6 @@ import {
 import { deepEqual } from "@/lib/doc/deepEqual";
 import {
 	hydratePersistedBlueprint,
-	hydrateWritableBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -227,37 +227,45 @@ export function unfolded(
 	head: BlueprintDoc,
 	folds: readonly Fold[],
 ): BlueprintDoc {
-	const draft = hydrateWritableBlueprint(toPersistableDoc(head));
 	const units = snapshotTranslationUnits(head);
 	const source = effectiveAppLocalization(head.localization).sourceLanguage;
-	// An app of one language holds no stored root until it holds a wording.
-	if (folds.length > 0 && draft.localization === undefined)
-		draft.localization = structuredClone(
-			effectiveAppLocalization(undefined),
-		) as NonNullable<BlueprintDoc["localization"]>;
-	for (const fold of folds) {
-		const localization = draft.localization;
-		if (localization === undefined)
-			throw new Error("A fold names a language the app does not hold.");
-		const outputs = editableLanguageEntries(localization, fold.language, true);
-		if (outputs === undefined)
-			throw new Error("A fold names a language the app does not hold.");
-		outputs[fold.output] = fold.wording;
-		if (fold.language === source) {
-			const unit = units.get(fold.base);
-			const write = unit && sourceSlotWriter(unit);
-			if (write === undefined || fold.baseText === undefined)
-				throw new Error("A fold's base holds no text Nova can write back.");
-			write(draft, fold.baseText as never);
-		} else {
-			const bases = editableLanguageEntries(localization, fold.language, true);
-			if (bases === undefined)
+	return produce(head, (draft) => {
+		// An app of one language holds no stored root until it holds a wording.
+		if (folds.length > 0 && draft.localization === undefined)
+			draft.localization = structuredClone(
+				effectiveAppLocalization(undefined),
+			) as NonNullable<BlueprintDoc["localization"]>;
+		for (const fold of folds) {
+			const localization = draft.localization;
+			if (localization === undefined)
 				throw new Error("A fold names a language the app does not hold.");
-			if (fold.baseText === undefined) delete bases[fold.base];
-			else bases[fold.base] = fold.baseText as TranslationEntry;
+			const outputs = editableLanguageEntries(
+				localization,
+				fold.language,
+				true,
+			);
+			if (outputs === undefined)
+				throw new Error("A fold names a language the app does not hold.");
+			outputs[fold.output] = fold.wording;
+			if (fold.language === source) {
+				const unit = units.get(fold.base);
+				const write = unit && sourceSlotWriter(unit);
+				if (write === undefined || fold.baseText === undefined)
+					throw new Error("A fold's base holds no text Nova can write back.");
+				write(draft, fold.baseText as never);
+			} else {
+				const bases = editableLanguageEntries(
+					localization,
+					fold.language,
+					true,
+				);
+				if (bases === undefined)
+					throw new Error("A fold names a language the app does not hold.");
+				if (fold.baseText === undefined) delete bases[fold.base];
+				else bases[fold.base] = fold.baseText as TranslationEntry;
+			}
 		}
-	}
-	return draft;
+	});
 }
 
 /** What the repair finds of one adoption, in one snapshot of `db`. */

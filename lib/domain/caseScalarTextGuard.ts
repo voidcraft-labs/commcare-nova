@@ -17,7 +17,7 @@ import {
 	type FieldKind,
 	fieldKindCarriesValidation,
 } from "./fields";
-import { settledCopyOf } from "./settled";
+import { settledHolderOf } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -185,8 +185,8 @@ function formCaseScalarText(
 			options.readsSibling,
 		);
 	// Derived from, and kept for, a document nothing can write
-	// (`settled.ts::settledCopyOf`).
-	const settled = settledCopyOf(doc);
+	// (`settled.ts::settledHolderOf`).
+	const settled = settledHolderOf(doc);
 	let forms = derived.get(settled);
 	if (forms === undefined) {
 		forms = new Map();

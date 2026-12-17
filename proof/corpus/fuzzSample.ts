@@ -28,6 +28,7 @@
  */
 
 import * as fc from "fast-check";
+import { produce } from "immer";
 import { advancedDocArbitrary } from "@/lib/commcare/__tests__/advancedDocArbitrary";
 import { expressionDocArbitrary } from "@/lib/commcare/__tests__/expressionDocArbitrary";
 import { suiteDocArbitrary } from "@/lib/commcare/__tests__/suiteDocArbitrary";
@@ -64,11 +65,11 @@ const ARBITRARIES: Record<FuzzGenerator, fc.Arbitrary<BlueprintDoc>> = {
 function afterDraw(generator: FuzzGenerator, doc: BlueprintDoc): BlueprintDoc {
 	if (generator !== "suite") return doc;
 	const [root, child] = doc.moduleOrder;
-	const childModule = child === undefined ? undefined : doc.modules[child];
-	if (root !== undefined && childModule !== undefined) {
-		childModule.parentModuleUuid = root;
-	}
-	return doc;
+	if (root === undefined || child === undefined || !doc.modules[child])
+		return doc;
+	return produce(doc, (draft) => {
+		draft.modules[child].parentModuleUuid = root;
+	});
 }
 
 /** A draw as Nova's load boundary reads it, refused when it is not admitted. */

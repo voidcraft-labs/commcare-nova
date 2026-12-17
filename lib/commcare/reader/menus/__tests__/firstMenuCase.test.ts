@@ -29,6 +29,7 @@
  * type. A change made in HQ that gives the app an answer only Android takes
  * reads as an app for Android, each route still held.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
@@ -371,24 +372,23 @@ function countResidual(
 	runsOnlyOn: Platform | undefined,
 	several = true,
 ): BlueprintDoc {
-	const doc = structuredClone(
-		sharedFirstMenu(
-			route === "register" ? "entry-point" : route,
-			runsOnlyOn,
-			false,
-			true,
-		),
+	const shared = sharedFirstMenu(
+		route === "register" ? "entry-point" : route,
+		runsOnlyOn,
+		false,
+		true,
 	);
-	if (route === "register") delete doc.forms[CLOSE].entryPoint;
-	if (several)
-		for (const [menu, maximum] of [
-			[HOUSEHOLDS, 5],
-			[OTHER, 10],
-		] as const) {
-			const config = doc.modules[menu].caseListConfig;
-			if (config) config.selection = { kind: "multiple", maximum };
-		}
-	return doc;
+	return produce(shared, (doc) => {
+		if (route === "register") delete doc.forms[CLOSE].entryPoint;
+		if (several)
+			for (const [menu, maximum] of [
+				[HOUSEHOLDS, 5],
+				[OTHER, 10],
+			] as const) {
+				const config = doc.modules[menu].caseListConfig;
+				if (config) config.selection = { kind: "multiple", maximum };
+			}
+	});
 }
 
 /** Whether the route survives in `doc`, found by its names as a reading

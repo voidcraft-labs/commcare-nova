@@ -57,6 +57,7 @@ import {
 	searchOf,
 } from "../../caseList/__tests__/listReading";
 import { withReadTexts } from "../../caseList/readTexts";
+import { boundDoc } from "../../context";
 import { csqlRow } from "../../expressions/__tests__/csqlVectors";
 
 const NOTES: SearchInputDef = {
@@ -288,7 +289,7 @@ describe("additional case types", () => {
 				"household",
 				"visit",
 			]);
-			const doc = reading.ctx.doc as BlueprintDoc;
+			const doc = boundDoc(reading.ctx);
 			for (const name of ["household", "visit"]) {
 				expect(doc.caseTypes?.find((type) => type.name === name)).toMatchObject(
 					{
@@ -356,7 +357,7 @@ describe("additional case types", () => {
 			"patient",
 			"retired_visit",
 		]);
-		const imported = reading.ctx.doc as BlueprintDoc;
+		const imported = boundDoc(reading.ctx);
 		const activeSearch = imported.moduleOrder[0];
 		expect(
 			nativeSearchFilters(
@@ -382,7 +383,7 @@ describe("additional case types", () => {
 		expect(closedCodes(reading)).toEqual([]);
 		expect(listOf(reading).additionalCaseTypes).toEqual(["household"]);
 		expect(
-			searchConfig(await emittedApp(reading.ctx.doc as BlueprintDoc))
+			searchConfig(await emittedApp(boundDoc(reading.ctx)))
 				.additional_case_types,
 		).toEqual(["household"]);
 	});
@@ -419,7 +420,7 @@ describe("additional case types", () => {
 			);
 			expect(closedCodes(reading)).toEqual([]);
 			expect(listOf(reading).additionalCaseTypes).toEqual(["household"]);
-			const doc = reading.ctx.doc as BlueprintDoc;
+			const doc = boundDoc(reading.ctx);
 			const plan = projectSpaceCompatibilityProbePlan(doc).capabilities.find(
 				({ capability }) => capability.id === "mixed-record-case-lists",
 			);
@@ -502,9 +503,7 @@ describe("a bare prompt's name", () => {
 				name,
 				sendAnswer: true,
 			});
-			const published = prompt(
-				await emittedApp(reading.ctx.doc as BlueprintDoc),
-			);
+			const published = prompt(await emittedApp(boundDoc(reading.ctx)));
 			expect(published.name).toBe(name);
 			expect(published.exclude ?? false).toBe(false);
 			expect(
@@ -602,7 +601,7 @@ it("keeps the saved Search on Clear setting when the project does not run it", a
 	);
 	expect(closedCodes(reading)).toEqual([]);
 	expect(searchOf(reading)).toMatchObject({ searchOnClear: "inactive" });
-	const doc = reading.ctx.doc as BlueprintDoc;
+	const doc = boundDoc(reading.ctx);
 	expect(searchConfig(await emittedApp(doc)).search_on_clear).toBe(true);
 	const search = projectSpaceCompatibilityProbePlan(doc).capabilities.find(
 		({ capability }) => capability.id === "case-search",

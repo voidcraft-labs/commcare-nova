@@ -54,7 +54,7 @@ import { readHqApp } from "@/lib/commcare/reader";
 import { canonDocument } from "@/lib/commcare/reader/canon";
 import { mintingResolver } from "@/lib/commcare/reader/identity";
 import { whereText } from "@/lib/commcare/reader/place";
-import { rebuildFieldParent, toPersistableDoc } from "@/lib/doc/fieldParent";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
@@ -63,7 +63,6 @@ import { readBackInput, servedExport } from "./novaReading";
 
 /** Why `doc` does not read back to its canonical form, or null where it does. */
 async function readBackFailure(doc: BlueprintDoc): Promise<string | null> {
-	rebuildFieldParent(doc);
 	const served = servedExport(doc);
 	const outcome = readHqApp(await readBackInput(doc, served));
 	if (outcome.defects.length > 0)
@@ -184,7 +183,6 @@ function holdsTemporalBranch(doc: BlueprintDoc): boolean {
  *  (no UUIDs, no property's type, no language's code), is no reading, or
  *  null where it reads. */
 async function firstReadingFailure(doc: BlueprintDoc): Promise<string | null> {
-	rebuildFieldParent(doc);
 	const served = servedExport(doc);
 	const { held: _held, ...told } = await readBackInput(doc, served);
 	const outcome = readHqApp({ ...told, resolver: mintingResolver(doc.appId) });

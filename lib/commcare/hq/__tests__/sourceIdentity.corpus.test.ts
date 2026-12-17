@@ -34,7 +34,6 @@ import { fieldBindType } from "@/lib/commcare/xform/bindType";
 import { collectFieldLocations } from "@/lib/commcare/xform/caseOps";
 import { descendFormPathIntoField } from "@/lib/commcare/xform/formPath";
 import { generatedNodePaths } from "@/lib/commcare/xform/generatedNodes";
-import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { type BlueprintDoc, isContainer, type Uuid } from "@/lib/domain";
 import { fieldCaseWriteViews } from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
@@ -43,7 +42,6 @@ import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement
 import { coreTypeClass, sourceIdentity } from "../sourceIdentity";
 
 function holdsQuestions(doc: BlueprintDoc): void {
-	rebuildFieldParent(doc);
 	const identity = sourceIdentity(expandDoc(doc, { assets: manifestFor(doc) }));
 	expect(identity.unread).toEqual([]);
 	const caseTypes = effectiveCaseTypes(doc);

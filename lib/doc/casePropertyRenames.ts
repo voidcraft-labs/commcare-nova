@@ -6,7 +6,7 @@ import {
 	type AutomationContent,
 	type AutomationMessageTemplate,
 	type BlueprintDoc,
-	blueprintDocSchema,
+	type BlueprintDocShape,
 	CASE_SCALAR_PROPERTY_NAMES,
 	casePropertyOptionTranslationUnitId,
 	caseWriteKeyOf,
@@ -361,7 +361,7 @@ export function invertCasePropertyRenameMutation(
 
 /** The write `entry` names in `doc`, if its form and operation hold one. */
 function reservedNameWriteOf(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	entry: NonNullable<
 		RenameCasePropertiesMutation["reservedNameWrites"]
 	>[number],
@@ -384,11 +384,11 @@ function reservedNameWriteOf(
  * need it goes in the same batch (`mutations/index.ts::dropUnneededCaseWriteMarks`).
  */
 export function applyReservedNameWrites(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	mutation: RenameCasePropertiesMutation,
 ): void {
 	for (const entry of mutation.reservedNameWrites ?? []) {
-		const write = reservedNameWriteOf(draft as unknown as BlueprintDoc, entry);
+		const write = reservedNameWriteOf(draft, entry);
 		if (write !== undefined) write.reservedName = true;
 	}
 }
@@ -402,7 +402,7 @@ export function applyReservedNameWrites(
  * `form-case` default included, follow the global rename.
  */
 export function applyCasePropertyRenamePlan(
-	draft: Draft<BlueprintDoc>,
+	draft: Draft<BlueprintDocShape>,
 	plan: CasePropertyRenamePlan,
 	before: BlueprintDoc,
 ): void {
@@ -414,11 +414,7 @@ export function applyCasePropertyRenamePlan(
 	);
 	const resolve = (caseType: string, property: string): string | undefined =>
 		destinationBySource.get(pairKey(caseType, property));
-	rewriteCasePropertyCarriers(
-		draft as unknown as BlueprintDoc,
-		resolve,
-		before,
-	);
+	rewriteCasePropertyCarriers(draft, resolve, before);
 }
 
 /**
@@ -432,11 +428,10 @@ export function applyCasePropertyRenamePlan(
  * read after the rewrite, from one settled copy of `doc` as it then stands.
  */
 export function rewriteCasePropertyCarriers(
-	doc: BlueprintDoc,
+	doc: BlueprintDocShape,
 	resolve: (caseType: string, property: string) => string | undefined,
-	given: BlueprintDoc = doc,
+	before: BlueprintDoc,
 ): void {
-	const before = settledCopyOf(given);
 	const relationTypes = caseTypesWithRelations(before);
 	// Snapshot the written names before rewriting any slot. A formula and
 	// its bind follow the same write, even during a simultaneous rename.
@@ -522,7 +517,7 @@ export function rewriteCasePropertyCarriers(
 	}
 	if (doc.localization !== undefined) {
 		const translationUnitsBefore = snapshotTranslationUnits(before);
-		const translationUnitsAfter = translationUnitsById(doc);
+		const translationUnitsAfter = translationUnitsById(settledCopyOf(doc));
 		for (const translations of Object.values(doc.localization.translations)) {
 			/* Build the complete post-rename map away from the live record. In a
 			 * simultaneous swap or cycle, one unit's destination is another unit's
@@ -737,23 +732,18 @@ export function casePropertyCarrierNames(
 	doc: BlueprintDoc,
 ): readonly CasePropertyCarrierName[] {
 	// A caller's document may carry keys the schema does not persist
-	// (`fieldParent`). Select the canonical persistence keys from the schema
-	// before cloning.
+	// (`fieldParent`): the inventory walks the persisted keys alone.
 	// We deliberately do not parse here: carrier inventory is also used by
 	// commit diagnostics while a candidate is being evaluated, and diagnostics
 	// must inventory that exact candidate rather than reject or normalize it.
-	const persistable = toPersistableDoc(doc) as Record<string, unknown>;
-	const original = structuredClone(
-		Object.fromEntries(
-			Object.keys(blueprintDocSchema.shape).flatMap((key) =>
-				Object.hasOwn(persistable, key)
-					? [[key, persistable[key]] as const]
-					: [],
-			),
-		),
-	) as BlueprintDoc;
-	const normalized = structuredClone(original);
-	rewriteCasePropertyCarriers(normalized, () => COMPARISON_SENTINEL);
+	// Every fact the rewrite reads is read from `doc` itself, which it does
+	// not write.
+	const original = toPersistableDoc(doc);
+	const normalized: BlueprintDocShape = {
+		...structuredClone(original),
+		fieldParent: doc.fieldParent,
+	};
+	rewriteCasePropertyCarriers(normalized, () => COMPARISON_SENTINEL, doc);
 	const names: CasePropertyCarrierName[] = [];
 	const walk = (before: unknown, after: unknown, path: string): void => {
 		if (before === after) return;

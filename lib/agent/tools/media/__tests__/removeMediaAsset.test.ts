@@ -8,8 +8,9 @@ import { toolRunLabel } from "@/lib/chat/toolSummary";
 import type { ListAppsResult } from "@/lib/db/apps";
 import { RunHolderLostError } from "@/lib/db/commitGuard";
 import type { MediaAssetRecord } from "@/lib/db/mediaAssets";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import { mediaAssetIdSchema } from "@/lib/domain";
+import { settledCopyOf } from "@/lib/domain/settled";
 import {
 	removeMediaAssetInputSchema,
 	removeMediaAssetTool,
@@ -118,7 +119,7 @@ function ownedAsset(id: string): MediaAssetRecord {
 function docReferencing(assetId: string, base: BlueprintDoc): BlueprintDoc {
 	const field = base.fields[TEXT_FIELD];
 	if (field?.kind !== "text") throw new Error("expected text fixture");
-	return {
+	const shape: BlueprintDocShape = {
 		...base,
 		fields: {
 			...base.fields,
@@ -128,6 +129,7 @@ function docReferencing(assetId: string, base: BlueprintDoc): BlueprintDoc {
 			},
 		},
 	};
+	return settledCopyOf(shape);
 }
 
 function removeInput(assetId: string) {

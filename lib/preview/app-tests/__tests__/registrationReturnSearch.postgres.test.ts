@@ -7,6 +7,7 @@
 // test_the_visit_after_empty_search_registration_reads_the_return_query`,
 // `proof/webapps/test_empty_search_registration.py`).
 
+import { freeze } from "immer";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { addFixtureField } from "@/lib/__tests__/docHelpers";
@@ -24,6 +25,7 @@ import type { BlueprintDoc } from "@/lib/domain";
 import { input, literal, term } from "@/lib/domain/expression";
 import { simpleSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { REGISTERED_CASE_NOT_FOUND } from "../../registrationReturnSearch";
 import { continueAppTest, startAppTest } from "../service";
 import type { AppTestAction } from "../types";
@@ -118,7 +120,11 @@ function visitReadsSearch(options: {
 			label: proseText("Opened"),
 			default_value: term(input(OPENED_INPUT)),
 		});
-	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	const verdict = mutationCommitVerdict(
+		settledCopyOf(freeze(doc, true)),
+		[],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 	return verdict.nextDoc;
 }

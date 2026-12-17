@@ -51,7 +51,10 @@ import { parseXml } from "@/lib/commcare/xmlParse";
 import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, FormType, Uuid } from "@/lib/domain";
-import { previewMenuCaseContext } from "../../menuProjection";
+import {
+	previewMenuCaseContext,
+	previewMenuSourceOf,
+} from "../../menuProjection";
 import {
 	previewLeafAsksParentCase,
 	previewParentCaseBeforeMenu,
@@ -409,11 +412,9 @@ it("asks for no parent case on a submenu of its parent's own case-first menu, as
 		cases: [{ caseId: "household-1", caseName: "Rao household" }],
 	};
 	expect(
-		previewMenuCaseContext(
-			{ ...doc, caseTypes: doc.caseTypes ?? [] },
-			MEMBERS,
-			{ [HOUSEHOLDS]: household },
-		).requiredParentCase,
+		previewMenuCaseContext(previewMenuSourceOf(doc), MEMBERS, {
+			[HOUSEHOLDS]: household,
+		}).requiredParentCase,
 	).toBeUndefined();
 
 	// Under a menu of households that is not its parent case's menu, the

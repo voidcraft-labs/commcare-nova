@@ -429,10 +429,9 @@ describe("diff refuses unrepresentable user collection reorders", () => {
 				doc.personaOrder = [PERSONA, persona2];
 			});
 			assertAdmittedDoc(before);
-			const after = {
-				...before,
-				[orderKey]: [...(before[orderKey] ?? [])].reverse(),
-			};
+			const after = editDoc(before, (doc) => {
+				doc[orderKey]?.reverse();
+			});
 			assertAdmittedDoc(after);
 			expect(() => diffDocsToMutations(before, after)).toThrow(
 				/Reordering existing/,

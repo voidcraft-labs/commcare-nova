@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { columnSort, type MediaAssetId, plainColumn } from "@/lib/domain";
@@ -159,19 +160,15 @@ export function buildAndroidDeviceLookupBlueprint(
 		],
 	});
 	if (!automatic) return doc;
-	return {
-		...doc,
-		modules: {
-			...doc.modules,
-			[seed.moduleUuid]: {
-				...doc.modules[seed.moduleUuid],
-				audioLabel: sharedRecording,
-				mediaByLanguage: {
-					eng: { audioAddressOverride: seed.recordingAddress },
-				},
+	return produce(doc, (draft) => {
+		draft.modules[seed.moduleUuid] = {
+			...doc.modules[seed.moduleUuid],
+			audioLabel: sharedRecording,
+			mediaByLanguage: {
+				eng: { audioAddressOverride: seed.recordingAddress },
 			},
-		},
-		personas: { [seed.worker.uuid]: seed.worker },
-		personaOrder: [seed.worker.uuid],
-	};
+		};
+		draft.personas = { [seed.worker.uuid]: seed.worker };
+		draft.personaOrder = [seed.worker.uuid];
+	});
 }

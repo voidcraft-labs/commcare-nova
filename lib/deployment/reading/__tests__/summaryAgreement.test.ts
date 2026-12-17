@@ -29,7 +29,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import { sourceIdentity } from "@/lib/commcare/hq/sourceIdentity";
@@ -270,13 +270,12 @@ describe("summaryDifferences over CommCare HQ's retained summary", () => {
 				throw new Error("The reading holds the answer question.");
 			return {
 				...draft,
-				doc: {
-					...draft.doc,
-					fields: {
-						...draft.doc.fields,
-						[uuid]: { ...field, validate: { kind: "match-all" } } as Field,
-					},
-				},
+				doc: editDoc(draft.doc, (doc) => {
+					doc.fields[uuid] = {
+						...field,
+						validate: { kind: "match-all" },
+					} as Field;
+				}),
 			};
 		};
 		expect(await signatures({ draft: validated })).toEqual([

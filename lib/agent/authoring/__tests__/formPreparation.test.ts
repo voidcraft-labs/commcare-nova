@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
 import { namedFormFixture } from "@/lib/agent/__tests__/namedFormFixture";
 import { walkExpression } from "@/lib/domain/expression/walk";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
 
 it("omits blank optional creation logic, clears edited logic, and refuses a blank required expression atomically", async () => {
@@ -573,7 +574,7 @@ it("edits an existing calculation while a private registration still needs its r
 	const field = doc.fields[doc.fieldOrder[registration.uuid][0]];
 	if (field.kind !== "text") throw new Error("Missing text question");
 	field.relevant = { kind: "term", term: { kind: "literal", value: true } };
-	const h = makeAuthoringHarness({}, doc);
+	const h = makeAuthoringHarness({}, settledCopyOf(doc));
 	expect(
 		await h.call("editField", {
 			fieldUuid: field.uuid,
@@ -608,7 +609,7 @@ it("prints a new-case session reference while its private registration name is i
 		kind: "term",
 		term: { kind: "session-datum", datum: { kind: "new-case" } },
 	};
-	const h = makeAuthoringHarness({}, doc);
+	const h = makeAuthoringHarness({}, settledCopyOf(doc));
 	expect(await h.call("getField", { fieldUuid: field.uuid })).toMatchObject({
 		field: {
 			default_value:

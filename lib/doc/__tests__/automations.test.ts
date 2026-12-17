@@ -519,13 +519,7 @@ describe("automation mutation replay", () => {
 				after: otherUuid,
 			},
 		]);
-		commit(
-			{
-				...toPersistableDoc(store.getState().doc),
-				fieldParent: store.getState().doc.fieldParent,
-			},
-			move,
-		);
+		commit(store.getState().doc, move);
 		store.getState().applyMany(move);
 		store.getState().takeCommandBatches();
 		takeHistoryStep(store, "undo");

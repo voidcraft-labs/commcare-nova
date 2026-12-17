@@ -11,7 +11,11 @@
 import { produce } from "immer";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	BlueprintDocShape,
+	CaseOperation,
+} from "@/lib/domain";
 import { eq, formField, literal, term } from "@/lib/domain/expression";
 import { makeAuthoringHarness } from "../../__tests__/authoringHarness";
 import { namedFormFixture } from "../../__tests__/namedFormFixture";
@@ -20,7 +24,7 @@ const operationsRead = z.object({
 	operations: z.array(z.record(z.string(), z.unknown())),
 });
 
-function visitForm(doc: BlueprintDoc) {
+function visitForm(doc: BlueprintDocShape) {
 	const form = Object.values(doc.forms).find(
 		(candidate) => candidate.name === "Visit",
 	);

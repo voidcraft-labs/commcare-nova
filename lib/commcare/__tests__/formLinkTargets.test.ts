@@ -27,6 +27,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -70,13 +71,9 @@ function withOnlyDestination(
 		formLinks: _links,
 		...rest
 	} = form;
-	return {
-		...doc,
-		forms: {
-			...doc.forms,
-			[formUuid]: { ...rest, formLinks: [{ uuid: PROBE, target }] },
-		},
-	};
+	return produce(doc, (draft) => {
+		draft.forms[formUuid] = { ...rest, formLinks: [{ uuid: PROBE, target }] };
+	});
 }
 
 /** Whether the validator admits `target` from `formUuid` as a target HQ's page offers. */

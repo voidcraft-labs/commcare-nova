@@ -24,14 +24,13 @@ const child = (targetType: string) =>
 	({ identifier: "parent", targetType, relationship: "child" }) as const;
 
 function withVisit(visit: Omit<CaseType, "name" | "properties">): BlueprintDoc {
-	return {
-		...emptyBlueprintDoc("relations-app"),
-		caseTypes: [
+	return produce(emptyBlueprintDoc("relations-app"), (draft) => {
+		draft.caseTypes = [
 			{ name: "household", properties: [] },
 			{ name: "patient", properties: [] },
 			{ name: "visit", properties: [], ...visit },
-		],
-	};
+		];
+	});
 }
 
 function replay(from: BlueprintDoc, to: BlueprintDoc): CaseType | undefined {
