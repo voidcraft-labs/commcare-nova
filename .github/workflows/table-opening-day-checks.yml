@@ -37,7 +37,7 @@ jobs:
           git config user.name "$(git show -s --format=%an "$prior")"
           git config user.email "$(git show -s --format=%ae "$prior")"
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "46d0e1962cef0b7f29916ab076e2702e5be1cd26"
+          test "$(git write-tree)" = "e84851381c725ae51ff94397ac52ca4e92937986"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -65,9 +65,9 @@ jobs:
           prior=8cbde6d036abec87cc22a199a5b7268d78e94d24
           git switch --detach "$prior"
           test "$(git write-tree)" = b6060cb0c99a623c23552fba3f716f53c2e0afc2
-          paths=(lib/domain/expression/__tests__/openingDayAnswers.test.ts lib/routing/__tests__/openingDayHistory.test.ts lib/deployment/__tests__/managedTables.postgres.test.ts lib/deployment/reading/__tests__/lookupAnswer.test.ts lib/doc/__tests__/openingDaySources.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts)
+          paths=(lib/doc/__tests__/openingDaySources.test.ts lib/deployment/reading/__tests__/lookupAnswer.test.ts)
           git restore --source="$next" --staged --worktree -- "${paths[@]}"
-          if NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'checks the column supplying a|declared Date|Date opened uses a Hidden Value starting|checks the writer behind|different form|label|checks the column before casting|checks every result of a temporal|distinguishes a native clock|takes a changed opening day supplied|checks the calendar and clock|existing Text writer'; then
+          if NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'guards an opening date against|second incompatible declaration|label edit'; then
             echo "No difference for the earlier writer model"
           fi
           git restore --source="$prior" --staged --worktree -- .
