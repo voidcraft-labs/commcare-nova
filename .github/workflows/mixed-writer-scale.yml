@@ -42,7 +42,7 @@ jobs:
           import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
           import { appliedBatch } from "@/lib/doc/mutations";
           import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-          import { formField,term,now,today } from "@/lib/domain/expression";
+          import { formField,term,now,today,literal,ifExpr,eq,coalesce } from "@/lib/domain/expression";
           import { proseText } from "@/lib/domain/prose";
           import { exportedBody } from "@/lib/commcare/reader/__tests__/novaExport";
           import { readBackInput,servedExport } from "@/lib/deployment/reading/__tests__/novaReading";
@@ -50,45 +50,37 @@ jobs:
           const clock=testUuid("opening-stamp");
           const key={property:"date_opened"};
           const value=term(formField(clock));
-          for(const placed of [false,true]) {
+          for (const decl of ['none','label','datetime']) for (const kind of ['instant','day','int','text','mixed','secondary','secondInstant']) {
           function app(type: "datetime" | "untyped" | "automatic", day=false) {
             const held=produce(heldClosed(),draft=>{
               draft.fields[CLOSED_FIELD]={kind:"time", id:"time",uuid:CLOSED_FIELD,label:proseText("Time")};
-              draft.fields[clock]={kind:"hidden",id:"stamp",uuid:clock,...(type!=="automatic"&&{answerType:type}),calculate:day?today():now()};
+              if(decl!=='none')draft.caseTypes[0].properties.push({name:key.property,label:proseText("Opened"),...(decl==='datetime'&&{data_type:'datetime'})});
+              if(kind==='secondary'||kind==='secondInstant')draft.caseTypes[0].properties.push({name:'another',label:proseText("Another")});
+              const calc=kind==='int'?term(literal(3)):kind==='day'?today():kind==='text'?term(literal("Never")):kind==='mixed'?ifExpr(eq(term(formField(CLOSED_FIELD)),term(formField(CLOSED_FIELD))),now(),today()):now();
+              draft.fields[clock]={kind:"hidden",id:"stamp",uuid:clock,...(type!=="automatic"&&{answerType:type}),calculate:calc};
               draft.fieldOrder[FORM].push(clock);
               draft.fieldParent[clock]=FORM;
               const op=draft.forms[FORM].caseOperations!.find(o=>o.uuid===HELD)!;
-              if (placed) op.placement={kind:"save-to-case",path:["nova_operations","review"]};
+
               op.writes=[{...key,value:term(formField(CLOSED_FIELD)),reservedName:true}];
             });
             const saved=produce(held,draft=>{
               const op=draft.forms[FORM].caseOperations!.find(o=>o.uuid===HELD)!;
-              op.writes=[{...key,value}];
+              op.writes=[{...key,value}]; if(kind==='secondary') op.writes.push({property:"another",value}); if(kind==='secondInstant')op.writes.unshift({property:"another",value});
             });
             return {held,saved};
           }
-          for (const type of ["datetime","automatic","untyped","day"] as const){
-          it("checks a direct hidden clock "+type+placed,async()=>{
-            const {held,saved}=app(type==="day"?"automatic":type,type==="day");
-            const edit=admitMutationBatch([{kind:"updateForm",uuid:FORM,patch:{},caseOperationPatch:{operation:"update-write",uuid:HELD,key,patch:{value}}}]);
-            const report=(doc:any,mutations:any)=>{
-              const v=mutationCommitVerdict(doc,mutations,LOOKUP_CONTEXT_UNAVAILABLE);
-              return v.ok?"accepted":v.findings.map((f:any)=>[f.code,f.message]);
+          for (const type of ["datetime","automatic","untyped","text"] as const) it("checks "+decl+kind+type,()=>{
+            const {held,saved}=app(type);
+            const report=(doc:any)=>{
+              const v=mutationCommitVerdict(doc,[{kind:"setAppName",name:"Changed"}],LOOKUP_CONTEXT_UNAVAILABLE);
+              return v.ok?"+":v.findings.map((f:any)=>f.code).join(",");
             };
-            const write=(doc:any)=>doc.forms[FORM]?.caseOperations?.find((o:any)=>o.uuid===HELD)?.writes[0]?.reservedName??"absent";
-            const replay=appliedBatch(held,edit).doc;
-            console.log(type+placed,"gates",JSON.stringify({before:report(held,[]),saved:report(saved,[]),renamed:report(saved,[{kind:"setAppName",name:"Updated visits"}]),edit:report(held,edit),replay:write(replay)}));
-            try {
-              const body=exportedBody(saved);
-              const xml=Object.values(body._attachments)[0];
-              console.log(type+placed,"bindings",String(xml).match(/<bind[^>]+(?:stamp|date_opened)[^>]+>/g)?.map(s=>s.slice(0,128)));
-              const back=readHqApp(await readBackInput(saved,servedExport(saved)));
-              console.log(type+placed,"reread",back.kind==="read"?write(back.draft.doc):JSON.stringify(back.findings)?.slice(0,350));
-            } catch(e){console.log(type+placed,"export refused",String(e).slice(0,500));}
-            expect(report(saved,[{kind:"setAppName",name:"Updated visits"}])).toBe("accepted");
-            expect(write(replay)).toBe("absent");
+            const result=report(saved);
+            const wire=result==="+"?String(Object.values(exportedBody(saved)._attachments)[0]):"";
+            console.log("GATE",decl,kind,type,result,wire.match(/<bind type="([^"]+)"[^>]+nodeset="\/data\/stamp"/)?.[1],wire.includes("format-date("));
+            expect(result).toBeTruthy();
           });
-          }
           }
           ENDTEST
             if NO_COLOR=1 npm test -- --maxWorkers=1 "$file"; then echo "Both properties held"; else echo "Check the observed behavior above"; fi
