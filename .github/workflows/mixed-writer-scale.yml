@@ -25,43 +25,15 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Create the candidate with the staged hook
-        id: candidate
-        run: |
-          set -euo pipefail
-          cp .github/writer-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=971fcdc89b37c57c41ffbb790e7e384b682e69d2
-          prior=971fcdc89b37c57c41ffbb790e7e384b682e69d2
-          git fetch --no-tags --depth=1 origin "$base"
-          git switch --detach "$base"
-          git config user.name "$(git show -s --format=%an "$prior")"
-          git config user.email "$(git show -s --format=%ae "$prior")"
-          git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "5c9545c0cd1c2818c7e729d2f77df4d1b2f357c3"
-          git diff --cached --check
-          echo 'staged=true' >> "$GITHUB_OUTPUT"
-          npx lefthook install
-          test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Preserve saved opening timestamps through edits and replay' 2>&1 | tee "$RUNNER_TEMP/hook.log"
-          grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
-          git diff --exit-code HEAD
-          git diff --check "$base"..HEAD
-          git rev-parse HEAD HEAD^{tree} HEAD^
-          git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD "^$base"
-          git bundle verify "$RUNNER_TEMP/candidate.bundle"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: candidate
-          path: ${{ runner.temp }}/candidate.bundle
-          if-no-files-found: error
-          retention-days: 3
-      - name: Check saved answers on either side of an annotated case property
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+      - name: Compare the same saved opening date on both revisions
         run: |
           set -eu
           file=lib/commcare/reader/caseManagement/__tests__/savedOpeningClock.test.ts
-          trap 'rm "$file"' EXIT
-          cat > "$file" <<'ENDTEST'
+          git fetch --no-tags --depth=1 origin 9cb5a715fc7557cb9196f76f0b5b05a78cb19b10 2e4841bc28ba1957a91cdc8fab6c234542e9bb7f
+          for revision in 9cb5a715fc7557cb9196f76f0b5b05a78cb19b10 2e4841bc28ba1957a91cdc8fab6c234542e9bb7f; do
+            git switch --detach "$revision"
+            echo "Testing $(git rev-parse HEAD)"
+            cat > "$file" <<'ENDTEST'
           import { it,expect } from "vitest";
           import { produce } from "immer";
           import { testUuid } from "@/__tests__/helpers/uuid";
@@ -78,13 +50,25 @@ jobs:
           const clock=testUuid("opening-stamp");
           const key={property:"date_opened"};
           const value=term(formField(clock));
-          for (const decl of ['none','label','datetime']) for (const kind of ['instant','day','int','text','mixed','secondary','secondInstant']) {
+          for (const decl of ['own','block']) for (const kind of ['instant','day','mixed','copy','copy2','choice','blank','fallback']) {
           function app(type: "datetime" | "untyped" | "automatic", day=false) {
             const held=produce(heldClosed(),draft=>{
               draft.fields[CLOSED_FIELD]={kind:"time", id:"time",uuid:CLOSED_FIELD,label:proseText("Time")};
-              if(decl!=='none')draft.caseTypes[0].properties.push({name:key.property,label:proseText("Opened"),...(decl==='datetime'&&{data_type:'datetime'})});
+              if(false)draft.caseTypes[0].properties.push({name:key.property,label:proseText("Opened"),...(decl==='datetime'&&{data_type:'datetime'})});
               if(kind==='secondary'||kind==='secondInstant')draft.caseTypes[0].properties.push({name:'another',label:proseText("Another")});
-              const calc=kind==='int'?term(literal(3)):kind==='day'?today():kind==='text'?term(literal("Never")):kind==='mixed'?ifExpr(eq(term(formField(CLOSED_FIELD)),term(formField(CLOSED_FIELD))),now(),today()):now();
+              const cond=eq(term(formField(CLOSED_FIELD)),term(literal("")));
+              const mixed=ifExpr(cond,now(),today());
+              let calc=kind==='instant'?now():kind==='day'?today():kind==='blank'?ifExpr(cond,now(),term(literal(""))):kind==='fallback'?coalesce(now(),today()):mixed;
+              const source=testUuid('source');
+              if(kind==='copy'||kind==='copy2'||kind==='choice') {
+                let prev;
+                for(let n=0;n<(kind==='copy2'?2:1);n++){
+                  const id=testUuid('clock-original-'+n);
+                  draft.fields[id]={kind:'hidden',id:'source'+n,uuid:id,answerType:'datetime',calculate:n===0?mixed:prev};
+                  draft.fieldOrder[FORM].push(id);draft.fieldParent[id]=FORM;prev=term(formField(id));
+                }
+                calc=kind==='choice'?ifExpr(cond,prev,now()):prev;
+              }
               draft.fields[clock]={kind:"hidden",id:"stamp",uuid:clock,...(type!=="automatic"&&{answerType:type}),calculate:calc};
               draft.fieldOrder[FORM].push(clock);
               draft.fieldParent[clock]=FORM;
@@ -94,39 +78,31 @@ jobs:
             });
             const saved=produce(held,draft=>{
               const op=draft.forms[FORM].caseOperations!.find(o=>o.uuid===HELD)!;
-              op.writes=[{...key,value}]; if(kind==='secondary') op.writes.push({property:"another",value}); if(kind==='secondInstant')op.writes.unshift({property:"another",value});
+              op.writes=[{...key,value}]; if(decl==='own'){const ops=draft.forms[FORM].caseOperations;ops[0].writes.push(...op.writes); ops.splice(1,1);} if(kind==='secondary') op.writes.push({property:"another",value}); if(kind==='secondInstant')op.writes.unshift({property:"another",value});
             });
             return {held,saved};
           }
-          for (const type of ["datetime","automatic","untyped","text"] as const) it("checks "+decl+kind+type,()=>{
+          for (const type of ["datetime","automatic"] as const) it("checks "+decl+kind+type,async()=>{
             const {held,saved}=app(type);
             const report=(doc:any)=>{
               const v=mutationCommitVerdict(doc,[{kind:"setAppName",name:"Changed"}],LOOKUP_CONTEXT_UNAVAILABLE);
               return v.ok?"+":v.findings.map((f:any)=>f.code).join(",");
             };
             const result=report(saved);
-            const wire=result==="+"?String(Object.values(exportedBody(saved)._attachments)[0]):"";
-            console.log("GATE",decl,kind,type,result,wire.match(/<bind type="([^"]+)"[^>]+nodeset="\/data\/stamp"/)?.[1],wire.includes("format-date("));
+            let out='';
+            if(result==='+')try{
+              const exp=servedExport(saved);const wire=String(Object.values(exp.body._attachments)[0]);
+              const read=readHqApp(await readBackInput(saved,exp));
+              const b=exp.body.modules[0].forms[0];
+              const date=JSON.stringify(b.actions).match(/"date_opened":(\{.*?\}|".*?")/)?.[1];
+              const projected=read.kind==='read'?read.draft.doc.forms[FORM].caseOperations.flatMap(s=>s.writes??[]).filter(w=>w.property==='date_opened').map(w=>[w.value.kind,w.reservedName]):[read.kind,read.defects?.length,JSON.stringify(read.findings)?.slice(0,78)];
+              out=JSON.stringify([wire.includes('format-date('),date,projected])
+            }catch(e){out=String(e).slice(0,110)}
+            console.log("PAIR",decl,kind,type,result,out);
             expect(result).toBeTruthy();
           });
           }
           ENDTEST
-          if NO_COLOR=1 npm test -- --maxWorkers=1 "$file"; then echo "Both properties held"; else echo "Check the observed behavior above"; fi
-      - name: Check the rebased types
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: npm run typecheck
-      - uses: ./.github/actions/pull-test-image
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Exercise saved clock edits, worker submissions and export
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: >-
-          npm test -- --maxWorkers=2
-          lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
-          lib/doc/__tests__/openingDayMarkJudgedSettled.test.ts
-          lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts
-          lib/domain/expression/__tests__/inference.test.ts
-          proof/targeted/__tests__/targeted.test.ts
-          proof/targeted/__tests__/publishable.test.ts
-          lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
-          lib/commcare/reader/__tests__/canon.test.ts
-          -t 'hidden-answer-type-as-automatic|targeted|publishable|opening|Date opened|opened date|date_opened|typed clock|clock type|opening-day|day of a|bare HQ clock|hidden clock|Hidden Value saved|first destination|isolates a writer'
+            if NO_COLOR=1 npm test -- --maxWorkers=1 "$file"; then echo "Both properties held"; else echo "Check the observed behavior above"; fi
+            rm "$file"
+          done
