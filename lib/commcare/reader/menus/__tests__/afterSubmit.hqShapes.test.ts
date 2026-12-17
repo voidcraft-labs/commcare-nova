@@ -9,11 +9,13 @@
  * word HQ's page does not offer.
  */
 import { produce } from "immer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
+import * as routes from "@/lib/domain/retainedCaseChoices";
 import { buildShape } from "../../../__tests__/formLinkDocArbitrary";
 import { expandDoc } from "../../../expander";
+import * as projections from "../../../formLinkProjection";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
 import {
 	readContext,
@@ -375,4 +377,40 @@ describe("links HQ's build or a running app refuses", () => {
 			expect(codesOf(reading)).not.toContain(BUILD);
 		});
 	});
+});
+
+it("reads every automatic link without rebuilding the app’s routes or basic link projection for each one", async () => {
+	const frames = vi.spyOn(routes, "caseFrames");
+	const projection = vi.spyOn(projections, "formLinkProjectionContext");
+	try {
+		async function count(size: number) {
+			const doc = buildShape(
+				Array.from({ length: size }, () => ({ toMenu: false })),
+				{ kind: "none" },
+			);
+			const read = readDoc(
+				await readMenusOfDoc(doc, () => {
+					frames.mockClear();
+					projection.mockClear();
+				}),
+			);
+			expect(formNamed(read, "Check").formLinks).toHaveLength(size);
+			const basic = new Set(
+				projection.mock.results.flatMap((result, index) =>
+					result.type === "return" &&
+					projection.mock.calls[index]?.[1]?.moduleKinds === "basic"
+						? [result.value]
+						: [],
+				),
+			);
+			return { routes: frames.mock.calls.length, projections: basic.size };
+		}
+		const one = await count(1);
+		expect(one.routes).toBeGreaterThan(0);
+		expect(one.projections).toBeGreaterThan(0);
+		expect(await count(12)).toEqual(one);
+	} finally {
+		projection.mockRestore();
+		frames.mockRestore();
+	}
 });

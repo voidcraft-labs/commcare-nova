@@ -2,7 +2,7 @@ import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { moduleExpressionContexts } from "../../expressionContext";
-import { searchChoiceDeclarations } from "../../hq/searchChoiceDeclarations";
+import { searchChoiceDeclarationsForMenus } from "../../hq/searchChoiceDeclarations";
 import type { LookupWireNaming } from "../../lookup/naming";
 import { recognizedChoiceRef } from "../../lookup/readPath";
 import {
@@ -134,9 +134,46 @@ export function validateQueriedChoiceSources(
 /** A Search choice must bind in Core before it can be edited or published. */
 export function validateQueriedSearchChoiceSources(
 	doc: BlueprintDoc,
+	modules: readonly Uuid[],
+	naming: () => LookupWireNaming,
+): ReadonlyMap<Uuid, ValidationError[]> {
+	const findings = new Map<Uuid, ValidationError[]>();
+	const requests = new Map<Uuid, ReadonlySet<string>>();
+	const checks = new Map<
+		Uuid,
+		(missing: ReadonlySet<string> | Error) => ValidationError[]
+	>();
+	for (const moduleUuid of modules) {
+		const { errors, required, check } = searchChoiceReads(
+			doc,
+			moduleUuid,
+			naming,
+		);
+		if (errors.length) findings.set(moduleUuid, errors);
+		else if (required.size) {
+			requests.set(moduleUuid, new Set([...required.values()].flat()));
+			checks.set(moduleUuid, check);
+		}
+	}
+	if (requests.size) {
+		try {
+			const missing = missingSearchChoiceFixtures(doc, naming(), requests);
+			for (const [uuid, check] of checks)
+				findings.set(uuid, check(missing.get(uuid) ?? new Set()));
+		} catch (error) {
+			rethrowWorkStop(error);
+			if (!(error instanceof Error)) throw error;
+			for (const [uuid, check] of checks) findings.set(uuid, check(error));
+		}
+	}
+	return findings;
+}
+
+function searchChoiceReads(
+	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	naming: () => LookupWireNaming,
-): ValidationError[] {
+) {
 	const mod = doc.modules[moduleUuid];
 	const inputs = mod.caseListConfig?.searchInputs ?? [];
 	const errors: ValidationError[] = [];
@@ -210,33 +247,24 @@ export function validateQueriedSearchChoiceSources(
 		}
 		if (problem) errors.push(invalid(index, problem));
 	}
-	if (required.size && !errors.length) {
-		const needed = new Set([...required.values()].flat());
-		try {
-			const missing = missingSearchChoiceFixtures(
-				doc,
-				naming(),
-				moduleUuid,
-				needed,
+	function check(missing: ReadonlySet<string> | Error) {
+		if (missing instanceof Error)
+			return [...required.keys()].map((index) =>
+				invalid(index, missing.message),
 			);
-			for (const [index, ids] of required) {
-				const id = ids.find((id) => missing.has(id));
-				if (id)
-					errors.push(
-						invalid(
-							index,
-							`Search’s choice label, code or order reads ${searchChoiceReadName(id)}. CommCare needs another part of the same Search entry to load those data, such as a starting value or its choice rows.`,
-						),
-					);
-			}
-		} catch (error) {
-			rethrowWorkStop(error);
-			if (!(error instanceof Error)) throw error;
-			for (const index of required.keys())
-				errors.push(invalid(index, error.message));
+		for (const [index, ids] of required) {
+			const id = ids.find((id) => missing.has(id));
+			if (id)
+				errors.push(
+					invalid(
+						index,
+						`Search’s choice label, code or order reads ${searchChoiceReadName(id)}. CommCare needs another part of the same Search entry to load those data, such as a starting value or its choice rows.`,
+					),
+				);
 		}
+		return errors;
 	}
-	return errors;
+	return { errors, required, check };
 }
 
 /** The instances Core can read when it evaluates a choice label, code or
@@ -275,22 +303,20 @@ function searchChoiceReadName(id: string) {
 function missingSearchChoiceFixtures(
 	doc: BlueprintDoc,
 	lookupNaming: LookupWireNaming,
-	moduleUuid: Uuid,
-	needed: ReadonlySet<string>,
-): ReadonlySet<string> {
+	requests: ReadonlyMap<Uuid, ReadonlySet<string>>,
+): ReadonlyMap<Uuid, ReadonlySet<string>> {
 	const profiles = Object.keys(doc.appSettings.installationProfiles ?? {}).map(
 		(id) => uuidSchema.parse(id),
 	);
-	const missing = new Set<string>();
+	const missing = new Map<Uuid, Set<string>>();
 	for (const installationProfileUuid of [undefined, ...profiles]) {
-		const declarations = searchChoiceDeclarations(
+		const byMenu = searchChoiceDeclarationsForMenus(
 			doc,
 			lookupNaming,
-			moduleUuid,
-			needed,
+			requests,
 			installationProfileUuid,
 		);
-		if (declarations)
+		for (const [uuid, declarations] of byMenu)
 			for (const [id, source] of declarations)
 				if (
 					source === null ||
@@ -300,8 +326,11 @@ function missingSearchChoiceFixtures(
 							id === "locations" &&
 							source === "jr://fixture/commtrack:locations"
 						))
-				)
-					missing.add(id);
+				) {
+					const ids = missing.get(uuid) ?? new Set<string>();
+					ids.add(id);
+					missing.set(uuid, ids);
+				}
 	}
 	return missing;
 }

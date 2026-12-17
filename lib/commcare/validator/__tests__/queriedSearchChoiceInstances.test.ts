@@ -1,5 +1,5 @@
 import AdmZip from "adm-zip";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { declareWorkerProperties, editDoc } from "@/lib/__tests__/docHelpers";
 import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
@@ -14,6 +14,7 @@ import {
 	type XmlEvidence,
 	xmlChildren,
 } from "@/lib/commcare/__tests__/xmlEvidence";
+import * as parts from "@/lib/commcare/compileParts";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { runValidation } from "@/lib/commcare/validator/runner";
@@ -226,3 +227,52 @@ it.each(["remote", "multiple"] as const)(
 		).not.toContain(`search-input:${query?.attributes["storage-instance"]}`);
 	},
 );
+
+it("prints each profile once and never lends the remote Search's session to a second menu", () => {
+	const remote = testUuid("remote-menu");
+	const profile = testUuid("english-profile");
+	const doc = editDoc(sessionLabelDoc("multiple"), (draft) => {
+		const source = draft.modules[draft.moduleOrder[0]];
+		draft.modules[remote] = {
+			...source,
+			uuid: remote,
+			id: "remote",
+			name: "Remote",
+			caseSearchConfig: {},
+			caseListMenuItem: {},
+		};
+		const config = source.caseListConfig;
+		if (!config) throw new Error("The menu has Search inputs");
+		draft.modules[remote].caseListConfig = {
+			...config,
+			searchInputs: config.searchInputs.map((input, index) => ({
+				...input,
+				uuid: testUuid(`remote-search-${index}`),
+			})),
+		};
+		draft.moduleOrder.push(remote);
+		draft.formOrder[remote] = [];
+		draft.appSettings.installationProfiles = {
+			[profile]: {
+				uuid: profile,
+				name: "English",
+				languages: ["eng"],
+				requiresPracticeWorker: false,
+			},
+		};
+	});
+	const print = vi.spyOn(parts, "compileSuiteNavigation");
+	try {
+		const findings = runValidation(doc, promptLookupContext).filter(
+			(error) => error.code === "CASE_LIST_SEARCH_INPUT_OPTIONS_FILTER_SCOPE",
+		);
+		expect(findings.map((error) => error.location.moduleUuid)).toEqual([
+			doc.moduleOrder[0],
+		]);
+		expect(
+			print.mock.calls.map(([, , options]) => options?.installationProfileUuid),
+		).toEqual([undefined, profile]);
+	} finally {
+		print.mockRestore();
+	}
+});

@@ -465,6 +465,7 @@ export function caseListReturnFirstMenuCase(
 export function linksSharingFirstMenuCase(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
+	entries?: readonly FormLinkEntry[],
 ): readonly {
 	readonly entry: FormLinkEntry;
 	readonly target: ResolvedFormLinkTarget;
@@ -473,7 +474,7 @@ export function linksSharingFirstMenuCase(
 	if (sharedCaseProjection(doc) === undefined) return [];
 	const form = doc.forms[formUuid];
 	if (form === undefined) return [];
-	return formLinkEntries(form).flatMap((entry) => {
+	return (entries ?? formLinkEntries(form)).flatMap((entry) => {
 		const target = resolveFormLinkTarget(doc, formUuid, entry.link.target);
 		if (
 			target === undefined ||

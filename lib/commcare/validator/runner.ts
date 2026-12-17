@@ -349,6 +349,11 @@ export function* structuralValidationSteps(
 
 	const entryPlan = entryPlanContext(doc);
 	const lookupSession = lookupSessionVerdict(doc);
+	const searchFindings = validateQueriedSearchChoiceSources(
+		doc,
+		doc.moduleOrder.filter((uuid) => scopeHasModule(scope, uuid)),
+		naming,
+	);
 	for (const moduleUuid of doc.moduleOrder) {
 		const mod =
 			menuWithInheritedCaseSettings(doc, moduleUuid) ?? doc.modules[moduleUuid];
@@ -358,7 +363,7 @@ export function* structuralValidationSteps(
 		// point is skipping the work, not post-filtering its output.
 		if (inModuleScope) {
 			errors.push(
-				...validateQueriedSearchChoiceSources(doc, moduleUuid, naming),
+				...(searchFindings.get(moduleUuid) ?? []),
 				...validateCaseListDeviceLookupSession(doc, moduleUuid, lookupSession),
 			);
 			for (const rule of MODULE_RULES) {

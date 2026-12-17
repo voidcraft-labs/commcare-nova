@@ -30,12 +30,13 @@ import {
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
-import { carriedCreates } from "@/lib/domain/advancedEntryDatums";
+import { createsCarriedByLink } from "@/lib/domain/advancedEntryDatums";
 import { caseSlotFacts } from "@/lib/domain/basicCaseSlots";
 import {
 	type FormLinkDatumName,
 	formLinkSelectionName,
 } from "@/lib/domain/expression/types";
+import { firstOrderedModuleListingForm } from "@/lib/domain/formMembership";
 import { routeContainsForm } from "@/lib/domain/listedForms";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { emissionPlan } from "../../emissionPlan";
@@ -1220,7 +1221,11 @@ function readOtherwiseAndLinks(
 	// Nova's link would carry the case, and every stage that plans the form
 	// would plan it so: each such link is refused before any does. The rest
 	// are read on, so their own findings stand beside it.
-	const unhanded = unhandedLinks(provisionalDocument(ctx), form);
+	const unhanded = unhandedLinks(
+		snapshot,
+		form,
+		formLinkEntries({ formLinks, otherwise }),
+	);
 	if (unhanded.size === 0) return;
 	placeUnhanded(ctx, form, unhanded);
 	reading.links = reads.filter((one) => !unhanded.has(one.uuid));
@@ -1537,7 +1542,7 @@ type Unhanded = "names-another" | "absent" | "never-created" | "another-type";
  * Nova's link carries a case the form creates into a destination that
  * chooses one of its type, by automatic matching or by a carried value or
  * condition that reads its session value (`advancedEntryDatums.ts::
- * carriedCreates`). Which creates HQ's ordinary form gives a session value is
+ * createsCarriedByLink`). Which creates HQ's ordinary form gives a session value is
  * a fact of the form as HQ holds it, never of Nova's plan for it, which can
  * move a carried Save to Case create into a subcase: its active `open_case`
  * and its Case Management subcases outside a repeat (`hqNewCaseTypes`).
@@ -1573,16 +1578,17 @@ type Unhanded = "names-another" | "absent" | "never-created" | "another-type";
 function unhandedLinks(
 	doc: BlueprintDoc,
 	form: DraftForm,
+	entries: ReturnType<typeof formLinkEntries>,
 ): ReadonlyMap<Uuid, Unhanded> {
 	const found = new Map<Uuid, Unhanded>();
 	if (form.docType !== "Form") return found;
 	const source = doc.forms[form.uuid];
 	if (source === undefined) return found;
-	const entries = formLinkEntries(source);
+
 	if (entries.length === 0) return found;
-	const moduleUuid = doc.moduleOrder.find((uuid) =>
-		(doc.formOrder[uuid] ?? []).includes(form.uuid),
-	);
+	const moduleUuid = firstOrderedModuleListingForm(doc, form.uuid) as
+		| Uuid
+		| undefined;
 	if (moduleUuid === undefined) return found;
 	try {
 		const several = caseSlotFacts(doc, form.uuid).severalCases;
@@ -1594,42 +1600,58 @@ function unhandedLinks(
 		const operations = new Map(
 			(source.caseOperations ?? []).map((one) => [one.uuid, one]),
 		);
+		// All links see the same basic entry before any link can promote a
+		// Save to Case operation. Match each target separately, even where
+		// multiple links would take the same create.
+		const basic = formLinkProjectionContext(doc, { moduleKinds: "basic" });
+		const frame = entryFrameDatums(doc, basic, moduleUuid, form.uuid);
+		const created = hqCreatedTypes(form, moduleCaseType);
+		const shared = new Set(
+			linksSharingFirstMenuCase(doc, form.uuid, entries).map(
+				(one) => one.entry.link.uuid,
+			),
+		);
 		for (const entry of entries) {
-			// The creates this one link carries.
-			const alone = withCandidate(doc, (draft) => {
-				const own = draft.forms[form.uuid];
-				if (own === undefined) return;
-				if (entry.role === "destination") {
-					own.formLinks = [entry.link as FormLink];
-					delete own.otherwise;
-				} else delete own.formLinks;
+			if (entry.link.datums !== undefined) continue;
+			const unmatched = (excluded: ReadonlySet<Uuid>) => {
+				// An otherwise alone has no destination stack.
+				if (entry.role === "otherwise") return [];
+				const target = resolveFormLinkTarget(doc, form.uuid, entry.link.target);
+				if (!target) throw new Error("The destination has no menu.");
+				const out = new Set(
+					basic
+						.newCaseDatums(form.uuid)
+						.filter((one) => excluded.has(one.operationUuid))
+						.map((one) => one.id),
+				);
+				const held = frame.filter((one) => !out.has(one.id));
+				return matchFrameToSource(targetFrameChildren(doc, basic, target), held)
+					.unmatched;
+			};
+			const carried = [
+				...createsCarriedByLink(doc, form.uuid, entry).keys(),
+			].flatMap((uuid) => {
+				const operation = operations.get(uuid);
+				return operation === undefined ? [] : [operation];
 			});
-			const carried = [...carriedCreates(alone, form.uuid).keys()].flatMap(
-				(uuid) => {
-					const operation = operations.get(uuid);
-					return operation === undefined ? [] : [operation];
-				},
-			);
 			if (carried.length === 0) {
 				// A several-case form holds no case operation for a subcase HQ's
 				// build writes nothing of, yet HQ's automatic matching still fills
 				// the destination's case of its type from its session value.
+				const missing = unmatched(new Set());
 				if (
 					several &&
-					entry.link.datums === undefined &&
-					fillsFromSubcase(alone, form.uuid, entry.link.uuid, valued)
+					missing.some(
+						(datum) =>
+							datum.caseType !== undefined &&
+							(valued.get(datum.caseType) ?? 0) > 0,
+					)
 				)
 					found.set(entry.link.uuid, "never-created");
 				else if (
 					!several &&
-					entry.link.datums === undefined &&
-					readsAnotherType(
-						alone,
-						form.uuid,
-						moduleUuid,
-						entry.link.uuid,
-						hqCreatedTypes(form, moduleCaseType),
-					)
+					!shared.has(entry.link.uuid) &&
+					readsAnotherType(doc, form.uuid, moduleUuid, missing, frame, created)
 				)
 					found.set(entry.link.uuid, "another-type");
 				continue;
@@ -1644,18 +1666,20 @@ function unhandedLinks(
 					count > (valued.get(type) ?? 0) ? [type] : [],
 				),
 			);
-			if (short.size > 0)
+			if (short.size > 0) {
+				const out = new Set(
+					carried
+						.filter((one) => short.has(typeOf(one)))
+						.map((one) => one.uuid),
+				);
+				const missing = unmatched(out);
 				found.set(
 					entry.link.uuid,
-					hqFrameReads(
-						alone,
-						form.uuid,
-						moduleUuid,
-						entry.link.uuid,
-						carried.filter((one) => short.has(typeOf(one))),
-					),
+					missing.some((datum) => !frame.some((one) => one.id === datum.id))
+						? "absent"
+						: "names-another",
 				);
-			else if (several) found.set(entry.link.uuid, "never-created");
+			} else if (several) found.set(entry.link.uuid, "never-created");
 		}
 	} catch (error) {
 		rethrowWorkStop(error);
@@ -1663,29 +1687,6 @@ function unhandedLinks(
 		return new Map();
 	}
 	return found;
-}
-
-/**
- * Whether a destination's case Nova's projection of one automatic link
- * leaves unmatched is of a type HQ's entry gives a subcase session value
- * of, which HQ's matching then reads (`workflow.py::_find_best_match`).
- */
-function fillsFromSubcase(
-	alone: BlueprintDoc,
-	formUuid: Uuid,
-	linkUuid: Uuid,
-	valued: ReadonlyMap<string, number>,
-): boolean {
-	const basic = formLinkProjectionContext(alone, { moduleKinds: "basic" });
-	const link = projectAfterSubmit(alone, basic, formUuid)?.links.find(
-		(one) => one.uuid === linkUuid,
-	);
-	return (
-		link?.unmatched.some(
-			(datum) =>
-				datum.caseType !== undefined && (valued.get(datum.caseType) ?? 0) > 0,
-		) === true
-	);
 }
 
 /**
@@ -1702,21 +1703,16 @@ function fillsFromSubcase(
  * (`linksSharingFirstMenuCase`), as the commit gate decides it.
  */
 function readsAnotherType(
-	alone: BlueprintDoc,
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 	moduleUuid: Uuid,
-	linkUuid: Uuid,
+	unmatched: ReturnType<typeof entryFrameDatums>,
+	frame: ReturnType<typeof entryFrameDatums>,
 	hqCreated: ReadonlySet<string> | undefined,
 ): boolean {
-	if (hqCreated === undefined) return false;
-	if (
-		linksSharingFirstMenuCase(alone, formUuid).some(
-			(one) => one.entry.link.uuid === linkUuid,
-		)
-	)
-		return false;
-	const source = alone.forms[formUuid];
-	const moduleCaseType = alone.modules[moduleUuid]?.caseType;
+	if (hqCreated === undefined || !unmatched.length) return false;
+	const source = doc.forms[formUuid];
+	const moduleCaseType = doc.modules[moduleUuid]?.caseType;
 	const created = new Set(
 		(source?.caseOperations ?? []).flatMap((one) =>
 			one.action === "create"
@@ -1726,15 +1722,8 @@ function readsAnotherType(
 					: [],
 		),
 	);
-	const basic = formLinkProjectionContext(alone, { moduleKinds: "basic" });
-	const link = projectAfterSubmit(alone, basic, formUuid)?.links.find(
-		(one) => one.uuid === linkUuid,
-	);
-	if (link === undefined || link.unmatched.length === 0) return false;
-	const held = new Set(
-		entryFrameDatums(alone, basic, moduleUuid, formUuid).map((one) => one.id),
-	);
-	return link.unmatched.every(
+	const held = new Set(frame.map((one) => one.id));
+	return unmatched.every(
 		(datum) =>
 			held.has(datum.id) &&
 			(datum.caseType === undefined ||
@@ -1825,48 +1814,15 @@ function hqNewCaseTypes(
 	return counts;
 }
 
-/**
- * Whether HQ's frame for one link reads values the form's session holds:
- * the link projected over the form with the creates HQ gives no session
- * value taken out, as HQ's matching never meets them, every menu read as the
- * ordinary one HQ holds.
- */
-function hqFrameReads(
-	alone: BlueprintDoc,
-	formUuid: Uuid,
-	moduleUuid: Uuid,
-	linkUuid: Uuid,
-	unvalued: readonly CaseOperation[],
-): "names-another" | "absent" {
-	const out = new Set(unvalued.map((one) => one.uuid));
-	const hq = withCandidate(alone, (draft) => {
-		const own = draft.forms[formUuid];
-		if (own?.caseOperations !== undefined)
-			own.caseOperations = own.caseOperations.filter(
-				(one) => !out.has(one.uuid),
-			);
-	});
-	const basic = formLinkProjectionContext(hq, { moduleKinds: "basic" });
-	const held = new Set(
-		entryFrameDatums(hq, basic, moduleUuid, formUuid).map((one) => one.id),
-	);
-	const link = projectAfterSubmit(hq, basic, formUuid)?.links.find(
-		(one) => one.uuid === linkUuid,
-	);
-	return link?.unmatched.some((datum) => !held.has(datum.id)) === true
-		? "absent"
-		: "names-another";
-}
-
 /** Whether the gate's `FORM_LINK_DATUMS_INCOMPLETE` holds of the form's links over the
  *  document: a destination whose case the link's carried values, or automatic matching, leave
  *  empty. */
 function leavesTargetCaseEmpty(ctx: ReadContext, form: DraftForm): boolean {
 	const doc = ctx.doc;
 	if (doc === undefined) return false;
-	const moduleUuid = doc.moduleOrder.find((uuid) =>
-		(doc.formOrder[uuid] ?? []).includes(form.uuid),
-	);
+	const moduleUuid = firstOrderedModuleListingForm(doc, form.uuid) as
+		| Uuid
+		| undefined;
 	if (moduleUuid === undefined) return false;
 	try {
 		return runFormRules(doc, form.uuid, moduleUuid, entryPlanContext(doc)).some(
