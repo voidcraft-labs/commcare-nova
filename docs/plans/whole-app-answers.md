@@ -124,10 +124,7 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   types every form's operations with nothing carried in, under the indexes
   of the forms no layout decides: answers there that read an index are
   derived once more, and kept for indexes the rounds may never assume.
-- The answers that still cost a walk per ask because their key is a function
-  or an object made per call: `caseScalarTextGuards` and its siblings asked
-  with a placement predicate, and the case change edit verdict,
-  keyed by its candidate operation's JSON text.
+- The case change edit verdict still keys by the candidate operation's JSON text.
 - One definition each of "this menu is Advanced" and "this menu owns this
   form".
 - Three reducers derive whole-app answers on a settled copy of the draft
@@ -137,15 +134,6 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   is a document of its own, whose answers the batch's end does not share.
 - The old functions stay as the oracle over the proof corpus until they agree
   everywhere, then go.
-- Four more walks of a form's tree fold into the slice's walk
-  (`fieldWalk.ts::walkFormTree`), each reading the slice's tree in place of
-  the document's records: the structure's, which descends only into a group,
-  section or repeat (`expression/formStructure.ts`); the layout's, which
-  descends only into a field it holds (`submissionLayout.ts`); the doc
-  walk's, which descends only into a container (`lib/doc/fieldWalk.ts::
-  buildFieldTree`); and the preview's, which descends where an order entry
-  is present for a field it holds (`lib/preview/engine/fieldTree.ts::
-  buildFieldTree`).
 - The reconciler's refold commits a document folded from the confirmed
   lineage (`lib/collab/reconciler.ts::refoldDisplayed`), so after a peer's
   edit every part touched locally since load is a new object, and every
@@ -178,10 +166,8 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
 
 ## Found by measuring one edit, not yet fixed
 
-- Per-form answers still keyed by the whole document, which an edit of one
-  form derives again for every form: form expression facts, entry datum
-  supplies, the case placement plan and what stands on it, the generated
-  node plan, and the form node graph of a form-link slot's context.
+- Measure the cross-form dependencies that remain after sharing typed
+  field maps, basic action placements, entry supplies and scalar text.
 - The reconciler's echo applies a batch the store already applied, and on
   equal documents keeps its own object, not the fold
   (`lib/collab/reconciler.ts::refoldDisplayed`), so the echo's answers are

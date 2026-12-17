@@ -603,7 +603,7 @@ export function partsAnswerWithLookup<V extends object, T>(
 ): (view: V) => Frozen<T> {
 	const keys = Object.keys(parts) as (keyof V)[];
 	const kept = (other: Record<keyof V, object>): Frozen<T> | undefined => {
-		const at = partsStep(owner.root, keys, other);
+		const at = partsStep<Record<keyof V, object>>(owner.root, keys, other);
 		return at === undefined || at.value === NOTHING
 			? undefined
 			: (at.value as Frozen<T>);
@@ -611,7 +611,11 @@ export function partsAnswerWithLookup<V extends object, T>(
 	const owner: Slot = slot(name, (view: V) => derive(view, kept), {});
 	return (view) => {
 		if (!partsSettled(keys, view)) return owner.derive(view) as Frozen<T>;
-		const at = partsStep(owner.root, keys, keysOf(view));
+		const at = partsStep<Record<keyof V, object>>(
+			owner.root,
+			keys,
+			keysOf(view),
+		);
 		if (at === undefined) return owner.derive(view) as Frozen<T>;
 		if (at.value !== NOTHING) return at.value as Frozen<T>;
 		return settle(owner, at, true, view) as Frozen<T>;
