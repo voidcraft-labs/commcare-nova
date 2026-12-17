@@ -1,0 +1,84 @@
+name: Targeted mixed-writer-scale tests
+on:
+  push:
+    branches: [step7/mixed-writer-scale]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - name: Measure catalog visits on the unmodified base
+        run: |
+          set -euo pipefail
+          git apply --include="lib/commcare/reader/caseManagement/__tests__/catalogWork.test.ts" .github/writer-changes.patch
+          if NO_COLOR=1 npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/catalogWork.test.ts 2>&1 | tee "$RUNNER_TEMP/base.log"; then
+            echo "Base unexpectedly passed"
+            exit 1
+          fi
+          grep -E 'expected [0-9]+ to be less than or equal to' "$RUNNER_TEMP/base.log"
+      - name: Check the exact staged files
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          mv .github/writer-changes.patch "$RUNNER_TEMP/changes.patch"
+          git restore --source=9cb5a715fc7557cb9196f76f0b5b05a78cb19b10 --staged --worktree -- .github
+          rm -f lib/commcare/reader/caseManagement/__tests__/catalogWork.test.ts
+          git apply --index "$RUNNER_TEMP/changes.patch"
+          test "$(git write-tree)" = "663dc854de1eb3d9388877d7c61c787fadaa1e2e"
+          git diff --cached --check 9cb5a715fc7557cb9196f76f0b5b05a78cb19b10
+          git restore --source=HEAD --staged --worktree -- .github
+          npx lefthook run pre-commit
+          git diff --exit-code
+          git restore --source=9cb5a715fc7557cb9196f76f0b5b05a78cb19b10 --staged --worktree -- .github
+          test "$(git write-tree)" = "663dc854de1eb3d9388877d7c61c787fadaa1e2e"
+      - name: Check the rebased types
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - uses: ./.github/actions/pull-test-image
+        if: ${{ !cancelled() }}
+      - name: Exercise writer and cost paths
+        if: ${{ !cancelled() }}
+        run: >-
+          npm test -- --maxWorkers=2
+          lib/commcare/reader/__tests__/defects.test.ts
+          lib/commcare/reader/caseManagement/__tests__/basicActions.hqShapes.test.ts
+          lib/commcare/reader/caseManagement/__tests__/catalog.test.ts
+          lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
+          lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts
+          lib/commcare/reader/caseManagement/__tests__/saveToCase.priorGuardLinks.test.ts
+          lib/commcare/reader/caseManagement/__tests__/saveToCase.roundTrip.test.ts
+          lib/commcare/reader/caseManagement/__tests__/sharedWriters.test.ts
+          lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts
+          lib/commcare/validator/__tests__/hiddenValueWriterAgreement.test.ts
+          lib/commcare/validator/rules/__tests__/fieldKindMatchesPropertyType.test.ts
+          lib/deployment/hqChanges/__tests__/plan.test.ts
+          lib/domain/__tests__/caseTypes.test.ts
+          lib/domain/__tests__/entryDatumSupplies.test.ts
+          lib/domain/expression/__tests__/inference.test.ts
+          lib/domain/expression/__tests__/recordCoercions.test.ts
+          lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
+          lib/domain/__tests__/draftAnswers.test.ts
+          lib/doc/__tests__/openingDayMarkJudgedSettled.test.ts
+          lib/doc/__tests__/wholeAppDerivationCost.test.ts
+          lib/doc/__tests__/incrementalValidationScope.test.ts
+          lib/doc/__tests__/formSliceCarry.test.ts
+          lib/commcare/reader/caseManagement/__tests__/catalogWork.test.ts
+          lib/commcare/reader/xform/__tests__/hiddenBindingCost.test.ts
