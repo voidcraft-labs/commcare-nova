@@ -1027,7 +1027,23 @@ describe("a submenu's new case and its root menu's first form", () => {
 
 	it("refuses a registration of the type the root's first form chooses", () => {
 		const { doc, childForm } = nestedRegistration("followup", "patient");
+		const ctx = formLinkProjectionContext(doc);
+		const datums = entrySessionDatums(
+			doc,
+			ctx,
+			nestedIds(doc).child,
+			childForm,
+		);
 		const findings = takenFindings(doc);
+		expect(
+			entrySessionDatums(
+				doc,
+				formLinkProjectionContext(doc),
+				nestedIds(doc).child,
+				childForm,
+			),
+		).toBe(datums);
+		expect(takenFindings(doc)).toEqual(findings);
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.location.formUuid).toBe(childForm);
 		expect(findings[0]?.details).toMatchObject({

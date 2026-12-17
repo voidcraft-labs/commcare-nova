@@ -437,6 +437,15 @@ function literalStoredText(
 	return text;
 }
 
+/** Only a typed leaf gets a separate node when it reads now(). */
+export function storedAsTypedInstant(leaf: InstantLeaf): boolean {
+	return (
+		leaf.class === "typed" ||
+		((leaf.class === "day-only" || leaf.class === "unknown") &&
+			leaf.held === "date")
+	);
+}
+
 /** CommCare HQ's spelling of a UTC midnight. */
 const STORED_MIDNIGHT = "T00:00:00.000000Z";
 
@@ -498,25 +507,21 @@ export function storedDatetimeValue(
 		case "leaf":
 			break;
 	}
-	const typed = (expression: Expression): WireExpr => {
-		const node = clock?.(expression);
-		return node === undefined
-			? storedInstantValue(emit.value(expression))
-			: storedClockValue(node);
-	};
 	switch (operand.class) {
 		case "literal-instant":
 			return w.str(literalStoredText(operand));
 		case "typed":
-			return typed(operand.value);
 		case "day-only":
-			return operand.held === "date"
-				? typed(operand.value)
-				: dayTextMidnight(emit.value(operand.value));
-		case "unknown":
-			return operand.held === "date"
-				? typed(operand.value)
-				: emit.value(operand.value);
+		case "unknown": {
+			if (!storedAsTypedInstant(operand))
+				return operand.class === "day-only"
+					? dayTextMidnight(emit.value(operand.value))
+					: emit.value(operand.value);
+			const node = clock?.(operand.value);
+			return node === undefined
+				? storedInstantValue(emit.value(operand.value))
+				: storedClockValue(node);
+		}
 		case "text":
 		case "not-instant":
 			return emit.value(operand.value);

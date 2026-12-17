@@ -1294,8 +1294,10 @@ the root's selection id, CommCare asks for that case first and never mints
 the new id, and HQ's build still has the form's case block read
 `case_id_new_<type>_<i>`, so the form cannot open (a lane run showed Android's
 "Logic references … case_id_new_patient_0 which is not a valid question or
-value"). The projection reports that walk
-(`hqRootAlignmentTakenNewCase`, `onRootSelectionTakesNewCase`) and
+value"). The entry projection records that walk
+(`hqRootAlignmentTakenNewCase`, `entryProjection`) beside its datums, along
+with parent selection conflicts and selection limit mismatches. The three
+checks see the same findings whichever asks first, and
 `validator/rules/parentSelection.ts::rootSelectionTakesNewCase` refuses the
 form (`NESTED_MENU_NEW_CASE_TAKES_ROOT_CASE`), so the local suite never
 writes the shape either. An advanced form's open-action datums follow the
@@ -1713,7 +1715,10 @@ exact and Core parses nothing; a literal folded to its stored text
 typed leaf that reads the clock is read once into a Hidden Value
 `nova_instant_<operation id>_<n>` of the operation's `nova_operations` group,
 with no control and no `type`, which the row reads through `current()`,
-because each print of a value evaluates it again. HQ's form builder writes a
+because each print of a value evaluates it again. The generated node plan
+names each such leaf before emission, after the other nodes of the scope,
+using the same classification as the writer (`storedAsTypedInstant`).
+HQ's form builder writes a
 row's bind with no `type`, and Core's `Recalculate.wrapData` would wrap an
 untyped calculated Date as the day alone, which is why the value is text.
 Every `@date_modified` bind stays `xsd:dateTime`, the builder's own spelling.

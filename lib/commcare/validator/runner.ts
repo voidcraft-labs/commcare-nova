@@ -1,4 +1,5 @@
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { formLinkProjectionContext } from "../formLinkProjection";
 import { type LookupWireNaming, lookupWireNaming } from "../lookup/naming";
 import {
 	validateQueriedChoiceSources,
@@ -406,9 +407,12 @@ export function* structuralValidationSteps(
 	);
 	whole.push(...lookupFindings);
 	if (lookupFindings.length === 0) {
-		whole.push(...parentSelectionConflicts(doc, lookupContext));
-		whole.push(...rootSelectionTakesNewCase(doc, lookupContext));
-		whole.push(...groupedRootCaseNeverChosen(doc, lookupContext));
+		const projection = formLinkProjectionContext(doc, {
+			lookupNaming: lookupContext.kind === "available" ? naming() : undefined,
+		});
+		whole.push(...parentSelectionConflicts(doc, projection));
+		whole.push(...rootSelectionTakesNewCase(doc, projection));
+		whole.push(...groupedRootCaseNeverChosen(doc, projection));
 	}
 
 	yield;

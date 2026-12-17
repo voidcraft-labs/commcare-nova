@@ -97,7 +97,7 @@ import type {
 	FormExpressionSlotRef,
 	PropertyRef,
 } from "@/lib/domain/expression/types";
-import { walkExpressionNodes } from "@/lib/domain/expression/walk";
+
 import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
 import { type FormSlice, formSliceOf } from "@/lib/domain/formSlice";
 import {
@@ -132,7 +132,11 @@ import {
 	type CountPlacementRowNames,
 	countPlacementRowPieces,
 } from "./countPlacementRow";
-import { datetimeCaseValue, datetimeCaseValuePath } from "./datetimeCaseValue";
+import {
+	datetimeCaseValue,
+	datetimeCaseValuePath,
+	holdsClockRead,
+} from "./datetimeCaseValue";
 import { appendChildren, prependChildren, relinkSiblings } from "./domSplice";
 import { formCasePropertyRead } from "./formCaseRead";
 import type { FormExpressionEmission } from "./formExpressions";
@@ -3780,13 +3784,4 @@ function emitAnchoredProperty(
 			"A scalar record property cannot traverse a collection relation. The on-device compatibility gate must reject this expression before emission.",
 		);
 	return w.append(base, [casePropertyStep(property.property)]);
-}
-
-/** Whether an expression reads the device's clock, `now()`. */
-function holdsClockRead(expression: Expression): boolean {
-	let found = false;
-	walkExpressionNodes(expression, (node) => {
-		if (node.kind === "now") found = true;
-	});
-	return found;
 }

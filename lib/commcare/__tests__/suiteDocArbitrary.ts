@@ -53,7 +53,6 @@ import {
 	resolveCaseListConfig,
 } from "@/lib/__tests__/docHelpers";
 import { groupedRootCaseNeverChosen } from "@/lib/commcare/validator/rules/groupedRootCase";
-import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { declaredForContent } from "@/lib/doc/platformDeclaration";
 import { authoredSearchWorkflow } from "@/lib/doc/searchWorkflowPlan";
 import {
@@ -1067,10 +1066,7 @@ function groupingTheNestedGateAdmits(doc: BlueprintDoc): BlueprintDoc {
 	const nested = produce(doc, (draft) => {
 		draft.modules[child] = { ...doc.modules[child], parentModuleUuid: root };
 	});
-	if (
-		groupedRootCaseNeverChosen(nested, LOOKUP_CONTEXT_UNAVAILABLE).length === 0
-	)
-		return doc;
+	if (groupedRootCaseNeverChosen(nested).length === 0) return doc;
 	const { grouping: _grouping, ...tile } = config.tile;
 	return produce(doc, (draft) => {
 		draft.modules[root] = {

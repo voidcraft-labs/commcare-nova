@@ -71,7 +71,10 @@
  */
 
 import { commCareLocalization } from "@/lib/commcare/localization";
-import { caseOperationConditionalGuardUuids } from "@/lib/doc/caseOperationOrder";
+import {
+	caseOperationConditionalGuardUuids,
+	caseOperationsInSubmissionOrder,
+} from "@/lib/doc/caseOperationOrder";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -90,14 +93,22 @@ import {
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
-import { documentWorkspace } from "@/lib/domain/answers";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import { caseSlotFacts, isKeyedRootCreate } from "@/lib/domain/basicCaseSlots";
+import {
+	caseWriteCalendarDayRead,
+	savesFormattedInstant,
+} from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	expressionFacts,
 	referencedCountResults,
 } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
+import {
+	instantLeaves,
+	instantOperand,
+} from "@/lib/domain/expression/instantOperand";
 import type { Expression } from "@/lib/domain/expression/types";
 import { writesMoment } from "@/lib/domain/fieldValueType";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
@@ -105,7 +116,9 @@ import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
 import { planFormCaseWire } from "../casePlacementPlan";
 import { XML_ELEMENT_NAME_REGEX } from "../constants";
 import { emissionPlan } from "../emissionPlan";
+import { requireExpressionContext } from "../expressionContext";
 import { placedCaseScalarText } from "../placement";
+import { storedAsTypedInstant } from "../xpath/wire/instant";
 import { queryRepeatNodeReads } from "./builder";
 import { type CaptureUrlTarget, captureUrlNodePath } from "./captureUrlNode";
 import { caseWriteSiblingPaths, collectFieldLocations } from "./caseOps";
@@ -114,7 +127,7 @@ import {
 	bindCarriesConstraint,
 	constraintMessageNeedsProtection,
 } from "./constraintMessage";
-import { datetimeCaseValuePath } from "./datetimeCaseValue";
+import { datetimeCaseValuePath, holdsClockRead } from "./datetimeCaseValue";
 import { descendFormPathIntoField, FormPath } from "./formPath";
 import { isAllocatedName, Namespace } from "./namespace";
 import { planQueryRepeatNames, queryRepeatBaseNames } from "./queryRepeatNames";
@@ -262,7 +275,7 @@ export interface GeneratedNodePlan {
 	 * reads the clock each time, so the leaf is read once into this node.
 	 * Which leaves take one is the emitter's classification
 	 * (`xpath/wire/instant.ts::storedDatetimeValue`), so a name is allocated
-	 * when the emitter first asks for it, after every other name of the
+	 * for each such leaf after every other name of the
 	 * scope, and an added or removed clock read renames nothing else.
 	 */
 	instant(operationUuid: Uuid, n: number): string;
@@ -403,21 +416,14 @@ function heldSaveToCasePaths(form: BlueprintDoc["forms"][Uuid]): {
 	};
 }
 
-/**
- * The form's plan of generated nodes, one per document and form. The plan
- * keeps allocating as it is asked (`instant` takes a clock node's name the
- * first time the emitter asks for it), so it is a workspace of the answer
- * table (`documentWorkspace`), kept unfrozen for a settled document, and no
- * answer.
- */
+/** Every name is allocated before the first reader gets the plan. */
 export const planGeneratedNodes: (
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-) => GeneratedNodePlan = documentWorkspace(
+) => GeneratedNodePlan = documentAnswerBy(
 	"generated node plan",
 	(formUuid: Uuid) => formUuid,
 	allocateGeneratedNodes,
-	"refuse",
 );
 
 function allocateGeneratedNodes(
@@ -649,7 +655,7 @@ function allocateGeneratedNodes(
 
 	// Operations namespaces: one per authored scope.
 	const operations = orderedCaseOperations(form);
-	const { severalCases } = caseSlotFacts(doc, formUuid);
+	const { severalCases, moduleCaseType } = caseSlotFacts(doc, formUuid);
 	const scopeOf = (operation: CaseOperation): string => {
 		const parent =
 			operation.placement?.kind === "save-to-case"
@@ -882,6 +888,63 @@ function allocateGeneratedNodes(
 		);
 	}
 
+	// Clock nodes are last. Count typed leaves, not calls: a condition
+	// can read now() without its result needing a node, and a typed leaf
+	// can read now() several times. A direct field copy never reads now()
+	// in the write itself, so only datetime destinations need classification.
+	const clockReads = new Map<Uuid, number>();
+	for (const operation of operations) {
+		for (const write of operation.writes ?? []) {
+			if (!holdsClockRead(write.value)) continue;
+			const type =
+				operation.retype ??
+				(operation.action === "own" ? moduleCaseType : operation.caseType);
+			const destination = effectiveCaseTypes(doc)
+				.find((candidate) => candidate.name === type)
+				?.properties.find((property) => property.name === write.property);
+			if (
+				!savesFormattedInstant(
+					write,
+					caseWriteCalendarDayRead(doc, write.value),
+					destination?.data_type,
+					undefined,
+				)
+			)
+				continue;
+			const context = requireExpressionContext(doc, {
+				entity: "form",
+				uuid: formUuid,
+				slot: "case_operation_write_value",
+				member: { operationUuid: operation.uuid, property: write.property },
+			});
+			for (const leaf of instantLeaves(instantOperand(write.value, context))) {
+				if (storedAsTypedInstant(leaf) && holdsClockRead(leaf.value))
+					clockReads.set(
+						operation.uuid,
+						(clockReads.get(operation.uuid) ?? 0) + 1,
+					);
+			}
+		}
+	}
+	if (clockReads.size > 0) {
+		for (const operation of caseOperationsInSubmissionOrder(
+			doc,
+			formUuid,
+			operations,
+		)) {
+			const count = clockReads.get(operation.uuid) ?? 0;
+			for (let n = 1; n <= count; n++) {
+				const part = String(n);
+				const name = allocateFor(
+					scopeOf(operation),
+					operation.uuid,
+					generatedBaseName("instant", operation.id, part),
+				);
+				record("instant", operation.uuid, name, part);
+			}
+		}
+	}
+
 	const lookup = (
 		purpose: GeneratedNodePurpose,
 		owner: Uuid,
@@ -922,29 +985,13 @@ function allocateGeneratedNodes(
 		condition: (operationUuid) => lookup("condition", operationUuid),
 		guard: (operationUuid, kind) => lookup("guard", operationUuid, kind),
 		owner: (operationUuid) => lookup("owner", operationUuid),
-		instant: (operationUuid, n) => {
-			const part = String(n);
-			const held = byOwner.get(ownerKey("instant", operationUuid, part));
-			if (held !== undefined) return held;
-			const operation = operationByUuid.get(operationUuid);
-			if (operation === undefined)
-				throw new Error(
-					`Nova was asked for a clock node of case operation ${operationUuid} in form ${formUuid}, which the form does not hold.`,
-				);
-			const name = allocateFor(
-				scopeOf(operation),
-				operation.uuid,
-				generatedBaseName("instant", operation.id, part),
-			);
-			record("instant", operationUuid, name, part);
-			return name;
-		},
+		instant: (operationUuid, n) => lookup("instant", operationUuid, String(n)),
 		subcase: (n, operationsScope) =>
 			operationsScope === undefined
 				? `nova_subcase_${n}`
-				: operationNamespace(operationsScope.toXPath()).peek(
-						`nova_subcase_${n}`,
-					),
+				: (operationScopes
+						.get(operationsScope.toXPath())
+						?.peek(`nova_subcase_${n}`) ?? `nova_subcase_${n}`),
 		updateSelectedCases: () => updateSelectedCases,
 		conditionUpdateSelectedCases: () => conditionUpdateSelectedCases,
 		closeSelectedCases: () => closeSelectedCases,

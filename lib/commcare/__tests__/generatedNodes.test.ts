@@ -16,6 +16,7 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
 import { expandDoc } from "@/lib/commcare/expander";
+import { queryRepeatNodeReads } from "@/lib/commcare/xform/builder";
 import {
 	type GeneratedNodePlan,
 	planGeneratedNodes,
@@ -24,10 +25,19 @@ import { orderedFieldUuids } from "@/lib/doc/fieldWalk";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
+	makeTranslationUnitId,
 	proseText,
+	translationSourceFingerprint,
 	type Uuid,
 } from "@/lib/domain";
-import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
+import {
+	coalesce,
+	eq,
+	formField,
+	literal,
+	now,
+	term,
+} from "@/lib/domain/expression/builders";
 import { settledCopyOf } from "@/lib/domain/settled";
 import { FormPath } from "../xform/formPath";
 import { emissionFixtures } from "./emissionFixtures";
@@ -228,6 +238,11 @@ describe("planGeneratedNodes", () => {
 		const collision = collisionDoc();
 		const { formUuid } = collision;
 		const doc = editDoc(collision.doc, (doc) => {
+			const make = doc.forms[formUuid].caseOperations?.find(
+				(operation) => operation.id === "make",
+			);
+			if (!make) throw new Error("Missing create");
+			make.writes = [{ property: "seen_at", value: coalesce(now(), now()) }];
 			doc.forms[formUuid].caseOperations = [
 				...(doc.forms[formUuid].caseOperations ?? []),
 				{
@@ -240,6 +255,10 @@ describe("planGeneratedNodes", () => {
 			];
 		});
 		const asked = planGeneratedNodes(doc, formUuid);
+		expect(Object.isFrozen(asked.nodes)).toBe(true);
+		expect(
+			asked.nodes.filter((node) => node.purpose === "instant"),
+		).toHaveLength(2);
 		const first = asked.instant("make" as Uuid, 1);
 		const second = asked.instant("make" as Uuid, 2);
 		// An operation's block holds the first base, so the node takes `_1`.
@@ -270,7 +289,7 @@ describe("planGeneratedNodes", () => {
 		);
 		expect(withClock).toEqual(without);
 		expect(() => asked.instant("missing" as Uuid, 1)).toThrow(
-			/clock node of case operation missing/,
+			/instant node of missing/,
 		);
 	});
 
@@ -369,14 +388,13 @@ describe("planGeneratedNodes", () => {
 		).toEqual(["nova_constraint_message_x_0", "nova_constraint_message_x_1_1"]);
 	});
 
-	it("refuses an open copy of a document, and gives its settled copy the plan the document has", () => {
+	it("derives the same names independently on an open copy and keeps them on a settled copy", () => {
 		const { doc, formUuid } = collisionDoc();
-		// The plan records the clock nodes the emitter asks it for, and another
-		// asker lists them, so every asker must hold the one plan. An open copy
-		// has no plan to share: a new one at each ask would differ per asker.
 		const copy = mistypedAsSettled(structuredClone(doc));
-		expect(() => planGeneratedNodes(copy, formUuid)).toThrow(
-			/"generated node plan" was asked for a document that can still be written/,
+		const first = planGeneratedNodes(copy, formUuid);
+		expect(planGeneratedNodes(copy, formUuid)).not.toBe(first);
+		expect(names(copy, formUuid, first)).toEqual(
+			names(doc, formUuid, planGeneratedNodes(doc, formUuid)),
 		);
 		const settled = settledCopyOf(copy);
 		expect(
@@ -569,6 +587,49 @@ describe("query repeat names", () => {
 			id: "nova_query_id_visits",
 			index: "nova_query_index_visits",
 		});
+	});
+
+	it("shares the position reads across unrelated edits, and sees a read in translated question text", () => {
+		const { doc, formUuid } = queryDoc(false);
+		const first = queryRepeatNodeReads(doc, formUuid);
+		expect(first.positions.has(NESTED)).toBe(false);
+		const renamed = editDoc(doc, (draft) => {
+			draft.appName = "Rounds";
+		});
+		expect(queryRepeatNodeReads(renamed, formUuid)).toBe(first);
+		const answer = Object.values(doc.fields).find(
+			(field) => field.id === "answer",
+		);
+		if (answer?.kind !== "text" || !answer.label)
+			throw new Error("Missing question label");
+		const unit = makeTranslationUnitId("field", answer.uuid, "label");
+		const sourceFingerprint = translationSourceFingerprint(
+			"prose",
+			answer.label,
+		);
+		const translated = editDoc(renamed, (draft) => {
+			draft.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng", "spa"],
+				wireCodes: { eng: "en", spa: "es" },
+				translations: {
+					spa: {
+						[unit]: {
+							sourceFingerprint,
+							value: { parts: [{ kind: "value", expression: readPosition }] },
+							valueMode: "independent-values",
+							origin: "human",
+							review: "reviewed",
+							translatedFrom: "eng",
+						},
+					},
+				},
+			};
+		});
+		expect(
+			queryRepeatNodeReads(translated, formUuid).positions.has(NESTED),
+		).toBe(true);
 	});
 
 	it("names the same nodes whether or not an expression reads them", () => {
