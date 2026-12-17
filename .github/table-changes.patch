@@ -597,10 +597,10 @@ index 080e1242..c4773fe1 100644
  									!isWritableStandardCaseOperationProperty(write.property)
  								)
 diff --git a/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts b/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
-index d65bf0ec..e7000c57 100644
+index d65bf0ec..f5656c2d 100644
 --- a/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
 +++ b/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
-@@ -21,6 +21,7 @@
+@@ -21,18 +21,26 @@
   * moment.
   */
  import { readFileSync } from "node:fs";
@@ -608,7 +608,11 @@ index d65bf0ec..e7000c57 100644
  import { produce } from "immer";
  import { describe, expect, it } from "vitest";
  import { testUuid } from "@/__tests__/helpers/uuid";
-@@ -31,8 +32,15 @@ import {
+-import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
++import { buildDoc, caseListConfig, editDoc, f } from "@/lib/__tests__/docHelpers";
+ import {
+ 	placementFixture,
+ 	own as placementOwn,
  	read as placementRead,
  } from "@/lib/commcare/__tests__/placementFixture";
  import { expandDoc } from "@/lib/commcare/expander";
@@ -656,7 +660,7 @@ index d65bf0ec..e7000c57 100644
  
  type Modules = {
  	forms: {
-@@ -502,6 +526,281 @@ it.each(["relevant", "default", "preload"])(
+@@ -502,6 +526,283 @@ it.each(["relevant", "default", "preload"])(
  	},
  );
  
@@ -778,6 +782,7 @@ index d65bf0ec..e7000c57 100644
 +					{
 +						name: "Patients",
 +						caseType: "patient",
++						caseListConfig: caseListConfig([{field:"case_name",header:"Name"}]),
 +						forms: [{ uuid: form, name: "Arrival", type: "followup", fields }],
 +					},
 +				],
@@ -881,6 +886,7 @@ index d65bf0ec..e7000c57 100644
 +					{
 +						name: "Patients",
 +						caseType: "patient",
++						caseListConfig: caseListConfig([{field:"case_name",header:"Name"}]),
 +						forms: [{ uuid: form, name: "Arrival", type: "followup", fields }],
 +					},
 +				],
@@ -6754,10 +6760,10 @@ index 33ad9d5f..5423971d 100644
  	source: "day" | "text" | "reused" | "multiple" | "expression",
 diff --git a/lib/doc/__tests__/openingDaySources.test.ts b/lib/doc/__tests__/openingDaySources.test.ts
 new file mode 100644
-index 00000000..5b789be6
+index 00000000..9c13d55d
 --- /dev/null
 +++ b/lib/doc/__tests__/openingDaySources.test.ts
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,214 @@
 +import { expect, it, vi } from "vitest";
 +import { testUuid } from "@/__tests__/helpers/uuid";
 +import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
@@ -6899,6 +6905,36 @@ index 00000000..5b789be6
 +                order[2]=chain[0];
 +            });
 +            expect(digest(reordered)).not.toBe(before);
++
++            // A different day depends only on the first Hidden Value.
++            // Recording or removing a downstream copy can't change it.
++            const firstOnly=editDoc(doc,draft=>{
++                const row=draft.forms[receiver].caseOperations?.[0].writes?.[0];
++                if(!row)throw new Error("Missing opening day.");
++                row.value=read("saved_0");
++            });
++            const removed=editDoc(firstOnly,draft=>{
++                draft.forms[source].caseOperations?.[0].writes?.splice(1);
++            });
++            expect(digest(firstOnly)).toBe(digest(removed));
++
++            // Both inputs precede the capture. The last event on
++            // the middle field decides what the third field sees.
++            const capture=editDoc(doc,draft=>{
++                const middle=draft.fields[chain[1]];
++                const target=draft.fields[chain[2]];
++                if(middle.kind!=="hidden"||target.kind!=="hidden")throw new Error("Missing capture.");
++                middle.default_value=term(literal("old"));
++                middle.calculate=term(formField(chain[0]));
++                target.default_value=term(formField(chain[1]));
++                delete target.calculate;
++            });
++            const triggered=editDoc(capture,draft=>{
++                const order=draft.fieldOrder[source];
++                order[0]=chain[1];
++                order[1]=chain[0];
++            });
++            expect(digest(capture)).not.toBe(digest(triggered));
 +            return calls;
 +        } finally {
 +            walksOf.mockRestore();
@@ -7622,10 +7658,10 @@ index 7062d751..61449eef 100644
  				applyLocalizationClosing(draft, closing.localization);
 diff --git a/lib/doc/openingDayAssignment.ts b/lib/doc/openingDayAssignment.ts
 new file mode 100644
-index 00000000..c3b579d9
+index 00000000..83d90adf
 --- /dev/null
 +++ b/lib/doc/openingDayAssignment.ts
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,311 @@
 +import { sha256 } from "@noble/hashes/sha2.js";
 +import { bytesToHex } from "@noble/hashes/utils.js";
 +import { caseWriteKeyId } from "@/lib/doc/caseWriteKeys";
@@ -7786,7 +7822,8 @@ index 00000000..c3b579d9
 +    const writers=new Map<string,Map<string,string[]>>();
 +    const reads=new Map<string,string[]>();
 +    const answers=new Map<string,{uuid:Uuid;form:Uuid;generated?:Expression}>();
-+    const events=new Map<string,{start?:number;loads?:number[]}>();
++    const starts=new Map<string,{at:number;inputs:string[]}>();
++    const calculations=new Map<string,string[]>();
 +    const record=(key:string,entry:string,value:unknown)=>{
 +        const byEntry=writers.get(key)??new Map<string,string[]>();
 +        const sources=byEntry.get(entry)??[];
@@ -7826,6 +7863,7 @@ index 00000000..c3b579d9
 +        const scope=position?.scope;
 +        if(generated){
 +            inspect(form,links,generated);
++            calculations.set(key,links);
 +            record(key,form,{scope,generated,links});
 +            continue;
 +        }
@@ -7833,55 +7871,39 @@ index 00000000..c3b579d9
 +        if(!field)continue;
 +        const start="default_value" in field ? field.default_value : undefined;
 +        const hidden=field.kind==="hidden" ? {calculate:field.calculate,answerType:field.answerType}:undefined;
-+        if(isExpression(start))inspect(form,links,start);
-+        if(isExpression(hidden?.calculate))inspect(form,links,hidden.calculate);
++        if(isExpression(start)){
++            inspect(form,links,start);
++            if(position)starts.set(key,{at:position.at,inputs:[...links]});
++        }
++        if(isExpression(hidden?.calculate)){
++            const calculated:string[]=[];
++            inspect(form,calculated,hidden.calculate);
++            calculations.set(key,calculated);
++            for(const source of calculated)links.push(source);
++        }
 +        const loads=inputs.loads?.get(uuid);
 +        for(const {load} of loads??[]){
 +            const type=openingAssignmentPropertyType(doc,form,load);
 +            if(type!==undefined)links.push(openingPropertyKey(type,load.property));
 +        }
-+        if(start!==undefined || loads)events.set(key,{
-+            start:start===undefined ? undefined : position?.at,
-+            loads:loads?.map(item=>item.index),
-+        });
 +        record(key,form,{scope,kind:field.kind,hidden,start,loads:loads?.map(item=>item.load),links});
 +    }
-+    // A capture depends on the order of its starting answers, not
-+    // the number of unrelated questions before them. Group only
-+    // the connected answers inside a form. Case reads do not carry
-+    // a form's ready-event order across to another form.
-+    if(events.size){
-+        const neighbours=new Map<string,string[]>();
-+        const join=(a:string,b:string)=>{
-+            const peers=neighbours.get(a)??[];
-+            peers.push(b);
-+            neighbours.set(a,peers);
-+        };
-+        for(const key of answers.keys()){
-+            for(const input of reads.get(key)??[]){
-+                if(!answers.has(input))continue;
-+                join(key,input);
-+                join(input,key);
-+            }
++    // A starting answer can capture only its own inputs. Follow
++    // calculations back to their triggers, stopping at other starting
++    // answers (each has its own capture). An unrelated question or
++    // downstream writer cannot change an earlier answer's digest.
++    for(const [key,{at,inputs}] of starts){
++        if(!inputs.length)continue;
++        const sources=new Set(inputs);
++        const before:{input:string;at:number}[]=[];
++        for(const input of sources){
++            const source=starts.get(input);
++            if(source && source.at<at)before.push({input,at:source.at});
++            for(const dependency of calculations.get(input)??[])sources.add(dependency);
 +        }
-+        const seen=new Set<string>();
-+        for(const root of events.keys()){
-+            if(seen.has(root))continue;
-+            const group=new Set([root]);
-+            const starts:{key:string;at:number}[]=[];
-+            const loads:{key:string;at:number}[]=[];
-+            for(const key of group){
-+                seen.add(key);
-+                for(const other of neighbours.get(key)??[])group.add(other);
-+                const event=events.get(key);
-+                if(event?.start!==undefined)starts.push({key,at:event.start});
-+                for(const at of event?.loads??[])loads.push({key,at});
-+            }
-+            for(const [name,order] of [["start",starts],["load",loads]] as const)
-+                if(order.length>1)
-+                    for(const [rank,{key}] of order.sort((a,b)=>a.at-b.at).entries())
-+                        record(key,name,rank);
-+        }
++        // A read can see a field's own default or the calculation
++        // triggered by a different default, whichever ran last.
++        if(before.length)record(key,"preceding",before.sort((a,b)=>a.at-b.at).map(item=>item.input));
 +    }
 +    // Sort entries by identity because hydration can reorder form keys.
 +    // The order of the writes inside an entry stays significant.
