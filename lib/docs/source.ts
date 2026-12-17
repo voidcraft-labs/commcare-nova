@@ -1,5 +1,7 @@
 import { llms, loader } from "fumadocs-core/source";
-import { docs } from "@/.source/server";
+import { defineDocs } from "fumadocs-mdx/macro";
+
+const docs = defineDocs({ dir: "content/docs" });
 
 /**
  * Base path fumadocs uses to generate sidebar/nav hrefs. In prod the
@@ -25,9 +27,8 @@ export const source = loader({
  * Markdown, and every page in one file. A page's canonical URL sits in its H1 so
  * the text stays self-locating once it leaves our origin.
  *
- * `getText("processed")` (JSX stripped to plain Markdown) exists only because
- * `source.config.ts` sets `includeProcessedMarkdown: true`; without it this
- * compiles and fails at request time.
+ * Fumadocs MDX processes Markdown by default, so these routes and Copy
+ * markdown share the compiled content without reading source files at runtime.
  */
 export const docsLlms = llms(source, {
 	renderPage: async (page) =>

@@ -224,7 +224,6 @@ export default defineConfig({
 					// (minified, prod React), so a build-only break is caught here; and
 					// (2) `next dev` forwards SERVER console output into the BROWSER
 					// console, where the error guard would catch benign server logs.
-					// `fumadocs-mdx` first generates the `@/.source/server` import and
 					// `build:xpath-worker` emits the isolated evaluator that `next build`
 					// deliberately keeps outside its route graph. The repository launcher
 					// prepares Next's generated standalone tree exactly like Docker:
@@ -238,7 +237,7 @@ export default defineConfig({
 					command:
 						process.env.SMOKE_REUSE_BUILD === "1"
 							? "node scripts/start-standalone.mjs"
-							: "npx fumadocs-mdx && npm run build:xpath-worker && npx next build && node scripts/start-standalone.mjs",
+							: "npm run build:xpath-worker && npx next build && node scripts/start-standalone.mjs",
 					url: BASE_URL,
 					// Never reuse a stray server: a dev's own `npm run dev` on :3000
 					// points at a different database with a different secret, so

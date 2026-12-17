@@ -150,7 +150,6 @@ if [ "$SMOKE_LANE" = browser ]; then
   # The peers consume real production CSS, Next's emitted browser config and
   # the XPath worker. No Nova server, database or auth fixture is needed.
   if [ "${SMOKE_REUSE_BUILD:-0}" != 1 ]; then
-    node_modules/.bin/fumadocs-mdx
     npm run build:xpath-worker
     node_modules/.bin/next build
   fi

@@ -59,7 +59,7 @@ npm run proof        # the proof lane in its pinned image beside Postgres (Docke
 npm run surface      # regenerate lib/commcare/surface/surface.json from the upstream checkouts the proof image holds
 npm run profile:react # private, seeded React DevTools + Playwright profiling harness
 npm run mp:watch     # watch the multiplayer suite live (2-user halves, then a 4-user quadrant storm); mp:manual = drive all four users yourself
-npm run typecheck    # tsc --noEmit (fumadocs .source comes from the postinstall)
+npm run typecheck    # tsc --noEmit
 npm run db:migrate               # apply case-store migrations (Kysely Migrator) against NOVA_DB_LOCAL_URL
 npm run test:schema              # verify SA tool-input schemas are API-accepted — ⚠️ BILLS one live OpenAI call per schema
 ```

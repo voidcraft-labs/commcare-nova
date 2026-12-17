@@ -146,6 +146,39 @@ test("OAuth discovery mounts canonical issuer metadata on the public hosts", asy
 	}
 });
 
+test("only the app and docs hosts route browser reports to Sentry", async ({
+	request,
+	baseURL,
+}) => {
+	test.skip(
+		!baseURL ||
+			!["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseURL).hostname),
+		"This check uses local host routing.",
+	);
+	// An envelope with no destination reaches the SDK but cannot leave it.
+	for (const host of [
+		"commcare.app",
+		"docs.commcare.app",
+		"mcp.commcare.app",
+	]) {
+		const response = await request.post("/api/monitoring", {
+			headers: { host, "content-type": "application/x-sentry-envelope" },
+			data: "{}\n",
+			maxRedirects: 0,
+		});
+		try {
+			if (host === "mcp.commcare.app") {
+				expect(response.status()).toBe(404);
+			} else {
+				expect(response.status(), host).toBe(400);
+				expect(await response.text()).toContain("missing DSN");
+			}
+		} finally {
+			await response.dispose();
+		}
+	}
+});
+
 // The native peer changes only Host; the actual app serves every successful
 // page, search index and navigation response.
 test("docs search highlights real records, follows keyboard selection and recovers after refresh", async ({
@@ -242,6 +275,23 @@ test("docs search highlights real records, follows keyboard selection and recove
 						exact: true,
 					}),
 				).toBeVisible();
+				// Metadata can load even when the async MDX body or its processed
+				// Markdown is missing. Check both through the served docs host.
+				await expect(
+					page.getByRole("cell", { name: "Attaches an audio file" }),
+				).toBeVisible();
+				const markdown = await page.request.get(
+					`${peer.origin}/llms.mdx/attachments`,
+				);
+				try {
+					expect(markdown.status()).toBe(200);
+					expect(markdown.headers()["content-type"]).toContain("text/markdown");
+					const text = await markdown.text();
+					expect(text).toContain("# Attachment questions (/attachments)");
+					expect(text).toContain("Attaches an audio file");
+				} finally {
+					await markdown.dispose();
+				}
 				await openPage(page, `${peer.origin}/page-that-does-not-exist`);
 				await expect(
 					page.getByRole("heading", {

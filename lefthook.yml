@@ -33,8 +33,7 @@ pre-push:
       fail_text: "Biome found formatting/lint problems (above). Run `npm run format` to auto-fix formatting — often an unstaged generated file like skills-lock.json in the wrong indent — then commit and re-push. `npm run lint` lists any remaining lint errors."
     # Whole-project type-check. Runs at pre-push (not pre-commit) because
     # tsc scans the full project and is too slow to gate every commit, but
-    # fast enough to gate before publishing. Generates fumadocs's `.source/`
-    # first so `lib/docs/source.ts`'s `@/.source/server` import resolves.
+    # fast enough to gate before publishing.
     # This is the enforcement surface for `@ts-expect-error` directives in
     # test files — without it, those directives are advisory only.
     typecheck:
