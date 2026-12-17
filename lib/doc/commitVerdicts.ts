@@ -94,6 +94,7 @@ import {
 	type MutationSequenceAdmissionIssue,
 	mutationSequenceAdmissionIssue,
 } from "@/lib/doc/mutationSequenceAdmission";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type PendingTargets,
 	TargetAdmission,
@@ -565,30 +566,36 @@ export function isAppScalarMutation(mutation: Mutation): boolean {
 export class PendingEdits {
 	private constructor(
 		private readonly mutations: AdmittedMutationBatch,
-		private readonly prefix: PendingTargets,
+		private readonly base: BlueprintDoc,
+		private readonly prefix: PendingTargets | undefined,
 	) {}
 
 	static restore(base: BlueprintDoc, mutations: AdmittedMutationBatch) {
 		const targets = new TargetAdmission(base, mutations);
 		const prefix =
 			mutations.length && targets.invalid() ? undefined : targets.pending();
-		if (!prefix) throw new Error("A saved step targets an unavailable item.");
+		// A durable batch can predate a stricter target check. Replay it
+		// exactly, without trusting it as an admitted prefix. Extending
+		// such a batch must run today's checks from the original base.
+		// A reducer exception still reaches the integrity boundary.
 		return {
-			pending: new PendingEdits(mutations, prefix),
-			doc: prefix.reduction.close().doc,
+			pending: new PendingEdits(mutations, base, prefix),
+			doc: prefix
+				? prefix.reduction.close().doc
+				: appliedBatch(base, mutations).doc,
 		};
 	}
 
 	prepare(addition: AdmittedMutationBatch) {
 		const mutations = concatAdmittedMutationBatches(this.mutations, addition);
-		const base = this.prefix.reduction.base;
+		const base = this.base;
 		let pending: PendingEdits | undefined;
 		const steps = prepareSteps(
 			base,
 			mutations,
 			new TargetAdmission(base, mutations, this.prefix),
 			(prefix) => {
-				pending = new PendingEdits(mutations, prefix);
+				pending = new PendingEdits(mutations, base, prefix);
 			},
 		);
 		for (;;) {

@@ -74,7 +74,10 @@ cleanup for the entire batch. Cleanup can discard a translation temporarily
 while its question hint is absent. A later step that restores the hint must
 still see that translation. A rejected or unpersisted extension never advances
 the prefix. Reopening and recovering another writer's receipt rebuild it from
-the saved steps.
+the saved steps. When a historical step fails a newer target check,
+reopening still replays the saved commands exactly. It retains no admitted
+prefix, so an extension must pass all current checks from the original base.
+Stored JSON admission, base digest, Project and step-count checks still apply.
 `applyBatch` and `applyStages` run `withIdentityMoves` before the verdict
 (`stagedIdentityMoves.ts`) and report the moves; the change set persists them
 in the stage receipt, so a recovered request answers with them. A step whose

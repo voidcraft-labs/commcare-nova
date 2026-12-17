@@ -530,6 +530,56 @@ it("replays a historical choice loss exactly but refuses it in new batches and p
 	);
 });
 
+it("reopens stale historical choice edits without admitting them into another save", () => {
+	const fx = fixture();
+	const replacement = {
+		uuid: testUuid("replacement"),
+		value: "new",
+		label: proseText("New"),
+	};
+	const cases = {
+		kind: "cases",
+		caseType: "patient",
+		labelProperty: "case_name",
+	};
+	const inline = { kind: "inline", options: [replacement] };
+	const stale = {
+		kind: "updateOption",
+		fieldUuid: fx.select,
+		uuid: fx.option,
+		option: { uuid: fx.option, value: "gone", label: proseText("Gone") },
+	};
+	for (const edit of [
+		{
+			kind: "updateField",
+			uuid: fx.select,
+			targetKind: "single_select",
+			patch: { optionsSource: inline },
+		},
+		{
+			kind: "convertField",
+			uuid: fx.select,
+			toKind: "multi_select",
+			optionsSource: cases,
+		},
+	]) {
+		const batch = admitMutationBatch([edit, stale]);
+		const restored = PendingEdits.restore(fx.doc, batch);
+		expect(restored.doc).toEqual(appliedBatch(fx.doc, batch).doc);
+		expect(restored.doc.fields[fx.select]).toMatchObject({
+			optionsSource: edit.kind === "updateField" ? inline : cases,
+		});
+		expect(prepareMutationCandidate(fx.doc, batch).targetAdmissionIssue).toBe(
+			true,
+		);
+		const extension = restored.pending.prepare(
+			admitMutationBatch([{ kind: "setAppName", name: "Next" }]),
+		);
+		expect(extension.prepared.targetAdmissionIssue).toBe(true);
+		expect(extension.pending).toBeUndefined();
+	}
+});
+
 it("tracks current choices through replacements and conversions beside a deep link edit", () => {
 	const fx = fixture();
 	const link = { uuid: testUuid("choice-link"), id: "original" };
