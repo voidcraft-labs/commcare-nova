@@ -20,6 +20,7 @@ import {
 	term,
 } from "../builders";
 import { activeRowScope, slotContext } from "../context";
+import { formStructure } from "../formStructure";
 import {
 	checkExpression,
 	expressionContextAtPath,
@@ -486,6 +487,20 @@ it("keeps a saved slot by address without taking ownership of its member or call
 		draft.forms[ids.form].formLinks = [];
 	});
 	expect(slotContext(changed, ref)).toBeUndefined();
+});
+
+it("keeps the parser's changing form separate from proposed and saved facts", () => {
+	const doc = formFixture();
+	const form = formStructure(doc, ids.form);
+	if (!form) throw new Error("Missing form");
+	const fields = new Map(form.fields);
+	const pending = Object.freeze({ ...form, fields });
+	const ref = { entity: "field", uuid: ids.choice, slot: "relevant" } as const;
+	const read = () => slotContext(doc, ref, undefined, { form: pending });
+	expect(read()).toBeDefined();
+	fields.delete(ids.choice);
+	expect(read()).toBeUndefined();
+	expect(slotContext(doc, ref)).toBeDefined();
 });
 
 it("shares the menus' typing facts across field edits but refreshes edited options", () => {

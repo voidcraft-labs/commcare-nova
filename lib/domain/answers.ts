@@ -294,6 +294,12 @@ export function ownedSnapshot<T extends object>(
 	return value as Frozen<T>;
 }
 
+/** A kept answer can serve as an identity key beside another subject.
+ * An arbitrary object, even one frozen at the root, cannot. */
+export function isKeptAnswer(value: object): boolean {
+	return givenOut.has(value);
+}
+
 /** The levels being derived, innermost last. */
 const deriving: Level[] = [];
 

@@ -4,6 +4,7 @@ import {
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { formFieldPath } from "@/lib/domain/expression/formStructure";
+import { EMPTY_LOOKUP_TYPES } from "@/lib/domain/expression/lookupTypes";
 import type { FormPrintContext } from "@/lib/domain/expression/print";
 import { isSearchChoiceSlot } from "@/lib/domain/expression/types";
 import { lookupReadType, lookupReadTypes } from "@/lib/domain/lookupRead";
@@ -35,7 +36,7 @@ export function formScopeContext(scope: FormParseScope) {
 		scope.doc,
 		scope.slot,
 		scope.lookup === "unavailable"
-			? new Map()
+			? EMPTY_LOOKUP_TYPES
 			: new Map(
 					[...scope.lookup].map(([id, table]) => [id, lookupReadTypes(table)]),
 				),

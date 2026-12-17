@@ -134,7 +134,10 @@ For a saved slot and an index made by `lookupTypeSnapshot`, the table keeps
 the context by document, index and `expressionSlotKey`. An omitted index
 means the shared empty snapshot. Both levels of a snapshot refuse writes,
 and a kept context owns its copy of the address. A caller's own map,
-a pending form view and provisional inference each get fresh contexts.
+a mutable parser view and provisional inference each get fresh contexts.
+A proposed move supplies an immutable structure kept by the answer table.
+That structure joins the key and its readers share one typed form across
+all their slots and the authoring printer.
 The validator keeps the context with form children over that saved answer,
 separately for checks that need the graph of generated case nodes. A field
 edit keeps the menu, operation, worker and place catalogs if their records

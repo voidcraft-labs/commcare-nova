@@ -32,6 +32,7 @@ import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationSchema, type Uuid } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import { eq, formField, tableColumn, term } from "@/lib/domain/expression";
+import * as contexts from "@/lib/domain/expression/context";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import { proseText } from "@/lib/domain/prose";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
@@ -839,6 +840,69 @@ describe("fieldPlacementVerdict and one-value readers of a repeat", () => {
 		expectManyValuesRefusal(doc, READER, VISITS, READER);
 	});
 
+	it("needs no proposed form to move a question with only plain wording and no readers", () => {
+		const doc = manyFixture({
+			root: [f({ kind: "text", id: "note", uuid: HOLDER, label: "Notes" })],
+		});
+		const ask = vi.spyOn(contexts, "slotContext");
+		try {
+			expect(
+				fieldPlacementVerdict(doc, {
+					uuid: HOLDER,
+					kind: "text",
+					toParentUuid: VISITS,
+				}),
+			).toEqual({ ok: true });
+			expect(ask).not.toHaveBeenCalled();
+		} finally {
+			ask.mockRestore();
+		}
+	});
+	it.each([3, 16])(
+		"shares each proposed form across %i readers and their projections",
+		(count) => {
+			const readers = Array.from({ length: count }, (_, i) =>
+				f({
+					kind: "text",
+					uuid: testUuid(`read-q-${i}`),
+					id: `read_q_${i}`,
+					relevant: "#form/q = 'yes'",
+				}),
+			);
+			const doc = manyFixture({ root: readers });
+			const ask = vi.spyOn(contexts, "slotContext");
+			try {
+				expect(
+					fieldPlacementVerdict(doc, {
+						uuid: Q,
+						kind: "text",
+						toParentUuid: SPOT,
+					}),
+				).toEqual({ ok: true });
+				const forms = new Set(
+					ask.mock.results.flatMap((result) =>
+						result.type === "return" && result.value?.slot.slot === "relevant"
+							? [result.value.form]
+							: [],
+					),
+				);
+				expect([...forms].map((form) => form?.fields.get(Q)?.parent)).toEqual(
+					expect.arrayContaining([MANY, SPOT]),
+				);
+				expect(forms.size).toBe(2);
+				const slots = ask.mock.results.flatMap((result) =>
+					result.type === "return" &&
+					result.value?.slot.slot === "relevant" &&
+					result.value.form?.fields.get(Q)?.parent === SPOT
+						? [result.value]
+						: [],
+				);
+				expect(new Set(slots).size).toBe(count);
+			} finally {
+				ask.mockRestore();
+			}
+		},
+	);
 	it("checks each destination of the repeat count's source on the saved app", () => {
 		const doc = manyFixture({ countSource: "#form/n" });
 		const batch = vi.spyOn(mutations, "appliedBatch");

@@ -33,6 +33,7 @@ import {
 	structureForSlice,
 } from "@/lib/domain/expression/formStructure";
 import { moveKeepsExpressionFacts } from "@/lib/domain/expression/inference";
+import { EMPTY_LOOKUP_TYPES } from "@/lib/domain/expression/lookupTypes";
 import { expressionSlotLabel } from "@/lib/domain/expression/slotLabels";
 import {
 	type CheckError,
@@ -52,6 +53,7 @@ import { formIsSectioned } from "@/lib/domain/fieldForm";
 import { formSliceOf } from "@/lib/domain/formSlice";
 import {
 	type ExpressionCarrierRef,
+	type ExpressionSlotValue,
 	expressionSlotKey,
 	expressionSlotValues,
 } from "@/lib/domain/referenceSlots";
@@ -412,6 +414,20 @@ const sameFormMoveVerdict = documentAnswerBy(
 		deriveSameFormMoveVerdict(doc, uuid, toParentUuid),
 );
 
+interface MoveReader {
+	readonly owner: ExpressionCarrierRef;
+	readonly values: readonly ExpressionSlotValue[];
+	readonly prose: readonly ProseRead[];
+}
+
+/** Only reference parts need another check. A calculated value is already
+ * in expressionSlotValues and moving literal text cannot break a read. */
+function referencedProse(doc: BlueprintDoc, field: Field): ProseRead[] {
+	return proseSurfaceReads(field, doc).filter((read) =>
+		read.template.parts.some((part) => prosePartTerm(part) !== undefined),
+	);
+}
+
 const moveReaders = documentAnswerBy(
 	"readers of a moved subtree",
 	(uuid: Uuid) => uuid,
@@ -433,7 +449,21 @@ const moveReaders = documentAnswerBy(
 				carriers.add(carrier);
 			}
 		}
-		return { subtree, carriers, home: formOfField(doc, uuid) };
+		const readers: MoveReader[] = [];
+		for (const carrier of carriers) {
+			const owner = expressionOwner(doc, carrier);
+			if (!owner) continue;
+			const values = expressionSlotValues(doc, owner);
+			const prose =
+				owner.entity === "field"
+					? referencedProse(doc, doc.fields[owner.uuid])
+					: [];
+			// A form may receive a transferred write. A field gains no new
+			// expressions or words when the author changes its parent.
+			if (owner.entity === "field" && !values.length && !prose.length) continue;
+			readers.push({ owner, values, prose });
+		}
+		return { subtree, readers, home: formOfField(doc, uuid) };
 	},
 );
 
@@ -442,7 +472,7 @@ function deriveSameFormMoveVerdict(
 	uuid: Uuid,
 	toParentUuid: Uuid,
 ): FieldPlacementVerdict {
-	const { subtree, carriers, home } = moveReaders(doc, uuid);
+	const { subtree, readers, home } = moveReaders(doc, uuid);
 	if (
 		!home ||
 		subtree.has(toParentUuid) ||
@@ -463,6 +493,7 @@ function deriveSameFormMoveVerdict(
 			reason: "case-write-placement",
 			message: rehoming.message,
 		};
+	if (!readers.length) return OK;
 	const rehomed = rehoming.mutations;
 	// A screen tree alone describes a move that changes no definitions.
 	// Independent submission placement, inferred values and transferred writes
@@ -506,8 +537,7 @@ function deriveSameFormMoveVerdict(
 	// index answers the same before and after. A finding it raises is
 	// identical on both sides, and a lookup's own `where` goes unread here;
 	// the commit gate reads it with the real tables.
-	const lookup: LookupTypeIndex = new Map();
-	return firstRefusal(doc, candidate, uuid, carriers, lookup, form);
+	return firstRefusal(doc, candidate, uuid, readers, EMPTY_LOOKUP_TYPES, form);
 }
 
 /** A prose read's whole identity: its slot and every index of its place
@@ -523,13 +553,11 @@ function firstRefusal(
 	doc: BlueprintDoc,
 	candidate: BlueprintDoc,
 	moved: Uuid,
-	carriers: ReadonlySet<string>,
+	readers: readonly MoveReader[],
 	lookup: LookupTypeIndex,
 	proposed?: FormStructure,
 ): FieldPlacementVerdict {
-	for (const carrier of carriers) {
-		const owner = expressionOwner(candidate, carrier);
-		if (owner === undefined) continue;
+	for (const { owner, values, prose } of readers) {
 		const options =
 			proposed &&
 			(owner.entity === "form"
@@ -541,15 +569,14 @@ function firstRefusal(
 		// a calculated value in prose by its key and its path, since a prose
 		// slot holds any number of them.
 		const prior = new Map(
-			expressionSlotValues(doc, owner).map((value) => [
+			values.map((value) => [
 				priorValueKey(value.ref, value.path),
 				value.expression,
 			]),
 		);
-		for (const { ref, expression, path } of expressionSlotValues(
-			candidate,
-			owner,
-		)) {
+		const afterValues =
+			doc === candidate ? values : expressionSlotValues(candidate, owner);
+		for (const { ref, expression, path } of afterValues) {
 			const priorExpression = prior.get(priorValueKey(ref, path));
 			const context = slotContext(candidate, ref, lookup, options);
 			const beforeContext = slotContext(doc, ref, lookup);
@@ -590,9 +617,10 @@ function firstRefusal(
 		}
 		if (owner.entity !== "field") continue;
 		const field = candidate.fields[owner.uuid];
-		const previous = doc.fields[owner.uuid];
-		if (field === undefined || previous === undefined) continue;
-		for (const read of proseSurfaceReads(field, candidate)) {
+		if (!field) continue;
+		const afterProse =
+			doc === candidate ? prose : referencedProse(candidate, field);
+		for (const read of afterProse) {
 			const ref = proseReadSlotRef(field, read);
 			if (ref === undefined) continue;
 			const beforeContext = slotContext(doc, ref, lookup);
@@ -600,7 +628,7 @@ function firstRefusal(
 			const context = slotContext(candidate, ref, lookup, options);
 			if (context === undefined) return contextLost(doc, moved, ref);
 			const before = new Set<string>();
-			for (const prior of proseSurfaceReads(previous, doc)) {
+			for (const prior of prose) {
 				if (proseReadKey(prior) !== proseReadKey(read)) continue;
 				prior.template.parts.forEach((part, index) => {
 					const term = prosePartTerm(part);

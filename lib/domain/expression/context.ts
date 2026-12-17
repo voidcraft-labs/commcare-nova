@@ -10,6 +10,7 @@ import {
 	answerOverBy,
 	documentAnswer,
 	documentAnswerBy,
+	isKeptAnswer,
 	partAnswer,
 	partsAnswer,
 } from "../answers";
@@ -1426,6 +1427,15 @@ export const formExpressionFacts = documentAnswerBy(
 	},
 );
 
+/** A move keeps the declarations but supplies another immutable tree.
+ * Its readers and printer share one typed form, including its node graph.
+ * A parser's live view and provisional inference never use this answer. */
+const proposedFormFacts = documentAnswerBy(
+	"proposed form expression facts",
+	(structure: FormStructure) => structure,
+	(doc, structure) => buildFormFacts(doc, structure, expressionFacts(doc)),
+);
+
 /** A saved form's facts over provisional facts (inference's passes), kept
  * for the document, the form and the facts (`answers.ts::documentAnswerBy`),
  * so the document's own form facts are never replaced. The facts are an
@@ -1512,32 +1522,36 @@ export function slotContext(
 		readonly facts?: ExpressionFacts;
 	} = {},
 ): ExpressionContext | undefined {
+	const form = options.form;
 	if (
 		options.facts !== undefined ||
 		!isLookupTypeSnapshot(lookupTables) ||
-		(options.form !== undefined &&
-			(options.form.formUuid !== ownerForm(doc, slot) ||
-				options.form !== formStructure(doc, options.form.formUuid)))
+		(form !== undefined &&
+			(form.formUuid !== ownerForm(doc, slot) || !isKeptAnswer(form)))
 	)
 		return resolveSlotContext(doc, slot, lookupTables, options);
-	return savedSlotContext(doc, slot, lookupTables);
+	const proposed =
+		form && form !== formStructure(doc, form.formUuid) ? form : undefined;
+	return savedSlotContext(doc, slot, lookupTables, proposed);
 }
 
-/** The registry key identifies a saved slot, including its nested member.
- * Own the address before the table freezes it. Pending structures and
- * provisional inference can describe a different slot at the same address. */
+/** The registry key identifies a slot, including its nested member.
+ * Own the address before the table freezes it. Different proposed trees
+ * can give different answers for the same address. */
 const savedSlotContext = documentAnswerBy(
 	"expression slot context",
-	(slot: SlotContextRef, types: LookupTypeIndex) => [
-		types,
-		expressionSlotKey(slot),
-	],
-	(doc, slot, types) =>
+	(
+		slot: SlotContextRef,
+		types: LookupTypeIndex,
+		proposed: FormStructure | undefined,
+	) => [types, proposed, expressionSlotKey(slot)],
+	(doc, slot, types, proposed) =>
 		resolveSlotContext(
 			doc,
 			"member" in slot ? structuredClone(slot) : { ...slot },
 			types,
-			{},
+			{ form: proposed },
+			proposed && proposedFormFacts(doc, proposed),
 		),
 );
 
