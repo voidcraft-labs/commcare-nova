@@ -83,6 +83,7 @@ import {
 	isFacetWriteThroughIndex,
 	isLinkedRecordWritePath,
 	isParentUserWritePath,
+	isSavedCaseMetadataWrite,
 	isSavedCasePropertySharingMetadata,
 	isSelectedEntryCaseTarget,
 	linksCaseIdWithoutTypeAssertion,
@@ -91,6 +92,7 @@ import {
 	prepareCaseScalarTextValue,
 	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
+	savesFormattedInstant,
 	sharedCaseIdOriginPrefix,
 	skippedRetypeGuardType,
 	type TargetedCaseOperation,
@@ -147,10 +149,10 @@ import {
 } from "@/lib/domain/expression/walk";
 import { loadUpdateKey } from "@/lib/domain/forms";
 import {
+	calendarDayText,
 	caseDatetimeValue,
 	caseInstantText,
 	instantDatetimeValue,
-	storageDatetimeValue,
 	wireTimeOfDay,
 } from "@/lib/domain/temporalValues";
 import { readNumericAnswer } from "@/lib/preview/numericAnswer";
@@ -1129,6 +1131,13 @@ function sharedReadsTrimmedText(
 }
 
 function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
+	if (
+		!step.blankSavesNothing &&
+		!write.via &&
+		!write.fromLinkedRecord &&
+		step.basicDirectAnswers?.has(write.property)
+	)
+		return false;
 	return (
 		writesFixedTextColumn(write) &&
 		(step.blankSavesNothing
@@ -1162,6 +1171,11 @@ function guardedFacet(
 		);
 	if (facet === "rename" && step.nativeRenameSource !== undefined)
 		return step.nativeRenameSource === "trimmed";
+	if (
+		(facet === "rename" && step.basicDirectAnswers?.has("case_name")) ||
+		(facet === "owner" && step.basicDirectAnswers?.has("owner_id"))
+	)
+		return false;
 	if (writesFromBasicUserProperties(step) || step.advancedWorkerLoad)
 		return false;
 	const physical = step.physicalPlacement ?? operation.placement;
@@ -1214,6 +1228,8 @@ interface EvalRequest {
 	/** Physical instance index the projection belongs to. */
 	readonly instance: number;
 	readonly expression?: DomainExpression;
+	/** A property calculation starts current() on its own update row. */
+	readonly writeValue?: boolean;
 	readonly predicate?: DomainExpression;
 	readonly bracket?: {
 		readonly position: number;
@@ -1229,8 +1245,9 @@ interface EvalRequest {
 	readonly generatedReading?: "binding" | "xpathString" | "shared";
 	/** A form looks up the ID and type in a single case predicate. */
 	readonly lookupType?: string;
+	readonly submittedUpdateAnswer?: (field: Uuid) => string | undefined;
 	readonly keepsCaseLeaf?: boolean;
-	readonly dateTimeBinding?: true;
+	readonly dateTimeBinding?: "modified-at" | "property";
 }
 
 type SubmissionBindings = ((instance: number) => TermBindings) & {
@@ -1446,6 +1463,9 @@ async function evaluateBatch(
 				...(lookup && { workerLookupRowsSource: lookup.source }),
 				bindings: {
 					...bindings,
+					// Outside a bracket, current() on a property value uses
+					// this same row and its verified answer classes.
+					...(request.writeValue && { originFormFields: bindings.formFields }),
 					...(candidate && {
 						formFields: candidate.answers.formFields,
 						calculatedFieldClasses: runtimeClasses,
@@ -1527,6 +1547,7 @@ async function evaluateBatch(
 												request.lookupType !== undefined
 													? true
 													: undefined,
+											submittedUpdateAnswer: request.submittedUpdateAnswer,
 										},
 										request.savedAsText === true,
 										request.keepsCaseLeaf,
@@ -1657,6 +1678,19 @@ async function evaluateBatch(
 			const reading =
 				request.lookupType === undefined ? request.generatedReading : "binding";
 			let result = record[`e${offset}`];
+			// A later calculation reads the formatted property text before
+			// the write reaches storage. A copied case leaf keeps its text.
+			if (
+				reading === "binding" &&
+				request.dateTimeBinding === "property" &&
+				(result instanceof Date || typeof result === "string")
+			)
+				result =
+					storageValueFromEvaluation(
+						result,
+						"datetime",
+						resolveViewerTimeZone(program.viewerTimeZone),
+					) ?? "";
 			// A direct Hidden Value saved to text supplies its submitted
 			// spelling. Only its verified class can make it a number again.
 			if (
@@ -1772,7 +1806,7 @@ export function storageValueFromEvaluation(
 		}
 		case "date": {
 			if (value instanceof Date) return localDayText(value);
-			return dayText(String(value), zone);
+			return calendarDayText(String(value), zone);
 		}
 		case "datetime": {
 			// A date and time on a case is the text CommCare HQ stores, UTC
@@ -1820,22 +1854,6 @@ export function storageValueFromEvaluation(
 	}
 }
 
-/**
- * The day a `date` property keeps of a value's text. A date and time (a
- * date-and-time question's answer saved to a day,
- * `ruleSets.ts::isAnswerWriteAssignable`) keeps the day of its moment where
- * the device is: Core wraps it as `DateData` (`Recalculate.java::wrapData`),
- * which a device writes as its day in its own zone, the viewer's here
- * (`zone`). Any other text is kept as it is, for the schema to judge.
- */
-function dayText(text: string, zone: string): string {
-	const trimmed = text.trim();
-	if (!trimmed.includes("T")) return text;
-	const instant = Date.parse(storageDatetimeValue(trimmed, zone));
-	if (Number.isNaN(instant)) return text;
-	return instantDatetimeValue(instant, zone).slice(0, 10);
-}
-
 /** node-postgres parses a `date` column in LOCAL time; read the local
  * calendar parts back so the stored lexical day is the day Postgres
  * emitted, whatever the process zone. */
@@ -1880,6 +1898,38 @@ function writeDataType(
 		schema?.properties?.find((property) => property.name === write?.property)
 			?.data_type ?? "text"
 	);
+}
+
+/** The generated update and its own write use the same formatter as
+ * caseOps.ts. An explicit calendar-day projection never sends a clock. */
+function propertyDateTimeBinding(
+	program: CaseOperationProgram | undefined,
+	envelope: EnvelopeCaseOperation,
+	index: number | undefined,
+): EvalRequest["dateTimeBinding"] {
+	if (!program || index === undefined) return;
+	const write = envelope.operation.writes?.[index];
+	if (!write) return;
+	const source = caseWriteValueField(write.value);
+	// Date opened takes a calendar day unless the form saves an
+	// actual timestamp answer. Giving the built-in property a label
+	// adds it to the storage catalog as a datetime. That read type
+	// must not turn today() into a formatted instant on an update.
+	const destination =
+		write.property === CASE_OPENED_DAY_PROPERTY
+			? "text"
+			: writeDataType(program, envelope, index);
+	if (
+		savesFormattedInstant(
+			write,
+			write.value.kind === "date-coerce" ? write.value : undefined,
+			destination,
+			source?.link === false
+				? program.formFieldTypes?.get(source.field)
+				: undefined,
+		)
+	)
+		return "property";
 }
 
 /** Coerce an evaluated scalar to the text the wire's calculate would
@@ -3714,6 +3764,35 @@ function isGeneratedScalar(value: unknown): value is GeneratedScalar {
 	);
 }
 
+/** A later bind reads the very same untyped update the form submits. A
+ * timestamp held as a Date becomes the viewer's day, while the identical
+ * spelling held as a String stays intact. */
+function savedUpdateReader(
+	program: CaseOperationProgram | undefined,
+	instance: PhysicalInstance,
+	write: CaseOperationWrite | undefined,
+): EvalRequest["submittedUpdateAnswer"] {
+	if (!program || !write) return;
+	const metadata = isSavedCaseMetadataWrite(write);
+	if (!metadata && !write.untypedAnswer) return;
+	return (field) => {
+		const answer = instance.formFields.get(field);
+		if (typeof answer !== "string") return;
+		const replayed = program.formFieldCalculations?.has(field)
+			? instance.untypedAnswerClasses?.get(field)
+			: undefined;
+		// Only metadata may use an ordinary question's declared class.
+		// A marked property needs the actual calculated answer below.
+		if (!metadata && replayed === undefined) return;
+		if ((replayed ?? program.formFieldHeld?.get(field)) === "date")
+			return calendarDayText(
+				answer,
+				resolveViewerTimeZone(program.viewerTimeZone),
+			);
+		if (replayed !== undefined) return answer;
+	};
+}
+
 function generatedCaseLeaf(
 	node: FormCaseEffectRef,
 	instance: number,
@@ -3925,15 +4004,29 @@ function generatedCaseLeaf(
 		value: {
 			...request,
 			expression,
+			writeValue: write !== undefined && expression === write.value,
 			generatedReading: trimmed ? "xpathString" : "binding",
 			lookupType,
 			numberCalculation:
 				write && expression === write.value
 					? propertyNumberCalculation(args.operations, producer.envelope, write)
 					: undefined,
+			submittedUpdateAnswer: savedUpdateReader(
+				args.operations,
+				producer,
+				write,
+			),
 			...(facet.role === "modified-at"
-				? { dateTimeBinding: true as const }
-				: { savedAsText: true as const, keepsCaseLeaf: true }),
+				? { dateTimeBinding: "modified-at" as const }
+				: {
+						savedAsText: true as const,
+						keepsCaseLeaf: true,
+						dateTimeBinding: propertyDateTimeBinding(
+							args.operations,
+							producer.envelope,
+							writeIndex,
+						),
+					}),
 		},
 		trimmed,
 	};
@@ -4546,14 +4639,16 @@ async function resolveOperationProgram(
 			numberCalculation?: EvalRequest["numberCalculation"];
 			generatedReading?: EvalRequest["generatedReading"];
 			lookupType?: string;
+			submittedUpdateAnswer?: EvalRequest["submittedUpdateAnswer"];
 			keepsCaseLeaf?: boolean;
-			dateTimeBinding?: true;
+			dateTimeBinding?: EvalRequest["dateTimeBinding"];
 		},
 	) => {
 		valueSlots.push({ instance, kind });
 		const operation = instances[instance].envelope.operation;
 		valueRequests.push({
 			instance,
+			writeValue: typeof kind === "object" && "write" in kind,
 			...((kind === "name" ||
 				kind === "rename" ||
 				kind === "owner" ||
@@ -4583,7 +4678,7 @@ async function resolveOperationProgram(
 		if (operation.modifiedAt !== undefined)
 			request(index, "modifiedAt", {
 				expression: operation.modifiedAt,
-				dateTimeBinding: true,
+				dateTimeBinding: "modified-at",
 			});
 		if (operation.modifiedBy !== undefined)
 			request(index, "modifiedBy", {
@@ -4639,6 +4734,7 @@ async function resolveOperationProgram(
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			if (skippedWrites.get(index)?.has(writeIndex)) continue;
 			const captureLink = instance.envelope.captureLinkWrites?.get(writeIndex);
+			const metadata = isSavedCaseMetadataWrite(write);
 			request(
 				index,
 				{ write: writeIndex },
@@ -4656,13 +4752,21 @@ async function resolveOperationProgram(
 						captureLink === undefined
 							? write.value
 							: submittedCaptureLink(args, instance, captureLink),
+					submittedUpdateAnswer: savedUpdateReader(program, instance, write),
+					dateTimeBinding: propertyDateTimeBinding(
+						program,
+						instance.envelope,
+						writeIndex,
+					),
 					keepsCaseLeaf:
-						!isScalarColumnWrite(write.property) &&
-						(write.fromLinkedRecord ||
-							acceptsRetainedCaseText(
-								writeDataType(program, instance.envelope, writeIndex),
-							)),
-					...((write.untypedAnswer ||
+						metadata ||
+						(!isScalarColumnWrite(write.property) &&
+							(write.fromLinkedRecord ||
+								acceptsRetainedCaseText(
+									writeDataType(program, instance.envelope, writeIndex),
+								))),
+					...((metadata ||
+						write.untypedAnswer ||
 						(!write.fromLinkedRecord &&
 							!isScalarColumnWrite(write.property) &&
 							writeDataType(program, instance.envelope, writeIndex) ===
@@ -4728,11 +4832,17 @@ async function resolveOperationProgram(
 			};
 			valuesByInstance.set(slot.instance, bag);
 		}
+		// Save only if changed compares the question before wrapData
+		// narrows a Decimal for the untyped name or owner update.
+		const raw = valueResults[slotIndex];
+		if (slot.kind === "rename" || slot.kind === "owner") {
+			bag[slot.kind] = raw;
+			continue;
+		}
 		// A selected branch can supply a number even when the form
 		// declares a text result. A raw case scalar receives the same
 		// spelling as a later read of that leaf. A trim guard already
 		// applied string(), and properties have their own storage rules.
-		const raw = valueResults[slotIndex];
 		const value =
 			typeof raw === "number" &&
 			slot.kind !== "modifiedAt" &&
@@ -4740,8 +4850,6 @@ async function resolveOperationProgram(
 				? calculatedCaseLeafText(raw)
 				: raw;
 		if (slot.kind === "name") bag.name = value;
-		else if (slot.kind === "rename") bag.rename = value;
-		else if (slot.kind === "owner") bag.owner = value;
 		else if (slot.kind === "laterOwner") bag.laterOwner = value;
 		else if (slot.kind === "modifiedAt") bag.modifiedAt = value;
 		else if (slot.kind === "modifiedBy") bag.modifiedBy = value;
@@ -5791,6 +5899,7 @@ async function resolveOperationProgram(
 		// trimming. Boolean false equals that empty child, but the text "0"
 		// differs. A skipped edit leaves a new case's create owner intact.
 		const ownerAnswer = caseWriteValueField(operation.owner);
+		const ownerText = calculatedCaseLeafText(bag?.owner);
 		const ownerKept =
 			operation.ownerOnlyIfChanged === true &&
 			caseUpdateIsUnchanged(
@@ -5805,7 +5914,7 @@ async function resolveOperationProgram(
 				program,
 				viewerZone(),
 				bag?.owner,
-				evaluatedText(bag?.owner),
+				ownerText,
 			);
 		let preparedOwner: string | undefined;
 		const omittedCreateOwner =
@@ -5830,14 +5939,14 @@ async function resolveOperationProgram(
 			// A Vellum owner leaf can be absent or irrelevant. A present
 			// default owner bind reads the submitting worker from the form.
 			const ownerValue = explicitUpdate
-				? evaluatedText(bag?.owner)
+				? ownerText
 				: (ownerFromRelationship ??
 					(omittedCreateOwner
 						? (attribution?.deviceWorker ?? host.actingUserId)
 						: (groupOwner ??
 							(operation.owner === undefined
 								? host.actingUserId
-								: evaluatedText(bag?.owner)))));
+								: ownerText))));
 			preparedOwner =
 				(ownerKept && operation.ownerCondition === undefined) ||
 				(instance.envelope.ownerInUpdate && skippedOwners.has(index))
@@ -5864,14 +5973,14 @@ async function resolveOperationProgram(
 					instance.envelope,
 					"owner_id",
 					operation.owner,
-					bag?.owner,
+					ownerText,
 				)
 			)
 		) {
 			const nativeOwner = usesNativeUpdateOwner(instance.envelope);
 			preparedOwner = prepareText(
 				"owner",
-				evaluatedText(bag?.owner),
+				ownerText,
 				nativeOwner ||
 					instance.envelope.blankSavesNothing ||
 					(updateOwner !== undefined && !updateOwner.guarded)
@@ -5892,7 +6001,7 @@ async function resolveOperationProgram(
 			operation.owner !== undefined &&
 			!skippedOwners.has(index) &&
 			!ownerKept
-				? prepareText("owner", evaluatedText(bag?.owner), "allow", "native-raw")
+				? prepareText("owner", ownerText, "allow", "native-raw")
 				: undefined;
 		const preparedLaterOwner =
 			operation.ownerAfterCreate === undefined || skippedLaterOwners.has(index)
@@ -5912,6 +6021,7 @@ async function resolveOperationProgram(
 			operation.placement?.kind === "save-to-case"
 				? operation.placement
 				: undefined;
+		const renameText = calculatedCaseLeafText(bag?.rename);
 		let preparedRename =
 			operation.rename === undefined ||
 			skippedRenames.has(index) ||
@@ -5920,12 +6030,12 @@ async function resolveOperationProgram(
 					instance.envelope,
 					"case_name",
 					operation.rename,
-					bag?.rename,
+					renameText,
 				))
 				? undefined
 				: prepareText(
 						"rename",
-						evaluatedText(bag?.rename),
+						renameText,
 						writesFromBasicUserProperties(instance.envelope) ||
 							instance.envelope.advancedWorkerLoad ||
 							instance.envelope.basicOwnNameDay ||
@@ -6246,6 +6356,7 @@ async function resolveOperationProgram(
 				answerField && !answerField.link
 					? program.formFieldTypes?.get(answerField.field)
 					: undefined;
+			const metadata = isSavedCaseMetadataWrite(write);
 			const untypedClass =
 				write.untypedAnswer && answerField?.link === false
 					? instance.untypedAnswerClasses?.get(answerField.field)
@@ -6271,9 +6382,9 @@ async function resolveOperationProgram(
 			let deviceOpenedDate: string | null | undefined;
 			if (write.property === CASE_OPENED_DAY_PROPERTY) {
 				const text =
-					evaluated instanceof Date && sourceType !== "datetime"
-						? localDayText(evaluated)
-						: evaluatedText(evaluated);
+					numericAnswer instanceof Date && sourceType !== "datetime"
+						? localDayText(numericAnswer)
+						: calculatedCaseLeafText(numericAnswer);
 				const date = caseOpenedDateWrite(text);
 				if (date === undefined)
 					throw new CaptureSubmissionRejectedError(
@@ -6301,7 +6412,7 @@ async function resolveOperationProgram(
 						numericAnswer,
 						copiedCaseDay
 							? "date"
-							: sourceType === "datetime" && !write.untypedAnswer
+							: sourceType === "datetime" && !metadata && !write.untypedAnswer
 								? "datetime"
 								: "text",
 						viewerZone(),
@@ -6366,10 +6477,8 @@ async function resolveOperationProgram(
 						throw new CaptureSubmissionRejectedError(
 							"The submitted form is missing the value of a calculated question. Reopen the form and try again.",
 						);
-					value =
-						untypedClass === "date"
-							? dayText(evaluated, viewerZone())
-							: evaluated;
+					// The same output projection supplies the generated leaf.
+					value = evaluated;
 				} else {
 					// A question's answer the form holds as text submits its text
 					// into the untyped update leaf, a number property's included:
@@ -6536,13 +6645,13 @@ async function resolveOperationProgram(
 					instance.envelope,
 					"case_name",
 					operation.rename,
-					bag?.rename,
+					renameText,
 				) ||
 				sharedAnswerPresent(
 					instance.envelope,
 					"owner_id",
 					operation.owner,
-					bag?.owner,
+					ownerText,
 				) ||
 				(operation.writes ?? []).some(
 					(write, writeIndex) =>

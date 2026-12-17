@@ -220,6 +220,17 @@ export function instantDatetimeValue(instantMs: number, zone: string): string {
 	)}.${pad(wall.getUTCMilliseconds(), 3)}${formatZoneOffset(offsetMinutes)}`;
 }
 
+/** The day Core's DateData keeps when an untyped update receives a
+ * Date (Recalculate.wrapData). Use the device's zone even when the
+ * answer carries another offset. Leave other text for the schema. */
+export function calendarDayText(text: string, zone: string): string {
+	const trimmed = text.trim();
+	if (!trimmed.includes("T")) return text;
+	const instant = Date.parse(storageDatetimeValue(trimmed, zone));
+	if (Number.isNaN(instant)) return text;
+	return instantDatetimeValue(instant, zone).slice(0, 10);
+}
+
 /** CommCare HQ's spelling of a moment, which a stored text already holds. */
 const HQ_INSTANT_TEXT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 

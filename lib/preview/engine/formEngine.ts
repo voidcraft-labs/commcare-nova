@@ -24,6 +24,7 @@ import {
 	type FormWorkerAction,
 	type FormWorkerAnswer,
 	type FormWorkerHistory,
+	savedCalculationSources,
 } from "./formWorkerHistory";
 import { formatGeopoint } from "./geopointValue";
 import type { CompletedFormSearch } from "./xpathInstances";
@@ -104,7 +105,6 @@ import type {
 import {
 	type ContainerField,
 	caseScalarTextGuardIsChecked,
-	caseWriteValueField,
 	effectiveAppLocalization,
 	fieldPreload,
 	fieldProseTemplate,
@@ -119,6 +119,7 @@ import {
 	proseSource,
 } from "@/lib/domain";
 import type { SubmittedActivity } from "@/lib/domain/connectSubmissionFacts";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { isMatchAll, isMatchNone } from "@/lib/domain/expression/builders";
 import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
 import {
@@ -2578,7 +2579,7 @@ export class FormEngine {
 	private readonly bindTypeOf = (field: Field) =>
 		fieldBindType(
 			field,
-			this.caseWriteDoc.caseTypes ?? [],
+			effectiveCaseTypes(this.caseWriteDoc),
 			this.fieldWrites(field),
 		);
 
@@ -4539,7 +4540,7 @@ export class FormEngine {
 		}
 
 		const relevant = this.effectivelyVisiblePaths();
-		const untypedFields = new Set<Uuid>();
+		const untypedFields = savedCalculationSources(this.printDoc, form);
 		for (const operation of orderedCaseOperations(form)) {
 			if (
 				operation.target?.kind === "new" &&
@@ -4547,11 +4548,6 @@ export class FormEngine {
 				this.printDoc.fields[operation.target.idFrom]?.kind === "hidden"
 			)
 				untypedFields.add(operation.target.idFrom);
-			for (const write of operation.writes ?? []) {
-				if (!write.untypedAnswer) continue;
-				const answer = caseWriteValueField(write.value);
-				if (answer?.link === false) untypedFields.add(answer.field);
-			}
 		}
 		const repeatScopes = new Map<string, SubmissionAnswerEntry[][]>();
 		const parentIterations = new Map<string, number[]>();

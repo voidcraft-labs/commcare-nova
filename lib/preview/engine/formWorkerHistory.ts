@@ -1,6 +1,17 @@
 import { z } from "zod";
-import type { BlueprintDoc, Expression, Uuid } from "@/lib/domain";
-import { rawCaseFacetSlot } from "@/lib/domain/caseWriteViews";
+import {
+	type BlueprintDoc,
+	caseWriteValueField,
+	type Expression,
+	type Form,
+	isSavedCaseMetadataWrite,
+	type Uuid,
+} from "@/lib/domain";
+import {
+	fieldCaseWriteViews,
+	rawCaseFacetSlot,
+} from "@/lib/domain/caseWriteViews";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { caseWriteNumberText } from "@/lib/domain/expression/caseWriteNumberText";
 import {
 	type ExpressionContext,
@@ -13,6 +24,7 @@ import {
 } from "@/lib/domain/expression/typeChecker";
 import { isFormCaseEffectRead } from "@/lib/domain/expression/types";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
+import { fieldValueType } from "@/lib/domain/fieldValueType";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationFormFieldRefs } from "./caseOperationInputs";
 
@@ -94,8 +106,9 @@ export function caseCalculationRoots(
 	const roots = new Set<Uuid>();
 	if (!form) return roots;
 	const { fields } = form;
+	const saved = savedCalculationSources(doc, doc.forms[formUuid]);
 	const requiresReplay = new Map<Uuid, boolean>();
-	const canHoldNumberOrBoolean = (uuid: Uuid): boolean => {
+	const needsAnswerClass = (uuid: Uuid): boolean => {
 		const field = fields.get(uuid);
 		if (field?.held === "number" || field?.held === "boolean") return true;
 		if (field?.hiddenValueSource !== "calculate") return false;
@@ -105,13 +118,25 @@ export function caseCalculationRoots(
 		const ref = { entity: "field", uuid, slot: "calculate" } as const;
 		const calculation = form.expressionAt(ref);
 		if (!calculation) return false;
+		// A day calculation can share a date-and-time bind with text.
+		// Replay that choice before projecting the worker's local day.
+		// A calculation known to return a Date needs no extra history.
+		const ambiguousClock = () =>
+			field.held !== "date" &&
+			fieldValueType(
+				doc.fields[uuid],
+				effectiveCaseTypes(doc),
+				fieldCaseWriteViews(doc, uuid),
+			) === "datetime";
 		let context: ExpressionContext | undefined;
 		let found = false;
 		const inspect = (value: Expression) => {
 			visitAssignmentOutputs(value, [], (output) => {
 				if (found) return;
 				if (output.kind === "term" && output.term.kind === "field") {
-					found = canHoldNumberOrBoolean(output.term.uuid);
+					found =
+						needsAnswerClass(output.term.uuid) ||
+						(fields.get(output.term.uuid)?.held === "date" && ambiguousClock());
 					return;
 				}
 				if (output.kind === "term" && output.term.kind === "form-node") {
@@ -156,7 +181,10 @@ export function caseCalculationRoots(
 				context ??= slotContext(doc, ref, new Map());
 				const held = context && typeOf(output, context)?.held;
 				const scalar = typeof held === "object" ? held.nodes : held;
-				found = scalar === "number" || scalar === "boolean";
+				found =
+					scalar === "number" ||
+					scalar === "boolean" ||
+					(scalar === "date" && ambiguousClock());
 			});
 		};
 		inspect(calculation);
@@ -167,9 +195,10 @@ export function caseCalculationRoots(
 		const field = fields.get(uuid);
 		if (
 			field?.kind === "hidden" &&
-			(field.type === "decimal" ||
+			(saved.has(uuid) ||
+				field.type === "decimal" ||
 				field.type === "int" ||
-				canHoldNumberOrBoolean(uuid))
+				needsAnswerClass(uuid))
 		)
 			roots.add(uuid);
 	}
@@ -186,6 +215,29 @@ export function caseCalculationRoots(
 		}
 	}
 	return roots;
+}
+
+/** A marked ordinary update copies a calculated Hidden Value directly.
+ * A saved metadata update can also select one in a branch. Both need
+ * the actual answer class even under a date and time bind. */
+export function savedCalculationSources(
+	doc: BlueprintDoc,
+	form: Form,
+): Set<Uuid> {
+	const sources = new Set<Uuid>();
+	for (const operation of form.caseOperations ?? []) {
+		for (const write of operation.writes ?? []) {
+			if (!write.untypedAnswer && !isSavedCaseMetadataWrite(write)) continue;
+			visitAssignmentOutputs(write.value, [], (output) => {
+				const read = caseWriteValueField(output);
+				if (read?.link !== false) return;
+				const field = doc.fields[read.field];
+				if (field?.kind === "hidden" && field.calculate !== undefined)
+					sources.add(read.field);
+			});
+		}
+	}
+	return sources;
 }
 
 /** Record exactly the forms whose Hidden Values need submission replay. */

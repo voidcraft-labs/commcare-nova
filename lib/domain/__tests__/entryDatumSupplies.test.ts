@@ -6,6 +6,9 @@ import {
 	editDoc,
 	f,
 } from "@/lib/__tests__/docHelpers";
+import { sharedWorkerEntry } from "@/lib/__tests__/sharedWorkerEntry";
+import { entryOperationCaseType } from "../advancedEntryDatums";
+import { ownedSnapshot } from "../answers";
 import {
 	entryDatumSupplies,
 	formLinkTargetSupplies,
@@ -16,6 +19,7 @@ import {
 	instanceReadsDoc,
 	reads,
 } from "../expression/__tests__/instanceReadsFixture";
+import { term } from "../expression/builders";
 import { implicitFormSelectionId } from "../formEntryCases";
 import { type CaseOperation, caseOperationSchema } from "../forms";
 import type { Uuid } from "../uuid";
@@ -59,6 +63,48 @@ function selectionDoc() {
 }
 
 describe("entry datums at their evaluation points", () => {
+	it("shares a load decision across writes but checks a different placement under the same ID", () => {
+		const { doc, form, shared, selection } = sharedWorkerEntry(
+			"shared-load",
+			"ordinary answer",
+		);
+		const writes = doc.forms[form].caseOperations?.[0]?.writes;
+		if (!writes?.length) throw new Error("Expected a worker answer.");
+		let reads = 0;
+		const load = ownedSnapshot<CaseOperation>("shared update", {
+			action: "update",
+			uuid: testUuid("shared-update"),
+			id: "record",
+			caseType: "commcare-user",
+			target: {
+				kind: "expression",
+				expr: term({
+					kind: "session-datum",
+					datum: { kind: "form-selection", selection },
+				}),
+			},
+			get writes() {
+				reads++;
+				return writes;
+			},
+		});
+		expect(entryOperationCaseType(doc, shared, load)).toBe("patient");
+		reads = 0;
+		expect(entryOperationCaseType(doc, shared, load)).toBe("patient");
+		expect(reads).toBe(0);
+		const block: CaseOperation = {
+			...load,
+			placement: { kind: "save-to-case", path: ["updates", "record"] },
+		};
+		expect(entryOperationCaseType(doc, shared, block)).toBe("commcare-user");
+		block.placement = {
+			kind: "save-to-case",
+			path: ["updates", "record"],
+			directSelectionId: true,
+		};
+		expect(entryOperationCaseType(doc, shared, block)).toBe("patient");
+	});
+
 	it("two searches sharing a name across a non-searching selection expose no unambiguous source", () => {
 		const middle = testUuid("datum-middle");
 		const built = buildDoc({

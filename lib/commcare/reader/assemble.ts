@@ -41,13 +41,24 @@ import {
 } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
-import { fieldCaseWriteViews } from "@/lib/domain/caseWriteViews";
+import {
+	caseWriteValueField,
+	fieldCaseWriteViews,
+} from "@/lib/domain/caseWriteViews";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { dateCoerce } from "@/lib/domain/expression/builders";
+import {
+	hiddenWriterVerdict,
+	inferExpressionTypes,
+} from "@/lib/domain/expression/inference";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { connectActivityRole } from "@/lib/domain/fields/connectActivity";
 import { openingAssignmentsInRunOrder } from "@/lib/domain/formOpeningAssignments";
-import type { FormOpeningAssignment } from "@/lib/domain/forms";
+import {
+	type FormOpeningAssignment,
+	writesFixedTextColumn,
+} from "@/lib/domain/forms";
 import { formWireName } from "@/lib/domain/formWireName";
 import {
 	calculatedSortWordingId,
@@ -77,6 +88,10 @@ import {
 	recordFromEntries,
 } from "@/lib/domain/records";
 import { canonicalSearchAnswerColumn } from "@/lib/domain/searchResultDetail";
+import {
+	CASE_OPENED_DAY_PROPERTY,
+	isWritableStandardCaseOperationProperty,
+} from "@/lib/domain/standardCaseProperties";
 import {
 	designerScreenOrder,
 	formSubmissionLayout,
@@ -429,33 +444,107 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		apply: (doc) => placementsAsRead(doc),
 	},
 	{
-		/** A Hidden Value whose chosen answer type is the class Nova's automatic
-		 *  type already writes (`xsd:string`, or `xsd:dateTime` where its write or
-		 *  its calculate keeps a clock): both print one bind, and the reader
-		 *  returns the automatic type (`xform/afterBinding.ts::settleHiddenAnswerTypes`). */
+		/** Keep an opening clock explicit as the reader does. A bare
+		 * untyped update takes the answer's calendar day and reads back
+		 * as that projection. Otherwise the automatic bind wins a tie. */
 		id: "hidden-answer-type-as-automatic",
 		kind: "one-wire",
 		apply: (doc) => {
-			const chosen = Object.values(doc.fields).filter(
-				(field) => field.kind === "hidden" && field.answerType !== undefined,
+			const hidden = Object.values(doc.fields).filter(
+				(field) => field.kind === "hidden",
 			);
-			if (chosen.length === 0) return doc;
+			if (!hidden.length) return doc;
 			const types = effectiveCaseTypes(doc);
-			const automatic = chosen.filter((field) => {
-				if (field.kind !== "hidden") return false;
+			const automatic: Uuid[] = [];
+			const clocks: Uuid[] = [];
+			const days = new Set<Uuid>();
+			const isoDays = new Set<Uuid>();
+			for (const field of hidden) {
+				const writes = fieldCaseWriteViews(doc, field.uuid);
 				const { answerType, ...rest } = field;
-				return (
-					hiddenAnswerTypeOf(
-						fieldBindType(rest, types, fieldCaseWriteViews(doc, field.uuid)) ??
-							undefined,
-					) === answerType
+				const inferred = hiddenAnswerTypeOf(
+					fieldBindType(rest, types, writes) ?? undefined,
 				);
+				if (
+					(answerType ?? inferred) === "datetime" &&
+					writes.some((write) => write.property === CASE_OPENED_DAY_PROPERTY)
+				) {
+					if (answerType === undefined) clocks.push(field.uuid);
+					const facts = inferExpressionTypes(doc);
+					const outputs = facts.hiddenOpinions.get(field.uuid)?.outputs;
+					if (
+						facts.hiddenHeld.get(field.uuid) === "date" &&
+						facts.hiddenTypes.get(field.uuid) === "date"
+					)
+						days.add(field.uuid);
+					else if (
+						field.calculate &&
+						outputs?.some((output) => output.isoDateText) &&
+						outputs.every(
+							(output) =>
+								output.blank || output.type === "date" || output.isoDateText,
+						)
+					)
+						isoDays.add(field.uuid);
+				} else if (answerType === inferred) automatic.push(field.uuid);
+			}
+			if (!automatic.length && !clocks.length && !days.size && !isoDays.size)
+				return doc;
+			const bound = withCandidate(doc, (draft) => {
+				for (const uuid of automatic) {
+					const field = draft.fields[uuid];
+					if (field.kind === "hidden") delete field.answerType;
+				}
+				for (const uuid of clocks) {
+					const field = draft.fields[uuid];
+					if (field.kind === "hidden") field.answerType = "datetime";
+				}
 			});
-			if (automatic.length === 0) return doc;
-			return withCandidate(doc, (draft) => {
-				for (const field of automatic)
-					delete (draft.fields[field.uuid] as { answerType?: unknown })
-						.answerType;
+			if (!days.size && !isoDays.size) return bound;
+			// In a clock bind, today() becomes a datetime answer but ISO
+			// text stays text. The bare update accepts their submitted
+			// days. Only retain its exception if the explicit clock would
+			// otherwise fail the Hidden Value's own assignment check.
+			const held = new Set<Uuid>();
+			for (const uuid of isoDays) {
+				// The typed clock excludes alternatives a device cannot
+				// select, such as a fallback after today's nonempty date.
+				if (
+					inferExpressionTypes(bound).hiddenOpinions.get(uuid)
+						?.holdsCalendarValues
+				)
+					days.add(uuid);
+				else if (
+					hiddenWriterVerdict(bound, uuid)?.writer.property ===
+					CASE_OPENED_DAY_PROPERTY
+				)
+					held.add(uuid);
+			}
+			return withCandidate(bound, (draft) => {
+				// The source bind belongs to the answer. Every bare Save
+				// to Case row reading that same day sees the same projection.
+				for (const [formUuid, { placements }] of appPlacements(doc))
+					for (const operation of draft.forms[formUuid].caseOperations ?? [])
+						for (const write of operation.writes ?? []) {
+							if (
+								write.reservedName ||
+								writesFixedTextColumn(write) ||
+								placements.get(operation.uuid)?.placement.kind !==
+									"save-to-case"
+							)
+								continue;
+							const read = caseWriteValueField(write.value);
+							if (!read || read.link) continue;
+							if (days.has(read.field)) write.value = dateCoerce(write.value);
+							else if (isoDays.has(read.field)) {
+								if (write.property === CASE_OPENED_DAY_PROPERTY) {
+									if (held.has(read.field)) write.reservedName = true;
+								} else if (
+									!isWritableStandardCaseOperationProperty(write.property)
+								)
+									write.untypedAnswer = true;
+							}
+						}
 			});
 		},
 	},

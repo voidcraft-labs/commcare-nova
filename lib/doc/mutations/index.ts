@@ -40,7 +40,7 @@ import {
 import {
 	applyCaseWriteMarkFlips,
 	type CaseWriteMarkFlip,
-	caseWriteMarkFlips,
+	caseWriteMarkPlan,
 } from "@/lib/domain/caseWriteMark";
 import { settledCopyOf, settledEditOf } from "@/lib/domain/settled";
 import {
@@ -286,13 +286,11 @@ function caseWriteMarkClosing(
 		else if (mut.kind === "renameCaseProperties")
 			for (const entry of mut.reservedNameWrites ?? [])
 				candidates.add(entry.formUuid);
-	const flipsByForm = new Map<Uuid, readonly CaseWriteMarkFlip[]>();
-	for (const formUuid of candidates) {
-		if (!holdsMarkedWrite(ownRecordValue(end.forms, formUuid))) continue;
-		const flips = caseWriteMarkFlips(end, formUuid, () => false);
-		if (flips.length > 0) flipsByForm.set(formUuid, flips);
-	}
-	return flipsByForm;
+	for (const uuid of candidates)
+		if (!holdsMarkedWrite(ownRecordValue(end.forms, uuid)))
+			candidates.delete(uuid);
+	// Only a settled proposal proves a held mark can be dropped.
+	return caseWriteMarkPlan(end, candidates, () => false) ?? new Map();
 }
 
 /** Whether `form` holds a write with the reading's mark. */

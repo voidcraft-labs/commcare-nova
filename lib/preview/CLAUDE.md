@@ -36,7 +36,9 @@ request. The submission uses the state the chosen platform reaches.
 `formWorkerHistory.ts::caseCalculationRoots` selects the numeric Hidden
 Values a case change reads, the Hidden Values a property calculation uses
 as numeric operands and any calculated Hidden Value that can return a
-number or Boolean, even through a copy. A Boolean and the text `0` can
+number or Boolean, even through a copy. It also includes a Hidden Value
+saved as an untyped answer or used to supply saved metadata, even if
+it can return only a date or text. A Boolean and the text `0` can
 both submit `0` while only the Boolean tests false. A Hidden Value copying
 a generated case property can keep a number even when it stores text.
 So can a copy through an unformatted case name, owner, target ID or link ID.
@@ -73,6 +75,18 @@ For a rename, follow the question the action names. A fixed text column can
 give it a trimmed copy of the answer. When the action uses the answer itself,
 the submission and a later calculation keep its spaces. Core trims the
 name and owner in its local case.
+
+For a Basic follow-up or close action that saves a Whole Number or Decimal as the
+case name or an identifier, follow the exact question path for each
+update. A direct answer compares numerically for **Save only if changed**.
+Another action may use a trimmed text copy of that same question.
+
+A raw case preload into a Hidden Value bound as Date and time uses
+Core's `SetValueAction` cast. Resolve the supplied text in the worker's
+zone, including when replaying it on a server in a different zone.
+`DateUtils.parseTimeAndStore` moves the time and retains the supplied
+calendar day across midnight. A Text answer keeps the entire spelling.
+An authored starting value can already have an adjusted day on the wire.
 
 ## Unavailable inline choice answers
 
@@ -967,6 +981,25 @@ An entry whose case changes read a Hidden Value that can return a number or Bool
 
 A list with an authored limit above 100 uses the worker's saved collection. It is scoped to the signed-in actor, Project, app, worker, run, and source list. Preview reads and checks choices in pages. Automatic selection keeps datum order and stops before opening a form if the full eligible set exceeds the maximum. The signed opening binds the collection's revision and the selected order. The submission sends that opening evidence and the store rechecks the selection in the write transaction. The older flat selection evidence keeps its bounded verifier so an existing opening can finish. App Tests use a disposable namespace and use the bounded flat path only when the entire configured maximum fits. Direct Web Apps links carry their own ordered case arguments under the same scoped selection header. Each occurrence has its own ordinal and the authorized form opening and submission keep repeats. Choice-page edits and the final launch use revisioned handles, and list selection limits still apply to the list itself.
 
+
+Preview binds an automatic Hidden Value against the same effective case
+properties as the exported form. A copy saved to Date opened can keep its
+clock even when the app never supplied a label for that property.
+When one calculated answer can hold either a day or text under that
+bind, signed replay decides which one ran. An untyped update takes
+the worker's calendar day from a Date and keeps text as submitted.
+
+A property marked `untypedAnswer` records the worker's history for the
+calculated Hidden Value it copies. A saved metadata leaf also records
+that history for a possible branch of a selection.
+`formWorkerHistory.ts::caseCalculationRoots`
+identifies these answers for recording and signed replay. The replay checks
+the actual answer class as well as its value. A date and time contributes
+the worker's calendar day to an untyped leaf. Text spelling the same date
+and time keeps its clock and offset.
+If a repeat allows at most one row and has none, a direct read from outside
+that repeat supplies a blank string. A write that checks for the question's
+presence still omits the leaf. With a row, replay checks the answer as usual.
 
 `entrySessionData` returns its next manual choice and the reached case IDs by
 supply UUID. `FormEntryScreen` stores each answer with the earlier calculated

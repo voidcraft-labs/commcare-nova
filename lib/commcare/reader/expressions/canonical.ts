@@ -93,7 +93,7 @@ import { literalMode } from "./literalMode";
  *  table or from cases (`bindLookupFilterFieldPaths`;
  *  `readExpression.ts::slotPrintUnder`). */
 export interface SlotPrint {
-	readonly boundFields?: ReadonlySet<Uuid>;
+	readonly boundFields?: Pick<ReadonlySet<Uuid>, "has">;
 }
 
 /**

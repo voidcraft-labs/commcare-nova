@@ -4,6 +4,7 @@
 // lib/domain/ because the rules are part of the domain contract
 // (which case types a module can write to), not UI policy.
 
+import { partAnswer } from "./answers";
 import type { CaseProperty, CaseType } from "./blueprint";
 import type { CasePropertyDataType } from "./casePropertyTypes";
 import type { FieldKind } from "./fields";
@@ -14,6 +15,51 @@ import {
 	STANDARD_CASE_LIST_PROPERTIES,
 	standardCasePropertyDisplayLabel,
 } from "./standardCaseProperties";
+
+// Writer checks ask for a declaration per destination. Preserve the first
+// match of each scan even while checking an invalid catalog with duplicates.
+// Inference builds a fresh catalog for a pass and never edits it, so its
+// open arrays can share the indexes during that derivation only.
+function firstNamed<T extends { readonly name: string }>(rows: readonly T[]) {
+	const first = new Map<string, T>();
+	for (const row of rows) {
+		const name = row.name;
+		if (!first.has(name)) first.set(name, row);
+	}
+	return first;
+}
+
+const typesByName = partAnswer("case types by name", firstNamed<CaseType>, {
+	heldWhileDeriving: true,
+});
+const propertiesByName = partAnswer(
+	"case properties by name",
+	firstNamed<CaseProperty>,
+	{ heldWhileDeriving: true },
+);
+
+export function caseTypeIn(
+	caseTypes: readonly CaseType[] | null | undefined,
+	caseType: string,
+): CaseType | undefined {
+	return caseTypes ? typesByName(caseTypes).get(caseType) : undefined;
+}
+
+export function casePropertyOf(
+	type: CaseType,
+	property: string,
+): CaseProperty | undefined {
+	return propertiesByName(type.properties).get(property);
+}
+
+export function casePropertyIn(
+	caseTypes: readonly CaseType[] | null | undefined,
+	caseType: string,
+	property: string,
+): CaseProperty | undefined {
+	const type = caseTypeIn(caseTypes, caseType);
+	return type && casePropertyOf(type, property);
+}
 
 /**
  * The case-property `data_type` a field of the given kind writes.
@@ -93,6 +139,25 @@ export function caseDataTypeForFieldKind(
 			void _exhaustive;
 			return undefined;
 		}
+	}
+}
+
+/** A Basic follow-up can name the question itself when updating a text
+ * column. Numbers and calendar answers are bounded and have no padding.
+ * Selections and coordinates still go through the text guard where the
+ * column has one. Text and single choices already fit it without a cast. */
+export function basicScalarAnswer(kind: FieldKind | undefined) {
+	switch (kind) {
+		case "int":
+		case "decimal":
+		case "date":
+		case "time":
+			return "direct" as const;
+		case "multi_select":
+		case "geopoint":
+			return "guarded" as const;
+		default:
+			return undefined;
 	}
 }
 

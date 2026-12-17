@@ -44,8 +44,10 @@ import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
 import {
+	initialWriterDeclarations,
 	rememberReadParents,
 	settleLinkOwners,
+	withKnownWriterTypes,
 } from "./caseManagement/catalog";
 import type { ReadContext } from "./context";
 import { type ReaderDefectWhy, readerDefect } from "./defects";
@@ -85,6 +87,7 @@ import {
 	inDocumentOrder,
 	type ReadXForm,
 } from "./xform";
+import { clockBindingTrial } from "./xform/afterBinding";
 import { registerAttributeUses } from "./xform/attributeUses";
 
 // ── The provisional document ─────────────────────────────────────────────
@@ -1372,9 +1375,18 @@ export function* bindExpressionsSteps(
 ): Generator<void, void, void> {
 	yield* resolveFilteredChoices(ctx);
 	registerAttributeUses(ctx);
-	const env = expressionEnvOf(ctx);
-	const pending = ctx.pending.list();
 	const firstDoc = provisionalDocument(ctx);
+	// Only the full reading can test provisional types against all writers.
+	// Partial readings such as filtered choices still hold placeholder values.
+	const initial = initialWriterDeclarations(ctx);
+	const known = ctx.input.held?.caseTypes;
+	const withClocks = clockBindingTrial(ctx, firstDoc);
+	const env = {
+		...expressionEnvOf(ctx),
+		withWriterTypes: (bound: BlueprintDoc) =>
+			withKnownWriterTypes(bound, known, initial, withClocks),
+	};
+	const pending = ctx.pending.list();
 	// Validate the source suite slot once. Reprinted candidate expressions
 	// below do not run in the working HQ app.
 	for (const slot of pending) {

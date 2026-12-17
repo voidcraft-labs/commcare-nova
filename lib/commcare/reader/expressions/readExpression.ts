@@ -872,7 +872,11 @@ function writesStoredInstantLiteral(
 	formUuid: Uuid,
 	ref: Extract<SlotContextRef, { entity: "form" }>,
 	expression: Expression,
+	context: ExpressionContext,
 ): boolean {
+	const expectation = context.profile.expectation;
+	if (expectation.kind === "assignment" && expectation.submittedText)
+		return false;
 	if (
 		ref.slot !== "case_operation_write_value" ||
 		expression.kind !== "term" ||
@@ -1056,9 +1060,7 @@ export function slotPrintUnder(
 		const formUuid = slotForm(doc, ref);
 		return formUuid === undefined
 			? {}
-			: {
-					boundFields: new Set(collectFieldLocations(doc, formUuid).keys()),
-				};
+			: { boundFields: collectFieldLocations(doc, formUuid) };
 	}
 	if (!caseOperationSlot(ref)) return {};
 	let bindings: WireTermBindings | undefined;
@@ -1071,9 +1073,20 @@ export function slotPrintUnder(
 		// The emitter builds no block for this form.
 		return {};
 	}
-	return bindings?.formFields === undefined
-		? {}
-		: { boundFields: new Set(bindings.formFields.keys()) };
+	const fields = bindings?.formFields;
+	if (fields === undefined) return {};
+	if (ref.slot !== "case_operation_write_value") return { boundFields: fields };
+	// A saved property's explicit current() collapses to the default only
+	// for answers the block already reads from its enclosing repeat rows.
+	// Look up just the questions the expression names in the emitter's map.
+	return {
+		boundFields: {
+			has(uuid) {
+				const wire = fields.get(uuid);
+				return wire?.k === "path" && wire.root.k === "current";
+			},
+		},
+	};
 }
 
 /** The syntax key of each text a block's place prints, or undefined where the
@@ -1769,7 +1782,7 @@ function printSlotWith(
 					...(print.rewrites === undefined ? {} : { rewrites: print.rewrites }),
 				} as const;
 				return text(
-					writesStoredInstantLiteral(doc, formUuid, ref, expression)
+					writesStoredInstantLiteral(doc, formUuid, ref, expression, types)
 						? datetimeCaseValue(expression, build)
 						: toWire(expression, build),
 				);

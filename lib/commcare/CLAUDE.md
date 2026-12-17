@@ -967,8 +967,10 @@ text one branch gives, as a case operation's write is judged. A date and time wh
 may be gone cannot write a date-and-time property. Hidden writer types use
 the same storage inference as visible writers. Where their types can share
 submitted text, each keeps its lexical value. A receiving question casts
-the selected record's starting value when the form opens.  The reader raises the manifest's mixed-writer row wherever the gate
-refuses such a writer (`reader/caseManagement/catalog.ts::settleWriterTypes`). Each disagreeing writer is
+the selected record's starting value when the form opens. The reader settles
+day projections and the inferred property types before checking the bound
+writers (`reader/caseManagement/catalog.ts::settleWriterTypes`). An unresolved
+disagreement stops the read as a defect. Each disagreeing Hidden Value in an edit is
 `HIDDEN_VALUE_WRITER_TYPE_MISMATCH` at the field. A blank `''` fits every
 property, and a starting value that reads the case's own value of the
 property (a preload) types as that property, so it holds no opinion.
@@ -1696,6 +1698,23 @@ infers the day at the reached property, considering all its writers. The
 untyped leaf keeps the local calendar day in Core, and the Preview submission
 transaction applies the same conversion using the destination type and viewer
 zone. A writer that gives the same property a moment prevents this inference.
+
+A marked Save to Case leaf takes its own submitted scalar. The datetime
+type of the case metadata sharing its name never sends that leaf through
+the instant formatter or gives its source an automatic date and time bind.
+
+When Basic Case Management saves a Whole Number, Decimal, Date or Time
+question directly to the selected case's name, owner, external ID or
+location ID, the action names the question itself. Those answers fit the
+length limit without a text check. Choices and GPS coordinates retain
+the usual guard on a name, external ID or location ID.
+Both `open_case.external_id` and `update_case.update.external_id`
+on a registration build the same external ID update. This does not
+change what a registration can name its new case.
+Before a publish records the placement, a duplicate must still qualify
+for Basic Case Management to carry these answers.
+Passing through a trimmed sibling would change the numeric comparison
+used by Save only if edited, even when the digits stayed the same.
 
 A write to an effective datetime property, by the operation's destination type
 after retyping, is an untyped leaf whose calculate is

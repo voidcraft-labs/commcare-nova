@@ -44,6 +44,7 @@ export const READER_DEFECT_CODES = [
 	"generated-string-unworded",
 	"lookup-filter-unbound",
 	"gate-refusal-unplaced",
+	"unsettled-case-writers",
 	"advanced-kind-unplaced",
 ] as const;
 export type ReaderDefectCode = (typeof READER_DEFECT_CODES)[number];
@@ -344,6 +345,12 @@ export const readerDefect = {
 			`Nova's commit gate refuses a case change Nova read from CommCare HQ under ${oneOf(code, PLACED_GATE_REFUSALS, "another-code")}, at ${placeKey(place)}, and the reading names no entry for it. Check the case the reading reached in \`caseManagement/index.ts::settleCaseChanges\`, which names each such refusal's entry by the change the gate names, and the order the reading holds its changes in (\`holdWireScopeOrder\`, \`saveToCase.ts::withTargetOrder\`).`,
 		);
 	},
+	/** Accepted writers must keep each projection and agree on storage after binding. */
+	unsettledCaseWriters(place: HqPlace): ReaderDefectWhy {
+		return why(
+			`Nova read a case change without settling its writers at ${placeKey(place)}. Check the calendar day projections and storage types in caseManagement/catalog.ts.`,
+		);
+	},
 	/** An advanced menu CommCare HQ holds that the document the reading holds would send back
 	 *  basic, `blocker` one of `ADVANCED_KIND_BLOCKERS`, with no finding anywhere in the menu:
 	 *  the reading would change the menu's kind with nothing said. */
@@ -372,5 +379,6 @@ export const READER_DEFECT_CONSTRUCTORS = {
 	"generated-string-unworded": "generatedStringUnworded",
 	"lookup-filter-unbound": "lookupFilterUnbound",
 	"gate-refusal-unplaced": "gateRefusalUnplaced",
+	"unsettled-case-writers": "unsettledCaseWriters",
 	"advanced-kind-unplaced": "advancedKindUnplaced",
 } as const satisfies Record<ReaderDefectCode, keyof typeof readerDefect>;

@@ -30,6 +30,8 @@ import {
 	canonDocumentSteps,
 	type WithheldRewrite,
 } from "@/lib/commcare/reader/canon";
+import { withKnownWriterTypes } from "@/lib/commcare/reader/caseManagement/catalog";
+import { knownCaseTypesOf } from "@/lib/commcare/reader/caseManagement/knownCaseTypes";
 import { unprintedSearchWording } from "@/lib/commcare/reader/search/guardSplit";
 import { rethrowWorkStop } from "@/lib/commcare/workMeter";
 import {
@@ -62,13 +64,17 @@ import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
 	type CaseProperty,
+	casePropertyIn,
+	caseTypeIn,
 	effectiveCaseSearchConfig,
 	type PersistableDoc,
 	searchOpensOnList,
 	type Uuid,
 } from "@/lib/domain";
+import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { entryPointByUuid } from "@/lib/domain/entryPoints";
+import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { isProseSlotRef } from "@/lib/domain/expression/types";
 import { CONNECT_ROLES } from "@/lib/domain/fields/connectActivity";
 import { resolvedLanguageDisplayLabel } from "@/lib/domain/languageRegistry/names";
@@ -392,16 +398,6 @@ function differs(failure: Failure): Extract<HqChangePlan, { kind: "differs" }> {
 // Step 7: the three narrowing rules
 // ---------------------------------------------------------------------------
 
-function catalogProperty(
-	doc: BlueprintDoc,
-	caseType: string,
-	name: string,
-): CaseProperty | undefined {
-	return doc.caseTypes
-		?.find((type) => type.name === caseType)
-		?.properties.find((property) => property.name === name);
-}
-
 /**
  * `H` narrowed to what CommCare HQ's app can say, over `D`, the document
  * the changes are applied to:
@@ -412,7 +408,8 @@ function catalogProperty(
  * - a translation whose text the two readings agree on and whose source
  *   moved keeps `D`'s entry, with `T`'s fingerprint and marked for review;
  * - no declared case property leaves the catalog, a property a reading
- *   starts naming that `D` already declares keeps its declaration, and each
+ *   starts naming that `D` already declares keeps its declaration where
+ *   that fits the new writers, and each
  *   property both readings hold with keys that differ takes `D`'s
  *   declaration with only those keys replaced. A reading's catalog is what
  *   the reader derives, so a type `D` uses without declaring it is declared
@@ -421,7 +418,7 @@ function catalogProperty(
  *   question's save gave) is placed after the nearest property before it in
  *   `T`'s catalog that `D` holds, and first where there is none.
  */
-function narrowed(
+export function narrowed(
 	H: readonly Mutation[],
 	B: BlueprintDoc,
 	T: BlueprintDoc,
@@ -435,9 +432,9 @@ function narrowed(
 		let names = catalogs.get(caseType);
 		if (names === undefined) {
 			names = new Set(
-				(D.caseTypes ?? [])
-					.find((type) => type.name === caseType)
-					?.properties.map((property) => property.name) ?? [],
+				caseTypeIn(D.caseTypes, caseType)?.properties.map(
+					(property) => property.name,
+				) ?? [],
 			);
 			catalogs.set(caseType, names);
 		}
@@ -639,8 +636,7 @@ function narrowed(
 				break;
 			case "addCaseProperty": {
 				if (
-					catalogProperty(D, mutation.caseType, mutation.property.name) !==
-					undefined
+					casePropertyIn(D.caseTypes, mutation.caseType, mutation.property.name)
 				)
 					break;
 				declare(mutation.caseType);
@@ -659,18 +655,71 @@ function narrowed(
 	}
 	// The keys a declaration takes from the change: those the two readings' effective catalogs
 	// give the property apart, which is where a writer CommCare HQ changed moves its type.
-	const before = effectiveCaseTypes(B);
-	for (const type of effectiveCaseTypes(T)) {
+	const before = inferExpressionTypes(B);
+	const after = inferExpressionTypes(T);
+	const untyped = new Map<string, CaseProperty[]>();
+	for (const type of after.caseTypes) {
+		const trialProperties: CaseProperty[] = [];
 		for (const property of type.properties) {
-			const read = before
-				.find((one) => one.name === type.name)
-				?.properties.find((one) => one.name === property.name);
-			if (read === undefined || deepEqual(read, property)) continue;
-			const held = catalogProperty(D, type.name, property.name);
+			const read = casePropertyIn(before.caseTypes, type.name, property.name);
+			// Different answer kinds can share the text they submit. Declaring
+			// that text would reject a Whole Number question, even where the
+			// old declaration was text or no earlier form used this property.
+			const joined =
+				after.propertyTypes.get(type.name)?.get(property.name)?.origin?.kind ===
+				"joined";
+			const newlyJoined =
+				joined &&
+				before.propertyTypes.get(type.name)?.get(property.name)?.origin
+					?.kind !== "joined";
+			if (read !== undefined && !newlyJoined && deepEqual(read, property))
+				continue;
+			const held = casePropertyIn(D.caseTypes, type.name, property.name);
+			// The old reading can omit a property no form yet referenced.
+			// A first writer can change its type, but says nothing about
+			// the label, order or other annotations Nova already holds.
+			if (read === undefined) {
+				const writers = after.writerOpinions.get(type.name)?.get(property.name);
+				if (held === undefined || writers === undefined) continue;
+				if (held.data_type !== undefined && writers.size === 0) {
+					if (property.data_type === undefined) trialProperties.push(held);
+					continue;
+				}
+				if (property.data_type === undefined) continue;
+				// The canonical app omitted this unused property. It receives
+				// the reader's declaration through addCaseProperty. Even a label
+				// alone suppresses that add here, so take the same declaration
+				// without turning a type supplied only by inference into one.
+				const incoming = casePropertyIn(T.caseTypes, type.name, property.name);
+				// A linked answer alone can leave the property out of the
+				// reader's catalog. Keep a compatible annotation only if it
+				// preserves the value HQ saves. A date declaration would turn
+				// a full moment into a day. A day already reads as date.
+				if (
+					incoming === undefined &&
+					held.data_type !== undefined &&
+					!joined &&
+					!(property.data_type === "datetime" && held.data_type === "date") &&
+					declaredTypeHolds(property.data_type, held.data_type)
+				)
+					continue;
+				const replacement = incoming?.data_type;
+				if (held.data_type === replacement) continue;
+				const { data_type: _oldType, ...rest } = held;
+				out.push({
+					kind: "setCaseProperty",
+					caseType: type.name,
+					property:
+						replacement === undefined
+							? rest
+							: { ...rest, data_type: replacement },
+				});
+				continue;
+			}
 			if (held === undefined) {
 				// No declaration of Nova's: the reading's own, where its catalog changed it.
-				const own = catalogProperty(T, type.name, property.name);
-				const was = catalogProperty(B, type.name, property.name);
+				const own = casePropertyIn(T.caseTypes, type.name, property.name);
+				const was = casePropertyIn(B.caseTypes, type.name, property.name);
 				if (own === undefined || was === undefined || deepEqual(own, was))
 					continue;
 				declare(type.name);
@@ -691,12 +740,47 @@ function narrowed(
 				if (next[key] === undefined) delete merged[key];
 				else merged[key] = next[key];
 			}
+			if (joined) delete merged.data_type;
 			if (deepEqual(merged, held)) continue;
 			out.push({
 				kind: "setCaseProperty",
 				caseType: type.name,
 				property: merged as CaseProperty,
 			});
+		}
+		if (trialProperties.length) untyped.set(type.name, trialProperties);
+	}
+	// A blank and a yes or no answer both supply no type, but only the
+	// latter submits a digit. Try these declarations together with the
+	// reader's own writer checks, including conditional saves and linked
+	// destinations the reading alone can leave out of its catalog.
+	if (untyped.size > 0) {
+		const trial = settledEditOf(T, (draft) => {
+			for (const type of draft.caseTypes ?? []) {
+				const additions = untyped.get(type.name);
+				if (!additions) continue;
+				// The settled index cannot follow insertions into this draft.
+				const byName = new Map<string, CaseProperty>();
+				for (const row of type.properties)
+					if (!byName.has(row.name)) byName.set(row.name, row);
+				for (const property of additions) {
+					const current = byName.get(property.name);
+					if (current) current.data_type = property.data_type;
+					else {
+						type.properties.push(property);
+						byName.set(property.name, property);
+					}
+				}
+			}
+		});
+		const checked = withKnownWriterTypes(trial, knownCaseTypesOf(D), undefined);
+		for (const [caseType, properties] of untyped) {
+			for (const held of properties) {
+				const result = casePropertyIn(checked.caseTypes, caseType, held.name);
+				if (result === undefined || result.data_type !== undefined) continue;
+				const { data_type: _oldType, ...rest } = held;
+				out.push({ kind: "setCaseProperty", caseType, property: rest });
+			}
 		}
 	}
 	return out;
@@ -713,9 +797,8 @@ function anchoredIn(
 	T: BlueprintDoc,
 ): Extract<Mutation, { kind: "addCaseProperty" }> {
 	if (typeof add.after !== "string" || held.has(add.after)) return add;
-	const order = (
-		T.caseTypes?.find((type) => type.name === add.caseType)?.properties ?? []
-	).map((property) => property.name);
+	const type = caseTypeIn(T.caseTypes, add.caseType);
+	const order = (type?.properties ?? []).map((property) => property.name);
 	for (let at = order.indexOf(add.property.name) - 1; at >= 0; at--) {
 		const name = order[at] as string;
 		if (held.has(name)) return { ...add, after: name };
@@ -1097,7 +1180,7 @@ function* targetOver(
 		Hn.some((mutation) => mutation.kind === "rebaseSourceLanguage"),
 	);
 	for (const type of taken.doc.caseTypes ?? []) {
-		const declared = head.caseTypes?.find((one) => one.name === type.name);
+		const declared = caseTypeIn(head.caseTypes, type.name);
 		if (declared === undefined) continue;
 		const holds = new Set(type.properties.map((property) => property.name));
 		let after: string | null = null;
@@ -1127,9 +1210,7 @@ function* targetOver(
  */
 function* takeOver(
 	D: BlueprintDoc,
-	H: readonly Mutation[],
-	B: BlueprintDoc,
-	T: BlueprintDoc,
+	changesFor: (doc: BlueprintDoc) => readonly Mutation[],
 	head: BlueprintDoc | null,
 	/** `canonK(D)`, where the caller holds it. */
 	image: BlueprintDoc | null,
@@ -1137,12 +1218,12 @@ function* takeOver(
 	givesWay: ReadonlySet<string>,
 	withheld?: (rewrite: WithheldRewrite) => void,
 ): Steps<Target | { readonly failure: Failure }> {
-	const target = yield* targetOver(D, narrowed(H, B, T, D), head);
+	const target = yield* targetOver(D, changesFor(D), head);
 	if (!("doc" in target)) return target;
 	yield;
 	const canon = image ?? (yield* canonK(D, givesWay, withheld));
 	yield;
-	const read = yield* applied(canon, narrowed(H, B, T, canon), "commutes");
+	const read = yield* applied(canon, changesFor(canon), "commutes");
 	if (!("doc" in read)) return read;
 	yield;
 	const targetK = yield* canonK(target.doc, givesWay, withheld);
@@ -1526,6 +1607,8 @@ function* plannedFromDocuments(
 
 	/* 7. Narrowed. */
 	const Hn = narrowed(H, B, theirs, D);
+	const changesFor = (doc: BlueprintDoc) =>
+		doc === D ? Hn : narrowed(H, B, theirs, doc);
 	yield;
 
 	/* 8 and 9. The target and the take check, then the reader's spelling of what CommCare HQ
@@ -1533,9 +1616,7 @@ function* plannedFromDocuments(
 	let respelled: readonly Uuid[] = [];
 	let taken = yield* takeOver(
 		D,
-		H,
-		B,
-		theirs,
+		changesFor,
 		head,
 		unpublished ? refK : nowK,
 		givesWay,
@@ -1552,9 +1633,7 @@ function* plannedFromDocuments(
 			return differs({ check: "respell", segments: ["export-differs"] });
 		taken = yield* takeOver(
 			spelled,
-			H,
-			B,
-			theirs,
+			changesFor,
 			head,
 			null,
 			givesWay,

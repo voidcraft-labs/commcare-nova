@@ -519,6 +519,10 @@ Questions can also read a Save to Case create's physical ID path directly, by an
 relative path or from `current()`. Such a read binds to the operation's `form-case-effect`
 node with facet `case-id` and keeps its original spelling. The checker types that node as text.
 
+In a saved Save to Case property calculation, a path from `current()` to
+a question keeps its origin at the update bind. Answers in the same or
+an enclosing repeat still use the default path for that row.
+
 Within a Save to Case bind, an expression can also reach another generated value or
 an answer by climbing from the bind's own node. `readExpression.ts::operationPlaceReads`
 supplies that node's path. The XPath binder keeps the relative spelling and resolves
@@ -1222,8 +1226,74 @@ A change that holds one removes its line.
   links' name, else `parent`, else the first in document order.
 - **A later writer can change the type of a previously declared case property.** When
   the bound writers disagree and infer a shared text representation, a prior Nova declaration
-  is removed from the incoming document. The reviewed schema change follows the existing
-  case-data conversion path. Individual answer bindings and wire writes stay with their forms.
+  is removed from the incoming document. Check the bound calculations together before
+  judging each assignment against that earlier type. The reviewed schema change follows the existing
+  case-data conversion path. A clock bind on a Hidden Value can also provide a
+  provisional type on first import. Check the other forms' calculations before
+  treating the property as a timestamp. All entries using one physical update
+  share its conversion to a calendar day. An existing text declaration can
+  require that conversion even without another writer.
+  Individual answer bindings and wire writes stay with their forms.
+  Index the writers by case type and property once per catalog. A preload
+  can declare a name but supplies no writer. Collect new entries before
+  ordering them and keep the first label for each choice value. A clock
+  reads its first starting assignment by event and path. All opening dates
+  are checked on the same settled document before comparing the blocks
+  and again after resolving the catalog. Apply each set of changes together.
+  The reader and `catalogAsRead` add linked writers after collecting
+  direct writers. A resolved link contributes its answer type and any
+  inline choices when a direct writer also reaches that property, in
+  either menu order. A linked write alone adds no property unless the
+  saved day needs a declaration.
+  A block that can create several case types and save text beside a declared number keeps the
+  declaration even when another block saves a number there. The existing refusals for changes
+  across unlike declarations still apply. Marked saves to `date_opened`, `last_modified`,
+  `case_id` and `status` leave the standard read types in place. A timestamp written
+  as literal text to a marked property keeps its exact spelling. Settle the
+  opening-day mark before comparing a Save to Case block to its export. A
+  provisional mark would bypass the instant formatter for a stored timestamp.
+  A formatted save of a Hidden Value's clock keeps the direct reference,
+  even if that clock also supplies another property. A bare read of that
+  same typed clock that saves its day retains the calendar projection.
+  Keep the date and time bind explicit when the answer supplies Date opened.
+  `assemble.ts` gives the same spelling to an automatic clock with that
+  bind. A calculation choosing a day or ISO day text can need a mark
+  once that bind becomes explicit. A second bare Save to Case row into
+  a text property keeps the answer class that ran. A Basic or Advanced
+  action naming this reserved property remains
+  refused at the action key.
+  Apply the marks together across forms. Check the result again before
+  comparing the blocks because changing a Hidden Value's first destination
+  can change the type of another property that a later form reads.
+  When one follow-up writes a whole number and another writes free text to
+  the selected case's opening date, both Save to Case blocks claim the
+  mixed-writer relation alongside their individual updates. A missing day
+  projection or unresolved storage disagreement after binding is a reader
+  defect (`unsettled-case-writers`). It stops the read.
+  Each source must still work on its own. A Date and time question saved
+  directly as a location ID still stops at that assignment, with or
+  without a second writer. Both Basic spellings of a registration's
+  external ID give the same update. Only the question naming the new
+  case uses the create-name rules.
+- **A calculated Hidden Value can supply a clock or text.** A bare path
+  into an ordinary case property in Save to Case uses the same
+  `hiddenClockAnswer` check as a direct Case Management update. Keep
+  the typed source, the question identity and any relative path. A
+  calendar answer saves its day. Where the calculation can return a
+  scalar instead, the write carries `untypedAnswer` and contributes text
+  to the catalog. An explicit instant formatter, fixed column or saved
+  metadata write retains its own conversion. A preload alone casts a
+  Hidden Value to its date-and-time bind. Resolve the opening assignment
+  before comparing its Save to Case block so a bare path keeps the day
+  and a formatted path keeps the instant.
+- **A Basic close or child update that names a hidden clock directly saves its day.**
+  `caseManagement/basicActions.ts` records that projection on each write. Only the plain
+  follow-up can rely on the implicit day of a calculated Hidden Value. Where HQ also
+  sets a starting answer or loads the clock at form opening, the reader records its
+  day before inferring property types. A clock with no case write of its own keeps
+  its source bind before checking other calculations that read it. A bind the
+  calculation already supplies stays automatic. The export still names the original question
+  and keeps its date and time bind.
 - **Case changes that share an answer-keyed case ID.** The reader preserves the source
   sequence within each physical scope. A worker's device applies the resulting document order.
   HQ groups the submitted blocks by their case ID and applies the create first. Signed Preview
@@ -1661,6 +1731,18 @@ connection, including when the form has no other property to save.
 
 Ordinary forms are identified by their namespace. A shadow's external identity uses its real aligned form id because every command sharing the parent's questions has the same effective namespace. Match `shadow_parent_form_id` within this source's scrubbed ids before resolving its ordinary parent. Only the parent supplies an XForm, question identities, case blocks and writes. Read a shadow's `extra_actions.load_update_cases` in its stored sequence and resolve each repeated tag against the parent. On publish, derive or look up the target parent id independently from the entry's own id. On read-back, align both real ids even after names or menu positions change.
 
+Use `entryOperationCaseType` for the catalog, writer inference and agreement.
+The replacement receives the Advanced load's writes and any Save to Case
+change that takes its ID directly. A typed lookup in the parent's XForm
+retains its case type filter, even when its input is that same selection.
+A miss leaves the ID blank. It supplies no writer for the replacement type.
+When Android returns to Previous with an ID from a shared entry, a direct
+answer can reach a case that entry already checks. Count each destination
+once. A third type from another form still needs the full comparison, as
+do type changes, links and files.
+When `withoutInheritedConditions` removes a producer's condition from a
+later update, its held lookup still uses the opening type. The placement
+validator counts the inherited group when it checks the block's path.
 
 An ordinary Search address picker keeps a canonical single-quoted text
 default, a join of two fixed nonblank text pieces, or a fixed prefix followed
