@@ -354,6 +354,18 @@ describe("the case types a form's case slots read", () => {
 		).toEqual(["patient", "visit"]);
 	});
 
+	it("keeps a menu's entire case type while validation is still pending", () => {
+		const doc = produce(twoMenus(), (draft) => {
+			const module = draft.modules[m1];
+			if (module === undefined) throw new Error("fixture lost its menu");
+			module.caseType = "child\u0000other";
+		});
+		expect([...caseSlotFacts(doc, f0).moduleCaseTypes].sort()).toEqual([
+			"child\u0000other",
+			"patient",
+		]);
+	});
+
 	it("is one answer for every form of a settled document, and a draft's own", () => {
 		const settled = produce(twoMenus(), () => {});
 		const first = caseSlotFacts(settled, f0).moduleCaseTypes;

@@ -50,7 +50,7 @@ import {
 } from "./forms";
 import { documentScope, type LinkScope } from "./linkScope";
 import type { CasePlacement } from "./placements";
-import { submissionLayout } from "./submissionLayout";
+import { formSubmissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 
 export type KnownTarget = Exclude<CaseTarget, { kind: "new" }>;
@@ -371,7 +371,7 @@ export function caseConditionByAnswer(doc: BlueprintDoc, formUuid: Uuid) {
 		if (field?.kind !== "text" && field?.kind !== "single_select") return;
 		const bound = conditionTextValues(condition, field);
 		if (!bound.exact) return;
-		parents ??= submissionLayout(formUuid, doc.fields, doc.fieldOrder).parents;
+		parents ??= formSubmissionLayout(doc, formUuid).parents;
 		let scope = parents.get(answer);
 		while (scope && scope !== formUuid && doc.fields[scope]?.kind !== "repeat")
 			scope = parents.get(scope);

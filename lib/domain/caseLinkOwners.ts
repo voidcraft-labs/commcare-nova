@@ -91,7 +91,7 @@ import {
 } from "./retainedCaseChoices";
 import { generatedCaseTypes } from "./saveToCaseActions";
 import { searchConditionOf } from "./searchConditions";
-import { submissionLayout } from "./submissionLayout";
+import { formSubmissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 import { USERCASE_CASE_TYPE } from "./workerRecordTarget";
 
@@ -1119,7 +1119,7 @@ type Origins = ReadonlySet<SelectionId> | null;
 function caseAddresses(doc: BlueprintDoc, formUuid: Uuid) {
 	let parents: ReadonlyMap<Uuid, Uuid> | undefined;
 	const answerScope = (answer: Uuid) => {
-		parents ??= submissionLayout(formUuid, doc.fields, doc.fieldOrder).parents;
+		parents ??= formSubmissionLayout(doc, formUuid).parents;
 		let row = parents.get(answer);
 		while (row && row !== formUuid && doc.fields[row]?.kind !== "repeat")
 			row = parents.get(row);
@@ -1183,7 +1183,7 @@ function allocatedIdSources(
 	// value's ancestors. Outside a repeat even its only row can be absent.
 	let parents: ReadonlyMap<Uuid, Uuid> | undefined;
 	const mayBeAbsent = (answer: Uuid, context?: Uuid) => {
-		parents ??= submissionLayout(formUuid, doc.fields, doc.fieldOrder).parents;
+		parents ??= formSubmissionLayout(doc, formUuid).parents;
 		let at: Uuid | undefined = answer;
 		let row = context;
 		while (at && at !== formUuid) {

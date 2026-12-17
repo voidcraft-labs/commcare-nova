@@ -177,7 +177,7 @@ import {
 	saveToCaseActions,
 } from "@/lib/domain/saveToCaseActions";
 import { WRITABLE_STANDARD_CASE_PROPERTY_WORDS } from "@/lib/domain/standardCaseProperties";
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 import { workerRecordWriteNameAllowed } from "@/lib/domain/usercase";
 import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
 import { guardTypeExpressionHasCheck } from "@/lib/domain/workerRecordTarget";
@@ -476,7 +476,7 @@ export function validateCaseOperations(
 	const positions = new Set<Uuid>();
 	// Position checks need submitted order and the enclosing repeat, even
 	// when an ID in that tree cannot yet be used as an XForm element name.
-	const { children } = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
+	const { children } = formSubmissionLayout(doc, formUuid);
 	const caseChangeLocations = new Map<
 		Uuid,
 		{ field: CaseChangeField; repeat: Uuid | undefined }

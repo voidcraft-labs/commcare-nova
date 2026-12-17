@@ -16,13 +16,16 @@
 // `case_config_utils.js` reads, and HQ's build writes them as
 // `xform.py::XForm._create_casexml` does.
 //
-// Pure. A form's facts and its slots are answers of the document, per form
-// (`answers.ts`), kept only for a document no write can reach; a draft or a
-// document still open to a write is derived for each time. The case types
-// the modules name, one answer for every form, are an answer of the
-// `modules` record, so a document that shares the record shares the answer.
+// Pure. A form's facts are an answer of the form's slice and of what the
+// facts read of its menu, as named values (`answers.ts::partsAnswer`), and
+// its slots an answer over its facts (`answers.ts::answerOverBy`): neither
+// takes the document, and a form an edit elsewhere left as it was keeps both.
+// Each is kept only where its parts are settled; a draft or a document still
+// open to a write is derived for each time. The case types the modules name,
+// one value for every form, are an answer of the `modules` record, held as
+// one string, so the facts read them as a value and not as the record.
 
-import { documentAnswerBy, partAnswer } from "./answers";
+import { answerOverBy, partAnswer, partsAnswer } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import {
 	advancedCasePropertyNeedsAndroid,
@@ -37,6 +40,7 @@ import type { Expression } from "./expression/types";
 import { walkExpressionNodes } from "./expression/walk";
 import { type Field, isCaptureField, isContainer } from "./fields";
 import { firstOrderedModuleListingForm } from "./formMembership";
+import { type FormSlice, formSliceOf } from "./formSlice";
 import {
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
@@ -48,11 +52,7 @@ import {
 	orderedCaseOperations,
 	RESERVED_CASE_OPERATION_TYPES,
 } from "./forms";
-import {
-	caseSelectionCardinality,
-	type Module,
-	moduleHasCaseListMenuItem,
-} from "./modules";
+import { caseSelectionCardinality, moduleHasCaseListMenuItem } from "./modules";
 import type {
 	CasePlacement,
 	PlacementIneligibility,
@@ -60,7 +60,7 @@ import type {
 	SaveToCasePlacement,
 } from "./placements";
 import { isHeldOnlyCaseWriteName } from "./standardCaseProperties";
-import { submissionLayout } from "./submissionLayout";
+import { sliceSubmissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 
 // ── The form's facts ────────────────────────────────────────────────────
@@ -76,11 +76,14 @@ const STATEABLE_QUESTION_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 export interface CaseSlotFacts {
-	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
 	readonly form: Form;
+	/** The form's own content (`formSlice.ts`): every field the facts read
+	 *  is read from it. */
+	readonly slice: FormSlice;
 	readonly moduleUuid: Uuid | undefined;
-	readonly module: Module | undefined;
+	/** The case type of the menu that lists the form. */
+	readonly moduleCaseType: string | undefined;
 	readonly registration: boolean;
 	/** A follow-up or close form whose module selects several cases. */
 	readonly severalCases: boolean;
@@ -109,39 +112,84 @@ const moduleCaseTypesOf = partAnswer(
 		),
 );
 
+/**
+ * A form's facts with the document they were asked of, for the analyses that
+ * read beyond the form (the Advanced procedure, the placement plan). The
+ * facts themselves hold no document; a scope is made for its caller and kept
+ * by no answer.
+ */
+export interface FormCaseScope extends CaseSlotFacts {
+	readonly doc: BlueprintDoc;
+}
+
+/** `formUuid`'s facts in `doc`, with `doc` beside them. */
+export function formCaseScope(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): FormCaseScope {
+	return { ...caseSlotFacts(doc, formUuid), doc };
+}
+
 function owningModule(doc: BlueprintDoc, formUuid: Uuid): Uuid | undefined {
 	return firstOrderedModuleListingForm(doc, formUuid) as Uuid | undefined;
 }
 
+/** What a form's facts read: its slice, and of the document, as values, the
+ *  menu that lists the form, that menu's case type, whether it selects
+ *  several cases, and the modules record for its shared set of case types. */
+interface FactsInputs {
+	readonly slice: FormSlice;
+	readonly moduleUuid: Uuid | undefined;
+	readonly moduleCaseType: string | undefined;
+	readonly moduleSelectsSeveral: boolean;
+	readonly modules: BlueprintDoc["modules"];
+}
+
 /** The facts of `formUuid` the slot eligibility reads. */
-export const caseSlotFacts: (
+export function caseSlotFacts(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-) => CaseSlotFacts = documentAnswerBy(
-	"case slot facts",
-	(formUuid: Uuid) => formUuid,
-	deriveCaseSlotFacts,
-);
-
-function deriveCaseSlotFacts(doc: BlueprintDoc, formUuid: Uuid): CaseSlotFacts {
-	const form = doc.forms[formUuid];
-	if (form === undefined)
+): CaseSlotFacts {
+	const slice = formSliceOf(doc, formUuid);
+	if (slice === undefined)
 		throw new Error(
 			`Nova was asked where form ${formUuid} keeps its case changes, and the app does not hold that form.`,
 		);
 	const moduleUuid = owningModule(doc, formUuid);
 	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
+	return factsOf({
+		slice,
+		moduleUuid,
+		moduleCaseType: module?.caseType,
+		moduleSelectsSeveral:
+			module !== undefined && caseSelectionCardinality(module) === "multiple",
+		modules: doc.modules,
+	});
+}
+
+/** One answer per form slice and the inputs beside it (`answers.ts`). */
+const factsOf = partsAnswer(
+	"case slot facts",
+	{
+		slice: true,
+		moduleUuid: true,
+		moduleCaseType: true,
+		moduleSelectsSeveral: true,
+		modules: true,
+	},
+	deriveCaseSlotFacts,
+);
+
+function deriveCaseSlotFacts(inputs: FactsInputs): CaseSlotFacts {
+	const { slice } = inputs;
+	const { form, formUuid } = slice;
 	const operations = orderedCaseOperations(form);
-	const submittedChildren = submissionLayout(
-		formUuid,
-		doc.fields,
-		doc.fieldOrder,
-	).children;
+	const submittedChildren = sliceSubmissionLayout(slice).children;
 	const repeatOf = new Map<Uuid, Uuid | undefined>();
 	const positionedOperations = new Set<Uuid>();
 	const walk = (parent: Uuid, repeat: Uuid | undefined): void => {
 		for (const uuid of submittedChildren.get(parent) ?? []) {
-			const field = doc.fields[uuid];
+			const field = slice.fields[uuid];
 			if (field === undefined) continue;
 			repeatOf.set(uuid, repeat);
 			if (field.kind === "case_change")
@@ -151,16 +199,14 @@ function deriveCaseSlotFacts(doc: BlueprintDoc, formUuid: Uuid): CaseSlotFacts {
 	};
 	walk(formUuid, undefined);
 	const built: CaseSlotFacts = {
-		doc,
 		formUuid,
 		form,
-		moduleUuid,
-		module,
+		slice,
+		moduleUuid: inputs.moduleUuid,
+		moduleCaseType: inputs.moduleCaseType,
 		registration: form.type === "registration",
 		severalCases:
-			CASE_LOADING_FORM_TYPES.has(form.type) &&
-			module !== undefined &&
-			caseSelectionCardinality(module) === "multiple",
+			CASE_LOADING_FORM_TYPES.has(form.type) && inputs.moduleSelectsSeveral,
 		operations,
 		own: operations.find((op) => op.action === "own"),
 		closesOwn:
@@ -169,7 +215,7 @@ function deriveCaseSlotFacts(doc: BlueprintDoc, formUuid: Uuid): CaseSlotFacts {
 		submittedChildren,
 		repeatOf,
 		positionedOperations,
-		moduleCaseTypes: moduleCaseTypesOf(doc.modules),
+		moduleCaseTypes: moduleCaseTypesOf(inputs.modules),
 	};
 	return built;
 }
@@ -242,7 +288,7 @@ export function appendedNameTaken(
 	repeat: Uuid | undefined,
 ): boolean {
 	for (const uuid of f.submittedChildren.get(repeat ?? f.formUuid) ?? [])
-		if (f.doc.fields[uuid]?.id === name) return true;
+		if (f.slice.fields[uuid]?.id === name) return true;
 	return false;
 }
 
@@ -300,15 +346,15 @@ export function basicOwnExternalIdDayValue(
 	if (
 		(f.form.type !== "followup" && f.form.type !== "close") ||
 		f.severalCases ||
-		f.module?.caseType === undefined ||
-		RESERVED_CASE_OPERATION_TYPES.has(f.module.caseType) ||
+		f.moduleCaseType === undefined ||
+		RESERVED_CASE_OPERATION_TYPES.has(f.moduleCaseType) ||
 		write.condition !== undefined
 	)
 		return;
 	const uuid = externalIdCalendarDayField(f.own);
 	const value = retainedExternalIdDayRead(uuid, write);
 	if (value === undefined || uuid === undefined) return;
-	const field = f.doc.fields[uuid];
+	const field = f.slice.fields[uuid];
 	return field?.kind === "datetime" &&
 		f.repeatOf.has(uuid) &&
 		f.repeatOf.get(uuid) === undefined
@@ -325,8 +371,8 @@ export function basicOwnNameCalendarDay(
 		operation.action !== "own" ||
 		(f.form.type !== "followup" && f.form.type !== "close") ||
 		f.severalCases ||
-		f.module?.caseType === undefined ||
-		RESERVED_CASE_OPERATION_TYPES.has(f.module.caseType) ||
+		f.moduleCaseType === undefined ||
+		RESERVED_CASE_OPERATION_TYPES.has(f.moduleCaseType) ||
 		operation.name?.kind !== "format-date" ||
 		operation.name.pattern !== "%Y-%m-%d" ||
 		operation.name.date.kind !== "date-coerce"
@@ -335,7 +381,7 @@ export function basicOwnNameCalendarDay(
 	const value = operation.name.date.value;
 	const uuid = bareRead(value);
 	if (uuid === undefined || value.kind !== "term") return undefined;
-	const field = f.doc.fields[uuid];
+	const field = f.slice.fields[uuid];
 	return field?.kind === "datetime" &&
 		f.repeatOf.has(uuid) &&
 		f.repeatOf.get(uuid) === undefined
@@ -353,7 +399,9 @@ export function basicOwnNameCalendarDay(
  * computes.
  */
 export function basicCreatedNameCalendarDay(
-	f: Pick<CaseSlotFacts, "doc" | "form">,
+	f: Pick<CaseSlotFacts, "form"> & {
+		readonly slice: Pick<BlueprintDoc, "fields">;
+	},
 	operation: CaseOperation,
 ): Extract<Expression, { kind: "term" }> | undefined {
 	if (
@@ -362,7 +410,7 @@ export function basicCreatedNameCalendarDay(
 			(operation.action !== "own" || f.form.type !== "registration"))
 	)
 		return undefined;
-	return caseNameCalendarDayRead(f.doc, operation.name);
+	return caseNameCalendarDayRead(f.slice, operation.name);
 }
 
 /** A saved Basic action can name its question directly to write the calendar day. */
@@ -371,7 +419,7 @@ export function basicOwnPropertyCalendarDay(
 	write: CaseOperationWrite,
 ) {
 	return facts.own?.placement?.kind === "basic"
-		? caseWriteCalendarDayRead(facts.doc, write.value)
+		? caseWriteCalendarDayRead(facts.slice, write.value)
 		: undefined;
 }
 
@@ -396,7 +444,7 @@ function slotValues(
 			(write) =>
 				(own && basicOwnExternalIdDayValue(own, write)?.value) ??
 				(facts && operation.placement?.kind === "basic"
-					? caseWriteCalendarDayRead(facts.doc, write.value)
+					? caseWriteCalendarDayRead(facts.slice, write.value)
 					: undefined) ??
 				write.value,
 		),
@@ -428,7 +476,8 @@ function valueReasons(
 	const reasons = new Set<PlacementIneligibilityReason>();
 	for (const value of values) {
 		const source = caseWriteValueField(value);
-		const field = source === undefined ? undefined : f.doc.fields[source.field];
+		const field =
+			source === undefined ? undefined : f.slice.fields[source.field];
 		if (
 			source === undefined ||
 			field === undefined ||
@@ -584,7 +633,8 @@ export function stateCondition(
 	if (condition === undefined || condition.kind === "match-all")
 		return { stated: undefined, reasons: [] };
 	const shape = conditionShape(condition);
-	const field = shape === undefined ? undefined : f.doc.fields[shape.question];
+	const field =
+		shape === undefined ? undefined : f.slice.fields[shape.question];
 	if (
 		shape === undefined ||
 		field === undefined ||
@@ -1049,7 +1099,7 @@ export function saveToCasePlacementHasScope(
 	if (placement.repeat !== repeat) return false;
 	const parent = placement.parent;
 	if (parent === undefined) return true;
-	const field = f.doc.fields[parent];
+	const field = f.slice.fields[parent];
 	return (
 		(field?.kind === "group" || field?.kind === "section") &&
 		f.repeatOf.has(parent) &&
@@ -1165,7 +1215,7 @@ export function basicCaseSlots(
 	formUuid: Uuid,
 	options: BasicCaseSlotOptions = {},
 ): BasicCaseSlots {
-	return slotPlanOf(doc, formUuid, options);
+	return slotPlanOf(caseSlotFacts(doc, formUuid), options);
 }
 
 /** Every option a slot plan reads, as one key part: the exclusions and the
@@ -1176,24 +1226,21 @@ function slotPlanOptionsKey(options: BasicCaseSlotOptions): string {
 	return `${extra.join(",")}\u0000${options.forceBasic ?? ""}\u0000${carried.join(",")}`;
 }
 
-/** One plan per document, form and options (`answers.ts`). */
-const slotPlanOf = documentAnswerBy(
+/** One plan per form's facts and options (`answers.ts::answerOverBy`): the
+ *  facts are all a plan reads, so a form whose facts an edit elsewhere left
+ *  as they were keeps its plans. */
+const slotPlanOf = answerOverBy(
 	"basic case slots",
-	(formUuid: Uuid, options: BasicCaseSlotOptions) => [
-		formUuid,
-		slotPlanOptionsKey(options),
-	],
+	(options: BasicCaseSlotOptions) => slotPlanOptionsKey(options),
 	deriveBasicCaseSlots,
 );
 
 function deriveBasicCaseSlots(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
+	f: CaseSlotFacts,
 	options: BasicCaseSlotOptions,
 ): BasicCaseSlots {
 	const extra = [...(options.exclude ?? [])].sort();
 	const carried = options.carried ?? new Set<Uuid>();
-	const f = caseSlotFacts(doc, formUuid);
 	const exclude = new Set(extra);
 	// Entry projections ask directly for the slots, before a caller can
 	// supply the writer's exclusions. A block never takes an opening slot.

@@ -9,7 +9,7 @@ import {
 } from "./forms";
 import { caseSelectionCardinality } from "./modules";
 import type { CasePlacement } from "./placements";
-import { submissionLayout } from "./submissionLayout";
+import { formSubmissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 
 /** A follow-up or close form whose menu selects several cases. */
@@ -80,11 +80,7 @@ export function caseEffectLayout(
 	placements?: ReadonlyMap<Uuid, CasePlacement>,
 	pendingGroups?: ReadonlySet<Uuid>,
 ): readonly CaseEffectLayoutNode[] | undefined {
-	const { children, parents } = submissionLayout(
-		formUuid,
-		doc.fields,
-		doc.fieldOrder,
-	);
+	const { children, parents } = formSubmissionLayout(doc, formUuid);
 	const groupPositions = doc.forms[formUuid]?.caseChangeGroups ?? [];
 	const savedPlacementOf = (operation: CaseOperation) => {
 		const placement = placements?.get(operation.uuid) ?? operation.placement;

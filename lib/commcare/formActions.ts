@@ -23,7 +23,7 @@ import {
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 import { planFormCaseWire } from "./casePlacementPlan";
 import { caseTypeHopMap } from "./caseTypeDepths";
 import { hqLoadReference } from "./hashtags";
@@ -132,7 +132,7 @@ export function buildCaseReferencesLoad(
 		return [...refs];
 	};
 
-	const layout = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
+	const layout = formSubmissionLayout(doc, formUuid);
 	const walk = (parentUuid: Uuid, parentPath: FormPath): void => {
 		for (const fieldUuid of layout.children.get(parentUuid) ?? []) {
 			const field = doc.fields[fieldUuid];

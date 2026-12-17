@@ -10,9 +10,9 @@
 // trimmed sibling in the form's source, which the action names. The emitter
 // and Preview's form engine both read this one derivation.
 
-import { partsAnswerBy } from "./answers";
+import { partsAnswer } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
-import { formCaseWriteViews } from "./caseWriteViews";
+import { type FormViewInputs, formViewInputs, viewsOf } from "./caseWriteViews";
 import {
 	type Field,
 	type FieldKind,
@@ -28,7 +28,7 @@ export type CaseScalarTextGuard = "reject" | "allow";
 
 type GuardDoc = Pick<
 	BlueprintDoc,
-	"forms" | "fields" | "modules" | "formOrder" | "caseTypes" | "fieldParent"
+	"forms" | "fields" | "fieldOrder" | "modules" | "formOrder" | "caseTypes"
 >;
 
 /** A case property Nova trims before submitting it to CommCare: the case's
@@ -160,41 +160,41 @@ export function formCaseScalarText(
 	formUuid: Uuid,
 	options: CaseScalarTextOptions = {},
 ): FormCaseScalarText {
+	const inputs = formViewInputs(doc, formUuid);
+	if (inputs === undefined) return NO_SCALAR_TEXT;
 	if (options.placedBasic !== undefined || options.readsSibling !== undefined)
 		return deriveFormCaseScalarText(
-			doc,
-			formUuid,
+			inputs,
 			options.placedBasic,
 			options.readsSibling,
 		);
-	return candidateCaseScalarText(doc, formUuid);
+	return candidateCaseScalarText(inputs);
 }
 
-const candidateCaseScalarText = partsAnswerBy(
+/** A form the document does not hold has no case changes. */
+const NO_SCALAR_TEXT: FormCaseScalarText = {
+	guards: new Map(),
+	createNames: new Set(),
+	siblings: new Set(),
+};
+
+/** One answer per form slice and the two values beside it, the inputs of
+ * the form's write views (`caseWriteViews.ts::FormViewInputs`). */
+const candidateCaseScalarText = partsAnswer(
 	"form case scalar text",
-	{
-		forms: true,
-		fields: true,
-		modules: true,
-		formOrder: true,
-		caseTypes: true,
-		fieldParent: true,
-	},
-	(formUuid: Uuid) => formUuid,
-	(doc: GuardDoc, formUuid) => deriveFormCaseScalarText(doc, formUuid),
+	{ slice: true, ownCaseType: true, caseTypes: true },
+	(inputs: FormViewInputs) => deriveFormCaseScalarText(inputs),
 );
 
 function deriveFormCaseScalarText(
-	doc: GuardDoc,
-	formUuid: Uuid,
+	inputs: FormViewInputs,
 	placedBasic?: (operationUuid: Uuid) => boolean,
 	readsSibling?: (operationUuid: Uuid) => boolean,
 ): FormCaseScalarText {
 	const guards = new Map<Uuid, CaseScalarTextGuard>();
 	const createNames = new Set<Uuid>();
 	const siblings = new Set<Uuid>();
-	const form = doc.forms[formUuid];
-	if (form === undefined) return { guards, createNames, siblings };
+	const { form, fields } = inputs.slice;
 	const creates = new Set(
 		(form.caseOperations ?? [])
 			.filter(
@@ -225,7 +225,7 @@ function deriveFormCaseScalarText(
 				: [],
 		),
 	);
-	const written = [...formCaseWriteViews(doc, formUuid)];
+	const written = [...viewsOf(inputs)];
 	// The caller's predicates, answered once per operation into plain sets.
 	const operations = [
 		...new Set(
@@ -263,7 +263,7 @@ function deriveFormCaseScalarText(
 			// trimmed sibling and no text check; a held action still requires
 			// the question that names the case it creates.
 			if (view.calendarDay) {
-				const field = doc.fields[fieldUuid];
+				const field = fields[fieldUuid];
 				if (
 					view.property === "case_name" &&
 					actionCreates.has(view.operationUuid) &&
@@ -277,7 +277,7 @@ function deriveFormCaseScalarText(
 				siblings.add(fieldUuid);
 			if (view.property === "case_name") {
 				guards.set(fieldUuid, "reject");
-				const field = doc.fields[fieldUuid];
+				const field = fields[fieldUuid];
 				if (
 					creates.has(view.operationUuid) &&
 					(field === undefined || !caseNameUsesSavedRequired(field))

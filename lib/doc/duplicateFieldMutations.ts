@@ -28,7 +28,7 @@ import {
 	HELD_FIELD_KEYS,
 	type HeldFieldKey,
 } from "@/lib/domain/fields";
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 import { asUuid, type BlueprintDoc, type Mutation, type Uuid } from "./types";
 
 /** One field's clone, in the order the adds must land. */
@@ -98,7 +98,7 @@ export function duplicateFieldMutations(
 	// an ID free among them.
 	const form = findContainingForm(doc, uuid);
 	if (form === undefined) return undefined;
-	const layout = submissionLayout(form, doc.fields, doc.fieldOrder);
+	const layout = formSubmissionLayout(doc, form);
 	const taken = new Map<Uuid, Set<string>>();
 	const takenIn = (parent: Uuid): Set<string> => {
 		let ids = taken.get(parent);

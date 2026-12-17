@@ -66,6 +66,7 @@ import {
 	caseOperationRunsPerSelectedCase,
 	caseWriteValueField,
 	effectiveCaseTypes,
+	type Field,
 	formCaseWriteViews,
 	formSelectsSeveralCases,
 	isCaseScalarTextProperty,
@@ -80,7 +81,7 @@ import {
 	type Uuid,
 	userPropertySlugsByUuid,
 } from "@/lib/domain";
-import { documentAnswerBy } from "@/lib/domain/answers";
+import { answerOver } from "@/lib/domain/answers";
 import {
 	caseSlotFacts,
 	ownOrCreateBlockShape,
@@ -98,6 +99,7 @@ import type {
 } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
+import { type FormSlice, formSliceOf } from "@/lib/domain/formSlice";
 import {
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
@@ -105,7 +107,11 @@ import {
 	savedSkippedGuardType,
 } from "@/lib/domain/forms";
 import { saveToCaseActions } from "@/lib/domain/saveToCaseActions";
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import {
+	formSubmissionLayout,
+	type SubmissionLayout,
+	sliceSubmissionLayout,
+} from "@/lib/domain/submissionLayout";
 import { caseTypeHopMap } from "../caseTypeDepths";
 import { w } from "../xpath/wire/builders";
 import { toWire, type WireTermBindings } from "../xpath/wire/fromExpression";
@@ -3496,14 +3502,31 @@ export function caseOperationPlaceKey(slot: FormExpressionSlotRef): string {
 }
 
 /** Where each case change question of `formUuid` stands, by the operation
- *  it authors: one per document and form. */
-export const authoredCaseChangePaths = documentAnswerBy(
+ *  it authors: one per form slice (`answers.ts::answerOver`), so a form an
+ *  edit elsewhere left as it was keeps its paths. Empty for a form the
+ *  document does not hold. */
+export function authoredCaseChangePaths(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): ReadonlyMap<Uuid, FieldLocation> {
+	const slice = formSliceOf(doc, formUuid);
+	return slice === undefined ? NO_PATHS : slicePaths(slice);
+}
+
+const NO_PATHS: ReadonlyMap<Uuid, FieldLocation> = new Map();
+
+const slicePaths = answerOver(
 	"authored case change paths",
-	(formUuid: Uuid) => formUuid,
-	(doc, formUuid): ReadonlyMap<Uuid, FieldLocation> => {
+	(slice: FormSlice): ReadonlyMap<Uuid, FieldLocation> => {
 		const paths = new Map<Uuid, FieldLocation>();
-		for (const [uuid, location] of collectFieldLocations(doc, formUuid)) {
-			const field = doc.fields[uuid];
+		const locations = fieldLocationsIn(
+			slice.formUuid,
+			slice.fields,
+			sliceSubmissionLayout(slice),
+			slice.form.dataRootName,
+		);
+		for (const [uuid, location] of locations) {
+			const field = slice.fields[uuid];
 			if (field?.kind === "case_change")
 				paths.set(field.operationUuid, location);
 		}
@@ -3517,15 +3540,29 @@ export function collectFieldLocations(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): ReadonlyMap<Uuid, FieldLocation> {
+	return fieldLocationsIn(
+		formUuid,
+		doc.fields,
+		formSubmissionLayout(doc, formUuid),
+		doc.forms[formUuid]?.dataRootName,
+	);
+}
+
+/** The wire path of each field the layout lays out under `formUuid`. */
+function fieldLocationsIn(
+	formUuid: Uuid,
+	fields: Readonly<Record<string, Field>>,
+	layout: SubmissionLayout,
+	dataRootName: string | undefined,
+): Map<Uuid, FieldLocation> {
 	const result = new Map<Uuid, FieldLocation>();
-	const layout = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
 	const walk = (
 		parentUuid: Uuid,
 		parentPath: FormPath,
 		repeat: Uuid | undefined,
 	): void => {
 		for (const uuid of layout.children.get(parentUuid) ?? []) {
-			const field = doc.fields[uuid];
+			const field = fields[uuid];
 			if (field === undefined || !XML_ELEMENT_NAME_REGEX.test(field.id))
 				continue;
 			const path = parentPath.child(field.id);
@@ -3534,7 +3571,7 @@ export function collectFieldLocations(
 			walk(uuid, descendFormPathIntoField(field, path), fieldRepeat);
 		}
 	};
-	walk(formUuid, FormPath.root(doc.forms[formUuid]?.dataRootName), undefined);
+	walk(formUuid, FormPath.root(dataRootName), undefined);
 	return result;
 }
 

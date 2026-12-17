@@ -7,11 +7,26 @@ export function capturesDeviceLocation(
 	app: Pick<BlueprintDoc, "connectRoles" | "appSettings">,
 	form?: Pick<Form, "captureLocation">,
 ): boolean {
+	return formCapturesDeviceLocation(appCapturesDeviceLocation(app), form);
+}
+
+/** Whether the app asks every form for a fix: a Connect app, or one whose
+ *  settings ask for it. */
+export function appCapturesDeviceLocation(
+	app: Pick<BlueprintDoc, "connectRoles" | "appSettings">,
+): boolean {
 	return (
-		app.connectRoles.length > 0 ||
-		app.appSettings.captureLocation === true ||
-		form?.captureLocation === true
+		app.connectRoles.length > 0 || app.appSettings.captureLocation === true
 	);
+}
+
+/** Whether `form` asks for a fix, where the app does or does not
+ *  (`appCapturesDeviceLocation`). */
+export function formCapturesDeviceLocation(
+	appCaptures: boolean,
+	form?: Pick<Form, "captureLocation">,
+): boolean {
+	return appCaptures || form?.captureLocation === true;
 }
 
 /** A simulated Android sensor fix. The worker's answers stay separate. */

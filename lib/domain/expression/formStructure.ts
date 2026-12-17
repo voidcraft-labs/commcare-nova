@@ -1,8 +1,9 @@
-import { documentAnswerBy } from "../answers";
+import { partsAnswer } from "../answers";
 import type { BlueprintDoc } from "../blueprint";
 import type { FieldKind, RepeatMode } from "../fields";
 import type { ConnectActivity } from "../fields/connectActivity";
 import type { TextField } from "../fields/text";
+import { type FormSlice, formSliceOf } from "../formSlice";
 import {
 	type FormBehaviorTexts,
 	type FormLinkTarget,
@@ -11,13 +12,19 @@ import {
 	formLinkEntries,
 	orderedCaseOperations,
 } from "../forms";
-import { capturesDeviceLocation } from "../locationCapture";
+import {
+	appCapturesDeviceLocation,
+	formCapturesDeviceLocation,
+} from "../locationCapture";
 import type { LookupTableId } from "../lookupIds";
 import { moduleUuidOfForm } from "../postSubmit";
 import type { QueryRepeatPlacement, RowTiming } from "../queryRepeatPlacement";
 import { ownRecordValue } from "../records";
-import { expressionSlotValue } from "../referenceSlots";
-import { submissionLayout } from "../submissionLayout";
+import {
+	type ExpressionReadableDoc,
+	expressionSlotValue,
+} from "../referenceSlots";
+import { sliceSubmissionLayout } from "../submissionLayout";
 import type { Uuid } from "../uuid";
 import type {
 	Expression,
@@ -97,22 +104,48 @@ export interface FormStructure extends FormBehaviorTexts {
 	): Expression | undefined;
 }
 
-/** A complete saved form's immutable structural view, kept for the document
- * and the form (`answers.ts::documentAnswerBy`). */
-export const formStructure = documentAnswerBy(
+/** What a form's structure reads: the form's slice, and beside it the menu
+ * that lists the form and whether the app asks every form for the device's
+ * location. Nothing else of the document. */
+interface StructureInputs {
+	readonly slice: FormSlice;
+	readonly moduleUuid: Uuid;
+	readonly appCapturesLocation: boolean;
+}
+
+/** One structure per form slice and the two values beside it
+ * (`answers.ts::partsAnswerBy`), so a form an edit elsewhere left as it was
+ * keeps its structure, and every answer over the structure with it. */
+const structureOf = partsAnswer(
 	"form structure",
-	(formUuid: Uuid) => formUuid,
+	{ slice: true, moduleUuid: true, appCapturesLocation: true },
 	deriveFormStructure,
 );
 
-function deriveFormStructure(
+/** A complete saved form's immutable structural view: `undefined` where the
+ * document holds no such form, or no menu lists it. */
+export function formStructure(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): FormStructure | undefined {
-	const form = ownRecordValue(doc.forms, formUuid);
 	const moduleUuid = moduleUuidOfForm(doc, formUuid);
-	if (form === undefined || moduleUuid === undefined) return undefined;
-	const layout = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
+	if (moduleUuid === undefined) return undefined;
+	const slice = formSliceOf(doc, formUuid);
+	if (slice === undefined) return undefined;
+	return structureOf({
+		slice,
+		moduleUuid,
+		appCapturesLocation: appCapturesDeviceLocation(doc),
+	});
+}
+
+function deriveFormStructure({
+	slice,
+	moduleUuid,
+	appCapturesLocation,
+}: StructureInputs): FormStructure {
+	const { form, formUuid } = slice;
+	const layout = sliceSubmissionLayout(slice);
 	const fields = new Map<Uuid, FormStructureField>();
 	const assigned = new Set(form.openingAssignments?.map(({ field }) => field));
 	const controlOrder = layout.independent
@@ -123,11 +156,11 @@ function deriveFormStructure(
 	const visit = (parent: Uuid): void => {
 		if (visiting.has(parent)) return;
 		visiting.add(parent);
-		const ordered = ownRecordValue(doc.fieldOrder, parent) ?? [];
+		const ordered = ownRecordValue(slice.order, parent) ?? [];
 		controlOrder?.set(parent, ordered);
 
 		for (const uuid of ordered) {
-			const field = ownRecordValue(doc.fields, uuid);
+			const field = ownRecordValue(slice.fields, uuid);
 			if (field === undefined || fields.has(uuid)) continue;
 			const choices =
 				"optionsSource" in field ? field.optionsSource : undefined;
@@ -206,6 +239,14 @@ function deriveFormStructure(
 		}
 	};
 	visit(formUuid);
+	/* The slots `expressionAt` reads: the form's own record and its own
+	 * fields' records. A slot of anything else reads as absent. */
+	const readable: ExpressionReadableDoc = {
+		fields: slice.fields,
+		forms: { [formUuid]: form },
+		modules: {},
+		localization: undefined,
+	};
 	const result: FormStructure = {
 		caseOperationRepeats: new Map(
 			orderedCaseOperations(form).map(({ uuid, forEach }) => [
@@ -214,7 +255,7 @@ function deriveFormStructure(
 			]),
 		),
 		formUuid,
-		metadataHasLocation: capturesDeviceLocation(doc, form),
+		metadataHasLocation: formCapturesDeviceLocation(appCapturesLocation, form),
 		...(form.dataRootName !== undefined && { dataRootName: form.dataRootName }),
 		moduleUuid,
 		type: form.type,
@@ -232,7 +273,7 @@ function deriveFormStructure(
 				},
 			]),
 		),
-		expressionAt: (slot) => expressionSlotValue(doc, slot),
+		expressionAt: (slot) => expressionSlotValue(readable, slot),
 	};
 	return result;
 }

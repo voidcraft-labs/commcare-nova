@@ -24,7 +24,7 @@ import {
 	type Media,
 	replaceMediaLanguageEntry,
 } from "@/lib/domain/multimedia";
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 import {
 	cascadeDeleteField,
 	findContainingForm,
@@ -188,9 +188,7 @@ export function applyFieldMutation(
 			const doc = draft;
 			const form = findContainingForm(doc, mut.uuid);
 			const layout =
-				form === undefined
-					? undefined
-					: submissionLayout(form, doc.fields, doc.fieldOrder);
+				form === undefined ? undefined : formSubmissionLayout(doc, form);
 			// Where the answer is submitted before the move: its own group on
 			// screen, or the group it names.
 			const submitted = layout?.parents.get(mut.uuid);

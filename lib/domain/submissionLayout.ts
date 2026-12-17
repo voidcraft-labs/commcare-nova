@@ -1,5 +1,6 @@
-import { partsAnswerBy } from "./answers";
+import { answerOver, partsAnswerBy } from "./answers";
 import type { Field, FieldKind } from "./fields";
+import { type FormSlice, type FormSliceSource, formSliceOf } from "./formSlice";
 import { ownRecordValue } from "./records";
 import type { Uuid } from "./uuid";
 
@@ -65,10 +66,37 @@ interface LayoutParts {
 	readonly controlOrder: Readonly<Record<string, readonly Uuid[]>>;
 }
 
-/** One layout per form, an answer of the `fields` and `controlOrder` records
- * it reads (`answers.ts`). */
-const layoutOf = partsAnswerBy(
+/** One layout per form slice the table gave out (`answers.ts::answerOver`):
+ * the layout reads the form's own tree and nothing else, so a form whose
+ * slice an edit elsewhere left as it was keeps its layout. */
+export const sliceSubmissionLayout = answerOver(
 	"submission layout",
+	(slice: FormSlice): SubmissionLayout =>
+		deriveSubmissionLayout(slice.formUuid, slice.fields, slice.order),
+);
+
+/**
+ * The layout of `formUuid` in `doc`, over the form's slice. A form `doc`
+ * does not hold has no slice; its layout is then the one the field records
+ * give under that uuid (`submissionLayout`), an empty one where no order
+ * names anything under it.
+ */
+export function formSubmissionLayout(
+	doc: FormSliceSource,
+	formUuid: Uuid,
+): SubmissionLayout {
+	const slice = formSliceOf(doc, formUuid);
+	return slice === undefined
+		? submissionLayout(formUuid, doc.fields, doc.fieldOrder)
+		: sliceSubmissionLayout(slice);
+}
+
+/** One layout per form of field records a caller holds outside a document
+ * (a preview's translated fields), an answer of the two records
+ * (`answers.ts`). A document's form takes its layout from its slice
+ * (`formSubmissionLayout`). */
+const layoutOf = partsAnswerBy(
+	"submission layout of records",
 	{ fields: true, controlOrder: true },
 	(form: Uuid) => form,
 	(parts: LayoutParts, form) =>
@@ -189,11 +217,11 @@ function deriveSubmissionLayout(
  * bytes for either order.
  */
 export function designerScreenOrder(
+	doc: FormSliceSource,
 	form: Uuid,
-	fields: Readonly<Record<string, Field>>,
-	controlOrder: Readonly<Record<string, readonly Uuid[]>>,
 ): ReadonlyMap<Uuid, readonly Uuid[]> {
-	const layout = submissionLayout(form, fields, controlOrder);
+	const { fields, fieldOrder: controlOrder } = doc;
+	const layout = formSubmissionLayout(doc, form);
 	const orders = new Map<Uuid, readonly Uuid[]>();
 	for (const parent of [form, ...layout.controlParents.keys()]) {
 		if (parent !== form && !Object.hasOwn(controlOrder, parent)) continue;

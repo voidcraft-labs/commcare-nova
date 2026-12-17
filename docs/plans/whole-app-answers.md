@@ -59,18 +59,30 @@ One builder edit through the commit path (reduce, gate, history step), in
 milliseconds, on an app of 30, 60 and 120 forms of 40 questions each with a
 second language (about 36 translations a form): each edit's second run in
 one process.
-A batch is applied once, in two steps (`lib/doc/CLAUDE.md` § A batch is
-applied by one function), the gate judges the very document the batch's
-closing prune asked its answers of, and the undo step applies nothing it
-already holds.
+"One batch": a batch is applied once, in two steps (`lib/doc/CLAUDE.md` § A
+batch is applied by one function), the gate judges the very document the
+batch's closing prune asked its answers of, and the undo step applies
+nothing it already holds. "Slices": a form's own answers stand on its slice
+(`lib/domain/CLAUDE.md` § The table of answers, A form's slice), measured in
+one process with the column before it.
 
-| Edit | 30 forms, before | 30 forms, now | 60, before | 60, now | 120, before | 120, now |
-| --- | --- | --- | --- | --- | --- | --- |
-| A question's label | 63 | 50 | 124 | 97 | 266 | 191 |
-| A question's display condition | 66 | 49 | 122 | 97 | 247 | 192 |
-| An added question | 179 | 116 | 297 | 225 | 605 | 447 |
-| A case property's name | 135 | 120 | 250 | 239 | 523 | 458 |
-| An added form link | 181 | 106 | 255 | 205 | 518 | 398 |
+| Edit | 30 forms, before | one batch | slices | 60, before | one batch | slices | 120, before | one batch | slices |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A question's label | 63 | 49 | 44 | 124 | 88 | 90 | 266 | 185 | 174 |
+| A question's display condition | 66 | 50 | 45 | 122 | 87 | 84 | 247 | 191 | 178 |
+| An added question | 179 | 110 | 105 | 297 | 211 | 202 | 605 | 433 | 413 |
+| A case property's name | 135 | 112 | 110 | 250 | 220 | 216 | 523 | 446 | 432 |
+| An added form link | 181 | 107 | 93 | 255 | 189 | 185 | 518 | 394 | 366 |
+
+The answers of one form a label edit derives at 120 forms, one batch then
+slices: the submission layout, the form structure, the enclosing repeats and
+the write views 120 then 1; the case slot facts and the basic case slots 92
+then 1; the authored case change paths, the repeat count names, the query
+repeat names and the case scalar text 84 then 1. An added question derives
+each for its one form, twice where the undo step's replay makes a document
+of its own. The walk that finds a form's slice runs once per form an edit
+(120), and finds the very slice of every form the edit left. What a label
+edit still costs at every size is the answers keyed by the document below.
 
 The translation units, expression types and relation catalog each edit
 derives, at every size: 2 for a label or display condition before, 1 now; 4
@@ -145,6 +157,20 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   is a document of its own, whose answers the batch's end does not share.
 - The old functions stay as the oracle over the proof corpus until they agree
   everywhere, then go.
+- Four more walks of a form's tree fold into the slice's walk
+  (`fieldWalk.ts::walkFormTree`), each reading the slice's tree in place of
+  the document's records: the structure's, which descends only into a group,
+  section or repeat (`expression/formStructure.ts`); the layout's, which
+  descends only into a field it holds (`submissionLayout.ts`); the doc
+  walk's, which descends only into a container (`lib/doc/fieldWalk.ts::
+  buildFieldTree`); and the preview's, which descends where an order entry
+  is present for a field it holds (`lib/preview/engine/fieldTree.ts::
+  buildFieldTree`).
+- The reconciler's refold commits a document folded from the confirmed
+  lineage (`lib/collab/reconciler.ts::refoldDisplayed`), so after a peer's
+  edit every part touched locally since load is a new object, and every
+  slice of a form touched locally since load changes identity with it, its
+  answers derived again though its content is the same.
 - Check: a structural edit derives the summaries of the forms it touched and
   the graph stages only when a summary changed; export bytes unchanged.
 
@@ -174,8 +200,14 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
 
 ## Found by measuring one edit, not yet fixed
 
-- Per-form answers keyed by the whole document: an edit of one form derives
-  them again for every form.
+- Per-form answers still keyed by the whole document, which an edit of one
+  form derives again for every form: form expression facts, entry datum
+  supplies, the case placement plan and what stands on it, the generated
+  node plan, the form node graph of a form-link slot's context (a spread of
+  the form's facts, `context.ts`), and the query repeat node reads
+  (`xform/builder.ts::queryRepeatNodeReads`), which read each field's
+  translated prose through `referenceSlots.ts::expressionSlotValues`, so
+  they take the localization beside the form's structure.
 - Validation rules that run over the whole app outside the table at every
   gate (`lib/commcare/validator/runner.ts`: the app rules, the lookup
   references).

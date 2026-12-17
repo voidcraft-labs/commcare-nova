@@ -78,7 +78,7 @@ import {
 	RESERVED_CONNECT_BLOCK_IDS,
 } from "@/lib/domain/questionId";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import { HQ_CASE_RESERVED_WORDS } from "../../constants";
 import { type ValidationError, validationError } from "../errors";
@@ -1243,7 +1243,7 @@ function duplicateFieldIds(
 	ctx: FormContext,
 ): ValidationError[] {
 	const errors: ValidationError[] = [];
-	const layout = submissionLayout(ctx.formUuid, doc.fields, doc.fieldOrder);
+	const layout = formSubmissionLayout(doc, ctx.formUuid);
 	for (const [uuid, reason] of layout.problems) {
 		const field = doc.fields[uuid];
 		errors.push(

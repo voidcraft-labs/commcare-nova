@@ -43,7 +43,7 @@ import {
 } from "@/lib/domain/caseWriteMark";
 import { settledCopyOf, settledEditOf } from "@/lib/domain/settled";
 import {
-	submissionLayout,
+	formSubmissionLayout,
 	submitsWithoutQuestion,
 } from "@/lib/domain/submissionLayout";
 import { guardTypeExpressionHasCheck } from "@/lib/domain/workerRecordTarget";
@@ -300,7 +300,7 @@ function holdsMarkedWrite(form: Form | undefined): boolean {
 }
 
 function caseChangeGroupNeighbors(doc: BlueprintDocShape, form: Uuid) {
-	const layout = submissionLayout(form, doc.fields, doc.fieldOrder);
+	const layout = formSubmissionLayout(doc, form);
 	const controls = new Map(
 		[...layout.children.keys()].map((parent) => [
 			parent,

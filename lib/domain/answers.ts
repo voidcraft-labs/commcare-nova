@@ -64,7 +64,10 @@
 // context), and a function is never one. Every level hangs from an object, so
 // an answer goes when its subject goes, or when any object key part does,
 // whatever outlives it; a view of primitives alone (`partsAnswer`) has no
-// level and is derived for each time, since nothing would ever let it go.
+// level and is derived for each time, since nothing would ever let it go. A
+// sequence of parts (`partSequenceAnswer`, a form's slice) takes objects
+// alone, `ABSENT_PART` where a part is absent, so each of its levels hangs
+// from the part above it and goes once any part on its way does.
 //
 // A lookup costs one `WeakMap` read for the subject and one `Map` or
 // `WeakMap` read per key part. No key is built: `keyOf` returns one part or a
@@ -609,6 +612,55 @@ export function partsAnswerBy<V extends object, A extends AnswerArgs, T>(
 			d,
 		) as Frozen<T>;
 	};
+}
+
+/**
+ * The part a sequence holds where a part is absent: a uuid a form's order
+ * names with no field record, a field with no order entry. Frozen, holds
+ * nothing, and lives as long as this module, so it is settled for ever and
+ * keys nothing on its own.
+ */
+export const ABSENT_PART: IdentityKey = Object.freeze(Object.create(null));
+
+/**
+ * One answer per sequence of parts of a document, of any length, each part
+ * taken by identity (`ABSENT_PART` where one is absent): a form's own
+ * content, part by part (`formSlice.ts`). The answer is kept only where every
+ * part is settled all the way down, and every document whose parts are the
+ * very same objects, in the same order, shares it. `derive` reads the parts
+ * it is given and nothing else; it receives the asker's array, which it never
+ * returns.
+ *
+ * A part is an object, never a primitive: so every level below the root
+ * hangs from an object. The level for the parts `[0..k]` is held only by the
+ * `WeakMap` of the level for `[0..k-1]`, keyed by part `k`, and a `WeakMap`
+ * holds a value only while its key lives; so the level is reachable only
+ * while every one of parts `0` to `k` lives, and once any of them goes, the
+ * level and everything below it goes too. `ABSENT_PART` never goes, so a
+ * level under it lives as long as the level above it, and no longer. A
+ * sequence with no parts, or whose first part is `ABSENT_PART`, would hang
+ * from the root for ever, so it is derived for at each ask and keeps nothing.
+ */
+export function partSequenceAnswer<T>(
+	name: string,
+	derive: (parts: readonly IdentityKey[]) => T,
+	options: AnswerOptions<readonly IdentityKey[], [], T> = {},
+): (parts: readonly IdentityKey[]) => Frozen<T> {
+	const owner = slot(name, derive, options);
+	return (parts) => {
+		if (parts.length === 0 || parts[0] === ABSENT_PART)
+			return owner.derive(parts) as Frozen<T>;
+		let at = owner.root;
+		for (const part of parts) at = step(at, part);
+		if (at.value !== NOTHING) return at.value as Frozen<T>;
+		return settle(owner, at, sequenceSettled(parts), parts) as Frozen<T>;
+	};
+}
+
+/** Whether every part of a sequence is settled all the way down. */
+function sequenceSettled(parts: readonly IdentityKey[]): boolean {
+	for (const part of parts) if (!isDeeplySettled(part)) return false;
+	return true;
 }
 
 /**

@@ -34,7 +34,7 @@ import type { Expression } from "@/lib/domain/expression";
 import { isConditionArm } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 import { deepEqual } from "./deepEqual";
 import { orderedFieldUuids } from "./fieldWalk";
 
@@ -65,7 +65,7 @@ export function formHoldsCaseEffectLayout(
 	formUuid: Uuid,
 ): boolean {
 	if ((doc.forms[formUuid]?.caseChangeGroups ?? []).length > 0) return true;
-	const { parents } = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
+	const { parents } = formSubmissionLayout(doc, formUuid);
 	return [...parents.keys()].some(
 		(uuid) => doc.fields[uuid]?.kind === "case_change",
 	);
@@ -96,7 +96,7 @@ export function caseOperationMultiplicityScopes(
 	const position = groups?.length === 1 ? groups[0].beforeDataField : undefined;
 	if (position === undefined) return [undefined, ...repeats];
 	if (position === "end") return [...repeats, undefined];
-	const layout = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
+	const layout = formSubmissionLayout(doc, formUuid);
 	const root = layout.children.get(formUuid) ?? [];
 	const next = root.indexOf(position);
 	if (next < 0) return [...repeats, undefined];

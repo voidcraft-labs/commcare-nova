@@ -2,7 +2,7 @@ import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import { isContainer } from "@/lib/domain";
 import { formOfField } from "@/lib/domain/fieldForm";
-import { submissionLayout } from "@/lib/domain/submissionLayout";
+import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 import { assertNever } from "@/lib/utils/assertNever";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
 import { appliedBatch } from "./mutations";
@@ -385,9 +385,7 @@ export function mutationSequenceAdmissionIssue(
 			if (mutation.kind === "moveField" && mutation.where === "submission") {
 				const form = formOfField(current, mutation.uuid);
 				const layout =
-					form === undefined
-						? undefined
-						: submissionLayout(form, current.fields, current.fieldOrder);
+					form === undefined ? undefined : formSubmissionLayout(current, form);
 				if (
 					layout?.children.has(mutation.toParentUuid) !== true ||
 					mutation.after !== null
