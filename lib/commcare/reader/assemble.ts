@@ -48,7 +48,10 @@ import {
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { dateCoerce } from "@/lib/domain/expression/builders";
-import { inferExpressionTypes } from "@/lib/domain/expression/inference";
+import {
+	hiddenWriterVerdict,
+	inferExpressionTypes,
+} from "@/lib/domain/expression/inference";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { connectActivityRole } from "@/lib/domain/fields/connectActivity";
 import { openingAssignmentsInRunOrder } from "@/lib/domain/formOpeningAssignments";
@@ -85,7 +88,10 @@ import {
 	recordFromEntries,
 } from "@/lib/domain/records";
 import { canonicalSearchAnswerColumn } from "@/lib/domain/searchResultDetail";
-import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
+import {
+	CASE_OPENED_DAY_PROPERTY,
+	isWritableStandardCaseOperationProperty,
+} from "@/lib/domain/standardCaseProperties";
 import {
 	designerScreenOrder,
 	formSubmissionLayout,
@@ -452,6 +458,7 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 			const automatic: Uuid[] = [];
 			const clocks: Uuid[] = [];
 			const days = new Set<Uuid>();
+			const isoDays = new Set<Uuid>();
 			for (const field of hidden) {
 				const writes = fieldCaseWriteViews(doc, field.uuid);
 				const { answerType, ...rest } = field;
@@ -464,15 +471,26 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 				) {
 					if (answerType === undefined) clocks.push(field.uuid);
 					const facts = inferExpressionTypes(doc);
+					const outputs = facts.hiddenOpinions.get(field.uuid)?.outputs;
 					if (
 						facts.hiddenHeld.get(field.uuid) === "date" &&
 						facts.hiddenTypes.get(field.uuid) === "date"
 					)
 						days.add(field.uuid);
+					else if (
+						field.calculate &&
+						outputs?.some((output) => output.isoDateText) &&
+						outputs.every(
+							(output) =>
+								output.blank || output.type === "date" || output.isoDateText,
+						)
+					)
+						isoDays.add(field.uuid);
 				} else if (answerType === inferred) automatic.push(field.uuid);
 			}
-			if (!automatic.length && !clocks.length && !days.size) return doc;
-			return withCandidate(doc, (draft) => {
+			if (!automatic.length && !clocks.length && !days.size && !isoDays.size)
+				return doc;
+			const bound = withCandidate(doc, (draft) => {
 				for (const uuid of automatic) {
 					const field = draft.fields[uuid];
 					if (field.kind === "hidden") delete field.answerType;
@@ -481,7 +499,28 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 					const field = draft.fields[uuid];
 					if (field.kind === "hidden") field.answerType = "datetime";
 				}
-				if (!days.size) return;
+			});
+			if (!days.size && !isoDays.size) return bound;
+			// In a clock bind, today() becomes a datetime answer but ISO
+			// text stays text. The bare update accepts their submitted
+			// days. Only retain its exception if the explicit clock would
+			// otherwise fail the Hidden Value's own assignment check.
+			const held = new Set<Uuid>();
+			for (const uuid of isoDays) {
+				// The typed clock excludes alternatives a device cannot
+				// select, such as a fallback after today's nonempty date.
+				if (
+					inferExpressionTypes(bound).hiddenOpinions.get(uuid)
+						?.holdsCalendarValues
+				)
+					days.add(uuid);
+				else if (
+					hiddenWriterVerdict(bound, uuid)?.writer.property ===
+					CASE_OPENED_DAY_PROPERTY
+				)
+					held.add(uuid);
+			}
+			return withCandidate(bound, (draft) => {
 				// The source bind belongs to the answer. Every bare Save
 				// to Case row reading that same day sees the same projection.
 				for (const [formUuid, { placements }] of appPlacements(doc))
@@ -495,8 +534,16 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 							)
 								continue;
 							const read = caseWriteValueField(write.value);
-							if (read && !read.link && days.has(read.field))
-								write.value = dateCoerce(write.value);
+							if (!read || read.link) continue;
+							if (days.has(read.field)) write.value = dateCoerce(write.value);
+							else if (isoDays.has(read.field)) {
+								if (write.property === CASE_OPENED_DAY_PROPERTY) {
+									if (held.has(read.field)) write.reservedName = true;
+								} else if (
+									!isWritableStandardCaseOperationProperty(write.property)
+								)
+									write.untypedAnswer = true;
+							}
 						}
 			});
 		},

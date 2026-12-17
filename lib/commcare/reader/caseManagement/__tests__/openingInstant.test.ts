@@ -20,9 +20,11 @@ import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc } from "@/lib/domain";
 import {
+	coalesce,
 	dateCoerce,
 	type Expression,
 	eq,
+	formatDate,
 	formField,
 	ifExpr,
 	literal,
@@ -357,6 +359,91 @@ it.each([false, true])(
 		expect(openingCalculation(servedExport(back).body, "today()")).toBe(
 			"/data/stamp",
 		);
+	},
+);
+
+it.each([
+	"mixed",
+	"mixed sibling",
+	"text",
+	"text sibling",
+	"coalesce sibling",
+	"constant sibling",
+] as const)(
+	"keeps an ISO calendar calculation through two publishes (%s)",
+	async (example) => {
+		const sibling = example.endsWith("sibling");
+		const mixed = example.startsWith("mixed");
+		const calendarOnly =
+			example === "coalesce sibling" || example === "constant sibling";
+		let doc = editDoc(
+			savedWith(followUp("automatic", true), instant),
+			(draft) => {
+				const field = draft.fields[CLOCK];
+				if (field.kind !== "hidden") throw new Error("Missing the clock.");
+				const iso = formatDate(today(), "%Y-%m-%d");
+				field.calculate =
+					example === "coalesce sibling"
+						? coalesce(today(), iso)
+						: example === "constant sibling"
+							? ifExpr(term(literal(true)), today(), iso)
+							: mixed
+								? ifExpr(
+										eq(formField(PHONE_FIELD), literal("text")),
+										iso,
+										today(),
+									)
+								: iso;
+				if (!sibling) return;
+				draft.caseTypes?.[0].properties.push({
+					name: "visit_day",
+					label: proseText("Visit day"),
+					data_type: "text",
+				});
+				const update = draft.forms[FORM].caseOperations?.find(
+					(one) => one.uuid === HELD,
+				);
+				if (!update?.writes) throw new Error("Missing the update.");
+				update.writes.push({ property: "visit_day", value: instant });
+			},
+		);
+		const rows = (source: BlueprintDoc) =>
+			source.forms[FORM].caseOperations?.find((one) => one.uuid === HELD)
+				?.writes;
+		for (let pass = 0; pass < 2; pass++) {
+			const published = servedExport(doc);
+			expect(openingCalculation(published.body, /format-date/)).toBe(
+				"/data/stamp",
+			);
+			const read = readHqApp(await readBackInput(doc, published));
+			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+			const expected = canonDocument(doc);
+			doc = read.draft.doc;
+			expect(rows(doc)).toEqual(
+				calendarOnly
+					? [
+							{ ...key, value: dateCoerce(instant) },
+							{ property: "visit_day", value: dateCoerce(instant) },
+						]
+					: [
+							{ ...key, value: instant, ...(mixed && { reservedName: true }) },
+							...(sibling
+								? [
+										{
+											property: "visit_day",
+											value: instant,
+											untypedAnswer: true,
+										},
+									]
+								: []),
+						],
+			);
+			expect(rows(doc)).toEqual(rows(expected));
+			expect(doc.fields[CLOCK]).toEqual(expected.fields[CLOCK]);
+			expect(
+				openingCalculation(servedExport(expected).body, /format-date/),
+			).toBe("/data/stamp");
+		}
 	},
 );
 

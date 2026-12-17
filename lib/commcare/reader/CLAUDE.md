@@ -1257,7 +1257,10 @@ A change that holds one removes its line.
   same typed clock that saves its day retains the calendar projection.
   Keep the date and time bind explicit when the answer supplies Date opened.
   `assemble.ts` gives the same spelling to an automatic clock with that
-  bind. A Basic or Advanced action naming this reserved property remains
+  bind. A calculation choosing a day or ISO day text can need a mark
+  once that bind becomes explicit. A second bare Save to Case row into
+  a text property keeps the answer class that ran. A Basic or Advanced
+  action naming this reserved property remains
   refused at the action key.
   Apply the marks together across forms. Check the result again before
   comparing the blocks because changing a Hidden Value's first destination
