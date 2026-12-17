@@ -597,7 +597,7 @@ index 080e1242..c4773fe1 100644
  									!isWritableStandardCaseOperationProperty(write.property)
  								)
 diff --git a/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts b/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
-index d65bf0ec..c6e37fbe 100644
+index d65bf0ec..e7000c57 100644
 --- a/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
 +++ b/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
 @@ -21,6 +21,7 @@
@@ -656,7 +656,7 @@ index d65bf0ec..c6e37fbe 100644
  
  type Modules = {
  	forms: {
-@@ -502,6 +526,261 @@ it.each(["relevant", "default", "preload"])(
+@@ -502,6 +526,281 @@ it.each(["relevant", "default", "preload"])(
  	},
  );
  
@@ -673,34 +673,42 @@ index d65bf0ec..c6e37fbe 100644
 +	};
 +}
 +
-+async function readOpeningClock(
++function openingLookup(table: ReturnType<typeof wireTable> | undefined) {
++	return {
++		projectId: "project",
++		projectRevision: parseLookupRevision("1"),
++		definitions: table ? [table] : [],
++		rowsByTable: new Map(table ? [[table.id, []]] : []),
++	};
++}
++
++function publishedOpeningClock(
 +	doc: BlueprintDoc,
-+	table: ReturnType<typeof wireTable>,
++	table: ReturnType<typeof wireTable> | undefined,
 +	form: Uuid,
 +	clock: Uuid,
 +) {
-+	const lookup = {
-+		projectId: "project",
-+		projectRevision: parseLookupRevision("1"),
-+		definitions: [table],
-+		rowsByTable: new Map([[table.id, []]]),
-+	};
++	const lookup = openingLookup(table);
++	expect(runValidation(doc, lookupContextOf(lookup))).toEqual([]);
 +	const sent = servedExport(doc, { lookup });
 +	const binds = findAll(
 +		(node) => node.name === "bind",
 +		parseXml(source(sent.body)).children,
 +	).map((node) => node.attribs);
-+	const back = readWithLookup(await readBackInput(doc, sent, { lookup }));
-+	expect(back.defects).toEqual([]);
-+	if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
-+	expect(gateRefusal(back, lookupContextOf(lookup))).toEqual([]);
-+	const expected = canonDocument(doc);
-+	const result = back.draft.doc;
-+	const writes = (source: BlueprintDoc) =>
-+		source.forms[form].caseOperations?.flatMap((op) => op.writes ?? []);
-+	expect(result.fields[clock]).toEqual(expected.fields[clock]);
-+	expect(writes(result)).toEqual(writes(expected));
-+	return { result, binds, writes: writes(result) };
++	async function read() {
++		const back = readWithLookup(await readBackInput(doc, sent, { lookup }));
++		expect(back.defects).toEqual([]);
++		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
++		expect(gateRefusal(back, lookupContextOf(lookup))).toEqual([]);
++		const expected = canonDocument(doc);
++		const result = back.draft.doc;
++		const writes = (source: BlueprintDoc) =>
++			source.forms[form].caseOperations?.flatMap((op) => op.writes ?? []);
++		expect(result.fields[clock]).toEqual(expected.fields[clock]);
++		expect(writes(result)).toEqual(writes(expected));
++		return { result, writes: writes(result) };
++	}
++	return { binds, read };
 +}
 +
 +// Both blocks read the same calculated answer. Its clock bind can be
@@ -780,12 +788,7 @@ index d65bf0ec..c6e37fbe 100644
 +		);
 +		let current = doc;
 +		for (let pass = 0; pass < 2; pass++) {
-+			const { result, binds, writes } = await readOpeningClock(
-+				current,
-+				table,
-+				form,
-+				seen,
-+			);
++			const { binds, read } = publishedOpeningClock(current, table, form, seen);
 +			expect(binds).toContainEqual(
 +				expect.objectContaining({
 +					nodeset: "/data/seen",
@@ -802,6 +805,7 @@ index d65bf0ec..c6e37fbe 100644
 +						calculate: "/data/seen",
 +					}),
 +				);
++			const { result, writes } = await read();
 +			current = result;
 +			const field = current.fields[seen];
 +			if (field.kind !== "hidden") throw new Error("Missing hidden answer.");
@@ -814,17 +818,20 @@ index d65bf0ec..c6e37fbe 100644
 +	},
 +);
 +
-+// The table chooses a branch. Neither branch copies the column's text.
++// A question and a table can each choose a branch. Neither supplies the
++// result's type. Mixed date and datetime outputs require a chosen bind.
 +it.each([
-+	["day", "automatic"],
-+	["day", "datetime"],
-+	["mixed", "automatic"],
-+	["mixed", "datetime"],
-+	["instant", "automatic"],
-+	["instant", "datetime"],
++	["day", "lookup", "automatic"],
++	["day", "lookup", "datetime"],
++	["mixed", "lookup", "automatic"],
++	["mixed", "lookup", "datetime"],
++	["instant", "lookup", "automatic"],
++	["instant", "lookup", "datetime"],
++	["instant", "question", "automatic"],
++	["instant", "question", "datetime"],
 +] as const)(
-+	"keeps the %s from a lookup condition through two publishes (%s)",
-+	async (result, binding) => {
++	"keeps the %s from a %s condition through two publishes (%s)",
++	async (result, condition, binding) => {
 +		const table = wireTable("visits", [
 +			{ name: "code", type: "text" },
 +			{ name: "flag", type: "text" },
@@ -838,7 +845,8 @@ index d65bf0ec..c6e37fbe 100644
 +			table.columns[1].id,
 +			eq(tableColumn(table.id, table.columns[0].id), formField(name)),
 +		);
-+		const when = eq(flag, literal("Y"));
++		const selected = condition === "lookup" ? table : undefined;
++		const when = eq(selected ? flag : formField(name), literal("Y"));
 +		const calculate =
 +			result === "day"
 +				? ifExpr(when, today(), dateCoerce(term(literal("2025-01-02"))))
@@ -881,15 +889,26 @@ index d65bf0ec..c6e37fbe 100644
 +				built.forms[form].caseOperations = [opening];
 +			},
 +		);
++		if (result === "instant" && !explicit) {
++			// An automatic now()/today() does not agree on a storage
++			// type. Expanding it without validation would emit a bare day.
++			const findings = runValidation(doc, lookupContextOf(openingLookup(selected)));
++			expect(findings).toContainEqual(
++				expect.objectContaining({
++					code: "HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
++					details: expect.objectContaining({ property: "date_opened" }),
++				}),
++			);
++			doc = editDoc(doc, (draft) => {
++				const field = draft.fields[stamp];
++				if (field.kind !== "hidden") throw new Error("Missing the clock.");
++				field.calculate = ifExpr(when, now(), now());
++			});
++		}
 +		const day = result === "day" && !explicit;
 +		let first: string | undefined;
 +		for (let pass = 0; pass < 2; pass++) {
-+			const { result: read, binds, writes } = await readOpeningClock(
-+				doc,
-+				table,
-+				form,
-+				stamp,
-+			);
++			const { binds, read } = publishedOpeningClock(doc, selected, form, stamp);
 +			expect(binds).toContainEqual(
 +				expect.objectContaining({ nodeset: "/data/stamp", type: "xsd:dateTime" }),
 +			);
@@ -899,7 +918,8 @@ index d65bf0ec..c6e37fbe 100644
 +			else expect(update).toContain("format-date(coalesce(/data/stamp, '')");
 +			if (pass === 0) first = update;
 +			else expect(update).toBe(first);
-+			doc = read;
++			const { result: next, writes } = await read();
++			doc = next;
 +			expect(doc.fields[stamp]).toMatchObject({
 +				kind: "hidden",
 +				answerType: "datetime",
@@ -2668,10 +2688,10 @@ index fab9960b..16632ccd 100644
   * comparison between moments also carries whether it is an ordering or an
   * equality, the casedb system date it reads, and the id of the value whose
 diff --git a/lib/db/CLAUDE.md b/lib/db/CLAUDE.md
-index d42da6ce..cee31326 100644
+index d42da6ce..260235ac 100644
 --- a/lib/db/CLAUDE.md
 +++ b/lib/db/CLAUDE.md
-@@ -281,6 +281,29 @@ sort, composite key, encoding and canonical timestamp must match the emitted
+@@ -281,6 +281,31 @@ sort, composite key, encoding and canonical timestamp must match the emitted
  shape. Invalid cursors throw `AppPaginationError`; MCP reports `invalid_input`
  with a restart instruction rather than an operational failure.
  
@@ -2693,8 +2713,10 @@ index d42da6ce..cee31326 100644
 +
 +Restoring an exception to the opening date needs a record for that form,
 +case change and write key. Under the app lock, `openingDayRecords.ts`
-+checks the latest fold baseline and later HQ changes and migrations only
-+when an editor adds a mark that wasn't present. An ordinary save cannot
++checks only when an editor adds a mark that wasn't present. Read matching
++HQ changes and migrations newest first, in bounded pages above the latest
++fold baseline. Consult that snapshot only for unresolved keys. A later
++clear takes precedence over an older mark. An ordinary save cannot
 +establish a new exception. A matching calculation digest checks for a
 +concurrent edit. The record checks that the exception belonged there.
 +
@@ -6544,7 +6566,7 @@ index 9932af71..ebc4f1e4 100644
  	app_unavailable: 200,
  	publish_in_flight: 200,
 diff --git a/lib/doc/CLAUDE.md b/lib/doc/CLAUDE.md
-index 22bd1eca..1e9bdef3 100644
+index 22bd1eca..3e9c6f10 100644
 --- a/lib/doc/CLAUDE.md
 +++ b/lib/doc/CLAUDE.md
 @@ -38,7 +38,7 @@ the insertion commits where Web Apps runs the app. A refusal of either is
@@ -6556,7 +6578,7 @@ index 22bd1eca..1e9bdef3 100644
  
  `commitDoc(next, commands)` is its gated-dispatch twin: `useBlueprintMutations`' gate runs the batch through `prepareMutationCandidate` once, then `evaluatePreparedMutationCandidate` validates without receiving or re-running the mutations; on a pass it publishes that exact candidate as the store's document, so `getState().doc` is the object the gate checked and every answer the gate derived for it is the answer the builder reads next. An undo or redo step publishes its verdict's candidate the same way. One reducer run per UI dispatch and authoritative transaction attempt, and the committed doc is exactly the doc the gate validated. Builder validity is preserved by induction from its valid store snapshot: `incrementalValidationScope` classifies only mutation families whose complete dependency footprint is known, the validator runs every app-wide + lookup rule and every touched form/module rule, and any unknown/structural/cross-scope batch falls back to the absolute whole-document gate. So does a batch that changes the document's inference fingerprint (`lib/domain/expression/inference.ts::inferenceFingerprint`): a retyped Hidden Value or property moves verdicts in forms and modules no mutation names, so a touched-scope run could not see them. So does a batch that turns whether every form listed from a menu above opens one chosen case (`lib/domain/menuScreens.ts::firstMenuOpensOneCase`), which every submenu under a menu above and every frame built through the first menu read. A control that has already run that candidate gate off-thread may register an exact `(doc snapshot, lookup snapshot, mutation batch)` prevalidation certificate; the Builder reuses only that identical candidate, while admission still runs and every stale or different batch falls back to validation. One publication either way, so the batch is one undo step. Every other writer (agent stream, replay, compound session actions) stays on `applyMany`.
  
-@@ -107,6 +107,31 @@ parent removal and child removals before their parent.
+@@ -107,6 +107,34 @@ parent removal and child removals before their parent.
  
  For a single new question or form link, the store records its removal directly when the addition succeeded and no dependent state changed. A stale addition, a batch that also changes the form’s after-submit settings, or a closing change to a held position, write mark or translation takes the full delta path. Undo still checks the removal against the current document.
  
@@ -6575,9 +6597,12 @@ index 22bd1eca..1e9bdef3 100644
 +A correction from the gate and an Undo or Redo patch that restores just
 +the mark carry the assignment's digest. It covers the relative order and
 +repeat scope of starting answers, generated repeat counts, Connect values
-+and writers of the case properties supplying the answer. Cyclic writers
-+share a component digest. Each component refers to the digests of its
-+inputs, so shared dependencies need only one walk per document.
++and writers of the case properties supplying the answer. A question
++label edit needs no table analysis unless replay drops a mark. Cyclic
++writers share a component digest. Each component refers to the digests
++of its inputs, so a chain of Hidden Values feeding several properties
++is walked once. Compare the order of connected starting answers and
++loads within a form independently of unrelated questions.
 +Mark patches follow the source edits. Consecutive patches share the
 +indexes for this reduction until the next edit to a different slot.
 +Autosave checks the assignment under the app lock at the point of
@@ -6729,10 +6754,10 @@ index 33ad9d5f..5423971d 100644
  	source: "day" | "text" | "reused" | "multiple" | "expression",
 diff --git a/lib/doc/__tests__/openingDaySources.test.ts b/lib/doc/__tests__/openingDaySources.test.ts
 new file mode 100644
-index 00000000..e24b08c5
+index 00000000..5b789be6
 --- /dev/null
 +++ b/lib/doc/__tests__/openingDaySources.test.ts
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,184 @@
 +import { expect, it, vi } from "vitest";
 +import { testUuid } from "@/__tests__/helpers/uuid";
 +import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
@@ -6828,14 +6853,15 @@ index 00000000..e24b08c5
 +        const chain=Array.from({length:count},(_,i)=>testUuid(`day-${i}`));
 +        const fields=chain.map((uuid,i)=>f({
 +            kind:"hidden",uuid,id:`day_${i}`,
-+            calculate:i===0
-+                ?tableLookup(tableId,valueColumnId,matchAll())
-+                :term(formField(chain[i-1])),
++            ...(i===0
++                ?{default_value:tableLookup(tableId,valueColumnId,matchAll())}
++                :i===1 ? {default_value:term(formField(chain[0]))}
++                : {calculate:term(formField(chain[i-1]))}),
 +        }));
 +        const doc=buildDoc({
 +            caseTypes:[{name:"visit",properties:[]}],
 +            modules:[{name:"Visits",caseType:"visit",forms:[
-+                {uuid:source,name:"Record",type:"followup",fields},
++                {uuid:source,name:"Record",type:"followup",fields:[...fields,f({kind:"text",id:"note",uuid:testUuid("other-question")})]},
 +                {uuid:receiver,name:"Follow up",type:"followup"},
 +            ]}],
 +        },draft=>{
@@ -6851,7 +6877,7 @@ index 00000000..e24b08c5
 +        const changed=editDoc(doc,draft=>{
 +            const first=draft.fields[chain[0]];
 +            if(first.kind!=="hidden")throw new Error("Missing shared lookup.");
-+            first.calculate=tableLookup(tableId,labelColumnId,matchAll());
++            first.default_value=tableLookup(tableId,labelColumnId,matchAll());
 +        });
 +        const digest=(candidate:BlueprintDoc)=>{
 +            const binding=openingAssignment(candidate,receiver,operation,key);
@@ -6863,6 +6889,16 @@ index 00000000..e24b08c5
 +            const before=digest(doc);
 +            const calls=walksOf.mock.calls.length;
 +            expect(digest(changed)).not.toBe(before);
++            const unrelated=editDoc(doc,draft=>{
++                draft.fieldOrder[source]=[testUuid("other-question"),...chain];
++            });
++            expect(digest(unrelated)).toBe(before);
++            const reordered=editDoc(unrelated,draft=>{
++                const order=draft.fieldOrder[source];
++                order[1]=chain[1];
++                order[2]=chain[0];
++            });
++            expect(digest(reordered)).not.toBe(before);
 +            return calls;
 +        } finally {
 +            walksOf.mockRestore();
@@ -7586,10 +7622,10 @@ index 7062d751..61449eef 100644
  				applyLocalizationClosing(draft, closing.localization);
 diff --git a/lib/doc/openingDayAssignment.ts b/lib/doc/openingDayAssignment.ts
 new file mode 100644
-index 00000000..9e4192a5
+index 00000000..c3b579d9
 --- /dev/null
 +++ b/lib/doc/openingDayAssignment.ts
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,325 @@
 +import { sha256 } from "@noble/hashes/sha2.js";
 +import { bytesToHex } from "@noble/hashes/utils.js";
 +import { caseWriteKeyId } from "@/lib/doc/caseWriteKeys";
@@ -7750,6 +7786,7 @@ index 00000000..9e4192a5
 +    const writers=new Map<string,Map<string,string[]>>();
 +    const reads=new Map<string,string[]>();
 +    const answers=new Map<string,{uuid:Uuid;form:Uuid;generated?:Expression}>();
++    const events=new Map<string,{start?:number;loads?:number[]}>();
 +    const record=(key:string,entry:string,value:unknown)=>{
 +        const byEntry=writers.get(key)??new Map<string,string[]>();
 +        const sources=byEntry.get(entry)??[];
@@ -7803,8 +7840,48 @@ index 00000000..9e4192a5
 +            const type=openingAssignmentPropertyType(doc,form,load);
 +            if(type!==undefined)links.push(openingPropertyKey(type,load.property));
 +        }
-+        record(key,form,{scope,kind:field.kind,hidden,start,loads,links,
-+            ...(start!==undefined && {at:position?.at})});
++        if(start!==undefined || loads)events.set(key,{
++            start:start===undefined ? undefined : position?.at,
++            loads:loads?.map(item=>item.index),
++        });
++        record(key,form,{scope,kind:field.kind,hidden,start,loads:loads?.map(item=>item.load),links});
++    }
++    // A capture depends on the order of its starting answers, not
++    // the number of unrelated questions before them. Group only
++    // the connected answers inside a form. Case reads do not carry
++    // a form's ready-event order across to another form.
++    if(events.size){
++        const neighbours=new Map<string,string[]>();
++        const join=(a:string,b:string)=>{
++            const peers=neighbours.get(a)??[];
++            peers.push(b);
++            neighbours.set(a,peers);
++        };
++        for(const key of answers.keys()){
++            for(const input of reads.get(key)??[]){
++                if(!answers.has(input))continue;
++                join(key,input);
++                join(input,key);
++            }
++        }
++        const seen=new Set<string>();
++        for(const root of events.keys()){
++            if(seen.has(root))continue;
++            const group=new Set([root]);
++            const starts:{key:string;at:number}[]=[];
++            const loads:{key:string;at:number}[]=[];
++            for(const key of group){
++                seen.add(key);
++                for(const other of neighbours.get(key)??[])group.add(other);
++                const event=events.get(key);
++                if(event?.start!==undefined)starts.push({key,at:event.start});
++                for(const at of event?.loads??[])loads.push({key,at});
++            }
++            for(const [name,order] of [["start",starts],["load",loads]] as const)
++                if(order.length>1)
++                    for(const [rank,{key}] of order.sort((a,b)=>a.at-b.at).entries())
++                        record(key,name,rank);
++        }
 +    }
 +    // Sort entries by identity because hydration can reorder form keys.
 +    // The order of the writes inside an entry stays significant.
@@ -8482,7 +8559,7 @@ index 644d052b..a12a4012 100644
  
  /** Each part is a strongly connected component of the route graph.
 diff --git a/lib/domain/caseWriteMark.ts b/lib/domain/caseWriteMark.ts
-index 3b3cefe4..0dbc04b1 100644
+index 3b3cefe4..9ffa0f84 100644
 --- a/lib/domain/caseWriteMark.ts
 +++ b/lib/domain/caseWriteMark.ts
 @@ -10,6 +10,7 @@ import { declaredTypeHolds } from "./casePropertyTypes";
@@ -8915,8 +8992,8 @@ index 3b3cefe4..0dbc04b1 100644
 +		// The Project can supply a predicate without supplying the date.
 +        // Only a clock retained on every nonblank branch can keep using
 +        // the instant formatter. A Text column must still fit the day slot.
-+        const outputs=field?.kind==="hidden" && answers?.submittedOutputs?.get(field.uuid);
-+        const keepsTime=outputs && outputs.some(output=>!output.blank) &&
++        const outputs=field?.kind==="hidden" ? answers?.submittedOutputs?.get(field.uuid) : undefined;
++        const keepsTime=outputs?.some(output=>!output.blank) &&
 +             outputs.every(output=>output.blank || (output.type==="datetime" && !output.clockLost));
  		const fieldOwnsAssignment =
  			given !== undefined ||
@@ -9131,18 +9208,22 @@ index 00000000..9ac8f56a
 +	return partOf;
 +}
 diff --git a/lib/domain/expression/CLAUDE.md b/lib/domain/expression/CLAUDE.md
-index 9bfbffa1..ab22d88f 100644
+index 9bfbffa1..afd3af43 100644
 --- a/lib/domain/expression/CLAUDE.md
 +++ b/lib/domain/expression/CLAUDE.md
-@@ -321,6 +321,19 @@ when the clock comes from a conditional or a copy. Read the corresponding
+@@ -321,6 +321,23 @@ when the clock comes from a conditional or a copy. Read the corresponding
  formatted update as a direct reference. The same branch check decides
  whether a write from HQ needs its mark.
  
 +An opening day can come from a data table through a Hidden Value.
 +Follow its calculations and starting answers back through other fields
 +and the writers of case properties, including properties supplied by a
-+linked case in another form (`caseWriteMark.ts::openingDayInputs`). For that assignment,
-+`openingDayAnswerFacts` runs inference with the Project's column types.
++linked case in another form (`caseWriteMark.ts::deriveTableInputs`).
++For that assignment, `openingDayAnswerFacts` runs inference with the
++Project's column types. A case load runs after the form's starting
++assignments. A starting answer can capture an earlier default, while
++a later calculation sees the loaded property. An explicit date and
++time bind alone cannot make arbitrary case text a valid date.
 +Every write on the same settled document shares one answer for that
 +immutable snapshot (`lookupReferences.ts::lookupTypeIndex`). An unavailable
 +or empty snapshot uses the document's own answers. A caller's mutable
@@ -9156,10 +9237,10 @@ index 9bfbffa1..ab22d88f 100644
  and time Core holds as a Date (an answer, `now()`; compared by ISO day) and a
 diff --git a/lib/domain/expression/__tests__/openingDayAnswers.test.ts b/lib/domain/expression/__tests__/openingDayAnswers.test.ts
 new file mode 100644
-index 00000000..5fac22ab
+index 00000000..80d31b18
 --- /dev/null
 +++ b/lib/domain/expression/__tests__/openingDayAnswers.test.ts
-@@ -0,0 +1,416 @@
+@@ -0,0 +1,429 @@
 +import { freeze } from "immer";
 +import { expect, it, vi } from "vitest";
 +import { testUuid } from "@/__tests__/helpers/uuid";
@@ -9482,10 +9563,23 @@ index 00000000..5fac22ab
 +		});
 +	});
 +	const tables = lookupTypeIndex(availableLookupContext(columns("date")));
-+	const { submittedOutputs } = openingDayAnswerFacts(doc, tables);
-+	expect(submittedOutputs?.get(capture)).toMatchObject([{ type: "text" }]);
-+	expect(submittedOutputs?.get(stamp)).toMatchObject([{ type: "date" }]);
-+	expect(submittedOutputs?.get(copy)).toMatchObject([{ type: "date" }]);
++	const before = editDoc(doc, (draft) => {
++		draft.fieldOrder[follow] = [capture, stamp, copy];
++	});
++	for (const candidate of [doc, before]) {
++		const { submittedOutputs } = openingDayAnswerFacts(candidate, tables);
++		expect(submittedOutputs?.get(capture)).toMatchObject([
++			candidate === doc
++				? { type: "text", blank: false }
++				: { type: undefined, blank: true },
++		]);
++		expect(submittedOutputs?.get(stamp)).toMatchObject([
++			{ type: "date", blank: false },
++		]);
++		expect(submittedOutputs?.get(copy)).toMatchObject([
++			{ type: "date", blank: false },
++		]);
++	}
 +});
 +
 +it("keeps peer writers and linked destinations for each distinct entry without running inference", () => {
@@ -9597,7 +9691,7 @@ index 41c7b0ec..d41d4fbb 100644
  			inferenceEntries,
  		});
 diff --git a/lib/domain/expression/inference.ts b/lib/domain/expression/inference.ts
-index 0b50d714..ed18c07b 100644
+index 0b50d714..2ccab0c1 100644
 --- a/lib/domain/expression/inference.ts
 +++ b/lib/domain/expression/inference.ts
 @@ -26,7 +26,8 @@
@@ -9717,6 +9811,23 @@ index 0b50d714..ed18c07b 100644
  						input.position?.scope !== position.scope
  					)
  						continue;
+@@ -1270,13 +1312,13 @@ function submittedOutputs(
+ 				) {
+ 					// An answer first assigned later is still blank here.
+ 					// A dual-slot field may already hold its own default.
++					// A case load runs later than that default.
+ 					const origin = nodes.get(source);
+ 					if (
+ 						!active.temporary &&
+ 						!(
+-							origin?.opening &&
+-							origin.position &&
+-							origin.position.at < target.position.at
++							origin?.opening?.position &&
++							origin.opening.position.at < target.position.at
+ 						)
+ 					)
+ 						add(field, {
 @@ -1428,65 +1470,33 @@ const operationFieldTypes = answerOverBy(
  	},
  );
