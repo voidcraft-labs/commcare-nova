@@ -8,6 +8,7 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import {
 	mutationCommitVerdict,
+	PendingEdits,
 	prepareMutationCandidate,
 } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -23,6 +24,7 @@ import {
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import { admitMutationBatch } from "../mutationAdmission";
+import { appliedBatch } from "../mutations";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const MISSING = testUuid("missing-sequence-neighbor");
@@ -431,6 +433,102 @@ function missingAnchorMutations(fx: Fixture): Array<[string, Mutation]> {
 		],
 	];
 }
+
+it("replays a historical choice loss exactly but refuses it in new batches and private continuations", () => {
+	const fx = fixture();
+	const add = {
+		kind: "addOption",
+		fieldUuid: fx.select,
+		option: {
+			uuid: testUuid("additional"),
+			value: "additional",
+			label: proseText("Other"),
+		},
+	};
+	const patch = {
+		kind: "updateField",
+		uuid: fx.select,
+		targetKind: "single_select",
+		patch: { label: proseText("New label") },
+	};
+	const batch = admitMutationBatch([add, patch]);
+	const historical = appliedBatch(fx.doc, batch);
+	expect(historical.doc.fields[fx.select]).toEqual({
+		...fx.doc.fields[fx.select],
+		label: patch.patch.label,
+	});
+	expect(historical.results).toEqual([undefined, undefined]);
+	const verdict = mutationCommitVerdict(
+		fx.doc,
+		batch,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	expect(verdict.ok ? [] : verdict.findings).toMatchObject([
+		{
+			code: "MUTATION_FIELD_PATCH_OVERWRITES_EDIT",
+			details: { slot: "optionsSource", mutationIndex: "1" },
+		},
+	]);
+	expect(verdict.nextDoc).toBe(fx.doc);
+	const prefix = PendingEdits.restore(fx.doc, admitMutationBatch([add]));
+	const staged = prefix.pending.prepare(admitMutationBatch([patch]));
+	expect(staged.pending).toBeUndefined();
+	expect(staged.prepared.refusedMutation).toMatchObject({
+		mutationIndex: 1,
+		refusal: { refused: "field-patch-overwrites-edit" },
+	});
+	const restored = PendingEdits.restore(fx.doc, batch);
+	expect(restored.doc).toEqual(historical.doc);
+	expect(
+		restored.pending.prepare(
+			admitMutationBatch([{ kind: "setAppName", name: "Next" }]),
+		).prepared.refusedMutation,
+	).toEqual(staged.prepared.refusedMutation);
+
+	const relabel = { ...patch, patch: { label: proseText("Final label") } };
+	const afterPatch = PendingEdits.restore(
+		fx.doc,
+		admitMutationBatch([patch]),
+	).pending.prepare(admitMutationBatch([add, relabel]));
+	expect(afterPatch.pending).toBeDefined();
+	expect(afterPatch.prepared.nextDoc.fields[fx.select]).toMatchObject({
+		label: relabel.patch.label,
+		optionsSource: { options: expect.arrayContaining([add.option]) },
+	});
+	expect(afterPatch.prepared.nextDoc).toEqual(
+		appliedBatch(fx.doc, admitMutationBatch([patch, add, relabel])).doc,
+	);
+
+	// After a whole-source replacement the field is no longer the batch's
+	// original. A later patch preserves even intervening in-place edits.
+	const replace = {
+		...patch,
+		patch: {
+			optionsSource: {
+				kind: "inline",
+				options: [
+					{
+						uuid: testUuid("first-choice"),
+						value: "first",
+						label: proseText("First"),
+					},
+				],
+			},
+		},
+	};
+	const updated = PendingEdits.restore(
+		fx.doc,
+		admitMutationBatch([replace, add]),
+	).pending.prepare(admitMutationBatch([patch]));
+	expect(updated.pending).toBeDefined();
+	expect(updated.prepared.nextDoc.fields[fx.select]).toMatchObject({
+		label: patch.patch.label,
+		optionsSource: { options: expect.arrayContaining([add.option]) },
+	});
+	expect(updated.prepared.nextDoc).toEqual(
+		appliedBatch(fx.doc, admitMutationBatch([replace, add, patch])).doc,
+	);
+});
 
 it("tracks current choices through replacements and conversions beside a deep link edit", () => {
 	const fx = fixture();

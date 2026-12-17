@@ -135,6 +135,7 @@ export const VALIDITY_CLASS_BY_CODE = {
 	MUTATION_TARGET_INVALID: "soundness",
 	MUTATION_CASE_PROPERTY_RENAME_INVALID: "soundness",
 	MUTATION_CASE_OPERATION_INCOMPLETE: "soundness",
+	MUTATION_FIELD_PATCH_OVERWRITES_EDIT: "soundness",
 	MUTATION_FIELD_PATCH_INVALID: "soundness",
 	MUTATION_WIRE_CANONICALITY_INVALID: "soundness",
 	// The catalog and inline lists use the same stored-answer grammar.

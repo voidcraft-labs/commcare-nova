@@ -53,7 +53,7 @@ import { normalizeBlueprintOwnRecords } from "../ownRecords";
 import { applyAppMutation } from "./app";
 import { applyAutomationMutation } from "./automations";
 import { applyEntryPointMutation } from "./entryPoints";
-import { applyFieldMutation } from "./fields";
+import { applyFieldMutation, type FieldBatch } from "./fields";
 import { applyFormMutation } from "./forms";
 import { noteFieldParent } from "./helpers";
 import { applyModuleMutation, FirstMenuCaseBatch } from "./modules";
@@ -74,6 +74,7 @@ import { applyUserMutation } from "./users";
 function dispatchMutation(
 	draft: Draft<BlueprintDocShape>,
 	mut: Mutation,
+	fieldBatch: FieldBatch,
 ): MutationResult {
 	switch (mut.kind) {
 		case "addEntryPoint":
@@ -159,7 +160,7 @@ function dispatchMutation(
 		case "updateOption":
 		case "removeOption":
 		case "moveOption":
-			return applyFieldMutation(draft, mut);
+			return applyFieldMutation(draft, mut, fieldBatch);
 		case "addUserProperty":
 		case "updateUserProperty":
 		case "removeUserProperty":
@@ -201,11 +202,12 @@ function dispatchMutation(
 function applyOne(
 	draft: Draft<BlueprintDocShape>,
 	mut: Mutation,
+	fieldBatch: FieldBatch,
 ): MutationResult {
 	const born =
 		mut.kind === "addField" &&
 		ownRecordValue(draft.fields, mut.field.uuid) === undefined;
-	const result = dispatchMutation(draft, mut);
+	const result = dispatchMutation(draft, mut, fieldBatch);
 	/* A field this batch placed is found through its hint for the rest of the
 	 * batch, rather than by a scan of every membership array. */
 	if (born) noteFieldParent(draft, mut.field.uuid, mut.parentUuid);
@@ -342,6 +344,7 @@ export type TargetGuard = (
 ) => void;
 
 interface Reduction {
+	readonly fieldBatch: FieldBatch;
 	readonly firstMenuCase: FirstMenuCaseBatch;
 	readonly results: MutationResult[];
 }
@@ -365,6 +368,7 @@ interface Reduction {
  * whoever needs it.
  */
 function reduceBatch(
+	base: BlueprintDoc,
 	draft: Draft<BlueprintDocShape>,
 	muts: readonly Mutation[],
 	check?: TargetGuard,
@@ -386,6 +390,11 @@ function reduceBatch(
 		previous?.firstMenuCase,
 	);
 	normalizeBlueprintOwnRecords(draft);
+	const fieldBatch: FieldBatch = {
+		base,
+		replaced: new Set(previous?.fieldBatch.replaced),
+		admitting: check !== undefined,
+	};
 	const results: MutationResult[] = previous ? [...previous.results] : [];
 	// A reducer may retain nested payload values in the candidate document.
 	// Always reduce a detached copy so the candidate never aliases the admitted
@@ -395,10 +404,10 @@ function reduceBatch(
 	const reductionMutations = structuredClone(muts) as Mutation[];
 	for (const mut of reductionMutations) {
 		check?.(draft, mut);
-		results.push(applyOne(draft, mut));
+		results.push(applyOne(draft, mut, fieldBatch));
 		firstMenuCase.after(draft, mut);
 	}
-	return { firstMenuCase, results };
+	return { firstMenuCase, results, fieldBatch };
 }
 
 /** Cleanup always starts from the raw edits and reads the original batch
@@ -659,7 +668,7 @@ export function appliedBatch(
 ): AppliedBatch {
 	let results: MutationResult[] = [];
 	const end = settledEditOf(doc, (draft) => {
-		const reduced = reduceBatch(draft, mutations, check);
+		const reduced = reduceBatch(doc, draft, mutations, check);
 		results = reduced.results;
 		finishBatch(doc, draft, mutations, reduced);
 	});
@@ -709,6 +718,7 @@ export class PendingReduction {
 		let reduced!: Reduction;
 		const raw = settledEditOf(prefix?.raw ?? base, (draft) => {
 			reduced = reduceBatch(
+				base,
 				draft,
 				mutations.slice(prefix?.mutations.length ?? 0),
 				check,

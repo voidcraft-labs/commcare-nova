@@ -1,4 +1,4 @@
-import { type Draft, isDraft, original } from "immer";
+import { current, type Draft, isDraft, original } from "immer";
 import { holdsUserRepeat } from "@/lib/doc/groupFieldLists";
 import { spliceAfter, spliceEntryAfter } from "@/lib/doc/mutations/sequence";
 import type {
@@ -25,11 +25,21 @@ import {
 	replaceMediaLanguageEntry,
 } from "@/lib/domain/multimedia";
 import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
+import { deepEqual } from "../deepEqual";
 import {
 	cascadeDeleteField,
 	findContainingForm,
 	findFieldParent,
 } from "./helpers";
+
+/** Replay restores untouched slots from the original field until the
+ * batch assigns a whole new field. A new Immer recipe for a pending
+ * suffix must not reset that boundary. */
+export interface FieldBatch {
+	readonly base: BlueprintDocShape;
+	readonly replaced: Set<Uuid>;
+	readonly admitting: boolean;
+}
 
 /**
  * Field mutations:
@@ -56,6 +66,7 @@ export function applyFieldMutation(
 				| "moveOption";
 		}
 	>,
+	batch?: FieldBatch,
 ): MutationResult {
 	switch (mut.kind) {
 		case "addField": {
@@ -80,6 +91,7 @@ export function applyFieldMutation(
 				mut.after,
 			);
 			draft.fields[field.uuid] = field;
+			batch?.replaced.add(field.uuid);
 			// If the new field is a container, pre-seed its order slot so
 			// child insertions have a valid parent to target immediately.
 			if (isContainer(field)) {
@@ -90,7 +102,14 @@ export function applyFieldMutation(
 		case "updateField": {
 			const field = draft.fields[mut.uuid];
 			if (!field) return;
-			const previousField = isDraft(field) ? (original(field) ?? field) : field;
+			const liveField = isDraft(field) ? current(field) : field;
+			const previousField = !batch
+				? isDraft(field)
+					? (original(field) ?? field)
+					: field
+				: batch.replaced.has(mut.uuid)
+					? liveField
+					: (batch.base.fields[mut.uuid] ?? liveField);
 			// Identity + kind guard. `mut.targetKind` is the kind the caller
 			// constructed the patch against. If the field's actual kind has
 			// drifted (e.g. a `convertField` ran between mutation construction
@@ -147,8 +166,24 @@ export function applyFieldMutation(
 				unknown
 			>;
 			const patchedKeys = new Set(Object.keys(mut.patch));
+			let refusal: MutationResult;
+			const live = liveField as unknown as Record<string, unknown>;
 			for (const key of Object.keys(nextRecord)) {
 				if (!patchedKeys.has(key) && Object.hasOwn(previousRecord, key)) {
+					// Older saved batches can have restored a stale choice list,
+					// media or placement here. Preserve the exact replay while
+					// refusing new saves that would lose such an edit.
+					if (
+						batch?.admitting &&
+						liveField !== previousField &&
+						!deepEqual(live[key], previousRecord[key])
+					) {
+						refusal = {
+							refused: "field-patch-overwrites-edit",
+							fieldUuid: mut.uuid,
+							slot: key,
+						};
+					}
 					nextRecord[key] = previousRecord[key];
 				}
 			}
@@ -160,7 +195,8 @@ export function applyFieldMutation(
 			// simultaneous case-property relation to every batch-start carrier;
 			// this scalar install must never launch a second sequential cascade.
 			draft.fields[mut.uuid] = nextField;
-			return;
+			batch?.replaced.add(mut.uuid);
+			return refusal;
 		}
 		case "removeField": {
 			if (draft.fields[mut.uuid] === undefined) return;
@@ -373,6 +409,7 @@ export function applyFieldMutation(
 				reconciled.fieldList = true;
 			}
 			draft.fields[mut.uuid] = reconciled;
+			batch?.replaced.add(mut.uuid);
 			return;
 		}
 		case "setFieldMedia": {
@@ -410,6 +447,8 @@ export function applyFieldMutation(
 					field.optionsSource.kind !== "inline"
 				)
 					return;
+				if (Object.isFrozen(field.optionsSource))
+					field.optionsSource = structuredClone(field.optionsSource);
 				const choice = field.optionsSource.options.find(
 					(option) => option.uuid === mut.optionUuid,
 				);
@@ -430,6 +469,8 @@ export function applyFieldMutation(
 			}
 			if (mut.languageEntry !== undefined && mut.language) {
 				carrier[key] ??= {};
+				if (Object.isFrozen(carrier[key]))
+					carrier[key] = structuredClone(carrier[key]);
 				const bundle = carrier[key] as Media;
 				replaceMediaLanguageEntry(bundle, mut.language, mut.languageEntry);
 				if (!Object.keys(bundle).length) delete carrier[key];
@@ -490,6 +531,10 @@ function applyOptionMutation(
 	) {
 		return;
 	}
+	// A prior patch can install a plain field sharing the frozen source
+	// from the old question. Immer does not proxy such assigned objects.
+	if (Object.isFrozen(field.optionsSource))
+		field.optionsSource = structuredClone(field.optionsSource);
 	const options = field.optionsSource.options;
 	switch (mut.kind) {
 		case "addOption": {

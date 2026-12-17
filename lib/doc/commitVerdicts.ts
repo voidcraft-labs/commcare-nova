@@ -901,13 +901,21 @@ function admissionIssueVerdict(
 								operationUuid: refusal.operationUuid,
 							},
 						)
-					: validationError(
-							"MUTATION_FIELD_PATCH_INVALID",
-							"field",
-							"That edit gives a question a value its kind can't hold, so nothing was saved. Open the question, check the value you changed, and make the edit again.",
-							{ fieldUuid: refusal.fieldUuid },
-							{ mutationIndex: String(mutationIndex) },
-						),
+					: refusal.refused === "field-patch-overwrites-edit"
+						? validationError(
+								"MUTATION_FIELD_PATCH_OVERWRITES_EDIT",
+								"field",
+								`This question edit would undo an earlier change to ${refusal.slot}. Save the earlier change first, then edit the question separately.`,
+								{ fieldUuid: refusal.fieldUuid },
+								{ mutationIndex: String(mutationIndex), slot: refusal.slot },
+							)
+						: validationError(
+								"MUTATION_FIELD_PATCH_INVALID",
+								"field",
+								"That edit gives a question a value its kind can't hold, so nothing was saved. Open the question, check the value you changed, and make the edit again.",
+								{ fieldUuid: refusal.fieldUuid },
+								{ mutationIndex: String(mutationIndex) },
+							),
 			],
 		};
 	}

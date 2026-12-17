@@ -184,7 +184,13 @@ When a private workspace can append steps, or a translation needs the
 source wording partway through a batch, `PendingReduction` splits the first
 step between `reduceBatch` and `finishBatch`. Only unclosed edits and the
 first-menu facts travel forward. Each closed view reads layout anchors from
-the original base.
+the original base. A question patch restores unpatched slots from the
+batch-start field until an add, conversion or patch replaces that field.
+A later patch then takes its slots from the replacement as currently edited.
+This boundary is part of historical replay. Where restoring an original
+slot would lose an earlier in-place edit, guarded reduction reports
+`MUTATION_FIELD_PATCH_OVERWRITES_EDIT` and refuses the batch. Reopening an
+old private step reproduces the old result, but no new save can accept the loss.
 
 Target admission checks identity and ordering once before live-set
 simulation. Singleton links, registration media, selection and placement
