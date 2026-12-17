@@ -34,6 +34,7 @@ import {
 import { projectSearchOf } from "@/lib/domain/modules";
 import { hasGeneratedWording } from "@/lib/domain/translationUnits";
 import { assertNever } from "@/lib/utils/assertNever";
+import { AdmissionOwners, AutomationMembers } from "./admissionOwners";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
 import { currentCaseSelections } from "./formEntryMutations";
 import { wordingSourceUnit } from "./localizationWorkspace";
@@ -351,7 +352,7 @@ function targetIndex(doc: BlueprintDoc): TargetCheck {
 	}
 	const forms = new Set(Object.keys(doc.forms));
 	const fields = new Set(Object.keys(doc.fields));
-	const formOwners = new Map<string, string>();
+	const formOwners = new AdmissionOwners();
 	for (const [moduleUuid, order] of Object.entries(doc.formOrder)) {
 		for (const formUuid of order) formOwners.set(formUuid, moduleUuid);
 	}
@@ -387,10 +388,10 @@ function targetIndex(doc: BlueprintDoc): TargetCheck {
 	// silently no-op instead of surfacing the conflict, the exact invisible
 	// data loss this guard closes. Option, column, and search-input uuids are
 	// schema-required in the canonical fresh document.
-	const columnOwners = new Map<string, string>();
-	const sortOwners = new Map<string, string>();
-	const searchInputOwners = new Map<string, string>();
-	const filterOwners = new Map<string, string>();
+	const columnOwners = new AdmissionOwners();
+	const sortOwners = new AdmissionOwners();
+	const searchInputOwners = new AdmissionOwners();
+	const filterOwners = new AdmissionOwners();
 	/* Each filter row's kind: an order or a value matched under a key. An
 	 * edit of one kind on a row of the other would merge into a row of
 	 * neither shape, which no reader holds. */
@@ -442,58 +443,9 @@ function targetIndex(doc: BlueprintDoc): TargetCheck {
 	const organizationLevels = new Set(Object.keys(doc.organizationLevels ?? {}));
 	const locationProperties = new Set(Object.keys(doc.locationProperties ?? {}));
 	const automations = new Map<string, "case-update" | "conditional-alert">();
-	const automationScheduleKinds = new Map<string, "immediate" | "timed">();
-	const automationItemOwners = new Map<
-		string,
-		{ automationUuid: string; collection: string }
-	>();
-	const seedAutomation = (
-		automation: NonNullable<BlueprintDoc["automations"]>[string],
-	): void => {
-		automations.set(automation.uuid, automation.kind);
-		for (const criterion of automation.criteria) {
-			automationItemOwners.set(criterion.uuid, {
-				automationUuid: automation.uuid,
-				collection: "criterion",
-			});
-		}
-		for (const criterion of automation.setupOnlyCriteria) {
-			automationItemOwners.set(criterion.uuid, {
-				automationUuid: automation.uuid,
-				collection: "setup-only-criterion",
-			});
-		}
-		if (automation.kind === "case-update") {
-			for (const update of automation.updates) {
-				automationItemOwners.set(update.uuid, {
-					automationUuid: automation.uuid,
-					collection: "update",
-				});
-			}
-			return;
-		}
-		automationScheduleKinds.set(automation.uuid, automation.schedule.kind);
-		for (const recipient of automation.recipients) {
-			automationItemOwners.set(recipient.uuid, {
-				automationUuid: automation.uuid,
-				collection: "recipient",
-			});
-		}
-		for (const event of automation.schedule.events) {
-			automationItemOwners.set(event.uuid, {
-				automationUuid: automation.uuid,
-				collection: `${automation.schedule.kind}-event`,
-			});
-		}
-		for (const filter of automation.userDataFilters) {
-			automationItemOwners.set(filter.uuid, {
-				automationUuid: automation.uuid,
-				collection: "user-data-filter",
-			});
-		}
-	};
+	const automationItems = new AutomationMembers(doc);
 	for (const automation of Object.values(doc.automations ?? {})) {
-		seedAutomation(automation);
+		automations.set(automation.uuid, automation.kind);
 	}
 	const userTypeValues = new Map(
 		Object.values(doc.userTypes ?? {}).map((userType) => [
@@ -572,7 +524,7 @@ function targetIndex(doc: BlueprintDoc): TargetCheck {
 	// After-submit links are form-owned entities addressed by uuid. A link a
 	// peer removed (or a duplicate uuid on add) is a conflict, not a silent
 	// reducer no-op.
-	const formLinkOwners = new Map<string, string>();
+	const formLinkOwners = new AdmissionOwners();
 	for (const form of Object.values(doc.forms)) {
 		for (const link of form.formLinks ?? []) {
 			formLinkOwners.set(link.uuid, form.uuid);
@@ -601,30 +553,24 @@ function targetIndex(doc: BlueprintDoc): TargetCheck {
 			removeSeededCaseOperation(formUuid, operationUuid);
 		}
 		caseOperationsByForm.delete(formUuid);
-		for (const [linkUuid, owner] of formLinkOwners) {
-			if (owner === formUuid) formLinkOwners.delete(linkUuid);
-		}
+		formLinkOwners.clearOwner(formUuid);
+	};
+	const clearConfig = (moduleUuid: string): void => {
+		modulesWithConfig.delete(moduleUuid);
+		sortOwners.clearOwner(moduleUuid);
+		columnOwners.clearOwner(moduleUuid);
+		filterOwners.clearOwner(moduleUuid);
+		searchInputOwners.clearOwner(moduleUuid);
 	};
 	const removeModuleTree = (moduleUuid: string): void => {
-		for (const [formUuid, owner] of formOwners) {
-			if (owner === moduleUuid) removeFormTree(formUuid);
-		}
+		for (const formUuid of formOwners.members(moduleUuid))
+			removeFormTree(formUuid);
 		modules.delete(moduleUuid);
 		routeSources.delete(moduleUuid);
 
 		moduleParents.delete(moduleUuid);
 		moduleChildren.delete(moduleUuid);
-		modulesWithConfig.delete(moduleUuid);
-		for (const [id, owner] of sortOwners)
-			if (owner === moduleUuid) sortOwners.delete(id);
-		for (const [columnUuid, owner] of columnOwners) {
-			if (owner === moduleUuid) columnOwners.delete(columnUuid);
-		}
-		for (const [filter, owner] of filterOwners)
-			if (owner === moduleUuid) filterOwners.delete(filter);
-		for (const [inputUuid, owner] of searchInputOwners) {
-			if (owner === moduleUuid) searchInputOwners.delete(inputUuid);
-		}
+		clearConfig(moduleUuid);
 	};
 	// A field's parent is a form or a group/repeat field — either may hold it.
 	const container = (uuid: string) =>
@@ -784,17 +730,7 @@ function targetIndex(doc: BlueprintDoc): TargetCheck {
 				// `caseListConfig:null` clears the config and all of its members.
 				// Config birth is the distinct `ensureCaseListConfig` command below.
 				if ("caseListConfig" in m.patch) {
-					for (const [id, owner] of sortOwners)
-						if (owner === m.uuid) sortOwners.delete(id);
-					for (const [filter, owner] of filterOwners)
-						if (owner === m.uuid) filterOwners.delete(filter);
-					for (const [columnUuid, owner] of columnOwners) {
-						if (owner === m.uuid) columnOwners.delete(columnUuid);
-					}
-					for (const [inputUuid, owner] of searchInputOwners) {
-						if (owner === m.uuid) searchInputOwners.delete(inputUuid);
-					}
-					modulesWithConfig.delete(m.uuid);
+					clearConfig(m.uuid);
 				}
 				if (m.ensureCaseListConfig === true) {
 					modulesWithConfig.add(m.uuid);
@@ -1423,16 +1359,13 @@ function targetIndex(doc: BlueprintDoc): TargetCheck {
 				if (!locationProperties.has(m.uuid)) return true;
 				break;
 			case "addAutomation":
-				seedAutomation(m.automation);
+				automations.set(m.automation.uuid, m.automation.kind);
+				automationItems.add(m.automation);
 				break;
 			case "removeAutomation":
 				if (automations.get(m.uuid) !== m.targetKind) return true;
 				automations.delete(m.uuid);
-				automationScheduleKinds.delete(m.uuid);
-				for (const [uuid, owner] of automationItemOwners) {
-					if (owner.automationUuid === m.uuid)
-						automationItemOwners.delete(uuid);
-				}
+				automationItems.delete(m.uuid);
 				break;
 			case "updateAutomation":
 				if (automations.get(m.uuid) !== m.targetKind) return true;
@@ -1442,27 +1375,12 @@ function targetIndex(doc: BlueprintDoc): TargetCheck {
 				break;
 			case "setAutomationSchedule":
 				if (automations.get(m.uuid) !== "conditional-alert") return true;
-				for (const [uuid, owner] of automationItemOwners) {
-					if (
-						owner.automationUuid === m.uuid &&
-						(owner.collection === "immediate-event" ||
-							owner.collection === "timed-event")
-					) {
-						automationItemOwners.delete(uuid);
-					}
-				}
-				automationScheduleKinds.set(m.uuid, m.schedule.kind);
-				for (const event of m.schedule.events) {
-					automationItemOwners.set(event.uuid, {
-						automationUuid: m.uuid,
-						collection: `${m.schedule.kind}-event`,
-					});
-				}
+				automationItems.schedule(m.uuid, m.schedule);
 				break;
 			case "updateAutomationSchedule":
 				if (
 					automations.get(m.uuid) !== "conditional-alert" ||
-					automationScheduleKinds.get(m.uuid) !== "timed"
+					!automationItems.get(m.uuid, "timed-event")
 				) {
 					return true;
 				}
@@ -1471,39 +1389,16 @@ function targetIndex(doc: BlueprintDoc): TargetCheck {
 				const edit = m.edit;
 				const kind = automations.get(m.automationUuid);
 				if (kind === undefined || kind !== m.targetKind) return true;
-				if (
-					(edit.collection === "update" && kind !== "case-update") ||
-					((edit.collection === "recipient" ||
-						edit.collection === "user-data-filter" ||
-						edit.collection === "immediate-event" ||
-						edit.collection === "timed-event") &&
-						kind !== "conditional-alert") ||
-					(edit.collection === "immediate-event" &&
-						automationScheduleKinds.get(m.automationUuid) !== "immediate") ||
-					(edit.collection === "timed-event" &&
-						automationScheduleKinds.get(m.automationUuid) !== "timed")
-				) {
-					return true;
-				}
+				const items = automationItems.get(m.automationUuid, edit.collection);
+				if (!items) return true;
 				if (edit.operation === "add") {
-					automationItemOwners.set(edit.value.uuid, {
-						automationUuid: m.automationUuid,
-						collection: edit.collection,
-					});
+					items.add(edit.value.uuid);
 					break;
 				}
 				const itemUuid =
 					edit.operation === "update" ? edit.value.uuid : edit.uuid;
-				const owner = automationItemOwners.get(itemUuid);
-				if (
-					owner?.automationUuid !== m.automationUuid ||
-					owner.collection !== edit.collection
-				) {
-					return true;
-				}
-				if (edit.operation === "remove") {
-					automationItemOwners.delete(itemUuid);
-				}
+				if (!items.has(itemUuid)) return true;
+				if (edit.operation === "remove") items.delete(itemUuid);
 				break;
 			}
 			// ── App-level scalars — no entity target, always safe ──────
