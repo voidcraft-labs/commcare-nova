@@ -21,27 +21,83 @@ index 059480cc..926b00aa 100644
  list that shows it before syncing, CommCare can stop on that screen. Preview
  shows the same stop and the next sync uses the date received by the server.
  
-diff --git a/lib/commcare/casePlacementPlan.ts b/lib/commcare/casePlacementPlan.ts
-index fe6b4765..7dd7bc3b 100644
---- a/lib/commcare/casePlacementPlan.ts
-+++ b/lib/commcare/casePlacementPlan.ts
-@@ -51,6 +51,7 @@ import {
- 	caseWriteCalendarDayRead,
- } from "@/lib/domain/caseWriteViews";
- import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-+import { inferExpressionTypes } from "@/lib/domain/expression/inference";
- import type { Expression } from "@/lib/domain/expression/types";
- import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
- import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
-@@ -510,7 +511,7 @@ function buildPlan(
- 			field !== undefined &&
- 			(view === undefined
- 				? fieldValueType(field, caseTypes, views) === "datetime"
--				: writesMoment(field, caseTypes, views, view))
-+				: writesMoment(field, caseTypes, views, view, inferExpressionTypes(doc).openingDayAnswers))
- 		)
- 			return datetimeCaseValuePath(nodes, source.field, path).toXPath();
- 		return path.toXPath();
+diff --git a/lib/commcare/__tests__/casePlacementPlan.test.ts b/lib/commcare/__tests__/casePlacementPlan.test.ts
+index 90b8e937..c1f9b519 100644
+--- a/lib/commcare/__tests__/casePlacementPlan.test.ts
++++ b/lib/commcare/__tests__/casePlacementPlan.test.ts
+@@ -586,6 +586,72 @@ describe("planFormCaseWire", () => {
+ 			"case",
+ 		]);
+ 	});
++
++	it("keeps date_opened out of Basic subcases and Advanced load and open actions", () => {
++		// HQ's check_case_properties rejects this leaf on all three actions,
++		// even when the Date question itself can be used in each action.
++		function plans(property: string) {
++			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
++				extraRoot: [{ kind: "date", id: "day" }],
++				operations: (t) => [
++					own({ writes: [{ property, value: read("day") }] }),
++					childCreate("kid", t, {
++						writes: [{ property, value: read("day") }],
++					}),
++				],
++			});
++			const advanced = editDoc(doc, (draft) => {
++				draft.modules[moduleUuid].heldKind = "advanced";
++			});
++			return {
++				basic: basicPlan(doc, formUuid),
++				advanced: advancedPlan(advanced, formUuid),
++			};
++		}
++
++		const ordinary = plans("visit_day");
++		for (const action of [
++			ordinary.basic.actions.subcases[0],
++			ordinary.advanced.actions.load_update_cases[0],
++			ordinary.advanced.actions.open_cases[0],
++		]) {
++			expect(action?.case_properties.visit_day).toEqual({
++				question_path: "/data/day",
++				update_mode: "always",
++			});
++		}
++
++		const { basic, advanced } = plans("date_opened");
++		expect(basic.actions.subcases).toEqual([]);
++		expect(
++			advanced.actions.load_update_cases.map((load) => load.case_properties),
++		).toEqual([{}]);
++		expect(advanced.actions.open_cases).toEqual([]);
++		for (const plan of [basic, advanced]) {
++			expect(plan.saveToCase.map(({ subject }) => subject)).toEqual([
++				{ kind: "operation", operationUuid: OWN },
++				{ kind: "operation", operationUuid: OP("kid") },
++			]);
++		}
++	});
++
++	it("refuses to save date_opened only when changed on a new child case", () => {
++		const { doc } = placementFixture("followup", {
++			extraRoot: [{ kind: "date", id: "day" }],
++			operations: (t) => [
++				own(),
++				childCreate("kid", t, {
++					writes: [
++						{ property: "date_opened", value: read("day"), onlyIfChanged: true },
++					],
++				}),
++			],
++		});
++		const errors = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
++		expect(errors.map(({ code }) => code)).toContain(
++			"CASE_WRITE_ONLY_IF_CHANGED_INVALID",
++		);
++	});
+ });
+ 
+ const visitUpdate = (key: string, extra: Partial<CaseOperation> = {}) =>
 diff --git a/lib/commcare/reader/CLAUDE.md b/lib/commcare/reader/CLAUDE.md
 index db5ed588..2a201285 100644
 --- a/lib/commcare/reader/CLAUDE.md
@@ -61,7 +117,7 @@ index db5ed588..2a201285 100644
    comparing the blocks because changing a Hidden Value's first destination
    can change the type of another property that a later form reads.
 diff --git a/lib/commcare/reader/assemble.ts b/lib/commcare/reader/assemble.ts
-index e208c161..5cf4dff3 100644
+index e208c161..227b6cc6 100644
 --- a/lib/commcare/reader/assemble.ts
 +++ b/lib/commcare/reader/assemble.ts
 @@ -41,9 +41,12 @@ import {
@@ -78,7 +134,7 @@ index e208c161..5cf4dff3 100644
  import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
  import { connectActivityRole } from "@/lib/domain/fields/connectActivity";
  import { openingAssignmentsInRunOrder } from "@/lib/domain/formOpeningAssignments";
-@@ -429,33 +432,49 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
+@@ -429,33 +432,48 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
  		apply: (doc) => placementsAsRead(doc),
  	},
  	{
@@ -120,8 +176,7 @@ index e208c161..5cf4dff3 100644
 +					writes.some(write => write.property === CASE_OPENED_DAY_PROPERTY)) {
 +					if (answerType === undefined) clocks.push(field.uuid);
 +					const facts = inferExpressionTypes(doc);
-+					if (facts.openingDayAnswers.has(field.uuid) ||
-+						(facts.hiddenHeld.get(field.uuid) === "date" && facts.hiddenTypes.get(field.uuid) === "date"))
++					if (facts.hiddenHeld.get(field.uuid) === "date" && facts.hiddenTypes.get(field.uuid) === "date")
 +						days.add(field.uuid);
 +				} else if (answerType === inferred) automatic.push(field.uuid);
 +			}
@@ -151,10 +206,10 @@ index e208c161..5cf4dff3 100644
  	},
 diff --git a/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts b/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
 new file mode 100644
-index 00000000..41b122f9
+index 00000000..4dc7b822
 --- /dev/null
 +++ b/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,317 @@
 +import { findAll } from "domutils";
 +import { expect, it } from "vitest";
 +import { testUuid } from "@/__tests__/helpers/uuid";
@@ -352,90 +407,85 @@ index 00000000..41b122f9
 +	},
 +);
 +
-+it.each(["conditional", "today"] as const)("keeps a bare %s opening update on its calendar day through two publishes", async (kind) => {
-+	const conditional = kind === "conditional";
-+	let saved = savedWith(followUp(conditional ? "datetime" : "automatic", true), instant);
-+	saved = editDoc(saved, draft => {
-+		const field = draft.fields[CLOCK];
-+		if (field.kind !== "hidden") throw new Error("Missing the clock.");
-+		field.calculate = conditional ? ifExpr(eq(formField(PHONE_FIELD), literal("")), now(), today()) : today();
-+	});
-+	for (let pass = 0; pass < 2; pass++) {
-+		const published = servedExport(saved);
-+		expect(openingCalculation(published.body, conditional ? /if\(.*now\(\).*today\(\)/ : "today()")).toBe("/data/stamp");
-+		const expected = canonDocument(saved);
-+		const result = readHqApp(await readBackInput(saved, published));
-+		if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
-+		saved = result.draft.doc;
-+		expect(openingWrites(saved)).toEqual([{...key, value: dateCoerce(instant)}]);
-+		expect(openingWrites(saved)).toEqual(openingWrites(expected));
-+		expect(saved.fields[CLOCK]).toEqual(expected.fields[CLOCK]);
-+	}
-+});
-+
-+function openingOnOwnCase(doc: BlueprintDoc) {
++function openingOnOwnCase(doc: BlueprintDoc, value: Expression) {
 +	return editDoc(doc, (draft) => {
 +		const ops = draft.forms[FORM].caseOperations;
 +		const own = ops?.find(op => op.action === "own");
 +		if (!ops || !own?.writes) throw new Error("Missing own update.");
-+		own.writes.push({ ...key, value: instant });
++		own.writes.push({ ...key, value });
 +		draft.forms[FORM].caseOperations = [own];
 +	});
 +}
 +
++// Older Nova exports contain a bare update even when the answer itself
++// has an explicit date and time bind. The same calculation can also be
++// saved with its formatter. The update decides which value to keep.
 +it.each([
-+	["additional", "datetime", false],
-+	["additional", "automatic", true],
-+	["own", "datetime", false],
-+	["own", "automatic", true],
-+] as const)("keeps the opening day of %s case from a copied %s conditional clock (two copies %s)", async (target, binding, twice) => {
-+	const base = followUp(binding, target !== "own");
-+	const source = editDoc(base, draft => {
-+		let value: Expression = ifExpr(eq(formField(PHONE_FIELD),literal("")),now(),today());
-+		for (const id of twice ? ["source", "relay"] : ["source"]) {
++	["conditional", false, /if\(.*now\(\).*today\(\)/],
++	["copy", false, "/data/source"],
++	["chain", true, "/data/relay"],
++	["choice", false, /if\(.*source.*now\(\)/],
++	["two sources", true, /if\(.*source.*other/],
++] as const)("keeps bare and formatted opening updates distinct through two publishes (%s, own %s)", async (kind, own, formula) => {
++	const source = editDoc(followUp("datetime", !own), draft => {
++		const addClock = (id: string, calculate: Expression) => {
 +			const uuid = testUuid(`opening-${id}`);
-+			draft.fields[uuid] = {kind:"hidden",id,uuid,answerType:"datetime",calculate:value};
++			draft.fields[uuid] = {kind:"hidden",id,uuid,answerType:"datetime",calculate};
 +			draft.fieldParent[uuid] = FORM;
 +			const order = draft.fieldOrder[FORM];
 +			order.splice(order.indexOf(CLOCK), 0, uuid);
-+			value = term(formField(uuid));
-+		}
++			return term(formField(uuid));
++		};
 +		const field = draft.fields[CLOCK];
 +		if (field.kind !== "hidden") throw new Error("Missing the clock.");
-+		field.calculate = value;
++		const when = (value:string) => eq(formField(PHONE_FIELD),literal(value));
++		const mixed = ifExpr(when(""),now(),today());
++		if (kind === "conditional") field.calculate = mixed;
++		else {
++			const first = addClock("source",mixed);
++			if (kind === "copy") field.calculate = first;
++			if (kind === "chain") field.calculate = addClock("relay", first);
++			if (kind === "choice") field.calculate = ifExpr(when("1"), first, now());
++			if (kind === "two sources") {
++				const other = addClock("other", ifExpr(when("2"),today(),now()));
++				field.calculate = ifExpr(when("1"),first,other);
++			}
++		}
 +	});
-+	let saved = target === "own" ? openingOnOwnCase(source) : savedWith(source, instant);
-+	const path = twice ? "/data/relay" : "/data/source";
-+	const operation = target === "own" ? "patient" : "review";
-+	for (let pass = 0; pass < 2; pass++) {
-+		const published = servedExport(saved);
-+		expect(openingCalculation(published.body, path, operation)).toBe("/data/stamp");
-+		const result = readHqApp(await readBackInput(saved, published));
-+		if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
-+		const expected = canonDocument(saved);
-+		saved = result.draft.doc;
-+		expect(openingWrites(saved)).toEqual([{...key,value:dateCoerce(instant)}]);
-+		expect(openingWrites(saved)).toEqual(openingWrites(expected));
-+		expect(saved.fields[CLOCK]).toEqual(expected.fields[CLOCK]);
++	for (const value of [dateCoerce(instant), instant]) {
++		let saved = own ? openingOnOwnCase(source, value) : savedWith(source, value);
++		for (let pass = 0; pass < 2; pass++) {
++			const published = servedExport(saved);
++			const update = openingCalculation(published.body, formula, own ? "patient" : "review");
++			if (value.kind === "date-coerce") expect(update).toBe("/data/stamp");
++			else expect(update).toContain("format-date(coalesce(/data/stamp, '')");
++			const result = readHqApp(await readBackInput(saved, published));
++			if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
++			const expected = canonDocument(saved);
++			saved = result.draft.doc;
++			expect(openingWrites(saved)).toEqual([{...key,value}]);
++			expect(openingWrites(saved)).toEqual(openingWrites(expected));
++			expect(saved.fields[CLOCK]).toEqual(expected.fields[CLOCK]);
++		}
 +	}
 +});
 +
-+it("keeps a new calculation's own opening instant when a branch copies a mixed clock", async () => {
-+	const source = testUuid("conditional-clock");
-+	const saved = editDoc(savedWith(followUp("datetime",true), instant), draft => {
-+		const condition = eq(formField(PHONE_FIELD),literal(""));
-+		draft.fields[source] = {kind:"hidden", id:"source", uuid:source, answerType:"datetime",calculate:ifExpr(condition, now(), today())};
-+		draft.fieldParent[source] = FORM;
-+		draft.fieldOrder[FORM].unshift(source);
++it("keeps an automatic opening calculation of today on its day", async () => {
++	const doc = editDoc(savedWith(followUp("automatic", true), instant), draft => {
 +		const field = draft.fields[CLOCK];
 +		if (field.kind !== "hidden") throw new Error("Missing the clock.");
-+		field.calculate = ifExpr(condition, term(formField(source)), now());
++		field.calculate = today();
 +	});
-+	const published = servedExport(saved);
-+	expect(openingCalculation(published.body, /if\(.*source.*now\(\)/)).toContain("format-date(");
-+	const result = readHqApp(await readBackInput(saved, published));
++	const published = servedExport(doc);
++	expect(openingCalculation(published.body, "today()")).toBe("/data/stamp");
++	const result = readHqApp(await readBackInput(doc,published));
 +	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
-+	expect(openingWrites(result.draft.doc)).toEqual([{...key,value:instant}]);
++	const expected = canonDocument(doc);
++	const back = result.draft.doc;
++	expect(openingWrites(back)).toEqual([{...key,value:dateCoerce(instant)}]);
++	expect(openingWrites(back)).toEqual(openingWrites(expected));
++	expect(back.fields[CLOCK]).toEqual(expected.fields[CLOCK]);
++	expect(openingCalculation(servedExport(back).body, "today()")).toBe("/data/stamp");
 +});
 +
 +it("keeps a bare HQ clock as a calendar day through publish", async () => {
@@ -527,52 +577,6 @@ index 2e51372a..47808251 100644
  		if (type !== undefined && type !== "text") {
  			const first = inferExpressionTypes(ctx.doc).hiddenOpinions.get(
  				read.field,
-diff --git a/lib/commcare/xform/caseOps.ts b/lib/commcare/xform/caseOps.ts
-index fbab740e..20302b0a 100644
---- a/lib/commcare/xform/caseOps.ts
-+++ b/lib/commcare/xform/caseOps.ts
-@@ -90,8 +90,10 @@ import {
- import { CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN } from "@/lib/domain/caseScalarText";
- import {
- 	caseWriteCalendarDayRead,
-+	openingDayAnswer,
- 	savesFormattedInstant,
- } from "@/lib/domain/caseWriteViews";
-+import { expressionFacts } from "@/lib/domain/expression/context";
- import type {
- 	Expression,
- 	FormExpressionSlotRef,
-@@ -667,7 +669,7 @@ function savesDay(
- 	return (
- 		view !== undefined &&
- 		fieldValueType(field, caseTypes, views) === "datetime" &&
--		!writesMoment(field, caseTypes, views, view)
-+		!writesMoment(field, caseTypes, views, view, expressionFacts(doc).openingDayAnswers)
- 	);
- }
- 
-@@ -1934,7 +1936,7 @@ export function buildCaseOperations(
- 						member: { operationUuid: operation.uuid, property: write.property },
- 					});
- 				}
--				const calendarDay = caseWriteCalendarDayRead(doc, write.value);
-+				const calendarDay = caseWriteCalendarDayRead(doc, write.value) ?? openingDayAnswer(write, expressionFacts(doc).openingDayAnswers);
- 				const answerValue = calendarDay ?? write.value;
- 				const link = caseWriteValueField(answerValue);
- 				// A question's answer saved as it is to the form's own case or the
-diff --git a/lib/commcare/xform/generatedNodes.ts b/lib/commcare/xform/generatedNodes.ts
-index fd89cf41..01bd1800 100644
---- a/lib/commcare/xform/generatedNodes.ts
-+++ b/lib/commcare/xform/generatedNodes.ts
-@@ -583,7 +583,7 @@ function allocateGeneratedNodes(
- 			const caseTypes = effectiveCaseTypes(doc);
- 			if (
- 				views.some(
--					(view) => !view.link && writesMoment(field, caseTypes, views, view),
-+					(view) => !view.link && writesMoment(field, caseTypes, views, view, expressionFacts(doc).openingDayAnswers),
- 				)
- 			)
- 				record(
 diff --git a/lib/doc/__tests__/openingDayMarkJudgedSettled.test.ts b/lib/doc/__tests__/openingDayMarkJudgedSettled.test.ts
 index 7a181bfb..33ad9d5f 100644
 --- a/lib/doc/__tests__/openingDayMarkJudgedSettled.test.ts
@@ -768,39 +772,8 @@ index 20ab9b8e..4fb7a32c 100644
  }
  
  /**
-diff --git a/lib/domain/caseWriteViews.ts b/lib/domain/caseWriteViews.ts
-index a0718fd8..325b20dd 100644
---- a/lib/domain/caseWriteViews.ts
-+++ b/lib/domain/caseWriteViews.ts
-@@ -54,6 +54,7 @@ import {
- } from "./forms";
- import { caseSelectionCardinality } from "./modules";
- import {
-+	CASE_OPENED_DAY_PROPERTY,
- 	isSavedCaseMetadataWrite,
- 	isWritableStandardCaseProperty,
- } from "./standardCaseProperties";
-@@ -475,6 +476,18 @@ export function captureLinkSavedBy(
- 	}
- }
- 
-+/** A direct opening update that historically took the local calendar
-+ * day. An explicit date projection already carries this instruction. */
-+export function openingDayAnswer(
-+	write: CaseOperationWrite,
-+	answers: ReadonlySet<Uuid> | undefined,
-+): Extract<Expression, { kind: "term" }> | undefined {
-+	if (!answers?.size || write.property !== CASE_OPENED_DAY_PROPERTY ||
-+		write.reservedName || write.value.kind !== "term") return;
-+	const answer = caseWriteValueField(write.value);
-+	if (answer && !answer.link && answers.has(answer.field)) return write.value;
-+}
-+
- /** Whether a Save to Case row applies the timestamp formatter. Only
-  * the typed leaves change. A stored value can pass through as it is. */
- export function savesFormattedInstant(
 diff --git a/lib/domain/expression/CLAUDE.md b/lib/domain/expression/CLAUDE.md
-index d0e5798e..a72626fc 100644
+index d0e5798e..9bfbffa1 100644
 --- a/lib/domain/expression/CLAUDE.md
 +++ b/lib/domain/expression/CLAUDE.md
 @@ -221,8 +221,9 @@ or `status` leaf. Its assignment checks every returned branch of `if`,
@@ -815,7 +788,7 @@ index d0e5798e..a72626fc 100644
  For a block that may leave a property as text or as a declared number,
  the held text contributes the numeric declaration to writer agreement on
  that type alone. A Hidden Value carries the same rule on its first destination,
-@@ -312,10 +313,14 @@ type open. A declared date still requires a day.
+@@ -312,10 +313,13 @@ type open. A declared date still requires a day.
  Text and a single choice check the whole answer. A later whole number
  assignment can accept integers even when the first destination stores
  decimals. A Basic follow-up can save the day of one typed clock to
@@ -826,10 +799,9 @@ index d0e5798e..a72626fc 100644
 +several day properties. For `date_opened`, a label alone never changes the
 +standard type. A direct Hidden Value that supplies a full timestamp keeps
 +its formatter on each opening update. A bare untyped update takes the local
-+day from a Date. Keep that projection for older calculations whose branches
-+gave no single clock type and for their direct copies
-+(`inference.ts::openingDayAnswers`). A calculation using such an answer
-+alongside another clock has its own result. The same branch check decides
++day from a Date. Read that projection as `dateCoerce(field)`, including
++when the clock comes from a conditional or a copy. Read the corresponding
++formatted update as a direct reference. The same branch check decides
 +whether a write from HQ needs its mark.
  
  Form positions keep Core's coercions. An equality prints as the bare
@@ -880,76 +852,11 @@ index 8e337de5..21cd743e 100644
  	it.each([
  		[
  			"a yes or no answer",
-diff --git a/lib/domain/expression/context.ts b/lib/domain/expression/context.ts
-index 41c7b0ec..6cc2414f 100644
---- a/lib/domain/expression/context.ts
-+++ b/lib/domain/expression/context.ts
-@@ -50,6 +50,7 @@ import {
- 	type FieldCaseWriteView,
- 	formCaseWriteViews,
- 	isViewAt,
-+	openingDayAnswer,
- 	rawCaseFacetSlot,
- 	savesFormattedInstant,
- } from "../caseWriteViews";
-@@ -364,6 +365,8 @@ export interface ExpressionFacts {
- 	readonly hiddenHeld: ReadonlyMap<Uuid, ScalarHeld>;
- 	/** Hidden Values whose date and time may have lost its clock. */
- 	readonly clockLost: ReadonlySet<Uuid>;
-+	/** The answer keeps its clock but this opening update writes its day. */
-+	readonly openingDayAnswers?: ExpressionInference["openingDayAnswers"];
- 	readonly options: ReadonlyMap<Uuid, readonly SelectOption[]>;
- 	readonly userPropertySlugs: ReadonlyMap<Uuid, string>;
- 	readonly organizationLevels: Readonly<Record<string, OrganizationLevel>>;
-@@ -801,6 +804,7 @@ export const expressionFacts = documentAnswer(
- 			submittedOutputs: inference.submittedOutputs,
- 			hiddenHeld: inference.hiddenHeld,
- 			clockLost: inference.clockLost,
-+			openingDayAnswers: inference.openingDayAnswers,
- 		};
- 	},
- );
-@@ -1174,7 +1178,7 @@ function caseCalculationSlot(
- 		form.moduleUuid,
- 		source,
- 	);
--	const day = caseWriteCalendarDayRead(doc, write.value);
-+	const day = caseWriteCalendarDayRead(doc, write.value) ?? openingDayAnswer(write, facts.openingDayAnswers);
- 	if (day && managed) return { slot, answer: day };
- 	const answer = caseWriteValueField(write.value);
- 	if (answer?.link) return;
-@@ -1209,7 +1213,7 @@ function caseCalculationSlot(
- 			formatsInstant: !!(
- 				field &&
- 				view &&
--				writesMoment(field, facts.caseTypes, views, view)
-+				writesMoment(field, facts.caseTypes, views, view, facts.openingDayAnswers)
- 			),
- 		};
- 	}
 diff --git a/lib/domain/expression/inference.ts b/lib/domain/expression/inference.ts
-index 66d64e75..c62d1353 100644
+index 66d64e75..b059fbd9 100644
 --- a/lib/domain/expression/inference.ts
 +++ b/lib/domain/expression/inference.ts
-@@ -277,6 +277,9 @@ export interface ExpressionInference {
- 	readonly hiddenHeld: ReadonlyMap<Uuid, ScalarHeld>;
- 	/** `C`: Hidden Values whose date and time may hold only its day. */
- 	readonly clockLost: ReadonlySet<Uuid>;
-+	/** Direct Hidden Values whose Date opened leaf takes only the day,
-+	 * even though the answer itself has a date and time bind. */
-+	readonly openingDayAnswers: ReadonlySet<Uuid>;
- 	/** Every concrete opinion of every writer kind, by case type and
- 	 * property: visible kinds, case operations, and Hidden Values. Each one's
- 	 * opinion is the property's agreed type where its kind or value is
-@@ -488,6 +491,7 @@ export const inferenceFingerprint = documentAnswer(
- 			sorted(writing(inference.hiddenTypes)),
- 			sorted(writing(inference.hiddenHeld)),
- 			[...inference.clockLost].filter(isWriter).sort(),
-+			[...inference.openingDayAnswers].sort(),
- 			sorted(inference.writerOpinions).map(([caseType, byProperty]) => [
- 				caseType,
- 				sorted(byProperty).map(([property, types]) => [
-@@ -605,10 +609,15 @@ function judgeWriters(
+@@ -605,10 +605,15 @@ function judgeWriters(
  		const agreement = inference.propertyTypes
  			.get(writer.caseType)
  			?.get(writer.property) ?? { type: undefined, origin: undefined };
@@ -968,87 +875,7 @@ index 66d64e75..c62d1353 100644
  				? { ...agreement, type: "date" as const }
  				: agreement;
  		const findings: HiddenWriterFinding[] = [];
-@@ -984,6 +993,8 @@ function deriveOpeningPositions(slice: FormSlice) {
- 
- /** One Hidden Value typed over one set of provisional facts. */
- interface HiddenAnalysis {
-+	/** A calculation the earlier emitter copied without formatting. */
-+	readonly unformattedClock?: true;
- 	readonly bind?: HiddenField["answerType"];
- 	readonly source?: HiddenValueSource;
- 	/** A starting answer seen by a later setvalue or retained on insert. */
-@@ -1958,6 +1969,7 @@ class Inference {
- 		const hiddenTypes = new Map<Uuid, CasePropertyDataType>();
- 		for (const [uuid, type] of state.hidden)
- 			if (type !== undefined) hiddenTypes.set(uuid, type);
-+		const openingDayAnswers = this.openingDayAnswers(analyses, dateTimeBinds);
- 		const hiddenOpinions = new Map<Uuid, HiddenOpinion>();
- 		const submitted = submittedOutputs(analyses);
- 		for (const site of this.hiddenSites) {
-@@ -2000,6 +2012,7 @@ class Inference {
- 			hiddenTypes,
- 			hiddenHeld: held,
- 			clockLost,
-+			openingDayAnswers,
- 			writerOpinions: this.writerOpinions(state, hiddenOpinions),
- 			propertyTypes: this.propertyTypes(state.properties),
- 			hiddenOpinions,
-@@ -2109,6 +2122,36 @@ class Inference {
- 		return order.get(field);
- 	}
- 
-+	/** Follow only direct copies of an unformatted clock. A test of that
-+	 * clock or a new calculation with a clock fallback has its own type.
-+	 * Each link is visited once, including long chains and cycles. */
-+	private openingDayAnswers(
-+		analyses: ReadonlyMap<Uuid, HiddenAnalysis>,
-+		binds: ReadonlyMap<Uuid, boolean>,
-+	): ReadonlySet<Uuid> {
-+		const bare = new Set<Uuid>();
-+		for (const [field, analysis] of analyses)
-+			if (analysis.unformattedClock) bare.add(field);
-+		if (!bare.size) return bare;
-+		const copies = new Map<Uuid, Uuid[]>();
-+		for (const { field, source, expression } of this.hiddenSites) {
-+			if (source !== "calculate" || expression?.kind !== "term" ||
-+				expression.term.kind !== "field" || expression.term.filters || expression.term.role) continue;
-+			const from = expression.term.uuid;
-+			const targets = copies.get(from) ?? [];
-+			targets.push(field.uuid);
-+			copies.set(from, targets);
-+		}
-+		for (const from of bare)
-+			for (const to of copies.get(from) ?? []) bare.add(to);
-+		const opening = new Set<Uuid>();
-+		for (const field of bare)
-+			if (binds.get(field) && fieldCaseWriteViews(this.doc, field).some(
-+				(write) => write.property === CASE_OPENED_DAY_PROPERTY && !write.savedMetadata,
-+			)) opening.add(field);
-+		return opening;
-+	}
-+
- 	private blankClockOutput(output: Expression): boolean {
- 		if (fixedChoiceText(output) === "") return true;
- 		const field = writerOfValue(this.doc, output);
-@@ -2314,7 +2357,17 @@ class Inference {
- 			calculatedClock &&
- 			opinion === "datetime" &&
- 			outputs.every(({ blank, type }) => blank || type === "datetime");
-+		// Earlier forms with an explicit clock bind and a calculation such
-+		// as if(test, now(), today()) sent the bare answer to Date opened.
-+		// No one type described the whole calculation, so the update did
-+		// not format it. A bare update takes a Date's local day. Keep that
-+		// projection at this destination without losing the answer's clock.
-+		const unformattedClock = site.source === "calculate" &&
-+			outputs.some(({ blank }) => !blank) &&
-+			outputs.every(({ blank, node }) => blank || scalarHeldOf(node) === "date") &&
-+			scalarHeldOf(calculatedClock ? typeOf(expression, ctx) : whole) !== "date";
- 		return {
-+			...(unformattedClock && { unformattedClock: true as const }),
- 			bind: site.field.answerType,
- 			source: site.source,
- 			startingHeld,
-@@ -2928,7 +2981,7 @@ class Inference {
+@@ -2928,7 +2933,7 @@ class Inference {
  			const hiddenWriter = hiddenOpinions.get(writer.field.uuid);
  			const opinion = hiddenWriter?.opinion;
  			const destination =
@@ -1057,31 +884,8 @@ index 66d64e75..c62d1353 100644
  					? "date"
  					: state.properties.get(propertyKey(writer.caseType, writer.property))
  							?.type;
-diff --git a/lib/domain/fieldValueType.ts b/lib/domain/fieldValueType.ts
-index db6a97f8..c7bda877 100644
---- a/lib/domain/fieldValueType.ts
-+++ b/lib/domain/fieldValueType.ts
-@@ -3,6 +3,8 @@ import { caseDataTypeForFieldKind, casePropertyIn } from "./caseTypes";
- import type { FieldCaseWriteView } from "./caseWriteViews";
- import { isClockKeepingDate } from "./expression/datePattern";
- import type { Field } from "./fields";
-+import { CASE_OPENED_DAY_PROPERTY } from "./standardCaseProperties";
-+import type { Uuid } from "./uuid";
- 
- /**
-  * The type a field's bind declares (bind rule R3): a visible question's kind;
-@@ -71,7 +73,9 @@ export function writesMoment(
- 		| "untypedAnswer"
- 		| "savedMetadata"
- 	>,
-+	openingDayAnswers: ReadonlySet<Uuid> | undefined,
- ): boolean {
-+	if (write.property === CASE_OPENED_DAY_PROPERTY && openingDayAnswers?.has(field.uuid)) return false;
- 	if (write.calendarDay || write.untypedAnswer || write.savedMetadata)
- 		return false;
- 	if (fieldValueType(field, caseTypes, writes) !== "datetime") return false;
 diff --git a/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts b/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
-index a416af56..343c56f9 100644
+index a416af56..d0eb5be2 100644
 --- a/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
 +++ b/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
 @@ -131,6 +131,7 @@ import {
@@ -1100,7 +904,7 @@ index a416af56..343c56f9 100644
  } from "@/lib/domain/expression";
  import {
  	CASEDB_READING,
-@@ -2360,6 +2362,144 @@ describe("engine → builder → executor acceptance", () => {
+@@ -2360,6 +2362,147 @@ describe("engine → builder → executor acceptance", () => {
  		},
  	);
  
@@ -1110,11 +914,14 @@ index a416af56..343c56f9 100644
 +		["Web Apps", "today"],
 +		["Android", "today"],
 +		["Web Apps", "conditional now"],
++		["Android", "conditional now"],
++		["Web Apps", "conditional day"],
++		["Android", "conditional day"],
 +	] as const)(
 +		"submits an older unmarked opening day from a direct Hidden Value (%s, %s)",
 +		async (platform, source) => {
-+			const clock = source === "now";
-+			const conditional = source === "conditional now";
++			const clock = source === "now" || source === "conditional now";
++			const conditional = source === "conditional now" || source === "conditional day";
 +			const {
 +				doc: base,
 +				formUuid,
@@ -1130,7 +937,7 @@ index a416af56..343c56f9 100644
 +						kind: "save-to-case",
 +						path: ["nova_operations", "record_date"],
 +					},
-+					writes: [{ property: "date_opened", value: term(formField(extra)) }],
++					writes: [{ property: "date_opened", value: source === "conditional day" ? dateCoerce(term(formField(extra))) : term(formField(extra)) }],
 +				},
 +			]);
 +			// Older saves could leave this direct assignment unmarked even
@@ -1190,7 +997,7 @@ index a416af56..343c56f9 100644
 +				(entry) => entry.fieldUuid === uuids.extra,
 +			);
 +			// The conditional took its now() branch. Its Hidden Value holds
-+			// the instant, but the bare update leaf submits the calendar day.
++			// the instant even when the update takes only its calendar day.
 +			expect(answer?.value).toBe(source === "today" ? day : printed);
 +			const result = await submitMutation(
 +				doc,
@@ -1245,44 +1052,6 @@ index a416af56..343c56f9 100644
  	it.each(["calendar", "copy"])(
  		"selects restored calendar days or the original timestamp in a signed case update (%s)",
  		async (answer) => {
-diff --git a/lib/preview/engine/caseDataBindingHelpers.ts b/lib/preview/engine/caseDataBindingHelpers.ts
-index 23eca32b..11b52eed 100644
---- a/lib/preview/engine/caseDataBindingHelpers.ts
-+++ b/lib/preview/engine/caseDataBindingHelpers.ts
-@@ -222,6 +222,7 @@ import {
- 	captureLinkSavedBy,
- 	caseWriteCalendarDayRead,
- 	formCaseWriteViews,
-+	openingDayAnswer,
- } from "@/lib/domain/caseWriteViews";
- import { entryNewCaseKeyNumbering } from "@/lib/domain/entryCaseIdentity";
- import type { Expression, Term } from "@/lib/domain/expression";
-@@ -3694,6 +3695,7 @@ function* deriveCaseOperationProgram(
- 			: { ...operation, writes };
- 	};
- 	const formFacts = formExpressionFacts(doc, formUuid);
-+	const openingDays = expressionFacts(doc).openingDayAnswers;
- 	const envelopeOperations = operations.map((committedOperation) => {
- 		const actualType = entryOperationCaseType(
- 			doc,
-@@ -3814,6 +3816,17 @@ function* deriveCaseOperationProgram(
- 					}
- 				: boundOperation;
- 		let operation = withoutAbsentAnswerWrites(withNativePresence);
-+		// A bare clock on an untyped update is the same calendar projection
-+		// as a raw update brought in from HQ. Keep the source field intact.
-+		if (openingDays?.size && operation.writes) {
-+			operation = {
-+				...operation,
-+				writes: operation.writes.map((write) => {
-+					const answer = openingDayAnswer(write, openingDays);
-+					return answer ? { ...write, value: dateCoerce(answer) } : write;
-+				}),
-+			};
-+		}
- 		if (advancedWorkerLoad && operation.action === "update") {
- 			const omitted = (value: Expression | undefined) => {
- 				const field = value === undefined ? undefined : bareRead(value);
 diff --git a/proof/editors/conftest.py b/proof/editors/conftest.py
 index fe88805b..dbb45bea 100644
 --- a/proof/editors/conftest.py
