@@ -2,11 +2,10 @@ import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import { isContainer } from "@/lib/domain";
 import { formOfField } from "@/lib/domain/fieldForm";
-import { settledEditOf } from "@/lib/domain/settled";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { assertNever } from "@/lib/utils/assertNever";
 import { caseWriteIdOf, caseWriteKeyId } from "./caseWriteKeys";
-import { applyMutations } from "./mutations";
+import { appliedBatch } from "./mutations";
 
 export interface MutationSequenceAdmissionIssue {
 	readonly mutationIndex: number;
@@ -403,9 +402,7 @@ export function mutationSequenceAdmissionIssue(
 				const refused = mutationSequenceAdmissionIssue(current, [mutation]);
 				if (refused !== undefined) return { ...refused, mutationIndex: index };
 			}
-			current = settledEditOf(current, (draft) => {
-				applyMutations(draft, [mutation]);
-			});
+			current = appliedBatch(current, [mutation]).doc;
 		}
 		return;
 	}

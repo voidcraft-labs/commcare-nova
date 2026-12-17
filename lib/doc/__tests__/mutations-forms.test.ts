@@ -12,7 +12,7 @@ import { caseOperationsInSubmissionOrder } from "@/lib/doc/caseOperationOrder";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type Mutation,
@@ -155,9 +155,7 @@ describe("form membership and content edits", () => {
 				mutationCommitVerdict(before, [mutation], LOOKUP_CONTEXT_UNAVAILABLE)
 					.ok,
 			).toBe(false);
-			const replayed = produce(before, (draft) => {
-				applyMutations(draft, [mutation]);
-			});
+			const replayed = appliedBatch(before, [mutation]).doc;
 			expect(toPersistableDoc(replayed)).toEqual(toPersistableDoc(before));
 		},
 	);
@@ -175,13 +173,9 @@ describe("form membership and content edits", () => {
 				mutationCommitVerdict(before, [mutation], LOOKUP_CONTEXT_UNAVAILABLE)
 					.ok,
 			).toBe(false);
-			expect(
-				toPersistableDoc(
-					produce(before, (draft) => {
-						applyMutations(draft, [mutation]);
-					}),
-				),
-			).toEqual(toPersistableDoc(before));
+			expect(toPersistableDoc(appliedBatch(before, [mutation]).doc)).toEqual(
+				toPersistableDoc(before),
+			);
 		},
 	);
 });
@@ -393,9 +387,7 @@ function reduce(doc: BlueprintDoc, mutations: readonly Mutation[]) {
 	const parsed = mutations.map((mutation) =>
 		mutationSchema.parse(JSON.parse(JSON.stringify(mutation))),
 	);
-	return produce(doc, (draft) => {
-		applyMutations(draft, parsed);
-	});
+	return appliedBatch(doc, parsed).doc;
 }
 
 describe("open and close conditions", () => {

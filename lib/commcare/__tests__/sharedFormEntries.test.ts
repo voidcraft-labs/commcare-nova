@@ -19,7 +19,7 @@ import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { planFieldRemoval } from "@/lib/doc/fieldRemovalMutations";
 import { incrementalValidationScope } from "@/lib/doc/incrementalValidationScope";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import { sharedFormMutations } from "@/lib/doc/scaffolds";
 import {
@@ -130,38 +130,36 @@ function sharedEntries() {
 			throw new Error("An ordinary advanced form can be shared in this menu.");
 		return result.mutations;
 	};
-	const entries = produce(doc, (d) => {
-		applyMutations(d, [
-			...create("Morning visit", morning),
-			...create("Evening visit", evening),
-			{
-				kind: "updateForm",
-				uuid: morning,
-				patch: {},
-				entryChange: {
-					operation: "move-choice",
-					uuid: destination.uuid,
-					after: null,
-				},
+	const entries = appliedBatch(doc, [
+		...create("Morning visit", morning),
+		...create("Evening visit", evening),
+		{
+			kind: "updateForm",
+			uuid: morning,
+			patch: {},
+			entryChange: {
+				operation: "move-choice",
+				uuid: destination.uuid,
+				after: null,
 			},
-			{
-				kind: "updateForm",
-				uuid: morning,
-				patch: {},
-				entryChange: {
-					operation: "add-choice",
-					value: helper,
-					after: destination.uuid,
-				},
+		},
+		{
+			kind: "updateForm",
+			uuid: morning,
+			patch: {},
+			entryChange: {
+				operation: "add-choice",
+				value: helper,
+				after: destination.uuid,
 			},
-			{
-				kind: "updateForm",
-				uuid: evening,
-				patch: {},
-				entryChange: { operation: "remove-choice", uuid: origin.uuid },
-			},
-		]);
-	});
+		},
+		{
+			kind: "updateForm",
+			uuid: evening,
+			patch: {},
+			entryChange: { operation: "remove-choice", uuid: origin.uuid },
+		},
+	]).doc;
 	return {
 		doc: entries,
 		morning,
@@ -345,19 +343,17 @@ describe("two entries opening the same questions", () => {
 			];
 		});
 		const change = () =>
-			produce(input, (draft) => {
-				applyMutations(draft, [
-					{
-						kind: "updateForm",
-						uuid: morning,
-						patch: {},
-						entryChange: {
-							operation: "change-shared-form",
-							parentFormUuid: other.uuid,
-						},
+			appliedBatch(input, [
+				{
+					kind: "updateForm",
+					uuid: morning,
+					patch: {},
+					entryChange: {
+						operation: "change-shared-form",
+						parentFormUuid: other.uuid,
 					},
-				]);
-			});
+				},
+			]).doc;
 		const edited = change();
 		expect(change().forms[morning]).toEqual(edited.forms[morning]);
 		const entry = edited.forms[morning];
@@ -400,20 +396,18 @@ describe("two entries opening the same questions", () => {
 		});
 		expect(needs(usesOrigin, morning)).toEqual([]);
 		expect(needs(usesOrigin, evening).join(" ")).toContain("Evening visit");
-		const repaired = produce(usesOrigin, (d) => {
-			applyMutations(d, [
-				{
-					kind: "updateForm",
-					uuid: evening,
-					patch: {},
-					entryChange: {
-						operation: "restore-shared-choice",
-						uuid: origin.uuid,
-						after: null,
-					},
+		const repaired = appliedBatch(usesOrigin, [
+			{
+				kind: "updateForm",
+				uuid: evening,
+				patch: {},
+				entryChange: {
+					operation: "restore-shared-choice",
+					uuid: origin.uuid,
+					after: null,
 				},
-			]);
-		});
+			},
+		]).doc;
 		expect(needs(repaired, evening)).toEqual([]);
 	});
 
@@ -488,43 +482,41 @@ describe("two entries opening the same questions", () => {
 			(uuid) => doc.fields[uuid].id === "age",
 		);
 		if (!age) throw new Error("Expected an integer question.");
-		const configured = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "updateForm",
-					uuid: parent,
-					patch: {},
-					caseOperationChange: {
-						operation: "add",
-						value: {
-							uuid: testUuid("write-age"),
-							id: "save",
-							action: "own",
-							...(link && { links: [link] }),
-							writes: [
-								{
-									property: "age_at_visit",
-									value: term({ kind: "field", uuid: age }),
-								},
-							],
-						},
+		const configured = appliedBatch(doc, [
+			{
+				kind: "updateForm",
+				uuid: parent,
+				patch: {},
+				caseOperationChange: {
+					operation: "add",
+					value: {
+						uuid: testUuid("write-age"),
+						id: "save",
+						action: "own",
+						...(link && { links: [link] }),
+						writes: [
+							{
+								property: "age_at_visit",
+								value: term({ kind: "field", uuid: age }),
+							},
+						],
 					},
 				},
-				{
-					kind: "updateForm",
-					uuid: morning,
-					patch: {},
-					entryChange: {
-						operation: "edit-choice",
-						uuid: destination.uuid,
-						patch: {
-							source: { kind: "choose", module: VISITS },
-							caseType: "visit",
-						},
+			},
+			{
+				kind: "updateForm",
+				uuid: morning,
+				patch: {},
+				entryChange: {
+					operation: "edit-choice",
+					uuid: destination.uuid,
+					patch: {
+						source: { kind: "choose", module: VISITS },
+						caseType: "visit",
 					},
 				},
-			]);
-		});
+			},
+		]).doc;
 		return { configured, parent, morning, evening, age, destination };
 	}
 
@@ -1294,31 +1286,29 @@ describe("two entries opening the same questions", () => {
 
 	it("binds a calculated extra choice to the preceding replacement and ignores entry-owned case writes", async () => {
 		const { doc, morning, destination, helper } = sharedEntries();
-		const configured = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "updateForm",
-					uuid: morning,
-					patch: {},
-					entryChange: {
-						operation: "edit-choice",
-						uuid: helper.uuid,
-						patch: {
-							source: {
-								kind: "expression",
-								value: term({
-									kind: "session-datum",
-									datum: {
-										kind: "form-selection",
-										selection: destination.uuid,
-									},
-								}),
-							},
+		const configured = appliedBatch(doc, [
+			{
+				kind: "updateForm",
+				uuid: morning,
+				patch: {},
+				entryChange: {
+					operation: "edit-choice",
+					uuid: helper.uuid,
+					patch: {
+						source: {
+							kind: "expression",
+							value: term({
+								kind: "session-datum",
+								datum: {
+									kind: "form-selection",
+									selection: destination.uuid,
+								},
+							}),
 						},
 					},
 				},
-			]);
-		});
+			},
+		]).doc;
 		const { whole } = await namingFromHqPages(readCases)(configured, {
 			edit(app) {
 				const extra = app.modules
@@ -1533,9 +1523,7 @@ describe("a parent and its shared entries changing choices together", () => {
 			const to = keyed(target, first === "parent" ? parent : morning);
 			const diff = diffDocsToMutations(from, to);
 			expect(mutationTargetsInvalid(from, diff)).toBe(false);
-			const replayed = produce(from, (d) => {
-				applyMutations(d, diff);
-			});
+			const replayed = appliedBatch(from, diff).doc;
 			for (const form of [parent, morning, evening])
 				expect(formCaseSelections(replayed, form)).toEqual(
 					formCaseSelections(to, form),
@@ -1582,9 +1570,7 @@ describe("the scoped gate over a parent's shared entries", () => {
 		expect(
 			absolute.findings.some((one) => one.location.formUuid === evening),
 		).toBe(true);
-		const next = produce(doc, (d) => {
-			applyMutations(d, mutations);
-		});
+		const next = appliedBatch(doc, mutations).doc;
 		expect(
 			incrementalValidationScope(doc, mutations, next)?.formUuids?.has(evening),
 		).toBe(true);
@@ -1628,26 +1614,24 @@ describe("what reads a shared entry's choice", () => {
 
 	it("lists the entry where another of its choices follows the replaced one", () => {
 		const { doc, morning, destination, helper } = sharedEntries();
-		const followed = produce(doc, (d) => {
-			applyMutations(d, [
-				{
-					kind: "updateForm",
-					uuid: morning,
-					patch: {},
-					entryChange: {
-						operation: "edit-choice",
-						uuid: helper.uuid,
-						patch: {
-							source: {
-								kind: "index",
-								selection: destination.uuid,
-								identifier: "parent",
-							},
+		const followed = appliedBatch(doc, [
+			{
+				kind: "updateForm",
+				uuid: morning,
+				patch: {},
+				entryChange: {
+					operation: "edit-choice",
+					uuid: helper.uuid,
+					patch: {
+						source: {
+							kind: "index",
+							selection: destination.uuid,
+							identifier: "parent",
 						},
 					},
 				},
-			]);
-		});
+			},
+		]).doc;
 		expect(choiceReaderNames(followed, morning, destination.uuid)).toContain(
 			followed.forms[morning].name,
 		);

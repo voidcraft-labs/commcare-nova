@@ -14,7 +14,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import { advancedLoadChain } from "@/lib/domain/advancedEntryDatums";
 import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
@@ -28,9 +28,7 @@ import {
 import { runValidation } from "../runner";
 
 function apply(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
-	return produce(doc, (draft) => {
-		applyMutations(draft, mutations);
-	});
+	return appliedBatch(doc, mutations).doc;
 }
 
 /** The app without "Members", whose basic parent selection names `parent`,

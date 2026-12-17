@@ -6,8 +6,8 @@
  * `commitGuardedBatch` applies the SAME batch again onto the freshly loaded
  * document — so every server-side save runs the reducers over one batch twice.
  *
- * Both runs go through Immer's `produce`, which FREEZES what it returns.
- * `applyMutations` therefore detaches its admitted command before any reducer
+ * Both runs go through `appliedBatch`, which FREEZES what it returns, and
+ * therefore detaches its admitted command before any reducer
  * sees it. A reducer can never splice the protected command object itself into
  * state, and the candidate never retains admission's non-enumerable
  * serialization protectors.
@@ -17,12 +17,11 @@
  * in ONE batch.
  */
 
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import { plainColumn } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression/builders";
@@ -84,8 +83,8 @@ function base(): BlueprintDoc {
 }
 
 /**
- * Apply the batch the way the server does: twice, each through `produce`, and
- * each from its OWN copy of the prior document.
+ * Apply the batch the way the server does: twice, each through
+ * `appliedBatch`, and each from its OWN copy of the prior document.
  *
  * The second run starting fresh is the whole point — `commitGuardedBatch`
  * re-applies onto the document it just loaded from the database, which does not
@@ -99,12 +98,8 @@ function applyTwice(batch: Mutation[]): BlueprintDoc {
 	const bytes = JSON.stringify(batch);
 	const admitted = admitMutationBatch(batch);
 	const admittedBytes = JSON.stringify(admitted);
-	const first = produce(base(), (draft) => {
-		applyMutations(draft, admitted);
-	});
-	const second = produce(base(), (draft) => {
-		applyMutations(draft, admitted);
-	});
+	const first = appliedBatch(base(), admitted).doc;
+	const second = appliedBatch(base(), admitted).doc;
 	assertAdmittedDoc(first);
 	assertAdmittedDoc(second);
 	expect(second).toEqual(first);
@@ -127,9 +122,7 @@ describe("a batch applies twice", () => {
 				},
 			},
 		]);
-		const next = produce(base(), (draft) => {
-			applyMutations(draft, admitted);
-		});
+		const next = appliedBatch(base(), admitted).doc;
 		const command = admitted[0];
 		if (command.kind !== "addField") throw new Error("expected addField");
 		const commandField = command.field;

@@ -54,7 +54,7 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
 import { staleSourceTranslation } from "@/lib/doc/sourceLanguage";
@@ -206,9 +206,7 @@ function under(
 	mutations: readonly Mutation[],
 ): BlueprintDoc {
 	if (mutations.length === 0) return doc;
-	return settledEditOf(doc, (draft) => {
-		applyMutations(draft, mutations);
-	});
+	return appliedBatch(doc, mutations).doc;
 }
 
 /** A failure of one of the plan's own checks, as the content-free segments of its signature. */

@@ -88,7 +88,7 @@ import {
 } from "@/lib/deployment/targetIdentity";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -98,7 +98,6 @@ import {
 } from "@/lib/domain";
 import type { LookupRowId } from "@/lib/domain/lookupIds";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
-import { settledEditOf } from "@/lib/domain/settled";
 import { lookupRevisionSchema } from "@/lib/lookup/schema";
 import type {
 	LookupFixtureDataSnapshot,
@@ -524,9 +523,7 @@ function docUnder(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): BlueprintDoc {
-	return settledEditOf(doc, (working) => {
-		applyMutations(working, mutations);
-	});
+	return appliedBatch(doc, mutations).doc;
 }
 
 /** The bracketed read's answer as the account a reading gives where it is no read. */

@@ -7,7 +7,6 @@
  * document), and refused in one sentence when the partition is not one.
  */
 
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { connectSectionForm } from "@/lib/__tests__/connectSectionForm";
@@ -25,7 +24,7 @@ import {
 	splitSection,
 } from "@/lib/doc/formSectionMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationSchema } from "@/lib/doc/types";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression/builders";
@@ -114,9 +113,7 @@ function apply(doc: BlueprintDoc, plan: FormSectionPlan): BlueprintDoc {
 		);
 	}
 	// Replay idempotence: the same batch on the committed doc is a no-op.
-	const replayed = produce(verdict.nextDoc, (draft) => {
-		applyMutations(draft, [...plan.mutations]);
-	});
+	const replayed = appliedBatch(verdict.nextDoc, [...plan.mutations]).doc;
 	expect(toPersistableDoc(replayed)).toEqual(toPersistableDoc(verdict.nextDoc));
 	return verdict.nextDoc;
 }

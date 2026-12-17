@@ -1,11 +1,10 @@
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type Mutation,
@@ -152,9 +151,7 @@ describe("module topology", () => {
 		).toBe(false);
 		expect(
 			toPersistableDoc(
-				produce(before, (draft) => {
-					applyMutations(draft, [{ kind: "removeModule", uuid: M("a") }]);
-				}),
+				appliedBatch(before, [{ kind: "removeModule", uuid: M("a") }]).doc,
 			),
 		).toEqual(toPersistableDoc(before));
 		expect(
@@ -244,9 +241,7 @@ describe("module topology", () => {
 				mutationCommitVerdict(before, [mutation], LOOKUP_CONTEXT_UNAVAILABLE)
 					.ok,
 			).toBe(false);
-			const replayed = produce(before, (draft) => {
-				applyMutations(draft, [mutation]);
-			});
+			const replayed = appliedBatch(before, [mutation]).doc;
 			expect(toPersistableDoc(replayed)).toEqual(toPersistableDoc(before));
 		},
 	);
@@ -422,53 +417,45 @@ describe("a Search question's choice order", () => {
 	const { uuid: _uuid, ...addedBody } = region(LABEL, LABEL);
 
 	it("stores a sort column equal to the label column as absent, on an add and on an update", () => {
-		const added = produce(viewer(), (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "addSearchInput",
-					moduleUuid: M("a"),
-					searchInput: region(LABEL, LABEL),
-				},
-			]);
-		});
+		const added = appliedBatch(viewer(), [
+			{
+				kind: "addSearchInput",
+				moduleUuid: M("a"),
+				searchInput: region(LABEL, LABEL),
+			},
+		]).doc;
 		expect(options(added)).not.toHaveProperty("sortColumnId");
 
-		const updated = produce(added, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "updateSearchInput",
-					moduleUuid: M("a"),
-					uuid: INPUT,
-					searchInput: addedBody,
-				},
-			]);
-		});
+		const updated = appliedBatch(added, [
+			{
+				kind: "updateSearchInput",
+				moduleUuid: M("a"),
+				uuid: INPUT,
+				searchInput: addedBody,
+			},
+		]).doc;
 		expect(options(updated)).not.toHaveProperty("sortColumnId");
 	});
 
 	it("keeps a distinct sort column, and drops it once the label column becomes it", () => {
-		const sorted = produce(viewer(), (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "addSearchInput",
-					moduleUuid: M("a"),
-					searchInput: region(LABEL, OTHER),
-				},
-			]);
-		});
+		const sorted = appliedBatch(viewer(), [
+			{
+				kind: "addSearchInput",
+				moduleUuid: M("a"),
+				searchInput: region(LABEL, OTHER),
+			},
+		]).doc;
 		expect(options(sorted).sortColumnId).toBe(OTHER);
 
 		const { uuid: _input, ...relabelled } = region(OTHER, OTHER);
-		const next = produce(sorted, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "updateSearchInput",
-					moduleUuid: M("a"),
-					uuid: INPUT,
-					searchInput: relabelled,
-				},
-			]);
-		});
+		const next = appliedBatch(sorted, [
+			{
+				kind: "updateSearchInput",
+				moduleUuid: M("a"),
+				uuid: INPUT,
+				searchInput: relabelled,
+			},
+		]).doc;
 		expect(options(next)).toEqual({
 			kind: "lookup",
 			tableId: TABLE,

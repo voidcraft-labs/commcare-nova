@@ -25,7 +25,7 @@ import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type AppSettings,
 	advancedSearchInputDef,
@@ -3642,19 +3642,17 @@ describe("field rename through mutation and export", () => {
 		const original = expandDoc(doc);
 		const field = Object.values(doc.fields).find((field) => field.id === "age");
 		if (!field) throw new Error("Missing age");
-		const renamed = produce(doc, (draft) => {
-			applyMutations(
-				draft,
-				admitMutationBatch([
-					{
-						kind: "updateField",
-						uuid: field.uuid,
-						targetKind: "int",
-						patch: { id: "patient_age" },
-					},
-				]),
-			);
-		});
+		const renamed = appliedBatch(
+			doc,
+			admitMutationBatch([
+				{
+					kind: "updateField",
+					uuid: field.uuid,
+					targetKind: "int",
+					patch: { id: "patient_age" },
+				},
+			]),
+		).doc;
 		const after = expandDoc(renamed);
 		for (const [app, id] of [
 			[original, "age"],

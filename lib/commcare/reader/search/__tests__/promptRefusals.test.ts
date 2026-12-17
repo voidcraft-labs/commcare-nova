@@ -30,7 +30,7 @@ import {
 } from "@/lib/commcare/projectSpaceCompatibility";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { searchInputUpdateMutation } from "@/lib/doc/searchInputMutations";
 import type { BlueprintDoc } from "@/lib/domain";
 import { eq, input, literal, matchAll } from "@/lib/domain/expression";
@@ -331,16 +331,14 @@ it("keeps a namespaced address event list through a Nova picker rename", async (
 		suffix: "saved-group",
 	});
 	expect(promptsOf(exportedBody(doc))[2].receiver_expression).toBe(selector);
-	const changed = produce(doc, (draft) => {
-		applyMutations(draft, [
-			{
-				kind: "updateSearchInput",
-				moduleUuid,
-				uuid: office.uuid,
-				searchInput: { ...office, name: "office_address" },
-			},
-		]);
-	});
+	const changed = appliedBatch(doc, [
+		{
+			kind: "updateSearchInput",
+			moduleUuid,
+			uuid: office.uuid,
+			searchInput: { ...office, name: "office_address" },
+		},
+	]).doc;
 	expect(runValidation(changed, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	expect(promptsOf(exportedBody(changed))[2].receiver_expression).toBe(
 		selector.replace("office", "office_address"),
@@ -371,16 +369,14 @@ it.each([
 		if (!selector.startsWith("unpublished")) return;
 		if (picker.kind !== "address")
 			throw new Error("Expected an address picker.");
-		const renamed = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "updateSearchInput",
-					moduleUuid: doc.moduleOrder[0],
-					uuid: picker.uuid,
-					searchInput: { ...picker, name: "unpublished" },
-				},
-			]);
-		});
+		const renamed = appliedBatch(doc, [
+			{
+				kind: "updateSearchInput",
+				moduleUuid: doc.moduleOrder[0],
+				uuid: picker.uuid,
+				searchInput: { ...picker, name: "unpublished" },
+			},
+		]).doc;
 		expect(runValidation(renamed, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
@@ -433,16 +429,14 @@ it.each([
 			},
 		});
 		expect(promptsOf(exportedBody(doc))[2].receiver_expression).toBe(selector);
-		const renamed = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "updateSearchInput",
-					moduleUuid,
-					uuid: picker.uuid,
-					searchInput: { ...picker, name: "clinic_address" },
-				},
-			]);
-		});
+		const renamed = appliedBatch(doc, [
+			{
+				kind: "updateSearchInput",
+				moduleUuid,
+				uuid: picker.uuid,
+				searchInput: { ...picker, name: "clinic_address" },
+			},
+		]).doc;
 		expect(runValidation(renamed, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		expect(promptsOf(exportedBody(renamed))[2].receiver_expression).toBe(
 			`clinic_address.group ${alias}.group-region`,
@@ -551,14 +545,12 @@ it.each([
 			throw new Error("Expected a stored address picker.");
 		expect(picker.savedDefault).toEqual(saved);
 		const { savedDefault, ...visible } = picker;
-		const edited = produce(doc, (draft) => {
-			applyMutations(draft, [
-				searchInputUpdateMutation(moduleUuid, picker, {
-					...visible,
-					label: "Town",
-				}),
-			]);
-		});
+		const edited = appliedBatch(doc, [
+			searchInputUpdateMutation(moduleUuid, picker, {
+				...visible,
+				label: "Town",
+			}),
+		]).doc;
 		const body = exportedBody(edited);
 		expect(promptsOf(body).at(-1)).toMatchObject({
 			appearance: "address",
@@ -599,9 +591,7 @@ it.each([
 			if (current?.kind === "address") delete current.savedDefault;
 		});
 		expect(
-			produce(edited, (draft) => {
-				applyMutations(draft, diffDocsToMutations(edited, cleared));
-			}),
+			appliedBatch(edited, diffDocsToMutations(edited, cleared)).doc,
 		).toEqual(cleared);
 	},
 );
@@ -633,14 +623,12 @@ it("reopens the authored address calculation and detects a later edit to the sam
 	if (address?.kind !== "address")
 		throw new Error("Expected an address picker");
 	const { savedDefault: _saved, ...picker } = address;
-	const edited = produce(doc, (draft) => {
-		applyMutations(draft, [
-			searchInputUpdateMutation(module, address, {
-				...picker,
-				default: { kind: "term", term: literal("New address") },
-			}),
-		]);
-	});
+	const edited = appliedBatch(doc, [
+		searchInputUpdateMutation(module, address, {
+			...picker,
+			default: { kind: "term", term: literal("New address") },
+		}),
+	]).doc;
 	const hints = {
 		resolver: matchingResolver(
 			edited.appId,
@@ -3436,16 +3424,14 @@ describe("a Search field Nova cannot hold", () => {
 				const moduleUuid = doc.moduleOrder[0];
 				const picker = fieldsOf(doc).find((one) => one.kind === "address");
 				if (picker?.kind !== "address") throw new Error("Expected the picker");
-				return produce(doc, (draft) => {
-					applyMutations(draft, [
-						{
-							kind: "updateSearchInput",
-							moduleUuid,
-							uuid: picker.uuid,
-							searchInput: { ...picker, allowBlank: true },
-						},
-					]);
-				});
+				return appliedBatch(doc, [
+					{
+						kind: "updateSearchInput",
+						moduleUuid,
+						uuid: picker.uuid,
+						searchInput: { ...picker, allowBlank: true },
+					},
+				]).doc;
 			};
 
 			it.each([
@@ -3624,16 +3610,14 @@ describe("a Search field Nova cannot hold", () => {
 					const field = owner(doc);
 					if (field?.kind !== "parameter")
 						throw new Error("Expected the project search's owner");
-					const ticked = produce(doc, (draft) => {
-						applyMutations(draft, [
-							{
-								kind: "updateSearchInput",
-								moduleUuid: doc.moduleOrder[0],
-								uuid: field.uuid,
-								searchInput: { ...field, allowBlank: true },
-							},
-						]);
-					});
+					const ticked = appliedBatch(doc, [
+						{
+							kind: "updateSearchInput",
+							moduleUuid: doc.moduleOrder[0],
+							uuid: field.uuid,
+							searchInput: { ...field, allowBlank: true },
+						},
+					]).doc;
 					expect(blankRefusals(ticked)).toEqual([
 						expect.objectContaining({
 							details: expect.objectContaining({

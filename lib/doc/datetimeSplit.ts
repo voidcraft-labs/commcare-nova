@@ -52,10 +52,9 @@ import type { Expression, Term } from "@/lib/domain/expression/types";
 import type { DateField } from "@/lib/domain/fields/date";
 import type { TimeField } from "@/lib/domain/fields/time";
 import { suffixUntilFree } from "@/lib/domain/idSlug";
-import { settledEditOf } from "@/lib/domain/settled";
 import { formCasePlacementView } from "./casePlacements";
 import { planKindConversion } from "./kindConversionCascade";
-import { applyMutations } from "./mutations";
+import { appliedBatch } from "./mutations";
 import { findContainingForm, findFieldParent } from "./mutations/helpers";
 import { predecessorOf } from "./mutations/sequence";
 import type { Mutation } from "./types";
@@ -612,9 +611,7 @@ export function planDatetimeSplits(doc: BlueprintDoc): DatetimeSplitsPlan {
 		const { ok: _ok, mutations: planned, ...split } = plan;
 		mutations.push(...planned);
 		splits.push(split);
-		working = settledEditOf(working, (draft) => {
-			applyMutations(draft, planned);
-		});
+		working = appliedBatch(working, planned).doc;
 	}
 	return { ok: true, mutations, splits };
 }

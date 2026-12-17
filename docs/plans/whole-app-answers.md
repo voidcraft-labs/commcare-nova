@@ -55,6 +55,30 @@ Two counts of other work, at 4 and 16 menus with a batch as long as the app:
 | Reference index builds while the gate judges a batch, asking the index of its base and its result | a maintenance pass at every mutation of the batch | 2, 2 (one for each document) |
 | Reads of whether every form listed from a menu above opens one chosen case, in a batch of menu and form writes | 2 at every mutation (8, 32 at 4 and 16 mutations) | 2, 2 |
 
+One builder edit through the commit path (reduce, gate, history step), in
+milliseconds, on an app of 30, 60 and 120 forms of 40 questions each with a
+second language (about 36 translations a form): each edit's second run in
+one process.
+A batch is applied once, in two steps (`lib/doc/CLAUDE.md` § A batch is
+applied by one function), the gate judges the very document the batch's
+closing prune asked its answers of, and the undo step applies nothing it
+already holds.
+
+| Edit | 30 forms, before | 30 forms, now | 60, before | 60, now | 120, before | 120, now |
+| --- | --- | --- | --- | --- | --- | --- |
+| A question's label | 63 | 50 | 124 | 97 | 266 | 191 |
+| A question's display condition | 66 | 49 | 122 | 97 | 247 | 192 |
+| An added question | 179 | 116 | 297 | 225 | 605 | 447 |
+| A case property's name | 135 | 120 | 250 | 239 | 523 | 458 |
+| An added form link | 181 | 106 | 255 | 205 | 518 | 398 |
+
+The translation units, expression types and relation catalog each edit
+derives, at every size: 2 for a label or display condition before, 1 now; 4
+for an added question or form link before, 2 now (the gate's, and the undo
+step's replay of the inverse's structural part, a document of its own); 2
+units and 3 of each other answer for a case property's name before, 1 and 2
+now. The reference index is built once for each edit, before and now.
+
 ## Where it is going
 
 Five rules. Each makes a slow path impossible to write, not merely absent.
@@ -114,6 +138,11 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   keyed by its candidate operation's JSON text.
 - One definition each of "this menu is Advanced" and "this menu owns this
   form".
+- Three reducers derive whole-app answers on a settled copy of the draft
+  mid-batch: `rebaseSourceLanguage` (`lib/doc/mutations/app.ts`),
+  `updateForm`'s entry change (`lib/doc/formEntryMutations.ts`) and the case
+  property rename (`lib/doc/mutations/index.ts::dispatchMutation`). Each copy
+  is a document of its own, whose answers the batch's end does not share.
 - The old functions stay as the oracle over the proof corpus until they agree
   everywhere, then go.
 - Check: a structural edit derives the summaries of the forms it touched and
@@ -143,11 +172,29 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   (`rules/queriedChoiceSource.ts`), the agent workspace's re-reduction of
   every pending step, admission's replay of a batch one mutation at a time.
 
+## Found by measuring one edit, not yet fixed
+
+- Per-form answers keyed by the whole document: an edit of one form derives
+  them again for every form.
+- Validation rules that run over the whole app outside the table at every
+  gate (`lib/commcare/validator/runner.ts`: the app rules, the lookup
+  references).
+- A field edit's validation scope takes in every form with a form link
+  (`lib/doc/incrementalValidationScope.ts::addFormLinkSources`), so a scoped
+  gate costs about what the whole one does.
+- The two parent-selection rules and `groupedRootCaseNeverChosen` build a
+  fresh link projection at every gate (`formLinkProjectionContext` asked
+  with a callback, and a `lookupWireNaming` made per call).
+- The reconciler's echo applies a batch the store already applied, and on
+  equal documents keeps its own object, not the fold
+  (`lib/collab/reconciler.ts::refoldDisplayed`), so the echo's answers are
+  never the store document's.
+- The server runs the full gate on the stored base and target admission
+  twice per commit (`lib/db/canonicalCommitKernel.ts`: the base gate of
+  `loadStrictAppSnapshotFromRowInTransaction`, and `mutationTargetsInvalid`
+  before `prepareMutationCandidate`, which runs it again).
+
 ## Not yet measured
 
 - Each stage of the analysis on an app the size of the largest brought in.
 - How often the reader rebuilds a whole-app answer per read.
-- What one edit of an app with a second language costs. A batch's closing
-  prune reads the translation units of the batch's end, and the commit gate
-  reads them again for its candidate: two inventories of the whole app for
-  one edit, where a field's units could carry from the version before.

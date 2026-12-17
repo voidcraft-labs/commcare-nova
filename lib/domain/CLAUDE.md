@@ -636,7 +636,7 @@ saves reads back unmarked; where a publish recorded the change is kept is no
 part of either verdict. A write keeps the mark only while it needs it, by one
 rule (`caseWriteMark.ts::caseWriteMarkFlips`): the reader settles a reading
 by it, and the reducer settles every batch by it
-(`doc/mutations/index.ts::dropUnneededCaseWriteMarks`), so an edit that lets
+(`doc/mutations/index.ts::caseWriteMarkClosing`), so an edit that lets
 the write be admitted unmarked (its value, or the question it saves, now
 gives a day) drops the mark in the same batch, whichever editor made it, and
 undo puts it back with the edit. An edit that leaves the mark needed, its

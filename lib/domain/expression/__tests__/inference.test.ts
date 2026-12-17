@@ -15,7 +15,7 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutation } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
 import { fieldCaseWriteViews } from "../../caseWriteViews";
 import { fieldValueType } from "../../fieldValueType";
@@ -930,14 +930,14 @@ describe("sharing inference across a move within a form", () => {
 			],
 		});
 	const moved = (before: BlueprintDoc, name: string) =>
-		produce(before, (draft) => {
-			applyMutation(draft, {
+		appliedBatch(before, [
+			{
 				kind: "moveField",
 				uuid: uuid(name),
 				toParentUuid: uuid("entries"),
 				after: null,
-			});
-		});
+			},
+		]).doc;
 
 	it("shares it for a question nothing inference reads, and the shared facts are the candidate's own", () => {
 		const before = built();

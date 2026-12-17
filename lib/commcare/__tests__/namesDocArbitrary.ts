@@ -18,13 +18,12 @@
  * meets the itext key's doubled hyphen at any depth.
  */
 import * as fc from "fast-check";
-import { produce } from "immer";
 import { expect } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { planDatetimeSplits } from "@/lib/doc/datetimeSplit";
 import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { holdsUserRepeat } from "@/lib/doc/groupFieldLists";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type BlueprintDocShape,
@@ -354,9 +353,7 @@ function runsWhereDrawn(doc: BlueprintDoc): BlueprintDoc {
 	const split = planDatetimeSplits(doc);
 	if (!split.ok) throw new Error(split.message);
 	if (split.mutations.length === 0) return doc;
-	return produce(doc, (draft) => {
-		applyMutations(draft, split.mutations);
-	});
+	return appliedBatch(doc, split.mutations).doc;
 }
 
 /** The document with the drawn field trees added to the root of its first

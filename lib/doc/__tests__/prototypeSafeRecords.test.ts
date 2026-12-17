@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
@@ -8,7 +7,7 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	normalizeBlueprintOwnRecords,
 	toRscSerializableDoc,
@@ -224,9 +223,7 @@ describe("prototype-safe document boundaries", () => {
 		);
 		if (!verdict.ok)
 			throw new Error(JSON.stringify(verdict.ok ? [] : verdict.findings));
-		const next = produce(doc, (draft) => {
-			applyMutations(draft, [command]);
-		});
+		const next = appliedBatch(doc, [command]).doc;
 		assertAdmittedDoc(next);
 		expectOwnOnly(ownRecords(next));
 		expect(

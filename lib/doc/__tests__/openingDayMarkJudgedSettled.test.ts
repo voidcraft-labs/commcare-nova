@@ -1,19 +1,16 @@
 /**
  * A batch keeps the reading's mark on a write of the recorded opening day
- * only where the write needs it (`mutations/index.ts::dropUnneededCaseWriteMarks`),
+ * only where the write needs it (`mutations/index.ts::caseWriteMarkClosing`),
  * and judges that need over a document that holds the write marked and one
  * that holds it unmarked (`caseWriteMark.ts::openingDayWriteNeedsMark`). The
- * reducer always runs inside a recipe, so the judged document is made while
- * another recipe is on the stack, where Immer leaves what it writes open. A
- * judged document must still reach the expression checker settled, or every
- * answer the checker asks of it is derived again at each ask
- * (`lib/domain/answers.ts`).
+ * need is read from the batch's settled end (`appliedBatch`), and each judged
+ * document is made from it. A judged document must reach the expression
+ * checker settled, or every answer the checker asks of it is derived again at
+ * each ask (`lib/domain/answers.ts`).
  *
- * The test applies one batch through the reducer, inside a recipe as every
- * commit does, and looks at each document the checker's slot context is
- * asked over for the opening day's write.
+ * The test applies one batch as every commit does and looks at each document
+ * the checker's slot context is asked over for the opening day's write.
  */
-import { produce } from "immer";
 import { afterEach, expect, it, vi } from "vitest";
 import { editDoc } from "@/lib/__tests__/docHelpers";
 import {
@@ -21,7 +18,7 @@ import {
 	HELD,
 	heldClosed,
 } from "@/lib/doc/__tests__/heldReservedNameFixture";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { literal, term } from "@/lib/domain/expression/builders";
 import { isDeeplySettled } from "@/lib/domain/settled";
 import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
@@ -71,11 +68,9 @@ function markedOpeningDay() {
 
 it("judges a marked opening-day write over settled documents inside a commit", () => {
 	const doc = markedOpeningDay();
-	const next = produce(doc, (draft) => {
-		applyMutations(draft, [
-			{ kind: "renameForm", uuid: FORM, newId: "Renamed review" },
-		]);
-	});
+	const next = appliedBatch(doc, [
+		{ kind: "renameForm", uuid: FORM, newId: "Renamed review" },
+	]).doc;
 	expect(next.forms[FORM]?.name).toBe("Renamed review");
 	// Judged once with the mark and once without.
 	expect(judged.settled).toEqual([true, true]);

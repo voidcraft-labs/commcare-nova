@@ -493,7 +493,7 @@ export function holdChangeMoves(
 	// Where a form's case-change groups sit among its questions, and the
 	// order of the case blocks in a selected-case row, is layout the reducer
 	// keeps beside the questions as they move, are removed, and as case
-	// changes are reordered (`applyMutations`, `caseChangeGroupsAfterOperationMove`).
+	// changes are reordered (`appliedBatch`, `caseChangeGroupsAfterOperationMove`).
 	// It names no place a case change is received at: each change's own
 	// placement holds its path. An editor's batch may therefore change it,
 	// even where the earlier positions could still be written, to positions

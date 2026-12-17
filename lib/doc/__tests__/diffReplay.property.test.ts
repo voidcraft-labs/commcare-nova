@@ -18,7 +18,6 @@
  * translation, where the diff replays the whole batch as one.
  */
 import * as fc from "fast-check";
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
@@ -32,7 +31,7 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
@@ -71,9 +70,7 @@ function stored(draw: BlueprintDoc): BlueprintDoc {
 }
 
 function replayed(doc: BlueprintDoc, batch: readonly Mutation[]): BlueprintDoc {
-	return produce(doc, (draft) => {
-		applyMutations(draft, admitMutationBatch(batch));
-	});
+	return appliedBatch(doc, admitMutationBatch(batch)).doc;
 }
 
 /** The structural part's replay with the catalog run on top, held to the whole. */

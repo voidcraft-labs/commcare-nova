@@ -8,7 +8,6 @@
  * acceptance's re-read does, with no CommCare HQ.
  */
 
-import { produce } from "immer";
 import { expect } from "vitest";
 import { heldAppOf, readHqApp } from "@/lib/commcare/reader";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
@@ -23,7 +22,7 @@ import {
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import {
@@ -114,9 +113,7 @@ export async function readingWithIds(
 			})),
 	];
 	return {
-		doc: produce(outcome.draft.doc, (draft) => {
-			applyMutations(draft, choice.mutations);
-		}),
+		doc: appliedBatch(outcome.draft.doc, choice.mutations).doc,
 		identity: targetWireIdentity(
 			overrides,
 			[],

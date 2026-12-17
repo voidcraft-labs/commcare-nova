@@ -1,12 +1,11 @@
 // Tests what the Languages row's Mark as reviewed commits, through the real
 // commit gate, for a translation whose source has since changed.
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
 	collectTranslationUnits,
@@ -37,7 +36,7 @@ function commit(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
 
 /** French "Bonjour {{name}}", made out of date by an English edit. */
 function staleFrench(englishKeepsName: boolean): BlueprintDoc {
-	const base = produce(
+	const base = appliedBatch(
 		buildDoc({
 			modules: [
 				{
@@ -60,12 +59,8 @@ function staleFrench(englishKeepsName: boolean): BlueprintDoc {
 				},
 			],
 		}),
-		(draft) => {
-			applyMutations(draft, [
-				{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
-			]);
-		},
-	);
+		[{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" }],
+	).doc;
 	const unit = greetUnit(base);
 	const translated = commit(base, [
 		{

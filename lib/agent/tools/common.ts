@@ -19,10 +19,9 @@ import {
 	type AdmittedMutationBatch,
 	admitMutationBatch,
 } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
-import { settledEditOf } from "@/lib/domain/settled";
 import type { StagedMutationBatch } from "../toolExecutionContext";
 import type {
 	MutationApplicationPolicy,
@@ -50,9 +49,7 @@ export type { StagedMutationBatch };
 export function applyToDoc(doc: BlueprintDoc, muts: unknown): BlueprintDoc {
 	const admitted = admitMutationBatch(muts);
 	if (admitted.length === 0) return doc;
-	return settledEditOf(doc, (draft) => {
-		applyMutations(draft, admitted);
-	});
+	return appliedBatch(doc, admitted).doc;
 }
 
 /**

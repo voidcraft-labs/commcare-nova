@@ -48,7 +48,7 @@ export function normalizeBlueprintOwnRecords(doc: BlueprintDocShape): void {
 	 * `fieldParent` is derived and deliberately absent from every persisted
 	 * blueprint. Mutation/diff entry points may therefore receive a widened
 	 * PersistableDoc before their final rebuild. Seed the derived record here;
-	 * reducers do not read it mid-batch, and applyMutation(s) rebuilds the exact
+	 * reducers do not read it mid-batch, and `appliedBatch` rebuilds the exact
 	 * reverse index before returning.
 	 */
 	doc.fieldParent =

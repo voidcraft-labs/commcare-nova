@@ -15,7 +15,7 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import type { CaseType } from "@/lib/domain";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
@@ -35,12 +35,10 @@ function withVisit(visit: Omit<CaseType, "name" | "properties">): BlueprintDoc {
 
 function replay(from: BlueprintDoc, to: BlueprintDoc): CaseType | undefined {
 	const batch = diffDocsToMutations(from, to);
-	const next = produce(from, (draft) => {
-		applyMutations(
-			draft,
-			admitMutationBatch(JSON.parse(JSON.stringify(batch))),
-		);
-	});
+	const next = appliedBatch(
+		from,
+		admitMutationBatch(JSON.parse(JSON.stringify(batch))),
+	).doc;
 	return next.caseTypes?.find((type) => type.name === "visit");
 }
 

@@ -24,7 +24,7 @@ import {
 } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -158,9 +158,7 @@ describe("case-operation seeds", () => {
 			formUuid,
 			seedCaseOperation({ kind: "create", caseType: "referral" }, new Set()),
 		);
-		const next = produce(doc, (draft) => {
-			applyMutations(draft, mutations);
-		});
+		const next = appliedBatch(doc, mutations).doc;
 		expect(
 			effectiveCaseTypes(next).find((type) => type.name === "referral"),
 		).toBeDefined();
@@ -600,9 +598,10 @@ describe("updating the worker's record", () => {
 			value,
 		} as const;
 		const first = seedCaseOperation(seed, new Set());
-		const landed = produce(doc, (draft) => {
-			applyMutations(draft, addCaseOperationMutations(doc, formUuid, first));
-		});
+		const landed = appliedBatch(
+			doc,
+			addCaseOperationMutations(doc, formUuid, first),
+		).doc;
 		const second = seedCaseOperation(
 			{ ...seed, value: term(literal("Updated")) },
 			takenOperationIds(landed.forms[formUuid]?.caseOperations ?? []),
@@ -610,12 +609,10 @@ describe("updating the worker's record", () => {
 		expect(caseOperationAddVerdict(landed, formUuid, second)).toEqual({
 			ok: true,
 		});
-		const both = produce(landed, (draft) => {
-			applyMutations(
-				draft,
-				addCaseOperationMutations(landed, formUuid, second),
-			);
-		});
+		const both = appliedBatch(
+			landed,
+			addCaseOperationMutations(landed, formUuid, second),
+		).doc;
 		expect(
 			both.forms[formUuid].caseOperations?.flatMap(
 				({ writes }) => writes ?? [],

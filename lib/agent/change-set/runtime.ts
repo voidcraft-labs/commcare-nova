@@ -20,7 +20,7 @@ import { type AppDatabase, getAppDb } from "@/lib/db/pg";
 import { publishedQuestions } from "@/lib/deployment/publishedQuestions";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { encodeAdmittedMutationEnvelope } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, PersistableDoc } from "@/lib/domain";
 import { settledEditOf } from "@/lib/domain/settled";
 import { emptyGenesisBase, loadPrivateEditBase } from "./baseLoader";
@@ -50,9 +50,7 @@ export function replayStepsOverBase(
 	);
 	let doc: BlueprintDoc;
 	try {
-		doc = settledEditOf(base, (draft) => {
-			applyMutations(draft, batch);
-		});
+		doc = appliedBatch(base, batch).doc;
 	} catch (error) {
 		throw new ChangeSetIntegrityError(
 			`The pending authoring batch no longer replays over its base: ${

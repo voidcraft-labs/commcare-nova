@@ -26,7 +26,7 @@ import { cloneNode, type Element, isTag, isText } from "domhandler";
 import { findAll, findOne } from "domutils";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type LanguageTag,
@@ -58,15 +58,13 @@ function withLanguage(
 	language: string,
 	wireCode: string,
 ): BlueprintDoc {
-	return produce(doc, (draft) => {
-		applyMutations(draft, [
-			{
-				kind: "addLanguage",
-				language: { language: language as LanguageTag },
-				wireCode,
-			},
-		]);
-	});
+	return appliedBatch(doc, [
+		{
+			kind: "addLanguage",
+			language: { language: language as LanguageTag },
+			wireCode,
+		},
+	]).doc;
 }
 
 /** Spanish's own message: the fixture's references, with words of its own. */

@@ -10,7 +10,7 @@ import {
 	heldLanguageWireCodes,
 } from "@/lib/doc/languageMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import { type BlueprintDoc, mutationSchema } from "@/lib/doc/types";
@@ -64,41 +64,37 @@ describe("diffDocsToMutations localization", () => {
 	it("constructs a translated installation from an empty app and removes it with its language", () => {
 		const empty = emptyBlueprintDoc("localization-diff");
 		const uuid = testUuid("spanish-installation");
-		const spanish = produce(doc(), (draft) => {
-			applyMutations(draft, [
-				{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
-				{
-					kind: "setAppSettings",
-					settings: {
-						installationProfile: {
-							operation: "add",
-							profile: {
-								uuid,
-								name: "Field",
-								languages: ["spa"],
-								requiresPracticeWorker: false,
-							},
-						},
-					},
-				},
-			]);
-		});
-		const french = produce(spanish, (draft) => {
-			applyMutations(draft, [
-				{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
-				{
-					kind: "setAppSettings",
-					settings: {
-						installationProfile: {
-							operation: "update",
+		const spanish = appliedBatch(doc(), [
+			{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
+			{
+				kind: "setAppSettings",
+				settings: {
+					installationProfile: {
+						operation: "add",
+						profile: {
 							uuid,
-							patch: { languages: ["fra"] },
+							name: "Field",
+							languages: ["spa"],
+							requiresPracticeWorker: false,
 						},
 					},
 				},
-				{ kind: "removeLanguage", code: "spa" },
-			]);
-		});
+			},
+		]).doc;
+		const french = appliedBatch(spanish, [
+			{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
+			{
+				kind: "setAppSettings",
+				settings: {
+					installationProfile: {
+						operation: "update",
+						uuid,
+						patch: { languages: ["fra"] },
+					},
+				},
+			},
+			{ kind: "removeLanguage", code: "spa" },
+		]).doc;
 		const birth = mutationCommitVerdict(
 			empty,
 			diffDocsToMutations(empty, spanish),
@@ -120,44 +116,40 @@ describe("diffDocsToMutations localization", () => {
 
 	it("replays a profile's choice of language even when relabeling remaps its old language", () => {
 		const uuid = testUuid("original-installation");
-		const before = produce(doc(), (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "setAppSettings",
-					settings: {
-						installationProfile: {
-							operation: "add",
-							profile: {
-								uuid,
-								name: "Field",
-								languages: ["eng"],
-								requiresPracticeWorker: false,
-							},
-						},
-					},
-				},
-			]);
-		});
-		const after = produce(before, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "relabelSourceLanguage",
-					language: { language: "fra" },
-					wireCode: "fr",
-				},
-				{ kind: "addLanguage", language: { language: "eng" }, wireCode: "en" },
-				{
-					kind: "setAppSettings",
-					settings: {
-						installationProfile: {
-							operation: "update",
+		const before = appliedBatch(doc(), [
+			{
+				kind: "setAppSettings",
+				settings: {
+					installationProfile: {
+						operation: "add",
+						profile: {
 							uuid,
-							patch: { languages: ["eng"] },
+							name: "Field",
+							languages: ["eng"],
+							requiresPracticeWorker: false,
 						},
 					},
 				},
-			]);
-		});
+			},
+		]).doc;
+		const after = appliedBatch(before, [
+			{
+				kind: "relabelSourceLanguage",
+				language: { language: "fra" },
+				wireCode: "fr",
+			},
+			{ kind: "addLanguage", language: { language: "eng" }, wireCode: "en" },
+			{
+				kind: "setAppSettings",
+				settings: {
+					installationProfile: {
+						operation: "update",
+						uuid,
+						patch: { languages: ["eng"] },
+					},
+				},
+			},
+		]).doc;
 		expect(toPersistableDoc(wireReplay(before, after))).toEqual(
 			toPersistableDoc(after),
 		);
@@ -172,27 +164,25 @@ describe("diffDocsToMutations localization", () => {
 			(unit) => unit.owner.kind === "app",
 		);
 		if (!unit) throw new Error("Missing app translation unit");
-		const after = produce(before, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "addLanguage",
-					language: { language: "spa" },
-					wireCode: "es",
+		const after = appliedBatch(before, [
+			{
+				kind: "addLanguage",
+				language: { language: "spa" },
+				wireCode: "es",
+			},
+			{
+				kind: "setTranslation",
+				language: "spa",
+				unitId: unit.id,
+				entry: {
+					value: "Clínica",
+					sourceFingerprint: unit.sourceFingerprint,
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: "eng",
 				},
-				{
-					kind: "setTranslation",
-					language: "spa",
-					unitId: unit.id,
-					entry: {
-						value: "Clínica",
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
-					},
-				},
-			]);
-		});
+			},
+		]).doc;
 		expect(toPersistableDoc(wireReplay(before, after))).toEqual(
 			toPersistableDoc(after),
 		);
@@ -208,62 +198,58 @@ describe("diffDocsToMutations localization", () => {
 		const label = units.find((unit) => unit.role === "field-label");
 		if (!name || !label)
 			throw new Error("Expected the original app name and field label");
-		const before = produce(original, (draft) => {
-			applyMutations(draft, [
-				{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
-				{
-					kind: "addLanguage",
-					language: { kind: "project", language: "qaa" },
-					wireCode: "qaa",
+		const before = appliedBatch(original, [
+			{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
+			{
+				kind: "addLanguage",
+				language: { kind: "project", language: "qaa" },
+				wireCode: "qaa",
+			},
+			{
+				kind: "setProjectLanguageDirection",
+				code: "project:qaa",
+				direction: "rtl",
+			},
+			{
+				kind: "setTranslation",
+				language: "fra",
+				unitId: name.id,
+				entry: {
+					value: "Clinique",
+					sourceFingerprint: name.sourceFingerprint,
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: "eng",
 				},
-				{
-					kind: "setProjectLanguageDirection",
-					code: "project:qaa",
-					direction: "rtl",
+			},
+			{
+				kind: "setTranslation",
+				language: "project:qaa",
+				unitId: name.id,
+				entry: {
+					value: "Klinik",
+					sourceFingerprint: name.sourceFingerprint,
+					origin: "ai",
+					review: "needs-review",
+					translatedFrom: "eng",
 				},
-				{
-					kind: "setTranslation",
-					language: "fra",
-					unitId: name.id,
-					entry: {
-						value: "Clinique",
-						sourceFingerprint: name.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
-					},
+			},
+			{
+				kind: "setTranslation",
+				language: "project:qaa",
+				unitId: label.id,
+				entry: {
+					value: label.source,
+					sourceFingerprint: label.sourceFingerprint,
+					origin: "copied",
+					review: "needs-review",
+					translatedFrom: "eng",
 				},
-				{
-					kind: "setTranslation",
-					language: "project:qaa",
-					unitId: name.id,
-					entry: {
-						value: "Klinik",
-						sourceFingerprint: name.sourceFingerprint,
-						origin: "ai",
-						review: "needs-review",
-						translatedFrom: "eng",
-					},
-				},
-				{
-					kind: "setTranslation",
-					language: "project:qaa",
-					unitId: label.id,
-					entry: {
-						value: label.source,
-						sourceFingerprint: label.sourceFingerprint,
-						origin: "copied",
-						review: "needs-review",
-						translatedFrom: "eng",
-					},
-				},
-			]);
-		});
-		const after = produce(before, (draft) => {
-			applyMutations(draft, [
-				{ kind: "rebaseSourceLanguage", from: "eng", to: "fra" },
-			]);
-		});
+			},
+		]).doc;
+		const after = appliedBatch(before, [
+			{ kind: "rebaseSourceLanguage", from: "eng", to: "fra" },
+		]).doc;
 		expect(after.appName).toBe("Clinique");
 		expect(after.localization?.translations.eng[name.id]?.value).toBe("Clinic");
 		expect(after.localization?.translations["project:qaa"]).toEqual({
@@ -289,15 +275,13 @@ describe("diffDocsToMutations localization", () => {
 
 	it("round-trips the only supported source-language relabel", () => {
 		const before = doc();
-		const after = produce(before, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "relabelSourceLanguage",
-					language: { language: "fra" },
-					wireCode: "fra",
-				},
-			]);
-		});
+		const after = appliedBatch(before, [
+			{
+				kind: "relabelSourceLanguage",
+				language: { language: "fra" },
+				wireCode: "fra",
+			},
+		]).doc;
 		expect(toPersistableDoc(wireReplay(before, after))).toEqual(
 			toPersistableDoc(after),
 		);
@@ -312,36 +296,32 @@ describe("diffDocsToMutations localization", () => {
 			(unit) => unit.owner.kind === "app",
 		);
 		if (!unit) throw new Error("Missing app translation unit");
-		const after = produce(before, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "relabelSourceLanguage",
-					language: { language: "spa" },
-					wireCode: "es",
+		const after = appliedBatch(before, [
+			{
+				kind: "relabelSourceLanguage",
+				language: { language: "spa" },
+				wireCode: "es",
+			},
+			{
+				kind: "addLanguage",
+				language: { language: "eng" },
+				wireCode: "en",
+			},
+		]).doc;
+		const english = appliedBatch(after, [
+			{
+				kind: "setTranslation",
+				language: "eng",
+				unitId: unit.id,
+				entry: {
+					value: "Clinic in English",
+					sourceFingerprint: unit.sourceFingerprint,
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: "spa",
 				},
-				{
-					kind: "addLanguage",
-					language: { language: "eng" },
-					wireCode: "en",
-				},
-			]);
-		});
-		const english = produce(after, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "setTranslation",
-					language: "eng",
-					unitId: unit.id,
-					entry: {
-						value: "Clinic in English",
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "spa",
-					},
-				},
-			]);
-		});
+			},
+		]).doc;
 		expect(english.localization?.languageOrder).toEqual(["spa", "eng"]);
 		expect(toPersistableDoc(wireReplay(before, english))).toEqual(
 			toPersistableDoc(english),
@@ -350,27 +330,25 @@ describe("diffDocsToMutations localization", () => {
 
 	it("reaches a source that stands third in the order from a one-language app", () => {
 		const before = doc();
-		const after = produce(before, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "relabelSourceLanguage",
-					language: { language: "spa" },
-					wireCode: "es",
-				},
-				{
-					kind: "addLanguage",
-					language: { language: "eng" },
-					wireCode: "en",
-				},
-				{
-					kind: "addLanguage",
-					language: { language: "fra" },
-					wireCode: "fr",
-				},
-				{ kind: "setDefaultLanguage", code: "fra" },
-				{ kind: "setDefaultLanguage", code: "eng" },
-			]);
-		});
+		const after = appliedBatch(before, [
+			{
+				kind: "relabelSourceLanguage",
+				language: { language: "spa" },
+				wireCode: "es",
+			},
+			{
+				kind: "addLanguage",
+				language: { language: "eng" },
+				wireCode: "en",
+			},
+			{
+				kind: "addLanguage",
+				language: { language: "fra" },
+				wireCode: "fr",
+			},
+			{ kind: "setDefaultLanguage", code: "fra" },
+			{ kind: "setDefaultLanguage", code: "eng" },
+		]).doc;
 		expect(after.localization).toMatchObject({
 			sourceLanguage: "spa",
 			defaultLanguage: "eng",
@@ -383,26 +361,22 @@ describe("diffDocsToMutations localization", () => {
 	});
 
 	it("reorders languages an app already holds", () => {
-		const languages = produce(doc(), (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "addLanguage",
-					language: { language: "fra" },
-					wireCode: "fr",
-				},
-				{
-					kind: "addLanguage",
-					language: { language: "spa" },
-					wireCode: "es",
-				},
-			]);
-		});
-		const reordered = produce(languages, (draft) => {
-			applyMutations(draft, [
-				{ kind: "setDefaultLanguage", code: "spa" },
-				{ kind: "setDefaultLanguage", code: "fra" },
-			]);
-		});
+		const languages = appliedBatch(doc(), [
+			{
+				kind: "addLanguage",
+				language: { language: "fra" },
+				wireCode: "fr",
+			},
+			{
+				kind: "addLanguage",
+				language: { language: "spa" },
+				wireCode: "es",
+			},
+		]).doc;
+		const reordered = appliedBatch(languages, [
+			{ kind: "setDefaultLanguage", code: "spa" },
+			{ kind: "setDefaultLanguage", code: "fra" },
+		]).doc;
 		expect(languages.localization?.languageOrder).toEqual([
 			"eng",
 			"fra",
@@ -431,38 +405,34 @@ describe("diffDocsToMutations localization", () => {
 			id: "patient_name",
 			label: proseText("Patient name"),
 		};
-		const withField = produce(before, (draft) => {
-			applyMutations(draft, [
-				{ kind: "addField", parentUuid: formUuid, field },
-			]);
-		});
+		const withField = appliedBatch(before, [
+			{ kind: "addField", parentUuid: formUuid, field },
+		]).doc;
 		const unit = collectTranslationUnits(withField).find(
 			(candidate) =>
 				candidate.owner.kind === "field" && candidate.id.includes(fieldUuid),
 		);
 		expect(unit).toBeDefined();
 		if (unit === undefined) throw new Error("Missing field translation unit");
-		const after = produce(withField, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "addLanguage",
-					language: { language: "spa" },
-					wireCode: "es",
+		const after = appliedBatch(withField, [
+			{
+				kind: "addLanguage",
+				language: { language: "spa" },
+				wireCode: "es",
+			},
+			{
+				kind: "setTranslation",
+				language: "spa",
+				unitId: unit.id,
+				entry: {
+					value: proseText("Nombre del paciente"),
+					sourceFingerprint: unit.sourceFingerprint,
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: "eng",
 				},
-				{
-					kind: "setTranslation",
-					language: "spa",
-					unitId: unit.id,
-					entry: {
-						value: proseText("Nombre del paciente"),
-						sourceFingerprint: unit.sourceFingerprint,
-						origin: "human",
-						review: "reviewed",
-						translatedFrom: "eng",
-					},
-				},
-			]);
-		});
+			},
+		]).doc;
 		const forward = diffDocsToMutations(before, after);
 		const reverse = diffDocsToMutations(after, before);
 
@@ -478,26 +448,24 @@ describe("diffDocsToMutations localization", () => {
 
 	it("admits the birth and inverse of a historical English code alongside a project language using en", () => {
 		const empty = doc();
-		const adopted = produce(empty, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "relabelSourceLanguage",
-					language: { language: "eng" },
-					wireCode: "eng",
-				},
-				{
-					kind: "addLanguage",
-					language: { kind: "project", language: "en" },
-					wireCode: "en",
-				},
-				{ kind: "moveLanguage", code: "project:en", after: null },
-				{
-					kind: "setProjectLanguageDirection",
-					code: "project:en",
-					direction: "rtl",
-				},
-			]);
-		});
+		const adopted = appliedBatch(empty, [
+			{
+				kind: "relabelSourceLanguage",
+				language: { language: "eng" },
+				wireCode: "eng",
+			},
+			{
+				kind: "addLanguage",
+				language: { kind: "project", language: "en" },
+				wireCode: "en",
+			},
+			{ kind: "moveLanguage", code: "project:en", after: null },
+			{
+				kind: "setProjectLanguageDirection",
+				code: "project:en",
+				direction: "rtl",
+			},
+		]).doc;
 		expect(toPersistableDoc(wireReplay(empty, adopted))).toEqual(
 			toPersistableDoc(adopted),
 		);
@@ -516,12 +484,10 @@ describe("diffDocsToMutations localization", () => {
 			new Set([...held, first.wireCode]),
 			traditional,
 		);
-		const both = produce(base, (draft) => {
-			applyMutations(draft, [first, second]);
-		});
-		const traditionalOnly = produce(both, (draft) => {
-			applyMutations(draft, [{ kind: "removeLanguage", code: "cmn-Hans" }]);
-		});
+		const both = appliedBatch(base, [first, second]).doc;
+		const traditionalOnly = appliedBatch(both, [
+			{ kind: "removeLanguage", code: "cmn-Hans" },
+		]).doc;
 		expect(traditionalOnly.localization?.wireCodes).toEqual({
 			eng: "en",
 			"cmn-Hant": "cmn-hant",
@@ -544,15 +510,13 @@ describe("diffDocsToMutations localization", () => {
 			(candidate) => candidate.role === "app-name",
 		);
 		if (!unit) throw Error("Missing name");
-		const without = produce(original, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "addLanguage",
-					language: { kind: "project", language: "qaa" },
-					wireCode: "qaa",
-				},
-			]);
-		});
+		const without = appliedBatch(original, [
+			{
+				kind: "addLanguage",
+				language: { kind: "project", language: "qaa" },
+				wireCode: "qaa",
+			},
+		]).doc;
 		const withDraft = produce(without, (draft) => {
 			const entries = draft.localization?.translations["project:qaa"];
 			if (!entries) throw Error("Missing project language");
@@ -585,11 +549,9 @@ describe("diffDocsToMutations localization", () => {
 		expect(mutationTargetsInvalid(withDraft, restore)).toBe(true);
 	});
 	it("restores a source change in both directions when the incoming source needs the outgoing language's code", () => {
-		const before = produce(doc(), (draft) => {
-			applyMutations(draft, [
-				{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
-			]);
-		});
+		const before = appliedBatch(doc(), [
+			{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
+		]).doc;
 		const after = produce(before, (draft) => {
 			draft.localization = {
 				sourceLanguage: "project:en",
@@ -607,16 +569,14 @@ describe("diffDocsToMutations localization", () => {
 		);
 	});
 	it("exchanges occupied spellings without moving source text, translations or project codes", () => {
-		const before = produce(doc(), (draft) => {
-			applyMutations(draft, [
-				{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
-				{
-					kind: "addLanguage",
-					language: { kind: "project", language: "qaa" },
-					wireCode: "qaa",
-				},
-			]);
-		});
+		const before = appliedBatch(doc(), [
+			{ kind: "addLanguage", language: { language: "fra" }, wireCode: "fr" },
+			{
+				kind: "addLanguage",
+				language: { kind: "project", language: "qaa" },
+				wireCode: "qaa",
+			},
+		]).doc;
 		const after = produce(before, (draft) => {
 			if (draft.localization) {
 				draft.localization.wireCodes.eng = "fr";
@@ -651,24 +611,20 @@ describe("diffDocsToMutations localization", () => {
 		}
 	});
 	it("removes a language before adding the one that takes its code", () => {
-		const simplifiedOnly = produce(doc(), (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "addLanguage",
-					language: { language: "cmn", script: "Hans" },
-					wireCode: "zho",
-				},
-			]);
-		});
-		const traditionalOnly = produce(doc(), (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "addLanguage",
-					language: { language: "cmn", script: "Hant" },
-					wireCode: "zho",
-				},
-			]);
-		});
+		const simplifiedOnly = appliedBatch(doc(), [
+			{
+				kind: "addLanguage",
+				language: { language: "cmn", script: "Hans" },
+				wireCode: "zho",
+			},
+		]).doc;
+		const traditionalOnly = appliedBatch(doc(), [
+			{
+				kind: "addLanguage",
+				language: { language: "cmn", script: "Hant" },
+				wireCode: "zho",
+			},
+		]).doc;
 		expect(
 			toPersistableDoc(wireReplay(simplifiedOnly, traditionalOnly)),
 		).toEqual(toPersistableDoc(traditionalOnly));
@@ -688,19 +644,17 @@ describe("diffDocsToMutations localization", () => {
 				language: { language: string; script: string },
 				isDefault: boolean,
 			): BlueprintDoc {
-				return produce(doc(), (draft) => {
-					applyMutations(draft, [
-						{ kind: "addLanguage", language, wireCode: "zho" },
-						...(isDefault
-							? [
-									{
-										kind: "setDefaultLanguage" as const,
-										code: `${language.language}-${language.script}`,
-									},
-								]
-							: []),
-					]);
-				});
+				return appliedBatch(doc(), [
+					{ kind: "addLanguage", language, wireCode: "zho" },
+					...(isDefault
+						? [
+								{
+									kind: "setDefaultLanguage" as const,
+									code: `${language.language}-${language.script}`,
+								},
+							]
+						: []),
+				]).doc;
 			}
 			const dropped = holding(
 				{ language: "cmn", script: "Hans" },

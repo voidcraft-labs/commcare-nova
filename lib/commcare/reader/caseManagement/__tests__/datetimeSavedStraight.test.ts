@@ -40,7 +40,7 @@ import {
 } from "@/lib/doc/diffDocsToMutations";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type {
 	BlueprintDoc,
 	CaseOperation,
@@ -1239,9 +1239,7 @@ describe("a date-and-time question saved straight to a case", () => {
 		);
 		const plan = planDatetimeSplit(doc, question);
 		if (!plan.ok) throw new Error(plan.message);
-		const split = produce(doc, (draft) => {
-			applyMutations(draft, plan.mutations);
-		});
+		const split = appliedBatch(doc, plan.mutations).doc;
 		expect(split.fields[question]).toMatchObject({
 			kind: "hidden",
 			answerType: "datetime",

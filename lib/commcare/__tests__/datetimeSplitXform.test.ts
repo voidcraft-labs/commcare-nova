@@ -9,22 +9,19 @@
 import { type Element, isTag } from "domhandler";
 import { findAll } from "domutils";
 import { parseDocument } from "htmlparser2";
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
 import { datetimeSplitOriginal } from "@/lib/doc/__tests__/datetimeSplitFixture";
 import { planDatetimeSplits } from "@/lib/doc/datetimeSplit";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 
 function split(original: BlueprintDoc): BlueprintDoc {
 	const plan = planDatetimeSplits(original);
 	if (!plan.ok) throw new Error(plan.message);
-	return produce(original, (draft) => {
-		applyMutations(draft, plan.mutations);
-	});
+	return appliedBatch(original, plan.mutations).doc;
 }
 
 /** Every bind of every form the HQ JSON carries, by nodeset. */

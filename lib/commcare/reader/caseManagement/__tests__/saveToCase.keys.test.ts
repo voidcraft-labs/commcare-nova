@@ -648,7 +648,7 @@ describe("claims for Save to Case blocks", () => {
 
 // A held write keeps the reading's mark only while it needs it: the edit that
 // lets it be admitted unmarked drops the mark in its own batch
-// (`mutations/index.ts::dropUnneededCaseWriteMarks`, the rule the reader
+// (`mutations/index.ts::caseWriteMarkClosing`, the rule the reader
 // settles by), so the document never holds a mark the reading of its own
 // publish would not, and undo puts it back with the edit.
 describe("a held opening day after an edit", () => {

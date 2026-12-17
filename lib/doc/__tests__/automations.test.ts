@@ -7,7 +7,7 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
@@ -208,9 +208,7 @@ describe("automation mutation replay", () => {
 						};
 
 			expect(mutationTargetsInvalid(before, [mutation])).toBe(true);
-			const after = produce(before, (draft) => {
-				applyMutations(draft, [mutation]);
-			});
+			const after = appliedBatch(before, [mutation]).doc;
 			expect(toPersistableDoc(after)).toEqual(toPersistableDoc(before));
 		},
 	);
@@ -234,11 +232,7 @@ describe("automation mutation replay", () => {
 		]);
 		expect(mutationTargetsInvalid(before, move)).toBe(false);
 		const moved = commit(before, move);
-		expect(
-			produce(moved, (draft) => {
-				applyMutations(draft, [...move]);
-			}),
-		).toEqual(moved);
+		expect(appliedBatch(moved, [...move]).doc).toEqual(moved);
 		expect(moved.automationOrder).toEqual([otherUuid, AUTOMATION_UUID]);
 
 		const remove = admitMutationBatch([
@@ -250,11 +244,7 @@ describe("automation mutation replay", () => {
 		]);
 		expect(mutationTargetsInvalid(moved, remove)).toBe(false);
 		const removed = commit(moved, remove);
-		expect(
-			produce(removed, (draft) => {
-				applyMutations(draft, [...remove]);
-			}),
-		).toEqual(removed);
+		expect(appliedBatch(removed, [...remove]).doc).toEqual(removed);
 		expect(removed.automations?.[AUTOMATION_UUID]).toBeUndefined();
 		expect(removed.automationOrder).toEqual([otherUuid]);
 	});
@@ -611,20 +601,18 @@ describe("automation mutation replay", () => {
 	it("does not let an item edit leak across automation ownership", () => {
 		const doc = docWithRule();
 		const other = testUuid("doc-other-automation");
-		const after = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "editAutomationItem",
-					automationUuid: other,
-					targetKind: "case-update",
-					edit: {
-						collection: "criterion",
-						operation: "remove",
-						uuid: CONDITION_ONE,
-					},
+		const after = appliedBatch(doc, [
+			{
+				kind: "editAutomationItem",
+				automationUuid: other,
+				targetKind: "case-update",
+				edit: {
+					collection: "criterion",
+					operation: "remove",
+					uuid: CONDITION_ONE,
 				},
-			]);
-		});
+			},
+		]).doc;
 		expect(toPersistableDoc(after)).toEqual(toPersistableDoc(doc));
 	});
 });

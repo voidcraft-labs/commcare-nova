@@ -9,7 +9,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { columnSortMutations } from "@/lib/doc/caseListColumnMutations";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type CaseListConfig,
 	type Column,
@@ -520,19 +520,17 @@ it("keeps a saved field sort through an author edit and accepts its later remova
 	const column = list?.columns.find(({ sort }) => sort?.savedFieldSort);
 	if (!column?.sort?.savedFieldSort || !list?.savedNamedTileSortRows)
 		throw new Error("The original HQ app has two saved keys on one column.");
-	const changed = produce(doc, (draft) => {
-		applyMutations(
-			draft,
-			columnSortMutations(
-				column,
-				{
-					...column,
-					sort: columnSort("asc", column.sort?.priority ?? 0),
-				},
-				menuUuid,
-			),
-		);
-	});
+	const changed = appliedBatch(
+		doc,
+		columnSortMutations(
+			column,
+			{
+				...column,
+				sort: columnSort("asc", column.sort?.priority ?? 0),
+			},
+			menuUuid,
+		),
+	).doc;
 	const changedList = changed.modules[menuUuid].caseListConfig;
 	expect(changedList?.savedNamedTileSortRows).toEqual(
 		list.savedNamedTileSortRows,
@@ -551,9 +549,10 @@ it("keeps a saved field sort through an author edit and accepts its later remova
 		sort.priority = 0;
 		delete one.savedNamedTileSortRows;
 	});
-	const replayed = produce(changed, (draft) => {
-		applyMutations(draft, diffDocsToMutations(changed, later));
-	});
+	const replayed = appliedBatch(
+		changed,
+		diffDocsToMutations(changed, later),
+	).doc;
 	expect(replayed.modules[menuUuid].caseListConfig).toEqual(
 		later.modules[menuUuid].caseListConfig,
 	);

@@ -59,7 +59,7 @@ import { planPlacements } from "@/lib/commcare/placement";
 import { updateCaseOperationMutations } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type {
 	BlueprintDoc,
 	CaseOperation,
@@ -1963,28 +1963,24 @@ describe("a Save to Case create's calculated type", () => {
 
 		if (operation?.action !== "create") throw new Error("Missing the create.");
 		const { typeCalculation: _carried, ...editable } = operation;
-		const renamed = produce(saved, (draft) => {
-			applyMutations(
-				draft,
-				updateCaseOperationMutations(saved, FORM, {
-					...editable,
-					name: term(literal("Changed name")),
-				}),
-			);
-		});
+		const renamed = appliedBatch(
+			saved,
+			updateCaseOperationMutations(saved, FORM, {
+				...editable,
+				name: term(literal("Changed name")),
+			}),
+		).doc;
 		expect(renamed.forms[FORM].caseOperations?.[0]).toMatchObject({
 			typeCalculation: calculation,
 			name: term(literal("Changed name")),
 		});
-		const changedType = produce(renamed, (draft) => {
-			applyMutations(
-				draft,
-				updateCaseOperationMutations(renamed, FORM, {
-					...editable,
-					caseType: "patient",
-				}),
-			);
-		});
+		const changedType = appliedBatch(
+			renamed,
+			updateCaseOperationMutations(renamed, FORM, {
+				...editable,
+				caseType: "patient",
+			}),
+		).doc;
 		expect(changedType.forms[FORM].caseOperations?.[0]).toMatchObject({
 			caseType: "patient",
 		});
@@ -2357,15 +2353,13 @@ it("round trips a create that chooses one of two declared case types from an ans
 
 	const operation = result.forms[FORM].caseOperations?.[0];
 	if (operation?.action !== "create") throw new Error("Expected the create.");
-	const changed = produce(result, (draft) => {
-		applyMutations(
-			draft,
-			updateCaseOperationMutations(result, FORM, {
-				...operation,
-				caseType: "patient",
-			}),
-		);
-	});
+	const changed = appliedBatch(
+		result,
+		updateCaseOperationMutations(result, FORM, {
+			...operation,
+			caseType: "patient",
+		}),
+	).doc;
 	expect(changed.forms[FORM].caseOperations?.[0]).toMatchObject({
 		caseType: "patient",
 	});

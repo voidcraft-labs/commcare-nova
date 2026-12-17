@@ -30,7 +30,6 @@
  * (`mutations/modules.ts::reconcileFirstMenuCaseAtBatchEnd`). It is counted
  * at `menuScreens.ts::firstMenuOpensOneCase`.
  */
-import { produce } from "immer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
@@ -47,7 +46,7 @@ import {
 import { createBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import { createBlueprintDocStore } from "@/lib/doc/store";
@@ -64,6 +63,7 @@ import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { proseText } from "@/lib/domain/prose";
 import { settledCopyOf } from "@/lib/domain/settled";
+import { translationUnitsById } from "@/lib/domain/translationUnits";
 import { runHistoryStep } from "@/lib/routing/historyStep";
 import { assertAdmittedDoc } from "./admittedDoc";
 
@@ -74,6 +74,10 @@ const derivations = vi.hoisted(() => ({
 	inferences: 0,
 	linkWalks: 0,
 }));
+
+/** Each document answer of the table (`lib/domain/answers.ts::documentAnswer`)
+ *  derived, by its name: the document each derivation was for, in order. */
+const derived = vi.hoisted(() => ({ byName: new Map<string, unknown[]>() }));
 
 /** Every candidate the commit gate accepted, in order. */
 const gate = vi.hoisted(() => ({ candidates: [] as unknown[] }));
@@ -100,6 +104,30 @@ vi.mock("@/lib/doc/commitVerdicts", async (importOriginal) => {
 		preparedCommitVerdictWithPrevalidation: recording(
 			actual.preparedCommitVerdictWithPrevalidation,
 		),
+	};
+});
+
+/** A document answer is counted at its derivation, by the name it has in the
+ *  table, with the document it was derived for. */
+vi.mock("@/lib/domain/answers", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/lib/domain/answers")>();
+	return {
+		...actual,
+		documentAnswer: (
+			name: string,
+			derive: (doc: BlueprintDoc) => unknown,
+			options?: Parameters<typeof actual.documentAnswer>[2],
+		) =>
+			actual.documentAnswer(
+				name,
+				(doc) => {
+					const subjects = derived.byName.get(name) ?? [];
+					subjects.push(doc);
+					derived.byName.set(name, subjects);
+					return derive(doc);
+				},
+				options,
+			),
 	};
 });
 
@@ -188,6 +216,7 @@ afterEach(() => {
 	derivations.inferences = 0;
 	derivations.linkWalks = 0;
 	gate.candidates = [];
+	derived.byName = new Map();
 });
 
 const formOf = (index: number) => testUuid(`visit-form-${index}`);
@@ -411,13 +440,11 @@ describe("whole-app derivations", () => {
 	});
 
 	it.each(edits)(
-		"run as often to apply %s to a draft whatever the app's size",
+		"run as often to apply %s as a batch whatever the app's size",
 		(_name, edit) => {
 			// A batch asks no whole-app question of most edits at all.
 			expectSameAtEverySize((doc, size) => {
-				produce(doc, (draft) => {
-					applyMutations(draft, edit(size));
-				});
+				appliedBatch(doc, edit(size));
 			}, false);
 		},
 	);
@@ -522,13 +549,11 @@ describe("whole-app derivations", () => {
 		expect(large).toBe(small);
 	});
 
-	it("build no reference index while a batch is applied to a draft, however long the batch", () => {
+	it("build no reference index while a batch is applied, however long the batch", () => {
 		const [small, large] = SIZES.map((size) => {
 			const doc = storedApp(size);
 			return indexBuildsDuring(() => {
-				produce(doc, (draft) => {
-					applyMutations(draft, everyHint(size));
-				});
+				appliedBatch(doc, everyHint(size));
 			});
 		});
 		expect(small).toBe(0);
@@ -545,19 +570,17 @@ describe("whole-app derivations", () => {
 					testUuid("visit-menu-0");
 			});
 			derivations.firstMenuReads = 0;
-			produce(doc, (draft) => {
-				applyMutations(
-					draft,
-					Array.from(
-						{ length: size },
-						(_, index): Mutation => ({
-							kind: "renameForm",
-							uuid: formOf(index),
-							newId: `visit_${index}`,
-						}),
-					),
-				);
-			});
+			appliedBatch(
+				doc,
+				Array.from(
+					{ length: size },
+					(_, index): Mutation => ({
+						kind: "renameForm",
+						uuid: formOf(index),
+						newId: `visit_${index}`,
+					}),
+				),
+			);
 			return derivations.firstMenuReads;
 		});
 		expect(small).toBeGreaterThan(0);
@@ -683,5 +706,154 @@ describe("the doc store after a gated write", () => {
 					}).kind,
 				).toBe("applied");
 			});
+	});
+});
+
+/** The whole-app answers a commit derives, by their names in the table. */
+const WHOLE_APP_ANSWERS = [
+	"translation units",
+	"reference index",
+	"expression inference",
+	"app case relation catalog",
+] as const;
+
+/** How many times each whole-app answer is derived while `work` runs. */
+function wholeAppDerivationsDuring(work: () => void) {
+	derived.byName = new Map();
+	work();
+	return Object.fromEntries(
+		WHOLE_APP_ANSWERS.map((name) => [
+			name,
+			derived.byName.get(name)?.length ?? 0,
+		]),
+	);
+}
+
+/** A stored app of `size` menus whose source is English and that holds a
+ *  French translation of the first question's label, so every batch's
+ *  closing prune reads the app's translation units. */
+function translatedApp(size: number): BlueprintDoc {
+	const doc = storedApp(size);
+	const unit = [...translationUnitsById(doc).values()].find(
+		(one) =>
+			one.role === "field-label" &&
+			one.owner.kind === "field" &&
+			one.owner.fieldUuid === noteOf(0),
+	);
+	if (unit === undefined) throw new Error("The first question has a label.");
+	const translated = editDoc(doc, (draft) => {
+		draft.localization = {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "fra"],
+			wireCodes: { eng: "en", fra: "fr" },
+			translations: {
+				fra: {
+					[unit.id]: {
+						value: proseText("Remarque"),
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
+				},
+			},
+		};
+	});
+	return hydratePersistedBlueprint(toPersistableDoc(translated));
+}
+
+describe("one builder edit of an app with a second language", () => {
+	const unmanaged = {
+		kind: "unmanaged",
+		lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+	} as const;
+
+	/** A builder over `translatedApp(size)` whose loaded document has every
+	 *  answer the gate and the builder ask of it, so a count below is what
+	 *  the edit's own documents need. */
+	function translatedBuilder(size: number) {
+		const store = createBlueprintDocStore();
+		store.getState().load(toPersistableDoc(translatedApp(size)));
+		store.getState().startTracking();
+		const mutations = createBlueprintMutations(store, {
+			canEdit: true,
+			authoringLanguage: null,
+			lookupCommitState: unmanaged,
+		});
+		commit(store.getState().doc, []);
+		readBuilderAnswers(store.getState().doc, size);
+		return { store, mutations };
+	}
+
+	/** The whole-app answers one edit derives through the builder's commit
+	 *  path (reduce, gate, history step), at each size. */
+	function countsOf(
+		edit: (mutations: ReturnType<typeof createBlueprintMutations>) => unknown,
+	) {
+		return SIZES.map((size) => {
+			const { mutations } = translatedBuilder(size);
+			return wholeAppDerivationsDuring(() => {
+				expect(edit(mutations)).toMatchObject({ ok: true });
+			});
+		});
+	}
+
+	it("derives each whole-app answer once for a label edit, whatever the app's size", () => {
+		const [small, large] = countsOf((mutations) =>
+			mutations.updateField(noteOf(0), "text", {
+				label: proseText("Remark"),
+			}),
+		);
+		expect(small).toEqual({
+			"translation units": 1,
+			"reference index": 1,
+			"expression inference": 1,
+			"app case relation catalog": 1,
+		});
+		expect(large).toEqual(small);
+	});
+
+	it("derives each whole-app answer once for an added question and once more for its undo step's replay, whatever the app's size", () => {
+		const [small, large] = countsOf((mutations) =>
+			mutations.addField(formOf(0), {
+				uuid: testUuid("cost-added-question"),
+				kind: "text",
+				id: "added",
+				label: proseText("Added"),
+			}),
+		);
+		// One set for the commit: the closing prune's and the gate's, of the
+		// one document. One more for the undo step: its delta replays the
+		// inverse's structural part over the edited document to diff the
+		// fields it touched (`diffDocsToMutations.ts::diffGranularSteps`), and
+		// that replay is a document of its own, whose closing prune reads its
+		// units.
+		expect(small).toEqual({
+			"translation units": 2,
+			"reference index": 1,
+			"expression inference": 2,
+			"app case relation catalog": 2,
+		});
+		expect(large).toEqual(small);
+	});
+
+	it("gates the very document the batch's closing passes read", () => {
+		const { store, mutations } = translatedBuilder(4);
+		derived.byName = new Map();
+		gate.candidates = [];
+		expect(
+			mutations.updateField(noteOf(0), "text", {
+				label: proseText("Remark"),
+			}),
+		).toMatchObject({ ok: true });
+		// The closing prune asked the units of the batch's end; nothing
+		// closed, so the end is the result, which the gate accepted and the
+		// store holds. The units were derived for that one document, once.
+		const candidate = gate.candidates.at(-1);
+		expect(candidate).toBeDefined();
+		expect(store.getState().doc).toBe(candidate);
+		expect(derived.byName.get("translation units")).toEqual([candidate]);
+		expect(derived.byName.get("translation units")?.[0]).toBe(candidate);
 	});
 });

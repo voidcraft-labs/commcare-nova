@@ -35,7 +35,7 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import {
 	type BlueprintDoc,
@@ -224,9 +224,7 @@ describe("the assembly", () => {
 			emptyBlueprintDoc(ctx.input.appId),
 			draft.doc,
 		);
-		const rebuilt = produce(emptyBlueprintDoc(ctx.input.appId), (empty) => {
-			applyMutations(empty, batch);
-		});
+		const rebuilt = appliedBatch(emptyBlueprintDoc(ctx.input.appId), batch).doc;
 		expect(toPersistableDoc(rebuilt)).toEqual(toPersistableDoc(draft.doc));
 		const holds = batch.filter(
 			(mutation) => mutation.kind === "holdPlacements",
@@ -2226,9 +2224,7 @@ describe("a date and time question Nova split", () => {
 		});
 		const plan = planDatetimeSplits(doc);
 		if (!plan.ok) throw new Error("The question splits.");
-		const split = produce(doc, (draft) => {
-			applyMutations(draft, plan.mutations);
-		});
+		const split = appliedBatch(doc, plan.mutations).doc;
 		const outcome = readHqApp(await inputFor(exportedBody(split)), {
 			claims: "full",
 		});

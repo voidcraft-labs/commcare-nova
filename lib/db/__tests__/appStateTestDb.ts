@@ -22,7 +22,6 @@
 // same guard `setupPerTestDatabase` imposes).
 
 import { createHash } from "node:crypto";
-import { produce } from "immer";
 import {
 	Kysely,
 	PostgresDialect,
@@ -50,7 +49,7 @@ import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { canonicalAppGenesis } from "@/lib/doc/scaffolds";
 import type { BlueprintDoc, BlueprintDocShape } from "@/lib/domain";
 import { APP_GENESIS_FALLBACK_NAME } from "@/lib/domain/blueprint";
@@ -229,9 +228,7 @@ export function canonicalTestBlueprint(
 		fieldOrder: {},
 	});
 	const genesis = canonicalAppGenesis(empty, requestedName);
-	return produce(empty, (draft) => {
-		applyMutations(draft, genesis.mutations);
-	});
+	return appliedBatch(empty, genesis.mutations).doc;
 }
 
 /**

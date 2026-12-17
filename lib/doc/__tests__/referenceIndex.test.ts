@@ -38,7 +38,7 @@ import { fieldPlacementVerdict } from "@/lib/doc/formSectionVerdicts";
 import { incrementalValidationScope } from "@/lib/doc/incrementalValidationScope";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { planModuleChildDependentsOnRemove } from "@/lib/doc/moduleDependents";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	declarersOf,
 	referencingCarrierUuids,
@@ -153,9 +153,7 @@ function apply(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
 	expect(verdict.ok, JSON.stringify(verdict.ok ? [] : verdict.findings)).toBe(
 		true,
 	);
-	return produce(doc, (draft) => {
-		applyMutations(draft, mutations);
-	});
+	return appliedBatch(doc, mutations).doc;
 }
 
 const RICH_FORM = testUuid("reference-rich-form");
@@ -1121,7 +1119,7 @@ describe("index-driven rewrites — slash-path descendants and mid-batch currenc
 	it("a field-ID update later in the SAME batch reprojects a ref the batch itself just added", () => {
 		// Mid-batch currency is what lets reducers be lookup-driven at all:
 		// the add's maintenance must land its edges BEFORE the ID update's
-		// reducer looks carriers up, inside one applyMutations call. The
+		// reducer looks carriers up, inside one `appliedBatch` call. The
 		// fresh prose and XPath refs both store identity and follow the ID change
 		// at projection time without rewriting stored bytes.
 		const doc = richDoc();
@@ -1226,19 +1224,17 @@ describe("declarations index", () => {
 				).includes(reader),
 			);
 		expect(owners(doc)).toEqual(["clinic"]);
-		const changed = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "updateModule",
-					uuid: firstMenu,
-					patch: { caseType: "household" },
-				},
-			]);
-		});
+		const changed = appliedBatch(doc, [
+			{
+				kind: "updateModule",
+				uuid: firstMenu,
+				patch: { caseType: "household" },
+			},
+		]).doc;
 		expect(owners(changed)).toEqual(["household"]);
-		const deleted = produce(changed, (draft) => {
-			applyMutations(draft, [{ kind: "removeModule", uuid: firstMenu }]);
-		});
+		const deleted = appliedBatch(changed, [
+			{ kind: "removeModule", uuid: firstMenu },
+		]).doc;
 		expect(owners(deleted)).toEqual(["clinic", "household"]);
 	});
 
@@ -1301,15 +1297,13 @@ describe("declarations index", () => {
 
 		// The own case's writes follow the module's case type.
 		const moduleUuid = doc.moduleOrder[0];
-		const retyped = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "updateModule",
-					uuid: moduleUuid,
-					patch: { caseType: "household" },
-				},
-			]);
-		});
+		const retyped = appliedBatch(doc, [
+			{
+				kind: "updateModule",
+				uuid: moduleUuid,
+				patch: { caseType: "household" },
+			},
+		]).doc;
 		expect(declarersOf(retyped, "household", "phone")).toEqual([RICH_FORM]);
 		expect(declarersOf(retyped, "patient", "phone")).toEqual([]);
 	});
@@ -1319,9 +1313,7 @@ describe("incremental maintenance", () => {
 	// Index maintenance runs after each reducer, including intermediate
 	// states in which a form is still waiting for its questions.
 	function edit(current: BlueprintDoc, mutation: Mutation) {
-		return produce(current, (draft) => {
-			applyMutations(draft, [mutation]);
-		});
+		return appliedBatch(current, [mutation]).doc;
 	}
 
 	function visitWithMemberLink() {
@@ -3834,11 +3826,9 @@ describe("incremental maintenance", () => {
 				casePropertyTargetKey("household", "region"),
 			).includes(chosen.households);
 		const add = (current: BlueprintDoc, field: ReturnType<typeof question>) =>
-			produce(current, (draft) => {
-				applyMutations(draft, [
-					{ kind: "addField", parentUuid: chosen.householdForm, field },
-				]);
-			});
+			appliedBatch(current, [
+				{ kind: "addField", parentUuid: chosen.householdForm, field },
+			]).doc;
 		// The advanced selection follows home. Supplying the missing answer
 		// makes a basic subcase possible, so parent now reaches the village.
 		expect(readsHousehold(doc)).toBe(true);
@@ -4013,16 +4003,14 @@ describe("incremental maintenance", () => {
 
 	it("derives the destination again when the link moves into the conversion group", () => {
 		const { doc, group, link, convert } = memberConversion("filter");
-		const moved = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "moveField",
-					uuid: link.uuid,
-					toParentUuid: group,
-					after: convert.uuid,
-				},
-			]);
-		});
+		const moved = appliedBatch(doc, [
+			{
+				kind: "moveField",
+				uuid: link.uuid,
+				toParentUuid: group,
+				after: convert.uuid,
+			},
+		]).doc;
 		shareInferenceAcrossMove(doc, moved, new Set([link.uuid]));
 		expect(inferenceFingerprint(moved)).not.toBe(inferenceFingerprint(doc));
 	});
@@ -4047,55 +4035,53 @@ describe("incremental maintenance", () => {
 			const visit = eq(answer, literal("visit"));
 			// Imported blocks can be placed separately and refer to a question
 			// that arrives later in the same diff. The link writes only its ID.
-			const waiting = produce(doc, (draft) => {
-				applyMutations(draft, [
-					{
-						kind: "updateField",
-						uuid: group,
-						targetKind: "group",
-						patch: { relevant: visit },
+			const waiting = appliedBatch(doc, [
+				{
+					kind: "updateField",
+					uuid: group,
+					targetKind: "group",
+					patch: { relevant: visit },
+				},
+				{
+					kind: "addField",
+					parentUuid: form,
+					field: {
+						kind: "group",
+						uuid: second,
+						id: "visit_links",
+						relevant:
+							kind === "text"
+								? visit
+								: eq(answer, {
+										kind: "choice",
+										field: fieldUuid,
+										options: [option.uuid],
+									}),
 					},
-					{
-						kind: "addField",
-						parentUuid: form,
-						field: {
-							kind: "group",
-							uuid: second,
-							id: "visit_links",
-							relevant:
-								kind === "text"
-									? visit
-									: eq(answer, {
-											kind: "choice",
-											field: fieldUuid,
-											options: [option.uuid],
-										}),
-						},
-					},
-					{
-						kind: "moveField",
-						uuid: link.uuid,
-						toParentUuid: second,
-						after: null,
-					},
-					{
-						kind: "holdPlacements",
-						holds: [
-							{
-								target: "case-operation",
-								formUuid: form,
-								operationUuid: link.operationUuid,
-								placement: {
-									kind: "save-to-case",
-									parent: second,
-									path: [link.id],
-									noImplicitUpdate: true,
-								},
+				},
+				{
+					kind: "moveField",
+					uuid: link.uuid,
+					toParentUuid: second,
+					after: null,
+				},
+				{
+					kind: "holdPlacements",
+					holds: [
+						{
+							target: "case-operation",
+							formUuid: form,
+							operationUuid: link.operationUuid,
+							placement: {
+								kind: "save-to-case",
+								parent: second,
+								path: [link.id],
+								noImplicitUpdate: true,
 							},
-						],
-					},
-				]);
-			});
+						},
+					],
+				},
+			]).doc;
 			const check = (current: BlueprintDoc, together: boolean) => {
 				// When both groups run together, only visits get a guardian.
 				// Members then have an open column that can reach a clinic too.
@@ -4399,31 +4385,27 @@ describe("a calculated value in a text", () => {
 	it("maintains the value's edges incrementally as a rebuild finds them", () => {
 		const doc = valueForm();
 		const summary = uuidByFieldId(doc, "summary");
-		const next = produce(doc, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "updateField",
-					uuid: summary,
-					targetKind: "text",
-					patch: { label: proseText("Hello") },
-				},
-			]);
-		});
+		const next = appliedBatch(doc, [
+			{
+				kind: "updateField",
+				uuid: summary,
+				targetKind: "text",
+				patch: { label: proseText("Hello") },
+			},
+		]).doc;
 		expect(
 			slotsFor(next, entityTargetKey(uuidByFieldId(next, "name")))[summary],
 		).toBeUndefined();
-		const restored = produce(next, (draft) => {
-			applyMutations(draft, [
-				{
-					kind: "updateField",
-					uuid: summary,
-					targetKind: "text",
-					patch: {
-						label: (doc.fields[summary] as { label?: ProseTemplate }).label,
-					},
+		const restored = appliedBatch(next, [
+			{
+				kind: "updateField",
+				uuid: summary,
+				targetKind: "text",
+				patch: {
+					label: (doc.fields[summary] as { label?: ProseTemplate }).label,
 				},
-			]);
-		});
+			},
+		]).doc;
 		expect(
 			slotsFor(restored, entityTargetKey(uuidByFieldId(restored, "name")))[
 				summary

@@ -25,7 +25,7 @@ import {
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { mutationIdentityAdmissionIssue } from "@/lib/doc/mutationIdentityAdmission";
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import type { Mutation } from "@/lib/doc/types";
 
@@ -93,9 +93,7 @@ describe("a batch of app-level scalars alone", () => {
 						);
 						expect(preparedCandidateHasAdmissionIssue(prepared)).toBe(false);
 						expect(prepared.nextDoc).toEqual(
-							produce(frozen, (draft) => {
-								applyMutations(draft, admitMutationBatch(batch));
-							}),
+							appliedBatch(frozen, admitMutationBatch(batch)).doc,
 						);
 					},
 				),

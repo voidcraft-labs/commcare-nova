@@ -18,7 +18,6 @@
  * anchor the plain path did not, in a batch that places several menus.
  */
 import * as fc from "fast-check";
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { advancedDocArbitrary } from "@/lib/commcare/__tests__/advancedDocArbitrary";
 import { menuScreenDocArbitrary } from "@/lib/commcare/__tests__/menuScreenDocArbitrary";
@@ -35,7 +34,7 @@ import {
 	MutationWireCanonicalityError,
 } from "@/lib/doc/mutationAdmission";
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
@@ -300,9 +299,7 @@ describe("a menu placed once per birth", () => {
 						draws.forEach((draw, index) => {
 							const mutation = placementOf(working, pool, draw, index);
 							const expected = plainOrderAfter(working, mutation);
-							working = produce(working, (draft) => {
-								applyMutations(draft, [mutation]);
-							});
+							working = appliedBatch(working, [mutation]).doc;
 							expect(working.moduleOrder).toEqual(expected);
 						});
 					},

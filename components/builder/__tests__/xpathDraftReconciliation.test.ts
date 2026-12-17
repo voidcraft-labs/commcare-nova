@@ -8,7 +8,6 @@
  * silently merged into the draft.
  */
 
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -21,7 +20,7 @@ import { buildExpressionEditorContext } from "@/lib/codemirror/expressionEditorC
 import { projectFormExpression } from "@/lib/doc/expressionText";
 import { expressionEditorContextFor } from "@/lib/doc/hooks/useXPathSlots";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { ExpressionSlotRef } from "@/lib/domain/expression/types";
@@ -87,9 +86,7 @@ function fixture(relevant = "../a = 'yes'"): BlueprintDoc {
 }
 
 function apply(doc: BlueprintDoc, ...mutations: Mutation[]): BlueprintDoc {
-	return produce(doc, (draft) => {
-		applyMutations(draft, mutations);
-	});
+	return appliedBatch(doc, mutations).doc;
 }
 
 const renameField = (uuid: string, id: string): Mutation =>

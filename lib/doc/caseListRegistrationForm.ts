@@ -34,10 +34,9 @@ import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import { input, term } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import { suffixUntilFree } from "@/lib/domain/idSlug";
-import { settledEditOf } from "@/lib/domain/settled";
 import { FORBIDDEN_CASE_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { planFieldCaseWrite } from "./fieldCaseWriteMutations";
-import { applyMutations } from "./mutations";
+import { appliedBatch } from "./mutations";
 import { walkFormFieldUuids } from "./mutations/helpers";
 import { formScaffoldMutations } from "./scaffolds";
 import {
@@ -393,17 +392,13 @@ function searchAnswerFieldMutations(
 		field,
 	}));
 	if (answers.every((answer) => answer.savesTo === undefined)) return mutations;
-	let candidate = settledEditOf(doc, (draft) => {
-		applyMutations(draft, [...prior, ...mutations]);
-	});
+	let candidate = appliedBatch(doc, [...prior, ...mutations]).doc;
 	for (const { field, savesTo } of answers) {
 		if (savesTo === undefined) continue;
 		const plan = planFieldCaseWrite(candidate, field.uuid, savesTo);
 		if (!plan.ok) continue;
 		mutations.push(...plan.mutations);
-		candidate = settledEditOf(candidate, (draft) => {
-			applyMutations(draft, plan.mutations);
-		});
+		candidate = appliedBatch(candidate, plan.mutations).doc;
 	}
 	return mutations;
 }

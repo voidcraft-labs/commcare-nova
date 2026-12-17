@@ -17,7 +17,7 @@ import { serializeWire } from "@/lib/commcare/xpath";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { possibleFinalSessionCaseTypes } from "@/lib/doc/caseOperationOrder";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type CaseOperation,
 	collectTranslationUnits,
@@ -1114,10 +1114,10 @@ describe("a translation that shows values of its own in a form over a set of cas
 				one.owner.fieldUuid === GREET &&
 				one.role === "field-label",
 		);
-		return produce(doc, (draft) => {
-			applyMutations(draft, [
-				{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
-			]);
+		const spanish = appliedBatch(doc, [
+			{ kind: "addLanguage", language: { language: "spa" }, wireCode: "es" },
+		]).doc;
+		return produce(spanish, (draft) => {
 			if (unit === undefined || draft.localization === undefined)
 				throw new Error("Missing the label's translation unit.");
 			draft.localization.translations.spa[unit.id] = {

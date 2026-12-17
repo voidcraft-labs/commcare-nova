@@ -86,7 +86,7 @@ import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
 import {
 	type BlueprintDoc,
@@ -3448,9 +3448,10 @@ const PAIRS: Readonly<
 	"owner-rule-given-to-worker": {
 		on: async () => {
 			const facts = factsOf(await ownerRuleReading());
-			const answered = produce(facts.doc, (draft) => {
-				applyMutations(draft, workerOwnerMutations(facts.doc, ["clinic"]));
-			});
+			const answered = appliedBatch(
+				facts.doc,
+				workerOwnerMutations(facts.doc, ["clinic"]),
+			).doc;
 			return { ...facts, read: facts.doc, doc: answered };
 		},
 		off: async () => factsOf(await ownerRuleReading()),

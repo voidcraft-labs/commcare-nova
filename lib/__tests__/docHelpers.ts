@@ -30,7 +30,7 @@ import {
 } from "@/lib/doc/fieldCaseWriteMutations";
 import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import { operationsFromFieldWrites } from "@/lib/doc/fieldWriteOperations";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type AppSettings,
@@ -724,11 +724,7 @@ function lowerCaseWrites(
 	// is done.
 	let work = settledCopyOf(doc);
 	const apply = (base: BlueprintDoc, mutations: readonly Mutation[]) =>
-		mutations.length === 0
-			? base
-			: produce(base, (draft) => {
-					applyMutations(draft, mutations);
-				});
+		mutations.length === 0 ? base : appliedBatch(base, mutations).doc;
 	const touched = new Set<Uuid>();
 	for (const formUuids of Object.values(doc.formOrder)) {
 		for (const formUuid of formUuids) {

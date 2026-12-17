@@ -10,7 +10,6 @@ import AdmZip from "adm-zip";
 import { isTag } from "domhandler";
 import { findAll } from "domutils";
 import { parseDocument } from "htmlparser2";
-import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
 import { compileCcz } from "@/lib/commcare/compiler";
@@ -20,7 +19,7 @@ import {
 	LOCATION_LEVELS,
 	locationOwnerFixture,
 } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc } from "@/lib/domain";
 import {
 	managedPlacesOwnerRules,
@@ -129,9 +128,10 @@ describe("managedPlacesOwnerRules", () => {
 describe("workerOwnerMutations", () => {
 	it("gives a case the rule changes to the worker who fills in the form, so the places ask nothing", () => {
 		expect(owners(doc)).toBeGreaterThan(0);
-		const answered = produce(doc, (draft) => {
-			applyMutations(draft, workerOwnerMutations(doc, ["clinic"]));
-		});
+		const answered = appliedBatch(
+			doc,
+			workerOwnerMutations(doc, ["clinic"]),
+		).doc;
 		expect(managedPlacesOwnerRules(answered, twoClinics)).toEqual([]);
 		/* The rule's case is one the form changes, which keeps its owner where
 		 * the form says none: the form now sets it to the submitting worker. */
@@ -162,9 +162,7 @@ describe("workerOwnerMutations", () => {
 });
 
 describe("the owner change the next publish makes", () => {
-	const answered = produce(doc, (draft) => {
-		applyMutations(draft, workerOwnerMutations(doc, ["clinic"]));
-	});
+	const answered = appliedBatch(doc, workerOwnerMutations(doc, ["clinic"])).doc;
 
 	it("holds where the document committed gives the worker a case CommCare HQ's app gives a place", () => {
 		expect(

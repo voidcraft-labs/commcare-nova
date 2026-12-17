@@ -94,7 +94,7 @@ import {
 	operationsFromFieldWrites,
 } from "@/lib/doc/fieldWriteOperations";
 import { mapFormLinkSemantics } from "@/lib/doc/formLinkSemanticsMap";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
@@ -178,17 +178,13 @@ function migrateFieldWrites(
 				formUuid,
 				writes.get(formUuid) ?? [],
 			);
-			migrated = settledEditOf(migrated, (draft) => {
-				applyMutations(draft, planned);
-			});
+			migrated = appliedBatch(migrated, planned).doc;
 			const preloads = planExplicitPreloads(
 				migrated,
 				formUuid,
 				preloaded.get(formUuid) ?? [],
 			);
-			migrated = settledEditOf(migrated, (draft) => {
-				applyMutations(draft, preloads);
-			});
+			migrated = appliedBatch(migrated, preloads).doc;
 		}
 	}
 	return migrated;

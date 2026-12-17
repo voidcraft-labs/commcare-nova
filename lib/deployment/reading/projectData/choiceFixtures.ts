@@ -4,13 +4,12 @@ import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import { readGlobalLookupIndex } from "@/lib/commcare/hq/lookupCoverage";
 import { needsFixtureIndexWitness } from "@/lib/commcare/lookup/fixtureIndexName";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
-import { withCandidate } from "@/lib/commcare/reader/candidate";
+import { withBatchCandidate } from "@/lib/commcare/reader/candidate";
 import type { ReadDraft } from "@/lib/commcare/reader/types";
 import {
 	type GlobalChoiceFixture,
 	observeGlobalChoiceFixture,
 } from "@/lib/deployment/globalChoiceFixture";
-import { applyMutations } from "@/lib/doc/mutations";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
 import type { BlueprintDoc } from "@/lib/domain";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
@@ -174,9 +173,7 @@ function candidateDocuments(draft: ReadDraft, platforms: readonly Platform[]) {
 		documents.set(
 			choice,
 			choice.mutations.length
-				? withCandidate(draft.doc, (working) => {
-						applyMutations(working, choice.mutations);
-					})
+				? withBatchCandidate(draft.doc, choice.mutations)
 				: draft.doc,
 		);
 		return true;

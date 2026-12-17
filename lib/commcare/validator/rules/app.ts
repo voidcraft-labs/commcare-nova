@@ -40,7 +40,6 @@ import {
 	type BlueprintAuthoredIdentityKind,
 	type BlueprintDoc,
 	blueprintTopologyIssues,
-	collectTranslationUnits,
 	duplicateSelectOptionValues,
 	hasGeneratedWording,
 	mintSelectOptionPlaceholder,
@@ -48,6 +47,7 @@ import {
 	proseTemplateText,
 	repairSelectOptionValue,
 	selectOptionValueProblem,
+	snapshotTranslationUnits,
 	type TranslationUnitRole,
 	translationEntryIntegrityIssue,
 	translationIsOutOfDate,
@@ -292,9 +292,7 @@ function validNavigationAddresses(doc: BlueprintDoc): ValidationError[] {
 
 /** Every target overlay must address a live unit and preserve typed tokens. */
 function validTranslationOverlays(doc: BlueprintDoc): ValidationError[] {
-	const units = new Map(
-		collectTranslationUnits(doc).map((unit) => [unit.id, unit]),
-	);
+	const units = snapshotTranslationUnits(doc);
 	const errors: ValidationError[] = [];
 	const flagLocaleValue = (
 		language: string,

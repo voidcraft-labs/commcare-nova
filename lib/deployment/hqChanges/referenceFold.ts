@@ -14,7 +14,7 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
@@ -23,7 +23,6 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
-import { settledEditOf } from "@/lib/domain/settled";
 import type { CasePropertyRename } from "@/lib/publish/hqChangesKinds";
 import { activeCasePropertyRenames } from "./renameLineage";
 export type ReferenceDocument =
@@ -139,9 +138,7 @@ function reduced(
 	doc: BlueprintDoc,
 	mutations: readonly Mutation[],
 ): BlueprintDoc {
-	return settledEditOf(doc, (draft) => {
-		applyMutations(draft, mutations);
-	});
+	return appliedBatch(doc, mutations).doc;
 }
 
 /** `doc` with `mutations` applied whole, or null where the batch does not apply to it. */

@@ -16,10 +16,9 @@
  */
 
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation } from "@/lib/doc/types";
 import { type BlueprintDoc, proseText, type Uuid } from "@/lib/domain";
-import { settledEditOf } from "@/lib/domain/settled";
 
 /** The question the edit adds. */
 export const RELATION = "9d2f4b6a-1c3e-4a5b-8c7d-6e5f4a3b2c11" as Uuid;
@@ -59,9 +58,7 @@ export function edit(doc: BlueprintDoc): readonly Mutation[] {
 			plainLabel: true,
 		},
 	} as Mutation;
-	const withQuestion = settledEditOf(doc, (draft) => {
-		applyMutations(draft, [add]);
-	});
+	const withQuestion = appliedBatch(doc, [add]).doc;
 	const saves = planFieldCaseWrite(withQuestion, RELATION, {
 		caseType: CHILD_TYPE,
 		property: PROPERTY,

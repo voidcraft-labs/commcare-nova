@@ -34,7 +34,7 @@ import {
 	formCasePlacementView,
 } from "@/lib/doc/casePlacements";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, CaseOperationWrite, Uuid } from "@/lib/domain";
 import {
 	CASE_CLAIM_CASE_TYPE,
@@ -1968,11 +1968,9 @@ describe("a write to a name CommCare keeps for a case's own information", () => 
 			});
 		});
 		const holds = placementsToHold(next);
-		const recorded = produce(next, (draft) => {
-			applyMutations(draft, [
-				{ kind: "holdPlacements", holds: structuredClone([...holds]) },
-			]);
-		});
+		const recorded = appliedBatch(next, [
+			{ kind: "holdPlacements", holds: structuredClone([...holds]) },
+		]).doc;
 		expect(
 			recorded.forms[formUuid].caseOperations?.find(
 				(operation) => operation.uuid === HELD_UPDATE,

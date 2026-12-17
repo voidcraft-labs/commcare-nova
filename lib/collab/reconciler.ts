@@ -6,7 +6,7 @@
  *
  *   displayed === fold(confirmedDoc, [...sentPending, ...humanUncommitted()])
  *
- * where `fold(doc, batches)` folds each batch onto `doc` via `applyMutations`.
+ * where `fold(doc, batches)` folds each batch onto `doc` via `appliedBatch`.
  * `displayed` is the doc the store holds (what the user sees + edits);
  * `confirmedDoc` is the last server-confirmed blueprint at `baseSeq`;
  * `sentPending` is every batch this tab has PUT whose own echo hasn't
@@ -73,7 +73,6 @@
  * tests exercise against a real store instance.
  */
 
-import type { Draft } from "immer";
 import { v4 as uuidv4 } from "uuid";
 import { CasePropertyRenamePlanError } from "@/lib/doc/casePropertyRenames";
 import { deepEqual } from "@/lib/doc/deepEqual";
@@ -86,7 +85,7 @@ import {
 	admitMutationBatch,
 	type MutationWireCanonicalityReason,
 } from "@/lib/doc/mutationAdmission";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	NO_RECORDED_HOLDS,
 	type PlacementHold,
@@ -94,11 +93,7 @@ import {
 	readPlacementHolds,
 } from "@/lib/doc/placementHolds";
 import type { BlueprintDocStoreApi } from "@/lib/doc/store";
-import type {
-	BlueprintDoc,
-	BlueprintDocShape,
-	Mutation,
-} from "@/lib/doc/types";
+import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import type { PersistableDoc, Uuid } from "@/lib/domain";
 import { documentKeys } from "@/lib/domain/documentKeys";
 import { settledEditOf } from "@/lib/domain/settled";
@@ -521,15 +516,6 @@ export interface Reconciler {
 	dispose(): void;
 }
 
-/** Apply one batch to an Immer draft. It also keeps `fieldParent` current,
- *  so a folded doc stays a hydrated working doc. */
-function applyBatch(
-	draft: Draft<BlueprintDocShape>,
-	batch: AdmittedMutationBatch,
-): void {
-	applyMutations(draft, batch);
-}
-
 /** Fold a list of mutation batches onto a doc, left to right. Each fold is an
  *  Immer `produce` so `confirmedDoc` / `localBase` stay structurally shared and
  *  the input doc is never mutated. */
@@ -540,9 +526,7 @@ function foldBatches(
 	let acc = doc;
 	for (const batch of batches) {
 		if (batch.length === 0) continue;
-		acc = settledEditOf(acc, (draft) => {
-			applyBatch(draft, batch);
-		});
+		acc = appliedBatch(acc, batch).doc;
 	}
 	return acc;
 }
@@ -1404,9 +1388,7 @@ export function createReconciler(
 	 *  refold keeps the invariant airtight if the human edited since the PUT. */
 	function applyEcho(frame: MutationFrame): void {
 		const humanBatches = humanUncommitted();
-		confirmedDoc = settledEditOf(confirmedDoc, (draft) => {
-			applyBatch(draft, frame.mutations);
-		});
+		confirmedDoc = appliedBatch(confirmedDoc, frame.mutations).doc;
 		setCanonicalRevision(frame.seq);
 		dropBatch(frame.batchId);
 		refoldDisplayed(humanBatches, frame.mutations);
@@ -1420,9 +1402,7 @@ export function createReconciler(
 	 *  where it lands, and undoing reaches only what this author did. */
 	function applyRemote(frame: MutationFrame): void {
 		const humanBatches = humanUncommitted();
-		confirmedDoc = settledEditOf(confirmedDoc, (draft) => {
-			applyBatch(draft, frame.mutations);
-		});
+		confirmedDoc = appliedBatch(confirmedDoc, frame.mutations).doc;
 		setCanonicalRevision(frame.seq);
 		if (frame.kind === "publish-placement") recordFrameHolds(frame);
 		refoldDisplayed(humanBatches, frame.mutations);

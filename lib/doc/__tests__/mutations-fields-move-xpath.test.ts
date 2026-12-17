@@ -1,4 +1,3 @@
-import { produce } from "immer";
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
@@ -6,7 +5,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { projectFormExpression } from "@/lib/doc/expressionText";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { applyMutations } from "@/lib/doc/mutations";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
@@ -181,13 +180,9 @@ describe("field moves project stable references", () => {
 			).toBe(false);
 			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 			try {
-				expect(
-					toPersistableDoc(
-						produce(before, (draft) => {
-							applyMutations(draft, [mutation]);
-						}),
-					),
-				).toEqual(toPersistableDoc(before));
+				expect(toPersistableDoc(appliedBatch(before, [mutation]).doc)).toEqual(
+					toPersistableDoc(before),
+				);
 			} finally {
 				warn.mockRestore();
 			}
