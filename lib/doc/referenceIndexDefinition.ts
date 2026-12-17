@@ -78,7 +78,6 @@ import {
 	expressionSlotValues,
 	translatedFieldProse,
 } from "@/lib/domain/referenceSlots";
-import { settledCopyOf } from "@/lib/domain/settled";
 import { moduleCaseProperties } from "./moduleCaseProperties";
 
 // ── Index primitives ────────────────────────────────────────────────
@@ -1227,13 +1226,10 @@ function extractProseRefs(
 // ── Definition ──────────────────────────────────────────────────────
 
 /**
- * The index of `given`, derived from the document alone. Two phases:
+ * The index of `doc`, derived from the document alone. Two phases:
  * declarations first (every form's case-operation writes), then edges.
  */
-export function buildReferenceIndex(given: BlueprintDoc): ReferenceIndex {
-	// Settled, so the app-wide answers each carrier's extraction asks for are
-	// derived once (`settled.ts::settledCopyOf`).
-	const doc = settledCopyOf(given);
+export function buildReferenceIndex(doc: BlueprintDoc): ReferenceIndex {
 	const index = emptyReferenceIndex();
 	const placement = documentPlacement(doc);
 	const contexts = new Map<string, CarrierContext>();

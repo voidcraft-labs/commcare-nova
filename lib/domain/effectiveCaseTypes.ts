@@ -44,21 +44,16 @@
 // absent as "no opinion" — missing metadata is not a fact.
 //
 // This is a derived view, never persisted, no migration. Like every other
-// whole-app answer it is derived from, and kept for, a document nothing can
-// write (`settled.ts::settledCopyOf`): a draft or a document with an open
-// part is asked afresh each time.
+// whole-app answer it is kept in the table of answers (`answers.ts`) for a
+// document nothing can write: a document with an open part is derived for
+// each time.
 
+import { documentAnswer } from "./answers";
 import type { BlueprintDoc, CaseType } from "./blueprint";
 import type { CasePropertyDataType } from "./casePropertyTypes";
 import { inferExpressionTypes } from "./expression/inference";
-import { settledCopyOf } from "./settled";
 import { isStandardCaseListProperty } from "./standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "./usercase";
-
-const MATERIALIZABLE_CASE_TYPES_CACHE = new WeakMap<
-	BlueprintDoc,
-	readonly CaseType[]
->();
 
 /**
  * The effective case-type catalog for a doc — declared entries with
@@ -92,55 +87,48 @@ export function effectiveWorkerCaseType(doc: BlueprintDoc): CaseType {
  * explicit standard entry retains its authoring projection while runtime SQL
  * still reads the first-class case column.
  */
-export function materializableCaseTypes(
-	given: BlueprintDoc,
-): readonly CaseType[] {
-	const doc = settledCopyOf(given);
-	const cached = MATERIALIZABLE_CASE_TYPES_CACHE.get(doc);
-	if (cached !== undefined) return cached;
-	// A projection over the one memoized build — an entry is
-	// standard-INJECTED (dropped here) iff its name is standard and no
-	// declaration carries it; everything else, including a declared
-	// standard-named property, passes through by reference.
-	const declaredByType = new Map(
-		(doc.caseTypes ?? []).map((ct) => [
-			ct.name,
-			new Set(ct.properties.map((p) => p.name)),
-		]),
-	);
-	const built = effectiveCaseTypes(doc)
-		.filter((ct) => ct.name !== USERCASE_CASE_TYPE)
-		.map((ct) => {
-			const declared = declaredByType.get(ct.name);
-			const properties = ct.properties.filter(
-				(p) => !isStandardCaseListProperty(p.name) || declared?.has(p.name),
-			);
-			return properties.length === ct.properties.length
-				? ct
-				: { ...ct, properties };
-		});
-	MATERIALIZABLE_CASE_TYPES_CACHE.set(doc, built);
-	return built;
-}
-
-const entryTypes = new WeakMap<BlueprintDoc, readonly CaseType[]>();
+export const materializableCaseTypes: (
+	doc: BlueprintDoc,
+) => readonly CaseType[] = documentAnswer(
+	"materializable case types",
+	(doc): readonly CaseType[] => {
+		// A projection over the one memoized build — an entry is
+		// standard-INJECTED (dropped here) iff its name is standard and no
+		// declaration carries it; everything else, including a declared
+		// standard-named property, passes through by reference.
+		const declaredByType = new Map(
+			(doc.caseTypes ?? []).map((ct) => [
+				ct.name,
+				new Set(ct.properties.map((p) => p.name)),
+			]),
+		);
+		const built = effectiveCaseTypes(doc)
+			.filter((ct) => ct.name !== USERCASE_CASE_TYPE)
+			.map((ct) => {
+				const declared = declaredByType.get(ct.name);
+				const properties = ct.properties.filter(
+					(p) => !isStandardCaseListProperty(p.name) || declared?.has(p.name),
+				);
+				return properties.length === ct.properties.length
+					? ct
+					: { ...ct, properties };
+			});
+		return built;
+	},
+);
 
 /** Case schemas a form or a worker's list reads. Worker records have their
  * system-defined schema, while sample-data creation only offers authored
  * types through materializableCaseTypes. */
-export function entryCaseTypes(given: BlueprintDoc): readonly CaseType[] {
-	const doc = settledCopyOf(given);
-	const cached = entryTypes.get(doc);
-	if (cached) return cached;
-	const catalog = materializableCaseTypes(doc);
-	const types = Object.values(doc.modules).some(
-		(menu) => menu.caseType === USERCASE_CASE_TYPE,
-	)
-		? [...catalog, effectiveWorkerCaseType(doc)]
-		: catalog;
-	entryTypes.set(doc, types);
-	return types;
-}
+export const entryCaseTypes: (doc: BlueprintDoc) => readonly CaseType[] =
+	documentAnswer("entry case types", (doc): readonly CaseType[] => {
+		const catalog = materializableCaseTypes(doc);
+		return Object.values(doc.modules).some(
+			(menu) => menu.caseType === USERCASE_CASE_TYPE,
+		)
+			? [...catalog, effectiveWorkerCaseType(doc)]
+			: catalog;
+	});
 
 /**
  * Every concrete type opinion supplied by a writer, grouped by

@@ -335,8 +335,8 @@ still be written makes one on purpose, types it `BlueprintDocShape`, and says
 so. A copy of a fixture made only to write to it hands production a kind of
 document it never holds.
 
-A derivation that remembers answers still checks at run time that the document
-it is handed is settled, because a value can get past the compiler: a client
+The table of answers (`lib/domain/answers.ts`) still checks at run time that
+every subject it is handed is settled before it keeps an answer, because a value can get past the compiler: a client
 payload nobody hydrated, or one that came through `any`. A test of that check
 builds its subject, an open copy, a draft or a root frozen around open parts,
 with `mistypedAsSettled` (`lib/__tests__/mistypedAsSettled.ts`), the one

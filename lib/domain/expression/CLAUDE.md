@@ -146,7 +146,12 @@ candidate even during that step. The checker keeps ID inference separate
 from the full walk so a projected ID does not require checking all nested
 predicates again. The full walk checks those predicates in their actual rows.
 
-`typeOf` uses the same walk and cache without applying the slot's root expectation.
+`typeOf` uses the same walk and kept outcomes without applying the slot's root
+expectation. An outcome is a part answer of the table (`typeChecker.ts::checked`):
+kept for a settled node, by its context's identity and the reading it is asked
+in. A read that comes back round to an outcome still being worked out is
+unknown, and nothing worked out under that stand-in is kept, so no outcome
+depends on which slot was checked first.
 Its `NodeType` separates semantic `data`, Core's native `held` class, and optional
 record identity `caseIdOf`. `scalarDataType` projects scalar data for consumers
 that need it; row nodes and sequences have no scalar projection. Case-query row

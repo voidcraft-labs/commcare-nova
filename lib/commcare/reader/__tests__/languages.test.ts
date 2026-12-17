@@ -492,11 +492,14 @@ describe("a reading whose source is not among its first two languages", () => {
 			defaultLanguage: "eng",
 			languageOrder: ["eng", "fra", "spa"],
 		});
+		// The mutations are worked out before the replay's edit: a document
+		// built inside another edit's recipe is left open.
+		const mutations = diffDocsToMutations(
+			emptyBlueprintDoc("app-1"),
+			read.draft.doc,
+		);
 		const replayed = produce(emptyBlueprintDoc("app-1"), (draft) => {
-			applyMutations(
-				draft,
-				diffDocsToMutations(emptyBlueprintDoc("app-1"), read.draft.doc),
-			);
+			applyMutations(draft, mutations);
 		});
 		expect(toPersistableDoc(replayed).localization).toEqual(
 			toPersistableDoc(read.draft.doc).localization,

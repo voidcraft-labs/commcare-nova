@@ -13,7 +13,7 @@
 
 import {
 	type FormLinkProjectionContext,
-	moduleFrameActionsBuildableIn,
+	menuFrameActionsBuildable,
 } from "@/lib/commcare/formLinkProjection";
 import { writtenSaveToCaseBlocks } from "@/lib/commcare/xform/caseOps";
 import {
@@ -47,7 +47,7 @@ export function sourceBlockCaseWrites(
 	// name, a case type that is no identifier: each a finding of its own) is
 	// answered as if every write stood in its source, so the answer stays
 	// total over every document the validator sees.
-	const inSource = !moduleFrameActionsBuildableIn(doc, linkContext, moduleUuid)
+	const inSource = !menuFrameActionsBuildable(doc, moduleUuid)
 		? new Set(orderedCaseOperations(form).map((operation) => operation.uuid))
 		: new Set(
 				writtenSaveToCaseBlocks(

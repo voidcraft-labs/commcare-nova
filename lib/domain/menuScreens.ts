@@ -20,6 +20,7 @@
 
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { advancedLoadTags, menuEmittedAdvanced } from "./advancedEntryDatums";
+import { partsAnswer } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import {
 	type DatumEntry,
@@ -43,7 +44,6 @@ import {
 	moduleHasCaseListMenuItem,
 	moduleShowsFormsInMenuAbove,
 } from "./modules";
-import { isSettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /** The one source every reader of this file takes. */
@@ -175,56 +175,52 @@ function screensOf(doc: MenuScreenSource): Screens {
 	return { contributors, entries };
 }
 
-/** A value no write can reach any more (`settled.ts`). */
-function settled(value: unknown): boolean {
-	return typeof value !== "object" || value === null || isSettled(value);
+/** The parts of a document a screen reads, each a subject of its answer. */
+interface ScreenParts {
+	readonly modules: MenuScreenSource["modules"];
+	readonly moduleOrder: MenuScreenSource["moduleOrder"];
+	readonly retainedMenuOrder: NonNullable<
+		MenuScreenSource["appSettings"]
+	>["retainedMenuOrder"];
+	readonly forms: MenuScreenSource["forms"];
+	readonly formOrder: MenuScreenSource["formOrder"];
+	readonly caseTypes: MenuScreenSource["caseTypes"];
 }
 
-/** Whether every part of `doc` a screen reads is settled. */
-function screenPartsSettled(doc: MenuScreenSource): boolean {
-	if (
-		!settled(doc.modules) ||
-		!settled(doc.moduleOrder) ||
-		!settled(doc.appSettings?.retainedMenuOrder) ||
-		!settled(doc.forms) ||
-		!settled(doc.formOrder)
-	)
-		return false;
-	for (const mod of Object.values(doc.modules))
-		if (!settled(mod) || !settled(mod?.caseListRegistrationForm)) return false;
-	for (const order of Object.values(doc.formOrder))
-		if (!settled(order)) return false;
-	return true;
-}
-
-/**
- * The screens of a document whose screen parts are settled, remembered by the
- * identity of those four parts; a draft or a part still open to a write gets
- * a walk of its own on every call, because a remembered answer for an object
- * that changed under it would be a wrong verdict.
- */
-const screensByParts = new WeakMap<
-	object,
-	WeakMap<object, WeakMap<object, WeakMap<object, Screens>>>
->();
+/** The screens of a document, an answer of the parts a screen reads
+ * (`answers.ts`), so every holder of the same parts shares one walk. */
+const screensOfParts = partsAnswer(
+	"menu screens",
+	{
+		modules: true,
+		moduleOrder: true,
+		retainedMenuOrder: true,
+		forms: true,
+		formOrder: true,
+		caseTypes: true,
+	},
+	(parts: ScreenParts) =>
+		screensOf({
+			modules: parts.modules,
+			moduleOrder: parts.moduleOrder,
+			forms: parts.forms,
+			formOrder: parts.formOrder,
+			caseTypes: parts.caseTypes,
+			...(parts.retainedMenuOrder !== undefined && {
+				appSettings: { retainedMenuOrder: parts.retainedMenuOrder },
+			}),
+		}),
+);
 
 function knownScreens(doc: MenuScreenSource): Screens {
-	const byOrder = screensByParts.get(doc.modules);
-	const sequence = doc.appSettings?.retainedMenuOrder ?? doc.moduleOrder;
-	const byForms = byOrder?.get(sequence);
-	const byFormOrder = byForms?.get(doc.forms);
-	const known = byFormOrder?.get(doc.formOrder);
-	if (known !== undefined) return known;
-	const screens = screensOf(doc);
-	if (!screenPartsSettled(doc)) return screens;
-	const order = byOrder ?? new WeakMap();
-	if (byOrder === undefined) screensByParts.set(doc.modules, order);
-	const forms = byForms ?? new WeakMap();
-	if (byForms === undefined) order.set(sequence, forms);
-	const formOrder = byFormOrder ?? new WeakMap();
-	if (byFormOrder === undefined) forms.set(doc.forms, formOrder);
-	formOrder.set(doc.formOrder, screens);
-	return screens;
+	return screensOfParts({
+		modules: doc.modules,
+		moduleOrder: doc.moduleOrder,
+		retainedMenuOrder: doc.appSettings?.retainedMenuOrder,
+		forms: doc.forms,
+		formOrder: doc.formOrder,
+		caseTypes: doc.caseTypes,
+	});
 }
 
 /** The modules whose forms list on the screen, in module order. */

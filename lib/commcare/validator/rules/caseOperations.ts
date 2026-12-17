@@ -107,7 +107,7 @@ import {
 	formCaseSelections,
 	menuEmittedAdvanced,
 } from "@/lib/domain/advancedEntryDatums";
-import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import {
 	basicOwnExternalIdDayValue,
 	caseSlotFacts,
@@ -206,7 +206,6 @@ interface OperationRuleContext {
 	readonly moduleUuid: Uuid;
 	readonly fields: ReadonlyMap<Uuid, OperationFieldContext>;
 	readonly caseTypes: ReturnType<typeof effectiveCaseTypes>;
-	readonly relations: () => ReturnType<typeof appCaseRelationCatalog>;
 	readonly caseTypesByName: ReadonlyMap<
 		string,
 		ReturnType<typeof effectiveCaseTypes>[number]
@@ -279,7 +278,6 @@ function operationRuleContext(
 	moduleUuid: Uuid,
 	lookupTables?: LookupTypeIndex,
 ): OperationRuleContext {
-	let relations: ReturnType<typeof appCaseRelationCatalog> | undefined;
 	const caseTypes = effectiveCaseTypes(doc);
 	const fields = collectFormFields(doc, formUuid);
 	return {
@@ -289,7 +287,6 @@ function operationRuleContext(
 		formUuid,
 		moduleUuid,
 		fields,
-		relations: () => (relations ??= appCaseRelationCatalog(doc)),
 		caseTypes,
 		caseTypesByName: new Map(
 			caseTypes.map((caseType) => [caseType.name, caseType]),
@@ -3746,27 +3743,26 @@ function validatePredicateSlot(
 }
 
 /** The id each session value a form's case changes read prints as, from
- * the entry that opens the form, resolved once per rule pass. */
-const datumIdsByContext = new WeakMap<
-	OperationRuleContext,
-	ReturnType<typeof entryDatumIdResolver>
->();
+ * the entry that opens the form in `moduleUuid`: an answer of the document
+ * per menu and form, read from the document's one entry-metadata
+ * projection. */
+const entryDatumIdOf = documentAnswerBy(
+	"caseOperationEntryDatumIds",
+	(moduleUuid: Uuid, formUuid: Uuid) => [moduleUuid, formUuid],
+	(doc: BlueprintDoc, moduleUuid: Uuid, formUuid: Uuid) =>
+		entryDatumIdResolver(
+			entryDatumIds(
+				doc,
+				formLinkProjectionContext(doc, { entryMetadataOnly: true }),
+				moduleUuid,
+				formUuid,
+			),
+		),
+);
 function operationDatumId(
 	ctx: OperationRuleContext,
 ): ReturnType<typeof entryDatumIdResolver> {
-	let resolver = datumIdsByContext.get(ctx);
-	if (resolver === undefined) {
-		resolver = entryDatumIdResolver(
-			entryDatumIds(
-				ctx.doc,
-				formLinkProjectionContext(ctx.doc, { entryMetadataOnly: true }),
-				ctx.moduleUuid,
-				ctx.formUuid,
-			),
-		);
-		datumIdsByContext.set(ctx, resolver);
-	}
-	return resolver;
+	return entryDatumIdOf(ctx.doc, ctx.moduleUuid, ctx.formUuid);
 }
 
 /**

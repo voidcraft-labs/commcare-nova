@@ -20,7 +20,6 @@ import {
 	projectAfterSubmit,
 } from "@/lib/commcare/formLinkProjection";
 import { instanceScanRead } from "@/lib/commcare/hqInstanceScan";
-import { identityLookupWireNaming } from "@/lib/commcare/lookup/naming";
 import {
 	CONNECT_SOURCE_TEXT_WORDS,
 	formSourceTexts,
@@ -98,6 +97,7 @@ import { validateCaseOptionsSources } from "./caseOptionsSource";
 import { validateCasePlacements } from "./casePlacement";
 import { formDisplayCondition } from "./displayConditions";
 import {
+	linkRulesProjection,
 	linksSharingFirstMenuCase,
 	menuAboveLinkTargets,
 } from "./formsInMenuAbove";
@@ -636,34 +636,11 @@ function parentNameOf(doc: BlueprintDoc, mod: Module): string | undefined {
 }
 
 /**
- * The projection context the form-link rules read, built once per document.
- * The rules run per form, but the context (module/form sequences plus every
- * form's expanded actions, cached) is document-wide; rebuilding it per form
- * would re-expand every target form's actions for every source form.
- */
-const projectionContexts = new WeakMap<
-	BlueprintDoc,
-	FormLinkProjectionContext
->();
-/** The projection the link-datum rules read. A link's condition and datum
- * values may read a data table, which prints under a Project's naming the
- * validator does not hold; the rules compare datum ids only, so every table
- * prints under its own id (`identityLookupWireNaming`). */
-function projectionContextFor(doc: BlueprintDoc): FormLinkProjectionContext {
-	const held = projectionContexts.get(doc);
-	if (held !== undefined) return held;
-	const built = formLinkProjectionContext(doc, {
-		lookupNaming: identityLookupWireNaming(),
-	});
-	projectionContexts.set(doc, built);
-	return built;
-}
-
-/**
- * The entry plan the source-write and session-read rules read, built once
- * per validation run. It names every datum an entry declares (ids, case
- * types, selection cardinality) without compiling the selectors, whose lookup
- * reads need a Project's lookup naming the validator never holds.
+ * The entry plan the source-write and session-read rules read, one per
+ * document (`formLinkProjectionContext` keeps it). It names every datum an
+ * entry declares (ids, case types, selection cardinality) without compiling
+ * the selectors, whose lookup reads need a Project's lookup naming the
+ * validator never holds.
  */
 export function entryPlanContext(doc: BlueprintDoc): FormLinkProjectionContext {
 	return formLinkProjectionContext(doc, { entryMetadataOnly: true });
@@ -988,11 +965,7 @@ function formLinkValidation(
 	if (hasDatumCollision) return errors;
 	let projected: ReturnType<typeof projectAfterSubmit>;
 	try {
-		projected = projectAfterSubmit(
-			doc,
-			projectionContextFor(doc),
-			ctx.formUuid,
-		);
+		projected = projectAfterSubmit(doc, linkRulesProjection(doc), ctx.formUuid);
 	} catch (error) {
 		// A destination's case list reads a related case its walk cannot
 		// reach, so no session can be built to compare against; the rule of

@@ -35,7 +35,9 @@ import {
 	type CaseOperation,
 	type CasePlacement,
 	caseHasSubmittedAttribution,
+	type FormCaseScalarText,
 	type FormCaseSelection,
+	formCaseScalarText,
 	isCaseOperationIdentifier,
 	isStandardCaseListProperty,
 	opensWithWorkerValue,
@@ -57,6 +59,7 @@ import {
 	opensCase,
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
+import { documentAnswer, documentAnswerBy } from "@/lib/domain/answers";
 import {
 	appendedNameTaken,
 	basicCaseSlots,
@@ -1014,45 +1017,78 @@ function formKindOf(
 		: emittedModuleKind(doc, moduleUuid);
 }
 
-const plans = new WeakMap<BlueprintDoc, Map<string, CorePlan>>();
+/**
+ * The plan of `formUuid` as `kind`, with `exclude` (sorted) kept out of
+ * every basic slot and `forceBasic` planned in one where it is eligible. One
+ * answer per document and these four: a form is asked for under several
+ * option sets in one pass, and the kind is resolved before the ask so a
+ * plan asked with its menu's kind and with none is one answer.
+ */
+const keptCorePlan = documentAnswerBy(
+	"case placement plan",
+	(
+		formUuid: Uuid,
+		kind: "basic" | "advanced",
+		exclude: readonly Uuid[],
+		forceBasic: Uuid | undefined,
+	) => [formUuid, kind, exclude.join(","), forceBasic],
+	(doc, formUuid, kind, exclude, forceBasic): CorePlan & FormPlacements => {
+		const f = caseSlotFacts(doc, formUuid);
+		const core: CoreOptions = {
+			exclude: new Set([
+				...exclude,
+				...authoredCaseChangePaths(doc, formUuid).keys(),
+				...f.operations
+					.filter(needsCaseBlock)
+					.map((operation) => operation.uuid),
+			]),
+			carried: new Set(carriedCreates(doc, formUuid).keys()),
+			...(forceBasic !== undefined && { forceBasic }),
+		};
+		return withInexpressibleHolds(
+			doc,
+			formUuid,
+			kind === "advanced" ? planAdvancedCore(f, core) : planCore(f, core),
+		);
+	},
+);
+
+/**
+ * `plan` with the form's inexpressible holds, found when first read: finding
+ * them asks what each hold's menu kind is, and the menu kind asks for plans
+ * of a basic form (`moduleKind.ts`), which never read them. The holds are
+ * no own enumerable property, so freezing the plan, and any walk over its
+ * values, never reads them.
+ */
+function withInexpressibleHolds(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	plan: CorePlan,
+): CorePlan & FormPlacements {
+	const placements = {
+		...plan,
+		get inexpressible(): readonly InexpressibleHold[] {
+			return formInexpressibleHolds(doc, formUuid);
+		},
+	};
+	Object.defineProperty(placements, "inexpressible", { enumerable: false });
+	return placements;
+}
 
 function corePlan(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	options: PlanPlacementsOptions | undefined,
 	forceBasic?: Uuid,
-): CorePlan {
-	const kind = formKindOf(doc, formUuid, options?.moduleKind);
-	const exclude = [...(options?.excludeBasic ?? [])].sort();
-	const key = `${formUuid}\u0000${kind}\u0000${exclude.join(",")}\u0000${forceBasic ?? ""}`;
-	let forms = plans.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		plans.set(doc, forms);
-	}
-	const known = forms.get(key);
-	if (known !== undefined) return known;
-	const f = caseSlotFacts(doc, formUuid);
-	const core: CoreOptions = {
-		exclude: new Set([
-			...exclude,
-			...authoredCaseChangePaths(doc, formUuid).keys(),
-			...f.operations.filter(needsCaseBlock).map((operation) => operation.uuid),
-		]),
-		carried: new Set(carriedCreates(doc, formUuid).keys()),
-		...(forceBasic !== undefined && { forceBasic }),
-	};
-	const plan =
-		kind === "advanced" ? planAdvancedCore(f, core) : planCore(f, core);
-	forms.set(key, plan);
-	return plan;
+): CorePlan & FormPlacements {
+	return keptCorePlan(
+		doc,
+		formUuid,
+		formKindOf(doc, formUuid, options?.moduleKind),
+		[...(options?.excludeBasic ?? [])].sort(),
+		forceBasic,
+	);
 }
-
-const formPlans = new WeakMap<BlueprintDoc, Map<string, FormPlacements>>();
-const inexpressibleHolds = new WeakMap<
-	BlueprintDoc,
-	Map<Uuid, readonly InexpressibleHold[]>
->();
 
 /**
  * Every subject of `formUuid` holding a placement that no longer expresses
@@ -1061,72 +1097,42 @@ const inexpressibleHolds = new WeakMap<
  * `no-close`). Whether a hold expresses its subject reads the document
  * alone, so the list is one per form whatever options a plan is made with.
  */
-function formInexpressibleHolds(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-): readonly InexpressibleHold[] {
-	let forms = inexpressibleHolds.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		inexpressibleHolds.set(doc, forms);
-	}
-	const known = forms.get(formUuid);
-	if (known !== undefined) return known;
-	const f = caseSlotFacts(doc, formUuid);
-	const found: InexpressibleHold[] = [];
-	const check = (subject: PlacementSubject, held: CasePlacement): void => {
-		const [first, ...rest] = placementIneligibility(
-			doc,
-			formUuid,
-			subject,
-			held,
-		);
-		if (first !== undefined)
-			found.push({ subject, held, reasons: [first, ...rest] });
-	};
-	for (const op of f.operations)
-		if (op.placement !== undefined)
-			check({ kind: "operation", operationUuid: op.uuid }, op.placement);
-	const ownClose = f.form.ownClosePlacement;
-	if (ownClose !== undefined) check({ kind: "own-close" }, ownClose);
-	forms.set(formUuid, found);
-	return found;
-}
+const formInexpressibleHolds = documentAnswerBy(
+	"inexpressible case placements",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid): readonly InexpressibleHold[] => {
+		const f = caseSlotFacts(doc, formUuid);
+		const found: InexpressibleHold[] = [];
+		const check = (subject: PlacementSubject, held: CasePlacement): void => {
+			const [first, ...rest] = placementIneligibility(
+				doc,
+				formUuid,
+				subject,
+				held,
+			);
+			if (first !== undefined)
+				found.push({ subject, held, reasons: [first, ...rest] });
+		};
+		for (const op of f.operations)
+			if (op.placement !== undefined)
+				check({ kind: "operation", operationUuid: op.uuid }, op.placement);
+		const ownClose = f.form.ownClosePlacement;
+		if (ownClose !== undefined) check({ kind: "own-close" }, ownClose);
+		return found;
+	},
+);
 
 /**
- * Where each case change of `formUuid` is kept in CommCare HQ. The
- * inexpressible holds are found when first read: finding them asks what
- * each hold's menu kind is, and the menu kind asks for plans of a basic
- * form (`moduleKind.ts`), which never read them.
+ * Where each case change of `formUuid` is kept in CommCare HQ: the form's
+ * plan with no subject forced into a basic slot. The inexpressible holds are
+ * found when first read (`withInexpressibleHolds`).
  */
 export function planPlacements(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	options?: PlanPlacementsOptions,
 ): FormPlacements {
-	const kind = formKindOf(doc, formUuid, options?.moduleKind);
-	const exclude = [...(options?.excludeBasic ?? [])].sort();
-	const key = `${formUuid}\u0000${kind}\u0000${exclude.join(",")}`;
-	let forms = formPlans.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		formPlans.set(doc, forms);
-	}
-	const known = forms.get(key);
-	if (known !== undefined) return known;
-	const core = corePlan(doc, formUuid, { ...options, moduleKind: kind });
-	let inexpressible: readonly InexpressibleHold[] | undefined;
-	const plan: FormPlacements = {
-		formKind: core.formKind,
-		placements: core.placements,
-		...(core.advanced !== undefined && { advanced: core.advanced }),
-		get inexpressible() {
-			inexpressible ??= formInexpressibleHolds(doc, formUuid);
-			return inexpressible;
-		},
-	};
-	forms.set(key, plan);
-	return plan;
+	return corePlan(doc, formUuid, options);
 }
 
 /** Find the Basic worker update and overlapping authored root writes.
@@ -1292,42 +1298,11 @@ export function ownCaseChangesBesideOwn(
  * from take the trimmed sibling (`lib/domain/caseScalarTextGuard.ts`), where
  * any other Save to Case block trims and checks its own values.
  */
-export function placedBasic(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-): (operationUuid: Uuid) => boolean {
-	return heldPredicate(placedPredicates, doc, formUuid, derivePlacedBasic);
-}
-
-/** Each form's predicate, worked out once per document object. */
-type FormPredicates = WeakMap<
-	BlueprintDoc,
-	Map<Uuid, (operationUuid: Uuid) => boolean>
->;
-const placedPredicates: FormPredicates = new WeakMap();
-const siblingPredicates: FormPredicates = new WeakMap();
-
-function heldPredicate(
-	held: FormPredicates,
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	derive: (
-		doc: BlueprintDoc,
-		formUuid: Uuid,
-	) => (operationUuid: Uuid) => boolean,
-): (operationUuid: Uuid) => boolean {
-	let forms = held.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		held.set(doc, forms);
-	}
-	let predicate = forms.get(formUuid);
-	if (predicate === undefined) {
-		predicate = derive(doc, formUuid);
-		forms.set(formUuid, predicate);
-	}
-	return predicate;
-}
+export const placedBasic = documentAnswerBy(
+	"placed in a basic or advanced action",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid) => derivePlacedBasic(doc, formUuid),
+);
 
 function derivePlacedBasic(
 	doc: BlueprintDoc,
@@ -1365,26 +1340,38 @@ function derivePlacedBasic(
  * (`caseOps.ts::sharedRowSibling`). The question keeps its check wherever the
  * own case's change is (`placedBasic`).
  */
-export function readsTrimmedSibling(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-): (operationUuid: Uuid) => boolean {
-	return heldPredicate(
-		siblingPredicates,
-		doc,
-		formUuid,
-		deriveReadsTrimmedSibling,
-	);
-}
+export const readsTrimmedSibling = documentAnswerBy(
+	"reads a trimmed sibling",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid) => deriveReadsTrimmedSibling(doc, formUuid),
+);
+
+/**
+ * A form's guarded questions, create-name questions and trimmed-sibling
+ * questions (`lib/domain/caseScalarTextGuard.ts::formCaseScalarText`) under
+ * the document's own placement: `placedBasic`, and `readsTrimmedSibling`
+ * where `readsSibling` is set. One per document, form and that choice, so an
+ * emitter or an engine that asks for each of the three sets asks once. Both
+ * predicates are answers of the document and form, so the choice of them is
+ * all the key needs.
+ */
+export const placedCaseScalarText = documentAnswerBy(
+	"case scalar text as placed",
+	(formUuid: Uuid, readsSibling: boolean) => [formUuid, readsSibling],
+	(doc, formUuid: Uuid, readsSibling: boolean): FormCaseScalarText =>
+		formCaseScalarText(doc, formUuid, {
+			placedBasic: placedBasic(doc, formUuid),
+			...(readsSibling
+				? { readsSibling: readsTrimmedSibling(doc, formUuid) }
+				: {}),
+		}),
+);
 
 function deriveReadsTrimmedSibling(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): (operationUuid: Uuid) => boolean {
-	// Derived here, not read through `placedBasic`'s cache: the predicate is
-	// this form's own closure either way, and the result is held per form by
-	// `readsTrimmedSibling`'s cache.
-	const placed = derivePlacedBasic(doc, formUuid);
+	const placed = placedBasic(doc, formUuid);
 	const { placements } = planPlacements(doc, formUuid);
 	const f = caseSlotFacts(doc, formUuid);
 	return (operationUuid) => {
@@ -1410,22 +1397,18 @@ export function planBasicSubcases(
 	).subcases;
 }
 
-const appPlans = new WeakMap<BlueprintDoc, ReadonlyMap<Uuid, FormPlacements>>();
-
 /** Every form's placements, in module and form order. */
-export function appPlacements(
-	doc: BlueprintDoc,
-): ReadonlyMap<Uuid, FormPlacements> {
-	const known = appPlans.get(doc);
-	if (known !== undefined) return known;
-	const all = new Map<Uuid, FormPlacements>();
-	for (const moduleUuid of doc.moduleOrder)
-		for (const formUuid of doc.formOrder[moduleUuid] ?? [])
-			if (doc.forms[formUuid] !== undefined)
-				all.set(formUuid, planPlacements(doc, formUuid));
-	appPlans.set(doc, all);
-	return all;
-}
+export const appPlacements = documentAnswer(
+	"every form's case placements",
+	(doc): ReadonlyMap<Uuid, FormPlacements> => {
+		const all = new Map<Uuid, FormPlacements>();
+		for (const moduleUuid of doc.moduleOrder)
+			for (const formUuid of doc.formOrder[moduleUuid] ?? [])
+				if (doc.forms[formUuid] !== undefined)
+					all.set(formUuid, planPlacements(doc, formUuid));
+		return all;
+	},
+);
 
 const CARRIED_CREATE: PlacementIneligibility = { reason: "carried-create" };
 

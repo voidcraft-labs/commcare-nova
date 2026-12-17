@@ -10,6 +10,7 @@
 // builder and the commit gate read them, and both restate wire facts in
 // domain terms; `lib/commcare` reads them, never the reverse.
 
+import { documentAnswer, documentAnswerBy } from "./answers";
 import { formReadCaseTypes } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
 import { caseOperationsWithLinkTypes } from "./caseLinkOwners";
@@ -31,7 +32,6 @@ import {
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 } from "./modules";
-import { documentValue, isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -149,19 +149,22 @@ interface PairFacts {
 	readonly relationships: ReadonlyMap<string, "child" | "extension">;
 }
 
-/** Every pair's facts by `(childType, parentType)` pair, and the number of
+/** Every pair's facts by `(childType, parentType)` pair, the number of
  *  operations that create a case of each type (a registration form's own
- *  case, whether or not it holds its own arm, and every create). Memoized
- *  per document object. */
+ *  case, whether or not it holds its own arm, and every create), and the
+ *  link-writing changes of each child type. One answer per document
+ *  (`answers.ts`). */
 interface LinkFacts {
 	readonly pairs: ReadonlyMap<string, PairFacts>;
 	readonly creates: ReadonlyMap<string, number>;
-	/** Each identifier's target type, or null if a write can clear the
-	 * identifier or point it at a different type. */
-	stableTargets(childType: string): ReadonlyMap<string, string | null>;
+	readonly writes: ReadonlyMap<string, readonly LinkWrite[]>;
 }
 
-const linkFacts = new WeakMap<BlueprintDoc, LinkFacts>();
+/** A change that writes links on a case of one type, and its form. */
+interface LinkWrite {
+	readonly formUuid: Uuid;
+	readonly operation: CaseOperation;
+}
 
 /** Follow only the parents of the case the form actually opens. An
  * additional choice need not be its parent. A form's own choices or
@@ -227,63 +230,58 @@ function visitParentSelections(
 }
 
 interface ParentChoices {
-	readonly names: Set<string>;
-	derived: boolean;
+	readonly names: ReadonlySet<string>;
+	readonly derived: boolean;
 }
-
-const parentChoices = new WeakMap<BlueprintDoc, Map<string, ParentChoices>>();
 
 /** Derive the choices after the writer facts. Computing the effective
- * catalog of a shared form can itself ask which link a menu follows. */
-function choicesByPair(given: BlueprintDoc) {
-	const doc = documentValue(given);
-	const known = parentChoices.get(doc);
-	if (known) return known;
-	const result = new Map<string, ParentChoices>();
-	// An in-progress document may change between calls. Within this
-	// pass all entries can share one catalog and one path per type.
-	let catalog: ReturnType<typeof formReadCaseTypes> | undefined;
-	const paths = new Map<string, ReturnType<typeof reachableCaseTypes>>();
-	const ancestors = (type: string | undefined) => {
-		if (!type) return [];
-		let path = paths.get(type);
-		if (!path) {
-			catalog ??= formReadCaseTypes(doc);
-			path = reachableCaseTypes(type, catalog);
-			paths.set(type, path);
+ * catalog of a shared form can itself ask which link a menu follows. One
+ * answer per document (`answers.ts`). */
+const choicesByPair = documentAnswer(
+	"parent choices by pair",
+	(doc): ReadonlyMap<string, ParentChoices> => {
+		const result = new Map<string, { names: Set<string>; derived: boolean }>();
+		// An in-progress document may change between calls. Within this
+		// pass all entries can share one catalog and one path per type.
+		let catalog: ReturnType<typeof formReadCaseTypes> | undefined;
+		const paths = new Map<string, ReturnType<typeof reachableCaseTypes>>();
+		const ancestors = (type: string | undefined) => {
+			if (!type) return [];
+			let path = paths.get(type);
+			if (!path) {
+				catalog ??= formReadCaseTypes(doc);
+				path = reachableCaseTypes(type, catalog);
+				paths.set(type, path);
+			}
+			return path;
+		};
+		const visit = (child: string, parent: string, identifier?: string) => {
+			const key = pairKey(child, parent);
+			let choices = result.get(key);
+			if (!choices) {
+				choices = { names: new Set(), derived: false };
+				result.set(key, choices);
+			}
+			if (identifier) choices.names.add(identifier);
+			else choices.derived = true;
+		};
+		for (const moduleUuid of doc.moduleOrder) {
+			for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
+				const form = doc.forms[formUuid];
+				if (
+					form &&
+					(form.caseSelections ||
+						form.shadowOf ||
+						doc.modules[moduleUuid]?.parentCaseModuleUuid)
+				)
+					visitParentSelections(doc, formUuid, visit, ancestors);
+			}
 		}
-		return path;
-	};
-	const visit = (child: string, parent: string, identifier?: string) => {
-		const key = pairKey(child, parent);
-		let choices = result.get(key);
-		if (!choices) {
-			choices = { names: new Set(), derived: false };
-			result.set(key, choices);
-		}
-		if (identifier) choices.names.add(identifier);
-		else choices.derived = true;
-	};
-	for (const moduleUuid of doc.moduleOrder) {
-		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
-			const form = doc.forms[formUuid];
-			if (
-				form &&
-				(form.caseSelections ||
-					form.shadowOf ||
-					doc.modules[moduleUuid]?.parentCaseModuleUuid)
-			)
-				visitParentSelections(doc, formUuid, visit, ancestors);
-		}
-	}
-	if (isDeeplySettled(doc)) parentChoices.set(doc, result);
-	return result;
-}
+		return result;
+	},
+);
 
-function linkFactsOf(given: BlueprintDoc): LinkFacts {
-	const doc = documentValue(given);
-	const cached = linkFacts.get(doc);
-	if (cached !== undefined) return cached;
+const linkFactsOf = documentAnswer("case link facts", (doc): LinkFacts => {
 	const pairs = new Map<
 		string,
 		{
@@ -294,11 +292,7 @@ function linkFactsOf(given: BlueprintDoc): LinkFacts {
 		}
 	>();
 	const creates = new Map<string, number>();
-	const writes = new Map<
-		string,
-		{ formUuid: Uuid; operation: CaseOperation }[]
-	>();
-	const stableTargets = new Map<string, Map<string, string | null>>();
+	const writes = new Map<string, LinkWrite[]>();
 	const pairOf = (key: string) => {
 		let pair = pairs.get(key);
 		if (pair === undefined) {
@@ -386,29 +380,36 @@ function linkFactsOf(given: BlueprintDoc): LinkFacts {
 			]),
 		),
 		creates,
-		// Core's Case.setIndex replaces by name alone. Even a required
-		// match can replace a link to another type. Check for blanks after
-		// the chain names are known, as Android selections read them.
-		stableTargets(childType) {
-			const known = stableTargets.get(childType);
-			if (known) return known;
-			const targets = new Map<string, string | null>();
-			for (const { formUuid, operation } of writes.get(childType) ?? [])
-				for (const link of operation.links ?? []) {
-					const previous = targets.get(link.identifier);
-					if (previous === null) continue;
-					const unstable =
-						(previous !== undefined && previous !== link.targetType) ||
-						caseLinkCanClear(doc, formUuid, operation, link);
-					targets.set(link.identifier, unstable ? null : link.targetType);
-				}
-			stableTargets.set(childType, targets);
-			return targets;
-		},
+		writes,
 	};
-	if (isDeeplySettled(doc)) linkFacts.set(doc, facts);
 	return facts;
-}
+});
+
+/** Each identifier's target type on a case of `childType`, or null if a
+ * write can clear the identifier or point it at a different type. Core's
+ * Case.setIndex replaces by name alone. Even a required match can replace a
+ * link to another type. Check for blanks after the chain names are known, as
+ * Android selections read them. One answer per document and child type
+ * (`answers.ts`). */
+const stableTargetsOf = documentAnswerBy(
+	"stable link targets",
+	(childType: string) => childType,
+	(doc, childType) => {
+		const targets = new Map<string, string | null>();
+		for (const { formUuid, operation } of linkFactsOf(doc).writes.get(
+			childType,
+		) ?? [])
+			for (const link of operation.links ?? []) {
+				const previous = targets.get(link.identifier);
+				if (previous === null) continue;
+				const unstable =
+					(previous !== undefined && previous !== link.targetType) ||
+					caseLinkCanClear(doc, formUuid, operation, link);
+				targets.set(link.identifier, unstable ? null : link.targetType);
+			}
+		return targets;
+	},
+);
 
 /**
  * The index a form's read of an ancestor case (`#<type>/<property>`) walks
@@ -496,7 +497,7 @@ export function ancestorWalk(
 		linkings.filter(
 			(linking) => linking.creates && linking.identifiers.includes(name),
 		).length === createCount;
-	const targets = facts.stableTargets(childType);
+	const targets = stableTargetsOf(doc, childType);
 	const onEveryCase = (name: string) =>
 		targets.get(name) === parentType &&
 		linkings.every(

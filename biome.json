@@ -96,6 +96,15 @@
 				"!**/lib/__tests__/mistypedAsSettled.ts"
 			]
 		},
+		{
+			"path": "./lib/lint/documentKeyedWeakMap.grit",
+			"includes": [
+				"**",
+				"!**/lib/domain/answers.ts",
+				"!**/lib/doc/mutationPrevalidation.ts",
+				"!**/lib/commcare/__tests__/expressionDocArbitrary.ts"
+			]
+		},
 		"./lib/lint/immerAutoFreeze.grit"
 	],
 	"overrides": [

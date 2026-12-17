@@ -30,11 +30,12 @@
 // to the wire's datums, and the load tags to the planner's, over every
 // admitted fuzz document.
 //
-// Pure, and memoized per document object (documents are replaced, never
-// changed in place).
+// Pure. Each answer is kept per document in the table of answers
+// (`answers.ts`), for a document no write can reach.
 
 import { advancedKindBlockers, advancedMenuChainIndex } from "./advancedModule";
 import { allocateAdvancedTags } from "./advancedTags";
+import { documentAnswerBy } from "./answers";
 import {
 	basicCaseSlots,
 	type CaseSlotFacts,
@@ -95,7 +96,6 @@ import {
 import { uniqueSlug } from "./idSlug";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
 import type { AdvancedIneligibility, CasePlacement } from "./placements";
-import { documentValue, isDeeplySettled } from "./settled";
 import {
 	isHeldOnlyCaseWriteName,
 	isReservedCaseOperationWrite,
@@ -123,30 +123,20 @@ export interface ChainLoad {
 	readonly identifier?: string;
 }
 
-const chains = new WeakMap<BlueprintDoc, Map<Uuid, readonly ChainLoad[]>>();
-
 /**
  * The chain loads of `formUuid`, root first: one per module of its module's
  * parent selection that has a case type, ending at its module. Empty for a
  * registration, a survey, a form in no module, and a chain whose case types
  * CommCare does not accept.
  */
-export function advancedLoadChain(
-	given: BlueprintDoc,
+export const advancedLoadChain: (
+	doc: BlueprintDoc,
 	formUuid: Uuid,
-): readonly ChainLoad[] {
-	const doc = documentValue(given);
-	let forms = chains.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		chains.set(doc, forms);
-	}
-	const known = forms.get(formUuid);
-	if (known !== undefined) return known;
-	const chain = computeChain(doc, formUuid);
-	if (isDeeplySettled(doc)) forms.set(formUuid, chain);
-	return chain;
-}
+) => readonly ChainLoad[] = documentAnswerBy(
+	"advanced load chain",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid) => computeChain(doc, formUuid),
+);
 
 function computeChain(doc: BlueprintDoc, formUuid: Uuid): readonly ChainLoad[] {
 	const typed = implicitSelectionChain(doc, formUuid);
@@ -1004,8 +994,6 @@ function linkTargetResolves(
 	);
 }
 
-const carried = new WeakMap<BlueprintDoc, Map<Uuid, ReadonlyMap<Uuid, Uuid>>>();
-
 /**
  * The creates of `formUuid` that its after-submit links (its destinations
  * and its otherwise link, `forms.ts::formLinkEntries`) carry into a target,
@@ -1025,22 +1013,14 @@ const carried = new WeakMap<BlueprintDoc, Map<Uuid, ReadonlyMap<Uuid, Uuid>>>();
  * Both sides read every menu as basic and no case action, as the wire's
  * does: selections alone, whose ids `entrySelections`' keys stand for.
  */
-export function carriedCreates(
-	given: BlueprintDoc,
+export const carriedCreates: (
+	doc: BlueprintDoc,
 	formUuid: Uuid,
-): ReadonlyMap<Uuid, Uuid> {
-	const doc = documentValue(given);
-	let forms = carried.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		if (isDeeplySettled(doc)) carried.set(doc, forms);
-	}
-	const known = forms.get(formUuid);
-	if (known !== undefined) return known;
-	const found = computeCarriedCreates(doc, formUuid);
-	forms.set(formUuid, found);
-	return found;
-}
+) => ReadonlyMap<Uuid, Uuid> = documentAnswerBy(
+	"carried creates",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid) => computeCarriedCreates(doc, formUuid),
+);
 
 function computeCarriedCreates(
 	doc: BlueprintDoc,
@@ -1208,32 +1188,19 @@ export type AdvancedKindReason =
 			readonly linkUuid: Uuid;
 	  };
 
-const triggers = new WeakMap<
-	BlueprintDoc,
-	Map<Uuid, readonly AdvancedKindReason[]>
->();
-
 /**
  * What would make the menu advanced, blockers aside: its held kind, then
  * each carried create a basic form gives no session datum, in form order
  * and, within a form, in candidate order.
  */
-export function advancedKindTriggers(
-	given: BlueprintDoc,
+export const advancedKindTriggers: (
+	doc: BlueprintDoc,
 	moduleUuid: Uuid,
-): readonly AdvancedKindReason[] {
-	const doc = documentValue(given);
-	let modules = triggers.get(doc);
-	if (modules === undefined) {
-		modules = new Map();
-		triggers.set(doc, modules);
-	}
-	const known = modules.get(moduleUuid);
-	if (known !== undefined) return known;
-	const found = computeKindTriggers(doc, moduleUuid);
-	if (isDeeplySettled(doc)) modules.set(moduleUuid, found);
-	return found;
-}
+) => readonly AdvancedKindReason[] = documentAnswerBy(
+	"advanced kind triggers",
+	(moduleUuid: Uuid) => moduleUuid,
+	(doc, moduleUuid) => computeKindTriggers(doc, moduleUuid),
+);
 
 function computeKindTriggers(
 	doc: BlueprintDoc,
@@ -1274,33 +1241,23 @@ function computeKindTriggers(
 	return found;
 }
 
-const kinds = new WeakMap<BlueprintDoc, Map<Uuid, boolean>>();
-
 /**
  * Whether the menu is emitted advanced (`moduleKind.ts::emittedModuleKind`
  * reads this): nothing blocks it, and its kind is held or one of its forms
  * holds a carried create a basic form gives no session datum.
  */
-export function menuEmittedAdvanced(
-	given: BlueprintDoc,
+export const menuEmittedAdvanced: (
+	doc: BlueprintDoc,
 	moduleUuid: Uuid,
-): boolean {
-	const doc = documentValue(given);
-	let modules = kinds.get(doc);
-	if (modules === undefined) {
-		modules = new Map();
-		kinds.set(doc, modules);
-	}
-	const known = modules.get(moduleUuid);
-	if (known !== undefined) return known;
-	// A blocked menu reads no link and a held one needs none.
-	const advanced =
+) => boolean = documentAnswerBy(
+	"menu emitted advanced",
+	(moduleUuid: Uuid) => moduleUuid,
+	(doc, moduleUuid) =>
+		// A blocked menu reads no link and a held one needs none.
 		advancedKindBlockers(doc, moduleUuid).length === 0 &&
 		(doc.modules[moduleUuid]?.heldKind === "advanced" ||
-			advancedKindTriggers(doc, moduleUuid).length > 0);
-	if (isDeeplySettled(doc)) modules.set(moduleUuid, advanced);
-	return advanced;
-}
+			advancedKindTriggers(doc, moduleUuid).length > 0),
+);
 
 /** A mirror runs the physical form kind of its source menu. */
 export function menuEntriesAreAdvanced(
@@ -1369,8 +1326,6 @@ interface EntryActionPlan {
 	readonly openHeld: readonly (string | undefined)[];
 }
 
-const actions = new WeakMap<BlueprintDoc, Map<Uuid, EntryActionPlan>>();
-
 /** Before a publish records action tags, a read of the primary change
  * can already name an update supplied by another change on that load. */
 export function advancedUpdateSources(
@@ -1406,23 +1361,16 @@ export function advancedEntryActions(
 	return entryActionPlan(doc, formUuid).actions;
 }
 
-function entryActionPlan(given: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
-	const doc = documentValue(given);
-	let forms = actions.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		if (isDeeplySettled(doc)) actions.set(doc, forms);
-	}
-	const known = forms.get(formUuid);
-	if (known !== undefined) return known;
-	const result = buildEntryActionPlan(
-		doc,
-		formUuid,
-		new Set(carriedCreates(doc, formUuid).keys()),
-	);
-	forms.set(formUuid, result);
-	return result;
-}
+const entryActionPlan = documentAnswerBy(
+	"advanced entry action plan",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid) =>
+		buildEntryActionPlan(
+			doc,
+			formUuid,
+			new Set(carriedCreates(doc, formUuid).keys()),
+		),
+);
 
 function buildEntryActionPlan(
 	doc: BlueprintDoc,
@@ -1533,8 +1481,6 @@ function advancedRootNames(
 	return names;
 }
 
-const tagsByDoc = new WeakMap<BlueprintDoc, Map<Uuid, readonly string[]>>();
-
 /**
  * The tag of each load of `formUuid` planned as an advanced form, in
  * `load_update_cases` order: the chain's, root first, then the worker's where
@@ -1545,20 +1491,21 @@ const tagsByDoc = new WeakMap<BlueprintDoc, Map<Uuid, readonly string[]>>();
  * aligned with a root menu's. Loads are tagged before every open action, so an
  * open action counts only by the held tag it takes.
  */
-export function advancedLoadTags(
-	given: BlueprintDoc,
+export const advancedLoadTags: (
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+) => readonly string[] = documentAnswerBy(
+	"advanced load tags",
+	(formUuid: Uuid) => formUuid,
+	deriveAdvancedLoadTags,
+);
+
+function deriveAdvancedLoadTags(
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): readonly string[] {
-	const doc = documentValue(given);
 	const explicit = explicitFormCaseSelections(doc, formUuid);
 	if (explicit) return explicit.map((row) => row.tag);
-	let forms = tagsByDoc.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		if (isDeeplySettled(doc)) tagsByDoc.set(doc, forms);
-	}
-	const known = forms.get(formUuid);
-	if (known !== undefined) return known;
 	const plan = entryActionPlan(doc, formUuid);
 	// Tags precede case links. Resolving an index name here would ask which
 	// types receive those links while their opening choices are still matching.
@@ -1586,7 +1533,6 @@ export function advancedLoadTags(
 		}),
 		rootNames: advancedRootNames(doc, formUuid),
 	}).loads;
-	forms.set(formUuid, tags);
 	return tags;
 }
 

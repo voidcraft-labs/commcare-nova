@@ -31,7 +31,10 @@ import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestData
 import type { Database } from "@/lib/case-store/sql/database";
 import { mediaIds } from "@/lib/commcare/__tests__/mediaWireFixtures";
 import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { CASE_CLAIM_CASE_TYPE, type Uuid } from "@/lib/domain";
 import { and, eq, literal, not, prop } from "@/lib/domain/expression";
 import { endpointWorkerCalendar } from "../engine/__tests__/fixtures/endpointWorkerCalendar";
@@ -91,7 +94,7 @@ it("authorizes the temporary list-icon run to return its submission to the origi
 		});
 		authorize.mockResolvedValue({
 			...readyContext(device),
-			blueprint: toPersistableDoc(doc),
+			blueprint: hydratePersistedBlueprint(toPersistableDoc(doc)),
 			sessionId,
 		});
 		const result = await launchEntryPointAction({
@@ -220,7 +223,7 @@ function readyContext(device: PreviewDevice) {
 		},
 		store: storeAs(WORKER),
 		scope: { projectId: PROJECT, actorId: WORKER, role: "viewer" },
-		blueprint: toPersistableDoc(entryPointDoc()),
+		blueprint: hydratePersistedBlueprint(toPersistableDoc(entryPointDoc())),
 		baseSeq: 4,
 		restoreScope: { ownerIds: [WORKER] },
 		device,
@@ -334,7 +337,9 @@ describe("an entry point's launch and the worker's claims", () => {
 			});
 			authorize.mockResolvedValue({
 				...readyContext(device),
-				blueprint: toPersistableDoc(assertAdmittedPreviewDoc(doc)),
+				blueprint: hydratePersistedBlueprint(
+					toPersistableDoc(assertAdmittedPreviewDoc(doc)),
+				),
 			});
 			const result = await launchEntryPointAction({
 				appId: APP_ID,
@@ -397,7 +402,9 @@ describe("an entry point's launch and the worker's claims", () => {
 			});
 			authorize.mockResolvedValue({
 				...readyContext(device),
-				blueprint: toPersistableDoc(assertAdmittedPreviewDoc(doc)),
+				blueprint: hydratePersistedBlueprint(
+					toPersistableDoc(assertAdmittedPreviewDoc(doc)),
+				),
 			});
 			const result = await launchEntryPointAction({
 				appId: APP_ID,

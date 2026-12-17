@@ -9,6 +9,7 @@ import {
 	guardedLinkDatums,
 	otherwiseMayRun,
 } from "./afterSubmit";
+import { documentAnswer, documentAnswerBy } from "./answers";
 import {
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
@@ -73,10 +74,17 @@ import {
 	moduleShowsFormsInMenuAbove,
 } from "./modules";
 import { declaresAndroid } from "./platforms";
-import { caseFrames, type FrameChoice } from "./retainedCaseChoices";
+import {
+	canReturn,
+	caseFrames,
+	type FrameChoice,
+	firstSupplier,
+	frameChoices,
+	keptCases,
+	type ReturnIndex,
+} from "./retainedCaseChoices";
 import { generatedCaseTypes } from "./saveToCaseActions";
 import { searchConditionOf } from "./searchConditions";
-import { documentValue, isDeeplySettled } from "./settled";
 import { submissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 import { USERCASE_CASE_TYPE } from "./workerRecordTarget";
@@ -146,24 +154,20 @@ function hasAutomaticCarry(form: Form): boolean {
 }
 
 interface Routes {
-	shared: Map<Uuid, Uuid[]>;
-	incoming: Map<Uuid, Uuid[]>;
-	waiting: Map<Uuid, Set<Uuid>>;
-	frames: ReturnType<typeof caseFrames>;
-	additional: boolean;
+	readonly shared: ReadonlyMap<Uuid, readonly Uuid[]>;
+	readonly incoming: ReadonlyMap<Uuid, readonly Uuid[]>;
+	readonly waiting: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
+	readonly returns: ReturnIndex;
+	readonly additional: boolean;
 }
-const routesByDoc = new WeakMap<BlueprintDoc, Routes>();
 
-/** Group entries once per document value. */
-function entryRoutes(given: BlueprintDoc): Routes {
-	const doc = documentValue(given);
-	const cached = routesByDoc.get(doc);
-	if (cached) return cached;
-	const routes: Routes = {
-		shared: new Map(),
-		incoming: new Map(),
-		waiting: new Map(),
-		frames: caseFrames(doc),
+/** Group entries once per document: one answer per document
+ * (`answers.ts`). */
+const entryRoutes = documentAnswer("case link routes", (doc): Routes => {
+	const routes = {
+		shared: new Map<Uuid, Uuid[]>(),
+		incoming: new Map<Uuid, Uuid[]>(),
+		waiting: new Map<Uuid, Set<Uuid>>(),
 		additional: Object.values(doc.modules).some(
 			(m) => m.caseListConfig?.additionalCaseTypes?.length,
 		),
@@ -208,15 +212,19 @@ function entryRoutes(given: BlueprintDoc): Routes {
 			add(successors, entry.uuid, id);
 		}
 	}
-	if (android)
-		routes.frames.indexReturns(
-			canChange || routes.incoming.size > 0,
-			new Set(routes.incoming.keys()),
-			(target, source) => {
-				add(routes.incoming, target, source);
-				add(successors, source, target);
-			},
-		);
+	const returns = caseFrames(
+		doc,
+		android
+			? {
+					considerAll: canChange || routes.incoming.size > 0,
+					linked: new Set(routes.incoming.keys()),
+					add: (target, source) => {
+						add(routes.incoming, target, source);
+						add(successors, source, target);
+					},
+				}
+			: undefined,
+	);
 	// A nested submission can change a waiting ID even when the set of
 	// types normally offered by its list does not change. Keep the reverse
 	// dependency for edits. Actual ID matching stays in interveningTypes.
@@ -227,9 +235,8 @@ function entryRoutes(given: BlueprintDoc): Routes {
 			for (const target of routes.waiting.get(earlier) ?? [])
 				if (waitFor(next, target)) pending.add(next);
 	}
-	if (isDeeplySettled(doc)) routesByDoc.set(doc, routes);
-	return routes;
-}
+	return { ...routes, returns };
+});
 
 function hasAndroidCarry(doc: BlueprintDoc, entry: Uuid) {
 	const form = doc.forms[entry];
@@ -237,7 +244,7 @@ function hasAndroidCarry(doc: BlueprintDoc, entry: Uuid) {
 	const routes = entryRoutes(doc);
 	return (
 		routes.waiting.has(entry) ||
-		routes.frames.canReturn(entry) ||
+		canReturn(routes.returns, entry) ||
 		hasAutomaticCarry(form) ||
 		(form.formLinks !== undefined && destinations(form).length > 1)
 	);
@@ -455,7 +462,7 @@ function handoffs(
 	entry: Uuid,
 	choices: FrameChoice[],
 	allocations: readonly Allocation[],
-	frames: Routes["frames"],
+	returns: ReturnIndex,
 ) {
 	const links: Handoff[] = [];
 	const queued: QueuedForm[] = [];
@@ -473,7 +480,7 @@ function handoffs(
 		const supplied: Binding[] = [];
 		const guarded = guardedLinkDatums(doc, entry, link.link);
 		const checks: string[] = [];
-		for (const choice of frames.choices(target)) {
+		for (const choice of frameChoices(doc, target)) {
 			let from: FrameId | undefined;
 			let literal: string | undefined;
 			if (link.datums) {
@@ -542,7 +549,11 @@ function handoffs(
 		if (link.otherwise) fallback = frame;
 	}
 
-	for (const { source, target, choice, opening } of frames.kept(entry))
+	for (const { source, target, choice, opening } of keptCases(
+		doc,
+		returns,
+		entry,
+	))
 		links.push({ from: frameId(source), target, choice, opening });
 	return { targets: links, queued };
 }
@@ -564,7 +575,7 @@ function automaticSource(
 	const allocations = frameAllocations(doc, entry, operations);
 	// Automatic matching consumes selections before newly allocated IDs,
 	// in entry order and under their original declared types.
-	const choices = [...routes.frames.choices(entry)];
+	const choices = [...frameChoices(doc, entry)];
 	for (const { operationUuid, caseType, index } of allocations)
 		choices.push({
 			uuid: operationUuid,
@@ -607,7 +618,7 @@ function automaticSource(
 		return final;
 	};
 	return {
-		...handoffs(doc, entry, choices, allocations, routes.frames),
+		...handoffs(doc, entry, choices, allocations, routes.returns),
 		choices,
 		after,
 	};
@@ -622,7 +633,6 @@ interface QueuedChoice {
 }
 
 type Carry = NonNullable<ReturnType<typeof automaticSource>>;
-const carriedByDoc = new WeakMap<BlueprintDoc, Map<Uuid, Carried>>();
 
 /** The types that earlier forms can supply before any change in this
  * form runs. A later guard can restore the same final type even when
@@ -831,43 +841,201 @@ function interveningTypes(
 	return result;
 }
 
-/** Find sources first, then propagate submitted types forward until
- * no new opening type reaches any choice in this part of the app. */
+/** The types earlier forms carry into `entry`'s choices. An unresolved
+ * group in the source can change which type Android passes on, so only a
+ * walk with no `unbound` conditions is a function of the document alone,
+ * and only it is an answer (`carriedAt`). */
 function carriedTypes(
-	given: BlueprintDoc,
+	doc: BlueprintDoc,
 	entry: Uuid,
 	routes: Routes,
 	unbound?: UnboundCaseConditions,
-) {
-	const doc = documentValue(given);
-	// An unresolved group in the source can change which type Android
-	// passes on. Only a settled walk is a function of the document alone.
-	const cached = unbound ? undefined : carriedByDoc.get(doc)?.get(entry);
-	if (cached) return cached;
-	const sources = new Map<Uuid, Carry>();
+): Carried {
+	return unbound
+		? walkCarriedTypes(doc, entry, routes, unbound)
+		: carriedAt(doc, entry);
+}
+
+interface PartVisit {
+	readonly entry: Uuid;
+	readonly sources: readonly Uuid[];
+	next: number;
+}
+
+/** The app's routes (`Routes.incoming`) in parts that carry into each
+ * other one way only: two entries share a part exactly where each reaches
+ * the other along routes, so no part takes types from a part it carries
+ * into. Each entry a route reaches or leaves, to the entry naming its part.
+ * Tarjan's walk, one answer per document (`answers.ts`). */
+const linkParts = documentAnswer(
+	"case link parts",
+	(doc): ReadonlyMap<Uuid, Uuid> => {
+		const { incoming } = entryRoutes(doc);
+		const partOf = new Map<Uuid, Uuid>();
+		const order = new Map<Uuid, number>();
+		const low = new Map<Uuid, number>();
+		const open: Uuid[] = [];
+		const onOpen = new Set<Uuid>();
+		const visits: PartVisit[] = [];
+		const visit = (entry: Uuid) => {
+			low.set(entry, order.size);
+			order.set(entry, order.size);
+			open.push(entry);
+			onOpen.add(entry);
+			visits.push({ entry, sources: incoming.get(entry) ?? [], next: 0 });
+		};
+		const lower = (entry: Uuid, to: number) => {
+			if (to < (low.get(entry) ?? to)) low.set(entry, to);
+		};
+		for (const start of incoming.keys()) {
+			if (order.has(start)) continue;
+			visit(start);
+			while (visits.length) {
+				const top = visits[visits.length - 1];
+				if (top.next < top.sources.length) {
+					const source = top.sources[top.next++];
+					const seen = order.get(source);
+					if (seen === undefined) visit(source);
+					else if (onOpen.has(source)) lower(top.entry, seen);
+					continue;
+				}
+				visits.pop();
+				const reached = low.get(top.entry) ?? 0;
+				if (visits.length) lower(visits[visits.length - 1].entry, reached);
+				if (reached !== order.get(top.entry)) continue;
+				for (let member = open.pop(); member !== undefined; ) {
+					onOpen.delete(member);
+					partOf.set(member, top.entry);
+					member = member === top.entry ? undefined : open.pop();
+				}
+			}
+		}
+		return partOf;
+	},
+);
+
+/**
+ * The settled types earlier forms carry into `entry`'s choices, one answer
+ * per document and entry (`answers.ts`). The walk from `entry` follows
+ * routes back only inside its own part (`linkParts`); a source in a part
+ * that carries into this one passes on what its own answer says reaches
+ * it. Parts take types one way only, so asking for the source's answer
+ * never comes back to this one, and each answer is worked out once: a pass
+ * over every entry walks each route about once, and asking for one entry
+ * works out only what carries into it.
+ *
+ * This is the answer one whole walk from `entry` gives
+ * (`walkCarriedTypes`). The types reaching an entry come only along routes
+ * into it, each source passes on a function of what reaches the source
+ * alone, and every step only adds types, so the walk settles on the least
+ * types that satisfy every route it holds, in whatever order it follows
+ * them. Both walks hold the same routes, so they settle on the same types.
+ *
+ * One answer per part instead, or per document, would walk from entries
+ * the asker never reaches. Such a walk can ask for an answer the asker is
+ * still working out (a menu's advanced kind asks for a form's carried
+ * types, and a form linking elsewhere asks for that menu's advanced kind),
+ * which the table refuses as a loop although the asker's own walk never
+ * reaches it.
+ */
+const carriedAt = documentAnswerBy(
+	"carried case types",
+	(entry: Uuid) => entry,
+	(doc, entry: Uuid): Carried => {
+		const routes = entryRoutes(doc);
+		const partOf = linkParts(doc);
+		const part = partOf.get(entry);
+		const carries = new Map<Uuid, Carry | undefined>();
+		const carryOf = (at: Uuid) => {
+			if (!carries.has(at))
+				carries.set(at, automaticSource(doc, at, undefined, routes));
+			return carries.get(at);
+		};
+		const outgoing = new Map<Uuid, Handoff[]>();
+		const settled = new Map<Uuid, Carried>();
+		const entries = new Set([entry]);
+		for (const target of entries)
+			for (const source of bindRoutesInto(target, routes, carryOf, outgoing))
+				if (partOf.get(source) === part) entries.add(source);
+				else if (!settled.has(source))
+					settled.set(source, carriedAt(doc, source));
+		return (
+			propagateCarriedTypes(doc, routes, outgoing, carryOf, settled).get(
+				entry,
+			) ?? new Map<Uuid, Set<string>>()
+		);
+	},
+);
+
+/** Adds to `outgoing` every link a source's carry binds into `target`,
+ * and returns the sources that bind one. */
+function bindRoutesInto(
+	target: Uuid,
+	routes: Routes,
+	carryOf: (entry: Uuid) => Carry | undefined,
+	outgoing: Map<Uuid, Handoff[]>,
+): Uuid[] {
+	const bound: Uuid[] = [];
+	for (const source of new Set(routes.incoming.get(target))) {
+		const carry = carryOf(source);
+		if (!carry) continue;
+		const bindings = carry.targets.filter((link) => link.target === target);
+		if (!bindings.length) continue;
+		const links = outgoing.get(source) ?? [];
+		links.push(...bindings);
+		outgoing.set(source, links);
+		bound.push(source);
+	}
+	return bound;
+}
+
+/** Find sources first, then propagate submitted types forward until
+ * no new opening type reaches any choice in this part of the app. The walk
+ * for a group still unbound (`unbound`). */
+function walkCarriedTypes(
+	doc: BlueprintDoc,
+	entry: Uuid,
+	routes: Routes,
+	unbound: UnboundCaseConditions,
+): Carried {
+	const carries = new Map<Uuid, Carry | undefined>();
+	const carryOf = (at: Uuid) => {
+		if (!carries.has(at))
+			carries.set(at, automaticSource(doc, at, unbound, routes));
+		return carries.get(at);
+	};
 	const outgoing = new Map<Uuid, Handoff[]>();
 	const entries = new Set([entry]);
-	for (const target of entries) {
-		for (const source of new Set(routes.incoming.get(target))) {
-			const carry =
-				sources.get(source) ?? automaticSource(doc, source, unbound, routes);
-			if (!carry) continue;
-			sources.set(source, carry);
-			const bindings = carry.targets.filter((link) => link.target === target);
-			if (!bindings.length) continue;
+	for (const target of entries)
+		for (const source of bindRoutesInto(target, routes, carryOf, outgoing))
 			entries.add(source);
-			const links = outgoing.get(source) ?? [];
-			links.push(...bindings);
-			outgoing.set(source, links);
-		}
-	}
+	return (
+		propagateCarriedTypes(doc, routes, outgoing, carryOf, new Map()).get(
+			entry,
+		) ?? new Map<Uuid, Set<string>>()
+	);
+}
+
+/** Propagates submitted types along `outgoing` until no new opening type
+ * reaches any choice. A source in `settled` passes on what reaches it there
+ * and takes nothing more; every other source takes what this propagation
+ * delivers to it. Returns the types delivered to each target. */
+function propagateCarriedTypes(
+	doc: BlueprintDoc,
+	routes: Routes,
+	outgoing: ReadonlyMap<Uuid, readonly Handoff[]>,
+	carryOf: (entry: Uuid) => Carry | undefined,
+	settled: ReadonlyMap<Uuid, Carried>,
+): Map<Uuid, Map<Uuid, Set<string>>> {
 	const incoming = new Map<Uuid, Map<Uuid, Set<string>>>();
 	const pending = new Set([...outgoing.keys()].reverse());
 	for (const source of pending) {
 		pending.delete(source);
-		const carry = sources.get(source);
+		const carry = carryOf(source);
 		if (!carry) continue;
-		const final = carry.after(incoming.get(source) ?? new Map());
+		const reaching: Carried =
+			settled.get(source) ?? incoming.get(source) ?? new Map();
+		const final = carry.after(reaching);
 		for (const {
 			from,
 			target,
@@ -883,10 +1051,10 @@ function carriedTypes(
 			const delivered = new Set(
 				root?.list
 					? [
-							...(source === routes.frames.firstSupplier()
+							...(source === firstSupplier(routes.returns)
 								? [root.caseType, ...additionalTypes(doc, source)(root.list)]
 								: []),
-							...(incoming.get(source)?.get(root.uuid) ?? []),
+							...(reaching.get(root.uuid) ?? []),
 						]
 					: guard
 						? [guard]
@@ -900,13 +1068,7 @@ function carriedTypes(
 						{ literal, from },
 						delivered,
 						final,
-						(entry) => {
-							const via =
-								sources.get(entry) ??
-								automaticSource(doc, entry, unbound, routes);
-							if (via) sources.set(entry, via);
-							return via;
-						},
+						carryOf,
 					)
 				: delivered;
 			const inputs = incoming.get(target) ?? new Map<Uuid, Set<string>>();
@@ -916,15 +1078,10 @@ function carriedTypes(
 			if (types.size === before) continue;
 			inputs.set(choice, types);
 			incoming.set(target, inputs);
-			if (outgoing.has(target)) pending.add(target);
+			if (outgoing.has(target) && !settled.has(target)) pending.add(target);
 		}
 	}
-	if (!unbound && isDeeplySettled(doc)) {
-		const cache = carriedByDoc.get(doc) ?? new Map();
-		for (const [target, inputs] of incoming) cache.set(target, inputs);
-		carriedByDoc.set(doc, cache);
-	}
-	return incoming.get(entry) ?? new Map<Uuid, Set<string>>();
+	return incoming;
 }
 
 /** The one XForm always reads its original selection IDs. An entry can

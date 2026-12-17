@@ -1,224 +1,235 @@
 /**
- * `settledHolderOf`, which `settledCopyOf` is for a whole document: the
- * document a whole-app derivation reads when it is handed one that can still
- * be written. The copy must be settled all the way
- * down, or nothing is remembered for it; it must be the document as it
- * stands, or a commit verdict is about another document; and it must freeze
- * nothing its holder can still write, or the next write to the open document
- * throws.
+ * `settledCopyOf`, the one door that gives a document the settled type. The
+ * copy must be settled all the way down, or no answer is kept for it; it must
+ * be the document as it stands, or a commit verdict is about another
+ * document; and it must freeze nothing a caller can still write, or that
+ * caller's next write throws.
+ *
+ * It reads a draft with Immer's `current`, so the first block pins what
+ * `current` does: the module's comment relies on each of these.
  */
-import { freeze, produce } from "immer";
+import { createDraft, current, produce } from "immer";
 import { describe, expect, it } from "vitest";
-import { documentValue, isDeeplySettled, settledHolderOf } from "../settled";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
+import type { BlueprintDoc, BlueprintDocShape } from "../blueprint";
+import { isDeeplySettled, settledCopyOf } from "../settled";
+import type { Uuid } from "../uuid";
 
-interface Sample {
-	appName: string;
-	forms: Record<string, { label: string; fields: string[] }>;
-	publishedQuestions?: string[];
+function visits(): BlueprintDoc {
+	return buildDoc({
+		appName: "Visits",
+		modules: [
+			{
+				name: "Registration",
+				forms: [
+					{
+						name: "Register",
+						type: "survey",
+						fields: [{ kind: "text", id: "patient", label: "Patient" }],
+					},
+				],
+			},
+			{
+				name: "Follow-up",
+				forms: [
+					{
+						name: "Visit",
+						type: "survey",
+						fields: [{ kind: "text", id: "weight", label: "Weight" }],
+					},
+				],
+			},
+		],
+	});
 }
 
-const sample = (): Sample => ({
-	appName: "Visits",
-	forms: {
-		first: { label: "First visit", fields: ["weight"] },
-		second: { label: "Second visit", fields: ["height"] },
-	},
+/** The two modules' uuids, in order. */
+function modulesOf(doc: BlueprintDocShape): [Uuid, Uuid] {
+	const [first, second] = doc.moduleOrder;
+	if (first === undefined || second === undefined)
+		throw new Error("The fixture holds two modules.");
+	return [first, second];
+}
+
+describe("Immer's current, as settledCopyOf reads a draft", () => {
+	it("returns the base object itself for a draft nothing has written", () => {
+		const base = visits();
+		produce(base, (draft) => {
+			expect(current(draft)).toBe(base);
+			expect(current(draft.modules)).toBe(base.modules);
+		});
+	});
+
+	it("shares every subtree the batch did not write, and copies the rest unfrozen", () => {
+		const base = visits();
+		const [first, second] = modulesOf(base);
+		produce(base, (draft) => {
+			draft.modules[first].name = "Intake";
+			const read = current(draft);
+			expect(read).not.toBe(base);
+			expect(read.modules).not.toBe(base.modules);
+			expect(read.modules[first]).not.toBe(base.modules[first]);
+			expect(Object.isFrozen(read.modules[first])).toBe(false);
+			expect(read.modules[second]).toBe(base.modules[second]);
+			expect(read.forms).toBe(base.forms);
+			expect(read.fields).toBe(base.fields);
+		});
+	});
+
+	it("copies an open object a recipe assigned into the draft, and hands back a frozen one as it is", () => {
+		const base = visits();
+		const [first, second] = modulesOf(base);
+		const owned = { ...base.modules[first], name: "Owned by the caller" };
+		const frozen = Object.freeze({ ...base.modules[second] });
+		produce(base, (draft) => {
+			draft.modules[first] = owned;
+			draft.modules[second] = frozen;
+			const read = current(draft);
+			expect(read.modules[first]).not.toBe(owned);
+			expect(read.modules[first]).toEqual(owned);
+			expect(read.modules[second]).toBe(frozen);
+		});
+	});
 });
 
-describe("settledHolderOf", () => {
-	it("answers a settled document with the document itself", () => {
-		const settled = freeze(sample(), true);
-		expect(settledHolderOf(settled)).toBe(settled);
+describe("settledCopyOf", () => {
+	it("answers a document settled all the way down with the document itself", () => {
+		const doc = visits();
+		expect(settledCopyOf(doc)).toBe(doc);
 	});
 
-	it("copies an open document, settled, and leaves the document writable", () => {
-		const open = sample();
-		const copy = settledHolderOf(open);
-		expect(copy).not.toBe(open);
-		expect(copy).toEqual(open);
-		expect(isDeeplySettled(copy)).toBe(true);
-		open.forms.first.fields.push("muac");
-		open.appName = "Home visits";
-		expect(copy.forms.first.fields).toEqual(["weight"]);
-		expect(copy.appName).toBe("Visits");
-	});
-
-	it("shares the settled parts of a document and copies a frozen part that holds an open one", () => {
-		const settledForm = freeze(
-			{ label: "First visit", fields: ["weight"] },
-			true,
-		);
-		const openFields = ["height"];
-		const frozenAroundOpen = Object.freeze({
-			label: "Second visit",
-			fields: openFields,
-		});
-		const doc: Sample = {
-			appName: "Visits",
-			forms: { first: settledForm, second: frozenAroundOpen },
-		};
-		const copy = settledHolderOf(doc);
-		expect(copy.forms.first).toBe(settledForm);
-		expect(copy.forms.second).not.toBe(frozenAroundOpen);
-		expect(copy.forms.second).toEqual(frozenAroundOpen);
-		expect(isDeeplySettled(copy)).toBe(true);
-		expect(Object.isFrozen(openFields)).toBe(false);
-	});
-
-	it("reads a draft as the batch has left it, sharing what the batch did not write", () => {
-		const base = freeze(sample(), true);
-		let before: Sample | undefined;
-		let after: Sample | undefined;
-		const next = produce(base, (draft) => {
-			before = settledHolderOf(draft as Sample);
-			draft.forms.first.label = "Intake";
-			after = settledHolderOf(draft as Sample);
-			draft.forms.first.label = "Registration";
-		});
-		expect(before).toEqual(base);
-		expect(before).toBe(settledHolderOf(base));
-		expect(after?.forms.first.label).toBe("Intake");
-		expect(after?.forms.second).toBe(base.forms.second);
-		expect(isDeeplySettled(after)).toBe(true);
-		expect(next.forms.first.label).toBe("Registration");
-	});
-
-	it("stands a draft no write has reached at the value of the document it was drawn from", () => {
-		const base = freeze(sample(), true);
-		const holder = { ...base };
-		let unwritten: Sample | undefined;
-		let read: Sample | undefined;
-		produce(holder, (draft) => {
-			unwritten = settledHolderOf(draft as Sample);
-			expect(draft.forms.first.label).toBe("First visit");
-			read = settledHolderOf(draft as Sample);
-		});
-		expect(unwritten).toBe(documentValue(holder));
-		expect(read).toBe(unwritten);
-		expect(settledHolderOf(base)).toBe(unwritten);
-	});
-
-	it("keeps every key of a document and leaves out what is no key of one", () => {
-		const held = new Map([["k", 1]]);
-		const store = {
-			...sample(),
-			publishedQuestions: ["weight"],
-			apply: () => undefined,
-			held,
-			canUndo: true,
-			commandQueueRevision: 3,
-		};
-		const copy = settledHolderOf(store);
-		expect(Object.keys(copy).sort()).toEqual([
-			"appName",
-			"forms",
-			"publishedQuestions",
-		]);
-		expect(copy.publishedQuestions).toEqual(["weight"]);
-		expect(isDeeplySettled(copy)).toBe(true);
-		held.set("later", 2);
-	});
-
-	it("gives every holder of the same settled parts one value, the first asked for", () => {
-		const settled = freeze(sample(), true);
-		expect(settledHolderOf(settled)).toBe(settled);
-		const frozenHolder = Object.freeze({ ...settled, held: new Map() });
-		const openHolder = { ...settled, apply: () => undefined, canUndo: true };
-		expect(settledHolderOf(frozenHolder)).toBe(settled);
-		expect(settledHolderOf(openHolder)).toBe(settled);
-		expect(settledHolderOf({ ...settled })).toBe(settled);
-		expect(settledHolderOf({ ...openHolder, canUndo: false })).toBe(settled);
-	});
-
-	it("answers a settled document met after a holder of its parts with the holder's value", () => {
-		const parts = freeze(sample(), true);
-		const value = settledHolderOf({ ...parts, apply: () => undefined });
-		expect(isDeeplySettled(value)).toBe(true);
-		const settled = Object.freeze({ ...parts });
-		expect(settledHolderOf(settled)).toBe(value);
-		expect(documentValue(settled)).toBe(value);
-	});
-
-	it("gives the holders of parts no settled document holds one value between them", () => {
-		const settled = freeze(sample(), true);
-		const renamed = () => ({ ...settled, appName: "Follow-ups" });
-		const value = settledHolderOf(renamed());
-		expect(value).not.toBe(settled);
-		expect(value.appName).toBe("Follow-ups");
-		expect(value.forms).toBe(settled.forms);
-		expect(isDeeplySettled(value)).toBe(true);
-		expect(settledHolderOf(renamed())).toBe(value);
-		expect(settledHolderOf({ ...renamed(), held: new Set() })).toBe(value);
-	});
-
-	it("follows an open holder to the value it stands at after a write", () => {
-		const settled = freeze(sample(), true);
-		expect(settledHolderOf(settled)).toBe(settled);
-		const holder: Sample = { ...settled };
-		expect(settledHolderOf(holder)).toBe(settled);
-		holder.appName = "Follow-ups";
-		const later = settledHolderOf(holder);
-		expect(later.appName).toBe("Follow-ups");
-		holder.appName = settled.appName;
-		expect(settledHolderOf(holder)).toBe(settled);
-		expect(later.appName).toBe("Follow-ups");
-	});
-
-	it("tells documents that hold different keys apart, and reads a key held as undefined as not held", () => {
-		const settled = freeze(sample(), true);
-		expect(settledHolderOf(settled)).toBe(settled);
-		const published = settledHolderOf({
-			...settled,
-			publishedQuestions: ["weight"],
-		});
-		expect(published).not.toBe(settled);
-		expect(Object.keys(published)).toContain("publishedQuestions");
-		expect(settledHolderOf({ ...settled, publishedQuestions: undefined })).toBe(
-			settled,
-		);
-	});
-
-	it("reads an open document as the copy last made of it until a write reaches it, however deep", () => {
-		const open = sample();
-		const first = settledHolderOf(open);
-		expect(settledHolderOf(open)).toBe(first);
-		open.forms.second.fields.push("temperature");
-		const second = settledHolderOf(open);
-		expect(second).not.toBe(first);
-		expect(first.forms.second.fields).toEqual(["height"]);
-		expect(second.forms.second.fields).toEqual(["height", "temperature"]);
-		open.forms.third = { label: "Third visit", fields: [] };
-		expect(Object.keys(settledHolderOf(open).forms)).toHaveLength(3);
-		delete open.forms.third;
-		open.appName = "Home visits";
-		const renamed = settledHolderOf(open);
-		expect(renamed.appName).toBe("Home visits");
-		expect(Object.keys(renamed.forms)).toHaveLength(2);
-		expect(settledHolderOf(open)).toBe(renamed);
-	});
-
-	it("keeps a document with a part still open as the value it is asked by", () => {
-		const open = sample();
-		expect(documentValue(open)).toBe(open);
-		const settled = freeze(sample(), true);
-		expect(documentValue(settled)).toBe(settled);
-		expect(documentValue({ ...settled, held: new Map() })).toBe(settled);
-		const partly = { ...settled, forms: { ...settled.forms } };
-		expect(documentValue(partly)).toBe(partly);
-	});
-
-	it("copies a draft as it stands at each question, and keeps the draft as its own value", () => {
-		const base = freeze(sample(), true);
+	it("reads a draft nothing has written as the document it was drawn from", () => {
+		const base = visits();
+		let read: BlueprintDoc | undefined;
 		produce(base, (draft) => {
-			const doc = draft as Sample;
-			draft.forms.first.label = "Intake";
-			const first = settledHolderOf(doc);
-			expect(isDeeplySettled(first)).toBe(true);
-			expect(settledHolderOf(doc)).not.toBe(first);
-			draft.forms.first.label = "Registration";
-			expect(first.forms.first.label).toBe("Intake");
-			expect(settledHolderOf(doc).forms.first.label).toBe("Registration");
-			expect(documentValue(doc)).toBe(doc);
+			read = settledCopyOf(draft);
 		});
+		expect(read).toBe(base);
+	});
+
+	it("reads a written draft as it stands, settled, sharing what the batch did not write", () => {
+		const base = visits();
+		const [first, second] = modulesOf(base);
+		let written: BlueprintDoc | undefined;
+		const next = produce(base, (draft) => {
+			draft.modules[first].name = "Intake";
+			written = settledCopyOf(draft);
+			draft.modules[first].name = "Registration desk";
+		});
+		if (written === undefined) throw new Error("The recipe ran.");
+		expect(isDeeplySettled(written)).toBe(true);
+		expect(written.modules[first].name).toBe("Intake");
+		expect(written.modules[second]).toBe(base.modules[second]);
+		expect(written.forms).toBe(base.forms);
+		expect(next.modules[first].name).toBe("Registration desk");
+	});
+
+	it("freezes nothing a recipe assigned into the draft from outside it", () => {
+		const base = visits();
+		const [first] = modulesOf(base);
+		const owned = { ...base.modules[first], name: "Owned by the caller" };
+		produce(base, (draft) => {
+			draft.modules[first] = owned;
+			const written = settledCopyOf(draft);
+			expect(isDeeplySettled(written)).toBe(true);
+			expect(written.modules[first]).toEqual(owned);
+			// Immer's own produce freezes what the recipe assigned once the
+			// recipe ends; while it runs, the caller's object is the caller's.
+			expect(Object.isFrozen(owned)).toBe(false);
+			owned.name = "Renamed while the recipe runs";
+			expect(written.modules[first].name).toBe("Owned by the caller");
+		});
+	});
+
+	it("copies a frozen object a recipe assigned into the draft around an open one, and leaves the open one writable", () => {
+		const base = visits();
+		const [first] = modulesOf(base);
+		const openOrder = [...base.formOrder[first]];
+		const formOrder = Object.freeze({ ...base.formOrder, [first]: openOrder });
+		produce(base, (draft) => {
+			draft.formOrder = formOrder;
+			const written = settledCopyOf(draft);
+			expect(isDeeplySettled(written)).toBe(true);
+			expect(written.formOrder).toEqual(formOrder);
+			expect(Object.isFrozen(openOrder)).toBe(false);
+		});
+	});
+
+	it("freezes nothing of an open document a draft was drawn from", () => {
+		const original = visits();
+		// Immer freezes a draft's base when the draft is finished, so each
+		// claim is read while its draft is still open.
+		const base: BlueprintDocShape = structuredClone(original);
+		const untouched = createDraft(base);
+		const asItWas = settledCopyOf(untouched);
+		expect(isDeeplySettled(asItWas)).toBe(true);
+		expect(asItWas).toEqual(original);
+		expect(Object.isFrozen(base)).toBe(false);
+		expect(Object.isFrozen(base.modules)).toBe(false);
+
+		const written = createDraft(base);
+		written.appName = "Renamed";
+		const renamed = settledCopyOf(written);
+		expect(renamed.appName).toBe("Renamed");
+		expect(isDeeplySettled(renamed)).toBe(true);
+		expect(Object.isFrozen(base.modules)).toBe(false);
+		expect(Object.isFrozen(Object.values(base.fields)[0])).toBe(false);
+	});
+
+	it("copies an open document that is no draft, sharing its settled parts and freezing none of its own", () => {
+		const settled = visits();
+		const [first, second] = modulesOf(settled);
+		const modules = { ...settled.modules };
+		const open: BlueprintDocShape = { ...settled, modules };
+		const copy = settledCopyOf(open);
+		expect(copy).not.toBe(open);
+		expect(isDeeplySettled(copy)).toBe(true);
+		expect(copy.modules).not.toBe(modules);
+		expect(copy.modules[second]).toBe(settled.modules[second]);
+		expect(copy.forms).toBe(settled.forms);
+		expect(Object.isFrozen(open)).toBe(false);
+		expect(Object.isFrozen(modules)).toBe(false);
+		modules[first] = { ...settled.modules[first], name: "Intake" };
+		expect(copy.modules[first].name).toBe("Registration");
+	});
+
+	it("makes a fresh copy at each call of an open document", () => {
+		const settled = visits();
+		const open: BlueprintDocShape = { ...settled, appName: "Home visits" };
+		const first = settledCopyOf(open);
+		const second = settledCopyOf(open);
+		expect(second).not.toBe(first);
+		expect(second).toEqual(first);
+		expect(first.appName).toBe("Home visits");
+	});
+
+	it("keeps every key of a document and leaves out what its holder keeps beside it", () => {
+		const settled = visits();
+		const holder = {
+			...settled,
+			publishedQuestions: [] as Uuid[],
+			canUndo: true,
+			held: new Map([["k", 1]]),
+		};
+		const copy = settledCopyOf(holder);
+		expect(Object.keys(copy)).not.toContain("canUndo");
+		expect(Object.keys(copy)).not.toContain("held");
+		expect(copy.publishedQuestions).toEqual([]);
+		expect(isDeeplySettled(copy)).toBe(true);
+	});
+
+	it("copies a part frozen at its top around an open one, and leaves the open one writable", () => {
+		const settled = visits();
+		const [first] = modulesOf(settled);
+		const openOrder = [...settled.formOrder[first]];
+		const formOrder = Object.freeze({
+			...settled.formOrder,
+			[first]: openOrder,
+		});
+		const copy = settledCopyOf({ ...settled, formOrder });
+		expect(isDeeplySettled(copy)).toBe(true);
+		expect(copy.formOrder).not.toBe(formOrder);
+		expect(copy.formOrder).toEqual(formOrder);
+		expect(Object.isFrozen(openOrder)).toBe(false);
 	});
 });

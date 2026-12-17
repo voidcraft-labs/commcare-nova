@@ -1,10 +1,10 @@
+import { partsAnswer } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import {
 	afterEmptySearchRegistrationFormOf,
 	moduleIsBareCaseList,
 } from "./menuForms";
 import type { Module } from "./modules";
-import { isSettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /** The structural slice every menu-hierarchy projection needs. */
@@ -164,40 +164,16 @@ export function physicalFormOrder(
 	});
 }
 
-/** The modules of `projectedModulePreorder`, by a settled `moduleOrder` and
- *  `modules`. */
-const projectedByOrder = new WeakMap<
-	object,
-	WeakMap<object, ReadonlySet<Uuid>>
->();
-
 /**
  * The modules `projectedModulePreorder` lists, as a set. The preorder reads
- * `moduleOrder` and each module's parent, so the set is remembered by those
- * two records' identity only where both, and every module, are frozen and no
- * Immer draft: a check asked once per menu then derives it once per document,
- * not once per menu. Anything else is derived again.
+ * `moduleOrder` and each module's parent, so the set is an answer of those
+ * two parts (`answers.ts`): a check asked once per menu derives it once per
+ * settled pair, not once per menu.
  */
-export function projectedModuleSet(
+export const projectedModuleSet: (
 	doc: ModuleHierarchySource,
-): ReadonlySet<Uuid> {
-	const byModules = projectedByOrder.get(doc.moduleOrder);
-	const known = byModules?.get(doc.modules);
-	if (known !== undefined) return known;
-	const set: ReadonlySet<Uuid> = new Set(projectedModulePreorder(doc));
-	if (
-		isSettled(doc.moduleOrder) &&
-		isSettled(doc.modules) &&
-		Object.values(doc.modules).every(
-			(mod) => typeof mod === "object" && mod !== null && isSettled(mod),
-		)
-	) {
-		let held = byModules;
-		if (held === undefined) {
-			held = new WeakMap();
-			projectedByOrder.set(doc.moduleOrder, held);
-		}
-		held.set(doc.modules, set);
-	}
-	return set;
-}
+) => ReadonlySet<Uuid> = partsAnswer(
+	"projected module set",
+	{ moduleOrder: true, modules: true },
+	(doc: ModuleHierarchySource) => new Set(projectedModulePreorder(doc)),
+);

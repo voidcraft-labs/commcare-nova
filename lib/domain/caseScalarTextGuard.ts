@@ -10,6 +10,7 @@
 // trimmed sibling in the form's source, which the action names. The emitter
 // and Preview's form engine both read this one derivation.
 
+import { partsAnswerBy } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import { formCaseWriteViews } from "./caseWriteViews";
 import {
@@ -17,7 +18,6 @@ import {
 	type FieldKind,
 	fieldKindCarriesValidation,
 } from "./fields";
-import { settledHolderOf } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -74,17 +74,11 @@ export function caseNameUsesSavedRequired(field: Field): boolean {
 
 /** One form's guarded questions, its create-name questions and the
  *  questions whose trimmed sibling its source holds. */
-interface FormCaseScalarText {
+export interface FormCaseScalarText {
 	readonly guards: ReadonlyMap<Uuid, CaseScalarTextGuard>;
 	readonly createNames: ReadonlySet<Uuid>;
 	readonly siblings: ReadonlySet<Uuid>;
 }
-
-const derived = new WeakMap<GuardDoc, Map<Uuid, FormCaseScalarText>>();
-const byPredicates = new WeakMap<
-	(operationUuid: Uuid) => boolean,
-	Map<((operationUuid: Uuid) => boolean) | undefined, FormCaseScalarText>
->();
 
 /**
  * Which of a form's operations a basic action carries, where the caller knows
@@ -151,54 +145,44 @@ export function caseScalarTextSiblings(
 	return formCaseScalarText(doc, formUuid, options).siblings;
 }
 
-/** The three sets, derived in one pass; the candidates once per document object. */
-function formCaseScalarText(
+/**
+ * The three sets, derived in one pass. Without a caller's predicates they are
+ * one answer per form, of the document parts the pass reads (`answers.ts`).
+ * With predicates the pass runs at each ask: a predicate is a function, and a
+ * function is no key. A caller that passes the document's own placement asks
+ * `lib/commcare/placement.ts::placedCaseScalarText` instead, which keeps the
+ * three sets per document, form and predicates. A caller with predicates of
+ * its own making derives them each time; the write views the pass reads are
+ * answers of their own (`caseWriteViews.ts`).
+ */
+export function formCaseScalarText(
 	doc: GuardDoc,
 	formUuid: Uuid,
-	options: CaseScalarTextOptions,
+	options: CaseScalarTextOptions = {},
 ): FormCaseScalarText {
-	if (options.placedBasic !== undefined) {
-		// A caller's predicates are its own document's and form's, so each
-		// pair of them is worked out once.
-		let held = byPredicates.get(options.placedBasic);
-		if (held === undefined) {
-			held = new Map();
-			byPredicates.set(options.placedBasic, held);
-		}
-		let result = held.get(options.readsSibling);
-		if (result === undefined) {
-			result = deriveFormCaseScalarText(
-				doc,
-				formUuid,
-				options.placedBasic,
-				options.readsSibling,
-			);
-			held.set(options.readsSibling, result);
-		}
-		return result;
-	}
-	if (options.readsSibling !== undefined)
+	if (options.placedBasic !== undefined || options.readsSibling !== undefined)
 		return deriveFormCaseScalarText(
 			doc,
 			formUuid,
-			undefined,
+			options.placedBasic,
 			options.readsSibling,
 		);
-	// Derived from, and kept for, a document nothing can write
-	// (`settled.ts::settledHolderOf`).
-	const settled = settledHolderOf(doc);
-	let forms = derived.get(settled);
-	if (forms === undefined) {
-		forms = new Map();
-		derived.set(settled, forms);
-	}
-	let result = forms.get(formUuid);
-	if (result === undefined) {
-		result = deriveFormCaseScalarText(settled, formUuid);
-		forms.set(formUuid, result);
-	}
-	return result;
+	return candidateCaseScalarText(doc, formUuid);
 }
+
+const candidateCaseScalarText = partsAnswerBy(
+	"form case scalar text",
+	{
+		forms: true,
+		fields: true,
+		modules: true,
+		formOrder: true,
+		caseTypes: true,
+		fieldParent: true,
+	},
+	(formUuid: Uuid) => formUuid,
+	(doc: GuardDoc, formUuid) => deriveFormCaseScalarText(doc, formUuid),
+);
 
 function deriveFormCaseScalarText(
 	doc: GuardDoc,

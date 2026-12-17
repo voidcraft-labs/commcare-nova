@@ -1044,7 +1044,7 @@ function compileArchive(
 			// The inline `<query>` sits in each entry's session (placed by
 			// the datum projection); its title, description, and prompt
 			// labels still need their app strings.
-			const inlineSearch = inlineSearchFor(doc, linkContext, moduleUuid);
+			const inlineSearch = inlineSearchFor(linkContext, moduleUuid);
 			if (inlineSearch !== undefined) mergeLocalizedStrings(inlineSearch);
 
 			const shortEmission = buildShortDetail({

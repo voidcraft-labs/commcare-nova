@@ -31,7 +31,7 @@ export function firstMenuCases(
 	ctx: FormLinkProjectionContext,
 	children: readonly FrameChild[],
 ): FirstMenuCase[] {
-	return [...homeSelectionConsumers(ctx.expressionDoc, ctx, children)].flatMap(
+	return [...homeSelectionConsumers(ctx.doc, ctx, children)].flatMap(
 		([datum, owners]) =>
 			datum.selectionSourceModuleUuid && datum.caseType
 				? [

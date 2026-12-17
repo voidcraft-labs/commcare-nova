@@ -19,7 +19,6 @@ import {
 	type ExpressionContext,
 } from "@/lib/domain/expression/context";
 import {
-	type CsqlPositionMap,
 	csqlPositionAt,
 	csqlPositions,
 	isCsqlQueryAnchor,
@@ -1229,19 +1228,8 @@ function printsOnDevice(
 ): boolean {
 	return (
 		!printsCsql(context) ||
-		csqlPositionAt(positionsOf(at.tree), at.path) === "runtime"
+		csqlPositionAt(csqlPositions(at.tree), at.path) === "runtime"
 	);
-}
-
-/** The CSQL positions of a slot's tree, each worked out once. */
-const positionMemo = new WeakMap<Expression, CsqlPositionMap>();
-function positionsOf(tree: Expression): CsqlPositionMap {
-	let positions = positionMemo.get(tree);
-	if (positions === undefined) {
-		positions = csqlPositions(tree);
-		positionMemo.set(tree, positions);
-	}
-	return positions;
 }
 
 /** The untyped literal of `node`, a literal typed as the date, the date
@@ -2203,7 +2191,7 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 			if (
 				node.kind !== "negate" ||
 				(printsCsql(context) &&
-					isRuntimeSubtreeRoot(positionsOf(at.tree), at.path))
+					isRuntimeSubtreeRoot(csqlPositions(at.tree), at.path))
 			)
 				return undefined;
 			const literal = termOf(node.value);

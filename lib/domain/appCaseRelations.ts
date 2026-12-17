@@ -1,5 +1,6 @@
 import { menuEmittedAdvanced } from "./advancedEntryDatums";
 import { advancedMenuChainIndex } from "./advancedModule";
+import { documentAnswer } from "./answers";
 import type { BlueprintDoc, CaseType } from "./blueprint";
 import { caseEntryTypes, caseOperationsWithLinkTypes } from "./caseLinkOwners";
 import {
@@ -7,6 +8,7 @@ import {
 	CaseRelationCatalog,
 	compareCaseRelations,
 	declaredCaseRelations,
+	type ReadonlyCaseRelationCatalog,
 	relationMetadata,
 } from "./caseRelations";
 import {
@@ -26,7 +28,6 @@ import {
 	type ExpressionCarrierRef,
 	expressionSlotValues,
 } from "./referenceSlots";
-import { documentValue, isDeeplySettled, settledCopyOf } from "./settled";
 import type { Uuid } from "./uuid";
 
 interface OwnedRelation {
@@ -218,16 +219,20 @@ function visitAppRelations(
 				visit(one);
 }
 
-export function appCaseRelationCatalog(
-	given: BlueprintDoc,
-): CaseRelationCatalog {
-	// Settled, so each form's links are derived once for the whole walk
-	// (`settled.ts::settledCopyOf`).
-	const doc = settledCopyOf(given);
-	const graph = new CaseRelationCatalog(doc.caseTypes ?? []);
-	visitAppRelations(doc, ({ origin, edge }) => graph.note(origin, edge));
-	return graph;
-}
+/** Every case link the app declares or writes, by origin type: a whole-app
+ * walk, one answer per document (`answers.ts`). The catalog comes back
+ * sealed (`CaseRelationCatalog.seal`), since the table does not freeze a
+ * class instance and every asker shares it. */
+export const appCaseRelationCatalog: (
+	doc: BlueprintDoc,
+) => ReadonlyCaseRelationCatalog = documentAnswer(
+	"app case relation catalog",
+	(doc) => {
+		const graph = new CaseRelationCatalog(doc.caseTypes ?? []);
+		visitAppRelations(doc, ({ origin, edge }) => graph.note(origin, edge));
+		return graph.seal();
+	},
+);
 
 /** Earlier readings copied a Save to Case link onto the types receiving
  * property writes, even when a later guard moved the case to another type.
@@ -322,34 +327,35 @@ export function caseRelationsForReadBack(
 	return result;
 }
 
-export function caseTypesWithRelations(doc: BlueprintDoc) {
-	const graph = appCaseRelationCatalog(doc);
-	return (doc.caseTypes ?? []).map((type) => {
-		const { parent_type, relationship, relations, ...rest } = type;
-		const derived = relationMetadata(graph.edges(type.name));
-		// The absent relationship on an old default parent already means child.
-		if (
-			parent_type !== undefined &&
-			derived.parent_type === parent_type &&
-			relationship === undefined &&
-			derived.relationship === "child"
-		)
-			delete derived.relationship;
-		return { ...rest, ...derived };
-	});
-}
-
-const readTypes = new WeakMap<BlueprintDoc, readonly CaseType[]>();
+/** The app's case types, each with the links its forms write folded into
+ * its relation fields. One answer per document (`answers.ts`). */
+export const caseTypesWithRelations: (
+	doc: BlueprintDoc,
+) => readonly CaseType[] = documentAnswer(
+	"case types with relations",
+	(doc): CaseType[] => {
+		const graph = appCaseRelationCatalog(doc);
+		return (doc.caseTypes ?? []).map((type) => {
+			const { parent_type, relationship, relations, ...rest } = type;
+			const derived = relationMetadata(graph.edges(type.name));
+			// The absent relationship on an old default parent already means child.
+			if (
+				parent_type !== undefined &&
+				derived.parent_type === parent_type &&
+				relationship === undefined &&
+				derived.relationship === "child"
+			)
+				delete derived.relationship;
+			return { ...rest, ...derived };
+		});
+	},
+);
 
 /** A default parent can come from the app's writers. The XForm and
  * its shared entries must use the same catalog as expression inference.
- * One settled document can supply many form reads. */
-export function formReadCaseTypes(given: BlueprintDoc): readonly CaseType[] {
-	const doc = documentValue(given);
+ * It is `caseTypesWithRelations`, one answer per document, so one document
+ * supplies every form read. */
+export function formReadCaseTypes(doc: BlueprintDoc): readonly CaseType[] {
 	if (!doc.caseTypes?.length) return [];
-	const known = readTypes.get(doc);
-	if (known) return known;
-	const types = caseTypesWithRelations(doc);
-	if (isDeeplySettled(doc)) readTypes.set(doc, types);
-	return types;
+	return caseTypesWithRelations(doc);
 }

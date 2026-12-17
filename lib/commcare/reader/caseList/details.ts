@@ -1568,20 +1568,34 @@ function listNeeded(
 	return parentsChosen(ctx).has(module.uniqueId) ? "parent" : "unread";
 }
 
-/** The ids of the menus another menu chooses a parent from, worked out once a reading's menus
- *  rather than once a menu. */
-const parentsChosenOf = new WeakMap<object, ReadonlySet<unknown>>();
+/** The ids of the menus another menu chooses a parent from, worked out once for a reading's menus
+ *  rather than once a menu: kept for the reading with the menus it was worked out over, and
+ *  worked out again where the reading's menus are no longer those same menus. A menu's
+ *  `parent_select` is the source's, which no stage writes. */
+const parentsChosenOf = new WeakMap<
+	ReadContext,
+	{
+		readonly menus: readonly DraftModule[];
+		readonly chosen: ReadonlySet<unknown>;
+	}
+>();
 
 function parentsChosen(ctx: ReadContext): ReadonlySet<unknown> {
-	const known = parentsChosenOf.get(ctx.draft.modules);
-	if (known !== undefined) return known;
+	const menus = ctx.draft.modules;
+	const known = parentsChosenOf.get(ctx);
+	if (
+		known !== undefined &&
+		known.menus.length === menus.length &&
+		known.menus.every((menu, index) => menu === menus[index])
+	)
+		return known.chosen;
 	const chosen = new Set<unknown>();
-	for (const other of ctx.draft.modules) {
+	for (const other of menus) {
 		const parent = other.json.peek("parent_select");
 		if (isJsonObject(parent) && parent.active === true)
 			chosen.add(parent.module_id);
 	}
-	parentsChosenOf.set(ctx.draft.modules, chosen);
+	parentsChosenOf.set(ctx, { menus: [...menus], chosen });
 	return chosen;
 }
 

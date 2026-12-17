@@ -3,6 +3,7 @@
  * the query requires an ID the worker has not given, an earlier answer
  * hides the only count assignment, or a later row can be made while an
  * already-created row is hidden. */
+import { answerOverBy } from "../answers";
 import type { QueryRepeatNeed } from "../queryRepeatPlacement";
 import type { Uuid } from "../uuid";
 import { selectAnswerTokens } from "./choiceValue";
@@ -16,36 +17,34 @@ interface OpeningPosition {
 	readonly position: number;
 }
 
-const openingPositions = new WeakMap<
-	FormStructure,
-	ReadonlyMap<Uuid, OpeningPosition>
->();
-const controlPositions = new WeakMap<
-	FormStructure,
-	ReadonlyMap<Uuid, OpeningPosition>
->();
-
-/** Roots run at form ready. Children of a repeat run at that row's own
- * insertion. A worker can have answered another page by then. */
-function positions(
-	form: FormStructure,
-	order = form.fieldOrder,
-): ReadonlyMap<Uuid, OpeningPosition> {
-	const cache = order === form.fieldOrder ? openingPositions : controlPositions;
-	const cached = cache.get(form);
-	if (cached !== undefined) return cached;
-	const result = new Map<Uuid, OpeningPosition>();
-	const add = (parent: Uuid, scope: Uuid): void => {
-		for (const uuid of order.get(parent) ?? []) {
-			if (result.has(uuid)) continue;
-			result.set(uuid, { scope, position: result.size });
-			add(uuid, form.fields.get(uuid)?.kind === "repeat" ? uuid : scope);
-		}
-	};
-	add(form.formUuid, form.formUuid);
-	cache.set(form, result);
-	return result;
-}
+/** Where each field runs: roots at form ready, children of a repeat at that
+ * row's own insertion, a worker able to have answered another page by then.
+ * In submitted data order, or in the order the worker reaches controls
+ * (`controls`, the form's `controlOrder` where it has one). Kept for a
+ * structure the table gave out (`answers.ts::answerOverBy`). */
+const positions = answerOverBy(
+	"opening positions",
+	(controls: boolean) => controls,
+	(
+		form: FormStructure,
+		controls: boolean,
+	): ReadonlyMap<Uuid, OpeningPosition> => {
+		const order = controls
+			? (form.controlOrder ?? form.fieldOrder)
+			: form.fieldOrder;
+		const result = new Map<Uuid, OpeningPosition>();
+		const add = (parent: Uuid, scope: Uuid): void => {
+			for (const uuid of order.get(parent) ?? []) {
+				if (result.has(uuid)) continue;
+				result.set(uuid, { scope, position: result.size });
+				add(uuid, form.fields.get(uuid)?.kind === "repeat" ? uuid : scope);
+			}
+		};
+		add(form.formUuid, form.formUuid);
+		return result;
+	},
+	{ heldWhileDeriving: true },
+);
 
 function directField(value: Expression): Uuid | undefined {
 	return value.kind === "term" &&
@@ -353,7 +352,7 @@ export function openingRepeatLimitation(
 		}
 	}
 	if (empty) return undefined;
-	const order = positions(form);
+	const order = positions(form, false);
 	const capture = order.get(uuid);
 	if (capture === undefined) return undefined;
 	const sameEvent = (field: Uuid) => order.get(field)?.scope === capture.scope;
@@ -415,7 +414,7 @@ export function openingRepeatLimitation(
 	// The worker reaches controls in screen order. A relocated answer still
 	// has to belong to the same physical insertion event as this repeat.
 	const controls = form.controlOrder ?? form.fieldOrder;
-	const screen = positions(form, controls);
+	const screen = positions(form, true);
 	const repeatPosition = screen.get(uuid)?.position;
 	if (repeatPosition === undefined) return undefined;
 	const rootControls = controls.get(form.formUuid) ?? [];

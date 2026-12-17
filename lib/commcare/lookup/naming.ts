@@ -217,6 +217,12 @@ export function lookupCarrierDeclarations(table: LookupTableWireNaming) {
  * here rather than throwing.
  */
 export function inertLookupWireNaming(): LookupWireNaming {
+	return INERT_NAMING;
+}
+
+/** `inertLookupWireNaming`'s one naming. It holds no state, so every caller
+ * shares it, and an answer kept by naming is kept once for all of them. */
+const INERT_NAMING: LookupWireNaming = (() => {
 	const tableFor = (tableId: LookupTableId): LookupTableWireNaming => ({
 		tableId,
 		tag: "nova_lookup",
@@ -228,12 +234,12 @@ export function inertLookupWireNaming(): LookupWireNaming {
 		wireNameFor: () => "nova_lookup_column",
 		memberNameFor: () => "nova_lookup_detail",
 	});
-	return {
-		tables: [],
+	return Object.freeze({
+		tables: Object.freeze([]),
 		tableFor,
-		maybeTableFor: (tableId) => tableFor(tableId),
-	};
-}
+		maybeTableFor: (tableId: LookupTableId) => tableFor(tableId),
+	});
+})();
 
 /**
  * Naming for a caller with no definitions snapshot that compares printed
@@ -246,6 +252,13 @@ export function inertLookupWireNaming(): LookupWireNaming {
  * lookup columns never print as one.
  */
 export function identityLookupWireNaming(): LookupWireNaming {
+	return IDENTITY_NAMING;
+}
+
+/** `identityLookupWireNaming`'s one naming. It holds no state, so every
+ * caller shares it, and an answer kept by naming is kept once for all of
+ * them. */
+const IDENTITY_NAMING: LookupWireNaming = (() => {
 	const tableFor = (tableId: LookupTableId): LookupTableWireNaming => {
 		const tag = `t_${tableId.replaceAll("-", "_")}`;
 		return {
@@ -260,12 +273,12 @@ export function identityLookupWireNaming(): LookupWireNaming {
 			memberNameFor: (_, id) => `d_${id.replaceAll("-", "_")}`,
 		};
 	};
-	return {
-		tables: [],
+	return Object.freeze({
+		tables: Object.freeze([]),
 		tableFor,
-		maybeTableFor: (tableId) => tableFor(tableId),
-	};
-}
+		maybeTableFor: (tableId: LookupTableId) => tableFor(tableId),
+	});
+})();
 
 /**
  * Derive the resolver from the exact validated definitions. Accepts both the

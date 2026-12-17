@@ -39,7 +39,7 @@
  * (`validator/rules/case-list/caseListDeviceLookupSession.ts`).
  */
 import { type ChildNode, type Element, isTag } from "domhandler";
-import { produce } from "immer";
+import { freeze, produce } from "immer";
 import { v5 as uuidv5 } from "uuid";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import {
@@ -52,9 +52,9 @@ import {
 	orderedColumns,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import type { Expression } from "@/lib/domain/expression/types";
 import { workerModuleOrder } from "@/lib/domain/moduleHierarchy";
-import { documentValue, isDeeplySettled } from "@/lib/domain/settled";
 import { uuidSchema } from "@/lib/domain/uuid";
 import { el } from "../../elementBuilders";
 import { emissionPlan } from "../../emissionPlan";
@@ -95,25 +95,35 @@ export interface LookupSessionBuildOptions {
 /** Nova's build of a document under `options`: the HQ app and the suite
  *  navigation compiled from it. The expander provides it as it loads, so this
  *  module imports no emitter and both emitters can ask it which lists hold
- *  the column; a caller outside them passes `lookupSessionBuild.ts`'s. */
+ *  the column. A caller outside them imports `lookupSessionBuild.ts`, which
+ *  loads the expander, and passes no build: only a verdict under the provided
+ *  build is kept. */
 export type LookupSessionBuild = (
 	doc: BlueprintDoc,
 	options: LookupSessionBuildOptions,
 ) => { readonly app: HqApplication; readonly navigation: readonly Element[] };
 
-let providedBuild: LookupSessionBuild | undefined;
+/** The build the expander provides, held in an object of its own that
+ *  stands for it: a function keys no answer, so the verdicts under this
+ *  build are kept under this object, and a new one replaces it whenever a
+ *  build is provided. */
+interface ProvidedBuild {
+	readonly build: LookupSessionBuild;
+}
+
+let provided: ProvidedBuild | undefined;
 
 /** Called once, by the expander as it loads. */
 export function provideLookupSessionBuild(build: LookupSessionBuild): void {
-	providedBuild = build;
+	provided = { build };
 }
 
-function theBuild(): LookupSessionBuild {
-	if (providedBuild === undefined)
+function theBuild(): ProvidedBuild {
+	if (provided === undefined)
 		throw new Error(
 			"Nova's build was asked which case lists load the worker's session before the expander loaded. Import the expander before compiling an app.",
 		);
-	return providedBuild;
+	return provided;
 }
 
 /** The generated column's uuid on one list. */
@@ -216,11 +226,6 @@ export type UnloadedLookupLists =
 	| { readonly kind: "built"; readonly unloaded: ReadonlySet<Uuid> }
 	| { readonly kind: "unbuildable"; readonly error: Error };
 
-const remembered = {
-	generated: new WeakMap<BlueprintDoc, UnloadedLookupLists>(),
-	authored: new WeakMap<BlueprintDoc, UnloadedLookupLists>(),
-};
-
 /**
  * The lists of `doc` whose lookup sends a session read no route into them
  * loads, as Nova's build gives them: with the generated columns
@@ -228,21 +233,43 @@ const remembered = {
  * decides the columns from). Asked of the suite navigation, with a stand-in
  * for each list a route asks for, as the reader asks it of HQ's built suite
  * (`reader/caseList/details.ts::lookupSessionIsMissing`).
+ *
+ * With no `build`, or the one the expander provides, the verdict is that
+ * build's, an answer of the document (`lib/domain/answers.ts`) per
+ * `generated` and per provided build. A build is a function, which keys no
+ * answer, so a verdict under any other build passed here is derived for the
+ * ask and kept nowhere.
  */
 export function unloadedLookupLists(
-	given: BlueprintDoc,
+	doc: BlueprintDoc,
 	generated: boolean,
-	build: LookupSessionBuild = theBuild(),
+	build?: LookupSessionBuild,
 ): UnloadedLookupLists {
-	const doc = documentValue(given);
-	const memory = generated ? remembered.generated : remembered.authored;
-	const known = memory.get(doc);
-	if (known !== undefined) return known;
-	const verdict = generated
+	if (build === undefined)
+		return providedBuildVerdict(doc, generated, theBuild());
+	if (provided !== undefined && build === provided.build)
+		return providedBuildVerdict(doc, generated, provided);
+	return deriveUnloadedLookupLists(doc, generated, build);
+}
+
+/** The verdict under a provided build, kept per document, `generated` and
+ *  the object standing for the build, so a verdict under one build is never
+ *  served under the next. */
+const providedBuildVerdict = documentAnswerBy(
+	"unloadedLookupLists",
+	(generated: boolean, provided: ProvidedBuild) => [generated, provided],
+	(doc: BlueprintDoc, generated: boolean, provided: ProvidedBuild) =>
+		deriveUnloadedLookupLists(doc, generated, provided.build),
+);
+
+function deriveUnloadedLookupLists(
+	doc: BlueprintDoc,
+	generated: boolean,
+	build: LookupSessionBuild,
+): UnloadedLookupLists {
+	return generated
 		? generatedUnloadedLookupLists(doc, build)
 		: buildUnloadedLookupLists(doc, NONE_SET, build);
-	if (isDeeplySettled(doc)) memory.set(doc, verdict);
-	return verdict;
 }
 
 /**
@@ -264,12 +291,13 @@ function generatedUnloadedLookupLists(
 	return buildUnloadedLookupLists(doc, lists, build);
 }
 
-const NONE_SET: ReadonlySet<Uuid> = new Set<Uuid>();
+/** No list, shared by every verdict and frozen as a kept answer is. */
+const NONE_SET: ReadonlySet<Uuid> = freeze(new Set<Uuid>(), true);
 
-const NONE: UnloadedLookupLists = Object.freeze({
-	kind: "built",
-	unloaded: new Set<Uuid>(),
-});
+const NONE: UnloadedLookupLists = freeze(
+	{ kind: "built", unloaded: NONE_SET },
+	true,
+);
 
 function buildUnloadedLookupLists(
 	doc: BlueprintDoc,

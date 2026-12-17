@@ -1,3 +1,4 @@
+import { freeze } from "immer";
 import { z } from "zod";
 import type { CaseType } from "./blueprint";
 import {
@@ -55,8 +56,15 @@ export function declaredCaseRelations(
 
 /** Index names are scoped to their owning case type. Several writers may
  * assign the same index to different types, or use a different kind. */
+/** What a reader of a catalog asks of it, and all a sealed catalog answers. */
+export type ReadonlyCaseRelationCatalog = Pick<
+	CaseRelationCatalog,
+	"edges" | "reached"
+>;
+
 export class CaseRelationCatalog {
 	private readonly origins = new Map<string, Map<string, CaseRelation[]>>();
+	private sealed = false;
 
 	constructor(types: readonly CaseType[]) {
 		for (const type of types)
@@ -65,6 +73,10 @@ export class CaseRelationCatalog {
 	}
 
 	note(origin: string, edge: CaseRelation): void {
+		if (this.sealed)
+			throw new Error(
+				`A case link from "${origin}" was added to a catalog that is already shared with every reader of its document. Note links on a catalog of your own instead.`,
+			);
 		let indices = this.origins.get(origin);
 		if (indices === undefined) {
 			indices = new Map();
@@ -81,8 +93,26 @@ export class CaseRelationCatalog {
 			(one) =>
 				one.targetType !== edge.targetType || one.relationship !== undefined,
 		);
-		next.push(edge);
+		// The catalog holds its own frozen copy of an edge still open, so
+		// sealing it freezes nothing a caller owns.
+		next.push(Object.isFrozen(edge) ? edge : Object.freeze({ ...edge }));
 		indices.set(edge.identifier, next.sort(compareCaseRelations));
+	}
+
+	/**
+	 * Refuse every later `note` and freeze what the catalog holds, its maps
+	 * and lists (each edge it holds is frozen already), so the catalog can be
+	 * shared by every reader of its document.
+	 */
+	seal(): ReadonlyCaseRelationCatalog {
+		this.sealed = true;
+		for (const indices of this.origins.values()) {
+			for (const edges of indices.values()) Object.freeze(edges);
+			freeze(indices);
+		}
+		freeze(this.origins);
+		Object.freeze(this);
+		return this;
 	}
 
 	edges(origin: string, identifier?: string): readonly CaseRelation[] {

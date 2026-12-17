@@ -13,6 +13,7 @@ import {
 	translationSourceFingerprint,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import {
 	identityLookupWireNaming,
@@ -25,37 +26,45 @@ import {
 } from "./suite/case-search/searchPrompts";
 import { buildRuntimeCsqlPromptValidations } from "./suite/case-search/xpathQuery";
 
-const cache = new WeakMap<
-	BlueprintDoc,
-	Map<Uuid, ReadonlyMap<Uuid, SearchPromptText>>
->();
+/** The generated check of each search input of `moduleUuid`, as the query
+ *  compiler words it under `lookupNaming` (the identity naming where none is
+ *  given). */
 export function generatedSearchChecks(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	lookupNaming?: LookupWireNaming,
 ): ReadonlyMap<Uuid, SearchPromptText> {
-	const menus = cache.get(doc) ?? new Map();
-	const cached = !lookupNaming && menus.get(moduleUuid);
-	if (cached) return cached;
-	const values = new Map<Uuid, SearchPromptText>();
-	const inputs = doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [];
-	if (inputs.length) {
-		const runtime = buildRuntimeCsqlPromptValidations(
-			composeModuleXPathQueryEmission(doc, moduleUuid, {
-				lookupNaming: lookupNaming ?? identityLookupWireNaming(),
-			}),
-		);
-		for (const input of inputs) {
-			const text = promptCheckText(input, runtime.get(input.name));
-			if (text) values.set(input.uuid, text);
-		}
-	}
-	if (!lookupNaming) {
-		menus.set(moduleUuid, values);
-		cache.set(doc, menus);
-	}
-	return values;
+	return keptSearchChecks(
+		doc,
+		moduleUuid,
+		lookupNaming ?? identityLookupWireNaming(),
+	);
 }
+
+/** One per document, menu and naming. The naming is a key part by
+ *  identity: a naming is made once over its definitions and never changes,
+ *  and the identity naming is one object. */
+const keptSearchChecks = documentAnswerBy(
+	"generated search checks",
+	(moduleUuid: Uuid, lookupNaming: LookupWireNaming) => [
+		moduleUuid,
+		lookupNaming,
+	],
+	(doc, moduleUuid, lookupNaming): ReadonlyMap<Uuid, SearchPromptText> => {
+		const values = new Map<Uuid, SearchPromptText>();
+		const inputs = doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [];
+		if (inputs.length) {
+			const runtime = buildRuntimeCsqlPromptValidations(
+				composeModuleXPathQueryEmission(doc, moduleUuid, { lookupNaming }),
+			);
+			for (const input of inputs) {
+				const text = promptCheckText(input, runtime.get(input.name));
+				if (text) values.set(input.uuid, text);
+			}
+		}
+		return values;
+	},
+);
 
 /** The native query compiler chooses which guard shares a field's one
  * message. Use those exact wording owners to resolve its default in a locale. */

@@ -13,11 +13,9 @@ import type { ExpressionContext } from "@/lib/domain/expression/context";
 import type { Expression } from "@/lib/domain/expression/types";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
-import type { LookupTableDefinition } from "@/lib/lookup/types";
 import type { EmissionRewriteId } from "../../emissionRewrites";
 import { moduleExpressionContexts } from "../../expressionContext";
 import { caseListStepDatumId } from "../../formLinkProjection";
-import { lookupWireNaming } from "../../lookup/naming";
 import { searchWireShape } from "../../suite/case-search/searchWireShape";
 import { searchInputInstanceId } from "../../suite/case-search/types";
 import {
@@ -39,6 +37,7 @@ import {
 	type SearchRowReading,
 	searchRowLevel,
 } from "./csqlRead";
+import { catalogNaming } from "./readExpression";
 import { expressionSurfaceUses, type SurfaceUse } from "./surfaceUses";
 
 function parsed(text: string): FormSyntax | undefined {
@@ -66,9 +65,7 @@ function moduleRows(
 	const mod = doc.modules[moduleUuid];
 	const config = mod?.caseListConfig;
 	if (mod === undefined || config === undefined) return undefined;
-	const naming = lookupWireNaming([
-		...lookup.values(),
-	] as unknown as readonly LookupTableDefinition[]);
+	const naming = catalogNaming(lookup);
 	const contexts = moduleExpressionContexts(doc, moduleUuid, naming);
 	const search = effectiveCaseSearchConfig(mod);
 	const wire =

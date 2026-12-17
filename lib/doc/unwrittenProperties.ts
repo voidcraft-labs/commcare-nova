@@ -43,9 +43,9 @@
  * copy says "no form writes it", nothing stronger (case operations are
  * form-owned writers too).
  *
- * Derived and memoized per doc reference like `effectiveCaseTypes` —
- * the store replaces the doc reference on every mutation, so staleness
- * is unreachable and consumers get one stable array per doc state.
+ * Derived once per document, an answer of the table
+ * (`lib/domain/answers.ts`): the store replaces the document on every
+ * mutation, so consumers get one stable, frozen array per document.
  */
 
 import type {
@@ -62,6 +62,7 @@ import {
 	FIELD_PROSE_SLOTS,
 	isStandardCaseListProperty,
 } from "@/lib/domain";
+import { documentAnswer } from "@/lib/domain/answers";
 import { findContainingForm } from "./mutations/helpers";
 import { declarersOf, referencingSlotsOf } from "./referenceIndex";
 
@@ -84,8 +85,6 @@ export interface UnwrittenProperty {
 	readonly reads: readonly UnwrittenPropertyRead[];
 }
 
-const CACHE = new WeakMap<object, readonly UnwrittenProperty[]>();
-
 const ENTITY_RANK: Record<UnwrittenReadEntity, number> = {
 	field: 0,
 	form: 1,
@@ -97,15 +96,10 @@ const ENTITY_RANK: Record<UnwrittenReadEntity, number> = {
  * (types, then properties, as declared) with reads deterministically
  * sorted — same doc, same output, on every surface.
  */
-export function unwrittenProperties(
-	doc: BlueprintDoc,
-): readonly UnwrittenProperty[] {
-	const cached = CACHE.get(doc);
-	if (cached !== undefined) return cached;
-	const built = build(doc);
-	CACHE.set(doc, built);
-	return built;
-}
+export const unwrittenProperties = documentAnswer(
+	"unwritten properties",
+	(doc): readonly UnwrittenProperty[] => build(doc),
+);
 
 function build(doc: BlueprintDoc): readonly UnwrittenProperty[] {
 	const result: UnwrittenProperty[] = [];
@@ -375,25 +369,20 @@ export interface UnwrittenPropertyCard {
 	readonly reads: readonly string[];
 }
 
-const CARDS_CACHE = new WeakMap<object, readonly UnwrittenPropertyCard[]>();
-
 /**
  * The display projection the app-settings dialog renders — the same
  * derivation with each read resolved to prose here (doc in hand),
  * because components reach the doc only through named hooks and a
- * per-render resolve would defeat referential stability. Memoized per
- * doc reference like the derivation itself.
+ * per-render resolve would defeat referential stability. An answer of the
+ * document of its own, beside the derivation it reads: the prose is the
+ * costly part, and the dialog asks for it on every document notification.
  */
-export function unwrittenPropertyCards(
-	doc: BlueprintDoc,
-): readonly UnwrittenPropertyCard[] {
-	const cached = CARDS_CACHE.get(doc);
-	if (cached !== undefined) return cached;
-	const built = unwrittenProperties(doc).map((entry) => ({
-		caseType: entry.caseType,
-		property: entry.property,
-		reads: describedReadsOf(doc, entry, "builder"),
-	}));
-	CARDS_CACHE.set(doc, built);
-	return built;
-}
+export const unwrittenPropertyCards = documentAnswer(
+	"unwritten property cards",
+	(doc): readonly UnwrittenPropertyCard[] =>
+		unwrittenProperties(doc).map((entry) => ({
+			caseType: entry.caseType,
+			property: entry.property,
+			reads: describedReadsOf(doc, entry, "builder"),
+		})),
+);

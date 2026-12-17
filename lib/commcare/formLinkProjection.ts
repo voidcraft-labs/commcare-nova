@@ -3,10 +3,12 @@ import {
 	explicitFormCaseSelections,
 	formSelectionShowsConfirm,
 } from "@/lib/domain/advancedEntryDatums";
+import { documentAnswerBy, documentWorkspace } from "@/lib/domain/answers";
 import { moduleCaseTypeForActions as domainModuleCaseTypeForActions } from "@/lib/domain/basicCaseSlots";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import { physicalMenuOrder } from "@/lib/domain/moduleHierarchy";
 import { projectSearchOf } from "@/lib/domain/modules";
+import { isDeeplySettled } from "@/lib/domain/settled";
 import { automaticCase, entryValueWire } from "./advancedEntryValues";
 import { searchAnswersOf } from "./emissionPlan";
 import type { RewriteControl } from "./emissionRewrites";
@@ -250,6 +252,10 @@ function formLinkValueText(value: WireExpr): string {
  * expanded actions (the datum list depends on which cases the form opens).
  */
 export interface FormLinkProjectionContext {
+	/** The document the context was made over. Every answer the context
+	 *  holds is derived from it, whatever document a reader passes beside the
+	 *  context. */
+	readonly doc: BlueprintDoc;
 	/** The authored owner survives wire-only placement into a generated menu. */
 	readonly expressionDoc: BlueprintDoc;
 	/** Neutral task reads do not compile selector or query expressions. */
@@ -271,6 +277,8 @@ export interface FormLinkProjectionContext {
 	readonly moduleOrder: readonly Uuid[];
 	/** Positions also count the hidden menus that own folded Register forms. */
 	readonly physicalOrder: readonly Uuid[];
+	/** Each module's first position in `physicalOrder` (`moduleIndexOf`). */
+	readonly modulePositions: ReadonlyMap<Uuid, number>;
 	readonly formOrder: Readonly<Record<string, readonly Uuid[]>>;
 	/** Each form's first module in `moduleOrder` whose `formOrder` lists it
 	 *  (`owningModuleOf`), read once from the two. */
@@ -293,8 +301,9 @@ export interface FormLinkProjectionContext {
 	/** The running Preview's existing fallback when its worker row is absent. */
 	readonly workerProperty?: WireTermBindings["workerProperty"];
 	/** Entry datums by form, derived once per context: a form target's frame
-	 *  reads every form of its module, once per link, once per pass. The
-	 *  context is built over one immutable document, so the memo is sound. */
+	 *  reads every form of its module, once per link, once per pass. Each is
+	 *  derived from the context's own document (`doc`), so the memo holds
+	 *  whatever document a reader passes beside the context. */
 	readonly entryDatums: Map<string, readonly SessionDatum[]>;
 	/** The module whose menu selection supplies each selectable datum. Kept
 	 * out of `SessionDatum` because it is projection provenance, never wire. */
@@ -340,31 +349,105 @@ export interface HqSelectionBoundMismatch {
  */
 export const moduleCaseTypeForActions = domainModuleCaseTypeForActions;
 
+/** What a form link projection context is made with beside its document. */
+export interface FormLinkProjectionOptions {
+	readonly expressionDoc?: BlueprintDoc;
+	readonly entryMetadataOnly?: boolean;
+	readonly renderEntryValues?: boolean;
+	readonly onParentSelectionConflict?: (moduleUuid: Uuid) => void;
+	readonly onHqSelectionBoundMismatch?: (
+		issue: HqSelectionBoundMismatch,
+	) => void;
+	readonly onRootSelectionTakesNewCase?: (
+		issue: RootSelectionTakesNewCase,
+	) => void;
+	readonly projectSearchId?: WireIdentity["projectSearchId"];
+	readonly runtimeTarget?: RuntimeTarget;
+	readonly attachmentTarget?: AttachmentUrlTarget | null;
+	readonly captures?: true;
+	readonly lookupNaming?: LookupWireNaming;
+	readonly workerProperty?: WireTermBindings["workerProperty"];
+	readonly moduleKinds?: "basic";
+	/** Worker writes read from already-expanded actions (the compiler). */
+	readonly writesWorker?: (formUuid: Uuid) => boolean;
+	/** The new cases each entry gives a datum, when the caller has them. */
+	readonly newCaseDatums?: (formUuid: Uuid) => readonly PlannedNewCaseDatum[];
+}
+
+/**
+ * The form link projection context of `doc` under `opts`: one per document
+ * and options, shared by every caller that asks with the same ones
+ * (`answers.ts::documentWorkspace`), so each entry's datums are derived once
+ * whichever caller asks first. A context made with an observer or a function
+ * of the caller's own (`onParentSelectionConflict`,
+ * `onHqSelectionBoundMismatch`, `onRootSelectionTakesNewCase`,
+ * `projectSearchId`, `workerProperty`, `writesWorker`, `newCaseDatums`) is
+ * that caller's alone: an observer hears only what is derived, and a
+ * function is no key, so such a context is made afresh on every call. So is
+ * one whose expression document can still be written (below).
+ */
 export function formLinkProjectionContext(
 	doc: BlueprintDoc,
-	opts: {
-		readonly expressionDoc?: BlueprintDoc;
-		readonly entryMetadataOnly?: boolean;
-		readonly renderEntryValues?: boolean;
-		readonly onParentSelectionConflict?: (moduleUuid: Uuid) => void;
-		readonly onHqSelectionBoundMismatch?: (
-			issue: HqSelectionBoundMismatch,
-		) => void;
-		readonly onRootSelectionTakesNewCase?: (
-			issue: RootSelectionTakesNewCase,
-		) => void;
-		readonly projectSearchId?: WireIdentity["projectSearchId"];
-		readonly runtimeTarget?: RuntimeTarget;
-		readonly attachmentTarget?: AttachmentUrlTarget | null;
-		readonly captures?: true;
-		readonly lookupNaming?: LookupWireNaming;
-		readonly workerProperty?: WireTermBindings["workerProperty"];
-		readonly moduleKinds?: "basic";
-		/** Worker writes read from already-expanded actions (the compiler). */
-		readonly writesWorker?: (formUuid: Uuid) => boolean;
-		/** The new cases each entry gives a datum, when the caller has them. */
-		readonly newCaseDatums?: (formUuid: Uuid) => readonly PlannedNewCaseDatum[];
-	} = {},
+	opts: FormLinkProjectionOptions = {},
+): FormLinkProjectionContext {
+	if (
+		opts.onParentSelectionConflict !== undefined ||
+		opts.onHqSelectionBoundMismatch !== undefined ||
+		opts.onRootSelectionTakesNewCase !== undefined ||
+		opts.projectSearchId !== undefined ||
+		opts.workerProperty !== undefined ||
+		opts.writesWorker !== undefined ||
+		opts.newCaseDatums !== undefined ||
+		(opts.expressionDoc !== undefined &&
+			opts.expressionDoc !== doc &&
+			!isDeeplySettled(opts.expressionDoc))
+	)
+		return makeFormLinkProjectionContext(doc, opts);
+	return keptFormLinkProjectionContext(
+		doc,
+		opts.expressionDoc === doc ? { ...opts, expressionDoc: undefined } : opts,
+	);
+}
+
+/**
+ * The shared context, keyed by every option it is made with, each spelled
+ * as what the context reads of it. The expression document by identity: the
+ * context reads its content (a menu's case list step datum id and its
+ * registration form's return, `inlineSearchFor` and the registration
+ * frames) and keeps what it built from them in its own maps, so an identity
+ * key is right only because the document under it never changes. It is
+ * settled all the way down, or it is the document itself: one that can
+ * still be written never reaches this key (`formLinkProjectionContext`
+ * makes such a context afresh). The lookup naming by identity (a
+ * naming is made once over its definitions and never changes; the stateless
+ * namings are one object each), and the runtime and attachment targets by
+ * their members.
+ */
+const keptFormLinkProjectionContext = documentWorkspace(
+	"form link projection context",
+	(opts: FormLinkProjectionOptions) => {
+		const entryMetadataOnly = opts.entryMetadataOnly === true;
+		return [
+			opts.expressionDoc,
+			entryMetadataOnly,
+			opts.renderEntryValues ?? !entryMetadataOnly,
+			opts.moduleKinds,
+			opts.captures === true,
+			opts.attachmentTarget?.origin,
+			opts.attachmentTarget?.domain,
+			opts.lookupNaming,
+			opts.runtimeTarget?.server,
+			opts.runtimeTarget?.domain,
+			opts.runtimeTarget?.appId,
+		];
+	},
+	makeFormLinkProjectionContext,
+	"fresh",
+);
+
+function makeFormLinkProjectionContext(
+	doc: BlueprintDoc,
+	opts: FormLinkProjectionOptions,
 ): FormLinkProjectionContext {
 	const moduleOrder = workerModuleOrder(doc);
 	const captures = opts.captures === true || opts.attachmentTarget != null;
@@ -382,7 +465,12 @@ export function formLinkProjectionContext(
 		opts.newCaseDatums ??
 		((formUuid: Uuid) =>
 			formCaseEntryPlan(doc, formUuid, opts.moduleKinds, captures).datums);
+	const physicalOrder = physicalMenuOrder(doc);
+	const modulePositions = new Map<Uuid, number>();
+	for (const [position, uuid] of physicalOrder.entries())
+		if (!modulePositions.has(uuid)) modulePositions.set(uuid, position);
 	return {
+		doc,
 		expressionDoc: opts.expressionDoc ?? doc,
 		entryMetadataOnly: opts.entryMetadataOnly === true,
 		renderEntryValues:
@@ -399,7 +487,8 @@ export function formLinkProjectionContext(
 		projectSearchId: opts.projectSearchId,
 		runtimeTarget: opts.runtimeTarget,
 		moduleOrder,
-		physicalOrder: physicalMenuOrder(doc),
+		physicalOrder,
+		modulePositions,
 		formOrder,
 		owningModules,
 		moduleKinds: opts.moduleKinds ?? "emitted",
@@ -426,15 +515,33 @@ export function formLinkProjectionContext(
 }
 
 /**
+ * Refuses `doc` beside a context made over another document. A function
+ * that takes both reads what the context holds, which describes the
+ * context's own document only, so a different `doc` would get answers about
+ * the wrong app.
+ */
+function contextDocument(
+	asker: string,
+	doc: BlueprintDoc,
+	ctx: FormLinkProjectionContext,
+): void {
+	if (doc !== ctx.doc)
+		throw new Error(
+			`${asker} was asked about one document with the projection context of another. The context holds what it works out from the document it was made over, so its answers would describe that one instead. Make the context from this same document (formLinkProjectionContext) and ask with both.`,
+		);
+}
+
+/**
  * The inline search of a menu whose forms read the search, or `undefined` for any
  * other module. The compiler reads it for the strings; the datum
- * projection places its `<query>`.
+ * projection places its `<query>`. Derived from the context's own document,
+ * so it takes no other.
  */
 export function inlineSearchFor(
-	doc: BlueprintDoc,
 	ctx: FormLinkProjectionContext,
 	moduleUuid: Uuid,
 ): InlineSearchEmission | undefined {
+	const doc = ctx.doc;
 	/* A menu listing another menu's forms runs its own Search over the case
 	 * type it lists, which only the menu it lists stores. */
 	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
@@ -493,7 +600,7 @@ function withInlineSearchQueries(
 				? undefined
 				: ctx.entryMetadataOnly
 					? inlineSearchMetadataFor(doc, ctx, sourceUuid)
-					: inlineSearchFor(doc, ctx, sourceUuid)?.query;
+					: inlineSearchFor(ctx, sourceUuid)?.query;
 		if (query !== undefined) {
 			const queryDatum: SessionDatum = {
 				id: query.storageInstance,
@@ -508,22 +615,13 @@ function withInlineSearchQueries(
 	return out;
 }
 
-/** Each module sequence's first position of each module, built once per sequence: an entry's
- *  datums ask for module positions once per form, and a sequence is never written to. */
-const modulePositions = new WeakMap<readonly Uuid[], Map<Uuid, number>>();
-
+/** The module's first position in the context's physical order, read from
+ *  the positions the context made once. */
 export function moduleIndexOf(
 	ctx: FormLinkProjectionContext,
 	moduleUuid: Uuid,
 ): number {
-	let positions = modulePositions.get(ctx.physicalOrder);
-	if (positions === undefined) {
-		positions = new Map();
-		for (const [position, uuid] of ctx.physicalOrder.entries())
-			if (!positions.has(uuid)) positions.set(uuid, position);
-		modulePositions.set(ctx.physicalOrder, positions);
-	}
-	const index = positions.get(moduleUuid) ?? -1;
+	const index = ctx.modulePositions.get(moduleUuid) ?? -1;
 	if (index < 0) {
 		throw new Error(
 			`Cannot project a form link: target module ${moduleUuid} is missing`,
@@ -927,13 +1025,16 @@ function alignWithRootMenu(
 	return aligned;
 }
 
-/** Complete root-aware session datum projection for one form entry. */
+/** Complete root-aware session datum projection for one form entry. Held
+ *  by the context and derived from the context's own document, so `doc`
+ *  must be that document (`contextDocument`). */
 export function entrySessionDatums(
 	doc: BlueprintDoc,
 	ctx: FormLinkProjectionContext,
 	moduleUuid: Uuid,
 	formUuid: Uuid,
 ): readonly SessionDatum[] {
+	contextDocument("entrySessionDatums", doc, ctx);
 	const route = `${moduleUuid}/${formUuid}`;
 	const held = ctx.entryDatums.get(route);
 	if (held !== undefined) return held;
@@ -1308,13 +1409,16 @@ export interface EntryDatumId {
 	readonly searchResults?: { readonly module: Uuid };
 }
 
-/** Resolve identities only from actual entry datums, after root alignment. */
+/** Resolve identities only from actual entry datums, after root alignment.
+ *  A form's are held by the context and derived from the context's own
+ *  document, so `doc` must be that document (`contextDocument`). */
 export function entryDatumIds(
 	doc: BlueprintDoc,
 	ctx: FormLinkProjectionContext,
 	moduleUuid: Uuid,
 	formUuid?: Uuid,
 ): readonly EntryDatumId[] {
+	contextDocument("entryDatumIds", doc, ctx);
 	if (formUuid !== undefined) {
 		const held = ctx.datumIds.get(`${moduleUuid}/${formUuid}`);
 		if (held !== undefined) return held;
@@ -1810,6 +1914,9 @@ function moduleFormDatumLists(
  */
 export type FrameBuilder = "workflow" | "endpoint";
 
+/** Each context's answer for the endpoint builder. Held by the context (a
+ *  workspace, `answers.ts::documentWorkspace`), since the root lists are the
+ *  context's own entries, and derived from the context's own document. */
 const endpointRootListsSeen = new WeakMap<FormLinkProjectionContext, boolean>();
 
 /**
@@ -1823,7 +1930,6 @@ const endpointRootListsSeen = new WeakMap<FormLinkProjectionContext, boolean>();
  * auto-selected load) asks for none.
  */
 function rootListsSeenBy(
-	doc: BlueprintDoc,
 	ctx: FormLinkProjectionContext,
 	builder: FrameBuilder,
 ): boolean {
@@ -1831,7 +1937,7 @@ function rootListsSeenBy(
 	const memo = endpointRootListsSeen.get(ctx);
 	if (memo !== undefined) return memo;
 	const seen = !ctx.moduleOrder.some((moduleUuid) =>
-		moduleFormDatumLists(doc, ctx, moduleUuid).some((datums) =>
+		moduleFormDatumLists(ctx.doc, ctx, moduleUuid).some((datums) =>
 			datums.some((datum) => datum.requiresSelection && !datum.query),
 		),
 	);
@@ -1852,9 +1958,7 @@ function frameDatumLists(
 ): (readonly FrameDatum[])[] {
 	if (menuScreenOf(doc, moduleUuid).kind !== "first-menu")
 		return moduleFormDatumLists(doc, ctx, moduleUuid);
-	return rootListsSeenBy(doc, ctx, builder)
-		? rootFrameDatumLists(doc, ctx)
-		: [];
+	return rootListsSeenBy(ctx, builder) ? rootFrameDatumLists(doc, ctx) : [];
 }
 
 /** The module command, or nothing where the menu id is `root`. The command
@@ -2984,33 +3088,14 @@ export function moduleFrameActionsBuildable(
 	return true;
 }
 
-/** Single-menu answers of `moduleFrameActionsBuildable`, one map per
- * context. A context is built over one immutable document, so the answer for
- * a menu holds for every form of it that the context's caller reads. */
-const frameBuildableByContext = new WeakMap<
-	FormLinkProjectionContext,
-	Map<Uuid, boolean>
->();
-
-/** `moduleFrameActionsBuildable(doc, [moduleUuid])`, derived once per menu
- * per context: the per-form rules ask it for every form of a menu, and each
- * answer reads the own case of every form the menu reaches. */
-export function moduleFrameActionsBuildableIn(
-	doc: BlueprintDoc,
-	context: FormLinkProjectionContext,
-	moduleUuid: Uuid,
-): boolean {
-	let held = frameBuildableByContext.get(context);
-	if (held === undefined) {
-		held = new Map();
-		frameBuildableByContext.set(context, held);
-	}
-	const known = held.get(moduleUuid);
-	if (known !== undefined) return known;
-	const answer = moduleFrameActionsBuildable(doc, [moduleUuid]);
-	held.set(moduleUuid, answer);
-	return answer;
-}
+/** `moduleFrameActionsBuildable(doc, [moduleUuid])`, derived once per
+ * document and menu: the per-form rules ask it for every form of a menu, and
+ * each answer reads the own case of every form the menu reaches. */
+export const menuFrameActionsBuildable = documentAnswerBy(
+	"menu frame actions buildable",
+	(moduleUuid: Uuid) => moduleUuid,
+	(doc, moduleUuid) => moduleFrameActionsBuildable(doc, [moduleUuid]),
+);
 
 /** An absent condition is the unconditional branch. */
 export function formLinkIsConditional(

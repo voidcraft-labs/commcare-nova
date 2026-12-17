@@ -1,4 +1,5 @@
 import { entryOperationCaseType } from "./advancedEntryDatums";
+import { partsAnswerBy } from "./answers";
 // lib/domain/caseWriteViews.ts
 //
 // A field's "Saves to": the writes of the form's case operations that save
@@ -47,7 +48,6 @@ import {
 	sameCaseWriteKey,
 } from "./forms";
 import { caseSelectionCardinality } from "./modules";
-import { settledHolderOf } from "./settled";
 import type { Uuid } from "./uuid";
 
 /** HQ follows this literal path on the worker's restored case. The app's
@@ -256,10 +256,6 @@ type ViewDoc = Pick<
 >;
 
 const NO_VIEWS: readonly FieldCaseWriteView[] = [];
-const derived = new WeakMap<
-	ViewDoc,
-	Map<Uuid, ReadonlyMap<Uuid, readonly FieldCaseWriteView[]>>
->();
 
 /**
  * Every write of `fieldUuid`'s answer, in operation order, then slot order
@@ -274,25 +270,25 @@ export function fieldCaseWriteViews(
 	return formCaseWriteViews(doc, formUuid).get(fieldUuid) ?? NO_VIEWS;
 }
 
-/** Every field's view in one form, keyed by the field's uuid. Derived from,
- * and kept for, a document nothing can write (`settled.ts::settledHolderOf`). */
-export function formCaseWriteViews(
-	given: ViewDoc,
+/** Every field's view in one form, keyed by the field's uuid. One answer per
+ * form, of the document parts a view reads (`answers.ts`), so a fresh holder
+ * of the same parts finds it. */
+export const formCaseWriteViews: (
+	doc: ViewDoc,
 	formUuid: Uuid,
-): ReadonlyMap<Uuid, readonly FieldCaseWriteView[]> {
-	const doc = settledHolderOf(given);
-	let forms = derived.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		derived.set(doc, forms);
-	}
-	let views = forms.get(formUuid);
-	if (views === undefined) {
-		views = deriveFormViews(doc, formUuid);
-		forms.set(formUuid, views);
-	}
-	return views;
-}
+) => ReadonlyMap<Uuid, readonly FieldCaseWriteView[]> = partsAnswerBy(
+	"form case write views",
+	{
+		forms: true,
+		fields: true,
+		formOrder: true,
+		modules: true,
+		caseTypes: true,
+		fieldParent: true,
+	},
+	(formUuid: Uuid) => formUuid,
+	(doc: ViewDoc, formUuid) => deriveFormViews(doc, formUuid),
+);
 
 /** The expression whose result a subsequent read of an untyped case
  * name, owner or ID receives. A trimmed sibling or a lookup by ID

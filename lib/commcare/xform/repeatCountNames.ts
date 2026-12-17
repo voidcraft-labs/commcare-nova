@@ -1,3 +1,4 @@
+import { answerOver } from "@/lib/domain/answers";
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import type { Uuid } from "@/lib/domain/uuid";
 import { Namespace } from "./namespace";
@@ -7,16 +8,19 @@ export function repeatCountBaseName(repeatId: string): string {
 	return `nova_count_${repeatId}`;
 }
 
-const plans = new WeakMap<FormStructure, ReadonlyMap<Uuid, string>>();
-
 /** Reserve every potential count carrier before reading any expression. A
  * pending expression can therefore bind another count's identity without
- * asking whether that count will need its physical carrier. */
-export function planRepeatCountNames(
+ * asking whether that count will need its physical carrier. One per form
+ * structure the table gave out (`answers.ts::answerOver`). */
+export const planRepeatCountNames = answerOver(
+	"repeat count names",
+	deriveRepeatCountNames,
+	{ heldWhileDeriving: true },
+);
+
+function deriveRepeatCountNames(
 	form: FormStructure,
 ): ReadonlyMap<Uuid, string> {
-	const previous = plans.get(form);
-	if (previous !== undefined) return previous;
 	const names = new Map<Uuid, string>();
 	const visited = new Set<Uuid>();
 	const walk = (parent: Uuid): void => {
@@ -36,6 +40,5 @@ export function planRepeatCountNames(
 		}
 	};
 	walk(form.formUuid);
-	plans.set(form, names);
 	return names;
 }

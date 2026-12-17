@@ -292,6 +292,27 @@ describe("an Android lookup value that reads the worker's session", () => {
 			expect(builds).toBe(2);
 		});
 
+		it("builds once for a settled document, however often its verdict is asked", () => {
+			const doc = app([{ name: "worker", expression: workerName }]);
+			const { builds } = counted(() => {
+				unloadedLookupLists(doc, true);
+				unloadedLookupLists(doc, true);
+				return unloadedLookupLists(doc, false);
+			});
+			expect(builds).toBe(1);
+		});
+
+		it("answers a build passed in with that build, never with the verdict kept for the document", () => {
+			const doc = app([{ name: "worker", expression: workerName }]);
+			expect(unloadedLookupLists(doc, false).kind).toBe("built");
+			const failing: LookupSessionBuild = () => {
+				throw new Error("This build cannot run.");
+			};
+			const verdict = unloadedLookupLists(doc, false, failing);
+			expect(verdict.kind).toBe("unbuildable");
+			expect(unloadedLookupLists(doc, false).kind).toBe("built");
+		});
+
 		it("asks nothing for a menu whose own lookup cannot send a session read", () => {
 			const doc = app([{ name: "mode", value: "scan" }]);
 			expect(

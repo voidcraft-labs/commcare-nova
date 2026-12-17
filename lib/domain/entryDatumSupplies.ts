@@ -4,6 +4,12 @@ import {
 	menuEmittedAdvanced,
 } from "./advancedEntryDatums";
 import {
+	type AnswerKey,
+	documentAnswerBy,
+	partAnswer,
+	partsAnswerBy,
+} from "./answers";
+import {
 	basicWorkerAction,
 	caseSlotFacts,
 	isWorkerRecordUpdate,
@@ -36,7 +42,6 @@ import {
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 } from "./modules";
-import { documentValue, isDeeplySettled, isSettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /** A physical entry. A browse entry includes its own selection; a case-list
@@ -104,11 +109,6 @@ export type EntrySelectionSource = Pick<
 >;
 
 const EMPTY_SUPPLIES: EntryDatumSupplies = { refs: [] };
-const alignments = new WeakMap<
-	EntrySelectionSource,
-	Map<string, RootSelectionAlignment>
->();
-const supplies = new WeakMap<BlueprintDoc, Map<string, EntryDatumSupplies>>();
 
 /** Loaded queries in the order the worker completed them. A navigation parent can appear
  * on the path without supplying a selection and therefore without supplying a query. */
@@ -121,10 +121,13 @@ export function loadedSearchModules(
 	);
 }
 
-function entryKey(entry: DatumEntry): string {
-	return entry.kind === "form"
-		? JSON.stringify([entry.kind, entry.module, entry.form])
-		: JSON.stringify([entry.kind, entry.module]);
+/** Every property of an entry an answer about it reads. */
+function entryKey(entry: DatumEntry): AnswerKey {
+	return [
+		entry.kind,
+		entry.module,
+		entry.kind === "form" ? entry.form : undefined,
+	];
 }
 
 export function parentSelectionChain(
@@ -162,15 +165,33 @@ function selectionModules(
  * parent values do not consume a child selection; wire naming and their
  * placement remain with the entry projector. */
 export function rootSelectionAlignment(
-	given: EntrySelectionSource,
+	doc: EntrySelectionSource,
 	entry: DatumEntry,
 	prepared?: FormStructure,
 ): RootSelectionAlignment {
-	const doc = documentValue(given);
-	const key = entryKey(entry);
-	const cached =
-		prepared === undefined ? alignments.get(doc)?.get(key) : undefined;
-	if (cached !== undefined) return cached;
+	// Case changes can ask for the same entry twice during one edit. An
+	// unfinished edit keeps its identity while its selections change, so a
+	// prepared form is derived for each time.
+	return prepared === undefined
+		? alignmentOf(doc, entry)
+		: deriveRootSelectionAlignment(doc, entry, prepared);
+}
+
+/** One alignment per entry, an answer of the parts an alignment reads
+ * (`answers.ts`). */
+const alignmentOf = partsAnswerBy(
+	"root selection alignment",
+	{ modules: true, moduleOrder: true, forms: true, formOrder: true },
+	entryKey,
+	(doc: EntrySelectionSource, entry: DatumEntry) =>
+		deriveRootSelectionAlignment(doc, entry, undefined),
+);
+
+function deriveRootSelectionAlignment(
+	doc: EntrySelectionSource,
+	entry: DatumEntry,
+	prepared: FormStructure | undefined,
+): RootSelectionAlignment {
 	const parentUuid = moduleParent(doc, entry.module);
 	const parentForm =
 		parentUuid === null || parentUuid === undefined
@@ -256,15 +277,6 @@ export function rootSelectionAlignment(
 		boundMismatches,
 		parentSelectionConflict,
 	};
-	// Case changes can ask for the same entry twice during one edit.
-	// An unfinished edit keeps its identity while its selections change.
-	if (prepared !== undefined || !isDeeplySettled(doc)) return result;
-	let byEntry = alignments.get(doc);
-	if (byEntry === undefined) {
-		byEntry = new Map();
-		alignments.set(doc, byEntry);
-	}
-	byEntry.set(key, result);
 	return result;
 }
 
@@ -743,51 +755,31 @@ export function modulesSelectingThrough(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 ): readonly Uuid[] {
-	const settled = selectingThroughOf(doc.modules);
-	if (settled !== undefined) return settled.get(moduleUuid) ?? NO_MODULES;
-	return (Object.keys(doc.modules) as Uuid[]).filter(
-		(uuid) =>
-			uuid !== moduleUuid &&
-			parentSelectionChain(doc, uuid).includes(moduleUuid),
-	);
+	return selectingThroughOf(doc.modules).get(moduleUuid) ?? NO_MODULES;
 }
 
 const NO_MODULES: readonly Uuid[] = [];
 
-/** Each module's `modulesSelectingThrough`, by a settled `modules` record. */
-const selectingThroughByModules = new WeakMap<
-	object,
-	ReadonlyMap<Uuid, readonly Uuid[]>
->();
-
 /**
- * Every module's answer at once, from one walk of each module's chain:
- * remembered by the `modules` record only where it and each module in it are
- * frozen and no Immer draft, since a chain reads each module's
- * `parentCaseModuleUuid`, its own property. Anything else is `undefined`, and
- * the caller walks every chain again. A chain never holds its own module, and
- * holds each module once, so a module is listed under each module of its
- * chain once, in the record's key order.
+ * Every module's answer at once, from one walk of each module's chain: an
+ * answer of the `modules` record (`answers.ts`), since a chain reads only
+ * the menus. A chain never holds its own module, and holds each module once,
+ * so a module is listed under each module of its chain once, in the record's
+ * key order.
  */
-function selectingThroughOf(
-	modules: BlueprintDoc["modules"],
-): ReadonlyMap<Uuid, readonly Uuid[]> | undefined {
-	const known = selectingThroughByModules.get(modules);
-	if (known !== undefined) return known;
-	if (!isSettled(modules)) return undefined;
-	const all = Object.values(modules);
-	if (!all.every((mod) => typeof mod === "object" && isSettled(mod)))
-		return undefined;
-	const byModule = new Map<Uuid, Uuid[]>();
-	for (const uuid of Object.keys(modules) as Uuid[])
-		for (const through of parentSelectionChain({ modules }, uuid)) {
-			const listed = byModule.get(through);
-			if (listed === undefined) byModule.set(through, [uuid]);
-			else listed.push(uuid);
-		}
-	selectingThroughByModules.set(modules, byModule);
-	return byModule;
-}
+const selectingThroughOf = partAnswer(
+	"modules selecting through",
+	(modules: BlueprintDoc["modules"]) => {
+		const byModule = new Map<Uuid, Uuid[]>();
+		for (const uuid of Object.keys(modules) as Uuid[])
+			for (const through of parentSelectionChain({ modules }, uuid)) {
+				const listed = byModule.get(through);
+				if (listed === undefined) byModule.set(through, [uuid]);
+				else listed.push(uuid);
+			}
+		return byModule;
+	},
+);
 
 /** The entry that stands for every entry of `moduleUuid` that selects its
  * case: they share one selection chain and one root alignment, so one is
@@ -913,15 +905,31 @@ export function sharedFormDatumSupplies(
 
 /** Domain identities available at the evaluating slot, without session names. */
 export function entryDatumSupplies(
-	given: BlueprintDoc,
+	doc: BlueprintDoc,
 	point: EntryDatumPoint,
 	prepared?: FormStructure,
 ): EntryDatumSupplies {
-	const doc = documentValue(given);
-	const key = JSON.stringify(point);
-	const cached =
-		prepared === undefined ? supplies.get(doc)?.get(key) : undefined;
-	if (cached !== undefined) return cached;
+	return prepared === undefined
+		? suppliesAt(doc, point)
+		: deriveEntryDatumSupplies(doc, point, prepared);
+}
+
+/** One answer per document and point (`answers.ts`). */
+const suppliesAt = documentAnswerBy(
+	"entry datum supplies",
+	(point: EntryDatumPoint) => [
+		point.kind,
+		point.module,
+		"form" in point ? point.form : undefined,
+	],
+	(doc, point) => deriveEntryDatumSupplies(doc, point, undefined),
+);
+
+function deriveEntryDatumSupplies(
+	doc: BlueprintDoc,
+	point: EntryDatumPoint,
+	prepared: FormStructure | undefined,
+): EntryDatumSupplies {
 	let result: EntryDatumSupplies = EMPTY_SUPPLIES;
 	if (point.kind === "form") {
 		result = suppliedAtEntry(doc, point, new Set(), prepared);
@@ -942,13 +950,6 @@ export function entryDatumSupplies(
 			};
 		}
 	} else result = caseListStepSupplies(doc, point.module);
-	if (prepared !== undefined || !isDeeplySettled(doc)) return result;
-	let byPoint = supplies.get(doc);
-	if (byPoint === undefined) {
-		byPoint = new Map();
-		supplies.set(doc, byPoint);
-	}
-	byPoint.set(key, result);
 	return result;
 }
 

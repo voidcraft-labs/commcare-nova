@@ -25,6 +25,7 @@ import {
 	type TranslationUnitId,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswer } from "@/lib/domain/answers";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import {
 	basicMenuSelectionPath,
@@ -89,33 +90,29 @@ function sessionDocument(source: PreviewSessionSource): BlueprintDoc {
 	return "doc" in source ? source.doc : source;
 }
 
-const documentMenuSources = new WeakMap<
-	BlueprintDoc,
-	PreviewMenuSource & { readonly doc: BlueprintDoc }
->();
+/** A document as its own menu slices, carrying the document. */
+const documentMenuSource = documentAnswer(
+	"preview menu source",
+	(doc): PreviewMenuSource & { readonly doc: BlueprintDoc } => ({
+		doc,
+		modules: doc.modules,
+		moduleOrder: doc.moduleOrder,
+		forms: doc.forms,
+		formOrder: doc.formOrder,
+		caseTypes: doc.caseTypes ?? [],
+	}),
+);
 
 /** The menu source of a session source: a menu source as it is, and a
  *  document as its own menu slices carrying the document, so a reader that
  *  asks a whole-app question (`previewMenuCaseContext`) asks it of the
- *  document. One source per document, so every reader of one document is
- *  handed the same object. */
+ *  document. One source per settled document, so every reader of one
+ *  document is handed the same object. */
 export function previewMenuSourceOf(
 	source: PreviewSessionSource,
 ): PreviewMenuSource & { readonly doc: BlueprintDoc } {
 	if ("doc" in source) return source;
-	let menu = documentMenuSources.get(source);
-	if (menu === undefined) {
-		menu = {
-			doc: source,
-			modules: source.modules,
-			moduleOrder: source.moduleOrder,
-			forms: source.forms,
-			formOrder: source.formOrder,
-			caseTypes: source.caseTypes ?? [],
-		};
-		documentMenuSources.set(source, menu);
-	}
-	return menu;
+	return documentMenuSource(source);
 }
 
 /** Everything one running screen lists, in the order a worker meets it:

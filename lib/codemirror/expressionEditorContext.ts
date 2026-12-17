@@ -14,7 +14,6 @@ import { inlineSearchInstance } from "@/lib/commcare/suite/case-search/types";
 
 import {
 	entryDatumIds,
-	type FormLinkProjectionContext,
 	formLinkProjectionContext,
 } from "@/lib/commcare/formLinkProjection";
 import { lookupInstanceIdForScope } from "@/lib/commcare/lookup/naming";
@@ -327,19 +326,6 @@ export function datumLabel(
 	}
 }
 
-/** Each document snapshot's entry-datum projection. It is app-wide and a
- * context is built for every slot, so one snapshot builds it once (as
- * `validator/rules/form.ts::projectionContextFor` does). */
-const entryProjections = new WeakMap<BlueprintDoc, FormLinkProjectionContext>();
-
-function entryProjectionFor(doc: BlueprintDoc): FormLinkProjectionContext {
-	const held = entryProjections.get(doc);
-	if (held !== undefined) return held;
-	const built = formLinkProjectionContext(doc, { entryMetadataOnly: true });
-	entryProjections.set(doc, built);
-	return built;
-}
-
 /** Each case type's `index/` relations: `parent` where the catalog names a
  * parent type, and every identifier a case operation links that type by. */
 function caseRelations(doc: BlueprintDoc): ReadonlyMap<string, Set<string>> {
@@ -387,7 +373,7 @@ function slotReads(
 			? []
 			: entryDatumIds(
 					doc,
-					entryProjectionFor(doc),
+					formLinkProjectionContext(doc, { entryMetadataOnly: true }),
 					form.moduleUuid,
 					form.formUuid,
 				);

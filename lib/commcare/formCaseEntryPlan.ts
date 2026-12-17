@@ -5,6 +5,7 @@ import {
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import type { PlannedLoad } from "./advancedSelections";
 import type { PlannedNewCaseDatum } from "./casePlacementPlan";
 import { validateCaseType } from "./identifierValidation";
@@ -18,21 +19,34 @@ export interface FormCaseEntryPlan {
 	readonly datums: readonly PlannedNewCaseDatum[];
 	readonly writesWorker: boolean;
 }
-const plans = new WeakMap<BlueprintDoc, Map<string, FormCaseEntryPlan>>();
+
+/** The entry plan of `formUuid`, planned as a basic form where `moduleKind`
+ * says so, with capture link writes counted where `captures` is set. */
 export function formCaseEntryPlan(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	moduleKind?: "basic",
 	captures = false,
 ): FormCaseEntryPlan {
-	let cache = plans.get(doc);
-	if (!cache) {
-		cache = new Map();
-		plans.set(doc, cache);
-	}
-	const key = `${formUuid}/${moduleKind ?? ""}/${captures}`;
-	const prior = cache.get(key);
-	if (prior) return prior;
+	return keptEntryPlan(doc, formUuid, moduleKind, captures);
+}
+
+const keptEntryPlan = documentAnswerBy(
+	"form case entry plan",
+	(formUuid: Uuid, moduleKind: "basic" | undefined, captures: boolean) => [
+		formUuid,
+		moduleKind,
+		captures,
+	],
+	deriveEntryPlan,
+);
+
+function deriveEntryPlan(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	moduleKind: "basic" | undefined,
+	captures: boolean,
+): FormCaseEntryPlan {
 	const form = doc.forms[formUuid];
 	if (form === undefined)
 		throw new Error(`Entry metadata names missing form ${formUuid}.`);
@@ -109,7 +123,5 @@ export function formCaseEntryPlan(
 		parent && !parent.shadowOf
 			? formCaseEntryPlan(doc, parent.uuid).datums
 			: datums;
-	const result = { kind: formKind, loads, datums: opens, writesWorker };
-	cache.set(key, result);
-	return result;
+	return { kind: formKind, loads, datums: opens, writesWorker };
 }

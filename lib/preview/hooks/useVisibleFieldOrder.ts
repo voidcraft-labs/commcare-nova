@@ -14,14 +14,15 @@ import {
 	resolveAppLanguage,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import { formOfField } from "@/lib/domain/fieldForm";
 import { formRootName } from "@/lib/domain/formAnswerRoot";
 import type { RuntimeStoreState } from "../engine/engineController";
 import { DEFAULT_RUNTIME_STATE } from "../engine/engineController";
 import {
 	controlValuePath,
-	type FieldTreeNode,
 	formFieldTrees,
+	type ReadonlyFieldTreeNode,
 } from "../engine/fieldTree";
 import {
 	type FormPresentationSource,
@@ -32,33 +33,53 @@ import {
 import { useEngineController } from "./useEngineController";
 import { usePresentationSelector } from "./usePresentationDocument";
 
-// Document snapshots are immutable. Sibling/instance selectors share one
-// language projection per snapshot instead of rebuilding its translation
-// inventory for every recursive renderer. The projection is the filled one a
-// worker reads, so a blank translation shows the text a device shows.
-const localizedFieldsByDoc = new WeakMap<
-	BlueprintDoc,
-	Map<LanguageTag, Record<string, Field>>
->();
-const fieldTreesByDoc = new WeakMap<
-	BlueprintDoc,
-	Map<LanguageTag | null, Map<Uuid, FieldTreeNode[]>>
->();
+// A worker reads the filled projection of one language, so a blank
+// translation shows the text a device shows. Sibling and instance selectors
+// share one projection per settled document and language instead of
+// rebuilding the translation inventory for every recursive renderer.
+const localizedFields = documentAnswerBy(
+	"preview presentation fields",
+	(language: LanguageTag) => language,
+	(doc, language): Readonly<Record<string, Field>> =>
+		projectLocalizedFields(doc, language, { filled: true }),
+);
 
-function presentationFields(doc: BlueprintDoc, language: LanguageTag | null) {
+function presentationFields(
+	doc: BlueprintDoc,
+	language: LanguageTag | null,
+): Readonly<Record<string, Field>> {
 	if (language === null) return doc.fields;
-	const resolved = resolveAppLanguage(doc.localization, language);
-	let byLanguage = localizedFieldsByDoc.get(doc);
-	if (byLanguage === undefined) {
-		byLanguage = new Map();
-		localizedFieldsByDoc.set(doc, byLanguage);
-	}
-	const cached = byLanguage.get(resolved);
-	if (cached !== undefined) return cached;
-	const fields = projectLocalizedFields(doc, resolved, { filled: true });
-	byLanguage.set(resolved, fields);
-	return fields;
+	return localizedFields(doc, resolveAppLanguage(doc.localization, language));
 }
+
+/** Every container's worker tree in one form, by the container's uuid (the
+ * form's own for its top level), for one resolved language or the authored
+ * text (`null`). */
+const formPresentationTrees = documentAnswerBy(
+	"preview form presentation trees",
+	(form: Uuid, language: LanguageTag | null) => [form, language],
+	(
+		doc,
+		form,
+		language,
+	): ReadonlyMap<Uuid, readonly ReadonlyFieldTreeNode[]> => {
+		const { controls } = formFieldTrees(
+			form,
+			presentationFields(doc, language),
+			doc.fieldOrder,
+			`/${formRootName(doc.forms[form])}`,
+		);
+		const byParent = new Map<Uuid, readonly ReadonlyFieldTreeNode[]>();
+		const remember = (parent: Uuid, list: readonly ReadonlyFieldTreeNode[]) => {
+			byParent.set(parent, list);
+			for (const node of list)
+				if (node.children !== undefined)
+					remember(node.field.uuid, node.children);
+		};
+		remember(form, controls);
+		return byParent;
+	},
+);
 
 function presentationSource(
 	state: RuntimeStoreState,
@@ -82,39 +103,12 @@ function presentationTree(
 	doc: BlueprintDoc,
 	language: LanguageTag | null,
 	parentUuid: Uuid,
-) {
+): readonly ReadonlyFieldTreeNode[] {
+	const form = formOfField(doc, parentUuid);
+	if (form === undefined) return [];
 	const resolved =
 		language === null ? null : resolveAppLanguage(doc.localization, language);
-	let byLanguage = fieldTreesByDoc.get(doc);
-	if (byLanguage === undefined) {
-		byLanguage = new Map();
-		fieldTreesByDoc.set(doc, byLanguage);
-	}
-	let byParent = byLanguage.get(resolved);
-	if (byParent === undefined) {
-		byParent = new Map();
-		byLanguage.set(resolved, byParent);
-	}
-	let tree = byParent.get(parentUuid);
-	if (tree === undefined) {
-		const form = formOfField(doc, parentUuid);
-		if (form === undefined) return [];
-		const { controls } = formFieldTrees(
-			form,
-			presentationFields(doc, resolved),
-			doc.fieldOrder,
-			`/${formRootName(doc.forms[form])}`,
-		);
-		const remember = (parent: Uuid, list: FieldTreeNode[]) => {
-			byParent.set(parent, list);
-			for (const node of list)
-				if (node.children !== undefined)
-					remember(node.field.uuid, node.children);
-		};
-		remember(form, controls);
-		tree = byParent.get(parentUuid) ?? [];
-	}
-	return tree;
+	return formPresentationTrees(doc, form, resolved).get(parentUuid) ?? [];
 }
 
 function useFieldTree(parentUuid: Uuid) {
@@ -196,7 +190,7 @@ export function useScreenBanners(uuid: Uuid, path: string): QuestionBanner[] {
 				controller.workerRelevantPaths(),
 			);
 			const found: QuestionBanner[] = [];
-			function visit(node: FieldTreeNode, concrete: string) {
+			function visit(node: ReadonlyFieldTreeNode, concrete: string) {
 				const { field, children = [] } = node;
 				const state = source.stateAt(field, concrete);
 				if (!state.visible || source.workerRelevant?.has(concrete) === false)

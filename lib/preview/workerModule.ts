@@ -14,6 +14,7 @@ import {
 	searchInputRequestKey,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
 import {
 	columnWordingRole,
@@ -417,11 +418,6 @@ export function searchSelectionSource(
 	return source === moduleUuid ? undefined : source;
 }
 
-const searchResultsDocuments = new WeakMap<
-	BlueprintDoc,
-	Map<string, SearchResultsDocument>
->();
-
 /** The document a menu's Search runs on and its response is kept for, the
  * menu as it reads there, and the menu whose cases its list chooses from
  * where that is another one (`searchSelectionSource`). */
@@ -448,15 +444,24 @@ export function searchResultsDocument(
 	route?: Uuid,
 	purpose?: WorkerListPurpose,
 ): SearchResultsDocument {
-	let byList = searchResultsDocuments.get(doc);
-	if (byList === undefined) {
-		byList = new Map();
-		searchResultsDocuments.set(doc, byList);
-	}
-	const selectionSource = searchSelectionSource(doc, moduleUuid, route);
-	const key = JSON.stringify([moduleUuid, selectionSource, purpose]);
-	let read = byList.get(key);
-	if (read === undefined) {
+	return searchResultsDocumentFor(
+		doc,
+		moduleUuid,
+		searchSelectionSource(doc, moduleUuid, route),
+		purpose,
+	);
+}
+
+/** `searchResultsDocument` for the menu whose cases the list chooses from,
+ * which is all the route decides. */
+const searchResultsDocumentFor = documentAnswerBy(
+	"preview search results document",
+	(
+		moduleUuid: Uuid,
+		selectionSource: Uuid | undefined,
+		purpose: WorkerListPurpose | undefined,
+	) => [moduleUuid, selectionSource, purpose],
+	(doc, moduleUuid, selectionSource, purpose): SearchResultsDocument => {
 		const listed = workerListDocument(
 			doc,
 			moduleUuid,
@@ -464,11 +469,13 @@ export function searchResultsDocument(
 			true,
 			selectionSource,
 		);
-		read = { doc: listed, menu: listed.modules[moduleUuid], selectionSource };
-		byList.set(key, read);
-	}
-	return read;
-}
+		return {
+			doc: listed,
+			menu: listed.modules[moduleUuid],
+			selectionSource,
+		};
+	},
+);
 
 /** A Basic shared entry's selection still uses the source menu's population
  * and cardinality, even when another menu supplies its screen. */

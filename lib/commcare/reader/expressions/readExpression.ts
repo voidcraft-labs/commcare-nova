@@ -12,6 +12,7 @@ import {
 	extractAstLookupReferences,
 	readReferences,
 } from "@/lib/doc/lookupReferences";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { fieldCaseWriteViews } from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
@@ -19,6 +20,7 @@ import { alwaysUnpacksAbsentCompanionResult } from "@/lib/domain/expression/comp
 import {
 	activeRowScope,
 	type ExpressionContext,
+	type LookupDefinitionIndex,
 	type LookupTypeIndex,
 	slotContext,
 } from "@/lib/domain/expression/context";
@@ -133,7 +135,6 @@ import {
 import { planConstraintCollections } from "../../xform/constraintCollections";
 import { datetimeCaseValue } from "../../xform/datetimeCaseValue";
 import { formEmission, linkContextOf } from "../../xform/documentFormEmission";
-import type { FormExpressionEmission } from "../../xform/formExpressions";
 import { FormPath } from "../../xform/formPath";
 import { planGeneratedNodes } from "../../xform/generatedNodes";
 import { itextIdFor } from "../../xform/itextIds";
@@ -819,19 +820,31 @@ function proposeFold(
 
 // ── The print ────────────────────────────────────────────────────────
 
+/** The lookup naming of each catalog, one per catalog, so every answer
+ *  kept by naming (`caseOperationPlaces`, the form link projection context)
+ *  is kept once for a reading. */
+const namings = new WeakMap<LookupDefinitionIndex, LookupWireNaming>();
+
 /** The lookup naming a reading prints under: the catalog's tags and column
- *  names. The naming reads each definition's id, tag and columns alone,
- *  which the catalog's index holds. */
-const namings = new WeakMap<object, LookupWireNaming>();
-function namingOf(env: ExpressionReadEnv): LookupWireNaming {
-	let naming = namings.get(env.lookup);
+ *  names, one naming object for each catalog. The naming reads each
+ *  definition's id, tag and columns alone, which the catalog's index holds.
+ *  It is made from a copy of the definitions, so an answer that holds the
+ *  naming, frozen as the answer is kept, freezes nothing of the catalog. */
+export function catalogNaming(lookup: LookupDefinitionIndex): LookupWireNaming {
+	let naming = namings.get(lookup);
 	if (naming === undefined) {
-		naming = lookupWireNaming([
-			...env.lookup.values(),
-		] as unknown as readonly LookupTableDefinition[]);
-		namings.set(env.lookup, naming);
+		naming = lookupWireNaming(
+			structuredClone([
+				...lookup.values(),
+			]) as unknown as readonly LookupTableDefinition[],
+		);
+		namings.set(lookup, naming);
 	}
 	return naming;
+}
+
+function namingOf(env: ExpressionReadEnv): LookupWireNaming {
+	return catalogNaming(env.lookup);
 }
 
 /** The slots of a form the case operation emitter prints: a Save to Case
@@ -886,30 +899,22 @@ function writesStoredInstantLiteral(
 }
 
 /** Where the production emitter prints each case operation expression of a
- *  form (`xform/caseOps.ts::buildCaseOperations`), per document, naming and
- *  form: the bindings of the node the expression's text stands in. */
-const placeCache = new WeakMap<
-	BlueprintDoc,
-	WeakMap<LookupWireNaming, Map<Uuid, CaseOperationPlaces | Error>>
->();
-function caseOperationPlaces(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	naming: LookupWireNaming,
-	emission: FormExpressionEmission,
-): CaseOperationPlaces {
-	let byNaming = placeCache.get(doc);
-	if (byNaming === undefined) {
-		byNaming = new WeakMap();
-		placeCache.set(doc, byNaming);
-	}
-	let byForm = byNaming.get(naming);
-	if (byForm === undefined) {
-		byForm = new Map();
-		byNaming.set(naming, byForm);
-	}
-	let places = byForm.get(formUuid);
-	if (places === undefined) {
+ *  form (`xform/caseOps.ts::buildCaseOperations`), per document, form and
+ *  naming: the bindings of the node the expression's text stands in, or the
+ *  error the emitter met building the form's blocks. The form's expression
+ *  emission is the one the XForm builder prints under (`formEmission` with
+ *  no print options); a throw while making it leaves nothing kept. */
+const caseOperationPlacesOf = documentAnswerBy(
+	"Save to Case places of a form",
+	// The naming is a catalog's one naming (`catalogNaming`) or the shared
+	// identity naming: an object that never changes while it is a key.
+	(formUuid: Uuid, naming: LookupWireNaming) => [formUuid, naming],
+	(
+		doc,
+		formUuid: Uuid,
+		naming: LookupWireNaming,
+	): CaseOperationPlaces | Error => {
+		const emission = formEmission(doc, formUuid, naming, {}).emission;
 		try {
 			const found: CaseOperationPlaces = new Map();
 			const moduleUuid = moduleUuidOfForm(doc, formUuid);
@@ -938,58 +943,62 @@ function caseOperationPlaces(
 				null,
 				found,
 			);
-			places = found;
+			return found;
 		} catch (error) {
 			rethrowWorkStop(error);
-			places = error instanceof Error ? error : new Error(String(error));
+			return error instanceof Error ? error : new Error(String(error));
 		}
-		byForm.set(formUuid, places);
-	}
+	},
+);
+
+function caseOperationPlaces(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	naming: LookupWireNaming,
+): ReadonlyMap<string, WireTermBindings> {
+	const places = caseOperationPlacesOf(doc, formUuid, naming);
 	if (places instanceof Error) throw places;
 	return places;
 }
 
 /** What the emitter prints through `current()` at the node a Save to Case
  *  block's expression stands in (its place, `caseOperationPlaces`), parsed
- *  and keyed by syntax; undefined where no block holds the slot. */
-const placeReads = new WeakMap<WireTermBindings, OperationPlaceReads>();
-function operationPlaceReads(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	ref: Extract<SlotContextRef, { entity: "form" }>,
-	env: ExpressionReadEnv,
-): OperationPlaceReads | undefined {
-	const naming = namingOf(env);
-	let bindings: WireTermBindings | undefined;
-	try {
-		bindings = caseOperationPlaces(
-			doc,
-			formUuid,
-			naming,
-			formEmission(doc, formUuid, naming, {}).emission,
-		).get(caseOperationPlaceKey(ref));
-	} catch (error) {
-		rethrowWorkStop(error);
-		// The emitter builds no block for this form, so nothing is printed
-		// from a block's node.
-		return undefined;
-	}
-	if (bindings === undefined) return undefined;
-	let reads = placeReads.get(bindings);
-	if (reads === undefined) {
-		let keys = currentRootedKeys.get(doc);
-		if (keys === undefined) {
-			keys = new Map();
-			currentRootedKeys.set(doc, keys);
+ *  and keyed by syntax; undefined where no block holds the slot. Per
+ *  document, form, place and naming. */
+const operationPlaceReadsOf = documentAnswerBy(
+	"current() reads of a Save to Case place",
+	// The naming is a catalog's one naming (`catalogNaming`): an object that
+	// never changes while it is a key.
+	(formUuid: Uuid, placeKey: string, naming: LookupWireNaming) => [
+		formUuid,
+		placeKey,
+		naming,
+	],
+	(
+		doc,
+		formUuid: Uuid,
+		placeKey: string,
+		naming: LookupWireNaming,
+	): OperationPlaceReads | undefined => {
+		let bindings: WireTermBindings | undefined;
+		try {
+			bindings = caseOperationPlaces(doc, formUuid, naming).get(placeKey);
+		} catch (error) {
+			rethrowWorkStop(error);
+			// The emitter builds no block for this form, so nothing is printed
+			// from a block's node.
+			return undefined;
 		}
-		reads = {
+		if (bindings === undefined) return undefined;
+		const keyOf = (text: string) => currentRootedKeyIn(doc, text);
+		return {
 			targetPath: bindings.caseOperationTargetPath,
-			operationIds: currentRootedReads(bindings.operationIds, keys),
-			fields: currentRootedReads(bindings.formFields, keys),
+			operationIds: currentRootedReads(bindings.operationIds, keyOf),
+			fields: currentRootedReads(bindings.formFields, keyOf),
 			selectedCaseRowId:
 				bindings.selectedCaseRowId === undefined
 					? undefined
-					: keyOfCurrentBinding(bindings.selectedCaseRowId, keys),
+					: keyOfCurrentBinding(bindings.selectedCaseRowId, keyOf),
 			relativeSelectedCaseRowId: (() => {
 				const id = bindings.selectedCaseRowId;
 				if (id?.k !== "path" || id.root.k !== "current") return undefined;
@@ -1004,9 +1013,21 @@ function operationPlaceReads(
 					: undefined;
 			})(),
 		};
-		placeReads.set(bindings, reads);
-	}
-	return reads;
+	},
+);
+
+function operationPlaceReads(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	ref: Extract<SlotContextRef, { entity: "form" }>,
+	env: ExpressionReadEnv,
+): OperationPlaceReads | undefined {
+	return operationPlaceReadsOf(
+		doc,
+		formUuid,
+		caseOperationPlaceKey(ref),
+		namingOf(env),
+	);
 }
 
 /** What the emitter's print of a slot binds beside its context: where a
@@ -1042,12 +1063,9 @@ export function slotPrintUnder(
 	if (!caseOperationSlot(ref)) return {};
 	let bindings: WireTermBindings | undefined;
 	try {
-		bindings = caseOperationPlaces(
-			doc,
-			ref.uuid,
-			naming,
-			formEmission(doc, ref.uuid, naming, {}).emission,
-		).get(caseOperationPlaceKey(ref));
+		bindings = caseOperationPlaces(doc, ref.uuid, naming).get(
+			caseOperationPlaceKey(ref),
+		);
 	} catch (error) {
 		rethrowWorkStop(error);
 		// The emitter builds no block for this form.
@@ -1059,25 +1077,27 @@ export function slotPrintUnder(
 }
 
 /** The syntax key of each text a block's place prints, or undefined where the
- *  text is not read from `current()`, per document: every place of a form
- *  prints its reads at its own depth, so places at one depth print the same
- *  texts, and each is read with the grammar once. */
-const currentRootedKeys = new WeakMap<
-	BlueprintDoc,
-	Map<string, string | undefined>
->();
+ *  text is not read from `current()`, per document and text: every place of
+ *  a form prints its reads at its own depth, so places at one depth print
+ *  the same texts, and each is read with the grammar once a document. The
+ *  answer is the text's alone; the document is how long it is kept. */
+const currentRootedKeyIn = documentAnswerBy(
+	"current()-rooted syntax key of a text",
+	(text: string) => text,
+	(_doc, text: string) => currentRootedKey(text),
+);
 
 /** Each of `wires` the emitter prints from `current()`, by the key of its
  *  parsed syntax. A path from any other root (the form's, an instance's)
  *  prints no `current()`, so it is neither printed nor read. */
 function currentRootedReads(
 	wires: ReadonlyMap<Uuid, WireExpr> | undefined,
-	keys: Map<string, string | undefined>,
+	keyOf: (text: string) => string | undefined,
 ): ReadonlyMap<string, Uuid> {
 	const keyed = new Map<string, Uuid>();
 	for (const [uuid, wire] of wires ?? []) {
 		if (wire.k === "path" && wire.root.k !== "current") continue;
-		const key = keyOfCurrentBinding(wire, keys);
+		const key = keyOfCurrentBinding(wire, keyOf);
 		if (key !== undefined) keyed.set(key, uuid);
 	}
 	return keyed;
@@ -1085,11 +1105,11 @@ function currentRootedReads(
 
 function keyOfCurrentBinding(
 	wire: WireExpr,
-	keys: Map<string, string | undefined>,
+	keyOf: (text: string) => string | undefined,
 ) {
-	const text = serializeWire(wire, { target: "xform", constraint: false }).text;
-	if (!keys.has(text)) keys.set(text, currentRootedKey(text));
-	return keys.get(text);
+	return keyOf(
+		serializeWire(wire, { target: "xform", constraint: false }).text,
+	);
 }
 
 /** The key of `text`'s parsed syntax where it is read from `current()`. */
@@ -1720,12 +1740,9 @@ function printSlotWith(
 			// A Save to Case block's expression prints with the bindings of the
 			// node it stands in: answers in its repeat and earlier creates'
 			// ids through `current()`, the case read from the block's case.
-			const place = caseOperationPlaces(
-				doc,
-				formUuid,
-				naming,
-				formEmission(doc, formUuid, naming, {}).emission,
-			).get(caseOperationPlaceKey(ref));
+			const place = caseOperationPlaces(doc, formUuid, naming).get(
+				caseOperationPlaceKey(ref),
+			);
 			if (place !== undefined) {
 				// The control reaches this print as it reaches every other, so a
 				// guard or a lowering the block's value holds is withheld here too.

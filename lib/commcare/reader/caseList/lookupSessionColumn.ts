@@ -18,7 +18,8 @@ import {
 	orderedColumns,
 	type Uuid,
 } from "@/lib/domain";
-import { lookupSessionBuild } from "../../lookupSessionBuild";
+// Loads the expander, which provides the build the column is decided by.
+import "../../lookupSessionBuild";
 import {
 	isLookupSessionColumnShape,
 	lookupSessionColumnModules,
@@ -82,7 +83,7 @@ export function withoutGeneratedLookupSessionColumns(doc: BlueprintDoc): {
 	for (;;) {
 		if (dropping.size === 0) return { doc, dropped: new Set() };
 		const without = withoutColumns(doc, dropping);
-		const written = lookupSessionColumnModules(without, lookupSessionBuild);
+		const written = lookupSessionColumnModules(without);
 		const kept = new Map(
 			[...dropping].filter(([moduleUuid]) => written.has(moduleUuid)),
 		);

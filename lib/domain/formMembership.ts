@@ -1,48 +1,40 @@
 // lib/domain/formMembership.ts
 //
-// Which menus list a form, read once per immutable `formOrder`.
+// Which menus list a form, read once per settled `formOrder`.
 //
 // The validator, the emitter, the reader and acceptance ask which module
 // holds a form once per form, field or carrier, so a lookup that scanned
 // `formOrder` each time would make a whole-document pass quadratic in forms.
-// The answer is a projection of `formOrder` alone, so it is derived once per
-// `formOrder` object and remembered by that object's identity, but only while
-// the object can no longer change: a frozen record that is no Immer draft,
-// every array in it frozen too. A draft, or a record still open to a write in
-// place, gets the scan, because a remembered answer for an object that
-// changed under it would be a wrong commit verdict.
+// The answer is a projection of `formOrder` alone, so it is a part answer of
+// `formOrder` (`answers.ts`): derived once for a settled record and shared by
+// every document that holds it. A draft, or a record still open to a write in
+// place, keeps no answer, and reducers ask these lookups of an Immer draft
+// once per mutation of a long batch: there each lookup scans the record for
+// the one form it is asked about, stopping at its first match, instead of
+// building every form's listings for one read. Which path a record takes is
+// the table's own test (`settled.ts::isDeeplySettled`), so the two never
+// disagree about a record.
 //
 // Each lookup keeps its own first-match rule exactly: the first module in
 // `formOrder`'s entry order, in sorted key order, or in `moduleOrder`.
 
-import { isSettled as settled } from "./settled";
+import { partAnswer } from "./answers";
+import { isDeeplySettled } from "./settled";
 
 type FormOrder = Readonly<Record<string, readonly string[]>>;
 
 /** Each form's listing menus, in `formOrder`'s entry order, each menu once. */
-type Listings = ReadonlyMap<string, readonly string[]>;
-
-const listingsByOrder = new WeakMap<object, Listings>();
-const positionsByOrder = new WeakMap<object, Positions>();
-
-/** The listings of a settled `formOrder`, or `undefined` where it may still change. */
-function listingsOf(formOrder: FormOrder): Listings | undefined {
-	const known = listingsByOrder.get(formOrder);
-	if (known !== undefined) return known;
-	if (!settled(formOrder)) return undefined;
+const listingsOf = partAnswer("form listings", (formOrder: FormOrder) => {
 	const listings = new Map<string, string[]>();
-	for (const [moduleUuid, forms] of Object.entries(formOrder)) {
-		if (!Array.isArray(forms) || !settled(forms)) return undefined;
+	for (const [moduleUuid, forms] of Object.entries(formOrder))
 		for (const form of forms) {
 			const modules = listings.get(form);
 			if (modules === undefined) listings.set(form, [moduleUuid]);
 			else if (modules[modules.length - 1] !== moduleUuid)
 				modules.push(moduleUuid);
 		}
-	}
-	listingsByOrder.set(formOrder, listings);
 	return listings;
-}
+});
 
 const NONE: readonly string[] = [];
 
@@ -54,8 +46,8 @@ export function modulesListingForm(
 	formOrder: FormOrder,
 	formUuid: string,
 ): readonly string[] {
-	const listings = listingsOf(formOrder);
-	if (listings !== undefined) return listings.get(formUuid) ?? NONE;
+	if (isDeeplySettled(formOrder))
+		return listingsOf(formOrder).get(formUuid) ?? NONE;
 	const modules: string[] = [];
 	for (const [moduleUuid, forms] of Object.entries(formOrder))
 		if (forms.includes(formUuid)) modules.push(moduleUuid);
@@ -67,8 +59,8 @@ export function firstModuleListingForm(
 	formOrder: FormOrder,
 	formUuid: string,
 ): string | undefined {
-	const listings = listingsOf(formOrder);
-	if (listings !== undefined) return listings.get(formUuid)?.[0];
+	if (isDeeplySettled(formOrder))
+		return listingsOf(formOrder).get(formUuid)?.[0];
 	for (const [moduleUuid, forms] of Object.entries(formOrder))
 		if (forms.includes(formUuid)) return moduleUuid;
 	return undefined;
@@ -83,8 +75,10 @@ export function firstModuleListingForm(
 export function firstModulesListingForms(
 	formOrder: FormOrder,
 ): (formUuid: string) => string | undefined {
-	const listings = listingsOf(formOrder);
-	if (listings !== undefined) return (form) => listings.get(form)?.[0];
+	if (isDeeplySettled(formOrder)) {
+		const listings = listingsOf(formOrder);
+		return (form) => listings.get(form)?.[0];
+	}
 	const first = new Map<string, string>();
 	for (const [moduleUuid, forms] of Object.entries(formOrder))
 		for (const form of forms) if (!first.has(form)) first.set(form, moduleUuid);
@@ -99,42 +93,34 @@ export function firstSortedModuleListingForm(
 	formOrder: FormOrder,
 	formUuid: string,
 ): string | undefined {
-	const listings = listingsOf(formOrder);
-	if (listings === undefined) {
+	if (!isDeeplySettled(formOrder)) {
 		for (const moduleUuid of Object.keys(formOrder).sort())
 			if (formOrder[moduleUuid]?.includes(formUuid)) return moduleUuid;
 		return undefined;
 	}
 	let first: string | undefined;
-	for (const moduleUuid of listings.get(formUuid) ?? NONE)
+	for (const moduleUuid of listingsOf(formOrder).get(formUuid) ?? NONE)
 		if (first === undefined || moduleUuid < first) first = moduleUuid;
 	return first;
 }
 
 /**
- * Each module's first position in a settled `moduleOrder`, and whether it
- * names a key of `Object.prototype`, which a read of an ordinary record by
- * that name finds through the prototype.
+ * Each module's first position in a `moduleOrder`, and whether it names a key
+ * of `Object.prototype`, which a read of an ordinary record by that name
+ * finds through the prototype.
  */
-interface Positions {
-	readonly at: ReadonlyMap<string, number>;
-	readonly namesInherited: boolean;
-}
-
-function positionsOf(moduleOrder: readonly string[]): Positions | undefined {
-	const known = positionsByOrder.get(moduleOrder);
-	if (known !== undefined) return known;
-	if (!settled(moduleOrder)) return undefined;
-	const at = new Map<string, number>();
-	let namesInherited = false;
-	moduleOrder.forEach((moduleUuid, position) => {
-		if (!at.has(moduleUuid)) at.set(moduleUuid, position);
-		if (moduleUuid in Object.prototype) namesInherited = true;
-	});
-	const positions = { at, namesInherited };
-	positionsByOrder.set(moduleOrder, positions);
-	return positions;
-}
+const positionsOf = partAnswer(
+	"module positions",
+	(moduleOrder: readonly string[]) => {
+		const at = new Map<string, number>();
+		let namesInherited = false;
+		moduleOrder.forEach((moduleUuid, position) => {
+			if (!at.has(moduleUuid)) at.set(moduleUuid, position);
+			if (moduleUuid in Object.prototype) namesInherited = true;
+		});
+		return { at, namesInherited };
+	},
+);
 
 /**
  * The first module in `moduleOrder` whose `formOrder` lists `formUuid`; a
@@ -147,9 +133,13 @@ export function firstOrderedModuleListingForm(
 	},
 	formUuid: string,
 ): string | undefined {
-	const listings = listingsOf(doc.formOrder);
+	const listings = isDeeplySettled(doc.formOrder)
+		? listingsOf(doc.formOrder)
+		: undefined;
 	const positions =
-		listings === undefined ? undefined : positionsOf(doc.moduleOrder);
+		listings === undefined || !isDeeplySettled(doc.moduleOrder)
+			? undefined
+			: positionsOf(doc.moduleOrder);
 	/* `doc.formOrder[name]` on an ordinary record reads `Object.prototype`
 	 * for a name the record does not hold, so such a name takes the scan. */
 	const inherited =

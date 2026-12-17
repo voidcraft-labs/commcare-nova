@@ -10,14 +10,11 @@
 // answer, so neither decides it again.
 
 import { descendantFieldUuids } from "@/lib/doc/fieldWalk";
-import type { BlueprintDoc } from "@/lib/domain/blueprint";
-import { caseScalarTextGuards } from "@/lib/domain/caseScalarTextGuard";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import type { Uuid } from "@/lib/domain/uuid";
-import { placedBasic } from "../placement";
+import { placedCaseScalarText } from "../placement";
 import { bindCarriesConstraint } from "./constraintMessage";
-
-const carriers = new WeakMap<BlueprintDoc, Map<Uuid, ReadonlySet<Uuid>>>();
 
 /**
  * The questions of `formUuid` whose bind carries a constraint: their own
@@ -26,34 +23,25 @@ const carriers = new WeakMap<BlueprintDoc, Map<Uuid, ReadonlySet<Uuid>>>();
  * Only these write a validation message, so only their message is a text a
  * `jr:itext` read finds on a device; a read of any other question's message
  * finds no entry and shows `[itext:<id>]` (commcare-core
- * `FormDef.java::initEvalContext`). Made once per document object.
+ * `FormDef.java::initEvalContext`). One per document and form.
  */
-export function constraintCarryingQuestions(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-): ReadonlySet<Uuid> {
-	let forms = carriers.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		carriers.set(doc, forms);
-	}
-	const known = forms.get(formUuid);
-	if (known !== undefined) return known;
-	const guards = caseScalarTextGuards(doc, formUuid, {
-		placedBasic: placedBasic(doc, formUuid),
-	});
-	const result = new Set<Uuid>();
-	for (const uuid of descendantFieldUuids(doc, formUuid)) {
-		const field = doc.fields[uuid];
-		if (field === undefined) continue;
-		const validate = expressionSlotValue(doc, {
-			entity: "field",
-			uuid,
-			slot: "validate",
-		});
-		if (bindCarriesConstraint(field.kind, validate, guards.get(uuid)))
-			result.add(uuid);
-	}
-	forms.set(formUuid, result);
-	return result;
-}
+export const constraintCarryingQuestions = documentAnswerBy(
+	"constraint carrying questions",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid): ReadonlySet<Uuid> => {
+		const { guards } = placedCaseScalarText(doc, formUuid, false);
+		const result = new Set<Uuid>();
+		for (const uuid of descendantFieldUuids(doc, formUuid)) {
+			const field = doc.fields[uuid];
+			if (field === undefined) continue;
+			const validate = expressionSlotValue(doc, {
+				entity: "field",
+				uuid,
+				slot: "validate",
+			});
+			if (bindCarriesConstraint(field.kind, validate, guards.get(uuid)))
+				result.add(uuid);
+		}
+		return result;
+	},
+);

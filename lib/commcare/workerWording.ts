@@ -11,6 +11,7 @@ import {
 	type TranslationUnit,
 	type TranslationUnitId,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import {
 	calculatedSortBaseWording,
 	searchGroupBaseWording,
@@ -121,16 +122,18 @@ interface WorkerValues {
 	readonly values: ReadonlyMap<TranslationUnitId, LocalizedValue>;
 	readonly overrides: ReadonlyMap<TranslationUnitId, string>;
 }
-const bySnapshot = new WeakMap<BlueprintDoc, Map<string, WorkerValues>>();
-function workerValues(
+/** Every unit's value a worker sees in `language`, one per document,
+ * language and build profile. */
+const workerValues = documentAnswerBy(
+	"worker wording",
+	(language: LanguageTag, profileUuid?: Uuid) => [language, profileUuid],
+	deriveWorkerValues,
+);
+function deriveWorkerValues(
 	doc: BlueprintDoc,
 	language: LanguageTag,
 	profileUuid?: Uuid,
 ): WorkerValues {
-	const byLanguage = bySnapshot.get(doc) ?? new Map<string, WorkerValues>();
-	const key = `${language}\u0000${profileUuid ?? ""}`;
-	const cached = byLanguage.get(key);
-	if (cached) return cached;
 	const values = new Map<TranslationUnitId, LocalizedValue>(),
 		overrides = new Map<TranslationUnitId, string>();
 	for (const unit of snapshotTranslationUnits(doc).values()) {
@@ -140,10 +143,7 @@ function workerValues(
 		values.set(row.id, output?.text ?? row.effective);
 		if (output?.override) overrides.set(row.id, output.text);
 	}
-	const result = { values, overrides };
-	byLanguage.set(key, result);
-	bySnapshot.set(doc, byLanguage);
-	return result;
+	return { values, overrides };
 }
 
 /** A prose-backed column still renders its ordinary expression when unedited. */

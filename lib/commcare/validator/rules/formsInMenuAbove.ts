@@ -64,6 +64,7 @@ import {
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswer } from "@/lib/domain/answers";
 import { projectEntryPoint } from "../../entryPointProjection";
 import {
 	caseListFormReturnFrames,
@@ -194,40 +195,53 @@ export function menuAboveLinkTargets(
 
 // ── The first menu's shared case ────────────────────────────────────────
 
+/**
+ * The projection the link and menu-above rules read. Datum ids are all they
+ * compare, so every data table prints under its own id
+ * (`identityLookupWireNaming`, one object for every ask, so the rules share
+ * the document's one context under it).
+ */
+export function linkRulesProjection(
+	doc: BlueprintDoc,
+): FormLinkProjectionContext {
+	return formLinkProjectionContext(doc, {
+		lookupNaming: identityLookupWireNaming(),
+	});
+}
+
 interface SharedCaseProjection {
 	readonly ctx: FormLinkProjectionContext;
 }
 
-const sharedCaseProjections = new WeakMap<
-	BlueprintDoc,
-	SharedCaseProjection | null
->();
-
 /**
- * The projection to judge frames by, where the first menu holds a shared
- * case (`formLinkProjection.ts::firstMenuSharedCase`); `undefined` where no
- * menu shows its forms above, where some form listed that way has entries
- * the wire cannot build yet (a finding another rule owns), or where the root
- * lists share no chosen case. Built once per document. Datum ids are all a
- * frame's lead reads, so every data table prints under its own id.
+ * Whether frames are judged by the first menu's shared case
+ * (`formLinkProjection.ts::firstMenuSharedCase`): not where no menu shows
+ * its forms above, where some form listed that way has entries the wire
+ * cannot build yet (a finding another rule owns), or where the root lists
+ * share no chosen case. An answer of the document.
  */
+const judgesFirstMenuSharedCase = documentAnswer(
+	"judgesFirstMenuSharedCase",
+	(doc: BlueprintDoc): boolean => {
+		const above = projectedModulePreorder(doc).filter((moduleUuid) =>
+			moduleShowsFormsInMenuAbove(doc.modules[moduleUuid]),
+		);
+		return (
+			above.length > 0 &&
+			moduleFrameActionsBuildable(doc, above) &&
+			firstMenuSharedCase(doc, linkRulesProjection(doc)) !== undefined
+		);
+	},
+);
+
+/** The projection to judge frames by, where the first menu holds a shared
+ *  case (`judgesFirstMenuSharedCase`); `undefined` elsewhere. */
 function sharedCaseProjection(
 	doc: BlueprintDoc,
 ): SharedCaseProjection | undefined {
-	const held = sharedCaseProjections.get(doc);
-	if (held !== undefined) return held ?? undefined;
-	const above = projectedModulePreorder(doc).filter((moduleUuid) =>
-		moduleShowsFormsInMenuAbove(doc.modules[moduleUuid]),
-	);
-	let result: SharedCaseProjection | null = null;
-	if (above.length > 0 && moduleFrameActionsBuildable(doc, above)) {
-		const ctx = formLinkProjectionContext(doc, {
-			lookupNaming: identityLookupWireNaming(),
-		});
-		if (firstMenuSharedCase(doc, ctx) !== undefined) result = { ctx };
-	}
-	sharedCaseProjections.set(doc, result);
-	return result ?? undefined;
+	return judgesFirstMenuSharedCase(doc)
+		? { ctx: linkRulesProjection(doc) }
+		: undefined;
 }
 
 /** The menu to give its own screen again: the target's own menu where it

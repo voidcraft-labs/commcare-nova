@@ -77,7 +77,6 @@ import {
 	type CaseOperation,
 	caseOperationRunsPerSelectedCase,
 	caseScalarTextGuards,
-	caseScalarTextSiblings,
 	expressionSlotValue,
 	type Field,
 	fieldKindCarriesValidation,
@@ -91,6 +90,7 @@ import {
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
+import { documentWorkspace } from "@/lib/domain/answers";
 import { caseSlotFacts, isKeyedRootCreate } from "@/lib/domain/basicCaseSlots";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
@@ -105,7 +105,7 @@ import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
 import { planFormCaseWire } from "../casePlacementPlan";
 import { XML_ELEMENT_NAME_REGEX } from "../constants";
 import { emissionPlan } from "../emissionPlan";
-import { placedBasic, readsTrimmedSibling } from "../placement";
+import { placedCaseScalarText } from "../placement";
 import { queryRepeatNodeReads } from "./builder";
 import { type CaptureUrlTarget, captureUrlNodePath } from "./captureUrlNode";
 import { caseWriteSiblingPaths, collectFieldLocations } from "./caseOps";
@@ -403,25 +403,22 @@ function heldSaveToCasePaths(form: BlueprintDoc["forms"][Uuid]): {
 	};
 }
 
-const plans = new WeakMap<BlueprintDoc, Map<Uuid, GeneratedNodePlan>>();
-
-/** The form's plan of generated nodes, made once per document object. */
-export function planGeneratedNodes(
+/**
+ * The form's plan of generated nodes, one per document and form. The plan
+ * keeps allocating as it is asked (`instant` takes a clock node's name the
+ * first time the emitter asks for it), so it is a workspace of the answer
+ * table (`documentWorkspace`), kept unfrozen for a settled document, and no
+ * answer.
+ */
+export const planGeneratedNodes: (
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-): GeneratedNodePlan {
-	let forms = plans.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		plans.set(doc, forms);
-	}
-	let plan = forms.get(formUuid);
-	if (plan === undefined) {
-		plan = allocateGeneratedNodes(doc, formUuid);
-		forms.set(formUuid, plan);
-	}
-	return plan;
-}
+) => GeneratedNodePlan = documentWorkspace(
+	"generated node plan",
+	(formUuid: Uuid) => formUuid,
+	allocateGeneratedNodes,
+	"refuse",
+);
 
 function allocateGeneratedNodes(
 	doc: BlueprintDoc,
@@ -1009,12 +1006,11 @@ export function generatedNodePaths(
 			`Nova could not resolve the structure of form ${formUuid} while placing its generated nodes.`,
 		);
 	const locations = collectFieldLocations(wireDoc, formUuid);
-	const scalarText = {
-		placedBasic: placedBasic(wireDoc, formUuid),
-		readsSibling: readsTrimmedSibling(wireDoc, formUuid),
-	};
-	const guards = caseScalarTextGuards(wireDoc, formUuid, scalarText);
-	const trimmed = caseScalarTextSiblings(wireDoc, formUuid, scalarText);
+	const { guards, siblings: trimmed } = placedCaseScalarText(
+		wireDoc,
+		formUuid,
+		true,
+	);
 	const siblings = caseWriteSiblingPaths(
 		wireDoc,
 		formUuid,
@@ -1026,7 +1022,7 @@ export function generatedNodePaths(
 		referencedCountResults(doc, formUuid),
 		expressionFacts(doc),
 	);
-	const positionsRead = queryRepeatNodeReads(wireDoc, form).positions;
+	const positionsRead = queryRepeatNodeReads(wireDoc, formUuid).positions;
 	const caseWire = planFormCaseWire(wireDoc, formUuid, { attachmentTarget });
 	const owners = caseWire.kind === "advanced" ? caseWire.generated : [];
 

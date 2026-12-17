@@ -9,11 +9,10 @@
  * app's size on an edit and its cube on a load, which held a production
  * instance for minutes.
  *
- * The same holds for a document held on an object that is not settled
- * itself: the doc store's live state, which every builder hook reads, and a
- * copy that changes one key. Each stands at one settled value
- * (`lib/domain/settled.ts::documentValue`), so a question the builder asks
- * once per form is derived once.
+ * The doc store holds the document the gate checked, itself, so a question
+ * the builder asks once per form of it is derived once. A copy that changes
+ * one key is a document open at its root: the table derives for it at every
+ * ask and keeps nothing (`lib/domain/answers.ts`).
  *
  * The count here is how many times the routes of the whole app are derived
  * (`caseLinkOwners.ts::entryRoutes`, counted at the one call it makes into
@@ -21,8 +20,8 @@
  * and never on how many forms the app has.
  *
  * The reference index is an answer of the document too
- * (`lib/doc/referenceIndex.ts`): it is built at most once for each document
- * value, however many mutations made it. It is counted at its definition
+ * (`lib/doc/referenceIndex.ts`): it is built at most once for each document,
+ * however many mutations made it. It is counted at its definition
  * (`referenceIndexDefinition.ts::buildReferenceIndex`), the one module the
  * accessor calls to build it.
  *
@@ -36,7 +35,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { mistypedAsSettled } from "@/lib/__tests__/mistypedAsSettled";
-import { requiredPlanFeatures } from "@/lib/commcare/planPrivileges";
 import {
 	mutationCommitVerdict,
 	prepareMutationCandidate,
@@ -463,25 +461,20 @@ describe("whole-app derivations", () => {
 		expect(large).toBe(small);
 	});
 
-	it("run as often for copies of a document whatever the app's size", () => {
-		const [small, large] = SIZES.map((size) => {
-			const doc = storedApp(size);
-			// A new root over the document's settled parts, handed in as if it
-			// were settled, as a value the compiler cannot rule out at run time
-			// reaches a derivation: the derivation finds the value its settled
-			// parts already have.
-			return derivationsDuring(() => {
-				for (let index = 0; index < size; index++)
-					formExpressionFacts(mistypedAsSettled({ ...doc }), formOf(index));
-				requiredPlanFeatures(
-					mistypedAsSettled({ ...doc }),
-					{ lookupTables: false, places: false },
-					null,
-				);
-			});
-		});
-		expect(small).toBeGreaterThan(0);
-		expect(large).toBe(small);
+	it("derive afresh for a root copy of a document, which is open, and answer it as the document", () => {
+		const doc = storedApp(4);
+		const key = entityTargetKey(noteOf(0));
+		const answer = referencingCarrierUuids(doc, key);
+		// A new root over the document's settled parts, handed in as if it were
+		// settled, as a value the compiler cannot rule out at run time reaches a
+		// derivation: its root is open, so the table derives for it at every ask
+		// and keeps nothing, and the answer is the document's.
+		derivations.indexBuilds = 0;
+		for (let ask = 0; ask < 2; ask++)
+			expect(
+				referencingCarrierUuids(mistypedAsSettled({ ...doc }), key),
+			).toEqual(answer);
+		expect(derivations.indexBuilds).toBe(2);
 	});
 
 	/** A batch that sets the hint of every question of the app, so it is as
@@ -501,7 +494,7 @@ describe("whole-app derivations", () => {
 		return derivations.indexBuilds;
 	}
 
-	it("build the reference index at most once per document value, however long the batch", () => {
+	it("build the reference index at most once per document, however long the batch", () => {
 		const [small, large] = SIZES.map((size) => {
 			const doc = storedApp(size);
 			let nextDoc: BlueprintDoc | undefined;
@@ -514,14 +507,11 @@ describe("whole-app derivations", () => {
 			const settledNext = nextDoc;
 			if (settledNext === undefined)
 				throw new Error("The gate gave no document.");
-			// Both values are remembered: asking either again builds nothing.
+			// Both documents keep their index: asking either again builds nothing.
 			expect(
 				indexBuildsDuring(() => {
 					referencingCarrierUuids(doc, entityTargetKey(noteOf(0)));
-					referencingCarrierUuids(
-						mistypedAsSettled({ ...settledNext }),
-						entityTargetKey(noteOf(0)),
-					);
+					referencingCarrierUuids(settledNext, entityTargetKey(noteOf(0)));
 				}),
 			).toBe(0);
 			return builds;

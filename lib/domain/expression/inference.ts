@@ -41,7 +41,8 @@
  * `xsd:dateTime`. A copy of a value whose clock is gone cannot restore it,
  * whatever the copy's bind.
  *
- * Memoised per document reference; never persisted.
+ * Kept for the document in the table of answers (`answers.ts`); never
+ * persisted.
  */
 
 import {
@@ -50,6 +51,7 @@ import {
 } from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
 import { advancedCaseBlockName } from "../advancedTags";
+import { carryAnswer, documentAnswer } from "../answers";
 import { caseTypesWithRelations } from "../appCaseRelations";
 import type {
 	BlueprintDoc,
@@ -78,7 +80,6 @@ import { openingAssignmentPropertyType } from "../formOpeningAssignments";
 import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
 import { declaresAndroid } from "../platforms";
 import { proseText } from "../prose";
-import { documentValue, isDeeplySettled, settledCopyOf } from "../settled";
 import {
 	CASE_LOCATION_PROPERTY,
 	isStandardCaseListProperty,
@@ -267,70 +268,57 @@ export interface HiddenWriterVerdict {
 	readonly findings: readonly HiddenWriterFinding[];
 }
 
-const INFERENCE_CACHE = new WeakMap<BlueprintDoc, ExpressionInference>();
-const IN_PROGRESS = new WeakSet<BlueprintDoc>();
-
 /**
- * Every fact inference decides for `given`. The answer is derived from, and
- * kept for, a document nothing can write (`settled.ts::settledCopyOf`): the
- * value `given` stands at where its parts are all settled, and otherwise a
- * copy of it as it stands, so a draft or a document with an open part keeps
- * nothing and is asked afresh each time.
+ * Every fact inference decides for `doc`, kept for the document
+ * (`answers.ts::documentAnswer`). Inference types each Hidden Value over its
+ * provisional facts, so a derivation that asks for the document's own
+ * inferred facts while they are being worked out is refused.
  */
-export function inferExpressionTypes(given: BlueprintDoc): ExpressionInference {
-	const doc = settledCopyOf(given);
-	const cached = INFERENCE_CACHE.get(doc);
-	if (cached !== undefined) return cached;
-	if (IN_PROGRESS.has(doc))
-		throw new Error(
-			"Expression inference read the document's own inferred facts while computing them. Inference must type each Hidden Value over its provisional facts.",
-		);
-	IN_PROGRESS.add(doc);
-	try {
-		const built = new Inference(doc).run();
-		INFERENCE_CACHE.set(doc, built);
-		return built;
-	} finally {
-		IN_PROGRESS.delete(doc);
-	}
-}
-
-const NAMED_BY_INFERENCE = new WeakMap<BlueprintDoc, ReadonlySet<string>>();
+export const inferExpressionTypes = documentAnswer(
+	"expression inference",
+	(doc: BlueprintDoc): ExpressionInference => new Inference(doc).run(),
+	{
+		onReentry: () => {
+			throw new Error(
+				"Expression inference read the document's own inferred facts while computing them. Inference must type each Hidden Value over its provisional facts.",
+			);
+		},
+	},
+);
 
 /** Every string a Hidden Value's value or a case operation holds anywhere in
  * its tree: a superset of every field uuid inference reads a position of. */
 const EVERY_FIELD = "\u0000every-field";
-function namedByInference(given: BlueprintDoc): ReadonlySet<string> {
-	const doc = documentValue(given);
-	const cached = NAMED_BY_INFERENCE.get(doc);
-	if (cached !== undefined) return cached;
-	const named = new Set<string>();
-	// A Hidden Value reading a generated node is typed through another slot
-	// (a repeat's count, a Connect value) that may read any field.
-	if (
-		Object.values(doc.fields).some(
-			(field) =>
-				field.kind === "hidden" &&
-				(readsGeneratedNode(field.calculate) ||
-					readsGeneratedNode(field.default_value)),
+const namedByInference = documentAnswer(
+	"strings named by inference",
+	(doc: BlueprintDoc): ReadonlySet<string> => {
+		const named = new Set<string>();
+		// A Hidden Value reading a generated node is typed through another slot
+		// (a repeat's count, a Connect value) that may read any field.
+		if (
+			Object.values(doc.fields).some(
+				(field) =>
+					field.kind === "hidden" &&
+					(readsGeneratedNode(field.calculate) ||
+						readsGeneratedNode(field.default_value)),
+			)
 		)
-	)
-		named.add(EVERY_FIELD);
-	const visit = (value: unknown): void => {
-		if (typeof value === "string") named.add(value);
-		else if (Array.isArray(value)) for (const item of value) visit(item);
-		else if (typeof value === "object" && value !== null)
-			for (const item of Object.values(value)) visit(item);
-	};
-	for (const field of Object.values(doc.fields))
-		if (field.kind === "hidden") {
-			visit(field.calculate);
-			visit(field.default_value);
-		}
-	for (const form of Object.values(doc.forms)) visit(form.caseOperations);
-	if (isDeeplySettled(doc)) NAMED_BY_INFERENCE.set(doc, named);
-	return named;
-}
+			named.add(EVERY_FIELD);
+		const visit = (value: unknown): void => {
+			if (typeof value === "string") named.add(value);
+			else if (Array.isArray(value)) for (const item of value) visit(item);
+			else if (typeof value === "object" && value !== null)
+				for (const item of Object.values(value)) visit(item);
+		};
+		for (const field of Object.values(doc.fields))
+			if (field.kind === "hidden") {
+				visit(field.calculate);
+				visit(field.default_value);
+			}
+		for (const form of Object.values(doc.forms)) visit(form.caseOperations);
+		return named;
+	},
+);
 
 /**
  * Lets `moved`'s inference stand for `candidate`'s, when `candidate` is
@@ -345,9 +333,6 @@ export function shareInferenceAcrossMove(
 	candidate: BlueprintDoc,
 	subtree: ReadonlySet<Uuid>,
 ): boolean {
-	// Only a document nothing can write keeps an answer.
-	const kept = documentValue(candidate);
-	if (!isDeeplySettled(kept) || INFERENCE_CACHE.has(kept)) return false;
 	const [first] = subtree;
 	if (first !== undefined) {
 		const form = formOfField(moved, first);
@@ -389,80 +374,78 @@ export function shareInferenceAcrossMove(
 		)
 			return false;
 	}
-	INFERENCE_CACHE.set(kept, inferExpressionTypes(moved));
-	return true;
+	// Only a document nothing can write keeps an answer, and one that already
+	// has its own keeps it: the table carries nothing to either.
+	return carryAnswer(inferExpressionTypes, moved, candidate);
 }
-
-const FINGERPRINT_CACHE = new WeakMap<BlueprintDoc, string>();
 
 /**
  * The expression facts that can reach another form or module include each
  * catalog property's existence and type, the destinations of every named
  * link, the parent link each form read follows, each writing Hidden Value's
  * data type, held class and clock, and every writer opinion. A change to any
- * of them needs a whole-app check.
+ * of them needs a whole-app check. Kept for the document
+ * (`answers.ts::documentAnswer`).
  */
-export function inferenceFingerprint(given: BlueprintDoc): string {
-	const doc = documentValue(given);
-	const cached = FINGERPRINT_CACHE.get(doc);
-	if (cached !== undefined) return cached;
-	const inference = inferExpressionTypes(doc);
-	const sorted = <T>(entries: Iterable<[string, T]>) =>
-		[...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-	const isWriter = (uuid: Uuid) => inference.hiddenOpinions.has(uuid);
-	const writing = <T>(facts: ReadonlyMap<Uuid, T>): [Uuid, T][] =>
-		[...facts].filter(([uuid]) => isWriter(uuid));
-	const fingerprint = JSON.stringify([
-		// Catalog order is authoring metadata, not an inferred fact: declaring a
-		// writer-only property moves it without changing any type.
-		sorted(
-			inference.caseTypes.map((type) => {
-				const { name, parent_type, properties } = type;
-				const walk =
-					parent_type === undefined
-						? undefined
-						: ancestorWalk(doc, name, parent_type);
-				return [
-					name,
-					[
-						parent_type ?? null,
-						walk?.kind === "one" ? walk.identifier : null,
-						// The effective catalog already sorts and deduplicates named
-						// links. Expand its compact parent with the default child kind.
-						declaredCaseRelations(type).map(
-							({ identifier, targetType, relationship }) => [
-								identifier,
-								targetType,
-								relationship ?? null,
-							],
-						),
-						sorted(
-							properties.map((property) => [
-								property.name,
-								property.data_type ?? null,
-							]),
-						),
-					],
-				];
-			}),
-		),
-		// A Hidden Value that writes no property is read only inside its own
-		// form, which a commit editing it already re-validates; only a writer's
-		// facts reach other forms and modules.
-		sorted(writing(inference.hiddenTypes)),
-		sorted(writing(inference.hiddenHeld)),
-		[...inference.clockLost].filter(isWriter).sort(),
-		sorted(inference.writerOpinions).map(([caseType, byProperty]) => [
-			caseType,
-			sorted(byProperty).map(([property, types]) => [
-				property,
-				[...types].sort(),
+export const inferenceFingerprint = documentAnswer(
+	"inference fingerprint",
+	(doc: BlueprintDoc): string => {
+		const inference = inferExpressionTypes(doc);
+		const sorted = <T>(entries: Iterable<[string, T]>) =>
+			[...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+		const isWriter = (uuid: Uuid) => inference.hiddenOpinions.has(uuid);
+		const writing = <T>(facts: ReadonlyMap<Uuid, T>): [Uuid, T][] =>
+			[...facts].filter(([uuid]) => isWriter(uuid));
+		return JSON.stringify([
+			// Catalog order is authoring metadata, not an inferred fact: declaring
+			// a writer-only property moves it without changing any type.
+			sorted(
+				inference.caseTypes.map((type) => {
+					const { name, parent_type, properties } = type;
+					const walk =
+						parent_type === undefined
+							? undefined
+							: ancestorWalk(doc, name, parent_type);
+					return [
+						name,
+						[
+							parent_type ?? null,
+							walk?.kind === "one" ? walk.identifier : null,
+							// The effective catalog already sorts and deduplicates named
+							// links. Expand its compact parent with the default child kind.
+							declaredCaseRelations(type).map(
+								({ identifier, targetType, relationship }) => [
+									identifier,
+									targetType,
+									relationship ?? null,
+								],
+							),
+							sorted(
+								properties.map((property) => [
+									property.name,
+									property.data_type ?? null,
+								]),
+							),
+						],
+					];
+				}),
+			),
+			// A Hidden Value that writes no property is read only inside its own
+			// form, which a commit editing it already re-validates; only a
+			// writer's facts reach other forms and modules.
+			sorted(writing(inference.hiddenTypes)),
+			sorted(writing(inference.hiddenHeld)),
+			[...inference.clockLost].filter(isWriter).sort(),
+			sorted(inference.writerOpinions).map(([caseType, byProperty]) => [
+				caseType,
+				sorted(byProperty).map(([property, types]) => [
+					property,
+					[...types].sort(),
+				]),
 			]),
-		]),
-	]);
-	if (isDeeplySettled(doc)) FINGERPRINT_CACHE.set(doc, fingerprint);
-	return fingerprint;
-}
+		]);
+	},
+);
 
 /** HQ's untyped basic update leaf wraps the typed source's instant as a day. */
 function directHiddenDayWriter(

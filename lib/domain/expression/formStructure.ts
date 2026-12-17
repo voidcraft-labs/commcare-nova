@@ -1,3 +1,4 @@
+import { documentAnswerBy } from "../answers";
 import type { BlueprintDoc } from "../blueprint";
 import type { FieldKind, RepeatMode } from "../fields";
 import type { ConnectActivity } from "../fields/connectActivity";
@@ -16,7 +17,6 @@ import { moduleUuidOfForm } from "../postSubmit";
 import type { QueryRepeatPlacement, RowTiming } from "../queryRepeatPlacement";
 import { ownRecordValue } from "../records";
 import { expressionSlotValue } from "../referenceSlots";
-import { settledCopyOf } from "../settled";
 import { submissionLayout } from "../submissionLayout";
 import type { Uuid } from "../uuid";
 import type {
@@ -97,17 +97,18 @@ export interface FormStructure extends FormBehaviorTexts {
 	): Expression | undefined;
 }
 
-const structures = new WeakMap<BlueprintDoc, Map<Uuid, FormStructure>>();
+/** A complete saved form's immutable structural view, kept for the document
+ * and the form (`answers.ts::documentAnswerBy`). */
+export const formStructure = documentAnswerBy(
+	"form structure",
+	(formUuid: Uuid) => formUuid,
+	deriveFormStructure,
+);
 
-/** A complete saved form's immutable structural view, derived from, and
- * kept for, a document nothing can write (`settled.ts::settledCopyOf`). */
-export function formStructure(
-	given: BlueprintDoc,
+function deriveFormStructure(
+	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): FormStructure | undefined {
-	const doc = settledCopyOf(given);
-	const cached = structures.get(doc)?.get(formUuid);
-	if (cached !== undefined) return cached;
 	const form = ownRecordValue(doc.forms, formUuid);
 	const moduleUuid = moduleUuidOfForm(doc, formUuid);
 	if (form === undefined || moduleUuid === undefined) return undefined;
@@ -233,12 +234,6 @@ export function formStructure(
 		),
 		expressionAt: (slot) => expressionSlotValue(doc, slot),
 	};
-	let forms = structures.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		structures.set(doc, forms);
-	}
-	forms.set(formUuid, result);
 	return result;
 }
 

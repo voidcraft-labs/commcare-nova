@@ -1,0 +1,10 @@
+or {
+	TsReferenceType(name=$name, type_arguments=$arguments),
+	JsNewExpression(callee=$name, type_arguments=$arguments)
+} as $map where {
+	$name <: r"(?:globalThis\.)?WeakMap",
+	$arguments <: TsTypeArguments(ts_type_argument_list=$list),
+	$list <: [$key, ...],
+	$key <: contains TsReferenceType(name=r"(?:[A-Za-z_$][A-Za-z0-9_$]*\.)*(?:BlueprintDoc|BlueprintDocShape|PersistableDoc)"),
+	register_diagnostic(span=$map, message="This keeps something in a WeakMap keyed by a document. An answer derived from a document belongs in the one table of answers (lib/domain/answers.ts), which keeps it only for a document settled all the way down, freezes it so no asker can write it, and refuses a derivation that asks for itself; a map of its own decides none of that, and keeps a wrong answer for a document that can still change. Turn the derivation into documentAnswer or documentAnswerBy, or partAnswer for one part of the document.")
+}

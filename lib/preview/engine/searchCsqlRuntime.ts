@@ -61,6 +61,7 @@ import {
 	searchRuntimeValidationKinds,
 	type Uuid,
 } from "@/lib/domain";
+import { partAnswer } from "@/lib/domain/answers";
 import { expressionChildren } from "@/lib/domain/expression/children";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import { csqlRuntimeRoots } from "@/lib/domain/expression/csqlPositions";
@@ -244,39 +245,33 @@ export function searchDeviceValuesSource(
 	});
 }
 
-/** Each case list config's answer, by the config's identity: an edit
- * elsewhere in the app leaves every module's config object as it was, so
- * the app-wide requirements walk reads each config once. */
-const configReadsCaseDatabase = new WeakMap<CaseListConfig, boolean>();
-
 /**
  * Whether a search's rows hold a runtime piece that reads the device's case
  * snapshot (`expressionCaseReads.ts::expressionReadsCaseDatabase`): its cases,
  * a chosen case's properties, the worker's record. The rows are the filter's
  * and the advanced inputs': a simple input's derived row reads its answer
  * alone. No search row reads a repeat's row (that is a form's), so the
- * answer depends on the config alone and is kept by its identity.
+ * answer depends on the config alone and is kept for the config: an edit
+ * elsewhere in the app leaves every module's config object as it was, so
+ * the app-wide requirements walk reads each config once.
  */
-export function searchCsqlReadsCaseDatabase(
-	caseListConfig: CaseListConfig,
-): boolean {
-	const known = configReadsCaseDatabase.get(caseListConfig);
-	if (known !== undefined) return known;
-	const condition = searchConditionOf(caseListConfig);
-	const rows = [
-		...(condition === undefined ? [] : [condition]),
-		...getAdvancedArmPredicates(caseListConfig.searchInputs).map(
-			(entry) => entry.predicate,
-		),
-	];
-	const reads = rows.some((row) =>
-		csqlRuntimeRoots(row).some((root) =>
-			expressionReadsCaseDatabase(root.node),
-		),
-	);
-	configReadsCaseDatabase.set(caseListConfig, reads);
-	return reads;
-}
+export const searchCsqlReadsCaseDatabase = partAnswer(
+	"preview search reads the case database",
+	(caseListConfig: CaseListConfig): boolean => {
+		const condition = searchConditionOf(caseListConfig);
+		const rows = [
+			...(condition === undefined ? [] : [condition]),
+			...getAdvancedArmPredicates(caseListConfig.searchInputs).map(
+				(entry) => entry.predicate,
+			),
+		];
+		return rows.some((row) =>
+			csqlRuntimeRoots(row).some((root) =>
+				expressionReadsCaseDatabase(root.node),
+			),
+		);
+	},
+);
 
 /**
  * Whether a module's search waits for the device's cases before it sends:

@@ -285,9 +285,7 @@ that reads structure only takes.
 spread, `Omit`, `Readonly`, a draft and a clone are all refused where one is
 wanted (`__tests__/settledDocument.types.ts` holds each refusal and each
 door). A `BlueprintDoc` comes only through a door: `settled.ts::settledCopyOf`
-(the one place the mark is given; `settledHolderOf` is the same copy for a
-holder of some of a document's keys, and gives the mark to nothing), Immer's
-default `produce` over a
+(the one place the mark is given), Immer's default `produce` over a
 `BlueprintDoc`, and what is built on them (`hydratePersistedBlueprint`,
 `emptyBlueprintDoc`, the doc store, the test helpers `buildDoc`, `editDoc`
 and `withUserSequences`). A function that remembers an answer for a document,
@@ -299,32 +297,22 @@ the document it varies, never a spread. No code casts to `BlueprintDoc` but
 `lib/lint/settledDocumentCast.grit` and `lib/lint/immerAutoFreeze.grit`
 refuse both everywhere, tests included.
 
-A derivation that remembers an answer by document remembers it for the
-document's value and never for the object it was handed
-(`settled.ts::documentValue`). A document is the keys `documentKeys.ts`
-lists, so the doc store's state, which keeps its actions and counters beside
-them, the candidate the commit gate checked before it, and a copy that
-changes no part all stand at one value and share one set of answers. No
-answer is kept under a draft or a document with a part still open, anywhere
-in this directory: such a document can be written after the question, and an
-answer kept under it would be read stale by the next question. A whole-app
-derivation (expression inference and the effective catalog read from it, the
-translation unit inventories, the expression facts, a form's structure and
-its case write views, the relation catalog, the validator run, an emission)
-reads `settledCopyOf` first and keys its memo by the result: the document's
-value where it is settled all the way down, remembered for every holder, and
-otherwise a frozen copy of the document as it stands, which shares every
-settled part and is held by nothing else, so its answers serve that one
-question and are gone with it. A per-entity derivation that reads only its
-entity may instead read `documentValue`, keep its answer only where the
-value `isDeeplySettled`, and compute over the open document otherwise. Every
-stored app is hydrated frozen. A copy costs what the document holds open, and
-a document with an open part gets a new one at each question, so nothing
-asks a whole-app question of a draft once per mutation of a long batch:
-a batch reads its whole app a fixed number of times (`lib/doc/CLAUDE.md`).
+Every answer derived from a document is kept in one table, `answers.ts`
+(§ The table of answers below). The table keeps an answer only for a subject
+settled all the way down; a draft, or a document with a part still open, is
+derived for at each ask and keeps nothing. A caller that asks many questions
+of a draft or an open working copy settles it once with `settledCopyOf` and
+asks them of the copy: a draft nothing has written reads as the document it
+was drawn from, and so reads that document's kept answers; any other open
+document is copied at each `settledCopyOf`, sharing every settled part, and
+its answers live as long as the copy. Every stored app is hydrated frozen, so
+nothing asks a whole-app question of a draft once per mutation of a long
+batch: a batch reads its whole app a fixed number of times (`lib/doc/CLAUDE.md`).
 `lib/doc/__tests__/wholeAppDerivationCost.test.ts` holds the count at two app
 sizes for each way a document is held, and `docs/plans/whole-app-answers.md`
-holds what is not built yet. `columnPropertyScope` returns every known
+holds what is not built yet.
+
+`columnPropertyScope` returns every known
 destination and whether a hop can reach an unknown case. A unique destination
 supplies its property labels and options. An open link can read an existing
 property by its stored name. A missing row or property reads blank.
@@ -421,6 +409,106 @@ Messages keep their question identity when their Android confirmation box change
 **A choice's stored value has one grammar, and the slug is what Nova teaches, not all it admits.** `selectOptionValue.ts` is the shared leaf for the VALUE of an inline select option and of a catalog property's option: non-empty and no whitespace (`SELECT_OPTION_VALUE_PATTERN`), and never text CommCare HQ's build reads as an instance (`hqInstanceRead.ts::instanceScanRead`, problem `instance-read`). The bound is the wire's and the text's: CommCare Android throws on any select value holding a space, a multi-select answer is a space-joined token list, values holding both quote marks appear in rules as a concatenation of quoted pieces, and a value is the text of its `<item>`'s `<value>` in the form's source, where HQ's build reads `instance('abc')` as a data source and no writer may spell data another way. `hqInstanceRead.ts` holds HQ's pattern in the domain so the builder's editor reads it; `lib/commcare/hqInstanceScan.ts` builds the emitter's cuts from it. The stored schemas (`selectOptionSchema`, the catalog `options`) stay permissive so a document written before the rule still hydrates; the validator (`SELECT_OPTION_VALUE_INVALID` / `CASE_PROPERTY_OPTION_VALUE_INVALID`), the SA/MCP schemas, and the builder's editor all apply the leaf, and every one of them suggests the underscore-joined slug rather than only refusing: `suggestSelectOptionValue` mints it from a label and `repairSelectOptionValue` from a refused value (its own words first, then the label's), both NFC-normalized and lowercased over Unicode letters, combining marks, and digits (so "Sí" becomes `sí`, not `s`, and "नमस्ते" keeps its vowel signs and virama rather than splitting at each one; the grammar admits those characters, so the suggester must too) and both suffixed `_2`, `_3` past any sibling's value, because the validator has no inline duplicate-value rule to catch a collision the suggestion itself created. `sanitizeSelectOptionValue` is the keystroke repair (whitespace to `_`) and deliberately never trims an edge: it runs on every keystroke of a controlled input, where trimming would erase the `_` just typed before the next character lands. It keeps case and every other character, because `ICD10` and `a-b` are safe data. Model-facing schemas compose `selectOptionValueSchema`, the one Zod leaf carrying the pattern, the rejection, and the teaching description together, so no slot can police the shape without stating it first; the `_2`, `_3` collision policy is `idSlug.ts::suffixUntilFree`, shared with module and form ids. A choice nobody has named yet is `fields/base.ts::mintSelectOptionPlaceholder(n)` (`option_n` / "Option n"), and `isMintedSelectOptionPlaceholder` is its recognizer (a label with any structural reference is authored content, never an untouched placeholder): the builder's editor lets the first real label of such a row name its value, and the refusals use the same minter for the fallback value, so the convention lives once.
 
 `caseTypes` is a **generation-time catalog**, not a runtime authority: a case type's property defaults bake onto a field when the field is added, so **fields are self-contained**. The catalog is not consulted for a field's own defaults again, though `lib/doc/fieldCaseWriteMutations.ts::planFieldCaseWrite` still reads `caseTypes` to resolve whether a field's destination type is a child of the form's case (`parent_type`).
+
+## The table of answers
+
+An answer is what a derivation works out from a document or a part of one:
+which menu lists a form, a form's structure, the types inference gives every
+expression, a form's case placement plan. `answers.ts` is the one place an
+answer is remembered. No derivation keeps a memo of its own: a module turns
+its derivation into a remembered function with one of the table's
+constructors and holds no `WeakMap` and no settled check for it.
+
+- `documentAnswer(name, derive)` and `documentAnswerBy(name, keyOf, derive)`:
+  one answer per document, or per document and key. `keyOf` spells every
+  argument the answer depends on, as one key part or a short tuple.
+- `partAnswer` and `partAnswerBy`: one answer per part of a document (a
+  form, the `modules` record, a case list config, an expression tree), kept
+  for the part, so every document that holds the same part shares it and an
+  unchanged part carries its answer to the next version of the document.
+- `partsAnswer` and `partsAnswerBy`: one answer per several parts, read off
+  whatever holds them (the document, or a `Pick` view made fresh per call).
+  Each named part is a subject, so the holder's own identity never matters.
+- `answerOver` and `answerOverBy`: one answer per answer the table gave out
+  (a form's structure, a plan). Only the root value of a kept answer counts;
+  an object nested inside one, or any other object, is derived for each time.
+- `documentWorkspace`: the one exception, for the few objects that cannot be
+  frozen: the two that keep filling as they are asked (the form link
+  projection context and a form's plan of generated nodes) and the reader's
+  and the editor's slot contexts, which hold their asker's lookup index. It
+  keeps one per settled document and key, unfrozen, so every caller shares
+  it instead of making its own. Each says what an open document gets: a fresh one at each
+  ask where the workspace only saves work, an error where its askers read
+  what each other left in it (the plan), since a fresh one would then be a
+  wrong answer. Emission settles its document once at its door
+  (`lib/commcare/expander.ts`), so it never meets that error.
+- `carryAnswer(answer, from, to)`: lets one document's kept answer stand as
+  another's without deriving it. The caller vouches that the derivation would
+  give both the same answer, so each call is a claim to read with care. The
+  one caller is a field move's verdict, which shows that a move within a form
+  decides no inferred fact before it carries inference to the move's
+  candidate (`expression/inference.ts::shareInferenceAcrossMove`).
+
+A key part is a primitive or an object taken by identity that its caller
+vouches never changes while it keys an answer (a lookup naming, a lookup
+context); each such key part says so in a comment. A function is never a key
+part, and no document part is spelled into a key as JSON text.
+
+**When an answer is kept.** Only when every subject is settled all the way
+down (`settled.ts::isDeeplySettled`: frozen, no Immer draft, no `Map` or
+`Set`). A draft, an open document, or a document frozen at its root around a
+part still open is derived for at each ask and keeps nothing; it still gets
+the right answer. The type system keeps open documents out (`BlueprintDoc`);
+this check is what stays at runtime, and a test reaches it only through
+`lib/__tests__/mistypedAsSettled.ts`. A hit reads no settled check: settled
+is for ever. A pass that asks many answers of one document and is no
+derivation itself (a validation run, an emission) settles its document once
+at its door (`settledCopyOf`, which hands a settled document back as it is),
+so a document open all the same costs one copy and not a derivation at every
+ask.
+
+**An open subject that is a value.** An expression tree the parser has just
+made and a form structure made for one inference pass are never frozen and
+never written. A derivation over such a subject says so
+(`heldWhileDeriving`), and an answer for one, asked for inside another
+derivation, is held until the outermost derivation ends, so a walk works each
+node out once and keeps nothing past its own end. The claim is the
+derivation's author's. Nothing is ever held for an Immer draft: a derivation
+may run a recipe that writes one between two asks.
+
+**A kept answer cannot be written.** It is shared by every asker, so the
+table freezes it all the way down with Immer's `freeze` before keeping it: a
+`Map` or `Set` refuses `set`, `add`, `delete` and `clear`. A class instance
+or a function is left as it is, so an answer that is one keeps its own
+discipline (`CaseRelationCatalog.seal`, which the relation catalog answer
+returns as a `ReadonlyCaseRelationCatalog`). A derivation's return type is
+read-only as far as a caller reaches (`ReadonlyMap`, `ReadonlySet`, `readonly
+T[]`), and a cache that used to fill lazily after it was stored is an answer
+of its own (`...By`) or is derived whole.
+
+**Ownership.** Because the table freezes what a derivation returns, a
+derivation returns only objects it made or objects already settled (document
+parts, other kept answers), never an open object someone else owns (a lookup
+catalog, a context a caller passed in): that object would be frozen under its
+owner. An object an answer must refer to but does not own is a key part.
+
+**Re-entry.** A derivation that asks for its own answer (same constructor,
+subjects and key) while it runs throws an error naming the answer, unless the
+constructor is given an `onReentry` stand-in (expression inference, the type
+checker's cycle placeholder). Nothing derived while a stand-in stood is kept,
+except the answer it stood for, and a derivation that throws leaves nothing
+behind.
+
+**The lint rule.** `lib/lint/documentKeyedWeakMap.grit` refuses a `WeakMap`
+whose key type names `BlueprintDoc`, `BlueprintDocShape` or `PersistableDoc`
+(an indexed access such as `BlueprintDoc["forms"]` included) outside
+`answers.ts`. Two registers of facts recorded from outside, not derived, are
+exempt by name in `biome.json`: `lib/doc/mutationPrevalidation.ts` and a
+test generator's record of where it landed each expression
+(`lib/commcare/__tests__/expressionDocArbitrary.ts`). The rule reads types
+only, so it cannot see a map keyed by a part under that part's own type
+(`WeakMap<Form, T>`, `WeakMap<Expression, T>`), an untyped `new WeakMap()`,
+or a `Map` keyed by a document's uuid; those stay a review's to catch.
 
 ## Details on a selected case
 

@@ -29,6 +29,7 @@ import {
 	searchInputOptions,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswer, documentAnswerBy } from "@/lib/domain/answers";
 import {
 	datumRefKey,
 	type Expression,
@@ -621,34 +622,23 @@ function walkRegistered(
 	return { parents, bySlot };
 }
 
-/**
- * The walks of the extraction in progress (`extractLookupReferenceOccurrences`),
- * by document: every registry entry of one kind reads the same walk, so an
- * extraction walks each owner once rather than once per slot. Set and
- * cleared around one synchronous extraction, which writes nothing, so no
- * walk outlives the document it was made of.
- */
-let activeWalks:
-	| {
-			readonly doc: BlueprintDoc;
-			parents?: ReadonlyMap<Uuid, Uuid>;
-			readonly byKind: Map<ExpressionCarrierRef["entity"], RegisteredWalk>;
-	  }
-	| undefined;
+/** Each field's parent, an answer of the document (`lib/domain/answers.ts`)
+ *  every walk below shares. */
+const walkParents = documentAnswer("lookup walk field parents", (doc) =>
+	parentByField(doc),
+);
 
-function registeredWalk(
-	doc: BlueprintDoc,
-	ownerKind: ExpressionCarrierRef["entity"],
-): RegisteredWalk {
-	if (activeWalks === undefined || activeWalks.doc !== doc)
-		return walkRegistered(doc, ownerKind, parentByField(doc));
-	const known = activeWalks.byKind.get(ownerKind);
-	if (known !== undefined) return known;
-	activeWalks.parents ??= parentByField(doc);
-	const walk = walkRegistered(doc, ownerKind, activeWalks.parents);
-	activeWalks.byKind.set(ownerKind, walk);
-	return walk;
-}
+/**
+ * One walk of every owner of a kind, an answer of the document per kind
+ * (`lib/domain/answers.ts`): every registry entry of one kind reads the same
+ * walk, so an extraction walks each owner once rather than once per slot.
+ */
+const registeredWalk = documentAnswerBy(
+	"lookup registered walk",
+	(ownerKind: ExpressionCarrierRef["entity"]) => ownerKind,
+	(doc, ownerKind: ExpressionCarrierRef["entity"]) =>
+		walkRegistered(doc, ownerKind, walkParents(doc)),
+);
 
 /** Registered expressions keep one path/address vocabulary across all carriers. */
 function extractRegisteredExpressions(
@@ -845,19 +835,6 @@ function compareOccurrences(
 
 /** Extract deterministic occurrences through an explicit immutable registry. */
 export function extractLookupReferenceOccurrences(
-	doc: BlueprintDoc,
-	registry: LookupReferenceExtractorRegistry,
-): readonly LookupReferenceOccurrence[] {
-	const outer = activeWalks;
-	activeWalks = { doc, byKind: new Map() };
-	try {
-		return extractOccurrences(doc, registry);
-	} finally {
-		activeWalks = outer;
-	}
-}
-
-function extractOccurrences(
 	doc: BlueprintDoc,
 	registry: LookupReferenceExtractorRegistry,
 ): readonly LookupReferenceOccurrence[] {

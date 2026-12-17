@@ -249,6 +249,27 @@ describe("what every projection the reader compares is given", () => {
 		);
 	});
 
+	it("stays one object through a write that changes none of what it is built from, and is built again where a form it named is gone", async () => {
+		const reading = await readCases(app(), { edit: foreignIds });
+		const { ctx } = reading;
+		const module = ctx.draft.modules[0];
+		const form = module?.forms[0];
+		if (module === undefined || form === undefined)
+			throw new Error("The app holds its form.");
+		const first = readProjectionInputs(ctx);
+		expect(first.identity.formUniqueId(form.uuid)).toBe("hq-form-0-0");
+		// A draft revision that touches no menu, form, search, profile or media reference.
+		ctx.writeDraft(() => undefined);
+		expect(readProjectionInputs(ctx)).toBe(first);
+		ctx.writeDraft(() => {
+			module.forms.splice(module.forms.indexOf(form), 1);
+		});
+		const second = readProjectionInputs(ctx);
+		expect(second).not.toBe(first);
+		expect(second.identity.formUniqueId(form.uuid)).not.toBe("hq-form-0-0");
+		expect(second.lookupNaming).toBe(first.lookupNaming);
+	});
+
 	it("gives each resolved asset the path the source spells for it", async () => {
 		const reading = await readCases(app());
 		reading.ctx.facts.mediaReferences.push({

@@ -11,29 +11,26 @@ entry routes and the case types carried along them, the relation catalog,
 expression types, the reference index. Since the work that brings CommCare HQ
 apps in, a question about one form needs those whole-app answers.
 
-Three things were wrong with how they are derived. The first two are fixed.
+Four things were wrong with how they are derived. The first three are fixed.
 
-1. **An answer was remembered for one exact frozen object.** Fixed: an answer
-   is remembered for the document's value, which every holder of the same
-   settled parts shares (`lib/domain/settled.ts::documentValue`). A document
-   with a part still open, and a draft, still get none, and the compiler keeps
-   them from a derivation: a whole-app derivation takes a `BlueprintDoc`,
-   which only a settled document is (`lib/domain/CLAUDE.md`).
+1. **An answer was remembered for one exact frozen object.** Fixed: a
+   whole-app derivation takes a `BlueprintDoc`, which only a settled document
+   is (`lib/domain/CLAUDE.md`), and the doc store holds the document itself,
+   the one the commit gate checked.
 2. **A mutation batch asked whole-app questions of the draft it was
-   writing.** Fixed: the reference index is an answer of the document, built
-   once per document value, and no batch keeps it current. No answer is kept
-   under a draft anywhere in `lib/domain`, and a batch reads its whole app a
-   fixed number of times whatever its length (`lib/doc/CLAUDE.md`).
-3. **The analysis is question-driven.** A narrow question re-enters whole-app
-   work, the same per-form walk runs from four callers, and nothing carries
-   from one version of a document to the next, so every edit derives every
-   whole-app answer again.
-
-About sixty derivations each keep their own memo, under four different rules
-for when to remember. The domain layer's now share one rule. The rest
-(`lib/commcare`, `lib/doc`, `lib/preview`) remember per object asked, which is
-in step with the app but derives again for each object that holds the same
-document.
+   writing.** Fixed: the reference index is an answer of the document, and a
+   batch reads its whole app a fixed number of times whatever its length
+   (`lib/doc/CLAUDE.md`).
+3. **Each derivation kept its own memo, under its own rule for when to
+   remember.** Fixed: every answer derived from a document or a part of one is
+   kept in one table (`lib/domain/answers.ts`), which alone decides when an
+   answer is kept, freezes what it keeps, and refuses a derivation that asks
+   for itself. A lint rule refuses a `WeakMap` keyed by a document outside it
+   (`lib/domain/CLAUDE.md` § The table of answers).
+4. **The analysis is question-driven.** A narrow question re-enters whole-app
+   work, the same per-form walk runs from four callers, and little carries
+   from one version of a document to the next, so an edit derives most
+   whole-app answers again.
 
 ## Measured
 
@@ -48,7 +45,6 @@ marked "now" are the same.
 | Expression facts of every form, asked of the builder's live document | 145, 577, 2,305 | 1, 1, 1 |
 | The same after one edit | 145, 577, 2,305 | 1, 1, 1 |
 | The link a parent read follows, once per question, live document | 2,880, 11,520, 46,080 | 0, 0, 0 |
-| The plan features of a document copied at its root | 6,198, 24,780, 99,096 | 0, 0, 0 |
 | The commit gate on a batch that removes half the forms, app with a write to a parent case | 29, 56, 110 | 2, 2, 2 |
 | The birth batch of a bring-in (139, 271, 535 mutations), prepared for the gate | 52, 106, 214 | 0, 0, 0 |
 
@@ -56,7 +52,7 @@ Two counts of other work, at 4 and 16 menus with a batch as long as the app:
 
 | What runs | Before | Now |
 | --- | --- | --- |
-| Reference index builds while the gate judges a batch, asking the index of its base and its result | a maintenance pass at every mutation of the batch | 2, 2 (one for each document value) |
+| Reference index builds while the gate judges a batch, asking the index of its base and its result | a maintenance pass at every mutation of the batch | 2, 2 (one for each document) |
 | Reads of whether every form listed from a menu above opens one chosen case, in a batch of menu and form writes | 2 at every mutation (8, 32 at 4 and 16 mutations) | 2, 2 |
 
 ## Where it is going
@@ -66,8 +62,8 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
 1. **A document a reader holds is a value.** Nothing outside a reducer holds a
    document that can still be written. The doc store holds the document as one
    frozen value, the one the commit gate checked.
-2. **An answer is derived once per document value,** in one table per layer.
-   No derivation keeps its own memo or decides for itself when to remember.
+2. **An answer is derived once per settled document,** in one table. No
+   derivation keeps its own memo or decides for itself when to remember.
 3. **A reducer writes a draft and reads only the structure beside what it
    writes.** Everything derived is computed from the batch's result.
 4. **The link and route analysis is one staged pass:** a summary per form,
@@ -79,20 +75,45 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
 
 ## Stages
 
-**Stage 3. One table of answers.**
-- Every memo keyed by a document moves into one table per layer, which alone
-  decides when an answer is kept. The shelves in `settled.ts` then have
-  nothing to do and go with the `isDeeplySettled` gates and the runtime checks
-  that still look at the value a `BlueprintDoc` holds.
-- Check: a lint rule against a memo keyed by a document outside the tables.
-
 **Stage 4. The staged analysis.**
 - `caseLinkOwners.ts`, `retainedCaseChoices.ts`, `advancedModule.ts`,
   `advancedEntryDatums.ts` and `appCaseRelations.ts` become stage bodies that
   take the stages above them and never a document to recurse on.
+- Two app shapes make the analysis ask for its own answer, so the commit
+  gate, the validator and the export all fail on them with the table's
+  re-entry error (a stack overflow before the table). One: an Android app
+  with a menu that picks its case under a parent menu's case, a link into
+  that menu that names its cases and has an otherwise, and a registration
+  form that also creates a child case. Two, on either platform: an Advanced
+  menu under a parent menu with no saved parent link, holding a form shared
+  into the menu twice that creates a case. The final kind of a menu reads the
+  link facts, which read the routes, which read the final kind of a link's
+  target menu. Stages that never ask a stage above them cannot loop, and the
+  two shapes become this stage's first tests.
+- The case types carried along form links are one answer per entry
+  (`caseLinkOwners.ts::carriedAt`), which takes settled types from the
+  entries upstream of it. Entries that link to each other in a ring each
+  walk the whole ring, so a ring of k entries costs k walks of it. As a
+  stage over route summaries the ring is walked once.
 - `formLinkProjectionContext` becomes an answer of the document, with its
   three observer callbacks turned into data so a remembered projection still
-  reports.
+  reports. Today it is one of the workspaces the table keeps unfrozen
+  (`answers.ts::documentWorkspace`), and a context asked with an observer or
+  a function option is made fresh at each ask.
+- A form's plan of generated nodes (`xform/generatedNodes.ts::
+  planGeneratedNodes`), another workspace, allocates a clock node's name
+  when the emitter first asks for it; it becomes an answer once the clock
+  reads it names are derived with the rest of the plan.
+- An expression context holds its asker's lookup index, which a kept answer
+  would freeze under its owner, so the reader's and the editor's slot
+  contexts are workspaces of the table and no answers.
+  A lookup index its maker freezes when it makes it can be held by an
+  answer, and the contexts become answers then.
+- The answers that still cost a walk per ask because their key is a function
+  or an object made per call: `caseScalarTextGuards` and its siblings asked
+  with a placement predicate, the type checker's outcomes under a context
+  `resolveSlotContext` makes per check, and the case change edit verdict,
+  keyed by its candidate operation's JSON text.
 - One definition each of "this menu is Advanced" and "this menu owns this
   form".
 - The old functions stay as the oracle over the proof corpus until they agree
@@ -101,6 +122,12 @@ Five rules. Each makes a slow path impossible to write, not merely absent.
   the graph stages only when a summary changed; export bytes unchanged.
 
 **Stage 5. No what-if loops.**
+- A field move's verdict makes a candidate document per destination it is
+  offered and checks every reader of the moved subtree in it
+  (`lib/doc/formSectionVerdicts.ts`). It carries the document's inference to
+  each candidate by a proof of its own (`answers.ts::carryAnswer`); as a
+  parameter of the analysis the move needs neither the candidate nor the
+  carry.
 - The reader's per-link probes (`reader/menus/afterSubmit.ts`), the validator
   rule that prints the whole app per menu and installation profile
   (`rules/queriedChoiceSource.ts`), the agent workspace's re-reduction of

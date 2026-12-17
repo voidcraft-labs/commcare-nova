@@ -1,5 +1,5 @@
 import { planFormCaseWire } from "@/lib/commcare/casePlacementPlan";
-import { placedBasic, planPlacements } from "@/lib/commcare/placement";
+import { placedCaseScalarText, planPlacements } from "@/lib/commcare/placement";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
 import { caseOperationsInSubmissionOrder } from "@/lib/doc/caseOperationOrder";
 import {
@@ -7,7 +7,6 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	type CasePlacement,
 	caseOperationRunsPerSelectedCase,
-	caseScalarTextGuards,
 	caseSelectionCardinality,
 	isContainer,
 	type LanguageTag,
@@ -18,10 +17,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
-import {
-	caseCreateNameFields,
-	caseNameUsesSavedValidation,
-} from "@/lib/domain/caseScalarTextGuard";
+import { caseNameUsesSavedValidation } from "@/lib/domain/caseScalarTextGuard";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
@@ -140,7 +136,7 @@ export function buildEngineInput(
 	const moduleUuid = moduleUuidOfForm(doc, entryUuid);
 	const module = moduleUuid ? doc.modules[moduleUuid] : undefined;
 	const record = formEntryRecord(doc, entryUuid);
-	const basicPlacement = placedBasic(doc, formUuid);
+	const placed = placedCaseScalarText(doc, formUuid, false);
 	const resolved =
 		language === null
 			? undefined
@@ -162,11 +158,7 @@ export function buildEngineInput(
 				caseSelectionCardinality(module) === "multiple",
 		),
 		caseScalarTextGuards: Object.fromEntries(
-			[
-				...caseScalarTextGuards(doc, formUuid, {
-					placedBasic: basicPlacement,
-				}),
-			].filter(([uuid, guard]) => {
+			[...placed.guards].filter(([uuid, guard]) => {
 				const field = doc.fields[uuid];
 				return (
 					field !== undefined &&
@@ -174,9 +166,7 @@ export function buildEngineInput(
 				);
 			}),
 		),
-		caseCreateNames: caseCreateNameFields(doc, formUuid, {
-			placedBasic: basicPlacement,
-		}),
+		caseCreateNames: placed.createNames,
 		...(resolved === undefined ? {} : { language: resolved }),
 		fields:
 			resolved === undefined

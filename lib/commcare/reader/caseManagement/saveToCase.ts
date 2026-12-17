@@ -49,6 +49,7 @@ import {
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { answerOverBy, documentAnswerBy } from "@/lib/domain/answers";
 import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { dateRetypeOverwrite, planCaseRetype } from "@/lib/domain/caseRetype";
@@ -134,7 +135,10 @@ import { externalIdentityMap, reReadUuidOf } from "../identityMap";
 import { isJsonObject, sameJson } from "../jsonCursor";
 import { pendingPlaceholder } from "../pendingExpressions";
 import { questionPlace, whereText } from "../place";
-import { readProjectionInputs } from "../projectionInputs";
+import {
+	type ReadProjectionInputs,
+	readProjectionInputs,
+} from "../projectionInputs";
 import { caseReferencesOf } from "../structure";
 import {
 	sameSyntax,
@@ -7474,11 +7478,6 @@ export function writeSaveToCaseOperations(
 
 // ── Pass 2: test 2 over the document, test 4 by re-emission ─────────────
 
-const EMITTED = new WeakMap<
-	BlueprintDoc,
-	Map<Uuid, ReturnType<typeof emittedFormSource>>
->();
-
 /** The prefix each keyed create read from a block stands under in the source, by operation. */
 function keyedCaseIdPrefixes(ctx: ReadContext): Map<Uuid, string> {
 	const prefixes = new Map<Uuid, string>();
@@ -7655,35 +7654,60 @@ export function keyedCreatesRead(
 	return read;
 }
 
-/** The form's source Nova's emitter writes for `doc`, under the source's ids
- *  and the source's keyed case id prefixes. */
-function emittedForm(ctx: ReadContext, doc: BlueprintDoc, form: DraftForm) {
-	let forms = EMITTED.get(doc);
-	if (forms === undefined) {
-		forms = new Map();
-		const inputs = readProjectionInputs(ctx);
-		let attachments: Readonly<Record<string, unknown>> = NO_ENTRIES;
+/** Each form's source Nova's emitter writes for `doc` under the reading's projection inputs and
+ *  the source's keyed case id prefixes, by file name; nothing where the emitter throws. Per
+ *  document, inputs and prefixes. */
+const emittedAttachments = documentAnswerBy(
+	"form sources Nova emits for a Save to Case comparison",
+	// The inputs are the reading's (`readProjectionInputs`): one object for as long as nothing
+	// they are built from changes, never written. The prefixes are named by their text.
+	(
+		inputs: ReadProjectionInputs,
+		_prefixes: ReadonlyMap<Uuid, string>,
+		prefixesText: string,
+	) => [inputs, prefixesText],
+	(
+		doc,
+		inputs: ReadProjectionInputs,
+		prefixes: ReadonlyMap<Uuid, string>,
+		_prefixesText: string,
+	): Readonly<Record<string, unknown>> => {
 		try {
-			attachments = expandDoc(doc, {
+			return expandDoc(doc, {
 				...inputs,
 				readingComparison: true,
-				keyedCaseIdPrefixes: keyedCaseIdPrefixes(ctx),
+				keyedCaseIdPrefixes: prefixes,
 			})._attachments as Record<string, unknown>;
 		} catch (error) {
 			rethrowWorkStop(error);
+			return NO_ENTRIES;
 		}
-		for (const module of ctx.draft.modules)
-			for (const one of module.forms) {
-				const id = inputs.identity.formUniqueId(one.uuid);
-				const xml = attachments[`${id}.xml`];
-				forms.set(
-					one.uuid,
-					typeof xml === "string" ? emittedFormSource(xml) : undefined,
-				);
-			}
-		EMITTED.set(doc, forms);
-	}
-	return forms.get(form.uuid);
+	},
+);
+
+/** The source of the form `id` names in an emission's files (`emittedAttachments`). */
+const emittedFormSourceIn = answerOverBy(
+	"form source Nova emits for a Save to Case comparison",
+	(id: string) => id,
+	(attachments: Readonly<Record<string, unknown>>, id: string) => {
+		const xml = attachments[`${id}.xml`];
+		return typeof xml === "string" ? emittedFormSource(xml) : undefined;
+	},
+);
+
+/** The form's source Nova's emitter writes for `doc`, under the source's ids
+ *  and the source's keyed case id prefixes. */
+function emittedForm(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	form: DraftForm,
+): FormSourceModel | undefined {
+	const inputs = readProjectionInputs(ctx);
+	const prefixes = keyedCaseIdPrefixes(ctx);
+	return emittedFormSourceIn(
+		emittedAttachments(doc, inputs, prefixes, JSON.stringify([...prefixes])),
+		inputs.identity.formUniqueId(form.uuid),
+	);
 }
 
 /** Each block a comparison of its own judges, with its wrappers: every

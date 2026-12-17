@@ -26,6 +26,7 @@
 // wins over the default rule; an unheld repeat takes the rule's answer.
 
 import { z } from "zod";
+import { answerOverBy } from "./answers";
 import type { FormStructure } from "./expression/formStructure";
 import { openingRepeatLimitation } from "./expression/openingRepeat";
 import type { Expression } from "./expression/types";
@@ -54,11 +55,6 @@ export type QueryRepeatNeed =
 	/** The nearest group around it whose condition can change during entry. */
 	| { readonly kind: "ancestor-condition-changes"; readonly groupUuid: Uuid };
 
-const needsByForm = new WeakMap<
-	FormStructure,
-	Map<Uuid, readonly QueryRepeatNeed[]>
->();
-
 /** A condition that can change while the form is filled in reads one of its
  * answers or calls `now()`. `today()` is fixed for one entry in practice. */
 function conditionCanChange(condition: Expression | undefined): boolean {
@@ -71,13 +67,22 @@ function conditionCanChange(condition: Expression | undefined): boolean {
 /** What model iteration cannot run for this query repeat, nearest first: its
  * own query and its own condition, then the nearest repeat and each changing group around it
  * in the order they enclose it. Empty for a field the form does not hold. */
-export function queryRepeatPlacementNeeds(
+export const queryRepeatPlacementNeeds: (
 	form: FormStructure,
 	uuid: Uuid,
-): readonly QueryRepeatNeed[] {
-	let forForm = needsByForm.get(form);
-	const cached = forForm?.get(uuid);
-	if (cached !== undefined) return cached;
+) => readonly QueryRepeatNeed[] = answerOverBy(
+	"query repeat placement needs",
+	(uuid: Uuid) => uuid,
+	deriveQueryRepeatPlacementNeeds,
+	{ heldWhileDeriving: true },
+);
+
+/** `queryRepeatPlacementNeeds`, derived. One answer per form structure the
+ * table gave out and field (`answers.ts`). */
+function deriveQueryRepeatPlacementNeeds(
+	form: FormStructure,
+	uuid: Uuid,
+): QueryRepeatNeed[] {
 	const needs: QueryRepeatNeed[] = [];
 	const field = form.fields.get(uuid);
 	if (field !== undefined) {
@@ -124,11 +129,6 @@ export function queryRepeatPlacementNeeds(
 			current = ancestor.parent;
 		}
 	}
-	if (forForm === undefined) {
-		forForm = new Map();
-		needsByForm.set(form, forForm);
-	}
-	forForm.set(uuid, needs);
 	return needs;
 }
 

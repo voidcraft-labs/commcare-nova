@@ -46,7 +46,7 @@ import {
 import type { AttachmentUrlTarget } from "../xform/captureUrlNode";
 import type { ReadContext } from "./context";
 import { readProjectSearchBindings } from "./context";
-import type { ProjectionFacts } from "./heldExpansions";
+import { type ProjectionFacts, samePlainData } from "./heldExpansions";
 import { readInstallationBindings } from "./installationBindings";
 import type { ReadMediaReference } from "./types";
 
@@ -70,15 +70,41 @@ interface Built {
 	/** Everything `inputs` is built from, as plain data
 	 *  (`heldExpansions.ts::ProjectionFacts`). */
 	readonly facts: ProjectionFacts;
-	/** Each asset's kept path, as the source spells it, by asset id. */
-	readonly kept: ReadonlyMap<string, string>;
+	/** The wire identity overrides of the reading's menus and forms these were built from. */
+	readonly overrides: readonly WireIdentityOverride[];
+	/** The project searches these were built from. */
+	readonly projectSearches: ReturnType<typeof readProjectSearchBindings>;
 	/** How many media references the reading held when these were built. */
 	readonly references: number;
-	readonly projectSearchCount: number;
+	/** The draft's installation profiles these were built under: the installation bindings are
+	 *  claimed where the profiles are read, so the draft's profiles stand for them. */
 	readonly profiles: ReadContext["draft"]["appSettings"]["installationProfiles"];
 }
 
+/** Each reading's projection inputs, with what they were built from. `built` compares that with
+ *  the reading as it stands on every ask and builds again where it differs, so the inputs one
+ *  reading is given stay one object for as long as nothing they are built from changes. */
 const BUILT = new WeakMap<ReadContext, Built>();
+
+/** Each asset's kept path (`keptPaths`), with how many media references it was worked out
+ *  from. A reading only adds references, so their count names the references it holds. */
+const KEPT = new WeakMap<
+	ReadContext,
+	{
+		readonly references: number;
+		readonly kept: ReadonlyMap<string, ReadMediaReference>;
+	}
+>();
+
+/** A catalog's naming as the projections print it, one for each catalog, with a copy of its
+ *  definitions for the facts a held emission is compared by. */
+const NAMINGS = new WeakMap<
+	ReadContext["input"]["lookup"],
+	{
+		readonly naming: LookupWireNaming;
+		readonly definitions: readonly LookupNamingDefinition[];
+	}
+>();
 
 function isLookupDataType(value: string): value is LookupDataType {
 	return (LOOKUP_DATA_TYPES as readonly string[]).includes(value);
@@ -182,7 +208,10 @@ export function* readExpansionSteps(
 
 /** The source's path of each asset the reading resolved: the first, in code-unit order of the
  *  wire path, of the paths its references spell. */
-function keptPaths(ctx: ReadContext): Map<string, ReadMediaReference> {
+function keptPaths(ctx: ReadContext): ReadonlyMap<string, ReadMediaReference> {
+	const references = ctx.facts.mediaReferences.length;
+	const known = KEPT.get(ctx);
+	if (known !== undefined && known.references === references) return known.kept;
 	const kept = new Map<string, ReadMediaReference>();
 	for (const reference of ctx.facts.mediaReferences) {
 		const held = kept.get(reference.assetId);
@@ -192,18 +221,27 @@ function keptPaths(ctx: ReadContext): Map<string, ReadMediaReference> {
 		)
 			kept.set(reference.assetId, reference);
 	}
+	KEPT.set(ctx, { references, kept });
 	return kept;
 }
 
-function built(ctx: ReadContext): Built {
-	const known = BUILT.get(ctx);
-	if (
-		known !== undefined &&
-		known.references === ctx.facts.mediaReferences.length &&
-		known.projectSearchCount === ctx.draft.projectSearches.size &&
-		known.profiles === ctx.draft.appSettings.installationProfiles
-	)
-		return known;
+/** The projection naming of the reading's catalog. */
+function projectionNaming(ctx: ReadContext) {
+	const lookup = ctx.input.lookup;
+	let known = NAMINGS.get(lookup);
+	if (known === undefined) {
+		const definitions = readerLookupNamingDefinitions(lookup);
+		known = {
+			naming: lookupWireNaming(definitions),
+			definitions: structuredClone(definitions),
+		};
+		NAMINGS.set(lookup, known);
+	}
+	return known;
+}
+
+/** The source's own ids over each menu and form the reading minted. */
+function wireIdentityOverrides(ctx: ReadContext): WireIdentityOverride[] {
 	const overrides: WireIdentityOverride[] = [];
 	for (const module of ctx.draft.modules) {
 		// A folded hidden menu is the menu Nova's emission makes for its form,
@@ -229,6 +267,22 @@ function built(ctx: ReadContext): Built {
 			});
 		}
 	}
+	return overrides;
+}
+
+function built(ctx: ReadContext): Built {
+	const overrides = wireIdentityOverrides(ctx);
+	const projectSearches = readProjectSearchBindings(ctx);
+	const references = ctx.facts.mediaReferences.length;
+	const known = BUILT.get(ctx);
+	if (
+		known !== undefined &&
+		known.references === references &&
+		known.profiles === ctx.draft.appSettings.installationProfiles &&
+		samePlainData(known.overrides, overrides) &&
+		samePlainData(known.projectSearches, projectSearches)
+	)
+		return known;
 	const kept = keptPaths(ctx);
 	const assets = new Map<string, ResolvedMediaAsset>();
 	for (const [assetId, reference] of kept)
@@ -240,13 +294,12 @@ function built(ctx: ReadContext): Built {
 		origin: ctx.input.target.origin,
 		domain: ctx.input.target.domain,
 	};
-	const naming = readerLookupNamingDefinitions(ctx.input.lookup);
-	const projectSearches = readProjectSearchBindings(ctx);
+	const naming = projectionNaming(ctx);
 	const profiles = readInstallationBindings(ctx);
 	const inputs: ReadProjectionInputs = {
 		identity: targetWireIdentity(overrides, [], projectSearches, profiles),
 		attachmentTarget,
-		lookupNaming: lookupWireNaming(naming),
+		lookupNaming: naming.naming,
 		assets: assets as AssetManifest,
 	};
 	const result: Built = {
@@ -256,14 +309,12 @@ function built(ctx: ReadContext): Built {
 			profiles,
 			overrides: overrides.map((one) => ({ ...one })),
 			attachmentTarget: { ...attachmentTarget },
-			naming: structuredClone(naming),
+			naming: naming.definitions,
 			assets: [...assets].map(([assetId, asset]) => [assetId, { ...asset }]),
 		},
-		kept: new Map(
-			[...kept].map(([assetId, reference]) => [assetId, reference.path]),
-		),
-		references: ctx.facts.mediaReferences.length,
-		projectSearchCount: projectSearches.length,
+		overrides: overrides.map((one) => ({ ...one })),
+		projectSearches: projectSearches.map((one) => ({ ...one })),
+		references,
 		profiles: ctx.draft.appSettings.installationProfiles,
 	};
 	BUILT.set(ctx, result);
@@ -276,7 +327,7 @@ export function keptMediaPath(ctx: ReadContext, path: string): string {
 	if (keepsSeparateNavigationPath(ctx, path)) return path;
 	const resolution = ctx.input.media.resolve(path);
 	if (resolution.kind !== "asset") return path;
-	return built(ctx).kept.get(resolution.assetId) ?? path;
+	return keptPaths(ctx).get(resolution.assetId)?.path ?? path;
 }
 
 /** A stored `{ language: path }` map with each path as a projection prints it

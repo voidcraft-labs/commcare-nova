@@ -1,9 +1,9 @@
 /** Which forms a worker can reach from one particular menu. Ownership remains in formOrder. */
+import { partAnswer } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import { emptyCaseListConfig } from "./emptyCaseListConfig";
 import type { Form } from "./forms";
 import type { Module } from "./modules";
-import { isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 type MenuFormDoc = Pick<BlueprintDoc, "forms" | "formOrder" | "modules">;
@@ -43,10 +43,22 @@ export function menuFormUuidsOf(
 	});
 }
 
-const otherRoutes = new WeakMap<
-	BlueprintDoc["modules"],
-	ReadonlyMap<Uuid, readonly Module[]>
->();
+/** The menus that list each source menu's forms, by that source menu: an
+ * answer of the `modules` record (`answers.ts`). */
+const routesBySource = partAnswer(
+	"routes by source menu",
+	(modules: BlueprintDoc["modules"]) => {
+		const routes = new Map<Uuid, Module[]>();
+		for (const menu of Object.values(modules)) {
+			const source = menu.formsFromMenu;
+			if (!source) continue;
+			const siblings = routes.get(source.menuUuid);
+			if (siblings) siblings.push(menu);
+			else routes.set(source.menuUuid, [menu]);
+		}
+		return routes;
+	},
+);
 
 /** Every menu listing a source form, including the owner. Rules on the single
  * form have to hold on each route. Editing in either menu changes that same form. */
@@ -55,19 +67,7 @@ export function formRouteUuids(
 	owner: Uuid,
 	form: Uuid,
 ): Uuid[] {
-	let bySource = otherRoutes.get(doc.modules);
-	if (!bySource) {
-		const routes = new Map<Uuid, Module[]>();
-		for (const menu of Object.values(doc.modules)) {
-			const source = menu.formsFromMenu;
-			if (!source) continue;
-			const siblings = routes.get(source.menuUuid);
-			if (siblings) siblings.push(menu);
-			else routes.set(source.menuUuid, [menu]);
-		}
-		if (isDeeplySettled(doc.modules)) otherRoutes.set(doc.modules, routes);
-		bySource = routes;
-	}
+	const bySource = routesBySource(doc.modules);
 	return [
 		owner,
 		...(bySource.get(owner) ?? [])

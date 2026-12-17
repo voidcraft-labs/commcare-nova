@@ -1,6 +1,7 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { declaresAndroid } from "@/lib/domain/platforms";
-import { lookupSessionBuild } from "../../../lookupSessionBuild";
+// Loads the expander, which provides Nova's build to the column's module.
+import "../../../lookupSessionBuild";
 import {
 	lookupMayReadSession,
 	type UnloadedLookupLists,
@@ -22,9 +23,9 @@ import { type ValidationError, validationError } from "../../errors";
  * `case-list-android-lookup`), and a reading of an app Nova holds on Web
  * Apps alone holds the list.
  *
- * The verdict is the whole document's, asked once per validator run
- * (`lookupSessionVerdict`) and only for a menu whose own lookup may send a
- * session read.
+ * The verdict is the whole document's, an answer kept for the document
+ * (`unloadedLookupLists`), and is asked only for a menu whose own lookup may
+ * send a session read.
  */
 export function validateCaseListDeviceLookupSession(
 	doc: BlueprintDoc,
@@ -47,11 +48,9 @@ export function validateCaseListDeviceLookupSession(
 	];
 }
 
-/** The document's verdict for the gate, built on the first ask and kept for
- *  the rest of one validator run, where the document cannot change. */
+/** The document's verdict for the gate, asked only when a menu needs it. */
 export function lookupSessionVerdict(
 	doc: BlueprintDoc,
 ): () => UnloadedLookupLists {
-	let verdict: UnloadedLookupLists | undefined;
-	return () => (verdict ??= unloadedLookupLists(doc, true, lookupSessionBuild));
+	return () => unloadedLookupLists(doc, true);
 }
