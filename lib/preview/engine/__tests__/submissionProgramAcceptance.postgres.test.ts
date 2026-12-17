@@ -131,6 +131,7 @@ import {
 	matchesPattern,
 	matchNone,
 	neq,
+	now,
 	or,
 	prop,
 	qualifiedLiteral,
@@ -140,6 +141,7 @@ import {
 	tableColumn,
 	tableLookup,
 	term,
+	today,
 } from "@/lib/domain/expression";
 import {
 	CASEDB_READING,
@@ -2357,6 +2359,131 @@ describe("engine → builder → executor acceptance", () => {
 					rows: [{ case_id: SESSION_CASE, opened_on: new Date(serverDate) }],
 				});
 			}
+		},
+	);
+
+	it.each([
+		["Web Apps", "now"],
+		["Android", "now"],
+		["Web Apps", "today"],
+		["Android", "today"],
+	] as const)(
+		"submits an older unmarked opening day from a direct Hidden Value (%s, %s)",
+		async (platform, source) => {
+			const clock = source === "now";
+			const {
+				doc: base,
+				formUuid,
+				uuids,
+			} = acceptanceDoc(({ extra }) => [
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_date",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_date"],
+					},
+					writes: [{ property: "date_opened", value: term(formField(extra)) }],
+				},
+			]);
+			// Older saves could leave this direct assignment unmarked even
+			// when the Hidden Value's bind preserved the clock.
+			const doc = editDoc(base, (draft) => {
+				draft.fields[uuids.extra] = fieldSchema.parse({
+					kind: "hidden",
+					uuid: uuids.extra,
+					id: "stamp",
+					...(clock && { answerType: "datetime" }),
+					calculate: clock ? now() : today(),
+				});
+			});
+			assertAdmittedPreviewDoc(doc);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const device = platform === "Android" ? androidDevice() : webAppsDevice();
+			const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+			const { opening, snapshot, boundCases } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+				undefined,
+				{ device, viewerTimeZone: zone },
+			);
+			const instant = Date.parse("2025-04-05T23:24:47.125Z");
+			const printed = instantDatetimeValue(instant, zone);
+			const day = printed.slice(0, 10);
+			const time = vi.spyOn(Date, "now").mockReturnValue(instant);
+			let mutation: Awaited<ReturnType<typeof recordWorkerSubmission>>;
+			try {
+				mutation = await recordWorkerSubmission({
+					history: "absent",
+					doc,
+					form: formUuid,
+					entry: ENTRY_KEY,
+					device,
+					caseDatabase: snapshot,
+					caseId: SESSION_CASE,
+					boundCases,
+					entryChoices: [],
+					heldEntryValues: opening.resolvedEntries,
+				});
+			} finally {
+				time.mockRestore();
+			}
+			const answer = mutation.operationAnswers?.root.find(
+				(entry) => entry.fieldUuid === uuids.extra,
+			);
+			expect(answer?.value).toBe(clock ? printed : day);
+			const result = await submitMutation(
+				doc,
+				store,
+				mutation,
+				undefined,
+				zone,
+				opening,
+				device,
+			);
+			// HQ accepts the full instant. Core needs a calendar day, so a
+			// timestamp blocks the local read until the next restore.
+			const received = clock ? new Date(instant) : new Date(day);
+			const saved = await loadCase(store, SESSION_CASE);
+			expect(saved?.opened_on).toEqual(received);
+			const local = result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			);
+			expect(local?.opened_on).toEqual(clock ? null : received);
+			expect(local?.deviceInvalidOpenedOn).toBe(clock ? true : undefined);
+			const read = {
+				appId: APP_ID,
+				caseType: "patient",
+				reading: CASEDB_READING,
+				restoreScope: { ownerIds: [ACTOR] },
+				tileGrouping: "flat" as const,
+				page: { offset: 0, limit: 10 },
+			};
+			const restored = {
+				kind: "rows",
+				rows: [{ case_id: SESSION_CASE, opened_on: received }],
+			};
+			await expect(
+				readDeviceCaseList(store, {
+					...read,
+					deviceCasePatch: result.caseDatabasePatch,
+				}),
+			).resolves.toMatchObject(
+				clock
+					? {
+							kind: "data-refused",
+							reason: { kind: "invalid-case-opened-date" },
+						}
+					: restored,
+			);
+			await expect(readDeviceCaseList(store, read)).resolves.toMatchObject(
+				restored,
+			);
 		},
 	);
 

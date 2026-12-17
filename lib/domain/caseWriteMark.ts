@@ -51,12 +51,17 @@ export function openingDayNeedsSlotCheck(
 	property: string | undefined,
 	field: Uuid,
 ): boolean {
-	return (
-		property === CASE_OPENED_DAY_PROPERTY &&
-		doc.fields[field]?.kind === "hidden" &&
-		inferExpressionTypes(doc).hiddenOpinions.get(field)?.property !==
-			CASE_OPENED_DAY_PROPERTY
-	);
+	if (
+		property !== CASE_OPENED_DAY_PROPERTY ||
+		doc.fields[field]?.kind !== "hidden"
+	)
+		return false;
+	const facts = inferExpressionTypes(doc);
+	const writer = facts.hiddenOpinions.get(field);
+	if (writer?.property === CASE_OPENED_DAY_PROPERTY) return false;
+	// A second direct save of the same instant uses the same formatter.
+	// A clock that has already been lost cannot supply an instant.
+	return writer?.opinion !== "datetime" || facts.clockLost.has(field);
 }
 
 /**

@@ -189,7 +189,10 @@ import {
 	generatedCaseTypes,
 	saveToCaseActions,
 } from "@/lib/domain/saveToCaseActions";
-import { WRITABLE_STANDARD_CASE_PROPERTY_WORDS } from "@/lib/domain/standardCaseProperties";
+import {
+	CASE_OPENED_DAY_PROPERTY,
+	WRITABLE_STANDARD_CASE_PROPERTY_WORDS,
+} from "@/lib/domain/standardCaseProperties";
 import { formSubmissionLayout } from "@/lib/domain/submissionLayout";
 import { workerRecordWriteNameAllowed } from "@/lib/domain/usercase";
 import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
@@ -2045,6 +2048,10 @@ function fieldJudgesItsOwnType(
 	// still receives that day on every property it updates.
 	if (field?.kind === "hidden" && property && destination) {
 		const type = operationProperty(ctx, destination, property)?.data_type;
+		// Use the same opening-date assignment check as the reader and
+		// replay, including when the clock also saves to another case.
+		if (property === CASE_OPENED_DAY_PROPERTY && type === "datetime")
+			return !openingDayNeedsSlotCheck(ctx.doc, property, read.field);
 		if (type !== undefined && type !== "text") {
 			const first = inferExpressionTypes(ctx.doc).hiddenOpinions.get(
 				read.field,

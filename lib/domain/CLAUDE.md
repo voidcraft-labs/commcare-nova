@@ -736,7 +736,11 @@ write is the one the reading marks (`CaseOperationWrite.reservedName`), set
 exactly where the write would be refused unmarked
 (`caseWriteMark.ts::openingDayWriteNeedsMark`), so a day Nova's own change
 saves reads back unmarked; where a publish recorded the change is kept is no
-part of either verdict. A write keeps the mark only while it needs it, by one
+part of either verdict. An existing unmarked Hidden Value can also supply a full timestamp.
+Preserve its formatted update when that answer saves to a second property,
+in either order. Check each returned value for clock loss. A bare clock
+that saves only a day comes back as a calendar projection. A write keeps
+the mark only while it needs it, by one
 rule (`caseWriteMark.ts::caseWriteMarkFlips`): the reader settles a reading
 by it, and the reducer settles every batch by it
 (`doc/mutations/index.ts::caseWriteMarkClosing`), so an edit that lets

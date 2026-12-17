@@ -1,0 +1,259 @@
+import { findAll } from "domutils";
+import { expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
+import { committed } from "@/lib/deployment/hqChanges/__tests__/hqChangeReadings";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
+import {
+	CLOSED_FIELD,
+	FORM,
+	HELD,
+	heldClosed,
+	PHONE_FIELD,
+} from "@/lib/doc/__tests__/heldReservedNameFixture";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import { appliedBatch } from "@/lib/doc/mutations";
+import type { BlueprintDoc } from "@/lib/domain";
+import {
+	dateCoerce,
+	type Expression,
+	eq,
+	formField,
+	ifExpr,
+	literal,
+	now,
+	term,
+	today,
+} from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
+import { parseXml } from "../../../xmlParse";
+import { readHqApp } from "./heldReading";
+
+const CLOCK = testUuid("opening-stamp");
+const key = { property: "date_opened" };
+const instant = term(formField(CLOCK));
+
+/** A follow-up with a held time question and a separate Hidden Value. */
+function followUp(binding: "automatic" | "datetime", placed: boolean) {
+	return editDoc(heldClosed(), (draft) => {
+		draft.fields[CLOSED_FIELD] = {
+			kind: "time",
+			id: "time",
+			uuid: CLOSED_FIELD,
+			label: proseText("Time"),
+		};
+		draft.fields[CLOCK] = {
+			kind: "hidden",
+			id: "stamp",
+			uuid: CLOCK,
+			...(binding === "datetime" && { answerType: "datetime" as const }),
+			calculate: now(),
+		};
+		draft.fieldOrder[FORM].push(CLOCK);
+		draft.fieldParent[CLOCK] = FORM;
+		const update = draft.forms[FORM].caseOperations?.find(
+			(one) => one.uuid === HELD,
+		);
+		if (!update) throw new Error("Missing the follow-up update.");
+		if (placed)
+			update.placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", "review"],
+			};
+		update.writes = [
+			{ ...key, value: term(formField(CLOSED_FIELD)), reservedName: true },
+		];
+	});
+}
+
+/** This saved document has to work before the first edit or replay. */
+function savedWith(held: BlueprintDoc, value: Expression) {
+	return editDoc(held, (draft) => {
+		const update = draft.forms[FORM].caseOperations?.find(
+			(one) => one.uuid === HELD,
+		);
+		if (!update) throw new Error("Missing the follow-up update.");
+		update.writes = [{ ...key, value }];
+	});
+}
+
+function openingWrites(doc: BlueprintDoc) {
+	return (doc.forms[FORM].caseOperations ?? []).flatMap((operation) =>
+		(operation.writes ?? []).filter((write) => write.property === key.property),
+	);
+}
+
+/** Inspect the two actual binds. Reading a formatted timestamp as a bare
+ * clock would change the next submission to the worker's calendar day. */
+function openingCalculation(body: Record<string, unknown>) {
+	const attachments = body._attachments;
+	if (!attachments || typeof attachments !== "object")
+		throw new Error("Missing the exported form.");
+	const [xml] = Object.values(attachments);
+	if (typeof xml !== "string") throw new Error("Expected an XML attachment.");
+	const binds = findAll((node) => node.name === "bind", parseXml(xml).children);
+	const bind = (path: string) => {
+		const found = binds.filter((node) => node.attribs.nodeset === path);
+		expect(found).toHaveLength(1);
+		return found[0].attribs;
+	};
+	expect(bind("/data/stamp")).toMatchObject({
+		type: "xsd:dateTime",
+		calculate: "now()",
+	});
+	return bind("/data/nova_operations/review/case/update/date_opened").calculate;
+}
+
+async function publishAndRead(doc: BlueprintDoc) {
+	const published = servedExport(doc);
+	const calculation = openingCalculation(published.body);
+	const result = readHqApp(await readBackInput(doc, published));
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const back = result.draft.doc;
+	expect(back.fields[CLOCK]).toMatchObject({
+		kind: "hidden",
+		calculate: now(),
+	});
+	expect(openingWrites(back)).toEqual(openingWrites(doc));
+	expect(openingCalculation(servedExport(back).body)).toBe(calculation);
+	return calculation;
+}
+
+it.each([
+	["automatic", false],
+	["automatic", true],
+	["datetime", false],
+	["datetime", true],
+] as const)(
+	"keeps a saved %s opening instant through edits, replay and publish (placed %s)",
+	async (binding, placed) => {
+		const held = followUp(binding, placed);
+		const saved = savedWith(held, instant);
+		const renamed = committed(saved, [
+			{ kind: "setAppName", name: "Updated visits" },
+		]);
+		expect(renamed.appName).toBe("Updated visits");
+		const edit = admitMutationBatch([
+			{
+				kind: "updateForm",
+				uuid: FORM,
+				patch: {},
+				caseOperationPatch: {
+					operation: "update-write",
+					uuid: HELD,
+					key,
+					patch: { value: instant },
+				},
+			},
+		]);
+		const replay = appliedBatch(held, edit).doc;
+		for (const doc of [renamed, committed(held, edit), replay])
+			expect(openingWrites(doc)).toEqual([{ ...key, value: instant }]);
+
+		const calculation = await publishAndRead(saved);
+		expect(calculation).toContain("if(/data/stamp = '', '', concat(");
+		expect(calculation).toContain("format-date(coalesce(/data/stamp, '')");
+		expect(calculation).toContain("'000Z'");
+	},
+);
+
+it.each([
+	["before", false],
+	["after", false],
+	["before", true],
+	["after", true],
+] as const)(
+	"keeps the opening instant %s a second save (another case %s)",
+	async (order, anotherCase) => {
+		const saved = editDoc(
+			savedWith(followUp("datetime", true), instant),
+			(draft) => {
+				const property = {
+					name: "recorded_at",
+					label: proseText("Recorded at"),
+					data_type: "datetime" as const,
+				};
+				const operations = draft.forms[FORM].caseOperations;
+				const operation = operations?.find((one) => one.uuid === HELD);
+				if (!operations || !operation?.writes)
+					throw new Error("Missing the visit.");
+				const other = { property: property.name, value: instant };
+				if (anotherCase) {
+					draft.caseTypes?.push({ name: "receipt", properties: [property] });
+					operations.splice(
+						operations.indexOf(operation) + (order === "before" ? 1 : 0),
+						0,
+						{
+							uuid: testUuid("opening-receipt"),
+							id: "receipt",
+							action: "create",
+							caseType: "receipt",
+							target: { kind: "new" },
+							name: term(literal("Visit receipt")),
+							writes: [other],
+						},
+					);
+				} else {
+					draft.caseTypes?.[0].properties.push(property);
+					operation.writes.splice(order === "before" ? 1 : 0, 0, other);
+				}
+			},
+		);
+		const renamed = committed(saved, [{ kind: "setAppName", name: "Visits" }]);
+		expect(openingWrites(renamed)).toEqual([{ ...key, value: instant }]);
+		expect(await publishAndRead(renamed)).toContain("format-date(");
+	},
+);
+
+it("keeps a bare HQ clock as a calendar day through publish", async () => {
+	const day = savedWith(followUp("datetime", true), dateCoerce(instant));
+	expect(await publishAndRead(day)).toBe("/data/stamp");
+});
+
+it.each(["text", "untyped"] as const)(
+	"refuses a lost opening instant at export admission under a %s bind",
+	(binding) => {
+		const saved = savedWith(followUp("automatic", true), instant);
+		const mixed = editDoc(saved, (draft) => {
+			const field = draft.fields[CLOCK];
+			if (field.kind !== "hidden") throw new Error("Missing the clock.");
+			field.answerType = binding;
+			field.calculate = ifExpr(
+				eq(formField(PHONE_FIELD), literal("")),
+				now(),
+				today(),
+			);
+		});
+		const verdict = mutationCommitVerdict(
+			mixed,
+			[],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(
+			verdict.ok ? [] : verdict.findings.map(({ code }) => code),
+		).toContain("HIDDEN_VALUE_WRITER_TYPE_MISMATCH");
+	},
+);
+
+it("refuses an unmarked opening clock that can also give unrelated text", () => {
+	const saved = savedWith(followUp("datetime", true), instant);
+	const mixed = editDoc(saved, (draft) => {
+		const field = draft.fields[CLOCK];
+		if (field.kind !== "hidden") throw new Error("Missing the clock.");
+		field.calculate = ifExpr(
+			eq(formField(PHONE_FIELD), literal("")),
+			now(),
+			term(literal("unknown")),
+		);
+	});
+	const verdict = mutationCommitVerdict(mixed, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	expect(verdict.ok ? [] : verdict.findings.map(({ code }) => code)).toContain(
+		"HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
+	);
+});
