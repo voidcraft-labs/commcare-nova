@@ -128,10 +128,17 @@ export function formStructure(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): FormStructure | undefined {
-	const moduleUuid = moduleUuidOfForm(doc, formUuid);
-	if (moduleUuid === undefined) return undefined;
 	const slice = formSliceOf(doc, formUuid);
-	if (slice === undefined) return undefined;
+	return slice && structureForSlice(doc, slice);
+}
+
+/** A pending field move can supply the proposed tree of this one form. */
+export function structureForSlice(
+	doc: BlueprintDoc,
+	slice: FormSlice,
+): FormStructure | undefined {
+	const moduleUuid = moduleUuidOfForm(doc, slice.formUuid);
+	if (moduleUuid === undefined) return undefined;
 	return structureOf({
 		slice,
 		moduleUuid,

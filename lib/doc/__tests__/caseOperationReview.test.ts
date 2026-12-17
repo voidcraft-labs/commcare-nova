@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { removeCaseOperationMutation } from "@/lib/doc/caseOperationMutations";
@@ -12,6 +12,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperation, Form, Uuid } from "@/lib/domain";
 import { orderedCaseOperations } from "@/lib/domain";
 import { eq, idOf, literal, term } from "@/lib/domain/expression/builders";
+import * as settled from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const CREATE = testUuid("11111111-1111-4111-8111-111111111111");
@@ -239,6 +240,32 @@ function retypeChain(): { doc: BlueprintDoc; formUuid: Uuid } {
 }
 
 describe("caseOperationMoveVerdicts", () => {
+	it("checks all positions of an ordinary update without changing the app", () => {
+		const { doc, formUuid } = docWithOperations(
+			[CREATE, SECOND, CONSUMER, LATER].map((uuid, index) => ({
+				uuid,
+				id: `update_${index}`,
+				action: "update",
+				target: { kind: "session" },
+				caseType: "visit",
+				rename: term(literal("Visit")),
+			})),
+		);
+		const edit = vi.spyOn(settled, "settledEditOf");
+		try {
+			const verdicts = caseOperationMoveVerdicts(doc, formUuid, SECOND);
+			expect([...verdicts.values()].map((verdict) => verdict.ok)).toEqual([
+				false,
+				true,
+				true,
+				true,
+				true,
+			]);
+			expect(edit).not.toHaveBeenCalled();
+		} finally {
+			edit.mockRestore();
+		}
+	});
 	it("reports independently expected legal placements and gate outcomes", () => {
 		const { doc, formUuid } = docWithOperations([
 			create(CREATE, "create_visit"),

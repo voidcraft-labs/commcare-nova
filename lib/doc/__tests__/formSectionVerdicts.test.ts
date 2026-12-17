@@ -1,6 +1,6 @@
 /** Section and expression prechecks agree with the real move's commit gate. */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
@@ -27,6 +27,7 @@ import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
 } from "@/lib/doc/lookupReferences";
+import * as mutations from "@/lib/doc/mutations";
 import { appliedBatch } from "@/lib/doc/mutations";
 import { mutationSchema, type Uuid } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -838,6 +839,22 @@ describe("fieldPlacementVerdict and one-value readers of a repeat", () => {
 		expectManyValuesRefusal(doc, READER, VISITS, READER);
 	});
 
+	it("checks each destination of the repeat count's source on the saved app", () => {
+		const doc = manyFixture({ countSource: "#form/n" });
+		const batch = vi.spyOn(mutations, "appliedBatch");
+		try {
+			expect(
+				[SPOT, COUNTED, VISITS, BOX, SUB].map(
+					(toParentUuid) =>
+						fieldPlacementVerdict(doc, { uuid: N, kind: "int", toParentUuid })
+							.ok,
+				),
+			).toEqual([true, false, false, false, false]);
+			expect(batch).not.toHaveBeenCalled();
+		} finally {
+			batch.mockRestore();
+		}
+	});
 	it("refuses moving an answer into the repeat a repeat count reads it for", () => {
 		const doc = manyFixture({ countSource: "#form/n" });
 		expectManyValuesRefusal(doc, N, COUNTED, COUNTED);

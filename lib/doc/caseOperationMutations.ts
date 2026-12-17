@@ -16,6 +16,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { documentAnswerBy } from "@/lib/domain/answers";
+import { caseOrderIndependentOfPlacement } from "@/lib/domain/caseTargetOrder";
 import { settledEditOf } from "@/lib/domain/settled";
 import { caseOperationScalarSlots } from "./caseOperationArms";
 import {
@@ -886,9 +887,8 @@ export function planCaseOperationUpdate(
  * and its surrounding component re-renders on every keystroke in the
  * create-new box. The candidate is part of the key because it is what varies
  * across those calls: a caller builds it by spreading the current operation, so
- * the same offered choice serializes identically every render, while any
- * committed batch makes a new document and asks afresh. The candidate is a
- * value the caller builds, not a part of the document, so its text is the key.
+ * the unchanged slots are already given by the saved operation. Only
+ * differences need encoding, including slots missing from the proposal.
  *
  * The lookup context is part of the answer, so it is part of the key: the same
  * operation verdicts differently once the Project's definitions arrive. It is
@@ -905,21 +905,19 @@ const caseOperationEditAnswer = documentAnswerBy(
 		formUuid: Uuid,
 		operation: CaseOperation,
 		lookupContext: LookupValidationContext,
+		changes: string,
 	) =>
 		lookupContext.kind === "available"
 			? [
 					formUuid,
-					JSON.stringify(operation),
+					operation.uuid,
+					changes,
 					lookupContext.projectId,
 					lookupContext.projectRevision,
 				]
-			: [formUuid, JSON.stringify(operation)],
-	(
-		doc,
-		formUuid: Uuid,
-		operation: CaseOperation,
-		lookupContext: LookupValidationContext,
-	) => computeCaseOperationEditVerdict(doc, formUuid, operation, lookupContext),
+			: [formUuid, operation.uuid, changes],
+	(doc, formUuid, operation, lookupContext, _changes) =>
+		computeCaseOperationEditVerdict(doc, formUuid, operation, lookupContext),
 );
 
 export function caseOperationEditVerdict(
@@ -928,7 +926,29 @@ export function caseOperationEditVerdict(
 	operation: CaseOperation,
 	lookupContext: LookupValidationContext = LOOKUP_CONTEXT_UNAVAILABLE,
 ): CaseOperationEditVerdict {
-	return caseOperationEditAnswer(doc, formUuid, operation, lookupContext);
+	const saved = doc.forms[formUuid]?.caseOperations?.find(
+		(op) => op.uuid === operation.uuid,
+	);
+	if (!saved)
+		return {
+			ok: false,
+			reason: "This case change is no longer part of the form.",
+		};
+	const changes = Object.entries(operation).flatMap(([key, value]) =>
+		Object.hasOwn(saved, key) && saved[key as keyof CaseOperation] === value
+			? []
+			: [value === undefined ? [key] : [key, value]],
+	);
+	const removed = Object.keys(saved).filter(
+		(key) => !Object.hasOwn(operation, key),
+	);
+	return caseOperationEditAnswer(
+		doc,
+		formUuid,
+		operation,
+		lookupContext,
+		JSON.stringify([changes, removed]),
+	);
 }
 
 function computeCaseOperationEditVerdict(
@@ -937,16 +957,6 @@ function computeCaseOperationEditVerdict(
 	operation: CaseOperation,
 	lookupContext: LookupValidationContext,
 ): CaseOperationEditVerdict {
-	const exists =
-		doc.forms[formUuid]?.caseOperations?.some(
-			(candidate) => candidate.uuid === operation.uuid,
-		) === true;
-	if (!exists) {
-		return {
-			ok: false,
-			reason: "This case change is no longer part of the form.",
-		};
-	}
 	const plan = planCaseOperationUpdate(doc, formUuid, operation);
 	if (!plan.ok) return plan;
 	if (plan.mutations.length === 0) return { ok: true };
@@ -1184,6 +1194,9 @@ export function removeCaseOperationMutation(
 		doc,
 		formUuid,
 		prospective,
+		settledEditOf(doc, (draft) => {
+			draft.forms[formUuid] = prospective;
+		}),
 	);
 	if (typeDependents.length > 0) {
 		return {
@@ -1267,10 +1280,18 @@ export function moveCaseOperationMutation(
 			dependentUuids: broken,
 		};
 	}
+	// The order proof already takes its sequence as an argument. Only a
+	// layout-dependent proof needs the placement plan of the changed form.
+	const subject = orderOnly(doc, formUuid)
+		? doc
+		: settledEditOf(doc, (draft) => {
+				draft.forms[formUuid] = prospective;
+			});
 	const typeDependents = introducedTargetTypeViolationUuids(
 		doc,
 		formUuid,
 		prospective,
+		subject,
 	);
 	if (typeDependents.length > 0) {
 		return {
@@ -1280,13 +1301,9 @@ export function moveCaseOperationMutation(
 			dependentUuids: typeDependents,
 		};
 	}
-	const wireOrderBroken = caseOperationWireOrderViolations(
-		settledEditOf(doc, (draft) => {
-			draft.forms[formUuid] = prospective;
-		}),
-		formUuid,
-		[...orderedCaseOperations(prospective)],
-	);
+	const wireOrderBroken = caseOperationWireOrderViolations(subject, formUuid, [
+		...orderedCaseOperations(prospective),
+	]);
 	if (wireOrderBroken.length > 0) {
 		return {
 			ok: false,
@@ -1330,25 +1347,34 @@ export function moveCaseOperationAfterMutation(
 	return moveCaseOperationMutation(doc, formUuid, uuid, targetIndex);
 }
 
-/** A prospective mutation and the emitted form must classify native indexes
- * using the same placements, including those the planner derives for a change. */
-function targetTypeViolations(doc: BlueprintDoc, formUuid: Uuid, form: Form) {
-	const candidate =
-		doc.forms[formUuid] === form
-			? doc
-			: settledEditOf(doc, (draft) => {
-					draft.forms[formUuid] = form;
-				});
-	const placements = new Map(
-		formCasePlacementView(candidate, formUuid).operations.map(
-			({ operationUuid, entry }) => [operationUuid, entry],
+const orderOnly = documentAnswerBy(
+	"case order independent of placement",
+	(formUuid: Uuid) => formUuid,
+	caseOrderIndependentOfPlacement,
+);
+
+const placementEntries = documentAnswerBy(
+	"planned placements by operation",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid) =>
+		new Map(
+			formCasePlacementView(doc, formUuid).operations.map(
+				({ operationUuid, entry }) => [operationUuid, entry],
+			),
 		),
-	);
+);
+
+/** The proof reads operation order separately from the placement plan. */
+function targetTypeViolations(
+	candidate: BlueprintDoc,
+	formUuid: Uuid,
+	form: Form,
+) {
 	return analyzeCaseOperationTargetOrder(
 		candidate,
 		formUuid,
 		orderedCaseOperations(form),
-		placements,
+		placementEntries(candidate, formUuid),
 	).violations;
 }
 
@@ -1381,11 +1407,12 @@ function introducedTargetTypeViolationUuids(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	after: Form,
+	subject: BlueprintDoc,
 ): Uuid[] {
 	const beforeKeys = beforeTargetTypeViolationKeys(doc, formUuid);
 	return [
 		...new Set(
-			targetTypeViolations(doc, formUuid, after)
+			targetTypeViolations(subject, formUuid, after)
 				.filter(
 					(violation) => !beforeKeys.has(targetTypeViolationKey(violation)),
 				)

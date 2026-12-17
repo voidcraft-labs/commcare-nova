@@ -1,4 +1,5 @@
 import {
+	isUnplacedSessionGuard,
 	unplacedSessionGuardBlocks,
 	unplacedSessionGuardBlocksUnder,
 } from "./advancedEntryDatums";
@@ -1680,6 +1681,45 @@ function rememberTypeChangingTarget(
 	// FormActions cannot inherit enough guards to make that branch disappear,
 	// so alias/final-consumer safety must conservatively see the full history.
 	state.push({ target, caseType, operationUuid });
+}
+
+/** Whether a permutation alone supplies everything the target order proof
+ * reads. A placement decides whether a link asserts its type, whether a
+ * selected case guard writes a type, and whether the own change requires
+ * its original type. A guard assigning the sole type already on the case
+ * cannot change a target assertion. A held selected-row order, on the other
+ * hand, moves with the changes and must be read in its new order. */
+export function caseOrderIndependentOfPlacement(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): boolean {
+	const form = doc.forms[formUuid];
+	if (form.caseChangeGroups?.some((group) => group.selectedRowGroups?.length))
+		return false;
+	const operations = orderedCaseOperations(form);
+	if (operations.some((op) => op.links?.length)) return false;
+	const targeted = targetedOperations(operations);
+	if (
+		ownOperationRequiresSessionType(doc, formUuid, operations) &&
+		targeted.some(
+			(op) => op.action === "create" || assignedCaseType(op) !== undefined,
+		)
+	)
+		return false;
+	if (
+		!targeted.some((op) => op.action === "update" && isUnplacedSessionGuard(op))
+	)
+		return true;
+	const types = initialSessionCaseTypes(doc, formUuid);
+	return (
+		types.length === 1 &&
+		targeted.every(
+			(op) =>
+				op.target.kind === "session" &&
+				op.caseType === types[0] &&
+				assignedCaseType(op) === undefined,
+		)
+	);
 }
 
 /** A loading form can open on the primary case type or a type the menu also offers.

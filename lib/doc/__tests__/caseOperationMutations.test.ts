@@ -1003,12 +1003,15 @@ describe("case-operation builder choice verdict", () => {
 			doc.forms[formUuid].caseOperations = withOwnCase(retype, later);
 		});
 
-		expect(
-			caseOperationEditVerdict(doc, formUuid, {
-				...retype,
-				retype: undefined,
-			}),
-		).toMatchObject({ ok: false });
+		const clear = { ...retype, retype: undefined };
+		const refused = caseOperationEditVerdict(doc, formUuid, clear);
+		expect(refused).toMatchObject({ ok: false });
+		expect(caseOperationEditVerdict(doc, formUuid, { ...clear })).toBe(refused);
+		const removed = { ...retype };
+		delete removed.retype;
+		expect(caseOperationEditVerdict(doc, formUuid, removed)).toMatchObject({
+			ok: false,
+		});
 		expect(caseOperationEditVerdict(doc, formUuid, retype)).toEqual({
 			ok: true,
 		});

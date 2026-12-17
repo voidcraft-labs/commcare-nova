@@ -28,7 +28,11 @@ import {
 	type LookupTypeIndex,
 	slotContext,
 } from "@/lib/domain/expression/context";
-import { shareInferenceAcrossMove } from "@/lib/domain/expression/inference";
+import {
+	type FormStructure,
+	structureForSlice,
+} from "@/lib/domain/expression/formStructure";
+import { moveKeepsExpressionFacts } from "@/lib/domain/expression/inference";
 import { expressionSlotLabel } from "@/lib/domain/expression/slotLabels";
 import {
 	type CheckError,
@@ -45,6 +49,7 @@ import {
 	proseSurfaceReads,
 } from "@/lib/domain/expressionSource";
 import { formIsSectioned } from "@/lib/domain/fieldForm";
+import { formSliceOf } from "@/lib/domain/formSlice";
 import {
 	type ExpressionCarrierRef,
 	expressionSlotKey,
@@ -375,8 +380,7 @@ function findingKey(issue: CheckError, part = 0): string {
 
 /** Only affected carriers are read: inbound references to the moved subtree,
  * plus that subtree's own expressions and prose, whose evaluation context
- * also moves. Running the production move keeps generated nodes and reverse
- * maps exact. The slot checker supplies every semantic refusal; this layer
+ * also moves. The slot checker supplies every semantic refusal; this layer
  * adds no rule. The candidate places the field first under its new parent,
  * so a finding that reads sibling order is set aside here; the commit gate
  * judges the position the move actually names. */
@@ -408,29 +412,43 @@ const sameFormMoveVerdict = documentAnswerBy(
 		deriveSameFormMoveVerdict(doc, uuid, toParentUuid),
 );
 
+const moveReaders = documentAnswerBy(
+	"readers of a moved subtree",
+	(uuid: Uuid) => uuid,
+	(doc, uuid) => {
+		const subtree = new Set<Uuid>();
+		const pending = [uuid];
+		while (pending.length > 0) {
+			const field = pending.pop();
+			if (field === undefined || subtree.has(field)) continue;
+			subtree.add(field);
+			pending.push(...orderedFieldUuids(doc, field));
+		}
+		const carriers = new Set<string>(subtree);
+		for (const field of subtree) {
+			for (const carrier of referencingCarrierUuids(
+				doc,
+				entityTargetKey(field),
+			)) {
+				carriers.add(carrier);
+			}
+		}
+		return { subtree, carriers, home: formOfField(doc, uuid) };
+	},
+);
+
 function deriveSameFormMoveVerdict(
 	doc: BlueprintDoc,
 	uuid: Uuid,
 	toParentUuid: Uuid,
 ): FieldPlacementVerdict {
-	const subtree = new Set<Uuid>();
-	const pending = [uuid];
-	while (pending.length > 0) {
-		const field = pending.pop();
-		if (field === undefined || subtree.has(field)) continue;
-		subtree.add(field);
-		pending.push(...orderedFieldUuids(doc, field));
-	}
-	if (subtree.has(toParentUuid)) return OK;
-	const carriers = new Set<string>(subtree);
-	for (const field of subtree) {
-		for (const carrier of referencingCarrierUuids(
-			doc,
-			entityTargetKey(field),
-		)) {
-			carriers.add(carrier);
-		}
-	}
+	const { subtree, carriers, home } = moveReaders(doc, uuid);
+	if (
+		!home ||
+		subtree.has(toParentUuid) ||
+		(toParentUuid !== home && !isContainer(doc.fields[toParentUuid]))
+	)
+		return OK;
 	// The move as every editor batches it: a write of the moved subtree to a
 	// case the form creates in one repeat follows it to the create of its new
 	// repeat. A re-home the planner refuses (a new case left without the
@@ -446,21 +464,50 @@ function deriveSameFormMoveVerdict(
 			message: rehoming.message,
 		};
 	const rehomed = rehoming.mutations;
-	const candidate = appliedBatch(doc, [
-		{ kind: "moveField", uuid, toParentUuid, after: null },
-		...rehomed,
-	]).doc;
-	// A move no inferred fact reads the position of keeps the document's
-	// inference, so the candidate's slots skip deriving it again. A move
-	// that re-homes writes changes operations too, so its candidate derives
-	// its own.
-	if (rehomed.length === 0) shareInferenceAcrossMove(doc, candidate, subtree);
+	// A screen tree alone describes a move that changes no definitions.
+	// Independent submission placement, inferred values and transferred writes
+	// need the batch's resulting definitions as well as the new paths.
+	const source = doc.fieldParent[uuid];
+	const slice = formSliceOf(doc, home);
+	let form: FormStructure | undefined;
+	if (
+		slice &&
+		source &&
+		!rehomed.length &&
+		!doc.fields[uuid].submissionPlacement &&
+		moveKeepsExpressionFacts(doc, subtree, toParentUuid)
+	) {
+		const moved = formSliceOf(
+			{
+				forms: doc.forms,
+				fields: slice.fields,
+				fieldOrder: {
+					...slice.order,
+					[source]: Object.freeze(
+						(slice.order[source] ?? []).filter((id) => id !== uuid),
+					),
+					[toParentUuid]: Object.freeze([
+						uuid,
+						...(slice.order[toParentUuid] ?? []),
+					]),
+				},
+			},
+			home,
+		);
+		if (moved) form = structureForSlice(doc, moved);
+	}
+	const candidate = form
+		? doc
+		: appliedBatch(doc, [
+				{ kind: "moveField", uuid, toParentUuid, after: null },
+				...rehomed,
+			]).doc;
 	// A structural move changes no external definition, so an empty lookup
 	// index answers the same before and after. A finding it raises is
 	// identical on both sides, and a lookup's own `where` goes unread here;
 	// the commit gate reads it with the real tables.
 	const lookup: LookupTypeIndex = new Map();
-	return firstRefusal(doc, candidate, uuid, carriers, lookup);
+	return firstRefusal(doc, candidate, uuid, carriers, lookup, form);
 }
 
 /** A prose read's whole identity: its slot and every index of its place
@@ -478,10 +525,18 @@ function firstRefusal(
 	moved: Uuid,
 	carriers: ReadonlySet<string>,
 	lookup: LookupTypeIndex,
+	proposed?: FormStructure,
 ): FieldPlacementVerdict {
 	for (const carrier of carriers) {
 		const owner = expressionOwner(candidate, carrier);
 		if (owner === undefined) continue;
+		const options =
+			proposed &&
+			(owner.entity === "form"
+				? owner.uuid === proposed.formUuid
+				: owner.entity === "field" && proposed.fields.has(owner.uuid))
+				? { form: proposed }
+				: undefined;
 		// Each value's tree before the move: an expression slot's by its key,
 		// a calculated value in prose by its key and its path, since a prose
 		// slot holds any number of them.
@@ -496,7 +551,7 @@ function firstRefusal(
 			owner,
 		)) {
 			const priorExpression = prior.get(priorValueKey(ref, path));
-			const context = slotContext(candidate, ref, lookup);
+			const context = slotContext(candidate, ref, lookup, options);
 			const beforeContext = slotContext(doc, ref, lookup);
 			if (beforeContext === undefined) continue;
 			if (context === undefined) return contextLost(doc, moved, ref);
@@ -513,6 +568,7 @@ function firstRefusal(
 					ref,
 					expression,
 					"unavailable",
+					options,
 				);
 				const known = new Set(
 					before.unresolved.map((issue) => JSON.stringify(issue)),
@@ -541,7 +597,7 @@ function firstRefusal(
 			if (ref === undefined) continue;
 			const beforeContext = slotContext(doc, ref, lookup);
 			if (beforeContext === undefined) continue;
-			const context = slotContext(candidate, ref, lookup);
+			const context = slotContext(candidate, ref, lookup, options);
 			if (context === undefined) return contextLost(doc, moved, ref);
 			const before = new Set<string>();
 			for (const prior of proseSurfaceReads(previous, doc)) {

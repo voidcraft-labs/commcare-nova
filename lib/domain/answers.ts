@@ -408,44 +408,7 @@ export function documentAnswer<T>(
 		if (at.value !== NOTHING) return at.value as Frozen<T>;
 		return settle(owner, at, isDeeplySettled(doc), doc) as Frozen<T>;
 	};
-	documentAnswers.set(ask, owner);
 	return ask;
-}
-
-/** Each `documentAnswer`'s own answers, found by the function it returned. */
-const documentAnswers = new WeakMap<object, Slot>();
-
-/**
- * Lets the answer kept for `from` stand as the answer of `to`, without
- * deriving it for `to`. The caller vouches that the derivation would give
- * `to` this very answer: it knows what differs between the two documents and
- * has shown the derivation reads none of it. That proof is the caller's, so a
- * call of this is a claim to read with care, and the only place one
- * document's answer is written under another. `answer` is a function
- * `documentAnswer` returned.
- *
- * Nothing is carried, and `false` comes back, where `to` already has its
- * answer or is being derived, where `to` is not settled all the way down, or
- * where `from`'s answer is not kept.
- */
-export function carryAnswer(
-	answer: (doc: BlueprintDoc) => unknown,
-	from: BlueprintDoc,
-	to: BlueprintDoc,
-): boolean {
-	const owner = documentAnswers.get(answer);
-	if (owner === undefined)
-		throw new Error(
-			"An answer was to be carried from one document to another, but the function given is not one documentAnswer returned. Only an answer kept per document, with no key, can be carried.",
-		);
-	const target = step(owner.root, to);
-	if (target.value !== NOTHING || target.state !== IDLE) return false;
-	if (!isDeeplySettled(to)) return false;
-	answer(from);
-	const source = step(owner.root, from);
-	if (source.value === NOTHING || heldForNow.includes(source)) return false;
-	target.value = source.value;
-	return true;
 }
 
 /**
