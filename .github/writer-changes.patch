@@ -21,6 +21,46 @@ index 059480cc..926b00aa 100644
  list that shows it before syncing, CommCare can stop on that screen. Preview
  shows the same stop and the next sync uses the date received by the server.
  
+diff --git a/lib/case-store/CLAUDE.md b/lib/case-store/CLAUDE.md
+index 3baef264..8fcf378f 100644
+--- a/lib/case-store/CLAUDE.md
++++ b/lib/case-store/CLAUDE.md
+@@ -91,7 +91,9 @@ An imported Save to Case update to `date_opened` uses the submitted answer
+ text. An integer question removes leading zeroes as Core does, while a text
+ question keeps them. HQ can parse a year alone as January 1. Core needs the
+ calendar day, so the local opening date remains invalid until restore. An
+-opening date HQ cannot parse rejects the transaction.
++opening date HQ cannot parse rejects the transaction. A later calculation
++sees the form's update. A calendar day such as `today()` stays a day even
++when Date opened has a custom label. A formatted timestamp keeps its clock.
+ 
+ **The case-type map is the MATERIALIZABLE view.** `buildCaseTypeMap` builds from `lib/domain/effectiveCaseTypes.ts::materializableCaseTypes` — writer-DERIVED property types included, whether the writer is a field or a typed case operation (the compiler's casts stay in lockstep with the type checker), and implicit standard entries excluded. A Hidden Value writer contributes the type inferred for its calculation (`lib/domain/expression/inference.ts`); one whose value does not fit the property it writes is refused at the commit gate (`HIDDEN_VALUE_WRITER_TYPE_MISMATCH`), so no materialized type rests on a disagreement. Writers that agree on no one type are materialized as `text` where inference joins them (`ruleSets.ts::joinsAsText`), and the executor stores each value as the text a device submits for it: a write to a text property compiles a number as `float8` (`sql/compileExpression.ts::compileSubmissionValue`) and stores `numberLiteral.ts::numericAnswerText` of it, the text `Recalculate.wrapData` holds, and a date as its day (`postgres/submissionEnvelope.ts::storageValueFromEvaluation`). Its arithmetic is a device's binary64 (`nova_device_float_math`, below), so a sum such as `0.1 + 0.2` stores `0.30000000000000004`, the text a device holds for that double. A standard entry explicitly declared in the catalog remains for its authoring metadata and order, but `caseTypeToJsonSchema` filters every `CASE_SCALAR_PROPERTY_NAMES` member from the closed JSONB schema. Standard-name references resolve through `sql/dataTypeTokens.ts::RESERVED_SCALAR_COLUMN_BY_PROPERTY` — the exact Nova name→column map (`case_name`→`case_name`, `date_opened`→`opened_on`, `last_modified`→`modified_on`, `external_id`→`external_id`, plus `status`/`owner_id`/`case_id`/`case_type`) — consumed by `compileTerm`, the predicate `is-blank` arm (timestamp columns collapse it to plain `IS NULL`), and the preview display seam (`caseRowDisplayValue`), so a standard name every checker admits also queries, filters, and displays from its first-class column. No live alternate-name projection exists.
+ 
+diff --git a/lib/case-store/postgres/submissionEnvelope.ts b/lib/case-store/postgres/submissionEnvelope.ts
+index 53ff5024..3a18fe7b 100644
+--- a/lib/case-store/postgres/submissionEnvelope.ts
++++ b/lib/case-store/postgres/submissionEnvelope.ts
+@@ -1927,11 +1927,19 @@ function propertyDateTimeBinding(
+ 	const write = envelope.operation.writes?.[index];
+ 	if (!write) return;
+ 	const source = caseWriteValueField(write.value);
++	// Date opened takes a calendar day unless the form saves an
++	// actual timestamp answer. Giving the built-in property a label
++	// adds it to the storage catalog as a datetime. That read type
++	// must not turn today() into a formatted instant on an update.
++	const destination =
++		write.property === CASE_OPENED_DAY_PROPERTY
++			? "text"
++			: writeDataType(program, envelope, index);
+ 	if (
+ 		savesFormattedInstant(
+ 			write,
+ 			write.value.kind === "date-coerce" ? write.value : undefined,
+-			writeDataType(program, envelope, index),
++			destination,
+ 			source?.link === false
+ 				? program.formFieldTypes?.get(source.field)
+ 				: undefined,
 diff --git a/lib/commcare/__tests__/casePlacementPlan.test.ts b/lib/commcare/__tests__/casePlacementPlan.test.ts
 index 90b8e937..c1f9b519 100644
 --- a/lib/commcare/__tests__/casePlacementPlan.test.ts
@@ -206,10 +246,10 @@ index e208c161..227b6cc6 100644
  	},
 diff --git a/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts b/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
 new file mode 100644
-index 00000000..d67ae073
+index 00000000..4aca80d7
 --- /dev/null
 +++ b/lib/commcare/reader/caseManagement/__tests__/openingInstant.test.ts
-@@ -0,0 +1,318 @@
+@@ -0,0 +1,320 @@
 +import { findAll } from "domutils";
 +import { expect, it } from "vitest";
 +import { testUuid } from "@/__tests__/helpers/uuid";
@@ -453,7 +493,9 @@ index 00000000..d67ae073
 +			}
 +		}
 +	});
-+	for (const value of [dateCoerce(instant), instant]) {
++	// Only a direct write supplies the automatic final copy's bind.
++	// The explicit chains above also exercise the calendar projection.
++	for (const value of kind === "automatic chain" ? [instant] : [dateCoerce(instant), instant]) {
 +		let saved = own ? openingOnOwnCase(source, value) : savedWith(source, value);
 +		for (let pass = 0; pass < 2; pass++) {
 +			const published = servedExport(saved);
@@ -885,11 +927,34 @@ index 66d64e75..b059fbd9 100644
  					? "date"
  					: state.properties.get(propertyKey(writer.caseType, writer.property))
  							?.type;
+diff --git a/lib/preview/CLAUDE.md b/lib/preview/CLAUDE.md
+index 08a34519..00cca43c 100644
+--- a/lib/preview/CLAUDE.md
++++ b/lib/preview/CLAUDE.md
+@@ -982,6 +982,10 @@ An entry whose case changes read a Hidden Value that can return a number or Bool
+ A list with an authored limit above 100 uses the worker's saved collection. It is scoped to the signed-in actor, Project, app, worker, run, and source list. Preview reads and checks choices in pages. Automatic selection keeps datum order and stops before opening a form if the full eligible set exceeds the maximum. The signed opening binds the collection's revision and the selected order. The submission sends that opening evidence and the store rechecks the selection in the write transaction. The older flat selection evidence keeps its bounded verifier so an existing opening can finish. App Tests use a disposable namespace and use the bounded flat path only when the entire configured maximum fits. Direct Web Apps links carry their own ordered case arguments under the same scoped selection header. Each occurrence has its own ordinal and the authorized form opening and submission keep repeats. Choice-page edits and the final launch use revisioned handles, and list selection limits still apply to the list itself.
+ 
+ 
++Preview binds an automatic Hidden Value against the same effective case
++properties as the exported form. A copy saved to Date opened can keep its
++clock even when the app never supplied a label for that property.
++
+ A property marked `untypedAnswer` records the worker's history for the
+ calculated Hidden Value it copies. A saved metadata leaf also records
+ that history for a possible branch of a selection.
 diff --git a/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts b/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
-index a416af56..a3ebce81 100644
+index a416af56..87518e4c 100644
 --- a/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
 +++ b/lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
-@@ -131,6 +131,7 @@ import {
+@@ -71,6 +71,7 @@ import {
+ import { planPlacements } from "@/lib/commcare/placement";
+ import { placementsToHold } from "@/lib/commcare/placementHolds";
+ import { serializeXml } from "@/lib/commcare/serializeXml";
++import { buildXForm } from "@/lib/commcare/xform";
+ import { parseXml } from "@/lib/commcare/xmlParse";
+ import type { AppDatabase } from "@/lib/db/pg";
+ import { addCaseOperationMutations } from "@/lib/doc/caseOperationMutations";
+@@ -131,6 +132,7 @@ import {
  	matchesPattern,
  	matchNone,
  	neq,
@@ -897,7 +962,7 @@ index a416af56..a3ebce81 100644
  	or,
  	prop,
  	qualifiedLiteral,
-@@ -140,6 +141,7 @@ import {
+@@ -140,6 +142,7 @@ import {
  	tableColumn,
  	tableLookup,
  	term,
@@ -905,7 +970,87 @@ index a416af56..a3ebce81 100644
  } from "@/lib/domain/expression";
  import {
  	CASEDB_READING,
-@@ -2360,6 +2362,163 @@ describe("engine → builder → executor acceptance", () => {
+@@ -2153,6 +2156,79 @@ describe("engine → builder → executor acceptance", () => {
+ 		},
+ 	);
+ 
++	it.each([false, true])(
++		"keeps a generated opening day in a later Save to Case calculation (custom label %s)",
++		async (labelled) => {
++			const { doc: base, formUuid } = acceptanceDoc(() => [
++				{
++					action: "update",
++					uuid: OP_ROOT,
++					id: "record_day",
++					caseType: "patient",
++					target: { kind: "session" },
++					placement: {
++						kind: "save-to-case",
++						path: ["nova_operations", "record_day"],
++					},
++					writes: [
++						{ property: "date_opened", value: today() },
++						{
++							property: "op_status",
++							value: concat(
++								term(literal("seen=")),
++								savedUpdateLeaf("date_opened"),
++							),
++						},
++					],
++				},
++			]);
++			const doc = labelled
++				? editDoc(base, (draft) => {
++						draft.caseTypes?.[0].properties.push({
++							name: "date_opened",
++							label: proseText("Enrollment date"),
++						});
++					})
++				: base;
++			assertAdmittedPreviewDoc(doc);
++			const store = makeStore(true);
++			await seedSessionCase(store, doc);
++			const { engine, opening } = await openSignedPatientForm(
++				store,
++				doc,
++				formUuid,
++				undefined,
++				{ viewerTimeZone: "UTC" },
++			);
++			const utcDay = () => new Date().toISOString().slice(0, 10);
++			const before = utcDay();
++			const result = await submit(doc, engine, store, undefined, "UTC", opening);
++			const saved = await loadCase(store, SESSION_CASE);
++			const day = saved?.opened_on?.toISOString().slice(0, 10);
++			expect([before, utcDay()]).toContain(day);
++			// The second calculation reads the generated update leaf before
++			// HQ receives the day as an instant at midnight.
++			expect(saved?.properties.op_status).toBe(`seen=${day}`);
++			const local = result.caseDatabasePatch?.rows.find(
++				(row) => row.case_id === SESSION_CASE,
++			);
++			expect(local?.properties.op_status).toBe(`seen=${day}`);
++			const xml = parseXml(
++				buildXForm(doc, formUuid, {
++					xmlns: "http://openrosa.org/formdesigner/opening-day",
++					moduleCaseType: "patient",
++				}),
++			);
++			const bind = findOne(
++				(node) =>
++					node.name === "bind" &&
++					node.attribs.nodeset?.endsWith("/update/date_opened") === true,
++				xml.children,
++			);
++			expect(bind?.attribs.calculate).toBe("today()");
++		},
++	);
++
+ 	it.each([
+ 		[
+ 			"2024-02-29",
+@@ -2360,6 +2436,166 @@ describe("engine → builder → executor acceptance", () => {
  		},
  	);
  
@@ -1015,7 +1160,10 @@ index a416af56..a3ebce81 100644
 +			);
 +			// The conditional took its now() branch. Its Hidden Value holds
 +			// the instant even when the update takes only its calendar day.
-+			expect(answer?.value).toBe(source === "today" ? day : printed);
++			// today() in the same date-and-time bind holds local midnight.
++			// Its bare update must still save only the calendar day.
++			const midnight = instantDatetimeValue(new Date(day + "T00:00:00").getTime(), zone);
++			expect(answer?.value).toBe(source === "today" ? midnight : printed);
 +			const result = await submitMutation(
 +				doc,
 +				store,
