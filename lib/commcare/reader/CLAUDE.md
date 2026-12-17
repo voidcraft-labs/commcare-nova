@@ -1252,6 +1252,13 @@ A change that holds one removes its line.
   as literal text to a marked property keeps its exact spelling. Settle the
   opening-day mark before comparing a Save to Case block to its export. A
   provisional mark would bypass the instant formatter for a stored timestamp.
+  A formatted save of a Hidden Value's clock keeps the direct reference,
+  even if that clock also supplies another property. A bare read of that
+  same typed clock that saves its day retains the calendar projection.
+  Keep the date and time bind explicit when the answer supplies Date opened.
+  `assemble.ts` gives the same spelling to an automatic clock with that
+  bind. A Basic or Advanced action naming this reserved property remains
+  refused at the action key.
   Apply the marks together across forms. Check the result again before
   comparing the blocks because changing a Hidden Value's first destination
   can change the type of another property that a later form reads.
@@ -1272,7 +1279,10 @@ A change that holds one removes its line.
   calendar answer saves its day. Where the calculation can return a
   scalar instead, the write carries `untypedAnswer` and contributes text
   to the catalog. An explicit instant formatter, fixed column or saved
-  metadata write retains its own conversion.
+  metadata write retains its own conversion. A preload alone casts a
+  Hidden Value to its date-and-time bind. Resolve the opening assignment
+  before comparing its Save to Case block so a bare path keeps the day
+  and a formatted path keeps the instant.
 - **A Basic close or child update that names a hidden clock directly saves its day.**
   `caseManagement/basicActions.ts` records that projection on each write. Only the plain
   follow-up can rely on the implicit day of a calculated Hidden Value. Where HQ also

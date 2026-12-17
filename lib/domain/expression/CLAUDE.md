@@ -221,8 +221,9 @@ or `status` leaf. Its assignment checks every returned branch of `if`,
 `cond`, `coalesce` and `switch` for a portable scalar and allows different
 branches to supply their own text. A multi-select fed
 through a text operator still fails. An unmarked `date_opened` assignment
-accepts a date or its ISO day text. Both contribute a day to writer
-agreement while the case's read type remains datetime.
+accepts a date or its ISO day text. A direct Hidden Value can also supply
+an intact timestamp. Each contributes a day to writer agreement while
+the case's read type remains datetime.
 For a block that may leave a property as text or as a declared number,
 the held text contributes the numeric declaration to writer agreement on
 that type alone. A Hidden Value carries the same rule on its first destination,
@@ -312,10 +313,13 @@ type open. A declared date still requires a day.
 Text and a single choice check the whole answer. A later whole number
 assignment can accept integers even when the first destination stores
 decimals. A Basic follow-up can save the day of one typed clock to
-several day properties. A Hidden Value writing the opening day has to
-provide a day or ISO day text, including when the catalog holds only a
-label for `date_opened`. The opening instant remains a datetime on reads.
-The same branch check decides whether a write from HQ needs its mark.
+several day properties. For `date_opened`, a label alone never changes the
+standard type. A direct Hidden Value that supplies a full timestamp keeps
+its formatter on each opening update. A bare untyped update takes the local
+day from a Date. Read that projection as `dateCoerce(field)`, including
+when the clock comes from a conditional or a copy. Read the corresponding
+formatted update as a direct reference. The same branch check decides
+whether a write from HQ needs its mark.
 
 Form positions keep Core's coercions. An equality prints as the bare
 operator Core answers by `XPathEqExpr.testEquality`, so a date against a date

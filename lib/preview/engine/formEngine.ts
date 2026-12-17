@@ -119,6 +119,7 @@ import {
 	proseSource,
 } from "@/lib/domain";
 import type { SubmittedActivity } from "@/lib/domain/connectSubmissionFacts";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { isMatchAll, isMatchNone } from "@/lib/domain/expression/builders";
 import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
 import {
@@ -2578,7 +2579,7 @@ export class FormEngine {
 	private readonly bindTypeOf = (field: Field) =>
 		fieldBindType(
 			field,
-			this.caseWriteDoc.caseTypes ?? [],
+			effectiveCaseTypes(this.caseWriteDoc),
 			this.fieldWrites(field),
 		);
 

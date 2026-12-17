@@ -725,7 +725,11 @@ The canonicalizers are TOTAL, and that is the reason a shape check is a separate
 
 Standard metadata has ONE Nova authoring name. `case_name`, `external_id`, and `date_opened` are the only accepted spellings; CCHQ's alternate detail names are rejected at every live schema and writer boundary, and only the frozen one-off migration recognizes historical bytes. `status` is the built-in open/closed case lifecycle value; the record expression checker rejects any direct literal comparison or membership value outside `open` / `closed`, while app-specific lifecycle words belong in a separate property. `current_status` is not its alias — CommCare Core treats that as an old fallback for the separate `state` data property, so Nova only shows it when an app explicitly declares it.
 
-A case change's write of `date_opened` gives a day: its value slot is a date
+HQ reserves `date_opened` in Basic and Advanced case actions
+(`helpers/validators.py::IndexedFormBaseValidator.check_case_properties`).
+Place the entire operation in Save to Case. A recorded action placement
+or a write that requires a managed action still needs an explicit correction.
+A case change's write of `date_opened` gives a day. Its value slot is a date
 assignment, and a question saved there must be one whose kind gives a date
 (`fieldKindMatchesPropertyType`). A Save to Case block from HQ's form designer
 holds its `date_opened` write as written, whatever the question's kind or the
@@ -736,7 +740,11 @@ write is the one the reading marks (`CaseOperationWrite.reservedName`), set
 exactly where the write would be refused unmarked
 (`caseWriteMark.ts::openingDayWriteNeedsMark`), so a day Nova's own change
 saves reads back unmarked; where a publish recorded the change is kept is no
-part of either verdict. A write keeps the mark only while it needs it, by one
+part of either verdict. An existing unmarked Hidden Value can also supply a full timestamp.
+Preserve its formatted update when that answer saves to a second property,
+in either order. Check each returned value for clock loss. A bare clock
+that saves only a day comes back as a calendar projection. A write keeps
+the mark only while it needs it, by one
 rule (`caseWriteMark.ts::caseWriteMarkFlips`): the reader settles a reading
 by it, and the reducer settles every batch by it
 (`doc/mutations/index.ts::caseWriteMarkClosing`), so an edit that lets

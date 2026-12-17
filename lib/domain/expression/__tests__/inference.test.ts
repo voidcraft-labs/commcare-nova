@@ -610,6 +610,22 @@ describe("Hidden Value writer opinions", () => {
 		(calculate) => {
 			const built = withFollowUpWrites(
 				doc({
+					followUp: [hidden("day", { calculate })],
+				}),
+				[{ property: "date_opened", value: fieldValue("day") }],
+			);
+			expect(propertyType(built, "date_opened")).toBe("datetime");
+			expect(hiddenWriterVerdicts(built)).toEqual([]);
+			expect(caseWriteMarkFlips(built, FOLLOW_UP, () => true)).toEqual([]);
+			expect(validate(built)).toEqual([]);
+		},
+	);
+
+	it.each(["today()", "format-date(today(), '%Y-%m-%d')", "now()"])(
+		"uses the standard opening type for %s beside a label",
+		(calculate) => {
+			const built = withFollowUpWrites(
+				doc({
 					properties: [{ name: "date_opened", label: "Opened" }],
 					followUp: [hidden("day", { calculate })],
 				}),
@@ -619,6 +635,23 @@ describe("Hidden Value writer opinions", () => {
 			expect(hiddenWriterVerdicts(built)).toEqual([]);
 			expect(caseWriteMarkFlips(built, FOLLOW_UP, () => true)).toEqual([]);
 			expect(validate(built)).toEqual([]);
+		},
+	);
+
+	it.each(["'Never'", "42"])(
+		"a label cannot make %s an opening date",
+		(calculate) => {
+			const built = withFollowUpWrites(
+				doc({
+					properties: [{ name: "date_opened", label: "Opened" }],
+					followUp: [hidden("invalid", { calculate })],
+				}),
+				[{ property: "date_opened", value: fieldValue("invalid") }],
+			);
+			expect(propertyType(built, "date_opened")).toBe("datetime");
+			expect(validate(built).map((error) => error.code)).toContain(
+				"HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
+			);
 		},
 	);
 

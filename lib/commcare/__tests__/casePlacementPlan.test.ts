@@ -586,6 +586,76 @@ describe("planFormCaseWire", () => {
 			"case",
 		]);
 	});
+
+	it("keeps date_opened out of Basic subcases and Advanced load and open actions", () => {
+		// HQ's check_case_properties rejects this leaf on all three actions,
+		// even when the Date question itself can be used in each action.
+		function plans(property: string) {
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [{ kind: "date", id: "day" }],
+				operations: (t) => [
+					own({ writes: [{ property, value: read("day") }] }),
+					childCreate("kid", t, {
+						writes: [{ property, value: read("day") }],
+					}),
+				],
+			});
+			const advanced = editDoc(doc, (draft) => {
+				draft.modules[moduleUuid].heldKind = "advanced";
+			});
+			return {
+				basic: basicPlan(doc, formUuid),
+				advanced: advancedPlan(advanced, formUuid),
+			};
+		}
+
+		const ordinary = plans("visit_day");
+		for (const action of [
+			ordinary.basic.actions.subcases[0],
+			ordinary.advanced.actions.load_update_cases[0],
+			ordinary.advanced.actions.open_cases[0],
+		]) {
+			expect(action?.case_properties.visit_day).toEqual({
+				question_path: "/data/day",
+				update_mode: "always",
+			});
+		}
+
+		const { basic, advanced } = plans("date_opened");
+		expect(basic.actions.subcases).toEqual([]);
+		expect(
+			advanced.actions.load_update_cases.map((load) => load.case_properties),
+		).toEqual([{}]);
+		expect(advanced.actions.open_cases).toEqual([]);
+		for (const plan of [basic, advanced]) {
+			expect(plan.saveToCase.map(({ subject }) => subject)).toEqual([
+				{ kind: "operation", operationUuid: OWN },
+				{ kind: "operation", operationUuid: OP("kid") },
+			]);
+		}
+	});
+
+	it("refuses to save date_opened only when changed on a new child case", () => {
+		const { doc } = placementFixture("followup", {
+			extraRoot: [{ kind: "date", id: "day" }],
+			operations: (t) => [
+				own(),
+				childCreate("kid", t, {
+					writes: [
+						{
+							property: "date_opened",
+							value: read("day"),
+							onlyIfChanged: true,
+						},
+					],
+				}),
+			],
+		});
+		const errors = runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(errors.map(({ code }) => code)).toContain(
+			"CASE_WRITE_ONLY_IF_CHANGED_INVALID",
+		);
+	});
 });
 
 const visitUpdate = (key: string, extra: Partial<CaseOperation> = {}) =>

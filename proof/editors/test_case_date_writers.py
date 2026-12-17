@@ -11,20 +11,20 @@ from lxml import etree
 from proof.core.client import load_answer_table
 from proof.core.test_session import commands, form_step
 from proof.editors import compare, pages
-from proof.editors.conftest import write_evidence
+from proof.editors.conftest import corpus_document, write_evidence
 from proof.editors.test_advanced_index_identifier import LOOKUP_FORM
 from proof.editors.test_hidden_datetime_day import CLOCK, DAY, NEXT_CLOCK
 from proof.hq import operations, redis as hq_redis
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
 from proof.hq.conftest import nova_shaped_upload
-from proof.hq.seams import also_granted, api_rate_limits
+from proof.hq.seams import also_granted, api_rate_limits, build_seams
 from proof.matrix import ops, registry, retain
 from proof.matrix.author import READER
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
 from proof.matrix.bases.hq_case_management import BASE, _child, _condition, _source
-from proof.observe import casedata
+from proof.observe import casedata, publish
 from proof.observe.build import arrange
 from proof.observe.sessions import _replace_all, admitted, unmarked_submission
 
@@ -1003,6 +1003,105 @@ def test_shared_visit_saves_a_day_beside_a_household_timestamp(hq, core_runner, 
                 "value": {"kind": "term", "term": {"kind": "field", "uuid": fields["recorded"]["uuid"]}},
             }
             assert direct == {"kind": "term", "term": {"kind": "field", "uuid": fields["reported"]["uuid"]}}
+
+
+def _assert_basic_opening_key_refused(unit, app_id, record):
+    """Give HQ the same clock as a Basic action on a copy of the working form."""
+    from corehq.apps.app_manager.models import ConditionalCaseUpdate
+
+    with unit.fork(), build_seams():
+        app = operations.held_app(unit, app_id)
+        action = app.get_module(0).get_form(0).actions.update_case
+        action.condition.type = "always"
+        action.update = {"date_opened": ConditionalCaseUpdate(question_path="/data/stamp")}
+        built = operations.build(app, record)
+        assert [(error.get("type"), error.get("word")) for error in built.errors] == [
+            ("update_case uses reserved word", "date_opened"),
+        ], built.errors
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["additional", "own"])
+def test_hidden_opening_instant_survives_edit_and_republish(hq, core_runner, editor_driver, tmp_path, own):
+    """An older unmarked clock saves its whole instant. Only the fresh sync gives Core a calendar day."""
+    from proof.editors.test_first_advanced_parent_write import republish_linked_form
+
+    document = corpus_document("targeted-own-opening-instant") if own else corpus_document("targeted-opening-instant")
+    witness = document.id.removeprefix("targeted-")
+    export = document.exports["minimum"]
+    update = document.edit.exports["minimum"].update
+    database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    [patient] = database.cases
+    # Seed before the fixed device clock, keeping the witness's own case and values.
+    database = replace(database, cases=(replace(patient, opened_on=INITIAL, modified_on=INITIAL),))
+    with hq_check(export.configuration.hq()) as (unit, record):
+        author = Authoring(unit, {}, document.id, editor_driver, unit.operation)
+        with author.step("opening-instant-create"):
+            app_id, refusal, _ = publish.create(unit, export)
+        assert refusal is None, refusal
+        original = operations.held_app(unit, app_id).get_module(0).get_form(0)
+
+        def checked(stage, prompt):
+            form = operations.held_app(unit, app_id).get_module(0).get_form(0)
+            assert (form.unique_id, form.xmlns) == (original.unique_id, original.xmlns)
+            assert "date_opened" not in form.actions.update_case.update
+            if own:
+                assert "phone" not in form.actions.update_case.update
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            xml = etree.fromstring(built.files["modules-0/forms-0.xml"])
+            assert prompt in xml.xpath("//*[local-name()='value']/text()")
+            runs = _worker_runs(unit, core_runner, built, tmp_path / stage, database, contact_number="321")
+            [run] = [one for one in runs if (step := form_step(one)) and step.get("xmlns") == form.xmlns]
+            step = form_step(run)
+            submission, _ = unmarked_submission(run)
+            root = etree.fromstring(submission)
+            [block] = [case for case in root.iter(f"{CASE}case")
+                       if case.find(f"{CASE}update/{CASE}date_opened") is not None]
+            assert block.get("case_id") == patient.case_id
+            if own:
+                assert block.findtext(f"{CASE}update/{CASE}phone") == "321"
+            assert datetime.fromisoformat(root.findtext("{*}stamp")) == datetime.fromisoformat(CLOCK)
+            assert block.findtext(f"{CASE}update/{CASE}date_opened") == "2025-04-05T23:24:47.125000Z"
+            # The submission exists even though Core cannot materialize its local DateData.
+            assert run["end"] == "end-of-form-navigation-failed", run
+            assert step["error"]["class"] == "java.lang.NullPointerException"
+            assert "IAnswerData" in step["error"]["message"]
+            applied = operations.process_case_blocks(unit, submission, cases=casedata.hq_cases(database, unit.domain))
+            assert applied.refusal is None and set(applied.touched) == {patient.case_id}, applied.refusal
+            server = applied.touched[patient.case_id].case
+            assert server.opened_on == datetime.fromisoformat(CLOCK)
+            assert server.case_json == {"phone": "321"} and not server.closed
+            sent, restored, evidence = _fresh_restore(unit, core_runner, server, patient.case_id)
+            assert sent.findtext(f"{CASE}update/{CASE}date_opened") == restored.findtext("date_opened") == DAY
+            assert restored.findtext("phone") == "321"
+            write_evidence(f"{witness}-{stage}", {
+                **evidence, "submitted": submission.decode(), "opened": server.opened_on, "worker": step,
+            })
+
+        checked("first", "Phone")
+        if own:
+            _assert_basic_opening_key_refused(unit, app_id, record)
+        with author.step("opening-instant-update"):
+            refusal, _ = publish.update(unit, app_id, update, "B-edit")
+        assert refusal is None, refusal
+        checked("edited", "Current phone")
+        saved = ops.builder_save(author, app_id, 0, 0)
+        assert saved.loaded and saved.saved and saved.stored_source and not saved.page_errors, saved
+        checked("saved", "Current phone")
+
+        label = "Confirm patient phone"
+        review = republish_linked_form(
+            author, BASE, app_id, 0, 0, "/data/contact_number", document.id,
+            first_edit=(label, {"label": {"parts": [{"kind": "text", "text": label}]}}),
+        )
+        checked("republished", label)
+        changed = review()
+        [stamp] = [field for field in changed["fields"].values() if field["id"] == "stamp"]
+        [write] = [write for form in changed["forms"].values() for op in form.get("caseOperations", [])
+                   for write in op.get("writes", []) if write["property"] == "date_opened"]
+        assert "reservedName" not in write and write["value"] == {
+            "kind": "term", "term": {"kind": "field", "uuid": stamp["uuid"]},
+        }, write
 
 
 def test_calculated_and_formatted_opening_days_stay_unmarked(hq, core_runner, editor_driver, tmp_path):

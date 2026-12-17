@@ -982,6 +982,10 @@ An entry whose case changes read a Hidden Value that can return a number or Bool
 A list with an authored limit above 100 uses the worker's saved collection. It is scoped to the signed-in actor, Project, app, worker, run, and source list. Preview reads and checks choices in pages. Automatic selection keeps datum order and stops before opening a form if the full eligible set exceeds the maximum. The signed opening binds the collection's revision and the selected order. The submission sends that opening evidence and the store rechecks the selection in the write transaction. The older flat selection evidence keeps its bounded verifier so an existing opening can finish. App Tests use a disposable namespace and use the bounded flat path only when the entire configured maximum fits. Direct Web Apps links carry their own ordered case arguments under the same scoped selection header. Each occurrence has its own ordinal and the authorized form opening and submission keep repeats. Choice-page edits and the final launch use revisioned handles, and list selection limits still apply to the list itself.
 
 
+Preview binds an automatic Hidden Value against the same effective case
+properties as the exported form. A copy saved to Date opened can keep its
+clock even when the app never supplied a label for that property.
+
 A property marked `untypedAnswer` records the worker's history for the
 calculated Hidden Value it copies. A saved metadata leaf also records
 that history for a possible branch of a selection.

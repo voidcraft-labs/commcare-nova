@@ -1927,11 +1927,19 @@ function propertyDateTimeBinding(
 	const write = envelope.operation.writes?.[index];
 	if (!write) return;
 	const source = caseWriteValueField(write.value);
+	// Date opened takes a calendar day unless the form saves an
+	// actual timestamp answer. Giving the built-in property a label
+	// adds it to the storage catalog as a datetime. That read type
+	// must not turn today() into a formatted instant on an update.
+	const destination =
+		write.property === CASE_OPENED_DAY_PROPERTY
+			? "text"
+			: writeDataType(program, envelope, index);
 	if (
 		savesFormattedInstant(
 			write,
 			write.value.kind === "date-coerce" ? write.value : undefined,
-			writeDataType(program, envelope, index),
+			destination,
 			source?.link === false
 				? program.formFieldTypes?.get(source.field)
 				: undefined,
@@ -3782,7 +3790,22 @@ function savedUpdateReader(
 ): EvalRequest["submittedUpdateAnswer"] {
 	if (!program || !write) return;
 	const metadata = isSavedCaseMetadataWrite(write);
-	if (!metadata && !write.untypedAnswer) return;
+	if (!metadata && !write.untypedAnswer) {
+		if (write.property !== CASE_OPENED_DAY_PROPERTY) return;
+		// A calendar calculation such as today() in a datetime bind
+		// holds local midnight. The bare update reads its day. A
+		// calculated string keeps its spelling, even on that bind.
+		return (field) => {
+			const held =
+				instance.calculatedClasses?.get(field) ??
+				program.formFieldHeld?.get(field);
+			if (held !== "date" || program.formFieldTypes?.get(field) !== "date")
+				return;
+			const answer = instance.formFields.get(field);
+			if (typeof answer === "string")
+				return dayText(answer, resolveViewerTimeZone(program.viewerTimeZone));
+		};
+	}
 	return (field) => {
 		const answer = instance.formFields.get(field);
 		if (typeof answer !== "string") return;
@@ -4771,6 +4794,8 @@ async function resolveOperationProgram(
 									writeDataType(program, instance.envelope, writeIndex),
 								))),
 					...((metadata ||
+						(write.property === CASE_OPENED_DAY_PROPERTY &&
+							caseWriteValueField(write.value)?.link === false) ||
 						write.untypedAnswer ||
 						(!write.fromLinkedRecord &&
 							!isScalarColumnWrite(write.property) &&
