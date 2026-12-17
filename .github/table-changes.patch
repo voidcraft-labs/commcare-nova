@@ -531,7 +531,7 @@ index db5ed588..7f7483cd 100644
  - **A Basic close or child update that names a hidden clock directly saves its day.**
    `caseManagement/basicActions.ts` records that projection on each write. Only the plain
 diff --git a/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts b/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
-index d65bf0ec..4f0f1b09 100644
+index d65bf0ec..5f0837ab 100644
 --- a/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
 +++ b/lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts
 @@ -21,6 +21,7 @@
@@ -586,7 +586,7 @@ index d65bf0ec..4f0f1b09 100644
  
  type Modules = {
  	forms: {
-@@ -502,6 +522,131 @@ it.each(["relevant", "default", "preload"])(
+@@ -502,6 +522,134 @@ it.each(["relevant", "default", "preload"])(
  	},
  );
  
@@ -699,7 +699,10 @@ index d65bf0ec..4f0f1b09 100644
 +				parseXml(source(body)).children,
 +			).map((node) => node.attribs);
 +			expect(binds).toContainEqual(
-+				expect.objectContaining({ nodeset: "/data/seen", type: "xsd:dateTime" }),
++				expect.objectContaining({
++					nodeset: "/data/seen",
++					type: "xsd:dateTime",
++				}),
 +			);
 +			for (const path of [
 +				"record/case/update/arrival_note",
@@ -719,30 +722,35 @@ index d65bf0ec..4f0f1b09 100644
  	["if(1 + 1 = 2, now(), concat('unused', date('soon')))", undefined],
  	["if(1 + 1 = 2, now(), concat('unused', date('soon')))", "day"],
 diff --git a/lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts b/lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts
-index db88cae6..62de7c7c 100644
+index db88cae6..99d7a177 100644
 --- a/lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts
 +++ b/lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts
-@@ -20,7 +20,10 @@ import {
+@@ -20,14 +20,22 @@ import {
  import { readBackDifferences } from "@/lib/deployment/reading/readBack";
  import { takeHistoryStep } from "@/lib/doc/__tests__/takeHistoryStep";
  import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
 -import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+-import { toPersistableDoc } from "@/lib/doc/fieldParent";
 +import {
 +	mutationCommitVerdict,
 +	mutationCommitVerdictWithPrevalidation,
 +} from "@/lib/doc/commitVerdicts";
- import { toPersistableDoc } from "@/lib/doc/fieldParent";
++import {
++	hydratePersistedBlueprint,
++	toPersistableDoc,
++} from "@/lib/doc/fieldParent";
  import { planKindConversion } from "@/lib/doc/kindConversionCascade";
  import {
-@@ -28,6 +31,7 @@ import {
+ 	LOOKUP_CONTEXT_UNAVAILABLE,
  	type LookupValidationContext,
  } from "@/lib/doc/lookupReferences";
  import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 +import { registerMutationPrevalidation } from "@/lib/doc/mutationPrevalidation";
++import { appliedBatch } from "@/lib/doc/mutations";
  import { createBlueprintDocStore } from "@/lib/doc/store";
  import type { Mutation } from "@/lib/doc/types";
  import {
-@@ -50,7 +54,9 @@ import {
+@@ -50,7 +58,9 @@ import {
  	formField,
  	ifExpr,
  	literal,
@@ -752,13 +760,14 @@ index db88cae6..62de7c7c 100644
  	tableLookup,
  	term,
  	today,
-@@ -59,16 +65,19 @@ import { proseText } from "@/lib/domain/prose";
+@@ -59,16 +69,21 @@ import { proseText } from "@/lib/domain/prose";
  import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
  import { USERCASE_CASE_TYPE } from "@/lib/domain/workerRecordTarget";
  import { parseLookupRevision } from "@/lib/lookup/schema";
 +import { runHistoryStep } from "@/lib/routing/historyStep";
  import { lookupTypeIndex } from "../../../validator/lookupTypeContext";
  import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
++import { underMeter, type WorkKind, WorkMeter } from "../../../workMeter";
  import { parseXml } from "../../../xmlParse";
  import { exportedBody, inputFor } from "../../__tests__/novaExport";
  import type { ClaimRecord } from "../../accounting";
@@ -767,13 +776,336 @@ index db88cae6..62de7c7c 100644
  import { matchingResolver } from "../../identity";
  import { externalIdentityMap } from "../../identityMap";
 +import { readHqApp as readWithLookup } from "../../index";
++import { settleHeldOpeningDays } from "../../xform/afterBinding";
  import { readCases } from "./caseReading";
 -import { readHqApp } from "./heldReading";
 +import { gateRefusal, readHqApp } from "./heldReading";
  
  const FORM = testUuid("block-keys-form");
  const NOTE = testUuid("block-keys-note");
-@@ -1290,16 +1299,18 @@ describe("a held opening day after an edit", () => {
+@@ -79,88 +94,145 @@ type WrittenKind = "int" | "decimal" | "date" | "datetime" | "time";
+ /** The property the emitted block writes, renamed in the source to each key. */
+ const WRITTEN = "sizzz";
+ 
+-it.each([false, true])(
+-	"rechecks dependent opening days before judging their blocks (reader first %s)",
+-	async (readerFirst) => {
+-		const writer = testUuid("blank-writer");
+-		const reader = testUuid("copy-reader");
+-		const forms = (readerFirst ? [reader, writer] : [writer, reader]).map(
+-			(uuid) => ({ uuid }),
+-		);
+-		function appWithMarks(
+-			markWriter: boolean,
+-			markReader: boolean,
+-			startingText = "",
+-		) {
+-			return buildDoc(
++const TABLE = lookupTableIdSchema.parse(
++	"00000000-0000-7000-8000-0000000000b1",
++);
++const TEXT_COLUMN = lookupColumnIdSchema.parse(
++	"10000000-0000-7000-8000-0000000000b1",
++);
++const DAY_COLUMN = lookupColumnIdSchema.parse(
++	"10000000-0000-7000-8000-0000000000b2",
++);
++/** A Project whose table "visits" holds a text and a date column. */
++const TABLES = {
++	kind: "available",
++	projectId: "project",
++	projectRevision: parseLookupRevision("1"),
++	definitions: [
++		{
++			id: TABLE,
++			name: "Visits",
++			tag: "visits",
++			definitionRevision: parseLookupRevision("1"),
++			columns: [
+ 				{
+-					caseTypes: [
+-						{
+-							name: "patient",
+-							properties: [{ name: "stamp", label: "Stamp" }],
+-						},
+-					],
+-					modules: [
++					id: TEXT_COLUMN,
++					wireName: "note",
++					label: "Note",
++					dataType: "text",
++				},
++				{
++					id: DAY_COLUMN,
++					wireName: "day",
++					label: "Day",
++					dataType: "date",
++				},
++			],
++		},
++	],
++} satisfies LookupValidationContext;
++
++// The Builder gates a history step against the current table definitions.
++function historyStep(
++	store: ReturnType<typeof createBlueprintDocStore>,
++	action: "undo" | "redo",
++) {
++	expect(
++		runHistoryStep(store.getState(), action, {
++			canEdit: true,
++			lookupCommitState: { kind: "ready", lookupContext: TABLES },
++		}),
++	).toMatchObject({ kind: "applied" });
++}
++
++function dependentOpeningDays(readerFirst: boolean) {
++	const writer = testUuid("blank-writer");
++	const reader = testUuid("copy-reader");
++	const forms = (readerFirst ? [reader, writer] : [writer, reader]).map(
++		(uuid) => ({ uuid }),
++	);
++	function appWithMarks(
++		markWriter: boolean,
++		markReader: boolean,
++		startingText = "",
++	) {
++		return buildDoc(
++			{
++				caseTypes: [
++					{
++						name: "patient",
++						properties: [{ name: "stamp", label: "Stamp" }],
++					},
++				],
++				modules: [
++					{
++						name: "Patients",
++						caseType: "patient",
++						caseListConfig: caseListConfig([
++							{ field: "case_name", header: "Name" },
++						]),
++						forms: forms.map(({ uuid }) => ({
++							uuid,
++							name: uuid === writer ? "Start" : "Visit",
++							type: "followup" as const,
++							fields: [
++								f({
++									kind: "hidden",
++									id: "answer",
++									uuid: testUuid(`answer-${uuid}`),
++									answerType: "untyped",
++									calculate:
++										uuid === writer
++											? term(literal(startingText))
++											: term({
++													kind: "form-case",
++													caseType: "patient",
++													property: "stamp",
++												}),
++								}),
++							],
++						})),
++					},
++				],
++			},
++			(draft) => {
++				for (const { uuid } of forms) {
++					const value = term(formField(testUuid(`answer-${uuid}`)));
++					draft.forms[uuid].caseOperations = [
+ 						{
+-							name: "Patients",
++							uuid: testUuid(`save-${uuid}`),
++							id: "record_day",
++							action: "update",
+ 							caseType: "patient",
+-							caseListConfig: caseListConfig([
+-								{ field: "case_name", header: "Name" },
+-							]),
+-							forms: forms.map(({ uuid }) => ({
+-								uuid,
+-								name: uuid === writer ? "Start" : "Visit",
+-								type: "followup" as const,
+-								fields: [
+-									f({
+-										kind: "hidden",
+-										id: "answer",
+-										uuid: testUuid(`answer-${uuid}`),
+-										answerType: "untyped",
+-										calculate:
+-											uuid === writer
+-												? term(literal(startingText))
+-												: term({
+-														kind: "form-case",
+-														caseType: "patient",
+-														property: "stamp",
+-													}),
++							target: { kind: "session" },
++							placement: {
++								kind: "save-to-case",
++								path: ["nova_operations", "record_day"],
++							},
++							writes: [
++								{
++									property: "date_opened",
++									value,
++									...((uuid === writer ? markWriter : markReader) && {
++										reservedName: true as const,
+ 									}),
+-								],
+-							})),
+-						},
+-					],
+-				},
+-				(draft) => {
+-					for (const { uuid } of forms) {
+-						const value = term(formField(testUuid(`answer-${uuid}`)));
+-						draft.forms[uuid].caseOperations = [
+-							{
+-								uuid: testUuid(`save-${uuid}`),
+-								id: "record_day",
+-								action: "update",
+-								caseType: "patient",
+-								target: { kind: "session" },
+-								placement: {
+-									kind: "save-to-case",
+-									path: ["nova_operations", "record_day"],
+ 								},
+-								writes: [
+-									{
+-										property: "date_opened",
+-										value,
+-										...((uuid === writer ? markWriter : markReader) && {
+-											reservedName: true as const,
+-										}),
+-									},
+-									...(uuid === writer ? [{ property: "stamp", value }] : []),
+-								],
+-							},
+-						];
+-					}
+-				},
+-			);
+-		}
++								...(uuid === writer ? [{ property: "stamp", value }] : []),
++							],
++						},
++					];
++				}
++			},
++		);
++	}
++	return { writer, reader, forms, appWithMarks };
++}
++
++it.each([false, true])(
++	"rechecks dependent opening days before judging their blocks (reader first %s)",
++	async (readerFirst) => {
++		const { writer, reader, forms, appWithMarks } =
++			dependentOpeningDays(readerFirst);
+ 		// When the first answer saves a blank to stamp directly, it supplies
+ 		// no type. After the first write loses its mark, stamp is a secondary
+ 		// destination. Its whole expression supplies text to the other form.
+@@ -217,6 +289,98 @@ it.each([false, true])(
+ 	},
+ );
+ 
++it.each([
++	[false, "text"],
++	[true, "text"],
++	[false, "date"],
++	[true, "date"],
++] as const)(
++	"settles opening days that depend on a lookup in another form (reader first %s, %s column)",
++	(readerFirst, column) => {
++		const { writer, reader, appWithMarks } = dependentOpeningDays(readerFirst);
++		const calculate = (value: Expression): Mutation[] => [
++			{
++				kind: "updateField",
++				uuid: testUuid(`answer-${writer}`),
++				targetKind: "hidden",
++				patch: { calculate: value },
++			},
++		];
++		const marks = (doc: BlueprintDoc) =>
++			[writer, reader].map((uuid) => {
++				const write = doc.forms[uuid].caseOperations
++					?.flatMap((op) => op.writes ?? [])
++					.find((row) => row.property === "date_opened");
++				if (!write) throw new Error("Missing opening day");
++				return write.reservedName;
++			});
++		const text = tableLookup(TABLE, TEXT_COLUMN, matchAll());
++		const day = tableLookup(TABLE, DAY_COLUMN, matchAll());
++		let before = appWithMarks(true, true, "later");
++		if (column === "date") {
++			// The lookup is only in the condition. Both arms still give
++			// stamp a text type, so the reader keeps its original mark.
++			const initial = mutationCommitVerdict(
++				before,
++				calculate(
++					ifExpr(
++						eq(text, literal("yes")),
++						term(literal("later")),
++						term(literal("soon")),
++					),
++				),
++				TABLES,
++			);
++			if (!initial.ok) throw new Error(JSON.stringify(initial.findings));
++			before = initial.nextDoc;
++			expect(marks(before)).toEqual(["lookup", true]);
++		}
++
++		// Without column types an unknown calculation loses a plain mark
++		// and keeps a lookup mark. The reader only sees patient/stamp.
++		const edit = calculate(column === "text" ? text : day);
++		expect(marks(appliedBatch(before, edit).doc)).toEqual(
++			column === "text" ? [undefined, true] : ["lookup", undefined],
++		);
++		const verdict = mutationCommitVerdict(before, edit, TABLES);
++		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
++		// Restoring the writer's mark makes stamp a direct hidden save.
++		// Dropping that mark makes stamp a secondary destination again.
++		expect(marks(verdict.nextDoc)).toEqual(
++			column === "text" ? ["lookup", undefined] : [undefined, true],
++		);
++
++		const store = createBlueprintDocStore();
++		store.getState().load(before);
++		store.getState().startTracking();
++		const checkReplay = (base: BlueprintDoc, expected: BlueprintDoc) => {
++			expect(store.getState().doc).toEqual(expected);
++			const batches = store.getState().takeCommandBatches();
++			expect(batches).toHaveLength(1);
++			const fresh = hydratePersistedBlueprint(toPersistableDoc(base));
++			const batch = admitMutationBatch(structuredClone(batches[0]));
++			expect(appliedBatch(fresh, batch).doc).toEqual(expected);
++		};
++		store.getState().commitDoc(verdict.nextDoc, verdict.mutations, TABLES);
++		checkReplay(before, verdict.nextDoc);
++		historyStep(store, "undo");
++		checkReplay(verdict.nextDoc, before);
++		historyStep(store, "redo");
++		checkReplay(before, verdict.nextDoc);
++
++		if (column === "text") {
++			// Once the reader's mark has been dropped by an accepted edit,
++			// the next change cannot award it again.
++			const next = mutationCommitVerdict(
++				verdict.nextDoc,
++				calculate(day),
++				TABLES,
++			);
++			expect(marks(next.nextDoc)[1]).toBeUndefined();
++		}
++	},
++);
++
+ const RESERVED =
+ 	"questions/savetocase-update-key-nova-reserves-for-a-case-s-own-facts";
+ const ATTACHMENT = "questions/attachment-inside-a-savetocase-block";
+@@ -1290,16 +1454,18 @@ describe("a held opening day after an edit", () => {
  		return result.draft.doc;
  	}
  	/** The batch that gives the held write `value`, as an editor sends it. */
@@ -796,33 +1128,129 @@ index db88cae6..62de7c7c 100644
  		} as CaseOperation);
  		if (!plan.ok) throw new Error(plan.reason);
  		return plan.mutations;
-@@ -1377,7 +1388,7 @@ describe("a held opening day after an edit", () => {
- 		"10000000-0000-7000-8000-0000000000b2",
+@@ -1367,70 +1533,256 @@ describe("a held opening day after an edit", () => {
+ 		);
+ 	});
+ 
+-	const TABLE = lookupTableIdSchema.parse(
+-		"00000000-0000-7000-8000-0000000000b1",
+-	);
+-	const TEXT_COLUMN = lookupColumnIdSchema.parse(
+-		"10000000-0000-7000-8000-0000000000b1",
+-	);
+-	const DAY_COLUMN = lookupColumnIdSchema.parse(
+-		"10000000-0000-7000-8000-0000000000b2",
++	it.each([2, 16])(
++		"settles independent lookup clocks across %i forms together",
++		(size) => {
++			const forms = Array.from({ length: size }, (_, i) => ({
++				uuid: testUuid(`visit-${i}`),
++				clock: testUuid(`clock-${i}`),
++			}));
++			// The source clock and the opening day still have their provisional
++			// annotations. A date column lets all the clocks become automatic.
++			const doc = buildDoc(
++				{
++					caseTypes: [{ name: "patient", properties: [] }],
++					modules: [
++						{
++							name: "Patients",
++							caseType: "patient",
++							forms: forms.map(({ uuid, clock }, i) => ({
++								uuid,
++								name: `Visit ${i}`,
++								type: "followup" as const,
++								fields: [
++									f({
++										uuid: clock,
++										kind: "hidden",
++										id: "arrival",
++										answerType: "datetime",
++										calculate: tableLookup(TABLE, DAY_COLUMN, matchAll()),
++									}),
++								],
++							})),
++						},
++					],
++				},
++				(draft) => {
++					for (const { uuid, clock } of forms)
++						draft.forms[uuid].caseOperations = [
++							{
++								uuid: testUuid(`save-${uuid}`),
++								id: "record_day",
++								action: "update",
++								caseType: "patient",
++								target: { kind: "session" },
++								placement: {
++									kind: "save-to-case",
++									path: ["nova_operations", "record_day"],
++								},
++								writes: [
++									{
++										property: "date_opened",
++										value: term(formField(clock)),
++										reservedName: true,
++									},
++								],
++							},
++						];
++				},
++			);
++			class Proposals extends WorkMeter {
++				count = 0;
++				override charge(kind: WorkKind, units: number) {
++					if (kind === "propose") this.count++;
++					super.charge(kind, units);
++				}
++			}
++			const meter = new Proposals({ limit: Number.MAX_SAFE_INTEGER });
++			const ids = forms.map(({ uuid }) => uuid);
++			const types = lookupTypeIndex(TABLES);
++			const settled = underMeter(meter, () =>
++				settleHeldOpeningDays(doc, ids, types),
++			);
++			if (!settled) throw new Error("Expected stable opening days.");
++			for (const { uuid, clock } of forms) {
++				expect(settled.fields[clock]).not.toHaveProperty("answerType");
++				expect(
++					settled.forms[uuid].caseOperations?.flatMap((op) => op.writes ?? []),
++				).toEqual([{ property: "date_opened", value: term(formField(clock)) }]);
++			}
++			// One proposal for the binds, one for the opening-day marks.
++			expect(meter.count).toBeGreaterThan(0);
++			expect(meter.count).toBeLessThanOrEqual(2);
++		},
  	);
- 	/** A Project whose table "visits" holds a text and a date column. */
+-	/** A Project whose table "visits" holds a text and a date column. */
 -	const TABLES: LookupValidationContext = {
-+	const TABLES = {
- 		kind: "available",
- 		projectId: "project",
- 		projectRevision: parseLookupRevision("1"),
-@@ -1403,32 +1414,166 @@ describe("a held opening day after an edit", () => {
- 				],
- 			},
- 		],
+-		kind: "available",
+-		projectId: "project",
+-		projectRevision: parseLookupRevision("1"),
+-		definitions: [
+-			{
+-				id: TABLE,
+-				name: "Visits",
+-				tag: "visits",
+-				definitionRevision: parseLookupRevision("1"),
+-				columns: [
+-					{
+-						id: TEXT_COLUMN,
+-						wireName: "note",
+-						label: "Note",
+-						dataType: "text",
+-					},
+-					{
+-						id: DAY_COLUMN,
+-						wireName: "day",
+-						label: "Day",
+-						dataType: "date",
+-					},
+-				],
+-			},
+-		],
 -	};
-+	} satisfies LookupValidationContext;
-+	// The Builder gates a history step against the current table definitions.
-+	function historyStep(
-+		store: ReturnType<typeof createBlueprintDocStore>,
-+		action: "undo" | "redo",
-+	) {
-+		expect(
-+			runHistoryStep(store.getState(), action, {
-+				canEdit: true,
-+				lookupCommitState: { kind: "ready", lookupContext: TABLES },
-+			}),
-+		).toMatchObject({ kind: "applied" });
-+	}
++
  	const readOf = (column: typeof TEXT_COLUMN) =>
 -		tableLookup(TABLE, column, eq(formField(NAME), literal("visit")));
 +		tableLookup(
@@ -835,6 +1263,35 @@ index db88cae6..62de7c7c 100644
 -	// can't type keeps its mark, which the gate, typing the column as text,
 -	// still needs.
 -	it("keeps the mark when its value becomes a read of a table's text column", async () => {
++	it("keeps the text column's mark when only the form supplies the filter", async () => {
+ 		const doc = await heldTime();
++		const value = tableLookup(
++			TABLE,
++			TEXT_COLUMN,
++			eq(formField(NAME), literal("visit")),
++		);
+ 		const verdict = mutationCommitVerdict(
+ 			doc,
+-			admitMutationBatch(
+-				JSON.parse(JSON.stringify(valueEdit(doc, readOf(TEXT_COLUMN)))),
+-			),
++			admitMutationBatch(JSON.parse(JSON.stringify(valueEdit(doc, value)))),
+ 			TABLES,
+ 		);
+-		expect(verdict.ok ? [] : verdict.findings.map((one) => one.code)).toEqual(
+-			[],
+-		);
+-		if (!verdict.ok) return;
++		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+ 		expect(openingDays(verdict.nextDoc)).toEqual([
+-			expect.objectContaining({
+-				value: readOf(TEXT_COLUMN),
+-				reservedName: true,
+-			}),
++			expect.objectContaining({ value, reservedName: true }),
+ 		]);
+ 	});
+ 
 +	async function readsBackWithTables(doc: BlueprintDoc) {
 +		const lookup = { ...TABLES, rowsByTable: new Map([[TABLE, []]]) };
 +		const served = servedExport(doc, { lookup });
@@ -891,20 +1348,14 @@ index db88cae6..62de7c7c 100644
 +	);
 +
 +	it("judges the completed edit and never grants a new exception", async () => {
- 		const doc = await heldTime();
--		const verdict = mutationCommitVerdict(
++		const doc = await heldTime();
 +		const day = valueEdit(doc, readOf(DAY_COLUMN));
 +		const text = valueEdit(doc, readOf(TEXT_COLUMN));
 +		const together = mutationCommitVerdict(
- 			doc,
--			admitMutationBatch(
--				JSON.parse(JSON.stringify(valueEdit(doc, readOf(TEXT_COLUMN)))),
--			),
++			doc,
 +			structuredClone([...day, ...text]),
- 			TABLES,
- 		);
--		expect(verdict.ok ? [] : verdict.findings.map((one) => one.code)).toEqual(
--			[],
++			TABLES,
++		);
 +		if (!together.ok) throw new Error(JSON.stringify(together.findings));
 +		expect(openingDays(together.nextDoc)[0]?.reservedName).toBe(true);
 +		const first = mutationCommitVerdict(doc, structuredClone(day), TABLES);
@@ -913,14 +1364,7 @@ index db88cae6..62de7c7c 100644
 +			first.nextDoc,
 +			structuredClone(text),
 +			TABLES,
- 		);
--		if (!verdict.ok) return;
--		expect(openingDays(verdict.nextDoc)).toEqual([
--			expect.objectContaining({
--				value: readOf(TEXT_COLUMN),
--				reservedName: true,
--			}),
--		]);
++		);
 +		expect(next.ok).toBe(false);
 +		const missing = mutationCommitVerdict(doc, structuredClone(day), {
 +			...TABLES,
@@ -988,10 +1432,12 @@ index db88cae6..62de7c7c 100644
 +		expect(openingDays(back.draft.doc)).toEqual([unmarked]);
 +		historyStep(store, "redo");
 +		expect(canSaveText(store.getState().doc)).toBe(false);
- 	});
- 
++	});
++
  	// The reader holds the reading's tables, so it judges the column's type
-@@ -1459,12 +1604,12 @@ describe("a held opening day after an edit", () => {
+ 	// exactly, as the gate does.
+ 	it("judges a value that reads a table by the column's type where the tables are given", async () => {
+@@ -1459,12 +1811,12 @@ describe("a held opening day after an edit", () => {
  		expect(flips(withValue(true, readOf(DAY_COLUMN)))).toEqual([]);
  	});
  
@@ -1009,7 +1455,7 @@ index db88cae6..62de7c7c 100644
  			{
  				kind: "addField",
  				parentUuid: FORM,
-@@ -1475,25 +1620,103 @@ describe("a held opening day after an edit", () => {
+@@ -1475,25 +1827,102 @@ describe("a held opening day after an edit", () => {
  					calculate: term(literal("later")),
  				},
  			} as Mutation,
@@ -1056,9 +1502,8 @@ index db88cae6..62de7c7c 100644
 +		"uses the column type when a Hidden Value supplies the opening day %s",
 +		async (_label, value, saveFirst, filtered) => {
 +			const doc = await hiddenOpening(value, saveFirst);
-+			const lookup = filtered
-+				? readOf
-+				: (column: typeof TEXT_COLUMN) => tableLookup(TABLE, column, matchAll());
++			const lookup = (column: typeof TEXT_COLUMN) =>
++				filtered ? readOf(column) : tableLookup(TABLE, column, matchAll());
 +			const note = lookup(TEXT_COLUMN);
 +			const date = lookup(DAY_COLUMN);
 +			const text = mutationCommitVerdict(doc, changeCalculation(note), TABLES);
@@ -2297,10 +2742,10 @@ index 4a613ab5..40768673 100644
  			fresh.mutation_seq,
  			`apps.mutation_seq for app ${appId}`,
 diff --git a/lib/deployment/CLAUDE.md b/lib/deployment/CLAUDE.md
-index cc886738..330400c7 100644
+index cc886738..293af010 100644
 --- a/lib/deployment/CLAUDE.md
 +++ b/lib/deployment/CLAUDE.md
-@@ -2464,6 +2464,24 @@ and the builder and MCP say each outcome in one text
+@@ -2464,6 +2464,30 @@ and the builder and MCP say each outcome in one text
  (`lib/publish/managedData.ts::managedTableOutcomeLines` and
  `managedPlacesOutcomeLines`).
  
@@ -2311,9 +2756,15 @@ index cc886738..330400c7 100644
 +chosen column types (`reading/lookupAnswer.ts`). Both readings of later
 +changes use the types of Project columns the app already keeps. The HQ
 +rows, missing cells and field occurrences still supply the fixture checks.
++Each alternative projects all affected forms together from the same
++reviewed app. A platform declaration keeps the construction's original
++comparison with the empty app. When a date and time split can change the
++calculation, acceptance prepares the construction and split together. A
++choice that needs extra case write commands cannot be offered for creation.
 +An older unmarked calculation stays as saved until the calculation changes.
 +When HQ changes it, the plan can restore the reader's mark only for the
-+assignment the reader saw.
++assignment the reader saw. A different spelling qualifies only after the
++reader proves that it prints the same and preserves the Hidden Value's bind.
 +
 +Taking an HQ table or handing a table back can turn a Date column into Text.
 +The locked adoption checks all apps using that column, including apps in
@@ -2858,7 +3309,7 @@ index e4674fc3..852c5d06 100644
  	it("stops before sending anything while Nova hasn't seen which of its columns are indexed", async () => {
  		/* The publisher's connection is approved for the target alone, so the
 diff --git a/lib/deployment/hqChanges/__tests__/plan.test.ts b/lib/deployment/hqChanges/__tests__/plan.test.ts
-index e5c2cb01..ddadc8b0 100644
+index e5c2cb01..4a97b2b2 100644
 --- a/lib/deployment/hqChanges/__tests__/plan.test.ts
 +++ b/lib/deployment/hqChanges/__tests__/plan.test.ts
 @@ -33,6 +33,7 @@ import {
@@ -2908,7 +3359,7 @@ index e5c2cb01..ddadc8b0 100644
  	term,
  	today,
  	whenInput,
-@@ -374,6 +386,94 @@ function admitted(now: BlueprintDoc, batch: readonly Mutation[]) {
+@@ -374,6 +386,96 @@ function admitted(now: BlueprintDoc, batch: readonly Mutation[]) {
  
  // ── The arms of a plan ───────────────────────────────────────────────
  
@@ -2945,18 +3396,19 @@ index e5c2cb01..ddadc8b0 100644
 +	};
 +	const base = await read(0, "Visits");
 +	expect(opening(base).reservedName).toBe("lookup");
-+	const plan = (ref: BlueprintDoc, theirs: BlueprintDoc) => {
++	const plan = (ref: BlueprintDoc, theirs: BlueprintDoc, scenario: string) => {
 +		expect(opening(theirs).reservedName).toBe("lookup");
-+		const { batch, target } = changesOf(
-+			planFromDocuments({
-+				ref,
-+				now: ref,
-+				base,
-+				theirs,
-+				renamesSince: [],
-+				lookupTables: lookupTypeIndex(context),
-+			}),
-+		);
++		const planned = planFromDocuments({
++			ref,
++			now: ref,
++			base,
++			theirs,
++			renamesSince: [],
++			lookupTables: lookupTypeIndex(context),
++		});
++		if (planned.kind === "differs")
++			throw new Error(`${scenario} failed ${planned.signature}`);
++		const { batch, target } = changesOf(planned);
 +		const result = mutationCommitVerdict(
 +			ref,
 +			admitMutationBatch(JSON.parse(JSON.stringify(batch))),
@@ -2983,8 +3435,9 @@ index e5c2cb01..ddadc8b0 100644
 +	for (const spelling of ["read", "automatic", "authored"] as const) {
 +		const ref = historical(spelling);
 +		for (const theirs of [renamed, edited]) {
-+			const { result, target } = plan(ref, theirs);
-+			expect(result.ok ? [] : result.findings).toEqual([]);
++			const scenario = `${spelling} with ${theirs === renamed ? "a rename" : "a changed calculation"}`;
++			const { result, target } = plan(ref, theirs, scenario);
++			expect(result.ok ? [] : result.findings, scenario).toEqual([]);
 +			expect(result.nextDoc).toEqual(target);
 +			expect(target.appName).toBe(theirs.appName);
 +			expect(target.fields[CLOSED_FIELD]).toEqual(
@@ -2995,7 +3448,7 @@ index e5c2cb01..ddadc8b0 100644
 +			);
 +		}
 +	}
-+	const unrelated = plan(historical("authored", 2), edited);
++	const unrelated = plan(historical("authored", 2), edited, "different prior column");
 +	expect(opening(unrelated.target).reservedName).toBeUndefined();
 +	expect(unrelated.result.ok).toBe(false);
 +});
@@ -3076,7 +3529,7 @@ index d978b171..d48f335b 100644
  		 * (its revisions, the apps that read it, a tag taken since): the review
  		 * as it now stands. */
 diff --git a/lib/deployment/hqChanges/plan.ts b/lib/deployment/hqChanges/plan.ts
-index 86d4af11..a3df1aa9 100644
+index 86d4af11..96ecb0e1 100644
 --- a/lib/deployment/hqChanges/plan.ts
 +++ b/lib/deployment/hqChanges/plan.ts
 @@ -32,7 +32,9 @@ import {
@@ -3101,7 +3554,7 @@ index 86d4af11..a3df1aa9 100644
  import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
  import { staleSourceTranslation } from "@/lib/doc/sourceLanguage";
  import type { Mutation } from "@/lib/doc/types";
-@@ -72,11 +79,14 @@ import {
+@@ -72,11 +79,15 @@ import {
  	type Uuid,
  } from "@/lib/domain";
  import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
@@ -3111,12 +3564,13 @@ index 86d4af11..a3df1aa9 100644
 +import type { LookupTypeIndex } from "@/lib/domain/expression/context";
  import { inferExpressionTypes } from "@/lib/domain/expression/inference";
  import { isProseSlotRef } from "@/lib/domain/expression/types";
++import type { HiddenField } from "@/lib/domain/fields";
  import { CONNECT_ROLES } from "@/lib/domain/fields/connectActivity";
 +import { caseWriteKeyOf } from "@/lib/domain/forms";
  import { resolvedLanguageDisplayLabel } from "@/lib/domain/languageRegistry/names";
  import {
  	effectiveAppLocalization,
-@@ -786,6 +796,109 @@ export function narrowed(
+@@ -786,6 +797,129 @@ export function narrowed(
  	return out;
  }
  
@@ -3127,7 +3581,8 @@ index 86d4af11..a3df1aa9 100644
 + * verdict only for a changed assignment, from the exact old value to the
 + * exact new one. Leave untouched writes in their historical spelling.
 + */
-+function changedOpeningDayMarks(
++function withOpeningDayMarks(
++	changes: Mutation[],
 +	base: BlueprintDoc,
 +	theirs: BlueprintDoc,
 +	doc: BlueprintDoc,
@@ -3180,34 +3635,32 @@ index 86d4af11..a3df1aa9 100644
 +		? projectOpeningDayBindings(oneWireSpelling(doc, withheld), [...forms], tables)
 +		: doc;
 +	if (!projected) return;
-+	const changes: Mutation[] = [];
-+	const bound = new Set<Uuid>();
++	const marks: Mutation[] = [];
++	const binds = new Map<Uuid, HiddenField["answerType"]>();
 +	for (const { form, operation, key, before, after, compareSpelling, mark } of pending) {
-+		if (compareSpelling) {
-+			if (!deepEqual(before, openingAssignment(projected, form, operation, key)))
-+				continue;
-+			const sources = new Map(after.sources.map((source) => [source.uuid, source]));
-+			for (const { uuid, answerType } of before.sources) {
-+				const field = doc.fields[uuid];
-+				const next = sources.get(uuid);
-+				if (
-+					field?.kind !== "hidden" ||
-+					field.answerType === answerType ||
-+					!next ||
-+					next.answerType !== answerType ||
-+					bound.has(uuid)
-+				)
-+					continue;
-+				bound.add(uuid);
-+				changes.push({
-+					kind: "updateField",
-+					uuid,
-+					targetKind: "hidden",
-+					patch: { answerType: answerType ?? null },
-+				});
-+			}
++		if (
++			compareSpelling &&
++			!deepEqual(before, openingAssignment(projected, form, operation, key))
++		)
++			continue;
++		// takeOver also applies these edits to canonK(doc). Before the mark
++		// returns, "hidden-answer-type-as-automatic" can omit a datetime
++		// bind that doc already holds. After the mark returns that bind can
++		// be necessary again. Carry the exact bind both readings agree on
++		// so each application reaches the same guarded assignment.
++		const sources = new Map(after.sources.map((source) => [source.uuid, source]));
++		for (const { uuid, answerType } of before.sources) {
++			const field = doc.fields[uuid];
++			const next = sources.get(uuid);
++			if (
++				field?.kind === "hidden" &&
++				(answerType !== undefined || field.answerType !== undefined) &&
++				next &&
++				next.answerType === answerType
++			)
++				binds.set(uuid, answerType);
 +		}
-+		changes.push({
++		marks.push({
 +			kind: "updateForm",
 +			uuid: form,
 +			patch: {},
@@ -3220,13 +3673,34 @@ index 86d4af11..a3df1aa9 100644
 +			},
 +		});
 +	}
-+	return changes;
++	if (!marks.length) return changes;
++	// Each calculation and its bind change together, before any mark checks
++	// the exact assignment. Several writes may share one Hidden Value.
++	const result = changes.map((mutation): Mutation => {
++		if (
++			mutation.kind !== "updateField" ||
++			mutation.targetKind !== "hidden" ||
++			!binds.has(mutation.uuid)
++		)
++			return mutation;
++		const answerType = binds.get(mutation.uuid) ?? null;
++		binds.delete(mutation.uuid);
++		return { ...mutation, patch: { ...mutation.patch, answerType } };
++	});
++	for (const [uuid, answerType] of binds)
++		result.push({
++			kind: "updateField",
++			uuid,
++			targetKind: "hidden",
++			patch: { answerType: answerType ?? null },
++		});
++	return result.concat(marks);
 +}
 +
  /**
   * `add` placed after a property `held` names: its own anchor where `held`
   * names it, else the nearest property before it in `T`'s catalog of its type
-@@ -1362,6 +1475,7 @@ interface DocumentsInput {
+@@ -1362,6 +1496,7 @@ interface DocumentsInput {
  	readonly base: BlueprintDoc;
  	readonly theirs: BlueprintDoc;
  	readonly renamesSince: readonly CasePropertyRename[];
@@ -3234,20 +3708,20 @@ index 86d4af11..a3df1aa9 100644
  	/** The only change is newly understood wording on still-active routes. */
  	readonly recoverWordingOnHead?: true;
  }
-@@ -1606,6 +1720,12 @@ function* plannedFromDocuments(
+@@ -1606,6 +1741,12 @@ function* plannedFromDocuments(
  	yield;
  
  	/* 7. Narrowed. */
 +	if (input.lookupTables?.size) {
-+		const marks = changedOpeningDayMarks(B, theirs, D, input.lookupTables, withheld);
-+		if (!marks)
++		const restored = withOpeningDayMarks(H, B, theirs, D, input.lookupTables, withheld);
++		if (!restored)
 +			return differs({ check: "apply", segments: ["opening-day-bindings"] });
-+		for (const change of marks) H.push(change);
++		H = restored;
 +	}
  	const Hn = narrowed(H, B, theirs, D);
  	const changesFor = (doc: BlueprintDoc) =>
  		doc === D ? Hn : narrowed(H, B, theirs, doc);
-@@ -2055,6 +2175,7 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
+@@ -2055,6 +2196,7 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
  		now: input.now,
  		base: onCurrentPlatform(claimedBase),
  		theirs: T,
@@ -3727,10 +4201,10 @@ index 1b046943..738e2946 100644
  		 * `storage_limit`, in a sentence that names the table by its tag. */
 diff --git a/lib/deployment/reading/__tests__/lookupAnswer.test.ts b/lib/deployment/reading/__tests__/lookupAnswer.test.ts
 new file mode 100644
-index 00000000..b5c06321
+index 00000000..542e1418
 --- /dev/null
 +++ b/lib/deployment/reading/__tests__/lookupAnswer.test.ts
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,261 @@
 +import { expect, it } from "vitest";
 +import { testUuid } from "@/__tests__/helpers/uuid";
 +import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
@@ -3742,12 +4216,20 @@ index 00000000..b5c06321
 +	historicalOpening,
 +	PHONE_FIELD,
 +} from "@/lib/doc/__tests__/heldReservedNameFixture";
++import {
++	evaluatePreparedMutationCandidate,
++	prepareMutationCandidate,
++} from "@/lib/doc/commitVerdicts";
++import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 +import { toPersistableDoc } from "@/lib/doc/fieldParent";
++import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
++import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 +import type { BlueprintDoc, Uuid } from "@/lib/domain";
 +import { formField, matchAll, tableLookup, term } from "@/lib/domain/expression";
 +import { parseLookupRevision } from "@/lib/lookup/schema";
 +import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 +import { canonicalLookupTable } from "../../hqResourceBaseline";
++import { joinedConstructionCandidate } from "../acceptance";
 +import { lookupAnswerDigest } from "../lookupAnswer";
 +import { assembleReadingProjectData, underTableChoices } from "../projectData";
 +import {
@@ -3817,6 +4299,44 @@ index 00000000..b5c06321
 +const digest = (value: BlueprintDoc) =>
 +	canonicalJsonDigest(toPersistableDoc(value));
 +
++it("checks a new Hidden Value against the empty app when the reader adds a platform choice", () => {
++	const history = days("history", "text");
++	const incoming = editDoc(
++		historicalOpening(term(formField(CLOSED_FIELD)), false),
++		(draft) => {
++			draft.fields[CLOSED_FIELD] = {
++				kind: "hidden",
++				uuid: CLOSED_FIELD,
++				id: "patient_day",
++				calculate: tableLookup(history.id, history.columns[0].id, matchAll()),
++			};
++		},
++	);
++	const empty = emptyBlueprintDoc(incoming.appId);
++	const built = prepareMutationCandidate(
++		empty,
++		admitMutationBatch(diffDocsToMutations(empty, incoming)),
++	);
++	const joined = joinedConstructionCandidate(
++		built,
++		admitMutationBatch([{ kind: "setAppSettings", settings: { runsOnlyOn: "android" } }]),
++	);
++	if (!joined) throw new Error("Expected to reuse the prepared app.");
++	const result = evaluatePreparedMutationCandidate(joined, {
++		kind: "available",
++		projectId: "project",
++		projectRevision: revision,
++		definitions: [history],
++	});
++	expect(result).toMatchObject({
++		ok: false,
++		findings: [{
++			code: "CASE_OPERATION_EXPRESSION_TYPE",
++			details: { property: "date_opened", reason: "opening-day-column" },
++		}],
++	});
++});
++
 +it("accepts the chosen opening day beside an older unmarked Hidden Value without changing that write", () => {
 +	const { history, visits, data, answered } = reviewDays();
 +	// An older edit saved the patient's opening day without a mark. Only
@@ -3881,8 +4401,73 @@ index 00000000..b5c06321
 +	});
 +	expect(compare(renamed)).toBeNull();
 +});
++
++it("projects both table choices together for every form using the same Date column", () => {
++	const { visits, data, answered } = reviewDays();
++	class ProjectionMeter extends WorkMeter {
++		proposals = 0;
++		override charge(kind: WorkKind, units: number) {
++			if (kind === "propose") this.proposals++;
++			super.charge(kind, units);
++		}
++	}
++	const proposals = (count: number) => {
++		const doc = buildDoc(
++			{
++				caseTypes: [{ name: "patient", properties: [] }],
++				modules: [
++					{
++						name: "Patients",
++						caseType: "patient",
++						forms: Array.from({ length: count }, (_, index) => ({
++							name: `Visit ${index}`,
++							type: "followup" as const,
++						})),
++					},
++				],
++			},
++			(draft) => {
++				for (const form of Object.values(draft.forms)) {
++					form.caseOperations = [
++						{
++							uuid: testUuid(`day-${form.uuid}`),
++							id: "review",
++							action: "update",
++							caseType: "patient",
++							target: { kind: "session" },
++							placement: { kind: "save-to-case", path: ["review"] },
++							writes: [
++								{
++									property: "date_opened",
++									value: tableLookup(visits.id, visits.columns[0].id, matchAll()),
++									reservedName: true,
++								},
++							],
++						},
++					];
++				}
++			},
++		);
++		const expected = editDoc(doc, (draft) => {
++			for (const form of Object.values(draft.forms)) {
++				const write = form.caseOperations?.find((op) => op.id === "review")?.writes?.[0];
++				if (!write) throw new Error("Missing the opening day.");
++				delete write.reservedName;
++			}
++		});
++		const meter = new ProjectionMeter({ limit: Infinity });
++		const resolved = underMeter(meter, () =>
++			lookupAnswerDigest(digest(expected), answered, { doc, data, digest }),
++		);
++		expect(resolved).toBe(digest(doc));
++		return meter.proposals;
++	};
++	const one = proposals(1);
++	expect(one).toBeGreaterThan(0);
++	expect(proposals(12)).toBe(one);
++});
 diff --git a/lib/deployment/reading/acceptance.ts b/lib/deployment/reading/acceptance.ts
-index 22336c1a..e81d9f35 100644
+index 22336c1a..40b1b3be 100644
 --- a/lib/deployment/reading/acceptance.ts
 +++ b/lib/deployment/reading/acceptance.ts
 @@ -161,6 +161,9 @@ export interface AcceptReadingInput {
@@ -3895,7 +4480,33 @@ index 22336c1a..e81d9f35 100644
  	readonly verifiedSources?: (
  		doc: BlueprintDoc,
  	) => import("@/lib/export/boundaryFindings").ExportCarrierFindingsInput["verifiedSources"];
-@@ -422,7 +425,7 @@ export function* acceptReadingSteps(
+@@ -354,8 +357,25 @@ export function joinedConstructionCandidate(
+ 	if (next.length === 0) return built;
+ 	const choice = prepareMutationCandidate(built.nextDoc, next);
+ 	if (preparedCandidateHasAdmissionIssue(choice)) return undefined;
++	// A declaration alone keeps the construction's pending writes. Their
++	// comparison starts at the empty app. Comparing with the constructed
++	// document would excuse a new invalid assignment as a historical one.
++	// A split can change the questions and which marks the batch drops.
++	// Prepare that batch whole when a Project column can decide the day.
++	if (
++		(built.pendingCaseWrites || choice.pendingCaseWrites) &&
++		(!built.pendingCaseWrites ||
++			next.some((mutation) => mutation.kind !== "setAppSettings") ||
++			choice.nextDoc.forms !== built.nextDoc.forms ||
++			choice.nextDoc.fields !== built.nextDoc.fields ||
++			choice.nextDoc.fieldOrder !== built.nextDoc.fieldOrder)
++	)
++		return undefined;
+ 	return {
+ 		...choice,
++		...(built.pendingCaseWrites && {
++			pendingCaseWrites: built.pendingCaseWrites,
++		}),
+ 		mutations: concatAdmittedMutationBatches(batch, next),
+ 		results: [...built.results, ...choice.results],
+ 	};
+@@ -422,7 +442,7 @@ export function* acceptReadingSteps(
  		kind: "available",
  		projectId: input.lookup.projectId,
  		projectRevision: input.lookup.projectRevision,
@@ -3904,7 +4515,27 @@ index 22336c1a..e81d9f35 100644
  	};
  
  	// An adoption keeps assigned source links where the project space already
-@@ -841,7 +844,7 @@ function* fixedPointCheck(
+@@ -517,6 +537,19 @@ export function* acceptReadingSteps(
+ 					);
+ 				continue;
+ 			}
++			// The construction and choice are exactly the commands the
++			// birth will commit. An extra patch would change the review.
++			if (judged.verdict.prepared.caseWritePatches) {
++				gate.push(
++					difference(
++						"gate",
++						["opening-day-bindings"],
++						places.app,
++						"The table changes how this form saves Date opened.",
++					),
++				);
++				continue;
++			}
+ 			const doc = judged.verdict.nextDoc;
+ 			yield;
+ 			/* `exportReadinessFindings(doc, lookupContext, input.media.rows)`,
+@@ -841,7 +874,7 @@ function* fixedPointCheck(
  		source,
  		draft,
  		reader: input.reader,
@@ -4172,7 +4803,7 @@ index 00000000..9bfc9ab4
 +	});
 +}
 diff --git a/lib/deployment/reading/projectData/__tests__/lookupTables.test.ts b/lib/deployment/reading/projectData/__tests__/lookupTables.test.ts
-index 6c794980..aa1467e3 100644
+index 6c794980..c1735850 100644
 --- a/lib/deployment/reading/projectData/__tests__/lookupTables.test.ts
 +++ b/lib/deployment/reading/projectData/__tests__/lookupTables.test.ts
 @@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
@@ -4220,6 +4851,15 @@ index 6c794980..aa1467e3 100644
  } from "../index";
  import { broughtInLookupColumnId, broughtInLookupTableId } from "../lookupIds";
  import {
+@@ -1034,7 +1044,7 @@ describe("resolveLookupBindings", () => {
+ 
+ describe("readerLookupCatalog", () => {
+ 	it("keeps complete Unicode characters in labels offered for newly adopted columns", () => {
+-		for (const field of ["a".repeat(119) + "𐐀", "𐐀".repeat(121)]) {
++		for (const field of [`${"a".repeat(119)}𐐀`, "𐐀".repeat(121)]) {
+ 			const table = plain({ table: { fields: [field] }, rows: [] });
+ 			const [binding] = resolveLookupBindings(
+ 				[table],
 @@ -1342,6 +1352,51 @@ function findingsFor(
  }
  
@@ -4703,14 +5343,14 @@ index c3c25502..b4eaf26c 100644
 -}
 +export { caseWriteIdOf, caseWriteKeyId } from "@/lib/domain/forms";
 diff --git a/lib/doc/commitVerdicts.ts b/lib/doc/commitVerdicts.ts
-index d408c695..b4c1b876 100644
+index d408c695..aa7997b6 100644
 --- a/lib/doc/commitVerdicts.ts
 +++ b/lib/doc/commitVerdicts.ts
 @@ -74,6 +74,8 @@ import {
  	type CasePropertyRenamePlanIssue,
  	planCasePropertyRenames,
  } from "@/lib/doc/casePropertyRenames";
-+import { pendingLookupWrites, type PendingCaseWrites, settleLookupCaseWrites } from "@/lib/doc/lookupCaseWrites";
++import { pendingLookupWrites, type PendingCaseWrites, type OpeningDayIssue, settleLookupCaseWrites } from "@/lib/doc/lookupCaseWrites";
 +export { settleLookupCaseWrites } from "@/lib/doc/lookupCaseWrites";
  import { incrementalValidationScope } from "@/lib/doc/incrementalValidationScope";
  import {
@@ -4722,7 +5362,7 @@ index d408c695..b4c1b876 100644
 +	readonly pendingCaseWrites?: PendingCaseWrites;
 +	/** The suffix added when the gate finished the Project-dependent writes. */
 +	readonly caseWritePatches?: AdmittedMutationBatch;
-+	readonly openingDayIssue?: ValidationError;
++	readonly openingDayIssue?: OpeningDayIssue;
  	readonly detailTabMoveIssue?: Uuid;
  	readonly sharedLookupIssue?: ValidationError;
  	readonly identityAdmissionIssue?: MutationIdentityAdmissionIssue;
@@ -4765,16 +5405,26 @@ index d408c695..b4c1b876 100644
  }
  
  /** The verdict of a candidate whose preparation stopped at an admission issue
-@@ -970,6 +982,8 @@ function candidateVerdict(
+@@ -966,10 +978,18 @@ function admissionIssueVerdict(
+ }
+ 
+ /** A candidate's verdict from the gate's verdict over its document. */
++function openingDayError(issue: OpeningDayIssue) {
++	return validationError("CASE_OPERATION_EXPRESSION_TYPE", "form", issue.message,
++		{formUuid: issue.form},
++		{reason:issue.reason, property:"date_opened", ...(issue.operation && {operationUuid:issue.operation})});
++}
++
+ function candidateVerdict(
  	prepared: PreparedMutationCandidate,
  	verdict: CommitVerdict,
  ): MutationCommitVerdict {
 +	if (prepared.openingDayIssue)
-+		return { ok: false, nextDoc: prepared.nextDoc, findings: [prepared.openingDayIssue] };
++		return { ok: false, nextDoc: prepared.nextDoc, findings: [openingDayError(prepared.openingDayIssue)] };
  	return verdict.ok
  		? {
  				ok: true,
-@@ -1055,11 +1069,12 @@ export function* evaluatePreparedMutationCandidateSteps(
+@@ -1055,11 +1075,12 @@ export function* evaluatePreparedMutationCandidateSteps(
  ): Generator<void, SteppedCommitVerdict, void> {
  	const admission = admissionIssueVerdict(prepared);
  	if (admission !== undefined) return { verdict: admission };
@@ -4789,13 +5439,13 @@ index d408c695..b4c1b876 100644
  	return candidate.ok
  		? { verdict: candidate, readiness: boundary }
  		: { verdict: candidate };
-@@ -1135,12 +1150,17 @@ export function preparedCommitVerdictWithPrevalidation(
+@@ -1135,12 +1156,17 @@ export function preparedCommitVerdictWithPrevalidation(
  		return evaluatePreparedMutationCandidate(prepared, lookupContext);
  	}
  	if (prevalidated) {
 +		const settled = settleLookupCaseWrites(prepared, lookupContext);
 +		if (settled.openingDayIssue)
-+			return { ok: false, nextDoc: settled.nextDoc, findings: [settled.openingDayIssue] };
++			return { ok: false, nextDoc: settled.nextDoc, findings: [openingDayError(settled.openingDayIssue)] };
 +		if (settled.caseWritePatches)
 +			return evaluatePreparedMutationCandidate(settled, lookupContext);
  		return {
@@ -4832,11 +5482,10 @@ index c9708b09..fa27fe8e 100644
  				results: verdict.results,
 diff --git a/lib/doc/lookupCaseWrites.ts b/lib/doc/lookupCaseWrites.ts
 new file mode 100644
-index 00000000..46e8927b
+index 00000000..d8745c8f
 --- /dev/null
 +++ b/lib/doc/lookupCaseWrites.ts
-@@ -0,0 +1,164 @@
-+import { type ValidationError, validationError } from "@/lib/commcare/validator/errors";
+@@ -0,0 +1,177 @@
 +import type { PreparedMutationCandidate } from "@/lib/doc/commitVerdicts";
 +import { deepEqual } from "@/lib/doc/deepEqual";
 +import { lookupTypeIndex, type LookupValidationContext } from "@/lib/doc/lookupReferences";
@@ -4867,28 +5516,38 @@ index 00000000..46e8927b
 +	if (before === doc) return;
 +	const forms = new Set<Uuid>();
 +	const implicit = new Map<Uuid, CaseWriteMarkFlip[]>();
++	let needsTables = false;
++	// A change to another form's writes can change the type of a case
++	// property this assignment reads without touching its questions.
++	const edited = before.forms !== doc.forms || before.fields !== doc.fields ||
++		before.fieldOrder !== doc.fieldOrder || before.caseTypes !== doc.caseTypes ||
++		before.modules !== doc.modules;
 +	for (const form of Object.values(doc.forms)) {
 +		const writes = openingWritesOf(form);
 +		if (!writes?.size) continue;
 +		const uuid = form.uuid;
++		// An opening day that reads a case property can depend on another
++		// form's table lookup. Reconsider all held days in the same trial.
 +		for (const drop of implicitMarkDrops?.get(uuid) ?? []) {
 +			const slot = writes.get(openingWriteId(drop.operation, drop.key));
-+			if (!slot || !openingDayDependsOnTable(doc, slot.write.value)) continue;
++			if (!slot || drop.held) continue;
++			needsTables ||= openingDayDependsOnTable(doc, slot.write.value);
 +			const entries = implicit.get(uuid) ?? [];
-+			entries.push({...drop, held: "lookup"});
++			entries.push({...drop, held: true});
 +			implicit.set(uuid, entries);
 +			forms.add(uuid);
 +		}
-+		if (forms.has(uuid)) continue;
-+		const edited = before.forms[uuid] !== form || before.fields !== doc.fields || before.fieldOrder !== doc.fieldOrder;
 +		for (const {write} of writes.values()) {
-+			if (write.reservedName ? openingDayReadsTable(doc, write.value) : edited && openingDayDependsOnTable(doc, write.value)) {
++			if (write.reservedName) {
++				needsTables ||= openingDayReadsTable(doc, write.value);
 +				forms.add(uuid);
-+				break;
++			} else if (edited && openingDayDependsOnTable(doc, write.value)) {
++				needsTables = true;
++				forms.add(uuid);
 +			}
 +		}
 +	}
-+	return forms.size ? {before, forms, implicit} : undefined;
++	return needsTables ? {before, forms, implicit} : undefined;
 +}
 +
 +function applyMarks(doc: BlueprintDoc, changes: Changes) {
@@ -4912,6 +5571,9 @@ index 00000000..46e8927b
 +	const decisions = new Map<string, boolean>();
 +	return (form: Uuid, flip: CaseWriteMarkFlip) => {
 +		const id = openingWriteId(flip.operation, flip.key);
++		const slot = openingWritesOf(doc.forms[form])?.get(id);
++		if (!slot) return false;
++		if (!slot.write.reservedName || !openingDayReadsTable(doc, slot.write.value)) return true;
 +		const token = JSON.stringify([form, id, flip.held]);
 +		const known = decisions.get(token);
 +		if (known !== undefined) return known;
@@ -4927,15 +5589,16 @@ index 00000000..46e8927b
 +	};
 +}
 +
-+function dayIssue(form: Uuid, operation: Uuid): ValidationError {
-+	return validationError("CASE_OPERATION_EXPRESSION_TYPE", "form",
-+		"Date opened needs a date. You can choose a date column for the Hidden Value.",
-+		{ formUuid: form }, { operationUuid: operation, property: "date_opened", reason: "opening-day-column" });
++export interface OpeningDayIssue {
++	readonly form?: Uuid;
++	readonly operation?: Uuid;
++	readonly reason: "opening-day-column" | "opening-day-cycle";
++	readonly message: string;
 +}
 +
 +/** Loading an older, unmarked Text assignment must not authorize a new
 + * one in the same operation. Compare each assignment to its own source. */
-+function invalidOpening(pending: PendingCaseWrites, doc: BlueprintDoc, tables: LookupTypeIndex) {
++function invalidOpening(pending: PendingCaseWrites, doc: BlueprintDoc, tables: LookupTypeIndex): OpeningDayIssue | undefined {
 +	const {before} = pending;
 +	for (const form of pending.forms) {
 +		const writes = openingWritesOf(doc.forms[form]);
@@ -4947,7 +5610,8 @@ index 00000000..46e8927b
 +			if (prior && !prior.write.reservedName &&
 +				openingDayWriteNeedsMark(before, form, prior.operation, prior.write, tables) &&
 +				deepEqual(openingAssignment(before, form, operation.uuid, write), openingAssignment(doc, form, operation.uuid, write))) continue;
-+			return dayIssue(form, operation.uuid);
++			return {form, operation:operation.uuid, reason:"opening-day-column",
++				message:"Date opened needs a date. You can choose a date column for the Hidden Value."};
 +		}
 +	}
 +}
@@ -4984,11 +5648,10 @@ index 00000000..46e8927b
 +	const starting = applyMarks(prepared.nextDoc, implicit);
 +	const plan = caseWriteMarkPlan(starting, forms, () => false,
 +		{tables, include: changedAssignments(before, prepared.nextDoc, tables)});
-+	if (!plan) return {...prepared, openingDayIssue: validationError(
-+		"CASE_OPERATION_EXPRESSION_TYPE", "form", "These opening dates depend on each other. You can choose a date that does not read the other case change.",
-+		{ formUuid: forms.values().next().value },
-+		{ reason: "opening-day-cycle" },
-+	)};
++	if (!plan) return {...prepared, openingDayIssue: {
++		form:forms.values().next().value, reason:"opening-day-cycle",
++		message:"These opening dates depend on each other. You can choose a date that does not read the other case change.",
++	}};
 +	const nextDoc = applyMarks(starting,plan);
 +	const issue = invalidOpening(pending, nextDoc, tables);
 +	if (issue) return {...prepared, openingDayIssue: issue};
@@ -5143,10 +5806,10 @@ index 7062d751..3a08c94d 100644
  				applyLocalizationClosing(draft, closing.localization);
 diff --git a/lib/doc/openingDayAssignment.ts b/lib/doc/openingDayAssignment.ts
 new file mode 100644
-index 00000000..6e1329fe
+index 00000000..9b77fadd
 --- /dev/null
 +++ b/lib/doc/openingDayAssignment.ts
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,230 @@
 +import { sha256 } from "@noble/hashes/sha2.js";
 +import { bytesToHex } from "@noble/hashes/utils.js";
 +import { caseWriteKeyId } from "@/lib/doc/caseWriteKeys";
@@ -5225,18 +5888,23 @@ index 00000000..6e1329fe
 +	const { sources, fields, counts } = openingDayInputs(doc, write.value);
 +	// Moving a starting answer across another input can change the
 +	// captured value. Unrelated questions do not affect that order.
++	// During ordered admission these inputs may be a draft. Even there
++	// compute each index once for this command.
++	let order: ReturnType<typeof positions> | undefined;
 +	const values = [...fields].flatMap((uuid) => {
 +		const field = doc.fields[uuid];
 +		if (!field || !("default_value" in field) || field.default_value === undefined) return [];
-+		const at = positions(doc.fieldOrder, form).get(uuid);
++		order ??= positions(doc.fieldOrder, form);
++		const at = order.get(uuid);
 +		return at === undefined ? [] : [{uuid, value: field.default_value, at}];
 +	});
 +	const starts = values.length
 +		? values.sort((a,b)=>a.at-b.at).map(({uuid,value})=>({uuid,value}))
 +		: undefined;
 +	const assignments = doc.forms[form].openingAssignments;
-+	const loads = assignments?.length ? [...fields]
-+		.flatMap((uuid) => assignedLoads(assignments).get(uuid) ?? [])
++	const byField = assignments?.length ? assignedLoads(assignments) : undefined;
++	const loads = byField ? [...fields]
++		.flatMap((uuid) => byField.get(uuid) ?? [])
 +		.sort((a,b)=>a.index-b.index).map(({load})=>load) : undefined;
 +	const questions = [...fields].flatMap((uuid) => {
 +		const field = doc.fields[uuid];
@@ -5373,7 +6041,7 @@ index 00000000..6e1329fe
 +		: inverse;
 +}
 diff --git a/lib/doc/store.ts b/lib/doc/store.ts
-index be0bc288..de44339a 100644
+index be0bc288..be1b811c 100644
 --- a/lib/doc/store.ts
 +++ b/lib/doc/store.ts
 @@ -80,11 +80,17 @@ import {
@@ -5468,7 +6136,7 @@ index be0bc288..de44339a 100644
  		// Bounded so a long session cannot grow the history without limit. The
  		// oldest step drops rather than the newest: an author reaches for the edit
  		// they just made, never the two-hundredth one back.
-@@ -851,6 +873,61 @@ export function createBlueprintDocStore() {
+@@ -851,6 +873,62 @@ export function createBlueprintDocStore() {
  		]);
  	}
  
@@ -5507,7 +6175,8 @@ index be0bc288..de44339a 100644
 +					clearMarks(restored, operation);
 +				return true;
 +			}
-+			const { caseOperationChange: change, caseOperationPatch: patch } = mutation;
++			const { caseOperationChange: change, caseOperationPatch: patch } =
++				mutation;
 +			if (change?.operation === "add") clearMarks(restored, change.value);
 +			if (
 +				patch?.operation === "add-write" &&
@@ -5530,7 +6199,7 @@ index be0bc288..de44339a 100644
  	/** The hold entries `batch` carries, keyed by target key. */
  	function holdEntriesOf(batch: readonly Mutation[]) {
  		return batch.flatMap((mutation) =>
-@@ -968,6 +1045,7 @@ export function createBlueprintDocStore() {
+@@ -968,6 +1046,7 @@ export function createBlueprintDocStore() {
  					commitDoc: (
  						next: BlueprintDoc,
  						commands = EMPTY_ADMITTED_MUTATIONS,
@@ -5538,7 +6207,7 @@ index be0bc288..de44339a 100644
  					): void => {
  						const before = store.getState().doc;
  						const queued = queueForPersistence(commands);
-@@ -977,18 +1055,25 @@ export function createBlueprintDocStore() {
+@@ -977,18 +1056,25 @@ export function createBlueprintDocStore() {
  						const after = settledDocument(next);
  						if (queued) rememberApplication(before, commands, after);
  						publishDocument(after, queued, caseWriteProjectionChanged);
@@ -5570,7 +6239,7 @@ index be0bc288..de44339a 100644
  						const batch = admittedHoldChanges(
  							state.doc,
  							recorded,
-@@ -1024,15 +1109,19 @@ export function createBlueprintDocStore() {
+@@ -1024,15 +1110,19 @@ export function createBlueprintDocStore() {
  						// The other side replays exactly what this step applied.
  						const moved: HistoryEntry = sameAsRecorded
  							? entry
@@ -7348,10 +8017,10 @@ index 9a1df39c..03f1b04f 100644
  	app_unavailable:
 diff --git a/lib/routing/__tests__/openingDayHistory.test.ts b/lib/routing/__tests__/openingDayHistory.test.ts
 new file mode 100644
-index 00000000..6fae93d3
+index 00000000..3116fe51
 --- /dev/null
 +++ b/lib/routing/__tests__/openingDayHistory.test.ts
-@@ -0,0 +1,990 @@
+@@ -0,0 +1,1003 @@
 +import { expect, it } from "vitest";
 +import { testUuid } from "@/__tests__/helpers/uuid";
 +import { editDoc } from "@/lib/__tests__/docHelpers";
@@ -7755,7 +8424,9 @@ index 00000000..6fae93d3
 +		expectAdmittedDoc(historical, lookupContext);
 +		const peer = trackedOpeningDay(historical);
 +		const calculate = (column: typeof valueColumnId) =>
-+			commands.updateField(CLOSED_FIELD, "hidden", { calculate: lookup(column) });
++			commands.updateField(CLOSED_FIELD, "hidden", {
++				calculate: lookup(column),
++			});
 +		if (remove) {
 +			expect(commands.commitMany([removeOpeningChange]).ok).toBe(true);
 +			expect(write(store.getState().doc)).toBeUndefined();
@@ -7873,7 +8544,7 @@ index 00000000..6fae93d3
 +}
 +
 +it.each(["Hidden Value", "generated repeat count"] as const)(
-+	"refuses local and queued Undo when a peer changes the opening day captured through a %s",
++	"refuses fresh, pending and queued Undo when a peer changes the opening day captured through a %s",
 +	(source) => {
 +		const { historical, move } = capturedOpeningDay(source);
 +		const context = tables("text");
@@ -7900,7 +8571,8 @@ index 00000000..6fae93d3
 +		const queued = early.store.getState().takeCommandBatches();
 +		expect(queued).toHaveLength(1);
 +		const wire = JSON.parse(JSON.stringify(queued[0]));
-+		expect(peer.check(wire).mutations).toEqual(queued[0]);
++		const pending = peer.check(wire).mutations;
++		expect(pending).toEqual(queued[0]);
 +
 +		peer.commit(peer.check([move]));
 +		replayBatch(peer, editor);
@@ -7916,6 +8588,12 @@ index 00000000..6fae93d3
 +				lookupCommitState: { kind: "ready", lookupContext: context },
 +			}),
 +		).toMatchObject({ kind: "refused" });
++		// Confirming a step offered before the peer's move must also check
++		// the assignment against the current document.
++		expect(editor.commands.commitStated(pending, "undo")).toMatchObject({
++			ok: false,
++			findings: [{ code: "MUTATION_TARGET_INVALID" }],
++		});
 +		expect(editor.store.getState()).toBe(state);
 +		expect(state.takeCommandBatches()).toEqual([]);
 +		expect(mutationCommitVerdict(moved, wire, context)).toMatchObject({
@@ -7942,7 +8620,8 @@ index 00000000..6fae93d3
 +				if (stage === "confirmed Undo and Redo") {
 +					const step = editor.store.getState().historyStepBatch(action);
 +					if (!step) throw new Error("Missing the step to confirm.");
-+					expect(editor.commands.commitStated(step.batch, action).ok).toBe(true);
++					const outcome = editor.commands.commitStated(step.batch, action);
++					expect(outcome.ok).toBe(true);
 +				} else editor.step(action);
 +				const saved = write(editor.store.getState().doc);
 +				if (action === "undo") expect(saved?.reservedName).toBe("lookup");
@@ -7976,7 +8655,10 @@ index 00000000..6fae93d3
 +		expect(
 +			runHistoryStep(state, "undo", {
 +				canEdit: true,
-+				lookupCommitState: { kind: "ready", lookupContext: editor.lookupContext },
++				lookupCommitState: {
++					kind: "ready",
++					lookupContext: editor.lookupContext,
++				},
 +			}),
 +		).toMatchObject({ kind: "refused" });
 +		expect(editor.store.getState()).toBe(state);
