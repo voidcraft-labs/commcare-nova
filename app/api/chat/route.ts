@@ -120,7 +120,6 @@ import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
-import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import type { BlueprintDoc, PersistableDoc } from "@/lib/domain";
 import { LogWriter } from "@/lib/log/writer";
 import { log } from "@/lib/logger";
@@ -3092,15 +3091,12 @@ export async function POST(req: Request) {
 						"Chat session has no authorized app snapshot to edit.",
 					);
 				}
-				/* The document is frozen and carries its reference index: the
-				 * SA's tool layer answers "who references / declares X" through
-				 * it (retirement planning, rename verdicts, the rename cascade)
-				 * from the first tool call. */
-				const sessionDoc: BlueprintDoc = withReferenceIndex(
-					hydratePersistedBlueprint(
-						persistedSessionBlueprint as PersistableDoc,
-						{ publishedQuestions: publishedQuestionIds },
-					),
+				/* The document is frozen, so the reference index the SA's tool
+				 * layer asks "who references / declares X" (retirement planning,
+				 * rename verdicts, the rename cascade) is built once for it. */
+				const sessionDoc: BlueprintDoc = hydratePersistedBlueprint(
+					persistedSessionBlueprint as PersistableDoc,
+					{ publishedQuestions: publishedQuestionIds },
 				);
 
 				/* Persist the current request's user message as the first

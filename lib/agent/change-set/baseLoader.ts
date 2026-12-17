@@ -42,8 +42,7 @@ import { canonicalJsonDigest } from "./digest";
 import { ChangeSetIntegrityError } from "./errors";
 
 export interface LoadedCanonicalBase {
-	/** The hydrated document (fieldParent rebuilt; refIndex built lazily by
-	 * the first apply). */
+	/** The hydrated document (fieldParent rebuilt). */
 	readonly doc: BlueprintDoc;
 	/** The exact persistable snapshot the digest is over. */
 	readonly snapshot: PersistableDoc;

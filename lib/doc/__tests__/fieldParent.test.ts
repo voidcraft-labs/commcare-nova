@@ -10,7 +10,6 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -280,11 +279,6 @@ describe("derived field parents across actual store transitions", () => {
 		expect(Object.isFrozen(persisted)).toBe(false);
 		expect(Object.isFrozen(persisted.fields[A])).toBe(false);
 		expect(Object.isFrozen(published)).toBe(false);
-		// A settled document takes no index of its own and answers every
-		// reference question from the one it derived first.
-		const index = ensureReferenceIndex(doc);
-		expect(ensureReferenceIndex(doc)).toBe(index);
-		expect(Object.hasOwn(doc, "refIndex")).toBe(false);
 	});
 
 	it("hydrates a writable copy for a caller that edits it in place", () => {

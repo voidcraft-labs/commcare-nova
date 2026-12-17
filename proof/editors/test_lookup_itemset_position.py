@@ -1083,7 +1083,7 @@ def test_vellum_filter_reads_a_detail_removed_from_the_table_definition(hq, edit
         )}])
         assert read_published["kind"] == "read", read_published.get("findings")
         baseline = {key: value for key, value in read_published["held"][0]["found"].items()
-                    if key not in {"fieldParent", "refIndex"}}
+                    if key != "fieldParent"}
         later_label = "Pick a village in your zone"
         later = ops.builder_save(authoring, app_id, 0, 0, edit={
             "way": "builder-model", "path": "/data/village", "label": later_label,
@@ -1257,7 +1257,7 @@ def test_vellum_reopens_lookup_reads_with_unusual_definitions(hq, editor_driver,
         [read_published] = retain.run_bundle([{**request, "input": reading_input(published)}])
         assert read_published["kind"] == "read", read_published.get("findings")
         baseline = {key: value for key, value in read_published["held"][0]["found"].items()
-                    if key not in {"fieldParent", "refIndex"}}
+                    if key != "fieldParent"}
         later_label = "Farmer's name as recorded in HQ"
         later = ops.builder_save(authoring, app_id, 0, 0, edit={
             "way": "builder-model", "path": "/data/farmer_name", "label": later_label,

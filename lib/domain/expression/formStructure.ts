@@ -16,7 +16,7 @@ import { moduleUuidOfForm } from "../postSubmit";
 import type { QueryRepeatPlacement, RowTiming } from "../queryRepeatPlacement";
 import { ownRecordValue } from "../records";
 import { expressionSlotValue } from "../referenceSlots";
-import { documentValue } from "../settled";
+import { settledCopyOf } from "../settled";
 import { submissionLayout } from "../submissionLayout";
 import type { Uuid } from "../uuid";
 import type {
@@ -99,12 +99,13 @@ export interface FormStructure extends FormBehaviorTexts {
 
 const structures = new WeakMap<BlueprintDoc, Map<Uuid, FormStructure>>();
 
-/** A complete saved form's immutable structural view. */
+/** A complete saved form's immutable structural view, derived from, and
+ * kept for, a document nothing can write (`settled.ts::settledCopyOf`). */
 export function formStructure(
 	given: BlueprintDoc,
 	formUuid: Uuid,
 ): FormStructure | undefined {
-	const doc = documentValue(given);
+	const doc = settledCopyOf(given);
 	const cached = structures.get(doc)?.get(formUuid);
 	if (cached !== undefined) return cached;
 	const form = ownRecordValue(doc.forms, formUuid);

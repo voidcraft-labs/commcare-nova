@@ -261,7 +261,7 @@ def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
         assert republished["kind"] == "read", republished.get("findings")
         baseline = {
             key: value for key, value in republished["held"][0]["found"].items()
-            if key not in {"fieldParent", "refIndex"}
+            if key != "fieldParent"
         }
         later_label = "Explain when the visit happened"
         ops.builder_save(author, app_id, 0, 2, edit={
@@ -540,7 +540,7 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
         }])
         assert read["kind"] == "read", read
         baseline = {name: value for name, value in read["held"][0]["found"].items()
-                    if name not in {"fieldParent", "refIndex"}}
+                    if name != "fieldParent"}
         [catalog] = [case_type for case_type in baseline["caseTypes"] if case_type["name"] == "person"]
         [property_definition] = [prop for prop in catalog["properties"] if prop["name"] == PROPERTY]
         explicit_number = {**property_definition, "data_type": "int"}

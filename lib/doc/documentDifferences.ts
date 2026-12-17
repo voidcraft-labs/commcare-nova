@@ -3,7 +3,7 @@
  * client-safe: it reads the two documents and nothing else.
  *
  * The walk reads each document's persisted shape (`toPersistableDoc`), so a
- * derived slot (`fieldParent`, `refIndex`) is never a difference, and a key
+ * derived slot (`fieldParent`) is never a difference, and a key
  * whose value is `undefined` is absent, as JSON leaves it out. Arrays are
  * compared position by position; an object's keys are visited in code-unit
  * order. Where one side holds an object or an array and the other holds

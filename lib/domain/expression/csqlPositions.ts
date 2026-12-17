@@ -40,6 +40,7 @@
  * In a slot that is not CSQL no node has a position: callers ask only for a
  * CSQL slot's expression.
  */
+import { isDeeplySettled } from "../settled";
 import { expressionChildren } from "./children";
 import type { CheckPath, Expression, Term } from "./types";
 import { isConditionArm, isRelationPath } from "./types";
@@ -174,14 +175,17 @@ interface Analysis {
 	readonly runtimeRoots: CsqlRuntimeRoot[];
 }
 
+/** Each settled expression's analysis. An expression that can still be
+ * written keeps none. */
 const cache = new WeakMap<Expression, Analysis>();
 
 function analyse(root: Expression): Analysis {
-	const cached = cache.get(root);
+	const kept = isDeeplySettled(root);
+	const cached = kept ? cache.get(root) : undefined;
 	if (cached !== undefined) return cached;
 	const analysis: Analysis = { positions: new Map(), runtimeRoots: [] };
 	query(root, [], analysis);
-	cache.set(root, analysis);
+	if (kept) cache.set(root, analysis);
 	return analysis;
 }
 

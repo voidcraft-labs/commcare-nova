@@ -1,7 +1,7 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formOfField } from "@/lib/domain/fieldForm";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
-import { entityTargetKey } from "@/lib/domain/referenceIndex";
+import { entityTargetKey } from "@/lib/domain/referenceKeys";
 import { listWithAnd } from "./caseListRegistrationDependents";
 import { descendantFieldUuids } from "./fieldWalk";
 import {

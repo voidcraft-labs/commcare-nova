@@ -172,10 +172,13 @@ function changedForEntry(
 	entry: CasePropertyRenamePlanEntry,
 ): readonly ChangedCarrier[] {
 	const next = clonePersistableDoc(doc);
-	rewriteCasePropertyCarriers(next, (caseType, property) =>
-		caseType === entry.caseType && property === entry.from
-			? entry.to
-			: undefined,
+	rewriteCasePropertyCarriers(
+		next,
+		(caseType, property) =>
+			caseType === entry.caseType && property === entry.from
+				? entry.to
+				: undefined,
+		doc,
 	);
 	return changedCarriers(doc, next);
 }
@@ -204,7 +207,7 @@ export function casePropertyRenameImpact(
 	if (!planned.ok) throw new CasePropertyRenamePlanError(planned.issue);
 
 	const next = clonePersistableDoc(doc);
-	applyCasePropertyRenamePlan(next as Draft<BlueprintDoc>, planned.plan);
+	applyCasePropertyRenamePlan(next as Draft<BlueprintDoc>, planned.plan, doc);
 	const changed = changedCarriers(doc, next);
 	const groupOccurrences = new Map<CasePropertyRenameImpactGroupKey, number>();
 	const groupCarriers = new Map<

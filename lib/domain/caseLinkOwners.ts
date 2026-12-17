@@ -139,7 +139,7 @@ function destinations(form: Form) {
 	});
 }
 
-export function hasAutomaticCarry(form: Form): boolean {
+function hasAutomaticCarry(form: Form): boolean {
 	return (
 		(form.formLinks !== undefined || form.otherwise?.kind === "link") &&
 		destinations(form).some((link) => !link.datums)
@@ -155,8 +155,7 @@ interface Routes {
 }
 const routesByDoc = new WeakMap<PersistableDoc, Routes>();
 
-/** Group entries once. The reader can ask before the reference index
- * exists, and an in-progress edit can still have its previous index. */
+/** Group entries once per document value. */
 function entryRoutes(given: PersistableDoc): Routes {
 	const doc = documentValue(given);
 	const cached = routesByDoc.get(doc);
@@ -233,18 +232,7 @@ function entryRoutes(given: PersistableDoc): Routes {
 	return routes;
 }
 
-export function firstMenuCaseSupplier(doc: PersistableDoc) {
-	return entryRoutes(doc).frames.firstSupplier();
-}
-
-export function waitingForEntry(
-	doc: PersistableDoc,
-	entry: Uuid,
-): ReadonlySet<Uuid> | undefined {
-	return entryRoutes(doc).waiting.get(entry);
-}
-
-export function hasAndroidCarry(doc: PersistableDoc, entry: Uuid) {
+function hasAndroidCarry(doc: PersistableDoc, entry: Uuid) {
 	const form = doc.forms[entry];
 	if (!form || !declaresAndroid(doc)) return false;
 	const routes = entryRoutes(doc);
@@ -641,21 +629,6 @@ interface QueuedChoice {
 	separate: ReadonlySet<SelectionId>;
 	discover?: Set<string | undefined>;
 	types: ReadonlySet<string>;
-}
-
-/** Evidence for the reference index includes the changes that become
- * possible only when another form supplies one of this form's cases. */
-export function automaticCarryInputs(doc: PersistableDoc, entry: Uuid) {
-	const source = automaticSource(doc, entry);
-	if (!source) return;
-	const final = source.after(automaticCarriedTypes(doc, entry) ?? new Map());
-	return {
-		targets: source.targets,
-		choices: source.choices.map((choice) => ({
-			...choice,
-			types: [...(final.get(frameId(choice)) ?? [])],
-		})),
-	};
 }
 
 type Carry = NonNullable<ReturnType<typeof automaticSource>>;

@@ -208,8 +208,7 @@ function workerReads(doc: BlueprintDoc): string[] {
 			reads.push(`id:${node.userPropertyUuid}`);
 		if (node.kind === "user-property-ref")
 			reads.push(`id:${node.userPropertyUuid}`);
-		for (const [key, child] of Object.entries(node))
-			if (key !== "refIndex") visit(child);
+		for (const child of Object.values(node)) visit(child);
 	};
 	visit({
 		modules: doc.modules,

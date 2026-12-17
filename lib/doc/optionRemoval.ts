@@ -12,7 +12,7 @@
 import type { BlueprintDoc, ProseTemplate, Uuid } from "@/lib/domain";
 import { expressionSlotLabel } from "@/lib/domain/expression/slotLabels";
 import type { SlotContextRef } from "@/lib/domain/expression/types";
-import { entityTargetKey } from "@/lib/domain/referenceIndex";
+import { entityTargetKey } from "@/lib/domain/referenceKeys";
 import { referencingSlotsOf } from "./referenceIndex";
 
 const CHANGE_FIRST = "You can change that first.";

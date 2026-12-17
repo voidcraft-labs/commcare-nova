@@ -617,7 +617,7 @@ def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
                 }])
                 assert result["kind"] == "read", result.get("findings")
                 raw = result["held"][0]["found"]
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in raw.items() if key != "fieldParent"}, result
 
             original_doc, source_review = read("source")
             assert "search-value-guards" in source_review["firstPublish"], source_review["firstPublish"]
@@ -2233,7 +2233,7 @@ def test_standalone_search_detail_displays_a_hidden_text_value_when_present(
                 }])
                 assert observed["kind"] == "read", observed.get("findings")
                 durable = {key: item for key, item in observed["held"][0]["found"].items()
-                           if key not in {"fieldParent", "refIndex"}}
+                           if key != "fieldParent"}
                 return durable, observed
 
             initial, _ = read("original")
@@ -2699,7 +2699,7 @@ def test_native_search_keeps_the_indexed_key_of_a_related_record(
         [published_read] = retain.run_bundle([{**read, "input": source_input()}])
         assert published_read["kind"] == "read", published_read.get("findings")
         published_doc = {name: value for name, value in published_read["held"][0]["found"].items()
-                         if name not in {"fieldParent", "refIndex"}}
+                         if name != "fieldParent"}
         later_label = "Household name confirmed in HQ"
         current = operations.held_app(unit, app_id)
         [saved_prompt] = [row for row in current.modules[0].search_config.properties if row.name == key]
@@ -2826,7 +2826,7 @@ def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
                 }])
                 assert result["kind"] == "read", result.get("findings")
                 raw = result["held"][0]["found"]
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in raw.items() if key != "fieldParent"}, result
 
             def detail_column(doc):
                 config = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]
@@ -2968,7 +2968,7 @@ def test_hidden_choice_defaults_reach_both_search_result_views(
                 }])
                 assert result["kind"] == "read", result.get("findings")
                 raw = result["held"][0]["found"]
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in raw.items() if key != "fieldParent"}, result
 
             original, _ = read("source")
             menu = original["moduleOrder"][0]
@@ -3115,7 +3115,7 @@ def test_search_result_calculation_combines_the_row_with_two_submitted_fields(
                 }])
                 assert found["kind"] == "read", found.get("findings")
                 raw = found["held"][0]["found"]
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, found
+                return {key: value for key, value in raw.items() if key != "fieldParent"}, found
 
             original, _ = read("source")
             menu = original["moduleOrder"][0]
@@ -3246,7 +3246,7 @@ def test_standalone_search_detail_displays_the_submitted_multiple_choices(
                 }])
                 assert result["kind"] == "read", result.get("findings")
                 raw = result["held"][0]["found"]
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in raw.items() if key != "fieldParent"}, result
 
             original, _ = read("source")
             menu = original["moduleOrder"][0]
@@ -3609,7 +3609,7 @@ def test_the_search_editor_and_web_apps_keep_opaque_excluded_request_keys(
                 }])
                 assert result["kind"] == "read", result.get("findings")
                 raw = result["held"][0]["found"]
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in raw.items() if key != "fieldParent"}, result
 
             original, _ = read("source")
             module = original["moduleOrder"][0]
@@ -4083,7 +4083,7 @@ def test_search_calculation_distinguishes_input_and_record_sources(
             }])
             assert published_read["kind"] == "read", published_read.get("findings")
             finished = published_read["held"][0]["found"]
-            published_doc = {key: value for key, value in finished.items() if key not in {"fieldParent", "refIndex"}}
+            published_doc = {key: value for key, value in finished.items() if key != "fieldParent"}
             current = operations.held_app(unit, app_id)
             [native] = [item for item in current.modules[0].case_details.long.columns
                         if item.header.get("en") == "Search calculation checked"]

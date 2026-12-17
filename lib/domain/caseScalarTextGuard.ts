@@ -17,6 +17,7 @@ import {
 	type FieldKind,
 	fieldKindCarriesValidation,
 } from "./fields";
+import { settledCopyOf } from "./settled";
 import type { Uuid } from "./uuid";
 
 /**
@@ -27,13 +28,7 @@ export type CaseScalarTextGuard = "reject" | "allow";
 
 type GuardDoc = Pick<
 	BlueprintDoc,
-	| "forms"
-	| "fields"
-	| "modules"
-	| "formOrder"
-	| "caseTypes"
-	| "fieldParent"
-	| "refIndex"
+	"forms" | "fields" | "modules" | "formOrder" | "caseTypes" | "fieldParent"
 >;
 
 /** A case property Nova trims before submitting it to CommCare: the case's
@@ -189,14 +184,17 @@ function formCaseScalarText(
 			undefined,
 			options.readsSibling,
 		);
-	let forms = derived.get(doc);
+	// Derived from, and kept for, a document nothing can write
+	// (`settled.ts::settledCopyOf`).
+	const settled = settledCopyOf(doc);
+	let forms = derived.get(settled);
 	if (forms === undefined) {
 		forms = new Map();
-		derived.set(doc, forms);
+		derived.set(settled, forms);
 	}
 	let result = forms.get(formUuid);
 	if (result === undefined) {
-		result = deriveFormCaseScalarText(doc, formUuid);
+		result = deriveFormCaseScalarText(settled, formUuid);
 		forms.set(formUuid, result);
 	}
 	return result;

@@ -56,14 +56,12 @@ export function rebuildFieldParent(doc: BlueprintDoc): void {
 }
 
 /**
- * Strip the derived state from a doc — the `fieldParent` reverse index
- * and the reference index — producing the persisted
- * `PersistableDoc` shape. Both are rebuilt from the doc alone on load
- * (`rebuildFieldParent` / `buildReferenceIndex`), so persisting either
- * would double-store the same information and create drift risk if the
- * copies ever diverged — and the reference index additionally must
- * never change a byte of anything persisted or emitted. Call at every
- * boundary that persists a doc or ships it over an SSE payload
+ * Strip the derived state from a doc (the `fieldParent` reverse index and
+ * whatever else its holder keeps beside it), producing the persisted
+ * `PersistableDoc` shape. `fieldParent` is rebuilt from the doc alone on
+ * load (`rebuildFieldParent`), so persisting it would double-store the same
+ * information and create drift risk if the copies ever diverged. Call at
+ * every boundary that persists a doc or ships it over an SSE payload
  * consumed by clients that rebuild their own indexes.
  */
 export function toPersistableDoc(doc: BlueprintDoc): PersistableDoc {
@@ -99,10 +97,9 @@ export function toPersistableDoc(doc: BlueprintDoc): PersistableDoc {
  * blueprint goes in as `held`. A caller that builds a document by writing to
  * it takes `hydrateWritableBlueprint`.
  *
- * The reference index is NOT a key of the document returned: it is derived
- * from a settled document on first use and remembered by the document's
- * identity (`lib/doc/referenceIndex.ts`), and a draft of this document takes
- * its own copy when a mutation batch is applied to it.
+ * The reference index is no key of a document: it is derived from a settled
+ * document on first use and remembered for the document's value
+ * (`lib/doc/referenceIndex.ts`).
  */
 export function hydratePersistedBlueprint(
 	persisted: PersistableDoc,

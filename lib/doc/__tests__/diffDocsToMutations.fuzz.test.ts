@@ -22,11 +22,9 @@ import {
 } from "@/lib/doc/fieldParent";
 import { orderedFieldUuids } from "@/lib/doc/fieldWalk";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
@@ -209,16 +207,6 @@ function assertRoundTrip(prevRaw: BlueprintDoc, nextRaw: BlueprintDoc): void {
 		true,
 	);
 	expect(toPersistableDoc(verdict.nextDoc)).toEqual(toPersistableDoc(next));
-}
-/** The reference index the replay maintains is the one a rebuild gives. */
-function assertIndexKept(prev: BlueprintDoc, diff: readonly Mutation[]): void {
-	const replayed = produce(
-		hydratePersistedBlueprint(blueprintDocSchema.parse(toPersistableDoc(prev))),
-		(draft) => {
-			applyMutations(draft, admitMutationBatch(diff));
-		},
-	);
-	expect(replayed.refIndex).toEqual(buildReferenceIndex(replayed));
 }
 function reverseDisplayOrder(doc: BlueprintDoc, formUuid: Uuid): void {
 	doc.fieldOrder[formUuid] = [...orderedFieldUuids(doc, formUuid)].reverse();
@@ -632,7 +620,6 @@ describe("diffDocsToMutations — explicit cases", () => {
 				diff.flatMap((m) => (m.kind === "addField" ? [m.field.uuid] : [])),
 			).toEqual([FIRST, SECOND, A, AGE, B, COLOR]);
 			assertRoundTrip(prev, next);
-			assertIndexKept(prev, diff);
 		}
 	});
 
@@ -660,7 +647,6 @@ describe("diffDocsToMutations — explicit cases", () => {
 		).toEqual([number.uuid]);
 		assertRoundTrip(prev, next);
 		assertRoundTrip(next, prev);
-		assertIndexKept(prev, diff);
 	});
 
 	/** One survey form holding `fields`, its `fields` record keyed in reverse
@@ -712,7 +698,6 @@ describe("diffDocsToMutations — explicit cases", () => {
 		).toBe(true);
 		assertRoundTrip(prev, next);
 		assertRoundTrip(next, prev);
-		assertIndexKept(prev, diff);
 	});
 
 	it.each([false, true])(
@@ -743,7 +728,6 @@ describe("diffDocsToMutations — explicit cases", () => {
 					[next, prev],
 				] as const) {
 					assertRoundTrip(from, to);
-					assertIndexKept(from, diffDocsToMutations(from, to));
 				}
 			}
 		},

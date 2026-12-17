@@ -541,7 +541,7 @@ function fold(
 }
 
 /** The comparable doc-data of a store state / working doc: `toPersistableDoc`
- *  drops `fieldParent`/`refIndex`; this also drops the store-only action
+ *  drops `fieldParent`; this also drops the store-only action
  *  closures + `remoteFrameApplyInProgress` so two folds compare cleanly. */
 function docData(doc: BlueprintDoc): BlueprintDoc {
 	const persistable = toPersistableDoc(doc) as unknown as Record<

@@ -37,6 +37,7 @@
  * reverse, so the dependency arrow points one way: apps → kernel.
  */
 
+import { produce } from "immer";
 import { type Selectable, sql, type Transaction } from "kysely";
 import { greatestFoldBaselineSeq } from "@/lib/agent/change-set/baseLoader";
 import { type AppCapability, roleAllowsApp } from "@/lib/auth/projectRoles";
@@ -78,8 +79,9 @@ import {
 	type AdmittedMutationBatch,
 	encodeAdmittedMutationEnvelope,
 } from "../doc/mutationAdmission";
+import { applyMutations } from "../doc/mutations";
 import { NO_RECORDED_HOLDS } from "../doc/placementHolds";
-import { withReferenceIndex } from "../doc/referenceIndex";
+import type { Mutation } from "../doc/types";
 import type {
 	BlueprintDoc,
 	PersistableDoc,
@@ -575,6 +577,59 @@ export async function admitExactMediaReferences(
 	}
 }
 
+/**
+ * The document the batch's mutation at `index` is applied to: `fresh` with
+ * the mutations before it. A property's removal changes no declaration of
+ * another property, so where only removals come before it, that is `fresh`
+ * itself.
+ */
+function documentBeforeRemoval(
+	fresh: BlueprintDoc,
+	mutations: readonly Mutation[],
+	index: number,
+): BlueprintDoc {
+	const before = mutations.slice(0, index);
+	if (before.every((mutation) => mutation.kind === "removeCaseProperty"))
+		return fresh;
+	return produce(fresh, (draft) => {
+		applyMutations(draft, before);
+	});
+}
+
+/**
+ * `result`, the document the batch leaves, with each property the batch
+ * removed declared again as it was declared when its removal found it.
+ *
+ * Whether a removed property is still used is asked of this document. It
+ * holds every reader and writer the batch leaves, so a reader the same batch
+ * drops, before or after the removal, does not count. And it counts a reader
+ * the removal itself unmakes, as a tile grouping reads only a declared
+ * property. A case type the batch leaves without is given nothing back.
+ */
+function resultWithRemovedPropertiesDeclared(
+	fresh: BlueprintDoc,
+	result: BlueprintDoc,
+	mutations: readonly Mutation[],
+): BlueprintDoc {
+	return produce(result, (draft) => {
+		for (const [index, mutation] of mutations.entries()) {
+			if (mutation.kind !== "removeCaseProperty") continue;
+			const left = draft.caseTypes?.find(
+				(caseType) => caseType.name === mutation.caseType,
+			);
+			if (
+				left === undefined ||
+				left.properties.some((property) => property.name === mutation.property)
+			)
+				continue;
+			const declared = documentBeforeRemoval(fresh, mutations, index)
+				.caseTypes?.find((caseType) => caseType.name === mutation.caseType)
+				?.properties.find((property) => property.name === mutation.property);
+			if (declared !== undefined) left.properties.push(declared);
+		}
+	});
+}
+
 export function hasLookupReferenceTargets(
 	targets: LookupReferenceTargetSet,
 ): boolean {
@@ -829,7 +884,7 @@ export type CanonicalCommitRequest =
 export interface CanonicalCommitReceipt {
 	readonly migration?: MigrationOutcome;
 	readonly seq: number;
-	/** The committed doc, fully hydrated (`fieldParent` + `refIndex`). */
+	/** The committed doc, hydrated (`fieldParent` rebuilt). */
 	readonly committedDoc: BlueprintDoc;
 	/** True when the `batchId` was already committed (nothing written). */
 	readonly deduped: boolean;
@@ -1071,13 +1126,12 @@ export async function commitCanonicalBatch(
 		);
 		const freshPersistable = freshSnapshot.app.blueprint;
 		if (latch) {
-			const dedupedDoc = withReferenceIndex(freshSnapshot.doc);
 			return {
 				seq: safePersistedSequence(
 					latch.seq,
 					`app_changes.seq for app ${appId}`,
 				),
-				committedDoc: dedupedDoc,
+				committedDoc: freshSnapshot.doc,
 				deduped: true,
 			};
 		}
@@ -1204,6 +1258,14 @@ export async function commitCanonicalBatch(
 		)
 			? buildCaseTypeMap(verdict.nextDoc)
 			: undefined;
+		const resultDeclaringRemoved =
+			removalSchemas === undefined
+				? undefined
+				: resultWithRemovedPropertiesDeclared(
+						freshDoc,
+						verdict.nextDoc,
+						mutations,
+					);
 		for (const mutation of mutations) {
 			if (mutation.kind !== "removeCaseProperty") continue;
 			const effectiveType = removalSchemas?.get(mutation.caseType);
@@ -1212,10 +1274,13 @@ export async function commitCanonicalBatch(
 			// retirement also has its own retained schema.
 			if (!removalRetiresCaseProperty(effectiveType, mutation.property))
 				continue;
-			// Inspect the freshly admitted result, so a concurrent writer or read
-			// cannot be erased using a stale tool snapshot.
+			// Whether anything still reads or writes the property is asked of
+			// the document this batch leaves, read fresh under the app lock so a
+			// concurrent writer or read cannot be erased using a stale tool
+			// snapshot, with the removed properties declared again so a reader
+			// the removal itself unmakes still counts.
 			const error = unusedCasePropertyError(
-				verdict.nextDoc,
+				resultDeclaringRemoved ?? verdict.nextDoc,
 				mutation.caseType,
 				mutation.property,
 			);

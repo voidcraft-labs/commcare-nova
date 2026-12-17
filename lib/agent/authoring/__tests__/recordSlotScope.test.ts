@@ -23,7 +23,6 @@ import { getModuleTool } from "@/lib/agent/tools/getModule";
 import { fixedSearchRangeDates } from "@/lib/doc/expressionText";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { findContainingForm } from "@/lib/doc/mutations/helpers";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type BlueprintDoc, blueprintDocSchema, type Uuid } from "@/lib/domain";
 import { slotContext } from "@/lib/domain/expression/context";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
@@ -76,7 +75,6 @@ const CHOICE_FILTER_DOCUMENTS = [
 /** The stored document as Nova's load boundary hydrates it. */
 function hydrated(document: CorpusDocument): BlueprintDoc {
 	const doc = hydratePersistedBlueprint(blueprintDocSchema.parse(document.doc));
-	ensureReferenceIndex(doc);
 	return doc;
 }
 

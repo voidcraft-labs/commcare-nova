@@ -168,7 +168,7 @@ def test_only_converted_rows_gain_a_guardian(hq, core_runner, editor_driver, tmp
             }])
             assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
             links._assert_link_claims(source, reading, "entries/connections/connect", "guardian")
-            doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
+            doc = {k: v for k, v in reading["held"][0]["found"].items() if k != "fieldParent"}
             catalog = {row["name"]: row.get("relations", []) for row in doc["caseTypes"]}
             assert catalog["visit"] == [GUARDIAN] and not catalog["member"], catalog
             [menu] = doc["moduleOrder"]

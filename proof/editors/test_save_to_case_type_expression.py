@@ -1257,7 +1257,7 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
             raise AssertionError(first.get("findings"))
         assert first["firstPublish"][0] == "forms-and-settings-rewritten"
         assert first["firstPublishPlaces"][0] == {"id": "forms-and-settings-rewritten", "places": [""]}
-        doc = {k: v for k, v in first["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
+        doc = {k: v for k, v in first["held"][0]["found"].items() if k != "fieldParent"}
         [module_uuid] = doc["moduleOrder"]
         [form_uuid] = doc["formOrder"][module_uuid]
         [operation] = doc["forms"][form_uuid]["caseOperations"]
@@ -1896,7 +1896,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             }])
             assert read["kind"] == "read", read.get("findings")
             doc = read["held"][0]["found"]
-            return {key: value for key, value in doc.items() if key not in {"fieldParent", "refIndex"}}, read
+            return {key: value for key, value in doc.items() if key != "fieldParent"}, read
 
         doc, _ = read("source")
         [field] = [key for key, question in doc["fields"].items() if question["id"] == "selection"]

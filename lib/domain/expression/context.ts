@@ -105,7 +105,7 @@ import {
 	FORM_REFERENCE_SLOTS,
 	type FormReferenceSlot,
 } from "../referenceSlots";
-import { documentValue, isDeeplySettled } from "../settled";
+import { isDeeplySettled, settledCopyOf } from "../settled";
 import {
 	CASE_DEVICE_NAME_PROPERTY,
 	CASE_OPENED_DAY_PROPERTY,
@@ -644,7 +644,7 @@ const countReferences = new WeakMap<
 export function untypedExpressionFacts(
 	given: BlueprintDoc,
 ): UntypedExpressionFacts {
-	const doc = documentValue(given);
+	const doc = settledCopyOf(given);
 	const cached = untypedFacts.get(doc);
 	if (cached !== undefined) return cached;
 	const options = new Map<Uuid, readonly SelectOption[]>();
@@ -743,7 +743,7 @@ export function searchResultTypesFor(ctx: ExpressionContext, supplier?: Uuid) {
 }
 
 export function expressionFacts(given: BlueprintDoc): ExpressionFacts {
-	const doc = documentValue(given);
+	const doc = settledCopyOf(given);
 	const cached = documentFacts.get(doc);
 	if (cached !== undefined) return cached;
 	const inference = inferExpressionTypes(doc);
@@ -889,7 +889,8 @@ function readableCaseTypesOf(
 	let byKey = byDoc.get(doc);
 	if (byKey === undefined) {
 		byKey = new Map();
-		byDoc.set(doc, byKey);
+		// Only a document nothing can write keeps an answer.
+		if (isDeeplySettled(doc)) byDoc.set(doc, byKey);
 	}
 	const key = JSON.stringify([moduleCaseType ?? null, formType]);
 	const cached = byKey.get(key);
@@ -1334,7 +1335,7 @@ export function formExpressionFacts(
 	given: BlueprintDoc,
 	formUuid: Uuid,
 ): FormExpressionFacts | undefined {
-	const doc = documentValue(given);
+	const doc = settledCopyOf(given);
 	const cached = formFacts.get(doc)?.get(formUuid);
 	if (cached !== undefined) return cached;
 	const structure = formStructure(doc, formUuid);
@@ -1373,7 +1374,7 @@ export function referencedCountResults(
 	given: BlueprintDoc,
 	formUuid: Uuid,
 ): ReadonlySet<Uuid> {
-	const doc = documentValue(given);
+	const doc = settledCopyOf(given);
 	const cached = countReferences.get(doc)?.get(formUuid);
 	if (cached !== undefined) return cached;
 	const result = new Set<Uuid>();
@@ -1462,7 +1463,7 @@ function resolveSlotContext(
 	},
 	producerForm?: FormExpressionFacts,
 ): ExpressionContext | undefined {
-	const doc = documentValue(given);
+	const doc = settledCopyOf(given);
 	const facts = options.facts ?? expressionFacts(doc);
 	const formUuid = options.form?.formUuid ?? ownerForm(doc, slot);
 	// The emitter passes the saved structure to every printed slot. A
@@ -1471,7 +1472,6 @@ function resolveSlotContext(
 	const prepared =
 		options.form &&
 		!options.facts &&
-		isDeeplySettled(doc) &&
 		options.form === formStructure(doc, options.form.formUuid)
 			? undefined
 			: options.form;

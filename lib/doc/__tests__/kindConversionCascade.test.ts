@@ -21,7 +21,6 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import type { BlueprintDoc, FieldKind, Form } from "@/lib/domain";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
@@ -153,11 +152,9 @@ describe("planKindConversion — generalized escort", () => {
 	it("keys the conversion plan by the property the question saves to, never the field id", () => {
 		const temporal = temporalDoc();
 		const { uuid } = fieldIn(temporal, "visit_on");
-		const doc = withReferenceIndex(
-			editDoc(temporal, (doc) => {
-				doc.fields[uuid].id = "visit_date_question";
-			}),
-		);
+		const doc = editDoc(temporal, (doc) => {
+			doc.fields[uuid].id = "visit_date_question";
+		});
 		const addressed = doc.fields[uuid];
 		assertAdmittedDoc(doc);
 
@@ -302,7 +299,7 @@ describe("planKindConversion — generalized escort", () => {
 				},
 			];
 		});
-		const doc = withReferenceIndex(withOperation);
+		const doc = withOperation;
 		assertAdmittedDoc(doc);
 
 		const result = planKindConversion({
@@ -449,20 +446,18 @@ describe("withChoicePreservation — a source replacement a choice label read ho
 		// A formula that reads a choice's label can't follow the choices to
 		// cases: CommCare writes no labels for them, so the replacement is
 		// refused, naming the read.
-		const labelled = withReferenceIndex(
-			editDoc(doc, (doc) => {
-				const note = doc.fields[reader];
-				if (note?.kind !== "text") throw new Error("Fixture requires the note");
-				note.relevant = eq(
-					{
-						kind: "choice-name",
-						field: select,
-						value: term(formField(select)),
-					},
-					literal("Yes"),
-				);
-			}),
-		);
+		const labelled = editDoc(doc, (doc) => {
+			const note = doc.fields[reader];
+			if (note?.kind !== "text") throw new Error("Fixture requires the note");
+			note.relevant = eq(
+				{
+					kind: "choice-name",
+					field: select,
+					value: term(formField(select)),
+				},
+				literal("Yes"),
+			);
+		});
 		assertAdmittedDoc(labelled);
 		const refused = mutationCommitVerdict(
 			labelled,

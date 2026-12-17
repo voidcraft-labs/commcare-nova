@@ -82,7 +82,7 @@ function parentSelectionIndex(
 
 /** Each observation names both ends of an index. A qualifier after an
  * unqualified hop names its result without proving which case wrote it. */
-export function carrierCaseRelations(
+function carrierCaseRelations(
 	doc: PersistableDoc,
 	uuid: Uuid,
 	moduleCaseType?: string,

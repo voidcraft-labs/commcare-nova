@@ -21,10 +21,7 @@ import {
 } from "@/lib/doc/mutationAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
-import {
-	buildReferenceIndex,
-	referencingSlotsOf,
-} from "@/lib/doc/referenceIndex";
+import { referencingSlotsOf } from "@/lib/doc/referenceIndex";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
 	casePropertyTargetKey,
@@ -238,7 +235,6 @@ describe("explicit app-wide case-property rename", () => {
 				casePropertyTargetKey("patient", "fresh"),
 			).get(MODULE),
 		).toContain("case_tile_group_field");
-		expect(renamed.refIndex).toEqual(buildReferenceIndex(renamed));
 	});
 
 	it("renames the typed property that matches an Android companion's case-list results", () => {
@@ -266,7 +262,6 @@ describe("explicit app-wide case-property rename", () => {
 				casePropertyTargetKey("patient", "fresh"),
 			).get(MODULE),
 		).toContain("case_list_lookup_result_property");
-		expect(renamed.refIndex).toEqual(buildReferenceIndex(renamed));
 	});
 
 	it("rewrites target prose tokens and keeps a current translation current", () => {
@@ -707,7 +702,6 @@ describe("explicit app-wide case-property rename", () => {
 			},
 		};
 		start.userPropertyOrder = [testUuid("rename-worker-property")];
-		start.refIndex = buildReferenceIndex(start);
 
 		const next = apply(
 			start,
@@ -797,7 +791,6 @@ describe("explicit app-wide case-property rename", () => {
 				alertUuid,
 			),
 		).toContain("automation_template_property");
-		expect(next.refIndex).toEqual(buildReferenceIndex(next));
 	});
 
 	it("indexes and renames automatic-update parent properties through an extension edge", () => {
@@ -851,7 +844,6 @@ describe("explicit app-wide case-property rename", () => {
 			},
 		};
 		start.automationOrder = [automationUuid];
-		start.refIndex = buildReferenceIndex(start);
 		expect(
 			referencingSlotsOf(
 				start,
@@ -886,7 +878,6 @@ describe("explicit app-wide case-property rename", () => {
 				source: { scope: "parent", property: "parent_state" },
 			},
 		});
-		expect(next.refIndex).toEqual(buildReferenceIndex(next));
 	});
 
 	it.each([
@@ -1370,7 +1361,6 @@ describe("a related property read across different case types", () => {
 		config.columns.push(col);
 		config.listColumnOrder.push(col.uuid);
 		config.detailColumnOrder.push(col.uuid);
-		doc.refIndex = buildReferenceIndex(doc);
 		return doc;
 	}
 	it.each([false, true])(

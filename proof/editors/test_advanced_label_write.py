@@ -513,7 +513,7 @@ def _label_app_reader(unit, authoring, app_id, journey):
         }])
         assert read["kind"] == "read", read.get("findings")
         raw = read["held"][0]["found"]
-        return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, read
+        return {key: value for key, value in raw.items() if key != "fieldParent"}, read
 
     return read_app
 

@@ -146,8 +146,6 @@ import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import { applyMutations } from "@/lib/doc/mutations";
 import {
 	declarersOf,
-	ensureReferenceIndex,
-	planReferenceIndexMaintenance,
 	referencingCarrierUuids,
 	referencingSlotsOf,
 } from "@/lib/doc/referenceIndex";
@@ -188,6 +186,7 @@ import {
 } from "@/lib/domain/expression";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
 import type { LookupFixtureDataSnapshot } from "@/lib/lookup/types";
+import { changedCarriers } from "./changedCarriers";
 
 /** One module on the wire, in the expander's order. */
 export interface WireModule {
@@ -291,13 +290,6 @@ const APP_LEVEL_KINDS: ReadonlySet<Mutation["kind"]> = new Set([
 	"setCaseTypeMeta",
 	"renameCaseProperties",
 ]);
-
-function indexed(doc: BlueprintDoc): BlueprintDoc {
-	if (doc.refIndex !== undefined) return doc;
-	return produce(doc, (draft) => {
-		ensureReferenceIndex(draft as BlueprintDoc);
-	});
-}
 
 /** Readers of a case type or property, and the declarers of a property, on one side. */
 function catalogReaders(
@@ -1327,9 +1319,9 @@ function moduleDerivedForms(
  * The footprint of the batch that made `after` from `before`, under the
  * Project lookup data the document is published with (`lookup`, whose
  * naming the instances its modules' expressions reach are read with).
- * Each mutation's carriers are read on the state just before it (a
- * carrier born earlier in the batch does not exist in `before`), and every
- * reader is taken on both D and D′.
+ * Each mutation's changed entities are read between the state just before
+ * it and the state just after it (`changedCarriers`), and every reader is
+ * taken on both D and D′.
  */
 export function batchFootprint(
 	before: BlueprintDoc,
@@ -1337,8 +1329,8 @@ export function batchFootprint(
 	mutations: readonly Mutation[],
 	lookup?: LookupFixtureDataSnapshot,
 ): Footprint {
-	const d = indexed(before);
-	const dPrime = indexed(after);
+	const d = before;
+	const dPrime = after;
 	const touched = new Set<string>();
 	const decided = new Set<string>();
 	let appWide = false;
@@ -1350,13 +1342,10 @@ export function batchFootprint(
 			app = true;
 		}
 		if (APP_LEVEL_KINDS.has(mutation.kind)) app = true;
-		for (const carrier of planReferenceIndexMaintenance(state, mutation)
-			.carriers) {
-			touched.add(carrier);
-		}
 		const next = produce(state, (draft) => {
 			applyMutations(draft, [mutation]);
 		});
+		for (const carrier of changedCarriers(state, next)) touched.add(carrier);
 		for (const uuid of subjectsOf(mutation, state, next)) touched.add(uuid);
 		// The app's menu layouts style every menu's screen
 		// (`compiler.ts`, `menuScreens.ts::menuContributionLayout`).

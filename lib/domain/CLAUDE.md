@@ -34,7 +34,7 @@ An app is UUID-keyed records (`modules` / `forms` / `fields`) plus membership ar
 
 Sequence is plain array position. Position belongs to the collection, so entities and nested members carry no parallel `order` key. Every stored ENTITY has a required UUID (modules, forms, fields, user properties, user types, personas, organization levels, location properties, and automations, plus case-list columns, Search inputs, case operations, mapping rows, inline select options, and every addressable automation child); nested members that are not entities, such as case-operation writes and links, and catalog properties and their options, are identified by position and their own keys instead. Hydration restores only derived indexes/prototypes and never invents identity or repairs sequence.
 
-**A membership array IS the sequence.** `formOrder` is keyed by module and `fieldOrder` by form-or-container, so a hierarchical collection's array also says which parent an entity belongs to. A FLAT top-level collection (`userProperties` / `userTypes` / `personas` / `organizationLevels` / `locationProperties` / `automations`) has no parent to express, but it carries an array for the same reason every other collection does: position belongs to the collection, not to the member. A position stored ON the entity has to be computed from the sequence its author could see, so two people adding from one document compute the SAME position, and nothing sorts between two equal positions, which silently strands every later insertion between them. The record and its array cannot drift: `assembleBlueprint` throws when they disagree. All nine top-level entity kinds share one GLOBAL entity-UUID namespace because `blueprint_entities` persists them under one `(app_id, uuid)` primary key. The validator rejects a duplicate before commit and `decomposeBlueprint` repeats the check against each entity's own `uuid` before row assembly, so two identities can never collapse into one durable row. The case list is the one collection with TWO sequences over one set: `caseListConfig.listColumnOrder` and `detailColumnOrder`, both required, both naming every column from birth whatever its visibility. Read either through `orderedColumns(config, surface)`; the `columns` array is the set, and its position means nothing. Two slots are derived and NEVER persisted: `fieldParent` (the field→parent reverse index, rebuilt from `fieldOrder` on load) and `refIndex` (the reference index, built on demand; see `lib/doc`). The type system enforces the strip: `PersistableDoc` is the on-disk shape, `BlueprintDoc` adds the derived slots for in-memory use, and `PersistedBlueprint` (a `never`-typed wall) is what every writer takes so an unstripped doc can't serialize its derived state.
+**A membership array IS the sequence.** `formOrder` is keyed by module and `fieldOrder` by form-or-container, so a hierarchical collection's array also says which parent an entity belongs to. A FLAT top-level collection (`userProperties` / `userTypes` / `personas` / `organizationLevels` / `locationProperties` / `automations`) has no parent to express, but it carries an array for the same reason every other collection does: position belongs to the collection, not to the member. A position stored ON the entity has to be computed from the sequence its author could see, so two people adding from one document compute the SAME position, and nothing sorts between two equal positions, which silently strands every later insertion between them. The record and its array cannot drift: `assembleBlueprint` throws when they disagree. All nine top-level entity kinds share one GLOBAL entity-UUID namespace because `blueprint_entities` persists them under one `(app_id, uuid)` primary key. The validator rejects a duplicate before commit and `decomposeBlueprint` repeats the check against each entity's own `uuid` before row assembly, so two identities can never collapse into one durable row. The case list is the one collection with TWO sequences over one set: `caseListConfig.listColumnOrder` and `detailColumnOrder`, both required, both naming every column from birth whatever its visibility. Read either through `orderedColumns(config, surface)`; the `columns` array is the set, and its position means nothing. One slot is derived and NEVER persisted: `fieldParent` (the field→parent reverse index, rebuilt from `fieldOrder` on load). The reference index is no slot at all: it is an answer of the document, built on demand and remembered for its value (see `lib/doc`). The type system enforces the strip: `PersistableDoc` is the on-disk shape, `BlueprintDoc` adds the derived slot for in-memory use, and `PersistedBlueprint` (a `never`-typed wall) is what every writer takes so an unstripped doc can't serialize its derived state.
 
 `appSettings` is a required root object: `showSavedForms` and `showIncompleteForms`, both off in a new app, and the optional platform declaration `runsOnlyOn`, `"web-apps"` or `"android"`, absent when the app runs in Web Apps and on Android, which a new app declares. Both is the absent key, never a third value. The author chooses the declaration and nothing infers it from a feature; `platforms.ts::declaredPlatforms` is the one reader of its meaning. `setAppSettings` patches the object, and `runsOnlyOn: null` clears the declaration. The fifteen other profile settings Nova states are constants of the emitter (`lib/commcare/appProfileSettings.ts`) and not yet slots of the document.
 
@@ -270,33 +270,33 @@ follows. The native detail follows each ID without applying a case-type
 predicate. `appCaseRelationCatalog` collects stored case links, form writers,
 typed reads and parent menus. A parent menu's relation names the index its
 selection follows: for a menu emitted advanced, the one its loads follow
-(`advancedMenuChainIndex`), and otherwise its held link or `parent`. Because
-that index derives from the whole app, the reference index compares each
-parent-selecting menu's relations when case order or link evidence changes.
-Adding an ordinary question leaves that order alone and needs a menu check
-only where the question could change how that menu carries a case.
+(`advancedMenuChainIndex`), and otherwise its held link or `parent`. That
+index derives from the whole app, and so does the reference index of a
+document (`lib/doc/referenceIndex.ts`), which is built from the document
+whole and so follows every change of case order or link evidence.
 A derivation that remembers an answer by document remembers it for the
 document's value and never for the object it was handed
-(`settled.ts::documentValue`, read first by every such derivation in this
-directory). A document is the keys `documentKeys.ts` lists, so the doc store's
-state, which keeps its actions and counters beside them, the candidate the
-commit gate checked before it, and a copy that changes no part all stand at
-one value and share one set of answers. A new one keys its memo the same way:
-read `documentValue` first, and keep the answer only where the result
-`isDeeplySettled`. A document with a part still open, or a draft, has no
-value without copying, so it gets no remembered answer, and a derivation
-that walks the whole app would then derive each form's links at every
-question. Every stored app is therefore hydrated frozen, and a whole-app
-derivation handed a draft or an open document (the validator run, expression
-inference, the relation catalog, the reference index build, an emission)
-reads `settledCopyOf` it: a frozen copy that shares every settled part, at
-the cost of what the document holds open. A copy is the document at that
-moment, so a document with an open part gets a new one at each call.
-Expression inference is the exception for a draft: a batch infers its draft
-once, over the draft itself, and its pass holds the draft's reads
-(`withHeldDraftReads`), so every remembered question it asks comes from one
-copy. Copy where a measurement shows a walk needs it, and never once per
-mutation of a long batch, where each copy costs the batch's whole writes.
+(`settled.ts::documentValue`). A document is the keys `documentKeys.ts`
+lists, so the doc store's state, which keeps its actions and counters beside
+them, the candidate the commit gate checked before it, and a copy that
+changes no part all stand at one value and share one set of answers. No
+answer is kept under a draft or a document with a part still open, anywhere
+in this directory: such a document can be written after the question, and an
+answer kept under it would be read stale by the next question. A whole-app
+derivation (expression inference and the effective catalog read from it, the
+translation unit inventories, the expression facts, a form's structure and
+its case write views, the relation catalog, the validator run, an emission)
+reads `settledCopyOf` first and keys its memo by the result: the document's
+value where it is settled all the way down, remembered for every holder, and
+otherwise a frozen copy of the document as it stands, which shares every
+settled part and is held by nothing else, so its answers serve that one
+question and are gone with it. A per-entity derivation that reads only its
+entity may instead read `documentValue`, keep its answer only where the
+value `isDeeplySettled`, and compute over the open document otherwise. Every
+stored app is hydrated frozen. A copy costs what the document holds open, and
+a document with an open part gets a new one at each question, so nothing
+asks a whole-app question of a draft once per mutation of a long batch:
+a batch reads its whole app a fixed number of times (`lib/doc/CLAUDE.md`).
 `lib/doc/__tests__/wholeAppDerivationCost.test.ts` holds the count at two app
 sizes for each way a document is held, and `docs/plans/whole-app-answers.md`
 holds what is not built yet. `columnPropertyScope` returns every known
@@ -494,7 +494,7 @@ Every field carries a mutable **form `id`** (the XForm node name; unique among s
 
 **Question identity and case storage are separate.** `Field.id` is only the friendly form question/node name. What a field saves is a write in its form's case operations whose value is its answer; `caseWriteViews.ts::fieldCaseWriteViews` is that field's view, and `lib/doc/fieldCaseWriteMutations.ts::planFieldCaseWrite` the one planner of it. Editing `id` changes the question path only. Retargeting a field's write changes that write only. App-wide property renames use their dedicated semantic mutation and never hide behind a field edit. Naming the module's own type is a write of the form's own case; a write to another type is a create or update operation of its own.
 
-A write belongs to a field's view only when its value is the field's answer alone (`term field` with no filters and no role, or `capture-link` of a capture); a value that computes from the answer saves something else and is not in the view. The views are derived once per document object from the reference index's form carriers (`caseWriteViews.ts::formCaseWriteViews`). `lib/commcare/placement.ts::planPlacements` decides where each operation is kept on the wire; `placements.ts` holds the placement shapes, which a publish records as holds. Which of the own arm and the creates take a slot of Case Management is decided here, in `basicCaseSlots.ts::basicCaseSlots` (the eligibility conditions, the held slots and the subcase index choice), because what a form's entry supplies reads it: `entryDatumSupplies` gives a registration's `new-case` only where its own arm takes the basic slot (`registrationMintsOwnCaseId`) and a `new-child-case` only for a basic subcase at the root (`rootBasicSubcaseCreates`), exactly the datums HQ's entry carries, and `placement.ts` builds every placement on the same answer.
+A write belongs to a field's view only when its value is the field's answer alone (`term field` with no filters and no role, or `capture-link` of a capture); a value that computes from the answer saves something else and is not in the view. A form's case operations save only that form's answers, so a field's views are read from the field's own form (`caseWriteViews.ts::fieldCaseWriteViews`), and every field's views in one form are derived once per document object (`formCaseWriteViews`). `lib/domain` reads no reference index. `lib/commcare/placement.ts::planPlacements` decides where each operation is kept on the wire; `placements.ts` holds the placement shapes, which a publish records as holds. Which of the own arm and the creates take a slot of Case Management is decided here, in `basicCaseSlots.ts::basicCaseSlots` (the eligibility conditions, the held slots and the subcase index choice), because what a form's entry supplies reads it: `entryDatumSupplies` gives a registration's `new-case` only where its own arm takes the basic slot (`registrationMintsOwnCaseId`) and a `new-child-case` only for a basic subcase at the root (`rootBasicSubcaseCreates`), exactly the datums HQ's entry carries, and `placement.ts` builds every placement on the same answer.
 
 **A name CommCare keeps for a case's own information is saved only where CommCare HQ already saves it.** `standardCaseProperties.ts::isHeldOnlyCaseWriteName` names them: every reserved name a Save to Case block keeps as a leaf (`isSavedFormReservedCaseUpdateProperty`) and the `name` leaf. A write of one is admitted only when the reading of an app from CommCare HQ marked it (`CaseOperationWrite.reservedName`), and the planner keeps its change in a Save to Case block, the only place either runtime keeps such a leaf as written: no slot of Case Management and no advanced action can save it, since HQ's validator refuses a reserved word among a form's case properties, an advanced action's included (`basicCaseSlots.ts::writesHeldOnlyCaseWriteName`, `advancedEntryDatums.ts::loadClause` and `openActionClause`, reason `reserved-property-name`; `helpers/validators.py::IndexedFormBaseValidator.check_case_properties`), and a recorded place that would is one the change can no longer be kept at. Such a write always needs its mark, so no edit makes it unneeded. No editor states the mark, and a write's name never changes under it: a write sent back under another name is a new write, a case property rename that renames the leaf drops the mark (`mutations/referenceRewrites.ts::rewriteFormReferenceSlots`), the inverse the rename's undo records gives it back (`lib/doc/casePropertyRenames.ts::invertCasePropertyRenameMutation`, `reservedNameWrites`), and an edit of its value or condition keeps it. The verdict reads the document alone, never where a publish recorded the change is kept, so the same edit gets the same answer before and after a publish. `heldOnlyCaseWriteNameSentence` is the one sentence per cause (the device and HQ's server keeping different values, the device taking `userid` as the owner, HQ's Case Management refusing the name), which the gate, the builder's picker and the case change tools all speak.
 
@@ -756,8 +756,8 @@ the source’s submitted changes, including shared entries and otherwise
 links. In a cycle, revisit a form only when one of its choices gains a
 new opening type. An incoming link to one choice leaves the other choices’
 lists intact. A manual assignment has a separate type check on the case
-it carries. The link catalog and reference index use the same evidence
-(`automaticCarryInputs`), including a source with no case writes.
+it carries. `automaticCarriedTypes` gives those types for one form,
+including a source with no case writes.
 
 An explicit link checks the case when Android queues its destination.
 If an earlier destination changes that case before the waiting form

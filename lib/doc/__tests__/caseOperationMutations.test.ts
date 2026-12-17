@@ -21,12 +21,7 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
-import {
-	buildReferenceIndex,
-	declarersOf,
-	referencingSlotsOf,
-	withReferenceIndex,
-} from "@/lib/doc/referenceIndex";
+import { declarersOf, referencingSlotsOf } from "@/lib/doc/referenceIndex";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
@@ -1326,7 +1321,6 @@ describe("case-operation persistence and reference participation", () => {
 			);
 		});
 		assertAdmittedDoc(doc);
-		doc = withReferenceIndex(doc);
 
 		expect(
 			referencingSlotsOf(doc, entityTargetKey(CREATE)).get(formUuid),
@@ -1433,7 +1427,6 @@ describe("case-operation persistence and reference participation", () => {
 		const write = next.forms[formUuid].caseOperations?.[1].writes?.[0];
 		expect(write?.property).toBe("display_name");
 		expect(write?.value).toEqual(term(prop("patient", "display_name")));
-		expect(next.refIndex).toEqual(buildReferenceIndex(next));
 	});
 });
 

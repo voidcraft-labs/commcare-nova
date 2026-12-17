@@ -1082,8 +1082,7 @@ const PENDING: Expression = Object.freeze({ kind: "match-none" });
 /** `doc` with the slots a draw adds, each holding `PENDING`, and the
  *  properties it adds declared on every case type. */
 function withAddedSlots(doc: BlueprintDoc): BlueprintDoc {
-	const { refIndex: _derived, ...persisted } = doc;
-	const next = structuredClone(persisted) as BlueprintDoc;
+	const next = structuredClone(doc);
 	for (const type of next.caseTypes ?? [])
 		for (const added of ADDED_PROPERTIES)
 			if (!type.properties.some((property) => property.name === added.name))
@@ -1343,8 +1342,7 @@ export function withPool(
  * condition and a form's display condition then hold.
  */
 export function withParentSelections(doc: BlueprintDoc): BlueprintDoc {
-	const { refIndex: _derived, ...persisted } = doc;
-	let current = persisted as BlueprintDoc;
+	let current = doc;
 	for (const moduleUuid of current.moduleOrder) {
 		const module = current.modules[moduleUuid];
 		if (

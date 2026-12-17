@@ -152,7 +152,7 @@ def _round_trip_relative_number(author, app_id, config, run_worker):
     assert first["kind"] == "read", first.get("findings")
     assert first["firstPublishPlaces"][0] == {"id": "forms-and-settings-rewritten", "places": [""]}
     assert [entry["id"] for entry in first["firstPublishPlaces"]] == first["firstPublish"]
-    doc = {k: v for k, v in first["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
+    doc = {k: v for k, v in first["held"][0]["found"].items() if k != "fieldParent"}
     [module_uuid] = doc["moduleOrder"]
     form_uuids = doc["formOrder"][module_uuid]
     form_uuid = form_uuids[0]

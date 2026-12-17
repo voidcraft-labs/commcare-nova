@@ -571,7 +571,7 @@ def test_mixed_case_list_filter_round_trips_to_the_same_hq_app(
         [published] = retain.run_bundle([{**request, "input": read_source()}])
         assert published["kind"] == "read", published.get("findings")
         baseline = {key: value for key, value in published["held"][0]["found"].items()
-                    if key not in {"fieldParent", "refIndex"}}
+                    if key != "fieldParent"}
         _edit_case_list_filter(project, editor_driver, "1")
         [later] = retain.run_bundle([{**request, "input": read_source(), "expected": baseline, "reviewChanges": True}])
         assert later["kind"] == "read" and later["review"]["kind"] == "changes", later
@@ -793,7 +793,7 @@ def test_raw_xpath_in_the_tile_connection_name_can_read_outside_the_connection(
             [published] = retain.run_bundle([{**request, "input": read_group_source()}])
             assert published["kind"] == "read", published.get("findings")
             baseline = {key: entry for key, entry in published["held"][0]["found"].items()
-                        if key not in {"fieldParent", "refIndex"}}
+                        if key != "fieldParent"}
             _edit_tile_group_identifier(project, editor_driver, "parent[../../case_name = 'Ben']")
             [later] = retain.run_bundle([{**request, "input": read_group_source(), "expected": baseline,
                                          "reviewChanges": True}])
@@ -1259,7 +1259,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
 
                 with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
                     published = read_published("grouped-connection-published")["held"][0]["found"]
-                    published = {name: value for name, value in published.items() if name not in {"fieldParent", "refIndex"}}
+                    published = {name: value for name, value in published.items() if name != "fieldParent"}
                     _edit_tile_group_identifier(project, editor_driver, "my.parent/@relationship[. = 'extension']")
                     later = read_published("grouped-connection-later-hq-edit", expected=published, reviewChanges=True)
                     review = later["review"]
@@ -1456,7 +1456,7 @@ def test_search_grouping_reads_the_relationship_of_the_installed_result_tree(
                 assert published["kind"] == "read", published.get("findings")
                 expected = {
                     key: value for key, value in published["held"][0]["found"].items()
-                    if key not in {"fieldParent", "refIndex"}
+                    if key != "fieldParent"
                 }
                 saved_profile(project, custom_properties={"cc-index-case-search-results": "no" if indexed else "yes"})
                 [reviewed] = retain.run_bundle([{
@@ -1891,7 +1891,7 @@ def test_web_apps_keeps_the_tile_setting_but_uses_it_only_for_a_single_case_datu
                 config = raw["modules"][raw["moduleOrder"][0]]["caseListConfig"]
                 assert config["tile"]["persistOnForms"] is True
                 assert config["selection"]["kind"] == "multiple"
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in raw.items() if key != "fieldParent"}, result
 
             original, _ = read("source")
             [form_uuid] = [uuid for uuid, form in original["forms"].items() if form["name"] == "Record visit"]

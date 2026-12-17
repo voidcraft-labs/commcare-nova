@@ -57,7 +57,6 @@ import { readBackDifferences } from "@/lib/deployment/reading/readBack";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type BlueprintDoc, blueprintDocSchema } from "@/lib/domain";
 import { LANE_BROUGHT_IN_AT, readForLane } from "@/proof/reader/laneReading";
 import { LANE_TARGET } from "@/proof/reader/retainedPeer";
@@ -134,7 +133,6 @@ function byHandKeys(
 	const doc = hydratePersistedBlueprint(
 		blueprintDocSchema.parse(rekeyed(storedDocument(reading.doc))),
 	);
-	ensureReferenceIndex(doc);
 	return doc;
 }
 

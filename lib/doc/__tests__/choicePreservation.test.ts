@@ -12,7 +12,6 @@ import { createBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations"
 import { withChoicePreservation } from "@/lib/doc/kindConversionCascade";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
-import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -324,7 +323,7 @@ describe("choice preservation during field edits", () => {
 	});
 
 	it("rewrites admitted field, operation, and Connect carriers", () => {
-		let doc = editDoc(fixture(), (doc) => {
+		const doc = editDoc(fixture(), (doc) => {
 			doc.forms[FORM].caseOperations = [
 				// The form's own case change stays first.
 				...(doc.forms[FORM].caseOperations ?? []),
@@ -352,7 +351,6 @@ describe("choice preservation during field edits", () => {
 				},
 			});
 		});
-		doc = withReferenceIndex(doc);
 		assertAdmittedDoc(doc);
 		const before = choices(doc);
 		const planned = change(doc, [convert]);

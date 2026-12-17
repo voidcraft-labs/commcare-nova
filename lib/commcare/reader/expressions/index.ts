@@ -317,7 +317,7 @@ export function cloned(
 	doc: BlueprintDoc,
 	change: (draft: BlueprintDoc) => void,
 ): BlueprintDoc {
-	if (doc.refIndex === undefined && isDeeplySettled(doc)) {
+	if (isDeeplySettled(doc)) {
 		const next = produce(doc, (draft) => {
 			change(draft as BlueprintDoc);
 		});

@@ -21,7 +21,6 @@ import {
 	type AdmittedMutationStages,
 	isAdmittedMutationBatch,
 } from "@/lib/doc/mutationAdmission";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
 import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc, CaseListConfig, Uuid } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain";
@@ -1079,32 +1078,6 @@ function assertPersistedShapeParses(doc: BlueprintDoc, context: string): void {
 	}
 }
 
-/**
- * The reference-index parity invariant, asserted over the same
- * tool-grown sequences: every committed doc carries an incrementally
- * maintained index (the gate's candidate apply seeded it), and it must
- * deep-equal a from-scratch rebuild. The dedicated raw-mutation fuzz
- * (`lib/doc/__tests__/referenceIndex.fuzz.test.ts`) covers the kinds
- * the tools don't drive; this run covers the real tool batches —
- * atomic creations, the retirement cascade's granular catalog batch,
- * multi-stage edits — so the two alphabets meet in the middle.
- */
-function assertIndexParity(doc: BlueprintDoc, context: string): void {
-	// Presence is asserted, not assumed: every doc this fuzz sees after
-	// the preludes was produced by the gated tool path, whose candidate
-	// apply seeds the index — if a refactor ever stops that seeding, the
-	// parity check below must fail loudly rather than become a green
-	// no-op over `undefined`.
-	expect(
-		doc.refIndex,
-		`the tool path stopped carrying a reference index at ${context} — every parity assertion in this suite is vacuous without it`,
-	).toBeDefined();
-	expect(
-		doc.refIndex,
-		`reference index diverged from rebuild at ${context}`,
-	).toEqual(buildReferenceIndex(doc));
-}
-
 // Domain fixtures provide standing targets for canonical refinement. Private
 // structural construction and checkpoint isolation are exercised by the
 // durable iterative-creation suite. Configuration calls below still exercise
@@ -1494,7 +1467,6 @@ describe("seeded refinement sequences preserve admitted canonical state", () => 
 					);
 
 					assertZeroFindings(doc, "standard prelude");
-					assertIndexParity(doc, "standard prelude");
 					assertPersistedShapeParses(doc, "standard prelude");
 					for (const [i, op] of ops.entries()) {
 						const invocationStart = ctx.invocations.length;
@@ -1516,7 +1488,6 @@ describe("seeded refinement sequences preserve admitted canonical state", () => 
 						tallyRetirementArms(retirementArms, invocations);
 						doc = next;
 						assertZeroFindings(doc, `standard op#${i} ${op.type}`);
-						assertIndexParity(doc, `standard op#${i} ${op.type}`);
 						assertPersistedShapeParses(doc, `standard op#${i} ${op.type}`);
 					}
 				},
@@ -1569,7 +1540,6 @@ describe("seeded refinement sequences preserve admitted canonical state", () => 
 					);
 
 					assertZeroFindings(doc, "connect prelude");
-					assertIndexParity(doc, "connect prelude");
 					assertPersistedShapeParses(doc, "connect prelude");
 					for (const [i, op] of ops.entries()) {
 						const invocationStart = ctx.invocations.length;
@@ -1593,7 +1563,6 @@ describe("seeded refinement sequences preserve admitted canonical state", () => 
 						}
 						doc = next;
 						assertZeroFindings(doc, `connect op#${i} ${op.type}`);
-						assertIndexParity(doc, `connect op#${i} ${op.type}`);
 						assertPersistedShapeParses(doc, `connect op#${i} ${op.type}`);
 					}
 				},

@@ -238,7 +238,7 @@ def _publish_twice(author, app_id, original, observe, evidence, *, check_doc, qu
             "holds": [{"key": "app", "pointer": "", "value": None}],
         }])
         assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
-        doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
+        doc = {k: v for k, v in reading["held"][0]["found"].items() if k != "fieldParent"}
         check_doc(doc)
         if link:
             links._assert_link_claims(source, reading, *link)

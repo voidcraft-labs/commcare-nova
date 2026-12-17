@@ -59,10 +59,7 @@ import {
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { ancestorWalk } from "@/lib/domain/advancedModule";
-import {
-	appCaseRelationCatalog,
-	carrierCaseRelations,
-} from "@/lib/domain/appCaseRelations";
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { caseOperationsWithLinkTypes } from "@/lib/domain/caseLinkOwners";
 import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
@@ -2986,26 +2983,15 @@ describe("a read no one name walks for every member", () => {
 				new Set(condition === "whole change" ? [OP("convert")] : []),
 			);
 			const catalog = appCaseRelationCatalog(changed);
-			const readBack = carrierCaseRelations(
-				changed,
-				registration,
-				"member",
-				order.directTargetTypes,
-			).filter(
-				({ origin, edge }) =>
-					origin === "member" && edge.identifier === "guardian",
-			);
 			if (condition === "type") {
 				expect(order.directTargetTypes.get(OP("connect"))).toEqual(
 					new Set(["member", "visit"]),
 				);
 				expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
 				expect(catalog.edges("member", "guardian")).toHaveLength(1);
-				expect(readBack).toHaveLength(1);
 			} else {
 				expect(codes(changed)).toEqual([]);
 				expect(catalog.edges("member", "guardian")).toEqual([]);
-				expect(readBack).toEqual([]);
 			}
 			expect(catalog.edges("visit", "guardian")).toHaveLength(1);
 

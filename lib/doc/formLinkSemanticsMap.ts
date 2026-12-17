@@ -417,8 +417,7 @@ export function mapFormLinkSemantics(doc: BlueprintDoc): {
 
 	const forms: Record<Uuid, Form> = { ...doc.forms };
 	const current = (): BlueprintDoc => {
-		const { refIndex: _refIndex, ...rest } = doc;
-		return { ...rest, forms: { ...forms } } as BlueprintDoc;
+		return { ...doc, forms: { ...forms } };
 	};
 	const settle = (formUuid: Uuid, slots: AfterSubmitSlots) => {
 		forms[formUuid] = formWithSlots(doc.forms[formUuid], slots);

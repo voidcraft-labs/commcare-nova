@@ -1704,7 +1704,7 @@ def test_case_type_label_keeps_the_same_target_after_publish(
         assert edit in reopened.stored_source
         worker("nova-reopened")
         published = read("published")["held"][0]["found"]
-        published = {key: value for key, value in published.items() if key not in {"fieldParent", "refIndex"}}
+        published = {key: value for key, value in published.items() if key != "fieldParent"}
         later = "Name confirmed in HQ"
         changed = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id, edit={
             "way": "builder-model", "path": "/data/full_name", "label": later,
@@ -2388,7 +2388,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
             })
             assert later.loaded and later.saved and not later.page_errors
             baseline = {key: value for key, value in published["held"][0]["found"].items()
-                        if key not in {"fieldParent", "refIndex"}}
+                        if key != "fieldParent"}
             [review] = retain.run_bundle([{"id": "later-hq-guard-question", "mode": "first-read",
                 "input": source_after_edit(), "expected": baseline, "reviewChanges": True}])
             assert review["review"]["kind"] == "changes", review
@@ -2750,7 +2750,7 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
         }])
         assert published["kind"] == "read", published.get("findings")
         baseline = {key: value for key, value in published["held"][0]["found"].items()
-                    if key not in {"fieldParent", "refIndex"}}
+                    if key != "fieldParent"}
         later = "Name checked in HQ"
         changed = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id, edit={
             "way": "builder-model", "path": "/data/full_name", "label": later,

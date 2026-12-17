@@ -18,7 +18,6 @@ import {
 	type LookupValidationContext,
 } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
 import type { BlueprintDoc, PersistableDoc } from "@/lib/domain/blueprint";
 import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
 import { walkAuthoredAssetRefs } from "@/lib/domain/mediaRefs";
@@ -298,7 +297,6 @@ export interface RuntimeProbeStoredProjectLookupReference {
 export interface RuntimeProbeAppAudit {
 	readonly parsed: boolean;
 	readonly gateFindingCount: number;
-	readonly localReferenceIndexFindingCount: number;
 	readonly projectReferenceIndexFindingCount: number;
 	readonly mediaReferenceProjectionFindingCount: number;
 }
@@ -308,7 +306,6 @@ export interface CanonicalRuntimeDatabaseProbeReport {
 	readonly parsedAppCount: number;
 	readonly parserFindingCount: number;
 	readonly gateFindingCount: number;
-	readonly localReferenceIndexFindingCount: number;
 	readonly projectReferenceIndexFindingCount: number;
 	readonly mediaReferenceProjectionFindingCount: number;
 	readonly findingCount: number;
@@ -377,15 +374,6 @@ export function summarizeRuntimeProbeAppAudits(
 			nonnegativeFindingCount(audit.gateFindingCount, "gate finding count"),
 		0,
 	);
-	const localReferenceIndexFindingCount = audits.reduce(
-		(sum, audit) =>
-			sum +
-			nonnegativeFindingCount(
-				audit.localReferenceIndexFindingCount,
-				"local reference-index finding count",
-			),
-		0,
-	);
 	const projectReferenceIndexFindingCount = audits.reduce(
 		(sum, audit) =>
 			sum +
@@ -409,13 +397,11 @@ export function summarizeRuntimeProbeAppAudits(
 		parsedAppCount,
 		parserFindingCount,
 		gateFindingCount,
-		localReferenceIndexFindingCount,
 		projectReferenceIndexFindingCount,
 		mediaReferenceProjectionFindingCount,
 		findingCount:
 			parserFindingCount +
 			gateFindingCount +
-			localReferenceIndexFindingCount +
 			projectReferenceIndexFindingCount +
 			mediaReferenceProjectionFindingCount,
 	};
@@ -649,7 +635,6 @@ export function runtimeMediaRequirementsHold(
 
 export function auditRuntimeProbeParsedBlueprint(args: {
 	readonly doc: BlueprintDoc;
-	readonly appName: string;
 	readonly projectId: string;
 	readonly lookupContext: LookupValidationContext;
 	readonly storedProjectLookupReferences: readonly RuntimeProbeStoredProjectLookupReference[];
@@ -660,23 +645,10 @@ export function auditRuntimeProbeParsedBlueprint(args: {
 		[],
 		args.lookupContext,
 	);
-	const mutationVerdict = mutationCommitVerdict(
-		args.doc,
-		admitMutationBatch([{ kind: "setAppName", name: args.appName }]),
-		args.lookupContext,
-	);
 	const targets = extractLookupReferenceTargets(args.doc);
 	return {
 		parsed: true,
 		gateFindingCount: absoluteVerdict.ok ? 0 : absoluteVerdict.findings.length,
-		localReferenceIndexFindingCount:
-			mutationVerdict.nextDoc.refIndex !== undefined &&
-			deepEqual(
-				mutationVerdict.nextDoc.refIndex,
-				buildReferenceIndex(mutationVerdict.nextDoc),
-			)
-				? 0
-				: 1,
 		projectReferenceIndexFindingCount: deepEqual(
 			args.storedProjectLookupReferences,
 			expectedProjectLookupReferences(args.projectId, targets),
@@ -831,7 +803,6 @@ export async function runCanonicalRuntimeDatabaseProbe(
 					audits.push({
 						parsed: false,
 						gateFindingCount: 0,
-						localReferenceIndexFindingCount: 0,
 						projectReferenceIndexFindingCount: 0,
 						mediaReferenceProjectionFindingCount: 0,
 					});
@@ -871,7 +842,6 @@ export async function runCanonicalRuntimeDatabaseProbe(
 					});
 				const audit = auditRuntimeProbeParsedBlueprint({
 					doc,
-					appName: blueprint.appName,
 					projectId: carriers.projectId,
 					lookupContext,
 					storedProjectLookupReferences: storedTargets,
@@ -886,7 +856,6 @@ export async function runCanonicalRuntimeDatabaseProbe(
 						carriers.projectId,
 						blueprint,
 						audit.gateFindingCount,
-						audit.localReferenceIndexFindingCount,
 						audit.projectReferenceIndexFindingCount,
 						audit.mediaReferenceProjectionFindingCount,
 					]),
@@ -1005,7 +974,6 @@ export async function runCanonicalRuntimeDatabaseProbe(
 		parsedAppCount: report.parsedAppCount,
 		parserFindingCount: report.parserFindingCount,
 		gateFindingCount: report.gateFindingCount,
-		localReferenceIndexFindingCount: report.localReferenceIndexFindingCount,
 		projectReferenceIndexFindingCount: report.projectReferenceIndexFindingCount,
 		mediaReferenceProjectionFindingCount:
 			report.mediaReferenceProjectionFindingCount,

@@ -2006,8 +2006,6 @@ function underProposedDeclaration(
 	if (choice === undefined || choice.mutations.length === 0) return doc;
 	return withCandidate(doc, (draft) => {
 		applyMutations(draft, choice.mutations);
-		// The index is derived state the reader's documents never hold.
-		delete draft.refIndex;
 	});
 }
 

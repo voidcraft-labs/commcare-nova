@@ -5,7 +5,6 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { duplicateFieldMutations } from "@/lib/doc/duplicateFieldMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
@@ -152,7 +151,6 @@ function baseDoc(field = selectField()): BlueprintDoc {
 		fieldOrder: { [FORM]: [FIELD, testUuid("lookup-spare")] },
 		fieldParent: { [FIELD]: FORM, [testUuid("lookup-spare")]: FORM },
 	};
-	doc.refIndex = buildReferenceIndex(doc);
 	assertAdmittedDoc(doc, lookupContext);
 	return doc;
 }
@@ -167,7 +165,6 @@ function emptyDoc(): BlueprintDoc {
 		fieldOrder: { [FORM]: [testUuid("lookup-spare")] },
 		fieldParent: { [testUuid("lookup-spare")]: FORM },
 	};
-	empty.refIndex = buildReferenceIndex(empty);
 	assertAdmittedDoc(empty, lookupContext);
 	return empty;
 }

@@ -71,7 +71,7 @@ export * from "./postSubmit";
 export * from "./prose";
 export * from "./proseExpression";
 export * from "./records";
-export * from "./referenceIndex";
+export * from "./referenceKeys";
 export * from "./referenceNames";
 export * from "./referenceSlots";
 export * from "./searchRuntimeValidationMessages";

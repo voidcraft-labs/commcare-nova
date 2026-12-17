@@ -10,10 +10,11 @@ import {
 	CASE_SCALAR_PROPERTY_NAMES,
 	casePropertyOptionTranslationUnitId,
 	caseWriteKeyOf,
-	collectTranslationUnits,
 	mapCasePropertiesInProse,
 	materializableCaseTypes,
 	sameCaseWriteKey,
+	snapshotTranslationUnits,
+	translationUnitsById,
 } from "@/lib/domain";
 import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
 import {
@@ -34,6 +35,7 @@ import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignments";
 import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { moduleCaseProperties } from "./moduleCaseProperties";
 import {
 	renamedCaseOperationProperty,
@@ -119,10 +121,11 @@ function issue(
 /**
  * Validate the explicit app-wide rename against the batch-start Blueprint.
  *
- * The command is batch-exclusive at wire admission. This planner proves the
- * remaining document-local facts: the relation is a lossless partial
- * bijection over materializable JSON properties, and an occupied destination
- * moves away in the same relation. Authoritative row and parked-value
+ * The command is the only mutation of its batch, at wire admission and in
+ * `applyMutations` itself, so the batch-start Blueprint is the document just
+ * before it. This planner proves the remaining document-local facts: the
+ * relation is a lossless partial bijection over materializable JSON
+ * properties, and an occupied destination moves away in the same relation. Authoritative row and parked-value
  * vacancy is re-proved inside the persistence transaction.
  */
 export function planCasePropertyRenames(
@@ -401,6 +404,7 @@ export function applyReservedNameWrites(
 export function applyCasePropertyRenamePlan(
 	draft: Draft<BlueprintDoc>,
 	plan: CasePropertyRenamePlan,
+	before: BlueprintDoc,
 ): void {
 	const destinationBySource = new Map(
 		plan.entries.map((entry) => [
@@ -410,27 +414,43 @@ export function applyCasePropertyRenamePlan(
 	);
 	const resolve = (caseType: string, property: string): string | undefined =>
 		destinationBySource.get(pairKey(caseType, property));
-	rewriteCasePropertyCarriers(draft as unknown as BlueprintDoc, resolve);
+	rewriteCasePropertyCarriers(
+		draft as unknown as BlueprintDoc,
+		resolve,
+		before,
+	);
 }
 
+/**
+ * Rewrite every carrier of `doc` that names a property `resolve` renames.
+ *
+ * Every fact the rewrite reads (the relation catalog, each write's case,
+ * each menu's property owners, the translation units the old names own) is
+ * read from `before`, the document as it stood before the rename, which the
+ * rewrite does not touch: settled, its answers are derived once and kept.
+ * `doc` is only written to. Only the translation units the new names own are
+ * read after the rewrite, from one settled copy of `doc` as it then stands.
+ */
 export function rewriteCasePropertyCarriers(
 	doc: BlueprintDoc,
 	resolve: (caseType: string, property: string) => string | undefined,
+	given: BlueprintDoc = doc,
 ): void {
-	const relationTypes = caseTypesWithRelations(doc);
+	const before = settledCopyOf(given);
+	const relationTypes = caseTypesWithRelations(before);
 	// Snapshot the written names before rewriting any slot. A formula and
 	// its bind follow the same write, even during a simultaneous rename.
 	const caseEffectRenames = new Map<string, string>();
-	for (const [module, formUuids] of Object.entries(doc.formOrder)) {
+	for (const [module, formUuids] of Object.entries(before.formOrder)) {
 		for (const formUuid of formUuids) {
-			const form = doc.forms[formUuid];
+			const form = before.forms[formUuid];
 			if (form === undefined) continue;
 			for (const operation of form.caseOperations ?? []) {
 				for (const write of operation.writes ?? []) {
 					const renamed = renamedCaseOperationProperty(form, operation, write, {
-						doc,
+						doc: before,
 						caseTypes: relationTypes,
-						moduleCaseType: doc.modules[module]?.caseType,
+						moduleCaseType: before.modules[module]?.caseType,
 						resolveCaseProperty: resolve,
 					});
 					if (renamed === write.property) continue;
@@ -451,9 +471,6 @@ export function rewriteCasePropertyCarriers(
 		caseEffectRenames.size === 0
 			? undefined
 			: (node) => caseEffectRenames.get(formNodeKey(node));
-	const translationUnitsBefore = new Map(
-		collectTranslationUnits(doc).map((unit) => [unit.id, unit]),
-	);
 	for (const field of Object.values(doc.fields)) {
 		rewriteFieldReferenceSlots(field, {
 			resolveCaseProperty: resolve,
@@ -462,17 +479,21 @@ export function rewriteCasePropertyCarriers(
 		});
 	}
 	for (const [moduleUuid, formUuids] of Object.entries(doc.formOrder)) {
-		const moduleCaseType = doc.modules[moduleUuid]?.caseType;
+		const moduleCaseType = before.modules[moduleUuid]?.caseType;
 		for (const formUuid of formUuids) {
 			const form = doc.forms[formUuid];
 			if (form === undefined) continue;
 			for (const assignment of form.openingAssignments ?? []) {
-				const type = openingAssignmentPropertyType(doc, form.uuid, assignment);
+				const type = openingAssignmentPropertyType(
+					before,
+					form.uuid,
+					assignment,
+				);
 				const renamed = type && resolve(type, assignment.property);
 				if (renamed) assignment.property = renamed;
 			}
 			rewriteFormReferenceSlots(form, {
-				doc,
+				doc: before,
 				resolveCaseProperty: resolve,
 				resolveCaseEffect,
 				caseTypes: relationTypes,
@@ -481,10 +502,10 @@ export function rewriteCasePropertyCarriers(
 		}
 	}
 	for (const module of Object.values(doc.modules)) {
-		rewriteModuleCaseRefs(module, resolve, doc);
+		rewriteModuleCaseRefs(module, resolve, before, () => relationTypes);
 	}
 	for (const automation of Object.values(doc.automations ?? {})) {
-		rewriteAutomationCaseProperties(doc, automation, resolve);
+		rewriteAutomationCaseProperties(before, automation, resolve);
 	}
 	for (const caseType of doc.caseTypes ?? []) {
 		for (const property of caseType.properties) {
@@ -500,9 +521,8 @@ export function rewriteCasePropertyCarriers(
 		}
 	}
 	if (doc.localization !== undefined) {
-		const translationUnitsAfter = new Map(
-			collectTranslationUnits(doc).map((unit) => [unit.id, unit]),
-		);
+		const translationUnitsBefore = snapshotTranslationUnits(before);
+		const translationUnitsAfter = translationUnitsById(doc);
 		for (const translations of Object.values(doc.localization.translations)) {
 			/* Build the complete post-rename map away from the live record. In a
 			 * simultaneous swap or cycle, one unit's destination is another unit's
@@ -536,7 +556,7 @@ export function rewriteCasePropertyCarriers(
 						mapCasePropertiesInExpression(
 							expression,
 							resolve,
-							doc.caseTypes ?? [],
+							before.caseTypes ?? [],
 							resolveCaseEffect,
 						),
 					);

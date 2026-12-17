@@ -15,10 +15,7 @@ import { diffDocsToMutations } from "../diffDocsToMutations";
 import { duplicateFieldMutations } from "../duplicateFieldMutations";
 import { toPersistableDoc } from "../fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "../lookupReferences";
-import {
-	buildReferenceIndex,
-	referencingCarrierUuids,
-} from "../referenceIndex";
+import { referencingCarrierUuids } from "../referenceIndex";
 import { createBlueprintDocStore } from "../store";
 import { type Mutation, mutationSchema } from "../types";
 import { assertAdmittedDoc } from "./admittedDoc";
@@ -150,7 +147,6 @@ it("renames label, candidate and selected properties together and blocks deletin
 			),
 		},
 	});
-	expect(renamed.refIndex).toEqual(buildReferenceIndex(renamed));
 	expect(
 		referencingCarrierUuids(renamed, casePropertyTargetKey("clinic", "region")),
 	).toEqual([]);
@@ -251,5 +247,4 @@ it("duplicates a repeated dependent choice with references to its own cloned ans
 	expect(
 		mutationCommitVerdict(cloned, [invalid], LOOKUP_CONTEXT_UNAVAILABLE).ok,
 	).toBe(false);
-	expect(cloned.refIndex).toEqual(buildReferenceIndex(cloned));
 });

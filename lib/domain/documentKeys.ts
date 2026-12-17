@@ -37,7 +37,6 @@ const DOCUMENT_KEYS = {
 	personaOrder: true,
 	personas: true,
 	publishedQuestions: true,
-	refIndex: true,
 	userProperties: true,
 	userPropertyOrder: true,
 	userTypeOrder: true,

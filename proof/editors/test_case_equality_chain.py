@@ -243,7 +243,7 @@ def test_save_to_case_preserves_nested_equality_across_both_publishes(hq, core_r
                 [checked] = matched
                 assert checked["kind"] == "read" and checked["differences"] == [], checked
             doc = {key: value for key, value in result["held"][0]["found"].items()
-                   if key not in {"fieldParent", "refIndex"}}
+                   if key != "fieldParent"}
             [form] = doc["forms"].values()
             [create] = form["caseOperations"]
             assert create["action"] == "create" and create["caseType"] == "visit"

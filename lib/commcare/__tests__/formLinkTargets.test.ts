@@ -70,11 +70,8 @@ function withOnlyDestination(
 		formLinks: _links,
 		...rest
 	} = form;
-	// The reference index is derived from the forms, so the probe's document
-	// carries none of the original's.
-	const { refIndex: _refIndex, ...base } = doc;
 	return {
-		...base,
+		...doc,
 		forms: {
 			...doc.forms,
 			[formUuid]: { ...rest, formLinks: [{ uuid: PROBE, target }] },

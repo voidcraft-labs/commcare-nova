@@ -263,7 +263,7 @@ def test_hq_form_submission_notice_uses_account_language_then_build_default(
                 }])
                 assert result["kind"] == "read", result.get("findings")
                 doc = result["held"][0]["found"]
-                return {key: value for key, value in doc.items() if key not in {"fieldParent", "refIndex"}}, result
+                return {key: value for key, value in doc.items() if key != "fieldParent"}, result
 
             original_doc, imported = read("submit-notice-authored")
             assert "unused-translation-keys-removed" in imported["firstPublish"], imported["firstPublish"]

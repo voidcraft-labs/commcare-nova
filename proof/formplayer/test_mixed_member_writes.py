@@ -154,7 +154,7 @@ def _review_later_hq_edit(author, app_id, reading, read_source, evidence):
     assert published["kind"] == "read", published.get("findings")
     baseline = {
         key: value for key, value in published["held"][0]["found"].items()
-        if key not in {"fieldParent", "refIndex"}
+        if key != "fieldParent"
     }
     label = "Count household members"
     saved = ops.builder_save(author, app_id, 0, 1, edit={

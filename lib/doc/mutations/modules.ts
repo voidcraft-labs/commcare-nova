@@ -25,6 +25,7 @@ import {
 	withCanonicalSearchInputOptions,
 } from "@/lib/domain";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
+import { firstMenuOpensOneCase } from "@/lib/domain/menuScreens";
 import { replaceMediaLanguageEntry } from "@/lib/domain/multimedia";
 import {
 	editNavigationDefaultFiles,
@@ -993,86 +994,213 @@ function formsReadingFirstMenuCase(draft: Draft<BlueprintDoc>): Uuid[] {
 	return forms;
 }
 
-/** Whether every form listed from a menu above opens one chosen case ahead
- *  of a write, with the after-submit of each form whose offered set reads
- *  it; `undefined` where no form reads it. */
-export interface FirstMenuCaseWatch {
-	readonly opensOneCase: boolean;
-	readonly before: ReadonlyMap<Uuid, PostSubmitDestination | undefined>;
-}
-
 /**
- * The menus of one batch's draft that list their forms in the menu above,
- * kept across the batch so a write of a menu or a form, where no menu does,
- * learns that no form reads the first menu's case without a walk of every
- * menu. Derived from the draft on first use; `addModule`, `updateModule`
- * and `removeModule` are the writes that set or drop the flag, and `after`
- * re-reads it for the menu each names.
+ * One batch's care for the forms whose offered set reads whether every form
+ * listed from a menu above opens one chosen case
+ * (`menuScreens.ts::firstMenuOpensOneCase`, `menu-opens-with-first-menu-case`):
+ * the forms of each menu that keeps its screen under a menu above. The fact
+ * reads the menus, the forms' types and which menu holds which form, so any
+ * write of a menu or a form can turn it. A batch reads it at its start and
+ * at its end, and besides only where it writes a destination the fact
+ * decides, never once per mutation.
+ *
+ * At the batch's end every such form holds destinations it is offered, as
+ * `reconcilePostSubmitWithMenuShape` keeps them, each carried from the fact
+ * it was last set under:
+ *
+ *   - a slot the batch leaves alone, from the fact as the batch found it, so
+ *     a batch that turns the fact and turns it back changes no destination;
+ *   - a destination the batch writes (a form it adds, `updateForm`'s
+ *     `postSubmit`, `setFormOtherwise`), from the fact as that write found
+ *     it. Written ahead of the turn that withholds it, it moves to the
+ *     nearest offered, as it does where each step is a batch of its own.
+ *     Written where the form is not offered it, it stays, and the gate
+ *     refuses it.
+ *
+ * A slot the batch writes is never pinned: left absent it takes the default
+ * the batch ends with.
  */
-export class MenusAbove {
-	private menus: Set<string> | undefined;
+export class FirstMenuCaseBatch {
+	/** The fact as the batch found it; `undefined` where no mutation of the
+	 *  batch writes a menu or a form, the only writes that can turn it. */
+	private readonly found: boolean | undefined;
+	/** The fact now, while no write since it was read can have turned it. */
+	private now: boolean | undefined;
+	private readonly wrotePostSubmit = new Set<Uuid>();
+	private readonly wroteOtherwise = new Set<Uuid>();
+	/** The fact each destination the batch wrote was written under, where the
+	 *  fact decides whether the form is offered it. */
+	private readonly postSubmitUnder = new Map<Uuid, boolean>();
+	private readonly otherwiseUnder = new Map<Uuid, boolean>();
 
-	/** Whether no menu of `draft` lists its forms in the menu above. */
-	none(draft: Draft<BlueprintDoc>): boolean {
-		if (this.menus === undefined) {
-			this.menus = new Set();
-			for (const [uuid, mod] of Object.entries(draft.modules))
-				if (mod.formsInMenuAbove === true) this.menus.add(uuid);
-		}
-		return this.menus.size === 0;
+	/** Read before the batch's first write. */
+	constructor(draft: Draft<BlueprintDoc>, muts: readonly Mutation[]) {
+		this.found = muts.some((mut) => MENU_AND_FORM_WRITES.has(mut.kind))
+			? firstMenuOpensOneCase(draft)
+			: undefined;
+		this.now = this.found;
 	}
 
 	/** Called with the draft after `mut`'s reducer ran. */
 	after(draft: Draft<BlueprintDoc>, mut: Mutation): void {
-		if (this.menus === undefined) return;
-		const uuid =
-			mut.kind === "addModule"
-				? mut.module.uuid
-				: mut.kind === "updateModule" || mut.kind === "removeModule"
-					? mut.uuid
+		if (this.found === undefined || !MENU_AND_FORM_WRITES.has(mut.kind)) return;
+		const postSubmitOnly =
+			mut.kind === "updateForm" &&
+			mut.entryChange === undefined &&
+			mut.caseOperationChange === undefined &&
+			mut.caseOperationPatch === undefined &&
+			Object.keys(mut.patch).every((key) => key === "postSubmit");
+		// A form's after-submit slots are nothing the fact reads. Which case
+		// the form opens and what it does to cases are.
+		if (!postSubmitOnly && mut.kind !== "setFormOtherwise")
+			this.now = undefined;
+		const formUuid =
+			mut.kind === "addForm"
+				? mut.form.uuid
+				: mut.kind === "setFormOtherwise"
+					? mut.formUuid
+					: mut.kind === "updateForm" && Object.hasOwn(mut.patch, "postSubmit")
+						? mut.uuid
+						: undefined;
+		if (formUuid === undefined) return;
+		const form = draft.forms[formUuid];
+		if (form === undefined) return;
+		if (mut.kind !== "setFormOtherwise") {
+			this.wrotePostSubmit.add(formUuid);
+			this.postSubmitUnder.delete(formUuid);
+			const written = form.postSubmit;
+			if (
+				written !== undefined &&
+				postSubmitDestinationsOffered(draft, formUuid, () => true).includes(
+					written,
+				) !==
+					postSubmitDestinationsOffered(draft, formUuid, () => false).includes(
+						written,
+					)
+			)
+				this.postSubmitUnder.set(formUuid, this.read(draft));
+		}
+		if (mut.kind !== "updateForm") {
+			this.wroteOtherwise.add(formUuid);
+			this.otherwiseUnder.delete(formUuid);
+			const written =
+				form.otherwise?.kind === "destination"
+					? form.otherwise.destination
 					: undefined;
-		if (uuid === undefined) return;
-		if (
-			Object.hasOwn(draft.modules, uuid) &&
-			draft.modules[uuid]?.formsInMenuAbove === true
-		)
-			this.menus.add(uuid);
-		else this.menus.delete(uuid);
+			if (
+				written !== undefined &&
+				otherwiseDestinationsOffered(draft, formUuid, () => true).includes(
+					written,
+				) !==
+					otherwiseDestinationsOffered(draft, formUuid, () => false).includes(
+						written,
+					)
+			)
+				this.otherwiseUnder.set(formUuid, this.read(draft));
+		}
+	}
+
+	private read(draft: Draft<BlueprintDoc>): boolean {
+		this.now ??= firstMenuOpensOneCase(draft);
+		return this.now;
+	}
+
+	/** Called once, after the batch's last mutation. */
+	end(draft: Draft<BlueprintDoc>): void {
+		const found = this.found;
+		if (found === undefined) return;
+		const forms = formsReadingFirstMenuCase(draft);
+		if (forms.length === 0) return;
+		const left = this.read(draft);
+		const asLeft: FirstMenuCaseRead = () => left;
+		const before = new Map<Uuid, PostSubmitDestination | undefined>();
+		for (const formUuid of forms) {
+			const form = draft.forms[formUuid];
+			if (form === undefined) continue;
+			const otherwise = form.otherwise;
+			if (
+				this.wroteOtherwise.has(formUuid) &&
+				otherwise?.kind === "destination" &&
+				this.otherwiseUnder.get(formUuid) === !left
+			) {
+				const offered = otherwiseDestinationsOffered(draft, formUuid, asLeft);
+				if (
+					!offered.includes(otherwise.destination) &&
+					otherwiseDestinationsOffered(draft, formUuid, () => !left).includes(
+						otherwise.destination,
+					)
+				)
+					otherwise.destination = nearestOfferedOtherwise(
+						otherwise.destination,
+						offered,
+					);
+			}
+			if (!this.wrotePostSubmit.has(formUuid)) {
+				before.set(
+					formUuid,
+					effectivePostSubmit(draft, formUuid, () => found),
+				);
+				continue;
+			}
+			before.set(formUuid, undefined);
+			if (
+				form.postSubmit === undefined ||
+				form.formLinks !== undefined ||
+				this.postSubmitUnder.get(formUuid) !== !left
+			)
+				continue;
+			const offered = postSubmitDestinationsOffered(draft, formUuid, asLeft);
+			if (
+				!offered.includes(form.postSubmit) &&
+				postSubmitDestinationsOffered(draft, formUuid, () => !left).includes(
+					form.postSubmit,
+				)
+			)
+				form.postSubmit = nearestOffered(form.postSubmit, offered);
+		}
+		reconcilePostSubmitWithMenuShape(
+			draft,
+			before,
+			asLeft,
+			this.wroteOtherwise,
+		);
 	}
 }
 
-export function watchFirstMenuCase(
-	draft: Draft<BlueprintDoc>,
-	above?: MenusAbove,
-): FirstMenuCaseWatch | undefined {
-	if (above?.none(draft) === true) return undefined;
-	const forms = formsReadingFirstMenuCase(draft);
-	if (forms.length === 0) return undefined;
-	const read = firstMenuCaseRead(draft);
-	return { opensOneCase: read(), before: postSubmitBefore(draft, forms, read) };
-}
-
-/**
- * After a write, where whether every form listed from a menu above opens one
- * chosen case is no longer what `watch` read before it, reconcile every form
- * whose offered set reads that fact (`reconcilePostSubmitWithMenuShape`).
- * The fact reads the menus, the forms' types and which menu holds which
- * form (`menuScreens.ts::firstMenuOpensOneCase`), so any write of a menu or
- * a form can turn it: removing or adding a form of a menu above, changing a
- * form's type or a menu's case type, moving a form or a menu. Keyed on the
- * fact itself, so no reducer arm has to know it reads it. A form the arm
- * reconciled already holds a destination it is offered, and reconciling it
- * again from the same `before` changes nothing.
- */
-export function reconcileFirstMenuCaseChange(
-	draft: Draft<BlueprintDoc>,
-	watch: FirstMenuCaseWatch | undefined,
-): void {
-	if (watch === undefined) return;
-	const read = firstMenuCaseRead(draft);
-	if (read() === watch.opensOneCase) return;
-	reconcilePostSubmitWithMenuShape(draft, watch.before, read);
-}
+/** The mutations that write a menu or a form: the writes that can turn
+ *  whether every form listed from a menu above opens one chosen case. */
+const MENU_AND_FORM_WRITES: ReadonlySet<Mutation["kind"]> = new Set([
+	"addModule",
+	"removeModule",
+	"moveModule",
+	"renameModule",
+	"updateModule",
+	"setModuleMedia",
+	"addCalculatedSort",
+	"updateCalculatedSort",
+	"removeCalculatedSort",
+	"addColumn",
+	"updateColumn",
+	"removeColumn",
+	"moveColumn",
+	"addSearchInput",
+	"updateSearchInput",
+	"removeSearchInput",
+	"moveSearchInput",
+	"setCaseListMeta",
+	"setCaseListMenuItem",
+	"addForm",
+	"removeForm",
+	"moveForm",
+	"renameForm",
+	"updateForm",
+	"addFormLink",
+	"updateFormLink",
+	"removeFormLink",
+	"moveFormLink",
+	"setFormOtherwise",
+	"setFormMedia",
+]);
 
 /** The forms of a module and of each of its child modules: the forms whose
  * offered destinations read the module's selection mode and its flag. */
@@ -1125,11 +1253,13 @@ function nearestOfferedOtherwise(
  * the menu's forms read the search, the selection mode, the module's
  * `hiddenFromMenu`, whether the menu is a bare case list, the module's parent,
  * the form's module, or whether every form listed from a menu above opens
- * one chosen case (`reconcileFirstMenuCaseChange`). So a change of menu
+ * one chosen case (`reconcileFirstMenuCaseAtBatchEnd`). So a change of menu
  * shape never dead-ends at the gate. A pass reads that last fact once,
- * `firstMenuCase`, since its own writes are after-submit slots alone. `before` maps each form to reconcile to its effective after-submit
+ * `firstMenuCase`, since its own writes are after-submit slots alone.
+ * `before` maps each form to reconcile to its effective after-submit
  * destination ahead of the write (`undefined` for a form with destinations);
- * after the write, for each:
+ * `keepOtherwise` names the forms whose built-in otherwise the batch wrote
+ * itself. After the write, for each:
  *
  *   - a built-in otherwise that left `otherwiseDestinationsOffered` moves to
  *     the nearest offered (`previous` to `module`, `parentMenu`, then
@@ -1153,12 +1283,13 @@ export function reconcilePostSubmitWithMenuShape(
 	draft: Draft<BlueprintDoc>,
 	before: ReadonlyMap<Uuid, PostSubmitDestination | undefined>,
 	firstMenuCase: FirstMenuCaseRead = firstMenuCaseRead(draft),
+	keepOtherwise: ReadonlySet<Uuid> = new Set(),
 ): void {
 	for (const [formUuid, destination] of before) {
 		const form = draft.forms[formUuid];
 		if (!form) continue;
 		const otherwise = form.otherwise;
-		if (otherwise?.kind === "destination") {
+		if (otherwise?.kind === "destination" && !keepOtherwise.has(formUuid)) {
 			const offered = otherwiseDestinationsOffered(
 				draft,
 				formUuid,

@@ -19,6 +19,17 @@
  * (`caseLinkOwners.ts::entryRoutes`, counted at the one call it makes into
  * another module), which no machine moves. It depends on what the work is
  * and never on how many forms the app has.
+ *
+ * The reference index is an answer of the document too
+ * (`lib/doc/referenceIndex.ts`): it is built at most once for each document
+ * value, however many mutations made it. It is counted at its definition
+ * (`referenceIndexDefinition.ts::buildReferenceIndex`), the one module the
+ * accessor calls to build it.
+ *
+ * A batch reads whether every form listed from a menu above opens one chosen
+ * case at its start and at its end, never once per mutation
+ * (`mutations/modules.ts::reconcileFirstMenuCaseAtBatchEnd`). It is counted
+ * at `menuScreens.ts::firstMenuOpensOneCase`.
  */
 import { produce } from "immer";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -29,6 +40,7 @@ import {
 	mutationCommitVerdict,
 	prepareMutationCandidate,
 } from "@/lib/doc/commitVerdicts";
+import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
@@ -36,16 +48,28 @@ import {
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
+import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
+import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
-import type { BlueprintDoc } from "@/lib/domain";
-import { literal, prop, term } from "@/lib/domain/expression/builders";
+import {
+	type BlueprintDoc,
+	type CaseOperationLink,
+	type CaseOperationWrite,
+	entityTargetKey,
+} from "@/lib/domain";
+import { formField, literal, term } from "@/lib/domain/expression/builders";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { proseText } from "@/lib/domain/prose";
 import { settledCopyOf } from "@/lib/domain/settled";
+import { assertAdmittedDoc } from "./admittedDoc";
 
-const derivations = vi.hoisted(() => ({ count: 0 }));
+const derivations = vi.hoisted(() => ({
+	count: 0,
+	indexBuilds: 0,
+	firstMenuReads: 0,
+}));
 
 vi.mock("@/lib/domain/retainedCaseChoices", async (importOriginal) => {
 	const actual =
@@ -59,16 +83,72 @@ vi.mock("@/lib/domain/retainedCaseChoices", async (importOriginal) => {
 	};
 });
 
+vi.mock("@/lib/doc/referenceIndexDefinition", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/doc/referenceIndexDefinition")>();
+	return {
+		...actual,
+		buildReferenceIndex: (
+			...args: Parameters<typeof actual.buildReferenceIndex>
+		) => {
+			derivations.indexBuilds++;
+			return actual.buildReferenceIndex(...args);
+		},
+	};
+});
+
+vi.mock("@/lib/domain/menuScreens", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/domain/menuScreens")>();
+	return {
+		...actual,
+		firstMenuOpensOneCase: (
+			...args: Parameters<typeof actual.firstMenuOpensOneCase>
+		) => {
+			derivations.firstMenuReads++;
+			return actual.firstMenuOpensOneCase(...args);
+		},
+	};
+});
+
 afterEach(() => {
 	derivations.count = 0;
+	derivations.indexBuilds = 0;
+	derivations.firstMenuReads = 0;
 });
 
 const formOf = (index: number) => testUuid(`visit-form-${index}`);
 const noteOf = (index: number) => testUuid(`visit-note-${index}`);
 
+/** A visit form's link of the case it saves to a village. */
+const villageLink: CaseOperationLink = {
+	identifier: "referral",
+	targetType: "village",
+	relationship: "child",
+	target: { kind: "expression", expr: term(literal("village-1")) },
+	nativeIndex: "lookup",
+};
+
+/** A read of the case a form opens, or of a case above it. */
+const formCase = (caseType: string, property: string) => ({
+	kind: "form-case" as const,
+	caseType,
+	property,
+});
+
+/** A visit form's save of the household above its visit. */
+const householdZone = (index: number): CaseOperationWrite => ({
+	property: "zone",
+	via: [{ identifier: "parent" }],
+	value: term(formField(noteOf(index))),
+});
+
 /** A stored app of `size` menus, each with one form that reads its case and
- * the case above it, and links the case it saves to a village. */
-function storedApp(size: number): BlueprintDoc {
+ * the case above it and saves its answer to its case. Without `parentWrite`,
+ * each form links the case it saves to a village; with it, each form saves
+ * its answer to the household above its visit instead, which Case Management
+ * saves only for a case it links to nothing else. */
+function storedApp(size: number, parentWrite = false): BlueprintDoc {
 	const built = buildDoc({
 		caseTypes: [
 			{
@@ -86,6 +166,7 @@ function storedApp(size: number): BlueprintDoc {
 			uuid: testUuid(`visit-menu-${index}`),
 			name: `Visits ${index}`,
 			caseType: "visit",
+			caseListMenuItem: {},
 			caseListConfig: caseListConfig([{ field: "case_name", header: "Name" }]),
 			forms: [
 				{
@@ -98,8 +179,8 @@ function storedApp(size: number): BlueprintDoc {
 							kind: "text" as const,
 							id: "note",
 							label: "Note",
-							default_value: term(prop("visit", "note")),
-							relevant: term(prop("household", "zone")),
+							default_value: term(formCase("visit", "note")),
+							relevant: term(formCase("household", "zone")),
 						},
 					],
 				},
@@ -107,26 +188,35 @@ function storedApp(size: number): BlueprintDoc {
 		})),
 	});
 	const open = editDoc(built, (doc) => {
-		for (let index = 0; index < size; index++)
+		for (let index = 0; index < size; index++) {
 			doc.forms[formOf(index)].caseOperations = [
 				{
 					uuid: testUuid(`visit-save-${index}`),
 					id: "save",
 					action: "own",
-					writes: [{ property: "note", value: term(literal("visited")) }],
-					links: [
-						{
-							identifier: "referral",
-							targetType: "village",
-							relationship: "child",
-							target: { kind: "expression", expr: term(literal("village-1")) },
-							nativeIndex: "lookup",
-						},
+					writes: [
+						{ property: "note", value: term(formField(noteOf(index))) },
+						...(parentWrite ? [householdZone(index)] : []),
 					],
+					...(parentWrite ? {} : { links: [villageLink] }),
 				},
 			];
+		}
 	});
 	return hydratePersistedBlueprint(toPersistableDoc(open));
+}
+
+/** Commit `mutations` to `doc` through the gate, which accepts them. */
+function commit(doc: BlueprintDoc, mutations: Mutation[]) {
+	const verdict = mutationCommitVerdict(
+		doc,
+		mutations,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	expect(verdict.ok, JSON.stringify(verdict.ok ? [] : verdict.findings)).toBe(
+		true,
+	);
+	return verdict;
 }
 
 /** How many times the whole app's routes are derived while `work` runs. */
@@ -138,15 +228,18 @@ function derivationsDuring(work: () => void): number {
 
 const SIZES = [4, 16] as const;
 
-/** `measure` derives the app's routes as often for a large app as a small one. */
+/** `measure` derives the app's routes as often for a large app as a small
+ * one; where `derives`, at least once. */
 function expectSameAtEverySize(
 	measure: (doc: BlueprintDoc, size: number) => void,
+	derives = true,
+	parentWrite = false,
 ) {
 	const [small, large] = SIZES.map((size) => {
-		const doc = storedApp(size);
+		const doc = storedApp(size, parentWrite);
 		return derivationsDuring(() => measure(doc, size));
 	});
-	expect(small).toBeGreaterThan(0);
+	if (derives) expect(small).toBeGreaterThan(0);
 	expect(large).toBe(small);
 }
 
@@ -188,9 +281,15 @@ const edits: Array<[string, (size: number) => Mutation[]]> = [
 ];
 
 describe("whole-app derivations", () => {
+	it("are measured on apps the gate accepts", () => {
+		for (const size of SIZES)
+			for (const parentWrite of [false, true])
+				assertAdmittedDoc(storedApp(size, parentWrite));
+	});
+
 	it("run as often on a load whatever the app's size", () => {
 		expectSameAtEverySize((doc) => {
-			mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+			commit(doc, []);
 		});
 	});
 
@@ -198,19 +297,55 @@ describe("whole-app derivations", () => {
 		"run as often to commit %s whatever the app's size",
 		(_name, edit) => {
 			expectSameAtEverySize((doc, size) => {
-				mutationCommitVerdict(doc, edit(size), LOOKUP_CONTEXT_UNAVAILABLE);
+				commit(doc, edit(size));
 			});
 		},
 	);
 
+	it("run as often to commit removing half the forms of an app that saves a parent case whatever the app's size", () => {
+		expectSameAtEverySize(
+			(doc, size) => {
+				commit(
+					doc,
+					Array.from(
+						{ length: size / 2 },
+						(_, index): Mutation => ({
+							kind: "removeForm",
+							uuid: formOf(index),
+						}),
+					),
+				);
+			},
+			true,
+			true,
+		);
+	});
+
+	it("run as often to prepare the birth of a brought-in app whatever the app's size", () => {
+		// The birth batch reduces the whole app from the empty document in one
+		// batch, as `acceptance.ts::acceptReadingSteps` makes it.
+		expectSameAtEverySize(
+			(doc) => {
+				const empty = emptyBlueprintDoc(doc.appId);
+				prepareMutationCandidate(
+					empty,
+					admitMutationBatch(diffDocsToMutations(empty, doc)),
+				);
+			},
+			false,
+			true,
+		);
+	});
+
 	it.each(edits)(
 		"run as often to apply %s to a draft whatever the app's size",
 		(_name, edit) => {
+			// A batch asks no whole-app question of most edits at all.
 			expectSameAtEverySize((doc, size) => {
 				produce(doc, (draft) => {
 					applyMutations(draft, edit(size));
 				});
-			});
+			}, false);
 		},
 	);
 
@@ -268,6 +403,96 @@ describe("whole-app derivations", () => {
 			});
 		});
 		expect(small).toBeGreaterThan(0);
+		expect(large).toBe(small);
+	});
+
+	/** A batch that sets the hint of every question of the app, so it is as
+	 * long as the app is large. */
+	const everyHint = (size: number): Mutation[] =>
+		Array.from({ length: size }, (_, index) => ({
+			kind: "updateField",
+			uuid: noteOf(index),
+			targetKind: "text",
+			patch: { hint: proseText(`As family ${index} said it`) },
+		}));
+
+	/** How many times the reference index is built while `work` runs. */
+	function indexBuildsDuring(work: () => void): number {
+		derivations.indexBuilds = 0;
+		work();
+		return derivations.indexBuilds;
+	}
+
+	it("build the reference index at most once per document value, however long the batch", () => {
+		const [small, large] = SIZES.map((size) => {
+			const doc = storedApp(size);
+			let nextDoc: BlueprintDoc | undefined;
+			const builds = indexBuildsDuring(() => {
+				const verdict = commit(doc, everyHint(size));
+				nextDoc = verdict.nextDoc;
+				referencingCarrierUuids(doc, entityTargetKey(noteOf(0)));
+				referencingCarrierUuids(nextDoc, entityTargetKey(noteOf(0)));
+			});
+			const settledNext = nextDoc;
+			if (settledNext === undefined)
+				throw new Error("The gate gave no document.");
+			// Both values are remembered: asking either again builds nothing.
+			expect(
+				indexBuildsDuring(() => {
+					referencingCarrierUuids(doc, entityTargetKey(noteOf(0)));
+					referencingCarrierUuids(
+						{ ...settledNext },
+						entityTargetKey(noteOf(0)),
+					);
+				}),
+			).toBe(0);
+			return builds;
+		});
+		expect(small).toBeGreaterThan(0);
+		expect(small).toBeLessThanOrEqual(2);
+		expect(large).toBe(small);
+	});
+
+	it("build no reference index while a batch is applied to a draft, however long the batch", () => {
+		const [small, large] = SIZES.map((size) => {
+			const doc = storedApp(size);
+			return indexBuildsDuring(() => {
+				produce(doc, (draft) => {
+					applyMutations(draft, everyHint(size));
+				});
+			});
+		});
+		expect(small).toBe(0);
+		expect(large).toBe(0);
+	});
+
+	it("read whether the first menu opens one case twice per batch, however long the batch", () => {
+		const [small, large] = SIZES.map((size) => {
+			// The first menu lists its forms above, and the second keeps its
+			// screen under it: its form's offers read the fact.
+			const doc = editDoc(storedApp(size), (draft) => {
+				draft.modules[testUuid("visit-menu-0")].formsInMenuAbove = true;
+				draft.modules[testUuid("visit-menu-1")].parentModuleUuid =
+					testUuid("visit-menu-0");
+			});
+			derivations.firstMenuReads = 0;
+			produce(doc, (draft) => {
+				applyMutations(
+					draft,
+					Array.from(
+						{ length: size },
+						(_, index): Mutation => ({
+							kind: "renameForm",
+							uuid: formOf(index),
+							newId: `visit_${index}`,
+						}),
+					),
+				);
+			});
+			return derivations.firstMenuReads;
+		});
+		expect(small).toBeGreaterThan(0);
+		expect(small).toBeLessThanOrEqual(2);
 		expect(large).toBe(small);
 	});
 

@@ -160,7 +160,7 @@ def test_relative_case_reads_follow_the_property_through_rename(hq, core_runner,
         assert first["kind"] == "read", first.get("findings")
         assert first["firstPublishPlaces"][0] == {"id": "forms-and-settings-rewritten", "places": [""]}
         assert [entry["id"] for entry in first["firstPublishPlaces"]] == first["firstPublish"]
-        doc = {key: value for key, value in first["held"][0]["found"].items() if key not in {"fieldParent", "refIndex"}}
+        doc = {key: value for key, value in first["held"][0]["found"].items() if key != "fieldParent"}
         [module_uuid] = doc["moduleOrder"]
         [form_uuid] = doc["formOrder"][module_uuid]
         [operation] = doc["forms"][form_uuid]["caseOperations"]

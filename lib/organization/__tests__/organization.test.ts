@@ -41,8 +41,6 @@ import { planPersonaUnassignment } from "@/lib/organization/service";
 
 function docWithPersonas(personas: Persona[]): BlueprintDoc {
 	const base = structuredClone(makeCanonicalGenesisDoc("Organization", "app"));
-	// Tests author each complete fixture before any derived reference lookup.
-	delete base.refIndex;
 	return {
 		...base,
 		personaOrder: personas.map((persona) => persona.uuid),

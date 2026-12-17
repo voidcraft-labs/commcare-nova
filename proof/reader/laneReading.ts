@@ -91,7 +91,6 @@ import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
-import { withReferenceIndex } from "@/lib/doc/referenceIndex";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
@@ -908,9 +907,7 @@ async function storedDocument(document: unknown): Promise<StoredDocument> {
 			readonly installationProfiles?: readonly InstallationProfileBinding[];
 		};
 	};
-	const doc = withReferenceIndex(
-		hydratePersistedBlueprint(blueprintDocSchema.parse(stored.doc)),
-	);
+	const doc = hydratePersistedBlueprint(blueprintDocSchema.parse(stored.doc));
 	const definitions = stored.lookup?.definitions ?? [];
 	const files = publishedFiles(document);
 	const byPath = new Map(files.byPath);

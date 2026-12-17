@@ -1,3 +1,4 @@
+import { isDeeplySettled } from "../settled";
 import { expressionChildren } from "./children";
 import type { ExpressionContext } from "./context";
 import { type Expression, isRelationPath } from "./types";
@@ -357,6 +358,8 @@ export function alwaysUnpacksAbsentCompanionResult(expression: Expression) {
 	return unpack(withoutCompanion(expression)) === missingValue;
 }
 
+/** Each settled expression's answer. An expression that can still be
+ * written keeps none. */
 const modes = new WeakMap<
 	Expression,
 	"optional" | "requires-result" | undefined
@@ -367,7 +370,8 @@ const modes = new WeakMap<
 export function orderedCompanionResultUse(
 	expression: Expression,
 ): "optional" | "requires-result" | undefined {
-	if (modes.has(expression)) return modes.get(expression);
+	const kept = isDeeplySettled(expression);
+	if (kept && modes.has(expression)) return modes.get(expression);
 	let reads = false;
 	walkExpressionNodes(expression, (node) => {
 		if (node.kind === "case-list-lookup-counts" && !node.includesOpeningValue)
@@ -378,6 +382,6 @@ export function orderedCompanionResultUse(
 			? "requires-result"
 			: "optional"
 		: undefined;
-	modes.set(expression, mode);
+	if (kept) modes.set(expression, mode);
 	return mode;
 }

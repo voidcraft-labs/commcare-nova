@@ -26,7 +26,6 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { buildReferenceIndex } from "@/lib/doc/referenceIndex";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -191,9 +190,6 @@ function admitted(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
 			verdict.findings.map((finding) => finding.message).join(" "),
 		);
 	// The reference index follows the shape the module reducer settled.
-	expect(verdict.nextDoc.refIndex).toEqual(
-		buildReferenceIndex(verdict.nextDoc),
-	);
 	return verdict.nextDoc;
 }
 

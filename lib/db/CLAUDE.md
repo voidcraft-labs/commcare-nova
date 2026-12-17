@@ -660,9 +660,8 @@ not kill readers, skip privileges, or commit partial grants.
 boundary. On the migration connection it `SET LOCAL ROLE`s to runtime, strictly
 assembles every app's exact text carriers through the same persisted JSON
 decoder with no sample cap, reruns the complete empty-batch mutation gate, and
-proves incremental-vs-rebuilt local reference-index equality plus
-structural-vs-stored Project lookup-edge equality even when the gate reports
-findings. It then strictly loads a gate-clean candidate through
+proves structural-vs-stored Project lookup-edge equality even when the gate
+reports findings. It then strictly loads a gate-clean candidate through
 `loadAppInTransaction`, reauthorizes a real editable Project member, and sends a
 no-op name batch through the real guarded writer inside one transaction. It
 then executes the SSE route's shared `app_changes` plus immutable-baseline read
