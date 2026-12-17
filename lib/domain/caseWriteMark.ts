@@ -43,20 +43,25 @@ import {
 } from "./standardCaseProperties";
 import type { Uuid } from "./uuid";
 
-/** A Hidden Value's field rule judges only its first destination. When
- * that is another property, the opening-day slot must check its own
- * assignment, even though its whole value is a bare field read. */
+/** A Hidden Value's field rule judges only its first destination. A
+ * second opening update checks its own assignment unless it saves the
+ * same intact instant that the first destination already checked. */
 export function openingDayNeedsSlotCheck(
 	doc: BlueprintDoc,
 	property: string | undefined,
 	field: Uuid,
 ): boolean {
-	return (
-		property === CASE_OPENED_DAY_PROPERTY &&
-		doc.fields[field]?.kind === "hidden" &&
-		inferExpressionTypes(doc).hiddenOpinions.get(field)?.property !==
-			CASE_OPENED_DAY_PROPERTY
-	);
+	if (
+		property !== CASE_OPENED_DAY_PROPERTY ||
+		doc.fields[field]?.kind !== "hidden"
+	)
+		return false;
+	const facts = inferExpressionTypes(doc);
+	const writer = facts.hiddenOpinions.get(field);
+	if (writer?.property === CASE_OPENED_DAY_PROPERTY) return false;
+	// A second direct save of the same instant uses the same formatter.
+	// A clock that has already been lost cannot supply an instant.
+	return writer?.opinion !== "datetime" || facts.clockLost.has(field);
 }
 
 /**

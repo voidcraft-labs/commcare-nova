@@ -51,6 +51,7 @@ import {
 	caseWriteCalendarDayRead,
 } from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import type { Expression } from "@/lib/domain/expression/types";
 import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
@@ -510,7 +511,13 @@ function buildPlan(
 			field !== undefined &&
 			(view === undefined
 				? fieldValueType(field, caseTypes, views) === "datetime"
-				: writesMoment(field, caseTypes, views, view))
+				: writesMoment(
+						field,
+						caseTypes,
+						views,
+						view,
+						inferExpressionTypes(doc).openingDayAnswers,
+					))
 		)
 			return datetimeCaseValuePath(nodes, source.field, path).toXPath();
 		return path.toXPath();

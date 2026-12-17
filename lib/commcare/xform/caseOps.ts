@@ -90,8 +90,10 @@ import {
 import { CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN } from "@/lib/domain/caseScalarText";
 import {
 	caseWriteCalendarDayRead,
+	openingDayAnswer,
 	savesFormattedInstant,
 } from "@/lib/domain/caseWriteViews";
+import { expressionFacts } from "@/lib/domain/expression/context";
 import type {
 	Expression,
 	FormExpressionSlotRef,
@@ -667,7 +669,13 @@ function savesDay(
 	return (
 		view !== undefined &&
 		fieldValueType(field, caseTypes, views) === "datetime" &&
-		!writesMoment(field, caseTypes, views, view)
+		!writesMoment(
+			field,
+			caseTypes,
+			views,
+			view,
+			expressionFacts(doc).openingDayAnswers,
+		)
 	);
 }
 
@@ -1934,7 +1942,9 @@ export function buildCaseOperations(
 						member: { operationUuid: operation.uuid, property: write.property },
 					});
 				}
-				const calendarDay = caseWriteCalendarDayRead(doc, write.value);
+				const calendarDay =
+					caseWriteCalendarDayRead(doc, write.value) ??
+					openingDayAnswer(write, expressionFacts(doc).openingDayAnswers);
 				const answerValue = calendarDay ?? write.value;
 				const link = caseWriteValueField(answerValue);
 				// A question's answer saved as it is to the form's own case or the

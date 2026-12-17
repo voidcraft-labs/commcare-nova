@@ -3,6 +3,8 @@ import { caseDataTypeForFieldKind, casePropertyIn } from "./caseTypes";
 import type { FieldCaseWriteView } from "./caseWriteViews";
 import { isClockKeepingDate } from "./expression/datePattern";
 import type { Field } from "./fields";
+import { CASE_OPENED_DAY_PROPERTY } from "./standardCaseProperties";
+import type { Uuid } from "./uuid";
 
 /**
  * The type a field's bind declares (bind rule R3): a visible question's kind;
@@ -71,7 +73,13 @@ export function writesMoment(
 		| "untypedAnswer"
 		| "savedMetadata"
 	>,
+	openingDayAnswers: ReadonlySet<Uuid> | undefined,
 ): boolean {
+	if (
+		write.property === CASE_OPENED_DAY_PROPERTY &&
+		openingDayAnswers?.has(field.uuid)
+	)
+		return false;
 	if (write.calendarDay || write.untypedAnswer || write.savedMetadata)
 		return false;
 	if (fieldValueType(field, caseTypes, writes) !== "datetime") return false;

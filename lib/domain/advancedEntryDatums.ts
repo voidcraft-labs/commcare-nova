@@ -50,6 +50,7 @@ import {
 	heldOwnOrCreateBlockExpresses,
 	isWorkerRecordUpdate,
 	needsCaseBlock,
+	needsSaveToCaseForProperty,
 	ownSlotReasons,
 	saveToCasePlacementHasScope,
 	sharingCloses,
@@ -115,7 +116,6 @@ import {
 } from "./moduleHierarchy";
 import type { AdvancedIneligibility, CasePlacement } from "./placements";
 import {
-	isHeldOnlyCaseWriteName,
 	isReservedCaseOperationWrite,
 	isWritableStandardCaseProperty,
 } from "./standardCaseProperties";
@@ -686,8 +686,7 @@ export function loadClause(
 			operation.condition.kind !== "match-all")
 	)
 		return "write-condition";
-	if (writes.some(({ property }) => isHeldOnlyCaseWriteName(property)))
-		return "reserved-property-name";
+	if (needsSaveToCaseForProperty(operation)) return "reserved-property-name";
 	if (operation.action === "close") {
 		if (!stateable(f, operation.condition, undefined))
 			return "condition-not-stateable";
@@ -888,8 +887,7 @@ export function openActionClause(
 		)
 	)
 		return "write-condition";
-	if (writes.some(({ property }) => isHeldOnlyCaseWriteName(property)))
-		return "reserved-property-name";
+	if (needsSaveToCaseForProperty(operation)) return "reserved-property-name";
 	const conditions =
 		operation.action === "own"
 			? [f.form.openCondition, f.form.closeCondition]

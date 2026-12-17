@@ -50,6 +50,7 @@ import {
 	type FieldCaseWriteView,
 	formCaseWriteViews,
 	isViewAt,
+	openingDayAnswer,
 	rawCaseFacetSlot,
 	savesFormattedInstant,
 } from "../caseWriteViews";
@@ -364,6 +365,8 @@ export interface ExpressionFacts {
 	readonly hiddenHeld: ReadonlyMap<Uuid, ScalarHeld>;
 	/** Hidden Values whose date and time may have lost its clock. */
 	readonly clockLost: ReadonlySet<Uuid>;
+	/** The answer keeps its clock but this opening update writes its day. */
+	readonly openingDayAnswers?: ExpressionInference["openingDayAnswers"];
 	readonly options: ReadonlyMap<Uuid, readonly SelectOption[]>;
 	readonly userPropertySlugs: ReadonlyMap<Uuid, string>;
 	readonly organizationLevels: Readonly<Record<string, OrganizationLevel>>;
@@ -801,6 +804,7 @@ export const expressionFacts = documentAnswer(
 			submittedOutputs: inference.submittedOutputs,
 			hiddenHeld: inference.hiddenHeld,
 			clockLost: inference.clockLost,
+			openingDayAnswers: inference.openingDayAnswers,
 		};
 	},
 );
@@ -1174,7 +1178,9 @@ function caseCalculationSlot(
 		form.moduleUuid,
 		source,
 	);
-	const day = caseWriteCalendarDayRead(doc, write.value);
+	const day =
+		caseWriteCalendarDayRead(doc, write.value) ??
+		openingDayAnswer(write, facts.openingDayAnswers);
 	if (day && managed) return { slot, answer: day };
 	const answer = caseWriteValueField(write.value);
 	if (answer?.link) return;
@@ -1209,7 +1215,13 @@ function caseCalculationSlot(
 			formatsInstant: !!(
 				field &&
 				view &&
-				writesMoment(field, facts.caseTypes, views, view)
+				writesMoment(
+					field,
+					facts.caseTypes,
+					views,
+					view,
+					facts.openingDayAnswers,
+				)
 			),
 		};
 	}

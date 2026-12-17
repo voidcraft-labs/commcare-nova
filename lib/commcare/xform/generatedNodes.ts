@@ -583,7 +583,15 @@ function allocateGeneratedNodes(
 			const caseTypes = effectiveCaseTypes(doc);
 			if (
 				views.some(
-					(view) => !view.link && writesMoment(field, caseTypes, views, view),
+					(view) =>
+						!view.link &&
+						writesMoment(
+							field,
+							caseTypes,
+							views,
+							view,
+							expressionFacts(doc).openingDayAnswers,
+						),
 				)
 			)
 				record(
