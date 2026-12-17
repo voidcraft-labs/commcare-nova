@@ -222,6 +222,7 @@ import {
 	captureLinkSavedBy,
 	caseWriteCalendarDayRead,
 	formCaseWriteViews,
+	openingDayAnswer,
 } from "@/lib/domain/caseWriteViews";
 import { entryNewCaseKeyNumbering } from "@/lib/domain/entryCaseIdentity";
 import type { Expression, Term } from "@/lib/domain/expression";
@@ -3694,6 +3695,7 @@ function* deriveCaseOperationProgram(
 			: { ...operation, writes };
 	};
 	const formFacts = formExpressionFacts(doc, formUuid);
+	const openingDays = expressionFacts(doc).openingDayAnswers;
 	const envelopeOperations = operations.map((committedOperation) => {
 		const actualType = entryOperationCaseType(
 			doc,
@@ -3814,6 +3816,17 @@ function* deriveCaseOperationProgram(
 					}
 				: boundOperation;
 		let operation = withoutAbsentAnswerWrites(withNativePresence);
+		// A bare clock on an untyped update is the same calendar projection
+		// as a raw update brought in from HQ. Keep the source field intact.
+		if (openingDays?.size && operation.writes) {
+			operation = {
+				...operation,
+				writes: operation.writes.map((write) => {
+					const answer = openingDayAnswer(write, openingDays);
+					return answer ? { ...write, value: dateCoerce(answer) } : write;
+				}),
+			};
+		}
 		if (advancedWorkerLoad && operation.action === "update") {
 			const omitted = (value: Expression | undefined) => {
 				const field = value === undefined ? undefined : bareRead(value);

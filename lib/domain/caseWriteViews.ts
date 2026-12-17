@@ -54,6 +54,7 @@ import {
 } from "./forms";
 import { caseSelectionCardinality } from "./modules";
 import {
+	CASE_OPENED_DAY_PROPERTY,
 	isSavedCaseMetadataWrite,
 	isWritableStandardCaseProperty,
 } from "./standardCaseProperties";
@@ -473,6 +474,23 @@ export function captureLinkSavedBy(
 		seen.add(source.field);
 		source = caseWriteValueField(field.calculate);
 	}
+}
+
+/** A direct opening update that historically took the local calendar
+ * day. An explicit date projection already carries this instruction. */
+export function openingDayAnswer(
+	write: CaseOperationWrite,
+	answers: ReadonlySet<Uuid> | undefined,
+): Extract<Expression, { kind: "term" }> | undefined {
+	if (
+		!answers?.size ||
+		write.property !== CASE_OPENED_DAY_PROPERTY ||
+		write.reservedName ||
+		write.value.kind !== "term"
+	)
+		return;
+	const answer = caseWriteValueField(write.value);
+	if (answer && !answer.link && answers.has(answer.field)) return write.value;
 }
 
 /** Whether a Save to Case row applies the timestamp formatter. Only

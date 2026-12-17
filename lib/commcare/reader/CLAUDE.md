@@ -1252,6 +1252,9 @@ A change that holds one removes its line.
   as literal text to a marked property keeps its exact spelling. Settle the
   opening-day mark before comparing a Save to Case block to its export. A
   provisional mark would bypass the instant formatter for a stored timestamp.
+  A formatted save of a Hidden Value's clock keeps the direct reference,
+  even if that clock also supplies another property. A bare read of that
+  same typed clock that saves its day retains the calendar projection.
   Apply the marks together across forms. Check the result again before
   comparing the blocks because changing a Hidden Value's first destination
   can change the type of another property that a later form reads.

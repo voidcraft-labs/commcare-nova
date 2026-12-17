@@ -152,6 +152,7 @@ import {
 } from "./documents/nativeSessionReads";
 import { noMatchesReturnIdentity } from "./documents/noMatchesReturnIdentity";
 import { numberKeypad } from "./documents/numberKeypad";
+import { openingInstant } from "./documents/openingInstant";
 import { plainHelp } from "./documents/plainHelp";
 import { platformDeclaration } from "./documents/platformDeclaration";
 import { positionedCaseCreate } from "./documents/positionedCaseCreate";
@@ -322,6 +323,7 @@ export const TARGETED_DOCUMENTS: readonly (() => CorpusDocument)[] = [
 	syncOnFormEntryWebApps,
 	previewAndroidRenders,
 	hiddenAnswerTypes,
+	openingInstant,
 	sessionContextReads,
 	caseListSearchTextDocument,
 	migrationSearchWorkflow,

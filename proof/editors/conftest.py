@@ -108,6 +108,7 @@ DOCUMENTS = (
     "targeted-media-slots",
     "targeted-menu-badges",
     "targeted-submitted-groups",
+    "targeted-opening-instant",
 )
 
 _TIMINGS: dict[str, list[float]] = {}

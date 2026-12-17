@@ -277,6 +277,9 @@ export interface ExpressionInference {
 	readonly hiddenHeld: ReadonlyMap<Uuid, ScalarHeld>;
 	/** `C`: Hidden Values whose date and time may hold only its day. */
 	readonly clockLost: ReadonlySet<Uuid>;
+	/** Direct Hidden Values whose Date opened leaf takes only the day,
+	 * even though the answer itself has a date and time bind. */
+	readonly openingDayAnswers: ReadonlySet<Uuid>;
 	/** Every concrete opinion of every writer kind, by case type and
 	 * property: visible kinds, case operations, and Hidden Values. Each one's
 	 * opinion is the property's agreed type where its kind or value is
@@ -488,6 +491,7 @@ export const inferenceFingerprint = documentAnswer(
 			sorted(writing(inference.hiddenTypes)),
 			sorted(writing(inference.hiddenHeld)),
 			[...inference.clockLost].filter(isWriter).sort(),
+			[...inference.openingDayAnswers].sort(),
 			sorted(inference.writerOpinions).map(([caseType, byProperty]) => [
 				caseType,
 				sorted(byProperty).map(([property, types]) => [
@@ -605,10 +609,19 @@ function judgeWriters(
 		const agreement = inference.propertyTypes
 			.get(writer.caseType)
 			?.get(writer.property) ?? { type: undefined, origin: undefined };
-		// A case's opening instant is read as datetime, while its write
-		// takes a day. Use the same contract as the operation slot.
+		// A direct Hidden Value can already save a full opening instant.
+		// The formatted write must keep its clock. A bare HQ day reads as
+		// date(field) and a calendar calculation still takes the day slot.
+		const opening =
+			writer.property === CASE_OPENED_DAY_PROPERTY &&
+			agreement.type === "datetime";
+		const heldType = inference.hiddenTypes.get(writer.field);
+		const lostInstant =
+			opening &&
+			inference.clockLost.has(writer.field) &&
+			(heldType === "datetime" || heldType === undefined);
 		const property =
-			writer.property === CASE_OPENED_DAY_PROPERTY
+			opening && writer.opinion !== "datetime" && !lostInstant
 				? { ...agreement, type: "date" as const }
 				: agreement;
 		const findings: HiddenWriterFinding[] = [];
@@ -984,6 +997,7 @@ function deriveOpeningPositions(slice: FormSlice) {
 
 /** One Hidden Value typed over one set of provisional facts. */
 interface HiddenAnalysis {
+	readonly openingDayAnswer?: true;
 	readonly bind?: HiddenField["answerType"];
 	readonly source?: HiddenValueSource;
 	/** A starting answer seen by a later setvalue or retained on insert. */
@@ -1958,11 +1972,13 @@ class Inference {
 		const hiddenTypes = new Map<Uuid, CasePropertyDataType>();
 		for (const [uuid, type] of state.hidden)
 			if (type !== undefined) hiddenTypes.set(uuid, type);
+		const openingDayAnswers = new Set<Uuid>();
 		const hiddenOpinions = new Map<Uuid, HiddenOpinion>();
 		const submitted = submittedOutputs(analyses);
 		for (const site of this.hiddenSites) {
 			if (site.write === undefined) continue;
 			const analysis = analyses.get(site.field.uuid);
+			if (analysis?.openingDayAnswer) openingDayAnswers.add(site.field.uuid);
 			const destination = state.properties.get(
 				propertyKey(site.write.caseType, site.write.property),
 			)?.type;
@@ -2000,6 +2016,7 @@ class Inference {
 			hiddenTypes,
 			hiddenHeld: held,
 			clockLost,
+			openingDayAnswers,
 			writerOpinions: this.writerOpinions(state, hiddenOpinions),
 			propertyTypes: this.propertyTypes(state.properties),
 			hiddenOpinions,
@@ -2314,7 +2331,21 @@ class Inference {
 			calculatedClock &&
 			opinion === "datetime" &&
 			outputs.every(({ blank, type }) => blank || type === "datetime");
+		// Earlier forms with an explicit clock bind and a calculation such
+		// as if(test, now(), today()) sent the bare answer to Date opened.
+		// No one type described the whole calculation, so the update did
+		// not format it. A bare update takes a Date's local day. Keep that
+		// projection at this destination without losing the answer's clock.
+		const openingDayAnswer =
+			clockType &&
+			fieldCaseWriteViews(this.doc, site.field.uuid).some(
+				(write) =>
+					write.property === CASE_OPENED_DAY_PROPERTY && !write.savedMetadata,
+			) &&
+			scalarHeldOf(whole) === "date" &&
+			scalarHeldOf(typeOf(expression, ctx)) !== "date";
 		return {
+			...(openingDayAnswer && { openingDayAnswer: true as const }),
 			bind: site.field.answerType,
 			source: site.source,
 			startingHeld,
@@ -2668,8 +2699,13 @@ class Inference {
 				});
 				return;
 			}
-			// A label alone cannot change the type of a standard column.
-			if (isStandardCaseListProperty(property)) {
+			// A held metadata leaf supplies no type. Preserve the binding an
+			// older, ordinary writer gave its explicitly named property when
+			// the catalog supplied a label without a type.
+			if (
+				isStandardCaseListProperty(property) &&
+				(declared === undefined || !this.written.has(key))
+			) {
 				result.set(key, {
 					type: STANDARD_CASE_LIST_PROPERTY_DATA_TYPES[property],
 					origin: { kind: "standard" },
@@ -2928,7 +2964,7 @@ class Inference {
 			const hiddenWriter = hiddenOpinions.get(writer.field.uuid);
 			const opinion = hiddenWriter?.opinion;
 			const destination =
-				writer.property === CASE_OPENED_DAY_PROPERTY
+				writer.property === CASE_OPENED_DAY_PROPERTY && opinion !== "datetime"
 					? "date"
 					: state.properties.get(propertyKey(writer.caseType, writer.property))
 							?.type;

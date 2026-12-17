@@ -1837,8 +1837,13 @@ column values. An event whose time of day workers need to see can use its own
 saved datetime property.
 
 Use **Date opened** in a case change to correct the opening day. A question you
-save there in Nova asks for a date, so a text question can't save there. An app brought in from HQ can already save a timestamp in this field. HQ keeps
-the full timestamp when it can parse it. If a worker opens the updated case or a
+save there in Nova asks for a date, so a text question can't save there.
+
+An older Nova app or a form from HQ can already save a timestamp here.
+When a Hidden Value supplies the full date and time, Nova keeps that
+calculation through edits and publishing. A form that takes only the
+calendar day still saves just the day. HQ keeps the full timestamp when
+it can parse it. If a worker opens the updated case or a
 list that shows it before syncing, CommCare can stop on that screen. Preview
 shows the same stop and the next sync uses the date received by the server.
 

@@ -610,12 +610,42 @@ describe("Hidden Value writer opinions", () => {
 		(calculate) => {
 			const built = withFollowUpWrites(
 				doc({
-					properties: [{ name: "date_opened", label: "Opened" }],
 					followUp: [hidden("day", { calculate })],
 				}),
 				[{ property: "date_opened", value: fieldValue("day") }],
 			);
 			expect(propertyType(built, "date_opened")).toBe("datetime");
+			expect(hiddenWriterVerdicts(built)).toEqual([]);
+			expect(caseWriteMarkFlips(built, FOLLOW_UP, () => true)).toEqual([]);
+			expect(validate(built)).toEqual([]);
+		},
+	);
+
+	// Older documents sometimes supplied a label without a type. That
+	// made the writer decide its automatic bind. Changing it to datetime
+	// would reinterpret the saved calculation on the next publish.
+	it.each([
+		["today()", "date"],
+		["format-date(today(), '%Y-%m-%d')", "text"],
+		["now()", "datetime"],
+	] as const)(
+		"preserves the opening writer's automatic bind for %s beside a label",
+		(calculate, type) => {
+			const built = withFollowUpWrites(
+				doc({
+					properties: [{ name: "date_opened", label: "Opened" }],
+					followUp: [hidden("day", { calculate })],
+				}),
+				[{ property: "date_opened", value: fieldValue("day") }],
+			);
+			const field = uuid("day");
+			expect(
+				fieldValueType(
+					built.fields[field],
+					effectiveCaseTypes(built),
+					fieldCaseWriteViews(built, field),
+				),
+			).toBe(type);
 			expect(hiddenWriterVerdicts(built)).toEqual([]);
 			expect(caseWriteMarkFlips(built, FOLLOW_UP, () => true)).toEqual([]);
 			expect(validate(built)).toEqual([]);
