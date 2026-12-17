@@ -15,6 +15,7 @@ import { authoringToolSchema } from "@/lib/agent/authoring/toolSchema";
 import {
 	identityMoveReports,
 	plannedStageSlices,
+	settledStageSlices,
 } from "@/lib/agent/workspace/identityMoveResults";
 import type {
 	ConversionImpactFn,
@@ -32,7 +33,9 @@ import {
 	exportReadinessFindings,
 	type PendingEdits,
 	type PreparedMutationCandidate,
+	settleLookupCaseWrites,
 } from "@/lib/doc/commitVerdicts";
+import { deepEqual } from "@/lib/doc/deepEqual";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	type IdentityMove,
@@ -50,6 +53,7 @@ import {
 	type AdmittedMutationStageSlice,
 	admitMutationBatch,
 	admitMutationStages,
+	concatAdmittedMutationBatches,
 	MutationWireCanonicalityError,
 } from "@/lib/doc/mutationAdmission";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -599,7 +603,7 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 				return {
 					ok: true,
 					newDoc: outcome.doc,
-					mutations: staged.mutations,
+					mutations: outcome.mutations,
 					identityMoves: outcome.identityMoves,
 				};
 			}
@@ -825,6 +829,7 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 		| {
 				kind: "prepared";
 				doc: BlueprintDoc;
+				mutations: AdmittedMutationBatch;
 				identityMoves: readonly IdentityMoveReport[];
 				persist: (result: MutationReplayResult) => Promise<StageRequestReceipt>;
 		  }
@@ -933,6 +938,32 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 			prepared.nextDoc,
 		);
 
+		// The whole pending batch decides which marks it needs. Its mark
+		// patches belong to this step, so reopening and saving replay exactly
+		// the same decision without borrowing a later Project snapshot.
+		prepared = settleLookupCaseWrites(prepared, lookupContext);
+		if (prepared.openingDayIssue)
+			return reject("TARGET_INVALID", prepared.openingDayIssue.message);
+		const patches = prepared.caseWritePatches;
+		let mutations = args.mutations;
+		let nextPending = pending;
+		if (patches !== undefined) {
+			// The next tool continues the unclosed reduction. Extend it with
+			// the same commands a reopened workspace will replay, and verify
+			// that closing the extended batch gives the gate's exact result.
+			const extended = pending.prepare(patches);
+			if (
+				!extended.pending ||
+				!deepEqual(extended.prepared.nextDoc, prepared.nextDoc)
+			)
+				return reject(
+					"REDUCER_FAILURE",
+					"We couldn’t keep the case opening day with this edit. You can review the column and try again.",
+				);
+			nextPending = extended.pending;
+			mutations = concatAdmittedMutationBatches(args.mutations, patches);
+		}
+		const slices = settledStageSlices(args.slices, mutations);
 		const nextSnapshot = toPersistableDoc(prepared.nextDoc);
 		const nextSteps: ChangeSetStep[] = [
 			...this.steps,
@@ -940,9 +971,9 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 				ordinal: this.changeSet.nextOrdinal,
 				requestId: args.requestId,
 				toolName: args.toolName,
-				mutations: args.mutations,
-				mutationDigest: canonicalJsonDigest(args.mutations),
-				stages: args.slices.map((slice, index) => ({
+				mutations,
+				mutationDigest: canonicalJsonDigest(mutations),
+				stages: slices.map((slice, index) => ({
 					stageOrdinal: index,
 					stageName: slice.stage,
 					mutationStart: slice.start,
@@ -977,6 +1008,7 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 		return {
 			kind: "prepared",
 			doc: prepared.nextDoc,
+			mutations,
 			identityMoves,
 			persist: async (replayResult) => {
 				const { replayed, receipt } = await stageChangeSetRequest({
@@ -991,8 +1023,8 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 					...(args.deadlineAt !== undefined && { deadlineAt: args.deadlineAt }),
 					outcome: {
 						kind: "stage",
-						mutations: args.mutations,
-						stageSlices: args.slices,
+						mutations,
+						stageSlices: slices,
 						exclusiveKind: exclusive,
 						diagnostics: summary,
 						replayResult,
@@ -1007,7 +1039,7 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 				/* Durable truth advanced — adopt the staged state in memory so the
 				 * next invocation builds on it. */
 				this.overlayDoc = prepared.nextDoc;
-				this.pendingEdits = pending;
+				this.pendingEdits = nextPending;
 				this.steps = nextSteps;
 				this.lastSummaryFingerprints = summary.findingFingerprints;
 				this.changeSet = {

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { HQ_LOOKUP_TABLE_ROWS_MAX_BYTES } from "@/lib/commcare/hq/bounds";
 import {
 	type HqFixtureRow,
@@ -19,8 +19,14 @@ import {
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import { mintingResolver } from "@/lib/commcare/reader/identity";
 import type { ReadOutcome } from "@/lib/commcare/reader/types";
+import {
+	FORM,
+	HELD,
+	historicalOpening,
+} from "@/lib/doc/__tests__/heldReservedNameFixture";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
-import { tableColumn } from "@/lib/domain/expression";
+import { matchAll, tableColumn, tableLookup } from "@/lib/domain/expression";
 import {
 	type LookupColumnId,
 	type LookupTableId,
@@ -44,15 +50,19 @@ import type {
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
 import { circumstanceFinding, type Finding } from "@/lib/publish/hqFindings";
+import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { canonicalLookupTable } from "../../../hqResourceBaseline";
 import type { SiblingLookupMapping } from "../../../store";
+import { lookupAnswerDigest } from "../../lookupAnswer";
 import {
 	assembleReadingProjectData,
 	projectDataReadsOf,
 	type ReaderProjectDataReads,
 	type ReadingProjectData,
+	readingLookupDefinitions,
 	readingProjectDataFindingsFor,
 	underTableChoices,
+	withRetainedLookupTypes,
 } from "../index";
 import { broughtInLookupColumnId, broughtInLookupTableId } from "../lookupIds";
 import {
@@ -1034,7 +1044,7 @@ describe("resolveLookupBindings", () => {
 
 describe("readerLookupCatalog", () => {
 	it("keeps complete Unicode characters in labels offered for newly adopted columns", () => {
-		for (const field of ["a".repeat(119) + "𐐀", "𐐀".repeat(121)]) {
+		for (const field of [`${"a".repeat(119)}𐐀`, "𐐀".repeat(121)]) {
 			const table = plain({ table: { fields: [field] }, rows: [] });
 			const [binding] = resolveLookupBindings(
 				[table],
@@ -1342,6 +1352,53 @@ function findingsFor(
 }
 
 describe("readingLookupSnapshot", () => {
+	it("retains scalar types by Project identity without losing new or repeated HQ fields", () => {
+		const existing = projectTable(
+			"plain",
+			[column("code", "int"), column("name", "date"), column("local")],
+			[{ code: 1, name: "2026-05-08", local: "Project only" }],
+		);
+		const read = plain({
+			table: { fields: ["name", "code", "extra"] },
+			rows: withCell(plainRows, 1, "name", undefined).map((row) => ({
+				...row,
+				fields: { ...row.fields, extra: "HQ only" },
+			})),
+		});
+		const data = gather([read], { tables: [existing] });
+		const binding = bindingOf(data, "plain");
+		const retained = withRetainedLookupTypes(data, selectDoc(binding));
+		const snapshot = readingLookupSnapshot(retained, PLAIN_READS);
+		const columns = [
+			{ wireName: "name", dataType: "date", repeated: true },
+			{ wireName: "code", dataType: "int", id: existing.table.columns[0].id },
+			{ wireName: "extra", dataType: "text" },
+		];
+		expect(
+			readingLookupDefinitions(retained, snapshot)[0].columns,
+		).toMatchObject(columns);
+		expect(
+			retained.lookups.definitions.get(binding.tableId)?.columns,
+		).toMatchObject(columns);
+		expect(snapshot.definitions[0].columns[1].dataType).toBe("text");
+		expect(
+			lookupSelectSourceRowFindings(selectDoc(binding), snapshot),
+		).toContainEqual(
+			expect.objectContaining({ code: "LOOKUP_SELECT_SOURCE_LABEL_BLANK" }),
+		);
+		expect(snapshot.rowsByTable.get(binding.tableId)?.[0].values).toEqual({
+			[binding.columns.code]: "001",
+			[binding.columns.extra]: "HQ only",
+		});
+		const other = withRetainedLookupTypes(
+			data,
+			selectDoc({ ...binding, tableId: tableId() }),
+		);
+		expect(
+			readingLookupDefinitions(other, snapshot)[0].columns[1],
+		).toMatchObject({ wireName: "code", dataType: "text" });
+	});
+
 	it("holds a table that comes in as CommCare HQ's under its binding's columns, in CommCare HQ's order", () => {
 		const read = plain({ rows: withCell(plainRows, 1, "name", undefined) });
 		const data = gather([read]);
@@ -1706,6 +1763,38 @@ describe("projectDataReadsOf", () => {
 });
 
 describe("underTableChoices", () => {
+	it("binds the whole document to the particular opening day the table choice supplies", () => {
+		const day = column("name", "date");
+		const existing = projectTable(
+			"plain",
+			[column("code"), day],
+			[{ code: "001", name: "2026-05-08" }],
+		);
+		const data = gather([plain()], { tables: [existing] });
+		const read = tableLookup(existing.table.id, day.id, matchAll());
+		const opening = (marked: boolean) =>
+			editDoc(historicalOpening(read, marked), (draft) => {
+				const update = draft.forms[FORM].caseOperations?.find(
+					(op) => op.uuid === HELD,
+				);
+				if (!update) throw new Error("Missing the opening day update.");
+				update.placement = { kind: "save-to-case", path: ["review"] };
+			});
+		const digest = (doc: BlueprintDoc) =>
+			canonicalJsonDigest(toPersistableDoc(doc));
+		const reviewed = { data, doc: opening(true), digest };
+		const answered = underTableChoices(data, { plain: "use-project" });
+		const compare = (doc: BlueprintDoc) =>
+			lookupAnswerDigest(digest(doc), answered, reviewed);
+		const expected = opening(false);
+		expect(compare(expected)).toBe(digest(reviewed.doc));
+		expect(compare(reviewed.doc)).toBeNull();
+		const renamed = editDoc(expected, (draft) => {
+			draft.appName = "Another app";
+		});
+		expect(compare(renamed)).toBeNull();
+	});
+
 	it("binds each answered tag as its answer says, with the catalog, and changes nothing else", () => {
 		const existing = projectTable(
 			"plain",

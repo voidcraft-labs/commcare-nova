@@ -161,6 +161,9 @@ export interface AcceptReadingInput {
 	 * document reads no table.
 	 */
 	readonly lookup: LookupFixtureDataSnapshot;
+	/** Rows-free column types for an HQ change that keeps a Project table.
+	 * The native source fixture above stays paired with its own row types. */
+	readonly lookupDefinitions?: LookupFixtureDataSnapshot["definitions"];
 	readonly verifiedSources?: (
 		doc: BlueprintDoc,
 	) => import("@/lib/export/boundaryFindings").ExportCarrierFindingsInput["verifiedSources"];
@@ -354,8 +357,25 @@ export function joinedConstructionCandidate(
 	if (next.length === 0) return built;
 	const choice = prepareMutationCandidate(built.nextDoc, next);
 	if (preparedCandidateHasAdmissionIssue(choice)) return undefined;
+	// A declaration alone keeps the construction's pending writes. Their
+	// comparison starts at the empty app. Comparing with the constructed
+	// document would excuse a new invalid assignment as a historical one.
+	// A split can change the questions and which marks the batch drops.
+	// Prepare that batch whole when a Project column can decide the day.
+	if (
+		(built.pendingCaseWrites || choice.pendingCaseWrites) &&
+		(!built.pendingCaseWrites ||
+			next.some((mutation) => mutation.kind !== "setAppSettings") ||
+			choice.nextDoc.forms !== built.nextDoc.forms ||
+			choice.nextDoc.fields !== built.nextDoc.fields ||
+			choice.nextDoc.fieldOrder !== built.nextDoc.fieldOrder)
+	)
+		return undefined;
 	return {
 		...choice,
+		...(built.pendingCaseWrites && {
+			pendingCaseWrites: built.pendingCaseWrites,
+		}),
 		mutations: concatAdmittedMutationBatches(batch, next),
 		results: [...built.results, ...choice.results],
 	};
@@ -422,7 +442,7 @@ export function* acceptReadingSteps(
 		kind: "available",
 		projectId: input.lookup.projectId,
 		projectRevision: input.lookup.projectRevision,
-		definitions: input.lookup.definitions,
+		definitions: input.lookupDefinitions ?? input.lookup.definitions,
 	};
 
 	// An adoption keeps assigned source links where the project space already
@@ -515,6 +535,19 @@ export function* acceptReadingSteps(
 					gate.push(
 						gateDifference(difference, [finding.code], finding, placeOf),
 					);
+				continue;
+			}
+			// The construction and choice are exactly the commands the
+			// birth will commit. An extra patch would change the review.
+			if (judged.verdict.prepared.caseWritePatches) {
+				gate.push(
+					difference(
+						"gate",
+						["opening-day-bindings"],
+						places.app,
+						"The table changes how this form saves Date opened.",
+					),
+				);
 				continue;
 			}
 			const doc = judged.verdict.nextDoc;
@@ -841,7 +874,7 @@ function* fixedPointCheck(
 		source,
 		draft,
 		reader: input.reader,
-		lookupDefinitions: input.lookup.definitions,
+		lookupDefinitions: input.lookupDefinitions ?? input.lookup.definitions,
 		files: input.media.files,
 	});
 	const reRead = (

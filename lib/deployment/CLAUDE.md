@@ -2464,6 +2464,30 @@ and the builder and MCP say each outcome in one text
 (`lib/publish/managedData.ts::managedTableOutcomeLines` and
 `managedPlacesOutcomeLines`).
 
+**The opening day follows the table the app will use.** During bring-in and
+later HQ changes, a Project Date column can supply Date opened directly or
+through a Hidden Value. The answered review checks the complete document
+against the reviewed calculation with only the changes predicted by the
+chosen column types (`reading/lookupAnswer.ts`). Both readings of later
+changes use the types of Project columns the app already keeps. The HQ
+rows, missing cells and field occurrences still supply the fixture checks.
+Each alternative projects all affected forms together from the same
+reviewed app. A platform declaration keeps the construction's original
+comparison with the empty app. When a date and time split can change the
+calculation, acceptance prepares the construction and split together. A
+choice that needs extra case write commands cannot be offered for creation.
+An older unmarked calculation stays as saved until the calculation changes.
+When HQ changes it, the plan can restore the reader's mark only for the
+assignment the reader saw. A different spelling qualifies only after the
+reader proves that it prints the same and preserves the Hidden Value's bind.
+
+Taking an HQ table or handing a table back can turn a Date column into Text.
+The locked adoption checks all apps using that column, including apps in
+the trash. When taking HQ changes discards edits to the app being replaced,
+its incoming document is checked in place of the discarded one. If another
+app would lose the date its calculation needs, the transaction stops before
+any change. Bring-in reports `table_opening_day`.
+
 Two more table actions live beside them, each a service the Builder's Server
 Action and MCP call alike. **Use the table from CommCare HQ**
 (`managedData.ts::reviewUseHqTable` / `takeHqTableForLookupTable`, MCP's

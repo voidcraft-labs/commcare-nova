@@ -167,14 +167,17 @@ import {
 	Pieces,
 	readerLookupContext,
 } from "../reading/gather";
+import { lookupAnswerDigest } from "../reading/lookupAnswer";
 import { reviewMediaId } from "../reading/mediaIds";
 import {
 	projectDataReadsOf,
 	type ReaderProjectDataReads,
 	type ReadingProjectData,
+	readingLookupDefinitions,
 	readingLookupSnapshot,
 	readingOwnerRules,
 	readingProjectDataFindingsFor,
+	withRetainedLookupTypes,
 } from "../reading/projectData";
 import {
 	adoptedMediaFiles,
@@ -1639,7 +1642,7 @@ async function computeWith(
 		...(advancedCaseSearchApplied !== undefined && {
 			advancedCaseSearchApplied,
 		}),
-		data: projectData.data,
+		data: withRetainedLookupTypes(projectData.data, reference.doc),
 	};
 
 	/* 10. Both readings before the files, to know which files they name. */
@@ -1666,7 +1669,10 @@ async function computeWith(
 			if (again.kind === "too-intricate")
 				return answer(unavailable("comparison-too-intricate", since));
 			if (again.kind === "failed") return answer(failedRead(again.failure));
-			fetched = { ...fetched, data: again.data };
+			fetched = {
+				...fetched,
+				data: withRetainedLookupTypes(again.data, reference.doc),
+			};
 			onEvent({ type: "stage", stage: "checking" });
 			first = await pieces
 				.at("the readings")
@@ -1976,6 +1982,8 @@ export async function checkHqChanges(
 	pieces: Pieces,
 	/** The readings over exactly these files and this data, where the caller holds them. */
 	known?: HqChangeReadings,
+	/** The verified review before applying the person's table choices. */
+	first?: CheckedHqChanges,
 ): Promise<CheckResult> {
 	const { scope, reference } = fetched;
 	const appId = scope.appId;
@@ -2109,6 +2117,8 @@ export async function checkHqChanges(
 		claims: [...hqPlan.claims, ...files.claims],
 	};
 	const readerNow = readings.inputs.now;
+	const lookup = readingLookupSnapshot(data, readsNow);
+	const lookupDefinitions = readingLookupDefinitions(data, lookup);
 	const rows = new Map(readingMediaRows(media.now));
 	for (const [id, row] of fetched.ownRows) rows.set(id, row);
 	const accepted = await pieces.at("acceptance").steps(
@@ -2132,12 +2142,13 @@ export async function checkHqChanges(
 				...projectFindings,
 				...files.findings,
 			]),
-			lookup: readingLookupSnapshot(data, readsNow),
+			lookup,
+			lookupDefinitions,
 			verifiedSources: (doc) =>
 				verifiedGlobalChoiceFindings(
 					data.sourceWorkerFixtures,
 					doc,
-					readingLookupSnapshot(data, readsNow).definitions,
+					lookup.definitions,
 				),
 			mediaClaims: judgedPlan.claims,
 			media: {
@@ -2277,7 +2288,7 @@ export async function checkHqChanges(
 	const projectedDefinitions = new Map(
 		localDefinitions?.map((table) => [table.id, table]),
 	);
-	for (const table of readingLookupSnapshot(data, readsNow).definitions)
+	for (const table of lookupDefinitions)
 		projectedDefinitions.set(table.id, table);
 	const unused = await prospectiveFileLosses({
 		basis: fetched,
@@ -2350,6 +2361,26 @@ export async function checkHqChanges(
 						resolverOf(fetched, data),
 					)
 				: [];
+		const target =
+			plan.kind === "changes"
+				? lookupAnswerDigest(
+						contentNamedDocument(plan.target, targetFiles, ownContent),
+						data,
+						first?.plan.kind === "changes"
+							? {
+									doc: first.plan.target,
+									data: first.data,
+									digest: (doc) =>
+										contentNamedDocument(
+											doc,
+											adoptedMediaFiles(first.media.now),
+											ownContent,
+										),
+								}
+							: undefined,
+					)
+				: null;
+		if (plan.kind === "changes" && target === null) return null;
 		const reviewDigest = hqChangesReviewDigest({
 			identity: receipt,
 			stillLowersCoreComparison: plan.stillLowersCoreComparison,
@@ -2398,15 +2429,18 @@ export async function checkHqChanges(
 						: [],
 				),
 			],
-			target:
-				plan.kind === "changes"
-					? contentNamedDocument(plan.target, targetFiles, ownContent)
-					: null,
+			target,
 			tables,
 			ownerRules,
 		});
 		return { pendingTags, tables, ownerRules, reviewDigest };
 	});
+	if (built === null)
+		return {
+			kind: "answer",
+			review: unavailable("nova-defect", fetched.since),
+			defect: { check: "lookup-choices", signature: "different-document" },
+		};
 	const checked: CheckedHqChanges = {
 		removedFiles: unused.map((file) => file.digest),
 		...(installations?.length && {

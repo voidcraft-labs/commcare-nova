@@ -1,3 +1,8 @@
+import type { LookupTypeIndex } from "@/lib/domain/expression/context";
+import {
+	EMPTY_LOOKUP_TYPES,
+	lookupTypeSnapshot,
+} from "@/lib/domain/expression/lookupTypes";
 import { choiceTableColumns } from "@/lib/domain/fields/selectOptionsSource";
 import {
 	type LookupRead,
@@ -72,6 +77,29 @@ export type LookupValidationContext =
 			readonly definitions: readonly LookupTableDefinition[];
 	  }
 	| { readonly kind: "unavailable" };
+
+/**
+ * Materialize one immutable table -> column -> scalar-type index
+ * from the exact rows-free snapshot the structural validator received.
+ *
+ * An unavailable context intentionally becomes an empty index: the structural
+ * validator emits `LOOKUP_CONTEXT_UNAVAILABLE` per occurrence, while semantic
+ * checks that do not need a column type (field order, repeat scope, nested
+ * lookup rejection) still run.
+ */
+export function lookupTypeIndex(
+	context: LookupValidationContext,
+): LookupTypeIndex {
+	return context.kind === "unavailable" || context.definitions.length === 0
+		? EMPTY_LOOKUP_TYPES
+		: definitionTypes(context.definitions);
+}
+
+const definitionTypes = partAnswer(
+	"expression lookup types",
+	(definitions: readonly LookupTableDefinition[]) =>
+		lookupTypeSnapshot(definitions),
+);
 
 /** The explicit context for a client/test that has no definition snapshot. */
 export const LOOKUP_CONTEXT_UNAVAILABLE: LookupValidationContext =

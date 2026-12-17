@@ -81,6 +81,18 @@ export class LookupPastInlineCopyError extends LookupError {
 	}
 }
 
+/** A Project app would lose the date it saves when the table becomes text. */
+export class LookupOpeningDayError extends LookupError {
+	constructor(app: LookupReferencingAppSummary) {
+		super(
+			"referenced",
+			`“${app.appName}”${app.deleted ? " (in the trash)" : ""} uses this table for Date opened. The table from CommCare HQ would give it text. You can choose another date source in the app first.`,
+			{ blockingApps: [app] },
+		);
+		this.name = "LookupOpeningDayError";
+	}
+}
+
 export function lookupFailure(error: LookupError): LookupFailure {
 	return {
 		success: false,

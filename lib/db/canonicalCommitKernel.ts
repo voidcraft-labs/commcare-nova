@@ -124,6 +124,7 @@ import {
 	type MediaReferenceRequirement,
 } from "./mediaAssets";
 import type { MigrationOutcome } from "./migrationOutcome";
+import { openingMarksRecorded } from "./openingDayRecords";
 import {
 	assemblePersistedBlueprintJsonText,
 	type PersistedEntityRowText,
@@ -1230,6 +1231,15 @@ export async function commitCanonicalBatch(
 				placementRule: true,
 			});
 		}
+		if (
+			kind !== "hq-changes" &&
+			kind !== "publish-placement" &&
+			!(await openingMarksRecorded(tx, appId, freshDoc, prepared.nextDoc))
+		) {
+			throw new BlueprintCommitRejectedError(
+				"This case change needs a date for Date opened. You can choose a Date question or a Date column.",
+			);
+		}
 		// The Project data the batch newly reads, in this transaction and before
 		// the lookup context below, so the gate reads what it wrote.
 		await internalOptions.projectDataWrite?.({
@@ -1255,6 +1265,19 @@ export async function commitCanonicalBatch(
 					findingCodes: verdict.findings.map((finding) => finding.code),
 					findings: verdict.findings,
 				},
+			);
+		}
+		// The editor records an opening-day mark change in the commands it
+		// sends. If only the fresh base or locked table types require one,
+		// neither rewrite the batch's retry identity nor store a document
+		// peers cannot reach by replaying it.
+		if (verdict.prepared.caseWritePatches !== undefined) {
+			throw new BlueprintCommitRejectedError(
+				internalOptions.sidecars?.some(
+					(entry) => entry.kind === "commit-authoring-workspace",
+				)
+					? "These saved edits need a new check of the case opening day. You can restart the edits from the current app and choose a Date column."
+					: "We need to check the case opening day against the latest data tables. You can reload the app and try the edit again.",
 			);
 		}
 		const seq = nextPersistedSequence(

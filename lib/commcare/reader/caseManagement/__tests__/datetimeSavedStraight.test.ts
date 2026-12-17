@@ -21,18 +21,31 @@
  * moment.
  */
 import { readFileSync } from "node:fs";
+import { findAll } from "domutils";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	placementFixture,
 	own as placementOwn,
 	read as placementRead,
 } from "@/lib/commcare/__tests__/placementFixture";
 import { expandDoc } from "@/lib/commcare/expander";
+import { wireTable } from "@/lib/commcare/lookup/__tests__/lookupWireCorpus";
 import { planPlacements } from "@/lib/commcare/placement";
 import { runValidation } from "@/lib/commcare/validator/runner";
+import { parseXml } from "@/lib/commcare/xmlParse";
+import {
+	lookupContextOf,
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planDatetimeSplit } from "@/lib/doc/datetimeSplit";
 import {
@@ -51,13 +64,29 @@ import type {
 } from "@/lib/domain";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-import { dateCoerce, formField, literal, term } from "@/lib/domain/expression";
+import {
+	dateCoerce,
+	eq,
+	formatDate,
+	formField,
+	ifExpr,
+	literal,
+	matchAll,
+	now,
+	tableColumn,
+	tableLookup,
+	term,
+	today,
+} from "@/lib/domain/expression";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { proseText } from "@/lib/domain/prose";
+import { parseLookupRevision } from "@/lib/lookup/schema";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { canonDocument } from "../../canon";
 import { heldAppOf } from "../../held";
-import { readHqApp } from "./heldReading";
+import { readHqApp as readWithLookup } from "../../index";
+import { gateRefusal, readHqApp } from "./heldReading";
 
 type Modules = {
 	forms: {
@@ -498,6 +527,297 @@ it.each(["relevant", "default", "preload"])(
 			expect(update(body.modules, 1).seen_on?.question_path).toBe(
 				"/data/observed",
 			);
+		}
+	},
+);
+
+function openingBlock(
+	id: string,
+	name: Uuid,
+	write: CaseOperationWrite,
+): CaseOperation {
+	return {
+		uuid: testUuid(id),
+		id,
+		action: "create",
+		caseType: id,
+		target: { kind: "new" },
+		name: term(formField(name)),
+		placement: { kind: "save-to-case", path: ["nova_operations", id] },
+		writes: [write],
+	};
+}
+
+function openingLookup(table: ReturnType<typeof wireTable> | undefined) {
+	return {
+		projectId: "project",
+		projectRevision: parseLookupRevision("1"),
+		definitions: table ? [table] : [],
+		rowsByTable: new Map(table ? [[table.id, []]] : []),
+	};
+}
+
+function publishedOpeningClock(
+	doc: BlueprintDoc,
+	table: ReturnType<typeof wireTable> | undefined,
+	form: Uuid,
+	clock: Uuid,
+) {
+	const lookup = openingLookup(table);
+	expect(runValidation(doc, lookupContextOf(lookup))).toEqual([]);
+	const sent = servedExport(doc, { lookup });
+	const binds = findAll(
+		(node) => node.name === "bind",
+		parseXml(source(sent.body)).children,
+	).map((node) => node.attribs);
+	async function read() {
+		const back = readWithLookup(await readBackInput(doc, sent, { lookup }));
+		expect(back.defects).toEqual([]);
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(gateRefusal(back, lookupContextOf(lookup))).toEqual([]);
+		const expected = canonDocument(doc);
+		const result = back.draft.doc;
+		const writes = (source: BlueprintDoc) =>
+			source.forms[form].caseOperations?.flatMap((op) => op.writes ?? []);
+		expect(result.fields[clock]).toEqual(expected.fields[clock]);
+		expect(writes(result)).toEqual(writes(expected));
+		return { result, writes: writes(result) };
+	}
+	return { binds, read };
+}
+
+// Both blocks read the same calculated answer. Its clock bind can be
+// automatic only if the opening day supplies it through the earlier save.
+it.each(["copy", "starting value", "typed note", "clock or text"] as const)(
+	"settles a lookup shared by two Save to Case blocks (%s)",
+	async (variant) => {
+		const mixed = variant === "clock or text";
+		const explicit = mixed || variant === "typed note";
+		const table = wireTable("visits", [
+			{ name: "arrival", type: mixed ? "text" : "date" },
+		]);
+		const form = testUuid("opening-visit");
+		const name = testUuid("opening-name");
+		const input = testUuid("opening-input");
+		const seen = testUuid("opening-seen");
+		const copy = term(formField(input));
+		const value = term(formField(seen));
+		const note = openingBlock("record", name, {
+			property: "arrival_note",
+			value,
+			...(explicit && { untypedAnswer: true }),
+		});
+		const opening = openingBlock("visit", name, {
+			property: "date_opened",
+			value,
+			...(mixed && { reservedName: "lookup" }),
+		});
+		const arrival = tableLookup(table.id, table.columns[0].id, matchAll());
+		const fields = [
+			f({ kind: "text", uuid: name, id: "case_name" }),
+			f({
+				kind: "hidden",
+				uuid: input,
+				id: "arrival",
+				...(variant === "starting value"
+					? { default_value: arrival }
+					: { calculate: arrival }),
+			}),
+			f({
+				kind: "hidden",
+				uuid: seen,
+				id: "seen",
+				...(explicit && { answerType: "datetime" }),
+				calculate: mixed
+					? ifExpr(eq(formField(name), literal("now")), now(), copy)
+					: copy,
+			}),
+		];
+		const doc = buildDoc(
+			{
+				caseTypes: [
+					{ name: "patient", properties: [] },
+					{ name: "visit", properties: [] },
+					{
+						name: "record",
+						properties: [
+							{
+								name: "arrival_note",
+								label: "Arrival note",
+								...(variant === "typed note" && { data_type: "text" as const }),
+							},
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [{ uuid: form, name: "Arrival", type: "followup", fields }],
+					},
+				],
+			},
+			(built) => {
+				built.forms[form].caseOperations = [note, opening];
+			},
+		);
+		let current = doc;
+		for (let pass = 0; pass < 2; pass++) {
+			const { binds, read } = publishedOpeningClock(current, table, form, seen);
+			expect(binds).toContainEqual(
+				expect.objectContaining({
+					nodeset: "/data/seen",
+					type: "xsd:dateTime",
+				}),
+			);
+			for (const path of [
+				"record/case/update/arrival_note",
+				"visit/case/update/date_opened",
+			])
+				expect(binds).toContainEqual(
+					expect.objectContaining({
+						nodeset: `/data/nova_operations/${path}`,
+						calculate: "/data/seen",
+					}),
+				);
+			const { result, writes } = await read();
+			current = result;
+			const field = current.fields[seen];
+			if (field.kind !== "hidden") throw new Error("Missing hidden answer.");
+			expect(field.answerType).toBe(explicit ? "datetime" : undefined);
+			expect(writes).toEqual([
+				...(note.writes ?? []),
+				...(opening.writes ?? []),
+			]);
+		}
+	},
+);
+
+// A question and a table can each choose a branch. Neither supplies the
+// result's type. Mixed date and datetime outputs require a chosen bind.
+it.each([
+	["day", "lookup", "automatic"],
+	["day", "lookup", "datetime"],
+	["mixed", "lookup", "automatic"],
+	["mixed", "lookup", "datetime"],
+	["instant", "lookup", "automatic"],
+	["instant", "lookup", "datetime"],
+	["instant", "question", "automatic"],
+	["instant", "question", "datetime"],
+] as const)(
+	"keeps the %s from a %s condition through two publishes (%s)",
+	async (result, condition, binding) => {
+		const table = wireTable("visits", [
+			{ name: "code", type: "text" },
+			{ name: "flag", type: "text" },
+		]);
+		const form = testUuid("conditional-visit");
+		const name = testUuid("conditional-name");
+		const stamp = testUuid("conditional-stamp");
+		const answer = term(formField(stamp));
+		const flag = tableLookup(
+			table.id,
+			table.columns[1].id,
+			eq(tableColumn(table.id, table.columns[0].id), formField(name)),
+		);
+		const selected = condition === "lookup" ? table : undefined;
+		const when = eq(selected ? flag : formField(name), literal("Y"));
+		const calculate =
+			result === "day"
+				? ifExpr(when, today(), dateCoerce(term(literal("2025-01-02"))))
+				: result === "mixed"
+					? ifExpr(when, formatDate(today(), "%Y-%m-%d"), today())
+					: ifExpr(when, now(), today());
+		const explicit = binding === "datetime";
+		const key = { property: "date_opened" };
+		const mark = { reservedName: "lookup" as const };
+		const opening = openingBlock("visit", name, {
+			...key,
+			value: answer,
+			...(explicit && result === "mixed" && mark),
+		});
+		const fields = [
+			f({ kind: "text", uuid: name, id: "case_name" }),
+			f({
+				kind: "hidden",
+				uuid: stamp,
+				id: "stamp",
+				...(explicit && { answerType: "datetime" }),
+				calculate,
+			}),
+		];
+		let doc = buildDoc(
+			{
+				caseTypes: [
+					{ name: "patient", properties: [] },
+					{ name: "visit", properties: [] },
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [{ uuid: form, name: "Arrival", type: "followup", fields }],
+					},
+				],
+			},
+			(built) => {
+				built.forms[form].caseOperations = [opening];
+			},
+		);
+		if (result === "instant" && !explicit) {
+			// An automatic now()/today() does not agree on a storage
+			// type. Expanding it without validation would emit a bare day.
+			const findings = runValidation(
+				doc,
+				lookupContextOf(openingLookup(selected)),
+			);
+			expect(findings).toContainEqual(
+				expect.objectContaining({
+					code: "HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
+					details: expect.objectContaining({ property: "date_opened" }),
+				}),
+			);
+			doc = editDoc(doc, (draft) => {
+				const field = draft.fields[stamp];
+				if (field.kind !== "hidden") throw new Error("Missing the clock.");
+				field.calculate = ifExpr(when, now(), now());
+			});
+		}
+		const day = result === "day" && !explicit;
+		let first: string | undefined;
+		for (let pass = 0; pass < 2; pass++) {
+			const { binds, read } = publishedOpeningClock(doc, selected, form, stamp);
+			expect(binds).toContainEqual(
+				expect.objectContaining({
+					nodeset: "/data/stamp",
+					type: "xsd:dateTime",
+				}),
+			);
+			const path = "/data/nova_operations/visit/case/update/date_opened";
+			const update = binds.find((bind) => bind.nodeset === path)?.calculate;
+			if (day || result === "mixed") expect(update).toBe("/data/stamp");
+			else expect(update).toContain("format-date(coalesce(/data/stamp, '')");
+			if (pass === 0) first = update;
+			else expect(update).toBe(first);
+			const { result: next, writes } = await read();
+			doc = next;
+			expect(doc.fields[stamp]).toMatchObject({
+				kind: "hidden",
+				answerType: "datetime",
+			});
+			expect(writes).toEqual([
+				{
+					...key,
+					value: day ? dateCoerce(answer) : answer,
+					...(result === "mixed" && mark),
+				},
+			]);
 		}
 	},
 );

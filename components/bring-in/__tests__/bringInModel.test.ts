@@ -1025,6 +1025,7 @@ describe("every answer of a create", () => {
 		"name_missing",
 		"choice_not_offered",
 		"choice_missing",
+		"table_opening_day",
 		"project_changed",
 	] as const;
 	for (const refusal of ON_REVIEW) {

@@ -2,8 +2,23 @@ import "server-only";
 
 import { type Kysely, type SqlBool, sql, type Transaction } from "kysely";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
+import {
+	hydrateReferenceApp,
+	persistedReferenceApps,
+} from "@/lib/db/persistedReferenceApps";
 import { type AppDatabase, getAppDb } from "@/lib/db/pg";
 import { deepEqual } from "@/lib/doc/deepEqual";
+import {
+	extractLookupReferenceTargets,
+	lookupTypeIndex,
+} from "@/lib/doc/lookupReferences";
+import type { BlueprintDoc } from "@/lib/domain";
+import {
+	openingDayHasInvalidSource,
+	openingDayReadsTable,
+	openingDayWriteNeedsMark,
+} from "@/lib/domain/caseWriteMark";
+import { lookupTypeSnapshot } from "@/lib/domain/expression/lookupTypes";
 import {
 	type LookupColumnId,
 	type LookupTableId,
@@ -11,6 +26,7 @@ import {
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
 import { ownRecordValue } from "@/lib/domain/records";
+import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 import {
 	HAND_BACK_OVERTAKEN,
 	handBackWhilePublishing,
@@ -28,7 +44,11 @@ import {
 	reservedInstanceTagCause,
 } from "./constants";
 import { readLookupDefinitionsInTransaction } from "./definitionSnapshot";
-import { LookupError, LookupPastInlineCopyError } from "./errors";
+import {
+	LookupError,
+	LookupOpeningDayError,
+	LookupPastInlineCopyError,
+} from "./errors";
 import { formatLookupBytesOverCap } from "./format";
 import { availableBulkSlot, lockLookupBudget } from "./generations/budget";
 import { materializeGeneration } from "./generations/materialize";
@@ -838,6 +858,90 @@ export async function readKeptLookupColumnIds(
 	return Object.fromEntries(kept);
 }
 
+function* tableOpeningDays(doc: BlueprintDoc) {
+	for (const form of Object.values(doc.forms)) {
+		for (const operation of form.caseOperations ?? []) {
+			for (const write of operation.writes ?? []) {
+				if (
+					write.property === CASE_OPENED_DAY_PROPERTY &&
+					openingDayReadsTable(doc, write.value)
+				)
+					yield { form, operation, write };
+			}
+		}
+	}
+}
+
+/** The table lock holds these edges stable. Read each app in one statement
+ * without taking an app lock. A change of management cannot add a mark to
+ * an app, and an older assignment that already needed one can stay as is. */
+async function checkOpeningDaysOnAdoption(
+	tx: Transaction<AppDatabase>,
+	projectId: string,
+	tableId: LookupTableId,
+	retyped: readonly LookupColumnId[],
+	replacement?: BlueprintDoc,
+): Promise<void> {
+	const readers = await tx
+		.selectFrom("lookup_column_references")
+		.select("app_id")
+		.distinct()
+		.where("project_id", "=", projectId)
+		.where("table_id", "=", tableId)
+		.where("column_id", "in", retyped)
+		.orderBy("app_id")
+		.execute();
+	for (const { app_id: appId } of readers) {
+		const row = await persistedReferenceApps(tx)
+			.select("app.deleted_at")
+			.where("app.project_id", "=", projectId)
+			.where("app.id", "=", appId)
+			.executeTakeFirst();
+		if (!row) continue;
+		// The app being replaced still has its old edges until the commit
+		// installs the reviewed document. Only its surviving writes matter.
+		const doc =
+			replacement?.appId === appId ? replacement : hydrateReferenceApp(row);
+		const days = [...tableOpeningDays(doc)];
+		if (!days.length) continue;
+		const snapshot = await readLookupDefinitionsInTransaction(
+			tx,
+			projectId,
+			extractLookupReferenceTargets(doc).tableIds,
+		);
+		const before = lookupTypeIndex({ kind: "available", ...snapshot });
+		const changed = new Set(retyped);
+		const after = lookupTypeSnapshot(
+			snapshot.definitions.map((table) =>
+				table.id !== tableId
+					? table
+					: {
+							...table,
+							columns: table.columns.map((column) =>
+								changed.has(column.id)
+									? { ...column, dataType: "text" as const }
+									: column,
+							),
+						},
+			),
+		);
+		for (const { form, operation, write } of days) {
+			if (
+				openingDayHasInvalidSource(doc, write.value, after, before) ||
+				(!write.reservedName &&
+					openingDayWriteNeedsMark(doc, form.uuid, operation, write, after) &&
+					openingDayWriteNeedsMark(doc, form.uuid, operation, write, before) ===
+						false)
+			)
+				throw new LookupOpeningDayError({
+					appId,
+					appName: row.app_name,
+					deleted: row.deleted_at !== null,
+				});
+		}
+	}
+}
+
 function sameValues(left: LookupRowValues, right: LookupRowValues): boolean {
 	const leftKeys = Object.keys(left).sort();
 	const rightKeys = Object.keys(right).sort();
@@ -916,6 +1020,8 @@ export async function refreshManagedLookupTableInTransaction(
 				/** The table becomes managed in CommCare HQ. */
 				readonly mode: "adopt";
 				readonly reviewed: ManagedTableReviewed;
+				/** The reader this transaction replaces, if any. */
+				readonly replacement?: BlueprintDoc;
 		  }
 	),
 ): Promise<ManagedRefreshReceipt> {
@@ -1175,7 +1281,7 @@ export async function refreshManagedLookupTableInTransaction(
 	// Text, in adopt mode, for every column that stays. Nothing stored is
 	// coerced: the rows below are CommCare HQ's strings, and a kept column
 	// holds no cells.
-	if (mode === "adopt") {
+	if (input.mode === "adopt") {
 		const retyped = stored
 			.filter(
 				(column) =>
@@ -1184,6 +1290,13 @@ export async function refreshManagedLookupTableInTransaction(
 			)
 			.map((column) => column.id);
 		if (retyped.length > 0) {
+			await checkOpeningDaysOnAdoption(
+				tx,
+				scope.projectId,
+				tableId,
+				retyped,
+				input.replacement,
+			);
 			await tx
 				.updateTable("lookup_columns")
 				.set({ data_type: "text" })

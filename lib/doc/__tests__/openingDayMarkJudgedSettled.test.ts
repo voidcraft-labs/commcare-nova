@@ -19,7 +19,14 @@ import {
 	HELD,
 	heldClosed,
 } from "@/lib/doc/__tests__/heldReservedNameFixture";
+import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { appliedBatch } from "@/lib/doc/mutations";
+import { TargetAdmission } from "@/lib/doc/mutationTargetAdmission";
+import {
+	openingAssignment,
+	openingAssignmentDigest,
+} from "@/lib/doc/openingDayAssignment";
+import type { Mutation } from "@/lib/doc/types";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { caseWriteMarkFlips } from "@/lib/domain/caseWriteMark";
 import {
@@ -31,6 +38,7 @@ import {
 	today,
 } from "@/lib/domain/expression/builders";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
+import * as slices from "@/lib/domain/formSlice";
 import { isDeeplySettled } from "@/lib/domain/settled";
 import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 
@@ -113,6 +121,113 @@ it("judges a marked opening-day write over settled documents inside a commit", (
 	expect(next.forms[FORM]?.name).toBe("Renamed review");
 	// Judged once with the mark and once without.
 	expect(judged.checked.map(isDeeplySettled)).toEqual([true, true]);
+});
+
+// The server checks the ordered inputs on the draft. A peer folds the
+// accepted batch without those checks. Neither path should search the
+// entire list of operations for each correction.
+function correctionWork(count: number) {
+	const inputs = Array.from({ length: count }, (_, i) => ({
+		answer: testUuid(`day-answer-${i}`),
+		operation: testUuid(`day-operation-${i}`),
+	}));
+	const base = buildDoc({
+		caseTypes: [{ name: "patient", properties: [] }],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				forms: [
+					{
+						uuid: FORM,
+						name: "Visits",
+						type: "followup",
+						fields: inputs.map(({ answer }, i) =>
+							f({
+								kind: "hidden",
+								uuid: answer,
+								id: `answer_${i}`,
+								default_value: today(),
+							}),
+						),
+					},
+				],
+			},
+		],
+	});
+	let reads = 0;
+	const doc = editDoc(base, (draft) => {
+		draft.forms[FORM].caseOperations = inputs.map(
+			({ answer, operation }, i) => ({
+				action: "create" as const,
+				get uuid() {
+					reads++;
+					return operation;
+				},
+				id: `patient_${i}`,
+				caseType: "patient",
+				name: term(literal("Patient")),
+				target: { kind: "new" as const },
+				writes: [
+					{
+						property: CASE_OPENED_DAY_PROPERTY,
+						value: term(formField(answer)),
+						reservedName: true as const,
+					},
+				],
+			}),
+		);
+	});
+	const key = { property: CASE_OPENED_DAY_PROPERTY };
+	const edits = inputs.map(({ operation }): Mutation => {
+		const assignment = openingAssignment(doc, FORM, operation, key);
+		if (!assignment) throw new Error("Opening date missing");
+		return {
+			kind: "updateForm",
+			uuid: FORM,
+			patch: {},
+			caseOperationPatch: {
+				operation: "update-write",
+				uuid: operation,
+				key,
+				openingAssignmentDigest: openingAssignmentDigest(assignment),
+				patch: { reservedName: null },
+			},
+		};
+	});
+	const batch = admitMutationBatch(edits);
+	const projections = vi.spyOn(slices, "formSliceOf");
+	try {
+		reads = 0;
+		const targets = new TargetAdmission(doc, batch);
+		expect(targets.invalid()).toBe(false);
+		const checked = targets.apply()?.doc;
+		const checkedReads = reads;
+		const slicesRead = projections.mock.calls.length;
+		reads = 0;
+		const replay = appliedBatch(doc, batch).doc;
+		const replayReads = reads;
+		expect(
+			checked?.forms[FORM].caseOperations?.map(
+				(op) => op.writes?.[0].reservedName,
+			),
+		).toEqual(Array(count).fill(undefined));
+		expect(replay).toEqual(checked);
+		expect(checkedReads).toBeGreaterThanOrEqual(count);
+		expect(replayReads).toBeGreaterThanOrEqual(count);
+		return { checkedReads, replayReads, slicesRead };
+	} finally {
+		projections.mockRestore();
+	}
+}
+
+it("checks and replays a run of opening day corrections in proportion to the writes", () => {
+	const small = correctionWork(8);
+	const large = correctionWork(64);
+	expect(large.checkedReads).toBeLessThanOrEqual(9 * small.checkedReads);
+	expect(large.replayReads).toBeLessThanOrEqual(9 * small.replayReads);
+	expect(small.slicesRead).toBeGreaterThan(0);
+	expect(large.slicesRead).toBeLessThanOrEqual(small.slicesRead + 1);
 });
 
 function formsSavingOpeningDays(

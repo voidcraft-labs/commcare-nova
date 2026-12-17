@@ -11,7 +11,8 @@
  * an error's message, a lookup store refusal's tag among them; a removed
  * file answered as Nova's defect, or a retry
  * that fails forever on a dead asset id; a table that changed under the birth
- * answered with a stale review; a claim that does not serialize births; the
+ * answered with a stale review; an opening day checked against the wrong
+ * table after a choice; a claim that does not serialize births; the
  * cycle a Project-state-before-gate order closes; and a deleted app holding
  * its HQ app against a bring-in.
  */
@@ -37,20 +38,36 @@ import {
 	GenesisGateRejectedError,
 	prepareGenesisCandidate,
 } from "@/lib/db/appGenesis";
-import { softDeleteApp } from "@/lib/db/apps";
+import { repairLookupReferenceEdges, softDeleteApp } from "@/lib/db/apps";
 import { BlueprintCommitRejectedError } from "@/lib/db/commitGuard";
 import { claimHqAppInTransaction } from "@/lib/db/hqAppClaims";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
+import {
+	CLOSED_FIELD,
+	historicalOpening,
+} from "@/lib/doc/__tests__/heldReservedNameFixture";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { readPlacementHolds } from "@/lib/doc/placementHolds";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Expression } from "@/lib/domain";
+import {
+	formField,
+	literal,
+	matchAll,
+	tableColumn,
+	tableLookup,
+	term,
+} from "@/lib/domain/expression/builders";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import { log } from "@/lib/logger";
 import { LOOKUP_MAX_CELL_BYTES } from "@/lib/lookup/constants";
 import { LookupError } from "@/lib/lookup/errors";
-import { createLookupTable } from "@/lib/lookup/service";
+import {
+	createLookupRow,
+	createLookupTable,
+	getLookupTable,
+} from "@/lib/lookup/service";
 import type { LookupScope } from "@/lib/lookup/types";
 import {
 	authorizeLookupWriteInTransaction,
@@ -94,6 +111,7 @@ import type { BringInInput, CreateAnswer } from "../types";
 import {
 	adoptFixtureApp,
 	createInputFor,
+	districtDayRows,
 	FIXTURE_DOMAIN,
 	FIXTURE_HOST,
 	FIXTURE_PATHS,
@@ -101,6 +119,7 @@ import {
 	FIXTURE_SERVER,
 	fixtureKey,
 	fixtureSource,
+	projectDistrictDays,
 	reviewOf,
 	seedFixtureConnection,
 	serveAnswer,
@@ -108,6 +127,8 @@ import {
 	serveFixtureTables,
 	withIcons,
 } from "./adoptionFixture";
+import { servedExport } from "./novaReading";
+import { summarizeServedHqApp } from "./servedHqApp";
 
 /** A create's staging held in this test: each content is named, never written. */
 const TEST_STAGING: MediaStaging = {
@@ -451,6 +472,30 @@ async function bringIn(
 		);
 		return createFromReview(actor, input(KEY, review), { onEvent: () => {} });
 	});
+}
+
+/** One Save to Case block reads the same column under both answers. Its
+ * dates are Text in CommCare HQ and Date in the Project. */
+async function districtOpening(viaHidden: boolean) {
+	const { table, day, lookup } = await projectDistrictDays(SCOPE);
+	const read = tableLookup(table.id, day.id, matchAll());
+	const remote = editDoc(
+		historicalOpening(viaHidden ? term(formField(CLOSED_FIELD)) : read, false),
+		(draft) => {
+			if (viaHidden)
+				draft.fields[CLOSED_FIELD] = {
+					uuid: CLOSED_FIELD,
+					id: "visit_day",
+					kind: "hidden",
+					calculate: read,
+				};
+		},
+	);
+	const served = summarizeServedHqApp({
+		...servedExport(remote, { lookup }).body,
+		version: 3,
+	});
+	return { served, read, day, table };
 }
 
 /** Wait, by asking Postgres, until some backend waits on a lock. */
@@ -833,6 +878,141 @@ describe("adoptHqAppInTransaction", () => {
 		expect(
 			next.review.tables.find((table) => table.tag === "district")?.choice,
 		).not.toBeNull();
+	});
+
+	it.each([
+		["directly", "use-project"],
+		["through a Hidden Value", "use-project"],
+		["directly", "use-commcare-hq"],
+		["through a Hidden Value", "use-commcare-hq"],
+	] as const)(
+		"brings in an opening day read %s under %s",
+		async (source, district) => {
+			const viaHidden = source === "through a Hidden Value";
+			const { served, read, day, table } = await districtOpening(viaHidden);
+			const answer = await bringIn(
+				(key, review) => {
+					const [offered] = review.review.tables;
+					expect(offered.choice?.options[district].offered).toBe(true);
+					return createInputFor(key, review, { tableChoices: { district } });
+				},
+				(peer) =>
+					serveFixtureApp(peer, {
+						...served,
+						rows: districtDayRows("2026-05-09"),
+						times: 2,
+					}),
+			);
+			if (answer.kind !== "created") throw new Error(JSON.stringify(answer));
+			const { app } = await resolveAuthorizedAppSnapshot(
+				answer.receipt.appId,
+				ACTOR,
+			);
+			const doc = hydratePersistedBlueprint(app.blueprint);
+			const writes = Object.values(doc.forms).flatMap((form) =>
+				(form.caseOperations ?? []).flatMap((change) =>
+					(change.writes ?? []).filter(
+						(write) => write.property === "date_opened",
+					),
+				),
+			);
+			let value: Expression = read;
+			if (viaHidden) {
+				const hidden = Object.values(doc.fields).find(
+					(field) => field.id === "visit_day",
+				);
+				if (hidden?.kind !== "hidden")
+					throw new Error("Missing the opening day calculation.");
+				// Form calculations read an unfiltered lookup as the first row's column.
+				expect(hidden.calculate).toEqual({
+					kind: "project",
+					of: {
+						kind: "table-rows",
+						tableId: table.id,
+						where: [term(literal(1))],
+					},
+					value: tableColumn(table.id, day.id),
+				} satisfies Expression);
+				value = term(formField(hidden.uuid));
+			}
+			const project = district === "use-project";
+			expect(writes).toEqual([
+				{
+					property: "date_opened",
+					value,
+					...(!project && { reservedName: viaHidden ? "lookup" : true }),
+				},
+			]);
+			const saved = await getLookupTable(SCOPE, table.id);
+			expect(
+				saved.columns.find((column) => column.id === day.id)?.dataType,
+			).toBe(project ? "date" : "text");
+			expect(saved.rows[0]?.values[day.id]).toBe(
+				project ? "2026-05-08" : "2026-05-09",
+			);
+		},
+	);
+
+	it("requires a new review if HQ changes the opening day before Use Project", async () => {
+		const { served } = await districtOpening(false);
+		const answer = await bringIn(
+			(key, review) =>
+				createInputFor(key, review, {
+					tableChoices: { district: "use-project" },
+				}),
+			(peer) => {
+				serveFixtureApp(peer, {
+					...served,
+					rows: districtDayRows("2026-05-09"),
+				});
+				serveFixtureApp(peer, {
+					...served,
+					rows: districtDayRows("2026-05-10"),
+				});
+			},
+		);
+		expect(answer).toMatchObject({ kind: "changed", now: { kind: "review" } });
+		expect(await count(sql`SELECT count(*)::text AS count FROM apps`)).toBe(0);
+	});
+
+	it("refuses the HQ table at birth if a Project app needs its Date column for the opening day", async () => {
+		const table = await createLookupTable(SCOPE, {
+			name: "Districts",
+			tag: "district",
+			columns: [
+				{ wireName: "code", label: "Code", dataType: "text" },
+				{ wireName: "name", label: "Name", dataType: "text" },
+				{ wireName: "day", label: "Day", dataType: "date" },
+			],
+		});
+		const [code, name, day] = table.columns;
+		await createLookupRow(SCOPE, {
+			tableId: table.id,
+			expectedTableRevision: table.tableRevision,
+			toIndex: 0,
+			values: { [code.id]: "east", [name.id]: "East", [day.id]: "2026-05-08" },
+		});
+		const appId = await h.seedAppWithBlueprint(
+			historicalOpening(tableLookup(table.id, day.id, matchAll()), false),
+			{ owner: ACTOR, projectId: PROJECT },
+		);
+		await repairLookupReferenceEdges(appId);
+		const before = await getLookupTable(SCOPE, table.id);
+		const take = (district: "use-commcare-hq" | "use-project") =>
+			bringIn((key, review) =>
+				createInputFor(key, review, { tableChoices: { district } }),
+			);
+		expect(await take("use-commcare-hq")).toEqual({
+			kind: "refused",
+			refusal: "table_opening_day",
+		});
+		expect(await getLookupTable(SCOPE, table.id)).toEqual(before);
+		expect(await count(sql`SELECT count(*)::text AS count FROM apps`)).toBe(1);
+		expect(
+			await count(sql`SELECT count(*)::text AS count FROM app_deployments`),
+		).toBe(0);
+		expect((await take("use-project")).kind).toBe("created");
+		expect(await getLookupTable(SCOPE, table.id)).toEqual(before);
 	});
 
 	it("answers a lookup write the store refuses check-failed, birth-integrity, and logs its code with no word of the app", async () => {

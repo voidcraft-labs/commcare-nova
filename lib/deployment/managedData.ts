@@ -59,7 +59,11 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
-import { LookupError, LookupPastInlineCopyError } from "@/lib/lookup/errors";
+import {
+	LookupError,
+	LookupOpeningDayError,
+	LookupPastInlineCopyError,
+} from "@/lib/lookup/errors";
 import { readHandBackInventoryStatus } from "@/lib/lookup/generations/read";
 import {
 	type InventoryAccess,
@@ -2079,7 +2083,11 @@ export async function letHqManageLookupTable(
 		return landed(scope, stored.id, receipt);
 	} catch (error) {
 		if (error instanceof LookupPastInlineCopyError && grant)
-			return paged(grant);
+			return paged(grant).catch((failure: unknown) => {
+				if (failure instanceof LookupOpeningDayError)
+					return refusedTable("unsupported", failure.message);
+				throw failure;
+			});
 		const refused = refusedWrite(
 			error,
 			error instanceof Error ? error.message : "",

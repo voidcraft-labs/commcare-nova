@@ -749,15 +749,30 @@ rule (`caseWriteMark.ts::caseWriteMarkFlips`): the reader settles a reading
 by it, and the reducer settles every batch by it
 (`doc/mutations/index.ts::caseWriteMarkClosing`), so an edit that lets
 the write be admitted unmarked (its value, or the question it saves, now
-gives a day) drops the mark in the same batch, whichever editor made it, and
-undo puts it back with the edit. An edit that leaves the mark needed, its
-value's included, keeps it. The document never holds a mark the reading of
-its own publish would not, with one exception: a data table's column types
-are the Project's, not the document's, so the reducer keeps the mark of a
-write whose verdict rests on one (its value reads a table), while the
-reader, which holds the reading's tables, judges it exactly, as the gate
-does. A held value edited to read a day column of a table keeps its mark,
-and the reading of its publish holds that write unmarked.
+gives a day) drops the mark in the same batch, whichever editor made it.
+Undo puts it back when the restored value needs it. Other edits keep a
+mark the write still needs. When a data table's column type decides, the
+commit gate finishes the judgment against the Project's definitions
+(`doc/commitVerdicts.ts::settleLookupCaseWrites`). Changing the value from a
+text column to a date column removes the mark in that edit. A text column
+still needs the mark even when every row happens to spell a date. The
+reader uses the same rule with the table definitions of the reading. This
+includes a column reached through a Hidden Value, even if only its
+calculation or starting answer changed.
+
+The internal `reservedName: "lookup"` records a held opening day supplied
+through a Hidden Value, generated repeat count, Connect calculation or
+case property that reads a table. Follow links and other forms' writers
+to the underlying column, including when the value starts in a case load.
+Check a declared property’s writers at their own assignments in the same
+Project snapshot. A mark on the opening day covers only that update.
+Editors see the same read-only mark as for other held writes. Earlier
+commands settled a true mark implicitly without knowing a Hidden Value's
+column type or checking its second destination. The reducer reproduces
+those commands. Today's gate checks the actual destination even without
+a table. It records any correction as an explicit write patch. An older
+unmarked answer can still be read. Editing it to supply Text now fails
+the assignment check.
 
 Marked Save to Case writes of `date_opened`, `last_modified`, `case_id` and
 `status` cannot set the types of those standard properties
@@ -765,9 +780,13 @@ Marked Save to Case writes of `date_opened`, `last_modified`, `case_id` and
 write them from different kinds of answers. To settle an opening day from a
 Hidden Value, check that field's own writer verdict on the unmarked candidate
 as well as the operation's expression. The current mark reuses the settled
-document. Changing the mark can change a Hidden Value's first destination,
-so that candidate needs its own inferred types. A Hidden Value writing a
-marked leaf can still type an ordinary property it saves to.
+document. Independent writes share a comparison document. Changing a
+Hidden Value's first destination can change the type of a property read
+in another form, so `caseWriteMarkPlan` checks dependent decisions together
+before applying them. `openingDayLookupFacts` shares the submitted answers
+for one settled document and one immutable snapshot of column types. An
+unrecognized map gets a fresh answer. The document's own inferred types
+remain independent of the Project.
 
 A Basic update can use an answer directly for the selected case's name,
 owner, external ID or location ID. Numbers, dates and times need no trimmed

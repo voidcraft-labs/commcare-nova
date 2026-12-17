@@ -356,6 +356,12 @@ function caseOperationPatchSchemaFor(
 			uuid: uuidSchema,
 			key: caseWriteKeySchema,
 			patch: writePatchSchema,
+			/** Undo or a change from HQ may restore the opening day's mark
+			 * only for this exact assignment, including on a later save base. */
+			openingAssignmentDigest: z
+				.string()
+				.regex(/^[a-f0-9]{64}$/)
+				.optional(),
 		}),
 		z.strictObject({
 			operation: z.literal("remove-write"),
@@ -1588,6 +1594,7 @@ function createMutationSchema({
 						formUuid: uuidSchema,
 						operationUuid: uuidSchema,
 						key: caseWriteKeySchema,
+						lookup: z.literal(true).optional(),
 					}),
 				)
 				.min(1)

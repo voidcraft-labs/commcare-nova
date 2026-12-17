@@ -54,6 +54,7 @@ import {
 	substringBounds,
 	wrappedId,
 } from "./copiedIdExpression";
+import { dependencyComponents } from "./dependencyComponents";
 import { allocatedCaseKey, entrySelections } from "./entryDatumSupplies";
 import { literal as literalValue, term } from "./expression/builders";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
@@ -1036,12 +1037,6 @@ function carriedTypes(
 		: carriedAt(scope, entry);
 }
 
-interface PartVisit {
-	readonly entry: Uuid;
-	readonly sources: readonly Uuid[];
-	next: number;
-}
-
 /** The app's routes (`Routes.incoming`) in parts that carry into each
  * other one way only: two entries share a part exactly where each reaches
  * the other along routes, so no part takes types from a part it carries
@@ -1049,50 +1044,8 @@ interface PartVisit {
  * as every other member of its part. One Tarjan walk per route graph. */
 const linkParts = answerOver(
 	"case link parts",
-	({ incoming }: Routes): ReadonlyMap<Uuid, readonly Uuid[]> => {
-		const partOf = new Map<Uuid, Uuid[]>();
-		const order = new Map<Uuid, number>();
-		const low = new Map<Uuid, number>();
-		const open: Uuid[] = [];
-		const onOpen = new Set<Uuid>();
-		const visits: PartVisit[] = [];
-		const visit = (entry: Uuid) => {
-			low.set(entry, order.size);
-			order.set(entry, order.size);
-			open.push(entry);
-			onOpen.add(entry);
-			visits.push({ entry, sources: incoming.get(entry) ?? [], next: 0 });
-		};
-		const lower = (entry: Uuid, to: number) => {
-			if (to < (low.get(entry) ?? to)) low.set(entry, to);
-		};
-		for (const start of incoming.keys()) {
-			if (order.has(start)) continue;
-			visit(start);
-			while (visits.length) {
-				const top = visits[visits.length - 1];
-				if (top.next < top.sources.length) {
-					const source = top.sources[top.next++];
-					const seen = order.get(source);
-					if (seen === undefined) visit(source);
-					else if (onOpen.has(source)) lower(top.entry, seen);
-					continue;
-				}
-				visits.pop();
-				const reached = low.get(top.entry) ?? 0;
-				if (visits.length) lower(visits[visits.length - 1].entry, reached);
-				if (reached !== order.get(top.entry)) continue;
-				const members: Uuid[] = [];
-				for (let member = open.pop(); member !== undefined; ) {
-					onOpen.delete(member);
-					members.push(member);
-					partOf.set(member, members);
-					member = member === top.entry ? undefined : open.pop();
-				}
-			}
-		}
-		return partOf;
-	},
+	({ incoming }: Routes): ReadonlyMap<Uuid, readonly Uuid[]> =>
+		dependencyComponents(incoming),
 );
 
 /** Each part is a strongly connected component of the route graph.

@@ -431,6 +431,14 @@ copy, with no values, so those apps keep opening. Their next publish to that
 project space stops until the column is back in CommCare HQ or the apps stop
 reading it.
 
+If an app uses a date column for **Date opened**, handing the table
+back to CommCare HQ could change that column to text. Nova leaves the
+table with your Project if the change would stop the app from supplying
+a date. Nova also checks starting answers for questions and Hidden Values,
+including dates saved to a case property by another form.
+You can keep the table in Nova or choose another source for the date
+before transferring the table.
+
 ## Take the table from CommCare HQ, or make a separate one
 
 A table you made in Nova and published lives in that project space too. If
@@ -444,7 +452,8 @@ CommCare HQ manages it from then on, as a table brought in from there is. Its
 id stays the same, so no app changes, and the next publish to that project
 space leaves the table there as it is. Nova changes nothing if the table, the
 apps that read it, CommCare HQ's table or the publish that put it there moved
-while you were deciding.
+while you were deciding. The same check for **Date opened** applies
+when you take a table from CommCare HQ, including during app bring-in.
 
 A table someone else's project space manages can't always travel to yours: if
 CommCare HQ never told Nova which of its columns are indexed, a publish to

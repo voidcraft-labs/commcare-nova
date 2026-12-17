@@ -81,6 +81,17 @@ the saved steps. When a historical step fails a newer target check,
 reopening still replays the saved commands exactly. It retains no admitted
 prefix, so an extension must pass all current checks from the original base.
 Stored JSON admission, base digest, Project and step-count checks still apply.
+
+When the Project's column types let an opening day lose the exception it
+needed in the form brought in from CommCare HQ, the step records the write
+patch in its last stage. The workspace extends its pending reduction with
+that patch and checks the result against the gate's candidate. Only a saved
+step advances the reduction. Its receipt, the next edit, the reopened workspace
+and the saved app all carry the same change. The same applies when an existing
+exception has to survive a Hidden Value's change of column. A command that already
+clears the mark implicitly still works without an added patch. A later
+table snapshot cannot rewrite the step.
+
 `applyBatch` and `applyStages` run `withIdentityMoves` before the verdict
 (`stagedIdentityMoves.ts`) and report the moves; the change set persists them
 in the stage receipt, so a recovered request answers with them. A step whose

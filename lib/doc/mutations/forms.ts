@@ -11,6 +11,7 @@ import type {
 	MutationResult,
 } from "@/lib/doc/types";
 import {
+	type CaseOperationWrite,
 	caseChangeGroupsAfterOperationMove,
 	caseOperationSchema,
 	type Form,
@@ -95,6 +96,30 @@ function storeEveryTimeAsAbsent(form: Draft<Form>): void {
 		delete form.closeCondition;
 }
 
+/** Consecutive opening-day marks keep all write keys and membership.
+ * Keep draft references only until the next different command. */
+export class MarkTargets {
+	private readonly forms = new Map<
+		Uuid,
+		Map<Uuid, Map<string, Draft<CaseOperationWrite>>>
+	>();
+
+	write(form: Draft<Form>, operation: Uuid, key: string) {
+		let operations = this.forms.get(form.uuid);
+		if (!operations) {
+			operations = new Map();
+			for (const change of form.caseOperations ?? []) {
+				const writes = new Map<string, Draft<CaseOperationWrite>>();
+				for (const write of change.writes ?? [])
+					writes.set(caseWriteIdOf(write), write);
+				operations.set(change.uuid, writes);
+			}
+			this.forms.set(form.uuid, operations);
+		}
+		return operations.get(operation)?.get(key);
+	}
+}
+
 export function applyFormMutation(
 	draft: Draft<BlueprintDocShape>,
 	mut: Extract<
@@ -114,6 +139,7 @@ export function applyFormMutation(
 				| "setFormOtherwise";
 		}
 	>,
+	marks?: MarkTargets,
 ): MutationResult {
 	switch (mut.kind) {
 		// ── After-submit links ─────────────────────────────────────────
@@ -414,11 +440,12 @@ export function applyFormMutation(
 						return;
 					}
 					case "update-write": {
-						const current = operation(semantic.uuid);
 						const key = caseWriteKeyId(semantic.key);
-						const write = current?.writes?.find(
-							(candidate) => caseWriteIdOf(candidate) === key,
-						);
+						const write = marks
+							? marks.write(form, semantic.uuid, key)
+							: operation(semantic.uuid)?.writes?.find(
+									(candidate) => caseWriteIdOf(candidate) === key,
+								);
 						if (write === undefined) return;
 						applyPatch(
 							write as unknown as Record<string, unknown>,

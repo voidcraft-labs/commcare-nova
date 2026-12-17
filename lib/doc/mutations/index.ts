@@ -25,6 +25,10 @@ import {
 	type LocalizationClosing,
 	localizationClosing,
 } from "@/lib/doc/localizationMaintenance";
+import {
+	openingWriteId,
+	openingWritesOf,
+} from "@/lib/doc/openingDayAssignment";
 import type {
 	BlueprintDoc,
 	BlueprintDocShape,
@@ -41,6 +45,7 @@ import {
 	applyCaseWriteMarkFlips,
 	type CaseWriteMarkFlip,
 	caseWriteMarkPlan,
+	openingDayField,
 } from "@/lib/domain/caseWriteMark";
 import { settledCopyOf, settledEditOf } from "@/lib/domain/settled";
 import {
@@ -54,7 +59,7 @@ import { applyAppMutation } from "./app";
 import { applyAutomationMutation } from "./automations";
 import { applyEntryPointMutation } from "./entryPoints";
 import { applyFieldMutation, type FieldBatch } from "./fields";
-import { applyFormMutation } from "./forms";
+import { applyFormMutation, MarkTargets } from "./forms";
 import { noteFieldParent } from "./helpers";
 import { applyModuleMutation, FirstMenuCaseBatch } from "./modules";
 import { applyOrganizationMutation } from "./organization";
@@ -75,6 +80,7 @@ function dispatchMutation(
 	draft: Draft<BlueprintDocShape>,
 	mut: Mutation,
 	fieldBatch: FieldBatch,
+	marks?: MarkTargets,
 ): MutationResult {
 	switch (mut.kind) {
 		case "addEntryPoint":
@@ -149,7 +155,7 @@ function dispatchMutation(
 		case "moveFormLink":
 		case "setFormOtherwise":
 		case "setFormMedia":
-			return applyFormMutation(draft, mut);
+			return applyFormMutation(draft, mut, marks);
 		case "addField":
 		case "removeField":
 		case "moveField":
@@ -203,11 +209,12 @@ function applyOne(
 	draft: Draft<BlueprintDocShape>,
 	mut: Mutation,
 	fieldBatch: FieldBatch,
+	marks?: MarkTargets,
 ): MutationResult {
 	const born =
 		mut.kind === "addField" &&
 		ownRecordValue(draft.fields, mut.field.uuid) === undefined;
-	const result = dispatchMutation(draft, mut, fieldBatch);
+	const result = dispatchMutation(draft, mut, fieldBatch, marks);
 	/* A field this batch placed is found through its hint for the rest of the
 	 * batch, rather than by a scan of every membership array. */
 	if (born) noteFieldParent(draft, mut.field.uuid, mut.parentUuid);
@@ -251,6 +258,16 @@ function dropUncheckedGuardTypeExpressions(
 	}
 }
 
+/** Question copy cannot change an opening day's source or its type. */
+export function changesOnlyQuestionText(change: Mutation): boolean {
+	return (
+		change.kind === "updateField" &&
+		Object.keys(change.patch).every(
+			(key) => key === "label" || key === "hint" || key === "help",
+		)
+	);
+}
+
 /**
  * A write keeps the reading's mark (`CaseOperationWrite.reservedName`) only
  * while it needs it (`caseWriteMark.ts::caseWriteMarkFlips`, the rule the
@@ -260,9 +277,9 @@ function dropUncheckedGuardTypeExpressions(
  * with the edit, and the document never holds a mark the reading of its own
  * publish would not. The settle adds no mark. Judged on the batch's end
  * state, so a batch that takes the need away and puts it back keeps the
- * mark. The reducer holds no Project's data tables, so a write whose verdict
- * rests on a column's type keeps the mark it has: the gate, which types the
- * column, never finds a mark it needs gone.
+ * mark. An old batch replays with document-only types, including its
+ * implicit drops. The gate sees those drops and the Project columns. Its
+ * additional decisions travel with the batch as ordinary write patches.
  *
  * The flips each form's marked writes take, read from `end`, the settled
  * end of the batch `muts` applied to `base`. Only a form that held a mark
@@ -277,10 +294,29 @@ function caseWriteMarkClosing(
 	end: BlueprintDoc,
 ): ReadonlyMap<Uuid, readonly CaseWriteMarkFlip[]> {
 	const candidates = new Set<Uuid>();
+	const explicit = new Map<Uuid, Set<string>>();
 	for (const [formUuid, form] of Object.entries(base.forms))
 		if (holdsMarkedWrite(form)) candidates.add(formUuid as Uuid);
 	for (const mut of muts)
-		if (mut.kind === "updateForm" && mut.caseOperationPatch !== undefined)
+		if (mut.kind === "updateForm" && mut.caseOperationPatch !== undefined) {
+			candidates.add(mut.uuid);
+			const change = mut.caseOperationPatch;
+			if (
+				change.operation === "update-write" &&
+				change.patch.reservedName === true &&
+				change.openingAssignmentDigest !== undefined
+			) {
+				const ids = explicit.get(mut.uuid) ?? new Set<string>();
+				ids.add(openingWriteId(change.uuid, change.key));
+				explicit.set(mut.uuid, ids);
+			}
+		} else if (
+			mut.kind === "updateForm" &&
+			mut.caseOperationChange?.operation === "add" &&
+			mut.caseOperationChange.value.writes?.some(
+				(write) => write.reservedName === "lookup",
+			)
+		)
 			candidates.add(mut.uuid);
 		else if (mut.kind === "addForm") candidates.add(mut.form.uuid);
 		else if (mut.kind === "renameCaseProperties")
@@ -289,14 +325,33 @@ function caseWriteMarkClosing(
 	for (const uuid of candidates)
 		if (!holdsMarkedWrite(ownRecordValue(end.forms, uuid)))
 			candidates.delete(uuid);
+	if (candidates.size === 0) return new Map();
+	const copyOnly = muts.length > 0 && muts.every(changesOnlyQuestionText);
 	// Only a settled proposal proves a held mark can be dropped.
-	return caseWriteMarkPlan(end, candidates, () => false) ?? new Map();
+	return (
+		caseWriteMarkPlan(end, candidates, () => false, {
+			tables: copyOnly ? "preserveLookupMarks" : undefined,
+			replayHidden(form, operation, write) {
+				if (!muts.length) return false;
+				const id = openingWriteId(operation, write);
+				if (explicit.get(form)?.has(id)) return false;
+				const prior = openingWritesOf(base.forms[form])?.get(id)?.write;
+				// Only an existing mark could be cleared this way. The old
+				// reader never gave one to a direct Hidden Value. Keep today's
+				// check for those and for a whole write restored by Undo.
+				return (
+					prior?.reservedName === true &&
+					openingDayField(base, prior)?.kind !== "hidden"
+				);
+			},
+		}) ?? new Map()
+	);
 }
 
 /** Whether `form` holds a write with the reading's mark. */
 function holdsMarkedWrite(form: Form | undefined): boolean {
 	return (form?.caseOperations ?? []).some((operation) =>
-		(operation.writes ?? []).some((write) => write.reservedName === true),
+		(operation.writes ?? []).some((write) => write.reservedName !== undefined),
 	);
 }
 
@@ -400,9 +455,17 @@ function reduceBatch(
 	// The authoritative batch itself remains frozen and byte-stable for its
 	// accepted-row, event, stream, and tool-result consumers.
 	const reductionMutations = structuredClone(muts) as Mutation[];
+	let marks: MarkTargets | undefined;
 	for (const mut of reductionMutations) {
 		check?.(draft, mut);
-		results.push(applyOne(draft, mut, fieldBatch));
+		if (
+			mut.kind === "updateForm" &&
+			mut.caseOperationPatch?.operation === "update-write" &&
+			mut.caseOperationPatch.openingAssignmentDigest !== undefined
+		)
+			marks ??= new MarkTargets();
+		else marks = undefined;
+		results.push(applyOne(draft, mut, fieldBatch, marks));
 		firstMenuCase.after(draft, mut);
 	}
 	return { firstMenuCase, results, fieldBatch };
@@ -600,6 +663,8 @@ function finishBatch(
 export interface AppliedBatch {
 	readonly doc: BlueprintDoc;
 	readonly results: MutationResult[];
+	/** Only the actual final drops qualify for a Project-aware recheck. */
+	readonly implicitMarkDrops?: ReadonlyMap<Uuid, readonly CaseWriteMarkFlip[]>;
 }
 
 /** What the end of a batch changes that a whole-app answer of the end
@@ -743,6 +808,7 @@ function closeBatch(
 	const closing = closingChanges(doc, mutations, end);
 	if (closing === undefined) return { doc: end, results };
 	return {
+		...(closing.markFlips.size > 0 && { implicitMarkDrops: closing.markFlips }),
 		doc: settledEditOf(end, (draft) => {
 			if (closing.localization !== undefined)
 				applyLocalizationClosing(draft, closing.localization);

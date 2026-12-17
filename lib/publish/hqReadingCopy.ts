@@ -28,6 +28,8 @@ export const READING_REFUSAL_COPY: Readonly<Record<ReadingRefusal, string>> = {
 		"One of the choices sent isn't one this review offers. The review may have changed, so you can reload it and choose again.",
 	choice_missing:
 		"A lookup table this app reads, or a rule for who owns its cases, needs your choice before Nova can create the app. You can make that choice in the review.",
+	table_opening_day:
+		"An app in this Project uses a date column for Date opened. Using CommCare HQ's table would change that column to text. You can keep the Project's table if the review offers it, or choose another date source in the app first. Any files Nova already added to the Project stay in its files.",
 	project_changed:
 		"A file this app uses was removed from your Project while Nova was creating the app, so Nova stopped before creating it. You can bring it in again, and Nova adds the file back.",
 	app_unavailable:

@@ -281,6 +281,31 @@ sort, composite key, encoding and canonical timestamp must match the emitted
 shape. Invalid cursors throw `AppPaginationError`; MCP reports `invalid_input`
 with a restart instruction rather than an operational failure.
 
+**A table-dependent edit must replay from its own commands.** When the
+Project column's type makes a held opening day an ordinary date write, the
+editor's commit gate includes the clearing patch. The kernel checks the
+batch against the locked definitions. A stale or raw batch that still needs
+the patch gets a conflict before any write. Recording a different batch
+would break exact retries, and recording only the changed document would
+leave peers and the history fold with a different app. A new undo of an
+older edit gets the same check against current column types, even if the
+original write kept an unnecessary mark. Replaying an accepted row uses
+the recorded commands alone. A Hidden Value could once lose the mark
+implicitly, even when its lookup supplied Text. Preserve that reduction
+for old rows. An already saved unmarked Text assignment stays readable.
+Changing the assignment has to pass the current column check. A held
+answer whose exception depends on that lookup now records the decision
+in the write, so replay never needs a historical table snapshot.
+
+Restoring an exception to the opening date needs a record for that form,
+case change and write key. Under the app lock, `openingDayRecords.ts`
+checks only when an editor adds a mark that wasn't present. Read matching
+HQ changes and migrations newest first, in bounded pages above the latest
+fold baseline. Consult that snapshot only for unresolved keys. A later
+clear takes precedence over an older mark. An ordinary save cannot
+establish a new exception. A matching calculation digest checks for a
+concurrent edit. The record checks that the exception belonged there.
+
 **`app_changes` is permanent history.** It is the durable edit log and realtime
 catch-up source; there is no TTL or prune. Its closed kind set is `autosave`,
 `mcp`, `chat`, `publish-placement`, `blueprint-migration`, `hq-changes`,

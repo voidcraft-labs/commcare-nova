@@ -669,6 +669,13 @@ progress while they work.
 An agent never chooses the Project, the name, where the app runs, the date-and-time split, a lookup table's answer or who owns the cases an owner rule gives for the user. `bring_in_hq_app` has no defaults for that reason.
 </Callout>
 
+If `bring_in_hq_app` returns `bring_in_refused` with
+`refusal: "table_opening_day"`, taking the table from CommCare HQ would
+turn a date column into text and break an app’s **Date opened** calculation.
+The app and table stay as they were. Any files already added to the
+Project stay in its files. The review can still offer the Project table.
+Ask before changing that choice.
+
 ## Projects and sharing
 
 Every app lives in exactly one **Nova Project**, and the Project is the sharing unit: each of its members sees the Project's apps plus their case data and media. Your account starts with a personal Project, which is private by construction and can't be shared. When other people need to use what your agent builds, the flow is: create a shared Project once, create apps into it, and invite the humans.

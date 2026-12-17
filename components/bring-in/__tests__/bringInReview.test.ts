@@ -724,6 +724,7 @@ describe("what a create that did not create says on the review", () => {
 			name_missing: "name",
 			choice_not_offered: "footer",
 			choice_missing: "footer",
+			table_opening_day: "footer",
 			project_changed: "footer",
 			no_project_access: null,
 			invalid_input: null,

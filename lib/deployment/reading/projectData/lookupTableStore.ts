@@ -23,6 +23,7 @@ import {
 	listHqLookupTables,
 } from "@/lib/commcare/hq/lookupTables";
 import type { AppDatabase } from "@/lib/db/pg";
+import type { BlueprintDoc } from "@/lib/domain";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { recordFromEntries } from "@/lib/domain/records";
 import { readLookupFixtureDataInTransaction } from "@/lib/lookup/fixtureSnapshot";
@@ -273,9 +274,15 @@ export async function writeBroughtInLookupTablesInTransaction(
 		readonly origin: { readonly server: string; readonly domain: string };
 		readonly tables: readonly BroughtInTableWrite[];
 		readonly readAt: Date;
+		/** The document this same commit will install over the locked head. */
+		readonly replacement?: BlueprintDoc;
 	},
 ): Promise<void> {
 	if (write.tables.length === 0) return;
+	if (write.replacement && write.replacement.appId !== scope.appId)
+		throw new Error(
+			"A lookup table adoption received another app's replacement.",
+		);
 	const { origin } = write;
 	if (!isDeploymentServer(origin.server)) {
 		throw new Error(
@@ -484,7 +491,12 @@ export async function writeBroughtInLookupTablesInTransaction(
 			tx,
 			authority,
 			refresh.mode === "adopt"
-				? { ...base, mode: "adopt", reviewed: refresh.reviewed }
+				? {
+						...base,
+						mode: "adopt",
+						reviewed: refresh.reviewed,
+						replacement: write.replacement,
+					}
 				: {
 						...base,
 						mode: "refresh",

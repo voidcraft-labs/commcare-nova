@@ -19,11 +19,6 @@ import {
 import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
 import { caseScalarTextGuardIsChecked } from "@/lib/domain/caseScalarTextGuard";
-import {
-	applyCaseWriteMarkFlips,
-	type CaseWriteMarkFlip,
-	caseWriteMarkPlan,
-} from "@/lib/domain/caseWriteMark";
 import { and } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import { ownCaseOperationHasEffects } from "@/lib/domain/forms";
@@ -68,7 +63,7 @@ import {
 	validateCaseOperations,
 } from "../../validator/rules/caseOperations";
 import { multiSelectFormSemantics } from "../../validator/rules/multiSelect";
-import { chargeWork, rethrowWorkStop } from "../../workMeter";
+import { rethrowWorkStop } from "../../workMeter";
 import {
 	type GeneratedNodePurpose,
 	planGeneratedNodes,
@@ -89,7 +84,10 @@ import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { sameXPathText } from "../syntaxCompare";
 import type { DraftField, ReadXForm } from "../xform";
-import { clockBindingTrial } from "../xform/afterBinding";
+import {
+	clockBindingTrial,
+	settleHeldOpeningDays,
+} from "../xform/afterBinding";
 import { absolutePath } from "../xform/generated";
 import {
 	advancedCaseNameReads,
@@ -1032,43 +1030,17 @@ function walkedBesideAdvancedWorkerLoad(
 	);
 }
 
-/**
- * `doc` with the reading's mark (`CaseOperationWrite.reservedName`) on each
- * write exactly where it needs one
- * (`domain/caseWriteMark.ts::caseWriteMarkFlips`, the rule the reducer
- * settles every batch by): the block reads every write of the recorded
- * opening day marked (`saveToCase.ts::operationOf`), so its value is read as
- * the block saves it, and this drops the mark where it changes no verdict
- * (judged with the reading's own data table types, as the commit gate is),
- * so a write Nova's emission prints reads back as it was. Only a change
- * written as a Save to Case block gains one. `doc` itself where every mark
- * already stands as it should.
- */
-function settleHeldOpeningDays(
+/** All forms share the same catalog. Unstable marks prevent a faithful read. */
+function settleReadOpeningDays(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 ): BlueprintDoc {
-	let proposal: BlueprintDoc | undefined;
-	const propose = (
-		changes: ReadonlyMap<Uuid, readonly CaseWriteMarkFlip[]>,
-	) => {
-		proposal = withCandidate(doc, (draft) => {
-			for (const [uuid, flips] of changes)
-				applyCaseWriteMarkFlips(draft.forms[uuid].caseOperations, flips);
-		});
-		return proposal;
-	};
-	const changes = caseWriteMarkPlan(
+	const settled = settleHeldOpeningDays(
 		doc,
 		Object.values(doc.forms).map((form) => form.uuid),
-		(operation) => operation.placement?.kind === "save-to-case",
-		{
-			tables: lookupTypes({ lookup: ctx.input.lookup.definitions }),
-			visit: () => chargeWork("visit", 1),
-			propose,
-		},
+		lookupTypes({ lookup: ctx.input.lookup.definitions }),
 	);
-	if (!changes) {
+	if (!settled) {
 		ctx.accounting.defect(
 			appPlace(),
 			"schema:Form.actions",
@@ -1076,7 +1048,7 @@ function settleHeldOpeningDays(
 		);
 		return doc;
 	}
-	return proposal ?? (changes.size ? propose(changes) : doc);
+	return settled;
 }
 
 function settleCaseChanges(
@@ -1453,7 +1425,7 @@ function* settleCaseManagementForms(
 		// the action's question path or the block's calculation with the source.
 		// A provisional mark could print a formatted instant as a bare
 		// answer in the block we compare with the source.
-		ctx.doc = settleHeldOpeningDays(
+		ctx.doc = settleReadOpeningDays(
 			ctx,
 			withClocks(effectiveBooleanConditions(settled)),
 		);
@@ -1507,7 +1479,7 @@ function* settleCaseManagementForms(
 	settleWriterTypes(ctx, app, ctx.doc ?? doc);
 	// The writers' types settle the catalog a value's type reads, so each
 	// opening day is judged again on the settled document.
-	ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc);
+	ctx.doc = settleReadOpeningDays(ctx, ctx.doc ?? doc);
 	claimParentIndicesAgainstSelections(ctx, ctx.doc ?? doc);
 	claimUnlikeDeclarations(ctx, app, ctx.doc ?? doc);
 	for (const module of app.modules)

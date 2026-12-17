@@ -41,6 +41,7 @@ import {
 } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
+import { openingDayDependsOnTable } from "@/lib/domain/caseWriteMark";
 import {
 	caseWriteValueField,
 	fieldCaseWriteViews,
@@ -244,6 +245,7 @@ import {
 	namedWorkerReadsAreProperties,
 	worldPropertiesAsRead,
 } from "./worldEntities";
+import { automaticLookupOpeningClock } from "./xform/afterBinding";
 import { accountConnectSubmissionConflicts } from "./xform/connect";
 import {
 	blankItextFilled,
@@ -444,7 +446,8 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		apply: (doc) => placementsAsRead(doc),
 	},
 	{
-		/** Keep an opening clock explicit as the reader does. A bare
+		/** Opening clocks keep their source bind, including an automatic
+		 * bind proved by a settled lookup-backed assignment. A bare
 		 * untyped update takes the answer's calendar day and reads back
 		 * as that projection. Otherwise the automatic bind wins a tie. */
 		id: "hidden-answer-type-as-automatic",
@@ -469,6 +472,13 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 					(answerType ?? inferred) === "datetime" &&
 					writes.some((write) => write.property === CASE_OPENED_DAY_PROPERTY)
 				) {
+					if (
+						inferred === "datetime" &&
+						automaticLookupOpeningClock(doc, field.uuid, writes)
+					) {
+						if (answerType !== undefined) automatic.push(field.uuid);
+						continue;
+					}
 					if (answerType === undefined) clocks.push(field.uuid);
 					const facts = inferExpressionTypes(doc);
 					const outputs = facts.hiddenOpinions.get(field.uuid)?.outputs;
@@ -538,7 +548,13 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 							if (days.has(read.field)) write.value = dateCoerce(write.value);
 							else if (isoDays.has(read.field)) {
 								if (write.property === CASE_OPENED_DAY_PROPERTY) {
-									if (held.has(read.field)) write.reservedName = true;
+									if (held.has(read.field))
+										write.reservedName = openingDayDependsOnTable(
+											bound,
+											write.value,
+										)
+											? "lookup"
+											: true;
 								} else if (
 									!isWritableStandardCaseOperationProperty(write.property)
 								)

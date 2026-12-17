@@ -54,6 +54,7 @@ import {
 } from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
+	addFixtureField,
 	buildDoc,
 	caseListConfig,
 	editDoc,
@@ -78,7 +79,12 @@ import {
 import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { ApplyBlueprintChangeArgs } from "@/lib/db/applyBlueprintChange";
-import { loadApp, restoreApp, softDeleteApp } from "@/lib/db/apps";
+import {
+	loadApp,
+	repairLookupReferenceEdges,
+	restoreApp,
+	softDeleteApp,
+} from "@/lib/db/apps";
 import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
@@ -98,8 +104,11 @@ import {
 	formField,
 	gt,
 	literal,
+	matchAll,
 	sessionContext,
 	sessionUser,
+	tableColumn,
+	tableLookup,
 	term,
 } from "@/lib/domain/expression";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
@@ -136,6 +145,7 @@ import {
 	HQ_CHANGES_OWNER_RULE_NOT_OFFERED,
 	hqChangesPublishingStoppedLine,
 } from "@/lib/publish/hqChangesCopy";
+import { READING_REFUSAL_COPY } from "@/lib/publish/hqReadingCopy";
 import { PLAN_FEATURE_IDS } from "@/lib/publish/planFeatures";
 import { downloadAssetBytes } from "@/lib/storage/media";
 import {
@@ -165,6 +175,7 @@ import {
 	changedAnswer,
 	counterOf,
 	createInputFor,
+	districtDayRows,
 	FIXTURE_DOMAIN,
 	FIXTURE_HOST,
 	FIXTURE_PATHS,
@@ -173,6 +184,7 @@ import {
 	fixtureKey,
 	fixtureResource,
 	fixtureSource,
+	projectDistrictDays,
 	reviewOf,
 	seedFixtureConnection,
 	serveAnswer,
@@ -180,6 +192,7 @@ import {
 	serveFixtureTables,
 	withIcons,
 } from "../reading/__tests__/adoptionFixture";
+import { servedExport } from "../reading/__tests__/novaReading";
 import {
 	EMITTED_KEYED_PREFIX,
 	keyedCreateApp,
@@ -3853,6 +3866,236 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				.execute(),
 		};
 	}
+
+	/** HQ first reads the district table in a calculation. The column
+	 * holds text in HQ and dates in the Project. */
+	async function districtVisits({ omitSecondDay = false } = {}) {
+		const appId = await broughtIn(clinic({}));
+		const actor = scope(appId);
+		const author = { projectId: E2E_PROJECT, actorId: MEMBER, role: "owner" };
+		const { table, day, lookup } = await projectDistrictDays(author);
+		const form = testUuid("emission-visit");
+		const read = tableLookup(table.id, day.id, matchAll());
+		// In form logic an unfiltered lookup comes back as the first
+		// row's value. A write reading the table directly keeps the lookup.
+		const calculation = {
+			kind: "project",
+			of: { kind: "table-rows", tableId: table.id, where: [term(literal(1))] },
+			value: tableColumn(table.id, day.id),
+		};
+		const calculationOnly = editDoc(clinic({}), (draft) => {
+			addFixtureField(draft, form, {
+				uuid: testUuid("visit-district"),
+				id: "district",
+				kind: "hidden",
+				calculate: read,
+			});
+		});
+		const withOpening = editDoc(calculationOnly, (draft) => {
+			const uuid = testUuid("calculated-opening-day");
+			addFixtureField(draft, form, {
+				uuid,
+				id: "visit_day",
+				kind: "hidden",
+				calculate: read,
+			});
+			draft.forms[form].caseOperations?.push({
+				uuid: testUuid("set-opening-day"),
+				id: "set_day",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [{ property: "date_opened", value: term(formField(uuid)) }],
+			});
+		});
+		const take = (
+			district: "use-project" | "use-commcare-hq" | "retained",
+			remote: BlueprintDoc,
+			discardNovaChanges = false,
+		) =>
+			withHttpPeer(async (peer) => {
+				const retained = district === "retained";
+				const served = summarizeServedHqApp({
+					...servedExport(remote, { lookup }).body,
+					version: retained ? 4 : 3,
+				});
+				const rows = districtDayRows("2026-05-09");
+				// An absent field restores as one blank value. The inventory
+				// tracks the missing cell but no row has multiple days.
+				const incoming =
+					retained && omitSecondDay
+						? changedAnswer(rows, (body) => {
+								const [, second] = body.objects as {
+									fields: { name?: string };
+								}[];
+								delete second.fields.name;
+								return body;
+							})
+						: rows;
+				serveFixtureApp(peer, { ...served, rows: incoming, times: 2 });
+				const review = await reviewHqChanges(actor, KEY_TARGET, {
+					onEvent: () => {},
+				});
+				if (review.kind !== "changes") throw new Error(JSON.stringify(review));
+				expect(review.novaChanges.length > 0).toBe(discardNovaChanges);
+				expect(review.tables.map(({ tag }) => tag)).toEqual(
+					retained ? [] : ["district"],
+				);
+				return bringInHqChanges(
+					actor,
+					KEY_TARGET,
+					{
+						readingId: review.readingId,
+						reviewDigest: review.reviewDigest,
+						discardNovaChanges,
+						tableChoices: retained ? {} : { district },
+					},
+					{ onEvent: () => {} },
+				);
+			});
+		const snapshot = () => getLookupTable(author, table.id);
+		return {
+			appId,
+			take,
+			snapshot,
+			read,
+			calculation,
+			calculationOnly,
+			withOpening,
+			day,
+		};
+	}
+
+	it("adopts a table when discarding the opening day edit removes its last Date dependency", async () => {
+		const { appId, take, snapshot, read, calculation, calculationOnly, day } =
+			await districtVisits();
+		const visit = Object.values((await headDocOf(appId)).forms).find(
+			(form) => form.type === "followup",
+		);
+		if (!visit) throw new Error("Expected a follow-up form.");
+		const operation = {
+			uuid: testUuid("local-opening-day"),
+			id: "visit_day",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			writes: [{ property: "date_opened", value: read }],
+		};
+		const edit = (id: string, add: boolean) =>
+			applyBlueprintChangeProposal({
+				appId: id,
+				userId: MEMBER,
+				expectedProjectId: E2E_PROJECT,
+				batchId: crypto.randomUUID(),
+				kind: "autosave",
+				guard: {
+					mutations: [
+						{
+							kind: "updateForm",
+							uuid: visit.uuid,
+							patch: {},
+							caseOperationChange: add
+								? { operation: "add", value: operation }
+								: { operation: "remove", uuid: operation.uuid },
+						},
+					],
+				},
+			});
+		await edit(appId, true);
+		const sibling = await h.seedAppWithBlueprint(await headDocOf(appId), {
+			owner: MEMBER,
+			projectId: E2E_PROJECT,
+		});
+		await repairLookupReferenceEdges(sibling);
+		const before = await everythingTaken(appId);
+		const original = await snapshot();
+		expect(await take("use-commcare-hq", calculationOnly, true)).toEqual({
+			kind: "refused",
+			message: READING_REFUSAL_COPY.table_opening_day,
+		});
+		expect(await everythingTaken(appId)).toEqual(before);
+		expect(await snapshot()).toEqual(original);
+
+		await edit(sibling, false);
+		expect(await take("use-commcare-hq", calculationOnly, true)).toMatchObject({
+			kind: "brought-in",
+			discarded: true,
+		});
+		const taken = await headDocOf(appId);
+		expect(
+			taken.forms[visit.uuid].caseOperations?.map((change) => change.uuid),
+		).not.toContain(operation.uuid);
+		const district = Object.values(taken.fields).find(
+			(field) => field.id === "district",
+		);
+		if (district?.kind !== "hidden")
+			throw new Error("Missing the district calculation.");
+		expect(district.calculate).toEqual(calculation);
+		const adopted = await snapshot();
+		expect(adopted.hq?.managedBy).toBe("commcare-hq");
+		expect(adopted.columns.find((c) => c.id === day.id)?.dataType).toBe("text");
+	});
+
+	it.each([
+		"retained",
+		"retained with one missing HQ day",
+		"use-project",
+		"use-commcare-hq",
+	] as const)(
+		"checks the opening day from a Hidden Value when taking HQ changes (%s)",
+		async (scenario) => {
+			const omitSecondDay = scenario === "retained with one missing HQ day";
+			const choice = omitSecondDay ? "retained" : scenario;
+			const {
+				appId,
+				take,
+				snapshot,
+				calculation,
+				calculationOnly,
+				withOpening,
+				day,
+			} = await districtVisits({ omitSecondDay });
+			// Applying the calculation alone establishes the existing Project
+			// binding. Adding the Hidden Value later asks no table question.
+			if (choice === "retained")
+				expect((await take("use-project", calculationOnly)).kind).toBe(
+					"brought-in",
+				);
+			const before = choice === "retained" ? await snapshot() : undefined;
+			expect(await take(choice, withOpening)).toMatchObject({
+				kind: "brought-in",
+				discarded: false,
+			});
+			const doc = await headDocOf(appId);
+			const hidden = Object.values(doc.fields).find(
+				(f) => f.id === "visit_day",
+			);
+			if (hidden?.kind !== "hidden")
+				throw new Error("Missing the opening day calculation.");
+			expect(hidden.calculate).toEqual(calculation);
+			const writes = Object.values(doc.forms).flatMap((form) =>
+				(form.caseOperations ?? []).flatMap((op) =>
+					(op.writes ?? []).filter((write) => write.property === "date_opened"),
+				),
+			);
+			const hq = choice === "use-commcare-hq";
+			expect(writes).toEqual([
+				{
+					property: "date_opened",
+					value: term(formField(hidden.uuid)),
+					...(hq && { reservedName: "lookup" }),
+				},
+			]);
+			const saved = await snapshot();
+			if (before) expect(saved).toEqual(before);
+			expect(saved.columns.find((c) => c.id === day.id)?.dataType).toBe(
+				hq ? "text" : "date",
+			);
+			expect(saved.rows[0].values[day.id]).toBe(
+				hq ? "2026-05-09" : "2026-05-08",
+			);
+		},
+	);
 
 	it("answers the gate's refusal with each finding's own sentence, and writes nothing", async () => {
 		const appId = await broughtIn(clinic({ households: true }));

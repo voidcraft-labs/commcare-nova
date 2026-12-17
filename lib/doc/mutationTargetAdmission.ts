@@ -7,6 +7,10 @@ import {
 	type TargetGuard,
 } from "@/lib/doc/mutations";
 import { spliceAfter } from "@/lib/doc/mutations/sequence";
+import {
+	openingAssignmentDigest,
+	openingAssignmentsIn,
+} from "@/lib/doc/openingDayAssignment";
 import { type Mutation, placementTargetKey } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
@@ -32,6 +36,7 @@ import {
 	translationSourceFingerprintsEqual,
 } from "@/lib/domain/localization";
 import { projectSearchOf } from "@/lib/domain/modules";
+import { settledCopyOf } from "@/lib/domain/settled";
 import { hasGeneratedWording } from "@/lib/domain/translationUnits";
 import { assertNever } from "@/lib/utils/assertNever";
 import { AdmissionOwners, AutomationMembers } from "./admissionOwners";
@@ -120,8 +125,8 @@ export class TargetAdmission {
 				? this.mutations
 				: this.mutations.slice(0, count);
 		this.reduction = this.reduction
-			? this.reduction.append(edits, checkOrderedTarget)
-			: PendingReduction.start(this.doc, edits, checkOrderedTarget);
+			? this.reduction.append(edits, orderedTargetGuard())
+			: PendingReduction.start(this.doc, edits, orderedTargetGuard());
 		return this.reduction;
 	}
 
@@ -163,7 +168,7 @@ export class TargetAdmission {
 		return checkingOrderedTargets(() =>
 			this.reduction
 				? this.through(this.mutations.length).close()
-				: appliedBatch(this.doc, this.mutations, checkOrderedTarget),
+				: appliedBatch(this.doc, this.mutations, orderedTargetGuard()),
 		);
 	}
 
@@ -180,7 +185,10 @@ function needsOrderedTargets(mutations: readonly Mutation[]): boolean {
 		(m) =>
 			(m.kind === "setModuleMedia" && m.caseListItem === true) ||
 			(m.kind === "setFormMedia" && m.registrationOf !== undefined) ||
-			(m.kind === "updateForm" && m.entryChange !== undefined) ||
+			(m.kind === "updateForm" &&
+				(m.entryChange !== undefined ||
+					(m.caseOperationPatch?.operation === "update-write" &&
+						m.caseOperationPatch.openingAssignmentDigest !== undefined))) ||
 			m.kind === "addEntryPoint" ||
 			m.kind === "updateEntryPoint" ||
 			m.kind === "removeEntryPoint" ||
@@ -202,9 +210,36 @@ function checkingOrderedTargets<T>(apply: () => T): T | undefined {
 	}
 }
 
-const checkOrderedTarget: TargetGuard = (current, mutation) => {
-	if (orderedTargetInvalid(current, mutation)) throw new InvalidTarget();
-};
+function orderedTargetGuard(): TargetGuard {
+	let assignments: ReturnType<typeof openingAssignmentsIn> | undefined;
+	return (current, mutation) => {
+		// Consecutive digest checks change only marks. Reuse their input
+		// indexes within this reduction and end the run at every other edit.
+		if (
+			mutation.kind === "updateForm" &&
+			mutation.caseOperationPatch?.operation === "update-write" &&
+			mutation.caseOperationPatch.openingAssignmentDigest !== undefined
+		) {
+			const change = mutation.caseOperationPatch;
+			if (
+				Object.keys(mutation.patch).length ||
+				change.patch.reservedName === undefined ||
+				Object.keys(change.patch).length !== 1
+			)
+				throw new InvalidTarget();
+			assignments ??= openingAssignmentsIn(settledCopyOf(current));
+			const assignment = assignments(mutation.uuid, change.uuid, change.key);
+			if (
+				!assignment ||
+				openingAssignmentDigest(assignment) !== change.openingAssignmentDigest
+			)
+				throw new InvalidTarget();
+			return;
+		}
+		assignments = undefined;
+		if (orderedTargetInvalid(current, mutation)) throw new InvalidTarget();
+	};
+}
 
 /** Singleton ownership and derived choices depend on earlier edits. Read
  * them immediately before each command, in the batch's one reduction. */

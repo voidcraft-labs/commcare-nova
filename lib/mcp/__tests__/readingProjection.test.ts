@@ -1251,6 +1251,7 @@ describe("mapReadingRefusal", () => {
 			name_missing: "invalid_input",
 			choice_not_offered: "invalid_input",
 			choice_missing: "invalid_input",
+			table_opening_day: "bring_in_refused",
 			project_changed: "bring_in_refused",
 			app_unavailable: "bring_in_refused",
 			publish_in_flight: "bring_in_refused",
