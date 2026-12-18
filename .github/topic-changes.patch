@@ -2271,7 +2271,7 @@ index aea3fbe12..4c3beb72a 100644
  		});
  		expect(() =>
 diff --git a/proof/checks/column_choice_wording.py b/proof/checks/column_choice_wording.py
-index 90ce8049d..4bf0830b4 100644
+index 90ce8049d..966703138 100644
 --- a/proof/checks/column_choice_wording.py
 +++ b/proof/checks/column_choice_wording.py
 @@ -2,6 +2,7 @@
@@ -2293,7 +2293,7 @@ index 90ce8049d..4bf0830b4 100644
          return "h" + hashlib.md5(key.encode(), usedforsecurity=False).hexdigest()[:8]
      return "k" + key
  
-@@ -111,54 +112,103 @@ def _substituted(field, labels):
+@@ -111,54 +112,131 @@ def _substituted(field, labels):
  
  
  def _bound(field, labels):
@@ -2424,33 +2424,121 @@ index 90ce8049d..4bf0830b4 100644
 +            prior, current = (f"{prefix}{expr}_{i + 1}.enum." for expr, i in ((old, index), (new, position)))
 +            yield root + "/field", original, published, prior, current, variables, reminted, keys, metadata
 +    yield from mapping_choice_wording.pairs(before, after)
++
++
++def _shared_keys(pairs):
++    """Connect columns only where one choice takes another's exact saved locale key."""
++    sources, destinations = {}, {}
++    for owner, _, _, prior, current, variables, *_ in pairs:
++        if prior != current:
++            for old, new in variables.items():
++                sources[prior, old] = destinations[current, new] = owner
++    shared = sources.keys() & destinations.keys()
++    adjacent = {}
++    for key in shared:
++        a, b = sources[key], destinations[key]
++        adjacent.setdefault(a, set()).add(b)
++        adjacent.setdefault(b, set()).add(a)
++    groups = {}
++    for seed in tuple(adjacent):
++        if seed not in adjacent:
++            continue
++        pending, members = [seed], set()
++        while pending:
++            member = pending.pop()
++            if member in adjacent:
++                members.add(member)
++                pending.extend(adjacent.pop(member))
++        group = min(members)
++        groups.update(dict.fromkeys(members, group))
++    return shared, groups
  
  
  def move_sites(before, after):
-@@ -172,9 +222,10 @@ def move_sites(before, after):
+@@ -172,35 +250,56 @@ def move_sites(before, after):
              if separator:
                  stored.setdefault(stem + separator, set()).add((language, variable))
      found, active, incomplete = {}, set(), set()
 -    for owner, a, b, prior, current, variables, reminted, pairs in _pairs(before, after):
 -        reverse = {v: k for k, v in variables.items()}
 -        keys = {(code, k) for code, k in stored.get(prior, ()) if k in variables}
-+    for owner, a, b, prior, current, variables, reminted, pairs, metadata in _pairs(before, after):
++    candidates = list(_pairs(before, after))
++    shared, groups = _shared_keys(candidates)
++    for owner, a, b, prior, current, variables, reminted, pairs, metadata in candidates:
++        group = groups.get(owner, owner)
++        if owner in groups:
++            # A mapping without an override still has a field and strings to prove.
++            metadata = {**metadata, "group": group,
++                        "replaced": {k: [] for k in variables if (prior, k) in shared},
++                        "inherited": {v: True for v in variables.values() if (current, v) in shared}}
 +        moving = {k: v for k, v in variables.items() if prior != current or k != v}
 +        reverse = {v: k for k, v in moving.items()}
 +        keys = {(code, k) for code, k in stored.get(prior, ()) if k in moving}
          keys.update((code, reverse[k]) for code, k in stored.get(current, ()) if k in reverse)
          moves = {}
          for language, variable in sorted(keys):
-@@ -198,7 +249,7 @@ def move_sites(before, after):
+             old, new = prior + variable, current + variables[variable]
+             source, target = original.get(language) or {}, published.get(language) or {}
+             if old in target:
+-                continue
++                if (prior, variable) not in shared:
++                    incomplete.add(group)
++                    continue
++                metadata["replaced"][variable].append(language)
+             value, shadow, written = source.get(old), source.get(new), target.get(new)
+             if isinstance(value, str) and value.strip() and _same_text(value, written):
+                 evidence = [value, shadow, written]
+-                active.add(owner)
+-            elif value in (None, "") and (value == "" or isinstance(shadow, str)) and new not in target:
++                active.add(group)
++            elif value in (None, "") and new not in target:
++                # The previous owner's assignment has its own move. It is not a dormant alias.
++                if (current, variables[variable]) in shared:
++                    shadow = None
++                if value is None and shadow is None and old not in source:
++                    continue
++                if value is None and not isinstance(shadow, str):
++                    incomplete.add(group)
++                    continue
+                 # HQ ignores an empty override, but its removal still has
+                 # a source pointer separate from the choice that moved.
+                 evidence = [value, shadow, None]
+             else:
++                incomplete.add(group)
+                 continue
+             moves.setdefault(variable, [variables[variable], {}])[1][language] = evidence
+-        if sum(len(languages) for _, languages in moves.values()) != len(keys):
+-            incomplete.add(owner)
          # Module.get_details projects this physical column into both Case
          # and Search. Its ordinary strings move even on a screen with no
          # override. A failed pairing is never an ordinary string.
 -        found[owner, prior, current] = (a, b, reminted, moves, pairs)
 +        found[owner, prior, current] = (a, b, reminted, moves, pairs, metadata)
      eligible = active - incomplete
-     return changes.Sites(column_choice_wording={key: value for key, value in found.items() if key[0] in eligible})
+-    return changes.Sites(column_choice_wording={key: value for key, value in found.items() if key[0] in eligible})
++    return changes.Sites(column_choice_wording={
++        key: value for key, value in found.items() if groups.get(key[0], key[0]) in eligible
++    })
  
-@@ -224,7 +275,7 @@ def source_sites(document, records, configuration):
+ 
+ def source_sites(document, records, configuration):
+@@ -221,10 +320,23 @@ def source_sites(document, records, configuration):
+     return move_sites(*apps)
+ 
+ 
++def _detail_fields(detail_id, detail):
++    """Index each field once, including the independently numbered fields of each tab."""
++    fields, tabs = detail.findall("field"), []
++    for number, child in enumerate(detail.findall("detail"), 1):
++        titles = child.findall("title/text/locale")
++        title = f"{detail_id.replace('_', '.', 1)}.tab.{number}.title"
++        if (fields or child.get("id") is not None or child.find("detail") is not None
++                or len(titles) != 1 or titles[0].get("id") != title):
++            return None
++        tabs.append((child.findall("field"), bool(child.get("nodeset"))))
++    return fields, tabs
++
++
  def _built(files, profile):
      from proof.checks.compare.build_files import as_read, parse_build_files
  
@@ -2459,7 +2547,7 @@ index 90ce8049d..4bf0830b4 100644
      needed = {p: data for p, data in files.items() if p.rsplit("/", 1)[-1] in {"suite.xml", "app_strings.txt"}}
      parsed = parse_build_files(needed, rules=(), profile_id=profile)
      for file in as_read(parsed).values():
-@@ -232,16 +283,63 @@ def _built(files, profile):
+@@ -232,16 +344,59 @@ def _built(files, profile):
              strings[file.artifact] = (parsed[file.path].parsed, file.parsed)
          elif file.artifact.rsplit("/", 1)[-1] == "suite.xml" and file.parsed is not None:
              for detail in file.parsed.findall("detail"):
@@ -2468,7 +2556,8 @@ index 90ce8049d..4bf0830b4 100644
 -                    fields[owner] = None if owner in fields else field
 -    return fields, strings
 +                identity = detail.get("id")
-+                details[identity] = None if identity in details else detail
++                if identity:
++                    details[identity] = None if identity in details else _detail_fields(identity, detail)
 +    return details, strings
 +
 +
@@ -2477,25 +2566,20 @@ index 90ce8049d..4bf0830b4 100644
 +    if detail is None:
 +        return None
 +    root = f"/suite/detail[@id={detail_id}]"
-+    children = detail.findall("detail")
++    fields, children = detail
 +    if tab is None:
 +        if children:
 +            return None
 +        position = index + 1
 +    else:
-+        if detail.find("field") is not None or len(children) != tab["count"]:
++        if len(children) != tab["count"]:
 +            return None
 +        number, position = tab["number"], tab["position"]
-+        detail = children[number - 1]
-+        titles = detail.findall("title/text/locale")
-+        title = f"{detail_id.replace('_', '.', 1)}.tab.{number}.title"
-+        if (detail.get("id") is not None or detail.find("detail") is not None
-+                or len(titles) != 1 or titles[0].get("id") != title
-+                or bool(detail.get("nodeset")) != tab["sortable"]):
++        fields, sortable = children[number - 1]
++        if sortable != tab["sortable"] or len(fields) != tab["width"]:
 +            return None
 +        root += f"/detail[{number}]"
-+    fields = detail.findall("field")
-+    if position > len(fields) or (tab and len(fields) != tab["width"]):
++    if position > len(fields):
 +        return None
 +    return f"{root}/field[{position}]", fields[position - 1]
 +
@@ -2528,7 +2612,7 @@ index 90ce8049d..4bf0830b4 100644
      calculated = _substituted(formula, dict.fromkeys(keys))
      if field is None or not calculated:
          return None
-@@ -249,29 +347,19 @@ def _projections(field, formula, keys, stem, short):
+@@ -249,29 +404,19 @@ def _projections(field, formula, keys, stem, short):
      projections = {"template": sorted(names)}
      sort = field.find("sort")
      if sort is not None:
@@ -2561,7 +2645,7 @@ index 90ce8049d..4bf0830b4 100644
      """Pair by physical position in the suite. Each side separately proved which choice that position reads."""
      if not left or not right:
          return None
-@@ -289,7 +377,8 @@ def _suite_rows(left, right, reminted):
+@@ -289,11 +434,12 @@ def _suite_rows(left, right, reminted):
              if a != b:
                  rows[f"{variable}/@name"] = [a, b]
              # Keep each full expression in the locale stem only once.
@@ -2571,7 +2655,12 @@ index 90ce8049d..4bf0830b4 100644
      return rows
  
  
-@@ -315,7 +404,11 @@ def _same_strings(before, after, prior, current, variables, moves):
+-def _same_strings(before, after, prior, current, variables, moves):
++def _same_strings(before, after, prior, current, variables, moves, metadata):
+     """Pair by saved choice, not suite position. A dormant destination needs its own exact source witness."""
+     from proof.checks.compare.app_strings import read_back
+ 
+@@ -315,7 +461,11 @@ def _same_strings(before, after, prior, current, variables, moves):
          for name, replacement in variables.items():
              old, new = prior + name, current + replacement
              value = left.get(old)
@@ -2580,11 +2669,28 @@ index 90ce8049d..4bf0830b4 100644
 +                return None
 +            if old == new:
 +                continue
-+            if old in right:
++            if (old in right) != (name in metadata.get("replaced", {})):
                  return None
              languages = moves[name][1] if name in moves else {}
              active, dormant, _ = languages.get(language, (None, None, None))
-@@ -351,21 +444,30 @@ def build_sites(before, after, saved, *, profile=None):
+@@ -323,7 +473,15 @@ def _same_strings(before, after, prior, current, variables, moves):
+                 return None
+             if dormant and new not in raw:
+                 return None
+-            rows["removed"][name] = [value, None]
++            if old not in right:
++                rows["removed"][name] = [value, None]
++            if replacement in metadata.get("inherited", {}):
++                # The outgoing field independently proves this old value in every language.
++                if not isinstance(left.get(new), str):
++                    return None
++                if left[new] != value:
++                    rows["changed"][replacement] = [left[new], value]
++                continue
+             if new not in left:
+                 rows["added"][replacement] = [None, value]
+                 continue
+@@ -351,34 +509,46 @@ def build_sites(before, after, saved, *, profile=None):
      right, published = _built(after, profile)
      suite = f"{profile}/suite.xml" if profile is not None else "suite.xml"
      found = {}
@@ -2614,23 +2720,59 @@ index 90ce8049d..4bf0830b4 100644
          if not rows:
              continue
          variables = {_variable(x): _variable(y) for x, y in keys}
-         texts = _same_strings(original, published, prior, current, variables, moves)
+-        texts = _same_strings(original, published, prior, current, variables, moves)
++        texts = _same_strings(original, published, prior, current, variables, moves, metadata)
          if texts:
 -            found[suite, owner, prior, current] = (*field, rows, texts)
 +            found[suite, owner, prior, current] = (field, rows, texts)
      return changes.Sites(column_choice_wording=found)
  
  
-@@ -378,7 +480,7 @@ def _field_disclosed(records, suite, owner, disclosed, unused):
-         if not pair or not records.get((suite, *key)):
-             return False
-         _, prior, current = key
+-def _field_disclosed(records, suite, owner, disclosed, unused):
+-    """Every screen of this one column needs its own build proof and every override its exact disclosures."""
+-    active = False
++def _disclosed_groups(records, suite, disclosed, unused):
++    """Require every linked field in the build and only the active overrides' owner disclosures."""
++    active, incomplete = set(), set()
+     for key, pair in records.items():
+-        if len(key) != 3 or key[0] != owner:
++        if len(key) != 3:
+             continue
+-        if not pair or not records.get((suite, *key)):
+-            return False
+-        _, prior, current = key
 -        _, _, _, moves, _ = pair
-+        _, _, _, moves, _, _ = pair
++        if not pair:
++            return set()
++        owner, prior, current = key
++        _, _, _, moves, _, metadata = pair
++        group = metadata.get("group", owner)
++        if suite and not records.get((suite, *key)):
++            incomplete.add(group)
          for old, (new, languages) in moves.items():
              # assemble.ts tracks moved destinations by full key, across
              # languages but never across sibling options or screens.
-@@ -401,11 +503,10 @@ def _built_move(difference, records, owner, prior, current, disclosed, unused):
+@@ -386,13 +556,15 @@ def _field_disclosed(records, suite, owner, disclosed, unused):
+             for code, (value, shadow, _) in languages.items():
+                 prefix = f"/app/translations/{pointer_token(code)}/"
+                 if value is not None and prefix + pointer_token(prior + old) not in (disclosed if value else unused):
+-                    return False
++                    incomplete.add(group)
+                 if value or shadow is not None:
+                     if prefix + pointer_token(current + new) not in (disclosed if moved else unused):
+-                        return False
++                        incomplete.add(group)
+                 if value:
+-                    active = True
+-    return active
++                    active.add(group)
++                    if f"/menu{owner}" not in disclosed:
++                        incomplete.add(group)
++    return active - incomplete
+ 
+ 
+ def _built_move(difference, records, owner, prior, current, disclosed, unused):
+@@ -401,11 +573,10 @@ def _built_move(difference, records, owner, prior, current, disclosed, unused):
      established = records.get((suite, owner, prior, current))
      if not established:
          return False
@@ -2644,7 +2786,17 @@ index 90ce8049d..4bf0830b4 100644
          expected = rows.get(path)
          if path == difference.at or not expected:
              return False
-@@ -448,16 +549,18 @@ def unused_holds(difference, places, sites, unused):
+@@ -421,7 +592,8 @@ def _built_move(difference, records, owner, prior, current, disclosed, unused):
+         names = texts[difference.artifact].get(difference.kind, {})
+         if not path[0].startswith(stem) or names.get(path[0].removeprefix(stem)) != actual:
+             return False
+-    return _field_disclosed(records, suite, owner, disclosed, unused)
++    metadata = records[owner, prior, current][-1]
++    return metadata.get("group", owner) in _disclosed_groups(records, suite, disclosed, unused)
+ 
+ 
+ def unused_holds(difference, places, sites, unused):
+@@ -448,16 +620,18 @@ def unused_holds(difference, places, sites, unused):
          if not pair:
              return False
          owner, prior, current = site
@@ -2667,7 +2819,7 @@ index 90ce8049d..4bf0830b4 100644
                  continue
              value, shadow, _ = languages[code]
              # An empty old key is unused. A destination removed in a
-@@ -467,14 +570,14 @@ def unused_holds(difference, places, sites, unused):
+@@ -467,14 +641,14 @@ def unused_holds(difference, places, sites, unused):
              dormant = shadow is not None and not any(saved for saved, _, _ in languages.values())
              if difference.check == "source":
                  return f"/app{difference.at}" in unused and (
@@ -2685,27 +2837,48 @@ index 90ce8049d..4bf0830b4 100644
                      and _built_move(difference, records, owner, prior, current, set(places), set(unused)))
          return False
      return None
-@@ -494,11 +597,13 @@ def holds(difference, places, sites, unused=()):
-         owner, prior, current = key
-         if f"/menu{owner}" not in disclosed:
+@@ -484,21 +658,29 @@ def holds(difference, places, sites, unused=()):
+     """A dormant-only removal needs a certified move of this option in another language."""
+     if difference.check != "proof2" and (difference.check != "source" or difference.artifact != "app.json"):
+         return False
+-    disclosed = set(places)
++    disclosed, unused = set(places), set(unused)
+     row = (difference.at, difference.kind, difference.before, difference.after)
+     path = changes.unescaped(difference.at)
+     records = sites.column_choice_wording
++    groups = None
+     for key, pair in records.items():
+         if len(key) != 3 or not pair:
              continue
+         owner, prior, current = key
+-        if f"/menu{owner}" not in disclosed:
+-            continue
 -        a, b, reminted, moves, _ = pair
 +        a, b, reminted, moves, _, metadata = pair
          if difference.check == "proof2":
-             if _built_move(difference, records, owner, prior, current, disclosed, set(unused)):
+-            if _built_move(difference, records, owner, prior, current, disclosed, set(unused)):
++            if _built_move(difference, records, owner, prior, current, disclosed, unused):
                  return True
              continue
++        if f"/menu{owner}" not in disclosed:
++            continue
++        if "group" in metadata:
++            if groups is None:
++                groups = _disclosed_groups(records, None, disclosed, unused)
++            if metadata["group"] not in groups:
++                continue
 +        # With a dropped filter the saved index addresses a different column (or none) after publish.
 +        same_index = metadata["position"] == int(changes.unescaped(owner)[4])
          for variable, (replacement, languages) in moves.items():
              old, new = prior + variable, current + replacement
              for language, (value, shadow, written) in languages.items():
-@@ -509,9 +614,12 @@ def holds(difference, places, sites, unused=()):
+@@ -509,9 +691,13 @@ def holds(difference, places, sites, unused=()):
                  )
                  if f"/app{removed}" not in disclosed or f"/app{destination}" not in disclosed:
                      continue
 -                if row == (f"/modules{owner}", "changed", a, b) or row == (removed, "removed", value, None):
-+                if row == (removed, "removed", value, None):
++                if (row == (removed, "removed", value, None)
++                        and language not in metadata.get("replaced", {}).get(variable, ())):
                      return True
 -                if difference.kind == "changed" and reminted.get(difference.at) == [difference.before, difference.after]:
 +                if same_index and difference.kind == "changed" and (
@@ -2883,7 +3056,7 @@ index 000000000..4db960448
 +    written = suite_xpath_lexemes.written(suite_cond_as_if.as_if(expression))
 +    return projections, written, dict(sort.attrib) if sort is not None else None
 diff --git a/proof/checks/test_column_choice_wording.py b/proof/checks/test_column_choice_wording.py
-index fbfbe9871..8416329a6 100644
+index fbfbe9871..9ab9a19f0 100644
 --- a/proof/checks/test_column_choice_wording.py
 +++ b/proof/checks/test_column_choice_wording.py
 @@ -196,6 +196,63 @@ def test_calculated_text_follows_the_bound_piece_through_a_remint():
@@ -2950,7 +3123,7 @@ index fbfbe9871..8416329a6 100644
  
  
  def test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides():
-@@ -247,6 +304,120 @@ def _next_publish(a, b, before, after, places):
+@@ -247,6 +304,194 @@ def _next_publish(a, b, before, after, places):
      return rows, changes.declared(document, "proof2", rows, sites=replay)[0]
  
  
@@ -3025,6 +3198,80 @@ index fbfbe9871..8416329a6 100644
 +    assert not declare(a, b, places)
 +
 +
++@pytest.mark.parametrize("overrides", [
++    ("First", "Second"), ("Same", "Same"), ("First", None), (None, "Second"),
++    tuple(f"Wording {i}" for i in range(24)),
++], ids=["distinct", "same", "ordinary-last", "ordinary-first", "many"])
++def test_a_filter_can_shift_a_chain_of_overlapping_choice_keys(overrides):
++    def key(i):
++        return f"m0.case_long.case_notes_{i}.enum.ka"
++
++    def example(start):
++        columns = [{"field": "name"}]
++        if start == 3:
++            columns.append({"model": "case", "format": "filter", "field": "dob"})
++        translations, general, french = {}, [], []
++        fields = ["<field/>"]
++        expression = r"replace(join(' ', if(selected(notes, 'a'), $ka, '')), '\s+', ' ')"
++        for i, override in enumerate(overrides):
++            locale = key(i + start)
++            if override:
++                translations[locale] = override
++            label = f"Option {i}"
++            columns.append({
++                "model": "case", "field": "notes", "format": "enum", "header": {"en": f"Notes {i}"},
++                "enum": [{"key": "a", "value": {"en": label}}],
++            })
++            fields.append(
++                f'<field><template><text><xpath function="{expression}"><variable name="ka">'
++                f'<locale id="{locale}"/></variable></xpath></text></template></field>'
++            )
++            general.append(f"{locale}={label}\n")
++            french.append(f"{locale}={override or label}\n")
++        body = {
++            "langs": ["en", "fr"], "translations": {"fr": translations},
++            "modules": [{"case_details": {"long": {"columns": columns}}}],
++        }
++        return body, {
++            "suite.xml": '<suite><detail id="m0_case_long">' + "".join(fields) + "</detail></suite>",
++            "default/app_strings.txt": "".join(general), "fr/app_strings.txt": "".join(french),
++        }
++
++    a, before = example(3)
++    b, after = example(2)
++    places = set()
++    for i, override in enumerate(overrides):
++        if override:
++            places.add(f"/menu/0/case_details/long/columns/{i + 2}/field")
++            places.update(f"/app/translations/fr/{key(n)}" for n in (i + 2, i + 3))
++    places = tuple(sorted(places))
++    source_rows = [row for row in source.compare_sources("choices", a, b) if row.at.startswith("/translations/")]
++    assert source_rows and declare(a, b, places) == source_rows
++    rows, held = _next_publish(a, b, before, after, places)
++    assert held == rows
++    assert sum(row.artifact == "suite.xml" for row in rows) == len(overrides)
++    assert any(row.at == f"/{key(3)}" and row.kind == "changed" and row.artifact == "app_strings:default"
++               for row in rows)
++    assert any(row.at == f"/{key(3)}" and row.artifact == "app_strings:fr" for row in rows) == (
++        overrides[0] != overrides[1]
++    )
++    if len(overrides) == 2:
++        for missing in places:
++            incomplete = tuple(p for p in places if p != missing)
++            assert not _next_publish(a, b, before, after, incomplete)[1]
++        # The incoming field and every language have to account for the value replacing the old one.
++        for path, wrong in (
++            ("suite.xml", after["suite.xml"].replace(key(3), key(2))),
++            ("default/app_strings.txt", after["default/app_strings.txt"].replace("Option 1", "Different")),
++            ("fr/app_strings.txt", after["fr/app_strings.txt"].replace(f"{key(3)}=", f"{key(3)}=Different ")),
++        ):
++            assert not _next_publish(a, b, before, {**after, path: wrong}, places)[1]
++        if overrides[1] is None:
++            b["translations"]["fr"][key(3)] = overrides[0]
++            assert not declare(a, b, places)
++            assert not _next_publish(a, b, before, after, places)[1]
++
++
 +@pytest.mark.parametrize("records", [False, True])
 +def test_the_second_details_tab_owns_its_first_field_and_only_a_records_tab_can_sort_it(records):
 +    nodeset = (" nodeset=\"instance('casedb')/casedb/case[@case_type='village']"
@@ -3071,7 +3318,7 @@ index fbfbe9871..8416329a6 100644
  @pytest.mark.parametrize("target", ["case_short", "search_short"])
  def test_case_and_search_share_only_the_same_disclosed_physical_field(target):
      old, new = (key.replace("case_short", target) for key in (OLD, NEW))
-@@ -474,10 +645,7 @@ def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profil
+@@ -474,10 +719,7 @@ def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profil
          assert any(row.at == f"/translations/fr/{destination}" and row.before == "Dormant  "
                     for row in declare(a, b, places))
          assert any(row.at == f"/{destination}" and row.before == "Dormant" for row in rows)

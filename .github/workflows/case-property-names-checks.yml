@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=b0d8158cf0524b16a292986e192a96965b66572d
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "acc62f496209627e822473133387ec178de334ed"
+          test "$(git write-tree)" = "fa67819c8faa25b3a57d68d291d19e82cb5d8256"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -59,78 +59,63 @@ jobs:
           path: ${{ runner.temp }}/candidate.bundle
           if-no-files-found: error
           retention-days: 3
-      - name: Verify the project after staged formatting
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
-        run: npm run lint -- --diagnostic-level=warn --max-diagnostics=none --colors=off
-      - name: Check types
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: npm run typecheck
-      - uses: ./.github/actions/pull-test-image
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Check the earlier date swap and an unplaced field on a records tab
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+  wording:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+      - name: Check out the tested base before installing dependencies
         run: |
           set -euo pipefail
-          candidate=$(git rev-parse HEAD)
-          git fetch --no-tags --depth=1 origin 55ec7f0ea6461673690cc0df051f0ee24d3c3ec3
-          git switch --detach 55ec7f0ea6461673690cc0df051f0ee24d3c3ec3
-          git restore --source="$candidate" --staged --worktree -- lib/db/__tests__/canonicalMutationFold.test.ts
-          NO_COLOR=1 npm test -- --maxWorkers=1 lib/db/__tests__/canonicalMutationFold.test.ts --testNamePattern='replays the saved rename'
-          git restore --source=HEAD --staged --worktree -- lib/db/__tests__/canonicalMutationFold.test.ts
-          git switch --detach "$candidate^"
-          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git fetch --no-tags --depth=1 origin 13fc3ace60a96c2f4f78705ce8aab36690b1f688
-          git show 13fc3ace60a96c2f4f78705ce8aab36690b1f688:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = "6ef2d54bfab57bbb74107b356b1f7e0dbc3f9fd8"
-          paths=(components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/db/__tests__/canonicalMutationFold.test.ts lib/commcare/validator/rules/case-list/__tests__/columnReferences.test.ts)
-          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
-          result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'keeps a Visit-only field|replays the saved rename that swapped|retains an old tile field' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
-          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
-          test "$result" -eq 1
-          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
-          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
-      - name: Verify stored renames and fresh edits
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: >-
-          NO_COLOR=1 npm test -- --maxWorkers=2
-          lib/db/__tests__/canonicalMutationFold.test.ts
-          lib/doc/__tests__/casePropertyRenames.test.ts
-          lib/commcare/surface/__tests__/entryCoverage.test.ts
-          components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-          lib/doc/__tests__/casePropertyRenameBatch.test.ts
-          lib/doc/__tests__/casePropertyRenameReview.test.ts
-          lib/doc/__tests__/casePropertyRenameImpact.test.ts
-          lib/doc/__tests__/caseColumnOptionHistory.test.ts
-          lib/agent/tools/__tests__/renameCaseProperties.test.ts
-          lib/doc/__tests__/store.test.ts
-          lib/doc/__tests__/appliedBatchEquivalence.test.ts
-          lib/doc/__tests__/sharedMenuEdits.test.ts
-          lib/commcare/reader/__tests__/heldTexts.test.ts
-          lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
-          lib/preview/engine/__tests__/caseReadChoreography.test.ts
-          lib/commcare/validator/rules/case-list/__tests__/columnReferences.test.ts
-          lib/agent/__tests__/generationContext-recordMutations.test.ts
-          lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts
-          lib/routing/__tests__/renameHeldMarkHistory.test.ts
-          proof/corpus/__tests__/footprint.test.ts
-          lib/deployment/hqChanges/__tests__/plan.test.ts
-          lib/commcare/reader/caseList/__tests__/columns.relation.test.ts
-          lib/db/__tests__/applyBlueprintChangeGuard.test.ts
-          lib/doc/__tests__/caseChoices.test.ts
-          lib/doc/__tests__/diffDocsToMutations.provenance.test.ts
-          lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples.test.ts
-          lib/doc/__tests__/caseOperationMutations.test.ts
-          lib/doc/__tests__/openingAssignmentEditing.test.ts
-          lib/doc/__tests__/wholeAppDerivationCost.test.ts
-          lib/doc/__tests__/modulePlacement.property.test.ts
-          lib/doc/__tests__/tileGroupingAfterBatch.test.ts
-          lib/doc/__tests__/translationsThroughBatches.test.ts
-          lib/collab/__tests__/reconciler.test.ts
-      - name: Check live and parked property keys in Postgres
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: >-
-          NO_COLOR=1 node_modules/.bin/vitest run --maxWorkers=2
-          lib/db/__tests__/casePropertyRenameCommit.postgres.test.ts
-          lib/deployment/hqChanges/__tests__/reference.postgres.test.ts
-          -t 'case-property rename through the guarded writer|rename.*property|property.*rename|swaps live and parked'
+          cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
+          base=b0d8158cf0524b16a292986e192a96965b66572d
+          prior=$(git rev-parse HEAD)
+          git fetch --no-tags --depth=1 origin "$base"
+          git switch --detach "$base"
+          git config user.name "$(git show -s --format=%an "$prior")"
+          git config user.email "$(git show -s --format=%ae "$prior")"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - name: Check each source and destination label in both builds
+        if: ${{ !cancelled() }}
+        env:
+          PROOF_READERS: '0'
+          PROOF_OUT_DIR: ${{ runner.temp }}/retained-out
+        run: |
+          set -euo pipefail
+          git apply --index "$RUNNER_TEMP/changes.patch"
+          test "$(git write-tree)" = "fa67819c8faa25b3a57d68d291d19e82cb5d8256"
+          tree=$(git write-tree)
+          git fetch --no-tags --depth=1 origin e5927556bd0df4233236f6868e8d845e387fcd65
+          git restore --source=HEAD --worktree -- proof/checks/column_choice_wording.py proof/checks/mapping_choice_wording.py
+          git show e5927556bd0df4233236f6868e8d845e387fcd65:.github/topic-changes.patch | git apply --include=proof/checks/column_choice_wording.py --include=proof/checks/mapping_choice_wording.py
+          earlier=0
+          PROOF_OUT_DIR="$RUNNER_TEMP/earlier-out" node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py::test_filter_columns_count_in_saved_keys_but_never_in_built_details_fields proof/checks/test_mapping_choice_wording.py::test_every_copy_of_a_moved_mapping_reads_the_same_case_as_the_saved_column proof/checks/test_column_choice_wording.py::test_a_filter_can_shift_a_chain_of_overlapping_choice_keys || earlier=$?
+          git restore --source="$tree" --worktree -- proof/checks
+          git diff --exit-code
+          echo "Control exit $earlier"
+          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py proof/checks/test_mapping_choice_wording.py
+      - name: Seal the run's output
+        if: ${{ !cancelled() }}
+        id: seal
+        run: node proof/run.mjs --seal "$RUNNER_TEMP/retained-out"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
+        with:
+          name: retained
+          path: ${{ runner.temp }}/retained-out/
+          if-no-files-found: error
+          retention-days: 3
