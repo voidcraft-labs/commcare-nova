@@ -272,7 +272,7 @@ index 3f268f57f..564c2aee8 100644
  
  function CaseOrderingDragPreview({ label }: { readonly label: string }) {
 diff --git a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-index 0ff4e3b2a..4d7bf170c 100644
+index 0ff4e3b2a..843f25c8a 100644
 --- a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 +++ b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 @@ -5,8 +5,14 @@ import {
@@ -722,7 +722,7 @@ index 0ff4e3b2a..4d7bf170c 100644
  	it.each([directChoice, sharedLink])(
  		"renames visible and dormant choice owners together and restores both on Undo ($screen)",
  		({ caseTypes, display }) => {
-@@ -871,6 +1195,290 @@ describe("property fields and Default order", () => {
+@@ -871,6 +1195,295 @@ describe("property fields and Default order", () => {
  		},
  	);
  
@@ -853,9 +853,11 @@ index 0ff4e3b2a..4d7bf170c 100644
 +			withDetailFieldLayout(moduleUuid, config, plan.mutations),
 +		);
 +		const hidden = commitWorkspace(doc, update.mutations);
-+		expect(hidden.modules[moduleUuid].caseListConfig?.columns[2]).toMatchObject(
-+			{ visibleInDetail: false, notOnList: true },
-+		);
++		const heldField = hidden.modules[moduleUuid].caseListConfig?.columns[2];
++		expect(heldField).toMatchObject({
++			visibleInDetail: false,
++			notOnList: true,
++		});
 +		const undo = commitWorkspace(hidden, diffDocsToMutations(hidden, doc));
 +		expect(toPersistableDoc(undo)).toEqual(toPersistableDoc(doc));
 +		const renamed = commitWorkspace(hidden, [
@@ -935,13 +937,16 @@ index 0ff4e3b2a..4d7bf170c 100644
 +			field: "location",
 +		});
 +		const sorted = commitWorkspace(old, [
-+			{ kind: "updateColumn", moduleUuid, uuid: id, sortPatch: columnSort("asc", 0) },
++			{
++				kind: "updateColumn",
++				moduleUuid,
++				uuid: id,
++				sortPatch: columnSort("asc", 0),
++			},
 +		]);
 +		const sortedRename = commitWorkspace(sorted, patientRename);
-+		expect(
-+			expandDoc(sortedRename).modules[0].case_details.short.sort_elements[0]
-+				.field,
-+		).toBe("location");
++		const list = expandDoc(sortedRename).modules[0].case_details.short;
++		expect(list.sort_elements[0].field).toBe("location");
 +	});
 +
 +	it("keeps a tile's order on the selected case when Visits owns hidden fields", () => {
@@ -1013,7 +1018,7 @@ index 0ff4e3b2a..4d7bf170c 100644
  	it("renames a hidden field on its own records tab without renaming the selected case or worker field", () => {
  		const display = linkColumn(id, "site", "Visit site", "Open", detailsOnly);
  		const site = { name: "site", label: proseText("Site") };
-@@ -1159,11 +1767,39 @@ describe("property fields and Default order", () => {
+@@ -1159,11 +1772,39 @@ describe("property fields and Default order", () => {
  				"detail",
  				detailChoiceGuards(current, moduleUuid),
  			);
@@ -1848,7 +1853,7 @@ index 87a5d18af..6de17012a 100644
  	);
  }
 diff --git a/components/builder/case-list-config/columnSources.ts b/components/builder/case-list-config/columnSources.ts
-index b1983af15..b691227e5 100644
+index b1983af15..c482e49fb 100644
 --- a/components/builder/case-list-config/columnSources.ts
 +++ b/components/builder/case-list-config/columnSources.ts
 @@ -5,13 +5,16 @@
@@ -1868,7 +1873,7 @@ index b1983af15..b691227e5 100644
  	sameColumnVia,
  	USERCASE_CASE_TYPE,
  	type UserProperty,
-@@ -21,25 +24,117 @@ import {
+@@ -21,25 +24,121 @@ import {
  	CASE_LIST_LINK_NAME_PATTERN,
  	declaredCaseRelations,
  } from "@/lib/domain/caseRelations";
@@ -1965,9 +1970,13 @@ index b1983af15..b691227e5 100644
 +	const catalog = new Map(caseTypes.map(type => [type.name,type]));
 +	const scopes = new Map<string,ColumnPropertyRow>();
 +	let relations: ReturnType<typeof columnRelations> | undefined;
++	const reached = (origin: string, via: ColumnVia) => {
++		relations ??= columnRelations(caseTypes);
++		return relations.reached(origin, via);
++	};
 +	const row = (origin:string, via?:ColumnVia) => {
 +		const {open,types} = via
-+			? (relations ??= columnRelations(caseTypes)).reached(origin,via)
++			? reached(origin,via)
 +			: {open:false,types:[origin]};
 +		const key = JSON.stringify([open,types]);
 +		let known = scopes.get(key);
@@ -1994,7 +2003,7 @@ index b1983af15..b691227e5 100644
  }
  
  /** Case views may read the worker's own record, including worker information
-@@ -55,6 +150,9 @@ export function caseViewWorkerRecord(
+@@ -55,6 +154,9 @@ export function caseViewWorkerRecord(
  	]);
  	if (!record)
  		throw new Error("The case-view catalog lost the worker’s record.");
@@ -2475,7 +2484,7 @@ index 6f88da2a6..16ea09bfb 100644
  	page,
  }) => {
 diff --git a/lib/agent/blueprintHelpers.ts b/lib/agent/blueprintHelpers.ts
-index 87c305542..afdf63781 100644
+index 87c305542..82cf0fbf0 100644
 --- a/lib/agent/blueprintHelpers.ts
 +++ b/lib/agent/blueprintHelpers.ts
 @@ -82,6 +82,7 @@ import {
@@ -2486,12 +2495,15 @@ index 87c305542..afdf63781 100644
  import { formContentUuid } from "@/lib/domain/formEntryCases";
  import {
  	removeByUuid,
-@@ -385,6 +386,12 @@ export function updateColumnMutation(
+@@ -385,6 +386,15 @@ export function updateColumnMutation(
  		};
  	}
  	const nextColumn = { ...replacement, uuid: columnUuid };
++	// A field used only by Details must keep its stored tab when hidden.
++	// A Results-only field can have the same visibility after a hide.
 +	if (
-+		current.visibleInDetail !== false &&
++		current.visibleInList === false &&
++		(current.visibleInDetail !== false || current.notOnList) &&
 +		nextColumn.visibleInDetail === false &&
 +		unsortedTilePropertyHiddenFromResults(mod.caseListConfig?.tile, nextColumn)
 +	)
@@ -3170,7 +3182,7 @@ index 762b7cb1a..f046e3992 100644
  	 * Lookup wire naming from the validated definitions snapshot. Present
  	 * only on the local-CCZ path; lookup carriers in calculated columns
 diff --git a/lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts b/lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts
-index 1745d970e..2ed146c21 100644
+index 1745d970e..e09ee5397 100644
 --- a/lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts
 +++ b/lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts
 @@ -1,6 +1,6 @@
@@ -3197,7 +3209,7 @@ index 1745d970e..2ed146c21 100644
  
  const id = testUuid("property");
  const field = "aΩprobe";
-@@ -80,6 +81,40 @@ function add(column: Column, tiled = false) {
+@@ -80,6 +81,41 @@ function add(column: Column, tiled = false) {
  	);
  }
  
@@ -3214,7 +3226,8 @@ index 1745d970e..2ed146c21 100644
 +	});
 +	const doc = editDoc(base,draft=>{
 +		const form = draft.forms[draft.formOrder[base.moduleOrder[0]][1]];
-+		(form.caseOperations ??= []).push({
++		form.caseOperations ??= [];
++		form.caseOperations.push({
 +			uuid:testUuid("set-site"),id:"update_patient",action:"update",caseType:"patient",
 +			target:{kind:"expression",expr:term(literal("other-patient"))},
 +			links:[{identifier:"site",targetType:"household",relationship:"child",
@@ -4201,7 +4214,7 @@ index 0a0f0eeaf..166ab0024 100644
  	};
  }
 diff --git a/lib/doc/casePropertyRenames.ts b/lib/doc/casePropertyRenames.ts
-index ae888d7e3..304f602c3 100644
+index ae888d7e3..844819068 100644
 --- a/lib/doc/casePropertyRenames.ts
 +++ b/lib/doc/casePropertyRenames.ts
 @@ -1,6 +1,6 @@
@@ -4346,7 +4359,7 @@ index ae888d7e3..304f602c3 100644
  			nameAfterReachedPropertyRename(column.field, scope, newName).conflict
  		) {
  			for (const type of scope.types) {
-@@ -225,47 +272,77 @@ export function planCasePropertyRenames(
+@@ -225,47 +272,87 @@ export function planCasePropertyRenames(
  		if (!listing?.caseType) continue;
  		const results = menuRecordTypes(listing.caseType, listing.caseListConfig);
  		for (const col of module.caseListConfig?.columns ?? []) {
@@ -4395,20 +4408,30 @@ index ae888d7e3..304f602c3 100644
 +				results,
 +			);
 +			if (details.every((type) => results.includes(type))) continue;
-+			const types = [...results, ...details]
-+				.flatMap((origin) => columnPropertyScope(col, origin, relations).types)
++			const scopes = [...results, ...details].map((origin) =>
++				columnPropertyScope(col, origin, relations),
++			);
++			const types = scopes
++				.flatMap((scope) => scope.types)
 +				.filter((owner) => existingProperties.has(pairKey(owner, col.field)));
-+			const scope = { types, open: false };
-+			if (!nameAfterReachedPropertyRename(col.field, scope, newName).conflict)
-+				continue;
-+			const index = types
-+				.map((type) => sources.get(pairKey(type, col.field)))
-+				.find((i) => i !== undefined);
++			const open = scopes.some((scope) => scope.open);
++			const projected = nameAfterReachedPropertyRename(
++				col.field,
++				{ types, open },
++				newName,
++			);
++			if (!open && !projected.conflict) continue;
++			const index = open
++				? firstChangeByName.get(col.field)
++				: types
++						.map((type) => sources.get(pairKey(type, col.field)))
++						.find((i) => i !== undefined);
 +			if (index === undefined) continue;
++			const entry = mutation.renames[index];
 +			return {
 +				ok: false,
 +				issue: {
-+					...issue(mutation.renames[index], index, "shared-menu-property").issue,
++					...issue(entry, index, "shared-menu-property").issue,
 +					dependent: `“${col.header || col.field}” in “${module.name}”`,
 +				},
 +			};
@@ -4458,7 +4481,7 @@ index ae888d7e3..304f602c3 100644
  			}
  		}
  	}
-@@ -300,6 +377,13 @@ export function planCasePropertyRenames(
+@@ -300,6 +387,13 @@ export function planCasePropertyRenames(
  	}
  	for (const menu of Object.values(doc.modules)) {
  		for (const property of moduleCaseProperties(doc, menu)) {
@@ -4472,7 +4495,7 @@ index ae888d7e3..304f602c3 100644
  			if (property.types.length < 2) continue;
  			const indexes = property.types.map((type) =>
  				sources.get(pairKey(type, property.name)),
-@@ -553,11 +637,12 @@ export function rewriteCasePropertyCarriers(
+@@ -553,11 +647,12 @@ export function rewriteCasePropertyCarriers(
  			});
  		}
  	}
@@ -4487,7 +4510,7 @@ index ae888d7e3..304f602c3 100644
  	}
  	for (const caseType of doc.caseTypes ?? []) {
  		for (const property of caseType.properties) {
-@@ -594,7 +679,7 @@ export function rewriteCasePropertyCarriers(
+@@ -594,7 +689,7 @@ export function rewriteCasePropertyCarriers(
  					mapCasePropertiesInExpression(
  						expression,
  						resolve,
@@ -4496,7 +4519,7 @@ index ae888d7e3..304f602c3 100644
  						resolveCaseEffect,
  					),
  				);
-@@ -634,15 +719,15 @@ export function rewriteCasePropertyCarriers(
+@@ -634,15 +729,15 @@ export function rewriteCasePropertyCarriers(
  	}
  }
  
@@ -4517,7 +4540,7 @@ index ae888d7e3..304f602c3 100644
  	if (source?.parent_type === undefined) return undefined;
  	if (scope === "host" && source.relationship !== "extension") {
  		return undefined;
-@@ -690,7 +775,7 @@ function rewriteAutomationContent(
+@@ -690,7 +785,7 @@ function rewriteAutomationContent(
  }
  
  function rewriteAutomationCaseProperties(
@@ -4526,7 +4549,7 @@ index ae888d7e3..304f602c3 100644
  	automation: Automation,
  	resolve: (caseType: string, property: string) => string | undefined,
  ): void {
-@@ -698,7 +783,11 @@ function rewriteAutomationCaseProperties(
+@@ -698,7 +793,11 @@ function rewriteAutomationCaseProperties(
  		scope: "case" | "parent" | "host";
  		property: string;
  	}): void => {
@@ -4540,7 +4563,7 @@ index ae888d7e3..304f602c3 100644
  		const destination = resolve(caseType, target.property);
  		if (destination !== undefined) target.property = destination;
 diff --git a/lib/doc/commitVerdicts.ts b/lib/doc/commitVerdicts.ts
-index 41f2a75ca..881c9193e 100644
+index 41f2a75ca..ffb3f42de 100644
 --- a/lib/doc/commitVerdicts.ts
 +++ b/lib/doc/commitVerdicts.ts
 @@ -66,7 +66,7 @@ import { hqOfferedChildCaseTypes } from "@/lib/commcare/hqOfferedChildTypes";
@@ -4710,7 +4733,7 @@ index 41f2a75ca..881c9193e 100644
 -									? "This move would change which tab shows a field. Open Edit tabs to choose where it belongs."
 -									: `This change would make a hidden link${hiddenLink ? ` “${hiddenLink}”` : ""} start from a different case. Restore it to Details before changing the fields or records on its tab.`,
 +					choice === "tile"
-+						? "Hiding this field would make it read the selected case instead of the record in its tab. You can hide it from Details again with the current layout."
++						? "Hiding this field would make it read the selected case instead of the record in its tab. You can reopen Details and hide it again."
 +						: choice === "field"
 +							? "This change would make a saved field read a different case. You can keep a field above it on its tab or show it in Details first."
 +							: choice === "saved"

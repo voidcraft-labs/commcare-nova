@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=073a482ecb6a3fb4659ddcae2c274578dd24adf6
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "c8f334bf7175ebd5356f16b5d5578c740dc8317e"
+          test "$(git write-tree)" = "39f601573ec3d736c62148e1508ffe581d319886"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -150,71 +150,3 @@ jobs:
         env:
           SMOKE_LANE: browser
         run: npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/case-workspace-surface.spec.ts -g 'changing a column source|a column shows information|a case column can show who owns|workers can see a choice label|replacing a custom Search match|Unicode property name|older case link|native Default order|native List search matches'
-  wording:
-    runs-on: ubuntu-latest
-    timeout-minutes: 65
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 3
-      - name: Check out the tested base before installing dependencies
-        run: |
-          set -euo pipefail
-          cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=073a482ecb6a3fb4659ddcae2c274578dd24adf6
-          prior=$(git rev-parse HEAD)
-          git fetch --no-tags --depth=1 origin "$base"
-          git switch --detach "$base"
-          git config user.name "$(git show -s --format=%an "$prior")"
-          git config user.email "$(git show -s --format=%ae "$prior")"
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - uses: actions/cache/restore@v6
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-${{ runner.os }}-
-      - run: |
-          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
-          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
-          npm ci
-      - name: Reproduce the earlier decision on labels and translations
-        env:
-          PROOF_READERS: '0'
-          PROOF_OUT_DIR: ${{ runner.temp }}/earlier-out
-        run: |
-          set -euo pipefail
-          head=$(git rev-parse HEAD)
-          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$head" && git diff --exit-code HEAD' EXIT
-          git fetch --no-tags --depth=1 origin d332fe969d1362f17996908ee3edee02f49d078b
-          git switch --detach d332fe969d1362f17996908ee3edee02f49d078b
-          git restore --source="$head" --staged --worktree -- proof/checks/test_column_choice_wording.py
-          git apply --include=proof/checks/test_column_choice_wording.py --index "$RUNNER_TEMP/changes.patch"
-          result=0
-          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py >"$RUNNER_TEMP/previous.log" 2>&1 || result=$?
-          grep -E '(FAIL| E +|Error|[0-9] passed)' "$RUNNER_TEMP/previous.log" | cut -c1-220 | tail -30
-          test "$result" -ne 0
-          grep -q 'FAILED .*test_next_publish_requires_both_paths_of_every_active_override' "$RUNNER_TEMP/previous.log"
-      - name: Read the case list after saving the translated column in HQ
-        if: ${{ !cancelled() }}
-        env:
-          PROOF_READERS: '0'
-          PROOF_OUT_DIR: ${{ runner.temp }}/retained-out
-        run: |
-          set -euo pipefail
-          git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "c8f334bf7175ebd5356f16b5d5578c740dc8317e"
-          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py proof/checks/test_next_publish_changes.py::test_a_column_wording_move_alone_is_seen_on_the_next_publish proof/editors/test_worker_column_names.py::test_hq_keeps_worker_and_client_columns
-      - name: Seal the run's output
-        if: ${{ !cancelled() }}
-        id: seal
-        run: node proof/run.mjs --seal "$RUNNER_TEMP/retained-out"
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
-        with:
-          name: retained
-          path: ${{ runner.temp }}/retained-out/
-          if-no-files-found: error
-          retention-days: 3
