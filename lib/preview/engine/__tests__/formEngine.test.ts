@@ -1720,35 +1720,31 @@ describe("FormEngine", () => {
 			expect(engine.getState("/data/name").value).toBe("");
 		});
 
-		it("counts #search/<name> as a node of the search-input instance", () => {
-			const counted = () =>
+		it.each([
+			{ answer: undefined, expected: "0" },
+			{ answer: "", expected: "1" },
+			{ answer: "Zzz", expected: "1" },
+		])("counts Search answer '$answer'", ({ answer, expected }) => {
+			const engine = new FormEngine(
 				searchForm([
 					{
 						id: "answered",
 						kind: "hidden",
 						calculate: "count(#search/patient_name)",
 					},
-				]);
-			const withAnswer = new FormEngine(
-				counted(),
+				]),
 				undefined,
 				undefined,
 				undefined,
 				undefined,
 				undefined,
-				{ searchAnswers: new Map([["patient_name", "Zzz"]]) },
+				{
+					searchAnswers: new Map(
+						answer === undefined ? [] : [["patient_name", answer]],
+					),
+				},
 			);
-			expect(withAnswer.getState("/data/answered").value).toBe("1");
-			const blank = new FormEngine(
-				counted(),
-				undefined,
-				undefined,
-				undefined,
-				undefined,
-				undefined,
-				{ searchAnswers: new Map() },
-			);
-			expect(blank.getState("/data/answered").value).toBe("0");
+			expect(engine.getState("/data/answered").value).toBe(expected);
 		});
 	});
 

@@ -17,6 +17,7 @@ import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { settledEditOf } from "@/lib/domain/settled";
 import type { PreviewEntryChoice } from "@/lib/session/types";
+import { caseListStep } from "../caseListPhase";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import {
 	androidSearchResultColumns,
@@ -295,7 +296,13 @@ function appTestRouteSearchAnswers(
 		);
 		answers.set(
 			frame.moduleUuid,
-			Object.fromEntries(searchInputInstanceValues(inputs, values, "tool")),
+			Object.fromEntries(
+				searchInputInstanceValues(inputs, values, {
+					tool: true,
+					opening: frame.searchEntry?.defaultSearch,
+					searchAnswerSource: context.rules.searchAnswerSource,
+				}),
+			),
 		);
 	}
 	return answers;
@@ -370,6 +377,7 @@ export async function prepareAppTestRecords(
 			searchEntry: {
 				draft: search.draft,
 				errors: search.errors,
+				...(search.responseReplaced && { responseReplaced: true as const }),
 				...(search.defaultSearch && { defaultSearch: true as const }),
 				...(screen.searchEntry?.cleared &&
 					!search.hasSubmitted && { cleared: true as const }),
@@ -388,9 +396,8 @@ export async function prepareAppTestRecords(
  * chose the case it registered (`searchesFromStart`): the menu's Search
  * screen built afresh and run as the replay runs it, from every field's
  * starting value and every hidden value, as the menu's default search where
- * its query is one (`registrationReturnSearch.ts`). The Search screen
- * completes for the form (`completeForForm`) with no answer given, which is
- * exactly that run.
+ * its query is one (`registrationReturnSearch.ts`). Formplayer has no
+ * posted widget dictionary on this replay, even on a Search-first menu.
  */
 export async function appTestStartingSearch(
 	context: AppTestContext,
@@ -401,7 +408,7 @@ export async function appTestStartingSearch(
 	return readingSurface("search", () =>
 		serverRecordsRead(
 			appTestSearchWorld(context, scope, state),
-			{ moduleUuid, completeForForm: true, promptObservations: "capture" },
+			{ moduleUuid, registrationReturn: true, promptObservations: "capture" },
 			(reason) =>
 				new AppTestActionError(
 					reason === "parent-required"
@@ -433,10 +440,8 @@ export async function appTestRecords(
 		resultColumns.length > 0
 			? submittedSearchResultDetailAnswers(
 					resultColumns,
-					new Map(search.submitted?.map(({ name, value }) => [name, value])),
-					search.defaultSearch === true,
+					search.expressionValues,
 					menu.caseListConfig?.searchInputs,
-					"tool",
 				)
 			: undefined;
 	const boundedFlatClose =
@@ -553,17 +558,34 @@ export async function appTestRecords(
 				retainSearchCalculation(id, row.calculated[id] ?? null),
 			),
 		}));
+	// Each action serializes a completed read, so its launch and search share
+	// this one attempt. No caller can provide a stale or privileged launch.
+	const outcome = result && searchOutcomeFromLoad(result);
+	// A rejected edit keeps the earlier submission but yields no list to
+	// act on. The worker stays on Search even when the menu opens on Results.
+	const step =
+		result === undefined
+			? "search"
+			: caseListStep({
+					workflow: search.workflow,
+					formsReadSearch: search.formsReadSearch,
+					searchRelevant: search.relevant,
+					searchReopened: screen.searchEntry.cleared === true,
+					hasSubmitted: search.hasSubmitted,
+					submittedFoundNothing: result.kind === "empty",
+					rules: context.rules,
+				});
+	if (searched && moduleFormsReadSearch(menu) && outcome?.kind === "completed")
+		screen.completedInlineSearch = true;
+	screen.listVisible = step === "search" ? undefined : true;
+	const records = { state: next, step, search, searched, result };
+	if (!screen.listVisible) return { ...records, registration: undefined };
 	const candidateUuid = afterEmptySearchRegistrationFormOf(
 		context.doc,
 		screen.moduleUuid,
 	);
 	const candidate =
 		candidateUuid === undefined ? undefined : context.doc.forms[candidateUuid];
-	// Each action serializes a completed read, so its launch and search share
-	// this one attempt. No caller can provide a stale or privileged launch.
-	const outcome = result && searchOutcomeFromLoad(result);
-	if (searched && moduleFormsReadSearch(menu) && outcome?.kind === "completed")
-		screen.completedInlineSearch = true;
 	const emptySearch =
 		search.hasSubmitted &&
 		outcome?.kind === "completed" &&
@@ -614,10 +636,7 @@ export async function appTestRecords(
 			"CommCare for Android cannot open this record list because its Register icon uses a web address.",
 		);
 	return {
-		state: next,
-		search,
-		searched,
-		result,
+		...records,
 		registration:
 			admission.kind === "admitted" && candidate !== undefined
 				? {

@@ -1130,10 +1130,11 @@ answer. A required condition and a check are
 `search-condition` selections with a `slot` (`required` / `validation`; absent
 means the custom match), so all three open the same full-width
 `SearchConditionCanvas` workbench (`searchInputConditions.ts` is the one
-read/write pair per slot). That canvas passes `patternMatching` for the two
-device-evaluated slots, which is the only place the **matches a pattern** verb
-(`MatchesPatternCard`, Java regex, unanchored) is offered; everywhere else the
-verb menu shows it disabled with the reason. A case change's condition holds
+read/write pair per slot). **Matches a pattern** (`MatchesPatternCard`,
+unanchored Java regex) is available for required conditions and checks,
+and where the device chooses a Search condition. The checker keeps
+patterns out of server comparisons and shared list conditions.
+A case change's condition holds
 **is answered** (`IsAnsweredCard`, `answeredCondition.ts`: `boolean(...)` of one
 form answer), the one verb the menu lists only where its schema applies
 (`offeredOnlyWhereApplicable`), since no other slot admits it. **Add information is always chooser-first on both display
@@ -1858,6 +1859,16 @@ Cross-workspace authoring surface for record expressions (the `Expression` union
 - Relationship paths are catalog-driven and lossless. Every step resolves through the type's declared relation catalog (`declaredCaseRelations`, `forwardCaseTypes` in `shared/relationPathModel.ts`): a `parent` step reaches the declared parent destinations (one proves the step; several ask for a choice), not only `parent_type`; child destinations use direct children, while any-direction destinations use the union of the declared destinations and direct children. Optional case-type hints stay out of the common path when one destination is provable. A custom saved index reaches the destinations its name declares and picks the destination automatically when exactly one is declared; only an index no type declares falls back to every case type (a historical link no current form writes) and then needs an explicit destination. On a graph leaf, choosing a direction opens one atomic connection-name + case-type step so the editor never commits a half-configured relation. Switching a saved custom connection between child-only and either-direction preserves its explicit destination and connection name, including at a graph leaf. Saved missing or stale hints remain readable with a focused recovery choice. Count and related-case filters preserve their entire authored condition when checking a proposed connection; an incompatible destination is disabled before mutation, and the author can explicitly remove or change the condition to choose it. Link names draft locally and commit on blur or Enter only after passing `isAdvancedCaseIndexIdentifier` (one namespace-free XML name readable by both worker XPath lexers), so ordinary typing can never hit the commit gate and snap back. Multi-step walks preserve every link name, and structural removal rebinds only position-dependent canonical-parent hints; custom destinations remain explicit and nested conditions are never rewritten.
 - **Related cases** (`detail/moduleSettings/CaseRelationsSection.tsx`) lists a case type's declared links and adds or removes one at a time through `lib/doc/caseRelationEdit.ts`, the same helper `set_case_type_parent`'s `link` uses: a lone parent link with a kind sits in the default parent slot every `parent_type` reader sees, a second parent joins under `relations` beside it, and a removal that leaves one parent link moves it into the default slot.
 - A column card's **From** menu (`case-list-config/columnSources.ts`) offers the case itself, each case its declared links reach, and **Choose another link** / **Follow another link**, which types a link name the column walks through (HQ's detail field word: a letter first, then letters, digits, `_` and `-`). Where the walk reaches no single declared type, **Use a property by name** under Information from names the reached case's property directly.
+- A Search field's requirement and check offer **Count answers or cases**.
+  The Count card lists available Search fields by label and stores their
+  identities. A saved count or `contains` test inside a logical group opens
+  the corresponding value editor at its own path. When removing a sibling
+  leaves just a count, keep the condition as `count(...) > 0`. A bare
+  number in a row or property filter selects a position. For a count of
+  case values, `restoredPropertyCount` gives the card and rule navigation
+  the same paths for case conditions before the saved position and value
+  conditions on the resulting property. Editing a Search answer in either
+  list keeps the source, position, property and every other condition.
 - `PredicateWorkbench` takes a `rootLabel` naming what the whole rule is called on
   the owning surface (default `"Cases available"`). It is the root breadcrumb, the
   "Back to …" destination, and the screen-reader "Editing …" heading, so it must be

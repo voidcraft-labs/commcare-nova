@@ -115,6 +115,7 @@ import {
 } from "@/lib/domain/expression";
 import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import type { DatumRef, Expression } from "@/lib/domain/expression/types";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { CalculatedSort } from "@/lib/domain/modules";
 import { type RewriteControl, rewriteWithheld } from "../emissionRewrites";
 import {
@@ -1823,10 +1824,12 @@ export function projectCaseListForHq(
 		}
 	}
 
+	// HQ stores the listing menu's own Search. Its comparisons use the
+	// source menu's case type (ShadowModule.case_type).
 	const searchConfig = buildSearchConfigDocument(
 		caseSearchConfig,
 		caseListConfig,
-		mod.caseType,
+		menuWithInheritedCaseSettings(doc, mod.uuid, mod)?.caseType,
 		mod.searchResultsName,
 		mod.uuid,
 		localization,

@@ -2,7 +2,7 @@ import "server-only";
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type {
 	AuthorizedOpening,
@@ -22,12 +22,13 @@ import {
 	type FormRefusalDetails,
 	FormRefusedError,
 } from "./formEvaluationTypes";
-import type { openingSearchAnswers } from "./openingSearchAnswers";
 import type {
 	evaluatePostSubmissionSnapshot,
 	PostSubmissionEvaluationInput,
 } from "./postSubmissionEvaluation";
 import type {
+	evaluateFormSearchDefaultsSnapshot,
+	evaluateOpeningSearchSnapshot,
 	evaluateSearchSnapshot,
 	SearchEvaluationInput,
 } from "./searchEvaluation";
@@ -111,10 +112,33 @@ export async function evaluateSearch(
 	>({ kind: "search", doc, input, context: transferableContext(context) });
 }
 
-export async function evaluateOpeningSearchAnswers(
-	input: Parameters<typeof openingSearchAnswers>[0],
+export async function evaluateFormSearchDefaults(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	{
+		identity,
+		device,
+		cases,
+		lookup,
+	}: Pick<FormEvaluationContext, "identity" | "device" | "cases" | "lookup">,
+	answers?: SearchEvaluationInput["answers"],
 ) {
-	return runEvaluationWorker<ReturnType<typeof openingSearchAnswers>>({
+	return runEvaluationWorker<
+		Awaited<ReturnType<typeof evaluateFormSearchDefaultsSnapshot>>
+	>({
+		kind: "form-search-defaults",
+		doc,
+		input: { moduleUuid, answers },
+		context: transferableContext({ identity, device, cases, lookup }),
+	});
+}
+
+export async function evaluateOpeningSearchAnswers(
+	input: Parameters<typeof evaluateOpeningSearchSnapshot>[0],
+) {
+	return runEvaluationWorker<
+		Awaited<ReturnType<typeof evaluateOpeningSearchSnapshot>>
+	>({
 		kind: "opening-search-answers",
 		input: { ...input, lookup: transferableLookupData(input.lookup) },
 	});

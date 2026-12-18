@@ -5,14 +5,129 @@ import { buildCaseTypeMap } from "@/lib/case-store/store";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
+	advancedSearchInputDef,
 	declaredPlatforms,
 	hiddenSearchInputDef,
 	simpleSearchInputDef,
 } from "@/lib/domain";
-import { today } from "@/lib/domain/expression";
-import { previewAsMe } from "../identity";
-import { serverRecordsRead } from "../serverSearchRead";
-import { webAppsDevice } from "./fixtures/previewDevices";
+import {
+	dateAdd,
+	double,
+	eq,
+	ifExpr,
+	input,
+	literal,
+	prop,
+	term,
+	today,
+	whenInput,
+} from "@/lib/domain/expression";
+import { previewAsMe, previewSessionValues } from "../identity";
+import {
+	evaluateSearchCsqlRuntime,
+	searchCsqlForRead,
+	searchCsqlRejected,
+} from "../searchCsqlRuntime";
+import { searchFindsNothing } from "../searchInputValidation";
+import { type ServerSearchWorld, serverRecordsRead } from "../serverSearchRead";
+import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
+
+it("uses the same Android month calculation for Results, App Tests and a claim", async () => {
+	const id = testUuid("months");
+	const months = input(id);
+	const predicate = whenInput(
+		months,
+		ifExpr(
+			eq(months, literal("unknown")),
+			eq(prop("person", "case_name"), literal("Unknown")),
+			eq(
+				prop("person", "visit_day"),
+				dateAdd(today(), "months", double(term(months))),
+			),
+		),
+	);
+	const doc = buildDoc({
+		caseTypes: [
+			{
+				name: "person",
+				properties: [
+					{ name: "visit_day", label: "Visit day", data_type: "date" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListMenuItem: {},
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						advancedSearchInputDef(id, "months", "Months", "text", predicate),
+					],
+				},
+				forms: [],
+			},
+		],
+	});
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const moduleUuid = doc.moduleOrder[0];
+	const config = doc.modules[moduleUuid].caseListConfig;
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity || !config) throw new Error("Missing Search or worker.");
+	const world: ServerSearchWorld = {
+		doc,
+		language: "eng",
+		appId: doc.appId,
+		projectId: "project",
+		identity,
+		device: androidDevice(),
+		deviceCases: { rows: [], indices: [] },
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		caseTypeSchemas: buildCaseTypeMap(doc),
+		timeZone: "UTC",
+		restoreScope: { ownerIds: ["worker"] },
+		selections: {},
+	};
+	const session = previewSessionValues(identity, world.device);
+	for (const [value, rejected] of [
+		["unknown", false],
+		["1.5", true],
+		["2026-01-01", false],
+	] as const) {
+		const answers = new Map([["months", value]]);
+		const screen = { doc, moduleUuid, caseListConfig: config };
+		expect(searchFindsNothing(config, "person", answers, session, screen)).toBe(
+			rejected,
+		);
+		const wire = await evaluateSearchCsqlRuntime({
+			...screen,
+			answers,
+			session,
+			viewerTimeZone: world.timeZone,
+			caseDatabase: world.deviceCases,
+		});
+		if (!wire) throw new Error("Missing Android Search request.");
+		expect(searchCsqlRejected(wire)).toBe(rejected);
+		const results = searchCsqlForRead({ ...screen, keyed: false, wire });
+		expect(results.query.kind).toBe(rejected ? "match-none" : "eq");
+		const request = { moduleUuid, answers: [{ name: "months", value }] };
+		const { read } = await serverRecordsRead(
+			world,
+			request,
+			(reason) => new Error(reason),
+		);
+		expect(read?.searchCsql?.query).toEqual(results.query);
+		if (value === "2026-01-01") {
+			const claim = await serverRecordsRead(
+				world,
+				{ ...request, submittedForChoice: true },
+				(reason) => new Error(reason),
+			);
+			expect(claim.read?.searchCsql?.query).toEqual(results.query);
+		}
+	}
+});
 
 it("uses the Web Apps worker's day for both a hidden Search answer and the Results filter", async () => {
 	const doc = buildDoc({

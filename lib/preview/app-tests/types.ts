@@ -463,6 +463,9 @@ export type AppTestScreen =
 			 *  (`PreviewSearchState`'s `searchesFromStart`). */
 			searchesFromStart?: true;
 			searchAnswers?: readonly { name: string; value: string }[];
+			/** Whether the last screen offered list actions. Android can finish
+			 * an empty query while the worker is still on the Search prompt. */
+			listVisible?: true;
 			resultSnapshot?: SearchResultsSnapshot;
 			/** The primary records offered on this served Results page. */
 			offeredResultIds?: readonly string[];
@@ -487,6 +490,8 @@ export type AppTestScreen =
 			aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
 			entryChoices?: readonly PreviewEntryChoice[];
 			heldEntryValues?: Readonly<Record<string, string>>;
+			/** The registration's projected answer fields. A retained empty
+			 * value is an answer the query manager actually kept. */
 			searchAnswers?: readonly { name: string; value: string }[];
 			/** What the module's search returned to this entry, taken once
 			 * when the entry opens and read by every step and the submission

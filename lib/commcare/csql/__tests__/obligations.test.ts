@@ -3,15 +3,18 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { simpleSearchInputDef } from "@/lib/domain";
 import {
 	arith,
+	count,
 	dateCoerce,
 	datetimeCoerce,
 	double,
 	eq,
+	gt,
 	gte,
 	ifExpr,
 	input,
 	literal,
 	prop,
+	subcasePath,
 	term,
 	whenInput,
 	within,
@@ -143,6 +146,21 @@ describe("CSQL obligations against Preview's evaluator", () => {
 				),
 			);
 			expect(outcome(predicate, { unit }).rejected).toEqual(rejected);
+		},
+	);
+
+	it.each(["-0", "-00", "-.0", "1970-01-01"])(
+		"writes %j as a bare zero in a child count comparison",
+		(value) => {
+			const bound = ref("value");
+			const predicate = whenInput(
+				bound,
+				gt(count(subcasePath("parent")), double(term(bound))),
+			);
+			expect(outcome(predicate, { value })).toEqual({
+				rejected: [],
+				sent: "subcase-count('parent', (@case_type = 'child' and (match-all()))) > 0",
+			});
 		},
 	);
 

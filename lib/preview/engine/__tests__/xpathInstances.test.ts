@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { DESTINATIONS_LOOKUP } from "@/lib/__tests__/lookupFixtures";
+import { namedParentSearchDoc } from "@/lib/commcare/__tests__/searchEmissionFixture";
 import {
 	type LocationProperty,
 	type OrganizationLevel,
@@ -306,6 +308,8 @@ it("reads Android's completed Search results and stops only when the form reache
 		],
 	};
 	const inputs = new Map([["client_name", "Ada"]]);
+	const doc = namedParentSearchDoc();
+	const [, parent] = doc.moduleOrder;
 	const read = (device: ReturnType<typeof androidDevice>) =>
 		context(
 			secondaryXPathInstances({
@@ -314,6 +318,14 @@ it("reads Android's completed Search results and stops only when the form reache
 				caseDatabase: null,
 				searchAnswers: inputs,
 				searchResults: results,
+				menus: doc.modules,
+				searches: [
+					{
+						menu: parent,
+						submission: "family",
+						answers: [["first_name", ""]],
+					},
+				],
 			}),
 		);
 	const answer =
@@ -329,7 +341,17 @@ it("reads Android's completed Search results and stops only when the form reache
 		kind: "refused",
 		refusal: { reason: { kind: "search-answers-not-loaded" } },
 	});
-	expect(evaluate(answer, read(webAppsDevice()))).toBe("Ada");
+	const web = read(webAppsDevice());
+	expect(evaluate(answer, web)).toBe("Ada");
+	const earlier =
+		"instance('search-input:results:FamilyLookup')/input/field[@name='first_name']";
+	expect(evaluate(`count(${earlier})`, web)).toBe(1);
+	expect(
+		readPreviewScreen(() => evaluate(`count(${earlier})`, android)),
+	).toMatchObject({
+		kind: "refused",
+		refusal: { reason: { kind: "search-answers-not-loaded" } },
+	});
 });
 
 it("reads the trimmed type of a case restored from HQ", () => {
@@ -944,6 +966,40 @@ describe("Preview structural XPath instances", () => {
 				context(instances),
 			),
 		).toBe("Northern");
+	});
+
+	it("keeps catalog order and both fixture aliases when selecting lookup instances", () => {
+		const regions = regionsLookup();
+		const data = previewLookupData({
+			projectRevision: "1",
+			definitions: [...regions.definitions, DESTINATIONS_LOOKUP.definition],
+			rowsByTable: new Map(regions.rowsByTable).set(
+				DESTINATIONS_LOOKUP.tableId,
+				[],
+			),
+		});
+		const requiredInstances = new Set([
+			"item-list:destinations",
+			"item-list:regions",
+			"regions",
+			"missing",
+		]);
+		const selected = lookupXPathInstances(data, {
+			requiredInstances,
+			includeFixtureAliases: true,
+		});
+		expect([...selected.keys()]).toEqual([
+			"regions",
+			"item-list:regions",
+			"item-list:destinations",
+		]);
+		expect([
+			...lookupXPathInstances(data, { requiredInstances }).keys(),
+		]).toEqual(["regions"]);
+		expect([...lookupXPathInstances(data).keys()]).toEqual([
+			"regions",
+			"destinations",
+		]);
 	});
 
 	it("counts no rows in an empty lookup table", () => {

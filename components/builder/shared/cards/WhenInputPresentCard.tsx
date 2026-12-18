@@ -10,7 +10,7 @@
 import { Icon } from "@iconify/react/offline";
 import tablerChevronDown from "@iconify-icons/tabler/chevron-down";
 import tablerSwitch from "@iconify-icons/tabler/switch";
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import { Button } from "@/components/shadcn/button";
 import {
 	DropdownMenu,
@@ -34,7 +34,7 @@ import { useEditorErrorsAt, usePredicateEditContext } from "../editorContext";
 import type { PredicateEditContext } from "../editorSchemas";
 import { appendKindSlot, type EditorPath } from "../path";
 import { InlineError } from "../primitives/CardShell";
-import { searchInputDisplayLabel } from "../searchInputPresentation";
+import { searchInputLabels } from "../searchInputPresentation";
 import { ChildPredicateEditor } from "./ChildPredicateEditor";
 
 export function whenInputPresentDefault(
@@ -116,11 +116,9 @@ export function SearchInputMenu({
 	const ctx = usePredicateEditContext();
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const items = ctx.knownInputs;
+	const label = useMemo(() => searchInputLabels(items), [items]);
 	const current = items.find((i) => i.uuid === value);
-	const currentLabel =
-		current === undefined
-			? undefined
-			: searchInputDisplayLabel(current.uuid, ctx.knownInputs);
+	const currentLabel = current === undefined ? undefined : label(current.uuid);
 	const triggerClass = [
 		"group min-h-11 w-full justify-between rounded-lg border bg-nova-deep/50 px-3 text-sm text-nova-text transition-colors",
 		invalid
@@ -185,9 +183,7 @@ export function SearchInputMenu({
 											: undefined
 									}
 								>
-									<span>
-										{searchInputDisplayLabel(it.uuid, ctx.knownInputs)}
-									</span>
+									<span>{label(it.uuid)}</span>
 									{it.data_type && (
 										<span className="text-xs text-nova-text-muted">
 											{humanizeId(it.data_type)}

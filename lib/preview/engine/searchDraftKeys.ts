@@ -1,5 +1,8 @@
 /** A Search request key belongs to the authored field. Range bounds,
  * receipts and the blank checkbox live in a separate Preview namespace. */
+export const choiceReadingKey = (name: string) => "=choice:" + name;
+export const isChoiceReading = (key: string) => key.startsWith("=choice:");
+
 export const RANGE_DRAFT_PARTS = ["starting", "from", "to"] as const;
 type SearchDraftPart = (typeof RANGE_DRAFT_PARTS)[number] | "opening" | "blank";
 

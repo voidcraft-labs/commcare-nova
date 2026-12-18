@@ -39,9 +39,10 @@
  *
  * `emitApplication` returns the production update JSON under the adopted HQ identities
  * and bulk ZIPs for files that need a new wire path on that target. A native witness
- * can keep the published document and identities with `keepDocument`. A clean read
- * back may then edit that stored document through the same commit gate as a first
- * publish. The draft just read from HQ only verifies the baseline.
+ * can keep the published document, identities and table definitions with `keepDocument`.
+ * The table definitions retain the names and types used for the edit. The rows stay
+ * in HQ. After a clean read back, the same commit gate used for a first publish can
+ * edit that stored document. The draft just read from HQ only verifies the baseline.
  *
  * Each difference carries the value `expected` holds at its path and the
  * value the reading gave there (`expected`, `found`, `null` for none), which
@@ -146,6 +147,7 @@ interface Answer {
 	readonly document?: {
 		readonly doc: ReturnType<typeof toPersistableDoc>;
 		readonly identity: Extract<LaneReading, { kind: "read" }>["identity"];
+		readonly lookup?: Extract<LaneReading, { kind: "read" }>["matchedLookup"];
 	};
 	readonly mediaUploadZips?: readonly string[];
 	/** Where the owner-rule answers a first reading states are not one for each question it asks:
@@ -275,7 +277,7 @@ function heldOf(
 				reading.projectSearches,
 				reading.installationProfiles,
 			),
-			reading.lookup && lookupWireNaming(reading.lookup.definitions),
+			namingFor(reading),
 		).map((entry) => [
 			externalKeyText({ kind: entry.kind, parts: entry.parts }),
 			entry.uuid,
@@ -310,7 +312,12 @@ function lookupContextFor(reading: Extract<LaneReading, { kind: "read" }>) {
 				projectRevision: reading.lookup.projectRevision,
 				definitions: reading.lookup.definitions,
 			}
-		: LOOKUP_CONTEXT_UNAVAILABLE;
+		: (reading.matchedLookup ?? LOOKUP_CONTEXT_UNAVAILABLE);
+}
+
+function namingFor(reading: Extract<LaneReading, { kind: "read" }>) {
+	const lookup = reading.lookup ?? reading.matchedLookup;
+	return lookup && lookupWireNaming(lookup.definitions);
 }
 
 /** Apply the production HQ change planner to an adoption with no unpublished edits, then emit
@@ -343,8 +350,7 @@ function reviewChanges(
 		target: toPersistableDoc(target),
 		application: expandDoc(target, {
 			identity: targetWireIdentity(reading.identity),
-			lookupNaming:
-				reading.lookup && lookupWireNaming(reading.lookup.definitions),
+			lookupNaming: namingFor(reading),
 		}),
 	};
 }
@@ -422,8 +428,7 @@ async function publishApplication(
 			doc,
 			assets,
 			attachmentTarget: attachmentUrlTarget(publishTarget),
-			lookupNaming:
-				reading.lookup && lookupWireNaming(reading.lookup.definitions),
+			lookupNaming: namingFor(reading),
 		},
 		target: publishTarget,
 		compatibility: { advisories: [] },
@@ -455,10 +460,16 @@ async function publishApplication(
 		for await (const part of streamZip(mediaMembers(batch))) parts.push(part);
 		mediaUploadZips.push(Buffer.concat(parts).toString("base64"));
 	}
+	const lookup = lookupContextFor(reading);
 	return {
 		application,
 		...(target.keepDocument && {
-			document: { doc: toPersistableDoc(doc), identity: reading.identity },
+			document: {
+				doc: toPersistableDoc(doc),
+				identity: reading.identity,
+				...(lookup.kind === "available" &&
+					lookup.definitions.length > 0 && { lookup }),
+			},
 		}),
 		...(mediaUploadZips.length > 0 && { mediaUploadZips }),
 	};

@@ -2971,7 +2971,7 @@ export class EngineController {
 			},
 			signal === undefined ? {} : { signal },
 		);
-		if (!result.ok) throw new PreviewXPathRuntimeError(result.error);
+		if (!result.ok) throw workerFailureError(result);
 		return deserializeXPathWorkerValue(result.value);
 	}
 

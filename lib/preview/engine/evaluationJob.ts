@@ -13,9 +13,11 @@ import type {
 	FormEvaluationContext,
 	FormEvaluationInput,
 } from "./formEvaluationTypes";
-import type { openingSearchAnswers } from "./openingSearchAnswers";
 import type { PostSubmissionEvaluationInput } from "./postSubmissionEvaluation";
-import type { SearchEvaluationInput } from "./searchEvaluation";
+import type {
+	evaluateOpeningSearchSnapshot,
+	SearchEvaluationInput,
+} from "./searchEvaluation";
 import type { SubmissionReplayAllowance } from "./submissionReplayLimit";
 import type { CaseCalculationVerification } from "./verifyCaseCalculationAnswers";
 
@@ -35,6 +37,10 @@ interface DocumentJob<Kind extends string, Input> {
 export type EvaluationJob =
 	| DocumentJob<"form", FormEvaluationInput>
 	| DocumentJob<"search", SearchEvaluationInput>
+	| DocumentJob<
+			"form-search-defaults",
+			Pick<SearchEvaluationInput, "moduleUuid" | "answers">
+	  >
 	| DocumentJob<"after-submit", PostSubmissionEvaluationInput>
 	| (DocumentJob<"authorized-opening", FormEvaluationInput> & {
 			readonly authorized: AuthorizedOpening;
@@ -44,7 +50,7 @@ export type EvaluationJob =
 			/** The lookup data crosses as its fixture snapshot, and the worker
 			 *  derives the rest of it again. */
 			readonly input: Omit<
-				Crossing<Parameters<typeof openingSearchAnswers>[0]>,
+				Crossing<Parameters<typeof evaluateOpeningSearchSnapshot>[0]>,
 				"lookup"
 			> & { readonly lookup: FormEvaluationContext["lookup"] };
 	  }

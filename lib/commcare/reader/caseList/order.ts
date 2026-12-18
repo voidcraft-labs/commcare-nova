@@ -20,16 +20,21 @@ import {
 	columnFieldText,
 	columnSort,
 	defaultSortBlanks,
+	moduleFormsReadSearch,
 	type SortComparison,
 	type SortDirection,
 	savedFieldSortId,
 	sortBlanks,
 } from "@/lib/domain/modules";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import { readsOnlySearchAnswers } from "@/lib/domain/searchResultDetail";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { LookupWireNaming } from "../../lookup/naming";
-import { caseListOrderOptions } from "../../suite/case-list/orderPlanOptions";
-import { rethrowWorkStop } from "../../workMeter";
+import {
+	caseListOrderOptions,
+	moduleCaseListOrderPlan,
+} from "../../suite/case-list/orderPlanOptions";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
 import {
 	type Claim,
@@ -40,10 +45,12 @@ import {
 	take,
 } from "../claims";
 import type { DraftModule, ReadContext } from "../context";
+import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { pythonBlank } from "../heldText";
 import { externalKey } from "../identity";
-import { isJsonObject, type JsonCursor } from "../jsonCursor";
+import { isJsonObject, type JsonCursor, objectMembers } from "../jsonCursor";
 import { pendingPlaceholder } from "../pendingExpressions";
+import type { ReadProjectionInputs } from "../projectionInputs";
 import { recordSyntaxKey, sameXPathText } from "../syntaxCompare";
 import {
 	appCodes,
@@ -61,6 +68,7 @@ import {
 	translatedTexts,
 } from "./columns";
 import {
+	type CaseListReading,
 	displayNames,
 	type JoinedColumn,
 	type JoinedDetails,
@@ -1083,6 +1091,82 @@ export function readSortElements(
 	};
 }
 
+/**
+ * HQ gives a positional sort to the first short column with the named field's
+ * exact text. A guard withheld for the source comparison can make two fields
+ * identical on publish. Check the actual order plan, including rules that
+ * another rule would replace, before accepting that rewrite.
+ */
+export function refuseMovedAnswerSorts(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	reading: CaseListReading,
+	stored: readonly {
+		readonly column: Readonly<Record<string, unknown>>;
+		readonly index: number;
+	}[],
+	inputs: ReadProjectionInputs,
+): void {
+	const mod = doc.modules[reading.module.uuid];
+	// HQ's default is the first field. No earlier column can take it.
+	if (
+		!mod ||
+		reading.sort.defaulted ||
+		stored.length < 2 ||
+		!moduleFormsReadSearch(mod)
+	)
+		return;
+	const answers = new Set(
+		mod.caseListConfig?.columns.flatMap((column) =>
+			column.sort &&
+			column.kind === "calculated" &&
+			readsOnlySearchAnswers(column.expression)
+				? [column.uuid]
+				: [],
+		),
+	);
+	if (!answers.size) return;
+	const plan = moduleCaseListOrderPlan(
+		mod,
+		doc,
+		inputs.assets !== undefined,
+		inputs.lookupNaming,
+		inputs.identity.columnFieldWord,
+	);
+	const first = new Map<unknown, number>();
+	for (const [position, { column }] of stored.entries())
+		if (!first.has(column.field)) first.set(column.field, position);
+	// In HQ's positional pass the last distinct key for a text wins, in
+	// first-insertion order. A named tile can retain the other rows too.
+	const source = objectMembers(reading.short.peek("columns"));
+	const winner = new Map<unknown, number>();
+	for (const key of new Set(
+		reading.sort.sources.map((row) => row.peek("field")),
+	)) {
+		const match = typeof key === "string" && CALCULATED_FIELD.exec(key);
+		if (!match) continue;
+		const index = Number(match[1]);
+		winner.set(source?.[index]?.field, index);
+	}
+	for (const { column, element, landsOn } of plan.authored) {
+		if (element.kind !== "positional" || !answers.has(column)) continue;
+		const named = stored[element.position];
+		if (!named) continue;
+		const text = named.column.field;
+		const before =
+			winner.get(text) === named.index ? first.get(text) : undefined;
+		if (before === landsOn) continue;
+		ctx.accounting.findingAt(
+			EXPRESSION_CLAIMS[
+				"usexpathexpression-field-xpath-outside-valueexpression"
+			],
+			reading.short.place,
+			`${reading.short.pointer}/columns/${named.index}/field`,
+			{ reason: "search-answer-sort-placement" },
+		);
+	}
+}
+
 /** Keep a native comparison which the final writer types do not imply.
  * Both a hidden carrier and a displayed field can receive a rule. The
  * order plan identifies its landing, while priority identifies its author.
@@ -1429,7 +1513,8 @@ export function implicitOrderRuleIsAbsent(doc: BlueprintDoc): BlueprintDoc {
  * admits on another column (a later column over the same property, or a column hidden from
  * Results over the property a shown field orders by) orders by the same key
  * (`sortPropertyOwnership.ts`) and prints the element the landing field's own rule prints, so the
- * document returned holds each such rule on the column it lands on. A positional element,
+ * document returned holds each such rule on the column it lands on. The rule's Sort by name
+ * follows it in every language, while the two Details headers stay put. A positional element,
  * `_cc_calculated_<n>`, names the position of the column its rule is authored on (rule 4), so
  * the two placements print two exports: the row leaves that rule where it is, and the reader
  * reads it on column `n` (`readSortElements`). In a tile list a column hidden from Results that
@@ -1437,7 +1522,7 @@ export function implicitOrderRuleIsAbsent(doc: BlueprintDoc): BlueprintDoc {
  * which follows this choice).
  */
 export function rulesOnTheColumnsTheyLandOn(doc: BlueprintDoc): BlueprintDoc {
-	const moves: { module: Uuid; from: Uuid; to: Uuid }[] = [];
+	const moves: { module: Uuid; from: number; to: number }[] = [];
 	const types = effectiveCaseTypes(doc);
 	for (const moduleUuid of doc.moduleOrder) {
 		const mod = doc.modules[moduleUuid];
@@ -1461,29 +1546,42 @@ export function rulesOnTheColumnsTheyLandOn(doc: BlueprintDoc): BlueprintDoc {
 			rethrowWorkStop(error);
 			continue;
 		}
+		const positions = new Map(
+			config.columns.map((column, index) => [column.uuid, index]),
+		);
+		chargeWork("visit", config.columns.length + plan.authored.length);
 		for (const rule of plan.authored) {
 			if (typeof rule.landsOn !== "number") continue;
 			// The landing field's rule is this rule: its element is this rule's element.
 			const landing = plan.fields[rule.landsOn];
-			const to = landing?.column;
-			if (
-				to !== undefined &&
-				to.uuid !== rule.column &&
-				landing?.rule?.element.kind === "property"
-			)
-				moves.push({ module: moduleUuid, from: rule.column, to: to.uuid });
+			if (landing?.rule?.element.kind !== "property") continue;
+			const from = positions.get(rule.column);
+			const to = positions.get(landing.column.uuid);
+			if (from !== undefined && to !== undefined && from !== to)
+				moves.push({ module: moduleUuid, from, to });
 		}
 	}
 	if (moves.length === 0) return doc;
+	const languages = Object.keys(doc.localization?.translations ?? {});
 	return withCandidate(doc, (draft) => {
 		for (const move of moves) {
-			const config = draft.modules[move.module]?.caseListConfig;
-			const from = config?.columns.find((column) => column.uuid === move.from);
-			const to = config?.columns.find((column) => column.uuid === move.to);
-			if (config === undefined || from === undefined || to === undefined)
-				continue;
+			const columns = draft.modules[move.module].caseListConfig?.columns;
+			if (!columns) continue;
+			const from = columns[move.from];
+			const to = columns[move.to];
 			to.sort = from.sort;
 			delete from.sort;
+			if (to.sort?.label === undefined || !languages.length) continue;
+			const source = makeTranslationUnitId("column", from.uuid, "sort-label");
+			const target = makeTranslationUnitId("column", to.uuid, "sort-label");
+			for (const language of languages) {
+				chargeWork("visit", 1);
+				const entry = doc.localization?.translations[language]?.[source];
+				const entries = draft.localization?.translations[language];
+				if (!entry || !entries) continue;
+				entries[target] = structuredClone(entry);
+				delete entries[source];
+			}
 		}
 	});
 }

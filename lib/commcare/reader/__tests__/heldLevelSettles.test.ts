@@ -161,6 +161,7 @@ describe("slots that read the screen width bare, read whole", () => {
 				.map((rewrite) => `${rewrite.id} ${rewrite.place.kind} ${rewrite.key}`)
 				.sort(),
 		).toEqual([
+			"absent-session-value-guard case-detail schema:DetailColumn.field",
 			"absent-session-value-guard case-list schema:Detail.filter",
 			"absent-session-value-guard case-list schema:DetailColumn.field",
 			"absent-session-value-guard form schema:Form.form_filter",
@@ -170,6 +171,7 @@ describe("slots that read the screen width bare, read whole", () => {
 		expect(
 			outcome.draft.facts.rewrites.map((rewrite) => rewrite.pointer).sort(),
 		).toEqual([
+			"/modules/0/case_details/long/columns/1/field",
 			"/modules/0/case_details/short/columns/1/field",
 			"/modules/0/case_details/short/filter",
 			"/modules/0/forms/0/form_filter",

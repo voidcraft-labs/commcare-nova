@@ -11,6 +11,7 @@ import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { and } from "@/lib/domain/expression/builders";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import type { Expression } from "@/lib/domain/expression/types";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { EmissionRewriteId } from "../../emissionRewrites";
@@ -62,7 +63,7 @@ function moduleRows(
 			readonly values: readonly WireExpr[];
 	  }
 	| undefined {
-	const mod = doc.modules[moduleUuid];
+	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 	const config = mod?.caseListConfig;
 	if (mod === undefined || config === undefined) return undefined;
 	const naming = catalogNaming(lookup);
@@ -91,7 +92,7 @@ export function emittedSearchConjuncts(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 ): readonly Expression[] {
-	const mod = doc.modules[moduleUuid];
+	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 	const config = mod?.caseListConfig;
 	if (mod === undefined || config === undefined) return [];
 	const contexts = moduleExpressionContexts(doc, moduleUuid);

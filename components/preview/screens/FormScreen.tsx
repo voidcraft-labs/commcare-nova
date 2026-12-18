@@ -166,6 +166,7 @@ import {
 } from "@/lib/preview/engine/previousTask";
 import { searchInputInstanceValues } from "@/lib/preview/engine/runtimeBindings";
 import { moduleSearchReadsCaseDatabase } from "@/lib/preview/engine/searchCsqlRuntime";
+import { searchConstraintsReadRestoredCases } from "@/lib/preview/engine/searchExpressionEvaluation";
 import { readSharedMenuCase } from "@/lib/preview/engine/sharedMenuCase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import {
@@ -207,6 +208,7 @@ import {
 	searchWorld,
 	useCaseListStepSession,
 } from "@/lib/preview/hooks/useSearchCsqlRuntime";
+import { useLinkedSearchOpening } from "@/lib/preview/hooks/useSearchOpeningCheck";
 import { useSearchResultsSnapshot } from "@/lib/preview/hooks/useSearchResultsSnapshot";
 import { useSelectedPreviewIdentity } from "@/lib/preview/hooks/useSelectedPreviewIdentity";
 import {
@@ -661,6 +663,7 @@ function SearchBeforeForm({
 										source.doc.modules[menu]?.caseListConfig?.searchInputs ??
 											[],
 										new Map(Object.entries(search.answers)),
+										{ opening: search.automatic },
 									),
 								([name, answer]): [string, string] => [name, answer],
 							),
@@ -1009,7 +1012,8 @@ function ReadyFormScreen({
 		searchWorld({
 			session: searchDefaultsSession,
 			readsCaseDatabase:
-				mod !== undefined && moduleSearchReadsCaseDatabase(mod),
+				(mod !== undefined && moduleSearchReadsCaseDatabase(mod)) ||
+				searchConstraintsReadRestoredCases(hostSearchInputs ?? []),
 			deviceCases: searchDefaultsCases.snapshot,
 			deviceCasesLoad: searchDefaultsCasesLoad.status,
 			lookup: searchDefaultsLookup,
@@ -1027,7 +1031,9 @@ function ReadyFormScreen({
 	 * the refusal a device meets building the search the form reads, held as
 	 * the screen's state and shown in place of the form, never an error
 	 * leaving the render. */
-	const searchAnswersRead = useMemo(() => {
+	const initialSearchAnswers = useMemo<
+		ReturnType<typeof readFormSearchAnswers> | undefined
+	>(() => {
 		if (mode !== "preview" || !platformRules.keepsSearchAnswersAfterQuery)
 			return undefined;
 		if (endpointSearch)
@@ -1089,6 +1095,11 @@ function ReadyFormScreen({
 		searchDefaultsCases.snapshot,
 		projection?.completedSearchAnswers,
 	]);
+	const searchAnswersRead = useLinkedSearchOpening(
+		moduleUuid,
+		initialSearchAnswers,
+		initialSearchAnswers?.checkOpening,
+	);
 	const searchAnswers =
 		searchAnswersRead?.kind === "read" ? searchAnswersRead.value : undefined;
 	const searchDefaultsRefusal =
@@ -1132,6 +1143,7 @@ function ReadyFormScreen({
 		...(searchParentCase === undefined ? {} : { parentCase: searchParentCase }),
 		caseTypes,
 		language: language.language,
+		profileUuid: language.profileUuid,
 		keptFrame: projection?.calculationSearches?.find(
 			(frame) => frame.menu === moduleUuid,
 		),
@@ -1515,6 +1527,7 @@ function ReadyFormScreen({
 				searchResultsReady &&
 				!searchResultsRefused &&
 				(searchDefaultsReady || !platformRules.keepsSearchAnswersAfterQuery) &&
+				(!initialSearchAnswers || searchAnswersRead !== undefined) &&
 				searchDefaultsRefusal === undefined),
 		entrySession,
 	);
@@ -4622,12 +4635,9 @@ function ReadyFormScreen({
 					className="mx-6 mt-4 flex items-center justify-between gap-3 rounded-lg border border-nova-amber/30 bg-nova-amber/[0.06] px-3 py-2 text-sm leading-relaxed text-nova-text-secondary"
 				>
 					<span>
-						{runtimeMessage(
-							language.language,
-							searchResults.state.reason === "device-cases"
-								? "searchDeviceCasesLoadFailed"
-								: "searchResultsLoadFailed",
-						)}
+						{searchResults.state.reason
+							? searchResults.state.message
+							: runtimeMessage(language.language, "searchResultsLoadFailed")}
 					</span>
 					<button
 						type="button"

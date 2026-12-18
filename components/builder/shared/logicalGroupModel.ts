@@ -1,11 +1,14 @@
-import type { ExpressionOfKind } from "@/lib/domain/expression";
 import {
 	and,
 	type Expression,
+	type ExpressionOfKind,
+	gt,
+	literal,
 	matchAll,
 	matchNone,
 	or,
 } from "@/lib/domain/expression";
+import { countedSearchAnswer } from "@/lib/domain/expression/ruleSets";
 import type { StableListOperation } from "./stableListIdentity";
 
 export function logicalClauses(
@@ -14,7 +17,11 @@ export function logicalClauses(
 ): Expression {
 	const [first, second, ...rest] = clauses;
 	if (first === undefined) return kind === "and" ? matchAll() : matchNone();
-	if (second === undefined) return first;
+	if (second === undefined) {
+		// Retain the group's boolean conversion. A bare count can be legal
+		// in a restored-case filter but would select a row by its position.
+		return countedSearchAnswer(first) ? gt(first, literal(0)) : first;
+	}
 	return kind === "and"
 		? and(first, second, ...rest)
 		: or(first, second, ...rest);

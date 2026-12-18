@@ -2076,15 +2076,37 @@ screen works out when it opens (`lib/domain/modules.ts::searchInputDefSchema`,
 seven arms; `lib/commcare/suite/case-search/searchPrompts.ts::searchPromptWire`
 is the one lowering both wire paths read). The required condition and the check
 use the search-screen predicate scope. They read the input and its siblings,
-session values, and literals. Both can count the worker's restored records
+session values, and literals. Both can count a Search field's answer nodes.
+Web Apps omits a skipped widget and sends one empty answer for **Search for
+blank**. Before the first edit, Web Apps checks the opening response with
+the initialized answers, including empty defaults and saved address values.
+If it sends the request, Formplayer checks the posted widget values again.
+A query replay after registration has no widget post. On a Search-first
+menu, Core sends initialized answers for prompts included in the request
+(`RemoteQuerySessionManager.getRawQueryParams(false)`). A saved address
+can filter by the prompt's name. A property parameter with empty text
+matches a missing value. Skip to results omits the prompt filters and
+keeps the initialized answers for calculations.
+A saved rule that checks for both kinds of quotation marks stays
+with the field, including its translations, wherever the published request
+does not supply that guard. Both can count the worker's restored records
 and restrict the count with a record type or row conditions. A Search check
 preserves a period in a literal relationship name. HQ interpolates periods in
 required expressions during build, so those expressions cannot address dotted
-relationship names. These predicates are the only home of the `matches-pattern`
-leaf (JavaRosa `regex()`, evaluated in Preview's dedicated Search worker
-runtime). Enforcement is Web Apps only; where an app also runs on Android, the
+relationship names. These predicates can use `matches-pattern` (JavaRosa
+`regex()`, evaluated in Preview's dedicated Search worker runtime).
+Both platforms evaluate the required conditions and the full check for
+each nonempty starting answer as the query manager opens, including any
+check generated for the Search filter. An evaluation error stops the
+opening. A false check still allows the screen to open.
+Enforcement of prompt checks is Web Apps only. Where an app also runs on Android, the
 Search field's platform note says Android searches without checking the
 answer.
+
+Both clients can also test a pattern on the worker's device to choose
+which Search condition to send. Core's `XPathRegexFunc` uses Java
+`Matcher.find()`. HQ receives the chosen clause. A pattern applied to each
+candidate record by HQ has no corresponding server operator.
 
 Search value expressions preserve their suite context through native CSQL
 function arguments, including lookup fixture naming and worker/input identities.
@@ -2478,8 +2500,10 @@ the case. If the form entry still needs a claim, Android clears the session
 and shows **Session Refresh Required**. Web Apps can post that claim before
 form entry. Standalone Search posts from a separate remote request. On Android
 the query waits for the worker and supplies its returned cases to the form.
-Web Apps supplies both the returned cases and the answers. Preview reads the
-same query frame for each platform.
+Web Apps supplies both the returned cases and the answers. A form or a
+later Search can count one answer for **Search for blank** and zero for a
+skipped field. An automatic search keeps an empty starting value as one
+answer. Preview reads the same query frame for each platform.
 
 HQ keeps the inline Search setting on an Advanced menu. An Advanced form's
 manual choices still open on the restored case lists, including when the

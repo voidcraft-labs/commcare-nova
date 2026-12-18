@@ -45,8 +45,10 @@ import {
 	type Ref,
 	useCallback,
 	useEffect,
+	useEffectEvent,
 	useId,
 	useImperativeHandle,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -82,6 +84,7 @@ import {
 import type { Expression } from "@/lib/domain/expression/types";
 import { searchAddressMatchesBlankPicker } from "@/lib/domain/modules";
 import { PLATFORMS } from "@/lib/domain/platforms";
+import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
 import type { QuestionMessage } from "@/lib/preview/displayMessages";
 import {
@@ -104,6 +107,10 @@ import {
 	heldCheckRefusal,
 	type SearchCheckWorld,
 } from "@/lib/preview/engine/searchCheckRefusal";
+import {
+	choiceEditHistory,
+	managerChoiceDependencies,
+} from "@/lib/preview/engine/searchChoiceReadings";
 import {
 	searchDraftKey,
 	searchDraftPart,
@@ -249,9 +256,10 @@ interface SearchInputFormProps {
 	 *  at the schema layer. */
 	readonly searchInputs: ReadonlyArray<SearchInputDef>;
 	readonly searchInputGroups?: readonly SearchInputGroup[];
-	/** The always-on filter joins the input predicates in exported CSQL. It is
-	 * needed only to derive which prompt values require quote validation. */
+	/** Keep the Search override distinct so the prompt guards are derived
+	 * from the same condition and slot the exported query uses. */
 	readonly filter?: Expression;
+	readonly searchCondition?: Expression;
 	/** The module's case type supplies the expression-evaluation context. */
 	readonly caseType: CaseType | undefined;
 	/** Session-backed values used by computed search expressions in the exact
@@ -270,12 +278,23 @@ interface SearchInputFormProps {
 	 *  for range bounds; bare `<name>` otherwise. Mirrors the
 	 *  runtime-bindings layer's input-value contract verbatim. */
 	readonly value: SearchInputValues;
+	/** The manager's raw defaults until the worker edits or submits. */
+	readonly openingAnswers?: SearchInputValues;
+	/** After a refresh, check the rejected post against the new data. */
+	readonly hasPostedErrors?: boolean;
+	/** A rejected widget post, or undefined once corrected. */
+	readonly onPostErrors?: (
+		rejected: SearchInputValues | undefined,
+		alreadyPublished?: boolean,
+	) => void;
 	readonly widgetAnswers?: (
 		draft: SearchInputValues,
 		cleared?: boolean,
 	) => SearchInputValues;
 	/** Fired with the new draft bag 300 ms after the user pauses typing. */
 	readonly onChange: (next: SearchInputValues) => void;
+	/** A refresh can remove the form while a keystroke is still local. */
+	readonly onInterruptedDraft?: (next: SearchInputValues) => void;
 	/** Optional running-app submit action. When present, the form owns the
 	 *  button so pressing Enter or clicking submits its latest local draft
 	 *  immediately, without waiting for the typing debounce. */
@@ -295,6 +314,7 @@ interface SearchInputFormProps {
 		| "searchAddressPicker"
 		| "searchFieldGroups"
 		| "barcodeSearchField"
+		| "searchAnswerSource"
 		| "searchChoiceOrder"
 		| "searchForBlank"
 		| "searchRangeStartingValue"
@@ -327,12 +347,17 @@ export function SearchInputForm({
 	searchInputs,
 	searchInputGroups,
 	filter,
+	searchCondition,
 	caseType,
 	session,
 	evaluateOnDevice,
 	environment,
 	value,
+	openingAnswers,
+	hasPostedErrors = false,
+	onPostErrors,
 	onChange,
+	onInterruptedDraft,
 	onSubmit,
 	submitLabel = "Search",
 	localizeValidationMessage = (source) => source,
@@ -343,7 +368,8 @@ export function SearchInputForm({
 	const { language } = useBuilderLanguage();
 	const [validationState, setValidationState] = useState({
 		scopeKey,
-		attempted: false,
+		attempted: hasPostedErrors,
+		openingBlocked: false,
 		errors: new Map<string, string>() as ReadonlyMap<string, string>,
 	});
 	const validationAttempted =
@@ -387,11 +413,32 @@ export function SearchInputForm({
 	const awaitingWorker =
 		session !== undefined && awaitsPreviewIdentity(session);
 	const readSession = awaitingWorker ? undefined : session;
-	/* What a check is judged against. A refusal judged against one of them
-	 * stands only while every one is still the same. */
+	// Settling older Results rebuilds the route's completed answers and
+	// form command. Only choice lists read those. A change that withdraws
+	// a choice changes the draft below. Checks read these instances alone.
+	const { doc, moduleUuid, lookup, sessionData, caseDatabase, openingSearch } =
+		environment;
+	const checkEnvironment = useMemo<PreviewSearchEnvironment>(
+		() => ({
+			doc,
+			moduleUuid,
+			lookup,
+			sessionData,
+			caseDatabase,
+			openingSearch,
+		}),
+		[doc, moduleUuid, lookup, sessionData, caseDatabase, openingSearch],
+	);
+	const condition = searchConditionOf({ filter, searchCondition });
 	const judgedWorld = useMemo<SearchCheckWorld>(
-		() => ({ scopeKey, searchInputs, filter, environment, session }),
-		[scopeKey, searchInputs, filter, environment, session],
+		() => ({
+			scopeKey,
+			searchInputs,
+			filter: condition,
+			environment: checkEnvironment,
+			session,
+		}),
+		[scopeKey, searchInputs, condition, checkEnvironment, session],
 	);
 	/* A check that reads data the worker's device lacks (a place key of a
 	 * worker assigned nowhere) is Core's refusal of the Search screen, which
@@ -404,32 +451,70 @@ export function SearchInputForm({
 	// handlers update it synchronously so the rendered inputs stay
 	// responsive; one debounced effect emits upward.
 	const [sourceDraft, setDraft] = useState<SearchInputValues>(value);
+	// A local edit replaces the opening response before the debounce fires.
+	// When the parent acknowledges it, the run retires openingAnswers even
+	// if the worker has already returned every widget to its initial value.
+	const opening =
+		sourceDraft === value &&
+		(!validationAttempted || validationState.openingBlocked)
+			? openingAnswers
+			: undefined;
+	// A worker edit carries explicit answers only. Materialize the remaining
+	// hidden widgets for this opening's choices, checks and post. Copying a
+	// seed into the draft would pin it across a table or identity refresh.
+	const widgets = useMemo(
+		() => widgetAnswers(sourceDraft),
+		[sourceDraft, widgetAnswers],
+	);
+	const androidChoices = useMemo(
+		() =>
+			platformRules.searchAnswerSource === "manager"
+				? managerChoiceDependencies(searchInputs)
+				: undefined,
+		[platformRules.searchAnswerSource, searchInputs],
+	);
 	const choicesRead = useMemo(
 		() =>
 			readPreviewScreen(() =>
 				readSession === undefined
 					? {
-							answers: sourceDraft,
+							answers: widgets,
 							choices: new Map<string, readonly LookupChoice[] | undefined>(),
 						}
 					: refreshSearchChoices(
 							searchInputs,
-							sourceDraft,
+							opening ?? widgets,
 							readSession,
-							environment,
+							opening ? { ...environment, openingSearch: true } : environment,
 							platformRules.searchChoiceOrder,
 						),
 			),
 		[
 			searchInputs,
-			sourceDraft,
+			widgets,
 			readSession,
 			environment,
+			opening,
 			platformRules.searchChoiceOrder,
 		],
 	);
-	if (choicesRead.kind === "read" && choicesRead.value.answers !== sourceDraft)
-		setDraft(choicesRead.value.answers);
+	// The manager already checked the starting selection when it opened.
+	// Copying its answers into the widgets would restore saved addresses
+	// that Web Apps leaves out of a manual submission.
+	if (
+		!opening &&
+		choicesRead.kind === "read" &&
+		choicesRead.value.answers !== widgets
+	) {
+		// Choice repair can remove or normalize a selection. Keep the hidden
+		// values the worker cleared or received from an address picker.
+		const repaired = choicesRead.value.answers;
+		setDraft(
+			widgets === sourceDraft
+				? repaired
+				: new Map([...repaired].filter(([key]) => sourceDraft.has(key))),
+		);
+	}
 	const [addressScope, setAddressScope] = useState<{
 		readonly key: string;
 		readonly values: ReadonlyMap<string, string>;
@@ -518,13 +603,39 @@ export function SearchInputForm({
 	const displayed = useMemo<ReturnType<typeof webSearchRangeDraft>>(
 		() =>
 			platformRules.searchRangeStartingValue === "date-picker"
-				? webSearchRangeDraft(searchInputs, sourceDraft)
-				: { draft: sourceDraft },
-		[platformRules.searchRangeStartingValue, searchInputs, sourceDraft],
+				? webSearchRangeDraft(searchInputs, widgets)
+				: { draft: widgets },
+		[platformRules.searchRangeStartingValue, searchInputs, widgets],
 	);
 	const draft = displayed.draft;
-	const validateSubmission = useCallback(
-		async (candidate: SearchInputValues, quiet = false) => {
+	// A parent render can replace these callbacks without retiring a check
+	// or restarting the typing delay.
+	// A slow rejection may return the exact widgets already published
+	// by the typing delay. A normalized answer is a different post.
+	const publishedWidgets = useRef<SearchInputValues | undefined>(undefined);
+	const onChangeRef = useRef({
+		onChange,
+		onInterruptedDraft,
+		onPostErrors,
+		widgets,
+	});
+	useLayoutEffect(() => {
+		onChangeRef.current = {
+			onChange,
+			onInterruptedDraft,
+			onPostErrors,
+			widgets,
+		};
+	}, [onChange, onInterruptedDraft, onPostErrors, widgets]);
+	// Capture earlier answers when the worker presses Search. Resolving an
+	// older request can rebuild them without changing this draft or its choices.
+	const judgeSubmission = useCallback(
+		async (
+			candidate: SearchInputValues,
+			submissionEnvironment: PreviewSearchEnvironment,
+			action: "submit" | "clear" | "correction",
+		) => {
+			const quiet = action === "clear";
 			const request = ++validationRequestRef.current;
 			const superseded = () => request !== validationRequestRef.current;
 			const caseListConfig = {
@@ -533,88 +644,34 @@ export function SearchInputForm({
 				detailColumnOrder: [],
 				searchInputs: [...searchInputs],
 				...(filter !== undefined ? { filter } : {}),
+				...(searchCondition !== undefined ? { searchCondition } : {}),
 			};
-			let errors: ReturnType<
-				SearchInputValidationModule["searchInputSubmissionErrors"]
+			let result: Awaited<
+				ReturnType<SearchInputValidationModule["manualSearchSubmission"]>
 			>;
 			try {
 				const validation = await loadSearchInputValidation();
-				errors =
-					evaluateOnDevice === undefined
-						? validation.searchInputSubmissionErrors(
-								platformRules,
-								caseListConfig,
-								caseType?.name,
-								candidate,
-								session,
-								environment,
-								{ language },
-							)
-						: await validation.searchInputSubmissionErrorsOnDevice(
-								platformRules,
-								caseListConfig,
-								caseType?.name,
-								candidate,
-								session,
-								environment,
-								{ evaluateOnDevice, language },
-							);
+				if (superseded()) return undefined;
+				result = await validation.manualSearchSubmission(
+					platformRules,
+					caseListConfig,
+					caseType?.name,
+					candidate,
+					session,
+					submissionEnvironment,
+					{
+						evaluateOnDevice,
+						language,
+						openingAnswers: quiet ? undefined : opening,
+					},
+				);
 			} catch (error) {
 				// A rejection from a request a later draft has already superseded
 				// says nothing about the draft on screen: a retired worker runtime
 				// or a slow pattern evaluation must not paint a failure over a
 				// newer draft that judged clean.
 				if (superseded()) return undefined;
-				throw error;
-			}
-			if (superseded()) return undefined;
-			lastValidatedDraftRef.current = candidate;
-			setValidationFailure(undefined);
-			setCheckRefusal(undefined);
-			/* A quiet judgment (the search Web Apps runs after Clear) paints
-			 * nothing: Web Apps' `query.js::updateSearchResults` skips the
-			 * request while a required field is blank and shows no error, and
-			 * Clear has already removed every earlier one. */
-			setValidationState(
-				quiet
-					? { scopeKey, attempted: false, errors: new Map() }
-					: { scopeKey, attempted: errors.size > 0, errors },
-			);
-			return errors;
-		},
-		[
-			caseType?.name,
-			language,
-			evaluateOnDevice,
-			filter,
-			environment,
-			platformRules,
-			scopeKey,
-			searchInputs,
-			session,
-		],
-	);
-
-	useEffect(
-		() => () => {
-			validationRequestRef.current += 1;
-		},
-		[],
-	);
-
-	// Once feedback is visible, keep it in step with the corrected draft. This
-	// path runs only after the worker has attempted Search; ordinary typing pays
-	// no CSQL compilation cost.
-	/* The judged validation, with the one failure that is not a prompt
-	 * error caught here: the worker's Pattern engine refusing a pattern, or
-	 * the Search runtime being unavailable. Reported once per attempt and
-	 * cleared by the next judged pass. */
-	const judgeSubmission = useCallback(
-		async (candidate: SearchInputValues, quiet = false) => {
-			try {
-				return await validateSubmission(candidate, quiet);
-			} catch (error) {
-				lastValidatedDraftRef.current = candidate;
+				lastValidatedDraftRef.current = draft;
 				const refused = previewDataRefusalOf(error);
 				if (refused !== undefined) {
 					setCheckRefusal({ world: judgedWorld, reason: refused.reason });
@@ -626,10 +683,67 @@ export function SearchInputForm({
 				});
 				return undefined;
 			}
+			if (superseded()) return undefined;
+			const { errors, openingBlocked } = result;
+			if (platformRules.searchFieldChecks && !openingBlocked) {
+				if (action === "submit" && errors.size > 0)
+					onChangeRef.current.onPostErrors?.(
+						result.values,
+						publishedWidgets.current === result.values,
+					);
+				else if (action === "correction" && errors.size === 0)
+					onChangeRef.current.onPostErrors?.(undefined);
+			}
+			lastValidatedDraftRef.current = draft;
+			setValidationFailure(undefined);
+			setCheckRefusal(undefined);
+			/* A quiet judgment (the search Web Apps runs after Clear) paints
+			 * nothing: Web Apps' `query.js::updateSearchResults` skips the
+			 * request while a required field is blank and shows no error, and
+			 * Clear has already removed every earlier one. */
+			setValidationState(
+				quiet
+					? {
+							scopeKey,
+							attempted: false,
+							openingBlocked: false,
+							errors: new Map(),
+						}
+					: { scopeKey, attempted: errors.size > 0, openingBlocked, errors },
+			);
+			return result;
 		},
-		[judgedWorld, scopeKey, validateSubmission],
+		[
+			caseType?.name,
+			draft,
+			language,
+			opening,
+			evaluateOnDevice,
+			filter,
+			searchCondition,
+			judgedWorld,
+			platformRules,
+			scopeKey,
+			searchInputs,
+			session,
+		],
 	);
 
+	// Only Search is disabled during a check. An edit or a replacement
+	// opening retires the pending press as soon as the new inputs commit,
+	// even before the first error, when no correction check will follow.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a request belongs to the draft, opening and device inputs captured by judgeSubmission.
+	useLayoutEffect(() => {
+		setValidating(false);
+		return () => {
+			validationRequestRef.current += 1;
+		};
+	}, [judgeSubmission, choicesRead.kind]);
+
+	// Once feedback is visible, keep it in step with the corrected draft. This
+	// path runs only after the worker has attempted Search; ordinary typing pays
+	// no CSQL compilation cost.
+	const correctionEnvironment = useEffectEvent(() => environment);
 	useEffect(() => {
 		if (
 			awaitingWorker ||
@@ -639,7 +753,7 @@ export function SearchInputForm({
 		) {
 			return;
 		}
-		void judgeSubmission(draft);
+		void judgeSubmission(draft, correctionEnvironment(), "correction");
 	}, [
 		awaitingWorker,
 		draft,
@@ -652,6 +766,14 @@ export function SearchInputForm({
 	 * condition it can; a pattern-bearing one is judged in the Search
 	 * worker against the same draft, and shows no mark until that verdict
 	 * lands (never a guess). */
+	const markAnswers = opening ?? draft;
+	const markEnvironment = useMemo(
+		() =>
+			opening
+				? { ...checkEnvironment, openingSearch: true as const }
+				: checkEnvironment,
+		[checkEnvironment, opening],
+	);
 	const requiredRead = useMemo(
 		() =>
 			readPreviewScreen(() =>
@@ -660,18 +782,19 @@ export function SearchInputForm({
 					: searchInputRequiredMarks(
 							platformRules,
 							searchInputs,
-							draft,
+							markAnswers,
 							readSession,
-							environment,
+							markEnvironment,
 						),
 			),
-		[draft, environment, platformRules, searchInputs, readSession],
+		[markAnswers, markEnvironment, platformRules, searchInputs, readSession],
 	);
 	const requiredMarks =
 		requiredRead.kind === "read" ? requiredRead.value : undefined;
 	const [deviceMarks, setDeviceMarks] = useState<
 		| {
 				readonly draft: SearchInputValues;
+				readonly environment: typeof markEnvironment;
 				readonly marks: ReadonlyMap<string, boolean>;
 		  }
 		| undefined
@@ -691,13 +814,18 @@ export function SearchInputForm({
 		void searchInputRequiredMarksOnDevice(
 			platformRules,
 			searchInputs,
-			draft,
+			markAnswers,
 			readSession,
-			environment,
+			markEnvironment,
 			{ evaluateOnDevice },
 		).then(
 			(marks) => {
-				if (!cancelled) setDeviceMarks({ draft, marks });
+				if (!cancelled)
+					setDeviceMarks({
+						draft: markAnswers,
+						environment: markEnvironment,
+						marks,
+					});
 			},
 			() => {
 				/* Left unmarked; the submit path reports the failure. */
@@ -707,9 +835,9 @@ export function SearchInputForm({
 			cancelled = true;
 		};
 	}, [
-		draft,
 		evaluateOnDevice,
-		environment,
+		markAnswers,
+		markEnvironment,
 		needsDeviceMarks,
 		platformRules,
 		readSession,
@@ -717,7 +845,8 @@ export function SearchInputForm({
 	]);
 	const requiredNow = (input: VisibleSearchInputDef): boolean =>
 		requiredMarks?.get(input.name) ??
-		(deviceMarks?.draft === draft
+		(deviceMarks?.draft === markAnswers &&
+		deviceMarks.environment === markEnvironment
 			? deviceMarks.marks.get(input.name)
 			: undefined) ??
 		false;
@@ -731,21 +860,30 @@ export function SearchInputForm({
 	//     `setValues(new Map(...))`), echoing parent updates back as
 	//     user typing.
 	//   - The debounce effect stamps the draft right before invoking
-	//     `onChangeRef.current(draft)` so the parent's controlled
+	//     `onChangeRef.current.onChange(draft)` so the parent's controlled
 	//     echo doesn't trigger a second emission.
 	const lastEmittedRef = useRef<SearchInputValues>(value);
-
-	// Pin the callback in a ref so the debounce effect's deps stay
-	// `[draft]` alone. A parent passing an inline arrow
-	// `(next) => setValues(next)` produces a fresh `onChange`
-	// identity every render; if the debounce effect depended on
-	// `onChange`, each parent re-render under 300 ms would clean up
-	// and reschedule the pending timer, and the upward emission
-	// would never actually fire under sustained re-render pressure.
-	const onChangeRef = useRef(onChange);
-	useEffect(() => {
-		onChangeRef.current = onChange;
-	}, [onChange]);
+	// Android builds its checkboxes once per opening, including when
+	// restoring a saved Search. A draft acknowledgement keeps that opening.
+	const [checkboxReload, setCheckboxReload] = useState(0);
+	const checkboxOpening = useMemo(
+		() =>
+			platformRules.searchAnswerSource === "manager"
+				? {
+						judgedWorld,
+						language,
+						profile: environment.installationProfileUuid,
+						checkboxReload,
+					}
+				: undefined,
+		[
+			platformRules.searchAnswerSource,
+			judgedWorld,
+			language,
+			environment.installationProfileUuid,
+			checkboxReload,
+		],
+	);
 
 	// Sync external `value` changes into the local draft AND stamp
 	// `lastEmittedRef` so the debounce effect's "draft already
@@ -753,9 +891,12 @@ export function SearchInputForm({
 	// scheduling. Without the stamp the parent's own `setValues(...)`
 	// call would loop back through this form as a synthetic emission
 	// 300 ms later.
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (value !== lastEmittedRef.current) {
 			lastEmittedRef.current = value;
+			// A press before the typing delay can return the same widgets.
+			if (value !== onChangeRef.current.widgets)
+				setCheckboxReload((previous) => previous + 1);
 			setDraft(value);
 		}
 	}, [value]);
@@ -771,10 +912,20 @@ export function SearchInputForm({
 		// real user change occurred: emitting again would loop.
 		if (sourceDraft === lastEmittedRef.current) return;
 		const handle = setTimeout(() => {
+			// A fast response can acknowledge this same draft without
+			// replacing its Map, leaving the original timer armed.
+			if (sourceDraft === lastEmittedRef.current) return;
 			lastEmittedRef.current = sourceDraft;
-			onChangeRef.current(sourceDraft);
+			publishedWidgets.current = onChangeRef.current.widgets;
+			onChangeRef.current.onChange(sourceDraft);
 		}, DEBOUNCE_MS);
-		return () => clearTimeout(handle);
+		return () => {
+			clearTimeout(handle);
+			// The run only retains this draft if the form left for a
+			// same-session data refresh. Never post a canceled change.
+			if (sourceDraft !== lastEmittedRef.current)
+				onChangeRef.current.onInterruptedDraft?.(sourceDraft);
+		};
 	}, [sourceDraft]);
 
 	// One mutator routed through every per-input change handler.
@@ -801,6 +952,11 @@ export function SearchInputForm({
 					? webSearchRangeDraft(searchInputs, prev).draft
 					: prev,
 			);
+			if (androidChoices) {
+				if (androidChoices.controls.has(key) && (prev.get(key) ?? "") === next)
+					return prev;
+				choiceEditHistory(androidChoices, prev)(prev, updated, key);
+			}
 			if (discard !== undefined) {
 				updated.delete(discard);
 				const part = searchDraftPart(discard);
@@ -812,16 +968,14 @@ export function SearchInputForm({
 			} else {
 				updated.set(key, next);
 			}
-			return widgetAnswers(applyRefreshedAddressBlanks(updated, refreshed));
+			return applyRefreshedAddressBlanks(updated, refreshed);
 		});
 	};
 	const finishTyping = (name: string) => {
 		if (!addressBlanks().typed.delete(name)) return;
 		const refreshed = readRefreshedAddressBlanks();
 		if (refreshed.size > 0)
-			setDraft((previous) =>
-				widgetAnswers(applyRefreshedAddressBlanks(previous, refreshed)),
-			);
+			setDraft((previous) => applyRefreshedAddressBlanks(previous, refreshed));
 	};
 	const setAddress = (
 		source: Extract<SearchInputDef, { kind: "address" }>,
@@ -840,7 +994,7 @@ export function SearchInputForm({
 		const refreshed = readRefreshedAddressBlanks();
 		setDraft((previous) => {
 			const applied = applySearchAddressMessage(
-				widgetAnswers(previous),
+				previous,
 				searchInputs,
 				source.uuid,
 				message,
@@ -852,24 +1006,39 @@ export function SearchInputForm({
 				: applied.answers;
 		});
 	};
-	const submit = async (candidate: SearchInputValues, quiet = false) => {
+	const submit = async (quiet = false) => {
 		if (onSubmit === undefined || awaitingWorker) return;
 		setValidating(true);
 		// Only the newest validation can retire the busy state.
-		const posted = widgetAnswers(candidate);
-		const judged = judgeSubmission(posted, quiet);
+		const judged = judgeSubmission(
+			draft,
+			environment,
+			quiet ? "clear" : "submit",
+		);
 		const request = validationRequestRef.current;
 		try {
-			const errors = await judged;
-			if (request === validationRequestRef.current && errors?.size === 0)
-				onSubmit(posted);
+			const result = await judged;
+			if (request === validationRequestRef.current && result?.errors.size === 0)
+				onSubmit(result.values);
 		} finally {
 			if (request === validationRequestRef.current) setValidating(false);
 		}
 	};
+	// Clear also resets the parent's run. Wait for that controlled draft
+	// to reach the widgets before judging it, so its own acknowledgement
+	// cannot retire the quiet search.
+	const searchOnClear = useRef(false);
+	const submitCleared = useEffectEvent(() => submit(true));
+	useLayoutEffect(() => {
+		if (!searchOnClear.current || sourceDraft !== lastEmittedRef.current)
+			return;
+		searchOnClear.current = false;
+		void submitCleared();
+	}, [sourceDraft]);
 	useImperativeHandle(clearRef, () => ({
 		clear(alsoSearch) {
 			validationRequestRef.current += 1;
+			searchOnClear.current = alsoSearch;
 			const cleared = widgetAnswers(new Map(), true);
 			lastEmittedRef.current = cleared;
 			setDraft(cleared);
@@ -878,23 +1047,21 @@ export function SearchInputForm({
 			addressBlanks().typed.clear();
 			setAddressReset((previous) => previous + 1);
 			lastValidatedDraftRef.current = undefined;
-			setValidationState({ scopeKey, attempted: false, errors: new Map() });
+			setValidationState({
+				scopeKey,
+				attempted: false,
+				openingBlocked: false,
+				errors: new Map(),
+			});
 			setCheckRefusal(undefined);
 			setValidationFailure(undefined);
 			setValidating(false);
-			if (alsoSearch) void submit(cleared, true);
 		},
 	}));
 	const submitAvailable = onSubmit !== undefined;
 
 	const visibleInputs = drawnSearchInputs(searchInputs, platformRules);
 
-	// Zero-input modules render nothing: the caller is the
-	// case-list screen, which already guards on
-	// `caseListConfig.searchInputs.length > 0` before mounting this
-	// component. Returning null here makes the contract self-
-	// enforcing: a caller that forgets the guard doesn't surface a
-	// labelled-but-empty `<search>` landmark to assistive tech.
 	const visibleById = new Map(
 		visibleInputs.map((input) => [input.uuid, input]),
 	);
@@ -917,7 +1084,16 @@ export function SearchInputForm({
 			else groups.push({ ...heading, inputs: [input] });
 		}
 	}
-	if (visibleInputs.length === 0 && groups.length === 0) return null;
+	// A hidden-only Web Apps form still submits and reports errors.
+	// Never leave an empty search landmark when there's no action.
+	const showCard = visibleInputs.length > 0 || groups.length > 0;
+	if (
+		!showCard &&
+		(!submitAvailable ||
+			!searchInputs.length ||
+			!platformRules.searchFieldChecks)
+	)
+		return null;
 
 	const refusalReason = displayed.unavailable
 		? { kind: "unreadable-starting-range" as const, ...displayed.unavailable }
@@ -931,6 +1107,40 @@ export function SearchInputForm({
 			throw new PreviewDataRefusal(refusalReason);
 		return renderRefusal(refusalReason);
 	}
+
+	const fieldError = (input: SearchInputDef) => {
+		if (!validationAttempted) return undefined;
+		const source = submissionErrors.get(input.name);
+		// A requirement with no message still marks the field invalid.
+		// Web Apps reads HQ's no-break space as a message (query.js::getError).
+		return source === undefined || source === ""
+			? source
+			: localizeValidationMessage(source);
+	};
+	const groupCollapsed = (group: SearchInputGroup) =>
+		group.label.trim() !== "" &&
+		groupDisclosures.scopeKey === scopeKey &&
+		groupDisclosures.collapsed.has(searchInputGroupKeyIdentity(group));
+	// Web Apps lists invalid prompts even when their row is out of view
+	// (query.js::displayErrors). Keep each error in one visible place.
+	const collapsedFields = new Map<string, string>();
+	if (validationAttempted && submissionErrors.size > 0) {
+		for (const group of groups) {
+			if (!groupCollapsed(group)) continue;
+			for (const input of group.inputs) {
+				if (visibleById.has(input.uuid) && submissionErrors.has(input.name))
+					collapsedFields.set(input.name, group.label);
+			}
+		}
+	}
+	const summaryErrors =
+		validationAttempted && submissionErrors.size > 0
+			? searchInputs.filter(
+					(input) =>
+						submissionErrors.has(input.name) &&
+						(!visibleById.has(input.uuid) || collapsedFields.has(input.name)),
+				)
+			: [];
 
 	const renderInput = (input: SearchInputDef) =>
 		input.kind === "hidden" ? (
@@ -967,6 +1177,7 @@ export function SearchInputForm({
 				utcMidnightDays={platformRules.searchRangeChosenDay === "utc-midnight"}
 				showHint={platformRules.searchScreenText}
 				choiceOrder={platformRules.searchChoiceOrder}
+				checkboxOpening={checkboxOpening}
 				offerBlank={platformRules.searchForBlank}
 				scanBarcode={platformRules.barcodeSearchField === "scan-or-text"}
 				required={requiredNow(input)}
@@ -975,23 +1186,7 @@ export function SearchInputForm({
 						? choicesRead.value.choices.get(input.uuid)
 						: undefined
 				}
-				error={
-					validationAttempted
-						? (() => {
-								const source = submissionErrors.get(input.name);
-								/* A requirement with no message marks the
-								 * field invalid with no words under it: HQ's
-								 * build writes its text as a no-break space,
-								 * which Core keeps, so Web Apps reads a
-								 * message (`query.js::getError`), draws the
-								 * field invalid (`item.html`) and sends no
-								 * search (`inputsHaveErrors`). */
-								return source === undefined || source === ""
-									? source
-									: localizeValidationMessage(source);
-							})()
-						: undefined
-				}
+				error={collapsedFields.has(input.name) ? undefined : fieldError(input)}
 			/>
 		);
 
@@ -1005,11 +1200,12 @@ export function SearchInputForm({
 				onSubmit={async (event) => {
 					event.preventDefault();
 					if (!submitAvailable || validating || awaitingWorker) return;
-					await submit(draft);
+					await submit();
 				}}
 			>
 				<div
 					data-search-input-card
+					hidden={!showCard}
 					className="rounded-lg border border-border bg-card/30 p-4"
 				>
 					<div className="flex flex-col gap-4">
@@ -1025,9 +1221,7 @@ export function SearchInputForm({
 											<Fragment key={group.inputs[0].uuid}>{fields}</Fragment>
 										);
 									const identity = searchInputGroupKeyIdentity(group);
-									const collapsed =
-										groupDisclosures.scopeKey === scopeKey &&
-										groupDisclosures.collapsed.has(identity);
+									const collapsed = groupCollapsed(group);
 									const panel = `${groupPanelPrefix}-${group.inputs[0].uuid}`;
 									return (
 										<div
@@ -1053,6 +1247,40 @@ export function SearchInputForm({
 								})}
 					</div>
 				</div>
+				{validationFailureMessage === undefined && summaryErrors.length > 0 && (
+					<div role="alert" className="mt-3 text-sm text-destructive">
+						<p>{runtimeMessage(language, "searchNeedsAttention")}</p>
+						<ul className="mt-1 space-y-1">
+							{summaryErrors.map((input) => {
+								const group = collapsedFields.get(input.name);
+								return (
+									<li key={input.uuid}>
+										<strong className="block">
+											{input.label.trim() || input.name}
+										</strong>
+										{fieldError(input)}
+										{group === undefined ? (
+											<p>
+												{runtimeMessage(language, "searchReviewHiddenField")}
+											</p>
+										) : (
+											<p>
+												{runtimeMessage(language, "searchReviewGroup")} “
+												<PreviewMarkdown
+													rendering={PREVIEW_LABEL_RENDERING}
+													inline
+												>
+													{group}
+												</PreviewMarkdown>
+												”.
+											</p>
+										)}
+									</li>
+								);
+							})}
+						</ul>
+					</div>
+				)}
 				{validationFailureMessage !== undefined && (
 					<p
 						role="alert"
@@ -1074,7 +1302,7 @@ export function SearchInputForm({
 						data-search-submit
 						disabled={validating}
 						aria-busy={validating}
-						className="mt-4 h-auto min-h-11 w-full whitespace-normal break-words rounded-md bg-pv-accent px-4 py-2.5 text-center text-sm font-semibold text-nova-void not-disabled:hover:bg-pv-accent not-disabled:hover:brightness-110"
+						className={`${showCard || summaryErrors.length || validationFailureMessage !== undefined ? "mt-4" : ""} h-auto min-h-11 w-full whitespace-normal break-words rounded-md bg-pv-accent px-4 py-2.5 text-center text-sm font-semibold text-nova-void not-disabled:hover:bg-pv-accent not-disabled:hover:brightness-110`}
 					>
 						<Icon icon={tablerSearch} width="15" height="15" />
 						{submitLabel}
@@ -1101,6 +1329,7 @@ function searchCheckFailureMessage(error: unknown): string {
 
 interface SearchInputRowProps {
 	readonly choiceOrder: PreviewPlatformRules["searchChoiceOrder"];
+	readonly checkboxOpening?: object;
 	readonly input: VisibleSearchInputDef;
 	readonly draft: SearchInputValues;
 	readonly startingLabel?: string;
@@ -1191,6 +1420,7 @@ function SearchInputWidget({
 	scanBarcode,
 	required,
 	choiceOrder,
+	checkboxOpening,
 	choices: rows,
 	error,
 }: SearchInputRowProps) {
@@ -1298,6 +1528,7 @@ function SearchInputWidget({
 			return (
 				<MultiSelectRow
 					{...chrome}
+					opening={checkboxOpening}
 					name={input.name}
 					value={draft.get(input.name) ?? ""}
 					choices={choices}
@@ -1614,39 +1845,32 @@ function MultipleChoiceList({
 	);
 }
 
-/** Checkbox state belongs to the displayed row. When the form restores a saved
- * answer, Android marks every offered row with a selected value. */
+/** Android's QueryRequestUiController.refreshView redraws only spinners.
+ * The original checkbox views keep their labels, values and checked rows
+ * even when Core drops a choice from the answer. A toggle reads those
+ * displayed rows again. Web Apps redraws the checkboxes from each reply. */
 function MultiSelectRow({
 	name,
 	label,
 	hint,
 	required,
 	value,
-	choices,
+	choices: rows,
+	opening,
 	onChange,
 	error,
-}: ChoiceRowProps) {
+}: ChoiceRowProps & { readonly opening?: object }) {
 	const groupId = useId();
 	const errorId = `${groupId}-error`;
 	const hintId = `${groupId}-hint`;
-	const [selection, setSelection] = useState<{
-		readonly value: string;
-		readonly choices: readonly LookupChoice[] | undefined;
-		readonly keys: ReadonlySet<string>;
-	}>(() => ({ value, choices, keys: choiceKeysForAnswer(value, choices) }));
-	const sameRows =
-		selection.choices === choices ||
-		(choices !== undefined &&
-			selection.choices?.length === choices.length &&
-			choices.every(
-				(row, index) =>
-					row.key === selection.choices?.[index].key &&
-					row.value === selection.choices?.[index]?.value,
-			));
-	if (selection.value !== value || !sameRows) {
-		setSelection({ value, choices, keys: choiceKeysForAnswer(value, choices) });
-	}
-	const chosen = selection.keys;
+	const restore = () =>
+		opening && rows
+			? { opening, choices: rows, keys: choiceKeysForAnswer(value, rows) }
+			: undefined;
+	const [selection, setSelection] = useState(restore);
+	if (selection?.opening !== (rows && opening)) setSelection(restore());
+	const choices = selection?.choices ?? rows;
+	const chosen = selection?.keys ?? choiceKeysForAnswer(value, choices);
 	const toggle = (choice: LookupChoice) => {
 		if (choices === undefined || choice.value === "") return;
 		const next = new Set(chosen);
@@ -1660,7 +1884,7 @@ function MultiSelectRow({
 				.filter((candidate) => next.has(candidate.key))
 				.map((candidate) => candidate.value),
 		);
-		setSelection({ value: nextValue, choices, keys: next });
+		if (selection) setSelection({ ...selection, keys: next });
 		onChange(nextValue);
 	};
 	return (
