@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=073a482ecb6a3fb4659ddcae2c274578dd24adf6
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "39f601573ec3d736c62148e1508ffe581d319886"
+          test "$(git write-tree)" = "08a7a7e6a2cf798ab22e97d7d6014968f7e1827d"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -74,12 +74,12 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git fetch --no-tags --depth=1 origin d332fe969d1362f17996908ee3edee02f49d078b
-          git switch --detach d332fe969d1362f17996908ee3edee02f49d078b
-          paths=(components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts)
+          git fetch --no-tags --depth=1 origin 21be10add313521977935c8bd708c0f803edc679
+          git switch --detach 21be10add313521977935c8bd708c0f803edc679
+          paths=(components/builder/case-list-config/__tests__/columnPropertyNames.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'checks a linked date against the other screen|checks linked labels in Search when only a form|refuses a stale Details hide|keeps an unsorted tile field on Visits' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'can undo and redo adding a hidden tile field|keeps the saved codes used on Visits' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
@@ -150,3 +150,71 @@ jobs:
         env:
           SMOKE_LANE: browser
         run: npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/case-workspace-surface.spec.ts -g 'changing a column source|a column shows information|a case column can show who owns|workers can see a choice label|replacing a custom Search match|Unicode property name|older case link|native Default order|native List search matches'
+  wording:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+      - name: Check out the tested base before installing dependencies
+        run: |
+          set -euo pipefail
+          cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
+          base=073a482ecb6a3fb4659ddcae2c274578dd24adf6
+          prior=$(git rev-parse HEAD)
+          git fetch --no-tags --depth=1 origin "$base"
+          git switch --detach "$base"
+          git config user.name "$(git show -s --format=%an "$prior")"
+          git config user.email "$(git show -s --format=%ae "$prior")"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - name: Reproduce the earlier decision on labels and translations
+        env:
+          PROOF_READERS: '0'
+          PROOF_OUT_DIR: ${{ runner.temp }}/earlier-out
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$head" && git diff --exit-code HEAD' EXIT
+          git fetch --no-tags --depth=1 origin 21be10add313521977935c8bd708c0f803edc679
+          git switch --detach 21be10add313521977935c8bd708c0f803edc679
+          git restore --source="$head" --staged --worktree -- proof/checks/test_column_choice_wording.py
+          git apply --include=proof/checks/test_column_choice_wording.py --index "$RUNNER_TEMP/changes.patch"
+          result=0
+          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py >"$RUNNER_TEMP/previous.log" 2>&1 || result=$?
+          grep -E '(FAIL| E +|Error|[0-9] passed)' "$RUNNER_TEMP/previous.log" | cut -c1-220 | tail -30
+          test "$result" -ne 0
+          grep -q 'FAILED .*test_search_override_and_dormant_case_key_need_their_own_disclosures' "$RUNNER_TEMP/previous.log"
+      - name: Read the case list after saving the translated column in HQ
+        if: ${{ !cancelled() }}
+        env:
+          PROOF_READERS: '0'
+          PROOF_OUT_DIR: ${{ runner.temp }}/retained-out
+        run: |
+          set -euo pipefail
+          git apply --index "$RUNNER_TEMP/changes.patch"
+          test "$(git write-tree)" = "08a7a7e6a2cf798ab22e97d7d6014968f7e1827d"
+          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py proof/checks/test_next_publish_changes.py proof/editors/test_worker_column_names.py::test_hq_keeps_worker_and_client_columns
+      - name: Seal the run's output
+        if: ${{ !cancelled() }}
+        id: seal
+        run: node proof/run.mjs --seal "$RUNNER_TEMP/retained-out"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
+        with:
+          name: retained
+          path: ${{ runner.temp }}/retained-out/
+          if-no-files-found: error
+          retention-days: 3
