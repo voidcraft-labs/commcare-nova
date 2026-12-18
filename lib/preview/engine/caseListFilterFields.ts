@@ -82,9 +82,11 @@ interface FieldText {
 export type DeferredSortFailure = "negative-sort-wait" | "list-replay-limit";
 
 /** A field with no key has no fuzzy text. A deferred calculation stops
- * the filter only if a term reaches this field. */
+ * the filter only if a term reaches this field. A failed Android sort
+ * still supplies its diagnostic for a direct match, but no fuzzy pieces. */
 export type CaseListFilterField =
 	| FieldText
+	| { readonly failedSort: string }
 	| { readonly refusal: DeferredSortFailure };
 
 /** A failed worker wait and Nova's own limit have different explanations.
@@ -341,6 +343,7 @@ export function caseListFilterFields(
 	plan: CaseListOrderPlan | undefined,
 	imageReference: ImageReference,
 	loading?: AsyncFilter,
+	failedSortStopsFuzzyMatch = false,
 ): CaseListFilterField[] {
 	const shownText = (column: Column) =>
 		columnDeviceText(column, row, context, imageReference);
@@ -354,6 +357,10 @@ export function caseListFilterFields(
 	const byColumn = slots && new Map<Uuid, FieldText>();
 	const byOrder = slots && new Map<number, FieldText>();
 	const failures = loading && deferredSortFailures(row);
+	const failedSorts =
+		loading && failedSortStopsFuzzyMatch && row.androidSearchCellErrors?.length
+			? new Set(row.androidSearchCellErrors)
+			: undefined;
 	function matchField(
 		sortColumn: Uuid,
 		text: string,
@@ -362,6 +369,9 @@ export function caseListFilterFields(
 	): CaseListFilterField {
 		if (!loading) return { text, sortText };
 		if (sortText !== null) {
+			// Only a sort expression can throw in AsyncEntity.evaluateSortData.
+			// A failed template alone never leaves missing sort pieces.
+			if (failedSorts?.has(sortColumn)) return { failedSort: sortText };
 			const refusal = failures?.get(sortColumn);
 			return refusal ? { refusal } : { text: sortText, sortText };
 		}

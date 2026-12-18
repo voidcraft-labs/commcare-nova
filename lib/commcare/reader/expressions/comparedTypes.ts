@@ -19,9 +19,10 @@
  * A property a value-giving branch ends with (an `if`'s two branches, each
  * `coalesce` value, each `switch` result, each value a `cond` gives) is
  * compared as the branch is: `coalesce(seen, now()) > now()` compares
- * `seen` with `now()`. Record branches agree on one type (the checker's
- * `branch-values`), so such a property also takes the known type of a
- * branch beside it, and a `switch` subject the type of its cases.
+ * `seen` with `now()`. Where record branches must agree on one type, such
+ * a property also takes the known type of a branch beside it. Alternatives
+ * printed directly by a calculated column can differ. A `switch` still
+ * compares its subject with its cases.
  * Nothing else an app holds says so: no
  * writer types it, and HQ keeps no type of a property.
  */
@@ -33,6 +34,7 @@ import {
 	literalShape,
 } from "@/lib/domain/expression/ruleSets";
 import {
+	resultPathIndex,
 	scalarDataType,
 	typeOf,
 	visitAssignmentOutputs,
@@ -157,6 +159,10 @@ export function comparedTypes(
 	if (context.ruleSet !== "record") return [];
 	const found: ComparedEvidence[] = [];
 	const typed = new Set<string>();
+	const displayed =
+		context.slot.slot === "case_list_column_expression"
+			? resultPathIndex(tree)
+			: undefined;
 	let at = context;
 	for (;;) {
 		const round = scanComparedTypes(
@@ -166,6 +172,7 @@ export function comparedTypes(
 				untyped(caseType, property) &&
 				!typed.has(keyOf({ caseType, property })),
 			untyped,
+			displayed,
 		);
 		found.push(...round);
 		// Orderings in this slot can use a local numeric hint. Keep its
@@ -211,6 +218,7 @@ function scanComparedTypes(
 	context: ExpressionContext,
 	untyped: (caseType: string, property: string) => boolean,
 	initiallyUntyped: (caseType: string, property: string) => boolean,
+	displayed: ReturnType<typeof resultPathIndex> | undefined,
 ): ComparedEvidence[] {
 	const found: ComparedEvidence[] = [];
 	const note = (
@@ -318,20 +326,24 @@ function scanComparedTypes(
 			if (keys[index] !== undefined)
 				for (const other of others) noteOne(output, other, false);
 	};
-	walkExpressionNodes(tree, (node) => {
+	// A displayed choice establishes neither a common type nor a peer
+	// link. Keep scanning its tests, switch key and nested operands.
+	walkExpressionNodes(tree, (node, path) => {
 		switch (node.kind) {
 			case "if":
-				noteBranches([node.then, node.else]);
+				if (!displayed?.includes(path)) noteBranches([node.then, node.else]);
 				return;
 			case "coalesce":
-				noteBranches(node.values);
+				if (!displayed?.includes(path)) noteBranches(node.values);
 				return;
 			case "switch":
-				noteBranches([...node.cases.map((one) => one.then), node.fallback]);
+				if (!displayed?.includes(path))
+					noteBranches([...node.cases.map((one) => one.then), node.fallback]);
 				for (const one of node.cases)
 					note(node.on, { kind: "term", term: one.when }, false);
 				return;
 			case "call": {
+				if (displayed?.includes(path)) return;
 				const outputs = outputsOf(node);
 				if (outputs[0] !== node) noteBranches(outputs);
 				return;
@@ -564,22 +576,20 @@ function orderedProperties(
 	}));
 }
 
-/** Each property the catalog holds untyped that `tree` gives as its value,
- *  itself or through a value-giving branch, with `candidates`: a calculated
- *  column a list orders by number gives a number. */
+/** A numeric order on a bare property can supply its type. An order on a
+ *  selection applies to the displayed result. It says nothing about the
+ *  storage type of a property that supplies just one alternative. */
 export function valueProperties(
 	tree: Expression,
 	candidates: readonly CasePropertyDataType[],
 	untyped: (caseType: string, property: string) => boolean,
 ): RequiredType[] {
-	return outputsOf(tree).flatMap((output) => {
-		const term = comparedProperty(output);
-		return term?.kind === "prop" &&
-			term.caseType !== undefined &&
-			untyped(term.caseType, term.property)
-			? [{ caseType: term.caseType, property: term.property, candidates }]
-			: [];
-	});
+	const term = comparedProperty(tree);
+	return term?.kind === "prop" &&
+		term.caseType !== undefined &&
+		untyped(term.caseType, term.property)
+		? [{ caseType: term.caseType, property: term.property, candidates }]
+		: [];
 }
 
 /** The type comparisons suggest, before checking quoted values. */

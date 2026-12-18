@@ -144,6 +144,8 @@ const det = (e: ValidationError, key: string, fallback: string): string =>
  *  person names it. */
 const distanceValueNoun = (type: string): string => {
 	switch (type) {
+		case "invalid-coordinates":
+			return "text that cannot be read as coordinates";
 		case "int":
 			return "whole numbers";
 		case "decimal":

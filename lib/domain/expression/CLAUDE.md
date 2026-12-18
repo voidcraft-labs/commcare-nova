@@ -91,6 +91,11 @@ stored access; `FormStructure.expressionAt` supplies the same read to a prepared
 form without manufacturing a partial document. `slotContext` retains the actual
 slot while lexical row and form-node context can change.
 
+Case list slots resolve column, mapping row, order and prompt positions
+against the collection that owns each identity. Search Results slots
+share the submitted prompt declarations, including their request keys.
+Ordinary expressions keep the menu's own Search field names.
+
 `printFormExpression` is a pure projection with occurrence spans and explicit
 unresolved identities. `formStructure` and `formNodeGraph` supply domain topology.
 CommCare names and wire function spelling are provided at the `lib/commcare`
@@ -416,6 +421,21 @@ a case. A property filter there can select by position, but cannot use
 `.` for the filtered value or `..` for its owning case. Search validations
 can use either step. An undeclared property read through that parent must
 have a name the app's worker platforms can parse.
+
+A calculated case column gives its template a scalar to print.
+`wholeExpressionPosition` marks its result `column-output`. Only the values
+of `if`, `switch` and `coalesce` inherit it, including nested choices. A
+reading of HQ's `cond` in a column uses the corresponding conditional tree.
+When these results disagree on type, `branchResult` reports a text column
+with `mixedColumnOutput` and leaves each arm intact. The same expression in
+a device list filter keeps the chosen scalar's native class for the test.
+Guards, arithmetic, comparison operands, independent order calculations
+and typed case writes keep their own rules. A null arm stays neutral.
+`resultPathIndex` follows only the paths to returned values. The checker
+uses it to distinguish assignments from their operands and the reader
+uses it to keep a displayed choice from typing one property by another.
+`outputSlotConstraint` gives the editor the same boundary for narrowing
+choices by their siblings.
 
 Both rule sets refuse a structural many: a read of a repeat's answer from outside
 that repeat, across a step no filter narrows, or a `selected-cases` read, in a

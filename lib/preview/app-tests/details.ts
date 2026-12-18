@@ -6,6 +6,7 @@ import {
 } from "@/lib/doc/localizationWorkspace";
 import {
 	effectiveCaseTypes,
+	type Module,
 	moduleFormsReadSearch,
 	orderedColumns,
 	tileCellIsGroupBody,
@@ -13,10 +14,12 @@ import {
 } from "@/lib/domain";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { availableDetailTabs } from "@/lib/domain/detailTabs";
-import { slotContext } from "@/lib/domain/expression/context";
+import {
+	EMPTY_LOOKUP_TYPES,
+	lookupTypeSnapshot,
+} from "@/lib/domain/expression/lookupTypes";
 import type { CaseQueryReading } from "@/lib/domain/expression/temporalType";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
-import { lookupReadTypes } from "@/lib/domain/lookupRead";
 import { projectProseTemplate } from "@/lib/domain/prose";
 import {
 	searchResultDetailColumns,
@@ -35,6 +38,7 @@ import {
 } from "../caseTileRendering";
 import {
 	type ColumnDisplayContext,
+	calculatedColumnContext,
 	columnRawText,
 	projectCalculatedValue,
 	projectColumnDisplay,
@@ -45,6 +49,7 @@ import {
 	projectAndroidSearchResultColumns,
 } from "../engine/androidSearchResultColumns";
 import {
+	projectedSearchColumns,
 	readCaseData,
 	readDetailRecordsPage,
 } from "../engine/caseDataBindingHelpers";
@@ -87,8 +92,19 @@ import {
 import { type AppTestContext, appTestSearchResultWorld } from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
-import { appTestEntrySearch, appTestListPurpose } from "./records";
+import {
+	appTestEntrySearch,
+	appTestListPurpose,
+	appTestRouteLists,
+} from "./records";
 import type { AppTestScreen, AppTestSessionState } from "./types";
+
+type RecordsScreen = Extract<AppTestScreen, { kind: "records" }>;
+
+function selectionList(state: AppTestSessionState, moduleUuid: Uuid) {
+	for (const { frame } of appTestRouteLists(state))
+		if (frame.moduleUuid === moduleUuid) return frame;
+}
 
 /** Details addresses the selected identity, not its old Results page/filter. */
 export async function appTestDetails(
@@ -106,7 +122,6 @@ export async function appTestDetails(
 	);
 	if (!mod?.caseType)
 		throw new AppTestActionError("This menu has no record type.");
-	const { caseListConfig } = mod;
 	const selected = previewMenuCaseContext(
 		previewMenuSourceOf(context.doc),
 		screen.moduleUuid,
@@ -116,7 +131,6 @@ export async function appTestDetails(
 	if (!entry && selected.requiredParentCase)
 		throw new AppTestActionError("Select the required parent record first.");
 	const searched = recordsReadSearch(mod, screen.source);
-	const reading = searchedReading(searched);
 	const selectedRead = displayRowArgs(
 		context,
 		scope,
@@ -137,13 +151,55 @@ export async function appTestDetails(
 				),
 		appTestListPurpose(context, screen.source),
 	);
-	const prior = state.history.findLast(
-		(frame) =>
-			frame.kind === "records" && frame.moduleUuid === screen.source.moduleUuid,
-	);
-	const resultSnapshot =
-		screen.source.resultSnapshot ??
-		(prior?.kind === "records" ? prior.resultSnapshot : undefined);
+	return appTestDetailView({
+		context,
+		scope,
+		state,
+		mod,
+		selectedRead,
+		source: searched ? screen.source : undefined,
+		resultSnapshot:
+			screen.source.resultSnapshot ??
+			selectionList(state, screen.source.moduleUuid)?.resultSnapshot,
+		tabUuid: screen.tabUuid,
+		offset: screen.offset ?? 0,
+	});
+}
+
+/** The layout can be borrowed, but the Search calculation belongs to the
+ * menu that offered this case. Keep its local branch out of both tile and
+ * Details reads when the response supplies the value. */
+function selectedSearchColumns(
+	context: AppTestContext,
+	moduleUuid: Uuid,
+	source?: RecordsScreen,
+) {
+	if (
+		source?.moduleUuid !== moduleUuid ||
+		source.searchAnswers === undefined ||
+		source.registeredCaseId !== undefined
+	)
+		return;
+	return projectedSearchColumns(context.doc.modules[moduleUuid]);
+}
+
+/** An expanded tile shows the same Details as opening the selected case. */
+async function appTestDetailView(args: {
+	context: AppTestContext;
+	scope: AppTestScope;
+	state: AppTestSessionState;
+	mod: Module;
+	selectedRead: ReturnType<typeof displayRowArgs>;
+	source?: RecordsScreen;
+	resultSnapshot?: RecordsScreen["resultSnapshot"];
+	tabUuid?: Uuid;
+	offset: number;
+}) {
+	const { context, scope, state, mod, selectedRead, source, tabUuid, offset } =
+		args;
+	const { caseId, reading } = selectedRead;
+	const { caseListConfig, uuid: moduleUuid } = mod;
+	const { resultSnapshot } = args;
 	const detailResultSnapshot =
 		resultSnapshot &&
 		detailSearchSnapshot(
@@ -153,18 +209,25 @@ export async function appTestDetails(
 			context.restoreScope,
 		);
 	const storedRow = await readingSurface("list", () =>
-		readCaseData(context.store, { ...selectedRead, detailResultSnapshot }),
+		readCaseData(context.store, {
+			...selectedRead,
+			detailResultSnapshot,
+			projectedSearchColumns: selectedSearchColumns(
+				context,
+				moduleUuid,
+				source,
+			),
+		}),
 	);
 
 	// The server persisted these submitted answers with the exact page the
 	// test selected from. A Search draft cannot enter a Details step.
 	const columns =
-		searched &&
-		screen.source.searchAnswers !== undefined &&
+		source?.searchAnswers !== undefined &&
 		previewPlatformRules(context.device.platform).searchResultDetailText
 			? searchResultDetailColumns(
 					context.doc,
-					context.doc.modules[screen.moduleUuid],
+					context.doc.modules[moduleUuid],
 				).filter(showsSearchResultOnDetail)
 			: [];
 	const calculated = searchResultDetailProjection(
@@ -173,23 +236,17 @@ export async function appTestDetails(
 			columns,
 			searchInputInstanceValues(
 				mod.caseListConfig?.searchInputs ?? [],
-				new Map(
-					screen.source.searchAnswers?.map((row) => [row.name, row.value]),
-				),
+				new Map(source?.searchAnswers?.map((row) => [row.name, row.value])),
 				{
 					tool: true,
-					opening: screen.source.searchEntry?.defaultSearch,
+					opening: source?.searchEntry?.defaultSearch,
 					searchAnswerSource: context.rules.searchAnswerSource,
 				},
 			),
 			mod.caseListConfig?.searchInputs,
 		),
 	);
-	const retained = searched
-		? screen.source.resultDetails?.find(
-				({ caseId }) => caseId === screen.caseId,
-			)
-		: undefined;
+	const retained = source?.resultDetails?.find((row) => row.caseId === caseId);
 	const cached =
 		retained &&
 		Object.fromEntries(
@@ -212,8 +269,9 @@ export async function appTestDetails(
 					},
 				}
 			: storedRow;
+	let completedSearch = cached !== undefined;
 	if (
-		searched &&
+		source &&
 		previewPlatformRules(context.device.platform).searchResultCalculations ===
 			"returned-records" &&
 		result.kind === "row" &&
@@ -227,19 +285,22 @@ export async function appTestDetails(
 				columns: androidSearchResultColumns(mod, "detail"),
 				rows: [row],
 				results: resultSnapshot,
-				loadWorld: () => appTestSearchResultWorld(context, state),
+				loadWorld: () =>
+					appTestSearchResultWorld(context, state, source.taskCases),
 				locale: selectedRead.locale,
 				timeZone: context.clock.timeZone,
 			}),
 		);
 		result = { ...result, row: projected };
+		completedSearch = true;
 	}
 
 	const project = appTestCellProjector(
 		context,
-		screen.moduleUuid,
+		moduleUuid,
 		"detail",
 		reading,
+		completedSearch,
 	);
 	const fields = result.kind === "row" ? project(result.row) : [];
 	const tabs =
@@ -247,18 +308,17 @@ export async function appTestDetails(
 			? availableDetailTabs(caseListConfig, fields, result.row.calculated)
 			: undefined;
 	const localized = workerLocalizedValues(context.doc, context.language);
-	const active =
-		tabs?.find(({ tab }) => tab.uuid === screen.tabUuid) ?? tabs?.[0];
+	const active = tabs?.find(({ tab }) => tab.uuid === tabUuid) ?? tabs?.[0];
 	const records = await appTestDetailRecords({
 		context,
 		state,
-		moduleUuid: screen.moduleUuid,
+		moduleUuid,
 		reading,
 		selectedRead,
 		detailResultSnapshot,
 		row: result.kind === "row" ? result.row : undefined,
 		active,
-		offset: screen.offset ?? 0,
+		offset,
 	});
 	return {
 		result,
@@ -267,7 +327,7 @@ export async function appTestDetails(
 			uuid: tab.uuid,
 			title: workerDetailTabTitle(
 				tab,
-				searched && !moduleFormsReadSearch(mod),
+				source !== undefined && !moduleFormsReadSearch(mod),
 				localized,
 			),
 			selected: active?.tab.uuid === tab.uuid,
@@ -345,6 +405,7 @@ async function appTestDetailRecords(args: {
 			recordPage.kind === "cases"
 				? searchedReading(recordPage.reading === "results")
 				: reading,
+			false,
 			{
 				start: active.start,
 				end: active.end,
@@ -430,12 +491,6 @@ function displayRowArgs(
 	} satisfies Parameters<typeof readCaseData>[1];
 }
 
-async function readDisplayRow(...args: Parameters<typeof displayRowArgs>) {
-	return readingSurface("list", () =>
-		readCaseData(args[0].store, displayRowArgs(...args)),
-	);
-}
-
 export async function appTestFormCaseContext(
 	context: AppTestContext,
 	scope: AppTestScope,
@@ -471,16 +526,13 @@ export async function appTestFormCaseContext(
 	if (!source) return;
 	const { sourceModuleUuid: owner, inlineModuleUuid: inline, kind } = source;
 	const selecting = context.doc.modules[chosen.moduleUuid];
-	const history = state.history.findLast(
-		(frame) =>
-			frame.kind === "records" && frame.moduleUuid === chosen.moduleUuid,
-	);
 	// The tile reads the completed Search of the list that selected this case.
 	// A registration's projected form answers belong to its empty search.
-	const selection = history?.kind === "records" ? history : undefined;
+	const selection = selectionList(state, chosen.moduleUuid);
 	const searched =
 		moduleFormsReadSearch(selecting) && selection?.searchAnswers !== undefined;
-	const row = await readDisplayRow(
+	const search = searched ? selection : undefined;
+	const tileRead = displayRowArgs(
 		context,
 		scope,
 		owner,
@@ -488,6 +540,12 @@ export async function appTestFormCaseContext(
 		searched,
 		state.deviceCases,
 		selection,
+	);
+	const row = await readingSurface("list", () =>
+		readCaseData(context.store, {
+			...tileRead,
+			projectedSearchColumns: selectedSearchColumns(context, owner, search),
+		}),
 	);
 	const expanded = !!inline && screen.contextExpanded === true;
 	const base = {
@@ -519,43 +577,18 @@ export async function appTestFormCaseContext(
 		state.deviceCases,
 		selection,
 	);
-	const resultSnapshot = selection?.resultSnapshot;
-	const detailResultSnapshot =
-		resultSnapshot &&
-		detailSearchSnapshot(
-			resultSnapshot,
-			scope.appId,
-			scope.projectId,
-			context.restoreScope,
-		);
-	const detail = await readingSurface("list", () =>
-		readCaseData(context.store, { ...selectedRead, detailResultSnapshot }),
-	);
-	const fields =
-		detail.kind === "row"
-			? appTestCellProjector(context, inline, "detail", reading)(detail.row)
-			: [];
-	const projected = projectWorkerModule(context.doc, context.language, inline);
-	const tabs =
-		detail.kind === "row"
-			? availableDetailTabs(
-					projected?.caseListConfig,
-					fields,
-					detail.row.calculated,
-				)
-			: undefined;
-	const localized = workerLocalizedValues(context.doc, context.language);
-	const active =
-		tabs?.find((span) => span.tab.uuid === screen.contextTabUuid) ?? tabs?.[0];
-	const records = await appTestDetailRecords({
+	const mod = projectWorkerModule(context.doc, context.language, inline);
+	if (!mod) throw new AppTestActionError("This menu is unavailable.");
+	const { result, ...details } = await appTestDetailView({
 		context,
+		scope,
 		state,
-		moduleUuid: inline,
-		reading,
+		mod,
 		selectedRead,
-		detailResultSnapshot,
-		row: detail.kind === "row" ? detail.row : undefined,
-		active,
+		source: inline === chosen.moduleUuid ? search : undefined,
+		// A borrowed data tab may still read the selecting menu's rows.
+		resultSnapshot: selection?.resultSnapshot,
+		tabUuid: screen.contextTabUuid,
 		offset: 0,
 	});
 	return {
@@ -563,20 +596,8 @@ export async function appTestFormCaseContext(
 		cells,
 		details: {
 			moduleUuid: inline,
-			unavailable: detail.kind !== "row",
-			...(records && { records }),
-			tabs: tabs?.map(({ tab }) => ({
-				uuid: tab.uuid,
-				title: workerDetailTabTitle(tab, false, localized),
-				selected: tab.uuid === active?.tab.uuid,
-			})),
-			fields: active?.tab.rowSource
-				? []
-				: tabs === undefined
-					? fields
-					: active
-						? fields.slice(active.start, active.end)
-						: [],
+			unavailable: result.kind !== "row",
+			...details,
 		},
 	};
 }
@@ -587,6 +608,7 @@ export function appTestCellProjector(
 	layout: "list" | "detail" | "persistent",
 	/** What the read the cells come from stands for (`searchedReading`). */
 	reading: CaseQueryReading,
+	completedSearch = false,
 	recordColumns?: {
 		start: number;
 		end: number;
@@ -653,10 +675,11 @@ export function appTestCellProjector(
 						? column.visibleInDetail !== false
 						: column.visibleInList !== false && ordinaryCaseResultCell(column),
 				);
+	const hidden = recordColumns && new Set(recordColumns.hidden);
 	const columns = recordColumns
 		? allColumns
 				.slice(recordColumns.start, recordColumns.end)
-				.filter(({ uuid }) => !recordColumns.hidden.includes(uuid))
+				.filter(({ uuid }) => !hidden?.has(uuid))
 		: allColumns;
 	const caseType = recordColumns?.caseType ?? mod.caseType;
 	const caseTypes = effectiveCaseTypes(context.doc);
@@ -674,6 +697,11 @@ export function appTestCellProjector(
 		caseTypes,
 		localizedValues,
 	);
+	const lookupTypes =
+		context.lookup.definitions.length &&
+		columns.some((column) => column.kind === "calculated")
+			? lookupTypeSnapshot(context.lookup.definitions)
+			: EMPTY_LOOKUP_TYPES;
 	const display: ColumnDisplayContext = {
 		readsCaseImageDescriptions: context.rules.readsCaseImageDescriptions,
 		caseProperties: properties,
@@ -691,20 +719,12 @@ export function appTestCellProjector(
 		calculatedTemporalTypes: new Map(
 			columns.flatMap((column) => {
 				if (column.kind !== "calculated") return [];
-				const types = slotContext(
+				const types = calculatedColumnContext(
 					context.doc,
-					{
-						entity: "module",
-						uuid: moduleUuid,
-						slot: "case_list_column_expression",
-						member: { columnUuid: column.uuid },
-					},
-					new Map(
-						context.lookup.definitions.map((table) => [
-							table.id,
-							lookupReadTypes(table),
-						]),
-					),
+					moduleUuid,
+					column,
+					lookupTypes,
+					completedSearch,
 				);
 				if (types === undefined)
 					throw new AppTestActionError(

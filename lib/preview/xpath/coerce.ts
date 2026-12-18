@@ -6,7 +6,9 @@ import {
 } from "./coreDays";
 import { javaTrim } from "./javaString";
 import {
+	coreXPathException,
 	isXPathNodeSet,
+	unpackForConversion,
 	unpackXPathRuntimeValue,
 	type XPathRuntimeValue,
 } from "./runtimeValues";
@@ -39,7 +41,7 @@ export function toNumber(
 	input: XPathRuntimeValue,
 	epoch: DayNumberEpoch,
 ): number {
-	const v = unpackXPathRuntimeValue(input);
+	const v = unpackForConversion(input, "number");
 	if (typeof v === "number") return v;
 	if (typeof v === "boolean") return v ? 1 : 0;
 	if (isXPathDate(v)) return v.coreDaysUnder(epoch);
@@ -60,7 +62,7 @@ export function toNumber(
  */
 
 export function xpathToString(input: XPathRuntimeValue): string {
-	const v = unpackXPathRuntimeValue(input);
+	const v = unpackForConversion(input, "string");
 	if (typeof v === "string") return v;
 	if (typeof v === "boolean") return v ? "true" : "false";
 	if (isXPathDate(v)) return v.toISOString();
@@ -100,7 +102,7 @@ export function toDouble(
  */
 
 export function toBoolean(input: XPathRuntimeValue): boolean {
-	const v = unpackXPathRuntimeValue(input);
+	const v = unpackForConversion(input, "boolean");
 	if (typeof v === "boolean") return v;
 	if (typeof v === "number") return Math.abs(v) > 1.0e-12 && !Number.isNaN(v);
 	if (isXPathDate(v)) return true;
@@ -140,7 +142,21 @@ export function toDate(input: XPathRuntimeValue): XPathDate | null {
 
 /** Thrown where Core's `FunctionUtils.toDate` throws
  * `XPathTypeMismatchException`. */
-export class XPathDateConversionError extends Error {}
+export class XPathDateConversionError extends Error {
+	readonly #coreMessage: string;
+
+	constructor(message: string, coreMessage = message) {
+		super(message);
+		this.#coreMessage = coreMessage;
+	}
+
+	inFunction(name: string) {
+		return coreXPathException(
+			new Error(`The XPath ${name}() value is invalid in Preview.`),
+			this.#coreMessage,
+		);
+	}
+}
 
 /**
  * `FunctionUtils.toDate`: unpack, then
@@ -160,7 +176,7 @@ export class XPathDateConversionError extends Error {}
 export function toDateRounding(
 	input: XPathRuntimeValue,
 ): XPathDate | "" | number | null {
-	const v = unpackXPathRuntimeValue(input);
+	const v = unpackForConversion(input, "date");
 	if (typeof v === "number") {
 		const days = javaToInt(v);
 		if (Number.isNaN(days)) return days;
@@ -180,12 +196,18 @@ export function toDateRounding(
 		if (v.length === 0) return "";
 		const parsed = XPathDate.parse(v);
 		if (parsed === null) {
-			throw new XPathDateConversionError("converting string to date");
+			throw new XPathDateConversionError(
+				"converting string to date",
+				`converting string ${v} to date`,
+			);
 		}
 		return parsed;
 	}
 	if (isXPathDate(v)) return v.rounded();
-	throw new XPathDateConversionError("converting unexpected type to date");
+	throw new XPathDateConversionError(
+		"converting unexpected type to date",
+		"converting unexpected type java.lang.Boolean to date",
+	);
 }
 
 /**

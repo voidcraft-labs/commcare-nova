@@ -571,6 +571,16 @@ def standalone_search_detail_with_fixed_text(authoring, app_id):
     )
 
 
+def search_result_with_mixed_values(authoring, app_id):
+    """The result may read an answer. A number and the ordinary case need no prompt instance."""
+    village = "instance('search-input:results')/input/field[@name = 'village']"
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
+    ops.set_json(
+        authoring, app_id, "/modules/0/case_details/short/columns/1/field",
+        f"if(count(current()/../../results) > 0, if(case_name = 'Ada', string({village}), 2), case_name)",
+    )
+
+
 def standalone_search_result_calculation_of_two_answers(authoring, app_id):
     """A long-only field combining a Search result's name with two submitted answers, and the name alone for an
     ordinary case, as ``proof/webapps/test_search.py`` saves it in HQ's Case List page and runs it in Web Apps

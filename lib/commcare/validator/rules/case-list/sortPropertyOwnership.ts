@@ -44,18 +44,124 @@ import {
 	type Module,
 	type Uuid,
 } from "@/lib/domain";
+import {
+	type Expression,
+	type ExpressionContext,
+	type ScalarType,
+	scalarDataType,
+	slotContext,
+	typeOf,
+	visitColumnOutputs,
+} from "@/lib/domain/expression";
+import { distanceTextAdmits } from "@/lib/domain/expression/coordinateText";
+import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import { caseListOrderOptions } from "../../../suite/case-list/orderPlanOptions";
 import { type ValidationError, validationError } from "../../errors";
+import type { LookupTypeIndex } from "../../lookupTypeContext";
 import {
 	caseListColumnLabel,
 	describeColumn,
 	validationContextFor,
 } from "./shared";
 
+/** The exact text of literals joined by concat or wrapped in string.
+ * A case read or any other calculation leaves the text unknown. Core's
+ * XPathJoinFunc and XPathStringFunc both use FunctionUtils.toString. */
+function fixedDistanceText(expression: Expression): string | undefined {
+	if (expression.kind === "concat") {
+		const parts: string[] = [];
+		for (const part of expression.parts) {
+			const text = fixedDistanceText(part);
+			if (text === undefined) return;
+			parts.push(text);
+		}
+		return parts.join("");
+	}
+	if (
+		expression.kind === "call" &&
+		expression.fn === "string" &&
+		expression.args.length === 1
+	)
+		return fixedDistanceText(expression.args[0]);
+	if (expression.kind === "match-all") return "true";
+	if (expression.kind === "match-none") return "false";
+
+	let leaf: Expression = expression;
+	let sign = 1;
+	while (leaf.kind === "negate") {
+		sign = -sign;
+		leaf = leaf.value;
+	}
+	if (leaf.kind !== "term" || leaf.term.kind !== "literal") return;
+	const value = leaf.term.value;
+	if (typeof value !== "number")
+		return expression.kind === "negate" ? undefined : String(value ?? "");
+
+	// Java narrows toward zero to a signed int before comparing. A decimal
+	// can introduce an exponent where JavaScript would print plain digits.
+	const number = sign * value;
+	const whole = Math.max(-2147483648, Math.min(2147483647, Math.trunc(number)));
+	return Math.abs(number - whole) < 1e-12
+		? String(whole)
+		: openJdk17DoubleToString(number);
+}
+
+/** Core compares the selected value, before any conversion to display text.
+ * A text property may hold coordinates. A number or a Boolean on another
+ * branch cannot. Check the outputs, never the guard or switch subject. */
+export function invalidMixedDistanceResult(
+	expression: Expression,
+	ctx: ExpressionContext,
+): ScalarType | "invalid-coordinates" | undefined {
+	if (!typeOf(expression, ctx)?.mixedColumnOutput) return;
+	let failure: ScalarType | "invalid-coordinates" | undefined;
+	visitColumnOutputs(expression, (output, possiblyBlank) => {
+		if (failure !== undefined) return;
+		const text = fixedDistanceText(output);
+		if (!text) possiblyBlank?.();
+		if (text === "") return;
+		const type = scalarDataType(typeOf(output, ctx)?.data);
+		if (!distanceComparisonAdmits(type)) {
+			failure = type;
+			return;
+		}
+		if (text !== undefined && !distanceTextAdmits(text))
+			failure = "invalid-coordinates";
+	});
+	return failure;
+}
+
+function invalidDistanceResult(
+	doc: BlueprintDoc,
+	uuid: Uuid,
+	column: Extract<Column, { kind: "calculated" }>,
+	lookupTables?: LookupTypeIndex,
+): ScalarType | "invalid-coordinates" | undefined {
+	function invalid(expression: Expression, branch?: "search-result") {
+		const ctx = slotContext(
+			doc,
+			{
+				entity: "module",
+				uuid,
+				slot: "case_list_column_expression",
+				member: { columnUuid: column.uuid, ...(branch && { branch }) },
+			},
+			lookupTables,
+		);
+		return ctx && invalidMixedDistanceResult(expression, ctx);
+	}
+	const result = column.searchResultCalculation;
+	return (
+		(result?.searchOnly ? undefined : invalid(column.expression)) ??
+		(result && invalid(result.expression, "search-result"))
+	);
+}
+
 export function sortPropertyOwnership(
 	mod: Module,
 	moduleUuid: Uuid,
 	doc: BlueprintDoc,
+	lookupTables?: LookupTypeIndex,
 ): ValidationError[] {
 	const config = mod.caseListConfig;
 	if (config === undefined) return [];
@@ -88,10 +194,19 @@ export function sortPropertyOwnership(
 		const landing = landingField(plan, rule.landsOn);
 		const translated =
 			landing?.key?.kind === "distance-calculated" && landing.key.unbound;
+		const invalid =
+			!translated && column.kind === "calculated"
+				? invalidDistanceResult(doc, moduleUuid, column, lookupTables)
+				: undefined;
 		const valueType = translated
 			? undefined
-			: caseListColumnValueType(column, caseProperties, options);
-		if (!translated && distanceComparisonAdmits(valueType)) continue;
+			: (invalid ?? caseListColumnValueType(column, caseProperties, options));
+		if (
+			!translated &&
+			valueType !== "invalid-coordinates" &&
+			distanceComparisonAdmits(valueType)
+		)
+			continue;
 		const columnIndex = indexByUuid.get(column.uuid) ?? -1;
 		errors.push(
 			validationError(
@@ -99,7 +214,9 @@ export function sortPropertyOwnership(
 				"module",
 				translated
 					? `The order rule on ${describeColumn(column, columnIndex)} in module "${mod.name}" orders by distance, but that column shows translated labels. Choose a column that holds a location to put nearby cases first.`
-					: `The order rule on ${describeColumn(column, columnIndex)} in module "${mod.name}" orders by distance, but that column holds ${valueType} values, which are never a location. Choose a column that holds a location to put nearby cases first.`,
+					: valueType === "invalid-coordinates"
+						? `The calculation for ${describeColumn(column, columnIndex)} in module "${mod.name}" can return text that distance ordering cannot read as coordinates. You can return a location or a blank instead.`
+						: `The order rule on ${describeColumn(column, columnIndex)} in module "${mod.name}" orders by distance, but that column can hold ${valueType} values. Choose a column that holds a location to put nearby cases first.`,
 				location,
 				{
 					...columnDetails(column, columnIndex),

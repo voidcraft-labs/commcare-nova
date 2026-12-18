@@ -77,20 +77,27 @@ function joinChunkedValues(
 	return output;
 }
 
+/** XPathConcatFunc expands a lone nodeset. XPathJoinFunc also expands a
+ * lone Object[] after the separator. A scalar stays one value even when
+ * Results carries its text in pieces. */
+export function expandJoinOperands<T>(
+	name: "concat" | "join",
+	values: readonly T[],
+): readonly (T | XPathValue)[] {
+	if (values.length === 1) {
+		const value = values[0];
+		if (isXPathNodeSet(value)) return requireNodeSetValues(value);
+		if (name === "join" && isXPathSequence(value)) return value.values;
+	}
+	return values;
+}
+
 function concat(args: readonly XPathRuntimeValue[]): string {
-	const values =
-		args.length === 1 && isXPathNodeSet(args[0])
-			? requireNodeSetValues(args[0])
-			: args;
-	return joinValues("", values);
+	return joinValues("", expandJoinOperands("concat", args));
 }
 
 function join(args: readonly XPathRuntimeValue[]): string {
-	const tail =
-		args.length === 2 && (isXPathNodeSet(args[1]) || isXPathSequence(args[1]))
-			? sequenceValues(args[1])
-			: args.slice(1);
-	return joinValues(args[0] ?? "", tail);
+	return joinValues(args[0] ?? "", expandJoinOperands("join", args.slice(1)));
 }
 
 function joinChunked(
@@ -142,8 +149,6 @@ function weightedChecklist(
 	args: readonly XPathRuntimeValue[],
 	epoch: DayNumberEpoch,
 ): boolean {
-	const min = toNumber(args[0] ?? Number.NaN, epoch);
-	const max = toNumber(args[1] ?? Number.NaN, epoch);
 	let flags: readonly XPathRuntimeValue[];
 	let weights: readonly XPathRuntimeValue[];
 	if (args.length === 4 && isXPathNodeSet(args[2]) && isXPathNodeSet(args[3])) {
@@ -152,12 +157,15 @@ function weightedChecklist(
 		if (flags.length !== weights.length) {
 			throw new XPathFunctionArgumentError(
 				"weighted-checklist() nodesets must have the same length.",
+				"weighted-checklist: nodesets not same length",
 			);
 		}
 	} else {
 		flags = args.filter((_, index) => index >= 2 && index % 2 === 0);
 		weights = args.filter((_, index) => index >= 3 && index % 2 === 1);
 	}
+	const min = toNumber(args[0] ?? Number.NaN, epoch);
+	const max = toNumber(args[1] ?? Number.NaN, epoch);
 	// Core reads each pair's flag and then its weight, whether or not the
 	// flag holds (`XPathWeightedChecklistFunc.java::checklistWeighted`), so a
 	// weight that is no number fails even beside a false flag.

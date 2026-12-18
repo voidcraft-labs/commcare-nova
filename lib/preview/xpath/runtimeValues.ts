@@ -145,9 +145,30 @@ export function isXPathSequence(value: unknown): value is XPathSequence {
 	return value instanceof XPathSequence;
 }
 
+/** AsyncEntity can display the text of a Core XPathException. Keep it off
+ * the error itself: that text can contain case data, and other callers
+ * (including the worker) still need Preview's ordinary error and message. */
+const coreMessages = new WeakMap<Error, string>();
+
+export function coreXPathException(error: Error, message: string): Error {
+	coreMessages.set(error, message);
+	return error;
+}
+
+export function coreXPathMessage(error: unknown): string | undefined {
+	if (error instanceof XPathInvalidPathError && error.missingReference)
+		return `Instance referenced by ${error.missingReference} has not been loaded`;
+	return error instanceof Error ? coreMessages.get(error) : undefined;
+}
+
 /** User data outside the domain of an XPath function, as distinct from
  * malformed syntax, fixture acquisition or evaluator failures. */
-export class XPathFunctionArgumentError extends Error {}
+export class XPathFunctionArgumentError extends Error {
+	constructor(message: string, coreMessage?: string) {
+		super(message);
+		if (coreMessage !== undefined) coreMessages.set(this, coreMessage);
+	}
+}
 export class XPathFunctionRangeError extends RangeError {}
 
 export function isXPathFunctionInputError(error: unknown) {
@@ -187,16 +208,20 @@ export class XPathNodesetCardinalityError extends Error {
 export class XPathInvalidPathError extends Error {
 	readonly missedIn: string | null;
 	readonly missingInstance: boolean;
+	/** The reached Search path, as Core names it in an optimized list cell. */
+	readonly missingReference?: string;
 
 	constructor(
 		missedIn: string | null,
 		missingInstance = false,
 		readonly missingSessionDatum?: true,
+		missingReference?: string,
 	) {
 		super("XPath references a path that does not exist in the instance.");
 		this.name = "XPathInvalidPathError";
 		this.missedIn = missedIn;
 		this.missingInstance = missingInstance;
+		this.missingReference = missingReference;
 	}
 }
 
@@ -220,12 +245,40 @@ export function invalidPathError(nodeset: XPathNodeSet): XPathInvalidPathError {
 
 /** Mirrors XPathNodeset.unpack(): empty → blank, singleton → value, many → error. */
 export function unpackXPathRuntimeValue(value: XPathRuntimeValue): XPathValue {
+	return unpackForConversion(value);
+}
+
+/** FunctionUtils.unpack passes Object[] and Java null through. Which
+ * conversion consumes one determines the exception Core raises. */
+export function unpackForConversion(
+	value: XPathRuntimeValue,
+	target?: "string" | "number" | "boolean" | "date",
+): XPathValue {
 	if (isXPathSequence(value)) {
 		throw new XPathFunctionArgumentError(
 			"XPath sequence cannot be converted to a scalar value.",
+			target === "string"
+				? "converting object of type class [Ljava.lang.Object; to string"
+				: target === "boolean"
+					? "converting to boolean"
+					: target === "date"
+						? "converting unexpected type [Ljava.lang.Object; to date"
+						: undefined,
 		);
 	}
-	if (isXPathCoreNull(value)) throw new CoreUnroundableDateError(value.what);
+	if (isXPathCoreNull(value)) {
+		const error = new CoreUnroundableDateError(value.what);
+		if (target === undefined) throw error;
+		throw coreXPathException(
+			error,
+			{
+				string: "attempt to cast null value to string",
+				number: "converting 'null' to numeric",
+				boolean: "converting to boolean",
+				date: "converting unexpected type null to date",
+			}[target],
+		);
+	}
 	if (!isXPathNodeSet(value)) return value;
 	if (!value.validPath) throw invalidPathError(value);
 	if (value.nodes.length === 0) {

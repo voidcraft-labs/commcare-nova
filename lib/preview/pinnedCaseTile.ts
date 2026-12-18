@@ -161,6 +161,25 @@ export interface PinnedTileSearchReading {
 	};
 }
 
+/** A Details receipt names only the cases offered on one page. Keep the
+ * chosen page on an inline Search before navigating to a tile, even when
+ * the worker skipped Details. The response a form opens on stays the one
+ * the Search settled with. A standalone action has no tile to update. */
+export function chooseSearchResultDetail(
+	search: PreviewSearchState | undefined,
+	receipt: string | undefined,
+) {
+	if (!receipt || (search?.kind !== "completed" && search?.kind !== "action"))
+		return;
+	return {
+		opening: { receipt, submission: search.submission },
+		search:
+			search.kind === "completed" && search.resultDetailReceipt !== receipt
+				? { ...search, resultDetailReceipt: receipt }
+				: search,
+	};
+}
+
 /** Details and pinned tiles read the same completed query as the menu's
  * forms. An automatic query keeps the initialized address. A Search button
  * press uses the posted widget values, which omit the picker. */

@@ -2136,6 +2136,11 @@ to change or clear its text.
 A `list-replay-limit` refusal explains Nova's limit on repeated fallback
 calculations. Keep it separate from the worker's negative wait and from
 any restriction on what a builder can import, change or publish.
+In Android Results, Core's `XPathNowFunc` and `XPathTodayFunc` read the
+clock again on every visit. Preview and App Tests count actual readings
+inside a reached fallback, separately for each occurrence and predicate
+candidate in a cell. A 65th visit stops the list even if it uses optimized
+loading. Other cells and rows start with their own allowance.
 
 Web Apps keeps the filter on a sort pick (`CloudcareUrl.setSort`).
 The next read takes `filterBeforeSort` without the text. When the entire
@@ -2159,8 +2164,70 @@ draws its wording; an image map holds the `jr://file/commcare/<hash><ext>` path
 of the first entry its value holds, read from the image's media row
 (`components/preview/shared/useImageReference.ts`, over the session's asset
 registry; a row not yet read holds no text); a calculated column holds XPath's
-string of its value (`true`, `false`, a date's ISO day) though the cell reads
-Yes, No or a formatted date; a multi select's raw value is its tokens joined by
+string of its value (`true`, `false`, a date's ISO day) though a typed cell reads
+Yes, No or a formatted date. A calculated column with different scalar result
+types displays that same string in every cell and orders by it, subject to
+the column's chosen comparator. Results and Details resolve the expression
+and slot that supplied each cell (`columnDisplay.ts::calculatedColumnContext`).
+Only a completed Search uses the Results calculation. A record read on its
+own can use the same results data with its ordinary calculation.
+In an app that also runs on Android, Web Apps still evaluates Results
+columns in the case query and keeps the chosen row's calculated values
+for Details. A calculation over returned records can have an empty map of
+submitted answers. Android evaluates against the returned records without
+the submitted answer instance. A Results-only calculation uses the current
+response even when no later screen needs a receipt.
+Keep the device case database separate from that response. An Android
+calculation that reads cases on the device sees the worker's restore
+and pending changes in Results and Details. Neither changes the server
+query, its match count or the cases in the response. A calculation
+over the response alone needs no device case snapshot.
+When a Search calculation supplies the value, the case query skips the
+ordinary formula. An error in that unused formula cannot block the row.
+When a Results field supplies the implicit order or the worker's chosen
+order, its calculation runs before paging. Web Apps uses the submitted
+answers for both the order and the cell, including the distinction between
+an absent answer and an explicitly blank one.
+
+On Android, Preview and App Test load every Search calculation in the
+ordinary list on every eligible case before paging (`EntityLoaderHelper`
+and Core's `NodeEntityFactory.getEntity`). Reaching an unloaded answer
+stops the list even in a field outside the order on a later page.
+Supporting cases remain available to calculations without becoming list
+rows. An automatic selection with no list reads no screen fields.
+A visible Results column with caching or deferred loading selects
+`AsyncEntity` for the whole list (`Detail.shouldOptimize`). Then
+`AsyncEntity.evaluateField` and `evaluateSortData` put Core's
+`XPathException` text in that cell and its sort key. An unloaded
+answer and a nonnegative index beyond the last selection take that
+path. A negative index throws an array access error outside the catch.
+Keep Preview limits and unexpected errors outside it too. A failed sort does
+not set the word array that Android's fuzzy filter iterates. A term
+that needs those words stops filtering, even if a later field matches it.
+Keep the failing column identities with the page, since a successful
+formula can show identical text. Details still use the
+ordinary reader. Only the case store orders the rows. It returns the sort
+fields with the page. Preview then checks the remaining ordinary fields
+once on the same eligible cases and keeps only the page's cells. Even a
+formula that transforms a whole roster differently for each case drops
+each off-page value as it goes. An optimized field's translated error
+text can name a table used only in the ordinary formula. The list's lookup
+catalog supplies those names without evaluating that formula.
+
+Android reuses a deterministic calculation over
+the same roster once a row reaches it. The values live only for that Search
+response. A filtered case step can read the whole roster, while an unfiltered
+step can bind to the current case. Calls that depend on that case, its
+position, a missing answer or the clock still run in the row's own context.
+During sorting, the evaluator keeps shared text at the boundaries of the
+arguments that produced it. A join of primary cases may overlap a join that
+includes supporting cases. Both travel intact as references in each cell.
+A single scalar passed through `concat` or `join` keeps these boundaries.
+Both functions expand a single nodeset, and `join` also expands a sequence.
+A `translate` with fixed substitution strings can translate each shared
+piece once. Preserve UTF-16 units until the complete cell is formed.
+A transformation that needs its neighbors must see the complete text.
+A multi select's raw value is its tokens joined by
 one space. An independent order calculation has a blank template, so on
 an ordinary list only fuzzy search can match its sort value.
 
@@ -2403,7 +2470,10 @@ Four things the rest of the preview has to know:
   row with the display config attached so calculated cells project exactly as in
   Results; the form's case read stays display-free because it feeds the engine.
   It reads the case where the list that chose it reads its cases
-  (`pinnedCaseTile.ts::pinnedTileSearchReading`): a list whose forms read the
+  (`pinnedCaseTile.ts::pinnedTileSearchReading`). Choosing a case keeps the
+  signed Details receipt for the page that included it, even after paging or
+  sorting. The original submitted Search and form receipt keep their own
+  identities. A list whose forms read the
   search chooses from that search's results (each datum of its entries reads
   `results:inline`, and Formplayer draws the tile from the datum's own nodeset,
   `getPersistentDetail` → `getEntityFromID`), so while its search stands the

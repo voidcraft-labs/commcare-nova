@@ -18,6 +18,41 @@ every atom. CSQL runtime segments and obligations also evaluate over the
 snapshot, and `sql/__tests__/csqlComposition.postgres.test.ts` holds the
 composed search to the same rows.
 
+When Android orders Search results by a calculated Results field,
+`querySearchResults` supplies the captured response and the eligible case IDs
+to a synchronous device calculation. The worker's world loads before the
+transaction. Postgres orders the returned field values, applies the page
+window and returns the same values in the calculated cells. Supporting
+records remain available to the calculation without becoming list entries.
+Long text shared by the sort cells, such as a joined list of results, travels
+once per field. A substring can split a UTF-16 pair. Join any matching
+halves across piece boundaries before presenting lone units as U+FFFD,
+keeping each shared interior once. Postgres reassembles the pieces before
+comparing each value, so blank placement, collation and ties use the
+ordinary sort rules. An optimized Android list keeps the failed cell IDs
+separately. Only those diagnostics bypass normalization, even when a
+successful value has the same spelling.
+
+Collect sort cells in bounded batches. Small columns fit inline. If
+the values exceed the inline budget, keep the excess in a temporary
+table private to this read in the same transaction. Read by column
+and case ID only among the cases that already passed the query.
+The temporary table cannot add rows or outlive the transaction, even
+in an App Test that makes several reads before rolling back. An
+expression that produces different text for each case still has to
+produce the full text that Postgres compares.
+
+Web Apps evaluates a Results field against the submitted Search prompts
+in Postgres. A mixed field is already the text the comparator reads, so
+the page uses the projected sort value as its displayed cell. Other
+calculated cells keep their native display types.
+
+One Search page uses the same eligible IDs for its count, device sort and
+display. A result condition that draws `random()` or `uuid()` runs once per
+candidate even if a grouped page moves back to the last available group.
+The page query keeps the original server order and the full response for
+calculations. A new Search read evaluates the condition afresh.
+
 ## Public surface — barrel
 
 `appTestNamespace.ts` is the narrow exception for disposable authoring journeys.

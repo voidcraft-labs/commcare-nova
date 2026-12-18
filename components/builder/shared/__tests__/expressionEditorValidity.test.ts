@@ -48,15 +48,17 @@ describe("expression editor error projection", () => {
 			expressionEditorErrors(term(prop("patient", "age")), context, constraint),
 		).toEqual([]);
 	});
-	it("preserves branch diagnostics across expression/predicate family boundaries", () => {
+	it("accepts a displayed choice but keeps branch errors inside arithmetic", () => {
+		const choice = ifExpr(matchAll(), term(literal(1)), term(literal("text")));
+		expect(expressionEditorErrors(choice, context, ANY_CONSTRAINT)).toEqual([]);
 		const errors = expressionEditorErrors(
-			ifExpr(matchAll(), term(literal(1)), term(literal("text"))),
+			arith("+", choice, term(literal(2))),
 			context,
 			ANY_CONSTRAINT,
 		);
 		expect(errors.map(({ code, path }) => ({ code, path }))).toContainEqual({
 			code: "branch-values",
-			path: ["if"],
+			path: ["left", "if"],
 		});
 	});
 	it("does not invent a root type diagnostic when the referenced type is unavailable", () => {

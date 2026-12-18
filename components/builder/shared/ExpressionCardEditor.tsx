@@ -52,6 +52,7 @@ import {
 	ANY_CONSTRAINT,
 	type Expression,
 	type ExpressionContext,
+	outputSlotConstraint,
 	type SlotConstraint,
 } from "@/lib/domain/expression";
 import { buildValidityIndex, PredicateEditProvider } from "./editorContext";
@@ -206,7 +207,7 @@ export function ExpressionCardEditor({
 				value={value}
 				onChange={onChange}
 				path={ROOT_PATH}
-				constraint={constraint}
+				constraint={outputSlotConstraint(expressionContext, constraint)}
 			/>
 		</PredicateEditProvider>
 	);

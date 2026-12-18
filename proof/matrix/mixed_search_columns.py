@@ -1,0 +1,153 @@
+"""The same Search calculation can return the submitted answer or a number.
+
+Core's XPathIfFunc evaluates only the chosen branch. Android loads the result
+cases without a search-input:results instance. A request whose cases all use
+the numeric branch must still open. The other request must reach that missing
+instance, while Web Apps shows the answer beside the number.
+"""
+
+from dataclasses import replace
+from io import BytesIO
+from zipfile import ZipFile
+
+from lxml import etree
+
+from proof.checks import parity
+from proof.editors import pages
+from proof.hq import operations
+from proof.matrix.authoring import Authoring
+from proof.matrix.bases import case_lists, search
+from proof.matrix.mixed_case_columns import published_columns
+from proof.matrix.search_worker_pattern import prepare_client_search
+from proof.observe import casedata
+from proof.observe.manifest import expression_tree
+
+COMMAND = "search_command.m0"
+FORMULA = (
+    "if(count(current()/../../results) > 0, "
+    "if(case_name = 'Ada', string(instance('search-input:results')/input/field[@name = 'village']), 2), case_name)"
+)
+MATCHES = {"north": ("north-ada", "north-bea"), "south": ("south-cora", "south-dan")}
+EDITED = "Visit status"
+
+
+def database(document):
+    seed = casedata.document_case_database(document)
+    template = next(case for case in seed.cases if case.case_type == "client")
+    return replace(seed, cases=tuple(
+        replace(template, case_id=key, name=name, indices=(), external_id=None, properties=(("village", village),))
+        for village, names in (("north", ("Ada", "Bea")), ("south", ("Cora", "Dan")))
+        for key, name in zip(MATCHES[village], names, strict=True)
+    ))
+
+
+def _header(stage):
+    return EDITED if stage == "edited" else "Status"
+
+
+def _held(project, stage):
+    app = operations.held_app(project.unit, project.app_id)
+    menu = app.modules[0]
+    assert app.cloudcare_enabled and menu.search_config.auto_launch and not menu.search_config.inline_search
+    [prompt] = menu.search_config.properties
+    assert prompt.name == "village" and not prompt.hidden
+    name, status = menu.case_details.short.columns
+    assert name.header["en"] == "Name" and status.header["en"] == _header(stage)
+    assert status.useXpathExpression and expression_tree(status.field) == expression_tree(FORMULA), status.field
+    return app.get_id, [(item.unique_id, [(form.unique_id, form.xmlns) for form in item.forms]) for item in app.modules]
+
+
+def _claims(found, read):
+    path = "/modules/0/case_details/short/columns/1/field"
+    [use] = parity.search_detail_uses(found, parity.manifest(), [parity.SEARCH_RESULT_CALCULATION])
+    assert use.use.where == path and expression_tree(use.use.at.value) == expression_tree(FORMULA)
+    claims = parity.records_of(read["claims"])
+    assert parity.join([use], claims, document=read["id"]) == []
+    for key, entry in (
+        ("schema:DetailColumn.field", parity.SEARCH_RESULT_CALCULATION),
+        ("instance-scheme:search-input", "expressions-and-data/scoped-search-input-results-read"),
+    ):
+        assert [
+            (record.entry, record.standing) for record in claims
+            if record.artifact == "app.json" and record.where == path and record.key == key
+        ] == [(entry, "held")], read["id"]
+    # An explicit string conversion consumes the named node directly. There
+    # must be no added empty-rows guard or other rewrite on this field.
+    assert not [
+        change for change in read.get("firstPublishPlaces", [])
+        if "/menu/0/case_details/short/columns/1/field" in change["places"]
+    ], read["id"]
+
+
+def _status(doc, stage):
+    config = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]
+    [prompt] = config["searchInputs"]
+    assert prompt["name"] == "village"
+    [column] = [item for item in config["columns"] if item["header"] == _header(stage)]
+    assert column["kind"] == "calculated" and column["expression"]["term"]["property"] == "case_name"
+    result = column["searchResultCalculation"]
+    assert "searchOnly" not in result
+    choice = result["expression"]
+    assert choice["kind"] == "if" and choice["cond"]["kind"] == "eq"
+    assert choice["cond"]["left"]["term"]["property"] == "case_name"
+    assert choice["cond"]["right"]["term"]["value"] == "Ada"
+    answer = choice["then"]
+    assert answer["kind"] == "call" and answer["fn"] == "string"
+    [operand] = answer["args"]
+    assert operand["term"] == {"kind": "input", "searchInputUuid": prompt["uuid"]}
+    assert choice["else"]["term"]["value"] == 2
+    return prompt, column
+
+
+def _edit(doc):
+    _, column = _status(doc, "first")
+    return {
+        "kind": "updateColumn", "moduleUuid": doc["moduleOrder"][0], "uuid": column["uuid"],
+        "column": {
+            "kind": "calculated", "header": EDITED, "expression": column["expression"],
+            "searchResultCalculation": column["searchResultCalculation"],
+        },
+    }
+
+
+def stages(project, driver, evidence):
+    author = Authoring(project.unit, {}, project.document.id, driver, project.unit.operation)
+    prepare_client_search(author, project.app_id, "mixed-columns", menu_index=0)
+    search.save_search(author, project.app_id, 0, fields=[search.field("village", "Village")], auto_launch=True)
+    case_lists.save_list(author, project.app_id, 0, filter="", sort_elements=[], columns=[
+        case_lists._column("name", "Name"),
+        case_lists._column(FORMULA, "Status", useXpathExpression=True),
+    ])
+    for stage, adopted, fresh in published_columns(
+        project, author, driver, evidence, sections=[(0, pages.CASE_SEARCH), (0, pages.CASE_LIST)],
+        held=_held, claims=_claims, edit=_edit,
+    ):
+        prompt, status = _status(adopted, stage)
+        evidence(f"{stage}-adopted", {"prompt": prompt, "column": status})
+        if stage == "source":
+            original_prompt, original_status = prompt, status
+        else:
+            assert prompt == original_prompt and status == {**original_status, "header": _header(stage)}
+            new_prompt, new_status = _status(fresh, stage)
+            assert prompt["uuid"] != new_prompt["uuid"] and status["uuid"] != new_status["uuid"]
+        yield stage, _header(stage)
+
+
+def check_suite(archive):
+    """The field built into the Search results list, distinct from an ordinary list."""
+    with ZipFile(BytesIO(archive)) as files:
+        suite = etree.fromstring(files.read("suite.xml"))
+    [session] = suite.xpath("./remote-request[command/@id=$command]/session", command=COMMAND)
+    assert session.xpath("./query/@storage-instance") == ["results"]
+    [detail_id] = session.xpath("./datum/@detail-select")
+    [detail] = suite.xpath("./detail[@id=$key]", key=detail_id)
+    name, status = detail.findall("field")
+    assert name.xpath("./template/text/xpath/@function") == ["case_name"]
+    assert status.xpath("./template/text/xpath/@function") == ["$calculated_property"]
+    [expression] = status.xpath("./template/text/xpath/variable[@name='calculated_property']/xpath/@function")
+    assert expression_tree(expression) == expression_tree(FORMULA), expression
+
+
+def check_hits(response, village):
+    assert dict(response["params"])["village"] == (village,), response
+    assert sorted(response["returned"]) == list(MATCHES[village]), response

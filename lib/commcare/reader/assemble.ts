@@ -50,7 +50,7 @@ import {
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { dateCoerce } from "@/lib/domain/expression/builders";
-import { searchInputOf } from "@/lib/domain/expression/context";
+import { caseListMemberOf } from "@/lib/domain/expression/context";
 import { columnDisplayCaseType } from "@/lib/domain/expression/detailRowScope";
 import {
 	hiddenWriterVerdict,
@@ -1977,7 +1977,7 @@ function claimNameChecksAdmittingBothQuotes(
 	doc: BlueprintDoc,
 ): void {
 	for (const read of ctx.searchChecks) {
-		const input = searchInputOf(
+		const input = caseListMemberOf(
 			doc.modules[read.moduleUuid]?.caseListConfig?.searchInputs,
 			read.inputUuid,
 		);

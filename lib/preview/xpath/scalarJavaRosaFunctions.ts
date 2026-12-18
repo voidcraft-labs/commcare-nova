@@ -1,6 +1,8 @@
 import { v4 as uuidv4 } from "uuid";
+import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import { toBoolean, toNumber, xpathToString } from "./coerce";
 import type { DayNumberEpoch } from "./coreDays";
+import { javaDateString } from "./dateFormatting";
 import { javaBmpDecimalDigit } from "./javaInteger";
 import { javaRosaJsonStringProperty } from "./javaRosaJson";
 import { javaRosaSplitOnSpaces, javaTrim } from "./javaString";
@@ -24,10 +26,6 @@ export function javaInt32(
 	if (number >= 2_147_483_647) return 2_147_483_647;
 	if (number <= -2_147_483_648) return -2_147_483_648;
 	return Math.trunc(number);
-}
-
-function javaStringList(value: XPathRuntimeValue): string[] {
-	return javaRosaSplitOnSpaces(xpathToString(value));
 }
 
 function compareJavaStrings(left: string, right: string): number {
@@ -135,16 +133,16 @@ const VERHOEFF_INVERSE = [0, 4, 3, 2, 1, 5, 6, 7, 8, 9] as const;
 
 function checksum(args: readonly XPathRuntimeValue[]): string {
 	const algorithm = xpathToString(args[0] ?? "");
+	const text = xpathToString(args[1] ?? "");
 	if (algorithm !== "verhoeff") {
 		throw new XPathFunctionArgumentError(
 			`Bad algorithm key ${algorithm}. Only 'verhoeff' is supported.`,
+			`unsupported construct [Bad algorithm key ${algorithm}. We only support 'verhoeff' as algorithm key right now.]`,
 		);
 	}
 	// Core reverses a List<Character>, so supplementary code points remain two
 	// invalid surrogate chars rather than becoming one ECMAScript code point.
-	const input = xpathToString(args[1] ?? "")
-		.split("")
-		.reverse();
+	const input = text.split("").reverse();
 	let check = 0;
 	for (let index = 0; index < input.length; index += 1) {
 		const digit = input[index] ?? "";
@@ -152,6 +150,7 @@ function checksum(args: readonly XPathRuntimeValue[]): string {
 		if (numeric === undefined) {
 			throw new XPathFunctionArgumentError(
 				`Illegal character '${digit}' in checksum().`,
+				`unsupported construct [Illegal character '${digit}' in input for Xpath function checksum()]`,
 			);
 		}
 		check =
@@ -172,14 +171,12 @@ function idCompress(
 	const lead = xpathToString(args[2] ?? "");
 	const body = xpathToString(args[3] ?? "");
 	const bodyCount = javaInt32(args[4] ?? Number.NaN, epoch);
-	if (input < zero || bodyCount < 0) {
-		throw new XPathFunctionArgumentError(
-			"ID compression requires a nonnegative input and body digit count.",
-		);
-	}
+	// XPathIdCompressFunc wraps only CompressingIdGenerator's two symbol
+	// checks. Arithmetic and indexing failures below still escape.
 	if (growth.length === 0 || lead.length === 0) {
 		throw new XPathFunctionArgumentError(
 			"ID compression requires non-empty growth and lead symbols.",
+			`Invalid Symbol Space for ID Compression, growth and lead set must both contain at least one symbol\nG[${growth}] | L[${lead}] | B[${body}]`,
 		);
 	}
 	// Java validates UTF-16 char units rather than Unicode code points.
@@ -188,8 +185,14 @@ function idCompress(
 		if (lead.includes(character)) {
 			throw new XPathFunctionArgumentError(
 				`ID compression growth and lead symbols overlap at '${character}'.`,
+				`Illegal growth/lead symbol space. The character ${character} was found in both spaces.`,
 			);
 		}
+	}
+	if (input < zero || bodyCount < 0) {
+		throw new XPathFunctionArgumentError(
+			"ID compression requires a nonnegative input and body digit count.",
+		);
 	}
 	if (bodyCount > 0 && body.length === 0) {
 		throw new XPathFunctionArgumentError(
@@ -257,27 +260,35 @@ function idCompress(
 }
 
 function sort(args: readonly XPathRuntimeValue[]): string {
-	const values = javaStringList(args[0] ?? "");
-	if (values.length === 0)
-		throw new XPathFunctionArgumentError("sort() cannot sort an empty list.");
+	const text = xpathToString(args[0] ?? "");
+	const values = javaRosaSplitOnSpaces(text);
 	const direction = args.length === 1 || toBoolean(args[1] ?? "") ? 1 : -1;
+	if (values.length === 0)
+		throw new XPathFunctionArgumentError(
+			"sort() cannot sort an empty list.",
+			`Called sort() on empty list with args ${text}`,
+		);
 	return values.sort((a, b) => direction * compareJavaStrings(a, b)).join(" ");
 }
 
 function sortBy(args: readonly XPathRuntimeValue[]): string {
-	const targets = javaStringList(args[0] ?? "");
-	const comparisons = javaStringList(args[1] ?? "");
+	const target = xpathToString(args[0] ?? "");
+	const comparison = xpathToString(args[1] ?? "");
+	const targets = javaRosaSplitOnSpaces(target);
+	const comparisons = javaRosaSplitOnSpaces(comparison);
+	const direction = args.length === 2 || toBoolean(args[2] ?? "") ? 1 : -1;
 	if (targets.length !== comparisons.length) {
 		throw new XPathFunctionArgumentError(
 			"sort-by() requires lists of the same length.",
+			`Length of lists passed to sort-by() must match, but received lists: ${target} and ${comparison}`,
 		);
 	}
 	if (targets.length === 0) {
 		throw new XPathFunctionArgumentError(
 			"sort-by() cannot sort an empty list.",
+			`Called sort-by() on empty list with args ${target}`,
 		);
 	}
-	const direction = args.length === 2 || toBoolean(args[2] ?? "") ? 1 : -1;
 	return targets
 		.map((target, index) => ({ target, comparison: comparisons[index] ?? "" }))
 		.sort((a, b) => {
@@ -356,10 +367,8 @@ export const scalarJavaRosaFunctions: ReadonlyMap<
 	[
 		"is-selected",
 		(args) => {
-			const value = requireJavaString(args[0] ?? "", "is-selected", 1);
-			const option = javaTrim(
-				requireJavaString(args[1] ?? "", "is-selected", 2),
-			);
+			const value = selectionText(args[0] ?? "", "is-selected", 1);
+			const option = javaTrim(selectionText(args[1] ?? "", "is-selected", 2));
 			return ` ${value} `.includes(` ${option} `);
 		},
 	],
@@ -382,18 +391,37 @@ export const scalarJavaRosaFunctions: ReadonlyMap<
 	["sort-by", sortBy],
 ]);
 
-function requireJavaString(
+/** XPathSelectedFunc names both aliases selected and prints the offending
+ * value with String.valueOf. XPathSelectedAtFunc casts directly to String,
+ * so a bad first argument there is a ClassCastException. */
+export function selectionText(
 	value: XPathRuntimeValue,
-	name: string,
-	position: number,
+	name: "selected" | "is-selected" | "selected-at" | "count-selected",
+	position: 1 | 2,
 ): string {
 	const unpacked = unpackXPathRuntimeValue(value);
-	if (typeof unpacked !== "string") {
+	if (typeof unpacked === "string") return unpacked;
+	const message = `${name}() argument #${position} must be a string.`;
+	if (name === "selected-at") throw new XPathFunctionArgumentError(message);
+	if (name === "count-selected")
 		throw new XPathFunctionArgumentError(
-			`${name}() argument #${position} must be a string.`,
+			message,
+			"count-selected argument was not a select list",
 		);
-	}
-	return unpacked;
+	const expected =
+		position === 1
+			? "multi-select question"
+			: "single potential value from the list of select options";
+	const actual =
+		typeof unpacked === "number"
+			? openJdk17DoubleToString(unpacked)
+			: typeof unpacked === "boolean"
+				? String(unpacked)
+				: javaDateString(unpacked);
+	throw new XPathFunctionArgumentError(
+		message,
+		`Bad argument to function 'selected'. Argument #${position} should be a ${expected}, but instead evaluated to: ${actual}`,
+	);
 }
 
 /**
