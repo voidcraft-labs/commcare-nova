@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "d0801009ba583a36ef0b6bd87019bfbd5dfc4cc6"
+          test "$(git write-tree)" = "c85c431a91e06ea189d24002136332c203c85f3c"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -98,3 +98,12 @@ jobs:
           lib/commcare/reader/caseList/__tests__/listedDetailRows.roundTrip.test.ts
           lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
           lib/commcare/reader/caseList/__tests__/columnsOffAScreen.test.ts
+          lib/commcare/validator/rules/case-list/__tests__/columnKindPropertyType.test.ts
+          lib/doc/__tests__/detailTabMembership.test.ts
+          lib/agent/tools/case-list-config/__tests__/updateCaseListColumn.test.ts
+          lib/deployment/reading/__tests__/firstPublishChanges.test.ts
+          lib/publish/__tests__/firstPublishChangeIds.test.ts
+          lib/publish/__tests__/firstPublishCopy.test.ts
+          proof/ci/__tests__/firstPublishChanges.test.ts
+          lib/preview/engine/__tests__/androidListLookup.test.ts
+          lib/preview/__tests__/platformCells.test.ts
