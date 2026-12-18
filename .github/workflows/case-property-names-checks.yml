@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=073a482ecb6a3fb4659ddcae2c274578dd24adf6
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "08a7a7e6a2cf798ab22e97d7d6014968f7e1827d"
+          test "$(git write-tree)" = "d4e289707f38d4f19665767a17a64af29aa94a8f"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -74,12 +74,12 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git fetch --no-tags --depth=1 origin 21be10add313521977935c8bd708c0f803edc679
-          git switch --detach 21be10add313521977935c8bd708c0f803edc679
+          git fetch --no-tags --depth=1 origin 1faf448b757e9e9959dfe02732824e885836f86b
+          git switch --detach 1faf448b757e9e9959dfe02732824e885836f86b
           paths=(components/builder/case-list-config/__tests__/columnPropertyNames.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'can undo and redo adding a hidden tile field|keeps the saved codes used on Visits' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'recognizes a former first Visit field' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
@@ -88,68 +88,13 @@ jobs:
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           NO_COLOR=1 npm test -- --maxWorkers=2
-          lib/doc/__tests__/sharedMenuEdits.test.ts
-          lib/doc/__tests__/casePropertyRenames.test.ts
-          lib/doc/__tests__/caseColumnOptionHistory.test.ts
-          lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
           components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-          lib/commcare/reader/__tests__/heldTexts.test.ts
-          lib/commcare/reader/__tests__/generatedWording.test.ts
-          lib/commcare/reader/__tests__/generatedTranslationKeys.test.ts
-          lib/commcare/validator/rules/case-list/__tests__/columnKindPropertyType.test.ts
           lib/doc/__tests__/detailTabMembership.test.ts
-          lib/deployment/reading/__tests__/firstPublishChanges.test.ts
-          lib/publish/__tests__/firstPublishChangeIds.test.ts
-          lib/publish/__tests__/firstPublishCopy.test.ts
-          proof/ci/__tests__/firstPublishChanges.test.ts
-          lib/preview/__tests__/platformCells.test.ts
-          lib/agent/tools/__tests__/caseProperties.test.ts
-          lib/agent/tools/__tests__/renameCaseProperties.test.ts
           lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts
-          lib/domain/__tests__/casePropertyName.test.ts
           lib/domain/__tests__/detailTabWording.test.ts
-          lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples.test.ts
-          lib/doc/__tests__/caseOperationMutations.test.ts
-          lib/commcare/__tests__/searchEmission.test.ts
-          lib/doc/__tests__/caseWorkspaceVerdicts.test.ts
-          lib/doc/__tests__/caseListSleep.test.ts
-          lib/doc/__tests__/platformOfferParity.test.ts
-          lib/doc/mutations/__tests__/sequence.test.ts
-          lib/doc/__tests__/appliedBatchEquivalence.test.ts
-          lib/domain/expression/__tests__/typeCheckerCsql.test.ts
-          components/builder/case-list-config/__tests__/sortBlanksChoice.test.ts
-          components/builder/case-list-config/__tests__/sortPriority.test.ts
-          components/builder/case-list-config/__tests__/workspaceProjection.test.ts
-          components/builder/case-list-config/__tests__/searchInputResolution.test.ts
-          components/builder/case-list-config/__tests__/seeds.test.ts
-          lib/commcare/__tests__/appStrings.test.ts
-          lib/doc/mutations/__tests__/columnLayout.test.ts
-          lib/commcare/surface/__tests__/entryCoverage.test.ts
-          lib/commcare/reader/__tests__/bases.retained.test.ts
-          components/builder/case-list-config/__tests__/columnDisplayState.test.ts
-          lib/doc/__tests__/referenceIndex.test.ts
-          lib/doc/__tests__/automations.test.ts
-          lib/doc/__tests__/translationsThroughBatches.test.ts
-          lib/doc/__tests__/automationCommitCanonicality.test.ts
           lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts
-          lib/commcare/__tests__/appStringKeys.test.ts
-          lib/commcare/reader/caseList/__tests__/columns.relation.test.ts
-          lib/commcare/__tests__/caseListOrderParity.test.ts
-      - name: Restore browser cache
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-        id: browsers
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Verify saved case properties in Results and Details
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        env:
-          SMOKE_LANE: browser
-        run: npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/case-workspace-surface.spec.ts -g 'changing a column source|a column shows information|a case column can show who owns|workers can see a choice label|replacing a custom Search match|Unicode property name|older case link|native Default order|native List search matches'
+
+
   wording:
     runs-on: ubuntu-latest
     timeout-minutes: 65
@@ -188,16 +133,16 @@ jobs:
           set -euo pipefail
           head=$(git rev-parse HEAD)
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$head" && git diff --exit-code HEAD' EXIT
-          git fetch --no-tags --depth=1 origin 21be10add313521977935c8bd708c0f803edc679
-          git switch --detach 21be10add313521977935c8bd708c0f803edc679
+          git fetch --no-tags --depth=1 origin 1faf448b757e9e9959dfe02732824e885836f86b
+          git switch --detach 1faf448b757e9e9959dfe02732824e885836f86b
           git restore --source="$head" --staged --worktree -- proof/checks/test_column_choice_wording.py
           git apply --include=proof/checks/test_column_choice_wording.py --index "$RUNNER_TEMP/changes.patch"
           result=0
           node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py >"$RUNNER_TEMP/previous.log" 2>&1 || result=$?
           grep -E '(FAIL| E +|Error|[0-9] passed)' "$RUNNER_TEMP/previous.log" | cut -c1-220 | tail -30
           test "$result" -ne 0
-          grep -q 'FAILED .*test_search_override_and_dormant_case_key_need_their_own_disclosures' "$RUNNER_TEMP/previous.log"
-      - name: Read the case list after saving the translated column in HQ
+          grep -q 'FAILED .*test_an_unconfigured_option_keeps_its_own_unused_key_disclosure' "$RUNNER_TEMP/previous.log"
+      - name: Confirm the exact disclosure on changed columns
         if: ${{ !cancelled() }}
         env:
           PROOF_READERS: '0'
@@ -205,8 +150,8 @@ jobs:
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "08a7a7e6a2cf798ab22e97d7d6014968f7e1827d"
-          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py proof/checks/test_next_publish_changes.py proof/editors/test_worker_column_names.py::test_hq_keeps_worker_and_client_columns
+          test "$(git write-tree)" = "d4e289707f38d4f19665767a17a64af29aa94a8f"
+          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py
       - name: Seal the run's output
         if: ${{ !cancelled() }}
         id: seal

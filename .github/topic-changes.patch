@@ -272,7 +272,7 @@ index 3f268f57f..564c2aee8 100644
  
  function CaseOrderingDragPreview({ label }: { readonly label: string }) {
 diff --git a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-index 0ff4e3b2a..db9370b7a 100644
+index 0ff4e3b2a..4788fe1fb 100644
 --- a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 +++ b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 @@ -5,8 +5,15 @@ import {
@@ -338,12 +338,16 @@ index 0ff4e3b2a..db9370b7a 100644
  import { nextColumnDisplay } from "../columnDisplayState";
  import {
  	type ColumnEditContext,
-@@ -57,10 +78,11 @@ import {
+@@ -57,10 +78,15 @@ import {
  	columnCardSchemas,
  	resolveColumnProperty,
  } from "../columnEditorSchemas";
 -import { columnEditorCaseType } from "../columnSources";
-+import { caseViewWorkerRecord, columnEditorRows, columnWithSource } from "../columnSources";
++import {
++	caseViewWorkerRecord,
++	columnEditorRows,
++	columnWithSource,
++} from "../columnSources";
  import { searchRequestProperties } from "../searchRequestProperties";
  import {
  	columnPropertyIssue,
@@ -351,7 +355,7 @@ index 0ff4e3b2a..db9370b7a 100644
  	representedColumnProperties,
  	seedColumnForProperty,
  	seededColumnAddMutation,
-@@ -69,6 +91,7 @@ import {
+@@ -69,6 +95,7 @@ import {
  import {
  	columnsAfterRuleSequence,
  	orderChoiceColumn,
@@ -359,7 +363,7 @@ index 0ff4e3b2a..db9370b7a 100644
  	orderChoiceSources,
  } from "../sortPriority";
  import { planTileLayoutDisable } from "../tile/tileMutationPlan";
-@@ -121,6 +144,26 @@ function sortedApp(
+@@ -121,6 +148,26 @@ function sortedApp(
  }
  
  describe("property fields and Default order", () => {
@@ -386,7 +390,7 @@ index 0ff4e3b2a..db9370b7a 100644
  	it("offers only native names for raw columns while Search keeps its own choices", () => {
  		const context = { caseTypes: [patient], currentCaseType: patient.name };
  		const offered = unrepresentedColumnProperties(caseListConfig([]), patient);
-@@ -273,6 +316,211 @@ describe("property fields and Default order", () => {
+@@ -273,6 +320,211 @@ describe("property fields and Default order", () => {
  		expect(orderChoiceSources([linked], child).saved).toEqual([linked]);
  	});
  
@@ -598,12 +602,15 @@ index 0ff4e3b2a..db9370b7a 100644
  	it("keeps the case, parent and worker choices separate when they share a name", () => {
  		const local = plainColumn(id, native, "This site");
  		const parentSite = plainColumn(
-@@ -519,9 +767,177 @@ describe("property fields and Default order", () => {
+@@ -519,9 +771,91 @@ describe("property fields and Default order", () => {
  		directChoice,
  	];
  
 +	it("keeps the saved codes used on Visits without borrowing that display for a worker field", () => {
-+		const display = { ...directChoice.display, showChoice: "saved-value" as const };
++		const display = {
++			...directChoice.display,
++			showChoice: "saved-value" as const,
++		};
 +		const language = { name: "language", label: proseText("Language") };
 +		const types = directChoice.caseTypes.map((type) => ({
 +			...type,
@@ -629,10 +636,22 @@ index 0ff4e3b2a..db9370b7a 100644
 +		const caseTypes = [...types, caseViewWorkerRecord([])];
 +		const ctx = {
 +			caseTypes,
-+			...columnEditorRows(doc, moduleUuid, parent.name, "list", display, caseTypes),
++			...columnEditorRows(
++				doc,
++				moduleUuid,
++				parent.name,
++				"list",
++				display,
++				caseTypes,
++			),
 +		};
 +		for (const readFrom of [undefined, "worker-record"] as const) {
-+			const property = resolveColumnProperty(ctx, language.name, undefined, readFrom);
++			const property = resolveColumnProperty(
++				ctx,
++				language.name,
++				undefined,
++				readFrom,
++			);
 +			if (!property) throw new Error("Missing language field");
 +			const proposed = columnWithSource(
 +				plainColumnDisplay(display, property, ctx, undefined, readFrom),
@@ -640,7 +659,9 @@ index 0ff4e3b2a..db9370b7a 100644
 +				language.name,
 +				readFrom,
 +			);
-+			expect(columnPropertyIssue(property, proposed, ctx, undefined, readFrom)).toBeUndefined();
++			expect(
++				columnPropertyIssue(property, proposed, ctx, undefined, readFrom),
++			).toBeUndefined();
 +			const saved = commitWorkspace(
 +				doc,
 +				columnSnapshotMutations(moduleUuid, display, proposed),
@@ -672,14 +693,15 @@ index 0ff4e3b2a..db9370b7a 100644
 +						: [{ name: unicode, label: proseText("Saved value") }]),
 +				],
 +			}));
-+			const { doc, moduleUuid } = admittedWorkspace(
-+				caseTypes,
-+				resolveCaseListConfig({
-+					columns: [summaryName, visitName, display],
-+					searchInputs: [],
-+					detailTabs: [summary, visits(visitName)],
-+				}),
-+			);
+ 			const { doc, moduleUuid } = admittedWorkspace(
+ 				caseTypes,
+ 				resolveCaseListConfig({
+@@ -530,22 +864,146 @@ describe("property fields and Default order", () => {
+ 					detailTabs: [summary, visits(visitName)],
+ 				}),
+ 			);
+-			const property = (surface: "list" | "detail") => {
+-				const currentCaseType = columnEditorCaseType(
 +			for (const surface of ["detail", "list"] as const) {
 +				const ctx = {
 +					caseTypes,
@@ -775,15 +797,14 @@ index 0ff4e3b2a..db9370b7a 100644
 +					},
 +				);
 +			}
- 			const { doc, moduleUuid } = admittedWorkspace(
- 				caseTypes,
- 				resolveCaseListConfig({
-@@ -530,22 +946,43 @@ describe("property fields and Default order", () => {
- 					detailTabs: [summary, visits(visitName)],
- 				}),
- 			);
--			const property = (surface: "list" | "detail") => {
--				const currentCaseType = columnEditorCaseType(
++			const { doc, moduleUuid } = admittedWorkspace(
++				caseTypes,
++				resolveCaseListConfig({
++					columns: [summaryName, visitName, display],
++					searchInputs: [],
++					detailTabs: [summary, visits(visitName)],
++				}),
++			);
 +			const catalog = caseTypes.map((type) => ({
 +				...type,
 +				properties: [...type.properties, opened],
@@ -834,7 +855,7 @@ index 0ff4e3b2a..db9370b7a 100644
  		},
  	);
  
-@@ -871,6 +1308,383 @@ describe("property fields and Default order", () => {
+@@ -871,6 +1329,387 @@ describe("property fields and Default order", () => {
  		},
  	);
  
@@ -926,6 +947,10 @@ index 0ff4e3b2a..db9370b7a 100644
 +		expect(detailTabForColumn(list, id)?.title).toBe("Visits");
 +		expect(list?.columns[1]).toMatchObject({ field: "visit_area" });
 +		expect(next.localization).toEqual(renamed.localization);
++		const undo = commitWorkspace(next, diffDocsToMutations(next, renamed));
++		expect(toPersistableDoc(undo)).toEqual(toPersistableDoc(renamed));
++		const redo = commitWorkspace(undo, diffDocsToMutations(undo, next));
++		expect(toPersistableDoc(redo)).toEqual(toPersistableDoc(next));
 +	});
 +
 +	function visitTileField(
@@ -1218,7 +1243,7 @@ index 0ff4e3b2a..db9370b7a 100644
  	it("renames a hidden field on its own records tab without renaming the selected case or worker field", () => {
  		const display = linkColumn(id, "site", "Visit site", "Open", detailsOnly);
  		const site = { name: "site", label: proseText("Site") };
-@@ -1159,11 +1973,39 @@ describe("property fields and Default order", () => {
+@@ -1159,11 +1998,39 @@ describe("property fields and Default order", () => {
  				"detail",
  				detailChoiceGuards(current, moduleUuid),
  			);
@@ -2395,7 +2420,7 @@ index 6e6b26eb4..98343c412 100644
  		? ` The starting value will also be removed because ${SEARCH_INPUT_TYPE_LABELS[pending.next.type]} can't use it.`
  		: "";
 diff --git a/components/builder/case-list-config/seeds.ts b/components/builder/case-list-config/seeds.ts
-index a6cd7b4c2..a728f6a89 100644
+index a6cd7b4c2..6a0e32fa7 100644
 --- a/components/builder/case-list-config/seeds.ts
 +++ b/components/builder/case-list-config/seeds.ts
 @@ -25,6 +25,7 @@ import {
@@ -2426,7 +2451,7 @@ index a6cd7b4c2..a728f6a89 100644
  	readonly platforms?: readonly Platform[];
  	/** The display that owns the sort before a change of kind. */
  	readonly currentKind?: ColumnKind;
-@@ -258,6 +265,38 @@ export function savedFieldSortBlocksDisplay(
+@@ -258,6 +265,41 @@ export function savedFieldSortBlocksDisplay(
  	return sort?.savedFieldSort !== undefined && current !== target;
  }
  
@@ -2443,7 +2468,10 @@ index a6cd7b4c2..a728f6a89 100644
 +	return (
 +		isChoice(property) ||
 +		(!readFrom &&
-+			(context.otherRows?.(via).some((row) => isChoice(row.property(property.name))) ?? false))
++			(context
++				.otherRows?.(via)
++				.some((row) => isChoice(row.property(property.name))) ??
++				false))
 +	);
 +}
 +
@@ -2465,7 +2493,7 @@ index a6cd7b4c2..a728f6a89 100644
  /** A displayed expression can read an authored property that HQ cannot keep
   * as a raw field. A link's explicit sort still names the raw property. */
  export function columnPropertyIssue(
-@@ -265,7 +304,29 @@ export function columnPropertyIssue(
+@@ -265,7 +307,29 @@ export function columnPropertyIssue(
  	column: { readonly kind: ColumnKind; readonly showChoice?: "saved-value" },
  	context: ColumnPropertyContext,
  	via?: ColumnVia,
@@ -2495,7 +2523,7 @@ index a6cd7b4c2..a728f6a89 100644
  	// Showing a hidden field or returning from a Search Only tile to rows
  	// makes a second saved sort name the displayed expression. A time
  	// interval or choice label can't serve as that key. A shown link
-@@ -282,14 +343,19 @@ export function columnPropertyIssue(
+@@ -282,14 +346,19 @@ export function columnPropertyIssue(
  					hqStoresColumnAsExpression(column, property))))
  	)
  		return "saved-field-sort" as const;
@@ -2684,14 +2712,15 @@ index c5d6f70ec..8445c546f 100644
  apostrophe (`'`), which CommCare HQ's date column has no way to store. A curved
  one (’) works.
 diff --git a/e2e/lib/case-workspace-surface-client.tsx b/e2e/lib/case-workspace-surface-client.tsx
-index 10e6542d5..4ad27257a 100644
+index 10e6542d5..5164a2b86 100644
 --- a/e2e/lib/case-workspace-surface-client.tsx
 +++ b/e2e/lib/case-workspace-surface-client.tsx
-@@ -96,8 +96,14 @@ if (scenario === "map") {
+@@ -96,8 +96,15 @@ if (scenario === "map") {
  		},
  	);
  }
-+const sharedChoice = scenario === "shared-choice" || scenario === "search-shared-choice";
++const sharedChoice =
++	scenario === "shared-choice" || scenario === "search-shared-choice";
  // Clients belong to households, whose address a column can show.
 -if (scenario === "related" || scenario === "search-direct-parent") {
 +if (
@@ -2703,7 +2732,7 @@ index 10e6542d5..4ad27257a 100644
  	caseTypes[0] = { ...caseTypes[0], parent_type: "household" } as CaseType;
  	caseTypes.push({
  		name: "household",
-@@ -172,22 +178,96 @@ if (scenario === "photo-link") {
+@@ -172,22 +179,99 @@ if (scenario === "photo-link") {
  		"View photo",
  	);
  }
@@ -2774,7 +2803,10 @@ index 10e6542d5..4ad27257a 100644
 +					kind: "cases",
 +					source: "casedb",
 +					where: [
-+						eq({ kind: "case-row-type" }, { kind: "case-type", caseType: "visit" }),
++						eq(
++							{ kind: "case-row-type" },
++							{ kind: "case-type", caseType: "visit" },
++						),
 +					],
 +				},
 +			},
@@ -2808,7 +2840,7 @@ index 10e6542d5..4ad27257a 100644
  	config.searchInputs = [
  		simpleSearchInputDef(
 diff --git a/e2e/tests/browser/case-workspace-surface.spec.ts b/e2e/tests/browser/case-workspace-surface.spec.ts
-index 6f88da2a6..1878d4c75 100644
+index 6f88da2a6..354c733f9 100644
 --- a/e2e/tests/browser/case-workspace-surface.spec.ts
 +++ b/e2e/tests/browser/case-workspace-surface.spec.ts
 @@ -447,6 +447,34 @@ test("native Search chooser filters, recovers focus, and creates the selected ty
@@ -2846,7 +2878,7 @@ index 6f88da2a6..1878d4c75 100644
  test("direct parent Search keeps its match when a field is renamed or relabeled", async ({
  	page,
  }) => {
-@@ -2004,6 +2032,148 @@ test("a column shows information of the case above the listed one", async ({
+@@ -2004,6 +2032,154 @@ test("a column shows information of the case above the listed one", async ({
  	});
  });
  
@@ -2954,7 +2986,9 @@ index 6f88da2a6..1878d4c75 100644
 +});
 +
 +for (const search of [false, true]) {
-+	test(`changing a column source keeps saved values when only Results reads a choice (Search ${search ? "on" : "off"})`, async ({ page }) => {
++	test(`changing a column source keeps saved values when only Results reads a choice (Search ${search ? "on" : "off"})`, async ({
++		page,
++	}) => {
 +		const scenario = search ? "search-shared-choice" : "shared-choice";
 +		await page.goto(`${peer.origin}?scenario=${scenario}`);
 +		await page.getByRole("button", { name: "Details", exact: true }).click();
@@ -2974,7 +3008,9 @@ index 6f88da2a6..1878d4c75 100644
 +		});
 +		if (search) {
 +			await expect(
-+				page.getByText(/Search results can’t show choice labels from a linked case/),
++				page.getByText(
++					/Search results can’t show choice labels from a linked case/,
++				),
 +			).toBeVisible();
 +			await expect(
 +				page.getByRole("button", { name: "Choice labels", exact: true }),
@@ -2987,7 +3023,9 @@ index 6f88da2a6..1878d4c75 100644
 +		await property.click();
 +		await page.getByRole("menuitem", { name: /^Site code/ }).click();
 +		await expect(property).toContainText("Site code");
-+		await expect(page.getByText("Show choices as", { exact: true })).toHaveCount(0);
++		await expect(
++			page.getByText("Show choices as", { exact: true }),
++		).toHaveCount(0);
 +		expect(savedDob(await savedModule(page))).not.toHaveProperty("showChoice");
 +	});
 +}
@@ -4593,7 +4631,7 @@ index 31cabc4f0..599cde9ab 100644
  		const doc = relatedDoc(false);
  		const next = apply(
 diff --git a/lib/doc/caseDetailTabMutations.ts b/lib/doc/caseDetailTabMutations.ts
-index 8d3330233..861b34101 100644
+index 8d3330233..592b92a1b 100644
 --- a/lib/doc/caseDetailTabMutations.ts
 +++ b/lib/doc/caseDetailTabMutations.ts
 @@ -7,21 +7,22 @@ import {
@@ -4680,7 +4718,26 @@ index 8d3330233..861b34101 100644
  		// Taking a Results-only field off the list (or undoing that edit)
  		// transfers its menu origin to the saved position. Otherwise compare
  		// the Details rows independently of the field's use on Results.
-@@ -432,7 +454,7 @@ export function changedStoredWalk(
+@@ -399,15 +421,16 @@ export function changedStoredWalk(
+ 		if (sameRow(from, to)) continue;
+ 		// Hiding a revealed first field can put it immediately before its
+ 		// tab if the next reveal will still restore that exact row.
++		// Undo can also restore a Details-only field saved there. The
++		// final document must identify the same tab from its wording.
+ 		if (
+ 			from &&
+ 			old.visibleInDetail !== false &&
+ 			column.visibleInDetail === false &&
+-			!column.notOnList &&
+ 			column.kind === "plain" &&
+ 			(finalChoice
+ 				? finalChoice(column.uuid) === "former"
+-				: guard === "restorable")
++				: !column.notOnList && guard === "restorable")
+ 		) {
+ 			nextFormer ??= formerTabs(
+ 				after,
+@@ -432,7 +455,7 @@ export function changedStoredWalk(
  export interface DetailTabMoveIssue {
  	readonly moduleUuid: Uuid;
  	readonly hiddenLink?: string;
@@ -4689,7 +4746,7 @@ index 8d3330233..861b34101 100644
  }
  
  /** Recheck the old and new field identities at admission. A stale neighbor
-@@ -499,13 +521,16 @@ export function implicitTabMembershipChange(
+@@ -499,13 +522,16 @@ export function implicitTabMembershipChange(
  			return {
  				moduleUuid: uuid,
  				...(change.wasHidden && { hiddenLink: change.column.header }),
@@ -6223,7 +6280,7 @@ index c3d7c9a1c..3d40ade9d 100644
  
  
 diff --git a/proof/checks/column_choice_wording.py b/proof/checks/column_choice_wording.py
-index 428e1e8e6..054420b1b 100644
+index 428e1e8e6..90ce8049d 100644
 --- a/proof/checks/column_choice_wording.py
 +++ b/proof/checks/column_choice_wording.py
 @@ -1,8 +1,11 @@
@@ -6450,7 +6507,7 @@ index 428e1e8e6..054420b1b 100644
  
  
  def source_sites(document, records, configuration):
-@@ -93,28 +221,297 @@ def source_sites(document, records, configuration):
+@@ -93,28 +221,304 @@ def source_sites(document, records, configuration):
      return move_sites(*apps)
  
  
@@ -6679,10 +6736,17 @@ index 428e1e8e6..054420b1b 100644
 +    for site, pair in records.items():
 +        if len(site) != 3 or stem not in site[1:]:
 +            continue
-+        if not pair or difference.kind != "removed" or difference.after is not None:
++        if not pair:
 +            return False
 +        owner, prior, current = site
-+        _, _, _, moves, _ = pair
++        _, _, _, moves, options = pair
++        # Only configured options can belong to this column's move. A
++        # removed option can still have an independently disclosed key.
++        position = 0 if stem == prior else 1
++        if not any(name == _variable(option[position]) for option in options):
++            continue
++        if difference.kind != "removed" or difference.after is not None:
++            return False
 +        for old, (new, languages) in moves.items():
 +            if name != (old if stem == prior else new) or code not in languages:
 +                continue
@@ -6836,7 +6900,7 @@ index 4cec07ff5..cdd802054 100644
              found.append(build_sites(observed.a.build.files, observed.a.doc))
              if changes.has_search_order_suffix(document):
 diff --git a/proof/checks/test_column_choice_wording.py b/proof/checks/test_column_choice_wording.py
-index f621b617a..064c68898 100644
+index f621b617a..fbfbe9871 100644
 --- a/proof/checks/test_column_choice_wording.py
 +++ b/proof/checks/test_column_choice_wording.py
 @@ -7,6 +7,8 @@ from types import SimpleNamespace
@@ -6848,7 +6912,7 @@ index f621b617a..064c68898 100644
  
  
  CHANGE = changes.COLUMN_CHOICE_WORDING
-@@ -121,3 +123,399 @@ def test_wrong_screen_position_option_or_menu_does_not_own_a_move(part, replacem
+@@ -121,3 +123,421 @@ def test_wrong_screen_position_option_or_menu_does_not_own_a_move(part, replacem
          assert len(declare(a, b, places)) == 3
          b["modules"][0]["search_config"].update(inline_search=True, auto_launch=True)
          assert not declare(a, b, places)
@@ -7072,6 +7136,28 @@ index f621b617a..064c68898 100644
 +    places = (OWNER, f"/app/translations/fr/{old}", f"/app/translations/fr/{new}")
 +    rows = _check_separate_removal(a, b, before, after, places, f"fr/{NEW}", "Also unused")
 +    assert len(rows) == 16
++
++
++@pytest.mark.parametrize("stem", [OLD, NEW])
++def test_an_unconfigured_option_keeps_its_own_unused_key_disclosure(stem):
++    stale = stem[:-1] + "1"
++    a = app(ORIGINAL, {OLD: "Actif", stale: "Unused option"})
++    b = app(PUBLISHED, {NEW: "Actif"})
++    sites = column_choice_wording.move_sites(a, b)
++    rows = source.compare_sources("choices", a, b)
++    removed, = [row for row in rows if row.at == f"/translations/fr/{stale}"]
++    unused = changes.UNUSED_TRANSLATIONS
++
++    def accepted(row, pointer):
++        first = SimpleNamespace(hq_authored=True, first_publish_places=((CHANGE, PLACES), (unused, (pointer,))))
++        return changes.declared(first, "source", [row], sites=sites)[0]
++
++    assert accepted(removed, f"/app{removed.at}") == [removed]
++    assert not accepted(removed, f"/app{removed.at}-other")
++    # Sharing a stem does not excuse removing an actual choice in a
++    # language that supplied no override.
++    current = replace(removed, at=f"/translations/en/{stem}")
++    assert not accepted(current, f"/app{current.at}")
 +
 +
 +def test_an_empty_assignment_is_unused_beside_an_active_move_in_another_language():
