@@ -7,11 +7,21 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 8
+          fetch-depth: 3
+      - name: Check out the tested base before installing dependencies
+        run: |
+          set -euo pipefail
+          cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
+          base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
+          prior=$(git rev-parse HEAD)
+          git fetch --no-tags --depth=1 origin "$base"
+          git switch --detach "$base"
+          git config user.name "$(git show -s --format=%an "$prior")"
+          git config user.email "$(git show -s --format=%ae "$prior")"
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -25,18 +35,63 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Verify the date filters emitted for Core
-        run: npm test -- --maxWorkers=2 lib/case-store/sql/__tests__/{readings,instantDraws,coreDayNumber,compileExpression.harness,recordCoercions}.postgres.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
-      - name: Check earlier whole-day numbers and selection through coalesce
-        if: ${{ !cancelled() }}
+      - name: Create the candidate with the staged hook
+        id: candidate
         run: |
-          git restore -s 97709d10 --worktree -- lib/case-store/sql/compileExpression.ts
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/case-store/sql/__tests__/readings.postgres.test.ts -t 'each reading gives' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          tail -52 "$RUNNER_TEMP/controls" | cut -c1-280
-          grep -q '"web": 20455' "$RUNNER_TEMP/controls"
-          grep -q '"selected": false' "$RUNNER_TEMP/controls"
+          set -euo pipefail
+          base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
+          git apply --index "$RUNNER_TEMP/changes.patch"
+          test "$(git write-tree)" = "2535663b859deb08ea9494441c638a7b1b31f9ee"
+          git diff --cached --check
+          echo 'staged=true' >> "$GITHUB_OUTPUT"
+          npx lefthook install
+          test -x "$(git rev-parse --git-path hooks/pre-commit)"
+          RAYON_NUM_THREADS=2 git commit -m 'Read each clock field from the value the worker sees' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
+          git diff --exit-code HEAD
+          git diff --check "$base"..HEAD
+          git rev-parse HEAD HEAD^{tree} HEAD^
+          git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD "^$base"
+          git bundle verify "$RUNNER_TEMP/candidate.bundle"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate.bundle
+          if-no-files-found: error
+          retention-days: 3
+      - name: Verify the project after staged formatting
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: npm run lint -- --diagnostic-level=warn --max-diagnostics=none --colors=off
+      - name: Check types
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: npm run typecheck
+      - uses: ./.github/actions/pull-test-image
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Check device clocks with the earlier implementation
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD)
+          git switch --detach "$candidate^"
+          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
+          paths=(lib/commcare/__tests__/instantDraws.ts lib/commcare/__tests__/temporalPrintPaths.test.ts lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts)
+          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
+          result=0
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a device reads the text|branch reads a numeric|native comparisons retain|a worker.s calendar reads|date reads milliseconds|keeps a conditional clock|each reading gives|typed call returns its value' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
+          test "$result" -eq 1
+          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
+          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
+      - name: Check clock fields and nested wait limits
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: >-
+          NO_COLOR=1 npm test -- --maxWorkers=2
+          lib/commcare/__tests__/temporalPrintPaths.test.ts
+          lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
+          lib/case-store/sql/__tests__/readings.postgres.test.ts
+          lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts
+          lib/case-store/sql/__tests__/coreDayNumber.postgres.test.ts
+          lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts
+          lib/case-store/sql/__tests__/recordCoercions.postgres.test.ts
+          lib/preview/app-tests/__tests__/dataRefusal.postgres.test.ts
+          lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts
