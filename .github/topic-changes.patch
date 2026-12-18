@@ -1,3 +1,129 @@
+diff --git a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
+index 4788fe1fb..97814211d 100644
+--- a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
++++ b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
+@@ -652,6 +652,7 @@ describe("property fields and Default order", () => {
+ 			const renamed = commitWorkspace(next, [
+ 				{
+ 					kind: "renameCaseProperties",
++					includeHiddenColumns: true,
+ 					renames: [{ caseType: parent.name, from: unicode, to: "new_area" }],
+ 				},
+ 			]);
+@@ -1045,6 +1046,7 @@ describe("property fields and Default order", () => {
+ 			);
+ 			const command: RenameCasePropertiesMutation = {
+ 				kind: "renameCaseProperties",
++				includeHiddenColumns: true,
+ 				renames: [details, results].map((caseType) => ({
+ 					caseType,
+ 					from: display.field,
+@@ -1180,6 +1182,7 @@ describe("property fields and Default order", () => {
+ 		const renamed = commitWorkspace(next, [
+ 			{
+ 				kind: "renameCaseProperties",
++				includeHiddenColumns: true,
+ 				renames: [{ caseType: household.name, from: unicode, to: "new_area" }],
+ 			},
+ 		]);
+@@ -1393,6 +1396,7 @@ describe("property fields and Default order", () => {
+ 		const renamed = commitWorkspace(restored, [
+ 			{
+ 				kind: "renameCaseProperties",
++				includeHiddenColumns: true,
+ 				renames: [{ caseType: child.name, from: "area", to: "visit_area" }],
+ 			},
+ 		]);
+@@ -1483,6 +1487,7 @@ describe("property fields and Default order", () => {
+ 		const renamed = commitWorkspace(hidden, [
+ 			{
+ 				kind: "renameCaseProperties",
++				includeHiddenColumns: true,
+ 				renames: [{ caseType: parent.name, from: "site", to: "home_site" }],
+ 			},
+ 		]);
+@@ -1532,7 +1537,7 @@ describe("property fields and Default order", () => {
+ 		for (const rename of renames) {
+ 			const result = mutationCommitVerdict(
+ 				old,
+-				[{ kind: "renameCaseProperties", renames: [rename] }],
++				[{ kind: "renameCaseProperties", includeHiddenColumns: true, renames: [rename] }],
+ 				LOOKUP_CONTEXT_UNAVAILABLE,
+ 			);
+ 			if (result.ok) throw new Error("Guessed the owner of Site");
+@@ -1541,20 +1546,25 @@ describe("property fields and Default order", () => {
+ 				/Visit site.*Clients.*Results or Details/,
+ 			);
+ 		}
+-		const renamed = commitWorkspace(old, [
+-			{ kind: "renameCaseProperties", renames },
+-		]);
++		const command = { kind: "renameCaseProperties", includeHiddenColumns: true, renames } as const;
++		const renamed = commitWorkspace(old, [command]);
+ 		const field = (current: BlueprintDoc) =>
+ 			current.modules[moduleUuid].caseListConfig?.columns[2];
+ 		expect(field(renamed)).toMatchObject({ field: "location" });
++		expect(appliedBatch(old, [command]).doc).toEqual(renamed);
++		const staleRename = mutationCommitVerdict(
++			old, [{ kind: "renameCaseProperties", renames }], LOOKUP_CONTEXT_UNAVAILABLE,
++		);
++		if (staleRename.ok) throw new Error("Accepted an edit that omitted a hidden column");
++		expect(staleRename.findings[0].details?.reason).toBe("hidden-column-omitted");
+ 
+-		// An earlier rename remains replayable. An active Results sort
+-		// also identifies its owner, even without a saved tile cell.
++		// The earlier command left a field hidden from both screens
++		// untouched. An explicit Results sort always identified its owner.
+ 		const patientRename: Mutation[] = [
+ 			{ kind: "renameCaseProperties", renames: [renames[0]] },
+ 		];
+ 		expect(field(appliedBatch(old, patientRename).doc)).toMatchObject({
+-			field: "location",
++			field: "site",
+ 		});
+ 		const sorted = commitWorkspace(old, [
+ 			{
+@@ -1738,6 +1748,7 @@ describe("property fields and Default order", () => {
+ 		const renamed = commitWorkspace(next, [
+ 			{
+ 				kind: "renameCaseProperties",
++				includeHiddenColumns: true,
+ 				renames: [
+ 					{ caseType: child.name, from: "site", to: "visit_site" },
+ 					{ caseType: parent.name, from: "site", to: "patient_site" },
+@@ -2151,6 +2162,7 @@ describe("property fields and Default order", () => {
+ 			const renamed = commitWorkspace(next, [
+ 				{
+ 					kind: "renameCaseProperties",
++					includeHiddenColumns: true,
+ 					renames: [{ caseType: owner, from: "area", to: unicode }],
+ 				},
+ 			]);
+diff --git a/lib/agent/tools/__tests__/renameCaseProperties.test.ts b/lib/agent/tools/__tests__/renameCaseProperties.test.ts
+index 39f14da74..8e9e4ad09 100644
+--- a/lib/agent/tools/__tests__/renameCaseProperties.test.ts
++++ b/lib/agent/tools/__tests__/renameCaseProperties.test.ts
+@@ -130,7 +130,7 @@ describe("renameCaseProperties shared SA/MCP tool", () => {
+ 
+ 		expect(outcome.result).not.toHaveProperty("error");
+ 		expect(outcome.mutations).toEqual([
+-			{ kind: "renameCaseProperties", renames: input.renames },
++			{ kind: "renameCaseProperties", includeHiddenColumns: true, renames: input.renames },
+ 		]);
+ 		expect(harness.recordMutations).toHaveBeenCalledTimes(1);
+ 		expect(harness.recordMutations.mock.calls[0]?.[1]).toBe(
+diff --git a/lib/agent/tools/renameCaseProperties.ts b/lib/agent/tools/renameCaseProperties.ts
+index c1c55622e..fb0acfcc4 100644
+--- a/lib/agent/tools/renameCaseProperties.ts
++++ b/lib/agent/tools/renameCaseProperties.ts
+@@ -107,6 +107,7 @@ export const renameCasePropertiesTool = {
+ 		try {
+ 			const mutation: Mutation = {
+ 				kind: "renameCaseProperties",
++				includeHiddenColumns: true,
+ 				renames: input.renames,
+ 			};
+ 			const commit = await guardedMutate(
 diff --git a/lib/commcare/reader/CLAUDE.md b/lib/commcare/reader/CLAUDE.md
 index cdd2d98f4..4500588e5 100644
 --- a/lib/commcare/reader/CLAUDE.md
@@ -341,6 +467,565 @@ index 87bd64a1c..4c55a21bf 100644
  		const destination = table.optionLocaleStems?.get(local) ?? local;
  		const stem = storedColumnLocaleBase(
  			target,
+diff --git a/lib/db/__tests__/canonicalMutationFold.test.ts b/lib/db/__tests__/canonicalMutationFold.test.ts
+index d1f2ac80b..4875f499d 100644
+--- a/lib/db/__tests__/canonicalMutationFold.test.ts
++++ b/lib/db/__tests__/canonicalMutationFold.test.ts
+@@ -3,6 +3,7 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+ import { toPersistableDoc } from "@/lib/doc/fieldParent";
+ import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
+ import { MutationWireCanonicalityError } from "@/lib/doc/mutationAdmission";
++import { tileCell } from "@/lib/domain";
+ import { proseText } from "@/lib/domain/prose";
+ import type { LookupRevision } from "@/lib/lookup/types";
+ import { replayCanonicalAppChangeSuffix } from "../canonicalMutationFold";
+@@ -120,6 +121,60 @@ function replay(
+ }
+ 
+ describe("replayCanonicalAppChangeSuffix", () => {
++	it.each(["related", "hidden"] as const)(
++		"replays the saved rename without changing a %s column",
++		(screen) => {
++			const list = caseListConfig([
++				{ field: "case_name", header: "Name" },
++				{ field: screen === "related" ? "state" : "site", header: "Site" },
++			]);
++			const [first, second] = list.columns;
++			if (second.kind !== "plain") throw new Error("Expected a property");
++			if (screen === "related") second.via = [{ identifier: "site" }];
++			else {
++				list.tile = {};
++				first.tile = tileCell(0, 0, 6, 1);
++				second.visibleInList = false;
++				second.visibleInDetail = false;
++			}
++			const from = screen === "related" ? "a" : "site";
++			const to = screen === "related" ? "state" : "location";
++			const doc = buildDoc({
++				modules: [{
++					name: "Patients",
++					caseType: "patient",
++					caseListConfig: list,
++					forms: [{
++						name: "Visit",
++						type: "followup",
++						fields: [f({ kind: "text", id: "note", label: proseText("Note") })],
++					}],
++				}],
++				caseTypes: [
++					{
++						name: "patient",
++						properties: [{ name: from, label: "Status" }],
++						relations: ["patient", "household"].map(targetType => ({
++							identifier: "site", targetType, relationship: "child" as const,
++						})),
++					},
++					{ name: "household", properties: [{ name: "state", label: "State" }] },
++				],
++			});
++			const result = replay({
++				baselineSnapshotText: JSON.stringify(toPersistableDoc(doc)),
++				expectedHeadSeq: "5",
++				suffix: [row("5", [{
++					kind: "renameCaseProperties",
++					renames: [{ caseType: "patient", from, to }],
++				}])],
++			});
++			const [menu] = Object.values(result.snapshot.modules);
++			expect(menu.caseListConfig?.columns[1]).toEqual(second);
++			expect(result.snapshot.caseTypes?.[0].properties[0].name).toBe(to);
++		},
++	);
++
+ 	it("allows historical invalid state to be healed before the one final gate", () => {
+ 		const result = replay({
+ 			baselineSnapshotText: JSON.stringify(INVALID_BASELINE),
+diff --git a/lib/doc/CLAUDE.md b/lib/doc/CLAUDE.md
+index f23e00c50..41fbb8b4a 100644
+--- a/lib/doc/CLAUDE.md
++++ b/lib/doc/CLAUDE.md
+@@ -285,6 +285,14 @@ What else a batch asks of the whole app, and from which state:
+   are read from one settled copy taken after the rewrite. A language's
+   entries keep their keys unless an option moved. Swaps and cycles rebuild
+   all keys together so a destination cannot overwrite its next source.
++  Replay checks the same one-to-one relation and vacancy as admission.
++  Only a new edit or its inverse checks whether a related read or write
++  would change meaning. New commands carry `includeHiddenColumns: true`
++  through history and peer replay. Older batches left fields with no
++  projection on either screen untouched, including hidden tile fields
++  without an explicit sort. The gate rejects a stale command that would
++  miss a hidden field. If a new write blocks Undo, its rejected value can
++  identify the rename only when that destination is unique.
+ - A change to an opening record reads the stored choices of the form and
+   its parent directly. An implicit menu choice alone needs the current
+   link analysis to allocate tags and include a generated worker choice.
+diff --git a/lib/doc/__tests__/casePropertyRenames.test.ts b/lib/doc/__tests__/casePropertyRenames.test.ts
+index 599cde9ab..5f6e0b36e 100644
+--- a/lib/doc/__tests__/casePropertyRenames.test.ts
++++ b/lib/doc/__tests__/casePropertyRenames.test.ts
+@@ -318,6 +318,31 @@ describe("explicit app-wide case-property rename", () => {
+ 		});
+ 	});
+ 
++	it("identifies the later Saves to target when Undo restores several names", () => {
++		const start = editDoc(fixture(), (draft) => {
++			for (const name of ["first.name", "last.name"])
++				draft.caseTypes?.[0].properties.push({
++					name,
++					label: proseText(name),
++					data_type: "text",
++				});
++		});
++		const command = rename(
++			{ caseType: "patient", from: "first.name", to: "first_name" },
++			{ caseType: "patient", from: "last.name", to: "last_name" },
++		);
++		const changed = apply(start, [command]);
++		const inverse = invertCasePropertyRenameMutation(command, start, changed);
++		const latest = apply(changed, savesTo(changed, FIELD_B, "last_name"));
++		expect(
++			reviewCasePropertyRenames(latest, inverse.renames, LOOKUP_CONTEXT_UNAVAILABLE),
++		).toEqual({
++			ok: false,
++			renameIndex: 1,
++			reason: expect.stringContaining("“last_name” can’t use the name “last.name”"),
++		});
++	});
++
+ 	it("keeps a Search for two record types from picking up a new related ID", () => {
+ 		const start = editDoc(fixture(), (draft) => {
+ 			const menu = draft.modules[MODULE];
+@@ -692,6 +717,7 @@ describe("explicit app-wide case-property rename", () => {
+ 			from: "area",
+ 			to: "district",
+ 		});
++		command.includeHiddenColumns = true;
+ 		for (const doc of [source, translated]) {
+ 			const hidden = apply(doc, [
+ 				{
+diff --git a/lib/doc/casePropertyRenameImpact.ts b/lib/doc/casePropertyRenameImpact.ts
+index d6fa87d68..1ed77bbe7 100644
+--- a/lib/doc/casePropertyRenameImpact.ts
++++ b/lib/doc/casePropertyRenameImpact.ts
+@@ -207,6 +207,7 @@ export function casePropertyRenameImpact(
+ ): CasePropertyRenameImpact {
+ 	const planned = planCasePropertyRenames(doc, {
+ 		kind: "renameCaseProperties",
++		includeHiddenColumns: true,
+ 		renames: renames.map(({ caseType, from, to }) => ({
+ 			caseType,
+ 			from,
+diff --git a/lib/doc/casePropertyRenameReview.ts b/lib/doc/casePropertyRenameReview.ts
+index 166ab0024..6cb825bdb 100644
+--- a/lib/doc/casePropertyRenameReview.ts
++++ b/lib/doc/casePropertyRenameReview.ts
+@@ -30,6 +30,7 @@ export function reviewCasePropertyRenames(
+ 	}
+ 	const mutation = {
+ 		kind: "renameCaseProperties" as const,
++		includeHiddenColumns: true as const,
+ 		renames: renames.map(({ caseType, from, to }) => ({
+ 			caseType,
+ 			from,
+diff --git a/lib/doc/casePropertyRenames.ts b/lib/doc/casePropertyRenames.ts
+index 844819068..310bb87b7 100644
+--- a/lib/doc/casePropertyRenames.ts
++++ b/lib/doc/casePropertyRenames.ts
+@@ -67,6 +67,7 @@ export type CasePropertyRenamePlanIssueReason =
+ 	| "related-read-changes-meaning"
+ 	| "incompatible-property-name"
+ 	| "shared-write-changes-meaning"
++	| "hidden-column-omitted"
+ 	| "shared-menu-property";
+ 
+ export interface CasePropertyRenamePlanIssue {
+@@ -97,6 +98,8 @@ export function casePropertyRenameMessage(
+ 			return `A setting that uses “${issue.from}” can’t use the name “${issue.to}”. You can change that setting first or choose another name.`;
+ 		case "source-missing":
+ 			return "This property is no longer in the app. Refresh the list.";
++		case "hidden-column-omitted":
++			return "This edit would leave a hidden field behind. You can reload the app and rename the property again.";
+ 		case "shared-write-changes-meaning":
+ 			return `A linked write in ${issue.dependent} saves “${issue.linkedProperty}” on whichever case the link reaches. You can review that write first.`;
+ 		case "related-read-changes-meaning":
+@@ -131,6 +134,7 @@ export interface CasePropertyRenamePlanEntry {
+ 
+ export interface CasePropertyRenamePlan {
+ 	readonly entries: readonly CasePropertyRenamePlanEntry[];
++	readonly includeHiddenColumns?: true;
+ }
+ 
+ export type RenameCasePropertiesMutation = Extract<
+@@ -170,13 +174,10 @@ function issue(
+  * properties, and an occupied destination moves away in the same relation. Authoritative row and parked-value
+  * vacancy is re-proved inside the persistence transaction.
+  */
+-export function planCasePropertyRenames(
++export function casePropertyRenameRelation(
+ 	doc: BlueprintDoc,
+ 	mutation: RenameCasePropertiesMutation,
+-	{ checkHiddenTiles = false }: { checkHiddenTiles?: boolean } = {},
+-):
+-	| { readonly ok: true; readonly plan: CasePropertyRenamePlan }
+-	| { readonly ok: false; readonly issue: CasePropertyRenamePlanIssue } {
++) {
+ 	const sources = new Map<string, number>();
+ 	const firstChangeByName = new Map<string, number>();
+ 	const destinations = new Map<string, number>();
+@@ -224,6 +225,31 @@ export function planCasePropertyRenames(
+ 		}
+ 	}
+ 
++	const plan: CasePropertyRenamePlan = {
++		...(mutation.includeHiddenColumns && { includeHiddenColumns: true as const }),
++		entries: mutation.renames
++			.map(({ caseType, from, to }) => ({ caseType, from, to }))
++			.toSorted(
++				(a, b) =>
++					a.caseType.localeCompare(b.caseType) ||
++					a.from.localeCompare(b.from) ||
++					a.to.localeCompare(b.to),
++			),
++	};
++	return { ok: true as const, plan, sources, destinations, firstChangeByName, existingProperties };
++}
++
++/** Only a new edit (including Undo) has to satisfy today's dependency
++ * checks. Reconstructing a saved batch still requires a bijection. */
++export function planCasePropertyRenames(
++	doc: BlueprintDoc,
++	mutation: RenameCasePropertiesMutation,
++):
++	| { readonly ok: true; readonly plan: CasePropertyRenamePlan }
++	| { readonly ok: false; readonly issue: CasePropertyRenamePlanIssue } {
++	const relation = casePropertyRenameRelation(doc, mutation);
++	if (!relation.ok) return relation;
++	const { plan, sources, destinations, firstChangeByName, existingProperties } = relation;
+ 	const relations = caseTypesWithRelations(doc);
+ 	const newName = (type: string, field: string) => {
+ 		const index = sources.get(pairKey(type, field));
+@@ -288,10 +314,8 @@ export function planCasePropertyRenames(
+ 
+ 			// Older hides left no record of the last display. In the absence
+ 			// of placement or sort evidence, also ask where a Details hide
+-			// would restore this field. Historical batches still replay the
+-			// original Results interpretation.
++			// would restore this field.
+ 			if (
+-				!checkHiddenTiles ||
+ 				!module.caseListConfig?.detailTabs ||
+ 				col.visibleInDetail !== false ||
+ 				col.notOnList ||
+@@ -394,11 +418,13 @@ export function planCasePropertyRenames(
+ 					capture,
+ 					"shared-menu-property",
+ 				);
+-			if (property.types.length < 2) continue;
++			if (property.types.length < 2 && !property.hiddenColumn) continue;
+ 			const indexes = property.types.map((type) =>
+ 				sources.get(pairKey(type, property.name)),
+ 			);
+ 			const first = indexes.find((index) => index !== undefined);
++			if (first !== undefined && property.hiddenColumn && !mutation.includeHiddenColumns)
++				return issue(mutation.renames[first], first, "hidden-column-omitted");
+ 			if (
+ 				first !== undefined &&
+ 				indexes.some(
+@@ -412,19 +438,7 @@ export function planCasePropertyRenames(
+ 		}
+ 	}
+ 
+-	return {
+-		ok: true,
+-		plan: {
+-			entries: mutation.renames
+-				.map(({ caseType, from, to }) => ({ caseType, from, to }))
+-				.toSorted(
+-					(a, b) =>
+-						a.caseType.localeCompare(b.caseType) ||
+-						a.from.localeCompare(b.from) ||
+-						a.to.localeCompare(b.to),
+-				),
+-		},
+-	};
++	return { ok: true, plan };
+ }
+ 
+ /**
+@@ -468,6 +482,7 @@ export function invertCasePropertyRenameMutation(
+ 	}
+ 	return {
+ 		kind: "renameCaseProperties",
++		...(mutation.includeHiddenColumns && { includeHiddenColumns: true as const }),
+ 		renames: mutation.renames.map(({ caseType, from, to }) => ({
+ 			caseType,
+ 			from: to,
+@@ -533,7 +548,7 @@ export function applyCasePropertyRenamePlan(
+ 	);
+ 	const resolve = (caseType: string, property: string): string | undefined =>
+ 		destinationBySource.get(pairKey(caseType, property));
+-	rewriteCasePropertyCarriers(draft, resolve, before);
++	rewriteCasePropertyCarriers(draft, resolve, before, "rename", !!plan.includeHiddenColumns);
+ }
+ 
+ /** A column output keeps its column and role, but its slot identifies
+@@ -582,6 +597,7 @@ export function rewriteCasePropertyCarriers(
+ 	resolve: (caseType: string, property: string) => string | undefined,
+ 	before: BlueprintDoc,
+ 	mode: "rename" | "project-names" = "rename",
++	includeHiddenColumns = true,
+ ): void {
+ 	const relationTypes = caseTypesWithRelations(before);
+ 	// Snapshot the written names before rewriting any slot. A formula and
+@@ -649,7 +665,7 @@ export function rewriteCasePropertyCarriers(
+ 	}
+ 	const readRelations = () => relationTypes;
+ 	for (const module of Object.values(doc.modules)) {
+-		rewriteModuleCaseRefs(module, resolve, before, readRelations);
++		rewriteModuleCaseRefs(module, resolve, before, readRelations, includeHiddenColumns);
+ 	}
+ 	for (const automation of Object.values(doc.automations ?? {})) {
+ 		rewriteAutomationCaseProperties(readRelations, automation, resolve);
+@@ -985,6 +1001,7 @@ export function isCasePropertyRenameShapedEndpointDelta(
+ 
+ 	const mutation: RenameCasePropertiesMutation = {
+ 		kind: "renameCaseProperties",
++		includeHiddenColumns: true,
+ 		renames,
+ 	};
+ 	const planned = planCasePropertyRenames(prev, mutation);
+diff --git a/lib/doc/commitVerdicts.ts b/lib/doc/commitVerdicts.ts
+index ffb3f42de..011817496 100644
+--- a/lib/doc/commitVerdicts.ts
++++ b/lib/doc/commitVerdicts.ts
+@@ -484,7 +484,9 @@ export interface PreparedMutationCandidate {
+ 	readonly identityAdmissionIssue?: MutationIdentityAdmissionIssue;
+ 	readonly sequenceAdmissionIssue?: MutationSequenceAdmissionIssue;
+ 	readonly targetAdmissionIssue?: true;
+-	readonly renamePlanIssue?: CasePropertyRenamePlanIssue;
++	readonly renamePlanIssue?:
++		| CasePropertyRenamePlanIssue
++		| { readonly mutationIndex: 0; readonly reason: "incompatible-property-name" };
+ 	/** The first mutation the reducer refused (`MutationRefusal`): the stored
+ 	 *  shape cannot hold its result, so the batch commits none of it. */
+ 	readonly refusedMutation?: {
+@@ -666,9 +668,7 @@ function* prepareSteps(
+ 	const renamePlan =
+ 		renameMutation === undefined
+ 			? undefined
+-			: planCasePropertyRenames(prevDoc, renameMutation, {
+-					checkHiddenTiles: true,
+-				});
++			: planCasePropertyRenames(prevDoc, renameMutation);
+ 	if (renamePlan !== undefined && !renamePlan.ok)
+ 		return {
+ 			mutations,
+@@ -699,24 +699,46 @@ function* prepareSteps(
+ 	// may have added a write, native column or preload since the rename.
+ 	// Recheck the rewritten carriers before validators or emitters use them.
+ 	if (renameMutation) {
+-		const renameIndex = renameMutation.renames.findIndex(
+-			({ to }) => !authoredCasePropertyNameSchema.safeParse(to).success,
+-		);
+-		if (
+-			renameIndex !== -1 &&
+-			!blueprintDocSchema.safeParse(toPersistableDoc(nextDoc)).success
+-		)
+-			return {
+-				mutations,
+-				nextDoc: prevDoc,
+-				results: [],
+-				renamePlanIssue: {
+-					...renameMutation.renames[renameIndex],
+-					mutationIndex: 0,
+-					renameIndex,
+-					reason: "incompatible-property-name",
+-				},
+-			};
++		const restored = new Map<string, number | null>();
++		for (const [index, { to }] of renameMutation.renames.entries()) {
++			if (!authoredCasePropertyNameSchema.safeParse(to).success)
++				restored.set(to, restored.has(to) ? null : index);
++		}
++		if (restored.size) {
++			const snapshot = toPersistableDoc(nextDoc);
++			const result = blueprintDocSchema.safeParse(snapshot);
++			if (!result.success) {
++				// Look up the rejected value once per finding. A container error
++				// or a name shared across types cannot identify a single rename.
++				let renameIndex: number | undefined;
++				for (const problem of result.error.issues) {
++					let value: unknown = snapshot;
++					for (const key of problem.path) {
++						if (!value || typeof value !== "object" || !Object.hasOwn(value, key))
++							break;
++						value = Reflect.get(value, key);
++					}
++					if (typeof value !== "string") continue;
++					const index = restored.get(value);
++					if (index == null) continue;
++					renameIndex = index;
++					break;
++				}
++				return {
++					mutations,
++					nextDoc: prevDoc,
++					results: [],
++					renamePlanIssue: {
++						mutationIndex: 0,
++						reason: "incompatible-property-name",
++						...(renameIndex !== undefined && {
++							...renameMutation.renames[renameIndex],
++							renameIndex,
++						}),
++					},
++				};
++			}
++		}
+ 		// A new name can make an existing Search field or saved wording
+ 		// read another case type. Only the rewritten document tells us
+ 		// whether the same menu would still allow the inverse.
+@@ -724,13 +746,13 @@ function* prepareSteps(
+ 			nextDoc,
+ 			{
+ 				kind: "renameCaseProperties",
++				includeHiddenColumns: renameMutation.includeHiddenColumns,
+ 				renames: renameMutation.renames.map(({ caseType, from, to }) => ({
+ 					caseType,
+ 					from: to,
+ 					to: from,
+ 				})),
+ 			},
+-			{ checkHiddenTiles: true },
+ 		);
+ 		if (!inverse.ok)
+ 			return {
+@@ -981,14 +1003,18 @@ function admissionIssueVerdict(
+ 				validationError(
+ 					"MUTATION_CASE_PROPERTY_RENAME_INVALID",
+ 					"app",
+-					casePropertyRenameMessage(issue),
++					"renameIndex" in issue
++						? casePropertyRenameMessage(issue)
++						: "A setting can’t use one of these property names. You can check which properties your settings use or choose other names.",
+ 					{},
+ 					{
+ 						mutationIndex: String(issue.mutationIndex),
+-						renameIndex: String(issue.renameIndex),
+-						caseType: issue.caseType,
+-						from: issue.from,
+-						to: issue.to,
++						...("renameIndex" in issue && {
++							renameIndex: String(issue.renameIndex),
++							caseType: issue.caseType,
++							from: issue.from,
++							to: issue.to,
++						}),
+ 						reason: issue.reason,
+ 					},
+ 				),
+diff --git a/lib/doc/hooks/useBlueprintMutations.ts b/lib/doc/hooks/useBlueprintMutations.ts
+index c9708b096..d796ab653 100644
+--- a/lib/doc/hooks/useBlueprintMutations.ts
++++ b/lib/doc/hooks/useBlueprintMutations.ts
+@@ -2436,6 +2436,7 @@ export function createBlueprintMutations(
+ 					guardedApply([
+ 						{
+ 							kind: "renameCaseProperties",
++							includeHiddenColumns: true,
+ 							renames: renames.map(({ caseType, from, to }) => ({
+ 								caseType,
+ 								from,
+diff --git a/lib/doc/moduleCaseProperties.ts b/lib/doc/moduleCaseProperties.ts
+index 19b79cbd1..d61ca10b2 100644
+--- a/lib/doc/moduleCaseProperties.ts
++++ b/lib/doc/moduleCaseProperties.ts
+@@ -16,7 +16,7 @@ import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
+ import { tileGroupingCaseLeaves } from "@/lib/domain/caseTileConnectionTest";
+ import { casePropertyIn } from "@/lib/domain/caseTypes";
+ import { menuChoiceGuards } from "@/lib/domain/detailChoiceGuards";
+-import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
++import { columnCaseScopes, columnRunsOnResults } from "@/lib/domain/expression/detailRowScope";
+ import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
+ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+ 
+@@ -34,6 +34,7 @@ interface MenuProperty {
+ 	readonly name: string;
+ 	readonly types: readonly string[];
+ 	readonly throughRelation: boolean;
++	readonly hiddenColumn?: boolean;
+ 	rename(name: string): void;
+ }
+ 
+@@ -192,6 +193,11 @@ export function* moduleCaseProperties(
+ 		];
+ 		yield {
+ 			slot: "case_list_column_field",
++			// Prior commands visited a hidden Results sort, but no property
++			// with neither a display nor an explicit sort.
++			hiddenColumn: column.visibleInDetail === false &&
++				!columnRunsOnResults(original, column) &&
++				(column.notOnList === true || !column.sort || column.field === "case_id"),
+ 			name: column.field,
+ 			types,
+ 			throughRelation: column.via !== undefined,
+diff --git a/lib/doc/mutations/index.ts b/lib/doc/mutations/index.ts
+index 9010cbb5f..10f35ee8e 100644
+--- a/lib/doc/mutations/index.ts
++++ b/lib/doc/mutations/index.ts
+@@ -17,7 +17,7 @@ import {
+ 	applyCasePropertyRenamePlan,
+ 	applyReservedNameWrites,
+ 	CasePropertyRenamePlanError,
+-	planCasePropertyRenames,
++	casePropertyRenameRelation,
+ } from "@/lib/doc/casePropertyRenames";
+ import { rebuildFieldParent } from "@/lib/doc/fieldParent";
+ import {
+@@ -121,7 +121,7 @@ function dispatchMutation(
+ 			// draft no write has reached stands at the value of the document
+ 			// it was drawn from, whose answers are derived once and kept.
+ 			const before = settledCopyOf(draft);
+-			const plan = planCasePropertyRenames(before, mut);
++			const plan = casePropertyRenameRelation(before, mut);
+ 			if (!plan.ok) throw new CasePropertyRenamePlanError(plan.issue);
+ 			applyCasePropertyRenamePlan(draft, plan.plan, before);
+ 			applyReservedNameWrites(draft, mut);
+diff --git a/lib/doc/mutations/referenceRewrites.ts b/lib/doc/mutations/referenceRewrites.ts
+index fa1cb9f6b..3f76b4940 100644
+--- a/lib/doc/mutations/referenceRewrites.ts
++++ b/lib/doc/mutations/referenceRewrites.ts
+@@ -201,6 +201,7 @@ export function rewriteModuleCaseRefs(
+ 	resolveCaseProperty: CasePropertyNameResolver,
+ 	doc: BlueprintDoc,
+ 	readRelations: () => readonly CaseType[],
++	includeHiddenColumns: boolean,
+ ): ModuleCaseRefRewrites {
+ 	const ops = { resolveCaseProperty, caseTypes: readRelations() };
+ 	let columnsRewritten = 0;
+@@ -212,6 +213,7 @@ export function rewriteModuleCaseRefs(
+ 			astRefsRewritten += rewriteExpressions(mod, `${slot.path}.filter`, ops);
+ 	}
+ 	for (const property of moduleCaseProperties(doc, mod, readRelations)) {
++		if (!includeHiddenColumns && property.hiddenColumn) continue;
+ 		const next = property.types
+ 			.map((type) => resolveCaseProperty(type, property.name))
+ 			.find((name) => name !== undefined);
+diff --git a/lib/doc/types.ts b/lib/doc/types.ts
+index 8fe5f5e7f..b74aeb72d 100644
+--- a/lib/doc/types.ts
++++ b/lib/doc/types.ts
+@@ -1601,6 +1601,10 @@ function createMutationSchema({
+ 		// invertible command.
+ 		z.object({
+ 			kind: z.literal("renameCaseProperties"),
++			// Earlier commands didn't update a field with no projection on
++			// either screen. Record that intent in the batch itself so replay
++			// never has to infer it from the version of the editor.
++			includeHiddenColumns: z.literal(true).optional(),
+ 			renames: z
+ 				.array(
+ 					z.strictObject({
 diff --git a/lib/preview/engine/__tests__/caseReadChoreography.test.ts b/lib/preview/engine/__tests__/caseReadChoreography.test.ts
 index 6dce6092a..33c84da3e 100644
 --- a/lib/preview/engine/__tests__/caseReadChoreography.test.ts
@@ -400,6 +1085,18 @@ index 3f0893751..1f3c211b2 100644
  			return [];
  		const distance =
  			column.kind === "worker-distance" &&
+diff --git a/lib/preview/engine/casePropertyRenamePreflight.ts b/lib/preview/engine/casePropertyRenamePreflight.ts
+index 2739a1187..e8253a632 100644
+--- a/lib/preview/engine/casePropertyRenamePreflight.ts
++++ b/lib/preview/engine/casePropertyRenamePreflight.ts
+@@ -91,6 +91,7 @@ export async function preflightCasePropertyRenamesAction(input: {
+ 				admitted = admitMutationBatch([
+ 					{
+ 						kind: "renameCaseProperties",
++						includeHiddenColumns: true,
+ 						renames: renamesFromInput(input),
+ 					},
+ 				]);
 diff --git a/proof/checks/column_choice_wording.py b/proof/checks/column_choice_wording.py
 index 90ce8049d..f36d02de4 100644
 --- a/proof/checks/column_choice_wording.py
@@ -1396,3 +2093,18 @@ index 30a09e735..e8725e624 100644
  			{
  				"check": "proof2",
  				"artifact": "*app_strings:*",
+diff --git a/proof/matrix/exemptions.json b/proof/matrix/exemptions.json
+index b112cd8e7..4b711c156 100644
+--- a/proof/matrix/exemptions.json
++++ b/proof/matrix/exemptions.json
+@@ -111,10 +111,6 @@
+ 		"reason": "not-in-app-source",
+ 		"note": "Every key is of a lookup family, which no app's source holds; lib/deployment/reading/projectData/__tests__/lookupTables.test.ts reads CommCare HQ's retained lookup answers."
+ 	},
+-	"expressions-and-data/suite-variable-references": {
+-		"reason": "stated-by-its-part",
+-		"note": "Part 08 decided it (its section 9.3): a variable the suite declares exists only in the suite CommCare HQ's build writes, and a source's own $name is refused under its slot's entry, so no reading names this entry."
+-	},
+ 	"expressions-and-data/table-or-row-count-beyond-nova-s-caps-5-000-rows-250-columns-64": {
+ 		"reason": "not-in-app-source",
+ 		"note": "Lookup values live outside app source. proof/hq/test_lookup_upload.py checks the exact workbook row limit through HQ’s workbook reader. lib/export/__tests__/boundaryValidation.test.ts checks Nova’s aggregate archive row limit across inline and paged fixtures."
