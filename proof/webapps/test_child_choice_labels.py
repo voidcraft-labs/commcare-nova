@@ -32,6 +32,7 @@ def test_web_apps_keeps_a_child_tabs_own_choice_labels(
         assert selected["detail"]["tabs"] == [
             {"title": "Household", "active": False}, {"title": "Members", "active": True},
         ]
-        assert table == [["Member", header], ["Juniper", "Complete"]]
+        # The child table's headings are displayed in capitals by Web Apps.
+        assert table == [["MEMBER", header.upper()], ["Juniper", "Complete"]]
 
     exercise_child_labels(webapps_documents["hq-advanced"], editor_driver, formplayer_runner, worker)
