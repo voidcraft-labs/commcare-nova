@@ -64,13 +64,10 @@ export function functionAvailability(name: FunctionName): {
 							? `${label}, over Search results`
 							: label;
 		// A menu's Search sends the list filter as its search condition when it
-		// has none of its own, and CommCare HQ's case search refuses it. A
-		// calculated sort holds a draw only on a menu without Search.
+		// has none of its own. Only that shared filter needs this caveat.
 		held.push(
 			withSearch !== undefined && withSearch.verdict !== "held"
-				? site === "detail-order"
-					? `${within}, on a menu without Search`
-					: `${within}, unless the menu's Search also uses it as the search condition`
+				? `${within}, unless the menu's Search also uses it as the search condition`
 				: within,
 		);
 	}

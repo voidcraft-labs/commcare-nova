@@ -31,6 +31,7 @@ SCENARIOS = {
     "conditional-search-children",
     "detail-layout",
     "named-layout",
+    "named-headings",
     "persistent-line",
     "persistent-inline",
     "persistent-external",
@@ -143,14 +144,28 @@ def test_hq_details_keep_novas_tile_contract(native):
             assert [name for name, _ in observed["variables"]] == ["case_id"]
         native_contract = detail_contract(hq, parsed)
         assert detail_contract(local, parsed) == native_contract, record["scenario"]
-        if record["scenario"] == "named-layout":
+        if record["scenario"] in ("named-layout", "named-headings"):
             cells = native_contract["m0_case_short"]["fields"]
-            assert len(cells) == 11
+            assert len(cells) == (12 if record["scenario"] == "named-headings" else 11)
             assert [cell["style"]["grid"]["grid-x"] for cell in cells[:10]] == ["0", "1", "6", "7", "0", "1", "6", "7", "0", "1"]
             assert [(cell["format"], cell["templateWidth"]) for cell in cells[:2]] == [("plain", None), ("invisible", None)]
             assert cells[0]["headerLabels"] == [] and len(cells[1]["headerLabels"]) == 1
             assert cells[1]["valueLabels"][0][1] == "\u2005"
             assert cells[-1]["style"] is None and cells[-1]["templateWidth"] == "0"
+            if record["scenario"] == "named-headings":
+                # The link stays in its cell. Its address is sorted separately.
+                # An overdue marker hides the usual list heading but prints
+                # that same locale inside the tile.
+                for slot, form in ((3, "markdown"), (5, "late-flag"), (7, "address"), (9, "geo-points")):
+                    cell = cells[slot]
+                    assert cell["format"] == form, cell
+                    [heading] = cell["headerLabels"]
+                    assert cell["valueLabels"] == [(heading, "\u2005")], cell
+                assert cells[8]["format"] == "geo-boundary", cells[8]
+                assert cells[8]["headerLabels"] == cells[8]["valueLabels"] == []
+                assert cells[3]["sort"] is None
+                assert cells[3]["value"] != cells[-1]["value"]
+                assert cells[-1]["sort"]["order"] == "2"
         if record["scenario"] == "detail-layout":
             fields = native_contract["m0_case_long"]["fields"]
             assert [field["style"]["grid"]["grid-y"] for field in fields] == ["0", "1", "2"]

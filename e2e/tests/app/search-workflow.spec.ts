@@ -565,17 +565,19 @@ test("a list lets its Search action's search, and a Search screen asked for agai
 	});
 });
 
-test("clearing a completed desktop search requests all matches and keeps the cleared answers on Back", {
-	tag: "@seed:search-standing",
-}, async ({ scenario, page }) => {
-	const { searchStanding } = seedFor(scenario, "search-standing");
-	const { clinic, finding, searched, other, prompt } = SEARCH_STANDING_SEED;
-	await page.setViewportSize({ width: 1280, height: 900 });
+async function openDesktopSearch(
+	page: Page,
+	searchStanding: { appId: string; route: string },
+	menu:
+		| typeof SEARCH_STANDING_SEED.searching
+		| typeof SEARCH_STANDING_SEED.finding,
+) {
+	const { clinic, prompt } = SEARCH_STANDING_SEED;
 	const editor = await openWorkflowSetting(
 		page,
 		buildUrl(searchStanding.route, {
 			kind: "search-config",
-			moduleUuid: finding.moduleUuid,
+			moduleUuid: menu.moduleUuid,
 		}),
 	);
 	const saved = page.waitForResponse(
@@ -595,13 +597,66 @@ test("clearing a completed desktop search requests all matches and keeps the cle
 	const menuItem = (name: string) =>
 		main.getByRole("button", { name: new RegExp(`^${name}\\b`) });
 	await menuItem(clinic.name).click();
-	await menuItem(finding.name).click();
+	await menuItem(menu.name).click();
 	const rows = main
 		.getByRole("list", { name: "Cases", exact: true })
 		.getByRole("listitem");
 	await expect(rows).toHaveCount(2);
 	const search = main.getByRole("search", { name: "Search" });
 	const answer = search.getByRole("textbox", { name: prompt.label });
+	return { main, menuItem, rows, search, answer };
+}
+
+test("a desktop form menu replaces Search and Back returns focus to the chosen patient", {
+	tag: "@seed:search-standing",
+}, async ({ scenario, page }) => {
+	const { searchStanding } = seedFor(scenario, "search-standing");
+	const { searching, searched } = SEARCH_STANDING_SEED;
+	await page.setViewportSize({ width: 1800, height: 900 });
+	const { main, rows, search, answer } = await openDesktopSearch(
+		page,
+		searchStanding,
+		searching,
+	);
+	const second = rows
+		.nth(1)
+		.getByRole("button", { name: /^View details for / });
+	await second.click();
+	const proceed = main.getByRole("button", { name: "Continue", exact: true });
+	await expect(proceed).toBeVisible();
+	// Wide enough for side-by-side Search and Details. The menu reached
+	// from Details has no sidebar to submit another patient's search.
+	await expect(search).toBeVisible();
+	await proceed.click();
+	await expect(main.locator("[data-form-menu-case-title]")).toBeVisible();
+	await expect(search).toHaveCount(0);
+	await expect(main.getByRole("button", { name: "Clear search" })).toHaveCount(
+		0,
+	);
+	await page.goBack();
+	await expect(second).toBeFocused();
+	await answer.fill(searched.answer);
+	await search
+		.getByRole("button", { name: "Search All Cases", exact: true })
+		.click();
+	await expect(rows).toHaveCount(1);
+	await expect(rows.first()).toContainText(searched.caseName);
+	await main.getByRole("button", { name: "Clear search" }).click();
+	await expect(answer).toHaveValue("");
+	await expect(rows).toHaveCount(2);
+});
+
+test("clearing a completed desktop search requests all matches and keeps the cleared answers on Back", {
+	tag: "@seed:search-standing",
+}, async ({ scenario, page }) => {
+	const { searchStanding } = seedFor(scenario, "search-standing");
+	const { finding, searched, other, prompt } = SEARCH_STANDING_SEED;
+	await page.setViewportSize({ width: 1280, height: 900 });
+	const { main, menuItem, rows, search, answer } = await openDesktopSearch(
+		page,
+		searchStanding,
+		finding,
+	);
 	await answer.fill(searched.answer);
 	await search
 		.getByRole("button", { name: "Search All Cases", exact: true })

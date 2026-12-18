@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { AppTestScope } from "@/lib/db/appTests";
 import {
 	afterEmptySearchRegistrationFormOf,
@@ -13,6 +14,7 @@ import {
 	menuEntriesAreAdvanced,
 } from "@/lib/domain/advancedEntryDatums";
 import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { settledEditOf } from "@/lib/domain/settled";
@@ -25,7 +27,7 @@ import {
 } from "../engine/androidSearchResultColumns";
 import {
 	readCases,
-	runningCaseSelectionQuery,
+	runningCaseMembershipQuery,
 } from "../engine/caseDataBindingHelpers";
 import type { LoadCasesResult } from "../engine/caseDataBindingTypes";
 import { previewNavigationMedia } from "../engine/navigationMedia";
@@ -136,7 +138,7 @@ export async function recheckAppTestEntryChoice(
 	if (!read?.restoreScope) return screen;
 	const rows = await readingSurface("list", () =>
 		context.store.query({
-			...runningCaseSelectionQuery(read),
+			...runningCaseMembershipQuery(read),
 			caseIds: [caseId],
 		}),
 	);
@@ -361,6 +363,11 @@ export async function prepareAppTestRecords(
 				),
 		),
 	);
+	// A new submission or a change between Browse and Search replaces the
+	// list. Neither checked cases nor the page belong to the replacement.
+	const sameList =
+		answers === undefined &&
+		(screen.servedSearch === undefined || screen.servedSearch === searched);
 	const next = {
 		...state,
 		screen: {
@@ -399,11 +406,12 @@ export async function prepareAppTestRecords(
 					: undefined,
 			registeredCaseId,
 			listsNoRow,
-			offset: answers === undefined ? screen.offset : 0,
-			checkedCaseIds: answers === undefined ? screen.checkedCaseIds : undefined,
+			offset: sameList ? screen.offset : 0,
+			checkedCaseIds: sameList ? screen.checkedCaseIds : undefined,
+			drawnOrder: sameList ? screen.drawnOrder : undefined,
 		},
 	};
-	return { state: next, search, searched, read, refusal };
+	return { state: next, search, searched, read, refusal, sameList };
 }
 
 /**
@@ -442,9 +450,28 @@ export async function appTestRecords(
 	automaticMaximum?: number,
 ) {
 	const prepared = await prepareAppTestRecords(context, scope, state, answers);
+	return readPreparedRecords(context, prepared, automaticMaximum);
+}
+
+async function readPreparedRecords(
+	context: AppTestContext,
+	prepared: Awaited<ReturnType<typeof prepareAppTestRecords>>,
+	automaticMaximum?: number,
+) {
 	const { state: next, search, searched, read, refusal } = prepared;
 	const screen = next.screen;
 	const menu = context.doc.modules[screen.moduleUuid];
+	// The worker plan has already removed calculations a named tile drops.
+	// A draw in one of those calculations cannot shuffle this list.
+	const draws =
+		automaticMaximum === undefined &&
+		read?.order?.plan.calculations.some(({ sort }) =>
+			drawsPerCaseRowCheck(sort.expression),
+		);
+	const drawLoad =
+		draws && context.rules.orderDraws === "per-load"
+			? (screen.drawnOrder?.load ?? randomUUID())
+			: undefined;
 	const resultColumns =
 		searched &&
 		search.submitted !== undefined &&
@@ -503,6 +530,10 @@ export async function appTestRecords(
 								// frame. Automatic selection still sees the references.
 								...(screen.partialFrame &&
 									automaticMaximum === undefined && { caseIds: [] }),
+								...(drawLoad &&
+									read.order && {
+										order: { ...read.order, drawLoad },
+									}),
 								...(resultSearchAnswers && { resultSearchAnswers }),
 								...(automaticMaximum === undefined
 									? { page: { offset: screen.offset ?? 0, limit: 50 } }
@@ -554,11 +585,17 @@ export async function appTestRecords(
 					);
 	screen.resultSnapshot = captured.snapshot;
 	const primary = captured.primaryIds;
-	if (primary && result?.kind === "rows" && automaticMaximum === undefined) {
-		screen.offeredResultIds = offeredAppTestRows(result).flatMap(
-			({ case_id }) => (primary.has(case_id) ? [case_id] : []),
-		);
-	}
+	const offered =
+		(draws || primary) &&
+		result?.kind === "rows" &&
+		automaticMaximum === undefined
+			? offeredAppTestRows(result).map((row) => row.case_id)
+			: undefined;
+	screen.drawnOrder = draws
+		? { load: drawLoad, offered: offered ?? [] }
+		: undefined;
+	if (primary && offered)
+		screen.offeredResultIds = offered.filter((id) => primary.has(id));
 	const detailIds = resultColumns.flatMap((column) =>
 		"onDetail" in column && column.onDetail ? [column.columnUuid] : [],
 	);
@@ -593,6 +630,7 @@ export async function appTestRecords(
 	if (searched && moduleFormsReadSearch(menu) && outcome?.kind === "completed")
 		screen.completedInlineSearch = true;
 	screen.visibleList = step === "search" ? undefined : step;
+	screen.servedSearch = screen.visibleList ? searched : undefined;
 	const records = { state: next, step, search, searched, result };
 	if (!screen.visibleList) return { ...records, registration: undefined };
 	const candidateUuid = afterEmptySearchRegistrationFormOf(
@@ -634,7 +672,7 @@ export async function appTestRecords(
 	const regular = alwaysOfferedRegistrationOf(context.doc, screen.moduleUuid);
 	const offerVisible =
 		!(
-			!previewPlatformRules(state.platform).searchResultListActions && searched
+			!previewPlatformRules(next.platform).searchResultListActions && searched
 		) &&
 		(regular?.showWhen?.kind === "empty-search"
 			? emptySearch
@@ -642,7 +680,7 @@ export async function appTestRecords(
 	// Android prepares this options-menu icon on the browse screen itself,
 	// before a worker needs to choose Register or an existing record.
 	if (
-		previewPlatformRules(state.platform).addressedMedia === "media-mount" &&
+		previewPlatformRules(next.platform).addressedMedia === "media-mount" &&
 		offerVisible &&
 		regular !== undefined &&
 		previewNavigationMedia(context.doc, context.language).iconAddressAt(regular)
@@ -671,6 +709,51 @@ export function offeredAppTestRows(
 	return result.grouped
 		? result.grouped.groups.flatMap((group) => group.rows.slice(0, 1))
 		: result.rows;
+}
+
+/** Revalidate the identities on the page actually offered to this session.
+ * The store applies caseIds after the Search cutoff and the device predicate.
+ * Restricting the query to the page's first row per group also keeps another
+ * group member from becoming a choice on a redraw. */
+export async function appTestChoiceRows(
+	context: AppTestContext,
+	scope: AppTestScope,
+	state: AppTestSessionState,
+	checkedMaximum?: number,
+) {
+	const screen = state.screen;
+	const prepared = await prepareAppTestRecords(context, scope, state);
+	// A clock condition can switch Browse and Search between the page
+	// and a choice. Even a case in both lists needs the right claim and
+	// submitted answers. The worker must see that new list first.
+	if (!prepared.sameList)
+		throw new AppTestActionError(
+			"The record list changed. You can check it again before choosing a record.",
+		);
+	// Checked records can span pages. Verify them against the complete
+	// current datum, only after confirming it is still the one they came from.
+	if (
+		screen.kind !== "records" ||
+		!screen.drawnOrder ||
+		checkedMaximum !== undefined
+	)
+		return readPreparedRecords(context, prepared, checkedMaximum);
+	const { read, refusal } = prepared;
+	const offered = screen.drawnOrder.offered;
+	const allowed = read?.caseIds && new Set(read.caseIds);
+	const result =
+		read && refusal === undefined && offered.length > 0
+			? await readingSurface("list", () =>
+					readCases(context.store, {
+						...read,
+						datumOrder: true,
+						caseIds: allowed
+							? offered.filter((id) => allowed.has(id))
+							: offered,
+					}),
+				)
+			: undefined;
+	return { state: { ...state, screen }, result };
 }
 
 /** A registration a records screen offers: the form, the menu that holds

@@ -19,7 +19,7 @@ public class TileSuiteRuntimeTest {
     @Parameterized.Parameters(name = "{0} {1}")
     public static Collection<Object[]> files() {
         List<Object[]> files = new ArrayList<>();
-        for (String scenario : new String[]{"plain", "tile", "boxed", "persistent", "grouped-one", "grouped-two", "grouped-search", "grouped-browse", "detail-tabs", "conditional-search-children", "detail-layout", "named-layout", "persistent-line", "persistent-inline", "persistent-external"}) {
+        for (String scenario : new String[]{"plain", "tile", "boxed", "persistent", "grouped-one", "grouped-two", "grouped-search", "grouped-browse", "detail-tabs", "conditional-search-children", "detail-layout", "named-layout", "named-headings", "persistent-line", "persistent-inline", "persistent-external"}) {
             for (String suffix : new String[]{"suite.xml", "hq-details.xml"}) files.add(new Object[]{scenario, suffix});
         }
         return files;
@@ -57,8 +57,11 @@ public class TileSuiteRuntimeTest {
                 if (searchRows) assertNotNull(tabs[1].getNodeset());
                 continue;
             }
-            if (scenario.equals("named-layout")) {
-                assertEquals(shortDetail ? 11 : 10, fields.length);
+            boolean sortedLink = scenario.equals("named-headings");
+            if (scenario.equals("named-layout") || sortedLink) {
+                // The link and both map layers are only on Results.
+                // The link also adds a separate address sort.
+                assertEquals(shortDetail ? (sortedLink ? 12 : 11) : (sortedLink ? 7 : 10), fields.length);
                 if (shortDetail) {
                     assertEquals(Integer.valueOf(12), detail.getMaxWidthHeight().first);
                     assertEquals(Integer.valueOf(3), detail.getMaxWidthHeight().second);
@@ -69,6 +72,10 @@ public class TileSuiteRuntimeTest {
                     }
                     assertEquals("0", fields[10].getTemplateWidthHint());
                     assertEquals(1, fields[10].getSortOrder());
+                    if (sortedLink) {
+                        assertEquals("0", fields[11].getTemplateWidthHint());
+                        assertEquals(2, fields[11].getSortOrder());
+                    }
                 }
                 continue;
             }

@@ -186,6 +186,19 @@ still applies; `and`, `or` and `CASE` are monotone, so mapping unknown to false
 at the leaves equals mapping the whole. A condition read as a value
 (`compileExpression`) is `coalesce(<condition>, false)`.
 
+Device tests containing a wait use an ordered `CASE`
+(`compilePredicate.ts::combineConditions`). Core's `XPathBoolExpr` stops
+at the first decisive test, and SQL may reorder or discard operands of
+`AND` and `OR`. This also covers a list filter split into per-row
+conjuncts, the equalities in `in`, the bounds in `between` and the
+`selected()` calls for a multiple-choice test. A deferred failure stops
+the next test even when the failed operand looked false. Conditions
+without waits and HQ Search requests keep their indexable predicates.
+Consecutive Boolean brackets on a table or case collection reach that
+same ordered predicate (`collectionCondition`). A negative wait refers to
+the current candidate as well as the listed case, so an empty lookup
+cannot trigger it.
+
 Ordinary equality is `compilePredicate.ts::compileEquality`. A comparand decided before
 the query runs (a literal, a bound term, `here()`'s bound position) that is
 blank makes the comparison the absence check of the other operand, whatever its
@@ -469,11 +482,34 @@ column of the row is an uncorrelated subquery that Postgres evaluates once per
 query, so a function that draws a fresh value or waits (`random`, `uuid`,
 `sleep`) must never be bound reading nothing of the row. A list compiles
 `random()`, `uuid()` and `uuid(n)` in two slots, a device list's filter and the
-calculated sort of a menu without Search (`cells.ts`, `caseRowDraw` and
+calculated sort on the device, including Search results (`cells.ts`, `caseRowDraw` and
 `caseRowValueDraw`; the sort's value is a key `postgres/sortKeys.ts::sortedBy`
 computes once per row), and each reads the listed row's ID
 (`compileExpression.ts::compileCaseRowDraw`, `compileCaseRowUuid`,
 `randomBase36`), so it draws for each row wherever it stands, bound or not.
+Nested predicates also read each enclosing case and each lookup row's
+ID (`drawRowKeys`). A held draw in a worker restore also keys on the row's
+occurrence among rows with that ID, or its position if it has no ID. Other
+rows may move without changing an identified row's held draw. Core scopes the predicate to each child
+reference it tests (`EvaluationContext`). A table count or first match
+therefore draws separately for each table row of each listed case.
+Android's independent sort also binds the list load, rule identity and
+printed call number, and each character position for `uuid(n)`. This
+reproduces the loaded values when a page or Sort by choice needs another
+query. No seed reaches the filter or the Search request. Web Apps takes a
+fresh draw for each page. On flat and grouped pages the quick filter reads
+the same hidden column the sort compares (`sortedBy`, `projectedAliases`).
+An independent calculation uses `compileOrderCalculation` for every
+projection. It casts the device value to the comparator's text before the
+driver can turn a calendar day into a JavaScript Date. A calculated multi
+select binds its result before checking for and joining its tokens, so
+a draw chooses the selection only once.
+For a selection that can return a case timestamp or multiple choices,
+each branch projects its device spelling before SQL combines the values.
+This keeps the session zone out of Search's `last_modified` and a custom
+date and time, and lets a choice list share a branch with ordinary text.
+A projection of one Search result unpacks the choices on that row once.
+The same device text feeds concatenation, string length and UTF-16 operations.
 The same two slots compile `sleep(ms, value)` (`compileExpression.ts::compileSleep`):
 Core waits `ms` milliseconds per case and returns `value`, and the store
 returns `value`, compiled as its consumer compiles it (a sort key's value as the
@@ -526,7 +562,7 @@ where the guard skips it. A term is never shared: it reads a column, a stored
 property bare where its index applies, or a value decided before the query
 runs. A list's sort key's value is a hidden select-list column of the fully
 filtered read, so a value that reads the row, or a device function Postgres
-runs per row, is computed once for each row the list holds and never for a row
+runs per row, is computed once for each row that needs it and never for a row
 a join or filter removes (a held case, a case the restore leaves out) or for a
 list that holds none. A value Postgres folds while it plans (literals and bound
 inputs under immutable operators) is computed then, whatever the list holds,
@@ -550,6 +586,93 @@ holds, and one that fails for a row outside the page cannot fail it. That outer
 statement declares the restore's CTEs; the reads beneath it name them
 (`sortKeys.ts::withoutCtes`), so the closure is computed once. A Preview
 selection takes no display column.
+
+`EntitySorter.applyType` passes text to `toInt` and `toDouble`. When that
+text spells a date, both take `DateUtils.daysSinceEpoch` through
+`FunctionUtils.toNumeric`. `coreSortNumber` measures midnight in the worker's
+zone from the JVM's 1970 midnight (`dayNumberEpoch`), UTC on Web Apps and
+the device zone on Android. Each tie check uses the same terms as the order.
+Device numeric operands, including a wait and its arithmetic, use that
+epoch too. A node that holds a day reaches `toNumeric` as a whole day.
+When `toDouble` receives a Date directly it counts fractional days in
+the JVM zone. Core unpacks the chosen non-final value of a `coalesce`,
+but its fallback can still be a nodeset.
+
+On a deferred Web Apps list, `EntityScreenHelper.initEntities` gives
+`AsyncNodeEntityFactory` no cache to prime. `EntitySorter.compare` stops
+at the first difference. For an independent calculation containing a wait,
+`sortedBy` counts rows tied on all earlier comparison terms, including
+normalized text, numeric conversion and blanks. A singleton needs no first
+comparison. Each window keeps a representative case ID for each set of
+tied rows. The next window partitions by this ID and the comparisons
+since the last window. This keeps the number of compiled comparisons
+linear in the number of rules, including numeric conversions and blanks.
+Later keys read their predecessors' projected values before grouping or
+paging, so a tie on another page still needs its calculation.
+Android and ordinary Web Apps lists keep their eager reads.
+When Sort by replaces a default order, `NodeEntityFactory` still reads
+the independent fields of every listed case. The store projects a
+displaced eager wait beside the active sort keys in the filtered read
+before paging or grouping (`eagerSortValues`). Quick Filter receives that
+same value, and the displaced key contributes no comparison or tie-break.
+
+On a Web Apps read with a quick filter, the same statement checks whether
+all rows or all tile groups fit the requested page. For a complete list,
+`sortedBy` carries one case ID shared by every row tied on the preceding
+terms of a deferred comparison. The client can then identify a surviving
+tie after matching. `filteredComparison` binds a reset of the transaction-local
+`nova.sort_wait` bit to the listed row, evaluates the key once, then reads
+the bit. A reached negative wait returns NULL and a valid blank returns
+empty text. The store records that failure in `invalidWaits` and keeps the
+group ID in `sortPeers`. On a partial list the partition IDs stay internal.
+A skipped key can still supply a filter value, and a negative wait needed
+to choose the page still fails the read.
+
+`XpathCoalesceFunc` asks `XPathFuncExpr` to evaluate every argument before
+selecting the first nonblank value. A wait in a fallback can therefore
+fail even where the first argument holds a value. `compileCoalesce` projects
+those waits ahead of selection. The compiler identifies draws and waits
+once per subtree of the fallback chain. A draw only in the returned value
+of a wait needs one evaluation even under nested fallbacks, including
+when the duration comes from the case or text wraps the result. When a
+draw can change the duration or reach of a potentially negative wait,
+selection evaluates that argument again. Both passes share a single compiled
+expression, joined to one or two pass numbers. Each number contributes
+to the draw's row identity, including inside nested selections. `if`
+still reads only its chosen arm.
+
+The quick filter can reach a deferred calculation which comparison skipped,
+including a rule a worker's Sort by choice replaced. In the same snapshot
+`postgres/deferredSortWaits.ts::withDeferredFilterValues` reads just these
+missing values for the authorized page IDs, up to 100 cases per calculation
+per batch. A draw has a fresh seed for that request. This projection
+gives `compileSleep` a batch-wide `deferredWait` context. Each negative wait
+the calculation reaches sets one bit in the transaction-local
+`nova.list_filter_waits` setting. The bit follows the outer page ID's
+position in the batch even inside a related case or lookup row's predicate.
+The setting contains only bits. It starts at zero for each batch and is
+cleared after the last one.
+
+The selector of an `if` or `switch` runs in its own projection with
+`OFFSET 0`. The outer expression checks the bit before entering either
+branch. A failed comparison could otherwise look false and run a fallback
+such as `uuid(10001)`, which would fail the whole page. A genuine false
+comparison still evaluates the fallback. A nested wait's duration, a UUID
+length and date conversions also check for a failed operand before
+using its value.
+
+A separate statement reads those bits after the value query finishes.
+That keeps a failure visible even when an enclosing expression such as
+`concat` turns the nested NULL into text. A valid blank returns empty text.
+A marked row carries NULL and the calculation UUID in `invalidWaits` for
+the filter to check if a term reaches that field. Other SQL errors still
+fail the read. Neither page selection nor its order runs again.
+
+`__tests__/operandBinding.test.ts` checks the parameter count and size of a
+whole order with four and sixteen deferred numeric rules.
+`postgres/__tests__/volatileListFilter.postgres.test.ts` checks successive
+ties over folded names, numeric keys and different spellings of equal
+numbers on complete and partial pages.
 
 `__tests__/operandBinding.test.ts` holds every date operand, in every
 `format-date` token family, in each filter shape (compared with text and with a

@@ -112,6 +112,7 @@ export function CaseTile({
 				const zeroWidth = tileCellOnlyOnAndroid(
 					entry.column,
 					entry.column.tile,
+					entry.namedSlot === true,
 				);
 				const androidDrawsZeroWidth =
 					platformRules.searchOnlyTileCell === "drawn";
@@ -157,9 +158,9 @@ export function CaseTile({
 						{!entry.valueHidden &&
 							(!zeroWidth || androidDrawsZeroWidth || bodyDrawsZeroWidth) && (
 								<>
-									{entry.prefixLabel ? (
+									{entry.prefixLabel !== undefined ? (
 										<span>
-											{label}
+											{entry.prefixLabel}
 											{"\u2005"}
 										</span>
 									) : (

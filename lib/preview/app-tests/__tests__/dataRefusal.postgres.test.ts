@@ -12,7 +12,7 @@
  * keeps. The Search screen and the links are read in a bounded worker
  * thread, so these also hold that a refusal crosses the thread as one. */
 import { sql } from "kysely";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
@@ -21,6 +21,7 @@ import {
 	withUserSequences,
 } from "@/lib/__tests__/docHelpers";
 import { appTestNamespace } from "@/lib/case-store/appTestNamespace";
+import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
 	type BlueprintDoc,
@@ -70,7 +71,8 @@ function placeKey() {
 	return term(sessionUser("commcare_location_id"));
 }
 
-/** Where the app reads the place key: the case list's filter, the menu's
+/** Where the app refuses a read. The Search order asks for a negative
+ *  wait. The other situations read the place key in the case list's filter, the menu's
  *  display condition, the case list's Search action's condition, a Search
  *  field's starting value, hidden value or required condition, the
  *  condition of a link after the survey, a registration's open condition,
@@ -87,6 +89,7 @@ type PlaceRead =
 	| "link"
 	| "registration-open"
 	| "next-screen"
+	| "next-order"
 	| "exclusion"
 	| "exclusion-search";
 
@@ -105,6 +108,7 @@ function searchInputsReading(reads: PlaceRead): SearchInputDef[] | undefined {
 				hiddenSearchInputDef(HIDDEN_INPUT, "place", "Place", placeKey()),
 			];
 		case "exclusion-search":
+		case "next-order":
 			return [
 				simpleSearchInputDef(NAME_INPUT, "name", "Name", "text", "case_name"),
 			];
@@ -124,8 +128,22 @@ function searchInputsReading(reads: PlaceRead): SearchInputDef[] | undefined {
 
 function refusalDoc(reads: PlaceRead): BlueprintDoc {
 	const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+	const linked = reads === "next-screen" || reads === "next-order";
 	if (reads === "list-filter" || reads === "next-screen")
 		config.filter = eq(prop("patient", "district"), placeKey());
+	if (reads === "next-order")
+		config.calculatedSorts = [
+			{
+				uuid: testUuid("refusal-list-order"),
+				priority: 0,
+				direction: "asc",
+				expression: {
+					kind: "call",
+					fn: "sleep",
+					args: [term(literal(-1)), term(prop("patient", "case_id"))],
+				},
+			},
+		];
 	const searchInputs = searchInputsReading(reads);
 	if (searchInputs !== undefined) config.searchInputs = searchInputs;
 	return withUserSequences({
@@ -146,6 +164,9 @@ function refusalDoc(reads: PlaceRead): BlueprintDoc {
 					name: "Patients",
 					caseType: "patient",
 					caseListConfig: config,
+					...(reads === "next-order" && {
+						caseSearchConfig: { workflow: "skipToResults" as const },
+					}),
 					...(reads === "search-action" && {
 						caseSearchConfig: {
 							searchButtonDisplayCondition: eq(placeKey(), literal("north")),
@@ -193,7 +214,7 @@ function refusalDoc(reads: PlaceRead): BlueprintDoc {
 						},
 					],
 				},
-				...(reads === "registration-open" || reads === "next-screen"
+				...(reads === "registration-open" || linked
 					? [
 							{
 								uuid: INTAKE_MODULE,
@@ -221,7 +242,7 @@ function refusalDoc(reads: PlaceRead): BlueprintDoc {
 										...(reads === "registration-open" && {
 											openCondition: eq(placeKey(), literal("north")),
 										}),
-										...(reads === "next-screen" && {
+										...(linked && {
 											formLinks: [
 												{
 													uuid: INTAKE_LINK,
@@ -454,17 +475,22 @@ it("words a refusal as a form opens for the form and the persona", async () => {
 	);
 });
 
-it("keeps a saved registration when the screen after it refuses, as Preview does", async () => {
-	// The registration saves, then its link opens the case list whose filter
-	// reads the place key: Preview shows that list's refusal after the save,
-	// and the case the form made stays made.
-	const step = await begin("next-screen", "Asha");
+async function registration(reads: "next-screen" | "next-order") {
+	const step = await begin(reads, "Asha");
 	await step({ kind: "menu", moduleUuid: INTAKE_MODULE });
 	await step({ kind: "form", formUuid: INTAKE_FORM });
 	await step({
 		kind: "answer",
 		answers: [{ path: "case_name", value: "Zed" }],
 	});
+	return step;
+}
+
+it("keeps a saved registration when the screen after it refuses, as Preview does", async () => {
+	// The registration saves, then its link opens the case list whose filter
+	// reads the place key: Preview shows that list's refusal after the save,
+	// and the case the form made stays made.
+	const step = await registration("next-screen");
 	const submitted = await step({ kind: "submit" });
 	expect(submitted).toMatchObject({
 		screen: "after-submit",
@@ -479,4 +505,57 @@ it("keeps a saved registration when the screen after it refuses, as Preview does
 		h.db(),
 	);
 	expect(saved.rows).toEqual([{ case_name: "Zed" }]);
+});
+
+it("keeps a saved registration when the next Search order aborts its SQL statement", async () => {
+	const step = await registration("next-order");
+	// The new patient is the only hit. Evaluating its order fails inside
+	// the same transaction as the registration and its submission receipt.
+	const submitted = await step({ kind: "submit" });
+	expect(submitted).toMatchObject({
+		screen: "after-submit",
+		savedInTest: true,
+		evidence: { caseTransaction: "committed", submissionReceipt: "persisted" },
+		nextTaskError: expect.stringContaining("negative wait time"),
+	});
+	const namespace = appTestNamespace(testId);
+	const saved = await sql<{ case_name: string }>`
+		SELECT case_name FROM ${sql.id(namespace, "cases")}
+		WHERE case_type = 'patient'`.execute(h.db());
+	expect(saved.rows).toEqual([{ case_name: "Zed" }]);
+	const receipts = await sql`
+		SELECT 1 FROM ${sql.id(namespace, "form_submission_intents")}
+		WHERE form_uuid = ${INTAKE_FORM}`.execute(h.db());
+	expect(receipts.rows).toHaveLength(1);
+	expect(await step({ kind: "observe" })).toMatchObject({
+		screen: "after-submit",
+		nextTaskError: submitted.nextTaskError,
+	});
+	await step({ kind: "finish" });
+});
+
+it("rolls back a registration on an unrelated database failure in the next Search", async () => {
+	const step = await registration("next-order");
+	// Same SQLSTATE as the invalid wait, but no known worker refusal.
+	const fault = Object.assign(
+		new Error('invalid input syntax for type integer: "unexpected"'),
+		{ code: "22P02" },
+	);
+	const query = vi
+		.spyOn(PostgresCaseStore.prototype, "querySearchResults")
+		.mockRejectedValueOnce(fault);
+	try {
+		await expect(step({ kind: "submit" })).rejects.toThrow(fault.message);
+	} finally {
+		query.mockRestore();
+	}
+	const namespace = appTestNamespace(testId);
+	const saved = await sql`
+		SELECT 1 FROM ${sql.id(namespace, "cases")} WHERE case_type = 'patient'
+		UNION ALL
+		SELECT 1 FROM ${sql.id(namespace, "form_submission_intents")}
+		WHERE form_uuid = ${INTAKE_FORM}`.execute(h.db());
+	expect(saved.rows).toHaveLength(0);
+	expect(await step({ kind: "observe" })).toMatchObject({ screen: "form" });
+	await step({ kind: "finish" });
 });

@@ -473,9 +473,18 @@ export type AppTestScreen =
 			 * Results can require Search again. Android can finish an empty
 			 * query while the worker is still on the Search prompt. */
 			visibleList?: "browse" | "results";
+			/** The population behind the served page. The platform can keep
+			 * the browse screen visible while displaying Search matches. */
+			servedSearch?: boolean;
 			resultSnapshot?: SearchResultsSnapshot;
 			/** The primary records offered on this served Results page. */
 			offeredResultIds?: readonly string[];
+			/** A fresh order can place the same eligible case on another page.
+			 * Keep only this served page's choices and Android's list identity. */
+			drawnOrder?: {
+				offered: readonly string[];
+				load?: string;
+			};
 			completedInlineSearch?: true;
 			resultDetails?: readonly {
 				readonly caseId: string;

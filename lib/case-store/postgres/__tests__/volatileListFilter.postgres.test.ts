@@ -18,6 +18,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
 import {
 	arith,
+	coalesce,
+	concat,
+	dateCoerce,
+	double,
 	eq,
 	gt,
 	ifExpr,
@@ -25,13 +29,17 @@ import {
 	literal,
 	lt,
 	prop,
+	qualifiedLiteral,
 	switchCase,
 	switchExpr,
 	term,
 	within,
 } from "@/lib/domain/expression/builders";
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
-import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import type { Expression } from "@/lib/domain/expression/types";
 import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
 import { proseText } from "@/lib/domain/prose";
@@ -42,7 +50,7 @@ import { isInvalidDistanceCenterError } from "../../sql/compileCaseDistance";
 import type { Database } from "../../sql/database";
 import { SLEEP_NEGATIVE } from "../../sql/sleepWait";
 import { isUuidLengthOverLimitError } from "../../sql/uuidLength";
-import { buildCaseTypeMap } from "../../store";
+import { buildCaseTypeMap, type QueryArgs, type SortKey } from "../../store";
 import { PostgresCaseStore } from "../store";
 
 const database = setupPerTestDatabase({
@@ -459,6 +467,261 @@ describe("a case list that calls sleep()", () => {
 			.then(() => store);
 	}
 
+	// This fixture owns one Postgres session. Replay the same draws without
+	// assuming a particular seed produces any particular sequence.
+	const resetDraws = () => database.pool.query("select setseed(0.31)");
+	const draw = async () =>
+		(await database.pool.query<{ value: number }>("select random() as value"))
+			.rows[0].value;
+	const calculation = async (
+		store: PostgresCaseStore,
+		expression: Expression,
+		bindings?: QueryArgs["bindings"],
+		deferredWait?: true,
+	) => {
+		const [row] = await store.query({
+			...base,
+			reading: SEARCH_READING,
+			bindings,
+			filterBeforeSort: deferredWait,
+			sort: [
+				{
+					kind: "expression",
+					expression,
+					comparator: "text",
+					direction: "asc",
+					blanks: "first",
+					orderCalculation: { uuid: "key", deferredWait },
+				},
+			],
+			limit: 1,
+		});
+		return row.calculated.key;
+	};
+
+	it("does not multiply deterministic waits inside a text wrapper", async () => {
+		const store = await emptyStore();
+		await store.insert({
+			appId: APP,
+			row: {
+				case_type: HOUSEHOLD.name,
+				case_name: "Family",
+				properties: { code: "12" },
+			},
+		});
+		await resetDraws();
+		for (let i = 0; i < 4; i++) await draw();
+		const next = await draw();
+		for (const wait of [term(literal("0")), code]) {
+			let value: Expression = concat(
+				term(literal("ID")),
+				sleep(wait, { kind: "call", fn: "uuid", args: [number(4)] }),
+			);
+			for (let i = 0; i < 6; i++) value = coalesce(term(literal("")), value);
+			await resetDraws();
+			expect(await calculation(store, value)).toMatch(/^ID[0-9A-Z]{4}$/);
+			expect(await draw()).toBe(next);
+		}
+	});
+
+	it("uses the runtime epoch for numeric waits on dates and date text", async () => {
+		const store = await emptyStore();
+		await store.insert({
+			appId: APP,
+			row: {
+				case_type: HOUSEHOLD.name,
+				case_name: "2026-01-01",
+				properties: {},
+			},
+		});
+		const name = term(prop(HOUSEHOLD.name, "case_name"));
+		const epochDay = term(literal("1970-01-01"));
+		// Midnight on the first day in UTC+13 rounds to -1 from the JVM's
+		// UTC epoch, and 0 from the local epoch. Auckland January 2026 uses
+		// that same offset. The day number is 20453 or 20454 respectively.
+		for (const [viewerTimeZone, duration] of [
+			["Etc/GMT-13", epochDay],
+			["Etc/GMT-13", dateCoerce(epochDay)],
+			["Pacific/Auckland", arith("-", double(name), number(20454))],
+		] as const) {
+			const key = sleep(duration, name);
+			expect(
+				await calculation(store, key, {
+					viewerTimeZone,
+					dayNumberEpoch: "device-zone",
+				}),
+			).toBe("2026-01-01");
+			await expect(
+				calculation(store, key, {
+					viewerTimeZone,
+					dayNumberEpoch: "utc",
+				}),
+			).rejects.toMatchObject({
+				code: "22P02",
+				message: expect.stringContaining(SLEEP_NEGATIVE),
+			});
+		}
+	});
+
+	it("keeps the selected Search timestamp in the device spelling", async () => {
+		const store = await emptyStore();
+		await store.insert({
+			appId: APP,
+			row: {
+				case_type: HOUSEHOLD.name,
+				case_name: "Family",
+				properties: { visit_at: "2026-01-02T03:00:00.000Z" },
+			},
+		});
+		await database.pool.query(
+			"update cases set modified_on = '2026-01-02T03:00:00Z' where app_id = $1",
+			[APP],
+		);
+		await resetDraws();
+		await draw();
+		const next = await draw();
+		for (const field of ["last_modified", "visit_at"]) {
+			const timestamp = term(prop(HOUSEHOLD.name, field));
+			const key = ifExpr(
+				lt(RANDOM, number(0.5)),
+				timestamp,
+				sleep(number(0), timestamp),
+			);
+			const stamp = "2026-01-02T03:00:00.000000Z";
+			const prefix = term(literal("Changed "));
+			const changed = concat(prefix, key);
+			// A substring routes the entire text through the UTF-16 compiler.
+			const short = concat(
+				{
+					kind: "call",
+					fn: "substr",
+					args: [prefix, number(0), number(1)],
+				},
+				key,
+			);
+			for (const [value, expected] of [
+				[key, stamp],
+				[changed, `Changed ${stamp}`],
+				[short, `C${stamp}`],
+				[length(key), String(stamp.length)],
+			] as const) {
+				await resetDraws();
+				expect(await calculation(store, value, undefined, true)).toBe(expected);
+				expect(await draw()).toBe(next);
+			}
+		}
+	});
+
+	it("uses one draw to choose and unpack a list of choices", async () => {
+		const store = await emptyStore();
+		await store.insert({
+			appId: APP,
+			row: {
+				case_type: HOUSEHOLD.name,
+				case_name: "Household",
+				properties: { colors: ["red", "blue"] },
+			},
+		});
+		await resetDraws();
+		const first = await draw();
+		const next = await draw();
+		const colors = term(prop(HOUSEHOLD.name, "colors"));
+		const name = term(prop(HOUSEHOLD.name, "case_name"));
+		const prefix = term(literal("Colors "));
+		const blank = term(qualifiedLiteral(null, "multi_select"));
+		const other = term(qualifiedLiteral("amber green", "multi_select"));
+		for (const threshold of [first / 2, (first + 1) / 2]) {
+			const condition = lt(RANDOM, number(threshold));
+			const choices = ifExpr(
+				condition,
+				colors,
+				term(prop(HOUSEHOLD.name, "shapes")),
+			);
+			const text = first < threshold ? "red blue" : null;
+			for (const [value, expected] of [
+				[choices, text],
+				[concat(prefix, choices), `Colors ${text ?? ""}`],
+				[length(choices), String(text?.length ?? 0)],
+				[
+					concat(prefix, ifExpr(condition, colors, name)),
+					`Colors ${text ?? "Household"}`,
+				],
+				[
+					concat(prefix, ifExpr(condition, colors, blank)),
+					`Colors ${text ?? ""}`,
+				],
+				[
+					concat(prefix, ifExpr(condition, colors, other)),
+					`Colors ${text ?? "amber green"}`,
+				],
+				[
+					ifExpr(condition, name, colors),
+					first < threshold ? "Household" : "red blue",
+				],
+			] as const) {
+				await resetDraws();
+				expect(await calculation(store, value)).toBe(expected);
+				expect(await draw()).toBe(next);
+			}
+		}
+	});
+
+	it("draws one ID beneath nested fixed waits and still fails a discarded wait", async () => {
+		const store = await emptyStore();
+		await store.insert({
+			appId: APP,
+			row: {
+				case_type: HOUSEHOLD.name,
+				case_name: "Household",
+				properties: {},
+			},
+		});
+		let value = sleep(number(0), {
+			kind: "call",
+			fn: "uuid",
+			args: [number(4)],
+		});
+		for (let i = 0; i < 6; i++) value = coalesce(term(literal("")), value);
+		// One base-36 draw per character, independent of the number of
+		// fallbacks enclosing a wait that always succeeds.
+		await resetDraws();
+		for (let i = 0; i < 4; i++) await draw();
+		const next = await draw();
+		await resetDraws();
+		expect(await calculation(store, value)).toMatch(/^[0-9A-Z]{4}$/);
+		expect(await draw()).toBe(next);
+
+		const discarded = ifExpr(
+			lt(RANDOM, number(1)),
+			sleep(number(-1), value),
+			term(literal("unreachable")),
+		);
+		await expect(
+			calculation(store, coalesce(term(literal("first")), discarded)),
+		).rejects.toMatchObject({
+			code: "22P02",
+			message: expect.stringContaining(SLEEP_NEGATIVE),
+		});
+
+		// A draw that steers the wait needs both passes. Arrange for only
+		// the second evaluation of the selected argument to reach it.
+		await resetDraws();
+		const first = await draw();
+		const second = await draw();
+		const selected = ifExpr(
+			(first < second ? gt : lt)(RANDOM, number((first + second) / 2)),
+			sleep(number(-1), term(literal("failed"))),
+			term(literal("accepted")),
+		);
+		await resetDraws();
+		await expect(
+			calculation(store, coalesce(term(literal("")), selected)),
+		).rejects.toMatchObject({
+			code: "22P02",
+			message: expect.stringContaining(SLEEP_NEGATIVE),
+		});
+	});
+
 	it("filters by the value without waiting, in the page and the count", async () => {
 		const store = await seededStore();
 		const kept = await listed(store, three);
@@ -515,6 +778,165 @@ describe("a case list that calls sleep()", () => {
 			await timed(() => ordered(store, sleep(LONG, code), "desc")),
 		).toEqual(byCode);
 	}, 60_000);
+
+	it("orders Search date text and groups Quick Filter ties from the runtime epoch in UTC+13", async () => {
+		const store = await emptyStore();
+		// Auckland midnight is 11:00 UTC on the preceding day. Relative
+		// to UTC midnight in 1970 that rounds to 20453 days. Relative to
+		// Auckland's 1970 midnight it rounds to 20454. The code breaks ties.
+		for (const [name, value] of [
+			["2026-01-01", "b"],
+			["20453", "c"],
+			["20454", "a"],
+		])
+			await store.insert({
+				appId: APP,
+				row: {
+					case_type: HOUSEHOLD.name,
+					case_name: name,
+					properties: { code: value },
+				},
+			});
+		const read = (
+			dayNumberEpoch: "utc" | "device-zone",
+			comparator: "decimal" | "integer",
+		) => {
+			const key = (uuid: string, value: Expression) =>
+				({
+					kind: "expression",
+					expression: sleep(number(0), value),
+					direction: "asc",
+					blanks: "first",
+					normalizeSort: true,
+					orderCalculation: {
+						uuid,
+						...(dayNumberEpoch === "utc" && { deferredWait: true as const }),
+					},
+				}) as const;
+			return store.query({
+				...base,
+				reading: SEARCH_READING,
+				bindings: { viewerTimeZone: "Pacific/Auckland", dayNumberEpoch },
+				sort: [
+					{
+						...key("rank", term(prop(HOUSEHOLD.name, "case_name"))),
+						comparator,
+					},
+					{ ...key("tie", code), comparator: "text" },
+				],
+				filterBeforeSort: true,
+				limit: 3,
+			});
+		};
+		for (const comparison of ["decimal", "integer"] as const) {
+			const web = await read("utc", comparison);
+			expect(web.map((row) => row.calculated.rank)).toEqual([
+				"2026-01-01",
+				"20453",
+				"20454",
+			]);
+			const first = web
+				.slice(0, 2)
+				.map((row) => row.case_id)
+				.sort()[0];
+			expect(web.map((row) => row.sortPeers?.tie)).toEqual([
+				first,
+				first,
+				web[2].case_id,
+			]);
+			const android = await read("device-zone", comparison);
+			expect(android.map((row) => row.calculated.rank)).toEqual([
+				"20453",
+				"20454",
+				"2026-01-01",
+			]);
+		}
+	});
+
+	it("refines deferred peer groups across folded, numeric and ordinary keys before paging", async () => {
+		const store = await emptyStore();
+		for (const [name, value, color] of [
+			["Émil", "01", "blue"],
+			["émil", "2", "blue"],
+			["EMIL", "1", "red"],
+			["Emma", "1", "blue"],
+			["Emil", "1", "blue"],
+		])
+			await store.insert({
+				appId: APP,
+				row: {
+					case_type: HOUSEHOLD.name,
+					case_name: name,
+					properties: { code: value, colors: [color] },
+				},
+			});
+		const text = {
+			kind: "expression",
+			direction: "asc",
+			blanks: "first",
+			normalizeSort: true,
+			comparator: "text",
+		} as const;
+		const deferred = (uuid: string) => ({ uuid, deferredWait: true as const });
+		const sort: SortKey[] = [
+			{ ...text, expression: term(prop(HOUSEHOLD.name, "case_name")) },
+			{
+				...text,
+				comparator: "integer",
+				expression: sleep(number(0), code),
+				orderCalculation: deferred("numeric"),
+			},
+			{ ...text, expression: term(prop(HOUSEHOLD.name, "colors")) },
+			{
+				...text,
+				direction: "desc",
+				expression: sleep(number(0), code),
+				orderCalculation: deferred("spelling"),
+			},
+			{
+				...text,
+				expression: sleep(number(-1), code),
+				orderCalculation: deferred("failure"),
+			},
+		];
+		const read = (limit: number) =>
+			store.query({ ...base, sort, limit, filterBeforeSort: true });
+		// No row ties on all four keys. The failed comparison stays asleep
+		// on a partial page and its internal partition ID must stay private.
+		const partial = await read(4);
+		expect(partial.map((row) => row.case_name)).toEqual([
+			"Emil",
+			"Émil",
+			"EMIL",
+			"émil",
+		]);
+		expect(partial.map((row) => row.calculated.spelling)).toEqual([
+			"1",
+			"01",
+			null,
+			null,
+		]);
+		for (const row of partial) {
+			expect(row.sortPeers).toBeUndefined();
+			expect(row.invalidWaits).toBeUndefined();
+		}
+		// Quick Filter can inspect every value when the list fits one page.
+		// The first two records tie until the text comparison of their codes.
+		const full = await read(5);
+		const ids = full.map((row) => row.case_id);
+		expect(full.map((row) => row.case_name)).toEqual([
+			...partial.map((row) => row.case_name),
+			"Emma",
+		]);
+		const first = ids.slice(0, 2).sort()[0];
+		expect(full.map((row) => row.sortPeers?.spelling)).toEqual([
+			first,
+			first,
+			...ids.slice(2),
+		]);
+		expect(full.map((row) => row.sortPeers?.failure)).toEqual(ids);
+		for (const row of full) expect(row.invalidWaits).toEqual(["failure"]);
+	});
 
 	it.each([
 		["a blank wait", term(literal(""))],

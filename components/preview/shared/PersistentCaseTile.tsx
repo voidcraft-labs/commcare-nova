@@ -16,7 +16,10 @@ import { Icon } from "@iconify/react/offline";
 import tablerRefresh from "@iconify-icons/tabler/refresh";
 import { useMemo, useState } from "react";
 import { ContentFrame } from "@/components/builder/ContentFrame";
-import { useBuilderLanguage } from "@/components/builder/localization/BuilderLocalizationProvider";
+import {
+	useBuilderLanguage,
+	useLocalizedValues,
+} from "@/components/builder/localization/BuilderLocalizationProvider";
 import { Button } from "@/components/shadcn/button";
 import { Skeleton } from "@/components/shadcn/skeleton";
 import type {
@@ -29,8 +32,10 @@ import type {
 import { orderedColumns } from "@/lib/domain";
 import { projectTileGrid } from "@/lib/preview/caseTileLayout";
 import { tileResultsColumns } from "@/lib/preview/caseTileRendering";
+import { previewWorkerCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
 import { useCaseData } from "@/lib/preview/hooks/useCaseDataBinding";
 import type { PinnedTileSearchReading } from "@/lib/preview/pinnedCaseTile";
+import { projectWorkerColumn } from "@/lib/preview/workerModule";
 import {
 	usePreviewPlatformRules,
 	usePreviewSessionId,
@@ -139,10 +144,22 @@ export function PersistentCaseTile(props: PersistentCaseTileProps) {
 		() => ({ ...listDisplayContext, linkColumnInList }),
 		[listDisplayContext, linkColumnInList],
 	);
-	const tileColumns = useMemo(
-		() => tileResultsColumns(orderedColumns(config, "list"), config.tile),
-		[config.columns, config.tile, config],
-	);
+	const localizedValues = useLocalizedValues();
+	const tileColumns = useMemo(() => {
+		const columns = orderedColumns(config, "list");
+		const owner = blueprint.modules[moduleUuid];
+		if (!config.tile?.namedSlots || !owner || mode === "line")
+			return tileResultsColumns(columns, config.tile);
+		// The persistent tile is always the owner's case short detail,
+		// even when an inline Search supplied the case.
+		return tileResultsColumns(
+			columns.map((column) =>
+				projectWorkerColumn(column, false, false, localizedValues),
+			),
+			config.tile,
+			previewWorkerCaseListOrderPlan(owner, blueprint, config),
+		);
+	}, [blueprint, config, localizedValues, mode, moduleUuid]);
 	const projection = useMemo(
 		() => projectTileGrid(tileColumns.map((entry) => entry.column)),
 		[tileColumns],

@@ -10,7 +10,6 @@ import {
 	orderedOrganizationLevels,
 	type Uuid,
 } from "@/lib/domain";
-import { caseMapSources } from "@/lib/domain/caseMap";
 import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { APP_TEST_RECORD_LIMIT } from "@/lib/domain/caseSelectionLimits";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
@@ -46,7 +45,7 @@ import type {
 import { EMPTY_AFTER_SUBMIT_STACK } from "../afterSubmitStack";
 import { caseListMenuItemDetailAction } from "../caseListMenuItemRoute";
 import { caseListActionChoices } from "../caseListRegistration";
-import { caseMapRows, workerMapOffered } from "../caseMap";
+import { caseMapRows, workerMapFields, workerMapOffered } from "../caseMap";
 import {
 	caseSelectionRowAction,
 	entryChoiceBehavior,
@@ -131,6 +130,7 @@ import {
 	selectAppTestRecords,
 } from "./navigation";
 import {
+	appTestChoiceRows,
 	appTestEntrySearch,
 	appTestFormEntryRead,
 	appTestRecords,
@@ -610,12 +610,18 @@ async function observeScreen(
 			);
 			if (!mod) throw new AppTestActionError("This menu is unavailable.");
 			const registration = read.registration;
+			const { checkedCaseIds } = read.state.screen;
+			const checked = checkedCaseIds && new Set(checkedCaseIds);
 			const cells = appTestCellProjector(
 				context,
 				screen.moduleUuid,
 				"list",
 				searchedReading(read.searched),
 			);
+			const mapFields =
+				read.result?.kind === "rows"
+					? workerMapFields(cells.listOrderedColumns, cells.orderPlan)
+					: undefined;
 			return {
 				state: read.state,
 				canClearSearch: appTestClearOffered(context, search),
@@ -652,23 +658,22 @@ async function observeScreen(
 									errors: search.errors,
 								},
 					results: read.result,
-					...(screen.checkedCaseIds && {
-						checkedCount: screen.checkedCaseIds.length,
+					...(checkedCaseIds && {
+						checkedCount: checkedCaseIds.length,
 					}),
 					renderedResults:
 						read.result?.kind === "rows"
 							? {
-									...(mod.caseListConfig &&
+									...(mapFields &&
 										workerMapOffered(
 											state.platform,
-											caseMapSources(mod.caseListConfig, "list").locations
-												.length > 0,
+											mapFields.locations.length > 0,
 											read.result.rows.length > 0,
 											null,
 										) && {
 											availableMap: caseMapRows(
 												state.platform,
-												mod.caseListConfig,
+												mapFields,
 												read.result.rows,
 												searchedReading(read.searched).columns,
 											).map(({ row, geometry }) => ({
@@ -679,7 +684,7 @@ async function observeScreen(
 									rows: read.result.rows.map((row) => ({
 										recordId: row.case_id,
 										cells: cells(row),
-										...(screen.checkedCaseIds?.includes(row.case_id) && {
+										...(checked?.has(row.case_id) && {
 											checked: true,
 										}),
 									})),
@@ -1258,6 +1263,28 @@ async function postAppTestClaims(
 	return { context, state: { ...next, deviceCases, screen: resumed } };
 }
 
+/** Confirming a choice finishes Android's list activity
+ * (EntitySelectActivity.returnWithResult). Back can revisit Details and
+ * its saved Search snapshot, but the next list starts on a fresh page.
+ * Immediate Back and view-only Done never confirm a choice. */
+function historyAfterChoice(state: AppTestSessionState) {
+	const history = [...state.history];
+	const prior = history.at(-1);
+	if (
+		state.screen.kind === "details" &&
+		prior?.kind === "records" &&
+		prior.moduleUuid === state.screen.source.moduleUuid &&
+		prior.drawnOrder?.load
+	)
+		history[history.length - 1] = {
+			...prior,
+			drawnOrder: undefined,
+			offset: 0,
+		};
+	history.push(appTestHistoryEntry(state.screen, state.selections));
+	return history;
+}
+
 /** Finish an Advanced choice only after the Search action's claim and
  * restore. Functions before this datum keep their values. Functions and
  * further choices after it must see the case the worker just claimed. */
@@ -1322,10 +1349,7 @@ async function selectAppTestEntryRecord(
 	}
 	return {
 		...selectAppTestRecords(context, current, [row]),
-		history: [
-			...state.history,
-			appTestHistoryEntry(state.screen, state.selections),
-		],
+		history: historyAfterChoice(state),
 	};
 }
 
@@ -1482,10 +1506,13 @@ function appTestOpenDetails(
 			kind: "details",
 			moduleUuid: screen.moduleUuid,
 			caseId,
+			// Back and Done resume the saved records frame. Keep the page's
+			// choice evidence and Android's list identity there alone.
 			source: {
 				...screen,
 				resultSnapshot: undefined,
 				offeredResultIds: undefined,
+				drawnOrder: undefined,
 			},
 		},
 		history: [...state.history, appTestHistoryEntry(screen, state.selections)],
@@ -1623,6 +1650,16 @@ async function advanceAppTestOnScreen(
 				allocatesEntryCases(context.doc, screen.formUuid)
 			)
 				next = { ...next, afterSubmitStack: EMPTY_AFTER_SUBMIT_STACK };
+			if (
+				next.screen.kind === "records" &&
+				(screen.kind !== "details" ||
+					screen.source.moduleUuid !== next.screen.moduleUuid) &&
+				next.screen.drawnOrder?.load
+			)
+				next = {
+					...next,
+					screen: { ...next.screen, drawnOrder: undefined, offset: 0 },
+				};
 			break;
 		}
 		case "routeContinue":
@@ -1661,20 +1698,16 @@ async function advanceAppTestOnScreen(
 				break;
 			}
 			if (isCaseListMenuItemList(context, screen.source)) {
-				/* The list as it stood before the choice. Android's detail
-				 * answers Done there (`EntityDetailActivity.java` in view
-				 * mode), which returns to the list with nothing chosen; Web
-				 * Apps' Continue takes the entry's route. */
+				/* Like Back, Done resumes the list that opened Details
+				 * (EntitySelectActivity.onActivityResultSessionSafe in view
+				 * mode). The saved frame owns the page and Android's draws.
+				 * Web Apps' Continue takes the entry's route. */
 				const last = state.history.at(-1);
-				const atList: AppTestSessionState = {
-					...state,
-					screen: screen.source,
-					history:
-						last?.kind === "records" &&
-						last.moduleUuid === screen.source.moduleUuid
-							? state.history.slice(0, -1)
-							: state.history,
-				};
+				const atList =
+					last?.kind === "records" &&
+					last.moduleUuid === screen.source.moduleUuid
+						? appTestStepBack(state)
+						: { ...state, screen: screen.source };
 				next =
 					caseListMenuItemDetailAction(context.rules).kind === "return-to-list"
 						? atList
@@ -1688,10 +1721,7 @@ async function advanceAppTestOnScreen(
 			);
 			next = {
 				...next,
-				history: [
-					...state.history,
-					appTestHistoryEntry(screen, state.selections),
-				],
+				history: historyAfterChoice(state),
 			};
 			({ context, state: next } = await postAppTestClaims(
 				context,
@@ -2027,17 +2057,11 @@ async function advanceAppTestOnScreen(
 				throw new AppTestActionError(
 					"Open a list where you can check several records.",
 				);
-			const read = await appTestRecords(context, scope, state);
+			const read = await appTestChoiceRows(context, scope, state);
 			const checked = new Set(screen.checkedCaseIds ?? []);
 			if (action.checked) {
 				const rows =
-					read.result?.kind === "rows"
-						? read.result.grouped
-							? read.result.grouped.groups.flatMap((group) =>
-									group.rows.slice(0, 1),
-								)
-							: read.result.rows
-						: [];
+					read.result?.kind === "rows" ? offeredAppTestRows(read.result) : [];
 				const visible = new Set(rows.map((row) => row.case_id));
 				for (const id of action.caseIds) {
 					if (!visible.has(id))
@@ -2149,13 +2173,25 @@ async function advanceAppTestOnScreen(
 					break;
 				}
 			}
-			const read = await appTestRecords(
+			// A bounded selection above checks the whole set across pages.
+			// Ordinary direct choices must come from the page the worker saw.
+			if (!staged && screen.kind === "records" && screen.drawnOrder) {
+				const offered = new Set(screen.drawnOrder.offered);
+				if (caseIds.some((id) => !offered.has(id)))
+					throw new AppTestActionError(
+						"A selected record is not on this page of results.",
+					);
+			}
+			const read = await appTestChoiceRows(
 				context,
 				scope,
 				state,
-				undefined,
 				staged ? APP_TEST_RECORD_LIMIT : undefined,
 			);
+			if (read.state.screen.drawnOrder && read.result?.kind === "empty")
+				throw new AppTestActionError(
+					"A selected record is not on this page of results.",
+				);
 			if (
 				read.result?.kind !== "rows" ||
 				new Set(caseIds).size !== caseIds.length
@@ -2256,6 +2292,7 @@ async function advanceAppTestOnScreen(
 				screen: {
 					...screen,
 					searchEntry: { cleared: true as const, draft: [], errors: {} },
+					drawnOrder: undefined,
 					searchAnswers: undefined,
 					dormantSearch: undefined,
 					registeredCaseId: undefined,
@@ -2455,13 +2492,16 @@ async function advanceAppTestOnScreen(
 			);
 	}
 	try {
-		if (action.kind !== "back" && next.screen !== state.screen) {
-			next = await advanceAutomaticChoices(context, scope, next);
-		}
+		// Keep the saved device state separate from automatic choices.
+		// A refused next screen also rolls back any claims it just made.
+		const destination =
+			action.kind !== "back" && next.screen !== state.screen
+				? await advanceAutomaticChoices(context, scope, next)
+				: next;
 		const observed = await observeAppTestWithEvaluation(
 			context,
 			scope,
-			next,
+			destination,
 			completedForm,
 		);
 		return { ...observed, observation: { ...observed.observation, ...extra } };
@@ -2475,6 +2515,7 @@ async function advanceAppTestOnScreen(
 			screen.kind !== "form"
 		)
 			throw error;
+		await context.nextTask.discard();
 		const message = refused.message;
 		return {
 			state: {

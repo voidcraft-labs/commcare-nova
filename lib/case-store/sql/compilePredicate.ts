@@ -167,6 +167,7 @@ import {
 	type ExpressionCompileContext,
 	multiSelectComparisonText,
 	orderedCaseNumber,
+	rowEffects,
 } from "./compileExpression";
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
@@ -176,6 +177,7 @@ import {
 	compileTerm,
 	type FormFieldBindingValue,
 	isBlankComparand,
+	nestedCaseAnchor,
 	operandRow,
 	recordQueryContextFor,
 	reservedColumnFor,
@@ -207,12 +209,13 @@ import {
 const eb = expressionBuilder<Database, keyof Database>();
 
 /**
- * Identical shape to `TermCompileContext` — the predicate compiler
- * threads the same context through every nested compile call. The
+ * The predicate compiler threads the term context and the enclosing
+ * calculation's wait state through every nested compile call. The
  * relational quantifier arm swaps `anchorAlias` to the leaf alias
  * when recursing into an inner `where`.
  */
-export type PredicateCompileContext = TermCompileContext;
+export type PredicateCompileContext = TermCompileContext &
+	Pick<ExpressionCompileContext, "rowEffects" | "deferredWait">;
 
 /**
  * Ordering `ComparisonKind` → Postgres operator token. `eq` and `neq` are
@@ -267,15 +270,21 @@ export function compileListFilter(
 ): Expression<SqlBool> {
 	if (ctx.reading === "search") return compilePredicate(pred, ctx);
 	const conjuncts = topLevelConjuncts(pred);
-	const runsPerRow = (conjunct: DomainExpression) =>
-		conjunct.kind === "match-all" ||
-		conjunct.kind === "match-none" ||
-		readsListedCase(conjunct);
-	if (conjuncts.every(runsPerRow)) return compilePredicate(pred, ctx);
-	return eb.and(
-		conjuncts.map((conjunct) => {
-			const condition = compilePredicate(conjunct, ctx);
-			return runsPerRow(conjunct)
+	const runsPerRow = conjuncts.map(
+		(conjunct) =>
+			conjunct.kind === "match-all" ||
+			conjunct.kind === "match-none" ||
+			readsListedCase(conjunct),
+	);
+	if (runsPerRow.every(Boolean)) return compilePredicate(pred, ctx);
+	const scope = conditionScope(ctx);
+	return combineConditions(
+		pred,
+		"and",
+		scope,
+		conjuncts.map((conjunct, index) => {
+			const condition = compilePredicate(conjunct, scope);
+			return runsPerRow[index]
 				? condition
 				: sql<SqlBool>`(select ${condition}
 					from (select ${sql.ref(`${ctx.anchorAlias}.case_id`)} as id offset 0) as listed_case
@@ -285,7 +294,14 @@ export function compileListFilter(
 }
 
 function topLevelConjuncts(pred: DomainExpression): DomainExpression[] {
-	return pred.kind === "and" ? pred.clauses.flatMap(topLevelConjuncts) : [pred];
+	const conjuncts: DomainExpression[] = [];
+	function collect(node: DomainExpression) {
+		if (node.kind === "and") {
+			for (const clause of node.clauses) collect(clause);
+		} else conjuncts.push(node);
+	}
+	collect(pred);
+	return conjuncts;
 }
 
 /** Whether a condition reads the case it lists: a property of it or of a case
@@ -382,9 +398,15 @@ export function compilePredicate(
 		case "match-none":
 			return eb.lit(false) as Expression<SqlBool>;
 		case "and":
-			return compileAnd(pred, ctx);
-		case "or":
-			return compileOr(pred, ctx);
+		case "or": {
+			const scope = conditionScope(ctx);
+			return combineConditions(
+				pred,
+				pred.kind,
+				scope,
+				pred.clauses.map((clause) => compilePredicate(clause, scope)),
+			);
+		}
 		case "not":
 			return compileNot(pred, ctx);
 		case "eq":
@@ -395,11 +417,11 @@ export function compilePredicate(
 		case "lte":
 			return compileComparison(pred, ctx);
 		case "in":
-			return compileIn(pred, ctx);
+			return compileIn(pred, conditionScope(ctx));
 		case "between":
-			return compileBetween(pred, ctx);
+			return compileBetween(pred, conditionScope(ctx));
 		case "multi-select-contains":
-			return compileMultiSelectContains(pred, ctx);
+			return compileMultiSelectContains(pred, conditionScope(ctx));
 		case "match":
 			return compileMatch(pred, ctx);
 		case "within-distance":
@@ -633,31 +655,41 @@ export function expressionContextFor(
 // Logical operators — `and` / `or` / `not`
 // ---------------------------------------------------------------
 
-/**
- * `(c1) AND (c2) AND ... AND (cN)`. `eb.and([...])` paren-wraps
- * each clause; without wrapping, an unwrapped `or` inside an
- * `and` would silently re-associate (Postgres parses `A OR B AND
- * C` as `A OR (B AND C)` because conjunction binds tighter).
- */
-function compileAnd(
-	pred: Extract<DomainExpression, { kind: "and" }>,
-	ctx: PredicateCompileContext,
-): Expression<SqlBool> {
-	const compiled = pred.clauses.map(
-		(c) => compilePredicate(c, ctx) as Expression<SqlBool>,
-	);
-	return eb.and(compiled);
+/** Nested conditions and coalesces share one summary per expression node.
+ * A Search request runs on HQ. Its results run on the device. */
+function conditionScope(ctx: PredicateCompileContext): PredicateCompileContext {
+	return ctx.reading === "search" || ctx.rowEffects
+		? ctx
+		: { ...ctx, rowEffects: new Map() };
 }
 
-/** `(c1) OR (c2) OR ... OR (cN)`. Same paren-wrapping rationale as `compileAnd`. */
-function compileOr(
-	pred: Extract<DomainExpression, { kind: "or" }>,
+/** XPathBoolExpr.evalRaw stops at the first decisive operand. SQL AND/OR
+ * can reorder operands or fold away a reached wait. CASE keeps the tests
+ * in wire order, with a missing value false. A deferred wait marks the
+ * row instead of throwing, so stop before the next test if it failed.
+ * Keep ordinary clauses indexable, including those in a list's WHERE. */
+function combineConditions(
+	pred: DomainExpression,
+	kind: "and" | "or",
 	ctx: PredicateCompileContext,
+	clauses: Expression<SqlBool>[],
 ): Expression<SqlBool> {
-	const compiled = pred.clauses.map(
-		(c) => compilePredicate(c, ctx) as Expression<SqlBool>,
+	if (
+		clauses.length < 2 ||
+		ctx.reading === "search" ||
+		!ctx.rowEffects ||
+		!rowEffects(pred, ctx.rowEffects).waits
+	)
+		return kind === "and" ? eb.and(clauses) : eb.or(clauses);
+	const tests = clauses.map((clause) =>
+		kind === "and"
+			? sql`when (${clause}) is not true then false`
+			: sql`when (${clause}) then true`,
 	);
-	return eb.or(compiled);
+	const between = ctx.deferredWait
+		? sql` when ${ctx.deferredWait.failed} then false `
+		: sql` `;
+	return sql<SqlBool>`(case ${sql.join(tests, between)} else ${eb.lit(kind === "and")} end)`;
 }
 
 /**
@@ -1888,7 +1920,10 @@ function compileArmsReadingLeft(
 	combine: (arms: Expression<SqlBool>[]) => Expression<SqlBool>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	return drawsPerCaseRowCheck(left)
+	const draws = ctx.rowEffects
+		? rowEffects(left, ctx.rowEffects).draws
+		: drawsPerCaseRowCheck(left);
+	return draws
 		? combine(arms.map((arm) => arm(ctx)))
 		: compileSharingOperands([left], arms, combine, ctx);
 }
@@ -1909,7 +1944,7 @@ function compileIn(
 			(value) => (armCtx: PredicateCompileContext) =>
 				compileEquality(pred.left, { kind: "term", term: value }, armCtx),
 		),
-		(arms) => eb.or(arms),
+		(arms) => combineConditions(pred, "or", ctx, arms),
 		ctx,
 	);
 }
@@ -1937,7 +1972,7 @@ function compileBetween(
 				(armCtx) => compileOrderedComparison(pred.left, lowerOp, lower, armCtx),
 				(armCtx) => compileOrderedComparison(pred.left, upperOp, upper, armCtx),
 			],
-			(arms) => eb.and(arms),
+			(arms) => combineConditions(pred, "and", ctx, arms),
 			ctx,
 		);
 	}
@@ -2060,7 +2095,12 @@ function compileDeviceSelection(
 		' ' || btrim(coalesce(${option}, ''), ${JAVA_TRIMMED_CHARACTERS}) || ' '
 	) > 0`;
 	const combine = (matches: Expression<SqlBool>[]) =>
-		pred.quantifier === "all" ? eb.and(matches) : eb.or(matches);
+		combineConditions(
+			pred,
+			pred.quantifier === "all" ? "and" : "or",
+			ctx,
+			matches,
+		);
 	const matchesIn =
 		(options: readonly Expression<unknown>[]) =>
 		(text: AliasableExpression<unknown>) =>
@@ -2077,8 +2117,10 @@ function compileDeviceSelection(
 			compileSelectionText(calculated, expressionContextFor(ctx)),
 			matchesIn(options),
 		) as Expression<SqlBool>;
-	if (drawsPerCaseRowCheck(calculated))
-		return combine(tokens.map((option) => selectionMatches([option])));
+	const draws = ctx.rowEffects
+		? rowEffects(calculated, ctx.rowEffects).draws
+		: drawsPerCaseRowCheck(calculated);
+	if (draws) return combine(tokens.map((option) => selectionMatches([option])));
 	return selectionMatches(tokens);
 }
 
@@ -2751,6 +2793,7 @@ function drawnCenterWithin(
 				public.nova_device_selection(public.nova_device_utf16(${normalized()})),
 				${sql.lit(index)}))`,
 			ctx.bindings.viewerTimeZone,
+			ctx.bindings.dayNumberEpoch,
 		);
 	const distance = () => compileCoreDistance(property.text, normalized());
 	const tests: Expression<SqlBool>[] = [
@@ -3090,7 +3133,7 @@ function compileExistsOrMissing(
 		pred.where !== undefined
 			? compilePredicate(pred.where, {
 					...(mode === "missing" ? negatedSearchBound(ctx) : ctx),
-					anchorAlias: compiledPath.leafAlias,
+					...nestedCaseAnchor(ctx, compiledPath.leafAlias),
 					relationPathDepth: nextDepth,
 					currentCaseType: relation.destinationCaseType,
 				})

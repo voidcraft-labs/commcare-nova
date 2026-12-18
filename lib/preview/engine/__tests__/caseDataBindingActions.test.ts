@@ -5107,6 +5107,47 @@ describe("loadCaseDataAction session projection", () => {
 });
 
 describe("loadFilterPreviewAction", () => {
+	it.each([
+		["nova_sleep_negative_wait", "negative wait"],
+		["nova_uuid_length_over_limit", "uuid()"],
+	])(
+		"reports the calculation that stopped the sample for %s",
+		async (marker, expected) => {
+			const { getSession } = await import("@/lib/auth-utils");
+			const { withProjectContext } = await import("@/lib/case-store");
+			vi.mocked(getSession).mockResolvedValueOnce({
+				user: { id: OWNER_A, name: "Member" },
+				session: { id: "preview-session" },
+			} as unknown as Awaited<ReturnType<typeof getSession>>);
+			const failure = Object.assign(
+				new Error(`invalid input syntax for type integer: "${marker}"`),
+				{ code: "22P02" },
+			);
+			const store = actionStore({
+				count: vi.fn().mockResolvedValue(1),
+				query: vi.fn<CaseQuery>(async (args) => {
+					if (args.caseType === USERCASE_CASE_TYPE) return [];
+					throw failure;
+				}),
+			});
+			vi.mocked(withProjectContext).mockResolvedValueOnce(store);
+			const { loadFilterPreviewAction } = await import("../caseDataBinding");
+			const result = await loadFilterPreviewAction({
+				appId: APP_ID,
+				caseType: "patient",
+				...caseListCandidate(
+					makeCaseListConfig({
+						columns: [plainColumn(NAME_COLUMN_UUID, "case_name", "Case name")],
+					}),
+				),
+			});
+			expect(result).toEqual({
+				kind: "error",
+				message: expect.stringContaining(expected),
+			});
+		},
+	);
+
 	it("returns the invalid-config arm with a path-prefixed message when caseListConfig fails Zod parse", async () => {
 		const { getSession } = await import("@/lib/auth-utils");
 		vi.mocked(getSession).mockResolvedValueOnce({

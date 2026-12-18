@@ -70,6 +70,7 @@ export type {
 	JsonPrimitive,
 	JsonValue,
 } from "./sql/database";
+export { isNegativeListWaitError } from "./sql/sleepWait";
 export { isUuidLengthOverLimitError } from "./sql/uuidLength";
 export type {
 	ApplyCasePropertyRenameArgs,

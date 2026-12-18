@@ -59,6 +59,7 @@ import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
 	type BlueprintDocShape,
+	type CalculatedSort,
 	type CaseOperation,
 	type CaseOperationWrite,
 	type Expression,
@@ -2856,6 +2857,94 @@ function shortcutVisits(app: string) {
 	});
 	return { doc, owner, all, completed, form };
 }
+
+// Changing the row after display makes a second evaluation fail deterministically.
+// A sort drawing random() could fail on the second evaluation without an edit.
+function orderThatCanFail(caseType: string, property: string): CalculatedSort {
+	return {
+		uuid: testUuid("changing-sort-wait"),
+		direction: "asc",
+		priority: 0,
+		expression: {
+			kind: "call",
+			fn: "sleep",
+			args: [
+				ifExpr(
+					eq(prop(caseType, property), literal("Changed")),
+					term(literal(-1)),
+					term(literal(0)),
+				),
+				term(prop(caseType, "case_name")),
+			],
+		},
+	};
+}
+
+it("opens the case chosen on Android without evaluating its list order again", async () => {
+	const app = "chosen-device-case";
+	const { doc, owner, form } = shortcutVisits(app);
+	const candidate = editDoc(doc, (draft) => {
+		const config = draft.modules[owner].caseListConfig;
+		if (!config) throw new Error("Expected a visit list");
+		config.calculatedSorts = [orderThatCanFail("visit", "note")];
+	});
+	const admitted = mutationCommitVerdict(
+		candidate,
+		[],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
+	const { committed, device } = await seedSignedApp(
+		app,
+		candidate,
+		androidDevice(),
+	);
+	await h.pool().query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'visit-1','visit','Open','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	const blueprint = workerListDocument(committed, owner);
+	const list = () =>
+		loadCasesAction({
+			appId: app,
+			moduleUuid: owner,
+			caseType: "visit",
+			device,
+			blueprint,
+			caseListConfig: blueprint.modules[owner].caseListConfig,
+			page: { offset: 0, limit: 10 },
+		});
+	expect(await list()).toMatchObject({
+		kind: "rows",
+		rows: [{ case_id: "visit-1" }],
+	});
+	await h.pool().query(
+		`UPDATE cases SET properties = '{"note":"Changed"}'
+		 WHERE app_id=$1 AND project_id=$2 AND case_id='visit-1'`,
+		[app, project],
+	);
+	const opened = await readFormOpeningAction(
+		{
+			app,
+			module: owner,
+			form,
+			run: testUuid("chosen-visit"),
+			entry: v7(),
+			blueprintDigest: await blueprintRevisionDigest(committed),
+			bound: ["visit-1"],
+		},
+		device,
+	);
+	expect(opened).toMatchObject({
+		kind: "opening",
+		projection: { complete: true, primaryCaseIds: ["visit-1"] },
+	});
+	expect(await list()).toMatchObject({
+		kind: "data-refused",
+		reason: { kind: "negative-list-wait" },
+	});
+});
 
 it("checks an ordinary Advanced opening against the list that supplied the case on a shortcut", async () => {
 	const app = "signed-shortcut-choice";
@@ -8878,6 +8967,10 @@ it.each([
 					blueprint.caseTypes?.push({ name: "outreach", properties: [] });
 				if (searching) {
 					blueprint.appSettings.runsOnlyOn = platform;
+					if (source === "cleared Search" && access === "held")
+						visitors.caseListConfig.calculatedSorts = [
+							orderThatCanFail("visitor", "case_name"),
+						];
 					if (source === "Search" && actualType === "visitor") {
 						// This list normally asks for a person first. The shared
 						// form uses it directly after its own independent choice.
@@ -9103,6 +9196,19 @@ it.each([
 				expect(results.rows).toMatchObject([
 					{ case_id: replacement, heldOnDevice: access === "held" },
 				]);
+				if (source === "cleared Search" && access === "held") {
+					// Rechecking this choice must still apply the submitted Search
+					// without evaluating its display order again.
+					await pool.query(
+						`UPDATE cases SET case_name='Changed'
+						 WHERE app_id=$1 AND project_id=$2 AND case_id=$3`,
+						[app, project, replacement],
+					);
+					expect(await search(answers, "changed-visitor")).toMatchObject({
+						kind: "data-refused",
+						reason: { kind: "negative-list-wait" },
+					});
+				}
 			}
 			if (source === "cleared Search") {
 				expect(

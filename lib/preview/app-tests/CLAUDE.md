@@ -77,6 +77,29 @@ search starts its own selection. `continueSelection` checks each saved choice
 against the current eligible list and opens the task in check order. The
 isolated journey's record budget and the author's selection maximum both
 apply. The open form holds its chosen records through submission.
+
+Version 27 keeps the offered IDs on a records screen when an independent
+sort the worker runs uses `random()` or `uuid()`. A rule dropped by a named
+tile contributes no draw. For a grouped page only the first record
+in each group is a choice. Choosing or checking revalidates those IDs
+against the current eligible set after the Search cutoff, without drawing
+the order again. Details that read a retained Search snapshot still open
+the primary row the worker saw. Its later claim checks current eligibility.
+If a condition switches Browse and Search before selection, the journey
+refuses a direct or checked choice until the worker sees the new list.
+The same record can appear in both lists with different claim and answer
+requirements. `servedSearch` identifies the population behind the page.
+Changing that population returns to the first page and clears all checks.
+
+Paging updates the offered IDs. Android's immediate Back and view-only Done
+both resume the page that opened Details, with the draws held in the history
+entry. Confirming a record finishes that list. Back through Details then
+opens the first page with fresh draws. Another Search also starts fresh even
+with the same blank answers.
+Web Apps draws again per request. Clear retires the previous page. The
+submitted answers and their device readings remain separate from the
+draws that ordered those results.
+
 Form evaluation receives a captured record snapshot before initialization,
 with the worker's `locations` fixture beside it when some form of the app
 reads places (`engine/expressionCaseReads.ts::appReadsPlaces`, as Preview's
@@ -439,7 +462,13 @@ offering condition; a returned module menu evaluates its offerings normally.
 Back from the form
 returns to the original Results/Details destination, not the transient chooser.
 
-The bounded 101-case close is tested in the same isolated namespace as other case submissions. Its manual action accepts the ordered set across Results pages and checks every selected record against the worker's current list. The automatic action uses datum order and refuses overflow. The entry retains a scoped selected-case snapshot and leaves the full device restore idle. The store commits its one close receipt atomically.
+The bounded 101-case close is tested in the same isolated namespace as other
+case submissions. Its manual `select` action accepts the ordered set across
+pages even when the list shuffles. It checks every selected record against
+the worker's current list. `checkRecords` still checks boxes only on the
+page the worker saw. The automatic action uses datum order and refuses
+overflow. The entry retains a scoped selected-case snapshot and leaves the
+full device restore idle. The store commits its one close receipt atomically.
 
 Form observations return only the current page’s questions, available sections,
 the canonical presentation hierarchy and whether Submit is offered. Presentation
@@ -459,7 +488,13 @@ Ordered calls accept up to eight actions. `addresses.ts` resolves each authored
 name/section path against the authorized pinned snapshot and current screen,
 after receipt replay and immediately before execution. `service.ts` owns each
 action savepoint; explicit worker/input refusals stop with the persisted prefix,
-while unexpected failures roll back the call. `app_test_requests` owns the
+while unexpected failures roll back the call. After a successful form save,
+`context.ts` opens a nested savepoint before resolving the links and reading
+the next screen. A worker refusal there rolls back that next task, including
+any automatic claims, before another query runs. The registration and its
+receipt stay saved even when Postgres stopped the statement. The action
+savepoint still covers the whole submission and the record limit.
+`app_test_requests` owns the
 complete response receipt; individual action rows share its request identity.
 `finish` may follow submission in that same call: namespace disposal checks its
 deferred foreign keys before dropping the records, and the final evidence and

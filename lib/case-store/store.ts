@@ -90,6 +90,9 @@ export interface RelatedRead {
 	readonly showOwner?: "name";
 	/** A distance cell derives its label from this source and the same fix the query sorts with. */
 	readonly display?: "distance";
+	/** The list's filter can read rounded metres even when this distance
+	 * field has no rank in the current order. */
+	readonly distanceSortId?: string;
 	readonly uuid: string;
 	readonly expression: DomainExpression;
 }
@@ -324,23 +327,39 @@ export type CaseUpdateArgs = {
  * holds as a token, as text, `""` when it holds none. Neither can be stated
  * as a `DomainExpression`.
  */
-export type SortKey = { readonly showOwner?: "name" } & (
+export type SortKey = {
+	readonly showOwner?: "name";
+	/** Core's AsyncEntity normalizes a sort value before testing for a
+	 * blank or applying the comparator. Template fallbacks stay raw. */
+	readonly normalizeSort?: true;
+} & (
 	| {
 			readonly kind: "expression";
 			readonly expression: DomainExpression;
+			/** One independent Default order value shared by all picks and the
+			 * quick filter. Android keeps a draw for the life of a list. */
+			readonly orderCalculation?: {
+				uuid: string;
+				load?: string;
+				/** A Web Apps deferred field read only if earlier keys tie. */
+				deferredWait?: true;
+			};
 			readonly comparator: "text" | "integer" | "decimal";
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";
 	  }
-	| {
+	| ({
 			readonly kind: "distance";
-			readonly mode?: "display";
-			readonly valueId: string;
 			readonly expression: DomainExpression;
 			readonly comparator: "text" | "integer" | "decimal";
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";
-	  }
+	  } & // A named slot can sort by the kilometres label in RelatedRead.
+	  // Only the metres key needs a separate projected value.
+	  (
+			| { readonly mode: "display" }
+			| { readonly mode?: "sort"; readonly valueId: string }
+	  ))
 	| {
 			readonly kind: "interval-text";
 			readonly readFrom?: "worker-record";
@@ -602,6 +621,8 @@ export interface QueryArgs {
 	/** This read is a device's list of selectable, open cases. */
 	openCaseDatum?: true;
 	sort?: SortKey[];
+	/** A complete page will be narrowed by Quick Filter before comparison. */
+	filterBeforeSort?: true;
 	/** A session datum's case instance order before a list's display sort. */
 	datumOrder?: true;
 	calculated?: ReadonlyArray<
@@ -610,6 +631,11 @@ export interface QueryArgs {
 				readonly uuid: string;
 				readonly expression: DomainExpression;
 				readonly deviceText: true;
+				/** Quick Filter reads the independent sort's text even when
+				 * the current order does not project its key. */
+				readonly orderCalculation?: true;
+				/** Keep an unneeded wait out of the list's display columns. */
+				readonly deferredWait?: true;
 		  }
 	>;
 	/**
@@ -977,6 +1003,12 @@ export const ANDROID_CALLOUT_STRENGTH = "android-callout-strength";
 
 export type CaseRowWithCalculated = CaseRow & {
 	readonly calculated: Readonly<Record<string, CalculatedValue>>;
+	/** Independent sorts whose negative wait would fail a filter or comparison
+	 * that reaches them. */
+	readonly invalidWaits?: readonly string[];
+	/** For each deferred comparison, cases tied on all earlier keys share
+	 * one ID. Present only for a whole list filtered before ordering. */
+	readonly sortPeers?: Readonly<Record<string, string>>;
 	/** Whether the searching worker's restore holds this row; present only
 	 *  on a read with a `searchPopulation`. */
 	readonly heldOnDevice?: boolean;

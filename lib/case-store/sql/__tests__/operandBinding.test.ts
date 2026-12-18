@@ -373,23 +373,114 @@ function sortKeysOver(value: Expression): readonly SortKey[] {
 	];
 }
 
-/** A list's read ordered by `key`, as the store composes it. */
-function orderedBy(key: SortKey, ctx: ExpressionCompileContext) {
-	const sorted = sortedBy([key], ctx, "patient");
+/** A list's read, including the windows before the final order. */
+function orderedBy(
+	key: SortKey | SortKey[],
+	ctx: ExpressionCompileContext,
+	order?: Parameters<typeof sortedBy>[3],
+) {
+	const sorted = sortedBy(
+		Array.isArray(key) ? key : [key],
+		ctx,
+		"patient",
+		order,
+	);
 	let query = db
 		.selectFrom(
-			db
-				.selectFrom("cases as c")
-				.selectAll("c")
-				.select(sorted.columns)
-				.offset(sql.lit(0))
-				.as(SORTED_ROWS),
+			sorted.inputs(
+				db
+					.selectFrom("cases as c")
+					.selectAll("c")
+					.select(sorted.columns)
+					.offset(sql.lit(0)),
+			),
 		)
 		.selectAll(SORTED_ROWS);
 	for (const part of sorted.terms)
 		query = query.orderBy(part.expression, part.direction);
 	return query.compile();
 }
+
+it("keeps the full deferred Search order linear as tie-breaks grow", () => {
+	const compile = (size: number) => {
+		const keys = Array.from(
+			{ length: size },
+			(_, index): SortKey => ({
+				kind: "expression",
+				expression: {
+					kind: "call",
+					fn: "sleep",
+					args: [term(literal(0)), read("note")],
+				},
+				comparator: "integer",
+				direction: "asc",
+				blanks: "first",
+				normalizeSort: true,
+				orderCalculation: { uuid: `wait-${index}`, deferredWait: true },
+			}),
+		);
+		return orderedBy(
+			keys,
+			{ ...contextIn("UTC"), reading: "results" },
+			{
+				filterWholeList: sql<boolean>`count(*) over () <= 50`,
+			},
+		);
+	};
+	// Reprinting all prior comparisons in each partition grows quadratically.
+	// Allow for the first window's empty prefix and wider placeholder numbers.
+	const few = compile(4);
+	const many = compile(16);
+	expect(many.parameters.length).toBeGreaterThan(few.parameters.length);
+	expect(many.parameters.length).toBeLessThan(5 * few.parameters.length);
+	expect(many.sql.length).toBeLessThan(5 * few.sql.length);
+});
+
+it("keeps Search order parameters linear for a draw inside nested coalesce waits", () => {
+	const compile = (depth: number, duration?: Expression) => {
+		const wait: Expression = {
+			kind: "call",
+			fn: "sleep",
+			args: [
+				duration ?? term(literal(0)),
+				{ kind: "call", fn: "uuid", args: [term(literal(1000))] },
+			],
+		};
+		let expression: Expression = duration
+			? concat(term(literal("ID")), wait)
+			: wait;
+		for (let i = 0; i < depth; i++)
+			expression = coalesce(term(literal("")), expression);
+		return orderedBy(
+			{
+				kind: "expression",
+				expression,
+				comparator: "text",
+				direction: "asc",
+				blanks: "first",
+				orderCalculation: { uuid: "order", load: "search" },
+			},
+			{ ...contextIn("UTC"), reading: "results" },
+		);
+	};
+	// Copying the fallback into both passes doubles it at every level.
+	// Tripling the depth should at most triple the parameter count.
+	const four = compile(4);
+	const twelve = compile(12);
+	expect(four.parameters.length).toBeGreaterThan(0);
+	expect(twelve.parameters.length).toBeLessThanOrEqual(
+		3 * four.parameters.length,
+	);
+	// Reusing the SQL but adding a second pass at each level still runs
+	// 4096 series per case. Only the ID's own series should remain.
+	expect(twelve.sql.match(/generate_series\(/g)).toHaveLength(1);
+	// A text wrapper cannot make its draw control an earlier wait.
+	// Even a duration known only at the row is stable across passes.
+	for (const duration of [term(literal("0")), read("note")])
+		expect(compile(12, duration).sql.match(/generate_series\(/g)).toHaveLength(
+			1,
+		);
+});
 
 it("reads one property's key a fixed number of times", () => {
 	expect(KEY_NAMES_PER_READ).toBeGreaterThan(0);

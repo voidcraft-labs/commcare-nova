@@ -100,8 +100,8 @@ import {
 	type CaseListConfig,
 	type CaseListDeviceLookup,
 	type CaseTileGrouping,
-	type Column,
 	caseListWordingUnitId,
+	caseTypeIn,
 	effectiveCaseTypes,
 	imageMapShowsImages,
 	type Module,
@@ -168,7 +168,11 @@ import {
 	lookupConfidenceColumn,
 	lookupConfidenceLocaleId,
 } from "./deviceLookup";
-import { buildNamedTileFields, type NamedTileOrderField } from "./namedTile";
+import {
+	buildNamedTileFields,
+	type NamedTileField,
+	type NamedTileOrderField,
+} from "./namedTile";
 import { withDetailLoadBehavior } from "./optimizations";
 import {
 	moduleCaseListOrderPlan,
@@ -428,8 +432,7 @@ export function buildShortDetail(args: {
 		args.columnFieldWord?.(column, screen) ??
 		(screen === "short" ? alternateColumns.get(column) : undefined);
 	const caseTypes = effectiveCaseTypes(doc);
-	const caseProperties =
-		caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [];
+	const caseProperties = caseTypeIn(caseTypes, mod.caseType)?.properties ?? [];
 	const mediaInOrder =
 		args.assets !== undefined || args.namedTileOrderOnly === true;
 	const plan = moduleCaseListOrderPlan(
@@ -477,13 +480,7 @@ export function buildShortDetail(args: {
 	);
 	const fieldContext = { ...ctx, sortByUuid: sortNodes.byUuid };
 	const fields: Element[] = [];
-	const namedFields: {
-		uuid: Column["uuid"];
-		element: Element;
-		format: string;
-		rawHeader?: string;
-		sortKey?: string;
-	}[] = [];
+	const namedFields: NamedTileField[] = [];
 	const localization = config.tile?.namedSlots && commCareLocalization(doc);
 	const strings: Record<string, string> = {
 		...texts.strings,
@@ -556,10 +553,12 @@ export function buildShortDetail(args: {
 					);
 			}
 			namedFields.push({
-				...(rawHeader && { rawHeader }),
 				uuid: field.column.uuid,
 				element: emission.element,
-				format: field.hidden ? "invisible" : format,
+				template: {
+					format: field.hidden ? "invisible" : format,
+					headerLocaleId: rawHeader ?? emission.headerLocaleId,
+				},
 				...(!field.hidden &&
 					field.column.kind === "image-map" &&
 					imageMapShowsImages(field.column, mediaInOrder) && {
@@ -599,7 +598,6 @@ export function buildShortDetail(args: {
 			namedFields.push({
 				uuid: carrier.column,
 				element: emission.element,
-				format: "invisible",
 			});
 		fields.push(emission.element);
 		mergeFieldStrings(strings, translationUnits, emission);
@@ -630,7 +628,6 @@ export function buildShortDetail(args: {
 			namedFields.push({
 				uuid: calc.sort.uuid,
 				element: emission.element,
-				format: "invisible",
 				sortKey: "",
 			});
 		mergeFieldStrings(strings, translationUnits, emission);
@@ -666,9 +663,7 @@ export function buildShortDetail(args: {
 					)?.sourcePath,
 			),
 			config,
-			config.columns.filter(
-				(column) => column.visibleInList !== false && column.notOnList !== true,
-			),
+			plan.fields.flatMap(({ hidden, column }) => (hidden ? [] : [column])),
 		),
 		strings,
 		translationUnits,

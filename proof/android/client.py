@@ -176,6 +176,14 @@ class AndroidReaderError(Exception):
         return f"{message}\nThe end of what the JVM wrote:\n{self.log[-SHOWN_LOG:]}"
 
 
+class AndroidRequestRaised(AndroidReaderError):
+    """An exception reported in a completed request or by the test runner.
+
+    A peer error, deadline or JVM resource failure may also carry the application's stack in its log.
+    Only this narrower result can witness an expected application error.
+    """
+
+
 class AndroidReaderUnavailable(AndroidReaderError):
     """This machine has no Android reader runtime, or Robolectric has no native runtime for it."""
 
@@ -435,16 +443,18 @@ class AndroidReader:
                 # reading why Android gave the answer it did.
                 self.last_log = _tail(log_path)
             if status != 0 or not answer_path.is_file():
-                raise AndroidReaderError(
+                log_text = _tail(log_path)
+                failure = AndroidRequestRaised if status == 1 and FAILURE_HEADER in log_text else AndroidReaderError
+                raise failure(
                     f"The Android reader's JVM exited with status {status} answering the {op} request"
                     + ("" if answer_path.is_file() else ", and wrote no answer")
                     + ". Its output is this error's log.",
-                    log=_tail(log_path),
+                    log=log_text,
                 )
             answer = json.loads(answer_path.read_text(encoding="utf-8"))
             if "error" in answer:
                 error = answer["error"]
-                raise AndroidReaderError(
+                raise AndroidRequestRaised(
                     f"The Android reader raised {error['class']} answering the {op} request: {error['message']}",
                     log=error.get("stack", ""),
                 )

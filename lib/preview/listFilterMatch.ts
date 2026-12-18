@@ -20,6 +20,9 @@
 //     `filterRaw.split("\\s+")` (`adapters/EntityListAdapter.java::filterByString`),
 //     each with Java's `String.split` rules, each term normalized.
 
+import type { CaseListFilterField } from "./engine/caseListFilterFields";
+import { PreviewDataRefusal } from "./engine/dataRefusal";
+
 /** The edit distance `StringUtils.fuzzyMatch(source, target)` allows. */
 const FUZZY_DISTANCE_THRESHOLD = 2;
 
@@ -129,20 +132,11 @@ export function filterTerms(
  *  terms pass every row. */
 export function rowFilterScore(
 	terms: readonly string[],
-	fields: readonly {
-		readonly text: string;
-		readonly sortText: string | null;
-	}[],
+	fields: readonly CaseListFilterField[],
 	fuzzy: boolean,
 ): { readonly matches: boolean; readonly score: number } {
 	let score = 0;
-	const normalized = fields.map((field) => ({
-		text: normalizeForFilter(field.text),
-		pieces:
-			field.sortText === null
-				? []
-				: javaSplit(normalizeForFilter(field.sortText), JAVA_WHITESPACE_RUN),
-	}));
+	const normalized = fields.map((field) => normalizeField(field, fuzzy));
 	for (const rawTerm of terms) {
 		const term = normalizeForFilter(rawTerm);
 		const distance = termDistance(term, normalized, fuzzy);
@@ -152,17 +146,38 @@ export function rowFilterScore(
 	return { matches: true, score };
 }
 
+function normalizeField(field: CaseListFilterField, fuzzy: boolean) {
+	if ("invalidWait" in field) return field;
+	// AsyncEntity's fallback to getFieldString skips StringUtils.normalize.
+	// EntitySortUtil lowercases it for contains, leaving fuzzy pieces as is.
+	return {
+		text: field.rawFallback
+			? field.text.toLowerCase()
+			: normalizeForFilter(field.text),
+		pieces:
+			!fuzzy || field.sortText === null
+				? []
+				: javaSplit(
+						field.rawFallback
+							? field.sortText
+							: normalizeForFilter(field.sortText),
+						JAVA_WHITESPACE_RUN,
+					),
+	};
+}
+
 /** How one term matches a row: 0 for a field holding it, a fuzzy match's
  *  distance, or `undefined` where no field matches it. */
 function termDistance(
 	term: string,
-	fields: readonly {
-		readonly text: string;
-		readonly pieces: readonly string[];
-	}[],
+	fields: readonly ReturnType<typeof normalizeField>[],
 	fuzzy: boolean,
 ): number | undefined {
 	for (const field of fields) {
+		// AsyncEntity.getNormalizedField reads this sort before either
+		// kind of match, unless a previous field already decided the term.
+		if ("invalidWait" in field)
+			throw new PreviewDataRefusal({ kind: "negative-sort-wait" });
 		if (field.text !== "" && field.text.includes(term)) return 0;
 		if (!fuzzy) continue;
 		for (const piece of field.pieces) {
