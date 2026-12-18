@@ -823,7 +823,7 @@ index 4097e5ef4..872248318 100644
  		const { appId } = await seedApp();
  		const assetId = await seedReadyAsset();
 diff --git a/lib/doc/CLAUDE.md b/lib/doc/CLAUDE.md
-index 7c798734c..cd95348ea 100644
+index 7c798734c..811c5d490 100644
 --- a/lib/doc/CLAUDE.md
 +++ b/lib/doc/CLAUDE.md
 @@ -103,7 +103,16 @@ conflict rather than a reducer no-op. The reducer remains total for historical
@@ -844,7 +844,7 @@ index 7c798734c..cd95348ea 100644
  
  For a single new question or form link, the store records its removal directly when the addition succeeded and no dependent state changed. A stale addition, a batch that also changes the form’s after-submit settings, or a closing change to a held position, write mark or translation takes the full delta path. Undo still checks the removal against the current document.
  
-@@ -143,6 +152,24 @@ restored mark separately (see `lib/db/CLAUDE.md`).
+@@ -143,6 +152,27 @@ restored mark separately (see `lib/db/CLAUDE.md`).
  
  The public `Mutation` union has one strict `mutationSchema`, used identically by builder, SA/MCP, commit, accepted rows, events, streams, diffs, undo, and replay from the canonical baseline. Mutation rows before that baseline are archived audit data and never parse through the current schema. There is no `replaceForm`: a whole-form result decomposes into `updateForm` plus granular field changes. There are no `notify*` mutations or reducer metadata channels.
  
@@ -860,6 +860,9 @@ index 7c798734c..cd95348ea 100644
 +also deleted the form, its removal clears only a setting that still names
 +that form. Restoring a whole menu or its setting needs the form in the
 +finished app, including when the form returns later in the same batch.
++A patch restoring a deleted form's saved Register setting carries
++`expectNoSavedRegister`. It stops if a peer has filled the slot. A deletion
++in either direction remembers only the files that deletion actually removed.
 +The browser also checks uploaded Register files against the proposed
 +document before applying a history step (`lib/routing/useRegisterFileRestore.ts`).
 +Changing which saved Register files the build includes takes the whole-app
@@ -870,10 +873,10 @@ index 7c798734c..cd95348ea 100644
  `addLanguage`, `removeLanguage`, `rebindLanguageCodes`, `setProjectLanguageDirection`,
  `rebaseSourceLanguage`, `moveLanguage`, `setDefaultLanguage`, `setTranslation`, and
 diff --git a/lib/doc/__tests__/alwaysOfferedRegistration.test.ts b/lib/doc/__tests__/alwaysOfferedRegistration.test.ts
-index 8d126e781..eca6c0ace 100644
+index 8d126e781..76a0219db 100644
 --- a/lib/doc/__tests__/alwaysOfferedRegistration.test.ts
 +++ b/lib/doc/__tests__/alwaysOfferedRegistration.test.ts
-@@ -6,13 +6,14 @@
+@@ -6,36 +6,49 @@
   * to remove a form a list offers (`caseListRegistrationDependents.ts`), and
   * what a committed removal or a move does to another menu's slot.
   */
@@ -890,7 +893,11 @@ index 8d126e781..eca6c0ace 100644
  } from "@/lib/__tests__/docHelpers";
  import {
  	afterEmptySearchOfferBlocked,
-@@ -23,19 +24,30 @@ import {
+ 	alwaysOfferedRegistrationChoices,
+ 	alwaysOfferedRegistrationMutations,
+ } from "@/lib/doc/alwaysOfferedRegistration";
++import { RegisterFilesChanged, replayBatch } from "@/lib/doc/batchReplay";
+ import {
  	planCaseListRegistrationDependentsOnRemove,
  	stopOfferingDependentsMutations,
  } from "@/lib/doc/caseListRegistrationDependents";
@@ -922,7 +929,7 @@ index 8d126e781..eca6c0ace 100644
  import { assertAdmittedDoc } from "./admittedDoc";
  
  const PATIENTS = testUuid("patients");
-@@ -68,7 +80,7 @@ const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+@@ -68,7 +81,7 @@ const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
  
  /** Two follow-up menus of patients, a menu holding two registration forms of
   *  patients, and a menu of another case type. */
@@ -931,7 +938,7 @@ index 8d126e781..eca6c0ace 100644
  	const doc = buildDoc({
  		appName: "Patients",
  		caseTypes: [
-@@ -119,6 +131,7 @@ function patientsDoc(): BlueprintDoc {
+@@ -119,6 +132,7 @@ function patientsDoc(): BlueprintDoc {
  					},
  				],
  			},
@@ -939,7 +946,7 @@ index 8d126e781..eca6c0ace 100644
  		],
  	});
  	assertAdmittedDoc(doc);
-@@ -130,7 +143,10 @@ function reduced(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
+@@ -130,7 +144,10 @@ function reduced(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
  	return appliedBatch(doc, mutations).doc;
  }
  
@@ -951,7 +958,7 @@ index 8d126e781..eca6c0ace 100644
  	const verdict = mutationCommitVerdict(
  		doc,
  		mutations,
-@@ -215,6 +231,434 @@ describe("alwaysOfferedRegistrationMutations", () => {
+@@ -215,6 +232,505 @@ describe("alwaysOfferedRegistrationMutations", () => {
  	});
  });
  
@@ -1267,6 +1274,77 @@ index 8d126e781..eca6c0ace 100644
 +	const result = store.getState().doc;
 +	expect(result.forms[REGISTER]).toBeUndefined();
 +	expect(result.modules[PATIENTS]).toEqual(peer.modules[PATIENTS]);
++	expect(runHistoryStep(store.getState(), "undo", historyAccess).kind).toBe(
++		"applied",
++	);
++	expect(store.getState().doc.forms[REGISTER]).toBeDefined();
++	expect(store.getState().doc.modules[PATIENTS]).toEqual(peer.modules[PATIENTS]);
++});
++
++function deletedRegistrationForm() {
++	const doc = savedRegisterDoc();
++	const store = createBlueprintDocStore();
++	store.getState().load(doc);
++	store.getState().startTracking();
++	const deletion = mutationCommitVerdict(
++		doc,
++		[{ kind: "removeForm", uuid: REGISTER }],
++		LOOKUP_CONTEXT_UNAVAILABLE,
++	);
++	assert(deletion.ok);
++	store.getState().commitDoc(deletion.nextDoc, deletion.mutations);
++	const removed = store.getState();
++	const step = removed.historyStepBatch("undo");
++	assert(step);
++	expect(committed(removed.doc, step.batch).modules[PATIENTS]).toEqual(doc.modules[PATIENTS]);
++	return { removed, step };
++}
++
++it("does not replace a peer's saved Register setting on Undo or pending replay", () => {
++	const { removed, step } = deletedRegistrationForm();
++	const peer = committed(removed.doc, [{
++		kind: "updateModule",
++		uuid: PATIENTS,
++		patch: {
++			dormantRegistrationMedia: {
++				formUuid: SECOND_REGISTER,
++				postSubmit: "new-case",
++				filesByCode: {},
++			},
++		},
++	}]);
++	expect(mutationCommitVerdict(peer, step.batch, LOOKUP_CONTEXT_UNAVAILABLE)).toMatchObject({
++		ok: false,
++		findings: [{code: "MUTATION_TARGET_INVALID"}],
++	});
++	expect(() => replayBatch(peer, step.batch)).toThrow(RegisterFilesChanged);
++});
++
++it("keeps a peer's cleared files after Undo deletes a form restored by conflict replay", () => {
++	const { removed, step } = deletedRegistrationForm();
++	const store = createBlueprintDocStore();
++	store.getState().load(removed.doc);
++	store.getState().startTracking();
++	const state = store.getState();
++	const plan = planConflictReplay(state.doc, [step.batch], state.recordedHolds);
++	const replay = mutationCommitVerdict(state.doc, plan.batch, LOOKUP_CONTEXT_UNAVAILABLE);
++	assert(replay.ok);
++	state.commitDoc(replay.nextDoc, replay.mutations);
++	const restored = store.getState();
++	const clear = removeUnusedRegisterFiles(restored.doc, PATIENTS);
++	assert(clear);
++	const peer = committed(restored.doc, [clear]);
++	restored.beginRemoteApply();
++	try {
++		restored.commitDoc(peer);
++	} finally {
++		restored.endRemoteApply();
++	}
++	expect(runHistoryStep(store.getState(), "undo", historyAccess).kind).toBe("applied");
++	expect(store.getState().doc.forms[REGISTER]).toBeUndefined();
++	expect(runHistoryStep(store.getState(), "redo", historyAccess).kind).toBe("applied");
++	expect(store.getState().doc.forms[REGISTER]).toBeDefined();
++	expect(store.getState().doc.modules[PATIENTS]).toEqual(peer.modules[PATIENTS]);
 +});
 +
 +it.each(["menu", "tile"])(
@@ -1455,41 +1533,27 @@ index 82b737a76..e49832c0f 100644
  	it("releases deferred birth tracking only after every nested bracket closes", () => {
  		const store = createBlueprintDocStore();
 diff --git a/lib/doc/batchReplay.ts b/lib/doc/batchReplay.ts
-index 7189461ea..51602f092 100644
+index 7189461ea..27b2e3725 100644
 --- a/lib/doc/batchReplay.ts
 +++ b/lib/doc/batchReplay.ts
-@@ -1,6 +1,28 @@
+@@ -1,6 +1,15 @@
  import type { AdmittedMutationBatch } from "./mutationAdmission";
 -import { appliedBatch } from "./mutations";
--import type { BlueprintDoc } from "./types";
 +import { appliedBatch, type TargetGuard } from "./mutations";
-+import type { BlueprintDoc, Mutation } from "./types";
-+import { missingRegisterForm, registerFilesAfterChange } from "./unusedRegisterFiles";
+ import type { BlueprintDoc } from "./types";
++import { guardsRegisterFiles, missingRegisterForm, registerTargetChanged } from "./unusedRegisterFiles";
 +
 +/** A peer changed the setting a pending edit expects. Let the server
 + * resolve the whole batch before showing any of its other changes. */
 +export class RegisterFilesChanged extends Error {}
 +
-+function changesRegisterFiles(mutation: Mutation): boolean {
-+	return mutation.kind === "updateModule" && !!mutation.unusedRegisterFiles;
-+}
-+
 +const checkRegisterFiles: TargetGuard = (current, mutation) => {
-+	if (
-+		mutation.kind === "updateModule" &&
-+		mutation.unusedRegisterFiles &&
-+		!registerFilesAfterChange(
-+			current,
-+			mutation.uuid,
-+			mutation.unusedRegisterFiles,
-+		)
-+	)
-+		throw new RegisterFilesChanged();
++	if (registerTargetChanged(current, mutation)) throw new RegisterFilesChanged();
 +};
  
  // A history entry can keep a command alive for a long time. Never let that
  // retain whole documents. Losing an intermediate version just costs a replay.
-@@ -32,7 +54,12 @@ export function replayBatch(
+@@ -32,7 +41,12 @@ export function replayBatch(
  		const after = held.after.deref();
  		if (after) return after;
  	}
@@ -1497,7 +1561,7 @@ index 7189461ea..51602f092 100644
 +	const after = appliedBatch(
 +		before,
 +		batch,
-+		batch.some(changesRegisterFiles) ? checkRegisterFiles : undefined,
++		batch.some(guardsRegisterFiles) ? checkRegisterFiles : undefined,
 +	).doc;
 +	if (missingRegisterForm(after, batch)) throw new RegisterFilesChanged();
  	rememberApplication(before, batch, after);
@@ -1525,7 +1589,7 @@ index 2f9167043..f72257d42 100644
  			mutations,
  			nextDoc: prevDoc,
 diff --git a/lib/doc/diffDocsToMutations.ts b/lib/doc/diffDocsToMutations.ts
-index cbce10726..b4bd9c240 100644
+index cbce10726..52a204d77 100644
 --- a/lib/doc/diffDocsToMutations.ts
 +++ b/lib/doc/diffDocsToMutations.ts
 @@ -134,6 +134,7 @@ import {
@@ -1587,7 +1651,17 @@ index cbce10726..b4bd9c240 100644
  		const oldRegister = prevModule.caseListRegistrationForm,
  			newRegister = nextModule.caseListRegistrationForm;
  		if (
-@@ -1470,6 +1486,9 @@ function* diffGranularSteps(
+@@ -1169,6 +1185,9 @@ function* diffGranularSteps(
+ 				kind: "updateModule",
+ 				uuid,
+ 				patch: patch as Extract<Mutation, { kind: "updateModule" }>["patch"],
++				...(registerInverses && !saved && patch.dormantRegistrationMedia
++					? { expectNoSavedRegister: true as const }
++					: {}),
+ 			});
+ 		}
+ 		for (const [language, languageEntry] of changedLanguageEntries(
+@@ -1470,6 +1489,9 @@ function* diffGranularSteps(
  	const priorLanguages = new Set(beforeLanguages.languageOrder);
  	const awaitingLanguage: Mutation[] = [];
  	const structural: Mutation[] = [
@@ -1628,43 +1702,35 @@ index fa58d4345..c52b072e0 100644
  		nextDoc !== doc &&
  		(inferenceFingerprint(doc) !== inferenceFingerprint(nextDoc) ||
 diff --git a/lib/doc/mutationTargetAdmission.ts b/lib/doc/mutationTargetAdmission.ts
-index e5f7343f3..35cb79045 100644
+index e5f7343f3..786120a2b 100644
 --- a/lib/doc/mutationTargetAdmission.ts
 +++ b/lib/doc/mutationTargetAdmission.ts
 @@ -12,6 +12,7 @@ import {
  	openingAssignmentsIn,
  } from "@/lib/doc/openingDayAssignment";
  import { type Mutation, placementTargetKey } from "@/lib/doc/types";
-+import { registerFilesAfterChange } from "@/lib/doc/unusedRegisterFiles";
++import { guardsRegisterFiles, registerTargetChanged } from "@/lib/doc/unusedRegisterFiles";
  import {
  	type BlueprintDoc,
  	collectTranslationUnits,
-@@ -193,7 +194,9 @@ function needsOrderedTargets(mutations: readonly Mutation[]): boolean {
+@@ -193,6 +194,7 @@ function needsOrderedTargets(mutations: readonly Mutation[]): boolean {
  			m.kind === "updateEntryPoint" ||
  			m.kind === "removeEntryPoint" ||
  			m.kind === "holdPlacements" ||
--			(m.kind === "updateModule" && Object.hasOwn(m.patch, "formsFromMenu")),
-+			(m.kind === "updateModule" &&
-+				(m.unusedRegisterFiles !== undefined ||
-+					Object.hasOwn(m.patch, "formsFromMenu"))),
++			guardsRegisterFiles(m) ||
+ 			(m.kind === "updateModule" && Object.hasOwn(m.patch, "formsFromMenu")),
  	);
  }
- 
-@@ -257,6 +260,12 @@ function orderedTargetInvalid(
- 			current.modules[mutation.registrationOf]?.caseListRegistrationForm
- 				?.formUuid !== mutation.uuid
- 		);
-+	} else if (mutation.kind === "updateModule" && mutation.unusedRegisterFiles) {
-+		return !registerFilesAfterChange(
-+			current,
-+			mutation.uuid,
-+			mutation.unusedRegisterFiles,
-+		);
+@@ -247,6 +249,7 @@ function orderedTargetInvalid(
+ 	current: Parameters<TargetGuard>[0],
+ 	mutation: Mutation,
+ ): boolean {
++	if (registerTargetChanged(current, mutation)) return true;
+ 	if (mutation.kind === "setModuleMedia" && mutation.caseListItem) {
+ 		return !current.modules[mutation.uuid]?.caseListMenuItem;
  	} else if (
- 		mutation.kind === "updateModule" &&
- 		Object.hasOwn(mutation.patch, "formsFromMenu")
 diff --git a/lib/doc/mutations/modules.ts b/lib/doc/mutations/modules.ts
-index 061599fd4..a3bc1d82f 100644
+index 061599fd4..641a777fe 100644
 --- a/lib/doc/mutations/modules.ts
 +++ b/lib/doc/mutations/modules.ts
 @@ -5,6 +5,7 @@ import {
@@ -1675,10 +1741,11 @@ index 061599fd4..a3bc1d82f 100644
  import {
  	type CaseListConfig,
  	caseSearchConfigAfterFinalInputRemoval,
-@@ -401,6 +402,16 @@ function reduceModuleMutation(
+@@ -401,6 +402,17 @@ function reduceModuleMutation(
  		case "updateModule": {
  			const mod = draft.modules[mut.uuid];
  			if (!mod) return;
++			if (mut.expectNoSavedRegister && mod.dormantRegistrationMedia) return;
 +			if (mut.unusedRegisterFiles) {
 +				const files = registerFilesAfterChange(
 +					draft,
@@ -1765,7 +1832,7 @@ index f172faa8b..53a3dfe09 100644
  			store.getState().startTracking();
  		}
 diff --git a/lib/doc/store.ts b/lib/doc/store.ts
-index 95c422f3f..01261b64a 100644
+index 95c422f3f..5daf0bb13 100644
 --- a/lib/doc/store.ts
 +++ b/lib/doc/store.ts
 @@ -38,35 +38,16 @@
@@ -1813,7 +1880,15 @@ index 95c422f3f..01261b64a 100644
   */
  
  import { type Draft, freeze } from "immer";
-@@ -166,12 +147,9 @@ export type BlueprintDocState = {
+@@ -103,6 +84,7 @@ import type {
+ 	MutationResult,
+ 	PlacementHoldEntry,
+ } from "@/lib/doc/types";
++import { registerDeletionNeedsFreshInverse } from "@/lib/doc/unusedRegisterFiles";
+ import { FIELD_PROSE_SLOTS, recordFromEntries, type Uuid } from "@/lib/domain";
+ import {
+ 	APP_GENESIS_FALLBACK_NAME,
+@@ -166,12 +148,9 @@ export type BlueprintDocState = {
  	 * store the exact `Mutation[]` — so the store keeps it rather than
  	 * re-deriving it later by diffing two documents.
  	 *
@@ -1829,7 +1904,7 @@ index 95c422f3f..01261b64a 100644
  	 *
  	 * The reconciler takes the queue when it PUTs: from that moment each
  	 * original admitted batch is its business, tracked as its own
-@@ -212,9 +190,8 @@ export type BlueprintDocState = {
+@@ -212,9 +191,8 @@ export type BlueprintDocState = {
  	/**
  	 * Open an agent-write suppression bracket before an SA run streams.
  	 *
@@ -1841,7 +1916,7 @@ index 95c422f3f..01261b64a 100644
  	 */
  	beginAgentWrite: () => void;
  	/** Close the agent-write bracket (decrements `suppressionDepth`). */
-@@ -260,6 +237,10 @@ export type BlueprintDocState = {
+@@ -260,6 +238,10 @@ export type BlueprintDocState = {
  	 * against the current Project before `applyHistoryStep` applies the result.
  	 */
  	historyStepBatch: (action: HistoryAction) => HistoryStepBatch | undefined;
@@ -1852,7 +1927,7 @@ index 95c422f3f..01261b64a 100644
  	/**
  	 * Apply `batch` as the next undo (or redo) step: the batch
  	 * `historyStepBatch` returned, with any hold the identity-move planner
-@@ -345,6 +326,8 @@ export type HistoryAction = "undo" | "redo";
+@@ -345,6 +327,8 @@ export type HistoryAction = "undo" | "redo";
  
  /** What `historyStepBatch` offers a history step to apply. */
  export interface HistoryStepBatch {
@@ -1861,7 +1936,7 @@ index 95c422f3f..01261b64a 100644
  	/** The recorded batch, keeping only the hold changes the placement rule
  	 *  admits. */
  	readonly batch: AdmittedMutationBatch;
-@@ -551,7 +534,7 @@ function batchAffectsCaseWriteProjection(
+@@ -551,7 +535,7 @@ function batchAffectsCaseWriteProjection(
   * user edits.
   */
  export function createBlueprintDocStore() {
@@ -1870,7 +1945,7 @@ index 95c422f3f..01261b64a 100644
  	// currently-open `begin*/end*` pairs — `load()` resets the depth, which is
  	// only coherent when no bracket is mid-flight, so it asserts on that.
  	//
-@@ -568,10 +551,8 @@ export function createBlueprintDocStore() {
+@@ -568,10 +552,8 @@ export function createBlueprintDocStore() {
  	 * How many replay brackets are open — writes that arrived already persisted
  	 * from the server (`beginRemoteApply`).
  	 *
@@ -1883,7 +1958,7 @@ index 95c422f3f..01261b64a 100644
  	 */
  	let replayDepth = 0;
  	/**
-@@ -794,16 +775,14 @@ export function createBlueprintDocStore() {
+@@ -794,16 +776,14 @@ export function createBlueprintDocStore() {
  	/**
  	 * Record an applied write as a step the author can take back.
  	 *
@@ -1903,7 +1978,7 @@ index 95c422f3f..01261b64a 100644
  		const rename =
  			forward.length === 1 && forward[0]?.kind === "renameCaseProperties"
  				? forward[0]
-@@ -954,7 +933,7 @@ export function createBlueprintDocStore() {
+@@ -954,7 +934,7 @@ export function createBlueprintDocStore() {
  						const { doc: after, results } = appliedBatch(before, admitted);
  						rememberApplication(before, admitted, after);
  						publishDocument(after, queued, caseWriteProjectionChanged);
@@ -1912,7 +1987,7 @@ index 95c422f3f..01261b64a 100644
  						return results;
  					},
  
-@@ -982,24 +961,29 @@ export function createBlueprintDocStore() {
+@@ -982,24 +962,29 @@ export function createBlueprintDocStore() {
  						const after = settledDocument(next);
  						if (queued) rememberApplication(before, commands, after);
  						publishDocument(after, queued, caseWriteProjectionChanged);
@@ -1948,7 +2023,7 @@ index 95c422f3f..01261b64a 100644
  							batch,
  							droppedHoldChange:
  								batch !== recorded && dropsHoldChange(recorded, batch),
-@@ -1026,8 +1010,19 @@ export function createBlueprintDocStore() {
+@@ -1026,8 +1011,25 @@ export function createBlueprintDocStore() {
  						}
  						const after = store.getState().doc;
  						const sameAsRecorded = deepEqual(batch, recorded);
@@ -1965,12 +2040,18 @@ index 95c422f3f..01261b64a 100644
 +									edit.kind === "updateModule" &&
 +									edit.unusedRegisterFiles !== undefined,
 +							);
-+						const keepRecorded = sameAsRecorded && !redoNetChange;
++						const refreshRestore = registerDeletionNeedsFreshInverse(
++							before,
++							after,
++							batch,
++							action === "undo" ? entry.forward : entry.inverse,
++						);
++						const keepRecorded = sameAsRecorded && !redoNetChange && !refreshRestore;
 +						const moved: HistoryEntry = keepRecorded
  							? entry
  							: action === "undo"
  								? {
-@@ -1156,12 +1151,7 @@ export function createBlueprintDocStore() {
+@@ -1156,12 +1158,7 @@ export function createBlueprintDocStore() {
  						pendingStartTracking = false;
  					},
  
@@ -1985,13 +2066,15 @@ index 95c422f3f..01261b64a 100644
  						openBracket(false);
  					},
 diff --git a/lib/doc/types.ts b/lib/doc/types.ts
-index e380e3474..7e65e5d09 100644
+index e380e3474..f7d1d980f 100644
 --- a/lib/doc/types.ts
 +++ b/lib/doc/types.ts
-@@ -1227,6 +1227,14 @@ function createMutationSchema({
+@@ -1227,6 +1227,16 @@ function createMutationSchema({
  				kind: z.literal("updateModule"),
  				uuid: uuidSchema,
  				patch: mutationModuleUpdatePatchSchema,
++				/** Restore a deleted form's setting only while the slot is empty. */
++				expectNoSavedRegister: z.literal(true).optional(),
 +				/** Compare the saved setting and its use before changing its files. */
 +				unusedRegisterFiles: z
 +					.strictObject({
@@ -2003,10 +2086,16 @@ index e380e3474..7e65e5d09 100644
  				listedForm: z
  					.strictObject({
  						sourceUuid: uuidSchema,
-@@ -1248,6 +1256,19 @@ function createMutationSchema({
+@@ -1248,6 +1258,25 @@ function createMutationSchema({
  				caseSearchConfigPatch: mutationCaseSearchConfigPatchSchema.optional(),
  			})
  			.superRefine((mutation, ctx) => {
++				if (mutation.expectNoSavedRegister && !mutation.patch.dormantRegistrationMedia)
++					ctx.addIssue({
++						code: "custom",
++						path: ["expectNoSavedRegister"],
++						message: "Restoring Register files requires the saved setting.",
++					});
 +				if (
 +					mutation.unusedRegisterFiles &&
 +					(Object.keys(mutation.patch).length ||
@@ -2025,10 +2114,10 @@ index e380e3474..7e65e5d09 100644
  					(Object.keys(mutation.patch).length ||
 diff --git a/lib/doc/unusedRegisterFiles.ts b/lib/doc/unusedRegisterFiles.ts
 new file mode 100644
-index 000000000..3949a7446
+index 000000000..91b2c5f0e
 --- /dev/null
 +++ b/lib/doc/unusedRegisterFiles.ts
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,175 @@
 +import { deepEqual } from "@/lib/doc/deepEqual";
 +import type { Mutation } from "@/lib/doc/types";
 +import {
@@ -2066,6 +2155,20 @@ index 000000000..3949a7446
 +	);
 +}
 +
++export function guardsRegisterFiles(edit: Mutation): boolean {
++	return edit.kind === "updateModule" && !!(edit.unusedRegisterFiles || edit.expectNoSavedRegister);
++}
++
++/** The same precondition applies to a queued edit replayed over peer changes
++ * and to the writer deciding it against the latest document. */
++export function registerTargetChanged(doc: Source, edit: Mutation): boolean {
++	if (edit.kind !== "updateModule") return false;
++	if (edit.expectNoSavedRegister)
++		return !doc.modules[edit.uuid] || !!doc.modules[edit.uuid].dormantRegistrationMedia;
++	return !!edit.unusedRegisterFiles &&
++		!registerFilesAfterChange(doc, edit.uuid, edit.unusedRegisterFiles);
++}
++
 +/** A restored form's files can return on its host menu in an ordinary
 + * patch. A whole menu can bring its setting back too. */
 +export function restoredRegisterMenu(edit: Mutation): Uuid | undefined {
@@ -2092,6 +2195,28 @@ index 000000000..3949a7446
 +		const saved = after.modules[menu]?.dormantRegistrationMedia;
 +		return saved !== undefined && !Object.hasOwn(after.forms, saved.formUuid);
 +	});
++}
++
++/** A peer can move a setting to another form, replace its links, or clear
++ * them. A deletion in either direction needs an inverse that restores
++ * only what it actually took away, even after a conflict replay. */
++export function registerDeletionNeedsFreshInverse(
++	before: BlueprintDoc,
++	after: BlueprintDoc,
++	step: readonly Mutation[],
++	opposite: readonly Mutation[],
++): boolean {
++	if (!step.some((edit) => edit.kind === "removeForm" || edit.kind === "removeModule"))
++		return false;
++	if (opposite.some((edit) => restoredRegisterMenu(edit) !== undefined))
++		return true;
++	return (
++		before.modules !== after.modules &&
++		before.moduleOrder.some((uuid) =>
++			before.modules[uuid]?.dormantRegistrationMedia &&
++			!after.modules[uuid]?.dormantRegistrationMedia,
++		)
++	);
 +}
 +
 +/** A hidden button can still supply a file to another language or a return
