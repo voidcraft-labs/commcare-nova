@@ -46,7 +46,7 @@ import { useWorkerMessage } from "./WorkerText";
  *  opened, and the path a device holds for each image a mapping shows. */
 export interface ListFilterOptions {
 	readonly fuzzy: boolean;
-	readonly rules: PreviewPlatformRules["listFilter"];
+	readonly rules: Pick<PreviewPlatformRules, "listFilter" | "dayNumberEpoch">;
 	/** Faster loading on the list enables the individual column choices. */
 	readonly optimizations?: true;
 	readonly edited: boolean;
@@ -84,20 +84,17 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 	plan: CaseListOrderPlan | undefined,
 	options: ListFilterOptions,
 ): readonly Row[] {
+	const { listFilter, dayNumberEpoch } = options.rules;
 	if (
 		filterText === "" &&
-		(options.rules.emptyText === "skipped" ||
+		(listFilter.emptyText === "skipped" ||
 			(!options.edited && !options.sortChoice?.picks.length))
 	)
 		return rows;
-	const terms = filterTerms(filterText, options.rules.terms);
+	const terms = filterTerms(filterText, listFilter.terms);
 	if (terms.length === 0) return rows;
 	const context = caseListFilterContext(columns, display);
-	const loading = caseListFilterLoading(
-		plan,
-		options,
-		options.rules.sortTextWhen,
-	);
+	const loading = caseListFilterLoading(plan, options, listFilter.sortTextWhen);
 	const matches = rows.flatMap((row) => {
 		const verdict = rowFilterScore(
 			terms,
@@ -109,7 +106,7 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 	if (!options.fuzzy) return matches.map((match) => match.row);
 	const byScore = (a: { score: number }, b: { score: number }) =>
 		a.score - b.score;
-	if (options.rules.fuzzyOrder === "closest-first")
+	if (listFilter.fuzzyOrder === "closest-first")
 		return matches.sort(byScore).map((match) => match.row);
 	const ordered: Row[] = [];
 	let run: { row: Row; score: number }[] = [];
@@ -122,7 +119,10 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 	let runTerms: ReturnType<typeof orderTerms> = [];
 	for (const match of matches) {
 		const matchTerms = orderTerms(match.row);
-		if (run.length > 0 && !orderTermsTie(runTerms, matchTerms)) {
+		if (
+			run.length > 0 &&
+			!orderTermsTie(runTerms, matchTerms, dayNumberEpoch)
+		) {
 			for (const tied of run.sort(byScore)) ordered.push(tied.row);
 			run = [];
 		}

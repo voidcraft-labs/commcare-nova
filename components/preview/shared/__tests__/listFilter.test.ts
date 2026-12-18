@@ -67,8 +67,8 @@ const DISPLAY: ColumnDisplayContext = {
 };
 
 const NO_IMAGES = () => undefined;
-const WEB_APPS = previewPlatformRules("web-apps").listFilter;
-const ANDROID = previewPlatformRules("android").listFilter;
+const WEB_APPS = previewPlatformRules("web-apps");
+const ANDROID = previewPlatformRules("android");
 
 function client(
 	id: string,
@@ -251,7 +251,7 @@ describe("the quick filter on Search results ordered by a calculation", () => {
 		"%s with Code loading set to %s reads the order value or the templates",
 		(platform, behavior, expected) => {
 			const list = listOf([name, code(behavior)], settings);
-			const exact = options(previewPlatformRules(platform).listFilter);
+			const exact = options(previewPlatformRules(platform));
 			const terms = ["result-04", "code04", "Clinic", "result-00"];
 			expect(
 				terms.filter((text) => filtered(list, [row], text, exact).length > 0),

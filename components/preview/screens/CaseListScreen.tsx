@@ -3121,7 +3121,7 @@ export function CaseListScreen({
 			orderPlan,
 			{
 				fuzzy: fuzzyListSearch,
-				rules: platformRules.listFilter,
+				rules: platformRules,
 				optimizations: config?.optimizations,
 				edited: filterBox.edited,
 				imageReference,
@@ -3142,7 +3142,7 @@ export function CaseListScreen({
 		filterBox.edited,
 		resultsDisplayContext,
 		orderPlan,
-		platformRules.listFilter,
+		platformRules,
 		config?.optimizations,
 	]);
 	const matchingGroups = useMemo(

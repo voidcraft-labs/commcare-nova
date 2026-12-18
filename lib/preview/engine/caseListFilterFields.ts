@@ -63,10 +63,7 @@ import {
 	projectColumnDisplay,
 } from "@/lib/preview/columnDisplay";
 import { normalizeForFilter } from "@/lib/preview/listFilterMatch";
-import {
-	type PreviewPlatformRules,
-	previewPlatformRules,
-} from "@/lib/preview/platform";
+import type { PreviewPlatformRules } from "@/lib/preview/platform";
 import { toNumber, xpathToString } from "@/lib/preview/xpath/coerce";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { XPathDate } from "@/lib/preview/xpath/types";
@@ -706,6 +703,7 @@ function singleSelectLabel(
 export function orderTermsTie(
 	a: readonly OrderTerm[],
 	b: readonly OrderTerm[],
+	epoch: PreviewPlatformRules["dayNumberEpoch"],
 ): boolean {
 	if (a.length !== b.length) return false;
 	return a.every((term, index) => {
@@ -713,12 +711,15 @@ export function orderTermsTie(
 		return (
 			other !== undefined &&
 			term.comparator === other.comparator &&
-			Object.is(orderValue(term), orderValue(other))
+			Object.is(orderValue(term, epoch), orderValue(other, epoch))
 		);
 	});
 }
 
-function orderValue({ text, comparator }: OrderTerm): string | number {
+function orderValue(
+	{ text, comparator }: OrderTerm,
+	epoch: PreviewPlatformRules["dayNumberEpoch"],
+): string | number {
 	if (text === "" || comparator === "text") return text.toLowerCase();
 	// This comparison groups rows already ordered by coreSortNumber. Its
 	// timestamp check puts dates outside PostgreSQL's AD range with NaNs.
@@ -729,6 +730,6 @@ function orderValue({ text, comparator }: OrderTerm): string | number {
 		return NaN;
 	// Only Formplayer re-sorts fuzzy matches within ties. It counts a
 	// date in the worker's zone from its server's UTC epoch.
-	const value = toNumber(text, previewPlatformRules("web-apps").dayNumberEpoch);
+	const value = toNumber(text, epoch);
 	return comparator === "integer" ? Math.trunc(value) : value;
 }

@@ -349,14 +349,14 @@ export type SortKey = {
 			readonly blanks: "first" | "last";
 	  }
 	| ({
+			/** A named slot can sort by the kilometres label in RelatedRead.
+			 * Only the metres key needs a separate projected value. */
 			readonly kind: "distance";
 			readonly expression: DomainExpression;
 			readonly comparator: "text" | "integer" | "decimal";
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";
-	  } & // A named slot can sort by the kilometres label in RelatedRead.
-	  // Only the metres key needs a separate projected value.
-	  (
+	  } & (
 			| { readonly mode: "display" }
 			| { readonly mode?: "sort"; readonly valueId: string }
 	  ))

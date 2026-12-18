@@ -799,7 +799,7 @@ it.each(["android", "web-apps"] as const)(
 					{
 						optimizations: true,
 						fuzzy: false,
-						rules: previewPlatformRules(platform).listFilter,
+						rules: previewPlatformRules(platform),
 						edited: true,
 						imageReference: () => undefined,
 					},
@@ -1067,7 +1067,7 @@ it.each([true, false])(
 			readFilteredPage(list.columns, page, "clinic", searchDisplay(doc), plan, {
 				optimizations: true,
 				fuzzy: false,
-				rules: previewPlatformRules("web-apps").listFilter,
+				rules: previewPlatformRules("web-apps"),
 				edited: true,
 				imageReference: () => undefined,
 			});
@@ -1183,7 +1183,7 @@ it("compares deferred keys only within surviving numeric ties on a complete Web 
 			readFilteredPage(list.columns, rows, text, searchDisplay(doc), plan, {
 				optimizations: true,
 				fuzzy: false,
-				rules: previewPlatformRules("web-apps").listFilter,
+				rules: previewPlatformRules("web-apps"),
 				edited: true,
 				imageReference: () => undefined,
 				sortChoice: choice,
@@ -1252,7 +1252,7 @@ it("shares a deferred draw with Quick Filter when a whole Search tile group fits
 		{
 			optimizations: true,
 			fuzzy: false,
-			rules: previewPlatformRules("web-apps").listFilter,
+			rules: previewPlatformRules("web-apps"),
 			edited: true,
 			imageReference: () => undefined,
 			sortChoice: choice,
@@ -1503,7 +1503,7 @@ it("keeps deferred waits with their cases across batches in one Web Apps Search 
 		readFilteredPage(list.columns, rows, text, display, plan, {
 			optimizations: true,
 			fuzzy: false,
-			rules: previewPlatformRules("web-apps").listFilter,
+			rules: previewPlatformRules("web-apps"),
 			edited: true,
 			imageReference: () => undefined,
 		});
@@ -1580,7 +1580,7 @@ it("normalizes Search sort values only when the platform loads asynchronous enti
 		{
 			optimizations: true,
 			fuzzy: true,
-			rules: previewPlatformRules("web-apps").listFilter,
+			rules: previewPlatformRules("web-apps"),
 			edited: true,
 			imageReference: () => undefined,
 			sortChoice: LIST_ORDER,
@@ -1624,7 +1624,7 @@ describe("a pick and the filter's closeness on Web Apps with fuzzy search", () =
 			previewCaseListOrderPlan(mod, doc, config),
 			{
 				fuzzy: true,
-				rules: previewPlatformRules("web-apps").listFilter,
+				rules: previewPlatformRules("web-apps"),
 				edited: true,
 				imageReference: () => undefined,
 				sortChoice: choice,

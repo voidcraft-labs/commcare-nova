@@ -285,7 +285,8 @@ describe("order terms that tie", () => {
 		comparator: "text" | "integer" | "decimal",
 		a: string,
 		b: string,
-	) => orderTermsTie([{ text: a, comparator }], [{ text: b, comparator }]);
+	) =>
+		orderTermsTie([{ text: a, comparator }], [{ text: b, comparator }], "utc");
 
 	it("compares text with case ignored", () => {
 		expect(ties("text", "Kano", "kano")).toBe(true);
@@ -347,6 +348,7 @@ describe("order terms that tie", () => {
 					{ text: "kano", comparator: "text" },
 					{ text: "2", comparator: "integer" },
 				],
+				"utc",
 			),
 		).toBe(false);
 	});

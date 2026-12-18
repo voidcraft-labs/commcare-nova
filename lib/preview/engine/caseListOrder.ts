@@ -212,16 +212,13 @@ export function previewCaseStoreOrder(
 ): CaseStoreOrder {
 	const caseTypes = effectiveCaseTypes(doc);
 	const plan = previewWorkerCaseListOrderPlan(mod, doc, caseListConfig, target);
-	const loading = caseListFilterLoading(
-		plan,
-		caseListConfig,
-		previewPlatformRules(platform).listFilter.sortTextWhen,
-	);
+	const { sortTextWhen, sortWaits } = previewPlatformRules(platform).listFilter;
+	const loading = caseListFilterLoading(plan, caseListConfig, sortTextWhen);
 	return {
 		plan,
 		...(loading && { normalizeSort: true as const }),
 		...(loading &&
-			platform === "web-apps" && { deferSortWaits: true as const }),
+			sortWaits === "on-comparison" && { deferSortWaits: true as const }),
 		caseProperties: caseTypeIn(caseTypes, mod.caseType)?.properties ?? [],
 		caseTypes,
 		locale: previewCaseListOrderLocale(doc, mod.caseType, language),

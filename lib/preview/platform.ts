@@ -594,6 +594,9 @@ export interface PreviewPlatformRules {
 	 */
 	readonly listFilter: {
 		readonly sortTextWhen: "deferred" | "optimized-field";
+		/** On a deferred list, Formplayer compares only the keys needed
+		 * to break a tie. Android loads the sort values up front. */
+		readonly sortWaits: "on-comparison" | "on-load";
 		readonly terms: "single-spaces" | "whitespace-runs";
 		readonly fuzzyOrder: "closest-among-ties" | "closest-first";
 		readonly emptyText: "skipped" | "runs-once-edited";
@@ -854,6 +857,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		caseListActionMedia: "text-only",
 		listFilter: Object.freeze({
 			sortTextWhen: "deferred",
+			sortWaits: "on-comparison",
 			terms: "single-spaces",
 			fuzzyOrder: "closest-among-ties",
 			emptyText: "skipped",
@@ -994,6 +998,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		caseListActionMedia: "shown",
 		listFilter: Object.freeze({
 			sortTextWhen: "optimized-field",
+			sortWaits: "on-load",
 			terms: "whitespace-runs",
 			fuzzyOrder: "closest-first",
 			emptyText: "runs-once-edited",

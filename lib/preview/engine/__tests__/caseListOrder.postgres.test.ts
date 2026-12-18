@@ -894,7 +894,7 @@ async function androidDistanceSearch(config: CaseListConfig) {
 				{
 					optimizations: config.optimizations,
 					fuzzy: false,
-					rules: rules.listFilter,
+					rules,
 					edited: true,
 					imageReference: () => undefined,
 					sortChoice: choice,

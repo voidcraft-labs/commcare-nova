@@ -1813,7 +1813,7 @@ function filterKeepsRow(
 	return (
 		rowsMatchingFilterText(columns, [row], filterText, context, plan, {
 			fuzzy: false,
-			rules: previewPlatformRules("web-apps").listFilter,
+			rules: previewPlatformRules("web-apps"),
 			edited: true,
 			imageReference: () => undefined,
 		}).length === 1
