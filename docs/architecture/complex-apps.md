@@ -2069,6 +2069,20 @@ HQ-side search, and Postgres for the preview (`lib/case-store/sql`). Search-butt
 conditions, results availability, and default ordering are authored in the case
 workspace; `content/docs/case-workspace.mdx` is the user-facing guide.
 
+Search request order (`commcare_sort`) decides which hits fit the project
+space's limit (`case_search/utils.py::CaseSearchQueryBuilder.build_query`).
+An independent Default order calculation belongs to the short detail
+(`app_manager/util.py::get_sort_and_sort_only_columns`). Core evaluates it
+for each returned case (`NodeEntityFactory.getEntity`). Formplayer can reuse
+the Search response while rebuilding the list for each page
+(`MenuSessionRunnerService.doQuery`, `EntityScreenHelper.initEntities`).
+Android keeps the values loaded by `EntityLoaderHelper.loadEntities` as
+the worker filters or sorts. Preview and App Test give `random()` and
+`uuid()` those lifetimes. Preview returns the second argument of `sleep()`
+without pausing the shared database. A negative wait fails the list when
+the device needs that value. On a deferred Web Apps list, filtering
+precedes comparison. A single matching case needs no sort comparison.
+
 A Search prompt carries everything CommCare's `<prompt>` can: a hint, a required
 condition (always or conditional, with a message), one check with its message,
 lookup-backed `select` / `multi-select` choices, and a hidden system value the
@@ -2548,6 +2562,11 @@ falls back to the direction otherwise
 alone, whatever the direction (`EntitySorter.java::getCmp`). Both platforms read
 it alike.
 
+For independent calculations, Nova checks the completed edit batch. If a
+change to direction and a separate change to blank placement leave an explicit
+override equal to the default, the edit is refused before saving. This also
+applies when another editor changed the same rule or the author undoes an edit.
+
 #### A date and time on a case
 
 A date and time saved to a case is text, and CommCare HQ rewrites every such
@@ -2868,6 +2887,14 @@ The wire facts that shape the emitter:
   `repeat(maxWidth, 1fr)`. A tile ending at column 6 renders six equal columns
   filling the width. `lib/preview/caseTileLayout.ts` is the one projection the
   running list and the authoring canvas both derive from, so they cannot disagree.
+- **Named tile headings are part of the value.** HQ's
+  `CaseTileHelper.build_case_tile_detail` puts a localized heading and a
+  four-per-em space before the value in a text slot. Web Apps' map in
+  `menus/views.js` reads the first Address field. Android's
+  `EntityMapUtils` tries locations in field order. Both consume that full
+  string, so a heading can prevent a marker. Android expects `geo_points`
+  for a points layer and ignores the named template's `geo-points`. A link
+  keeps its visible label even when a separate field sorts by its address.
 - **The 12-column cap is Nova's own.** CommCare Core has no column-count
   constant, and HQ has no server-side grid validation at all — its only
   enforcement is a Knockout dropdown range, and its parity assertion

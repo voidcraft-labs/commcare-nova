@@ -300,7 +300,8 @@ interface SearchInputFormProps {
 	) => SearchInputValues;
 	/** Fired with the new draft bag 300 ms after the user pauses typing. */
 	readonly onChange: (next: SearchInputValues) => void;
-	/** A refresh can remove the form while a keystroke is still local. */
+	/** The pane can close for a refresh, Details or a form menu before
+	 * the latest keystroke reaches the run. */
 	readonly onInterruptedDraft?: (next: SearchInputValues) => void;
 	/** Optional running-app submit action. When present, the form owns the
 	 *  button so pressing Enter or clicking submits its latest local draft
@@ -928,8 +929,8 @@ export function SearchInputForm({
 		}, DEBOUNCE_MS);
 		return () => {
 			clearTimeout(handle);
-			// The run only retains this draft if the form left for a
-			// same-session data refresh. Never post a canceled change.
+			// Cleanup also runs on the next keystroke. Only the owning
+			// run knows if a refresh or a covering screen interrupted it.
 			if (sourceDraft !== lastEmittedRef.current)
 				onChangeRef.current.onInterruptedDraft?.(sourceDraft);
 		};

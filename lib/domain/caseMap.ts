@@ -1,6 +1,7 @@
 import {
 	type CaseListConfig,
 	type CaseMapLayerKind,
+	type Column,
 	orderedColumns,
 } from "./modules";
 import type { Uuid } from "./uuid";
@@ -11,9 +12,17 @@ export function caseMapSources(
 	config: CaseListConfig,
 	surface: "list" | "detail",
 ) {
+	return caseMapColumnSources(orderedColumns(config, surface), surface);
+}
+
+/** A built list can put its fields in a different order from the editor. */
+export function caseMapColumnSources(
+	columns: readonly Column[],
+	surface: "list" | "detail",
+) {
 	const locations: Uuid[] = [];
 	const layers: Partial<Record<CaseMapLayerKind, Uuid[]>> = {};
-	for (const column of orderedColumns(config, surface)) {
+	for (const column of columns) {
 		if (
 			surface === "list"
 				? column.visibleInList === false || column.notOnList

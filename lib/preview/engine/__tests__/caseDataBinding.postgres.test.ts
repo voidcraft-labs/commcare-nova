@@ -18,6 +18,7 @@ import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import type { Database } from "@/lib/case-store/sql/database";
+import { SLEEP_NEGATIVE } from "@/lib/case-store/sql/sleepWait";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
@@ -44,6 +45,8 @@ import {
 	gt,
 	input,
 	literal,
+	lt,
+	match,
 	matchAll,
 	matchNone,
 	not,
@@ -55,6 +58,7 @@ import {
 	sessionContext,
 	sessionUser,
 	tableColumn,
+	tableLookup,
 	term,
 	whenInput,
 } from "@/lib/domain/expression";
@@ -490,6 +494,110 @@ describe("a submission made while previewing as a persona", () => {
 });
 
 describe("readCases", () => {
+	it("draws once per lookup row for each case ordered after Search", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const { table, rows } = lookupAppFixture();
+		const code = table.columns[0].id;
+		// Repeated source IDs make the restore position significant. The
+		// first match must sometimes skip the first row, and the count must
+		// sometimes be strictly between zero and the number of rows.
+		const fixture = Array.from({ length: 64 }, (_, index) => ({
+			...rows[0],
+			values: { [code]: `item-${index}` },
+		}));
+		const samples = [
+			lt({ kind: "call", fn: "random", args: [] }, literal(0.25)),
+			match({ kind: "call", fn: "uuid", args: [] }, "a", "starts-with"),
+			match(
+				{ kind: "call", fn: "uuid", args: [term(literal(1))] },
+				"A",
+				"starts-with",
+			),
+		];
+		const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+		const rules = [
+			...samples.map((test) =>
+				count({ kind: "table-rows", tableId: table.id, where: [test] }),
+			),
+			tableLookup(table.id, code, samples[0]),
+		].map((expression, priority) => ({
+			uuid: testUuid(`lookup-draw-${priority}`),
+			expression,
+			direction: "asc" as const,
+			priority,
+		}));
+		config.calculatedSorts = rules;
+		const doc = buildDoc({
+			appId: APP_ID,
+			caseTypes: [PATIENT_CASE_TYPE],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListMenuItem: {},
+					caseListConfig: config,
+					caseSearchConfig: {},
+				},
+			],
+		});
+		await seedSchema(store, doc, "patient");
+		await sql`insert into cases
+			(case_id, case_name, case_type, app_id, project_id, owner_id, status,
+			 opened_on, modified_on, properties)
+			select n::text, n::text, 'patient', ${APP_ID}, ${PROJECT_A}, ${OWNER_A},
+				'open', now(), now(), '{}' from generate_series(1, 40) n`.execute(
+			dbHandle.db,
+		);
+		const order = previewCaseStoreOrder(
+			{ ...doc.modules[doc.moduleOrder[0]], caseType: "patient" },
+			doc,
+			config,
+			"eng",
+			undefined,
+			"search",
+		);
+		const read = async (drawLoad?: string) => {
+			const result = await readCases(store, {
+				appId: APP_ID,
+				caseType: "patient",
+				reading: SEARCH_READING,
+				tileGrouping: "flat",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+				caseListConfig: config,
+				lookupTableSchemas: workerLookupSchemas(PROJECT_A, {
+					definitions: [table],
+					rowsByTable: new Map([[table.id, fixture]]),
+				}),
+				searchPopulation: {
+					heldBy: { ownerIds: [OWNER_A] },
+					request: { maximum: 500 },
+				},
+				order: { ...order, drawLoad },
+				page: { offset: 0, limit: 50 },
+			});
+			if (result.kind !== "rows") throw new Error(result.kind);
+			const values = rules.map(({ uuid }) =>
+				result.rows.map(({ calculated }) => calculated[uuid]),
+			);
+			for (const counts of values.slice(0, -1)) {
+				expect(
+					counts.some((n) => Number(n) > 0 && Number(n) < fixture.length),
+				).toBe(true);
+				expect(new Set(counts).size).toBeGreaterThan(1);
+			}
+			const firstMatches = values[3];
+			expect(firstMatches.some((v) => /^item-[1-9]/.test(String(v)))).toBe(
+				true,
+			);
+			return values;
+		};
+		const load = testUuid("lookup-list");
+		const held = await read(load);
+		expect(await read(load)).toEqual(held);
+		const web = await read();
+		expect(await read()).not.toEqual(web);
+	});
+
 	it("counts an out-of-catalog case type within the worker's restore", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
 		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
@@ -598,6 +706,104 @@ describe("readCases", () => {
 		expect(result.rows).toHaveLength(2);
 		const ids = result.rows.map((r) => r.case_id).sort();
 		expect(ids).toEqual([ALICE_CASE_ID, BOB_CASE_ID].sort());
+	});
+
+	it("checks selected device IDs against the filter without computing list order or display values", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const code = calculatedColumn(
+			testUuid("code"),
+			"Code",
+			term(prop("patient", "case_id")),
+		);
+		const config = resolveCaseListConfig({
+			columns: [plainColumn(testUuid("name"), "case_name", "Name"), code],
+			searchInputs: [],
+			filter: eq(prop("patient", "case_name"), literal("Alice")),
+			calculatedSorts: [
+				{
+					uuid: testUuid("wait"),
+					priority: 0,
+					direction: "asc",
+					expression: {
+						kind: "call",
+						fn: "sleep",
+						args: [term(literal(-1)), term(prop("patient", "case_name"))],
+					},
+				},
+			],
+		});
+		const doc = buildDoc({
+			appId: APP_ID,
+			caseTypes: [PATIENT_CASE_TYPE],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListMenuItem: {},
+					caseListConfig: config,
+				},
+			],
+		});
+		await seedSchema(store, doc, "patient");
+		for (const [id, name] of [
+			[ALICE_CASE_ID, "Alice"],
+			[BOB_CASE_ID, "Bob"],
+		]) {
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: id,
+					case_type: "patient",
+					case_name: name,
+					status: "open",
+					properties: {},
+				},
+			});
+		}
+		const mod = { ...doc.modules[doc.moduleOrder[0]], caseType: "patient" };
+		const args = {
+			appId: APP_ID,
+			caseType: "patient",
+			tileGrouping: "flat" as const,
+			reading: CASEDB_READING,
+			caseIds: [ALICE_CASE_ID, BOB_CASE_ID],
+			caseTypeSchemas: buildCaseTypeMap(doc),
+			caseListConfig: config,
+			order: previewCaseStoreOrder(
+				mod,
+				doc,
+				config,
+				"eng",
+				undefined,
+				"case",
+				"android",
+			),
+		};
+		const badWait = {
+			code: "22P02",
+			message: expect.stringContaining(SLEEP_NEGATIVE),
+		};
+		await expect(
+			readCases(store, { ...args, page: { offset: 0, limit: 5 } }),
+		).rejects.toMatchObject(badWait);
+		const result = await readCases(store, args);
+		if (result.kind !== "rows") throw new Error(JSON.stringify(result));
+		expect(result.rows.map((row) => row.case_id)).toEqual([ALICE_CASE_ID]);
+		expect(result.rows[0].calculated?.[code.uuid]).toBeUndefined();
+		// Search shows a new registration by ID. Its row still needs its
+		// calculated columns even though it has no submitted Search request.
+		const registered = await readCases(store, {
+			...args,
+			caseIds: [ALICE_CASE_ID],
+			reading: SEARCH_READING,
+			searchPopulation: { heldBy: { ownerIds: [OWNER_A] } },
+			caseListConfig: { ...config, calculatedSorts: undefined },
+			order: undefined,
+		});
+		expect(registered).toMatchObject({
+			kind: "rows",
+			rows: [{ calculated: { [code.uuid]: ALICE_CASE_ID } }],
+		});
 	});
 
 	it("returns only the exact overflow count for an automatic datum in the worker's restore", async () => {

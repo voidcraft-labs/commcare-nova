@@ -2,9 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/shadcn/button";
-import type { CaseListConfig, Platform } from "@/lib/domain";
-import { caseMapSources } from "@/lib/domain/caseMap";
-import { caseMapRows, workerMapOffered } from "@/lib/preview/caseMap";
+import type { CaseListOrderPlan, Column, Platform } from "@/lib/domain";
+import {
+	caseMapRows,
+	workerMapFields,
+	workerMapOffered,
+} from "@/lib/preview/caseMap";
 import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
 import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
 import {
@@ -16,14 +19,18 @@ import {
 import { useWorkerMessage } from "./WorkerText";
 
 export function CaseMap({
-	config,
+	busy,
+	listOrderedColumns,
+	orderPlan,
 	platform,
 	confirmed,
 	rows,
 	context,
 	onOpenCase,
 }: {
-	config: CaseListConfig;
+	busy: boolean;
+	listOrderedColumns: readonly Column[];
+	orderPlan: CaseListOrderPlan | undefined;
 	platform: Platform;
 	confirmed: boolean | null | undefined;
 	rows: readonly CaseRowWithCalculated[];
@@ -35,17 +42,20 @@ export function CaseMap({
 	const [failed, setFailed] = useState(false);
 	const container = useRef<HTMLElement>(null);
 	const message = useWorkerMessage();
-	const sources = useMemo(() => caseMapSources(config, "list"), [config]);
+	const fields = useMemo(
+		() => workerMapFields(listOrderedColumns, orderPlan),
+		[listOrderedColumns, orderPlan],
+	);
 	const offered = workerMapOffered(
 		platform,
-		sources.locations.length > 0,
+		fields.locations.length > 0,
 		rows.length > 0,
 		confirmed,
 	);
 	const geometry = useMemo(() => {
 		if (!offered || !open) return [];
-		return caseMapRows(platform, config, rows, context.reading);
-	}, [offered, open, config, rows, platform, context.reading]);
+		return caseMapRows(platform, fields, rows, context.reading);
+	}, [offered, open, fields, rows, platform, context.reading]);
 	useEffect(() => {
 		const host = container.current;
 		if (!offered || !open || !host || !googleMapsConfigured()) return;
@@ -132,7 +142,7 @@ export function CaseMap({
 	if (!offered) return null;
 	const chosen = geometry.find((item) => item.row.case_id === selected);
 	return (
-		<section className="mb-4">
+		<section className="mb-4" aria-busy={busy}>
 			<Button
 				variant="outline"
 				aria-expanded={open}
@@ -161,6 +171,7 @@ export function CaseMap({
 					{chosen && (
 						<Button
 							variant="outline"
+							disabled={busy}
 							onClick={(event) => onOpenCase(chosen.row, event.currentTarget)}
 						>
 							{message("viewCaseDetails", { name: chosen.row.case_name })}

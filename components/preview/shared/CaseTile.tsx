@@ -16,7 +16,7 @@ import {
 	renderCalculatedDetailCell,
 	renderColumnCell,
 } from "@/components/builder/case-list-config/columnCellRenderer";
-import { type CaseProperty, tileCellOnlyOnAndroid } from "@/lib/domain";
+import type { CaseProperty } from "@/lib/domain";
 import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
 import { caseColumnLabel } from "@/lib/preview/caseColumnLabel";
 import type { TileGridProjection } from "@/lib/preview/caseTileLayout";
@@ -24,6 +24,7 @@ import {
 	planTileCell,
 	type TileResultsColumn,
 	tileGridStyle,
+	tileValuePresentation,
 } from "@/lib/preview/caseTileRendering";
 import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
 import { columnRawText } from "@/lib/preview/columnDisplay";
@@ -109,16 +110,13 @@ export function CaseTile({
 				const entry = byUuid.get(cell.columnUuid);
 				if (entry === undefined) return null;
 				const plan = planTileCell(cell, platformRules);
-				const zeroWidth = tileCellOnlyOnAndroid(
-					entry.column,
-					entry.column.tile,
+				const presentation = tileValuePresentation(
+					entry,
+					platformRules,
+					groupedBody,
 				);
-				const androidDrawsZeroWidth =
-					platformRules.searchOnlyTileCell === "drawn";
-				const bodyDrawsZeroWidth =
-					groupedBody && !androidDrawsZeroWidth && zeroWidth;
 				const rawText =
-					zeroWidth || entry.rawValue
+					presentation === "raw" || presentation === "group-raw"
 						? entry.column.kind === "calculated"
 							? String((row?.calculated ?? fixture)?.[entry.column.uuid] ?? "")
 							: row && columnRawText(entry.column, row, displayContext.reading)
@@ -154,40 +152,36 @@ export function CaseTile({
 					>
 						{/* A hidden column that still orders the list holds its square
 						 *  and shows nothing: the device's zero-width sort carrier. */}
-						{!entry.valueHidden &&
-							(!zeroWidth || androidDrawsZeroWidth || bodyDrawsZeroWidth) && (
-								<>
-									{entry.prefixLabel ? (
-										<span>
-											{label}
-											{"\u2005"}
-										</span>
-									) : (
-										<span className="sr-only">{label}: </span>
-									)}
-									{bodyDrawsZeroWidth ? (
-										<span data-grouped-tile-value="">
-											<PreviewMarkdown
-												rendering={PREVIEW_LABEL_RENDERING}
-												inline
-											>
-												{rawText ?? ""}
-											</PreviewMarkdown>
-										</span>
-									) : rawText !== undefined ? (
-										rawText
-									) : row ? (
-										renderColumnCell(entry.column, row, formatContext)
-									) : (
-										entry.column.kind === "calculated" &&
-										renderCalculatedDetailCell(
-											entry.column,
-											fixture[entry.column.uuid],
-											formatContext,
-										)
-									)}
-								</>
-							)}
+						{presentation !== "hidden" && (
+							<>
+								{entry.prefixLabel !== undefined ? (
+									<span>
+										{entry.prefixLabel}
+										{"\u2005"}
+									</span>
+								) : (
+									<span className="sr-only">{label}: </span>
+								)}
+								{presentation === "group-raw" ? (
+									<span data-grouped-tile-value="">
+										<PreviewMarkdown rendering={PREVIEW_LABEL_RENDERING} inline>
+											{rawText ?? ""}
+										</PreviewMarkdown>
+									</span>
+								) : rawText !== undefined ? (
+									rawText
+								) : row ? (
+									renderColumnCell(entry.column, row, formatContext)
+								) : (
+									entry.column.kind === "calculated" &&
+									renderCalculatedDetailCell(
+										entry.column,
+										fixture[entry.column.uuid],
+										formatContext,
+									)
+								)}
+							</>
+						)}
 					</div>
 				);
 			})}

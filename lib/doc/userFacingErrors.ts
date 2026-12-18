@@ -1467,12 +1467,17 @@ const USER_MESSAGE_BY_CODE: Record<
 	CASE_LIST_MAPPING_CONDITION: (e) =>
 		recordFindingCopy(e, `A display rule in ${q(modName(e))}`) ??
 		`Open the display rule in ${q(modName(e))} and choose a condition that applies to this case.`,
-	CASE_LIST_CALCULATED_SORT_TYPE_ERROR: (e) =>
-		recordFindingCopy(
-			e,
-			`A calculation in the default order for ${q(modName(e))}`,
-		) ??
-		`The default order for ${q(modName(e))} needs a calculation that gives one value for each case.`,
+	CASE_LIST_CALCULATED_SORT_TYPE_ERROR: (e) => {
+		if (e.details?.shape === "default-blanks")
+			return `I couldn't save this change to Default order in ${q(modName(e))}. You can choose the direction again, then check where blank values go.`;
+		return (
+			recordFindingCopy(
+				e,
+				`A calculation in the default order for ${q(modName(e))}`,
+			) ??
+			`The default order for ${q(modName(e))} needs a calculation that gives one value for each case.`
+		);
+	},
 	CASE_LIST_DISTANCE_NEEDS_LOCATION: (e) =>
 		det(e, "shape", "") === "translated-labels"
 			? `${q(det(e, "columnLabel", "An item"))} in ${q(modName(e))}'s Default order compares by distance, but it shows translated labels rather than a location. You can choose another comparison, or order by an item that holds a location.`

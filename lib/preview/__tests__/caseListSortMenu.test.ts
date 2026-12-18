@@ -15,7 +15,7 @@ import {
 	type Column,
 	calculatedColumn,
 	caseListOrderPlan,
-	caseListSingleFieldOrder,
+	caseListPickedOrders,
 	columnSort,
 	dateColumn,
 	NAMED_TILE_SLOTS,
@@ -111,6 +111,55 @@ const listed = (
 	}));
 
 describe("what the list's Sort by lists", () => {
+	it.each([8, 64])(
+		"finds each hidden tile field once across %i carriers and numbers them by priority",
+		(size) => {
+			const carriers = Array.from({ length: size }, (_, index) => {
+				const name = `Rank ${index}`;
+				return plainColumn(testUuid(name), `rank_${index}`, "", {
+					visibleInList: false,
+					sort: columnSort(
+						"desc",
+						size - index - 1,
+						undefined,
+						name,
+						undefined,
+						index,
+					),
+				});
+			});
+			const list = config(
+				[
+					plainColumn(NAME, "case_name", "Name", {
+						tile: tileCell(0, 0, 12, 1),
+					}),
+					...carriers,
+				],
+				true,
+			);
+			let reads = 0;
+			const columns = list.columns.map((column) => ({
+				...column,
+				get uuid() {
+					reads++;
+					return column.uuid;
+				},
+			}));
+			const options = caseListSortOptions({
+				plan: plan(list),
+				columns,
+				rules: ANDROID,
+				tiled: true,
+				choice: LIST_ORDER,
+			});
+			expect(options.map(({ name, priority }) => [name, priority])).toEqual([
+				["Name", undefined],
+				...carriers.map((_, index) => [`Rank ${index}`, size - index]),
+			]);
+			expect(reads).toBeLessThanOrEqual(3 * columns.length);
+		},
+	);
+
 	it("lists every named field on Android, in the list's own field order, numbered by the list's order", () => {
 		expect(listed(starterLike(), ANDROID)).toEqual([
 			{ column: NAME, name: "Name", arrow: "up", priority: 2 },
@@ -291,11 +340,15 @@ it("uses the first physical named slot for a sort that shares a displayed value"
 		throw new Error("Expected both named slots in Sort by.");
 	expect(first?.arrow).toBe("down");
 	expect(second?.arrow).toBeUndefined();
-	expect(caseListSingleFieldOrder(worker, first.id, false)).toMatchObject({
+	const [ranked, unranked] = caseListPickedOrders(worker, [
+		{ column: first.id, reversed: false },
+		{ column: second.id, reversed: false },
+	]);
+	expect(ranked.order).toMatchObject({
 		key: { kind: "property", property: "external_id" },
 		direction: "desc",
 	});
-	expect(caseListSingleFieldOrder(worker, second.id, false)).toMatchObject({
+	expect(unranked.order).toMatchObject({
 		key: { kind: "calculated", column: SCORE },
 		direction: "asc",
 	});
@@ -367,26 +420,28 @@ it("chooses positional precedence from the order authored after import", () => {
 });
 
 describe("how the list orders by one field alone", () => {
-	const list = starterLike();
+	const list = plan(starterLike());
+	const picked = (column: string, reversed = false) =>
+		caseListPickedOrders(list, [{ column, reversed }])[0].order;
 
 	it("orders a sort field in its own direction and blanks, and turns only the direction around", () => {
-		expect(caseListSingleFieldOrder(plan(list), FEELING, false)).toEqual({
+		expect(picked(FEELING)).toEqual({
 			key: { kind: "property", property: "feeling_sick" },
 			comparator: "text",
 			direction: "desc",
 			blanks: "last",
 		});
-		expect(caseListSingleFieldOrder(plan(list), FEELING, true)).toMatchObject({
+		expect(picked(FEELING, true)).toMatchObject({
 			direction: "asc",
 			blanks: "last",
 		});
-		expect(caseListSingleFieldOrder(plan(list), SCORE, false)).toMatchObject({
+		expect(picked(SCORE)).toMatchObject({
 			comparator: "integer",
 		});
 	});
 
 	it("orders a field with a sort key and no rule ascending with blanks last", () => {
-		expect(caseListSingleFieldOrder(plan(list), VISITED, false)).toEqual({
+		expect(picked(VISITED)).toEqual({
 			key: { kind: "property", property: "visited" },
 			comparator: "text",
 			direction: "asc",
@@ -395,8 +450,9 @@ describe("how the list orders by one field alone", () => {
 	});
 
 	it("orders a field with no sort key by the text it shows, ascending with blanks first", () => {
-		expect(caseListSingleFieldOrder(plan(list), VILLAGE, false)).toEqual({
+		expect(picked(VILLAGE)).toEqual({
 			key: { kind: "property", property: "village" },
+			templateFallback: true,
 			comparator: "text",
 			direction: "asc",
 			blanks: "first",
@@ -404,16 +460,18 @@ describe("how the list orders by one field alone", () => {
 	});
 
 	it("orders by a carrier of a case tile list, and by nothing the plan does not hold", () => {
-		const tiled = starterLike(true);
-		expect(caseListSingleFieldOrder(plan(tiled), FEELING, false)).toEqual({
+		const orders = caseListPickedOrders(plan(starterLike(true)), [
+			{ column: testUuid("sort-menu-gone"), reversed: false },
+			{ column: FEELING, reversed: false },
+		]);
+		expect(orders).toHaveLength(1);
+		expect(orders[0].carrier?.column).toBe(FEELING);
+		expect(orders[0].order).toEqual({
 			key: { kind: "property", property: "feeling_sick" },
 			comparator: "text",
 			direction: "desc",
 			blanks: "last",
 		});
-		expect(
-			caseListSingleFieldOrder(plan(tiled), testUuid("sort-menu-gone"), false),
-		).toBeUndefined();
 	});
 });
 

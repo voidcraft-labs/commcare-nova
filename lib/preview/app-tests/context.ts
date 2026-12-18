@@ -1,4 +1,4 @@
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import {
 	type AppTestCaseStore,
@@ -114,11 +114,12 @@ export async function withAppTestContext<T>(
 	return withAppTestNamespace(
 		tx,
 		{ ...scope, ownerId: identity.ownerId, searchFacts: snapshot.searchFacts },
-		async (store) => body(await contextFor(store, scope, snapshot, state)),
+		async (store) => body(await contextFor(tx, store, scope, snapshot, state)),
 	);
 }
 
 async function contextFor(
+	tx: Transaction<Database>,
 	store: AppTestCaseStore,
 	scope: AppTestScope,
 	snapshot: AppTestSnapshot,
@@ -223,6 +224,18 @@ async function contextFor(
 		testAssignmentPersonaIds: snapshot.testAssignmentPersonaIds,
 		doc,
 		store,
+		// The outer app_test_action savepoint owns the whole action. Its
+		// release or rollback also releases this inner savepoint. A refused
+		// query can leave Postgres unable to read even the namespace count
+		// until we roll back the task that followed a successful submission.
+		nextTask: {
+			async begin() {
+				await sql`SAVEPOINT app_test_next_task`.execute(tx);
+			},
+			async discard() {
+				await sql`ROLLBACK TO SAVEPOINT app_test_next_task`.execute(tx);
+			},
+		},
 		identity:
 			workerRecords === false
 				? withoutWorkerProfileRecords(identity)

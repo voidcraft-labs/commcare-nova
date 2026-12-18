@@ -2,8 +2,12 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
 	asUuid,
 	type CaseListConfig,
+	linkColumn,
+	mapLayerColumn,
+	mapLocationColumn,
 	NAMED_TILE_SLOTS,
 	namedTileSlotsSchema,
+	overdueMarkerColumn,
 	proseText,
 	tileCell,
 } from "@/lib/domain";
@@ -25,6 +29,7 @@ export const tileScenarios = [
 	"conditional-search-children",
 	"detail-layout",
 	"named-layout",
+	"named-headings",
 	"persistent-line",
 	"persistent-inline",
 	"persistent-external",
@@ -44,18 +49,18 @@ export function tileFixture(
 		{ field: "last_visit", header: "Last visit" },
 		{ field: "rank", header: "Order" },
 	];
-	const extras =
-		scenario === "named-layout"
-			? Array.from({ length: 7 }, (_, i) => ({
-					field: `visit_part_${i + 1}`,
-					header: `Visit part ${i + 1}`,
-				}))
-			: [];
+	const named = scenario === "named-layout" || scenario === "named-headings";
+	const extras = named
+		? Array.from({ length: 7 }, (_, i) => ({
+				field: `visit_part_${i + 1}`,
+				header: `Visit part ${i + 1}`,
+			}))
+		: [];
 	const config = caseListConfig([...columns, ...extras]);
 	// A named layout places each field by its position's name, never by a
 	// cell, so its fields hold none (HQ's icon_text_grid template reads no
 	// grid keys).
-	const placed = scenario !== "named-layout";
+	const placed = !named;
 	config.columns = config.columns.map((column, index) => ({
 		...column,
 		tile: !placed
@@ -145,7 +150,7 @@ export function tileFixture(
 			),
 		};
 	}
-	if (scenario === "named-layout") {
+	if (named) {
 		const members = config.columns.filter((col) => col.visibleInList !== false);
 		config.tile = {
 			namedSlots: namedTileSlotsSchema.parse(
@@ -155,6 +160,38 @@ export function tileFixture(
 			),
 			rawSlots: ["topLeftText"],
 		};
+		if (scenario === "named-headings") {
+			// The separate address sort cannot replace the visible link.
+			// The other three text slots use headings ordinary lists hide.
+			const slots = config.tile.namedSlots;
+			if (!slots) throw new Error("Expected a named tile");
+			config.columns = config.columns.map((column) => {
+				if (column.uuid === slots.topRightText)
+					return linkColumn(column.uuid, "visit_part_1", "Site", "Open", {
+						visibleInDetail: false,
+						sort: { direction: "asc", priority: 1 },
+					});
+				if (column.uuid === slots.middleLeftText)
+					return overdueMarkerColumn(column.uuid, "date_opened", "Due", 7);
+				if (column.uuid === slots.middleRightText)
+					return mapLocationColumn(column.uuid, "visit_part_5", "Location");
+				if (column.uuid === slots.bottomLeftImage)
+					return mapLayerColumn(
+						column.uuid,
+						"visit_part_6",
+						"Boundary",
+						"boundary",
+					);
+				if (column.uuid === slots.bottomLeftText)
+					return mapLayerColumn(
+						column.uuid,
+						"visit_part_7",
+						"Points",
+						"points",
+					);
+				return column;
+			});
+		}
 	}
 	if (scenario === "persistent-inline")
 		config.contextAboveForm = { kind: "own-tile", expandDetails: true };

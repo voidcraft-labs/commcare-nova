@@ -221,7 +221,8 @@ def test_a_response_the_device_stops_reading_keeps_its_context_and_log_and_reaps
         reader.close()
 
 
-def test_a_failed_device_keeps_the_background_exception_and_complete_log(tmp_path, monkeypatch):
+@pytest.mark.parametrize("exit_status", [1, 2])
+def test_a_failed_device_keeps_the_background_exception_and_complete_log(tmp_path, monkeypatch, exit_status):
     from proof.android import client
 
     out = tmp_path / "out"
@@ -236,12 +237,14 @@ def test_a_failed_device_keeps_the_background_exception_and_complete_log(tmp_pat
         "print('java.lang.IllegalStateException: background task failed')",
         "print('read(nova.proof.android.Reader): junit.framework.AssertionFailedError: threads crashing')",
         f"print('later output\\n' * {client.SHOWN_LOG})",
-        "sys.exit(1)",
+        f"sys.exit({exit_status})",
     ])
     monkeypatch.setattr(reader, "_command", lambda *args: ([sys.executable, "-I", "-c", device], str(tmp_path)))
     try:
         with pytest.raises(client.AndroidReaderError) as failed:
             reader.request("app")
+        # The same log from a failed harness cannot stand in for a completed JUnit failure.
+        assert isinstance(failed.value, client.AndroidRequestRaised) == (exit_status == 1)
         assert "IllegalStateException: background task failed" in str(failed.value)
         assert "AssertionFailedError: threads crashing" in str(failed.value)
         [kept] = (out / "android-failures").glob("*.log")

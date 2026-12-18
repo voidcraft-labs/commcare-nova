@@ -92,7 +92,7 @@ function filterFindsVillage(slots: ColumnCommonSlots): boolean {
 			previewCaseListOrderPlan(mod, doc, config),
 			{
 				fuzzy: false,
-				rules: previewPlatformRules("web-apps").listFilter,
+				rules: previewPlatformRules("web-apps"),
 				edited: true,
 				imageReference: () => undefined,
 			},

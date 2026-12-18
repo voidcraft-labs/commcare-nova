@@ -3266,6 +3266,12 @@ source's persistent detail, and an inline detail replaces case confirmation.
 The one-line fallback emits a dedicated centered detail. An unrelated menu's
 tile always renders the case already selected for this entry.
 
+A named short tile fills its slots from the stored columns
+(`CaseTileHelper._get_matched_detail_column`). A raw address added for sorting
+can share a link's UUID. Only the link supplies its cell. A text slot uses
+the stored column's header locale even for an overdue marker or a map,
+where the ordinary short detail hides its heading.
+
 A named short tile joins two different values. The sort element first joins
 by the raw short-column field or its position. The last occurrence of a key
 sets its rank, and position keys override joined properties in the order HQ

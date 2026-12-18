@@ -80,6 +80,7 @@ DOCUMENTS = (
     "tile-detail-layout",
     "tile-detail-tabs",
     "tile-named-layout",
+    "tile-named-headings",
     "tile-persistent-external",
     "tile-persistent-inline",
     "tile-persistent-line",

@@ -1,15 +1,17 @@
 import type {
-	CaseListConfig,
+	CaseListOrderPlan,
 	CaseMapLayerKind,
 	Column,
 	Platform,
 	Uuid,
 } from "@/lib/domain";
-import { caseMapSources } from "@/lib/domain/caseMap";
+import { caseMapColumnSources } from "@/lib/domain/caseMap";
+import { namedTileHeading } from "./caseTileRendering";
 import { type ColumnDisplayContext, columnRawText } from "./columnDisplay";
 import type { CaseRowWithCalculated } from "./engine/caseDataBindingTypes";
 import { previewPlatformRules } from "./platform";
 import { parsePoint, parsePointList, parsePolygon } from "./xpath/javaRosaGeo";
+import { javaTrim } from "./xpath/javaString";
 
 /** Both native table views use these inputs for their map rather than drawing
  * them as ordinary cells. Tile cells have their own platform presentation. */
@@ -17,7 +19,9 @@ export function ordinaryCaseResultCell(column: Column) {
 	return column.kind !== "map-location" && column.kind !== "map-layer";
 }
 
-type Sources = ReturnType<typeof caseMapSources>;
+type Sources = ReturnType<typeof caseMapColumnSources> & {
+	readonly headings?: ReadonlyMap<Uuid, string>;
+};
 export interface CaseMapPoint {
 	lat: number;
 	lng: number;
@@ -48,22 +52,52 @@ export function workerMapOffered(
 	);
 }
 
+/** The map reads the built fields in the order in which the worker gets
+ * them. A named tile puts its own slots first and can append sort fields.
+ * Raw slots and sort-only carriers have no map format. */
+export function workerMapFields(
+	listOrderedColumns: readonly Column[],
+	plan: CaseListOrderPlan | undefined,
+) {
+	const columns = new Map(
+		listOrderedColumns.map((column) => [column.uuid, column]),
+	);
+	if (!plan?.workerSortFields)
+		return { ...caseMapColumnSources(listOrderedColumns, "list"), columns };
+	const visible = new Set(
+		plan.fields
+			.filter((field) => !field.hidden)
+			.map((field) => field.column.uuid),
+	);
+	const inputs: Column[] = [];
+	const headings = new Map<Uuid, string>();
+	for (const slot of plan.workerSortFields) {
+		const column = columns.get(slot.column);
+		if (!column || !visible.has(column.uuid) || ordinaryCaseResultCell(column))
+			continue;
+		// Named slots carry the editor's layer format unchanged. Android
+		// recognizes only the ordinary template forms (EntityMapUtils).
+		// A field appended after the slots keeps its ordinary template.
+		if (column.kind === "map-layer" && slot.id !== slot.column) continue;
+		inputs.push(column);
+		const heading = namedTileHeading(slot, columns);
+		if (heading !== undefined) headings.set(column.uuid, heading);
+	}
+	return { ...caseMapColumnSources(inputs, "list"), columns, headings };
+}
+
 /** Resolve each location and layer through the same case-row reading used by
  * the list's other columns. Browser and app-test workers see the same map. */
 export function caseMapRows(
 	platform: Platform,
-	config: CaseListConfig,
+	fields: ReturnType<typeof workerMapFields>,
 	rows: readonly CaseRowWithCalculated[],
 	reading: ColumnDisplayContext["reading"],
 ) {
-	const sources = caseMapSources(config, "list");
-	const columns = new Map(
-		config.columns.map((column) => [column.uuid, column]),
-	);
 	return rows.map((row) => ({
 		row,
-		geometry: projectCaseMap(platform, sources, (id) => {
-			const column = columns.get(id);
+		geometry: projectCaseMap(platform, fields, (id) => {
+			const column = fields.columns.get(id);
 			return column &&
 				(column.kind === "map-location" || column.kind === "map-layer")
 				? columnRawText(column, row, reading)
@@ -125,10 +159,16 @@ export function projectCaseMap(
 		pointColors: [],
 		invalid: false,
 	};
+	// The text slot's heading and separator are part of the coordinate
+	// string itself. Image slots supply just the value.
+	const address = (id: Uuid) => {
+		const heading = sources.headings?.get(id);
+		return heading === undefined ? read(id) : `${heading}\u2005${read(id)}`;
+	};
 	if (previewPlatformRules(platform).caseMap === "switched-first-address") {
 		const first = sources.locations[0];
 		if (!first) return result;
-		const value = read(first);
+		const value = address(first);
 		if (!value) return result;
 		const [lat, lng] = value.split(" ");
 		if (
@@ -144,16 +184,21 @@ export function projectCaseMap(
 		value: string,
 		parse: (s: string) => T,
 	): T | undefined => {
-		if (!value.trim()) return undefined;
+		// Android trims only ASCII controls and spaces. In particular it
+		// keeps a blank named heading (NBSP) and its U+2005 separator.
+		const text = sources.headings ? javaTrim(value) : value.trim();
+		if (!text) return undefined;
 		try {
-			return parse(value.trim());
+			return parse(text);
 		} catch {
 			result.invalid = true;
 			return undefined;
 		}
 	};
 	for (const id of sources.locations) {
-		result.location = attempt(read(id), (text) => coordinate(parsePoint(text)));
+		result.location = attempt(address(id), (text) =>
+			coordinate(parsePoint(text)),
+		);
 		if (result.location) break;
 	}
 	const layer = (role: CaseMapLayerKind) => {
