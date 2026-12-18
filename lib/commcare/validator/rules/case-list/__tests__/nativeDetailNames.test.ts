@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { editDoc } from "@/lib/__tests__/docHelpers";
+import { editDoc, f } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
 import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
 import {
@@ -18,12 +18,18 @@ import {
 	linkColumn,
 	plainColumn,
 	proseText,
+	simpleSearchInputDef,
 	tileCell,
 } from "@/lib/domain";
-import { eq, prop, term } from "@/lib/domain/expression";
+import { eq, literal, prop, term } from "@/lib/domain/expression";
 import { nativeDetailNames } from "../columnRelation";
 import { detailTabPartition } from "../detailTabPartition";
-import { admittedCaseListDoc, findings } from "./caseListRuleFixture";
+import {
+	admittedCaseListDoc,
+	findings,
+	withColumns,
+	withSearchInputs,
+} from "./caseListRuleFixture";
 
 const id = testUuid("property");
 const field = "aΩprobe";
@@ -79,6 +85,77 @@ function add(column: Column, tiled = false) {
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
 }
+
+it("checks linked labels in Search when only a form declares the destination", () => {
+	const base = admittedCaseListDoc({
+		additionalForms: [
+			{
+				name: "Visit",
+				type: "followup",
+				fields: [f({ kind: "text", id: "note" })],
+			},
+		],
+		caseTypes: [
+			{ name: "patient", properties: [] },
+			{
+				name: "household",
+				properties: [
+					{ name: "district", label: proseText("District"), data_type: "text" },
+					{
+						name: "aΩarea",
+						label: proseText("Area"),
+						data_type: "single_select",
+						options: [{ value: "n", label: proseText("North") }],
+					},
+				],
+			},
+		],
+	});
+	const doc = editDoc(base, (draft) => {
+		const form = draft.forms[draft.formOrder[base.moduleOrder[0]][1]];
+		form.caseOperations ??= [];
+		form.caseOperations.push({
+			uuid: testUuid("set-site"),
+			id: "update_patient",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "expression", expr: term(literal("other-patient")) },
+			links: [
+				{
+					identifier: "site",
+					targetType: "household",
+					relationship: "child",
+					target: { kind: "expression", expr: term(literal("household-id")) },
+				},
+			],
+		});
+	});
+	const column = (name: string) =>
+		withColumns(doc, [
+			{
+				...plainColumn(id, name, "Area"),
+				via: [{ identifier: "site" }],
+			},
+		]);
+	const search = (name: string) =>
+		withSearchInputs(column(name), [
+			simpleSearchInputDef(
+				testUuid("find-patient"),
+				"patient_name",
+				"Name",
+				"text",
+				"case_name",
+			),
+		]);
+	expect(findings(column("aΩarea"))).toEqual([]);
+	expect(findings(search("district"))).toEqual([]);
+	expect(findings(search("aΩarea"))).toMatchObject([
+		{
+			code: "CASE_LIST_COLUMN_RELATION_INVALID",
+			details: { reason: "search", columnUuid: id },
+		},
+	]);
+});
 
 describe("hidden native name", () => {
 	const hidden = { visibleInList: false, visibleInDetail: false } as const;

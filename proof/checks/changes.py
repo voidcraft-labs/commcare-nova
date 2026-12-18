@@ -605,7 +605,8 @@ class Sites:
     - ``lookup_sessions``: a verified recovery of a device lookup or the added hidden field in a served
       list, by its observation pointer and the exact comparison the installed suites and walks established;
     - ``media``: each media resource of a built media suite by the media path it installs (``jr://file/...``);
-    - ``column_choice_wording``: the stored expressions and locale values on each side of a choice key move.
+    - ``column_choice_wording``: the stored expressions and overrides of a choice key move and the same
+      variables under both suite fields with each effective language's text.
     - ``search_groups``: one pair of legacy/current locale keys and its witnessed languages by actual source menu/row.
     - ``search_group_duplicates``: previous wording stored under the normalized heading key, as language and value pairs.
     - ``published_search_queries``: the final query wrappers by their menu, for changed validation tests.

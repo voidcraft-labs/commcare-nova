@@ -78,7 +78,11 @@ import {
 } from "./columnEditorSchemas";
 import { caseViewWorkerRecord } from "./columnSources";
 import { NO_SEARCH_INPUTS } from "./searchInputResolution";
-import { SAVED_FIELD_SORT_REASON, savedFieldSortBlocksDisplay } from "./seeds";
+import {
+	type ColumnPropertyContext,
+	SAVED_FIELD_SORT_REASON,
+	savedFieldSortBlocksDisplay,
+} from "./seeds";
 
 /**
  * Module-scoped empty validity-index passed to the predicate
@@ -103,6 +107,7 @@ interface ColumnEditorProps {
 	readonly caseTypes: readonly CaseType[];
 	/** The current screen's row, before following any links. */
 	readonly currentCaseType: string;
+	readonly otherRows?: ColumnPropertyContext["otherRows"];
 	readonly userProperties?: readonly UserProperty[];
 	/** Whether the module currently emits the Search workflow. */
 	readonly searchIsEffective?: boolean;
@@ -141,6 +146,7 @@ export function ColumnEditor({
 	onChange,
 	caseTypes,
 	currentCaseType,
+	otherRows,
 	userProperties = [],
 	searchIsEffective = false,
 	needsRawField = false,
@@ -183,7 +189,7 @@ export function ColumnEditor({
 		[moduleUuid, buildContext],
 	);
 	const sourceCaseTypes = useMemo(
-		() => [...caseTypes, caseViewWorkerRecord(userProperties)],
+		() => Object.freeze([...caseTypes, caseViewWorkerRecord(userProperties)]),
 		[caseTypes, userProperties],
 	);
 	const ctx = useMemo<ColumnEditContext>(
@@ -192,6 +198,7 @@ export function ColumnEditor({
 			expressionContextForColumn,
 			caseTypes: sourceCaseTypes,
 			currentCaseType,
+			otherRows,
 			userProperties,
 			searchIsEffective,
 			needsRawField,
@@ -206,6 +213,7 @@ export function ColumnEditor({
 			expressionContextForColumn,
 			sourceCaseTypes,
 			currentCaseType,
+			otherRows,
 			userProperties,
 			searchIsEffective,
 			needsRawField,

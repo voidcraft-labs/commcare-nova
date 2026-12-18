@@ -97,7 +97,11 @@ if (scenario === "map") {
 	);
 }
 // Clients belong to households, whose address a column can show.
-if (scenario === "related" || scenario === "search-direct-parent") {
+if (
+	scenario === "related" ||
+	scenario === "search-direct-parent" ||
+	scenario === "search-linked-choice"
+) {
 	caseTypes[0] = { ...caseTypes[0], parent_type: "household" } as CaseType;
 	caseTypes.push({
 		name: "household",
@@ -172,13 +176,18 @@ if (scenario === "photo-link") {
 		"View photo",
 	);
 }
-if (scenario === "choice-labels-and-values") {
-	caseTypes[0]?.properties.push({
-		name: "village",
-		label: proseText("Village"),
-		data_type: "single_select",
-		options: [{ value: "south", label: proseText("Southern district") }],
-	});
+if (
+	scenario === "choice-labels-and-values" ||
+	scenario === "search-linked-choice"
+) {
+	for (const type of caseTypes) {
+		type.properties.push({
+			name: "village",
+			label: proseText("Village"),
+			data_type: "single_select",
+			options: [{ value: "south", label: proseText("Southern district") }],
+		});
+	}
 	config.columns = [
 		plainColumn(nameId, "village", "Village"),
 		plainColumn(dobId, "village", "Village code"),
@@ -188,6 +197,25 @@ if (scenario.startsWith("search"))
 	config.searchInputs = [
 		simpleSearchInputDef(searchId, "name", "Name", "text", "case_name"),
 	];
+if (scenario === "search-read-only-name") {
+	caseTypes[0].properties.push({
+		name: "_number",
+		label: proseText("Number"),
+		data_type: "text",
+	});
+	config.searchInputs = [
+		advancedSearchInputDef(
+			searchId,
+			"number",
+			"Number",
+			"text",
+			whenInput(
+				input(searchId),
+				eq(prop("patient", "_number"), input(searchId)),
+			),
+		),
+	];
+}
 if (scenario === "search-direct-parent")
 	config.searchInputs = [
 		simpleSearchInputDef(

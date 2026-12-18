@@ -1,25 +1,19 @@
+import { documentAnswer, documentAnswerBy, partAnswer } from "./answers";
+import type { BlueprintDoc } from "./blueprint";
+import { casePropertyIn } from "./caseTypes";
+import { caseOptionNames, columnOptionOwners } from "./columnOptionOwners";
+import { effectiveCaseTypes } from "./effectiveCaseTypes";
 import {
 	type AppLocalization,
-	type BlueprintDoc,
-	type CaseListConfig,
-	type Column,
-	casePropertyIn,
-	casePropertyOptionOccurrences,
-	casePropertyOptionTranslationUnitId,
-	effectiveCaseTypes,
 	makeTranslationUnitId,
 	translationUnitIdSegments,
-	type Uuid,
-} from "@/lib/domain";
+} from "./localization";
+import type { CaseListConfig, Column } from "./modules";
 import {
-	documentAnswer,
-	documentAnswerBy,
-	partAnswer,
-} from "@/lib/domain/answers";
-import {
-	caseOptionNames,
-	columnOptionOwners,
-} from "@/lib/domain/columnOptionOwners";
+	casePropertyOptionOccurrences,
+	casePropertyOptionTranslationUnitId,
+} from "./translationUnits";
+import type { Uuid } from "./uuid";
 
 export type DetailChoiceGuard =
 	| "restorable"

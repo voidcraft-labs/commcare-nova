@@ -40,6 +40,7 @@ import {
 	caseListColumnValueType,
 	caseListOrderPlan,
 	caseListSortKeysMatch,
+	caseTypeIn,
 	distanceComparisonAdmits,
 	type Module,
 	type Uuid,
@@ -63,9 +64,10 @@ export function sortPropertyOwnership(
 	if (!columns.some((column) => column.sort !== undefined)) return [];
 
 	const caseProperties =
-		validationContextFor(doc).augmentedCaseTypes.find(
-			(caseType) => caseType.name === mod.caseType,
-		)?.properties ?? [];
+		mod.caseType === undefined
+			? []
+			: (caseTypeIn(validationContextFor(doc).augmentedCaseTypes, mod.caseType)
+					?.properties ?? []);
 	const options = caseListOrderOptions(mod, doc, true);
 	const plan = caseListOrderPlan(config, caseProperties, options);
 

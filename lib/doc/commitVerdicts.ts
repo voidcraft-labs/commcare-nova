@@ -66,7 +66,7 @@ import { hqOfferedChildCaseTypes } from "@/lib/commcare/hqOfferedChildTypes";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
 import { implicitSharedLookupChange } from "@/lib/commcare/validator/rules/caseOperations";
 import {
-	CASE_LIST_ORDER_RULES,
+	caseListOrderChoiceFinding,
 	MODULE_RULES,
 } from "@/lib/commcare/validator/rules/module";
 import {
@@ -76,6 +76,7 @@ import {
 import {
 	type CasePropertyRenamePlan,
 	type CasePropertyRenamePlanIssue,
+	casePropertyRenameMessage,
 	planCasePropertyRenames,
 } from "@/lib/doc/casePropertyRenames";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -126,7 +127,6 @@ import {
 	blueprintDocSchema,
 	type Column,
 	MODULE_REFERENCE_SLOTS,
-	orderedColumns,
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
@@ -431,81 +431,14 @@ function deriveCaseWorkspaceBoundaryVerdicts(
 	};
 }
 
-/**
- * Why Default order's Add menu withholds a choice, or `undefined` when the
- * list may take it.
- *
- * `column` is the choice's column carrying the rule it would take: a stored
- * column, replaced in place, or a new one, appended to `columns`,
- * `listColumnOrder` and `detailColumnOrder`, where
- * `lib/doc/caseListColumnMutations.ts::columnSnapshotBatchMutations` puts it.
- * Default order commits a new rule after every rule the list holds and
- * numbers each rule by its place, so the list is built the same way before
- * the gate's own order rules (`CASE_LIST_ORDER_RULES`) run over it. Those
- * rules read one module's list against the app's case types, which the
- * choice leaves as they are, so they run over the current document with the
- * candidate module, cheaply enough for every choice of a menu.
- *
- * The line is the finding's builder line (`offeredChoiceRefusal`), which is
- * also what a refused commit of the same choice says.
- */
+/** The builder line of the first order rule withholding this Add choice. */
 export function caseListOrderChoiceRefusal(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	column: Column,
 ): string | undefined {
-	const mod = doc.modules[moduleUuid];
-	const config = mod?.caseListConfig;
-	if (mod === undefined || config === undefined || column.sort === undefined) {
-		return undefined;
-	}
-	const stored = config.columns.some(
-		(candidate) => candidate.uuid === column.uuid,
-	);
-	const rulesBefore = orderedColumns(config, "list")
-		.filter(
-			(candidate) =>
-				candidate.sort !== undefined && candidate.uuid !== column.uuid,
-		)
-		.map((candidate, index) => ({ candidate, index }))
-		.sort(
-			(a, b) =>
-				(a.candidate.sort?.priority ?? 0) - (b.candidate.sort?.priority ?? 0) ||
-				a.index - b.index,
-		);
-	const priorityByUuid = new Map<Uuid, number>(
-		rulesBefore.map(({ candidate }, priority) => [candidate.uuid, priority]),
-	);
-	priorityByUuid.set(column.uuid, rulesBefore.length);
-	const placed = stored
-		? config.columns.map((candidate) =>
-				candidate.uuid === column.uuid ? column : candidate,
-			)
-		: [...config.columns, column];
-	const columns = placed.map((candidate): Column => {
-		const priority = priorityByUuid.get(candidate.uuid);
-		if (candidate.sort === undefined || priority === undefined) {
-			return candidate;
-		}
-		return { ...candidate, sort: { ...candidate.sort, priority } } as Column;
-	});
-	const candidateModule = {
-		...mod,
-		caseListConfig: {
-			...config,
-			columns,
-			listColumnOrder: stored
-				? config.listColumnOrder
-				: [...config.listColumnOrder, column.uuid],
-			detailColumnOrder: stored
-				? config.detailColumnOrder
-				: [...config.detailColumnOrder, column.uuid],
-		},
-	};
-	const findings = CASE_LIST_ORDER_RULES.flatMap((rule) =>
-		rule(candidateModule, moduleUuid, doc),
-	);
-	return findings.length === 0 ? undefined : offeredChoiceRefusal(findings);
+	const finding = caseListOrderChoiceFinding(doc, moduleUuid, column);
+	return finding && offeredChoiceRefusal([finding]);
 }
 
 /**
@@ -733,7 +666,9 @@ function* prepareSteps(
 	const renamePlan =
 		renameMutation === undefined
 			? undefined
-			: planCasePropertyRenames(prevDoc, renameMutation);
+			: planCasePropertyRenames(prevDoc, renameMutation, {
+					checkHiddenTiles: true,
+				});
 	if (renamePlan !== undefined && !renamePlan.ok)
 		return {
 			mutations,
@@ -780,6 +715,31 @@ function* prepareSteps(
 					mutationIndex: 0,
 					renameIndex,
 					reason: "incompatible-property-name",
+				},
+			};
+		// A new name can make an existing Search field or saved wording
+		// read another case type. Only the rewritten document tells us
+		// whether the same menu would still allow the inverse.
+		const inverse = planCasePropertyRenames(
+			nextDoc,
+			{
+				kind: "renameCaseProperties",
+				renames: renameMutation.renames.map(({ caseType, from, to }) => ({
+					caseType,
+					from: to,
+					to: from,
+				})),
+			},
+			{ checkHiddenTiles: true },
+		);
+		if (!inverse.ok)
+			return {
+				mutations,
+				nextDoc: prevDoc,
+				results: [],
+				renamePlanIssue: {
+					...inverse.issue,
+					...renameMutation.renames[inverse.issue.renameIndex],
 				},
 			};
 	}
@@ -898,15 +858,17 @@ function admissionIssueVerdict(
 				validationError(
 					"CASE_DETAIL_TAB_MOVE_NEEDS_GROUP",
 					"module",
-					choice === "field"
-						? "This change would make a saved field read a different case. You can keep a field above it on its tab or show it in Details first."
-						: choice === "saved"
-							? "Moving this field to the selected case would remove saved choice labels from Details. You can restore it to Details first."
-							: choice === "choice"
-								? "This change would switch which case supplies the choice labels in Details. You can keep a field above the choice on its tab or show the choice there first."
-								: hiddenLink === undefined
-									? "This move would change which tab shows a field. Open Edit tabs to choose where it belongs."
-									: `This change would make a hidden link${hiddenLink ? ` “${hiddenLink}”` : ""} start from a different case. Restore it to Details before changing the fields or records on its tab.`,
+					choice === "tile"
+						? "Hiding this field would make it read the selected case instead of the record in its tab. You can reopen Details and hide it again."
+						: choice === "field"
+							? "This change would make a saved field read a different case. You can keep a field above it on its tab or show it in Details first."
+							: choice === "saved"
+								? "Moving this field to the selected case would remove saved choice labels from Details. You can restore it to Details first."
+								: choice === "choice"
+									? "This change would switch which case supplies the choice labels in Details. You can keep a field above the choice on its tab or show the choice there first."
+									: hiddenLink === undefined
+										? "This move would change which tab shows a field. Open Edit tabs to choose where it belongs."
+										: `This change would make a hidden link${hiddenLink ? ` “${hiddenLink}”` : ""} start from a different case. Restore it to Details before changing the fields or records on its tab.`,
 					{ moduleUuid },
 					hiddenLink === undefined && !choice
 						? undefined
@@ -1019,7 +981,7 @@ function admissionIssueVerdict(
 				validationError(
 					"MUTATION_CASE_PROPERTY_RENAME_INVALID",
 					"app",
-					"This change does not define one lossless case-property rename for the batch.",
+					casePropertyRenameMessage(issue),
 					{},
 					{
 						mutationIndex: String(issue.mutationIndex),

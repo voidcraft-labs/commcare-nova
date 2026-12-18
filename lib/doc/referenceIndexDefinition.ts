@@ -77,6 +77,7 @@ import {
 	expressionSlotValues,
 	translatedFieldProse,
 } from "@/lib/domain/referenceSlots";
+import { automationScopeCaseType } from "./casePropertyRenames";
 import { moduleCaseProperties } from "./moduleCaseProperties";
 
 // ── Index primitives ────────────────────────────────────────────────
@@ -364,36 +365,20 @@ function extractCarrierEdges(
 	}
 	const automation = ownRecordValue(automationsOf(doc), carrier);
 	if (automation) {
-		extractAutomationEdges(makeSink(index, carrier), doc, automation);
+		extractAutomationEdges(makeSink(index, carrier), relationTypes, automation);
 	}
-}
-
-function automationScopeCaseType(
-	doc: BlueprintDoc,
-	automation: Automation,
-	scope: "case" | "parent" | "host",
-): string | undefined {
-	if (scope === "case") return automation.caseType;
-	const source = doc.caseTypes?.find(
-		(type) => type.name === automation.caseType,
-	);
-	if (source?.parent_type === undefined) return undefined;
-	if (scope === "host" && source.relationship !== "extension") {
-		return undefined;
-	}
-	return source.parent_type;
 }
 
 function extractAutomationEdges(
 	sink: EdgeSink,
-	doc: BlueprintDoc,
+	relationTypes: RelationTypes,
 	automation: Automation,
 ): void {
 	sink.edge(caseTypeTargetKey(automation.caseType), "automation_case_type");
 	for (const criterion of automation.criteria) {
 		if (criterion.kind === "match-property") {
 			const caseType = automationScopeCaseType(
-				doc,
+				relationTypes,
 				automation,
 				criterion.scope,
 			);
@@ -416,7 +401,11 @@ function extractAutomationEdges(
 				update.target,
 				...(update.value.kind === "case-property" ? [update.value.source] : []),
 			]) {
-				const caseType = automationScopeCaseType(doc, automation, target.scope);
+				const caseType = automationScopeCaseType(
+					relationTypes,
+					automation,
+					target.scope,
+				);
 				if (caseType !== undefined) {
 					sink.edge(
 						casePropertyTargetKey(caseType, target.property),
