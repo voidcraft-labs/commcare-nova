@@ -2840,7 +2840,7 @@ index 10e6542d5..5164a2b86 100644
  	config.searchInputs = [
  		simpleSearchInputDef(
 diff --git a/e2e/tests/browser/case-workspace-surface.spec.ts b/e2e/tests/browser/case-workspace-surface.spec.ts
-index 6f88da2a6..354c733f9 100644
+index 6f88da2a6..0f63f3168 100644
 --- a/e2e/tests/browser/case-workspace-surface.spec.ts
 +++ b/e2e/tests/browser/case-workspace-surface.spec.ts
 @@ -447,6 +447,34 @@ test("native Search chooser filters, recovers focus, and creates the selected ty
@@ -2992,7 +2992,7 @@ index 6f88da2a6..354c733f9 100644
 +		const scenario = search ? "search-shared-choice" : "shared-choice";
 +		await page.goto(`${peer.origin}?scenario=${scenario}`);
 +		await page.getByRole("button", { name: "Details", exact: true }).click();
-+		await page.locator(DOB_SELECT).first().click();
++		await page.getByRole("list", {name:"Details information"}).locator(DOB_SELECT).click();
 +		await expect(
 +			page.getByRole("combobox", { name: "Read information from" }),
 +		).toContainText("The patient above it");
