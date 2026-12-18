@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "ddbc85f1582619a083de3f39480643373bb87fdb"
+          test "$(git write-tree)" = "fb3af0526fb3d9a6b3c76e160532f8a8ff9fa4b9"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -74,16 +74,16 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git show ef4f8bbc93fa217dfab2b402cdd6cd299a364541:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = "74cd6cd7f0c23d251dfdfbf328063055c0167335"
+          git show b53efc96b2ae5b57b7e45622288c2cd92ef43dab:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = "ddbc85f1582619a083de3f39480643373bb87fdb"
           paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a case with no draw in the selected arm|a selected Date keeps its instant|stable calendar correction displays|a held clock can display|a blank switch arm preserves' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a later calendar selector|a blank switch arm preserves|a stable row selects neither draw' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
-          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
+          grep -q ' FAIL .*a later calendar selector' "$RUNNER_TEMP/earlier.log"
       - name: Check clock fields and nested wait limits
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
@@ -99,3 +99,4 @@ jobs:
           lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts
           lib/case-store/sql/__tests__/operandBinding.test.ts
           lib/case-store/sql/__tests__/viewerTimeZone.postgres.test.ts
+          lib/case-store/sql/__tests__/instantOrdering.postgres.test.ts
