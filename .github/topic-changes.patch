@@ -184,10 +184,10 @@ index 4e241fbb0..1b1fff388 100644
  including a rule a worker's Sort by choice replaced. In the same snapshot
 diff --git a/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
 new file mode 100644
-index 000000000..90d80fa37
+index 000000000..1447d5a38
 --- /dev/null
 +++ b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-@@ -0,0 +1,1056 @@
+@@ -0,0 +1,1108 @@
 +import { type Kysely, sql } from "kysely";
 +import { expect, test } from "vitest";
 +import {
@@ -393,17 +393,10 @@ index 000000000..90d80fa37
 +	const query=sql`select ${value} as matched from jsonb_populate_record(null::cases,${JSON.stringify(row)}::jsonb) as c`;
 +	// A single case must stay below the default JIT threshold, even
 +	// with the inner comparison inside three more calendar readings.
-+	interface Plan { "Node Type": string; "Total Cost": number; "Plan Rows": number; Plans?: Plan[] }
++	interface Plan { "Total Cost": number }
 +	const explained=await sql<{"QUERY PLAN":[{Plan:Plan}] }>`explain (format json) ${query}`.execute(db);
 +	const root=explained.rows[0]["QUERY PLAN"][0].Plan;
-+	const costs:string[]=[];
-+	const walk=(node:Plan)=>{
-+		if(node["Total Cost"]<100)return;
-+		costs.push(`${node["Node Type"]} ${node["Total Cost"]} x${node["Plan Rows"]}`);
-+		node.Plans?.forEach(walk);
-+	};
-+	walk(root);
-+	expect(root["Total Cost"],costs.join(" > ")).toBeLessThan(100_000);
++	expect(root["Total Cost"]).toBeLessThan(100_000);
 +	await reset();
 +	expect((await query.execute(db)).rows).toEqual([{matched:true}]);
 +	expect((await sql`select random() as draw`.execute(db)).rows[0]).toEqual(baseline[0]);
@@ -804,6 +797,65 @@ index 000000000..90d80fa37
 +	] as const) {
 +		const clock = datetimeCoerce(concat(term(literal(`${date}T`)), term(literal("05:00:00Z"))));
 +		await check(date, formatDate(clock, "%Y-%m-%d %a"), 0, expected);
++	}
++});
++
++test("stable calendar correction preserves written dates through selections", async () => {
++	const { check } = await fixture();
++	const written = term(dateLiteral("1500-12-25"));
++	const elapsed = dateCoerce(term(literal(-171655)));
++	for (const value of [
++		written,
++		dateCoerce(written),
++		dateCoerce(dateCoerce(written)),
++		dateCoerce(ifExpr(eq(literal(1), literal(1)), written, elapsed)),
++		dateCoerce(switchExpr(term(literal(1)), [switchCase(literal(1), written)], elapsed)),
++		dateCoerce(coalesce(term(literal(null)), written, elapsed)),
++	])
++		await check(value.kind, formatDate(value, "%Y-%m-%d %a"), 0, "1500-12-25 Fri");
++	await check("year zero", formatDate(term(dateLiteral("0000-06-15")), "%Y-%m-%d %a"), 0, "0001-06-15 Tue");
++	// Arithmetic already gives an absolute day. Re-reading those fields
++	// as a written date would move the result a second time.
++	const shifted: Expression = { kind: "date-add", date: elapsed, interval: "days", quantity: term(literal(1)) };
++	await check("date arithmetic", formatDate(shifted, "%Y-%m-%d"), 0, "1500-01-02");
++});
++
++test("stable calendar correction distinguishes restored dates from elapsed days", async () => {
++	const { db, ctx } = await fixture();
++	const visit: CaseType = {
++		name: "visit",
++		properties: [{ name: "born", label: proseText("Birth date"), data_type: "date" }],
++	};
++	const rows = ["1500-12-25", "pending", undefined].map((born, i) => ({
++		case_id: String(i),
++		case_type: "visit",
++		properties: { born },
++		opened_on: "1500-03-01T02:00:00Z",
++		modified_on: "1500-03-01T03:00:00Z",
++	}));
++	for (const reading of ["casedb", "results"] as const) {
++		const label = (value: Expression) => compileExpression(formatDate(value, "%Y-%m-%d %a"), {
++			...ctx,
++			reading,
++			caseTypeSchemas: new Map([["visit", visit]]),
++			devicePropertyTypes: { visit: { born: "date" } },
++			bindings: { ...ctx.bindings, viewerTimeZone: "America/New_York" },
++		});
++		const born = term(prop("visit", "born"));
++		const fallback = dateCoerce(coalesce(born, dateCoerce(term(literal(-171655)))));
++		// Restored DateData and the opened day in a Search result both
++		// start from the UTC date fields, even before local midnight.
++		const metadata = term(prop("visit", reading === "casedb" ? "last_modified" : "date_opened"));
++		const result = await sql`select ${label(born)} as born, ${label(fallback)} as fallback,
++			${label(term(prop("visit", "date_opened")))} as opened, ${label(dateCoerce(metadata))} as restored
++			from jsonb_populate_recordset(null::cases, ${JSON.stringify(rows)}::jsonb) as c
++			order by c.case_id`.execute(db);
++		expect(result.rows, reading).toEqual(["1500-12-25 Fri", null, null].map((born) => ({
++			born,
++			fallback: born ?? "1500-01-01 Wed",
++			opened: "1500-03-01 Sun",
++			restored: "1500-03-01 Sun",
++		})));
 +	}
 +});
 +
@@ -1375,7 +1427,7 @@ index e04fba36e..bb0d97068 100644
  			range: true,
  			selfCount: 1,
 diff --git a/lib/case-store/sql/compileExpression.ts b/lib/case-store/sql/compileExpression.ts
-index 58614ec44..07d0b2093 100644
+index 58614ec44..42498c4f8 100644
 --- a/lib/case-store/sql/compileExpression.ts
 +++ b/lib/case-store/sql/compileExpression.ts
 @@ -68,11 +68,22 @@ import {
@@ -2711,7 +2763,7 @@ index 58614ec44..07d0b2093 100644
  	if (date.kind === "if")
  		return compileIf(
  			date.cond,
-@@ -4708,8 +5548,20 @@ function compileDateFormattingInstant(
+@@ -4708,8 +5548,23 @@ function compileDateFormattingInstant(
  	if (date.kind === "call" && date.fn === "sleep")
  		return compileSleep(date.args, ctx, compileDateFormattingInstant);
  	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
@@ -2731,10 +2783,61 @@ index 58614ec44..07d0b2093 100644
 +		if (usesCaseDateText(date.value, ctx))
 +			return javaWallInstant(zone, compileCaseCopyDate(date.value, ctx, true));
 +	}
++	const day = date.kind === "date-coerce" ? date.value : date;
++	if (ctx.reading !== "search" && readsCalendarDay(day, ctx))
++		return javaWallInstant(zone, sql`(${formattingDay(day, ctx)})::timestamp`);
  	// A text or a number reaches Core's `format-date` as itself, which
  	// `FunctionUtils.java::toDate` reads: text through
  	// `DateUtils.java::parseDateTime` (its own calendar day, an offset's clock
-@@ -4732,6 +5584,14 @@ function compileFormatDate(
+@@ -4717,7 +5572,7 @@ function compileDateFormattingInstant(
+ 	// seconds) and then `getDate` at that wall clock (a repeated hour at its
+ 	// later reading), a number as that many days after 1970, and NaN as no
+ 	// date, which formats as `''` (`XPathFormatDateFunc.java::dateStr`). A
+-	// system date and a typed date property keep their stored instant.
++	// timestamp that already holds an instant keeps that instant.
+ 	const held = heldTypeOf(date, recordQueryContextFor(ctx));
+ 	const scalar = typeof held === "object" ? held.nodes : held;
+ 	if (
+@@ -4728,10 +5583,53 @@ function compileDateFormattingInstant(
+ 	return compilePinnedInstant(compileExpression(date, ctx), zone);
+ }
+ 
++/** A projection of a restored system date has the same day as a direct
++ * property read, even if its authored type is datetime. */
++function readsCalendarDay(value: DomainExpression, ctx: ExpressionCompileContext) {
++	if (value.kind === "project" && value.value.kind === "prop") {
++		const reading = readingCaseMetadataType(value.value.property, ctx.reading);
++		if (reading) return reading === "date";
++	}
++	return readingTemporalType(value, ctx) === "date";
++}
++
++/** A literal, a stored day or the day projected by a restore gives
++ * calendar fields. Core places those fields on its calendar once.
++ * A calculation (including a day number or date arithmetic) already
++ * gives the absolute day. Keep that distinction through selections
++ * inside date(), before PostgreSQL combines the branches. */
++function formattingDay(
++	value: DomainExpression,
++	ctx: ExpressionCompileContext,
++): AliasableExpression<unknown> {
++	const selected = clockSelection(value, ctx, formattingDay);
++	if (selected !== undefined) return selected;
++	if (value.kind === "date-coerce" && readsCalendarDay(value.value, ctx))
++		return formattingDay(value.value, ctx);
++	if (value.kind !== "term" && value.kind !== "project" && value.kind !== "table-lookup")
++		return compileExpression(value, ctx);
++	// A quoted year 0000 cannot pass through a PostgreSQL date cast.
++	// Keep the stored-property read's own blank and validity checks.
++	const written = value.kind === "term" && value.term.kind === "literal"
++		? eb.val(value.term.value)
++		: compileExpression(value, ctx);
++	return convertAfterWait(ctx, written, (fields) =>
++		sql`public.nova_device_date_text((${fields})::text)`,
++	);
++}
++
+ function compileFormatDate(
  	date: DomainExpression,
  	pattern: string | DomainExpression,
  	ctx: ExpressionCompileContext,
@@ -2749,7 +2852,7 @@ index 58614ec44..07d0b2093 100644
  ): AliasableExpression<unknown> {
  	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
  	const wirePattern = fixedDatePattern(pattern);
-@@ -4759,40 +5619,59 @@ function compileFormatDate(
+@@ -4759,40 +5657,59 @@ function compileFormatDate(
  			segment.token !== "%" &&
  			segment.token !== "Z",
  	);
@@ -2828,7 +2931,7 @@ index 58614ec44..07d0b2093 100644
  /**
   * Compile one JavaRosa token without exposing its pattern to Postgres.
   * `wallClock` is the viewer-zone `timestamp` every wall-clock token
-@@ -4805,6 +5684,7 @@ function compileCommCareDateToken(
+@@ -4805,6 +5722,7 @@ function compileCommCareDateToken(
  	instant: AliasableExpression<unknown>,
  	zone: string,
  	token: CommCareDateFormatToken,
@@ -2836,7 +2939,7 @@ index 58614ec44..07d0b2093 100644
  ): AliasableExpression<unknown> {
  	const wall = (): AliasableExpression<unknown> => {
  		if (wallClock !== undefined) return wallClock;
-@@ -4819,20 +5699,25 @@ function compileCommCareDateToken(
+@@ -4819,20 +5737,25 @@ function compileCommCareDateToken(
  	};
  	const toChar = (postgresPattern: string) =>
  		eb.fn<string>("to_char", [wall(), sqlTextValue(postgresPattern)]);
@@ -2867,7 +2970,7 @@ index 58614ec44..07d0b2093 100644
  		case "B":
  			return compileIndexedDateName(
  				datePart("month"),
-@@ -4846,9 +5731,9 @@ function compileCommCareDateToken(
+@@ -4846,9 +5769,9 @@ function compileCommCareDateToken(
  				1,
  			);
  		case "d":
@@ -2932,10 +3035,10 @@ index 7e34bcd0f..c4f20450e 100644
  		left.kind === "count" &&
 diff --git a/lib/case-store/sql/instantFields.ts b/lib/case-store/sql/instantFields.ts
 new file mode 100644
-index 000000000..c5b2a70db
+index 000000000..eef339070
 --- /dev/null
 +++ b/lib/case-store/sql/instantFields.ts
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,379 @@
 +import { type AliasableExpression, sql } from "kysely";
 +import {
 +	type InstantFields,
@@ -3052,7 +3155,8 @@ index 000000000..c5b2a70db
 + * again. A typed value has a third read for the implicit coalesce.
 + * Keep the first value only long enough to choose the branch. Inlining
 + * a nested conversion in both places doubles the SQL at every layer.
-+ * A held clock is a JSON string or an array containing a typed Date. */
++ * A held clock is a JSON string or an array containing a typed Date. As in readInstantFields, the seed and
++ * each step can produce at most one row. */
 +export function readGuardedInstant(
 +	parent: InstantIteration | undefined,
 +	reads: 2 | 3,
@@ -3071,8 +3175,8 @@ index 000000000..c5b2a70db
 +	return sql`(with recursive ${sql.id(name)}(step, held) as (
 +		select ${first}, null::jsonb
 +		union all
-+		select ${step} + 1, ${value}
-+		from ${sql.id(name)} where ${step} <= ${sql.lit(reads)} and not ${short}
++		(select ${step} + 1, ${value}
++		from ${sql.id(name)} where ${step} <= ${sql.lit(reads)} and not ${short} limit 1)
 +	) select case when ${step} = 2 then '' else ${present(held)} end
 +		from ${sql.id(name)} where ${step} = ${sql.lit(reads + 1)} or ${short})`;
 +}
@@ -3222,11 +3326,16 @@ index 000000000..c5b2a70db
 +		tests.length === 0
 +			? draw
 +			: sql`case ${step} ${sql.join(tests, sql` `)} else ${draw} end`;
++	// One seed and one successor per step. Make that bound visible to
++	// the planner at every recursive term. Otherwise it estimates three
++	// successors per iteration, multiplying the cost of nested reads
++	// enough to trigger JIT even for a single, stable case. The limit
++	// applies to one step only. Every reached slot still runs.
 +	return sql`(with recursive ${sql.id(name)}(step,held) as (
 +		select ${first}, array[]::text[]
 +		union all
-+		select ${step} + 1, array_append(${held}, ${update})
-+		from ${sql.id(name)} where ${step} <= ${sql.lit(size)}
++		(select ${step} + 1, array_append(${held}, ${update})
++		from ${sql.id(name)} where ${step} <= ${sql.lit(size)} limit 1)
 +	) select ${result} from ${sql.id(name)} where ${step} = ${sql.lit(size + 1)})`;
 +}
 +
