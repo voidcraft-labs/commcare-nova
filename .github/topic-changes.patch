@@ -255,18 +255,14 @@ index 3f268f57f..f51e33442 100644
  
  function CaseOrderingDragPreview({ label }: { readonly label: string }) {
 diff --git a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-index 0ff4e3b2a..193855326 100644
+index 0ff4e3b2a..628d773b0 100644
 --- a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 +++ b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-@@ -1,11 +1,13 @@
- import { describe, expect, it } from "vitest";
- import { testUuid } from "@/__tests__/helpers/uuid";
- import {
-+	buildDoc,
- 	caseListConfig,
+@@ -5,7 +5,9 @@ import {
  	editDoc,
  	resolveCaseListConfig,
  } from "@/lib/__tests__/docHelpers";
++import { ROUTE, twoMenus } from "@/lib/commcare/__tests__/menuFormRoutesFixture";
  import { expandDoc } from "@/lib/commcare/expander";
 +import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
  import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
@@ -321,33 +317,29 @@ index 0ff4e3b2a..193855326 100644
  	orderChoiceSources,
  } from "../sortPriority";
  import { planTileLayoutDisable } from "../tile/tileMutationPlan";
-@@ -121,6 +131,25 @@ function sortedApp(
+@@ -121,6 +131,21 @@ function sortedApp(
  }
  
  describe("property fields and Default order", () => {
 +	it("orders by the displayed option on a menu that inherits its case type", () => {
-+		const source = testUuid("forms-for-list");
-+		const listing = testUuid("list-with-inherited-type");
 +		const column = plainColumn(id,unicode,"District");
 +		const config = resolveCaseListConfig({columns:[column],searchInputs:[]});
-+		const type:CaseType = {...patient,properties:[{
-+			name: unicode,label:proseText("District"),data_type:"single_select",
-+			options:[{value:"north",label:proseText("North")}],
-+		}]};
-+		const doc = editDoc(buildDoc({
-+			caseTypes: [type],
-+			modules: [
-+				{uuid:source, name:"Clients",caseType:patient.name,caseListMenuItem:{}},
-+				{uuid:listing, name:"Visits",caseListMenuItem:{},caseListConfig:config},
-+			],
-+		}), draft => {draft.modules[listing].formsFromMenu={menuUuid:source};});
-+		sortedApp({doc,moduleUuid:listing,config},column,true);
++		const doc = editDoc(twoMenus(),draft => {
++			if (!draft.caseTypes) throw new Error("Missing patient");
++			draft.caseTypes[0].properties.push({
++				name: unicode,label:proseText("District"),data_type:"single_select",
++				options:[{value:"north",label:proseText("North")}],
++			});
++			draft.modules[ROUTE].caseListConfig = config;
++		});
++		assertAdmittedDoc(doc);
++		sortedApp({doc,moduleUuid:ROUTE,config},column,true);
 +	});
 +
  	it("offers only native names for raw columns while Search keeps its own choices", () => {
  		const context = { caseTypes: [patient], currentCaseType: patient.name };
  		const offered = unrepresentedColumnProperties(caseListConfig([]), patient);
-@@ -273,6 +302,211 @@ describe("property fields and Default order", () => {
+@@ -273,6 +298,211 @@ describe("property fields and Default order", () => {
  		expect(orderChoiceSources([linked], child).saved).toEqual([linked]);
  	});
  
@@ -559,7 +551,7 @@ index 0ff4e3b2a..193855326 100644
  	it("keeps the case, parent and worker choices separate when they share a name", () => {
  		const local = plainColumn(id, native, "This site");
  		const parentSite = plainColumn(
-@@ -520,8 +754,21 @@ describe("property fields and Default order", () => {
+@@ -520,8 +750,21 @@ describe("property fields and Default order", () => {
  	];
  
  	it.each([directChoice, sharedLink])(
@@ -583,7 +575,7 @@ index 0ff4e3b2a..193855326 100644
  			const { doc, moduleUuid } = admittedWorkspace(
  				caseTypes,
  				resolveCaseListConfig({
-@@ -530,22 +777,40 @@ describe("property fields and Default order", () => {
+@@ -530,22 +773,40 @@ describe("property fields and Default order", () => {
  					detailTabs: [summary, visits(visitName)],
  				}),
  			);
@@ -639,7 +631,7 @@ index 0ff4e3b2a..193855326 100644
  		},
  	);
  
-@@ -871,6 +1136,171 @@ describe("property fields and Default order", () => {
+@@ -871,6 +1132,171 @@ describe("property fields and Default order", () => {
  		},
  	);
  
@@ -811,6 +803,44 @@ index 0ff4e3b2a..193855326 100644
  	it("renames a hidden field on its own records tab without renaming the selected case or worker field", () => {
  		const display = linkColumn(id, "site", "Visit site", "Open", detailsOnly);
  		const site = { name: "site", label: proseText("Site") };
+@@ -1159,11 +1585,35 @@ describe("property fields and Default order", () => {
+ 				"detail",
+ 				detailChoiceGuards(current, moduleUuid),
+ 			);
+-			const next = commitWorkspace(
++			const afterHide = commitWorkspace(
+ 				current,
+ 				withDetailFieldLayout(moduleUuid, config, hideDetails.mutations),
+ 			);
+-			expect(next.localization?.translations.spa).toEqual(labels);
++			expect(afterHide.localization?.translations.spa).toEqual(labels);
++			if (rows) {
++				const list = afterHide.modules[moduleUuid].caseListConfig;
++				if (!list) throw new Error("Missing Details");
++				expect(list.columns[2].notOnList).toBe(true);
++				const plan = planTileLayoutDisable({
++					moduleUuid, config:list, choices:detailChoiceGuards(afterHide,moduleUuid),
++				});
++				if (!plan.ok) throw new Error(plan.reason);
++				const changed = commitWorkspace(afterHide, plan.mutations);
++				const result = changed.modules[moduleUuid].caseListConfig;
++				expect(result?.tile).toBeUndefined();
++				expect(result?.columns).toEqual(list.columns);
++				expect(result?.detailColumnOrder).toEqual(list.detailColumnOrder);
++				expect(changed.localization?.translations.spa).toEqual(labels);
++			}
++
++			// Earlier apps kept the hidden tile field on the list. Returning
++			// those apps to Rows must still protect the saved Visits labels.
++			const next = rows ? editDoc(afterHide,draft => {
++				const list = draft.modules[moduleUuid].caseListConfig;
++				if (!list) throw new Error("Missing Details");
++				delete list.columns[2].notOnList;
++			}) : afterHide;
++			assertAdmittedDoc(next);
+ 			const saved = next.modules[moduleUuid].caseListConfig;
+ 			if (!saved) throw new Error("Missing Details");
+ 			const hidden = saved.columns[2];
 diff --git a/components/builder/case-list-config/canvas/CaseListCanvas.tsx b/components/builder/case-list-config/canvas/CaseListCanvas.tsx
 index c0ac9a88f..eeb0abaf9 100644
 --- a/components/builder/case-list-config/canvas/CaseListCanvas.tsx
@@ -2785,7 +2815,7 @@ index ea6b335a0..a2b1c745e 100644
  	let current = translatedList();
  	const column = { moduleUuid: current.moduleOrder[0], uuid: area };
 diff --git a/lib/doc/__tests__/casePropertyRenames.test.ts b/lib/doc/__tests__/casePropertyRenames.test.ts
-index 31cabc4f0..a2eb2fd97 100644
+index 31cabc4f0..c6a05008d 100644
 --- a/lib/doc/__tests__/casePropertyRenames.test.ts
 +++ b/lib/doc/__tests__/casePropertyRenames.test.ts
 @@ -9,7 +9,11 @@ import {
@@ -2969,7 +2999,37 @@ index 31cabc4f0..a2eb2fd97 100644
  	it("keeps a grouped tile's case property attached when the property is renamed", () => {
  		const start = editDoc(fixture(), (start) => {
  			const config = start.modules[MODULE]?.caseListConfig;
-@@ -1633,6 +1790,40 @@ describe("a related property read across different case types", () => {
+@@ -1029,13 +1186,26 @@ describe("explicit app-wide case-property rename", () => {
+ 		).toContain("automation_template_property");
+ 	});
+ 
+-	it("indexes and renames automatic-update parent properties through an extension edge", () => {
++	it.each(["catalog", "form"])("follows a parent from the %s", (source) => {
+ 		const automationUuid = testUuid("rename-extension-parent-automation");
+ 		const start = editDoc(fixture(), (start) => {
+ 			const patient = start.caseTypes?.[0];
+ 			if (patient === undefined) throw new Error("missing patient type");
+-			patient.parent_type = "household";
+-			patient.relationship = "extension";
++			if (source === "catalog") {
++				patient.parent_type = "household";
++				patient.relationship = "extension";
++			} else {
++				const update = start.forms[FORM].caseOperations?.[1];
++				if (update?.action !== "update") throw new Error("Missing update");
++				update.links = [
++					{
++						identifier: "parent",
++						targetType: "household",
++						relationship: "extension",
++						target: { kind: "expression", expr: term(literal("household-id")) },
++					},
++				];
++			}
+ 			start.caseTypes = [
+ 				patient,
+ 				{
+@@ -1633,6 +1803,40 @@ describe("a related property read across different case types", () => {
  			},
  		});
  	});
@@ -3115,10 +3175,26 @@ index 0a0f0eeaf..166ab0024 100644
  	};
  }
 diff --git a/lib/doc/casePropertyRenames.ts b/lib/doc/casePropertyRenames.ts
-index ae888d7e3..b9214f3fe 100644
+index ae888d7e3..87ea66f2a 100644
 --- a/lib/doc/casePropertyRenames.ts
 +++ b/lib/doc/casePropertyRenames.ts
-@@ -19,10 +19,7 @@ import {
+@@ -1,6 +1,6 @@
+ import type { Draft } from "immer";
+ import { toPersistableDoc } from "@/lib/doc/fieldParent";
+-import type { PropertyColumn, Uuid } from "@/lib/domain";
++import type { CaseType, PropertyColumn, Uuid } from "@/lib/domain";
+ import {
+ 	type Automation,
+ 	type AutomationContent,
+@@ -9,6 +9,7 @@ import {
+ 	type BlueprintDocShape,
+ 	CASE_SCALAR_PROPERTY_NAMES,
+ 	casePropertyOptionTranslationUnitId,
++	caseTypeIn,
+ 	caseWriteKeyOf,
+ 	mapCasePropertiesInProse,
+ 	materializableCaseTypes,
+@@ -19,10 +20,7 @@ import {
  	translationUnitsById,
  } from "@/lib/domain";
  import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
@@ -3130,7 +3206,7 @@ index ae888d7e3..b9214f3fe 100644
  import {
  	columnPropertyScope,
  	nameAfterReachedPropertyRename,
-@@ -76,13 +73,42 @@ export interface CasePropertyRenamePlanIssue {
+@@ -76,13 +74,42 @@ export interface CasePropertyRenamePlanIssue {
  	readonly to: string;
  	readonly reason: CasePropertyRenamePlanIssueReason;
  	readonly dependent?: string;
@@ -3174,7 +3250,7 @@ index ae888d7e3..b9214f3fe 100644
  				: issue.dependent
  					? `Renaming ${issue.from} would change ${issue.dependent}. Choose which linked cases it should read before renaming the property.`
  					: `The case-property rename does not define one lossless partial bijection (${issue.reason}).`,
-@@ -145,7 +171,7 @@ export function planCasePropertyRenames(
+@@ -145,7 +172,7 @@ export function planCasePropertyRenames(
  	| { readonly ok: true; readonly plan: CasePropertyRenamePlan }
  	| { readonly ok: false; readonly issue: CasePropertyRenamePlanIssue } {
  	const sources = new Map<string, number>();
@@ -3183,7 +3259,7 @@ index ae888d7e3..b9214f3fe 100644
  	const destinations = new Map<string, number>();
  	for (const [renameIndex, entry] of mutation.renames.entries()) {
  		if (entry.from === entry.to)
-@@ -161,8 +187,9 @@ export function planCasePropertyRenames(
+@@ -161,8 +188,9 @@ export function planCasePropertyRenames(
  			return issue(entry, renameIndex, "duplicate-source");
  		}
  		sources.set(sourceKey, renameIndex);
@@ -3195,7 +3271,7 @@ index ae888d7e3..b9214f3fe 100644
  		const destinationKey = pairKey(entry.caseType, entry.to);
  		if (destinations.has(destinationKey)) {
  			return issue(entry, renameIndex, "duplicate-destination");
-@@ -195,6 +222,16 @@ export function planCasePropertyRenames(
+@@ -195,6 +223,16 @@ export function planCasePropertyRenames(
  		const index = sources.get(pairKey(type, field));
  		return index === undefined ? undefined : mutation.renames[index]?.to;
  	};
@@ -3212,7 +3288,7 @@ index ae888d7e3..b9214f3fe 100644
  	const affected = (
  		column: Pick<PropertyColumn, "via" | "field">,
  		origin: string,
-@@ -203,9 +240,12 @@ export function planCasePropertyRenames(
+@@ -203,9 +241,12 @@ export function planCasePropertyRenames(
  		const scope = columnPropertyScope(column, origin, relations);
  		// An open link can reach both a property known only through a
  		// write and older cases whose property name cannot change.
@@ -3228,7 +3304,7 @@ index ae888d7e3..b9214f3fe 100644
  			nameAfterReachedPropertyRename(column.field, scope, newName).conflict
  		) {
  			for (const type of scope.types) {
-@@ -242,30 +282,19 @@ export function planCasePropertyRenames(
+@@ -242,30 +283,19 @@ export function planCasePropertyRenames(
  		for (const op of form.caseOperations ?? []) {
  			for (const write of op.writes ?? []) {
  				if (!followsRestoredWritePath(write)) continue;
@@ -3272,7 +3348,7 @@ index ae888d7e3..b9214f3fe 100644
  			}
  		}
  	}
-@@ -300,6 +329,13 @@ export function planCasePropertyRenames(
+@@ -300,6 +330,13 @@ export function planCasePropertyRenames(
  	}
  	for (const menu of Object.values(doc.modules)) {
  		for (const property of moduleCaseProperties(doc, menu)) {
@@ -3286,7 +3362,22 @@ index ae888d7e3..b9214f3fe 100644
  			if (property.types.length < 2) continue;
  			const indexes = property.types.map((type) =>
  				sources.get(pairKey(type, property.name)),
-@@ -594,7 +630,7 @@ export function rewriteCasePropertyCarriers(
+@@ -553,11 +590,12 @@ export function rewriteCasePropertyCarriers(
+ 			});
+ 		}
+ 	}
++	const readRelations = () => relationTypes;
+ 	for (const module of Object.values(doc.modules)) {
+-		rewriteModuleCaseRefs(module, resolve, before, () => relationTypes);
++		rewriteModuleCaseRefs(module, resolve, before, readRelations);
+ 	}
+ 	for (const automation of Object.values(doc.automations ?? {})) {
+-		rewriteAutomationCaseProperties(before, automation, resolve);
++		rewriteAutomationCaseProperties(readRelations, automation, resolve);
+ 	}
+ 	for (const caseType of doc.caseTypes ?? []) {
+ 		for (const property of caseType.properties) {
+@@ -594,7 +632,7 @@ export function rewriteCasePropertyCarriers(
  					mapCasePropertiesInExpression(
  						expression,
  						resolve,
@@ -3295,6 +3386,49 @@ index ae888d7e3..b9214f3fe 100644
  						resolveCaseEffect,
  					),
  				);
+@@ -634,15 +672,15 @@ export function rewriteCasePropertyCarriers(
+ 	}
+ }
+ 
+-function automationScopeCaseType(
+-	doc: BlueprintDoc,
++/** Conditions and updates use the parent link, including one that only
++ * a form writes. The reference index and the rename use the same owner. */
++export function automationScopeCaseType(
++	readRelations: () => readonly CaseType[],
+ 	automation: Automation,
+ 	scope: "case" | "parent" | "host",
+ ): string | undefined {
+ 	if (scope === "case") return automation.caseType;
+-	const source = doc.caseTypes?.find(
+-		(caseType) => caseType.name === automation.caseType,
+-	);
++	const source = caseTypeIn(readRelations(), automation.caseType);
+ 	if (source?.parent_type === undefined) return undefined;
+ 	if (scope === "host" && source.relationship !== "extension") {
+ 		return undefined;
+@@ -690,7 +728,7 @@ function rewriteAutomationContent(
+ }
+ 
+ function rewriteAutomationCaseProperties(
+-	doc: BlueprintDoc,
++	readRelations: () => readonly CaseType[],
+ 	automation: Automation,
+ 	resolve: (caseType: string, property: string) => string | undefined,
+ ): void {
+@@ -698,7 +736,11 @@ function rewriteAutomationCaseProperties(
+ 		scope: "case" | "parent" | "host";
+ 		property: string;
+ 	}): void => {
+-		const caseType = automationScopeCaseType(doc, automation, target.scope);
++		const caseType = automationScopeCaseType(
++			readRelations,
++			automation,
++			target.scope,
++		);
+ 		if (caseType === undefined) return;
+ 		const destination = resolve(caseType, target.property);
+ 		if (destination !== undefined) target.property = destination;
 diff --git a/lib/doc/commitVerdicts.ts b/lib/doc/commitVerdicts.ts
 index 41f2a75ca..0ccc48814 100644
 --- a/lib/doc/commitVerdicts.ts
@@ -3952,6 +4086,71 @@ index d9b4d9816..24d3ff0f4 100644
  	after.forEach((uuid, index) => {
  		if (working[index] === uuid) return;
  		const previous = index === 0 ? null : (after[index - 1] as Id);
+diff --git a/lib/doc/referenceIndexDefinition.ts b/lib/doc/referenceIndexDefinition.ts
+index f020e44ff..2a19238b2 100644
+--- a/lib/doc/referenceIndexDefinition.ts
++++ b/lib/doc/referenceIndexDefinition.ts
+@@ -77,6 +77,7 @@ import {
+ 	expressionSlotValues,
+ 	translatedFieldProse,
+ } from "@/lib/domain/referenceSlots";
++import { automationScopeCaseType } from "./casePropertyRenames";
+ import { moduleCaseProperties } from "./moduleCaseProperties";
+ 
+ // ── Index primitives ────────────────────────────────────────────────
+@@ -364,36 +365,20 @@ function extractCarrierEdges(
+ 	}
+ 	const automation = ownRecordValue(automationsOf(doc), carrier);
+ 	if (automation) {
+-		extractAutomationEdges(makeSink(index, carrier), doc, automation);
++		extractAutomationEdges(makeSink(index, carrier), relationTypes, automation);
+ 	}
+ }
+ 
+-function automationScopeCaseType(
+-	doc: BlueprintDoc,
+-	automation: Automation,
+-	scope: "case" | "parent" | "host",
+-): string | undefined {
+-	if (scope === "case") return automation.caseType;
+-	const source = doc.caseTypes?.find(
+-		(type) => type.name === automation.caseType,
+-	);
+-	if (source?.parent_type === undefined) return undefined;
+-	if (scope === "host" && source.relationship !== "extension") {
+-		return undefined;
+-	}
+-	return source.parent_type;
+-}
+-
+ function extractAutomationEdges(
+ 	sink: EdgeSink,
+-	doc: BlueprintDoc,
++	relationTypes: RelationTypes,
+ 	automation: Automation,
+ ): void {
+ 	sink.edge(caseTypeTargetKey(automation.caseType), "automation_case_type");
+ 	for (const criterion of automation.criteria) {
+ 		if (criterion.kind === "match-property") {
+ 			const caseType = automationScopeCaseType(
+-				doc,
++				relationTypes,
+ 				automation,
+ 				criterion.scope,
+ 			);
+@@ -416,7 +401,11 @@ function extractAutomationEdges(
+ 				update.target,
+ 				...(update.value.kind === "case-property" ? [update.value.source] : []),
+ 			]) {
+-				const caseType = automationScopeCaseType(doc, automation, target.scope);
++				const caseType = automationScopeCaseType(
++					relationTypes,
++					automation,
++					target.scope,
++				);
+ 				if (caseType !== undefined) {
+ 					sink.edge(
+ 						casePropertyTargetKey(caseType, target.property),
 diff --git a/lib/doc/userFacingErrors.ts b/lib/doc/userFacingErrors.ts
 index 3ccefd88b..0aa375e11 100644
 --- a/lib/doc/userFacingErrors.ts
@@ -4877,7 +5076,7 @@ index dd1eef617..4594babe2 100644
 +    without = changes.differences(document, checked, readers=())
 +    assert f"/{CHANGE}/unseen" in {difference.path for difference in without}
 diff --git a/proof/editors/test_worker_column_names.py b/proof/editors/test_worker_column_names.py
-index 81e1517cb..51a80e99f 100644
+index 81e1517cb..540719441 100644
 --- a/proof/editors/test_worker_column_names.py
 +++ b/proof/editors/test_worker_column_names.py
 @@ -3,7 +3,9 @@
@@ -5096,20 +5295,19 @@ index 81e1517cb..51a80e99f 100644
  
  
  def _matched_read(name, stage, source, adopted, target):
-@@ -224,6 +285,12 @@ def _matched_read(name, stage, source, adopted, target):
+@@ -224,6 +285,11 @@ def _matched_read(name, stage, source, adopted, target):
              "sortPatch": {"direction": "desc", "priority": 2},
          }]}
      matched = matched_search_read(f"{name}-matched", source, adopted, publish=publish)
 +    # Matching a prior publish keeps its text identities on both screens,
 +    # including when the sort is edited. No active label changes key again.
-+    original = observations.answer_json(source["source"])
-+    for key, value in original["translations"]["en"].items():
-+        if value in (*AREA_LABELS.values(), *STAGE_LABELS.values()):
-+            assert matched["application"]["translations"]["en"][key] == value
++    # The update overlay leaves an unchanged map to HQ. The next build
++    # checks all four labels on the saved app after the edit.
++    assert "translations" not in matched["application"]
      after = matched["document"]["doc"]
      changes = compare_json(before, after, check="proof6", document=name, artifact="document.json")
      write_evidence(f"{name}-matched", {
-@@ -236,7 +303,7 @@ def _matched_read(name, stage, source, adopted, target):
+@@ -236,7 +302,7 @@ def _matched_read(name, stage, source, adopted, target):
      return matched
  
  
@@ -5118,7 +5316,7 @@ index 81e1517cb..51a80e99f 100644
      from corehq import privileges
      from proof.hq.seams import also_granted, api_rate_limits
  
-@@ -265,13 +332,13 @@ def _journey(author, reader, observe):
+@@ -265,13 +331,13 @@ def _journey(author, reader, observe):
                  assert not saved.run["pageErrors"], saved.run["pageErrors"]
          if stage == "source":
              saved_menu = operations.held_app(unit, app_id).get_module(0)
@@ -5134,7 +5332,7 @@ index 81e1517cb..51a80e99f 100644
              assert app.translations["en"][key] == label
          rows = observe(app_id, name)
          assert rows == (BY_LABEL[::-1] if stage == "edited" else BY_LABEL)
-@@ -289,7 +356,7 @@ def _journey(author, reader, observe):
+@@ -289,7 +355,7 @@ def _journey(author, reader, observe):
              original = observations.answer_json(source["source"])
              claims = fresh["firstPublishPlaces"]
          elif stage == "published":
@@ -5143,7 +5341,7 @@ index 81e1517cb..51a80e99f 100644
          if adopted is None:
              assert stage == "source"
              outgoing = fresh
-@@ -311,9 +378,14 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
+@@ -311,9 +377,14 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
      from proof.editors.test_mapping_keys import _listed
  
      with hq_check(BASE.configuration) as (unit, record):
@@ -5158,7 +5356,7 @@ index 81e1517cb..51a80e99f 100644
              suite = etree.fromstring(built.files["suite.xml"])
              strings = compare._parsed("en/app_strings.txt", built.files["en/app_strings.txt"])
              for view, label in AREA_LABELS.items():
-@@ -321,9 +393,16 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
+@@ -321,9 +392,16 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
                      "./detail[@id=$detail]/field[4]/template//variable/locale/@id", detail=f"m0_{view}",
                  )
                  assert sorted(strings[key] for key in keys) == sorted(["West", "Middle", label]), (view, keys)
@@ -5176,7 +5374,7 @@ index 81e1517cb..51a80e99f 100644
              ]
              admitted, rows = _listed(core_runner, built, casedata.restore(DATABASE, unit.domain))
              write_evidence(name, {"admitted": admitted, "rows": rows})
-@@ -332,7 +411,7 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
+@@ -332,7 +410,7 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
                  assert row["sortFields"][1:4] == ["a", "team", row["fields"][3]], row
              return [(row["caseId"], row["fields"]) for row in rows]
  
@@ -5185,7 +5383,7 @@ index 81e1517cb..51a80e99f 100644
  
  
  @pytest.mark.reader("webapps")
-@@ -356,6 +435,7 @@ def test_web_apps_keeps_worker_and_client_columns(hq, editor_driver, formplayer_
+@@ -356,6 +434,7 @@ def test_web_apps_keeps_worker_and_client_columns(hq, editor_driver, formplayer_
                  assert {"header": "Worker area", "value": "a"} in selected["detail"]["rows"]
                  assert {"header": "Worker visit", "value": "team"} in selected["detail"]["rows"]
                  assert {"header": "Client visit", "value": "blue"} in selected["detail"]["rows"]
@@ -5193,7 +5391,7 @@ index 81e1517cb..51a80e99f 100644
                  return [(row["id"].removeprefix("row-"), [cell["text"] for cell in row["cells"]])
                          for row in listed["list"]["rows"]]
  
-@@ -383,6 +463,7 @@ def test_android_keeps_worker_and_client_columns(hq, editor_driver):
+@@ -383,6 +462,7 @@ def test_android_keeps_worker_and_client_columns(hq, editor_driver):
                  assert "team" in tab["fields"][2]["texts"], tab
                  assert area in tab["fields"][3]["texts"], tab
                  assert visit in tab["fields"][4]["texts"], tab

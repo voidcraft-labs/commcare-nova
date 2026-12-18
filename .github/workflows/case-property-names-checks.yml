@@ -7,7 +7,7 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,23 +35,114 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Read the case list after saving the translated column in HQ
-        env:
-          PROOF_READERS: '0'
-          PROOF_OUT_DIR: ${{ runner.temp }}/retained-out
+      - name: Create the candidate with the staged hook
+        id: candidate
         run: |
           set -euo pipefail
+          base=073a482ecb6a3fb4659ddcae2c274578dd24adf6
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "2172d99567766eae4aa525260147fd8eb0272c08"
-          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py proof/checks/test_next_publish_changes.py::test_a_column_wording_move_alone_is_seen_on_the_next_publish proof/editors/test_worker_column_names.py::test_hq_keeps_worker_and_client_columns
-      - name: Seal the run's output
-        if: ${{ !cancelled() }}
-        id: seal
-        run: node proof/run.mjs --seal "$RUNNER_TEMP/retained-out"
+          test "$(git write-tree)" = "4738a3fe54e05bec6f00c362f142b6c209f1b8d4"
+          git diff --cached --check
+          echo 'staged=true' >> "$GITHUB_OUTPUT"
+          npx lefthook install
+          test -x "$(git rev-parse --git-path hooks/pre-commit)"
+          RAYON_NUM_THREADS=2 git commit -m 'Keep linked references reversible and preserve each calculation label through publish' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
+          git diff --exit-code HEAD
+          git diff --check "$base"..HEAD
+          git rev-parse HEAD HEAD^{tree} HEAD^
+          git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD "^$base"
+          git bundle verify "$RUNNER_TEMP/candidate.bundle"
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
         with:
-          name: retained
-          path: ${{ runner.temp }}/retained-out/
+          name: candidate
+          path: ${{ runner.temp }}/candidate.bundle
           if-no-files-found: error
           retention-days: 3
+      - name: Verify the project after staged formatting
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: npm run lint -- --diagnostic-level=warn --max-diagnostics=none --colors=off
+      - name: Check types
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: npm run typecheck
+      - uses: ./.github/actions/pull-test-image
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Check the earlier rename, selection and translation behavior
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD)
+          git switch --detach "$candidate^"
+          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
+          git fetch --no-tags --depth=1 origin 7a076ba5b2ced14934c2e9b8e674eaddbedcfa25
+          git switch --detach 7a076ba5b2ced14934c2e9b8e674eaddbedcfa25
+          paths=(components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/__tests__/casePropertyRenames.test.ts)
+          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
+          result=0
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'former first Visit field|unsorted tile field on Visits|menu that inherits its case type|visible Visit field from Results|later Saves to change|Search for two record types from picking up|link known only from a form' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
+          test "$result" -eq 1
+          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
+          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
+      - name: Check case reads, menu columns and worker labels
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: >-
+          NO_COLOR=1 npm test -- --maxWorkers=2
+          lib/doc/__tests__/sharedMenuEdits.test.ts
+          lib/doc/__tests__/casePropertyRenames.test.ts
+          lib/doc/__tests__/caseColumnOptionHistory.test.ts
+          lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
+          components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
+          lib/commcare/reader/__tests__/heldTexts.test.ts
+          lib/commcare/reader/__tests__/generatedWording.test.ts
+          lib/commcare/reader/__tests__/generatedTranslationKeys.test.ts
+          lib/commcare/validator/rules/case-list/__tests__/columnKindPropertyType.test.ts
+          lib/doc/__tests__/detailTabMembership.test.ts
+          lib/deployment/reading/__tests__/firstPublishChanges.test.ts
+          lib/publish/__tests__/firstPublishChangeIds.test.ts
+          lib/publish/__tests__/firstPublishCopy.test.ts
+          proof/ci/__tests__/firstPublishChanges.test.ts
+          lib/preview/__tests__/platformCells.test.ts
+          lib/agent/tools/__tests__/caseProperties.test.ts
+          lib/agent/tools/__tests__/renameCaseProperties.test.ts
+          lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts
+          lib/domain/__tests__/casePropertyName.test.ts
+          lib/domain/__tests__/detailTabWording.test.ts
+          lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples.test.ts
+          lib/doc/__tests__/caseOperationMutations.test.ts
+          lib/commcare/__tests__/searchEmission.test.ts
+          lib/doc/__tests__/caseWorkspaceVerdicts.test.ts
+          lib/doc/__tests__/caseListSleep.test.ts
+          lib/doc/__tests__/platformOfferParity.test.ts
+          lib/doc/mutations/__tests__/sequence.test.ts
+          lib/doc/__tests__/appliedBatchEquivalence.test.ts
+          lib/domain/expression/__tests__/typeCheckerCsql.test.ts
+          components/builder/case-list-config/__tests__/sortBlanksChoice.test.ts
+          components/builder/case-list-config/__tests__/sortPriority.test.ts
+          components/builder/case-list-config/__tests__/workspaceProjection.test.ts
+          components/builder/case-list-config/__tests__/searchInputResolution.test.ts
+          components/builder/case-list-config/__tests__/seeds.test.ts
+          lib/commcare/__tests__/appStrings.test.ts
+          lib/doc/mutations/__tests__/columnLayout.test.ts
+          lib/commcare/surface/__tests__/entryCoverage.test.ts
+          lib/commcare/reader/__tests__/bases.retained.test.ts
+          components/builder/case-list-config/__tests__/columnDisplayState.test.ts
+          lib/doc/__tests__/referenceIndex.test.ts
+          lib/doc/__tests__/automations.test.ts
+          lib/doc/__tests__/translationsThroughBatches.test.ts
+          lib/doc/__tests__/automationCommitCanonicality.test.ts
+      - name: Restore browser cache
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        id: browsers
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Verify saved case properties in Results and Details
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        env:
+          SMOKE_LANE: browser
+        run: npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/case-workspace-surface.spec.ts -g 'replacing a custom Search match|Unicode property name|older case link|native Default order|native List search matches'
