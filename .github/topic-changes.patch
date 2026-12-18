@@ -13,7 +13,7 @@ index c316ead96..cdd2d98f4 100644
  A document holds a case list column's property and not the word its `field` stores it under,
  where CommCare HQ names the property by two (`name` or `case_name`, `date-opened` or
 diff --git a/lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts b/lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts
-index e0bd444fe..c8f6537b5 100644
+index e0bd444fe..f573a049e 100644
 --- a/lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts
 +++ b/lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts
 @@ -20,6 +20,7 @@ import {
@@ -24,7 +24,7 @@ index e0bd444fe..c8f6537b5 100644
  	plainColumn,
  } from "@/lib/domain/modules";
  import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
-@@ -830,6 +831,28 @@ describe("sorts on a menu listing another menu's forms", () => {
+@@ -830,6 +831,31 @@ describe("sorts on a menu listing another menu's forms", () => {
  		},
  	);
  
@@ -39,7 +39,10 @@ index e0bd444fe..c8f6537b5 100644
 +				data_type: "date",
 +			});
 +		});
-+		const reading = await readLists(doc);
++		const reading = await readLists(doc, {
++			// A first read has no Nova catalog to tell it the property's type.
++			input: (base) => ({ ...base, held: undefined }),
++		});
 +		expect(closedCodes(reading)).toEqual([]);
 +		const read = boundDoc(reading.ctx);
 +		const patient = read.caseTypes?.find((type) => type.name === "patient");
@@ -222,3 +225,16 @@ index 894d8f197..40e436b2d 100644
          later_review()
  
  
+diff --git a/proof/hq-apps/hq-case-lists/expected.json b/proof/hq-apps/hq-case-lists/expected.json
+index 6f77ecc04..73c006a8f 100644
+--- a/proof/hq-apps/hq-case-lists/expected.json
++++ b/proof/hq-apps/hq-case-lists/expected.json
+@@ -39,6 +39,8 @@
+ 		"application-and-settings/target-derived-profile-properties-posturl-posttesturl-ota",
+ 		"application-and-settings/translations-app-display-name",
+ 		"application-and-settings/translations-generated-wording",
++		"expressions-and-data/if",
++		"expressions-and-data/suite-variable-references",
+ 		"expressions-and-data/xpath-location-paths",
+ 		"expressions-and-data/xpath-operators-and-literals",
+ 		"forms-and-case-writes/a-writer-question-with-no-case-preload-update-only",

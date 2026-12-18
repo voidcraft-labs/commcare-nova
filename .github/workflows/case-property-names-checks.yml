@@ -7,7 +7,7 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,60 +35,13 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Read the case list after saving the translated column in HQ
-        env:
-          PROOF_READERS: '0'
-          PROOF_OUT_DIR: ${{ runner.temp }}/retained-out
-        run: |
-          set -euo pipefail
-          git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "71ed03ab10bf63d48adde8b9dfc88eb586de1a2f"
-          code=0
-          node proof/run.mjs --workers 1 'proof/matrix/test_retained.py::test_the_hq_apps_nova_reads_are_hqs_own[hq-case-lists]' || code=$?
-          echo "Authoring result $code"
-          case $code in
-            0|1) ;;
-            *) exit "$code";;
-          esac
-      - name: Seal the run's output
-        if: ${{ !cancelled() }}
-        id: seal
-        run: node proof/run.mjs --seal "$RUNNER_TEMP/retained-out"
-      - name: Adopt every output and report the changed files
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/adoption"
-          mkdir -p "$out"
-          node proof/reader/build.mjs --out "$RUNNER_TEMP/corpus/native/reader"
-          python3 -m proof.matrix.adopt "$RUNNER_TEMP/retained-out" --report --corpus "$RUNNER_TEMP/corpus" | tee "$out/report.txt"
-          test -z "$(git ls-files --others --exclude-standard -- proof/hq-apps)"
-          git diff --exit-code -- proof/hq-reads
-          git diff --stat -- proof/hq-apps
-          git diff --binary -- proof/hq-apps > "$out/adopt.patch"
-          test -s "$out/adopt.patch"
-          grep -q 'column-choice-wording-rekeyed' proof/hq-apps/hq-case-lists/expected.json
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
-        with:
-          name: adoption
-          path: ${{ runner.temp }}/adoption/
-          if-no-files-found: warn
-          retention-days: 3
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
-        with:
-          name: retained
-          path: ${{ runner.temp }}/retained-out/
-          if-no-files-found: error
-          retention-days: 3
       - name: Create the candidate with the staged hook
         id: candidate
         run: |
           set -euo pipefail
           base=d901c2891600b504819147aa9396e872bbe45cc4
-          test "$(git diff --name-only)" = "proof/hq-apps/hq-case-lists/expected.json"
-          git diff -- proof/hq-apps/hq-case-lists/expected.json
-          git add proof/hq-apps/hq-case-lists/expected.json
+          git apply --index "$RUNNER_TEMP/changes.patch"
+          test "$(git write-tree)" = "3452e3a80cbcc52adb887e75119459a917a338e6"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -114,7 +67,7 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Demonstrate the date sort loss during declaration
+      - name: Demonstrate the date sort loss without a previous catalog
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
           set -euo pipefail
@@ -131,10 +84,12 @@ jobs:
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
           grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
-      - name: Check the choice labels and date sorts against HQ
+      - name: Verify each projected field and the first read of an ordered interval
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           NO_COLOR=1 npm test -- --maxWorkers=2
-          lib/commcare/reader/caseList/
-          lib/commcare/reader/expressions/__tests__/scanReads
+          lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts
+          lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
           lib/commcare/reader/__tests__/bases.retained.test.ts
+          lib/commcare/reader/caseManagement/__tests__/catalog.test.ts
+          lib/commcare/reader/expressions/__tests__/scanReads
