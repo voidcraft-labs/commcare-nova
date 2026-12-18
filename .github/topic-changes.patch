@@ -91,7 +91,7 @@ index 3f268f57f..fad0d35a2 100644
  
  function CaseOrderingDragPreview({ label }: { readonly label: string }) {
 diff --git a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-index 0ff4e3b2a..065441f25 100644
+index 0ff4e3b2a..8215d96c9 100644
 --- a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 +++ b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 @@ -32,13 +32,15 @@ import {
@@ -111,7 +111,25 @@ index 0ff4e3b2a..065441f25 100644
  	intervalColumn,
  	linkColumn,
  	plainColumn,
-@@ -69,6 +71,7 @@ import {
+@@ -46,6 +48,8 @@ import {
+ 	translationUnitsById,
+ } from "@/lib/domain";
+ import { type DetailTab, detailTabForColumn } from "@/lib/domain/detailTabs";
++import { casePropertyOf } from "@/lib/domain/caseTypes";
++import { isDeeplySettled } from "@/lib/domain/settled";
+ import { eq, literal, prop, term } from "@/lib/domain/expression";
+ import { generatedWordingId } from "@/lib/domain/generatedWording";
+ import { proseTemplateText, proseText } from "@/lib/domain/prose";
+@@ -57,7 +61,7 @@ import {
+ 	columnCardSchemas,
+ 	resolveColumnProperty,
+ } from "../columnEditorSchemas";
+-import { columnEditorCaseType } from "../columnSources";
++import { caseViewWorkerRecord, columnEditorCaseType } from "../columnSources";
+ import { searchRequestProperties } from "../searchRequestProperties";
+ import {
+ 	columnPropertyIssue,
+@@ -69,6 +73,7 @@ import {
  import {
  	columnsAfterRuleSequence,
  	orderChoiceColumn,
@@ -119,7 +137,7 @@ index 0ff4e3b2a..065441f25 100644
  	orderChoiceSources,
  } from "../sortPriority";
  import { planTileLayoutDisable } from "../tile/tileMutationPlan";
-@@ -273,6 +276,178 @@ describe("property fields and Default order", () => {
+@@ -273,6 +278,191 @@ describe("property fields and Default order", () => {
  		expect(orderChoiceSources([linked], child).saved).toEqual([linked]);
  	});
  
@@ -278,6 +296,19 @@ index 0ff4e3b2a..065441f25 100644
 +		},
 +	);
 +
++	it("lets blank worker headers share one property index without freezing the editor's data", () => {
++		const properties = Array.from({length:64}, (_, n) => ({
++			uuid:testUuid(`worker-${n}`), slug:`area_${n}`, label:`Area ${n}`,
++		}));
++		const record = caseViewWorkerRecord(properties);
++		// The name index is kept across calls only on a settled catalog.
++		expect(isDeeplySettled(record.properties)).toBe(true);
++		for (const property of properties) {
++			expect(casePropertyOf(record, property.slug)?.label).toEqual(proseText(property.label));
++			expect(Object.isFrozen(property)).toBe(false);
++		}
++	});
++
 +	it("names the source of identically labelled order choices", () => {
 +		const names = [
 +			plainColumn(id, "case_name", ""),
@@ -298,10 +329,30 @@ index 0ff4e3b2a..065441f25 100644
  	it("keeps the case, parent and worker choices separate when they share a name", () => {
  		const local = plainColumn(id, native, "This site");
  		const parentSite = plainColumn(
-@@ -871,6 +1046,65 @@ describe("property fields and Default order", () => {
+@@ -871,6 +1061,85 @@ describe("property fields and Default order", () => {
  		},
  	);
  
++	it.each([false, true])("checks a visible Visit field from Results before offering a tile sort (household site %s)", (hasSite) => {
++		const site = {name:"site", label:proseText("Site")};
++		const types = records.map(type => ({
++			...type,
++			properties: type.name === household.name && !hasSite ? [] : [site],
++		}));
++		const fromParent = plainColumn(testUuid("visit-parent-site"), "site", "Patient site", {
++			...detailsOnly,
++			via:[{identifier:"parent"}],
++		});
++		const workspace = admittedWorkspace(types, resolveCaseListConfig({
++			columns:[
++				plainColumn(id, "site", "Site", {tile:tileCell(0,0,12,1)}),
++				visitName, fromParent,
++			],
++			searchInputs:[], tile:{}, detailTabs:[{...summary, startColumnUuid:id}, visits(visitName)],
++		}));
++		sortedApp(workspace, fromParent, hasSite);
++	});
++
 +	it("keeps a tile's order on the selected case when Visits owns hidden fields", () => {
 +		const site = { name: "site", label: proseText("Site") };
 +		const types = records.map((type) => ({ ...type, properties: [site] }));
@@ -364,6 +415,28 @@ index 0ff4e3b2a..065441f25 100644
  	it("renames a hidden field on its own records tab without renaming the selected case or worker field", () => {
  		const display = linkColumn(id, "site", "Visit site", "Open", detailsOnly);
  		const site = { name: "site", label: proseText("Site") };
+diff --git a/components/builder/case-list-config/columnSources.ts b/components/builder/case-list-config/columnSources.ts
+index b1983af15..fae495161 100644
+--- a/components/builder/case-list-config/columnSources.ts
++++ b/components/builder/case-list-config/columnSources.ts
+@@ -5,6 +5,7 @@
+ // catalog's parent chain, and the column's own walk where none of those is
+ // it. Pure, so the picker's offer is a function of the catalog alone.
+ 
++import { freeze } from "immer";
+ import {
+ 	type BlueprintDoc,
+ 	type CaseType,
+@@ -55,6 +56,9 @@ export function caseViewWorkerRecord(
+ 	]);
+ 	if (!record)
+ 		throw new Error("The case-view catalog lost the worker’s record.");
++	// This projection owns every declaration and label. Settle them
++	// together so the order picker can share the name index across rows.
++	freeze(record, true);
+ 	return record;
+ }
+ 
 diff --git a/components/builder/case-list-config/inspector/SearchInputEditor.tsx b/components/builder/case-list-config/inspector/SearchInputEditor.tsx
 index 6e6b26eb4..fb8c91281 100644
 --- a/components/builder/case-list-config/inspector/SearchInputEditor.tsx
@@ -516,10 +589,10 @@ index 10e6542d5..99a112954 100644
  	config.searchInputs = [
  		simpleSearchInputDef(
 diff --git a/e2e/tests/browser/case-workspace-surface.spec.ts b/e2e/tests/browser/case-workspace-surface.spec.ts
-index 6f88da2a6..46e430662 100644
+index 6f88da2a6..cc7460037 100644
 --- a/e2e/tests/browser/case-workspace-surface.spec.ts
 +++ b/e2e/tests/browser/case-workspace-surface.spec.ts
-@@ -447,6 +447,23 @@ test("native Search chooser filters, recovers focus, and creates the selected ty
+@@ -447,6 +447,27 @@ test("native Search chooser filters, recovers focus, and creates the selected ty
  	await expect(trigger).toHaveAttribute("aria-expanded", "false");
  	await expect(trigger).toBeFocused();
  });
@@ -537,7 +610,11 @@ index 6f88da2a6..46e430662 100644
 +		await expect(dialog).toHaveCount(0);
 +		if (action === "Cancel") expect(await current()).toEqual(original);
 +	}
-+	await expect.poll(current).toMatchObject({kind: "simple", property: "case_name", uuid: original.uuid});
++	await expect.poll(current).toMatchObject({
++		kind: "simple",
++		property: "case_name",
++		uuid: original.uuid,
++	});
 +});
 +
  test("direct parent Search keeps its match when a field is renamed or relabeled", async ({
@@ -949,6 +1026,35 @@ index 762b7cb1a..f046e3992 100644
  	/**
  	 * Lookup wire naming from the validated definitions snapshot. Present
  	 * only on the local-CCZ path; lookup carriers in calculated columns
+diff --git a/lib/commcare/validator/rules/case-list/columnKindPropertyType.ts b/lib/commcare/validator/rules/case-list/columnKindPropertyType.ts
+index 272c977cc..c1a57afb7 100644
+--- a/lib/commcare/validator/rules/case-list/columnKindPropertyType.ts
++++ b/lib/commcare/validator/rules/case-list/columnKindPropertyType.ts
+@@ -25,6 +25,7 @@ import {
+ 	type BlueprintDoc,
+ 	type CasePropertyDataType,
+ 	type Column,
++	casePropertyIn,
+ 	columnKindAcceptsPropertyType,
+ 	columnKindPropertyRequirement,
+ 	columnPropertyCaseType,
+@@ -60,15 +61,11 @@ export function columnKindPropertyType(
+ 		// The property is one of the case the column's walk reaches.
+ 		for (const origin of columnCaseScopes(doc, mod, col)) {
+ 			const caseType = columnPropertyCaseType(col, origin, augmentedCaseTypes);
+-			const properties = augmentedCaseTypes.find(
+-				(ct) => ct.name === caseType,
+-			)?.properties;
+ 			// A unique destination can have a genuinely undeclared property type.
+ 			// A native walk to alternative destinations needs a common effective type.
+ 			const resolvedType =
+ 				caseType !== undefined
+-					? properties?.find((property) => property.name === col.field)
+-							?.data_type
++					? casePropertyIn(augmentedCaseTypes, caseType, col.field)?.data_type
+ 					: reachedPropertyType(col, origin, augmentedCaseTypes);
+ 			if (resolvedType === undefined) continue;
+ 			if (columnKindAcceptsPropertyType(col.kind, resolvedType)) continue;
 diff --git a/lib/commcare/validator/rules/case-list/columnRelation.ts b/lib/commcare/validator/rules/case-list/columnRelation.ts
 index 849862572..bb9d58654 100644
 --- a/lib/commcare/validator/rules/case-list/columnRelation.ts
@@ -988,6 +1094,28 @@ index 849862572..bb9d58654 100644
  	for (const [index, column] of config.columns.entries()) {
  		if (!needsCheck(column)) continue;
  		const raw =
+diff --git a/lib/commcare/validator/rules/case-list/shared.ts b/lib/commcare/validator/rules/case-list/shared.ts
+index cd0f68f57..80e2c7f57 100644
+--- a/lib/commcare/validator/rules/case-list/shared.ts
++++ b/lib/commcare/validator/rules/case-list/shared.ts
+@@ -1,7 +1,7 @@
+ /** Shared property catalog and display labels for case-list validation. Expression
+  * admission is always built from the actual stored slot with slotContext. */
+ 
+-import type { BlueprintDoc, CaseType, Column } from "@/lib/domain";
++import { type BlueprintDoc, type CaseType, type Column, casePropertyIn } from "@/lib/domain";
+ import {
+ 	type CasePropertyDataType,
+ 	effectiveDataType,
+@@ -150,7 +150,6 @@ function lookupInAugmented(
+ 	caseType: string,
+ 	propertyName: string,
+ ): CasePropertyDataType | undefined {
+-	const ct = augmented.find((c) => c.name === caseType);
+-	const property = ct?.properties.find((p) => p.name === propertyName);
++	const property = casePropertyIn(augmented, caseType, propertyName);
+ 	return property ? effectiveDataType(property) : undefined;
+ }
 diff --git a/lib/commcare/validator/rules/case-list/sortLabel.ts b/lib/commcare/validator/rules/case-list/sortLabel.ts
 index c34529093..7e66aea78 100644
 --- a/lib/commcare/validator/rules/case-list/sortLabel.ts
@@ -1064,7 +1192,7 @@ index a035622b6..f1301ec0a 100644
  	const plan = caseListOrderPlan(config, caseProperties, options);
  
 diff --git a/lib/commcare/validator/rules/module.ts b/lib/commcare/validator/rules/module.ts
-index c99083911..ec1c11de2 100644
+index c99083911..43795eb3b 100644
 --- a/lib/commcare/validator/rules/module.ts
 +++ b/lib/commcare/validator/rules/module.ts
 @@ -11,12 +11,14 @@ import {
@@ -1103,7 +1231,7 @@ index c99083911..ec1c11de2 100644
  import { csqlPredicateRepresentability } from "./case-list/csqlPredicateRepresentability";
  import { dateAddOnDeviceCompatibility } from "./case-list/dateAddOnDeviceCompatibility";
  import { dateColumnPattern } from "./case-list/dateColumnPattern";
-@@ -338,18 +345,114 @@ function parentCaseSelection(
+@@ -338,18 +345,126 @@ function parentCaseSelection(
  
  /**
   * The rules that read a column's order rule. The commit gate runs them in
@@ -1189,6 +1317,18 @@ index c99083911..ec1c11de2 100644
 +		};
 +		return (choice: Column) => {
 +			if (!choice.sort) return;
++			// A Details field can be valid on its tab's records but
++			// reach another case when a tile starts sorting by it.
++			// Its original placement is still valid. Check the new
++			// Results origin with the same rules as a full commit.
++			if (byId.get(choice.uuid)?.notOnList && !choice.notOnList && choice.kind !== "calculated") {
++				const result = view([choice]);
++				if (result.caseListConfig) delete result.caseListConfig.detailTabs;
++				for (const rule of [columnRelation, columnReferences, columnKindPropertyType]) {
++					const [finding] = rule(result, uuid, doc);
++					if (finding) return finding;
++				}
++			}
 +			const own = moduleCaseListOrderPlan(view([choice]), doc, true).authored[0];
 +			const peers = new Map<Uuid, Column>();
 +			if (own) {
@@ -2046,19 +2186,33 @@ index d9b4d9816..1edae00d2 100644
  	after.forEach((uuid, index) => {
  		if (working[index] === uuid) return;
  		const previous = index === 0 ? null : (after[index - 1] as Id);
+diff --git a/proof/checks/changes.py b/proof/checks/changes.py
+index c3d7c9a1c..89fcbd6d0 100644
+--- a/proof/checks/changes.py
++++ b/proof/checks/changes.py
+@@ -605,7 +605,8 @@ class Sites:
+     - ``lookup_sessions``: a verified recovery of a device lookup or the added hidden field in a served
+       list, by its observation pointer and the exact comparison the installed suites and walks established;
+     - ``media``: each media resource of a built media suite by the media path it installs (``jr://file/...``);
+-    - ``column_choice_wording``: the stored expressions and locale values on each side of a choice key move.
++    - ``column_choice_wording``: the stored expressions and overrides of a choice key move and the same
++      variables under both suite fields with each effective language's text.
+     - ``search_groups``: one pair of legacy/current locale keys and its witnessed languages by actual source menu/row.
+     - ``search_group_duplicates``: previous wording stored under the normalized heading key, as language and value pairs.
+     - ``published_search_queries``: the final query wrappers by their menu, for changed validation tests.
 diff --git a/proof/checks/column_choice_wording.py b/proof/checks/column_choice_wording.py
-index 428e1e8e6..ab24947a0 100644
+index 428e1e8e6..aeff98e9c 100644
 --- a/proof/checks/column_choice_wording.py
 +++ b/proof/checks/column_choice_wording.py
-@@ -1,5 +1,8 @@
- """Certify the same choice under two spellings of a calculated column in HQ's stored apps."""
- 
+@@ -1,4 +1,7 @@
+-"""Certify the same choice under two spellings of a calculated column in HQ's stored apps."""
++"""Certify the same choice under two spellings of a calculated column in HQ's stored apps and builds."""
++
 +import hashlib
 +import re
-+
+ 
  from proof.checks import changes, xpath_tree
  from proof.checks.differences import pointer_token
- from proof.rules import _xpath
 @@ -15,7 +18,49 @@ def _targets(module):
          yield "search"
  
@@ -2110,7 +2264,7 @@ index 428e1e8e6..ab24947a0 100644
      """The ordered label variables in a calculated Translatable Text projection."""
      if (not isinstance(column, dict) or column.get("model") != "case"
              or column.get("format") != "translatable-enum" or column.get("useXpathExpression") is not True
-@@ -23,13 +68,59 @@ def _choices(column):
+@@ -23,13 +68,67 @@ def _choices(column):
          return None
      labels = {}
      for index, item in enumerate(column["enum"]):
@@ -2133,9 +2287,8 @@ index 428e1e8e6..ab24947a0 100644
 +    return "k" + key
 +
 +
-+def _bound(field, labels):
-+    """XPathEnum.build substitutes throughout the field, including literals.
-+    Only actual variables in the resulting expression may change names."""
++def _substituted(field, labels):
++    """XPathEnum.build substitutes throughout the field, including literals."""
 +    names = {_variable(key): f"$choice_{i}" for i, key in enumerate(labels)}
 +    if len(names) != len(labels):
 +        return None
@@ -2156,6 +2309,15 @@ index 428e1e8e6..ab24947a0 100644
 +        # A hand-authored key can contain another one. Order matters here.
 +        for name in names:
 +            field = field.replace(name[1:], name)
++    return field, names
++
++
++def _bound(field, labels):
++    """Only actual variables in the resulting expression may change names."""
++    substituted = _substituted(field, labels)
++    if not substituted:
++        return None
++    field, names = substituted
 +    seen, parts, start = set(), [], 0
 +    for token, at in _xpath.spans(field) or ():
 +        if token.kind != "VAR":
@@ -2172,7 +2334,7 @@ index 428e1e8e6..ab24947a0 100644
  def _pairs(before, after):
      """HQ's detail_column_enum_variable uses the stored expression and one-based physical column."""
      for menu, (a, b) in enumerate(zip(before.get("modules") or [], after.get("modules") or [])):
-@@ -39,39 +130,60 @@ def _pairs(before, after):
+@@ -39,39 +138,60 @@ def _pairs(before, after):
          for screen in ("short", "long"):
              columns = (((m.get("case_details") or {}).get(screen) or {}).get("columns") or [] for m in (a, b))
              for index, (left, right) in enumerate(zip(*columns)):
@@ -2245,25 +2407,134 @@ index 428e1e8e6..ab24947a0 100644
 +                continue
 +            moves.setdefault(variable, [variables[variable], {}])[1][language] = evidence
 +        if moves:
-+            found[owner, prior, current] = (a, b, reminted, moves)
++            found[owner, prior, current] = (a, b, reminted, moves, {name: i for i, name in enumerate(variables, 1)})
      return changes.Sites(column_choice_wording=found)
  
  
-@@ -99,22 +211,29 @@ def holds(difference, places, sites):
+@@ -93,28 +213,143 @@ def source_sites(document, records, configuration):
+     return move_sites(*apps)
+ 
+ 
++def _built(files, profile):
++    from proof.checks.compare.build_files import as_read, parse_build_files
++
++    fields, strings = {}, {}
++    needed = {p: data for p, data in files.items() if p.rsplit("/", 1)[-1] in {"suite.xml", "app_strings.txt"}}
++    for file in as_read(parse_build_files(needed, rules=(), profile_id=profile)).values():
++        if file.kind == "app_strings":
++            strings[file.artifact] = file.parsed
++        elif file.artifact.rsplit("/", 1)[-1] == "suite.xml" and file.parsed is not None:
++            for detail in file.parsed.findall("detail"):
++                for i, field in enumerate(detail.findall("field"), 1):
++                    owner = (detail.get("id"), i)
++                    fields[owner] = None if owner in fields else field
++    return fields, strings
++
++
++def _same_field(field, formula, stem, names):
++    """One variable at each ordinal, read by the calculation that supplied its key."""
++    paths = field.findall("template/text/xpath") if field is not None else []
++    if len(paths) != 1:
++        return False
++    path = paths[0]
++    bound = _substituted(formula, {name[1:] for name in names})
++    if not bound or not xpath_tree.same(path.get("function", ""), bound[0]):
++        return False
++    variables = path.findall("variable")
++    if len(variables) != len(names):
++        return False
++    for i, variable in enumerate(variables, 1):
++        name = variable.get("name")
++        locales = variable.findall("locale")
++        if names.get(name) != i or len(locales) != 1 or locales[0].get("id") != stem + name:
++            return False
++    return True
++
++
++def _same_strings(before, after, prior, current, names):
++    """One override moves the entire column's key. Its other choices must keep their own text too."""
++    if not before or before.keys() != after.keys():
++        return None
++    texts = {}
++    for artifact, left in before.items():
++        right = after[artifact]
++        texts[artifact] = {}
++        for name in names:
++            old, new = prior + name, current + name
++            value = left.get(old)
++            if not isinstance(value, str) or value != right.get(new) or old in right or new in left:
++                return None
++            texts[artifact][name] = value
++    return texts
++
++
++def build_sites(before, after, saved, *, profile=None):
++    """A respelled expression can move locale IDs while leaving the variables unchanged.
++    Changing a variable name or the formula in a build needs its own evidence."""
++    if not saved.column_choice_wording or not before or not after:
++        return changes.NO_SITES
++    left, original = _built(before, profile)
++    right, published = _built(after, profile)
++    suite = f"{profile}/suite.xml" if profile is not None else "suite.xml"
++    found = {}
++    for (owner, prior, current), (a, b, reminted, _, names) in saved.column_choice_wording.items():
++        if reminted or any(name != f"knova_text_{i - 1:010d}" for name, i in names.items()):
++            continue
++        field = ("_".join(prior.split(".", 2)[:2]), int(changes.unescaped(owner)[4]) + 1)
++        if not (_same_field(left.get(field), a, prior, names) and _same_field(right.get(field), b, current, names)):
++            continue
++        texts = _same_strings(original, published, prior, current, names)
++        if texts:
++            found[suite, owner, prior, current] = (*field, texts)
++    return changes.Sites(column_choice_wording=found)
++
++
++def _built_move(difference, records, owner, prior, current, names):
++    suite = difference.artifact.rpartition("/")[0]
++    suite = f"{suite}/suite.xml" if suite else "suite.xml"
++    established = records.get((suite, owner, prior, current))
++    if not established:
++        return False
++    detail, position, texts = established
++    if difference.artifact == suite and difference.kind == "changed":
++        variable = difference.before.removeprefix(prior) if isinstance(difference.before, str) else ""
++        if variable not in names or (difference.before, difference.after) != (prior + variable, current + variable):
++            return False
++        return difference.at == (
++            f"/suite/detail[@id={detail}]/field[{position}]/template[1]/text[1]/xpath[1]"
++            f"/variable[{names[variable]}]/locale[1]/@id"
++        )
++    path = changes.unescaped(difference.at)
++    if len(path) != 1 or difference.artifact not in texts:
++        return False
++    stem = prior if difference.kind == "removed" else current
++    name = path[0].removeprefix(stem)
++    value = texts[difference.artifact].get(name)
++    return value is not None and path[0] == stem + name and (
++        (difference.kind, difference.before, difference.after) in (("removed", value, None), ("added", None, value))
++    )
++
++
+ def holds(difference, places, sites):
+     """A dormant-only removal needs a certified move of this option in another language."""
+-    if difference.check != "source" or difference.artifact != "app.json":
++    if difference.check != "proof2" and (difference.check != "source" or difference.artifact != "app.json"):
          return False
      disclosed = set(places)
      row = (difference.at, difference.kind, difference.before, difference.after)
--    records = sites.column_choice_wording
++    path = changes.unescaped(difference.at)
+     records = sites.column_choice_wording
 -    for (owner, old, new, language), pair in records.items():
 -        if not pair or pair[2] is None or f"/menu{owner}" not in disclosed:
-+    path = changes.unescaped(difference.at)
-+    for (owner, prior, current), pair in sites.column_choice_wording.items():
-+        if not pair or f"/menu{owner}" not in disclosed:
++    for key, pair in records.items():
++        if len(key) != 3 or not pair:
              continue
 -        a, b, value, shadow = pair
 -        removed, destination = (f"/translations/{pointer_token(language)}/{pointer_token(k)}" for k in (old, new))
 -        if f"/app{removed}" not in disclosed or f"/app{destination}" not in disclosed:
--            continue
++        owner, prior, current = key
++        if f"/menu{owner}" not in disclosed:
+             continue
 -        if row == (f"/modules{owner}", "changed", a, b) or row == (removed, "removed", value, None):
 -            return True
 -        if shadow != value and row == (destination, "added" if shadow is None else "changed", shadow, value):
@@ -2274,7 +2545,9 @@ index 428e1e8e6..ab24947a0 100644
 -            dormant = records.get((owner, old, new, path[1]))
 -            if dormant == (a, b, None, difference.before) and difference.kind == "removed" and difference.after is None:
 -                return True
-+        a, b, reminted, moves = pair
++        a, b, reminted, moves, names = pair
++        if difference.check == "proof2" and not _built_move(difference, records, owner, prior, current, names):
++            continue
 +        for variable, (replacement, languages) in moves.items():
 +            old, new = prior + variable, current + replacement
 +            for language, (value, shadow, written) in languages.items():
@@ -2285,6 +2558,8 @@ index 428e1e8e6..ab24947a0 100644
 +                )
 +                if f"/app{removed}" not in disclosed or f"/app{destination}" not in disclosed:
 +                    continue
++                if difference.check == "proof2":
++                    return True
 +                if row == (f"/modules{owner}", "changed", a, b) or row == (removed, "removed", value, None):
 +                    return True
 +                if difference.kind == "changed" and reminted.get(difference.at) == [difference.before, difference.after]:
@@ -2296,11 +2571,50 @@ index 428e1e8e6..ab24947a0 100644
 +                        and difference.after is None and languages.get(path[1]) == [None, difference.before, None]):
 +                    return True
      return False
+diff --git a/proof/checks/proof2.py b/proof/checks/proof2.py
+index 4cec07ff5..cdd802054 100644
+--- a/proof/checks/proof2.py
++++ b/proof/checks/proof2.py
+@@ -350,18 +350,18 @@ def document_sites(document, records):
+     for name in sorted(document.exports):
+         observed = observations.republish_view(records, name)
+         found.append(search_group_wording.source_sites(document, records, name))
+-        found.append(column_choice_wording.source_sites(document, records, name))
++        choices = column_choice_wording.source_sites(document, records, name)
++        found.append(choices)
+         calculated = calculated_sort_wording.source_sites(document, records, name)
+         found.append(calculated)
+         if observed.a is not None and observed.a.build is not None and observed.b_aligned is not None:
+             initial, aligned = observed.a.build, observed.b_aligned
+-            found.append(calculated_sort_wording.build_sites(initial.files, aligned.files, calculated))
+-            found.extend(
+-                calculated_sort_wording.build_sites(
+-                    files, aligned.profile_files.get(profile), calculated, profile=profile,
++            for wording, saved in ((calculated_sort_wording, calculated), (column_choice_wording, choices)):
++                found.append(wording.build_sites(initial.files, aligned.files, saved))
++                found.extend(
++                    wording.build_sites(files, aligned.profile_files.get(profile), saved, profile=profile)
++                    for profile, files in initial.profile_files.items()
+                 )
+-                for profile, files in initial.profile_files.items()
+-            )
+         if observed.a is not None and observed.a.build is not None:
+             found.append(build_sites(observed.a.build.files, observed.a.doc))
+             if changes.has_search_order_suffix(document):
 diff --git a/proof/checks/test_column_choice_wording.py b/proof/checks/test_column_choice_wording.py
-index f621b617a..eff3c47e2 100644
+index f621b617a..4a8350f70 100644
 --- a/proof/checks/test_column_choice_wording.py
 +++ b/proof/checks/test_column_choice_wording.py
-@@ -121,3 +121,90 @@ def test_wrong_screen_position_option_or_menu_does_not_own_a_move(part, replacem
+@@ -7,6 +7,8 @@ from types import SimpleNamespace
+ import pytest
+ 
+ from proof.checks import changes, column_choice_wording, source
++from proof.checks.compare.build_files import compare_parsed_builds, parse_build_files
++from proof.rules import RULES
+ 
+ 
+ CHANGE = changes.COLUMN_CHOICE_WORDING
+@@ -121,3 +123,150 @@ def test_wrong_screen_position_option_or_menu_does_not_own_a_move(part, replacem
          assert len(declare(a, b, places)) == 3
          b["modules"][0]["search_config"].update(inline_search=True, auto_launch=True)
          assert not declare(a, b, places)
@@ -2391,8 +2705,68 @@ index f621b617a..eff3c47e2 100644
 +    evidence = json.dumps(column_choice_wording.move_sites(a, b).as_json()["column_choice_wording"])
 +    assert evidence.count(original) == evidence.count(emitted) == 2  # field and locale stem
 +    assert evidence.count("Actif") == 160  # both raw values per override
++
++
++@pytest.mark.parametrize("profile", [None, "default-profile"])
++def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profile):
++    # Only the first label has an override. The new expression also changes
++    # the key of the second label in the suite and in every language.
++    def stored(field):
++        field = field.replace(", stage)", ", $nova_text_0000000001)")
++        stem = f"m0.case_short.case_{field.replace('=', '')}_2.enum."
++        key = stem + "knova_text_0000000000"
++        body = app(field, {key: "Actif"})
++        column(body)["enum"].append({"key": "nova_text_0000000001", "value": {"en": "Pending"}})
++        return body, stem
++
++    def build(body, stem, *, pending="Pending"):
++        expression = column(body)["field"].replace("$nova_text_", "$knova_text_")
++        names = ("knova_text_0000000000", "knova_text_0000000001")
++        variables = "".join(f'<variable name="{name}"><locale id="{stem}{name}"/></variable>' for name in names)
++        suite = (f'<suite><detail id="m0_case_short"><field/><field><template><text>'
++                 f'<xpath function="{expression}">{variables}</xpath>'
++                 '</text></template></field></detail></suite>')
++        prefix = f"{profile}/" if profile else ""
++        return {
++            prefix + "suite.xml": suite,
++            prefix + "default/app_strings.txt": f"{stem}{names[0]}=Active\n{stem}{names[1]}={pending}\n",
++            prefix + "fr/app_strings.txt": f"{stem}{names[0]}=Actif\n",
++        }
++
++    a, old = stored(ORIGINAL)
++    b, new = stored(PUBLISHED)
++    before, after = build(a, old), build(b, new)
++    places = (OWNER, *(f"/app/translations/fr/{stem}knova_text_0000000000" for stem in (old, new)))
++    saved = column_choice_wording.move_sites(a, b)
++    parsed = [parse_build_files(files, rules=RULES, profile_id=profile) for files in (before, after)]
++    rows = compare_parsed_builds(*parsed, check="proof2", document="choices")
++    assert len(rows) == 10  # Two suite references, four keys per effective language.
++
++    def held(files, disclosed=places, differences=rows):
++        document = SimpleNamespace(hq_authored=True, first_publish_places=((CHANGE, disclosed),))
++        sites = changes.merged_sites(saved, column_choice_wording.build_sites(before, files, saved, profile=profile))
++        replay = changes.Sites.from_json(json.loads(json.dumps(sites.as_json())))
++        return changes.declared(document, "proof2", differences, sites=replay)[0]
++
++    assert held(after) == rows
++    for missing in places:
++        assert not held(after, tuple(p for p in places if p != missing))
++    assert not held(build(b, new, pending="Unknown"))
++    path = next(name for name in after if name.endswith("suite.xml"))
++    suite = after[path]
++    for altered in (
++        suite.replace("'a'", "'b'"), suite.replace("case_short", "case_long"),
++        suite.replace("<field/>", ""), suite.replace('name="knova_text_0000000001"', 'name="other"'),
++        suite.replace('.enum.knova_text_0000000001"', '.enum.knova_text_0000000000"'),
++    ):
++        assert not held({**after, path: altered})
++    for row in rows:
++        assert not held(after, differences=[replace(row, after="Wrong")])
++        assert not held(after, differences=[replace(row, artifact="elsewhere/" + row.artifact)])
++        if row.artifact == path:
++            assert not held(after, differences=[replace(row, at=row.at.replace("field[2]", "field[1]"))])
 diff --git a/proof/editors/test_worker_column_names.py b/proof/editors/test_worker_column_names.py
-index 81e1517cb..ffaed532a 100644
+index 81e1517cb..ba1792859 100644
 --- a/proof/editors/test_worker_column_names.py
 +++ b/proof/editors/test_worker_column_names.py
 @@ -3,7 +3,9 @@
@@ -2610,7 +2984,7 @@ index 81e1517cb..ffaed532a 100644
              assert app.translations["en"][key] == label
          rows = observe(app_id, name)
          assert rows == (BY_LABEL[::-1] if stage == "edited" else BY_LABEL)
-@@ -321,6 +359,10 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
+@@ -321,9 +359,16 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
                      "./detail[@id=$detail]/field[4]/template//variable/locale/@id", detail=f"m0_{view}",
                  )
                  assert sorted(strings[key] for key in keys) == sorted(["West", "Middle", label]), (view, keys)
@@ -2619,9 +2993,16 @@ index 81e1517cb..ffaed532a 100644
 +                )
 +                assert strings[stage_key] == STAGE_LABELS[view], (view, stage_key)
              sorts = suite.xpath("./detail[@id='m0_case_short']/field/sort")
++            # HQ gives Client stage a comparison value too, without
++            # assigning it a position in the default ordering.
++            assert sorts[-1] in suite.xpath("./detail[@id='m0_case_short']/field[6]/sort")
              assert [(s.get("order"), s.get("type")) for s in sorts] == [
-                 ("1", "string"), ("2", "string"), ("3", "string"),
-@@ -356,6 +398,7 @@ def test_web_apps_keeps_worker_and_client_columns(hq, editor_driver, formplayer_
+-                ("1", "string"), ("2", "string"), ("3", "string"),
++                ("1", "string"), ("2", "string"), ("3", "string"), (None, "string"),
+             ]
+             admitted, rows = _listed(core_runner, built, casedata.restore(DATABASE, unit.domain))
+             write_evidence(name, {"admitted": admitted, "rows": rows})
+@@ -356,6 +401,7 @@ def test_web_apps_keeps_worker_and_client_columns(hq, editor_driver, formplayer_
                  assert {"header": "Worker area", "value": "a"} in selected["detail"]["rows"]
                  assert {"header": "Worker visit", "value": "team"} in selected["detail"]["rows"]
                  assert {"header": "Client visit", "value": "blue"} in selected["detail"]["rows"]
@@ -2629,7 +3010,7 @@ index 81e1517cb..ffaed532a 100644
                  return [(row["id"].removeprefix("row-"), [cell["text"] for cell in row["cells"]])
                          for row in listed["list"]["rows"]]
  
-@@ -383,6 +426,7 @@ def test_android_keeps_worker_and_client_columns(hq, editor_driver):
+@@ -383,6 +429,7 @@ def test_android_keeps_worker_and_client_columns(hq, editor_driver):
                  assert "team" in tab["fields"][2]["texts"], tab
                  assert area in tab["fields"][3]["texts"], tab
                  assert visit in tab["fields"][4]["texts"], tab
@@ -2638,10 +3019,10 @@ index 81e1517cb..ffaed532a 100644
  
          _journey(Authoring(unit, {}, BASE.id, editor_driver, unit.operation), "android", observe)
 diff --git a/proof/first-publish-changes.json b/proof/first-publish-changes.json
-index 2a3922dc3..b9754728e 100644
+index 2a3922dc3..3706aa797 100644
 --- a/proof/first-publish-changes.json
 +++ b/proof/first-publish-changes.json
-@@ -1683,6 +1683,11 @@
+@@ -1683,6 +1683,29 @@
  				"check": "source",
  				"artifact": "app.json",
  				"path": "/modules/*/case_details/*/columns/*/field"
@@ -2650,9 +3031,143 @@ index 2a3922dc3..b9754728e 100644
 +				"check": "source",
 +				"artifact": "app.json",
 +				"path": "/modules/*/case_details/*/columns/*/enum/*/key"
++			},
++			{
++				"check": "proof2",
++				"artifact": "*suite.xml",
++				"path": "/suite/detail[@id=*]/field[*]/template[*]/text[*]/xpath[*]/variable[*]/locale[*]/@id",
++				"kind": "changed"
++			},
++			{
++				"check": "proof2",
++				"artifact": "*app_strings:*",
++				"path": "/m*.*.*_*_*.enum.*",
++				"kind": "removed"
++			},
++			{
++				"check": "proof2",
++				"artifact": "*app_strings:*",
++				"path": "/m*.*.*_*_*.enum.*",
++				"kind": "added"
  			}
  		]
  	},
+diff --git a/proof/hq-apps/hq-case-lists/app-source.json b/proof/hq-apps/hq-case-lists/app-source.json
+index c15a2653c..14e5c5111 100644
+--- a/proof/hq-apps/hq-case-lists/app-source.json
++++ b/proof/hq-apps/hq-case-lists/app-source.json
+@@ -3,5 +3,5 @@
+ 	"headers": {
+ 		"Content-Type": "application/json"
+ 	},
+-	"body": "{\"modules\": [{\"name\": {\"en\": \"Patients\"}, \"forms\": [{\"name\": {\"en\": \"Registration Form\"}, \"form_type\": \"module_form\", \"requires\": \"none\", \"actions\": {\"open_case\": {\"condition\": {\"type\": \"always\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"name_update\": {\"question_path\": \"/data/patient_name\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"conflicts\": [], \"external_id\": null, \"doc_type\": \"OpenCaseAction\"}, \"update_case\": {\"condition\": {\"type\": \"always\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"update\": {\"dob\": {\"question_path\": \"/data/dob\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"notes\": {\"question_path\": \"/data/notes\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"phone\": {\"question_path\": \"/data/phone\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"village\": {\"question_path\": \"/data/village\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"visits\": {\"question_path\": \"/data/visits\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"weight\": {\"question_path\": \"/data/weight\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\"}, \"close_case\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"open_referral\": {\"name_path\": null, \"doc_type\": \"OpenReferralAction\", \"followup_date\": null, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_referral\": {\"followup_date\": null, \"doc_type\": \"UpdateReferralAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"close_referral\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"case_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"referral_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"load_from_form\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_update\": {\"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"subcases\": [], \"doc_type\": \"FormActions\"}, \"doc_type\": \"Form\", \"unique_id\": \"860270096c114efa854880eef523a4d7\", \"show_count\": false, \"xmlns\": \"http://openrosa.org/formdesigner/2720e422-79e6-4161-bf68-94e5aca3c47e\", \"version\": null, \"post_form_workflow\": \"default\", \"post_form_workflow_fallback\": null, \"auto_gps_capture\": false, \"form_links\": [], \"custom_assertions\": [], \"custom_instances\": [], \"case_references_data\": {\"load\": {}, \"save\": {}, \"doc_type\": \"CaseReferences\"}, \"is_release_notes_form\": false, \"enable_release_notes\": false, \"respect_relevancy\": true, \"function_datum_endpoints\": [], \"submit_label\": {}, \"submit_notification_label\": {}, \"comment\": \"\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, {\"name\": {\"en\": \"Followup Form\"}, \"form_type\": \"module_form\", \"requires\": \"case\", \"actions\": {\"open_case\": {\"name_update\": {\"question_path\": null, \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"conflicts\": [], \"external_id\": null, \"doc_type\": \"OpenCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_case\": {\"condition\": {\"type\": \"always\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\"}, \"close_case\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"open_referral\": {\"name_path\": null, \"doc_type\": \"OpenReferralAction\", \"followup_date\": null, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_referral\": {\"followup_date\": null, \"doc_type\": \"UpdateReferralAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"close_referral\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"case_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"referral_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"load_from_form\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_update\": {\"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"subcases\": [], \"doc_type\": \"FormActions\"}, \"doc_type\": \"Form\", \"unique_id\": \"8691c0f2364e496e8a56f25053f58cdc\", \"show_count\": false, \"xmlns\": \"http://openrosa.org/formdesigner/519c6bcb-fe52-4551-af25-887e86d7a4f9\", \"version\": null, \"post_form_workflow\": \"default\", \"post_form_workflow_fallback\": null, \"auto_gps_capture\": false, \"form_links\": [], \"custom_assertions\": [], \"custom_instances\": [], \"case_references_data\": {\"load\": {}, \"save\": {}, \"doc_type\": \"CaseReferences\"}, \"is_release_notes_form\": false, \"enable_release_notes\": false, \"respect_relevancy\": true, \"function_datum_endpoints\": [], \"submit_label\": {}, \"submit_notification_label\": {}, \"comment\": \"\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}], \"case_type\": \"patient\", \"case_details\": {\"short\": {\"columns\": [{\"model\": \"case\", \"field\": \"name\", \"header\": {\"en\": \"Name\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"dob\", \"header\": {\"en\": \"Born\"}, \"format\": \"date\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"phone\", \"header\": {\"en\": \"Phone\"}, \"format\": \"phone\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"village\", \"header\": {\"en\": \"Village\"}, \"format\": \"enum\", \"enum\": [{\"key\": \"north\", \"value\": {\"en\": \"North\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"south\", \"value\": {\"en\": \"South\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"\", \"value\": {\"en\": \"Unspecified\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"east bank\", \"value\": {\"en\": \"East Bank\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}], \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"visits + 1\", \"header\": {\"en\": \"Next visit\"}, \"format\": \"plain\", \"useXpathExpression\": true, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"short\", \"tabs\": [], \"sort_elements\": [{\"field\": \"visits\", \"type\": \"int\", \"direction\": \"descending\", \"blanks\": \"last\", \"display\": {\"en\": \"\"}, \"sort_calculation\": \"\", \"doc_type\": \"SortElement\"}, {\"field\": \"weight\", \"type\": \"double\", \"direction\": \"ascending\", \"blanks\": \"first\", \"display\": {\"en\": \"\"}, \"sort_calculation\": \"\", \"doc_type\": \"SortElement\"}, {\"field\": \"dob\", \"type\": \"date\", \"direction\": \"ascending\", \"blanks\": \"last\", \"display\": {\"en\": \"\"}, \"sort_calculation\": \"\", \"doc_type\": \"SortElement\"}, {\"field\": \"name\", \"type\": \"plain\", \"direction\": \"ascending\", \"blanks\": \"first\", \"display\": {\"en\": \"\"}, \"sort_calculation\": \"\", \"doc_type\": \"SortElement\"}], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}, \"filter\": \"dob > '2000-01-01'\"}, \"long\": {\"columns\": [{\"model\": \"case\", \"field\": \"name\", \"header\": {\"en\": \"Name\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"dob\", \"header\": {\"en\": \"Born\"}, \"format\": \"date\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"phone\", \"header\": {\"en\": \"Phone\"}, \"format\": \"phone\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"village\", \"header\": {\"en\": \"Village\"}, \"format\": \"enum\", \"enum\": [{\"key\": \"north\", \"value\": {\"en\": \"North\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"south\", \"value\": {\"en\": \"South\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"\", \"value\": {\"en\": \"Unspecified\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"east bank\", \"value\": {\"en\": \"East Bank\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}], \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"notes\", \"header\": {\"en\": \"Notes\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"notes\", \"header\": {\"en\": \"Visit instructions\"}, \"format\": \"markdown\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"dob\", \"header\": {\"en\": \"Weeks since birth\"}, \"format\": \"time-ago\", \"time_ago_interval\": 7.0, \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"dob\", \"header\": {\"en\": \"Due\"}, \"format\": \"late-flag\", \"late_flag\": 1, \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"dob\", \"header\": {\"en\": \"Upcoming\"}, \"format\": \"late-flag\", \"late_flag\": -2, \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"long\", \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"module_type\": \"basic\", \"ref_details\": {\"short\": {\"display\": \"short\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"long\": {\"display\": \"long\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"case_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"referral_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"task_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"parent_select\": {\"active\": false, \"relationship\": \"parent\", \"module_id\": null, \"doc_type\": \"ParentSelect\"}, \"search_config\": {\"search_button_label\": {\"en\": \"Search All Cases\"}, \"properties\": [], \"auto_launch\": false, \"default_search\": false, \"default_properties\": [], \"custom_sort_properties\": [], \"additional_case_types\": [], \"additional_registry_cases\": [], \"title_label\": {}, \"description\": {}, \"include_all_related_cases\": false, \"search_on_clear\": false, \"inline_search\": false, \"doc_type\": \"CaseSearch\"}, \"display_style\": \"list\", \"lazy_load_case_list_fields\": false, \"show_case_list_optimization_options\": false, \"doc_type\": \"Module\", \"unique_id\": \"e7c9af2ad2b24bd8813d308c153e5764\", \"case_list_form\": {\"form_id\": null, \"label\": {}, \"post_form_workflow\": \"default\", \"doc_type\": \"CaseListForm\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"put_in_root\": false, \"fixture_select\": {\"active\": false, \"localize\": false, \"doc_type\": \"FixtureSelect\"}, \"report_context_tile\": false, \"auto_select_case\": false, \"is_training_module\": false, \"custom_assertions\": [], \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false, \"comment\": \"\"}, {\"name\": {\"en\": \"Follow-ups\"}, \"forms\": [{\"name\": {\"en\": \"Followup Form\"}, \"form_type\": \"module_form\", \"requires\": \"case\", \"actions\": {\"open_case\": {\"name_update\": {\"question_path\": null, \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"conflicts\": [], \"external_id\": null, \"doc_type\": \"OpenCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_case\": {\"condition\": {\"type\": \"always\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\"}, \"close_case\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"open_referral\": {\"name_path\": null, \"doc_type\": \"OpenReferralAction\", \"followup_date\": null, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_referral\": {\"followup_date\": null, \"doc_type\": \"UpdateReferralAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"close_referral\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"case_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"referral_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"load_from_form\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_update\": {\"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"subcases\": [], \"doc_type\": \"FormActions\"}, \"doc_type\": \"Form\", \"unique_id\": \"ea094eb014a5434fb40ee7f3a55b46c9\", \"show_count\": false, \"xmlns\": \"http://openrosa.org/formdesigner/20158cc8-3b4d-48b6-9f2c-8b8d698fd174\", \"version\": null, \"post_form_workflow\": \"default\", \"post_form_workflow_fallback\": null, \"auto_gps_capture\": false, \"form_links\": [], \"custom_assertions\": [], \"custom_instances\": [], \"case_references_data\": {\"load\": {}, \"save\": {}, \"doc_type\": \"CaseReferences\"}, \"is_release_notes_form\": false, \"enable_release_notes\": false, \"respect_relevancy\": true, \"function_datum_endpoints\": [], \"submit_label\": {}, \"submit_notification_label\": {}, \"comment\": \"\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}], \"case_type\": \"patient\", \"case_details\": {\"short\": {\"columns\": [{\"model\": \"case\", \"field\": \"village\", \"header\": {\"en\": \"Village\"}, \"format\": \"invisible\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"name\", \"header\": {\"en\": \"Name\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"short\", \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"long\": {\"columns\": [{\"format\": \"plain\", \"header\": {\"en\": \"Name\"}, \"field\": \"name\", \"model\": \"case\", \"hasAutocomplete\": true, \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"long\", \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"module_type\": \"basic\", \"ref_details\": {\"short\": {\"display\": \"short\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"long\": {\"display\": \"long\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"case_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"referral_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"task_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"parent_select\": {\"active\": false, \"relationship\": \"parent\", \"module_id\": null, \"doc_type\": \"ParentSelect\"}, \"search_config\": {\"search_button_label\": {\"en\": \"Search All Cases\"}, \"properties\": [], \"auto_launch\": false, \"default_search\": false, \"default_properties\": [], \"custom_sort_properties\": [], \"additional_case_types\": [], \"additional_registry_cases\": [], \"title_label\": {}, \"description\": {}, \"include_all_related_cases\": false, \"search_on_clear\": false, \"inline_search\": false, \"doc_type\": \"CaseSearch\"}, \"display_style\": \"list\", \"lazy_load_case_list_fields\": false, \"show_case_list_optimization_options\": false, \"doc_type\": \"Module\", \"unique_id\": \"9eee7b4a29104d449ba49f205c50bf42\", \"case_list_form\": {\"form_id\": null, \"label\": {}, \"post_form_workflow\": \"default\", \"doc_type\": \"CaseListForm\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"put_in_root\": false, \"fixture_select\": {\"active\": false, \"localize\": false, \"doc_type\": \"FixtureSelect\"}, \"report_context_tile\": false, \"auto_select_case\": false, \"is_training_module\": false, \"custom_assertions\": [], \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false, \"comment\": \"\"}, {\"name\": {\"en\": \"Visits due\"}, \"forms\": [{\"name\": {\"en\": \"Followup Form\"}, \"form_type\": \"module_form\", \"requires\": \"case\", \"actions\": {\"open_case\": {\"name_update\": {\"question_path\": null, \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"conflicts\": [], \"external_id\": null, \"doc_type\": \"OpenCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_case\": {\"condition\": {\"type\": \"always\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\"}, \"close_case\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"open_referral\": {\"name_path\": null, \"doc_type\": \"OpenReferralAction\", \"followup_date\": null, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_referral\": {\"followup_date\": null, \"doc_type\": \"UpdateReferralAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"close_referral\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"case_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"referral_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"load_from_form\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_update\": {\"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"subcases\": [], \"doc_type\": \"FormActions\"}, \"doc_type\": \"Form\", \"unique_id\": \"c748274838a34d2d988ea469811527f2\", \"show_count\": false, \"xmlns\": \"http://openrosa.org/formdesigner/fdf1c4ff-cdf4-44e2-b282-a14b3307daf8\", \"version\": null, \"post_form_workflow\": \"default\", \"post_form_workflow_fallback\": null, \"auto_gps_capture\": false, \"form_links\": [], \"custom_assertions\": [], \"custom_instances\": [], \"case_references_data\": {\"load\": {}, \"save\": {}, \"doc_type\": \"CaseReferences\"}, \"is_release_notes_form\": false, \"enable_release_notes\": false, \"respect_relevancy\": true, \"function_datum_endpoints\": [], \"submit_label\": {}, \"submit_notification_label\": {}, \"comment\": \"\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}], \"case_type\": \"patient\", \"case_details\": {\"short\": {\"columns\": [{\"model\": \"case\", \"field\": \"case_name\", \"header\": {\"en\": \"Name\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"visits\", \"header\": {\"en\": \"\"}, \"format\": \"invisible\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"short\", \"tabs\": [], \"sort_elements\": [{\"field\": \"visits\", \"type\": \"int\", \"direction\": \"descending\", \"blanks\": \"last\", \"display\": {\"en\": \"Visit count\"}, \"sort_calculation\": \"\", \"doc_type\": \"SortElement\"}], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"long\": {\"columns\": [{\"model\": \"case\", \"field\": \"name\", \"header\": {\"en\": \"Name\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"date_opened\", \"header\": {\"en\": \"Opened\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"external-id\", \"header\": {\"en\": \"Reference\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"long\", \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"module_type\": \"basic\", \"ref_details\": {\"short\": {\"display\": \"short\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"long\": {\"display\": \"long\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"case_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"referral_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"task_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"parent_select\": {\"active\": false, \"relationship\": \"parent\", \"module_id\": null, \"doc_type\": \"ParentSelect\"}, \"search_config\": {\"search_button_label\": {\"en\": \"Search All Cases\"}, \"properties\": [], \"auto_launch\": false, \"default_search\": false, \"default_properties\": [], \"custom_sort_properties\": [], \"additional_case_types\": [], \"additional_registry_cases\": [], \"title_label\": {}, \"description\": {}, \"include_all_related_cases\": false, \"search_on_clear\": false, \"inline_search\": false, \"doc_type\": \"CaseSearch\"}, \"display_style\": \"list\", \"lazy_load_case_list_fields\": false, \"show_case_list_optimization_options\": false, \"doc_type\": \"Module\", \"unique_id\": \"9bea87f631be47e7a0f6e455f3c65421\", \"case_list_form\": {\"form_id\": null, \"label\": {}, \"post_form_workflow\": \"default\", \"doc_type\": \"CaseListForm\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"put_in_root\": false, \"fixture_select\": {\"active\": false, \"localize\": false, \"doc_type\": \"FixtureSelect\"}, \"report_context_tile\": false, \"auto_select_case\": false, \"is_training_module\": false, \"custom_assertions\": [], \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false, \"comment\": \"\"}], \"name\": \"Patient lists\", \"langs\": [\"en\"], \"date_created\": \"2026-10-05T10:02:15.000000Z\", \"profile\": {}, \"use_custom_suite\": false, \"custom_base_url\": null, \"cloudcare_enabled\": false, \"translations\": {\"en\": {\"m2.case_long.case_external-id_3.header\": \"Patient reference\"}}, \"translation_strategy\": \"select-known\", \"auto_gps_capture\": false, \"created_from_template\": null, \"use_grid_menus\": false, \"grid_form_menus\": \"none\", \"add_ons\": {\"advanced_itemsets\": false, \"calc_xpaths\": false, \"case_detail_overwrite\": false, \"case_list_menu_item\": false, \"conditional_enum\": false, \"conditional_form_actions\": false, \"display_conditions\": false, \"enum_image\": false, \"menu_mode\": false, \"register_from_case_list\": false, \"subcases\": false, \"submenus\": false, \"empty_case_lists\": false}, \"smart_lang_display\": null, \"custom_assertions\": [], \"family_id\": null, \"doc_type\": \"Application\", \"recipients\": \"\", \"build_spec\": {\"version\": \"2.57.0\", \"build_number\": null, \"latest\": true, \"doc_type\": \"BuildSpec\"}, \"built_with\": {\"signed\": true, \"datetime\": null, \"doc_type\": \"BuildRecord\", \"version\": null, \"build_number\": null, \"latest\": null}, \"build_signed\": true, \"built_on\": null, \"build_comment\": null, \"comment_from\": null, \"last_released\": null, \"build_broken\": false, \"is_auto_generated\": false, \"build_broken_reason\": null, \"is_released\": false, \"admin_password\": null, \"admin_password_charset\": \"n\", \"secure_submissions\": false, \"amplifies_workers\": \"not_set\", \"amplifies_project\": \"not_set\", \"minimum_use_threshold\": \"15\", \"experienced_threshold\": \"3\", \"cached_properties\": {}, \"description\": null, \"deployment_date\": null, \"phone_model\": null, \"user_type\": null, \"attribution_notes\": null, \"case_sharing\": false, \"vellum_case_management\": true, \"application_version\": \"2.0\", \"last_modified\": \"2026-10-05T10:02:32.000000Z\", \"build_profiles\": {}, \"practice_mobile_worker_id\": null, \"target_commcare_flavor\": \"none\", \"has_submissions\": false, \"mobile_ucr_restore_version\": \"2.0\", \"location_fixture_restore\": \"project_default\", \"persistent_menu\": false, \"show_breadcrumbs\": true, \"copy_history\": [], \"comment\": \"\", \"multimedia_map\": {}, \"logo_refs\": {}, \"archived_media\": {}, \"_attachments\": {\"90db2031c0664ece8832d96e269c5653.xml\": \"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\" ?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\" xmlns:vellum=\\\"http://commcarehq.org/xforms/vellum\\\">\\n  <h:head>\\n    <h:title>Registration Form</h:title>\\n    <model>\\n      <instance>\\n        <data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/558E15FD-9A03-4E6A-B88F-9A8251C0A34D\\\" uiVersion=\\\"1\\\" version=\\\"1\\\" name=\\\"Registration Form\\\">\\n        </data>\\n      </instance>\\n    </model>\\n  </h:head>\\n  <h:body>\\n  </h:body>\\n</h:html>\\n\", \"c5237c5698e74045a8e358c3a91be31d.xml\": \"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\" ?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\" xmlns:vellum=\\\"http://commcarehq.org/xforms/vellum\\\">\\n  <h:head>\\n    <h:title>Registration Form</h:title>\\n    <model>\\n      <instance>\\n        <data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/45355EBE-58BE-46B2-811D-A9FB29E1992E\\\" uiVersion=\\\"1\\\" version=\\\"1\\\" name=\\\"Registration Form\\\">\\n        </data>\\n      </instance>\\n    </model>\\n  </h:head>\\n  <h:body>\\n  </h:body>\\n</h:html>\\n\", \"860270096c114efa854880eef523a4d7.xml\": \"<?xml version='1.0' encoding='utf-8'?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\"><h:head><h:title>Registration Form</h:title><model><instance><data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/2720e422-79e6-4161-bf68-94e5aca3c47e\\\" uiVersion=\\\"1\\\" version=\\\"3\\\" name=\\\"Registration Form\\\"><patient_name/><dob/><phone/><village/><visits/><weight/><notes/></data></instance><itext><translation lang=\\\"en\\\" default=\\\"\\\"><text id=\\\"patient_name-label\\\"><value>Patient's name</value></text><text id=\\\"dob-label\\\"><value>Date of birth</value></text><text id=\\\"phone-label\\\"><value>Phone number</value></text><text id=\\\"village-label\\\"><value>Village</value></text><text id=\\\"village-north-label\\\"><value>North</value></text><text id=\\\"village-south-label\\\"><value>South</value></text><text id=\\\"visits-label\\\"><value>Visits so far</value></text><text id=\\\"weight-label\\\"><value>Weight in kilograms</value></text><text id=\\\"notes-label\\\"><value>Notes</value></text></translation></itext><bind nodeset=\\\"/data/patient_name\\\" type=\\\"xsd:string\\\"/><bind nodeset=\\\"/data/dob\\\" type=\\\"xsd:date\\\"/><bind nodeset=\\\"/data/phone\\\" type=\\\"xsd:string\\\"/><bind nodeset=\\\"/data/visits\\\" type=\\\"xsd:int\\\"/><bind nodeset=\\\"/data/weight\\\" type=\\\"xsd:double\\\"/><bind nodeset=\\\"/data/notes\\\" type=\\\"xsd:string\\\"/></model></h:head><h:body><input ref=\\\"/data/patient_name\\\"><label ref=\\\"jr:itext('patient_name-label')\\\"/></input><input ref=\\\"/data/dob\\\"><label ref=\\\"jr:itext('dob-label')\\\"/></input><input ref=\\\"/data/phone\\\"><label ref=\\\"jr:itext('phone-label')\\\"/></input><select1 ref=\\\"/data/village\\\"><label ref=\\\"jr:itext('village-label')\\\"/><item><label ref=\\\"jr:itext('village-north-label')\\\"/><value>north</value></item><item><label ref=\\\"jr:itext('village-south-label')\\\"/><value>south</value></item></select1><input ref=\\\"/data/visits\\\"><label ref=\\\"jr:itext('visits-label')\\\"/></input><input ref=\\\"/data/weight\\\"><label ref=\\\"jr:itext('weight-label')\\\"/></input><input ref=\\\"/data/notes\\\"><label ref=\\\"jr:itext('notes-label')\\\"/></input></h:body></h:html>\", \"8691c0f2364e496e8a56f25053f58cdc.xml\": \"<?xml version='1.0' encoding='utf-8'?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\"><h:head><h:title>Followup Form</h:title><model><instance><data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/519c6bcb-fe52-4551-af25-887e86d7a4f9\\\" uiVersion=\\\"1\\\" version=\\\"3\\\" name=\\\"Followup Form\\\"><visit_note/></data></instance><itext><translation lang=\\\"en\\\" default=\\\"\\\"><text id=\\\"visit_note-label\\\"><value>How did the visit go?</value></text></translation></itext><bind nodeset=\\\"/data/visit_note\\\" type=\\\"xsd:string\\\"/></model></h:head><h:body><input ref=\\\"/data/visit_note\\\"><label ref=\\\"jr:itext('visit_note-label')\\\"/></input></h:body></h:html>\", \"ea094eb014a5434fb40ee7f3a55b46c9.xml\": \"<?xml version='1.0' encoding='utf-8'?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\"><h:head><h:title>Followup Form</h:title><model><instance><data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/20158cc8-3b4d-48b6-9f2c-8b8d698fd174\\\" uiVersion=\\\"1\\\" version=\\\"3\\\" name=\\\"Followup Form\\\"><follow_note/></data></instance><itext><translation lang=\\\"en\\\" default=\\\"\\\"><text id=\\\"follow_note-label\\\"><value>What needs to happen next?</value></text></translation></itext><bind nodeset=\\\"/data/follow_note\\\" type=\\\"xsd:string\\\"/></model></h:head><h:body><input ref=\\\"/data/follow_note\\\"><label ref=\\\"jr:itext('follow_note-label')\\\"/></input></h:body></h:html>\", \"c748274838a34d2d988ea469811527f2.xml\": \"<?xml version='1.0' encoding='utf-8'?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\"><h:head><h:title>Followup Form</h:title><model><instance><data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/fdf1c4ff-cdf4-44e2-b282-a14b3307daf8\\\" uiVersion=\\\"1\\\" version=\\\"3\\\" name=\\\"Followup Form\\\"><due_note/></data></instance><itext><translation lang=\\\"en\\\" default=\\\"\\\"><text id=\\\"due_note-label\\\"><value>What is due at this visit?</value></text></translation></itext><bind nodeset=\\\"/data/due_note\\\" type=\\\"xsd:string\\\"/></model></h:head><h:body><input ref=\\\"/data/due_note\\\"><label ref=\\\"jr:itext('due_note-label')\\\"/></input></h:body></h:html>\"}}"
++	"body": "{\"modules\": [{\"name\": {\"en\": \"Patients\"}, \"forms\": [{\"name\": {\"en\": \"Registration Form\"}, \"form_type\": \"module_form\", \"requires\": \"none\", \"actions\": {\"open_case\": {\"condition\": {\"type\": \"always\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"name_update\": {\"question_path\": \"/data/patient_name\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"conflicts\": [], \"external_id\": null, \"doc_type\": \"OpenCaseAction\"}, \"update_case\": {\"condition\": {\"type\": \"always\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"update\": {\"dob\": {\"question_path\": \"/data/dob\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"notes\": {\"question_path\": \"/data/notes\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"phone\": {\"question_path\": \"/data/phone\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"village\": {\"question_path\": \"/data/village\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"visits\": {\"question_path\": \"/data/visits\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"weight\": {\"question_path\": \"/data/weight\", \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\"}, \"close_case\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"open_referral\": {\"name_path\": null, \"doc_type\": \"OpenReferralAction\", \"followup_date\": null, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_referral\": {\"followup_date\": null, \"doc_type\": \"UpdateReferralAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"close_referral\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"case_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"referral_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"load_from_form\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_update\": {\"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"subcases\": [], \"doc_type\": \"FormActions\"}, \"doc_type\": \"Form\", \"unique_id\": \"cc17554859e54ffe867f9d4670a2cf68\", \"show_count\": false, \"xmlns\": \"http://openrosa.org/formdesigner/2720e422-79e6-4161-bf68-94e5aca3c47e\", \"version\": null, \"post_form_workflow\": \"default\", \"post_form_workflow_fallback\": null, \"auto_gps_capture\": false, \"form_links\": [], \"custom_assertions\": [], \"custom_instances\": [], \"case_references_data\": {\"load\": {}, \"save\": {}, \"doc_type\": \"CaseReferences\"}, \"is_release_notes_form\": false, \"enable_release_notes\": false, \"respect_relevancy\": true, \"function_datum_endpoints\": [], \"submit_label\": {}, \"submit_notification_label\": {}, \"comment\": \"\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, {\"name\": {\"en\": \"Followup Form\"}, \"form_type\": \"module_form\", \"requires\": \"case\", \"actions\": {\"open_case\": {\"name_update\": {\"question_path\": null, \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"conflicts\": [], \"external_id\": null, \"doc_type\": \"OpenCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_case\": {\"condition\": {\"type\": \"always\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\"}, \"close_case\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"open_referral\": {\"name_path\": null, \"doc_type\": \"OpenReferralAction\", \"followup_date\": null, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_referral\": {\"followup_date\": null, \"doc_type\": \"UpdateReferralAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"close_referral\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"case_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"referral_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"load_from_form\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_update\": {\"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"subcases\": [], \"doc_type\": \"FormActions\"}, \"doc_type\": \"Form\", \"unique_id\": \"6f8cda3993714d69a385cfd01a0f9e12\", \"show_count\": false, \"xmlns\": \"http://openrosa.org/formdesigner/519c6bcb-fe52-4551-af25-887e86d7a4f9\", \"version\": null, \"post_form_workflow\": \"default\", \"post_form_workflow_fallback\": null, \"auto_gps_capture\": false, \"form_links\": [], \"custom_assertions\": [], \"custom_instances\": [], \"case_references_data\": {\"load\": {}, \"save\": {}, \"doc_type\": \"CaseReferences\"}, \"is_release_notes_form\": false, \"enable_release_notes\": false, \"respect_relevancy\": true, \"function_datum_endpoints\": [], \"submit_label\": {}, \"submit_notification_label\": {}, \"comment\": \"\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}], \"case_type\": \"patient\", \"case_details\": {\"short\": {\"columns\": [{\"model\": \"case\", \"field\": \"name\", \"header\": {\"en\": \"Name\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"dob\", \"header\": {\"en\": \"Born\"}, \"format\": \"date\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"phone\", \"header\": {\"en\": \"Phone\"}, \"format\": \"phone\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"village\", \"header\": {\"en\": \"Village\"}, \"format\": \"enum\", \"enum\": [{\"key\": \"north\", \"value\": {\"en\": \"North\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"south\", \"value\": {\"en\": \"South\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"\", \"value\": {\"en\": \"Unspecified\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"east bank\", \"value\": {\"en\": \"East Bank\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}], \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"visits + 1\", \"header\": {\"en\": \"Next visit\"}, \"format\": \"plain\", \"useXpathExpression\": true, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"short\", \"tabs\": [], \"sort_elements\": [{\"field\": \"visits\", \"type\": \"int\", \"direction\": \"descending\", \"blanks\": \"last\", \"display\": {\"en\": \"\"}, \"sort_calculation\": \"\", \"doc_type\": \"SortElement\"}, {\"field\": \"weight\", \"type\": \"double\", \"direction\": \"ascending\", \"blanks\": \"first\", \"display\": {\"en\": \"\"}, \"sort_calculation\": \"\", \"doc_type\": \"SortElement\"}, {\"field\": \"dob\", \"type\": \"date\", \"direction\": \"ascending\", \"blanks\": \"last\", \"display\": {\"en\": \"\"}, \"sort_calculation\": \"\", \"doc_type\": \"SortElement\"}, {\"field\": \"name\", \"type\": \"plain\", \"direction\": \"ascending\", \"blanks\": \"first\", \"display\": {\"en\": \"\"}, \"sort_calculation\": \"\", \"doc_type\": \"SortElement\"}], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}, \"filter\": \"dob > '2000-01-01'\"}, \"long\": {\"columns\": [{\"model\": \"case\", \"field\": \"name\", \"header\": {\"en\": \"Name\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"dob\", \"header\": {\"en\": \"Born\"}, \"format\": \"date\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"phone\", \"header\": {\"en\": \"Phone\"}, \"format\": \"phone\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"village\", \"header\": {\"en\": \"Village\"}, \"format\": \"enum\", \"enum\": [{\"key\": \"north\", \"value\": {\"en\": \"North\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"south\", \"value\": {\"en\": \"South\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"\", \"value\": {\"en\": \"Unspecified\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"east bank\", \"value\": {\"en\": \"East Bank\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}], \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"notes\", \"header\": {\"en\": \"Notes\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"notes\", \"header\": {\"en\": \"Visit instructions\"}, \"format\": \"markdown\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"dob\", \"header\": {\"en\": \"Weeks since birth\"}, \"format\": \"time-ago\", \"time_ago_interval\": 7.0, \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"dob\", \"header\": {\"en\": \"Due\"}, \"format\": \"late-flag\", \"late_flag\": 1, \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"dob\", \"header\": {\"en\": \"Upcoming\"}, \"format\": \"late-flag\", \"late_flag\": -2, \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"long\", \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"module_type\": \"basic\", \"ref_details\": {\"short\": {\"display\": \"short\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"long\": {\"display\": \"long\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"case_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"referral_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"task_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"parent_select\": {\"active\": false, \"relationship\": \"parent\", \"module_id\": null, \"doc_type\": \"ParentSelect\"}, \"search_config\": {\"search_button_label\": {\"en\": \"Search All Cases\"}, \"properties\": [], \"auto_launch\": false, \"default_search\": false, \"default_properties\": [], \"custom_sort_properties\": [], \"additional_case_types\": [], \"additional_registry_cases\": [], \"title_label\": {}, \"description\": {}, \"include_all_related_cases\": false, \"search_on_clear\": false, \"inline_search\": false, \"doc_type\": \"CaseSearch\"}, \"display_style\": \"list\", \"lazy_load_case_list_fields\": false, \"show_case_list_optimization_options\": false, \"doc_type\": \"Module\", \"unique_id\": \"e7c9af2ad2b24bd8813d308c153e5764\", \"case_list_form\": {\"form_id\": null, \"label\": {}, \"post_form_workflow\": \"default\", \"doc_type\": \"CaseListForm\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"put_in_root\": false, \"fixture_select\": {\"active\": false, \"localize\": false, \"doc_type\": \"FixtureSelect\"}, \"report_context_tile\": false, \"auto_select_case\": false, \"is_training_module\": false, \"custom_assertions\": [], \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false, \"comment\": \"\"}, {\"name\": {\"en\": \"Follow-ups\"}, \"forms\": [{\"name\": {\"en\": \"Followup Form\"}, \"form_type\": \"module_form\", \"requires\": \"case\", \"actions\": {\"open_case\": {\"name_update\": {\"question_path\": null, \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"conflicts\": [], \"external_id\": null, \"doc_type\": \"OpenCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_case\": {\"condition\": {\"type\": \"always\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\"}, \"close_case\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"open_referral\": {\"name_path\": null, \"doc_type\": \"OpenReferralAction\", \"followup_date\": null, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_referral\": {\"followup_date\": null, \"doc_type\": \"UpdateReferralAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"close_referral\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"case_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"referral_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"load_from_form\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_update\": {\"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"subcases\": [], \"doc_type\": \"FormActions\"}, \"doc_type\": \"Form\", \"unique_id\": \"afcf987ab0e041fc98ae3ea64ec7575b\", \"show_count\": false, \"xmlns\": \"http://openrosa.org/formdesigner/20158cc8-3b4d-48b6-9f2c-8b8d698fd174\", \"version\": null, \"post_form_workflow\": \"default\", \"post_form_workflow_fallback\": null, \"auto_gps_capture\": false, \"form_links\": [], \"custom_assertions\": [], \"custom_instances\": [], \"case_references_data\": {\"load\": {}, \"save\": {}, \"doc_type\": \"CaseReferences\"}, \"is_release_notes_form\": false, \"enable_release_notes\": false, \"respect_relevancy\": true, \"function_datum_endpoints\": [], \"submit_label\": {}, \"submit_notification_label\": {}, \"comment\": \"\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}], \"case_type\": \"patient\", \"case_details\": {\"short\": {\"columns\": [{\"model\": \"case\", \"field\": \"village\", \"header\": {\"en\": \"Village\"}, \"format\": \"invisible\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"name\", \"header\": {\"en\": \"Name\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"short\", \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"long\": {\"columns\": [{\"format\": \"plain\", \"header\": {\"en\": \"Name\"}, \"field\": \"name\", \"model\": \"case\", \"hasAutocomplete\": true, \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"long\", \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"module_type\": \"basic\", \"ref_details\": {\"short\": {\"display\": \"short\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"long\": {\"display\": \"long\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"case_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"referral_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"task_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"parent_select\": {\"active\": false, \"relationship\": \"parent\", \"module_id\": null, \"doc_type\": \"ParentSelect\"}, \"search_config\": {\"search_button_label\": {\"en\": \"Search All Cases\"}, \"properties\": [], \"auto_launch\": false, \"default_search\": false, \"default_properties\": [], \"custom_sort_properties\": [], \"additional_case_types\": [], \"additional_registry_cases\": [], \"title_label\": {}, \"description\": {}, \"include_all_related_cases\": false, \"search_on_clear\": false, \"inline_search\": false, \"doc_type\": \"CaseSearch\"}, \"display_style\": \"list\", \"lazy_load_case_list_fields\": false, \"show_case_list_optimization_options\": false, \"doc_type\": \"Module\", \"unique_id\": \"9eee7b4a29104d449ba49f205c50bf42\", \"case_list_form\": {\"form_id\": null, \"label\": {}, \"post_form_workflow\": \"default\", \"doc_type\": \"CaseListForm\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"put_in_root\": false, \"fixture_select\": {\"active\": false, \"localize\": false, \"doc_type\": \"FixtureSelect\"}, \"report_context_tile\": false, \"auto_select_case\": false, \"is_training_module\": false, \"custom_assertions\": [], \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false, \"comment\": \"\"}, {\"name\": {\"en\": \"Visits due\"}, \"forms\": [{\"name\": {\"en\": \"Followup Form\"}, \"form_type\": \"module_form\", \"requires\": \"case\", \"actions\": {\"open_case\": {\"name_update\": {\"question_path\": null, \"update_mode\": \"always\", \"doc_type\": \"ConditionalCaseUpdate\"}, \"conflicts\": [], \"external_id\": null, \"doc_type\": \"OpenCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_case\": {\"condition\": {\"type\": \"always\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\"}, \"close_case\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"open_referral\": {\"name_path\": null, \"doc_type\": \"OpenReferralAction\", \"followup_date\": null, \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"update_referral\": {\"followup_date\": null, \"doc_type\": \"UpdateReferralAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"close_referral\": {\"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}, \"doc_type\": \"FormAction\"}, \"case_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"referral_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"load_from_form\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_update\": {\"update\": {}, \"conflicts\": {}, \"doc_type\": \"UpdateCaseAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"usercase_preload\": {\"preload\": {}, \"doc_type\": \"PreloadAction\", \"condition\": {\"type\": \"never\", \"question\": null, \"answer\": null, \"operator\": \"=\", \"doc_type\": \"FormActionCondition\"}}, \"subcases\": [], \"doc_type\": \"FormActions\"}, \"doc_type\": \"Form\", \"unique_id\": \"28fe125bdcd24e96988613e190defcb8\", \"show_count\": false, \"xmlns\": \"http://openrosa.org/formdesigner/fdf1c4ff-cdf4-44e2-b282-a14b3307daf8\", \"version\": null, \"post_form_workflow\": \"default\", \"post_form_workflow_fallback\": null, \"auto_gps_capture\": false, \"form_links\": [], \"custom_assertions\": [], \"custom_instances\": [], \"case_references_data\": {\"load\": {}, \"save\": {}, \"doc_type\": \"CaseReferences\"}, \"is_release_notes_form\": false, \"enable_release_notes\": false, \"respect_relevancy\": true, \"function_datum_endpoints\": [], \"submit_label\": {}, \"submit_notification_label\": {}, \"comment\": \"\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}], \"case_type\": \"patient\", \"case_details\": {\"short\": {\"columns\": [{\"model\": \"case\", \"field\": \"case_name\", \"header\": {\"en\": \"Name\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"visits\", \"header\": {\"en\": \"\"}, \"format\": \"invisible\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"short\", \"tabs\": [], \"sort_elements\": [{\"field\": \"visits\", \"type\": \"int\", \"direction\": \"descending\", \"blanks\": \"last\", \"display\": {\"en\": \"Visit count\"}, \"sort_calculation\": \"\", \"doc_type\": \"SortElement\"}], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"long\": {\"columns\": [{\"model\": \"case\", \"field\": \"name\", \"header\": {\"en\": \"Name\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"date_opened\", \"header\": {\"en\": \"Opened\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"external-id\", \"header\": {\"en\": \"Reference\"}, \"format\": \"plain\", \"useXpathExpression\": false, \"grid_x\": null, \"grid_y\": null, \"enum\": [], \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}, {\"model\": \"case\", \"field\": \"if(village='north', $nova_text_0000000000, if(village = 'south', $nova_text_0000000001, village))\", \"header\": {\"en\": \"Village\"}, \"format\": \"translatable-enum\", \"useXpathExpression\": true, \"enum\": [{\"key\": \"nova_text_0000000000\", \"value\": {\"en\": \"North\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}, {\"key\": \"nova_text_0000000001\", \"value\": {\"en\": \"South\"}, \"alt_text\": {}, \"doc_type\": \"MappingItem\"}], \"grid_x\": null, \"grid_y\": null, \"graph_configuration\": {\"config\": {}, \"locale_specific_config\": {}, \"annotations\": [], \"series\": [], \"doc_type\": \"GraphConfiguration\"}, \"late_flag\": 30, \"time_ago_interval\": 365.25, \"date_format\": \"%d/%m/%y\", \"doc_type\": \"DetailColumn\"}], \"display\": \"long\", \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"module_type\": \"basic\", \"ref_details\": {\"short\": {\"display\": \"short\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"long\": {\"display\": \"long\", \"columns\": [], \"tabs\": [], \"sort_elements\": [], \"instance_name\": \"casedb\", \"persist_case_context\": null, \"persistent_case_context_xml\": \"case_name\", \"multi_select\": false, \"auto_select\": false, \"max_select_value\": 100, \"persist_tile_on_forms\": null, \"pull_down_tile\": null, \"case_tile_group\": {\"index_identifier\": null, \"header_rows\": 2, \"doc_type\": \"CaseTileGroupConfig\"}, \"no_items_text\": {\"en\": \"List is empty.\"}, \"select_text\": {\"en\": \"Continue\"}, \"doc_type\": \"Detail\", \"lookup_enabled\": false, \"lookup_autolaunch\": false, \"lookup_image\": null, \"lookup_extras\": [], \"lookup_responses\": [], \"lookup_display_results\": false, \"lookup_field_header\": {}}, \"doc_type\": \"DetailPair\"}, \"case_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"referral_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"task_list\": {\"label\": {}, \"show\": false, \"doc_type\": \"CaseList\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"parent_select\": {\"active\": false, \"relationship\": \"parent\", \"module_id\": null, \"doc_type\": \"ParentSelect\"}, \"search_config\": {\"search_button_label\": {\"en\": \"Search All Cases\"}, \"properties\": [], \"auto_launch\": false, \"default_search\": false, \"default_properties\": [], \"custom_sort_properties\": [], \"additional_case_types\": [], \"additional_registry_cases\": [], \"title_label\": {}, \"description\": {}, \"include_all_related_cases\": false, \"search_on_clear\": false, \"inline_search\": false, \"doc_type\": \"CaseSearch\"}, \"display_style\": \"list\", \"lazy_load_case_list_fields\": false, \"show_case_list_optimization_options\": false, \"doc_type\": \"Module\", \"unique_id\": \"9bea87f631be47e7a0f6e455f3c65421\", \"case_list_form\": {\"form_id\": null, \"label\": {}, \"post_form_workflow\": \"default\", \"doc_type\": \"CaseListForm\", \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false}, \"put_in_root\": false, \"fixture_select\": {\"active\": false, \"localize\": false, \"doc_type\": \"FixtureSelect\"}, \"report_context_tile\": false, \"auto_select_case\": false, \"is_training_module\": false, \"custom_assertions\": [], \"media_image\": {}, \"media_audio\": {}, \"custom_icons\": [], \"use_default_image_for_all\": false, \"use_default_audio_for_all\": false, \"comment\": \"\"}], \"name\": \"Patient lists\", \"langs\": [\"en\"], \"date_created\": \"2026-10-05T10:02:15.000000Z\", \"profile\": {}, \"use_custom_suite\": false, \"custom_base_url\": null, \"cloudcare_enabled\": false, \"translations\": {\"en\": {\"m2.case_long.case_external-id_3.header\": \"Patient reference\", \"m2.case_long.case_if(village'north', $nova_text_0000000000, if(village  'south', $nova_text_0000000001, village))_4.enum.knova_text_0000000000\": \"North village\"}}, \"translation_strategy\": \"select-known\", \"auto_gps_capture\": false, \"created_from_template\": null, \"use_grid_menus\": false, \"grid_form_menus\": \"none\", \"add_ons\": {\"advanced_itemsets\": false, \"calc_xpaths\": false, \"case_detail_overwrite\": false, \"case_list_menu_item\": false, \"conditional_enum\": false, \"conditional_form_actions\": false, \"display_conditions\": false, \"enum_image\": false, \"menu_mode\": false, \"register_from_case_list\": false, \"subcases\": false, \"submenus\": false, \"empty_case_lists\": false}, \"smart_lang_display\": null, \"custom_assertions\": [], \"family_id\": null, \"doc_type\": \"Application\", \"recipients\": \"\", \"build_spec\": {\"version\": \"2.57.0\", \"build_number\": null, \"latest\": true, \"doc_type\": \"BuildSpec\"}, \"built_with\": {\"signed\": true, \"datetime\": null, \"doc_type\": \"BuildRecord\", \"version\": null, \"build_number\": null, \"latest\": null}, \"build_signed\": true, \"built_on\": null, \"build_comment\": null, \"comment_from\": null, \"last_released\": null, \"build_broken\": false, \"is_auto_generated\": false, \"build_broken_reason\": null, \"is_released\": false, \"admin_password\": null, \"admin_password_charset\": \"n\", \"secure_submissions\": false, \"amplifies_workers\": \"not_set\", \"amplifies_project\": \"not_set\", \"minimum_use_threshold\": \"15\", \"experienced_threshold\": \"3\", \"cached_properties\": {}, \"description\": null, \"deployment_date\": null, \"phone_model\": null, \"user_type\": null, \"attribution_notes\": null, \"case_sharing\": false, \"vellum_case_management\": true, \"application_version\": \"2.0\", \"last_modified\": \"2026-10-05T10:02:32.000000Z\", \"build_profiles\": {}, \"practice_mobile_worker_id\": null, \"target_commcare_flavor\": \"none\", \"has_submissions\": false, \"mobile_ucr_restore_version\": \"2.0\", \"location_fixture_restore\": \"project_default\", \"persistent_menu\": false, \"show_breadcrumbs\": true, \"copy_history\": [], \"comment\": \"\", \"multimedia_map\": {}, \"logo_refs\": {}, \"archived_media\": {}, \"_attachments\": {\"90db2031c0664ece8832d96e269c5653.xml\": \"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\" ?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\" xmlns:vellum=\\\"http://commcarehq.org/xforms/vellum\\\">\\n  <h:head>\\n    <h:title>Registration Form</h:title>\\n    <model>\\n      <instance>\\n        <data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/558E15FD-9A03-4E6A-B88F-9A8251C0A34D\\\" uiVersion=\\\"1\\\" version=\\\"1\\\" name=\\\"Registration Form\\\">\\n        </data>\\n      </instance>\\n    </model>\\n  </h:head>\\n  <h:body>\\n  </h:body>\\n</h:html>\\n\", \"c5237c5698e74045a8e358c3a91be31d.xml\": \"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\" ?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\" xmlns:vellum=\\\"http://commcarehq.org/xforms/vellum\\\">\\n  <h:head>\\n    <h:title>Registration Form</h:title>\\n    <model>\\n      <instance>\\n        <data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/45355EBE-58BE-46B2-811D-A9FB29E1992E\\\" uiVersion=\\\"1\\\" version=\\\"1\\\" name=\\\"Registration Form\\\">\\n        </data>\\n      </instance>\\n    </model>\\n  </h:head>\\n  <h:body>\\n  </h:body>\\n</h:html>\\n\", \"cc17554859e54ffe867f9d4670a2cf68.xml\": \"<?xml version='1.0' encoding='utf-8'?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\"><h:head><h:title>Registration Form</h:title><model><instance><data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/2720e422-79e6-4161-bf68-94e5aca3c47e\\\" uiVersion=\\\"1\\\" version=\\\"3\\\" name=\\\"Registration Form\\\"><patient_name/><dob/><phone/><village/><visits/><weight/><notes/></data></instance><itext><translation lang=\\\"en\\\" default=\\\"\\\"><text id=\\\"patient_name-label\\\"><value>Patient's name</value></text><text id=\\\"dob-label\\\"><value>Date of birth</value></text><text id=\\\"phone-label\\\"><value>Phone number</value></text><text id=\\\"village-label\\\"><value>Village</value></text><text id=\\\"village-north-label\\\"><value>North</value></text><text id=\\\"village-south-label\\\"><value>South</value></text><text id=\\\"visits-label\\\"><value>Visits so far</value></text><text id=\\\"weight-label\\\"><value>Weight in kilograms</value></text><text id=\\\"notes-label\\\"><value>Notes</value></text></translation></itext><bind nodeset=\\\"/data/patient_name\\\" type=\\\"xsd:string\\\"/><bind nodeset=\\\"/data/dob\\\" type=\\\"xsd:date\\\"/><bind nodeset=\\\"/data/phone\\\" type=\\\"xsd:string\\\"/><bind nodeset=\\\"/data/visits\\\" type=\\\"xsd:int\\\"/><bind nodeset=\\\"/data/weight\\\" type=\\\"xsd:double\\\"/><bind nodeset=\\\"/data/notes\\\" type=\\\"xsd:string\\\"/></model></h:head><h:body><input ref=\\\"/data/patient_name\\\"><label ref=\\\"jr:itext('patient_name-label')\\\"/></input><input ref=\\\"/data/dob\\\"><label ref=\\\"jr:itext('dob-label')\\\"/></input><input ref=\\\"/data/phone\\\"><label ref=\\\"jr:itext('phone-label')\\\"/></input><select1 ref=\\\"/data/village\\\"><label ref=\\\"jr:itext('village-label')\\\"/><item><label ref=\\\"jr:itext('village-north-label')\\\"/><value>north</value></item><item><label ref=\\\"jr:itext('village-south-label')\\\"/><value>south</value></item></select1><input ref=\\\"/data/visits\\\"><label ref=\\\"jr:itext('visits-label')\\\"/></input><input ref=\\\"/data/weight\\\"><label ref=\\\"jr:itext('weight-label')\\\"/></input><input ref=\\\"/data/notes\\\"><label ref=\\\"jr:itext('notes-label')\\\"/></input></h:body></h:html>\", \"6f8cda3993714d69a385cfd01a0f9e12.xml\": \"<?xml version='1.0' encoding='utf-8'?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\"><h:head><h:title>Followup Form</h:title><model><instance><data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/519c6bcb-fe52-4551-af25-887e86d7a4f9\\\" uiVersion=\\\"1\\\" version=\\\"3\\\" name=\\\"Followup Form\\\"><visit_note/></data></instance><itext><translation lang=\\\"en\\\" default=\\\"\\\"><text id=\\\"visit_note-label\\\"><value>How did the visit go?</value></text></translation></itext><bind nodeset=\\\"/data/visit_note\\\" type=\\\"xsd:string\\\"/></model></h:head><h:body><input ref=\\\"/data/visit_note\\\"><label ref=\\\"jr:itext('visit_note-label')\\\"/></input></h:body></h:html>\", \"afcf987ab0e041fc98ae3ea64ec7575b.xml\": \"<?xml version='1.0' encoding='utf-8'?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\"><h:head><h:title>Followup Form</h:title><model><instance><data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/20158cc8-3b4d-48b6-9f2c-8b8d698fd174\\\" uiVersion=\\\"1\\\" version=\\\"3\\\" name=\\\"Followup Form\\\"><follow_note/></data></instance><itext><translation lang=\\\"en\\\" default=\\\"\\\"><text id=\\\"follow_note-label\\\"><value>What needs to happen next?</value></text></translation></itext><bind nodeset=\\\"/data/follow_note\\\" type=\\\"xsd:string\\\"/></model></h:head><h:body><input ref=\\\"/data/follow_note\\\"><label ref=\\\"jr:itext('follow_note-label')\\\"/></input></h:body></h:html>\", \"28fe125bdcd24e96988613e190defcb8.xml\": \"<?xml version='1.0' encoding='utf-8'?>\\n<h:html xmlns:h=\\\"http://www.w3.org/1999/xhtml\\\" xmlns:orx=\\\"http://openrosa.org/jr/xforms\\\" xmlns=\\\"http://www.w3.org/2002/xforms\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\" xmlns:jr=\\\"http://openrosa.org/javarosa\\\"><h:head><h:title>Followup Form</h:title><model><instance><data xmlns:jrm=\\\"http://dev.commcarehq.org/jr/xforms\\\" xmlns=\\\"http://openrosa.org/formdesigner/fdf1c4ff-cdf4-44e2-b282-a14b3307daf8\\\" uiVersion=\\\"1\\\" version=\\\"3\\\" name=\\\"Followup Form\\\"><due_note/></data></instance><itext><translation lang=\\\"en\\\" default=\\\"\\\"><text id=\\\"due_note-label\\\"><value>What is due at this visit?</value></text></translation></itext><bind nodeset=\\\"/data/due_note\\\" type=\\\"xsd:string\\\"/></model></h:head><h:body><input ref=\\\"/data/due_note\\\"><label ref=\\\"jr:itext('due_note-label')\\\"/></input></h:body></h:html>\"}}"
+ }
+diff --git a/proof/hq-apps/hq-case-lists/app.json b/proof/hq-apps/hq-case-lists/app.json
+index 45d5425ef..5b43bc7ca 100644
+--- a/proof/hq-apps/hq-case-lists/app.json
++++ b/proof/hq-apps/hq-case-lists/app.json
+@@ -1844,6 +1844,46 @@
+ 							"time_ago_interval": 365.25,
+ 							"date_format": "%d/%m/%y",
+ 							"doc_type": "DetailColumn"
++						},
++						{
++							"model": "case",
++							"field": "if(village='north', $nova_text_0000000000, if(village = 'south', $nova_text_0000000001, village))",
++							"header": {
++								"en": "Village"
++							},
++							"format": "translatable-enum",
++							"useXpathExpression": true,
++							"enum": [
++								{
++									"key": "nova_text_0000000000",
++									"value": {
++										"en": "North"
++									},
++									"alt_text": {},
++									"doc_type": "MappingItem"
++								},
++								{
++									"key": "nova_text_0000000001",
++									"value": {
++										"en": "South"
++									},
++									"alt_text": {},
++									"doc_type": "MappingItem"
++								}
++							],
++							"grid_x": null,
++							"grid_y": null,
++							"graph_configuration": {
++								"config": {},
++								"locale_specific_config": {},
++								"annotations": [],
++								"series": [],
++								"doc_type": "GraphConfiguration"
++							},
++							"late_flag": 30,
++							"time_ago_interval": 365.25,
++							"date_format": "%d/%m/%y",
++							"doc_type": "DetailColumn"
+ 						}
+ 					],
+ 					"display": "long",
+@@ -2048,7 +2088,8 @@
+ 	"cloudcare_enabled": false,
+ 	"translations": {
+ 		"en": {
+-			"m2.case_long.case_external-id_3.header": "Patient reference"
++			"m2.case_long.case_external-id_3.header": "Patient reference",
++			"m2.case_long.case_if(village'north', $nova_text_0000000000, if(village  'south', $nova_text_0000000001, village))_4.enum.knova_text_0000000000": "North village"
+ 		}
+ 	},
+ 	"translation_strategy": "select-known",
+@@ -2134,7 +2175,7 @@
+ 	"logo_refs": {},
+ 	"archived_media": {},
+ 	"_id": "d753ed80-c0a3-11f1-a75c-d37524b23a70",
+-	"_rev": "18-e175ec00-c0a3-11f1-8891-f79de5125530",
++	"_rev": "18-e175ec00-c0a3-11f1-b9cf-39a117546109",
+ 	"_attachments": {
+ 		"4ad89462378c4cc6a53ba6a48b5f6ce4.xml": "<?xml version='1.0' encoding='utf-8'?>\n<h:html xmlns:h=\"http://www.w3.org/1999/xhtml\" xmlns:orx=\"http://openrosa.org/jr/xforms\" xmlns=\"http://www.w3.org/2002/xforms\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:jr=\"http://openrosa.org/javarosa\"><h:head><h:title>Followup Form</h:title><model><instance><data xmlns:jrm=\"http://dev.commcarehq.org/jr/xforms\" xmlns=\"http://openrosa.org/formdesigner/fdf1c4ff-cdf4-44e2-b282-a14b3307daf8\" uiVersion=\"1\" version=\"3\" name=\"Followup Form\"><due_note/></data></instance><itext><translation lang=\"en\" default=\"\"><text id=\"due_note-label\"><value>What is due at this visit?</value></text></translation></itext><bind nodeset=\"/data/due_note\" type=\"xsd:string\"/></model></h:head><h:body><input ref=\"/data/due_note\"><label ref=\"jr:itext('due_note-label')\"/></input></h:body></h:html>",
+ 		"8db7b1671aa2415192ff919eed3312d6.xml": "<?xml version='1.0' encoding='utf-8'?>\n<h:html xmlns:h=\"http://www.w3.org/1999/xhtml\" xmlns:orx=\"http://openrosa.org/jr/xforms\" xmlns=\"http://www.w3.org/2002/xforms\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:jr=\"http://openrosa.org/javarosa\"><h:head><h:title>Followup Form</h:title><model><instance><data xmlns:jrm=\"http://dev.commcarehq.org/jr/xforms\" xmlns=\"http://openrosa.org/formdesigner/519c6bcb-fe52-4551-af25-887e86d7a4f9\" uiVersion=\"1\" version=\"3\" name=\"Followup Form\"><visit_note/></data></instance><itext><translation lang=\"en\" default=\"\"><text id=\"visit_note-label\"><value>How did the visit go?</value></text></translation></itext><bind nodeset=\"/data/visit_note\" type=\"xsd:string\"/></model></h:head><h:body><input ref=\"/data/visit_note\"><label ref=\"jr:itext('visit_note-label')\"/></input></h:body></h:html>",
+diff --git a/proof/hq-apps/hq-case-lists/expected.json b/proof/hq-apps/hq-case-lists/expected.json
+index d8658335a..6f77ecc04 100644
+--- a/proof/hq-apps/hq-case-lists/expected.json
++++ b/proof/hq-apps/hq-case-lists/expected.json
+@@ -63,6 +63,7 @@
+ 		"menus-and-case-lists/1-plain-over-a-property-that-is-not-a-select-with-options",
+ 		"menus-and-case-lists/10-markdown-outside-the-link-shape",
+ 		"menus-and-case-lists/2-date-date-format-d-m-y-d-m-y-m-d-y-m-d-y-b-d-y",
++		"menus-and-case-lists/21-translatable-enum-authored",
+ 		"menus-and-case-lists/3-time-ago-time-ago-interval-the-7-menu-values-years-months",
+ 		"menus-and-case-lists/4-phone",
+ 		"menus-and-case-lists/5-enum-id-mapping",
+@@ -126,6 +127,7 @@
+ 		"case-names-checked",
+ 		"sort-rule-kept-as-hidden-column",
+ 		"list-settings-respelled",
++		"column-choice-wording-rekeyed",
+ 		"sort-by-entry-with-a-blank-name-dropped"
+ 	]
+ }
+diff --git a/proof/hq-apps/hq-case-lists/seed.json b/proof/hq-apps/hq-case-lists/seed.json
+index 65ee799fb..9ee315ef5 100644
+--- a/proof/hq-apps/hq-case-lists/seed.json
++++ b/proof/hq-apps/hq-case-lists/seed.json
+@@ -45,6 +45,10 @@
+ 	"values": {
+ 		"patient/dob": [
+ 			"2000-01-01"
++		],
++		"patient/village": [
++			"north",
++			"south"
+ 		]
+ 	},
+ 	"userData": [],
 diff --git a/proof/matrix/bases/case_lists.py b/proof/matrix/bases/case_lists.py
 index 071b703c4..576a67056 100644
 --- a/proof/matrix/bases/case_lists.py
