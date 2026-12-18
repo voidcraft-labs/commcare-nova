@@ -11,7 +11,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 42
+          fetch-depth: 3
+      - name: Check out the tested base before installing dependencies
+        run: |
+          set -euo pipefail
+          cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
+          base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
+          prior=$(git rev-parse HEAD)
+          git fetch --no-tags --depth=1 origin "$base"
+          git switch --detach "$base"
+          git config user.name "$(git show -s --format=%an "$prior")"
+          git config user.email "$(git show -s --format=%ae "$prior")"
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -25,15 +35,95 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Check names on tab filters and untyped Search rows
+      - name: Create the candidate with the staged hook
+        id: candidate
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/expressions/__tests__/csqlRead.test.ts lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts lib/domain/__tests__/platform.test.ts
-      - name: Check the same behavior on earlier sources
-        if: ${{ !cancelled() }}
+          set -euo pipefail
+          base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
+          git apply --index "$RUNNER_TEMP/changes.patch"
+          test "$(git write-tree)" = "095105a92c220277bf113467015ec4ce392c2961"
+          git diff --cached --check
+          echo 'staged=true' >> "$GITHUB_OUTPUT"
+          npx lefthook install
+          test -x "$(git rev-parse --git-path hooks/pre-commit)"
+          RAYON_NUM_THREADS=2 git commit -m 'Read case properties by their saved names and keep the right case on each screen' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
+          git diff --exit-code HEAD
+          git diff --check "$base"..HEAD
+          git rev-parse HEAD HEAD^{tree} HEAD^
+          git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD "^$base"
+          git bundle verify "$RUNNER_TEMP/candidate.bundle"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate.bundle
+          if-no-files-found: error
+          retention-days: 3
+      - name: Verify the project after staged formatting
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: npm run lint -- --diagnostic-level=warn --max-diagnostics=none --colors=off
+      - name: Check types
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: npm run typecheck
+      - uses: ./.github/actions/pull-test-image
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Check the same restored names on main
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
-          git restore --source=c10dea86 --worktree -- lib components ':!**/__tests__/**'
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/expressions/__tests__/csqlRead.test.ts -t "refuses a period HQ" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
-          tail -46 "$RUNNER_TEMP/controls"
-          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD)
+          git switch --detach "$candidate^"
+          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
+          paths=(lib/commcare/reader/caseList/__tests__/columns.hqFormats.test.ts lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/preloads.test.ts lib/commcare/reader/expressions/__tests__/csqlRead.test.ts lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/search/__tests__/rows.test.ts lib/commcare/reader/xform/__tests__/kinds.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/reader/__tests__/heldTexts.test.ts)
+          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
+          result=0
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'keeps mapping and interval overrides|publishes a formatted case cell|keeps a worker date sort|preload.*name|name.*preload|offers only valid platforms|first restored case|exact restored property lost|keeps .*as one property|property read by its restored case name|keeps a dotted restored property|untyped Search requirement|keeps a guarded match|untyped case choice labels|untyped device read|checks the chosen case property supplied|checks a Web-only|retains an accented property key' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
+          test "$result" -eq 1
+          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
+          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
+      - name: Check case reads, menu columns and worker labels
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: >-
+          NO_COLOR=1 npm test -- --maxWorkers=2
+          components/builder/case-list-config/__tests__/columnEditorSchemas.test.ts
+          components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
+          components/builder/case-list-config/__tests__/searchOrderKey.test.ts
+          components/builder/case-list-config/__tests__/seeds.test.ts
+          components/builder/case-list-config/__tests__/tileBornValid.test.ts
+          components/builder/case-list-config/__tests__/tileMutationPlan.test.ts
+          components/builder/case-operations/__tests__/seeds.test.ts
+          components/builder/editor/fields/__tests__/optionsSourceModel.test.ts
+          lib/agent/authoring/__tests__/queryExpressions.test.ts
+          lib/agent/tools/__tests__/caseProperties.test.ts
+          lib/agent/tools/__tests__/renameCaseProperties.test.ts
+          lib/case-store/postgres/__tests__/store.postgres.test.ts
+          lib/commcare/__tests__/caseListOrderParity.test.ts
+          lib/commcare/__tests__/localeFile.test.ts
+          lib/commcare/reader/__tests__/heldTexts.test.ts
+          lib/commcare/reader/caseList/__tests__/columns.hqFormats.test.ts
+          lib/commcare/reader/caseList/__tests__/listCanon.test.ts
+          lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts
+          lib/commcare/reader/caseManagement/__tests__/preloads.test.ts
+          lib/commcare/reader/expressions/__tests__/csqlRead.test.ts
+          lib/commcare/reader/expressions/__tests__/findings.test.ts
+          lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts
+          lib/commcare/reader/search/__tests__/promptRefusals.test.ts
+          lib/commcare/reader/search/__tests__/rows.test.ts
+          lib/commcare/reader/xform/__tests__/kinds.test.ts
+          lib/commcare/validator/__tests__/platformAvailability.test.ts
+          lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts
+          lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts
+          lib/doc/__tests__/caseColumnOptionHistory.test.ts
+          lib/doc/__tests__/casePropertyRenames.test.ts
+          lib/domain/__tests__/casePropertyName.test.ts
+          lib/domain/__tests__/detailTabWording.test.ts
+          lib/domain/__tests__/platformUses.test.ts
+          lib/domain/expression/__tests__/jsonSchema.test.ts
+          lib/domain/expression/__tests__/typeCheckerCsql.test.ts
+          lib/domain/expression/__tests__/types.test.ts
+          lib/preview/engine/__tests__/caseDataBindingClient.test.ts
+          lib/preview/engine/__tests__/caseReadChoreography.test.ts
+          lib/doc/__tests__/wholeAppDerivationCost.test.ts
+          lib/domain/__tests__/caseListOrder.test.ts
+          lib/commcare/reader/caseManagement/__tests__/catalog.test.ts
