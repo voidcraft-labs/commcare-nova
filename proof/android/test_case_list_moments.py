@@ -10,7 +10,8 @@ import pytest
 from proof.android import observe
 from proof.android.navigation import nav
 from proof.formplayer.test_case_list_moments import (
-    COMPARISONS, LOOKUP, PATIENTS, TAB, _check_patients, _features, _members, _patients, _save_case_lists, _stages,
+    COMPARISONS, LOOKUP, PATIENTS, TAB, _check_patients, _features,
+    _member_stages, _members, _patients, _save_case_lists, _stages,
 )
 from proof.matrix.authoring import Authoring
 from proof.observe import services
@@ -98,12 +99,12 @@ def test_android_keeps_hq_comparisons_beside_a_new_instant_filter(
                 )
 
 
-def test_android_keeps_a_child_row_filter_on_the_selected_household(android_documents, hq, android_evidence):
+def test_android_keeps_a_child_row_filter_on_the_selected_household(android_documents, hq, editor_driver, android_evidence):
     document = android_documents["hq-case-management"]
     with webapps_hq.authored_project(document, "A") as project:
-        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        author = Authoring(project.unit, {}, document.id, editor_driver, project.unit.operation)
         database = _members(project, author)
-        for stage in _stages(project, author, "members"):
+        for stage in _member_stages(project, author):
             with project.released(services.formplayer(), database=database, label=f"members-{stage}") as release:
                 blobs = Blobs()
                 record = observe.app(
@@ -120,5 +121,6 @@ def test_android_keeps_a_child_row_filter_on_the_selected_household(android_docu
                 [family, members] = households["detail"]["tabs"]
                 assert family["title"] == "Household" and members["title"] == "Members", households
                 assert members["nodeset"], members
-                [row] = members["rows"]["rows"]
-                assert "Juniper" in row["texts"], row
+                [by_name, by_property] = members["rows"]["rows"]
+                assert "Juniper" in by_name["texts"], by_name
+                assert "Willow" in by_property["texts"], by_property

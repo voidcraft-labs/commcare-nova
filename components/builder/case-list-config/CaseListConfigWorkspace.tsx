@@ -35,6 +35,7 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -92,7 +93,10 @@ import {
 	useBlueprintMutations,
 } from "@/lib/doc/hooks/useBlueprintMutations";
 import { useEffectiveCaseTypes } from "@/lib/doc/hooks/useCaseTypes";
-import { useCaseWorkspaceBoundaryVerdicts } from "@/lib/doc/hooks/useCaseWorkspaceVerdicts";
+import {
+	useCaseWorkspaceBoundaryVerdicts,
+	useDetailChoiceGuards,
+} from "@/lib/doc/hooks/useCaseWorkspaceVerdicts";
 import { useModule } from "@/lib/doc/hooks/useEntity";
 import { useIsBareCaseListModule } from "@/lib/doc/hooks/useModuleIds";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
@@ -120,6 +124,7 @@ import {
 	emptyCaseListConfig,
 	type Field,
 	fieldCaseWriteViews,
+	hasColumnPropertyName,
 	humanizeId,
 	isCaptureField,
 	isOwnerOnlyCaseSearchConfig,
@@ -139,6 +144,8 @@ import {
 	visibleSearchInputs,
 } from "@/lib/domain";
 import { formContextPatch } from "@/lib/domain/caseFormContext";
+import { caseTypeIn } from "@/lib/domain/caseTypes";
+import { detailTabOrdersBy } from "@/lib/domain/detailTabs";
 import type { Expression } from "@/lib/domain/expression";
 import { resolveAppLanguage } from "@/lib/domain/localization";
 import { requestedRecordTypes } from "@/lib/domain/modules";
@@ -174,6 +181,7 @@ import {
 import { DetailCanvas } from "./canvas/DetailCanvas";
 import { SearchCanvas } from "./canvas/SearchCanvas";
 import { SearchConditionCanvas } from "./canvas/SearchConditionCanvas";
+import { columnEditorCaseType } from "./columnSources";
 import {
 	type CaseListConfigErrorAreas,
 	caseListConfigVerdicts,
@@ -212,6 +220,7 @@ import {
 	nextFreeTilePlacement,
 	placementForJoiningTile,
 	tileMembership,
+	tileRevealDisabledReason,
 } from "./tile/tileModel";
 import {
 	planTileGrouping,
@@ -226,11 +235,14 @@ import { TILE_PRESETS, type TilePresetId } from "./tile/tilePresets";
 import { newUuid } from "./uuid";
 import {
 	type CaseDisplaySurface,
+	deleteColumnDisabledReason,
+	hideColumnControl,
 	keepColumnOnList,
 	LIST_SEARCH_SWITCH_LABEL,
 	listSearchSwitch,
+	planColumnHide,
 	projectCaseWorkspaceColumns,
-	removeColumnFromDisplay,
+	resultsLinkDisabledReasons,
 	showColumnOnDisplay,
 	takeColumnOffList,
 } from "./workspaceProjection";
@@ -582,6 +594,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		? effectiveCaseSearchConfig(mod)
 		: undefined;
 	const boundaryVerdicts = useCaseWorkspaceBoundaryVerdicts(moduleUuid);
+	const detailChoices = useDetailChoiceGuards(moduleUuid);
 	/* A menu that opens on the cases its search finds, with nothing to fill
 	 * in: Results first and no visible Search field. */
 	const opensResultsAutomatically =
@@ -1029,7 +1042,8 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		[openSearchCondition],
 	);
 
-	const ct = caseTypes.find((c) => c.name === caseType);
+	const ct =
+		caseType === undefined ? undefined : caseTypeIn(caseTypes, caseType);
 	const formsAboveSearchNote =
 		mod !== undefined && moduleShowsFormsInMenuAbove(mod)
 			? "This menu shows its forms in the menu above. Its case list has no Search button."
@@ -1058,9 +1072,8 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	const addResultsDisabledReason =
 		addDisabledReason ?? (tileHasRoom ? undefined : TILE_FULL_REASON);
 
-	/** Give a column the place it needs to join Results, or `null` when the
-	 *  tile has no room for it. Returns the column untouched when Results is
-	 *  showing rows. */
+	/** A field joining Results needs an available place and a compatible
+	 *  saved format. Rows leave its saved cell untouched. */
 	const placedForResults = (column: Column): Column | null => {
 		if (config.tile === undefined) return column;
 		const place = placementForJoiningTile(config, column);
@@ -1309,19 +1322,15 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		const visible = projectCaseWorkspaceColumns(config);
 		if (surface === "list" && visible.listVisible.length <= 1) return;
 		const label = columnDisplayLabel(column);
-		const hidden = removeColumnFromDisplay(
-			config.columns,
-			column.uuid,
+		const { hidden, mutations } = planColumnHide(
+			requireRetainedModuleUuid(moduleUuid),
+			config,
+			column,
 			surface,
-		).find((candidate) => candidate.uuid === column.uuid);
-		if (hidden === undefined) return;
-		const outcome = commitFieldChanges(
-			columnSnapshotMutations(
-				requireRetainedModuleUuid(moduleUuid),
-				column,
-				hidden,
-			),
+			detailChoices,
 		);
+		if (!hidden) return;
+		const outcome = commitFieldChanges(mutations);
 		if (!outcome.ok) return;
 		pendingCanvasFocusRef.current = surface;
 		/* Hiding from Results says what the list's search then matches, in
@@ -1369,11 +1378,18 @@ function useController(target: CaseListWorkspaceTarget | null) {
 			surface,
 		).find((candidate) => candidate.uuid === column.uuid);
 		if (shown === undefined) return;
+		if (surface === "list") {
+			const reason = resultsLinkDisabledReasons(config).get(column.uuid);
+			if (reason) {
+				setWorkspaceAnnouncement(reason);
+				return;
+			}
+		}
 		const target = surface === "list" ? placedForResults(shown) : shown;
-		/* A full tile is stated where the gesture happened; the only fix is
-		 * elsewhere on the grid. */
 		if (target === null) {
-			setWorkspaceAnnouncement(TILE_FULL_REASON);
+			setWorkspaceAnnouncement(
+				tileRevealDisabledReason(shown, config.tile) ?? TILE_FULL_REASON,
+			);
 			return;
 		}
 		/* The saved definition is already fully valid. The same gate still
@@ -1385,6 +1401,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 				id,
 				config,
 				columnSnapshotMutations(id, column, target),
+				detailChoices,
 			),
 		);
 		if (!outcome.ok) {
@@ -1777,27 +1794,25 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	//
 	// Turning the tile on lands its placements in the SAME gated batch as
 	// the switch, so the grid an author arrives at already works. Turning
-	// it off touches only the layout slot, so every cell survives and the
-	// drawing comes back intact.
-	const tileDisabledReason = useMemo(() => {
-		if (config.tile !== undefined || moduleUuid === undefined) return undefined;
-		const plan = planTileLayoutEnable({ moduleUuid, config });
-		return plan.ok ? undefined : plan.reason;
-	}, [config, moduleUuid]);
+	// it off keeps every cell and leaves hidden expressions out of List
+	// search where a row can't store the raw property.
+	const arrangementPlan = useMemo(() => {
+		if (moduleUuid === undefined) return;
+		return config.tile === undefined
+			? planTileLayoutEnable({ moduleUuid, config })
+			: planTileLayoutDisable({ moduleUuid, config, choices: detailChoices });
+	}, [config, moduleUuid, detailChoices]);
 
 	const setArrangement = useCallback(
 		(next: CaseListArrangement) => {
+			if (!arrangementPlan || (next === "tile") === (config.tile !== undefined))
+				return;
+			if (!arrangementPlan.ok) {
+				setWorkspaceAnnouncement(arrangementPlan.reason);
+				return;
+			}
 			if (next === "tile") {
-				if (config.tile !== undefined) return;
-				const plan = planTileLayoutEnable({
-					moduleUuid: requireRetainedModuleUuid(moduleUuid),
-					config,
-				});
-				if (!plan.ok) {
-					setWorkspaceAnnouncement(plan.reason);
-					return;
-				}
-				if (commitMany([...plan.mutations]).ok) {
+				if (commitMany([...arrangementPlan.mutations]).ok) {
 					setWorkspaceAnnouncement(
 						"Results now shows a tile. Every field has a place on the grid.",
 					);
@@ -1805,10 +1820,9 @@ function useController(target: CaseListWorkspaceTarget | null) {
 				return;
 			}
 			const persisted = config.tile?.persistOnForms === true;
-			if (config.tile === undefined) return;
 			if (
 				commitMany([
-					...planTileLayoutDisable(requireRetainedModuleUuid(moduleUuid)),
+					...arrangementPlan.mutations,
 					...retireCaseFormContextTile(
 						docApi.getState().doc,
 						requireRetainedModuleUuid(moduleUuid),
@@ -1825,7 +1839,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 				);
 			}
 		},
-		[commitMany, config.columns, config.tile, moduleUuid, config, docApi],
+		[arrangementPlan, commitMany, config.tile, moduleUuid, docApi],
 	);
 
 	const closeSelectionReviewForNavigation = useCallback(() => {
@@ -2430,7 +2444,13 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		excludedOwnerIdsBroken,
 		searchButtonConditionBroken,
 		tileIssues,
-		tileDisabledReason,
+		arrangementDisabledReason:
+			arrangementPlan && !arrangementPlan.ok
+				? arrangementPlan.reason
+				: undefined,
+		rowsConsequence: arrangementPlan?.ok
+			? arrangementPlan.rowsConsequence
+			: undefined,
 		setArrangement,
 		setCaseSelection: (
 			next: CaseListConfig["selection"],
@@ -2670,7 +2690,8 @@ export function CaseListWorkspaceCanvas() {
 		excludedOwnerIdsBroken,
 		searchButtonConditionBroken,
 		tileIssues,
-		tileDisabledReason,
+		arrangementDisabledReason,
+		rowsConsequence,
 		setArrangement,
 		setCaseSelection,
 		pendingMapLayer,
@@ -2831,7 +2852,8 @@ export function CaseListWorkspaceCanvas() {
 							dependencyReview={resultsDependencyReview}
 							onReturnToSearchField={returnToInputRemovalReview}
 							tileIssues={tileIssues}
-							tileDisabledReason={tileDisabledReason}
+							arrangementDisabledReason={arrangementDisabledReason}
+							rowsConsequence={rowsConsequence}
 							onNamedTileChange={(namedSlots, rawSlots) => {
 								const { rawSlots: prior, ...tile } = config.tile ?? {};
 								const result = commitLayout([
@@ -2943,7 +2965,7 @@ export function CaseListWorkspaceCanvas() {
 				ct && (
 					<MapLayerSetupDialog
 						config={config}
-						properties={ct.properties}
+						properties={ct.properties.filter(hasColumnPropertyName)}
 						column={pendingMapLayer.next}
 						onCancel={cancelMapLayer}
 						onSave={saveMapLayer}
@@ -3074,7 +3096,13 @@ function resolveInspector(args: ResolveInspectorArgs): {
 							listVisibleCount={projection.listVisible.length}
 							caseTypes={args.caseTypes}
 							userProperties={args.userProperties}
-							currentCaseType={args.caseType}
+							currentCaseType={columnEditorCaseType(
+								args.docApi.getState().doc,
+								args.moduleUuid,
+								args.caseType,
+								surface,
+								column,
+							)}
 							searchIsEffective={args.searchIsEffective}
 							tileOn={args.tileOn}
 							tileIssues={args.tileIssues.get(column.uuid) ?? NO_TILE_ISSUES}
@@ -3265,14 +3293,37 @@ function ColumnInspectorBody({
 }) {
 	const canEdit = useCanEdit();
 	const orderPlan = useCaseListOrderPlan(moduleUuid, config);
+	const listField = orderPlan?.fields.find(
+		(field) => field.column.uuid === column.uuid,
+	);
+	const needsRawField =
+		listField?.hidden === true ||
+		(listField === undefined && column.sort !== undefined);
 	const [confirmingDelete, setConfirmingDelete] = useState(false);
 	/* Focus lands here when the tile section removes itself, its own button
 	 * goes with it, and an unmounted action never drops focus on the page. */
 	const hideRef = useRef<HTMLButtonElement>(null);
+	const hideHintId = useId();
 	const screenName = surfaceDisplayName(surface);
-	const keepLastResult = surface === "list" && visibleCount <= 1;
-	const deleteWouldRemoveLastResult =
-		column.visibleInList !== false && listVisibleCount <= 1;
+	const detailChoices = useDetailChoiceGuards(moduleUuid);
+	const hide = useMemo(
+		() =>
+			moduleUuid === undefined
+				? hideColumnControl(column, surface, config.tile)
+				: planColumnHide(moduleUuid, config, column, surface, detailChoices),
+		[moduleUuid, config, column, surface, detailChoices],
+	);
+	const hideDisabledReason =
+		surface === "list" && visibleCount <= 1
+			? "People need at least one piece of information to choose a case. Add another before hiding this one."
+			: hide.disabledReason;
+	const deleteDisabledReason = useMemo(
+		() =>
+			column.visibleInList !== false && listVisibleCount <= 1
+				? "People need at least one piece of information to choose a case. Add another before deleting this one."
+				: deleteColumnDisabledReason(config, column, detailChoices),
+		[column, config, listVisibleCount, detailChoices],
+	);
 	const displayedOn = [
 		...(column.visibleInList !== false ? ["Results"] : []),
 		...(column.visibleInDetail !== false ? ["Details"] : []),
@@ -3307,6 +3358,8 @@ function ColumnInspectorBody({
 				key={column.uuid}
 				value={column}
 				onChange={onChange}
+				needsRawField={needsRawField}
+				detailOrderField={detailTabOrdersBy(config, column.uuid)}
 				caseTypes={caseTypes}
 				userProperties={userProperties}
 				currentCaseType={currentCaseType}
@@ -3360,8 +3413,8 @@ function ColumnInspectorBody({
 					ref={hideRef}
 					type="button"
 					onClick={onHide}
-					disabled={keepLastResult}
-					aria-disabled={keepLastResult}
+					disabled={hideDisabledReason !== undefined}
+					aria-describedby={hideHintId}
 					variant="outline"
 					/* The disabled branch only restated what `disabled` already
 					 * does: one 0.6 opacity, hover gated off. */
@@ -3370,22 +3423,21 @@ function ColumnInspectorBody({
 					<Icon icon={tablerEyeOff} width="15" height="15" />
 					Hide from {screenName}
 				</Button>
-				<p className="mt-2 text-[12px] leading-relaxed text-nova-text-muted">
-					{keepLastResult
-						? "People need at least one piece of information to choose a case. Add another before hiding this one."
-						: `You can add it back from Add information in ${screenName}`}
+				<p
+					id={hideHintId}
+					className="mt-2 text-[12px] leading-relaxed text-nova-text-muted"
+				>
+					{hideDisabledReason ??
+						hide.description ??
+						`You can add it back from Add information in ${screenName}`}
 				</p>
 			</div>
 			<RemoveRow
 				label="Delete information"
 				onClick={() => setConfirmingDelete(true)}
-				disabledReason={
-					deleteWouldRemoveLastResult
-						? "People need at least one piece of information to choose a case. Add another before deleting this one."
-						: undefined
-				}
+				disabledReason={deleteDisabledReason}
 			/>
-			{!deleteWouldRemoveLastResult && (
+			{!deleteDisabledReason && (
 				<p className="-mt-1 text-[12px] leading-relaxed text-nova-text-muted">
 					Deleting this information won't delete saved case data
 				</p>
@@ -3396,11 +3448,17 @@ function ColumnInspectorBody({
 						<AlertDialogTitle className="font-display tracking-tighter">
 							Delete {columnDisplayLabel(column)}?
 						</AlertDialogTitle>
-						<AlertDialogDescription>{deleteDescription}</AlertDialogDescription>
+						<AlertDialogDescription>
+							{deleteDisabledReason ?? deleteDescription}
+						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogAction variant="destructive" onClick={onDelete}>
+						<AlertDialogAction
+							variant="destructive"
+							disabled={deleteDisabledReason !== undefined}
+							onClick={onDelete}
+						>
 							Delete
 						</AlertDialogAction>
 					</AlertDialogFooter>

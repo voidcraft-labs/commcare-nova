@@ -173,11 +173,14 @@ export function nameAfterReachedPropertyRename(
  * types can agree on a value type while having different choice labels. An
  * open link can read an older property absent from every known definition. */
 export function propertiesReachedByColumn(
-	column: Pick<PropertyColumn, "via">,
+	column: Pick<PropertyColumn, "via" | "readFrom">,
 	origin: string | undefined,
 	types: readonly CaseType[],
 	currentField?: string,
 ): readonly CaseProperty[] {
+	// A worker record can be read even when no menu lists that type.
+	if (column.readFrom === "worker-record")
+		return caseTypeIn(types, USERCASE_CASE_TYPE)?.properties ?? [];
 	if (origin === undefined) return [];
 	const scope = columnPropertyScope(column, origin, types);
 	if (!scope.open && scope.types.length === 1)

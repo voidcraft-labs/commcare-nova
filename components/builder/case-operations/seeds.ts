@@ -30,6 +30,7 @@ import {
 	type CaseProperty,
 	type CasePropertyDataType,
 	type CaseTarget,
+	hasAuthoredCasePropertyName,
 	humanizeId,
 	proseText,
 	type TargetedCaseOperation,
@@ -223,7 +224,9 @@ export function writePickerProperties(
 					property === opened ? { ...property, data_type: "date" } : property,
 				);
 	return offered.filter(
-		(property) => !isReservedCaseOperationProperty(property.name),
+		(property) =>
+			hasAuthoredCasePropertyName(property) &&
+			!isReservedCaseOperationProperty(property.name),
 	);
 }
 

@@ -1000,6 +1000,7 @@ named here, rather than by every document's checks:
 
 | What | Held by | What it shows |
 | --- | --- | --- |
+| Case property reads | `proof/editors/test_case_property_reads.py` | Core, Web Apps and Android select the same member after HQ editor saves and two Nova publishes. A Case Management preload and a calculation read `aΩprobe`, then another property already on that case. An independent calculation still reads the original value. The test checks missing values, case list filtering and the separate names HQ accepts in a preload, a calculation and a form display condition. |
 | Defect 4's add-ons | `proof/views/test_add_ons.py` | an add-on a person turned on in HQ (Menu Mode, over `targeted-hq-side-state`) is offered by HQ's module page after their save, and still offered after Nova's next publish |
 | Finding 56 in every device zone | the `expression` native family ("Native proofs") | the lane's documents run every runtime in UTC (`proof/core/client.py::JVM_OPTIONS`, `proof/formplayer/webapps.py::TIMEZONE`, the container's `TZ`), so a comparison that depends on the reader's zone is held in four device zones and three Formplayer setups, each a JVM of its own, with values written in two further zones, and Nova's lowered comparison orders and compares by instant in each of them |
 | Finding 75's HQ half | the `csql` family's `datetime-equality` scenario | no lane check compares what HQ's search finds with Nova's meaning (`csql@A` is a refusal check, and proof 3 compares the readers with each other), so HQ's case search over cases its receiver saved returns the expected ids for `=`, `!=` and `in` on a date and time, as Postgres does |
@@ -7322,6 +7323,15 @@ Repeat the second command for API 29 and API 35, one device at a time. The probe
 lexer once per run, records every native range and checks it against Nova’s supported ranges. The
 minimum Android and JVM runs require exact agreement. Later Android versions must retain every
 minimum-version name. Each known fingerprint must reproduce its full recorded digest.
+
+The Android Preview workflow exercises the installed parser on APIs 23, 29
+and 35. Select `nativeCaseNames`, `nativeCasePropertyNames` and
+`nativeNewerCaseNames` together. The receipts include the connection bind,
+case update, preload and direct calculation on each version. For example,
+the Georgian letter in `aაprobe` prevents a case property bind and preload
+on API 23. Both open on APIs 29 and 35. A property such as `a名字` still
+fails on all three. Android admission continues to require the API 23
+alphabet. A Web Apps declaration uses its own runtime's grammar.
 
 The HQ-authored `hq-lookup-names` app selects original values from both a dotted and a Unicode
 table. Its form condition reads the first matching zone’s dotted column next to a digit. Two variants change that

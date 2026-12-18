@@ -13,6 +13,7 @@ import {
 	generatedKeyCanShow,
 	generatedStringProducersOf,
 } from "../generatedStringProducers";
+import { enumLocaleStem } from "../suite/case-list/wording";
 import type { AppStringTable } from "./types";
 
 /** What a generated key's id names. `menu` and `form` are positions, as the id spells them. */
@@ -156,8 +157,22 @@ export function classifyGeneratedTranslationKeys(
 	media: (one: HeldGeneratedKey) => MediaKeyReading | undefined = () =>
 		undefined,
 ): readonly GeneratedKeyVerdict[] {
-	return held.map((one): GeneratedKeyVerdict => {
-		if (one.value === "") return { kind: "inert" };
+	// An HQ enum key must contain the exact expression and position HQ
+	// generated. The short spelling used in a local archive isn't an alias
+	// in HQ. Match the whole stem once per incoming key, then let the same
+	// output registry check the suffix, wording and language.
+	const compact = new Map<string, string>();
+	for (const [local, hq] of table.optionLocaleStems ?? [])
+		compact.set(hq, local);
+	return held.map((entry): GeneratedKeyVerdict => {
+		if (entry.value === "") return { kind: "inert" };
+		const stem = compact.size ? enumLocaleStem(entry.id) : undefined;
+		if (stem && table.optionLocaleStems?.has(stem)) return { kind: "inert" };
+		const local = stem && compact.get(stem);
+		const one =
+			stem && local
+				? { ...entry, id: local + entry.id.slice(stem.length) }
+				: entry;
 		const wording =
 			table.wordingUnits && Object.hasOwn(table.wordingUnits, one.id)
 				? table.wordingUnits[one.id]

@@ -5,7 +5,11 @@ import { numericAnswerText } from "./numberLiteral";
 
 /** The case store and explicit test populations admit the same saved values. */
 export function createCasePropertyValidator(): Ajv2020 {
-	const ajv = new Ajv2020({ strict: false, strictNumbers: true });
+	const ajv = new Ajv2020({
+		strict: false,
+		strictNumbers: true,
+		ownProperties: true,
+	});
 	addFormats(ajv);
 	ajv.addFormat(SUBMITTED_DECIMAL_FORMAT, (text: string) => {
 		// A Java long or double's native spelling fits comfortably in 32 characters.

@@ -12,6 +12,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { workerWording } from "@/lib/doc/localizationWorkspace";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { moduleCaseProperties } from "@/lib/doc/moduleCaseProperties";
 import { referencingSlotsOf } from "@/lib/doc/referenceIndex";
 import {
 	caseListModuleMutations,
@@ -29,6 +30,7 @@ import {
 	casePropertyTargetKey,
 	idMappingColumn,
 	makeTranslationUnitId,
+	plainColumn,
 	projectLocalizedModule,
 	resolveTranslationUnitValue,
 	simpleSearchInputDef,
@@ -52,6 +54,80 @@ function apply(doc: BlueprintDoc, mutations: readonly Mutation[]) {
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 	return verdict.nextDoc;
 }
+
+it("renames fields on a menu that lists another menu’s forms with one tab layout walk", () => {
+	const count = 48;
+	let starts = 0;
+	const doc = editDoc(twoMenus(), (draft) => {
+		draft.caseTypes?.[0].properties.push({
+			name: "area",
+			label: proseText("Area"),
+		});
+		const list = draft.modules[ROUTE].caseListConfig;
+		if (!list) throw new Error("Missing clinic list.");
+		const first = list.columns[0].uuid;
+		list.detailTabs = [
+			{
+				uuid: testUuid("clinic-tab"),
+				title: "Patient",
+				get startColumnUuid() {
+					starts++;
+					return first;
+				},
+			},
+		];
+		for (let i = 0; i < count; i++) {
+			const uuid = testUuid(`clinic-area-${i}`);
+			list.columns.push(
+				plainColumn(uuid, "area", "Area", {
+					visibleInDetail: false,
+					visibleInList: false,
+					notOnList: true,
+				}),
+			);
+			list.detailColumnOrder.push(uuid);
+			list.listColumnOrder.push(uuid);
+		}
+	});
+	// Keep the original tab objects (and their counters) on a writable
+	// copy of the layout. A fresh index per column would read each start
+	// once per field instead of once per layout.
+	const copy = structuredClone(doc.modules[ROUTE]);
+	const tabs = doc.modules[ROUTE].caseListConfig?.detailTabs;
+	if (!copy.caseListConfig || !tabs) throw new Error("Missing clinic tabs.");
+	copy.caseListConfig.detailTabs = [...tabs];
+	starts = 0;
+	const columns = [...moduleCaseProperties(doc, copy)].filter(
+		(ref) => ref.name === "area",
+	);
+	expect(columns).toHaveLength(count);
+	expect(
+		columns.every(
+			(ref) => ref.types.length === 1 && ref.types[0] === "patient",
+		),
+	).toBe(true);
+	expect(starts).toBeGreaterThan(0);
+	expect(starts).toBeLessThanOrEqual(3);
+	const renamed = apply(doc, [
+		{
+			kind: "renameCaseProperties",
+			renames: [{ caseType: "patient", from: "area", to: "district" }],
+		},
+	]);
+	const saved = renamed.modules[ROUTE].caseListConfig?.columns.slice(1);
+	expect(saved).toHaveLength(count);
+	expect(
+		saved?.every(
+			(column) => column.kind === "plain" && column.field === "district",
+		),
+	).toBe(true);
+	expect(
+		referencingSlotsOf(
+			renamed,
+			casePropertyTargetKey("patient", "district"),
+		).get(ROUTE),
+	).toContain("case_list_column_field");
+});
 
 it("indexes and rewrites a shared form route’s own Android lookup against its inherited case type", () => {
 	const source = twoMenus();

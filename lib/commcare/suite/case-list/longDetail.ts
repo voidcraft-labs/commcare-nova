@@ -68,8 +68,8 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { caseColumnRestingKey } from "@/lib/domain/caseListOrder";
-import { detailTabForColumn, detailTabSpans } from "@/lib/domain/detailTabs";
-import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
+import { detailTabMembership, detailTabSpans } from "@/lib/domain/detailTabs";
+import { detailTabRowScope } from "@/lib/domain/expression/detailRowScope";
 import { detailTabWordingId } from "@/lib/domain/generatedWording";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
 import { resolveSearchResultDetailText } from "@/lib/domain/searchResultDetail";
@@ -149,6 +149,7 @@ export function buildLongDetail(args: {
 	readonly caseSource?: CaseListEmitContext["caseSource"];
 	readonly assets?: AssetManifest;
 	readonly imageMappingLocales?: CaseListEmitContext["imageMappingLocales"];
+	readonly optionLocaleStems?: CaseListEmitContext["optionLocaleStems"];
 	readonly lookupNaming?: LookupWireNaming;
 	/** The word the archive's target keeps each column's property under (`CaseListEmitContext.columnFieldWord`). */
 	readonly columnFieldWord?: ColumnFieldWordOf;
@@ -214,6 +215,7 @@ export function buildLongDetail(args: {
 		...(args.imageMappingLocales && {
 			imageMappingLocales: args.imageMappingLocales,
 		}),
+		optionLocaleStems: args.optionLocaleStems,
 		...(args.lookupNaming && { lookupNaming: args.lookupNaming }),
 		...(args.columnFieldWord && { columnFieldWord: args.columnFieldWord }),
 	};
@@ -233,25 +235,40 @@ export function buildLongDetail(args: {
 		(column) => column.visibleInDetail !== false,
 	);
 	const lookupTypes = lookupTypeIndexFromNaming(args.lookupNaming);
-	const priorities = new Map(
-		config.detailTabs?.map((tab) => [
-			tab.uuid,
-			detailTabOrderPriorities(
-				tab,
-				mod,
-				args.doc,
-				args.lookupNaming,
-				args.columnFieldWord,
-			),
-		]),
-	);
+	// A menu that inherits its case settings can have an open projection.
+	// Walk its layout once. Even a hidden duplicate with no priority of its
+	// own stays hidden, and only within its actual tab.
+	const members = config.detailTabs && detailTabMembership(config);
+	const ordered = new Set<Uuid>();
+	const priorities = new Map<Uuid, ReadonlyMap<Uuid, number>>();
+	if (config.detailTabs && !config.detailTile) {
+		const columnsById = new Map(
+			config.columns.map((column) => [column.uuid, column]),
+		);
+		for (const tab of config.detailTabs) {
+			if (!tab.rowSource || !tab.orderFields?.length) continue;
+			for (const uuid of tab.orderFields)
+				if (members?.get(uuid)?.uuid === tab.uuid) ordered.add(uuid);
+			priorities.set(
+				tab.uuid,
+				detailTabOrderPriorities(
+					tab,
+					columnsById,
+					mod,
+					args.doc,
+					args.lookupNaming,
+					args.columnFieldWord,
+				),
+			);
+		}
+	}
 	for (let i = 0; i < shownColumns.length; i++) {
 		const column = shownColumns[i];
-		const owner = detailTabForColumn(config, column.uuid);
-		const row = detailColumnRowScope(args.doc, mod, column, lookupTypes);
+		const owner = members?.get(column.uuid);
+		const row = detailTabRowScope(args.doc, mod, owner, lookupTypes);
 		const child = row?.kind === "case" ? row.caseType : undefined;
 		const onDataTab = owner?.rowSource !== undefined && !config.detailTile;
-		const hidden = !!(onDataTab && owner.orderFields?.includes(column.uuid));
+		const hidden = ordered.has(column.uuid);
 		const priority = onDataTab
 			? priorities.get(owner.uuid)?.get(column.uuid)
 			: undefined;

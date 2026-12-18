@@ -142,7 +142,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"search-results": [1, -1],
 		"search-result-at": [2, -1],
 		"listed-case-property": [1, 2],
-		"record-property": [1, 2],
+		"record-property": [1, 3],
 		"record-id": [0, 0],
 		"stored-property": [1, 1],
 		"record-attribute": [1, 1],

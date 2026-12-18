@@ -17,6 +17,7 @@ import {
 } from "../../__tests__/chosenCaseFixture";
 import type { BlueprintDoc } from "../../blueprint";
 import { advancedSearchInputDef } from "../../modules";
+import { contentRunsOn, platformFeatureUses } from "../../platformUses";
 import { proseText } from "../../prose";
 import { settledCopyOf } from "../../settled";
 import {
@@ -37,6 +38,7 @@ import {
 	input,
 	isIn,
 	literal,
+	match,
 	matchAll,
 	matchesPattern,
 	multiSelectAll,
@@ -63,8 +65,9 @@ const LOOKUP = testUuid("csql-checker-lookup");
 
 /** The chosen-case document with Search on Members, one advanced field and
  * the properties the rules below read. */
-function searchDoc(): BlueprintDoc {
+function searchDoc(runsOnlyOn?: "android" | "web-apps"): BlueprintDoc {
 	const doc = structuredClone(chosenCaseDoc());
+	if (runsOnlyOn) doc.appSettings.runsOnlyOn = runsOnlyOn;
 	const member = doc.caseTypes?.find((type) => type.name === "member");
 	const household = doc.caseTypes?.find((type) => type.name === "household");
 	if (member === undefined || household === undefined)
@@ -222,9 +225,7 @@ describe("a pattern the worker tests before Search", () => {
 				north,
 				south,
 			);
-		const web = editDoc(searchDoc(), (draft) => {
-			draft.appSettings = { ...draft.appSettings, runsOnlyOn: "web-apps" };
-		});
+		const web = searchDoc("web-apps");
 		expect(
 			codes(PREDICATE, choose(matchesPattern(first("village"), "^N"))),
 		).toEqual(["arm-unavailable"]);
@@ -246,26 +247,18 @@ describe("a pattern the worker tests before Search", () => {
 					ifExpr(matchesPattern(username, "^a"), restored("Აprobe"), north),
 				),
 			]) {
-				expect(codes(slot, rule), said(slot, rule)).toEqual([
-					"operation-context-value",
+				expect(findings(slot, rule)).toMatchObject([
+					{
+						reason: "platform-unavailable",
+						platform: {
+							feature: "web-case-property-read",
+							platform: "android",
+						},
+					},
 				]);
 				expect(findings(slot, rule, web)).toEqual([]);
 			}
 		}
-	});
-
-	it("keeps a saved pattern inside a restored row predicate under form rules", () => {
-		const rule = eq(
-			member("age"),
-			count({
-				kind: "cases",
-				source: "casedb",
-				where: [
-					matchesPattern({ kind: "restored-property", name: "Აprobe" }, "^N"),
-				],
-			}),
-		);
-		expect(codes(search, rule), said(search, rule)).toEqual([]);
 	});
 
 	it("cannot read a candidate case as the subject or the pattern", () => {
@@ -286,6 +279,187 @@ describe("a pattern the worker tests before Search", () => {
 			}
 		}
 	});
+});
+
+describe("property names read by Search", () => {
+	const name = "Აprobe";
+	const searchFilter = {
+		entity: "module",
+		uuid: chosen.members,
+		slot: "case_search_filter",
+	} as const;
+	const validation = {
+		entity: "module",
+		uuid: chosen.members,
+		slot: "search_input_validation_rule",
+		member: { searchInputUuid: LOOKUP },
+	} as const;
+
+	const byId = (key: string): Expression => ({
+		kind: "project",
+		of: {
+			kind: "cases",
+			source: "casedb",
+			where: [eq({ kind: "prop", property: "case_id" }, literal("home-1"))],
+		},
+		value: { kind: "restored-property", name: key },
+	});
+	const byPosition = (key: string): Expression => ({
+		kind: "project",
+		of: { kind: "cases", source: "casedb", restoredPosition: 2, where: [] },
+		value: { kind: "restored-property", name: key },
+	});
+	const onParent = (key: string) =>
+		gt(
+			count({
+				kind: "filtered-nodes",
+				of: byPosition("phone"),
+				where: [
+					eq(
+						{ kind: "restored-property", name: key, parentRow: true },
+						literal("North"),
+					),
+				],
+			}),
+			literal(0),
+		);
+	const countMatches = (test: Expression) =>
+		eq(
+			member("age"),
+			count({ kind: "cases", source: "casedb", where: [test] }),
+		);
+
+	it.each([
+		[
+			"a case ID",
+			PREDICATE,
+			(key: string) => eq(member("village_name"), byId(key)),
+		],
+		[
+			"a position",
+			searchFilter,
+			(key: string) => eq(member("village_name"), byPosition(key)),
+		],
+		[
+			"a row comparison",
+			PREDICATE,
+			(key: string) =>
+				countMatches(
+					eq({ kind: "restored-property", name: key }, literal("North")),
+				),
+		],
+		[
+			"a row pattern",
+			searchFilter,
+			(key: string) =>
+				countMatches(
+					matchesPattern({ kind: "restored-property", name: key }, "^N"),
+				),
+		],
+		["a filtered property's parent", validation, onParent],
+	] as const)(
+		"checks an untyped device read through %s exactly once",
+		(_, slot, condition) => {
+			const android = searchDoc("android");
+			const web = searchDoc("web-apps");
+			expect(findings(slot, condition("__proto__x"), android)).toEqual([]);
+			for (const target of [android, web])
+				expect(findings(slot, condition("__proto__"), target)).toMatchObject([
+					{ code: "operation-context-value" },
+				]);
+			expect(findings(slot, condition(name), android)).toMatchObject([
+				{
+					reason: "platform-unavailable",
+					platform: { feature: "web-case-property-read", platform: "android" },
+				},
+			]);
+			expect(findings(slot, condition(name), web)).toEqual([]);
+		},
+	);
+
+	it("reports what HQ interpolates in a requirement before checking the worker's alphabet", () => {
+		const required = {
+			...validation,
+			slot: "search_input_required_when",
+		} as const;
+		const dotted = eq(byId("Აprobe.part"), literal("North"));
+		expect(findings(required, dotted)).toMatchObject([
+			{ reason: "search-required-property-period" },
+		]);
+		expect(findings(required, onParent("Აprobe.part"))).toMatchObject([
+			{ reason: "search-required-relative-read" },
+		]);
+		expect(findings(validation, onParent("district.code"))).toEqual([]);
+	});
+
+	function searchWith(slot: ExpressionSlotRef, condition: Expression) {
+		return editDoc(searchDoc(), (draft) => {
+			for (const type of draft.caseTypes ?? [])
+				if (type.name === "member" || type.name === "household")
+					type.properties.push({
+						name,
+						label: proseText("Region"),
+						data_type: "text",
+					});
+			const config = draft.modules[chosen.members].caseListConfig;
+			if (!config) throw new Error("The fixture lost its Search fields.");
+			if (slot.slot === "case_search_filter")
+				config.searchCondition = condition;
+			else
+				config.searchInputs = [
+					advancedSearchInputDef(LOOKUP, "lookup", "Lookup", "text", condition),
+				];
+		});
+	}
+
+	it.each([PREDICATE, searchFilter])(
+		"leaves a server property in $slot available on both platforms",
+		(slot) => {
+			for (const condition of [
+				eq(member(name), literal("x")),
+				match(prop("member", name), "x", "starts-with"),
+			]) {
+				const doc = searchWith(slot, condition);
+				expect(contentRunsOn(doc)).toEqual(["web-apps", "android"]);
+				expect(findings(slot, condition, doc)).toEqual([]);
+				// The same comparison in a shared list filter runs on the device too.
+				expect(findings(FILTER(chosen.members), condition, doc)).toMatchObject([
+					{
+						reason: "platform-unavailable",
+						platform: { feature: "web-case-property-read" },
+					},
+				]);
+			}
+		},
+	);
+
+	it.each([PREDICATE, searchFilter])(
+		"checks the chosen case property supplied by the device in $slot",
+		(slot) => {
+			const condition = eq(
+				member(name),
+				chosenCaseProperty(chosen.households, "household", name),
+			);
+			const doc = searchWith(slot, condition);
+			const path = ["right", "project", "value"];
+			expect(
+				platformFeatureUses(doc, {
+					features: new Set(["web-case-property-read"]),
+				}),
+			).toMatchObject([{ site: { ref: slot, path } }]);
+			expect(findings(slot, condition, doc)).toMatchObject([
+				{
+					path,
+					reason: "platform-unavailable",
+					platform: { feature: "web-case-property-read", platform: "android" },
+				},
+			]);
+			const web = editDoc(doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+			});
+			expect(findings(slot, condition, web)).toEqual([]);
+		},
+	);
 });
 
 it("uses device coercions inside the value of a server Search", () => {
@@ -793,6 +967,61 @@ describe("reads held for import", () => {
 });
 
 describe("a read of whatever case a link reaches", () => {
+	it.each(["own", "reached", "wrapped"] as const)(
+		"counts and checks a Web-only %s property exactly once in a device filter",
+		(kind) => {
+			const doc = editDoc(chosenCaseDoc(), (draft) => {
+				draft.caseTypes
+					?.find((type) => type.name === "member")
+					?.properties.push({
+						name: "Ა",
+						label: proseText("Region"),
+						data_type: "text",
+					});
+			});
+			const property = prop("member", "Ა");
+			const filter = match(
+				kind === "reached"
+					? {
+							...property,
+							via: { kind: "ancestor", via: [{ identifier: "home" }] },
+							readReached: true,
+						}
+					: kind === "wrapped"
+						? term(property)
+						: property,
+				"x",
+				"starts-with",
+			);
+			const app = withFilter(doc, filter);
+			expect(contentRunsOn(app)).toEqual(["web-apps"]);
+			expect(
+				platformFeatureUses(app, {
+					features: new Set(["web-case-property-read"]),
+				}),
+			).toMatchObject([
+				{
+					site: { ref: FILTER(chosen.members), path: ["property"] },
+				},
+			]);
+			const declared = (runsOnlyOn: "web-apps" | "android") =>
+				editDoc(app, (draft) => {
+					draft.appSettings.runsOnlyOn = runsOnlyOn;
+				});
+			expect(
+				findings(FILTER(chosen.members), filter, declared("android")),
+			).toMatchObject([
+				{
+					reason: "platform-unavailable",
+					platform: { feature: "web-case-property-read", platform: "android" },
+				},
+			]);
+			expect(
+				findings(FILTER(chosen.members), filter, declared("web-apps")),
+			).toEqual([]);
+		},
+	);
+
 	const reached = (identifier: string): Expression => ({
 		kind: "term",
 		term: {

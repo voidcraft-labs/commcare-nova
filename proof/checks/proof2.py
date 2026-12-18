@@ -329,13 +329,16 @@ def document_sites(document, records):
     """``build_sites`` of each build proof 2 compares on one document, A's and B's aligned to A under each
     configuration, and ``header_sites`` of the two stored apps they are built from, as one
     (``changes.merged_sites``: an element two builds place apart is no place)."""
-    from proof.checks import calculated_sort_wording, changes, observations, search_group_wording, xform_parts
+    from proof.checks import (
+        calculated_sort_wording, changes, column_choice_wording, observations, search_group_wording, xform_parts,
+    )
     from proof.checks.compare.build_files import artifact_for
 
     found = []
     for name in sorted(document.exports):
         observed = observations.republish_view(records, name)
         found.append(search_group_wording.source_sites(document, records, name))
+        found.append(column_choice_wording.source_sites(document, records, name))
         calculated = calculated_sort_wording.source_sites(document, records, name)
         found.append(calculated)
         if observed.a is not None and observed.a.build is not None and observed.b_aligned is not None:

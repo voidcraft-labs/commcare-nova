@@ -8,10 +8,12 @@
  */
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import {
+	type CaseListSortKey,
 	caseListOrderPlan,
 	choicePrefixLength,
 } from "@/lib/domain/caseListOrder";
 import type { CasePropertyDataType } from "@/lib/domain/casePropertyTypes";
+import { casePropertyIn, caseTypeIn } from "@/lib/domain/caseTypes";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
@@ -35,6 +37,7 @@ import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties"
 import type { LookupWireNaming } from "../../lookup/naming";
 import {
 	caseListOrderOptions,
+	isDatePropertySort,
 	moduleCaseListOrderPlan,
 } from "../../suite/case-list/orderPlanOptions";
 import { chargeWork, rethrowWorkStop } from "../../workMeter";
@@ -1205,8 +1208,9 @@ export function retainSortComparisons(
 	const config = doc.modules[moduleUuid]?.caseListConfig;
 	if (!mod || !config) return doc;
 	const properties =
-		effectiveCaseTypes(doc).find((type) => type.name === mod.caseType)
-			?.properties ?? [];
+		mod.caseType === undefined
+			? []
+			: (caseTypeIn(effectiveCaseTypes(doc), mod.caseType)?.properties ?? []);
 	const options = caseListOrderOptions(mod, doc, mediaOn, lookupNaming);
 	const plan = caseListOrderPlan(config, properties, {
 		...options,
@@ -1314,12 +1318,6 @@ export function retainSortComparisons(
 	});
 }
 
-/** The property types whose raw value Nova's sort element names a `date` comparison
- *  (`hqJson/caseList.ts::sortElementType`). */
-const DATE_CLASS: ReadonlySet<CasePropertyDataType | undefined> = new Set<
-	CasePropertyDataType | undefined
->(["date", "datetime", "time"]);
-
 /** The type a `date` sort element declares for a property nothing else types: the element is
  *  the one print of every type of the date class, so the reader returns the first of them. */
 export const DATE_SORT_DECLARED_TYPE: CasePropertyDataType = "date";
@@ -1349,9 +1347,8 @@ export function dateSortDeclarations(
 	const caseType = mod?.caseType;
 	if (mod === undefined || config === undefined || caseType === undefined)
 		return [];
-	const properties =
-		effectiveCaseTypes(doc).find((type) => type.name === caseType)
-			?.properties ?? [];
+	const types = effectiveCaseTypes(doc);
+	const properties = caseTypeIn(types, caseType)?.properties ?? [];
 	let plan: ReturnType<typeof caseListOrderPlan>;
 	try {
 		plan = caseListOrderPlan(
@@ -1364,27 +1361,12 @@ export function dateSortDeclarations(
 		return [];
 	}
 	// The written rules in their elements' order, with what each orders by.
-	const written = [
-		...plan.fields.flatMap((field) =>
-			field.rule?.written === true && !field.rule.implicit
-				? [{ order: field.rule.order, key: field.key }]
-				: [],
-		),
-		...plan.carriers.flatMap((carrier) =>
-			carrier.rule.written && !carrier.rule.implicit
-				? [
-						{
-							order: carrier.rule.order,
-							key: {
-								kind: "property",
-								property: carrier.field,
-								...(carrier.via !== undefined && { via: carrier.via }),
-							} as const,
-						},
-					]
-				: [],
-		),
-	];
+	const written = new Map<number, CaseListSortKey | undefined>();
+	for (const { rule, key } of [...plan.fields, ...plan.carriers]) {
+		if (rule?.written && !rule.implicit && !written.has(rule.order))
+			written.set(rule.order, key);
+	}
+	const seen = new Map<string, Set<string>>();
 	const out: {
 		caseType: string;
 		property: string;
@@ -1392,33 +1374,20 @@ export function dateSortDeclarations(
 	}[] = [];
 	sort.kept.forEach((index, position) => {
 		if (!sort.dates.has(index)) return;
-		const key = written.find(
-			(one) => one.order === plan.introductionOrders.length + position + 1,
-		)?.key;
+		const key = written.get(plan.introductionOrders.length + position + 1);
 		if (key?.kind !== "property" || isStandardCaseListProperty(key.property))
 			return;
-		// A key read through a relation orders by the property of the type its walk reaches.
-		const owner =
-			key.via === undefined
-				? caseType
-				: columnPropertyCaseType(
-						{ via: key.via },
-						caseType,
-						doc.caseTypes ?? [],
-					);
+		const owner = columnPropertyCaseType(key, caseType, doc.caseTypes ?? []);
 		if (owner === undefined) return;
-		const property = (
-			owner === caseType
-				? properties
-				: (effectiveCaseTypes(doc).find((type) => type.name === owner)
-						?.properties ?? [])
-		).find((one) => one.name === key.property);
-		if (
-			property === undefined ||
-			property.data_type !== undefined ||
-			out.some((one) => one.caseType === owner && one.property === key.property)
-		)
-			return;
+		const property = casePropertyIn(types, owner, key.property);
+		if (!property || property.data_type !== undefined) return;
+		let names = seen.get(owner);
+		if (!names) {
+			names = new Set();
+			seen.set(owner, names);
+		}
+		if (names.has(key.property)) return;
+		names.add(key.property);
 		out.push({
 			caseType: owner,
 			property: key.property,
@@ -1457,8 +1426,9 @@ export function implicitRuleColumn(
 	)
 		return undefined;
 	const properties =
-		effectiveCaseTypes(doc).find((type) => type.name === mod.caseType)
-			?.properties ?? [];
+		mod.caseType === undefined
+			? []
+			: (caseTypeIn(effectiveCaseTypes(doc), mod.caseType)?.properties ?? []);
 	const planOf = (list: typeof config) => {
 		try {
 			return caseListOrderPlan(
@@ -1493,12 +1463,7 @@ export function implicitRuleColumn(
 		implicit?.column.uuid !== only.uuid
 	)
 		return undefined;
-	const key = ruled.key;
-	const dated =
-		key?.kind === "property" &&
-		DATE_CLASS.has(
-			properties.find((property) => property.name === key.property)?.data_type,
-		);
+	const dated = isDatePropertySort(ruled.key, mod, effectiveCaseTypes(doc));
 	return { column: only.uuid, dated };
 }
 
@@ -1555,7 +1520,9 @@ export function rulesOnTheColumnsTheyLandOn(doc: BlueprintDoc): BlueprintDoc {
 		)
 			continue;
 		const properties =
-			types.find((type) => type.name === mod.caseType)?.properties ?? [];
+			mod.caseType === undefined
+				? []
+				: (caseTypeIn(types, mod.caseType)?.properties ?? []);
 		let plan: ReturnType<typeof caseListOrderPlan>;
 		try {
 			plan = caseListOrderPlan(
@@ -1650,8 +1617,10 @@ export function orderPrioritiesAsRead(doc: BlueprintDoc): BlueprintDoc {
 			config.columns.some((column) => column.sort?.menuPosition !== undefined)
 		) {
 			const properties =
-				effectiveCaseTypes(doc).find((type) => type.name === mod.caseType)
-					?.properties ?? [];
+				mod.caseType === undefined
+					? []
+					: (caseTypeIn(effectiveCaseTypes(doc), mod.caseType)?.properties ??
+						[]);
 			const plan = caseListOrderPlan(
 				config,
 				properties,

@@ -4295,6 +4295,28 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/web-apps-case-preload",
+		"area": "forms-and-case-writes",
+		"section": "Forms and case writes",
+		"item": "An opening assignment reads a property whose name Formplayer can parse and the oldest supported Android runtime cannot",
+		"surfaceKeys": [],
+		"noSurfaceKey": "A relation between an opening assignment and the worker name tables, independent of the Basic or Advanced action carrying the map.",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a Web Apps app loads the original property when the form opens.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (some supported Android devices cannot read this property name)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "unavailable",
+				"note": "some supported Android devices cannot read this property name"
+			}
+		},
+		"emission": { "cell": "The original case preload path", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/case-preload-question-property-into-a-question-outside-any",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",

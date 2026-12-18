@@ -1950,6 +1950,47 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		},
 	);
 
+	it("checks untyped case choice labels and values on the worker that reads them", async () => {
+		const read = (name: string) =>
+			questionFindings(undefined, {
+				allCases: true,
+				xml: (xml) =>
+					xml
+						.replace('<label ref="case_name"/>', '<label ref="Აprobe"/>')
+						.replace('<value ref="@case_id"/>', `<value ref="${name}"/>`),
+			});
+		const { outcome } = await read("__proto__x");
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const { doc, declaration } = outcome.draft;
+		expect(declaration).toMatchObject({
+			kind: "choices",
+			choices: [{ runsOnlyOn: "web-apps" }],
+		});
+		expect(
+			Object.values(doc.fields).find((field) => field.id === "clinic"),
+		).toMatchObject({
+			optionsSource: {
+				kind: "query",
+				rowLabel: { term: { kind: "restored-property", name: "Აprobe" } },
+				rowValue: { term: { kind: "restored-property", name: "__proto__x" } },
+			},
+		});
+		const refused = await read("__proto__");
+		expect(refused.outcome.defects).toEqual([]);
+		expect(refused.outcome).toMatchObject({
+			kind: "account",
+			findings: [
+				{
+					place: { kind: "question" },
+					code: "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+					detail: { reason: "name:case-property" },
+				},
+			],
+		});
+	});
+
 	it.each(["category", "state"])(
 		"holds the device’s %s metadata separately from the case property with that name",
 		async (name) => {

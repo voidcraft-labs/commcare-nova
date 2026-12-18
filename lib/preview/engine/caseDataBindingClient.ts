@@ -50,6 +50,7 @@ import { RESERVED_SCALAR_COLUMN_BY_PROPERTY } from "@/lib/case-store/sql/dataTyp
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
+import { ownRecordValue } from "@/lib/domain/records";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import type {
 	CaseRow,
@@ -287,7 +288,7 @@ function rawCaseRowValue(
 		case "last_modified":
 			return row.modified_on;
 		default:
-			return row.properties[field];
+			return ownRecordValue(row.properties, field);
 	}
 }
 

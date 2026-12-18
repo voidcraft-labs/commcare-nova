@@ -14,7 +14,6 @@ import {
 	type BlueprintDoc,
 	declaredPlatforms,
 	PLATFORM_FEATURE_IDS,
-	PLATFORM_FEATURES,
 	type Platform,
 	type PlatformFeatureUse,
 	platformFeatureUses,
@@ -33,14 +32,13 @@ export function platformFeatureAvailability(
 	const platforms = declaredPlatforms(doc);
 	const features = new Set(
 		PLATFORM_FEATURE_IDS.filter(
-			(id) =>
-				PLATFORM_FEATURES[id].channel === "structure" &&
-				unavailablePlatform(id, platforms) !== undefined,
+			(id) => unavailablePlatform(id, platforms) !== undefined,
 		),
 	);
 	if (features.size === 0) return [];
 	return platformFeatureUses(doc, {
 		features,
+		structuralOnly: true,
 		activeSearchValidationCaptions: (module) =>
 			new Set(generatedSearchChecks(doc, module).keys()),
 	}).map((use) => platformFeatureError(doc, use, platforms));
@@ -116,7 +114,9 @@ function platformFeatureError(
 					fieldUuid: owner.fieldUuid,
 					fieldId,
 				},
-				base,
+				use.feature === "web-case-property-read" && use.site.kind === "slot"
+					? { ...base, slot: use.site.slot }
+					: base,
 			);
 		}
 		case "column": {

@@ -16,7 +16,11 @@
 // relabelling the same column while this author drags it are edits to
 // different things and must merge.
 
-import { columnTileMutations } from "@/lib/doc/caseListColumnMutations";
+import type { DetailChoiceGuards } from "@/lib/doc/caseDetailTabMutations";
+import {
+	columnTileMutations,
+	columnVisibilityMutations,
+} from "@/lib/doc/caseListColumnMutations";
 import type { Mutation, Uuid } from "@/lib/doc/types";
 import {
 	type CaseListConfig,
@@ -27,8 +31,13 @@ import {
 	tileCell,
 } from "@/lib/domain";
 import {
+	needsVisibleProperty,
+	planStoredLinkPositions,
+} from "../workspaceProjection";
+import {
 	nextFreeTilePlacement,
 	resultsTileRows,
+	savedSearchOnlyConflict,
 	type TileGeometry,
 	tileMembership,
 	tileMemberUuids,
@@ -40,7 +49,11 @@ import {
 } from "./tilePresets";
 
 export type TilePlanOutcome =
-	| { readonly ok: true; readonly mutations: readonly Mutation[] }
+	| {
+			readonly ok: true;
+			readonly mutations: readonly Mutation[];
+			readonly rowsConsequence?: string;
+	  }
 	| { readonly ok: false; readonly reason: string };
 
 /** Write one column's placement, or clear it with `undefined`. */
@@ -83,6 +96,16 @@ export function planTileLayoutEnable(args: {
 	}
 
 	const byUuid = new Map(config.columns.map((column) => [column.uuid, column]));
+	// A hidden field keeps its saved format inactive.
+	for (const { uuid, label } of placed) {
+		const column = byUuid.get(uuid);
+		if (column && savedSearchOnlyConflict(column)) {
+			return {
+				ok: false,
+				reason: `Search Only format can’t use the property name for “${label}”. You can choose a compatible property under Information from, switch to Tile, then turn off Search Only format and choose the original property again.`,
+			};
+		}
+	}
 	const mutations: Mutation[] = [];
 
 	if (placed.length === 0) {
@@ -134,12 +157,58 @@ export function planTileLayoutEnable(args: {
 }
 
 /**
- * Turn the tile layout off. Only the layout slot clears: every cell
- * stays exactly where the author put it, inert until the tile comes
- * back.
+ * Every cell survives the return to rows. An unsorted field hidden on
+ * a tile is already absent from List search. Keep it out if adding a
+ * hidden row would require a property name the list can't store.
  */
-export function planTileLayoutDisable(moduleUuid: Uuid): readonly Mutation[] {
-	return [{ kind: "setCaseListMeta", uuid: moduleUuid, patch: { tile: null } }];
+export function planTileLayoutDisable(args: {
+	readonly moduleUuid: Uuid;
+	readonly config: CaseListConfig;
+	readonly choices?: DetailChoiceGuards;
+}): TilePlanOutcome {
+	const { moduleUuid, config } = args;
+	const mutations: Mutation[] = [];
+	const leavingList: Column[] = [];
+	for (const column of config.columns) {
+		if (
+			column.visibleInList === false &&
+			!column.sort &&
+			!column.notOnList &&
+			needsVisibleProperty(column)
+		) {
+			leavingList.push(column);
+			mutations.push(
+				...columnVisibilityMutations(
+					column,
+					{ ...column, notOnList: true },
+					moduleUuid,
+				),
+			);
+		}
+	}
+	const positions = planStoredLinkPositions(
+		moduleUuid,
+		config,
+		leavingList,
+		args.choices,
+	);
+	if (positions.disabledReason)
+		return { ok: false, reason: positions.disabledReason };
+	mutations.push(...positions.mutations);
+	mutations.push({
+		kind: "setCaseListMeta",
+		uuid: moduleUuid,
+		patch: { tile: null },
+	});
+	const rowsConsequence = [
+		config.tile?.persistOnForms
+			? "Your tile arrangement is kept, and comes back whenever you choose Tile again. The tile will no longer stay on screen once a case is chosen."
+			: undefined,
+		positions.description,
+	]
+		.filter(Boolean)
+		.join(" ");
+	return { ok: true, mutations, rowsConsequence: rowsConsequence || undefined };
 }
 
 /**

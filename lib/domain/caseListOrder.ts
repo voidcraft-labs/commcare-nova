@@ -124,6 +124,7 @@ import {
 	defaultSortBlanks,
 	imageMapShowsImages,
 	orderedColumns,
+	type PropertyColumn,
 	type SortBlanks,
 	type SortComparison,
 	type SortDirection,
@@ -366,11 +367,10 @@ export interface CaseListOrderOptions {
 	readonly expressionText: (column: Column) => string;
 	readonly propertyJoinText?: (column: Column, property: string) => string;
 	readonly sortType?: (sort: CalculatedSort) => ScalarType | undefined;
-	/** The catalog of the case a column's walk reaches; absent or undefined
-	 *  where the caller knows none, which reads every such property as
-	 *  untyped. */
+	/** The catalog of a related case or the worker's own record. A missing
+	 *  catalog leaves the property untyped. */
 	readonly relatedProperties?: (
-		via: ColumnVia,
+		column: Pick<PropertyColumn, "via" | "readFrom">,
 	) => readonly CaseListOrderProperty[] | undefined;
 }
 
@@ -426,14 +426,14 @@ export function distanceComparisonAdmits(
 }
 
 function orderProperty(
-	column: Extract<Column, { field: string }>,
+	column: PropertyColumn,
 	caseProperties: readonly CaseListOrderProperty[],
 	options: Pick<CaseListOrderOptions, "relatedProperties">,
-) {
+): CaseListOrderProperty | undefined {
 	return caseDeclarationNamed(
-		column.via === undefined
+		column.via === undefined && column.readFrom === undefined
 			? caseProperties
-			: options.relatedProperties?.(column.via),
+			: options.relatedProperties?.(column),
 		column.field,
 	);
 }
@@ -483,7 +483,7 @@ export function casePropertyShowsOptionLabels(
  * where a property field is re-rooted at the results roster.
  */
 export function hqStoresColumnAsExpression(
-	column: Column,
+	column: Pick<Column, "kind"> & { readonly showChoice?: "saved-value" },
 	property: CaseListOrderProperty | undefined,
 ): boolean {
 	switch (column.kind) {
@@ -727,8 +727,7 @@ export function caseListOrderPlan(
 	caseProperties: readonly CaseListOrderProperty[],
 	options: CaseListOrderOptions,
 ): CaseListOrderPlan {
-	/** The property a column shows, from the catalog of the case its walk reaches. */
-	const propertyOf = (column: Extract<Column, { field: string }>) =>
+	const propertyOf = (column: PropertyColumn) =>
 		orderProperty(column, caseProperties, options);
 	const dataTypeOf = (column: Extract<Column, { field: string }>) =>
 		propertyOf(column)?.data_type;

@@ -36,6 +36,7 @@ from proof.checks import (
     calculated_sort_wording,
     cases,
     changes,
+    column_choice_wording,
     observations,
     parity,
     proof1,
@@ -65,11 +66,12 @@ if SOURCE:
             source.search_guard_sites(document, records)
             if "search-value-guards" in document.first_publish_places else changes.NO_SITES
         )
-        # A generated sort wording the first publish moves to another key is held by the sites of the two stored
+        # A generated wording the first publish moves to another key is held by the sites of the two stored
         # apps, as the changes judge holds it (``proof2.document_sites``).
         sites = changes.merged_sites(
             guards,
             *(calculated_sort_wording.source_sites(document, records, name) for name in sorted(document.exports)),
+            *(column_choice_wording.source_sites(document, records, name) for name in sorted(document.exports)),
         )
         held, ids = changes.declared(document, "source", found, places=places, sites=sites)
         kept = changes.undeclared(document, "source", found, places=places, sites=sites)

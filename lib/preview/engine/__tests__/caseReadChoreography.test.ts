@@ -4,11 +4,16 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import type { CaseRow, CaseStore, JsonObject } from "@/lib/case-store";
 import {
+	type CaseTileLayout,
+	type Column,
+	type ColumnVia,
 	calculatedColumn,
 	caseSortDistanceValue,
+	columnSort,
 	NAMED_TILE_SLOTS,
 	namedTileSlotsSchema,
 	plainColumn,
+	tileCell,
 	workerDistanceColumn,
 } from "@/lib/domain";
 import { prop, term } from "@/lib/domain/expression";
@@ -148,6 +153,73 @@ describe("readCases boundary interleaving", () => {
 			expect(visits).toBeLessThanOrEqual(5 * workerSortFields.length);
 		},
 	);
+
+	it("projects linked properties for active fields and sort keys only", async () => {
+		const via: ColumnVia = [{ identifier: "parent" }];
+		const hidden = { via, visibleInList: false, visibleInDetail: false };
+		const name = plainColumn(testUuid("name"), "case_name", "Household", {
+			via,
+			visibleInDetail: false,
+			tile: tileCell(0, 0, 6, 1),
+		});
+		const details = plainColumn(testUuid("details"), "town", "Town", {
+			via,
+			visibleInList: false,
+			notOnList: true,
+		});
+		const sorted = plainColumn(testUuid("sort"), "zone", "Zone", {
+			...hidden,
+			sort: columnSort("asc", 0),
+		});
+		const filter = plainColumn(testUuid("filter"), "code", "Code", hidden);
+		const off = plainColumn(testUuid("off"), "street", "Street", {
+			...hidden,
+			notOnList: true,
+		});
+		async function projected(columns: Column[], tile?: CaseTileLayout) {
+			const query = vi.fn<CaseStore["query"]>().mockResolvedValue([]);
+			await readCases(
+				{ count: vi.fn(), query, queryGrouped: vi.fn() },
+				{
+					appId: APP_ID,
+					caseType: "patient",
+					reading: CASEDB_READING,
+					tileGrouping: "flat",
+					caseListConfig: resolveCaseListConfig({
+						columns,
+						searchInputs: [],
+						...(tile && { tile }),
+					}),
+				},
+			);
+			return new Set(query.mock.calls[0][0].related?.map(({ uuid }) => uuid));
+		}
+
+		const columns = [name, details, sorted, filter, off];
+		const active = new Set([name.uuid, details.uuid, sorted.uuid]);
+		expect(await projected(columns)).toEqual(new Set([...active, filter.uuid]));
+		expect(await projected(columns, {})).toEqual(active);
+
+		const slots = NAMED_TILE_SLOTS.map((slot) =>
+			slot === "topLeftText"
+				? name
+				: plainColumn(testUuid(slot), "case_name", slot),
+		);
+		const namedSlots = namedTileSlotsSchema.parse(
+			Object.fromEntries(
+				NAMED_TILE_SLOTS.map((slot, i) => [slot, slots[i].uuid]),
+			),
+		);
+		const unplaced = plainColumn(testUuid("unplaced"), "area", "Area", {
+			via,
+			visibleInDetail: false,
+		});
+		expect(
+			await projected([...slots, unplaced, details, sorted, filter, off], {
+				namedSlots,
+			}),
+		).toEqual(active);
+	});
 
 	it("keeps inline result calculations out of ordinary record projections and order", async () => {
 		const uuid = testUuid("result-only-village");

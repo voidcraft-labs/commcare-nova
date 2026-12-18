@@ -169,6 +169,12 @@ describe("the rule an unsorted list with a hidden first field writes", () => {
 	for (const [name, shown] of [
 		["a text", text],
 		["a date", date],
+		[
+			"a worker value beside a patient date",
+			plainColumn(uuid(2), "dob", "Worker birthday", {
+				readFrom: "worker-record",
+			}),
+		],
 	] as const)
 		for (const sorted of [false, true])
 			it(`reads ${name} column's export ${sorted ? "with" : "without"} the rule as the row returns it`, async () => {

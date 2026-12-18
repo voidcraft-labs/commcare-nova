@@ -67,6 +67,7 @@ import {
 import { hydrated } from "@/lib/commcare/reader/__tests__/publishedDocuments";
 import { sourceFromBody } from "@/lib/commcare/reader/__tests__/readerInput";
 import {
+	choiceLabelDoc,
 	patients,
 	uuid,
 } from "@/lib/commcare/reader/caseList/__tests__/fixtures";
@@ -3204,6 +3205,24 @@ const PAIRS: Readonly<
 			}),
 			root: {
 				translations: { en: { "search_property.m0.g": "Find a client" } },
+			},
+		},
+		{ appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE) },
+	),
+	"column-choice-wording-rekeyed": editedPair(
+		choiceLabelDoc,
+		{
+			...onMenu((menu) => {
+				menu.case_details.short.columns[1].field =
+					"if(stage='a', $nova_text_0000000000, stage)";
+			}),
+			root: {
+				translations: {
+					fr: {
+						"m0.case_short.case_if(stage'a', $nova_text_0000000000, stage)_2.enum.knova_text_0000000000":
+							"Actif",
+					},
+				},
 			},
 		},
 		{ appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE) },

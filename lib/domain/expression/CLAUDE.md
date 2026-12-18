@@ -34,6 +34,20 @@ standard property and has no case-type/property rename edge. A custom property
 always stores its resolved type. Worker sources distinguish session data from
 the worker record. `datumRefKey` is the sole domain identity key for a datum.
 
+Read names use the worker path grammar in `casePropertyName.ts`.
+`pathStepIssue` checks the additional restrictions on a condition that HQ
+parses or interpolates before a worker runs it. Web-only letters constrain
+the app at each worker read, including an unwrapped property operand, a direct
+reference in wording or an independent value in a current translation. HQ
+reads a Search condition's property names on the server. The worker name
+check applies to the values the device supplies to that condition and to a
+case list filter the device also evaluates.
+A catalog entry alone makes no platform claim. React drops the exact key
+`__proto__` from case snapshots, so the catalog and all worker reads exclude
+it, including a child of an untyped restored case. A Search requirement
+checks the relative path and period rules first. A query's device values go
+through the same checks whether a pattern chooses the query or filters a row.
+
 `FieldSpelling` keeps hashtag (absent), absolute, relative, or current spelling.
 There is no stored climb: Core contextualizes paths through repeats, and filtered
 steps are what suppress that contextualization. `FormNodeRef` identifies logical

@@ -12,9 +12,11 @@ import {
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localAppStringTable } from "@/lib/commcare/appStrings";
 import { runValidation } from "@/lib/commcare/validator/runner";
+import { detailChoiceGuards } from "@/lib/doc/caseDetailTabMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { withDetailFieldLayout } from "@/lib/doc/detailFieldVisibility";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { appliedBatch } from "@/lib/doc/mutations";
 import {
 	type BlueprintDoc,
 	type CaseProperty,
@@ -486,13 +488,13 @@ describe("a plain column over a property select questions write", () => {
 		);
 	});
 
-	it("keeps visit wording when hiding the first field on its tab", () => {
+	function firstVisitField() {
 		const patientName = plainColumn(
 			testUuid("patient-name"),
 			"case_name",
 			"Patient",
 		);
-		const doc = editDoc(sharedWithVisits(false), (draft) => {
+		return editDoc(sharedWithVisits(false), (draft) => {
 			const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
 			const loc = draft.localization;
 			if (!list?.detailTabs || !loc)
@@ -517,41 +519,83 @@ describe("a plain column over a property select questions write", () => {
 					sourceFingerprint: translationSourceFingerprint("text", "Complete"),
 				},
 			};
+			loc.translations.spa[
+				generatedWordingId(COLUMN, "caseDetails", propertyUnit("well"))
+			] = {
+				...loc.translations.spa[visitDetails],
+				value: "Paciente sano",
+				sourceFingerprint: translationSourceFingerprint("text", "Sano"),
+			};
 		});
+	}
+
+	function statusVisibility(doc: BlueprintDoc, visible: boolean) {
+		const moduleUuid = doc.moduleOrder[0];
+		return withDetailFieldLayout(
+			moduleUuid,
+			doc.modules[moduleUuid].caseListConfig,
+			[
+				{
+					kind: "updateColumn",
+					moduleUuid,
+					uuid: COLUMN,
+					visibilityPatch: { surface: "detail", visible },
+				},
+			],
+			detailChoiceGuards(doc, moduleUuid),
+		);
+	}
+
+	it("restores visit wording when an older save hid the first field on its tab", () => {
+		const doc = firstVisitField();
 		const moduleUuid = doc.moduleOrder[0];
 		const list = doc.modules[moduleUuid].caseListConfig;
 		const units = translationUnitsById(doc);
 		expect(units.get(visitLabel)?.context.caseType).toBe("visit");
 		expect(units.get(visitLabel)?.breadcrumb).toContain("visit");
 		expect(units.get(propertyUnit("well"))?.context.caseType).toBe("patient");
-		const hidden = mutationCommitVerdict(
-			doc,
-			withDetailFieldLayout(moduleUuid, list, [
-				{
-					kind: "updateColumn",
-					moduleUuid,
-					uuid: COLUMN,
-					visibilityPatch: { surface: "detail", visible: false },
-				},
-			]),
-			LOOKUP_CONTEXT_UNAVAILABLE,
+		const hide = statusVisibility(doc, false);
+		// The old edit left Status at the end of Patient. A new hide
+		// must keep its case, but previously saved edits still replay.
+		const hidden = mutationCommitVerdict(doc, hide, LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(hidden.ok ? [] : hidden.findings).toContainEqual(
+			expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
 		);
-		if (!hidden.ok) throw new Error(JSON.stringify(hidden.findings));
-		const next = hidden.nextDoc;
+		expect(hidden.nextDoc).toBe(doc);
+		const next = appliedBatch(doc, hide).doc;
+		expect(runValidation(next, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		expect(
 			next.modules[moduleUuid].caseListConfig?.detailTabs?.[1].startColumnUuid,
 		).toBe(testUuid("visit-name"));
 		expect(next.localization).toEqual(doc.localization);
 		expectOnlyPatientLabel(next);
+		const show = {
+			kind: "updateColumn",
+			moduleUuid,
+			uuid: COLUMN,
+			visibilityPatch: { surface: "detail", visible: true },
+		} as const;
+		const saved = next.modules[moduleUuid].caseListConfig;
+		for (const unsafe of [
+			[show],
+			withDetailFieldLayout(moduleUuid, saved, [
+				{ kind: "removeColumn", moduleUuid, uuid: testUuid("visit-name") },
+			]),
+		]) {
+			const result = mutationCommitVerdict(
+				next,
+				unsafe,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(result.ok ? [] : result.findings).toContainEqual(
+				expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
+			);
+			expect(result.nextDoc).toBe(next);
+		}
 		const restored = mutationCommitVerdict(
 			next,
 			[
-				{
-					kind: "updateColumn",
-					moduleUuid,
-					uuid: COLUMN,
-					visibilityPatch: { surface: "detail", visible: true },
-				},
+				show,
 				{
 					kind: "setCaseListMeta",
 					uuid: moduleUuid,
@@ -561,6 +605,14 @@ describe("a plain column over a property select questions write", () => {
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
 		if (!restored.ok) throw new Error(JSON.stringify(restored.findings));
+		const automatic = mutationCommitVerdict(
+			next,
+			statusVisibility(next, true),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!automatic.ok) throw new Error(JSON.stringify(automatic.findings));
+		expect(automatic.nextDoc.modules[moduleUuid].caseListConfig).toEqual(list);
+		expect(automatic.nextDoc.localization).toEqual(doc.localization);
 		expect(restored.nextDoc.localization).toEqual(doc.localization);
 		expect(
 			resolveTranslationUnitValue(restored.nextDoc, "eng", visitDetails),
@@ -583,6 +635,51 @@ describe("a plain column over a property select questions write", () => {
 		expect(
 			removed.nextDoc.localization?.translations.spa[visitLabel],
 		).toBeUndefined();
+	});
+
+	it("uses an ordinary visit translation to restore a tab only when this column alone keeps it", () => {
+		const original = editDoc(firstVisitField(), (draft) => {
+			if (!draft.localization) throw new Error("Missing labels");
+			delete draft.localization.generatedSourceWording;
+			delete draft.localization.translations.spa[visitDetails];
+		});
+		const moduleUuid = original.moduleOrder[0];
+		const hidden = appliedBatch(
+			original,
+			statusVisibility(original, false),
+		).doc;
+		const shared = editDoc(hidden, (draft) => {
+			const list = draft.modules[moduleUuid].caseListConfig;
+			if (!list) throw new Error("Missing Visits");
+			const other = plainColumn(
+				testUuid("visit-status"),
+				"condition_level",
+				"Visit status",
+				{
+					visibleInList: false,
+					notOnList: true,
+				},
+			);
+			list.columns.push(other);
+			list.listColumnOrder.push(other.uuid);
+			list.detailColumnOrder.push(other.uuid);
+		});
+		for (const [app, first] of [
+			[hidden, COLUMN],
+			[shared, testUuid("visit-name")],
+		] as const) {
+			const shown = mutationCommitVerdict(
+				app,
+				statusVisibility(app, true),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!shown.ok) throw new Error(JSON.stringify(shown.findings));
+			expect(
+				shown.nextDoc.modules[moduleUuid].caseListConfig?.detailTabs?.[1]
+					.startColumnUuid,
+			).toBe(first);
+			expect(shown.nextDoc.localization).toEqual(original.localization);
+		}
 	});
 
 	it("keeps both listing overrides while showing saved values", () => {

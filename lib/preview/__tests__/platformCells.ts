@@ -205,6 +205,11 @@ export const PLATFORM_CELLS: Readonly<
 	// ── Refused, structural ────────────────────────────────────────────
 	"questions/date-and-time-xsd-datetime@web-apps":
 		structural("datetime-question"),
+	"forms-and-case-writes/web-apps-case-preload@android":
+		structural("web-case-preload"),
+	"expressions-and-data/web-apps-case-property-read@android": expression(
+		"web-case-property-read",
+	),
 	"forms-and-case-writes/basic-android-case-property-name@web-apps": structural(
 		"advanced-case-property-name-requires-android",
 	),

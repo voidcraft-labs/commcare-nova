@@ -288,6 +288,13 @@ one derivation of each whole-app answer for the document it commits.
 `__tests__/appliedBatchEquivalence.test.ts` holds the two steps to the
 one-recipe reducer they replaced, over the oracle corpora.
 
+`caseDetailTabMutations.ts` checks which case supplies a choice's labels
+on each screen. Hiding or moving a tab anchor must keep the owner of a
+hidden choice. A move to a selected-case tab must keep saved wording
+for both the option and its individual Details and Search overrides.
+Recheck on the document being committed, including translation edits
+made since the inspector opened.
+
 The Builder's selected worker-language lens is ambient only inside
 `BuilderLocalizationProvider`. Named entity hooks project app/module/form/field
 display text through that context, and `useBlueprintMutations` lowers edits of

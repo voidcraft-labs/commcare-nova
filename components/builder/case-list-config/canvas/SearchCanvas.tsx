@@ -74,6 +74,7 @@ import {
 	rowHasStructuralError,
 	searchInputIcon,
 } from "../searchInputResolution";
+import { isSearchableCaseProperty } from "../searchRequestProperties";
 import type { WorkspaceSelection } from "../workspaceSelection";
 import { CaseListRegistrationSetting } from "./CaseListRegistrationSetting";
 import { AddGhostButton, AuthoredDragPreviewLabel } from "./canvasChrome";
@@ -166,8 +167,9 @@ export function SearchCanvas({
 			(searchConfig !== undefined && !("searchActionEnabled" in searchConfig)));
 	const properties = useMemo(
 		() =>
-			caseTypes.find((caseType) => caseType.name === currentCaseType)
-				?.properties ?? [],
+			caseTypes
+				.find((caseType) => caseType.name === currentCaseType)
+				?.properties.filter(isSearchableCaseProperty) ?? [],
 		[caseTypes, currentCaseType],
 	);
 

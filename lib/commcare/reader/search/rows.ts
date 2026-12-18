@@ -16,6 +16,7 @@ import type {
 	SearchInputDef,
 	Uuid,
 } from "@/lib/domain";
+import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { literalInstantMicros } from "@/lib/domain/expression/instantOperand";
@@ -41,6 +42,7 @@ import {
 	type SearchInputMode,
 	type SimpleSearchInputDef,
 } from "@/lib/domain/modules";
+import { readsWebOnlyCaseProperty } from "@/lib/domain/platformUses";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import {
 	readsSearchField,
@@ -85,6 +87,7 @@ import {
 	type SearchRowRuntimeClass,
 	searchRowRuntimeClasses,
 } from "../expressions/csqlRead";
+import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { core, flat, instanceId } from "../expressions/folds";
 import { searchRowProperties } from "../expressions/scanReads";
 import {
@@ -453,7 +456,11 @@ function derivedField(
 			canonicalExpression(conjunct, conditionContext),
 		);
 	};
-	for (const ref of derivationRefs(conjunct.clause))
+	for (const ref of derivationRefs(conjunct.clause)) {
+		// A formula can read a property that a simple Search field cannot
+		// target. Keep that condition on the field, even if it prints alike.
+		if (!authoredCasePropertyNameSchema.safeParse(ref.property).success)
+			continue;
 		for (const mode of modes) {
 			const candidate = {
 				...shared,
@@ -477,6 +484,7 @@ function derivedField(
 			if (candidate.via !== undefined && printedAlike(derived))
 				return withTypedPath(doc, caseType, candidate);
 		}
+	}
 	return undefined;
 }
 
@@ -2050,6 +2058,13 @@ export function classifySearchRows(
 			if (classes.has(part as SearchRowRuntimeClass))
 				row.cursor.takePart("defaultValue", part, claim);
 		const rowContext = contexts({ slot: "case_search_filter" });
+		if (read.conjuncts.some((one) => readsWebOnlyCaseProperty(one, rowContext)))
+			ctx.accounting.claimEntry(
+				site,
+				EXPRESSION_CLAIMS.webCasePropertyRead.entry,
+				ROW_VALUE,
+				place,
+			);
 		if (
 			read.conjuncts.some((one) =>
 				holdsHqConvertedComparison(one, rowContext, read.types),

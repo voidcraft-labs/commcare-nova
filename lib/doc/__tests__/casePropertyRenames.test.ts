@@ -2,8 +2,10 @@ import { freeze, produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { editDoc } from "@/lib/__tests__/docHelpers";
+import { casePropertyRenameImpact } from "@/lib/doc/casePropertyRenameImpact";
 import {
 	CasePropertyRenamePlanError,
+	invertCasePropertyRenameMutation,
 	planCasePropertyRenames,
 	type RenameCasePropertiesMutation,
 } from "@/lib/doc/casePropertyRenames";
@@ -15,6 +17,10 @@ import {
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { planFieldRemoval } from "@/lib/doc/fieldRemovalMutations";
+import {
+	addLanguageMutation,
+	heldLanguageWireCodes,
+} from "@/lib/doc/languageMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type AdmittedMutationBatch,
@@ -29,11 +35,14 @@ import type {
 	Mutation,
 } from "@/lib/doc/types";
 import {
+	casePropertyOptionTranslationUnitId,
 	casePropertyTargetKey,
 	collectTranslationUnits,
 	emptyCaseListConfig,
 	fieldCaseWriteViews,
 	plainColumn,
+	resolveTranslationUnitValue,
+	snapshotTranslationUnits,
 	tileCell,
 } from "@/lib/domain";
 import {
@@ -42,6 +51,7 @@ import {
 	literal,
 	term,
 } from "@/lib/domain/expression/builders";
+import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { proseText } from "@/lib/domain/prose";
 import { settledCopyOf } from "@/lib/domain/settled";
 import { assertAdmittedDoc } from "./admittedDoc";
@@ -211,6 +221,55 @@ function expectRoundTrip(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 }
 
 describe("explicit app-wide case-property rename", () => {
+	it.each(["first.name", "Ωprobe", "_probe"])(
+		"renames a read of %s and admits its exact inverse after serialization",
+		(property) => {
+			const start = editDoc(fixture(), (draft) => {
+				draft.caseTypes?.[0].properties.push({
+					name: property,
+					label: proseText("Earlier"),
+				});
+				const field = draft.fields[FIELD_A];
+				if (field.kind !== "text") throw new Error("Expected a text question.");
+				field.default_value = term({
+					kind: "form-case",
+					caseType: "patient",
+					property,
+				});
+			});
+			const command = rename({
+				caseType: "patient",
+				from: property,
+				to: "current_value",
+			});
+			const changed = apply(start, [command]);
+			expect(changed.fields[FIELD_A]).toMatchObject({
+				default_value: { term: { property: "current_value" } },
+			});
+			expect(caseWriteProperty(changed, FIELD_A)).toBe("a");
+			const inverse = invertCasePropertyRenameMutation(command, start, changed);
+			const restored = apply(changed, [inverse]);
+			expect(toPersistableDoc(restored)).toEqual(toPersistableDoc(start));
+			const key = casePropertyTargetKey("patient", property);
+			expect(referencingSlotsOf(changed, key).has(FIELD_A)).toBe(false);
+			expect(referencingSlotsOf(restored, key).get(FIELD_A)).toContain(
+				"default_value",
+			);
+		},
+	);
+
+	it("refuses to turn an existing write into a restored-only property name", () => {
+		const start = fixture();
+		const batch = admittedRename({
+			caseType: "patient",
+			from: "a",
+			to: "first.name",
+		});
+		expect(
+			mutationCommitVerdict(start, batch, LOOKUP_CONTEXT_UNAVAILABLE).ok,
+		).toBe(false);
+	});
+
 	it("keeps a grouped tile's case property attached when the property is renamed", () => {
 		const start = editDoc(fixture(), (start) => {
 			const config = start.modules[MODULE]?.caseListConfig;
@@ -393,6 +452,142 @@ describe("explicit app-wide case-property rename", () => {
 		);
 	});
 
+	it("retains the original and translated wording of a hidden parent choice through rename, reveal and Undo", () => {
+		const parent = testUuid("parent-choice");
+		const local = testUuid("local-choice");
+		const display = editDoc(catalogOnlyFixture(), (draft) => {
+			const patient = draft.caseTypes?.[0];
+			if (!patient || !draft.caseTypes) throw new Error("Missing patient type");
+			const property = (label: string) => ({
+				name: "area",
+				label: proseText("Area"),
+				data_type: "single_select" as const,
+				options: [{ value: "n", label: proseText(label) }],
+			});
+			patient.parent_type = "household";
+			patient.properties.push(property("North clinic"));
+			draft.caseTypes.push({
+				name: "household",
+				properties: [property("North district")],
+			});
+			draft.modules[MODULE].caseListConfig = {
+				...emptyCaseListConfig(),
+				columns: [
+					plainColumn(local, "area", "Clinic"),
+					plainColumn(parent, "area", "District", {
+						via: [{ identifier: "parent" }],
+						visibleInDetail: false,
+					}),
+				],
+				listColumnOrder: [local, parent],
+				detailColumnOrder: [local, parent],
+			};
+		});
+		const area = casePropertyOptionTranslationUnitId("household", "area", "n");
+		const district = casePropertyOptionTranslationUnitId(
+			"household",
+			"district",
+			"n",
+		);
+		const oldId = generatedWordingId(parent, "caseRows", area);
+		const newId = generatedWordingId(parent, "caseRows", district);
+		const localId = generatedWordingId(
+			local,
+			"caseRows",
+			casePropertyOptionTranslationUnitId("patient", "area", "n"),
+		);
+		function wording(
+			doc: BlueprintDoc,
+			language: string,
+			unitId: string,
+			value: string,
+		): Mutation {
+			const unit = snapshotTranslationUnits(doc).get(unitId);
+			if (!unit) throw new Error("Missing choice wording");
+			return {
+				kind: "setTranslation",
+				language,
+				unitId,
+				entry: {
+					value,
+					sourceFingerprint: unit.sourceFingerprint,
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: "eng",
+				},
+			};
+		}
+		const update = {
+			kind: "updateColumn",
+			moduleUuid: MODULE,
+			uuid: parent,
+		} as const;
+		const source = apply(display, [
+			wording(display, "eng", oldId, "Northern district"),
+		]);
+		const translated = apply(source, [
+			addLanguageMutation(heldLanguageWireCodes(source), { language: "spa" }),
+			wording(source, "spa", oldId, "Distrito norte"),
+			wording(source, "spa", localId, "Clínica norte"),
+		]);
+		const command = rename({
+			caseType: "household",
+			from: "area",
+			to: "district",
+		});
+		for (const doc of [source, translated]) {
+			const hidden = apply(doc, [
+				{
+					...update,
+					visibilityPatch: { surface: "list", visible: false, notOnList: true },
+				},
+			]);
+			expect(snapshotTranslationUnits(hidden).has(area)).toBe(false);
+			expect(
+				snapshotTranslationUnits(hidden).get(oldId)?.generated?.dormant,
+			).toBe(true);
+			expect(
+				casePropertyRenameImpact(hidden, command.renames).totalOccurrences,
+			).toBe(2);
+			const renamed = apply(hidden, [command]);
+			expect(renamed.localization?.generatedSourceWording).toEqual({
+				[newId]: hidden.localization?.generatedSourceWording?.[oldId],
+			});
+			expect(
+				referencingSlotsOf(
+					renamed,
+					casePropertyTargetKey("household", "district"),
+				).get(MODULE),
+			).toContain("case_list_column_field");
+			const shown = apply(renamed, [
+				{
+					...update,
+					visibilityPatch: { surface: "list", visible: true },
+				},
+			]);
+			expect(resolveTranslationUnitValue(shown, "eng", newId)).toBe(
+				"Northern district",
+			);
+			if (doc === translated) {
+				expect(shown.localization?.translations.spa).toEqual({
+					[newId]: hidden.localization?.translations.spa[oldId],
+					[localId]: hidden.localization?.translations.spa[localId],
+				});
+				expect(resolveTranslationUnitValue(shown, "spa", newId)).toBe(
+					"Distrito norte",
+				);
+			}
+			const inverse = invertCasePropertyRenameMutation(
+				command,
+				hidden,
+				renamed,
+			);
+			expect(toPersistableDoc(apply(renamed, [inverse]))).toEqual(
+				toPersistableDoc(hidden),
+			);
+		}
+	});
+
 	it("preserves every translated option through a simultaneous property swap", () => {
 		const options = editDoc(catalogOnlyFixture(), (start) => {
 			const patient = start.caseTypes?.[0];
@@ -472,6 +667,12 @@ describe("explicit app-wide case-property rename", () => {
 				{ caseType: "patient", from: "b", to: "a" },
 			),
 		);
+		expect(
+			casePropertyRenameImpact(start, [
+				{ caseType: "patient", from: "a", to: "b" },
+				{ caseType: "patient", from: "b", to: "a" },
+			]).totalOccurrences,
+		).toBe(4);
 		const afterUnits = collectTranslationUnits(swapped);
 		const afterOptionUnit = (property: string) =>
 			afterUnits.find(

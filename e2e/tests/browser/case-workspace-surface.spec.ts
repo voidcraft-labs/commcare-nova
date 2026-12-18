@@ -1886,6 +1886,62 @@ test("native List search matches this takes a hidden field off the list, and Def
 	).toBeVisible();
 });
 
+test("hiding a link with a Unicode property name removes it from List search and keeps it in Details", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}?scenario=photo-link`);
+	const photo = page.getByRole("button", { name: "Client photo", exact: true });
+	await photo.click();
+	const source = page.getByRole("button", { name: /^Information from:/ });
+	await source.click();
+	await page.getByRole("menuitem", { name: /^Updated photo/ }).click();
+	await expect(source).toContainText("Updated photo");
+	const shown = (await savedModule(page)).caseListConfig;
+	const [name, link] = shown.columns;
+	expect(link).toMatchObject({
+		kind: "link",
+		field: "aΩprobe",
+		linkText: "View photo",
+	});
+
+	const hide = page.getByRole("button", {
+		name: "Hide from Results",
+		exact: true,
+	});
+	await expect(hide).toHaveAccessibleDescription(
+		/stops List search from matching it/,
+	);
+	await hide.click();
+	await expect(photo).toHaveCount(0);
+	expect((await savedModule(page)).caseListConfig.columns).toEqual([
+		name,
+		{ ...link, visibleInList: false, notOnList: true },
+	]);
+
+	await page.getByRole("button", { name: "Details", exact: true }).click();
+	await photo.click();
+	const listSearch = page.getByRole("switch", {
+		name: /^List search matches this/,
+	});
+	await expect(listSearch).toBeDisabled();
+	await expect(listSearch).not.toBeChecked();
+	await expect(listSearch).toHaveAccessibleDescription(
+		/only when .*visible in Results.*Add information/,
+	);
+
+	await page.getByRole("button", { name: "Results", exact: true }).click();
+	await page
+		.getByRole("combobox", { name: "Add information", exact: true })
+		.click();
+	await page.getByRole("option", { name: /^Client photo/ }).click();
+	await expect(photo).toBeVisible();
+	await expect(source).toContainText("Updated photo");
+	await expect(page.getByRole("textbox", { name: "Link text" })).toHaveValue(
+		"View photo",
+	);
+	expect((await savedModule(page)).caseListConfig).toEqual(shown);
+});
+
 test("native Default order offers a tile list's field that is off the list and puts it back on, hidden, with its rule", async ({
 	page,
 }) => {

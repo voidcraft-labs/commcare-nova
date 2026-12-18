@@ -378,6 +378,12 @@ item's parts, its Publish over this and the stop block are drawn only under an
 account or a stop (`drawsItem`); a review with nothing to bring in but a read to
 record sends that bring-in at once, once, and then the dialog publishes by
 itself or returns to its review step where the next publish changes something.
+Formula completions and rename sources include properties known only by
+their restored names. Starting values, native columns, map and order
+sources, simple Search fields, related record IDs, choices and write
+pickers keep the authored property grammar. A formula completion inserts a quoted
+property reference when the name falls outside the hashtag alphabet.
+
 A published take held by a case-property rename shows the recorded moves in
 place of the bring-in action, including when the list of changes removed in
 Nova is empty. A reused name can have different recorded origins: the panel
@@ -1040,6 +1046,19 @@ The chat sidebar's thread picker is a row list, not a stack of cards. Its header
 
 ## Case-list workspace
 
+`planColumnHide` keeps the starting case of a linked field. If hiding a
+Results-only field would put its saved Details position on a records tab,
+the inspector describes the move to the last selected-case tab before
+hiding it. Without an anchor on such a tab, explain how to add one. Do
+not move a visible field or change the starting case of a different link.
+
+Direct properties also use the case behind their Details tab. Keep the
+owner of a hidden field when regrouping, moving the first field or
+renaming the property. A worker property stays on the worker record.
+Before hiding a Results-only field or switching tiles back to rows,
+check whether transferring it would discard saved option wording.
+Use the same decision for the inspector and the commit gate.
+
 The Details editor stages a complete tab grouping, including a row source and
 fields from that source. Apply changes to the group in one batch so choosing a
 different data table can change its fields at the same time. Results placements,
@@ -1174,6 +1193,17 @@ removing the name, with the feature's platform note beside it; every rebuild of
 a rule (`columnSort`) carries the name through. Every column card and
 kind swap carries `notOnList` through a content edit, as it carries the
 visibility slots.
+
+Check a property against the field each screen and sort will actually
+write. A shown link, interval or choice label can read a name a native
+property field cannot store. Hiding such an item on a plain list also
+takes it out of list search in the same edit. Explain the change before
+the action. An active sort that needs the hidden field blocks the move.
+Keep both sort keys of a saved field when changing its display. A return
+to rows keeps a hidden, unsorted property out of list search if the
+hidden row cannot store its name. Preserve its tile placement. Check
+remembered Search Only cells before enabling a tile or showing a field
+again. Explain how to turn off that format without discarding the cell.
 
 Results and Details own independent presentation orders — the config's `listColumnOrder` / `detailColumnOrder`, two sequences over one set of columns; moving a Results row must never move the Details row. Search owns only **Search fields**, the worker-facing input stack. Results owns **Cases available**. Its Device list and Online search controls edit independent conditions, and the Online search surface also holds the menu's **Search filters** (`canvas/SearchFilters.tsx`, mounted only by `CaseAvailabilityComposer`; the toggle shows while the menu has a search field, search settings or a search filter). Legacy shared conditions keep the prior effective value on the other surface after each single-surface edit. Its complete recursive condition `Expression` is edited directly in the center canvas, above the expandable **Default order** composer. A focused AND / OR group shows its immediate conditions with friendly **All conditions must match** / **Any condition can match** choices; its summary and root action stack at the workbench's narrow container breakpoint rather than compressing either label, while every action retains a 44px target. Nested groups, exclusions, search-answer gates, relationship conditions, and calculated values open in the same full-width focus-and-context workbench. Back and breadcrumbs return through the authored tree. Adding a condition appends a valid **is** seed to the focused level, and no projection flattens, approximates, or discards nested structure. There is no filter selection or filter inspector; the right rail remains only for a selected field's source/formatting/behavior and secondary screen options that have no manipulable canvas representation. It never duplicates screen membership, visible order, case availability, or default case ordering. A search field's custom match condition and the Search button's display condition follow the same rule: the rail shows one concise summary and Add/Edit/Clear actions, while `search-condition` selection opens the sole full editor in the center, preserves Search's scroll position, and returns to the owning field or panel. Selection lives in the shared workspace controller (per module — reset when the module identity changes under the never-unmounting controller), cleared on tab switches and Esc — Escape must register through `useKeyboardShortcuts` (the manager preventDefaults matched keys; a raw listener never fires, and later registrations win), and only while the workspace is actually on-screen so a bare Escape still reaches the layout handler.
 

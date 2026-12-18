@@ -613,8 +613,9 @@ describe("CommCare HQ's column formats", () => {
 	it.each([
 		[false, "notes", "formatted-text"],
 		[true, "concat(notes, '!')", "calculated"],
+		[true, "if(_x = '', '', concat('[Map](', _x, ')'))", "calculated"],
 	] as const)(
-		"publishes a formatted case cell with calculated=%s back to both screens",
+		"publishes a formatted case cell with calculated=%s and field %s back to both screens",
 		async (calculated, field, kind) => {
 			const read = await readDetails((short, long) => {
 				for (const screen of [short, long])

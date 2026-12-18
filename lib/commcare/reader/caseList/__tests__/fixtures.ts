@@ -3,10 +3,17 @@
 import {
 	buildDoc,
 	caseListConfig,
+	editDoc,
 	f,
 	type ModuleSpec,
 } from "@/lib/__tests__/docHelpers";
-import type { Column, SearchInputDef, Uuid } from "@/lib/domain";
+import {
+	type Column,
+	type LanguageTag,
+	plainColumn,
+	type SearchInputDef,
+	type Uuid,
+} from "@/lib/domain";
 import type { CaseListConfig, CaseSearchConfig } from "@/lib/domain/modules";
 
 export const uuid = (n: number) =>
@@ -43,6 +50,68 @@ export function visitMenus(owner?: Uuid): ModuleSpec[] {
 			forms: [],
 		},
 	];
+}
+
+export function choiceLabelDoc() {
+	const fra = "fra" as LanguageTag;
+	const doc = buildDoc({
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{
+						name: "stage",
+						label: "Stage",
+						data_type: "single_select",
+						options: [{ value: "a", label: "Active" }],
+					},
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				forms: [
+					{
+						name: "Register",
+						type: "registration",
+						fields: [
+							f({
+								kind: "text",
+								id: "name",
+								caseWrite: { caseType: "patient", property: "case_name" },
+							}),
+							f({
+								kind: "single_select",
+								id: "stage",
+								label: "Stage",
+								options: [{ value: "a", label: "Active" }],
+								caseWrite: { caseType: "patient", property: "stage" },
+							}),
+						],
+					},
+				],
+				// A list column over the property is what makes its choices' labels app strings.
+				caseListConfig: {
+					columns: [
+						plainColumn(uuid(1), "case_name", "Name"),
+						plainColumn(uuid(2), "stage", "Stage"),
+					],
+					searchInputs: [],
+				},
+			},
+		],
+	});
+	return editDoc(doc, (draft) => {
+		draft.localization = {
+			sourceLanguage: "eng" as LanguageTag,
+			defaultLanguage: "eng" as LanguageTag,
+			languageOrder: ["eng", fra] as LanguageTag[],
+			wireCodes: { eng: "en", [fra]: "fr" },
+			translations: { [fra]: {} },
+		};
+	});
 }
 
 export function patients(

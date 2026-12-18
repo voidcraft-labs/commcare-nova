@@ -7,11 +7,15 @@
  * (`ReadMenuAndFormIdentities.columnFieldWords`) as it carries a form's id.
  */
 
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, TranslationUnitId, Uuid } from "@/lib/domain";
+import type { TranslationUnit } from "@/lib/domain/translationUnits";
+import { storedColumnLocaleBase } from "../../suite/case-list/columns";
+import { enumLocaleStem } from "../../suite/case-list/wording";
 import { columnFieldWordOf } from "../../suite/wire";
 import type { ColumnFieldWordRow, ColumnScreen } from "../../wireIdentity";
 import type { ReadContext } from "../context";
 import { isJsonObject } from "../jsonCursor";
+import type { AppStringTable } from "../types";
 import { caseListReadings } from "./details";
 
 /**
@@ -57,4 +61,107 @@ export function columnFieldWordsRead(
 		});
 	}
 	return rows;
+}
+
+/**
+ * HQ builds a translatable enum's locale names from the stored expression.
+ * Two expressions the reader accepts as the same calculation can still name
+ * different strings. Join each output to its own physical screen and position.
+ * Index whole stems once, never the long expression repeated per choice.
+ */
+export function sourceChoiceWordings(
+	ctx: ReadContext,
+	table: AppStringTable,
+	units: ReadonlyMap<TranslationUnitId, TranslationUnit>,
+	positions: ReadonlyMap<Uuid, number>,
+) {
+	type Stored = Record<
+		ColumnScreen,
+		| {
+				field: string;
+				position: number;
+				owner: string;
+		  }
+		| undefined
+	>;
+	const stored = new Map<Uuid, Stored>();
+	for (const reading of caseListReadings(ctx).values()) {
+		for (const screen of ["short", "long"] as const) {
+			const detail = reading[screen];
+			const columns = detail.peek("columns");
+			if (!Array.isArray(columns)) continue;
+			reading.joined.columns.forEach((column, index) => {
+				const uuid = reading.uuids[index];
+				const at = column[screen];
+				if (uuid === undefined || column.carrier || at === undefined) return;
+				const kind = column.proposal.column.kind;
+				if (kind !== "plain" && kind !== "interval") return;
+				const raw = columns[at];
+				if (
+					!isJsonObject(raw) ||
+					raw.format !== "translatable-enum" ||
+					typeof raw.field !== "string"
+				)
+					return;
+				const pair = stored.get(uuid) ?? { short: undefined, long: undefined };
+				pair[screen] = {
+					field: raw.field,
+					position: at + 1,
+					owner: `${detail.pointer}/columns/${at}/field`,
+				};
+				stored.set(uuid, pair);
+			});
+		}
+	}
+	if (!stored.size) return () => undefined;
+	const sources = new Map<
+		string,
+		{
+			local: string;
+			destination: string;
+			owner: string;
+		}
+	>();
+	const destinations = new Set<string>();
+	const seen = new Set<string>();
+	for (const [key, id] of Object.entries(table.wordingUnits ?? {})) {
+		const local = enumLocaleStem(key);
+		if (!local || seen.has(local)) continue;
+		seen.add(local);
+		const unit = units.get(id);
+		if (unit?.owner.kind !== "case-list-column") continue;
+		const { moduleUuid, columnUuid } = unit.owner;
+		const menu = positions.get(moduleUuid);
+		const role = unit.generated?.role;
+		const screen =
+			role === "caseRows" || role === "searchRows" ? "short" : "long";
+		const target =
+			role === "searchRows" || role === "searchDetails" ? "search" : "case";
+		const source = stored.get(columnUuid)?.[screen];
+		if (menu === undefined || !source) continue;
+		const destination = table.optionLocaleStems?.get(local) ?? local;
+		const stem = storedColumnLocaleBase(
+			target,
+			screen,
+			menu,
+			source.field,
+			source.position,
+		);
+		sources.set(stem, { local, destination, owner: source.owner });
+		destinations.add(destination);
+	}
+	return (id: string) => {
+		const stem = enumLocaleStem(id);
+		if (!stem) return;
+		const source = sources.get(stem);
+		if (!source) return destinations.has(stem) ? ("inert" as const) : undefined;
+		const suffix = id.slice(stem.length);
+		const unit = table.wordingUnits?.[source.local + suffix];
+		if (!unit) return "inert" as const;
+		return {
+			unit,
+			destination: source.destination + suffix,
+			owner: source.owner,
+		};
+	};
 }

@@ -412,11 +412,8 @@ function runtimeCalculatedColumns(
 	];
 }
 
-/** The value each property column read through a relation shows: the
- * related case's property, read through the column's walk from the type the
- * schemas give it, projected beside the row under the column's uuid. Every
- * such column is read, whether a runtime shows it or only orders or matches
- * by it, so a carrier's raw value is there too. */
+/** Project the related values a list or its Details reads under the columns'
+ * UUIDs. A tile can also order by a hidden property without displaying it. */
 function runtimeRelatedReads(
 	config: CaseListConfig | undefined,
 	caseType: string,
@@ -439,6 +436,8 @@ function runtimeRelatedReads(
 	return config.columns.flatMap((column): RelatedRead[] => {
 		if (column.kind === "calculated") return [];
 		if (columnReadsDetailTabRow(config, column)) return [];
+		if (column.sort === undefined && !caseListColumnRuns(column, config))
+			return [];
 		const distance =
 			column.kind === "worker-distance" &&
 			(column.visibleInDetail !== false ||
@@ -2199,11 +2198,10 @@ export async function readDetailRecordsPage(
 	if (!caseType) return;
 	const locale = previewCaseListOrderLocale(doc, caseType, language);
 	const catalog = [...(selected.caseTypeSchemas?.values() ?? [])];
-	const properties =
-		catalog.find(({ name }) => name === caseType)?.properties ?? [];
+	const properties = selected.caseTypeSchemas?.get(caseType)?.properties ?? [];
 	const hidden = new Set(config.detailTile ? [] : span.tab.orderFields);
 	const byId = new Map(fields.map((column) => [column.uuid, column]));
-	const physical = detailTabOrderPriorities(span.tab, module, doc);
+	const physical = detailTabOrderPriorities(span.tab, byId, module, doc);
 	const implicit = fields.find(
 		(column) => !hidden.has(column.uuid) && column.header !== "",
 	);
@@ -2233,9 +2231,12 @@ export async function readDetailRecordsPage(
 			hidden.has(column.uuid),
 			(field) => {
 				const owner = columnPropertyCaseType(field, caseType, catalog);
-				return catalog
-					.find(({ name }) => name === owner)
-					?.properties.find(({ name }) => name === field.field);
+				return owner === undefined
+					? undefined
+					: caseDeclarationNamed(
+							selected.caseTypeSchemas?.get(owner)?.properties,
+							field.field,
+						);
 			},
 			true,
 		);

@@ -259,7 +259,7 @@ def _check_patients(stage, comparison, modules, *, badges, order, cells, filtere
 
 
 def _members(project, author):
-    """Two children of one household. Only Juniper passes by name. A rewritten instant would include Cedar too."""
+    """Juniper passes by name and Willow by a property. A rewritten instant would include Cedar too."""
     from proof.matrix.bases.case_lists import _column, save_list
 
     save_list(author, project.app_id, 0, columns=[_column("name", "Name")], sort_elements=[])
@@ -268,18 +268,114 @@ def _members(project, author):
         tabs=[
             {"header": {"en": "Household"}, "isTab": True, "starting_index": 0, "has_nodeset": False},
             {"header": {"en": "Members"}, "isTab": True, "starting_index": 1, "has_nodeset": True,
-             "nodeset_case_type": "member", "nodeset_filter": f"case_name = 'Juniper' or {COMPARISONS['2020'].text}"},
+             "nodeset_case_type": "member",
+             "nodeset_filter": f"case_name = 'Juniper' or part.1 = concat('#', 'user') or {COMPARISONS['2020'].text}"},
         ],
     )
     database = casedata.document_case_database(project.document)
     sample = next(case for case in database.cases if case.case_type == "household")
     family = replace(sample, case_id="moment-family", name="Family")
     children = tuple(
-        replace(sample, case_id=f"moment-member-{i}", case_type="member", name=name, properties=(),
+        replace(sample, case_id=f"moment-member-{i}", case_type="member", name=name,
+                properties=(("part.1", value),) if value else (),
                 indices=(("parent", "household", family.case_id, "child"),))
-        for i, name in enumerate(("Juniper", "Cedar"))
+        for i, (name, value) in enumerate((("Juniper", ""), ("Cedar", "other"), ("Willow", "#user")))
     )
     return replace(database, cases=(family, *children))
+
+
+def _check_member_filter(project):
+    tabs = operations.held_app(project.unit, project.app_id).get_module(0).case_details.long.tabs
+    condition = tabs[1].nodeset_filter
+    # Cedar must stay out because of this comparison, even after a save.
+    assert COMPARISONS["2020"].text in condition, condition
+    assert "part.1" in condition and "#user" not in condition, condition
+    return condition
+
+
+def _member_comparisons(condition):
+    if condition["kind"] == "or":
+        for clause in condition["clauses"]:
+            yield from _member_comparisons(clause)
+    elif condition["kind"] == "eq":
+        yield condition["left"]
+
+
+def _member_stages(project, author):
+    """A fresh import observes each HQ save. Only the adopted document can supply the later edit."""
+    from corehq import privileges
+
+    from proof.checks import parity
+    from proof.matrix.search_worker_pattern import matched_search_read
+
+    unit, app_id = project.unit, project.app_id
+
+    def identities():
+        return [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                for menu in operations.held_app(unit, app_id).modules]
+
+    original = identities()
+    with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+        credential = operations.seed_api_user(unit, "members@example.invalid", edit_locations=True)
+    target = {"appId": app_id, "domain": unit.domain, "keepDocument": True}
+    adopted = None
+    for stage in ("source", "first", "later"):
+        _check_member_filter(project)
+        # Save outside Project.released so its rollback cannot undo the next read's source.
+        saved = pages.fresh_section_save(author.driver, unit, pages.CASE_DETAIL, app_id, original[0][0])
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        assert not saved.run["pageErrors"], saved.run["pageErrors"]
+        assert identities() == original
+        condition = _check_member_filter(project)
+        if stage == "later":
+            assert operations.held_app(unit, app_id).get_module(0).name["en"] == "Reviewed"
+        yield stage
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            answers = retain.app_reads(author, app_id, credential)
+            data, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(answers, data, media, base(project.document.id), claims="full")
+        name = f"moments-members-{stage}"
+        source["appId"] = name
+        request = {
+            "id": name, "mode": "first-read", "input": source,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }
+        if adopted is None:
+            request["emitApplication"] = target
+        [read] = retain.run_bundle([request])
+        assert read["kind"] == "read", read.get("findings")
+        assert "instant-comparison" not in read["firstPublish"], read["firstPublish"]
+        path = "/modules/0/case_details/long/tabs/1/nodeset_filter"
+        key = "schema:DetailTab.nodeset_filter"
+        uses = parity.source_uses(json.loads(source["source"]["body"]))
+        assert [use.at.value for use in uses.uses if use.where == path and use.key == key] == [condition]
+        assert [(claim.entry, claim.standing) for claim in parity.records_of(read["claims"])
+                if claim.artifact == "app.json" and claim.key == key and claim.where == path] == [
+            ("menus-and-case-lists/data-tab-over-child-cases-has-nodeset-nodeset-case-type-nodeset", "held"),
+        ]
+        fresh = read["held"][0]["found"]
+        assert fresh["appId"] == name
+        rows = fresh["modules"][fresh["moduleOrder"][0]]["caseListConfig"]["detailTabs"][1]["rowSource"]
+        assert rows["kind"] == "children" and rows["caseType"] == "member"
+        assert {"kind": "term", "term": {"kind": "prop", "caseType": "member", "property": "part.1"}} in (
+            _member_comparisons(rows["condition"])
+        ), rows
+        if adopted is None:
+            assert read["document"]["doc"] == {key: value for key, value in fresh.items() if key != "fieldParent"}
+        else:
+            menu = adopted["doc"]["moduleOrder"][0]
+            assert menu != fresh["moduleOrder"][0]
+            edit = {"kind": "renameModule", "uuid": menu, "newId": "Reviewed"}
+            read = matched_search_read(
+                f"{name}-matched", source, adopted,
+                publish={**target, "mutations": [edit]} if stage == "first" else None,
+            )
+            if stage == "later":
+                break
+        adopted, app = read["document"], read["application"]
+        with author.step(f"publish-{name}"):
+            sent = operations.apply_upload(unit, nova_shaped_upload(app, app["name"], app_id=app_id))
+        assert sent.status == 200 and sent.response["success"] and sent.response["app_id"] == app_id, sent
 
 
 def _list(web, home, title, form=0):
@@ -347,13 +443,13 @@ def test_web_apps_keeps_hq_comparisons_beside_a_new_instant_filter(
 
 
 def test_web_apps_keeps_a_child_row_filter_on_the_selected_household(
-    hq, formplayer_runner, formplayer_documents, evidence,
+    hq, editor_driver, formplayer_runner, formplayer_documents, evidence,
 ):
     document = formplayer_documents["hq-case-management"]
     with webapps_hq.authored_project(document, "A") as project:
-        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        author = Authoring(project.unit, {}, document.id, editor_driver, project.unit.operation)
         database = _members(project, author)
-        for stage in _stages(project, author, "members"):
+        for stage in _member_stages(project, author):
             with project.released(formplayer_runner, database=database) as release, release.run(f"members:{stage}"):
                 web = apps.web(formplayer_runner, release)
                 households = _list(web, web.navigate(), "Reviewed" if stage == "later" else "Households", form=1)
@@ -362,4 +458,5 @@ def test_web_apps_keeps_a_child_row_filter_on_the_selected_household(
                 evidence(stage, details)
                 [family, members] = details["details"]
                 assert family["title"] == "Household" and members["title"] == "Members", details
-                assert members["useNodeset"] and [row["data"] for row in members["entities"]] == [["Juniper"]], members
+                assert members["useNodeset"], members
+                assert [row["data"] for row in members["entities"]] == [["Juniper"], ["Willow"]], members

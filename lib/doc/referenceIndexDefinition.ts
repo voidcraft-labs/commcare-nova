@@ -61,7 +61,6 @@ import {
 	linkedWritePropertyScope,
 } from "@/lib/domain/caseWriteViews";
 import { columnPropertyBindings } from "@/lib/domain/columnRelation";
-import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import type {
 	DatumRef,
@@ -842,25 +841,8 @@ function extractModuleEdges(
 						if (column.kind === "calculated") continue;
 						if (column.readFrom && !column.workerPropertyUuid)
 							sink.edge(workerFieldNameTargetKey(column.field), slot.slot);
-						// A column read through a relation names a property of the
-						// case its walk reaches, and the walk names that type
-						// (the walk's own hints are `case_list_column_via`'s).
-						for (const caseType of columnCaseScopes(
-							doc,
-							{ ...mod, caseType: effectiveType },
-							column,
-						).flatMap((origin) =>
-							column.via === undefined
-								? [origin]
-								: columnPropertyBindings(column, origin, relationTypes()),
-						)) {
-							sink.edge(
-								casePropertyTargetKey(caseType, column.field),
-								slot.slot,
-							);
-							if (column.via !== undefined)
-								sink.edge(caseTypeTargetKey(caseType), slot.slot);
-						}
+						// The case property and its reached types use the same
+						// owners as a rename, in moduleCaseProperties below.
 					}
 				} else if (slot.slot === "search_input_property") {
 					for (const input of mod.caseListConfig?.searchInputs ?? []) {

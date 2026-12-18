@@ -300,6 +300,8 @@ export interface ReaderMediaIndex {
 
 /** The local app strings of a document, by language code, with each string's source. */
 export interface AppStringTable {
+	/** A local choice column's locale stem and its spelling in HQ's build. */
+	readonly optionLocaleStems?: ReadonlyMap<string, string>;
 	readonly imageLocales?: ReadonlyMap<string, CaseImageLocale>;
 	readonly languages: Readonly<
 		Record<string, Readonly<Record<string, string>>>
@@ -520,6 +522,7 @@ export const FIRST_PUBLISH_READING_RECORDS = [
 	"text-spaces-dropped",
 	"legacy-search-group-wording-rekeyed",
 	"calculated-sort-wording-rekeyed",
+	"column-choice-wording-rekeyed",
 	"media-maps-respelled",
 	"badge-respelled",
 	"form-text-characters-written-as-outputs",

@@ -2856,6 +2856,8 @@ export interface BringInRecord {
 	readonly legacyRelatedCaseTextPlaces?: readonly string[];
 	/** Exact owning Search rows and locale keys the current reading respells. */
 	readonly legacySearchGroupWordingPlaces?: readonly string[];
+	/** Exact calculated columns and the choice wording keys changed on publish. */
+	readonly columnChoiceWordingPlaces?: readonly string[];
 	/** Exact stored default order rows normalized by the current reading. */
 	readonly searchOrderSuffixPlaces?: readonly string[];
 	/** `brought-in`: the change was committed; `recorded`: nothing in the app changed. */
@@ -3874,6 +3876,14 @@ async function bringInOverPeer(input: {
 				legacySearchGroupWordingPlaces: firstPublishChangePlaces(
 					checked.declaration.firstPublishFacts,
 					["legacy-search-group-wording-rekeyed"],
+				)[0].places,
+			}),
+			...(checked?.plan.publishChanges.includes(
+				"column-choice-wording-rekeyed",
+			) && {
+				columnChoiceWordingPlaces: firstPublishChangePlaces(
+					checked.declaration.firstPublishFacts,
+					["column-choice-wording-rekeyed"],
 				)[0].places,
 			}),
 			...(checked?.plan.publishChanges.includes(

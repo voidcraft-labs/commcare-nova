@@ -33,7 +33,7 @@
 // this.
 
 "use client";
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { INSPECTOR_LABEL_CLS } from "@/components/builder/inspector/inspectorChrome";
 import { useEditorVocabulary } from "@/components/builder/shared/editorContext";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
@@ -49,14 +49,39 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
-import { type CaseProperty, type ColumnVia, sameColumnVia } from "@/lib/domain";
-import { readCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
+import {
+	type CaseListOrderProperty,
+	type CaseProperty,
+	type ColumnVia,
+	type PropertyColumn,
+	sameColumnVia,
+} from "@/lib/domain";
+import { hasColumnPropertyName } from "@/lib/domain/casePropertyName";
 import { CASE_LIST_LINK_NAME_PATTERN } from "@/lib/domain/caseRelations";
 import { propertiesReachedByColumn } from "@/lib/domain/columnRelation";
+import { platformPickerLine } from "@/lib/domain/platforms";
 import { propertyDisplayLabelForName } from "@/lib/domain/propertyDisplay";
 import { columnSources } from "../../columnSources";
+import {
+	type ColumnPropertyContext,
+	columnPropertyIssue,
+	SAVED_FIELD_SORT_REASON,
+} from "../../seeds";
+
+const COLUMN_NAME_HINT =
+	"CommCare HQ can’t keep this property name in a case list field. You can choose another property or use a calculated value.";
+
+function issueLine(issue: NonNullable<ReturnType<typeof columnPropertyIssue>>) {
+	if (issue === "saved-field-sort") return SAVED_FIELD_SORT_REASON;
+	return issue === "field" ? COLUMN_NAME_HINT : platformPickerLine(issue);
+}
 
 interface ColumnFieldRowProps {
+	/** A link, time interval or choice label may use a calculated field. */
+	readonly expressionField?: {
+		readonly column: PropertyColumn;
+		readonly context: ColumnPropertyContext;
+	};
 	/** The column's selected, declared case-property name. */
 	readonly field: string;
 	/** Fired when the user picks a property from the dropdown. */
@@ -95,6 +120,7 @@ interface ColumnFieldRowProps {
  * commits on blur.
  */
 export function ColumnFieldRow({
+	expressionField,
 	field,
 	onFieldChange,
 	header,
@@ -114,19 +140,54 @@ export function ColumnFieldRow({
 	const fieldInvalid = errors !== undefined && errors.length > 0;
 	const { caseTypes, currentCaseType } = useEditorVocabulary();
 	const projectProse = useProseProjection();
-	const sources = columnSources(currentCaseType, caseTypes, via);
+	const sources = useMemo(
+		() => columnSources(currentCaseType, caseTypes, via),
+		[currentCaseType, caseTypes, via],
+	);
 	const source =
 		sources.find(
 			(one) => one.readFrom === readFrom && sameColumnVia(one.via, via),
 		) ?? sources[0];
 	const readCaseType = source.caseType;
-	/** What a source offers: the worker's record lists its own properties,
-	 *  any other case what the catalog's walk reaches. */
 	const sourceProperties = (one: (typeof sources)[number]) =>
-		one.readFrom === "worker-record"
-			? (caseTypes.find((type) => type.name === one.caseType)?.properties ?? [])
-			: propertiesReachedByColumn(one, currentCaseType, caseTypes, field);
-	const properties = sourceProperties(source);
+		propertiesReachedByColumn(one, currentCaseType, caseTypes, field);
+	const issueFor = (
+		property: CaseListOrderProperty,
+		path: ColumnVia | undefined,
+	) =>
+		expressionField
+			? columnPropertyIssue(
+					property,
+					expressionField.column,
+					expressionField.context,
+					path,
+				)
+			: hasColumnPropertyName(property)
+				? undefined
+				: ("field" as const);
+	const canChoose = (property: CaseProperty, path: ColumnVia | undefined) =>
+		!issueFor(property, path) && (propertyFilter?.(property) ?? true);
+	// Search distinguishes a linked property from a direct one. All links
+	// to the same record type offer the same fields for this column.
+	const byName = new Map(caseTypes.map((type) => [type.name, type]));
+	const linked = new Map<string, boolean>();
+	const offersFields = (one: (typeof sources)[number]) => {
+		if (one.caseType === undefined) return false;
+		const known = one.via && linked.get(one.caseType);
+		if (known !== undefined) return known;
+		const available =
+			byName
+				.get(one.caseType)
+				?.properties.some((property) => canChoose(property, one.via)) ?? false;
+		if (one.via) linked.set(one.caseType, available);
+		return available;
+	};
+	// A saved field keeps its own label until the author chooses a replacement.
+	const properties = sourceProperties(source).filter(
+		(property) =>
+			property.name === field || issueFor(property, via) !== "field",
+	);
+	const nameIssue = issueFor({ name: propertyName }, via);
 	const chooseSource = (key: string | null) => {
 		if (key === "add-link") {
 			setLink("");
@@ -138,9 +199,7 @@ export function ColumnFieldRow({
 		setEditingLink(false);
 		setEditingName(false);
 		const keeps = sourceProperties(next).some(
-			(property) =>
-				property.name === field &&
-				(propertyFilter === undefined || propertyFilter(property)),
+			(property) => property.name === field && canChoose(property, next.via),
 		);
 		onSourceChange(
 			next.via,
@@ -176,13 +235,7 @@ export function ColumnFieldRow({
 								<SelectItem
 									key={one.key}
 									value={one.key}
-									disabled={
-										!caseTypes
-											.find((type) => type.name === one.caseType)
-											?.properties.some(
-												(property) => propertyFilter?.(property) ?? true,
-											)
-									}
+									disabled={!offersFields(one)}
 									wrap
 								>
 									{one.label}
@@ -257,6 +310,12 @@ export function ColumnFieldRow({
 						else onFieldChange(next);
 					}}
 					filter={propertyFilter}
+					admit={(property) => {
+						const issue = issueFor(property, via);
+						return issue
+							? { admitted: false, reason: issueLine(issue) }
+							: { admitted: true };
+					}}
 					invalid={fieldInvalid}
 					ariaLabel="Information from"
 				/>
@@ -270,11 +329,12 @@ export function ColumnFieldRow({
 							value={propertyName}
 							onChange={(event) => setPropertyName(event.target.value)}
 						/>
+						{propertyName && nameIssue && (
+							<p className="text-xs text-nova-rose">{issueLine(nameIssue)}</p>
+						)}
 						<div className="flex gap-2">
 							<Button
-								disabled={
-									!readCasePropertyNameSchema.safeParse(propertyName).success
-								}
+								disabled={nameIssue !== undefined}
 								onClick={() => {
 									onFieldChange(propertyName);
 									setEditingName(false);

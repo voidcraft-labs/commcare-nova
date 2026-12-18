@@ -28,6 +28,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { columnLabel } from "../canvas/ColumnInventory";
+import { needsVisibleProperty } from "../workspaceProjection";
 
 const labels: Record<NamedTileSlot, string> = {
 	topLeftImage: "Top left image",
@@ -67,6 +68,11 @@ export function NamedTileEditor({
 		else setDraft(null);
 	}
 	const assigned = new Set(Object.values(draft ?? {}));
+	const formatted = new Set(
+		draft
+			? columns.filter(needsVisibleProperty).map((column) => column.uuid)
+			: [],
+	);
 	return (
 		<Dialog
 			open={draft !== null}
@@ -98,55 +104,68 @@ export function NamedTileEditor({
 								fields in Results.
 							</p>
 						)}
-						{NAMED_TILE_SLOTS.map((slot) => (
-							<div
-								key={slot}
-								className="grid grid-cols-2 items-center gap-2 text-sm"
-							>
-								{labels[slot]}
-								<Select
-									value={draft[slot] ?? null}
-									onValueChange={(value) => {
-										if (value) setDraft({ ...draft, [slot]: value as Uuid });
-									}}
+						{NAMED_TILE_SLOTS.map((slot) => {
+							const selected = draft[slot];
+							const needsFormat =
+								selected !== undefined && formatted.has(selected);
+							return (
+								<div
+									key={slot}
+									className="grid grid-cols-2 items-center gap-2 text-sm"
 								>
-									<SelectTrigger aria-label={labels[slot]}>
-										<SelectValue placeholder="Choose a field" />
-									</SelectTrigger>
-									<SelectContent>
-										{columns.map((column) => (
-											<SelectItem
-												key={column.uuid}
-												value={column.uuid}
-												disabled={
-													assigned.has(column.uuid) &&
-													draft[slot] !== column.uuid
-												}
-											>
-												{columnLabel(column)}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
-								<label
-									htmlFor={`${id}-raw-${slot}`}
-									className="col-span-2 flex items-center gap-2"
-								>
-									<Checkbox
-										id={`${id}-raw-${slot}`}
-										checked={raw.includes(slot)}
-										onCheckedChange={(checked) =>
-											setRaw(
-												checked
-													? [...raw, slot]
-													: raw.filter((item) => item !== slot),
-											)
-										}
-									/>
-									Show the stored value for {labels[slot].toLowerCase()}
-								</label>
-							</div>
-						))}
+									{labels[slot]}
+									<Select
+										value={draft[slot] ?? null}
+										onValueChange={(value) => {
+											if (value) setDraft({ ...draft, [slot]: value as Uuid });
+										}}
+									>
+										<SelectTrigger aria-label={labels[slot]}>
+											<SelectValue placeholder="Choose a field" />
+										</SelectTrigger>
+										<SelectContent>
+											{columns.map((column) => (
+												<SelectItem
+													key={column.uuid}
+													value={column.uuid}
+													disabled={
+														(assigned.has(column.uuid) &&
+															draft[slot] !== column.uuid) ||
+														(raw.includes(slot) && formatted.has(column.uuid))
+													}
+												>
+													{columnLabel(column)}
+												</SelectItem>
+											))}
+										</SelectContent>
+									</Select>
+									<label
+										htmlFor={`${id}-raw-${slot}`}
+										className="col-span-2 flex items-center gap-2"
+									>
+										<Checkbox
+											id={`${id}-raw-${slot}`}
+											checked={raw.includes(slot)}
+											disabled={needsFormat}
+											onCheckedChange={(checked) =>
+												setRaw(
+													checked
+														? [...raw, slot]
+														: raw.filter((item) => item !== slot),
+												)
+											}
+										/>
+										Show the stored value for {labels[slot].toLowerCase()}
+									</label>
+									{needsFormat && (
+										<p className="col-span-2 text-sm text-nova-text-muted">
+											This property name needs its display format. You can
+											choose another field to show a stored value.
+										</p>
+									)}
+								</div>
+							);
+						})}
 						{error && <p role="alert">{error}</p>}
 					</DialogBody>
 					<DialogFooter>

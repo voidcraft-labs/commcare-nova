@@ -49,6 +49,7 @@ import { runValidation } from "../../../validator/runner";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
+import { nameGrammarEntry } from "../../expressions/findings";
 import { clauses } from "../../expressions/folds";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
@@ -771,6 +772,64 @@ it.each(["case", "property"])(
 		});
 	},
 );
+
+it("keeps a dotted restored property in a Search check and refuses it in a requirement", async () => {
+	const comparison = (name: string) =>
+		`instance('casedb')/casedb/case[1]/${name} = 'Pat'`;
+	const configure = (name: string) => (body: JsonObject) => {
+		first(body).required = {
+			test: comparison(name),
+			text: { en: "Give a name." },
+		};
+		first(body).validations = [{ test: comparison("first.name"), text: {} }];
+	};
+	const { doc } = await documentOf(configure("part.1"));
+	const field = doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0];
+	if (!field || !isVisibleSearchInput(field) || !field.validation)
+		throw new Error("The Search check is missing.");
+	const { rule } = field.validation;
+	expect(rule).toMatchObject({
+		kind: "eq",
+		left: {
+			kind: "project",
+			value: { kind: "restored-property", name: "first.name" },
+		},
+	});
+	expect(first(exportedBody(doc))).toHaveProperty(
+		"required.test",
+		comparison("part.1"),
+	);
+	// A bound tree can be checked in either slot. In raw HQ text, the
+	// requirement's period is already a case reference before binding.
+	expect(nameGrammarEntry(rule, "search_input_required_when")).toMatchObject({
+		entryId:
+			"expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+		reason: "name:case-property",
+	});
+	expect(await account(configure("first.name"))).toEqual([
+		[`${S}required-or-validation-test-reading-the-case`, "search", "case_name"],
+	]);
+});
+
+it("requires Web Apps when an untyped Search requirement filters restored cases by Აprobe", async () => {
+	const body = exportedBody(PROMPTS);
+	first(body).required = {
+		test: "count(instance('casedb')/casedb/case[Აprobe = 'North']) > 0",
+		text: { en: "Give a name." },
+	};
+	const outcome = readHqApp(await inputFor(body));
+	if (outcome.kind !== "read")
+		throw new Error(JSON.stringify(outcome.findings));
+	expect(outcome.defects).toEqual([]);
+	expect(
+		outcome.claims.counts["expressions-and-data/web-apps-case-property-read"],
+	).toBe(1);
+	const { declaration } = outcome.draft;
+	expect(declaration).toMatchObject({
+		kind: "choices",
+		choices: [{ runsOnlyOn: "web-apps" }],
+	});
+});
 
 it("reads a Search requirement that counts restored cases of a declared type", async () => {
 	const source =

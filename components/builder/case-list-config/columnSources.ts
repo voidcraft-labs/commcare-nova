@@ -6,21 +6,41 @@
 // it. Pure, so the picker's offer is a function of the catalog alone.
 
 import {
+	type BlueprintDoc,
 	type CaseType,
+	type Column,
 	type ColumnVia,
 	columnPropertyCaseType,
 	type PropertyColumn,
 	sameColumnVia,
 	USERCASE_CASE_TYPE,
 	type UserProperty,
+	type Uuid,
 } from "@/lib/domain";
 import {
 	CASE_LIST_LINK_NAME_PATTERN,
 	declaredCaseRelations,
 } from "@/lib/domain/caseRelations";
+import { columnRelations } from "@/lib/domain/columnRelation";
 import { withStandardCaseProperties } from "@/lib/domain/expression/context";
+import { detailColumnCaseType } from "@/lib/domain/expression/detailRowScope";
 import { humanizeId } from "@/lib/domain/idSlug";
 import { usercaseCaseType } from "@/lib/domain/usercase";
+import type { CaseDisplaySurface } from "./workspaceProjection";
+
+/** A shared column can read a different row on each screen. A link starts
+ * at that row. A table row has no case properties to offer. */
+export function columnEditorCaseType(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid | undefined,
+	listCaseType: string,
+	surface: CaseDisplaySurface,
+	column: Column,
+): string {
+	const menu = moduleUuid && doc.modules[moduleUuid];
+	if (!menu || surface === "list") return listCaseType;
+	return detailColumnCaseType(doc, menu, column, listCaseType) ?? "";
+}
 
 /** Case views may read the worker's own record, including worker information
  * declared in this app. It stays outside the types a menu can manage. */
@@ -70,10 +90,13 @@ export function columnSources(
 	const seen = new Set<string>(
 		currentCaseType === undefined ? [] : [currentCaseType],
 	);
-	let at = currentCaseType;
+	const byName = new Map(caseTypes.map((type) => [type.name, type]));
+	const origin =
+		currentCaseType === undefined ? undefined : byName.get(currentCaseType);
+	let at = origin;
 	const steps: ColumnVia[number][] = [];
 	for (;;) {
-		const parent = caseTypes.find((type) => type.name === at)?.parent_type;
+		const parent = at?.parent_type;
 		if (parent === undefined || seen.has(parent)) break;
 		seen.add(parent);
 		steps.push({ identifier: "parent" });
@@ -86,9 +109,8 @@ export function columnSources(
 					? `The ${parent} above it`
 					: `The ${parent}, ${steps.length} steps above it`,
 		});
-		at = parent;
+		at = byName.get(parent);
 	}
-	const origin = caseTypes.find((type) => type.name === currentCaseType);
 	if (origin !== undefined) {
 		// A link HQ's column field can't hold (a dot, a leading underscore) or
 		// one called user (HQ reads it as the worker's own information) is
@@ -102,20 +124,17 @@ export function columnSources(
 						CASE_LIST_LINK_NAME_PATTERN.test(identifier),
 				),
 		);
+		if (steps.length) firstSteps.delete("parent");
+		// The picker also includes the worker record, so its local catalog
+		// may be open. Index its links once for all the choices.
+		const relations = firstSteps.size ? columnRelations(caseTypes) : undefined;
 		for (const identifier of firstSteps) {
-			if (
-				sources.some(
-					(source) =>
-						source.via?.length === 1 && source.via[0].identifier === identifier,
-				)
-			)
-				continue;
 			const via: ColumnVia = [{ identifier }];
-			const reached = columnPropertyCaseType(
-				{ via },
-				currentCaseType,
-				caseTypes,
-			);
+			const scope = relations?.reached(origin.name, via);
+			const reached =
+				scope && !scope.open && scope.types.length === 1
+					? scope.types[0]
+					: undefined;
 			sources.push({
 				key: `link-${identifier}`,
 				via,

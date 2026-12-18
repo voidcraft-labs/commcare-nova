@@ -623,6 +623,34 @@ describe("CommCare HQ's sort elements", () => {
 		]);
 	});
 
+	it("keeps a worker date sort from declaring a date on the patient", async () => {
+		const doc = patients([
+			plainColumn(uuid(1), "seen", "Patient visit"),
+			plainColumn(uuid(2), "seen", "Worker visit", {
+				readFrom: "worker-record",
+				sort: columnSort("desc", 0),
+			}),
+		]);
+		const reading = await readLists(doc, {
+			edit: (app) => {
+				app.modules[0].case_details.short.sort_elements[0].type = "date";
+			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		const read = reading.ctx.doc;
+		if (!read) throw new Error("Missing document");
+		const seen = read.caseTypes
+			?.find((type) => type.name === "patient")
+			?.properties.find((property) => property.name === "seen");
+		expect(seen).toBeDefined();
+		expect(seen?.data_type).toBeUndefined();
+		expect(registers(reading)).toContain("list-settings-respelled");
+		const written = await emittedApp(read);
+		expect(written.modules[0].case_details.short.sort_elements).toMatchObject([
+			{ field: "user/seen", type: "plain", direction: "descending" },
+		]);
+	});
+
 	it("keeps an Android distance rule through the source read and its next HQ upload", async () => {
 		const doc = patients([
 			plainColumn(uuid(1), "notes", "Coordinates", {

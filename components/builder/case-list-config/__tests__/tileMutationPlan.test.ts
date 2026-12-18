@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { caseListConfig } from "@/lib/__tests__/docHelpers";
+import { columnSnapshotMutations } from "@/lib/doc/caseListColumnMutations";
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type CaseListConfig,
 	type Column,
+	linkColumn,
 	plainColumn,
 	tileCell,
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
+import {
+	placementForJoiningTile,
+	tileRevealDisabledReason,
+} from "../tile/tileModel";
 import {
 	planTileGrouping,
 	planTileLayoutDisable,
@@ -20,6 +26,7 @@ import {
 	tileCellMutations,
 } from "../tile/tileMutationPlan";
 import { TILE_PRESETS } from "../tile/tilePresets";
+import { showColumnOnDisplay } from "../workspaceProjection";
 import { admittedWorkspace, commitWorkspace } from "./admittedWorkspace";
 
 function column(id: string, slots: Parameters<typeof plainColumn>[3] = {}) {
@@ -84,12 +91,87 @@ describe("tile plans commit real document transitions", () => {
 			undefined,
 		]);
 		const drawn = structuredClone(w.config.columns);
-		w.commit(planTileLayoutDisable(w.moduleUuid));
+		w.apply(planTileLayoutDisable(w));
 		expect(w.config.tile).toBeUndefined();
 		expect(w.config.columns).toEqual(drawn);
 		w.apply(planTileLayoutEnable(w));
 		expect(w.config.columns).toEqual(drawn);
 		expect(w.config.tile).toEqual({});
+	});
+	it("checks a saved Search Only format against a link’s new property name before restoring the tile", () => {
+		const cell = tileCell(0, 1, 8, 2, { showBorder: true });
+		const site = linkColumn(testUuid("site"), "website", "Visit page", "Open", {
+			tile: { ...cell, androidOnly: true },
+		});
+		const guide = linkColumn(testUuid("guide"), "aΩprobe", "Guide", "Read", {
+			tile: tileCell(0, 0, 12, 1),
+		});
+		const w = workspace([guide, site], {});
+		w.apply(planTileLayoutDisable(w));
+		const changed = { ...site, field: guide.field };
+		w.commit(columnSnapshotMutations(w.moduleUuid, site, changed));
+		expect(planTileLayoutEnable(w)).toEqual({
+			ok: false,
+			reason: expect.stringMatching(
+				/Visit page.*Information from.*Tile.*turn off Search Only format/,
+			),
+		});
+		expect(w.config.columns).toEqual([guide, changed]);
+
+		// Follow the offered recovery. Changing the format keeps the drawing.
+		w.commit(columnSnapshotMutations(w.moduleUuid, changed, site));
+		w.apply(planTileLayoutEnable(w));
+		expect(w.config.columns[1]).toEqual(site);
+		w.commit(tileCellMutations(w.moduleUuid, site, cell));
+		const restored = { ...changed, tile: cell };
+		w.commit(
+			columnSnapshotMutations(w.moduleUuid, w.config.columns[1], restored),
+		);
+		expect(w.config.columns).toEqual([guide, restored]);
+	});
+	it("keeps a hidden Search Only place inert and offers a return through Rows", () => {
+		const hidden = linkColumn(
+			testUuid("site"),
+			"aΩprobe",
+			"Visit page",
+			"Open",
+			{
+				tile: tileCell(0, 1, 8, 2, { androidOnly: true }),
+				visibleInList: false,
+				notOnList: true,
+			},
+		);
+		const w = workspace([column("case_name"), hidden]);
+		w.apply(planTileLayoutEnable(w));
+		expect(w.config.columns[1]).toEqual(hidden);
+		const shown = showColumnOnDisplay(w.config.columns, hidden.uuid, "list")[1];
+		expect(placementForJoiningTile(w.config, shown)).toBeNull();
+		expect(tileRevealDisabledReason(hidden, w.config.tile)).toMatch(
+			/Search Only format.*Rows/,
+		);
+
+		w.apply(planTileLayoutDisable(w));
+		expect(tileRevealDisabledReason(hidden, w.config.tile)).toBeUndefined();
+		w.commit(columnSnapshotMutations(w.moduleUuid, hidden, shown));
+		expect(w.config.columns[1]).toEqual(shown);
+		expect(shown.tile).toEqual(hidden.tile);
+	});
+	it("preserves Search Only on a compatible field even when its saved size no longer fits", () => {
+		const style = { androidOnly: true, showBorder: true } as const;
+		const hidden = column("village", {
+			visibleInList: false,
+			tile: tileCell(0, 1, 8, 2, style),
+		});
+		const w = workspace(
+			[column("case_name", { tile: tileCell(0, 0, 12, 5) }), hidden],
+			{},
+		);
+		const shown = showColumnOnDisplay(w.config.columns, hidden.uuid, "list")[1];
+		const tile = placementForJoiningTile(w.config, shown);
+		if (!tile) throw new Error("Missing place on the last row");
+		w.commit(columnSnapshotMutations(w.moduleUuid, hidden, { ...shown, tile }));
+		expect(w.config.columns[1].tile).toEqual(tileCell(0, 5, 12, 1, style));
+		expect(tileRevealDisabledReason(hidden, w.config.tile)).toBeUndefined();
 	});
 	it("keeps authored geometry and presentation while placing only missing members", () => {
 		const first = column("case_name", {

@@ -14,6 +14,7 @@ import {
 	materializableCaseTypes,
 	sameCaseWriteKey,
 	snapshotTranslationUnits,
+	type TranslationUnit,
 	translationUnitsById,
 } from "@/lib/domain";
 import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
@@ -33,7 +34,13 @@ import {
 import { formNodeKey } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignments";
-import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
+import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	makeTranslationUnitId,
+	type TranslationEntry,
+	translationSourceFingerprintsEqual,
+	translationUnitIdSegments,
+} from "@/lib/domain/localization";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { settledCopyOf } from "@/lib/domain/settled";
 import { moduleCaseProperties } from "./moduleCaseProperties";
@@ -55,6 +62,7 @@ export type CasePropertyRenamePlanIssueReason =
 	| "source-missing"
 	| "occupied-destination"
 	| "related-read-changes-meaning"
+	| "incompatible-property-name"
 	| "shared-write-changes-meaning"
 	| "shared-menu-property";
 
@@ -419,6 +427,37 @@ export function applyCasePropertyRenamePlan(
 	rewriteCasePropertyCarriers(draft, resolve, before);
 }
 
+/** A column output keeps its column and role, but its slot identifies
+ * the option. When the column is hidden the saved override may be the
+ * only unit in the inventory, so read its base identity directly. */
+function renamedOptionUnit(
+	unit: TranslationUnit,
+	resolve: (caseType: string, property: string) => string | undefined,
+): string {
+	const { owner, generated } = unit;
+	if (owner.kind === "case-property-option") {
+		const name = resolve(owner.caseType, owner.property);
+		if (name === undefined) return unit.id;
+		return casePropertyOptionTranslationUnitId(
+			owner.caseType,
+			name,
+			owner.value,
+			owner.occurrence,
+		);
+	}
+	if (owner.kind !== "case-list-column" || !generated?.base) return unit.id;
+	const parts = translationUnitIdSegments(generated.base);
+	if (parts?.[0] !== "case-property-option") return unit.id;
+	const [kind, type, property, ...option] = parts;
+	const name = resolve(type, property);
+	if (name === undefined) return unit.id;
+	return generatedWordingId(
+		owner.columnUuid,
+		generated.role,
+		makeTranslationUnitId(kind, type, name, ...option),
+	);
+}
+
 /**
  * Rewrite every carrier of `doc` that names a property `resolve` renames.
  *
@@ -433,6 +472,7 @@ export function rewriteCasePropertyCarriers(
 	doc: BlueprintDocShape,
 	resolve: (caseType: string, property: string) => string | undefined,
 	before: BlueprintDoc,
+	mode: "rename" | "project-names" = "rename",
 ): void {
 	const relationTypes = caseTypesWithRelations(before);
 	// Snapshot the written names before rewriting any slot. A formula and
@@ -517,85 +557,64 @@ export function rewriteCasePropertyCarriers(
 			if (destination !== undefined) property.name = destination;
 		}
 	}
-	if (
-		doc.localization !== undefined &&
-		Object.values(doc.localization.translations).some(
-			(entries) => Object.keys(entries).length > 0,
-		)
-	) {
-		const translationUnitsBefore = snapshotTranslationUnits(before);
-		const translationUnitsAfter = translationUnitsById(settledCopyOf(doc));
-		for (const translations of Object.values(doc.localization.translations)) {
-			/* Build the complete post-rename map away from the live record. In a
-			 * simultaneous swap or cycle, one unit's destination is another unit's
-			 * source key; deleting and assigning in place would overwrite an entry
-			 * before that entry itself had been remapped. */
-			let moved = false;
-			const remapped: typeof translations = {};
-			for (const [oldUnitId, entry] of Object.entries(translations)) {
-				const oldUnit = translationUnitsBefore.get(oldUnitId);
-				if (oldUnit === undefined) {
-					remapped[oldUnitId] = entry;
-					continue;
-				}
-				let newUnitId = oldUnit.id;
-				if (oldUnit.owner.kind === "case-property-option") {
-					const destination = resolve(
-						oldUnit.owner.caseType,
-						oldUnit.owner.property,
-					);
-					if (destination !== undefined) {
-						newUnitId = casePropertyOptionTranslationUnitId(
-							oldUnit.owner.caseType,
-							destination,
-							oldUnit.owner.value,
-							oldUnit.owner.occurrence,
-						);
-					}
-				}
-				for (const value of [entry.value, entry.workerFallback?.value]) {
-					if (!value || typeof value === "string") continue;
-					mapCasePropertiesInProse(value, resolve, (expression) =>
-						mapCasePropertiesInExpression(
-							expression,
-							resolve,
-							before.caseTypes ?? [],
-							resolveCaseEffect,
-						),
-					);
-				}
-				const newUnit = translationUnitsAfter.get(newUnitId);
+	const localization = doc.localization;
+	if (!localization) return;
+	const targets = Object.values(localization.translations);
+	const languages = [...targets, localization.generatedSourceWording];
+	if (!languages.some((entries) => entries && Object.keys(entries).length))
+		return;
+	// The impact projection needs stable paths to compare the typed leaves.
+	// Its sentinel is not a rename and must not change keys or fingerprints.
+	const units =
+		mode === "rename" ? snapshotTranslationUnits(before) : undefined;
+	const previous = new Map<string, TranslationUnit>();
+	for (const translations of languages) {
+		if (!translations) continue;
+		// All sources move before any destination is filled, including swaps.
+		const moved = new Map<string, TranslationEntry>();
+		for (const [id, entry] of Object.entries(translations)) {
+			for (const value of [entry.value, entry.workerFallback?.value]) {
+				if (!value || typeof value === "string") continue;
+				mapCasePropertiesInProse(value, resolve, (expression) =>
+					mapCasePropertiesInExpression(
+						expression,
+						resolve,
+						before.caseTypes ?? [],
+						resolveCaseEffect,
+					),
+				);
+			}
+			const unit = units?.get(id);
+			if (!unit) continue;
+			const destination = renamedOptionUnit(unit, resolve);
+			if (destination === id) continue;
+			previous.set(destination, unit);
+			moved.set(destination, entry);
+			delete translations[id];
+		}
+		for (const [id, entry] of moved) translations[id] = entry;
+	}
+	if (!units || !targets.length) return;
+	// A customized original supplies the target fingerprint. A dormant
+	// output exists only while its saved key is present in this inventory.
+	const after = translationUnitsById(settledCopyOf(doc));
+	for (const translations of targets) {
+		for (const [id, entry] of Object.entries(translations)) {
+			const oldUnit = previous.get(id) ?? units.get(id);
+			const newUnit = after.get(id);
+			if (!oldUnit || !newUnit) continue;
+			for (const saved of [entry, entry.workerFallback]) {
 				if (
-					newUnit !== undefined &&
-					entry.sourceFingerprint !== newUnit.sourceFingerprint &&
+					saved &&
+					saved.sourceFingerprint !== newUnit.sourceFingerprint &&
 					translationSourceFingerprintsEqual(
-						entry.sourceFingerprint,
+						saved.sourceFingerprint,
 						oldUnit.sourceFingerprint,
 					)
 				) {
-					entry.sourceFingerprint = newUnit.sourceFingerprint;
+					saved.sourceFingerprint = newUnit.sourceFingerprint;
 				}
-				if (
-					newUnit &&
-					entry.workerFallback &&
-					entry.workerFallback.sourceFingerprint !==
-						newUnit.sourceFingerprint &&
-					translationSourceFingerprintsEqual(
-						entry.workerFallback.sourceFingerprint,
-						oldUnit.sourceFingerprint,
-					)
-				)
-					entry.workerFallback.sourceFingerprint = newUnit.sourceFingerprint;
-				if (newUnitId !== oldUnitId) moved = true;
-				remapped[newUnitId] = entry;
 			}
-			// Prose and fingerprint changes were applied directly to their
-			// entries. Only an option key move needs to rebuild the record.
-			if (!moved) continue;
-			for (const oldUnitId of Object.keys(translations)) {
-				delete translations[oldUnitId];
-			}
-			Object.assign(translations, remapped);
 		}
 	}
 }
@@ -758,7 +777,12 @@ export function casePropertyCarrierNames(
 		...structuredClone(original),
 		fieldParent: doc.fieldParent,
 	};
-	rewriteCasePropertyCarriers(normalized, () => COMPARISON_SENTINEL, doc);
+	rewriteCasePropertyCarriers(
+		normalized,
+		() => COMPARISON_SENTINEL,
+		doc,
+		"project-names",
+	);
 	const names: CasePropertyCarrierName[] = [];
 	const walk = (before: unknown, after: unknown, path: string): void => {
 		if (before === after) return;

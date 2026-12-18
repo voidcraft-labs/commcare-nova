@@ -1,3 +1,4 @@
+import type { DetailChoiceGuards } from "@/lib/doc/caseDetailTabMutations";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -9,6 +10,7 @@ import {
 	tileRowLimit,
 	type Uuid,
 } from "@/lib/domain";
+import { formerTabs } from "@/lib/domain/columnOptionOwners";
 import { detailTabMembership } from "@/lib/domain/detailTabs";
 import {
 	fitTileCellIntoRows,
@@ -20,8 +22,9 @@ type MetaPatch = Extract<Mutation, { kind: "setCaseListMeta" }>["patch"];
 
 /** Apply field visibility and layout together. A tab keeps its first surviving
  * field and an empty group goes away. New fields inherit the preceding group,
- * or the first group when inserted at the top. An explicit layout or grouping
- * in the same batch always wins.
+ * or the first group when inserted at the top. A former first field whose
+ * saved labels identify the following tab returns there. An explicit layout
+ * or grouping in the same batch always wins.
  *
  * A tile has a row for each field it shows, at least six (`tileRowLimit`, the
  * rows CommCare HQ's own pages keep), so a field or tab leaving a screen can
@@ -33,6 +36,7 @@ export function withDetailFieldLayout(
 	moduleUuid: Uuid,
 	config: CaseListConfig | undefined,
 	mutations: readonly Mutation[],
+	choices?: DetailChoiceGuards,
 ): Mutation[] {
 	const result = [...mutations];
 	if (!config) return result;
@@ -69,10 +73,14 @@ export function withDetailFieldLayout(
 	const shown = sequence.filter((id) => changes.get(id) ?? before.has(id));
 	if (changes.size && config.detailTabs && !grouped) {
 		const prior = detailTabMembership(config);
+		let former: ReturnType<typeof formerTabs> | undefined;
 		const fields = new Map<Uuid, Uuid[]>();
 		let owner = config.detailTabs[0];
 		for (const id of shown) {
-			owner = prior.get(id) ?? owner;
+			if (choices?.get(id) === "former") {
+				former ??= formerTabs(config, prior);
+				owner = former.get(id) ?? owner;
+			} else owner = prior.get(id) ?? owner;
 			const group = fields.get(owner.uuid);
 			if (group) group.push(id);
 			else fields.set(owner.uuid, [id]);

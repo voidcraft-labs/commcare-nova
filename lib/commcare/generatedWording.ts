@@ -38,6 +38,7 @@ import {
 } from "./suite/case-list/detailTexts";
 import { buildLongDetail } from "./suite/case-list/longDetail";
 import { buildShortDetail } from "./suite/case-list/shortDetail";
+import { enumLocaleStem } from "./suite/case-list/wording";
 import { moduleUsesInlineSearch } from "./suite/case-search/inlineSearch";
 import {
 	searchGroupLocaleId,
@@ -90,6 +91,7 @@ export function generatedWordingKeys(
 	// overrides actually need a wire key.
 	const detailModules = new Set<string>(),
 		searchModules = new Set<string>();
+	const detailOverrides = new Set<string>();
 	if (projection && authored.localization) {
 		const loc = authored.localization;
 		for (const entries of [
@@ -107,8 +109,10 @@ export function generatedWordingKeys(
 							unit.generated.role === "lookupResultHeading" ||
 							unit.generated.role === "caseSortName" ||
 							unit.generated.role === "searchSortName"))
-				)
+				) {
 					detailModules.add(unit.owner.moduleUuid);
+					detailOverrides.add(id);
+				}
 				if (
 					unit.generated.role === "promptValidation" &&
 					unit.owner.kind === "search-input"
@@ -132,9 +136,11 @@ export function generatedWordingKeys(
 			mod.caseType &&
 			mod.caseListConfig
 		) {
+			const optionLocaleStems = new Map<string, string>();
 			const args = {
 				module: mod,
 				moduleIndex: m,
+				optionLocaleStems,
 				doc,
 				assets: projection.assets,
 				lookupNaming: projection.lookupNaming,
@@ -148,8 +154,14 @@ export function generatedWordingKeys(
 				for (const build of [buildShortDetail, buildLongDetail]) {
 					for (const [key, id] of Object.entries(
 						build({ ...args, target }).wordingUnits,
-					))
-						keys.set(key, id);
+					)) {
+						// The HQ key repeats every option's calculation. Expand
+						// only overrides the app actually holds for this screen.
+						if (!detailOverrides.has(id)) continue;
+						const stem = enumLocaleStem(key);
+						const hq = stem && optionLocaleStems.get(stem);
+						keys.set(stem && hq ? hq + key.slice(stem.length) : key, id);
+					}
 				}
 		}
 		if (!hidden) {

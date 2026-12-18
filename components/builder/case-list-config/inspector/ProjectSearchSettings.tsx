@@ -31,6 +31,7 @@ import {
 } from "@/lib/domain/modules";
 import { asUuid, type Uuid } from "@/lib/domain/uuid";
 import { useCanEdit } from "@/lib/session/hooks";
+import { isSearchableCaseProperty } from "../searchRequestProperties";
 import { newUuid } from "../uuid";
 import type { SearchPanelInspectorBodyProps } from "./SearchPanelInspectorBody";
 
@@ -82,7 +83,8 @@ export function ProjectSearchSettings({
 	const propertyNames =
 		caseTypes
 			.find((type) => type.name === currentCaseType)
-			?.properties.map((property) => property.name) ?? [];
+			?.properties.filter(isSearchableCaseProperty)
+			.map((property) => property.name) ?? [];
 	const send = (change: Parameters<typeof projectSearchEditBatch>[2]) => {
 		try {
 			const result = commitMany(

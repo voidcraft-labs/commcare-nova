@@ -23,6 +23,8 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { type BlueprintDoc, makeTranslationUnitId } from "@/lib/domain";
+import type { DetailTab } from "@/lib/domain/detailTabs";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { plainColumn } from "@/lib/domain/modules";
 import type { ProseTemplate } from "@/lib/domain/prose";
 import { casePropertyOptionTranslationUnitId } from "@/lib/domain/translationUnits";
@@ -38,10 +40,12 @@ import {
 	readLocaleFileAsCore,
 } from "../localeFile";
 import { commCareLocalization } from "../localization";
+import { buildLongDetail } from "../suite/case-list/longDetail";
 import { targetFactsFromSource } from "../targetFacts";
 import { runValidation } from "../validator/runner";
 import { localizationWireFixture } from "./localizationWireFixture";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
+import { readXmlEvidence, xmlChildren } from "./xmlEvidence";
 
 /** The characters a row names by code point, so the source holds none invisible. */
 const NBSP = String.fromCharCode(0xa0);
@@ -433,6 +437,52 @@ describe("the gate's rule for a placeholder opener a screen reads", () => {
 });
 
 describe("a local archive's app strings", () => {
+	it("walks a listing menu's own Details tabs a bounded number of times when emitting field and tab labels", () => {
+		const source = testUuid("patients");
+		const route = testUuid("visits");
+		const columns = Array.from({ length: 32 }, (_, i) => ({
+			...plainColumn(testUuid(`visit-name-${i}`), "case_name", `Visit ${i}`),
+			visibleInList: false,
+			notOnList: true as const,
+		}));
+		const base = buildDoc({
+			caseTypes: ["patient", "visit"].map((name) => ({ name, properties: [] })),
+			modules: [
+				{ uuid: source, name: "Patients", caseType: "patient" },
+				{
+					uuid: route,
+					name: "Visits",
+					caseListConfig: { columns, searchInputs: [] },
+				},
+			],
+		});
+		let starts = 0;
+		const doc = editDoc(base, (draft) => {
+			const menu = draft.modules[route];
+			menu.formsFromMenu = { menuUuid: source };
+			if (!menu.caseListConfig) throw new Error("Missing visits list.");
+			menu.caseListConfig.detailTabs = columns.map(
+				({ uuid }, i): DetailTab => ({
+					uuid: testUuid(`visits-tab-${i}`),
+					title: `Visits ${i}`,
+					get startColumnUuid() {
+						starts++;
+						return uuid;
+					},
+					rowSource: { kind: "children", caseType: "visit" },
+				}),
+			);
+		});
+		const menu = menuWithInheritedCaseSettings(doc, route);
+		if (!menu) throw new Error("Missing listing menu.");
+		starts = 0;
+		const detail = buildLongDetail({ doc, module: menu, moduleIndex: 1 });
+		expect(detail.strings["m1.case_long.tab.32.title"]).toBe("Visits 31");
+		expect(Object.values(detail.strings)).toContain("Visit 31");
+		expect(starts).toBeGreaterThanOrEqual(columns.length);
+		expect(starts).toBeLessThanOrEqual(6 * columns.length);
+	});
+
 	// Nova's own text holds no backslash before `#` (the gate refuses it), and a text the
 	// project space holds under its own keys may: each is written as HQ's build writes it.
 	it("hold Nova's own # and a project space's backslash before # as HQ's build writes them", () => {
@@ -481,8 +531,10 @@ describe("a local archive's app strings", () => {
  * writer prints (`validator/rules/app.ts`, `projectProseTemplate(...).text`), so it refuses the
  * label, and a label with no backslash there is admitted and shows on a device as printed.
  */
-describe("a choice's label with a backslash right before a reference chip", () => {
-	const docWithLabel = (label: ProseTemplate): BlueprintDoc =>
+describe("the labels on a case property", () => {
+	const choices = (
+		options: { value: string; label: string | ProseTemplate }[],
+	): BlueprintDoc =>
 		buildDoc({
 			caseTypes: [
 				{
@@ -492,7 +544,7 @@ describe("a choice's label with a backslash right before a reference chip", () =
 							name: "stage",
 							label: "Stage",
 							data_type: "single_select",
-							options: [{ value: "a", label }],
+							options,
 						},
 					],
 				},
@@ -524,6 +576,8 @@ describe("a choice's label with a backslash right before a reference chip", () =
 				},
 			],
 		});
+	const docWithLabel = (label: ProseTemplate) =>
+		choices([{ value: "a", label }]);
 	const chip = {
 		kind: "case-ref",
 		caseType: "patient",
@@ -562,14 +616,54 @@ describe("a choice's label with a backslash right before a reference chip", () =
 			}),
 		);
 		// The choice's label under the column's generated key, in each detail that shows it.
-		const values = zip
-			.readAsText("en/app_strings.txt")
-			.split("\n")
-			.filter((one) => one.includes(".enum.knova_text_0="))
-			.map((one) => one.slice(one.indexOf("=") + 1));
-		expect(values.length).toBeGreaterThan(0);
-		for (const value of values)
-			expect(value).toBe("Stage \\#patient/case_name");
+		const lines = zip.readAsText("en/app_strings.txt").split("\n");
+		for (const side of ["short", "long"])
+			expect(lines).toContain(
+				`m0.case_${side}.case_calculated_property_2.enum.knova_text_0000000000=Stage \\#patient/case_name`,
+			);
 		expect(deviceShows(printed)).toBe(printed);
+	});
+
+	it("adds one bounded locale reference and one string per choice on each screen", () => {
+		const size = (count: number) => {
+			const options = Array.from({ length: count }, (_, i) => {
+				const code = String(i).padStart(2, "0");
+				return { value: `s${code}`, label: `Stage ${code}` };
+			});
+			const doc = choices(options);
+			const archive = new AdmZip(
+				compileCcz(expandDoc(doc), doc.appName, doc, {
+					runtimeTarget: TEST_RUNTIME_TARGET,
+				}),
+			);
+			const suite = archive.readAsText("suite.xml");
+			let nodes = [readXmlEvidence(suite)];
+			for (const tag of [
+				"detail",
+				"field",
+				"template",
+				"text",
+				"xpath",
+				"variable",
+				"locale",
+			])
+				nodes = nodes.flatMap((node) => xmlChildren(node, tag));
+			const strings = archive.readAsText("en/app_strings.txt");
+			const labels = readLocaleFileAsCore(strings);
+			const references = nodes.map((node) => node.attributes.id);
+			expect(new Set(references).size).toBe(count * 2);
+			const shown = options.map(({ label }) => label);
+			expect(references.map((id) => labels.get(id))).toEqual([
+				...shown,
+				...shown,
+			]);
+			return { suite: suite.length, strings: strings.length };
+		};
+		// With expression-based keys every additional choice also lengthens
+		// every existing key in both the suite and every locale file.
+		const small = size(32);
+		const large = size(64);
+		expect(large.suite).toBeLessThan(2.2 * small.suite);
+		expect(large.strings).toBeLessThan(2.2 * small.strings);
 	});
 });

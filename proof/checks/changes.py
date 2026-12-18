@@ -154,6 +154,7 @@ CASE_SCALAR_TRIM = "".join(chr(unit) for unit in range(0x21))
 UNSHOWN_MEDIA = "unshown-form-media-removed"
 LEGACY_RELATED_CASE_TEXT = "legacy-related-case-text-rekeyed"
 LEGACY_SEARCH_GROUP_WORDING = "legacy-search-group-wording-rekeyed"
+COLUMN_CHOICE_WORDING = "column-choice-wording-rekeyed"
 CALCULATED_SORT_WORDING = "calculated-sort-wording-rekeyed"
 SEARCH_GROUP_WORDING_PATH = "/translations/*/search_group_heading"
 SEARCH_GROUP_WORDING_DUPLICATE_PATH = "/translations/*/identical_search_group_heading"
@@ -569,6 +570,7 @@ class Sites:
       reader, located by its own navigation,
       submitted instance, or question binding on the side that produced it;
     - ``media``: each media resource of a built media suite by the media path it installs (``jr://file/...``);
+    - ``column_choice_wording``: the stored expressions and locale values on each side of a choice key move.
     - ``search_groups``: one pair of legacy/current locale keys and its witnessed languages by actual source menu/row.
     - ``search_group_duplicates``: previous wording stored under the normalized heading key, as language and value pairs.
     - ``published_search_queries``: the final query wrappers by their menu, for changed validation tests.
@@ -584,6 +586,7 @@ class Sites:
     media: Mapping = field(default_factory=dict)
     served: Mapping = field(default_factory=dict)
     calculated_sort_wording: Mapping = field(default_factory=dict)
+    column_choice_wording: Mapping = field(default_factory=dict)
     search_groups: Mapping = field(default_factory=dict)
     search_group_duplicates: Mapping = field(default_factory=dict)
     search_order_rows: Mapping = field(default_factory=dict)
@@ -610,7 +613,10 @@ class Sites:
         return cls(**{name: {read(key): read(held) for key, held in value.get(name) or ()} for name in SITE_MAPS})
 
 
-SITE_MAPS = ("runs", "steps", "choices", "cases", "builds", "media", "served", "calculated_sort_wording", "search_groups", "search_group_duplicates", "search_order_rows", "published_search_queries")
+SITE_MAPS = (
+    "runs", "steps", "choices", "cases", "builds", "media", "served", "calculated_sort_wording",
+    "column_choice_wording", "search_groups", "search_group_duplicates", "search_order_rows", "published_search_queries",
+)
 NO_SITES = Sites()
 
 
@@ -1491,7 +1497,7 @@ def placed(document, register) -> dict[str, tuple[str, ...]]:
     its reading says the first publish makes (``corpus.Document.first_publish_places``), each held to its entry's
     kinds; on a corpus document whose saves in CommCare HQ are brought in, the changes of the next publish Nova's
     review of them lists (``corpus.Document.next_publish``). Unshown form media, legacy related case text,
-    legacy Search wording and removed Search order suffixes use
+    legacy Search wording, column choice wording and removed Search order suffixes use
     places from the current reading. The other next-publish changes stand everywhere. None applies on any other document or control."""
     if getattr(document, "hq_authored", False):
         listed = dict(document.first_publish_places)
@@ -1527,6 +1533,7 @@ def placed(document, register) -> dict[str, tuple[str, ...]]:
         UNSHOWN_MEDIA: "unshown_media_places",
         LEGACY_RELATED_CASE_TEXT: "legacy_related_case_text_places",
         LEGACY_SEARCH_GROUP_WORDING: "legacy_search_group_wording_places",
+        COLUMN_CHOICE_WORDING: "column_choice_wording_places",
         SEARCH_ORDER_SUFFIX: "search_order_suffix_places",
     }
     return {
@@ -1623,6 +1630,10 @@ def holders(
                 if difference.check == "source" else search_group_wording.holds(difference, where, siblings, sites)
             )
             score = 1 + len(unescaped(difference.at)) if matches else None
+        elif change.change == COLUMN_CHOICE_WORDING:
+            from proof.checks import column_choice_wording
+
+            score = 1 + len(unescaped(difference.at)) if column_choice_wording.holds(difference, where, sites) else None
         elif change.change == CALCULATED_SORT_WORDING:
             from proof.checks import calculated_sort_wording
 
@@ -1742,7 +1753,7 @@ def naming(difference, changes, applying, sites=NO_SITES) -> str | None:
         (row, change)
         for change in changes
         for row in change.rows
-        if change.change != CALCULATED_SORT_WORDING
+        if change.change not in (CALCULATED_SORT_WORDING, COLUMN_CHOICE_WORDING)
         and (change.change != LEGACY_SEARCH_GROUP_WORDING or row.check == "source")
     ]
     holders_of: dict[Row, set[str]] = {}
@@ -2005,7 +2016,8 @@ def _placed_in(output: Path, document: str) -> dict[str, tuple[str, ...]]:
         for change_id in saves.get("publishChanges") or ():
             # Older replay evidence does not carry these exact places.
             applying[change_id] = (
-                () if change_id in (UNSHOWN_MEDIA, LEGACY_SEARCH_GROUP_WORDING, SEARCH_ORDER_SUFFIX) else EVERYWHERE
+                () if change_id in (UNSHOWN_MEDIA, LEGACY_SEARCH_GROUP_WORDING, COLUMN_CHOICE_WORDING, SEARCH_ORDER_SUFFIX)
+                else EVERYWHERE
             )
     return applying
 

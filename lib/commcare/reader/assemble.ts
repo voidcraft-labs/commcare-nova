@@ -147,7 +147,10 @@ import {
 	settleLargeSelectionLimits,
 	sortNamedHiddenColumnHeader,
 } from "./caseList/details";
-import { columnFieldWordsRead } from "./caseList/fieldWords";
+import {
+	columnFieldWordsRead,
+	sourceChoiceWordings,
+} from "./caseList/fieldWords";
 import {
 	accountCaseImageOverride,
 	recordOrdinaryCaseImagePaths,
@@ -1830,9 +1833,7 @@ function keyTarget(
 	};
 }
 
-/** A saved Search heading's old and emitted app-string identities. The draft
- * and the emitted headings follow the saved heading rows in order. Match the
- * UUID of each heading so several old names can move at the same time. */
+/** A saved wording's old and emitted app-string identities. */
 type SourceWordingRoute = {
 	readonly key: string;
 	readonly destination: string;
@@ -1840,9 +1841,12 @@ type SourceWordingRoute = {
 	readonly unit: TranslationUnitId;
 	readonly register:
 		| "legacy-search-group-wording-rekeyed"
+		| "column-choice-wording-rekeyed"
 		| "calculated-sort-wording-rekeyed";
 };
 
+/** The draft and emitted headings follow saved rows in order. Match each
+ * heading's UUID so several old names can move at the same time. */
 function sourceSearchGroupKeys(
 	doc: BlueprintDoc,
 	module: DraftModule,
@@ -2205,6 +2209,7 @@ function decideGeneratedKeys(
 			});
 		}
 	const movedDestinations = new Map<string, SourceWordingRoute>();
+	const choiceWording = sourceChoiceWordings(ctx, table, units, menuPositions);
 	const movedLocales = new Set<string>();
 	const accountedImages = new Set<HeldTranslationKey>();
 	for (const { held, target } of left) {
@@ -2237,6 +2242,17 @@ function decideGeneratedKeys(
 			target.position === undefined
 				? held.key
 				: repositionGeneratedKey(held.key, target.position);
+		const choice = choiceWording(id);
+		if (choice === "inert") {
+			verdicts.set(`${held.language}\u0000${held.key}`, { kind: "inert" });
+			continue;
+		}
+		if (choice)
+			sourceRoutes.set(held.key, {
+				...choice,
+				key: held.key,
+				register: "column-choice-wording-rekeyed",
+			});
 		const route = sourceRoutes.get(held.key);
 		if (route !== undefined) {
 			classified.push({
@@ -2355,7 +2371,7 @@ function decideGeneratedKeys(
 				const movedTo = moved.get(held);
 				if (movedTo !== undefined)
 					for (const path of [
-						...(movedTo.register === "legacy-search-group-wording-rekeyed"
+						...(movedTo.register !== "calculated-sort-wording-rekeyed"
 							? [movedTo.owner]
 							: []),
 						`${held.json.pointer}/${pointerToken(held.key)}`,

@@ -17,16 +17,23 @@ import type { ProseProjector } from "@/lib/doc/hooks/useProseProjection";
 import type { Mutation, Uuid } from "@/lib/doc/types";
 import {
 	type CaseListConfig,
+	type CaseListOrderProperty,
 	type CaseProperty,
 	type CaseType,
 	type Column,
+	type ColumnKind,
+	type ColumnSort,
+	type ColumnVia,
 	calculatedColumn,
 	DATE_FORMAT_PRESET_DEFINITIONS,
 	dateColumn,
 	effectiveDataType,
 	fuzzyMode,
 	type HiddenSearchInputDef,
+	hasAuthoredCasePropertyName,
+	hasColumnPropertyName,
 	hiddenSearchInputDef,
+	hqStoresColumnAsExpression,
 	plainColumn,
 	SEARCH_MODE_PROPERTY_TYPES,
 	type SearchInputDef,
@@ -36,9 +43,16 @@ import {
 } from "@/lib/domain";
 import { literal, now, term } from "@/lib/domain/expression";
 import {
+	PLATFORMS,
+	type Platform,
+	platformRefusal,
+} from "@/lib/domain/platforms";
+import { nameNeedsWebApps } from "@/lib/domain/portableName";
+import {
 	propertyDisplayLabel,
 	propertyFallbackDisplayLabel,
 } from "@/lib/domain/propertyDisplay";
+import { isSearchableCaseProperty } from "./searchRequestProperties";
 import { newUuid } from "./uuid";
 import type { CaseDisplaySurface } from "./workspaceProjection";
 
@@ -97,17 +111,22 @@ export function uniqueInputName(
 // ── Property choice ───────────────────────────────────────────────
 
 /**
- * Pick the property a fresh row should bind: `case_name` first
+ * Keep an existing condition's anchor when a simple field can use it.
+ * Otherwise pick the property a fresh row should bind: `case_name` first
  * (unused), then any unused text property, any unused property,
  * and finally the first property even if taken: never unbound.
- * Returns `undefined` only when the case type declares nothing.
+ * Returns `undefined` when no property has a name a simple field can use.
  */
 export function pickSeedProperty(
 	caseType: CaseType | undefined,
 	used: ReadonlySet<string>,
+	recovered?: string,
 ): CaseProperty | undefined {
-	const props = caseType?.properties ?? [];
+	const props = caseType?.properties.filter(isSearchableCaseProperty) ?? [];
 	if (props.length === 0) return undefined;
+	const anchor =
+		recovered && props.find((property) => property.name === recovered);
+	if (anchor) return anchor;
 	const unused = props.filter((p) => !used.has(p.name));
 	const textUnused = unused.filter((p) => effectiveDataType(p) === "text");
 	return (
@@ -215,6 +234,71 @@ export function seedCalculatedColumn(slots?: {
 	);
 }
 
+export interface ColumnPropertyContext {
+	readonly platforms?: readonly Platform[];
+	/** The display that owns the sort before a change of kind. */
+	readonly currentKind?: ColumnKind;
+	/** Results stores the raw value instead of its visible display. */
+	readonly needsRawField?: boolean;
+	readonly detailOrderField?: boolean;
+	readonly sort?: ColumnSort;
+	readonly searchIsEffective?: boolean;
+}
+
+export const SAVED_FIELD_SORT_REASON =
+	"This display can’t keep both saved sort rules. Removing this field from Default order removes both rules.";
+
+/** A calculation uses both its position and its saved field key. Changing
+ * the format cannot collapse or reactivate one of the rules. */
+export function savedFieldSortBlocksDisplay(
+	sort: ColumnSort | undefined,
+	current: ColumnKind | undefined,
+	target: ColumnKind,
+): boolean {
+	return sort?.savedFieldSort !== undefined && current !== target;
+}
+
+/** A displayed expression can read an authored property that HQ cannot keep
+ * as a raw field. A link's explicit sort still names the raw property. */
+export function columnPropertyIssue(
+	property: CaseListOrderProperty,
+	column: { readonly kind: ColumnKind; readonly showChoice?: "saved-value" },
+	context: ColumnPropertyContext,
+	via?: ColumnVia,
+) {
+	// Showing a hidden field or returning from a Search Only tile to rows
+	// makes a second saved sort name the displayed expression. A time
+	// interval or choice label can't serve as that key. A shown link
+	// orders by its original property (except for case_id).
+	if (
+		savedFieldSortBlocksDisplay(
+			context.sort,
+			context.currentKind,
+			column.kind,
+		) ||
+		(context.sort?.savedFieldSort &&
+			(property.name === "case_id" ||
+				(column.kind !== "link" &&
+					hqStoresColumnAsExpression(column, property))))
+	)
+		return "saved-field-sort" as const;
+	if (hasColumnPropertyName(property)) return;
+	if (
+		!hasAuthoredCasePropertyName(property) ||
+		!hqStoresColumnAsExpression(column, property) ||
+		context.needsRawField ||
+		context.detailOrderField ||
+		(column.kind === "link" && context.sort) ||
+		(via && context.searchIsEffective)
+	)
+		return "field" as const;
+	if (nameNeedsWebApps(property.name))
+		return platformRefusal(
+			"web-case-property-read",
+			context.platforms ?? PLATFORMS,
+		);
+}
+
 /** Properties that do not already have a display definition. Existing
  * definitions absent from one screen are mixed into the shared Add
  * information chooser by meaning so restoring them preserves formatting
@@ -222,6 +306,7 @@ export function seedCalculatedColumn(slots?: {
 export function unrepresentedColumnProperties(
 	config: CaseListConfig,
 	caseType: CaseType | undefined,
+	context: ColumnPropertyContext = {},
 ): readonly CaseProperty[] {
 	const represented = new Set(
 		config.columns.flatMap((column) =>
@@ -229,7 +314,9 @@ export function unrepresentedColumnProperties(
 		),
 	);
 	return (caseType?.properties ?? []).filter(
-		(property) => !represented.has(property.name),
+		(property) =>
+			!represented.has(property.name) &&
+			!columnPropertyIssue(property, { kind: "plain" }, context),
 	);
 }
 
@@ -239,13 +326,16 @@ export function unrepresentedColumnProperties(
 export function representedColumnProperties(
 	config: CaseListConfig,
 	caseType: CaseType | undefined,
+	context: ColumnPropertyContext = {},
 ): readonly CaseProperty[] {
 	const represented = new Set(
 		config.columns.flatMap((column) =>
 			column.kind !== "calculated" ? [column.field] : [],
 		),
 	);
-	return (caseType?.properties ?? []).filter((property) =>
-		represented.has(property.name),
+	return (caseType?.properties ?? []).filter(
+		(property) =>
+			represented.has(property.name) &&
+			!columnPropertyIssue(property, { kind: "plain" }, context),
 	);
 }
