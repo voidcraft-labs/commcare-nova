@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=b6a515985d1948fffc710bbcd1bde5208bf46f93
+          base=55ec7f0ea6461673690cc0df051f0ee24d3c3ec3
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -39,14 +39,14 @@ jobs:
         id: candidate
         run: |
           set -euo pipefail
-          base=b6a515985d1948fffc710bbcd1bde5208bf46f93
+          base=55ec7f0ea6461673690cc0df051f0ee24d3c3ec3
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "31e913300af0bfd3599787f333ed067323f23aea"
+          test "$(git write-tree)" = "ffb912b21fe56437cd2327355ce5bbac0febf7a2"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Keep hidden labels and open case links through a property rename' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Read case properties by their saved names and keep the right case on each screen' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -67,17 +67,20 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Reproduce the label and property name failures
+      - name: Demonstrate the change in hidden ownership when removing a second field
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
           set -euo pipefail
           candidate=$(git rev-parse HEAD)
-          git switch --detach "$candidate^"
+          git fetch --no-tags --depth=1 origin b6a515985d1948fffc710bbcd1bde5208bf46f93
+          git switch --detach b6a515985d1948fffc710bbcd1bde5208bf46f93
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          paths=(lib/doc/__tests__/caseColumnOptionHistory.test.ts lib/doc/__tests__/casePropertyRenames.test.ts)
+          git show d81d08fda1149df1643a93f4bd8277a63ee49253:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = 31e913300af0bfd3599787f333ed067323f23aea
+          paths=(lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'protects an open link when only|preserves ordinary labels through rename|shares the saved option inventory' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'uses an ordinary visit translation' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
