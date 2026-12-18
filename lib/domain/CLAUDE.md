@@ -425,6 +425,10 @@ A case list column supplies translation units for choice labels only
 where the catalog declares options under that property name. The inventory
 checks for those names before resolving relations and writer types. If the
 column could show choices, its effective type still decides whether it does.
+A menu listing another menu's forms uses the source case type for Results.
+For a column shown only on a Details tab, use the type of the tab's rows.
+Resolve tab membership against the stored menu configuration so the
+translation inventory, export and reader can reuse the same index.
 
 ## The table of answers
 

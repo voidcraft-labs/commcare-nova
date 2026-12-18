@@ -173,6 +173,10 @@ export interface TermBindings {
 	selectedCaseRowId?: string;
 	/** Search-input values keyed by immutable authored identity. */
 	searchInputs?: ReadonlyMap<Uuid, TermBindingValue>;
+	/** Prompts with an answer node, for callers that also bind absent
+	 * prompts to empty text for scalar reads. Otherwise map membership
+	 * gives presence, including a bound blank or null. */
+	presentSearchInputs?: ReadonlySet<Uuid>;
 
 	/**
 	 * Open-namespace user-data fields. Read from the session's

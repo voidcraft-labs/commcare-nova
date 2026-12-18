@@ -3,11 +3,6 @@ import type { SearchInputDef } from "@/lib/domain";
 import type { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import type { Uuid } from "@/lib/domain/uuid";
 
-import {
-	searchesForBlank,
-	withSearchInputExpressionValues,
-} from "./runtimeBindings";
-
 type Columns = ReturnType<typeof searchResultDetailColumns>;
 
 export type RetainedSearchCalculation = {
@@ -39,23 +34,18 @@ export function restoreSearchCalculation({
 	};
 }
 
-/** Match the query input instance. An untouched empty draft has no node.
- * Asking for blank submits one empty node, which still counts as an answer. */
+/** Read the already projected instance. A present blank must stay distinct
+ * from a missing answer when the worker opens these Results later. */
 export function submittedSearchResultDetailAnswers(
 	columns: Columns,
-	values: ReadonlyMap<string, string>,
-	defaultSearch: boolean,
+	submitted: ReadonlyMap<string, string>,
 	searchInputs: readonly SearchInputDef[] = [],
-	encoding?: "tool",
 ): ReadonlyMap<Uuid, string | null> {
 	const referencedInputs = new Set(columns.flatMap(columnInputs));
+	if (!referencedInputs.size) return new Map();
 	const referencedPrompts = searchInputs.filter((input) =>
 		referencedInputs.has(input.uuid),
 	);
-	const submitted =
-		referencedPrompts.length > 0
-			? withSearchInputExpressionValues(searchInputs, values, encoding)
-			: values;
 	const prompts = new Map(
 		referencedPrompts.map((prompt) => [prompt.uuid, prompt]),
 	);
@@ -68,19 +58,8 @@ export function submittedSearchResultDetailAnswers(
 	);
 	return new Map(
 		[...referencedInputs].map((uuid) => {
-			const prompt = prompts.get(uuid);
-			// The address widget broadcasts components to other prompts. Its own
-			// key can only hold the query manager's automatic starting value.
-			if (prompt?.kind === "address")
-				return [uuid, defaultSearch ? (values.get(prompt.name) ?? null) : null];
-			const value = submitted.get(prompt?.name ?? earlierNames.get(uuid) ?? "");
-			// Formplayer sends no prompt filters to HQ on the automatic search,
-			// but Core still writes the manager’s initialized answers to the
-			// search-input instance, including a present empty default.
-			if (defaultSearch) return [uuid, value ?? null];
-			const explicitlyBlank =
-				prompt !== undefined && searchesForBlank(prompt, submitted);
-			return [uuid, value || (explicitlyBlank ? "" : null)];
+			const name = prompts.get(uuid)?.name ?? earlierNames.get(uuid) ?? "";
+			return [uuid, submitted.get(name) ?? null];
 		}),
 	);
 }

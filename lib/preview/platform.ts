@@ -232,6 +232,9 @@ export interface PreviewPlatformRules {
 	/** A Search field's required condition and checks (manifest
 	 *  `case-search/required-test-text`, `validations-0-test-text`). */
 	readonly searchFieldChecks: boolean;
+	/** Web Apps replaces the query manager's answers with its widgets.
+	 * Android sends the manager as it stands, including untouched blanks. */
+	readonly searchAnswerSource: "widgets" | "manager";
 	/** A hidden Search field: a hidden value or a field Web Apps does not
 	 *  draw (manifest `case-search/hidden-exclude-with-a-default-value-on-a-prompt-with-no-itemset`,
 	 *  `hidden-exclude-without-a-default-value-on-a-prompt-with-no`,
@@ -771,6 +774,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		searchScreenCaseTile: true,
 		caseDetailsCaseTile: false,
 		searchFieldChecks: true,
+		searchAnswerSource: "widgets",
 		hiddenSearchField: "hidden",
 		searchForBlank: true,
 		searchChoiceOrder: "values",
@@ -908,6 +912,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		searchScreenCaseTile: false,
 		caseDetailsCaseTile: true,
 		searchFieldChecks: false,
+		searchAnswerSource: "manager",
 		hiddenSearchField: "editable",
 		searchForBlank: false,
 		searchChoiceOrder: "rows",

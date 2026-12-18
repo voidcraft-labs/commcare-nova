@@ -1,4 +1,5 @@
 import type { BlueprintDoc } from "../blueprint";
+import { shortColumnDisplay } from "../caseListOrder";
 import { detailTabForColumn } from "../detailTabs";
 import {
 	type Column,
@@ -14,7 +15,7 @@ import { expressionRowScope } from "./typeChecker";
 export function detailColumnRowScope(
 	doc: BlueprintDoc,
 	mod: Module,
-	column: Column,
+	column: Pick<Column, "uuid">,
 	tables?: LookupTypeIndex,
 ): RowScope | undefined {
 	const tab = detailTabForColumn(mod.caseListConfig, column.uuid);
@@ -35,6 +36,34 @@ export function detailColumnRowScope(
 	return context && expressionRowScope(source.rows, context);
 }
 
+/** On Details even a field shared with Results reads its tab's row. */
+export function detailColumnCaseType(
+	doc: BlueprintDoc,
+	stored: Module,
+	column: Pick<Column, "uuid">,
+	listCaseType: string | undefined,
+): string | undefined {
+	const row = detailColumnRowScope(doc, stored, column);
+	if (!row) return listCaseType;
+	return row.kind === "case" ? row.caseType : undefined;
+}
+
+/** A hidden Results field carries no display format. If only Details shows
+ * the column, the tab's row supplies its display, even when the menu lists
+ * another menu's forms. Tabs belong to the stored menu in both cases. */
+export function columnDisplayCaseType(
+	doc: BlueprintDoc,
+	stored: Module,
+	column: Column,
+	listCaseType: string | undefined,
+): string | undefined {
+	return column.visibleInDetail !== false &&
+		stored.caseListConfig &&
+		shortColumnDisplay(stored.caseListConfig, column) !== "visible"
+		? detailColumnCaseType(doc, stored, column, listCaseType)
+		: listCaseType;
+}
+
 export function columnRunsOnResults(mod: Module, column: Column) {
 	return (
 		column.notOnList !== true &&
@@ -48,11 +77,11 @@ export function columnCaseScopes(
 	doc: BlueprintDoc,
 	mod: Module,
 	column: Column,
+	resultTypes = mod.caseType
+		? menuRecordTypes(mod.caseType, mod.caseListConfig)
+		: [],
 ) {
 	const row = detailColumnRowScope(doc, mod, column);
-	const resultTypes = mod.caseType
-		? menuRecordTypes(mod.caseType, mod.caseListConfig)
-		: [];
 	const detailTypes =
 		row?.kind === "case" && row.caseType !== undefined
 			? [row.caseType]

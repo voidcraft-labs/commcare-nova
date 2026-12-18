@@ -32,6 +32,7 @@ import {
 } from "@/lib/domain";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import * as catalog from "../effectiveCaseTypes";
+import { translationUnitIdSegments } from "../localization";
 import { lookupColumnIdSchema, lookupTableIdSchema } from "../lookupIds";
 
 const TABLE = lookupTableIdSchema.parse("018f3e8a-7b2c-7def-8abc-1234567890ab");
@@ -282,6 +283,11 @@ describe("app localization vocabulary", () => {
 		expect(new Set(keys.map((key) => makeTranslationUnitId(...key))).size).toBe(
 			keys.length,
 		);
+		for (const key of keys)
+			expect(translationUnitIdSegments(makeTranslationUnitId(...key))).toEqual(
+				key,
+			);
+		expect(translationUnitIdSegments("tu1:-1:a")).toBeUndefined();
 	});
 });
 

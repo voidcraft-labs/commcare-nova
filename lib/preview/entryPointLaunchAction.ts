@@ -62,10 +62,7 @@ import { retainEndpointCaseFixture } from "./engine/endpointCaseFixture";
 import { caseListStepSession } from "./engine/entrySessionData";
 import type { SealedPreviewSelection } from "./engine/formOpeningSnapshot";
 import { previewLookupData } from "./engine/lookupEvaluation";
-import {
-	previewCaseStoreBindings,
-	searchInputInstanceValues,
-} from "./engine/runtimeBindings";
+import { previewCaseStoreBindings } from "./engine/runtimeBindings";
 import {
 	evaluateEndpointCaseFixtureFilters,
 	SEARCH_CSQL_UNEVALUATED_MESSAGE,
@@ -817,7 +814,6 @@ export async function launchEntryPointAction(input: {
 					},
 					{
 						moduleUuid: fixture.searchModuleUuid,
-						completeForForm: true,
 						endpointCaseIds: selection.caseIds,
 					},
 					() => new EndpointCaseArgumentsChanged(),
@@ -882,12 +878,7 @@ export async function launchEntryPointAction(input: {
 				completed.push({
 					menu: fixture.searchModuleUuid,
 					submission: `${argumentRun}-${fixture.moduleUuid}`,
-					answers: [
-						...searchInputInstanceValues(
-							supplier.caseListConfig?.searchInputs ?? [],
-							worker.search.inputValues,
-						),
-					],
+					answers: [...worker.search.expressionValues],
 					results: snapshot,
 				});
 			}

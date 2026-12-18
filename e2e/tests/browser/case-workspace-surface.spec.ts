@@ -520,13 +520,7 @@ test("a grandparent date Search keeps both links when its field name changes", a
 	await expect(matching).toBeChecked();
 });
 
-test("a Search requirement can change which restored case type it counts", async ({
-	page,
-}) => {
-	await page.goto(`${peer.origin}?scenario=search-required-restored-cases`);
-	await selectSearchInput(page);
-	const original = (await savedModule(page)).caseListConfig.searchInputs[0]
-		.required;
+async function openRequiredCaseCount(page: Page) {
 	await page
 		.getByRole("button", { name: "Edit condition", exact: true })
 		.click();
@@ -536,8 +530,22 @@ test("a Search requirement can change which restored case type it counts", async
 			exact: true,
 		})
 		.click();
-	const source = page.getByRole("combobox", { name: "Records to count" });
+	const source = page.getByRole("combobox", { name: "What to count" });
 	await expect(source).toContainText("patient");
+	return source;
+}
+
+test("a Search requirement can change which restored case type it counts", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}?scenario=search-required-restored-cases`);
+	await selectSearchInput(page);
+	const original = (await savedModule(page)).caseListConfig.searchInputs[0]
+		.required;
+	const source = await openRequiredCaseCount(page);
+	await expect(
+		page.getByRole("combobox", { name: "Text property to match" }),
+	).toBeVisible();
 	await source.click();
 	await expect(
 		page.getByRole("option", { name: "All cases on this device" }),
@@ -569,6 +577,101 @@ test("a Search requirement can change which restored case type it counts", async
 				},
 			},
 		});
+});
+
+test("a Search requirement keeps the answer count when editing a restored case condition", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}?scenario=search-required-filtered-cases`);
+	await selectSearchInput(page);
+	const expected = (await savedModule(page)).caseListConfig.searchInputs;
+	const group = expected[1].required.when.left.via.where[1];
+	expect(group.clauses[0]).toMatchObject({
+		kind: "count",
+		via: {
+			kind: "term",
+			term: { kind: "input", searchInputUuid: expected[0].uuid },
+		},
+	});
+	await openRequiredCaseCount(page);
+	await expect(
+		page.getByRole("combobox", { name: "Text property to match" }),
+	).toHaveCount(0);
+	await page.getByRole("button", { name: "Edit all conditions match" }).click();
+	await expect(
+		page.getByRole("button", { name: "Edit search answer count" }),
+	).toBeVisible();
+	const region = page.getByRole("textbox", {
+		name: "Text value",
+		exact: true,
+	});
+	await expect(region).toHaveValue("North");
+	await region.fill("South");
+	await region.press("Tab");
+	group.clauses[1].right.term.value = "South";
+	await expect
+		.poll(async () => (await savedModule(page)).caseListConfig.searchInputs)
+		.toEqual(expected);
+});
+
+test("a Search requirement can change the answer counted inside a restored property filter", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}?scenario=search-required-property`);
+	await selectSearchInput(page);
+	const expected = (await savedModule(page)).caseListConfig.searchInputs;
+	const property = expected[2].required.when.left.via;
+	const answer = property.where[2];
+	expect(answer.via.term.searchInputUuid).toBe(expected[0].uuid);
+	const expectSaved = () =>
+		expect
+			.poll(async () => (await savedModule(page)).caseListConfig.searchInputs)
+			.toEqual(expected);
+	await page
+		.getByRole("button", { name: "Edit condition", exact: true })
+		.click();
+	const values = page.getByRole("button", {
+		name: "Edit count of case values",
+	});
+	await expect(values).toContainText("Case name");
+	await expect(values).toContainText("first matching Patient case");
+	await values.click();
+	const conditions = page.getByRole("group", { name: "Value conditions" });
+	await conditions
+		.getByRole("button", { name: "Edit search answer count" })
+		.click();
+	const source = page.getByRole("combobox", { name: "What to count" });
+	await expect(source).toContainText("Search answer · Name");
+	await source.click();
+	await page
+		.getByRole("option", { name: "Search answer · Status", exact: true })
+		.click();
+	await expect(source).toContainText("Search answer · Status");
+	answer.via.term.searchInputUuid = expected[1].uuid;
+	await expectSaved();
+
+	// A case count still selects a position. It must keep its editor both
+	// immediately after the switch and when opened again from the property.
+	await source.click();
+	await page.getByRole("option", { name: "patient", exact: true }).click();
+	await expect(source).toContainText("patient");
+	property.where[2] = {
+		kind: "count",
+		via: { kind: "cases", source: "casedb", where: [property.of.of.where[0]] },
+	};
+	await expectSaved();
+	await page.getByRole("button", { name: "Back to case information" }).click();
+	await conditions
+		.getByRole("button", { name: "Edit count of cases on this device" })
+		.click();
+	await expect(source).toContainText("patient");
+	await source.click();
+	await page
+		.getByRole("option", { name: "Search answer · Name", exact: true })
+		.click();
+	answer.via.term.searchInputUuid = expected[0].uuid;
+	property.where[2] = answer;
+	await expectSaved();
 });
 
 test("native Search keyboard reordering and removal preserve field identity and move focus", async ({

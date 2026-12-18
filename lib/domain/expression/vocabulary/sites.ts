@@ -75,8 +75,8 @@ export type ExpressionSite =
 	/** The owners a search leaves out, which the device works out before the
 	 *  request and CommCare HQ's case search reads. */
 	| "owner-exclusion"
-	/** A Search field's own condition and the search condition, which only
-	 *  CommCare HQ's case search reads (`case_search/filter_dsl.py`). */
+	/** A Search field's own condition and the separate Search condition.
+	 *  Core works out the runtime subtrees before HQ reads the query. */
 	| "server-search";
 
 /** Which calls a record rule holds at a site (`cells.ts::CALL_READINGS`). */
@@ -105,8 +105,9 @@ export interface SiteFacts {
 	/** The rule set the slot's expression starts in (`context.ts::slotContext`). */
 	readonly ruleSet: "record" | "form";
 	readonly here: SiteHere;
-	/** The device's Java Pattern engine reads `regex()`. */
-	readonly pattern: boolean;
+	/** The device's Java Pattern engine reads `regex()` throughout a record
+	 * rule, only in the pieces Core evaluates before Search, or nowhere. */
+	readonly pattern: boolean | "search-runtime";
 	/** The device evaluates the rule before a search is sent, so it chooses
 	 *  between clauses itself. */
 	readonly devicePrompt: boolean;
@@ -254,6 +255,7 @@ export const SITE_FACTS: Readonly<Record<ExpressionSite, SiteFacts>> = {
 	"server-search": site({
 		ruleSet: "record",
 		here: { kind: "server" },
+		pattern: "search-runtime",
 		serverSearch: "always",
 		calls: "server-search",
 	}),

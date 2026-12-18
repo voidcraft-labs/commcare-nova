@@ -719,6 +719,59 @@ it.each([
 	},
 );
 
+it.each(["case", "property"])(
+	"keeps the answer count on the restored %s step through record editing",
+	async (step) => {
+		const countAnswer =
+			"count(instance('search-input:results')/input/field[@name = 'case_name'])";
+		const cases = "instance('casedb')/casedb/case[@case_type = 'patient']";
+		const path =
+			step === "case"
+				? `${cases}[${countAnswer}]`
+				: `${cases}[1]/case_name[${countAnswer}]`;
+		const test = `count(${path}) > 0`;
+		const body = exportedBody(PROMPTS);
+		const required = promptsOf(body)[1].required as JsonObject;
+		required.test = test;
+		const input = await inputFor(body, {
+			recordDialect: recordDialectRoundTrip,
+		});
+		const outcome = readHqApp(input, { claims: "full" });
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const doc = outcome.draft.doc;
+		const prompts =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs;
+		const position = {
+			kind: "count",
+			via: { term: { searchInputUuid: prompts?.[0].uuid } },
+		};
+		expect(prompts?.[1]).toMatchObject({
+			required: {
+				when: {
+					kind: "gt",
+					left: {
+						kind: "count",
+						via:
+							step === "case"
+								? { kind: "cases", where: [expect.anything(), position] }
+								: {
+										kind: "filtered-nodes",
+										of: { kind: "project" },
+										where: [position],
+									},
+					},
+				},
+			},
+		});
+		expect(promptsOf(exportedBody(doc))[1].required).toMatchObject({
+			test,
+			text: required.text,
+		});
+	},
+);
+
 it("reads a Search requirement that counts restored cases of a declared type", async () => {
 	const source =
 		"count(instance('casedb')/casedb/case[@case_type = 'patient']) > 0";
@@ -911,18 +964,20 @@ it("keeps the findings for stale Search references when switching the source to 
 	const findings = await account((body) => {
 		addStoredAddressDefault(body).inline_search = true;
 	});
+	// The required condition binds first. The status check waits for the
+	// search rows to determine which guard the request generates.
 	expect(findings).toEqual([
 		[
 			`${S}required-or-validation-test-outside-what-nova-types`,
 			"search",
 			"phone",
 		],
+		["unrecognized", "search", "schema:DefaultCaseSearchProperty.defaultValue"],
 		[
 			`${S}required-or-validation-test-outside-what-nova-types`,
 			"search",
 			"status",
 		],
-		["unrecognized", "search", "schema:DefaultCaseSearchProperty.defaultValue"],
 	]);
 });
 

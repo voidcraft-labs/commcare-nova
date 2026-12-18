@@ -1766,7 +1766,7 @@ const handedOnRowsGuard: Fold = {
 const condFold: Fold = {
 	id: "cond",
 	ruleSets: ["record"],
-	propose(node, context, api) {
+	propose(node, context, api, env) {
 		const cond = call(node, "cond");
 		if (
 			cond === undefined ||
@@ -1797,6 +1797,11 @@ const condFold: Fold = {
 		});
 		if (context.slot.slot === "case_operation_write_value")
 			return api.remember({ kind: "call", fn: "cond", args }, node);
+		// A calculated column compares cond as nested if (syntaxCompare).
+		// Withdrawing that spelling for a difference inside a branch would
+		// compare if against cond before the branch's own Search answer guard
+		// can be checked. Keep testing the entire print at every level.
+		if (context.slot.slot === "case_list_column_expression") env.ownReading();
 		let result = args[args.length - 1] as Expression;
 		for (let index = args.length - 3; index >= 0; index -= 2)
 			result = {

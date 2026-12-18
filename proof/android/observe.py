@@ -252,8 +252,10 @@ def app(
     detail in a native walk. ``case_lookup_legacy_mode`` overrides the reporting-domain preference only during
     the lookup list’s creation, while the test worker keeps its own HQ credentials.
     With ``case_lookup_for_every_language``, each language's walk starts with its own replies.
-    ``search_answers`` supplies text by query datum and prompt name. The device records the result and answer
-    instances its session actually holds after each of those successful searches."""
+    ``search_answers`` supplies text or a spinner label by query datum and prompt name. A datum can instead
+    name an ordered list of edits, each a map of prompt names to answers. The device then records the
+    widgets and answers on opening and after each edit, before pressing Search once. It records the
+    result and answer instances its session actually holds after each of those successful searches."""
     from proof.observe import walks
 
     answers = _answers()

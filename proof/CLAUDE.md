@@ -240,7 +240,12 @@ harness keeps, each with its reason.
   inventory sorts an appearance into one row while the manifest check makes a
   use of each token a runtime reads in it; an appearance the classifier does
   not decide is listed in the evidence, and one a retained base exhibits
-  fails `test_appearance_rows.py`. The bundle reads its requests file
+  fails `test_appearance_rows.py`. A Search calculation shared by Results and
+  Details has two physical fields. The saved Search proof checks each field's
+  formula, column claim and answer instance on each HQ read
+  (`parity.search_detail_uses`, `webapps/test_search_answer_checks.py`).
+  A first publish can guard an answer without moving the field, so subtracting
+  the prior reading's uses would lose that evidence. The bundle reads its requests file
   and nothing else, and its digest is part of every corpus document's judged
   key (`proof/store/keys.py::judged_under`), so a judgment stands for the
   reader that made it. No other judge runs a product of Nova's while it

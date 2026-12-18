@@ -123,13 +123,16 @@ export function projectWorkerModule(
 				false,
 				profileUuid,
 			) ?? group.label;
-	if (mod.caseListConfig)
+	if (mod.caseListConfig) {
+		const originals = new Map(
+			canonical.caseListConfig?.searchInputs.map(
+				(input) => [input.uuid, input] as const,
+			),
+		);
 		for (const input of mod.caseListConfig.searchInputs) {
 			input.label = word(input.uuid, "promptLabel", input.label);
 			if (input.kind === "hidden") continue;
-			const source = canonical.caseListConfig?.searchInputs.find(
-				(item) => item.uuid === input.uuid,
-			);
+			const source = originals.get(input.uuid);
 			if (input.hint !== undefined)
 				input.hint = word(input.uuid, "promptHint", input.hint);
 			if (input.required) {
@@ -152,7 +155,6 @@ export function projectWorkerModule(
 					input.validation.message,
 				);
 		}
-	if (mod.caseListConfig)
 		projectSearchWordingKeys(
 			doc,
 			language,
@@ -160,6 +162,7 @@ export function projectWorkerModule(
 			mod.caseListConfig,
 			profileUuid,
 		);
+	}
 	const search = effectiveCaseSearchConfig(mod);
 	const sourceSearch = effectiveCaseSearchConfig(canonical);
 	if (search) {

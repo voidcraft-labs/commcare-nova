@@ -168,11 +168,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   because it estimates that cheaper (`lib/case-store/sql/compileRestoreScope.ts`;
   the measurements are in `lib/case-store/CLAUDE.md`, "The restore closure
   walks round by round").
-- **Nova's quote check on a Search field Nova does not guard.** Web Apps runs
-  it and Android ignores it; a reading places it as "not yet"
-  (`lib/commcare/reader/search/index.ts::readToldCheck`). Left: hold it with a
-  mark that makes the publish print the guard and its sentence on that field,
-  with a Web Apps walk.
 
 ## Rules the Step 7 plans follow
 

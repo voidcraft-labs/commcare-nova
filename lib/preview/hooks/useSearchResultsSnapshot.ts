@@ -33,7 +33,10 @@ import type { ParentCaseSelection } from "@/lib/preview/engine/caseDataBindingTy
 import { previewDataRefusalSubject } from "@/lib/preview/engine/dataRefusal";
 import type { PreviewLookupData } from "@/lib/preview/engine/lookupEvaluation";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
-import { usePreviewLookupStatus } from "@/lib/preview/engine/useLookupPreviewData";
+import {
+	usePreviewLookupReload,
+	usePreviewLookupStatus,
+} from "@/lib/preview/engine/useLookupPreviewData";
 import type {
 	LoadSearchResultsSnapshotResult,
 	SearchResultsSnapshot,
@@ -50,7 +53,7 @@ import {
 	startingSearchOutcome,
 	startingSearchRequest,
 } from "../registrationReturnSearch";
-import { dataRefusalCopy } from "../runtimeMessages";
+import { dataRefusalCopy, runtimeMessage } from "../runtimeMessages";
 import {
 	type StandingSearchResponseStatus,
 	standingSearchResponseStatus,
@@ -74,13 +77,12 @@ export type SearchResultsSnapshotState =
 	| {
 			readonly kind: "error";
 			readonly message: string;
-			/** `device-cases`: the device's cases the search reads didn't
-			 * load, so the form shows `searchDeviceCasesLoadFailed`, the case
-			 * list's own copy, and its retry reads them again. `time-zone`:
+			/** `device-cases` and `lookup`: retry the failed device load
+			 * before asking for results. `time-zone`:
 			 * the server cannot read the worker's time zone, which the
 			 * results are read in, so the form shows `message` and offers no
 			 * Try again, since reading again finds the same. */
-			readonly reason?: "device-cases" | "time-zone";
+			readonly reason?: "device-cases" | "lookup" | "time-zone";
 	  };
 
 /** Who and what a refusal's copy names: the language the worker reads, the
@@ -226,6 +228,7 @@ export function useSearchResultsSnapshot(args: {
 	readonly parentCase?: ParentCaseSelection;
 	readonly caseTypes: readonly CaseType[];
 	readonly language: LanguageTag;
+	readonly profileUuid?: Uuid;
 }): { readonly state: SearchResultsSnapshotState; readonly retry: () => void } {
 	const accessPhase = useAccessPhase();
 	const personaUuid = usePreviewPersonaUuid();
@@ -278,6 +281,8 @@ export function useSearchResultsSnapshot(args: {
 	});
 	const restart = useRegistrationReturnSearch({
 		doc: args.doc,
+		language: args.language,
+		profileUuid: args.profileUuid,
 		moduleUuid: args.moduleUuid,
 		submission:
 			args.enabled &&
@@ -337,6 +342,7 @@ export function useSearchResultsSnapshot(args: {
 	const csqlRuntime =
 		deviceValues.kind === "ready" ? deviceValues.value : undefined;
 	const lookupStatus = usePreviewLookupStatus();
+	const retryLookup = usePreviewLookupReload();
 	const lookup = lookupStatus.kind === "data" ? lookupStatus.data : undefined;
 	const latest = useRef({
 		...args,
@@ -460,6 +466,17 @@ export function useSearchResultsSnapshot(args: {
 		};
 	}, [loadKey]);
 
+	if (deviceValues.kind === "lookup-failed" || restart.kind === "lookup-failed")
+		return {
+			state: {
+				kind: "error",
+				reason: "lookup",
+				message: runtimeMessage(args.language, "searchTableLoadFailed"),
+			},
+			retry: retryLookup,
+		};
+	if (restart.kind === "invalid-search")
+		return { state: restart, retry: () => setRetries((count) => count + 1) };
 	const state: SearchResultsSnapshotState =
 		restart.kind === "refused"
 			? searchResultsLoadState(
@@ -469,7 +486,10 @@ export function useSearchResultsSnapshot(args: {
 			: deviceValues.kind === "unavailable" || restart.kind === "unavailable"
 				? {
 						kind: "error",
-						message: "The device's cases this search reads didn't load.",
+						message: runtimeMessage(
+							args.language,
+							"searchDeviceCasesLoadFailed",
+						),
 						reason: "device-cases",
 					}
 				: key === undefined

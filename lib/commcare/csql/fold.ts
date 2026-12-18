@@ -21,6 +21,7 @@
  * prepares the clause the same way before it substitutes. A key the values
  * do not carry leaves its node as it is.
  */
+import type { Uuid } from "@/lib/domain";
 import {
 	type ExpressionChild,
 	expressionChildPath,
@@ -45,7 +46,10 @@ import {
 	parseSearchJson,
 	searchJsonLiteral,
 } from "@/lib/domain/expression/searchJson";
-import { searchCountThreshold } from "@/lib/domain/expression/searchSubcaseCount";
+import {
+	type SearchCountSpelling,
+	searchCountThreshold,
+} from "@/lib/domain/expression/searchSubcaseCount";
 import {
 	expressionChildContext,
 	scalarDataType,
@@ -64,12 +68,44 @@ import {
 	readsSuppliedAncestorIds,
 } from "./emitter";
 import { csqlClauseWrapper } from "./print";
+import {
+	type CsqlNumericValueClassification,
+	classifySubcaseCountBound,
+} from "./runtimeCsqlNumericSafety";
 import type { RuntimeCsqlRejection } from "./segment";
-import type { CsqlNode } from "./tree";
+import type { CsqlNode, CsqlRuntimeHole } from "./tree";
 
 /** What Core gave each runtime piece of one `_xpath_query` row. */
 export class InvalidSearchJsonError extends Error {}
-export class InvalidSearchCountError extends Error {}
+export class InvalidSearchCountError extends Error {
+	constructor(readonly inputUuid?: Uuid) {
+		super();
+	}
+}
+
+/** A generated child-count bound is a bare token. Record the printer's
+ * actual zero even when the answer was a date at the device's epoch. */
+export function csqlRuntimeSegment(hole: CsqlRuntimeHole): WireExpr {
+	return hole.obligation?.kind === "nonnegative-whole-number" && hole.print
+		? hole.print
+		: hole.value;
+}
+
+function foldedCountBound(
+	raw: string,
+	kind: SearchCountSpelling["kind"],
+	bound: CsqlNumericValueClassification,
+): Expression {
+	const threshold = searchCountThreshold({
+		kind,
+		text: kind === "number" ? raw.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "") : raw,
+	});
+	if (threshold === undefined)
+		throw new InvalidSearchCountError(
+			bound.kind === "runtime-input" ? bound.inputUuid : undefined,
+		);
+	return { kind: "term", term: { kind: "literal", value: threshold } };
+}
 
 export interface CsqlRuntimeValues {
 	/** Each runtime segment's value, as text, by segment key. */
@@ -151,7 +187,7 @@ export function csqlRuntimeReads(tree: CsqlNode): CsqlRuntimeReads {
 						segment(item.hole.key, item.hole.print ?? item.hole.value);
 				return;
 			case "runtime":
-				segment(node.hole.key, node.hole.value);
+				segment(node.hole.key, csqlRuntimeSegment(node.hole));
 				return;
 			case "choice":
 				choice(node.key, node.condition);
@@ -232,15 +268,6 @@ class Fold {
 				if (node.searchCountRuntime === undefined) break;
 				const raw = this.segment(operandPath(node, "right", path));
 				if (raw === undefined) return node;
-				const kind = node.searchCountRuntime;
-				const threshold = searchCountThreshold({
-					kind,
-					text:
-						kind === "number"
-							? raw.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "")
-							: raw,
-				});
-				if (threshold === undefined) throw new InvalidSearchCountError();
 				return {
 					kind: node.kind,
 					left: this.expression(
@@ -248,7 +275,11 @@ class Fold {
 						operandPath(node, "left", path),
 						childTypes(node, "left", types),
 					),
-					right: { kind: "term", term: { kind: "literal", value: threshold } },
+					right: foldedCountBound(
+						raw,
+						node.searchCountRuntime,
+						classifySubcaseCountBound(node.right, types.profile.searchInputs),
+					),
 				};
 			}
 			case "when-input-present": {
@@ -351,6 +382,23 @@ class Fold {
 		types: ExpressionContext,
 	): Expression | Term | ExpressionChild["value"] {
 		if (child.kind !== "expression") return child.value;
+		// subcaseCountBound writes a prompted comparison or range bound as
+		// one bare value at the bound's path, even for double(input(...)).
+		if (
+			"left" in parent &&
+			parent.left.kind === "count" &&
+			parent.left.via.kind === "subcase" &&
+			child.value !== parent.left
+		) {
+			const bound = classifySubcaseCountBound(
+				child.value,
+				types.profile.searchInputs,
+			);
+			if (bound.kind === "runtime-input") {
+				const text = this.segment(child.path);
+				if (text !== undefined) return foldedCountBound(text, "number", bound);
+			}
+		}
 		const comparisonProperty =
 			(parent.kind === "eq" ||
 				parent.kind === "neq" ||

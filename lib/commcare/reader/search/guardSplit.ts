@@ -12,6 +12,7 @@ import type {
 	BlueprintDoc,
 	LanguageTag,
 	SearchInputDef,
+	TranslationUnit,
 	TranslationUnitId,
 } from "@/lib/domain";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
@@ -22,14 +23,9 @@ import {
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
 import { SEARCH_RUNTIME_VALIDATION_MESSAGES } from "@/lib/domain/searchRuntimeValidationMessages";
 import { snapshotTranslationUnits } from "@/lib/domain/translationUnits";
-import { moduleExpressionContexts } from "../../expressionContext";
 import { generatedSearchChecks } from "../../generatedSearchWording";
 import { commCareLocalization } from "../../localization";
-import { identityLookupWireNaming } from "../../lookup/naming";
-import {
-	buildRuntimeCsqlPromptValidations,
-	composeXPathQueryEmission,
-} from "../../suite/case-search/xpathQuery";
+import { moduleSearchPromptValidations } from "../../suite/case-search/moduleXPathQuery";
 import { withCandidate } from "../candidate";
 import { translationEntryFor } from "../translations";
 
@@ -100,16 +96,7 @@ function guardCarriers(
 			effectiveCaseSearchConfig(mod) === undefined
 		)
 			continue;
-		// Which field a guard joins reads no table's name, so every table is named by its id.
-		const naming = identityLookupWireNaming();
-		const guards = buildRuntimeCsqlPromptValidations(
-			composeXPathQueryEmission(
-				config,
-				mod.caseType,
-				moduleExpressionContexts(doc, moduleUuid, naming),
-				naming,
-			),
-		);
+		const guards = moduleSearchPromptValidations(doc, moduleUuid);
 		for (const input of config.searchInputs) {
 			if (
 				input.kind !== "hidden" &&
@@ -246,9 +233,16 @@ export function joinedGuardsSplitAsRead(doc: BlueprintDoc): BlueprintDoc {
 	});
 }
 
+function dormantWording(unit: TranslationUnit | undefined): boolean {
+	return (
+		unit?.generated?.dormant === true ||
+		(unit?.role === "case-property-option-label" && unit.dormant === true)
+	);
+}
+
 /**
  * The reader's canonical choice for wording absent from the wire: a hidden
- * column output, a disabled search output, or a translation of
+ * column output, a tab's former menu-case choices, a disabled search output, or a translation of
  * one of Nova's search guard sentences that no Search field of the app carries, and none. The
  * catalog of those sentences is every app's that has a Search field
  * (`translationUnits.ts`, `SEARCH_RUNTIME_VALIDATION_MESSAGES`), while an export prints only the
@@ -272,7 +266,7 @@ export function unprintedSearchWording(
 	);
 	held.add(required);
 	for (const unit of snapshotTranslationUnits(doc).values())
-		if (unit.generated?.dormant) held.add(unit.id);
+		if (dormantWording(unit)) held.add(unit.id);
 	for (const moduleUuid of doc.moduleOrder) {
 		const module = doc.modules[moduleUuid];
 		if (!module?.caseListConfig || !effectiveCaseSearchConfig(module)) continue;
@@ -310,7 +304,7 @@ export function unprintedGuardTranslationsAbsent(
 			return (
 				unit?.role === "search-runtime-validation-message" ||
 				unit?.generated?.role === "promptValidation" ||
-				unit?.generated?.dormant === true
+				dormantWording(unit)
 			);
 		}),
 	);

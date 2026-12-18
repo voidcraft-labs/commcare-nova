@@ -1,8 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { editDoc } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	editDoc,
+	resolveCaseListConfig,
+} from "@/lib/__tests__/docHelpers";
 import type { CaseRow } from "@/lib/case-store";
 import { chosenCase } from "@/lib/commcare/__tests__/csqlCompositionFixture";
+import {
+	promptLookupContext,
+	promptLookupRows,
+} from "@/lib/commcare/__tests__/searchPromptFixture";
+import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import {
 	advancedSearchInputDef,
@@ -11,6 +20,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
+	and,
 	eq,
 	gte,
 	ifExpr,
@@ -40,19 +50,28 @@ import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { xpathToString } from "../../xpath/coerce";
 import { evaluate } from "../../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../../xpath/generatedJavaRosaFunctions";
+import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
 import { PreviewXPathRuntimeError } from "../../xpath/runtimeError";
+import type { XPathNode } from "../../xpath/runtimeValues";
+import { XPathRuntime } from "../../xpath/workerClient";
 import {
 	formDisplayVisibility,
 	navigationSelectedCase,
 } from "../displayConditionEvaluation";
+import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import { previewExpressionContext } from "../expressionContext";
-import type { PreviewSearchSessionValues } from "../identity";
+import {
+	type PreviewSearchSessionValues,
+	previewAsMe,
+	previewSessionValues,
+} from "../identity";
 import { type PreviewLookupData, previewLookupData } from "../lookupEvaluation";
 import {
 	evaluateSearchCsqlRuntime,
 	foldSearchCsql,
 	parseSearchCsqlRuntimeWire,
+	previewSearchChecks,
 	resendingWhenSuperseded,
 	type SearchCsqlDeviceEvaluator,
 	SearchCsqlRuntimeError,
@@ -60,7 +79,12 @@ import {
 	searchCsqlForRead,
 	searchCsqlRejected,
 } from "../searchCsqlRuntime";
-import type { CaseDatabaseSnapshot } from "../xpathInstances";
+import {
+	type CaseDatabaseSnapshot,
+	SEARCH_INPUT_INSTANCE_ID,
+	searchInputXPathInstance,
+} from "../xpathInstances";
+import { androidDevice } from "./fixtures/previewDevices";
 
 // Preview's search path end to end, short of Postgres: the browser composes
 // the module's search, evaluates its runtime pieces over the Search screen's
@@ -217,6 +241,175 @@ function withRule(
 const ref = (name: string) => input(testUuid(`fold-preview-${name}`));
 
 describe("a search's runtime values in Preview", () => {
+	it("checks an Android answer mapped to Phone without reading unrelated device rows", async () => {
+		const config = resolveCaseListConfig({
+			columns: [],
+			searchInputs: [
+				simpleSearchInputDef(
+					testUuid("phone-search"),
+					"lookup",
+					"Phone",
+					"text",
+					"phone",
+				),
+			],
+		});
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "phone", label: "Phone", data_type: "text" }],
+				},
+			],
+			modules: [
+				{ name: "Patients", caseType: "patient", caseListConfig: config },
+			],
+		});
+		if (promptLookupContext.kind !== "available")
+			throw new Error("Expected a table snapshot.");
+		const lookup = previewLookupData({
+			projectRevision: "1",
+			definitions: promptLookupContext.definitions,
+			rowsByTable: promptLookupRows,
+		});
+		const reads: string[] = [];
+		const wire = await evaluateSearchCsqlRuntime({
+			doc,
+			moduleUuid: doc.moduleOrder[0],
+			caseListConfig: config,
+			answers: new Map([["lookup", `O'Brien said "hello"`]]),
+			session: previewSessionValues(
+				previewAsMe({ id: "worker", name: "Worker" }),
+				androidDevice(),
+			),
+			caseDatabase: {
+				get rows() {
+					reads.push("cases");
+					return device.rows;
+				},
+				get indices() {
+					reads.push("indices");
+					return device.indices;
+				},
+				get workerGroups() {
+					reads.push("groups");
+					return [];
+				},
+				get locations() {
+					reads.push("locations");
+					return [];
+				},
+			},
+			lookup: {
+				...lookup,
+				get rowsByTable() {
+					reads.push("tables");
+					return lookup.rowsByTable;
+				},
+			},
+		});
+		// The derived comparison still rejects the two quotation marks.
+		expect(wire?.choices).toEqual({ "0": true });
+		expect(reads).toEqual([]);
+	});
+
+	it("visits a bounded number of answer fields per generated Android request check", async () => {
+		async function visits(size: number) {
+			const searchInputs = Array.from({ length: size }, (_, index) =>
+				simpleSearchInputDef(
+					testUuid(`phone-search-${index}`),
+					`lookup_${index}`,
+					`Phone ${index}`,
+					"text",
+					"phone",
+				),
+			);
+			const config = resolveCaseListConfig({ columns: [], searchInputs });
+			const doc = buildDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [{ name: "phone", label: "Phone", data_type: "text" }],
+					},
+				],
+				modules: [
+					{ name: "Patients", caseType: "patient", caseListConfig: config },
+				],
+			});
+			const answers = new Map<string, string>();
+			const rejected: Record<string, boolean> = {};
+			for (const [index, input] of searchInputs.entries()) {
+				const mixed = index % 2 === 1;
+				answers.set(input.name, mixed ? `O'Brien said "hello"` : "123");
+				if (mixed) rejected[index] = true;
+			}
+			// Sharing one answer tree still costs a full scan per predicate
+			// unless the evaluator sees only the fields this guard reads.
+			const root = searchInputXPathInstance(answers).root();
+			const prototype = Object.getPrototypeOf(root) as XPathNode;
+			const children = prototype.children;
+			let visited = 0;
+			const read = vi.spyOn(prototype, "children").mockImplementation(function (
+				this: XPathNode,
+				name,
+			) {
+				const rows = children.call(this, name);
+				if (
+					this.instanceId === SEARCH_INPUT_INSTANCE_ID &&
+					this.name === "input"
+				)
+					visited += rows.length;
+				return rows;
+			});
+			try {
+				const wire = await evaluateSearchCsqlRuntime({
+					doc,
+					moduleUuid: doc.moduleOrder[0],
+					caseListConfig: config,
+					answers,
+					openingSearch: true,
+					session: previewSessionValues(null, androidDevice()),
+					caseDatabase: null,
+				});
+				expect(wire).toEqual({ segments: {}, choices: rejected });
+				expect(visited).toBeGreaterThanOrEqual(size);
+				return visited;
+			} finally {
+				read.mockRestore();
+			}
+		}
+		const small = await visits(8);
+		expect(await visits(32)).toBeLessThanOrEqual(4 * small);
+	});
+
+	it("reuses settled prompt checks without skipping a datum dependency probe", () => {
+		const doc = chosenCase.doc();
+		const moduleUuid = moduleNamed(doc, "Members by household");
+		const { caseListConfig: config, caseType } = doc.modules[moduleUuid];
+		if (!config) throw new Error("Missing the household search.");
+		const inspect = () =>
+			previewSearchChecks(doc, moduleUuid, config, caseType, undefined);
+		const first = inspect();
+		expect(first).toBeTruthy();
+		expect(inspect()).toBe(first);
+		const resolve = caseListStepDatumId(doc, moduleUuid);
+		const seen = new Set<string>();
+		const probe = previewSearchChecks(
+			doc,
+			moduleUuid,
+			config,
+			caseType,
+			undefined,
+			(ref) => {
+				const id = resolve(ref);
+				if (id) seen.add(id);
+				return id;
+			},
+		);
+		expect(seen.size).toBeGreaterThan(0);
+		expect(probe).toEqual(first);
+	});
+
 	it("folds the case chosen in an earlier menu into the search", async () => {
 		const doc = chosenCase.doc();
 		const { query } = await searched(
@@ -503,6 +696,29 @@ describe("a list item's obligation in Preview", () => {
 		});
 	const quoted = 'say "hi"';
 
+	it("checks an editable Search configuration again after a prompt is removed", () => {
+		const { doc, moduleUuid } = withRule(
+			whenInput(ref("value"), listOf("value")),
+			["value"],
+		);
+		const config = doc.modules[moduleUuid].caseListConfig;
+		if (!config) throw new Error("Missing the list search.");
+		const open = structuredClone(config);
+		const checks = () =>
+			previewSearchChecks(doc, moduleUuid, open, "member", undefined);
+		expect(checks()?.runtimeRejections).toContainEqual(
+			expect.objectContaining({ kind: "list-item" }),
+		);
+		// A bare answer is an invalid draft. Removing the prompts altogether
+		// leaves a valid configuration with no query to inspect.
+		const rule = open.searchInputs.find((input) => input.kind === "advanced");
+		if (!rule) throw new Error("Missing the advanced prompt.");
+		rule.predicate = listOf("value");
+		expect(checks()).toBeNull();
+		open.searchInputs = [];
+		expect(checks()).toBeUndefined();
+	});
+
 	it("rejects nothing from a branch the device does not take", async () => {
 		const { doc, moduleUuid } = withRule(
 			ifExpr(
@@ -586,6 +802,110 @@ describe("a piece only the XPath worker runs", () => {
 			(await searched(doc, moduleUuid, { mode: "ABC" }, undefined, worker))
 				.query,
 		).toEqual(eq(prop("member", "home_village"), term(literal("South"))));
+	});
+
+	it("keeps a Java pattern in the worker even when its text matches generated XPath", async () => {
+		// Java's $ matches before a final line separator. JavaScript's does not.
+		for (const pattern of ["^ | $", term(ref("pattern"))]) {
+			const { doc, moduleUuid } = withRule(
+				ifExpr(
+					matchesPattern(ref("mode"), pattern),
+					eq(prop("member", "case_name"), literal("Ada")),
+					eq(prop("member", "case_name"), literal("Bo")),
+				),
+				["mode", "pattern"],
+			);
+			const answers = { mode: "x \u2028", pattern: "^ | $" };
+			expect((await searched(doc, moduleUuid, answers)).unevaluated).toBe(true);
+			expect(
+				await searched(doc, moduleUuid, answers, undefined, worker),
+			).toMatchObject({
+				query: eq(prop("member", "case_name"), literal("Ada")),
+				unevaluated: false,
+			});
+		}
+	});
+
+	it("normalizes the answer before deciding whether to run an authored pattern", async () => {
+		const normalized: Expression = {
+			kind: "call",
+			fn: "normalize-space",
+			args: [term(ref("mode"))],
+		};
+		const { doc, moduleUuid } = withRule(
+			ifExpr(
+				{
+					kind: "and",
+					clauses: [
+						eq(
+							{ kind: "call", fn: "string-length", args: [normalized] },
+							literal(2),
+						),
+						matchesPattern(ref("user"), "^A"),
+					],
+				},
+				eq(prop("member", "home_village"), literal("North")),
+				eq(prop("member", "home_village"), literal("South")),
+			),
+			["mode", "user"],
+		);
+		const answers = { mode: "x \u2028", user: "Ada" };
+		expect((await searched(doc, moduleUuid, answers)).unevaluated).toBe(true);
+		expect(
+			(await searched(doc, moduleUuid, answers, undefined, worker)).query,
+		).toEqual(eq(prop("member", "home_village"), term(literal("North"))));
+	});
+
+	it("can select a clause from an unanswered field", async () => {
+		const { doc, moduleUuid } = withRule(
+			ifExpr(
+				matchesPattern(ref("mode"), "^$"),
+				eq(prop("member", "case_name"), literal("Ada")),
+				eq(prop("member", "case_name"), literal("Bo")),
+			),
+			["mode"],
+		);
+		expect(
+			(await searched(doc, moduleUuid, {}, undefined, worker)).query,
+		).toEqual(eq(prop("member", "case_name"), literal("Ada")));
+	});
+
+	it("folds a pattern from an answer before the store sees the Search condition", async () => {
+		const { doc, moduleUuid } = withRule(
+			ifExpr(
+				matchesPattern(sessionContext("username"), term(ref("mode"))),
+				eq(prop("member", "case_name"), term(literal("Ada"))),
+				eq(prop("member", "home_village"), term(literal("South"))),
+			),
+			["mode"],
+		);
+		const caseListConfig = doc.modules[moduleUuid]?.caseListConfig;
+		if (caseListConfig === undefined) throw new Error("No case list.");
+		const read = (wire: SearchCsqlRuntimeWire | undefined) =>
+			searchCsqlForRead({
+				keyed: false,
+				doc,
+				moduleUuid,
+				caseListConfig,
+				wire,
+			});
+		expect(read(undefined).unfoldedDeviceRead).toBe(true);
+		expect(read({ segments: {}, choices: {} }).unfoldedDeviceRead).toBe(true);
+		const wire = await evaluateSearchCsqlRuntime(
+			{
+				doc,
+				moduleUuid,
+				caseListConfig,
+				answers: new Map([["mode", "da"]]),
+				session: { ...SESSION, context: { username: "Ada" } },
+				caseDatabase: device,
+			},
+			worker,
+		);
+		expect(read(wire)).toMatchObject({
+			unfoldedDeviceRead: false,
+			query: eq(prop("member", "case_name"), term(literal("Ada"))),
+		});
 	});
 
 	it("sends no further piece to the worker once superseded, and never a cancel", async () => {
@@ -773,6 +1093,53 @@ describe("a piece only the XPath worker runs", () => {
 		);
 	});
 
+	it("preserves a missing assignment before and after a worker pattern in Results", async () => {
+		const engine = new EngineController(
+			undefined,
+			new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+		);
+		const pattern = matchesPattern(sessionContext("username"), "^A");
+		const assigned = eq(sessionUser("commcare_location_id"), literal("north"));
+		const north = eq(prop("member", "case_name"), term(literal("Ada")));
+		const south = eq(prop("member", "home_village"), term(literal("South")));
+		const run = async (
+			condition: Expression,
+			username: string,
+			user: Record<string, string> = {},
+		) => {
+			const { doc, moduleUuid } = withRule(ifExpr(condition, north, south), []);
+			const caseListConfig = doc.modules[moduleUuid]?.caseListConfig;
+			if (caseListConfig === undefined) throw new Error("No case list.");
+			const wire = await evaluateSearchCsqlRuntime(
+				{
+					doc,
+					moduleUuid,
+					caseListConfig,
+					answers: new Map(),
+					session: { ...SESSION, context: { username }, user },
+					caseDatabase: device,
+				},
+				(xpath) => engine.evaluateSearchScreenXPath(moduleUuid, xpath),
+			);
+			if (!wire) throw new Error("No Search condition.");
+			if (wire.unevaluated) return wire.dataRefusal;
+			return foldSearchCsql(doc, moduleUuid, caseListConfig, wire).query;
+		};
+		try {
+			const missing = { instanceId: "commcaresession" };
+			expect(await run(and(assigned, pattern), "A")).toEqual(missing);
+			expect(await run(and(pattern, assigned), "A")).toEqual(missing);
+			expect(await run(and(pattern, assigned), "B")).toEqual(south);
+			expect(
+				await run(and(pattern, assigned), "A", {
+					commcare_location_id: "north",
+				}),
+			).toEqual(north);
+		} finally {
+			engine.dispose();
+		}
+	});
+
 	it("names the session as the data a worker assigned nowhere lacks, where a value reads a place key", async () => {
 		const { doc, moduleUuid } = withRule(
 			eq(
@@ -874,9 +1241,13 @@ describe("a lookup value in a search, on both sides", () => {
 				],
 			]),
 		});
+		const match = (value: Expression) =>
+			and(
+				eq(prop("member", "case_name"), value),
+				eq(prop("member", "home_village"), value),
+			);
 		const { doc, moduleUuid } = withRule(
-			eq(
-				prop("member", "case_name"),
+			match(
 				tableLookup(
 					tableId,
 					rank,
@@ -885,11 +1256,22 @@ describe("a lookup value in a search, on both sides", () => {
 			),
 			[],
 		);
-		const { query } = await searched(doc, moduleUuid, {}, lookup);
-		holdsNoRuntimeLeaf(query);
-		expect(query).toEqual(
-			eq(prop("member", "case_name"), term(literal("007"))),
+		let reads = 0;
+		const { query } = await searched(
+			doc,
+			moduleUuid,
+			{},
+			{
+				...lookup,
+				get rowsByTable() {
+					reads++;
+					return lookup.rowsByTable;
+				},
+			},
 		);
+		holdsNoRuntimeLeaf(query);
+		expect(query).toEqual(match(term(literal("007"))));
+		expect(reads).toBe(1);
 	});
 });
 

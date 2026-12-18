@@ -1,3 +1,4 @@
+import { freeze } from "immer";
 import { describe, expect, it } from "vitest";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import type { LookupRevision, LookupTableDefinition } from "@/lib/lookup/types";
@@ -5,6 +6,7 @@ import {
 	inertLookupWireNaming,
 	lookupFixtureId,
 	lookupFixtureSrc,
+	lookupTypeIndexFromNaming,
 	lookupWireNaming,
 	lookupXformInstanceId,
 } from "../naming";
@@ -55,6 +57,21 @@ describe("lookupXformInstanceId", () => {
 });
 
 describe("lookupWireNaming", () => {
+	it("shares the column types of a settled catalog and sees edits to an open one", () => {
+		const editable = structuredClone(definitions);
+		const open = lookupWireNaming(editable);
+		const first = lookupTypeIndexFromNaming(open);
+		expect(first?.get(TABLE)?.get(VALUE_COL)).toBe("text");
+		editable[0].columns[0].dataType = "int";
+		expect(lookupTypeIndexFromNaming(open)?.get(TABLE)?.get(VALUE_COL)).toBe(
+			"int",
+		);
+		const settled = lookupWireNaming(freeze(editable, true));
+		const types = lookupTypeIndexFromNaming(settled);
+		expect(types?.get(TABLE)?.get(VALUE_COL)).toBe("int");
+		expect(lookupTypeIndexFromNaming(settled)).toBe(types);
+	});
+
 	it("resolves a table's full wire vocabulary from its definition", () => {
 		const naming = lookupWireNaming(definitions);
 		expect(naming.tables).toHaveLength(1);

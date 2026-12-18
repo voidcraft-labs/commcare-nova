@@ -135,7 +135,7 @@ import { InlineError } from "../../primitives/CardShell";
 import { ChoiceValuePicker } from "../../primitives/ChoiceValuePicker";
 import { FormCasePropertyPicker } from "../../primitives/FormCasePropertyPicker";
 import { PropertyRefPicker } from "../../primitives/PropertyRefPicker";
-import { searchInputDisplayLabel } from "../../searchInputPresentation";
+import { searchInputLabels } from "../../searchInputPresentation";
 import {
 	SESSION_CONTEXT_CHOICES,
 	type SessionUserReference,
@@ -1562,6 +1562,10 @@ function InputRefMenu({
 }: InputRefMenuProps) {
 	const ctx = usePredicateEditContext();
 	const triggerRef = useRef<HTMLButtonElement>(null);
+	const label = useMemo(
+		() => searchInputLabels(ctx.knownInputs),
+		[ctx.knownInputs],
+	);
 	const items = useMemo(
 		() =>
 			ctx.knownInputs.filter(
@@ -1574,12 +1578,7 @@ function InputRefMenu({
 	const current = items.find((i) => i.uuid === value);
 	const hasSavedValue = value !== undefined;
 	const currentMissing = hasSavedValue && current === undefined;
-	const currentLabel =
-		current !== undefined
-			? searchInputDisplayLabel(current.uuid, ctx.knownInputs)
-			: hasSavedValue
-				? searchInputDisplayLabel(value, ctx.knownInputs)
-				: undefined;
+	const currentLabel = hasSavedValue ? label(value) : undefined;
 	const triggerClass = [
 		"group h-auto min-h-11 w-full justify-between rounded-lg border bg-nova-deep/50 px-3 py-2 text-sm text-nova-text whitespace-normal dark:bg-nova-deep/50 dark:not-disabled:hover:bg-nova-deep/50",
 		invalid
@@ -1661,7 +1660,7 @@ function InputRefMenu({
 									}
 								>
 									<span className="min-w-0 flex-1 break-words">
-										{searchInputDisplayLabel(it.uuid, ctx.knownInputs)}
+										{label(it.uuid)}
 									</span>
 									{it.data_type && (
 										<span className="text-xs text-nova-text-muted">

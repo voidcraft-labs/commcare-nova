@@ -314,6 +314,14 @@ const namingOf = partAnswer(
 	},
 );
 
+/** Every slot printed against a settled catalog shares its column types.
+ * A caller working on open definitions still sees each edit. */
+const columnTypes = partAnswer(
+	"lookup wire column types",
+	(tables: readonly LookupTableWireNaming[]) =>
+		new Map(tables.map((table) => [table.tableId, lookupReadTypes(table)])),
+);
+
 /** The semantic column types from the same validated naming snapshot. */
 export function lookupTypeIndexFromNaming(
 	naming: LookupWireNaming | undefined,
@@ -321,7 +329,5 @@ export function lookupTypeIndexFromNaming(
 	| ReadonlyMap<LookupTableId, ReadonlyMap<string, CasePropertyDataType>>
 	| undefined {
 	if (naming === undefined) return undefined;
-	return new Map(
-		naming.tables.map((table) => [table.tableId, lookupReadTypes(table)]),
-	);
+	return columnTypes(naming.tables);
 }

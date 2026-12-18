@@ -148,7 +148,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"record-attribute": [1, 1],
 		"device-record-at": [1, -1],
 		"table-rows": [1, -1],
-		"row-value": [2, 2],
+		"row-value": [2, -1],
 		location: [1, 1],
 		"owner-location": [2, 2],
 		"table-column": [2, 2],

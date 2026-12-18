@@ -137,7 +137,7 @@ export function searchRuntimeGlobalValidationMessage(
 		return {
 			key: "global:child-count",
 			message:
-				"CommCare HQ couldn’t read the number for the child-case count. You can check the answer and search again.",
+				"CommCare HQ couldn’t read the child-case count. It needs a whole number, such as 0 or 2.",
 			description: "Invalid Search child-case count",
 		};
 	if (kind === "json")

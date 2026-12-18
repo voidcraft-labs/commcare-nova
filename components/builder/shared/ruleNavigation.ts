@@ -1,10 +1,6 @@
-import { caseDatumTestAlwaysBoolean } from "@/lib/domain/expression/caseDatumNodeTest";
 import { serverOnlySearchSlot } from "@/lib/domain/expression/profiles";
-import {
-	caseDatumPositionAvailable,
-	expressionRowScope,
-} from "@/lib/domain/expression/typeChecker";
-import { isPredicateCardValue } from "./editorSchemas";
+import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
+import { conditionValueUse } from "./editorSchemas";
 // Navigation for condition and value presentations of the Expression AST.
 // The focus path deliberately matches the type checker's EditorPath so one
 // location drives navigation, exact replacement, and inline diagnostics.
@@ -43,6 +39,7 @@ import { expressionChildren } from "@/lib/domain/expression/children";
 import { functionArguments } from "./functionCallModel";
 import type { EditorPath } from "./path";
 import { resolveRelationDestination } from "./relationDestination";
+import { restoredPropertyCount } from "./restoredPropertyCount";
 
 export interface RuleNavigationContext {
 	readonly expressionContext: ExpressionContext;
@@ -65,6 +62,8 @@ export type EditableRuleNode =
 
 export interface LocatedRuleNode {
 	readonly node: EditableRuleNode;
+	/** A Search test can use the value editor and still take another condition. */
+	readonly canAddPeer: boolean;
 	readonly path: EditorPath;
 	readonly currentCaseType: string;
 	readonly constraint: SlotConstraint;
@@ -99,6 +98,7 @@ function predicateLocation(
 ): LocatedRuleNode {
 	return {
 		node: { family: "predicate", value },
+		canAddPeer: value.kind !== "and" && value.kind !== "or",
 		path,
 		currentCaseType,
 		constraint: ANY_CONSTRAINT,
@@ -114,15 +114,28 @@ function expressionLocation(
 	constraint: SlotConstraint,
 	presentation: "value" | "subject",
 	breadcrumb: string,
+	canAddPeer: boolean,
 ): LocatedRuleNode {
 	return {
 		node: { family: "expression", value },
+		canAddPeer,
 		path,
 		currentCaseType,
 		constraint,
 		presentation,
 		breadcrumb,
 	};
+}
+
+/** Only these parents already convert a Search answer count to boolean.
+ * As the filter on restored cases a bare count selects a row by position. */
+function countUsedAsTest(parent: Expression | undefined, path: EditorPath) {
+	return (
+		parent?.kind === "not" ||
+		((parent?.kind === "and" || parent?.kind === "or") &&
+			parent.clauses.length > 1) ||
+		(parent?.kind === "if" && path.at(-1) === "cond")
+	);
 }
 
 function locatePredicate(
@@ -134,11 +147,8 @@ function locatePredicate(
 	trail: readonly LocatedRuleNode[],
 	breadcrumb: string,
 ): readonly LocatedRuleNode[] | undefined {
-	if (
-		caseDatumPositionAvailable(ctx.expressionContext) &&
-		(!isPredicateCardValue(value) ||
-			(value.kind === "if" && !caseDatumTestAlwaysBoolean(value)))
-	)
+	const use = conditionValueUse(value, ctx.expressionContext, path);
+	if (use !== undefined)
 		return locateExpression(
 			value,
 			path,
@@ -146,9 +156,12 @@ function locatePredicate(
 			currentCaseType,
 			ctx,
 			trail,
-			ANY_CONSTRAINT,
+			use.constraint ?? ANY_CONSTRAINT,
 			"value",
 			breadcrumb,
+			use.searchCheck &&
+				(value.kind !== "count" ||
+					countUsedAsTest(trail.at(-1)?.node.value, path)),
 		);
 	const current = predicateLocation(value, path, currentCaseType, breadcrumb);
 	const nextTrail = [...trail, current];
@@ -312,6 +325,19 @@ function locatePredicate(
 		}
 		case "is-blank":
 		case "matches-pattern":
+			if (
+				value.kind === "matches-pattern" &&
+				first === "pattern" &&
+				typeof value.pattern !== "string"
+			)
+				return descendExpression(
+					value.pattern,
+					[first],
+					remaining.slice(1),
+					ANY_CONSTRAINT,
+					"value",
+					"Pattern",
+				);
 			return first === "left"
 				? descendExpression(
 						value.left,
@@ -380,6 +406,7 @@ function locateExpression(
 	constraint: SlotConstraint,
 	presentation: "value" | "subject",
 	breadcrumb: string,
+	canAddPeer = false,
 ): readonly LocatedRuleNode[] | undefined {
 	const current = expressionLocation(
 		value,
@@ -388,6 +415,7 @@ function locateExpression(
 		constraint,
 		presentation,
 		breadcrumb,
+		canAddPeer,
 	);
 	const nextTrail = [...trail, current];
 	if (remaining.length === 0) return nextTrail;
@@ -630,39 +658,44 @@ function locateExpression(
 							"Related cases",
 						);
 			}
-			// A count of the records on the device: `DeviceCountCard` mounts
-			// each of the counted rows' conditions at
-			// `[..., "count", "via", <rows kind>, "where", i]`.
 			const rows = value.via;
-			const index = remaining[4];
-			if (
-				second !== "via" ||
-				third !== rows.kind ||
-				fourth !== "where" ||
-				typeof index !== "number" ||
-				(rows.kind !== "cases" &&
-					rows.kind !== "table-rows" &&
-					rows.kind !== "locations" &&
-					rows.kind !== "worker-groups")
-			)
-				return undefined;
+			const groups =
+				rows.kind === "cases" ||
+				rows.kind === "table-rows" ||
+				rows.kind === "locations" ||
+				rows.kind === "worker-groups"
+					? [
+							{
+								label: "Counted records",
+								source: rows,
+								path: ["count", "via", rows.kind, "where"],
+							},
+						]
+					: restoredPropertyCount(value)?.groups;
+			const group = groups?.find(({ path }) =>
+				path.every((part, i) => part === remaining[i]),
+			);
+			if (!group) return undefined;
+			const index = remaining[group.path.length];
+			if (typeof index !== "number") return undefined;
 			const countContext = expressionContextAtPath(
 				ctx.root,
 				ctx.expressionContext,
 				path,
 			);
-			const scope =
-				countContext === undefined
-					? undefined
-					: expressionRowScope(rows, countContext);
+			const scope = expressionRowScope(group.source, countContext);
+			// A projected value has no current case. An untyped owner also
+			// cannot borrow a case type from the enclosing condition.
+			const fallback =
+				rows.kind === "filtered-nodes" || rows.kind === "project"
+					? ""
+					: currentCaseType;
 			return descendPredicate(
-				rows.where[index],
-				[first, second, third, fourth, index],
-				remaining.slice(5),
-				scope?.kind === "case" && scope.caseType !== undefined
-					? scope.caseType
-					: currentCaseType,
-				"Counted records",
+				group.source.where[index],
+				[...group.path, index],
+				remaining.slice(group.path.length + 1),
+				scope?.kind === "case" ? (scope.caseType ?? fallback) : fallback,
+				group.label,
 			);
 		}
 		case "format-date":

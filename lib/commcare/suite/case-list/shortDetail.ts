@@ -517,7 +517,6 @@ export function buildShortDetail(args: {
 					localization,
 					expressions,
 					caseTypes,
-					caseProperties,
 					assets: args.assets,
 					mediaOn: args.assets !== undefined,
 					lookupNaming: args.lookupNaming,

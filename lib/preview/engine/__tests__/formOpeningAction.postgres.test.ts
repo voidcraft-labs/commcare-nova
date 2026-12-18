@@ -64,6 +64,7 @@ import {
 	type Expression,
 	effectiveCaseTypes,
 	type FormSelectionSource,
+	hiddenSearchInputDef,
 	NEW_APP_SETTINGS,
 	proseText,
 	reachableCaseTypes,
@@ -84,6 +85,7 @@ import {
 	formField,
 	idOf,
 	ifExpr,
+	input,
 	literal,
 	matchAll,
 	matchNone,
@@ -16835,6 +16837,7 @@ it.each([
 		const several = caseIds.length > 1;
 		const seesHeld = several || startingCasePrompt;
 		const endpoint = testUuid("inline-case-fixture-entry-point");
+		const region = testUuid("inline-case-fixture-region-prompt");
 		const worker = calendar ? endpointWorkerCalendar() : undefined;
 		const doc = buildDoc(
 			{
@@ -16923,9 +16926,33 @@ it.each([
 									"Name",
 									"text",
 									"case_name",
+									startingCasePrompt
+										? {
+												required: {
+													when: eq(count(term(input(region))), literal(0)),
+												},
+											}
+										: undefined,
 								),
 								...(startingCasePrompt
 									? [
+											// A link supplies only case IDs. A widget post would lose
+											// both answers and make the empty Name prompt required.
+											hiddenSearchInputDef(
+												region,
+												"region",
+												"Region",
+												term(literal("")),
+											),
+											{
+												uuid: testUuid("inline-case-fixture-village"),
+												kind: "address" as const,
+												type: "address" as const,
+												name: "village",
+												label: "Village",
+												savedDefault: "Market street",
+												excludeFromRequest: true as const,
+											},
 											simpleSearchInputDef(
 												testUuid("inline-case-fixture-default-id"),
 												"case_id",
@@ -16966,7 +16993,7 @@ it.each([
 				};
 			},
 		);
-		if (worker)
+		if (worker || startingCasePrompt)
 			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		await h.seedAppWithBlueprint(doc, {
 			id: app,
@@ -17152,6 +17179,14 @@ it.each([
 		);
 		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
 		expect(opened.projection.primaryCaseIds).toEqual(caseIds);
+		if (startingCasePrompt)
+			expect(opened.projection.endpointSearches?.[0]?.answers).toEqual(
+				expect.arrayContaining([
+					["region", ""],
+					["village", "Market street"],
+					["case_id", "held"],
+				]),
+			);
 		expect(opened.projection.endpointSearches?.[0]?.results?.rows).toHaveLength(
 			seesHeld ? 2 : 1,
 		);

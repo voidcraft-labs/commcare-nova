@@ -67,6 +67,7 @@ export type PreviewDataRefusalReason =
 	| HiddenCalculationRefusal
 	| { readonly kind: "project-search" }
 	| { readonly kind: "search-answers-not-loaded" }
+	| { readonly kind: "search-opening-check"; readonly input: string }
 	/** A value read below an instance that holds nothing, named by its id. */
 	| {
 			readonly kind: "empty-instance";
@@ -146,21 +147,23 @@ export class PreviewDataRefusal extends Error {
 										? "This form needs exactly one case-sharing group for this worker."
 										: reason.kind === "owner-without-place"
 											? "CommCare refuses this case owner: the worker is assigned no place to move the case to."
-											: reason.kind === "unreadable-starting-range"
-												? "Web Apps could not open the starting dates for this search."
-												: reason.kind === "unoffered-starting-choice"
-													? `CommCare could not finish refreshing the choices for “${reason.input}”.`
-													: reason.kind === "ambiguous-spinner-answer"
-														? `Android cannot display several selected choices for “${reason.input}”.`
-														: reason.kind === "ambiguous-search-choice"
-															? `CommCare cannot show choices for “${reason.input}” because one choice calculation reads several values.`
-															: reason.kind === "search-answers-not-loaded"
-																? "The entry did not load its Search answers."
-																: reason.kind === "uuid-length-over-limit"
-																	? `Preview makes uuid() identifiers of at most ${PREVIEW_UUID_LENGTH_LIMIT} characters.`
-																	: reason.kind === "invalid-distance-center"
-																		? "The center of a distance test cannot be read as coordinates."
-																		: "CommCare refuses this choice list: its table has no rows.",
+											: reason.kind === "search-opening-check"
+												? `Preview couldn’t run the opening check for “${reason.input}”.`
+												: reason.kind === "unreadable-starting-range"
+													? "Web Apps could not open the starting dates for this search."
+													: reason.kind === "unoffered-starting-choice"
+														? `CommCare could not finish refreshing the choices for “${reason.input}”.`
+														: reason.kind === "ambiguous-spinner-answer"
+															? `Android cannot display several selected choices for “${reason.input}”.`
+															: reason.kind === "ambiguous-search-choice"
+																? `CommCare cannot show choices for “${reason.input}” because one choice calculation reads several values.`
+																: reason.kind === "search-answers-not-loaded"
+																	? "The entry did not load its Search answers."
+																	: reason.kind === "uuid-length-over-limit"
+																		? `Preview makes uuid() identifiers of at most ${PREVIEW_UUID_LENGTH_LIMIT} characters.`
+																		: reason.kind === "invalid-distance-center"
+																			? "The center of a distance test cannot be read as coordinates."
+																			: "CommCare refuses this choice list: its table has no rows.",
 		);
 		this.name = "PreviewDataRefusal";
 		this.reason = reason;
@@ -254,6 +257,7 @@ export type PreviewDataRefusalSubject =
 			readonly fieldUuid?: Uuid;
 	  }
 	| { readonly kind: "search-answers" }
+	| { readonly kind: "search-opening-check"; readonly input: string }
 	| { readonly kind: "search-answers-not-loaded" }
 	/** The Search field that lost its choice on the last refresh pass, or whose dates could not open. */
 	| {
@@ -288,6 +292,7 @@ export function previewDataRefusalSubject(
 		return reason;
 	if (
 		reason.kind === "project-search" ||
+		reason.kind === "search-opening-check" ||
 		reason.kind === "search-answers-not-loaded"
 	)
 		return reason;

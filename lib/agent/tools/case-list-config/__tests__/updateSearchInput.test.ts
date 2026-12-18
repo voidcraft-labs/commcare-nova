@@ -3,13 +3,22 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
+import { prepareAuthoringInput } from "@/lib/agent/authoring/input";
 import {
 	type BlueprintDocShape,
 	plainColumn,
 	simpleSearchInputDef,
 } from "@/lib/domain";
-import { ancestorPath, matchAll, relationStep } from "@/lib/domain/expression";
+import {
+	ancestorPath,
+	eq,
+	literal,
+	matchAll,
+	prop,
+	relationStep,
+} from "@/lib/domain/expression";
 import { searchInputRequestKey } from "@/lib/domain/modules";
+import { searchInputUpdateInputSchema } from "../shared";
 import { updateSearchInputTool } from "../updateSearchInput";
 import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
 
@@ -53,6 +62,106 @@ function fixtureWithInputs(): BlueprintDocShape {
 }
 
 describe("updateSearchInput", () => {
+	const field = {
+		kind: "simple",
+		name: "name_search",
+		type: "text",
+		label: "Client name",
+		property: "case_name",
+	};
+	function saveRequirement(
+		h: ReturnType<typeof makeCaseListFixture>,
+		when: string,
+	) {
+		return h.workspace.invoke({
+			toolName: "updateSearchInput",
+			async execute(ctx) {
+				const canonical = await prepareAuthoringInput({
+					toolName: "updateSearchInput",
+					schema: updateSearchInputTool.inputSchema,
+					input: {
+						moduleUuid: MOD_A,
+						searchInputUuid: "name_search",
+						searchInput: { ...field, required: { when } },
+					},
+					ctx,
+				});
+				return updateSearchInputTool.execute(canonical, ctx);
+			},
+		});
+	}
+
+	it("keeps direct restored row values and refuses a property reached through another record", async () => {
+		const h = makeCaseListFixture(fixtureWithInputs());
+		const saved = await saveRequirement(
+			h,
+			`all(
+				count(cases('patient')) > 0,
+				count(row-value(device-record-at('patient', 1), #case/phone)) > 0,
+				count(row-value(device-record-at(1), record-attribute('external_id'))) > 0,
+				count(row-value(device-record-at(1), linked-record-id('parent'))) > 0
+			)`,
+		);
+		expect(saved.result).toMatchObject({ ok: true });
+		const before = h.currentDoc();
+		const refused = await saveRequirement(
+			h,
+			"count(row-value(device-record-at('patient', 1), property('patient', 'case_name', reached('parent')))) > 0",
+		);
+		expect(refused).toMatchObject({
+			mutations: [],
+			result: { error: expect.stringContaining("property on that record") },
+		});
+		expect(h.currentDoc()).toEqual(before);
+	});
+
+	it("saves a requirement that counts a restored property filtered by another Search answer", async () => {
+		const h = makeCaseListFixture(fixtureWithInputs());
+		const result = await saveRequirement(
+			h,
+			"count(row-value(device-record-at('patient', 1), #case/phone, count(#search/phone_search))) > 0",
+		);
+		expect(result).toMatchObject({ kind: "mutate" });
+		expect(
+			h.currentDoc().modules[MOD_A].caseListConfig?.searchInputs[0],
+		).toMatchObject({
+			uuid: TARGET_UUID,
+			required: {
+				when: {
+					kind: "gt",
+					left: {
+						kind: "count",
+						via: {
+							kind: "filtered-nodes",
+							of: {
+								kind: "project",
+								of: { kind: "cases", source: "casedb", first: true },
+								value: { property: "phone" },
+							},
+							where: [
+								{
+									kind: "count",
+									via: { term: { searchInputUuid: SIBLING_UUID } },
+								},
+							],
+						},
+					},
+				},
+			},
+		});
+		// No case is selected yet. Only the restored query supplies a row.
+		const direct = searchInputUpdateInputSchema.safeParse({
+			...field,
+			required: { when: eq(prop("patient", "phone"), literal("123")) },
+		});
+		expect(direct.error?.issues).toContainEqual(
+			expect.objectContaining({
+				path: ["required", "when"],
+				message: expect.stringContaining("before any case is selected"),
+			}),
+		);
+	});
+
 	it("replaces the search input in place and preserves the uuid", async () => {
 		const h = makeCaseListFixture(fixtureWithInputs());
 

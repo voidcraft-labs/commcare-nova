@@ -33,6 +33,7 @@ import {
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	effectiveCaseSearchConfig,
 	moduleFormsReadSearch,
@@ -95,7 +96,6 @@ import type { SurfaceUse } from "../expressions/surfaceUses";
 import { externalKey, mintEntityUuid } from "../identity";
 import { isJsonObject, type JsonCursor, sameJson } from "../jsonCursor";
 import { readProjectionInputs } from "../projectionInputs";
-import { refusalDeferredAt } from "../provisional";
 import { sourceFactories } from "../sourceFactories";
 import { sameXPathText } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
@@ -230,6 +230,9 @@ export interface RowClassification {
 	}[];
 	/** Indexes of the list filter's top-level conjuncts no kind B conjunct restates. */
 	readonly unrestated: readonly number[];
+	/** The proposed request omits a stored row or adds a new one. Only a
+	 * settled finding at this search can already account for the difference. */
+	readonly rowsDiffer?: true;
 }
 
 /** One `_xpath_query` row as the first pass kept it. */
@@ -511,7 +514,7 @@ function withTypedPath(
 export function searchFieldPathsAreTyped(doc: BlueprintDoc): BlueprintDoc {
 	let out = doc;
 	for (const moduleUuid of doc.moduleOrder) {
-		const caseType = doc.modules[moduleUuid]?.caseType;
+		const caseType = menuWithInheritedCaseSettings(doc, moduleUuid)?.caseType;
 		if (caseType === undefined) continue;
 		const inputs = out.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [];
 		inputs.forEach((input, at) => {
@@ -537,7 +540,7 @@ export function simpleFieldOfCondition(
 	moduleUuid: Uuid,
 	input: SearchInputDef,
 ): SimpleSearchInputDef | undefined {
-	const caseType = doc.modules[moduleUuid]?.caseType;
+	const caseType = menuWithInheritedCaseSettings(doc, moduleUuid)?.caseType;
 	if (input.kind !== "advanced" || caseType === undefined) return undefined;
 	return derivedField(doc, moduleUuid, caseType, input, input.predicate);
 }
@@ -1159,7 +1162,7 @@ export function dateFieldDeclarations(
 	module: DraftModule,
 	input: RowsInput,
 ): DateFieldDeclaration[] {
-	const caseType = doc.modules[module.uuid]?.caseType;
+	const caseType = menuWithInheritedCaseSettings(doc, module.uuid)?.caseType;
 	const out: DateFieldDeclaration[] = [];
 	if (caseType === undefined || input.zeroInput) return out;
 	const typed = new Set(
@@ -1870,7 +1873,9 @@ export function classifySearchRows(
 	}[] = [];
 	const place = searchPlace(module);
 	const start = ctx.doc;
-	const mod = start?.modules[module.uuid];
+	// The assembled document stores a listing menu's Search on that
+	// menu, but only the source of its forms carries the case type.
+	const mod = start && menuWithInheritedCaseSettings(start, module.uuid);
 	if (start === undefined || mod === undefined || mod.caseType === undefined)
 		return { conjuncts, unrestated: [] };
 	const caseType = mod.caseType;
@@ -2708,17 +2713,8 @@ export function classifySearchRows(
 	const inOrder = sources.every(
 		(one, index) => index === 0 || (sources[index - 1] as number) <= one,
 	);
-	// Nova's emission restates every clause of the list filter as a row of its own, so each clause
-	// no row restates is a row it adds: held where the menu's forms read the search, and the one
-	// finding at the list otherwise, which stands for the rows it adds.
-	const extraAllowed = 0;
-	if (settled.unmatched.length > 0 || settled.extra.length > extraAllowed) {
-		// A field's check whose refusal its settle has yet to apply stands at the search too.
-		if (!ctx.accounting.hasFindingAt(place) && !refusalDeferredAt(ctx, place))
-			ctx.accounting.circumstance("unrecognized", place, {
-				name: "schema:DefaultCaseSearchProperty.defaultValue",
-			});
-	} else {
+	const rowsDiffer = settled.unmatched.length > 0 || settled.extra.length > 0;
+	if (!rowsDiffer) {
 		if (
 			!inOrder ||
 			conjuncts.length !== input.rows.length ||
@@ -2752,5 +2748,5 @@ export function classifySearchRows(
 				});
 	}
 	ctx.doc = doc;
-	return { conjuncts, unrestated };
+	return { conjuncts, unrestated, ...(rowsDiffer && { rowsDiffer: true }) };
 }

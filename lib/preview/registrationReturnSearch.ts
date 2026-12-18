@@ -37,6 +37,7 @@ import type { Platform } from "@/lib/domain/platforms";
 import type { PreviewSearchState } from "@/lib/session/types";
 import type { PreviewDataRefusalReason } from "./engine/dataRefusal";
 import type { FormSearchFrameReference } from "./engine/formOpeningSnapshot";
+import { searchRequestLookupsCovered } from "./engine/lookupEvaluation";
 import {
 	type SearchInputValues,
 	searchInputValuesToWire,
@@ -110,11 +111,15 @@ export type RegistrationReturnSearch =
 	| { readonly kind: "none" }
 	/** The device's cases, the lookups or the worker are still loading. */
 	| { readonly kind: "waiting" }
+	/** The opening answers fail a check and there is no widget to edit. */
+	| { readonly kind: "invalid-search"; readonly message: string }
 	/** The Search screen reads data the worker's device lacks, so the
 	 *  search the form runs stops as that screen does. */
 	| { readonly kind: "refused"; readonly reason: PreviewDataRefusalReason }
 	/** The device's cases this search reads didn't load. */
 	| { readonly kind: "unavailable"; readonly retry: () => Promise<void> }
+	/** A table needed to send the request didn't load. */
+	| { readonly kind: "lookup-failed" }
 	| {
 			readonly kind: "ready";
 			/** Every Search field's starting value and every hidden value. */
@@ -188,15 +193,18 @@ export interface FormSearchFrames {
 	readonly returns: readonly {
 		menu: Uuid;
 		search: CompletedSearch;
-		run: Exclude<RegistrationReturnSearch, { kind: "none" | "waiting" }>;
+		run: Exclude<
+			RegistrationReturnSearch,
+			{ kind: "none" | "waiting" | "lookup-failed" }
+		>;
 	}[];
 }
 
 /**
  * The searches a form's opening stands on, or `null` while one is still
  * running or still being worked out, and `undefined` for a form that stands
- * on none. `startingRun` is the search `registrationReturnMenu` names, as the
- * device works it out.
+ * on none. A failed load of a table needed for a new request can be
+ * retried here, even when history passed the list that would offer retry.
  */
 export function formSearchFrames(args: {
 	readonly doc: BlueprintDoc;
@@ -208,33 +216,40 @@ export function formSearchFrames(args: {
 	>;
 	readonly returnMenu: Uuid | undefined;
 	readonly startingRun: RegistrationReturnSearch;
-}): FormSearchFrames | null | undefined {
+	readonly lookupFailed?: boolean;
+}): FormSearchFrames | "lookup-failed" | null | undefined {
 	/* The registration a menu offers after an empty Search opens on that
 	 * Search, read or not (`formOpeningSearches`). */
 	const needed = formOpeningSearches(args.doc, args.formUuid, args.moduleUuid);
 	if (needed.size === 0) return undefined;
 	const references: FormSearchFrameReference[] = [];
 	const replays: { menu: Uuid; search: CompletedSearch }[] = [];
-	const returns: {
-		menu: Uuid;
-		search: CompletedSearch;
-		run: Exclude<RegistrationReturnSearch, { kind: "none" | "waiting" }>;
-	}[] = [];
+	const returns: FormSearchFrames["returns"][number][] = [];
+	const waitingForValues = (menu: Uuid): "lookup-failed" | null => {
+		const config = args.doc.modules[menu]?.caseListConfig;
+		return args.lookupFailed &&
+			config &&
+			!searchRequestLookupsCovered(config, undefined)
+			? "lookup-failed"
+			: null;
+	};
 	if (!args.direct)
 		for (const menu of needed.keys()) {
 			const search = args.standingSearches[menu];
-			if (search?.kind === "running") return null;
+			if (search?.kind === "running")
+				return search.deviceValues ? null : waitingForValues(menu);
 			if (search?.kind !== "completed") continue;
 			if (search.searchesFromStart) {
 				if (menu !== args.returnMenu) continue;
 				const run = args.startingRun;
 				if (run.kind === "none" || run.kind === "waiting") return null;
+				if (run.kind === "lookup-failed") return "lookup-failed";
 				returns.push({ menu, search, run });
 			} else if (
 				search.rerunPastList &&
 				search.previousResultReceipt !== undefined
 			) {
-				if (!search.deviceValues) return null;
+				if (!search.deviceValues) return waitingForValues(menu);
 				replays.push({ menu, search });
 			} else if (search.resultReceipt !== undefined) {
 				references.push({

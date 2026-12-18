@@ -85,12 +85,13 @@ import {
 	type RowScope,
 	readsProjectSearchResults,
 	recordFieldHeld,
+	type SearchInputDecl,
 	searchResultTypesFor,
 	type TypingContext,
 	withFormContextNode,
 	withProjectedNode,
 } from "./context";
-import { csqlPositionAt, csqlPositions } from "./csqlPositions";
+import { csqlPositionAt, csqlPositions, readsSearchRow } from "./csqlPositions";
 import {
 	fixedDatePattern,
 	isClockKeepingDate,
@@ -121,6 +122,7 @@ import { operandInRelationPredicate } from "./normalizeRelationEvaluationScopes"
 import { numericAnswerText } from "./numberLiteral";
 import { repeatHasAtMostOneRow } from "./openingRepeat";
 import {
+	isSearchPromptConstraint,
 	isSearchPromptDeviceExpression,
 	serverOnlySearchSlot,
 } from "./profiles";
@@ -134,6 +136,7 @@ import {
 	caseSequenceArgumentIndexes,
 	caseSequencePropertyRows,
 	coercedEquality,
+	countedSearchAnswer,
 	describe,
 	type EqualityOperand,
 	isAnswerWriteAssignable,
@@ -199,7 +202,7 @@ import {
 } from "./vocabulary/cells";
 import { functionRow } from "./vocabulary/functions";
 import { slotSite } from "./vocabulary/sites";
-import { walkExpression } from "./walk";
+import { walkExpression, walkExpressionTerms } from "./walk";
 
 export type ScalarType = CasePropertyDataType | "boolean" | "_any";
 export type ExpressionType =
@@ -705,10 +708,19 @@ function deriveOutcome(
 		"profile" in ctx &&
 		ctx.slot.slot === "case_list_column_expression" &&
 		scalarDataType(type?.data) === "boolean";
+	// QueryPrompt casts a test to Boolean. A text containment test returns
+	// one directly, including inside an answer-presence check.
+	const searchTextTest =
+		position === "condition" &&
+		"profile" in ctx &&
+		isSearchPromptConstraint(ctx.slot.slot) &&
+		expression.kind === "call" &&
+		expression.fn === "contains";
 	if (
 		ctx.ruleSet === "record" &&
 		position !== undefined &&
-		!caseColumnBoolean
+		!caseColumnBoolean &&
+		!searchTextTest
 	) {
 		// A read stands as a condition by what it holds, so the verdict reads
 		// the node's type once the walk has settled it.
@@ -786,6 +798,24 @@ function inferCondition(
 	path: CheckPath,
 ): void {
 	inferAt(expression, ctx, errors, path, "condition");
+}
+
+/** Core's logical operators and if() convert their tests to booleans.
+ * QueryPrompt casts the final result, so a numeric field count may
+ * stand as a test only where the enclosing operator converts it. */
+function testPosition(
+	expression: Expression,
+	ctx: TypingContext,
+	position: RecordPosition | undefined,
+	coerces = true,
+): RecordPosition {
+	if (position === "case-node-test") return position;
+	return coerces &&
+		"profile" in ctx &&
+		isSearchPromptConstraint(ctx.slot.slot) &&
+		countedSearchAnswer(expression) !== undefined
+		? "value"
+		: "condition";
 }
 
 /**
@@ -2066,6 +2096,11 @@ function admission(
 			)
 				return undefined;
 		}
+		if (
+			isSearchPromptConstraint(ctx.slot.slot) &&
+			countedSearchAnswer(expression) !== undefined
+		)
+			return undefined;
 		if (isSearchPromptDeviceExpression(ctx.slot.slot)) {
 			const collection =
 				expression.kind === "count" && !isRelationPath(expression.via)
@@ -2418,6 +2453,30 @@ function captureAnswerRefusal(
 	);
 }
 
+/** Every proposed Search count reads the same declarations. Admission
+ * checks the first declaration for an identity. A supplied answer's type
+ * comes from the first declaration with that supplier. Only settled lists
+ * keep the index between checks. Open lists stay fixed during one check. */
+const searchInputIndex = partAnswer(
+	"Search answer declarations",
+	(inputs: readonly SearchInputDecl[]) => {
+		const first = new Map<Uuid, SearchInputDecl>();
+		const supplied = new Map<Uuid | undefined, Map<Uuid, SearchInputDecl>>();
+		for (const field of inputs) {
+			const { uuid, supplier } = field;
+			if (!first.has(uuid)) first.set(uuid, field);
+			let fields = supplied.get(supplier);
+			if (!fields) {
+				fields = new Map();
+				supplied.set(supplier, fields);
+			}
+			if (!fields.has(uuid)) fields.set(uuid, field);
+		}
+		return { first, supplied };
+	},
+	{ heldWhileDeriving: true },
+);
+
 function termAdmission(
 	term: Term,
 	ctx: ExpressionContext,
@@ -2459,8 +2518,8 @@ function termAdmission(
 			"This choice no longer belongs to a question in this form.",
 		);
 	if (term.kind === "input") {
-		const input = profile.searchInputs.find(
-			(field) => field.uuid === term.searchInputUuid,
+		const input = searchInputIndex(profile.searchInputs).first.get(
+			term.searchInputUuid,
 		);
 		if (input?.matchingOnly)
 			return refusal(
@@ -2474,23 +2533,22 @@ function termAdmission(
 				"This form's entry does not run the search that supplies this answer.",
 				"supplier",
 			);
-	}
-	if (
-		term.kind === "input" &&
-		!profile.searchInputs.some((input) => input.uuid === term.searchInputUuid)
-	) {
-		const declarations =
-			ctx.form?.searchInputs ??
-			(ctx.slot.entity === "module"
-				? ctx.facts.moduleSearchInputs.get(ctx.slot.uuid)
-				: undefined) ??
-			[];
-		if (declarations.some((input) => input.uuid === term.searchInputUuid))
-			return refusal(
-				"search-answer-unavailable",
-				"This setting cannot read a Search answer.",
-				"search-input",
-			);
+		if (input === undefined) {
+			const declarations =
+				ctx.form?.searchInputs ??
+				(ctx.slot.entity === "module"
+					? ctx.facts.moduleSearchInputs.get(ctx.slot.uuid)
+					: undefined);
+			if (
+				declarations &&
+				searchInputIndex(declarations).first.has(term.searchInputUuid)
+			)
+				return refusal(
+					"search-answer-unavailable",
+					"This setting cannot read a Search answer.",
+					"search-input",
+				);
+		}
 	}
 
 	if (
@@ -2529,7 +2587,46 @@ function termAdmission(
 		}
 	}
 
+	// HQ checks a required test for case shortcuts, including the . and ..
+	// steps used to read a filtered value and its owner. It leaves those
+	// steps alone in a validation (remote_requests.py, interpolate_xpath).
+	if (
+		ctx.slot.slot === "search_input_required_when" &&
+		ctx.projectedNode !== undefined &&
+		((term.kind === "choice-row-node" && term.detail === undefined) ||
+			(term.kind === "restored-property" && term.parentRow))
+	)
+		return refusal(
+			"arm-unavailable",
+			"CommCare HQ can’t read the filtered value or its record here. You can use this filter in a Search check instead.",
+			"search-required-relative-read",
+		);
 	const row = activeRowScope(ctx);
+	// An untyped restored property bypasses propertyType, both as the
+	// value a Search check filters and as a read on the case that owns it.
+	if (
+		term.kind === "restored-property" &&
+		!term.attribute &&
+		isSearchPromptConstraint(ctx.slot.slot) &&
+		(term.parentRow
+			? ctx.projectedRestoredCase
+			: row?.kind === "case" && row.root === "casedb")
+	) {
+		if (
+			ctx.slot.slot === "search_input_required_when" &&
+			hasInterpolatedNamePeriod(term.name)
+		)
+			return refusal(
+				"arm-unavailable",
+				"CommCare HQ can’t read this property name with a period in a Search requirement. You can use it in a Search check instead.",
+				"search-required-property-period",
+			);
+		if (!isPortableName(term.name, ctx.platforms))
+			return refusal(
+				"operation-context-value",
+				`A worker platform for this app cannot read the case property "${term.name}".`,
+			);
+	}
 	const restoredIndex =
 		term.kind === "case-index" &&
 		(isSearchPromptDeviceExpression(ctx.slot.slot) ||
@@ -3902,7 +3999,7 @@ function inferNode(
 			read(
 				expression.cond,
 				["if", "cond"],
-				position === "case-node-test" ? position : "condition",
+				testPosition(expression.cond, ctx, position),
 			);
 			const then = inferAt(
 				expression.then,
@@ -4260,6 +4357,24 @@ function inferNode(
 			return base;
 		}
 		case "project": {
+			// A projection appends a path to each selected row. A relationship
+			// walk needs its own record query, even inside count().
+			if (
+				ctx.ruleSet === "record" &&
+				expression.value.kind === "prop" &&
+				expression.value.via !== undefined &&
+				expression.value.via.kind !== "self"
+			) {
+				errors.push({
+					...refusal(
+						"arm-unavailable",
+						"A row value reads a property on that record. You can read a linked record’s ID or select the linked record to read its properties.",
+						"prop-relation",
+					),
+					path: ["project", "value"],
+				});
+				return undefined;
+			}
 			if (
 				"slot" in ctx &&
 				ctx.slot.slot === "case_list_column_expression" &&
@@ -4302,6 +4417,16 @@ function inferNode(
 					restored.side,
 				] as const;
 				const key = read(restored.value, path);
+				// The ID fixes cardinality and the leaf's native type below.
+				// Search still prints the property on a restored case, with
+				// the same name and scope rules as every other case selection.
+				if ("slot" in ctx && isSearchPromptConstraint(ctx.slot.slot))
+					inferTerm(
+						restored.leaf,
+						pushRowScope(ctx, { kind: "case", root: "casedb" }),
+						errors,
+						["project", "value"],
+					);
 				if (
 					key &&
 					(!(
@@ -4681,10 +4806,15 @@ function checkConditionNode(
 	errors: CheckError[],
 	position?: RecordPosition,
 ): void {
-	const inferClause = (clause: Expression, at: CheckPath) =>
-		position === "case-node-test"
-			? inferAt(clause, ctx, errors, at, position)
-			: inferCondition(clause, ctx, errors, at);
+	// A group containing one clause emits that clause alone.
+	const inferClause = (clause: Expression, at: CheckPath, coerces = true) =>
+		inferAt(
+			clause,
+			ctx,
+			errors,
+			at,
+			testPosition(clause, ctx, position, coerces),
+		);
 	// Every operator's operands stand where the condition does: in a test of
 	// each device case row, they are part of that row's test.
 	const operands: OperandPosition =
@@ -4736,7 +4866,11 @@ function checkConditionNode(
 		case "and":
 		case "or":
 			for (const [index, clause] of expression.clauses.entries())
-				inferClause(clause, [expression.kind, index]);
+				inferClause(
+					clause,
+					[expression.kind, index],
+					expression.clauses.length > 1,
+				);
 			return;
 		case "not":
 			inferClause(expression.clause, ["not", "clause"]);
@@ -5148,13 +5282,14 @@ function inferTerm(
 					"unknown-search-input",
 					"A current Search answer is available in that field's validation. To read it from another field, use its Search field reference.",
 				);
-			const inputs =
-				"bindings" in ctx ? ctx.bindings.knownInputs : ctx.profile.searchInputs;
-			const input = inputs.find(
-				(candidate) =>
-					candidate.uuid === term.searchInputUuid &&
-					(!("slot" in ctx) || candidate.supplier === term.supplier),
-			);
+			const input =
+				"bindings" in ctx
+					? searchInputIndex(ctx.bindings.knownInputs).first.get(
+							term.searchInputUuid,
+						)
+					: searchInputIndex(ctx.profile.searchInputs)
+							.supplied.get(term.supplier)
+							?.get(term.searchInputUuid);
 			return input === undefined
 				? fail(
 						"unknown-search-input",
@@ -5529,6 +5664,8 @@ function inferTerm(
 			if (term.parentRow)
 				return "slot" in ctx &&
 					ctx.projectedRestoredCase &&
+					(!isSearchPromptConstraint(ctx.slot.slot) ||
+						activeRowScope(ctx) === undefined) &&
 					isSearchPromptDeviceExpression(ctx.slot.slot)
 					? nodes("text", "string")
 					: fail(
@@ -6761,6 +6898,7 @@ function csqlFindings(
 	const positions = csqlPositions(root);
 	const serverOnly = serverOnlySearchSlot(ctx.profile);
 	const found: CheckError[] = [];
+	let patternChoosesQuery = false;
 	const typeAt = (value: Expression, path: CheckPath) =>
 		scalarDataType(
 			typeOf(value, expressionContextAtPath(root, ctx, path))?.data,
@@ -6772,6 +6910,14 @@ function csqlFindings(
 		inDeviceRows = false,
 	): void => {
 		const position = csqlPositionAt(positions, path);
+		// A pattern may choose the query or a value Core sends. The candidate
+		// row is unavailable even inside such a value. A query over restored
+		// rows binds its own properties on the device.
+		if (serverOnly && node.kind === "matches-pattern") {
+			if (position !== "runtime" || (!inDeviceRows && readsSearchRow(node)))
+				found.push(patternMatchUnavailable(path));
+			else if (!inDeviceRows) patternChoosesQuery = true;
+		}
 		if (
 			position === "runtime" &&
 			node.kind === "term" &&
@@ -6902,6 +7048,26 @@ function csqlFindings(
 				visit(child.value, child.path, { node, path }, deviceRows);
 	};
 	visit(root, [], undefined);
+	// Core parses the whole device expression, including either branch a
+	// pattern can select. Untyped paths like case[1]/village never reach
+	// propertyType. A pattern inside a restored row's predicate alone keeps
+	// the form rules under which those predicates have always been saved.
+	if (patternChoosesQuery)
+		walkSearchRuntimeValues(root, ctx, (value, _, path) => {
+			walkExpressionTerms(value, (term, at) => {
+				if (
+					term.kind === "restored-property" &&
+					!term.attribute &&
+					(term.name === "__proto__" ||
+						!isPortableName(term.name, ctx.platforms))
+				)
+					found.push({
+						path: [...path, ...at],
+						code: "operation-context-value",
+						message: `This app cannot read the case property "${term.name}" in a Search pattern.`,
+					});
+			});
+		});
 	return found;
 }
 
@@ -8090,6 +8256,15 @@ function runtimeSelectedValue(
 		});
 }
 
+function patternMatchUnavailable(path: CheckPath): CheckError {
+	return {
+		path,
+		code: "pattern-match-unavailable",
+		message:
+			"A pattern can test a value the device knows before Search, including in a Search field's required condition or check. To test a case in the results, use a comparison or a text match.",
+	};
+}
+
 function checkPatternMatch(
 	p: Extract<Expression, { kind: "matches-pattern" }>,
 	ctx: TypingContext,
@@ -8099,14 +8274,9 @@ function checkPatternMatch(
 ): void {
 	if (typeof p.pattern !== "string")
 		inferScalar(p.pattern, ctx, errors, [...path, "pattern"], position);
-	if (!("profile" in ctx && held(patternCell(ctx.slot.slot, ctx.ruleSet)))) {
-		errors.push({
-			path,
-			code: "pattern-match-unavailable",
-			message:
-				"Operator 'matches-pattern' can only run where the device evaluates the rule with its Java Pattern engine: a Search field's required condition or check. This setting is evaluated elsewhere (the server's search language, the case store, or a device surface without a pattern engine), so use a comparison or a text match instead.",
-		});
-	}
+	// csqlFindings checks the runtime scope against the whole condition.
+	if (!("profile" in ctx && held(patternCell(ctx.slot.slot, ctx.ruleSet))))
+		errors.push(patternMatchUnavailable(path));
 	inferScalar(p.left, ctx, errors, [...path, "left"], position);
 }
 

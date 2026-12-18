@@ -415,14 +415,13 @@ export function compilePredicate(
 		case "matches-pattern":
 			// The pattern is Java `Pattern` syntax and PostgreSQL's dialect is
 			// not; Nova has one Pattern engine and it is not in the case store.
-			// The type checker admits the leaf only on the device's Search
-			// screen, so no compiled slot can carry it.
+			// A Search must fold its device choices before reaching the store.
 			throw new Error(
 				compilerBugMessage({
 					where: "compilePredicate",
 					invariant: "a `matches-pattern` condition reached a server query",
 					detail:
-						"The checker admits `matches-pattern` only in a Search field's required condition or check, which the device evaluates; no profile with a Postgres target carries it.",
+						"The device must evaluate every pattern before the case store reads the Search condition.",
 				}),
 			);
 		default: {
@@ -3140,23 +3139,16 @@ function compileSelfViaQuantifier(
  * bindings resolve before compilation, so input-bound → compile
  * `clause`; input-absent → `lit(true)` (the AND-chain identity).
  *
- * "Bound" means `searchInputs.has(searchInputUuid)` regardless of value — an
- * empty-string binding is still bound and the wrapped clause runs.
- * This diverges from CCHQ's wire `count(input)` semantic (which
- * returns 0 for empty strings and skips the clause). Deliberate:
- * Postgres keeps the boundary at "did the request include a value
- * for this input"; "is the value semantically empty" is a clause-
- * specific concern (`is-blank` handles it when authors want).
- * Callers wanting CCHQ-aligned semantics strip blanks before
- * passing bindings.
+ * The wire counts field nodes. Preview supplies their identities separately
+ * because a scalar reads empty text for both an absent field and a checked
+ * blank. Other callers express presence by binding the field.
  */
 function compileWhenInputPresent(
 	pred: Extract<DomainExpression, { kind: "when-input-present" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	const isBound =
-		ctx.bindings.searchInputs?.has(pred.input.searchInputUuid) ?? false;
-	if (isBound) {
+	const answers = ctx.bindings.presentSearchInputs ?? ctx.bindings.searchInputs;
+	if (answers?.has(pred.input.searchInputUuid)) {
 		return compilePredicate(pred.clause, ctx);
 	}
 	return eb.lit(true) as Expression<SqlBool>;
