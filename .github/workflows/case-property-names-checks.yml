@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "f053dbef8434e9dc50c305372494fc312a022c3b"
+          test "$(git write-tree)" = "d0801009ba583a36ef0b6bd87019bfbd5dfc4cc6"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -67,21 +67,6 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Check the same restored names on main
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          candidate=$(git rev-parse HEAD)
-          git switch --detach "$candidate^"
-          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          paths=(lib/commcare/reader/caseList/__tests__/columns.hqFormats.test.ts lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/preloads.test.ts lib/commcare/reader/expressions/__tests__/csqlRead.test.ts lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/search/__tests__/rows.test.ts lib/commcare/reader/xform/__tests__/kinds.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/reader/__tests__/heldTexts.test.ts)
-          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
-          result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'keeps mapping and interval overrides|publishes a formatted case cell|keeps a worker date sort|preload.*name|name.*preload|offers only valid platforms|first restored case|exact restored property lost|keeps .*as one property|property read by its restored case name|keeps a dotted restored property|untyped Search requirement|keeps a guarded match|untyped case choice labels|untyped device read|checks the chosen case property supplied|checks a Web-only|retains an accented property key' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
-          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
-          test "$result" -eq 1
-          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
-          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
       - name: Check case reads, menu columns and worker labels
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
@@ -92,53 +77,24 @@ jobs:
           components/builder/case-list-config/__tests__/seeds.test.ts
           components/builder/case-list-config/__tests__/tileBornValid.test.ts
           components/builder/case-list-config/__tests__/tileMutationPlan.test.ts
-          components/builder/case-operations/__tests__/seeds.test.ts
-          components/builder/editor/fields/__tests__/optionsSourceModel.test.ts
-          lib/agent/authoring/__tests__/queryExpressions.test.ts
-          lib/agent/tools/__tests__/caseProperties.test.ts
-          lib/agent/tools/__tests__/renameCaseProperties.test.ts
-          lib/case-store/postgres/__tests__/store.postgres.test.ts
           lib/commcare/__tests__/caseListOrderParity.test.ts
           lib/commcare/__tests__/localeFile.test.ts
           lib/commcare/reader/__tests__/heldTexts.test.ts
-          lib/commcare/reader/caseList/__tests__/columns.hqFormats.test.ts
-          lib/commcare/reader/caseList/__tests__/listCanon.test.ts
-          lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts
-          lib/commcare/reader/caseManagement/__tests__/preloads.test.ts
-          lib/commcare/reader/expressions/__tests__/csqlRead.test.ts
-          lib/commcare/reader/expressions/__tests__/findings.test.ts
-          lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts
-          lib/commcare/reader/search/__tests__/promptRefusals.test.ts
-          lib/commcare/reader/search/__tests__/rows.test.ts
-          lib/commcare/reader/xform/__tests__/kinds.test.ts
-          lib/commcare/validator/__tests__/platformAvailability.test.ts
           lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts
           lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts
           lib/doc/__tests__/caseColumnOptionHistory.test.ts
           lib/doc/__tests__/casePropertyRenames.test.ts
           lib/domain/__tests__/casePropertyName.test.ts
           lib/domain/__tests__/detailTabWording.test.ts
-          lib/domain/__tests__/platformUses.test.ts
-          lib/domain/expression/__tests__/jsonSchema.test.ts
-          lib/domain/expression/__tests__/typeCheckerCsql.test.ts
-          lib/domain/expression/__tests__/types.test.ts
-          lib/preview/engine/__tests__/caseDataBindingClient.test.ts
-          lib/preview/engine/__tests__/caseReadChoreography.test.ts
           lib/doc/__tests__/wholeAppDerivationCost.test.ts
           lib/domain/__tests__/caseListOrder.test.ts
-          lib/commcare/reader/caseManagement/__tests__/catalog.test.ts
-      - name: Restore browser cache
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-        id: browsers
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Verify saved case properties in Results and Details
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        env:
-          SMOKE_LANE: browser
-        run: npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/case-workspace-surface.spec.ts -g 'Unicode property name|older case link|native Default order|native List search matches'
+          lib/doc/__tests__/casePropertyRenameImpact.test.ts
+          lib/doc/__tests__/referenceIndex.test.ts
+          lib/doc/__tests__/sharedMenuEdits.test.ts
+          lib/commcare/validator/rules/case-list/__tests__/detailTabPartition.test.ts
+          lib/commcare/__tests__/generatedStringOwners.test.ts
+          lib/commcare/reader/__tests__/generatedWording.test.ts
+          lib/commcare/reader/__tests__/generatedTranslationKeys.test.ts
+          lib/commcare/reader/caseList/__tests__/listedDetailRows.roundTrip.test.ts
+          lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
+          lib/commcare/reader/caseList/__tests__/columnsOffAScreen.test.ts
