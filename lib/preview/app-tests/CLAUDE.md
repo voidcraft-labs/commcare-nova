@@ -103,6 +103,12 @@ Web Apps draws again per request. Clear retires the previous page. The
 submitted answers and their device readings remain separate from the
 draws that ordered those results.
 
+Version 28 evaluates case list date and time comparisons on the worker’s
+calendar. It draws fresh values for each clock field when the expression
+can change between reads. A journey started under an earlier version can
+hold a page chosen with different values or a different order. Start a
+new journey before choosing or checking a record.
+
 Form evaluation receives a captured record snapshot before initialization,
 with the worker's `locations` fixture beside it when some form of the app
 reads places (`engine/expressionCaseReads.ts::appReadsPlaces`, as Preview's
