@@ -43,7 +43,7 @@ index f249c83b4..2523e96dd 100644
  			writeSessionKey(BROUGHT_IN_MARKER_KEY, JSON.stringify(names));
  		const answer = landRef.current(
 diff --git a/components/builder/CLAUDE.md b/components/builder/CLAUDE.md
-index d8335da87..be96131ac 100644
+index 796859141..7a9b753d3 100644
 --- a/components/builder/CLAUDE.md
 +++ b/components/builder/CLAUDE.md
 @@ -96,6 +96,11 @@ place. The flow that brings an app in is a state of `/build/new`
@@ -58,7 +58,7 @@ index d8335da87..be96131ac 100644
  That is also why `createStarterApp` does NOT `revalidatePath("/")` the way the
  app-list actions do. Those run FROM the app list and revalidating it IS their
  refresh; this one runs from `/build/new`, and the router re-render carrying the
-@@ -1243,6 +1248,7 @@ Rules that aren't enforced by tooling:
+@@ -1244,6 +1249,7 @@ Rules that aren't enforced by tooling:
    Authored information labels stay primary in property pickers (readable-name qualifiers appear only for collisions), while the search input's internal reference name and niche action condition stay behind **More settings** disclosures that open automatically when an active setting needs attention. Pickers and seeds consume the exact effective catalog: `case_name`, `external_id`, and `date_opened` are the only Nova spellings for those standard values, and rejected CCHQ detail names never enter a live Builder state. Every predicate/expression leaf stores the search input's UUID; renaming changes only its projected saved name, so no reference rewrite occurs and a peer may safely reuse the old name. Removing a referenced input never cascades: `searchInputRemovalDependencies` groups every exact AST occurrence by its friendly owning surface, and the review dialog routes to the first occurrence in Cases available, a sibling search field's condition or starting value, a calculated column's formula, Assigned cases, or the Search button's display condition. Returning recomputes the live dependency set; zero uses closes review and restores focus to **Remove search field**. The always-on rule and a search field may narrow the same property: they intersect at runtime, an empty input leaves the base rule alone, and a disagreeing value legitimately returns zero cases.
  - **What the menu opens on is one choice in the Search panel's rail.** `SearchWorkflowSetting` offers Search first, Results first and Case list first, and under Case list first a Request default search results switch (the saved preference leaves Android waiting for the worker to submit), and under the first two Forms read the search, each offered by declaration with `platformPickerLine` and disabled with the gate's reason, writing `caseSearchConfig.workflow` and `formsReadSearch`. The choices are the `detail/appSettings/AppPlatformsSection.tsx` pattern under the legend **When this menu opens** (`data-search-workflow-setting`, each choice `data-search-workflow-choice`), the switch a `ToggleRow` inside `data-forms-read-search`; the patches, the reasons and the canvas sentences live in the pure `searchWorkflowModel.ts`, and the gate's reason is the first finding of the choice's exact batch, reviewed through `lib/doc/hooks/useOfferedBatchRefusals.ts`. Case list first clears Forms read the search in the same patch and keeps it as `inactiveFormsReadSearch`, which Search first and Results first turn back on through `offerSearchNameMutations` (a fresh results name where a related menu holds this one's, as the switch does); while it is kept, Case list first shows the switch inside `data-forms-read-search="kept"`, whose only edit lets it go (`keptFormsReadSearchOffMutations`), so a choice the kept setting stops (forms in the menu above, say) can always be freed. Enabling Search, adding a hidden value, or removing or hiding the last visible Search field goes through `withWorkflowAfterInputChange`, so a menu with nothing to fill in opens on Results first and the choice shows it. While Forms read the search is on and no button condition is saved, the **When Search is available** slot gives way to "This menu's forms read the search, so there is no Search button to show or hide."; a saved condition keeps its editor so the finding stays repairable. The Search canvas's panel carries `data-search-workflow` (its value the workflow) and states the choice's line under its heading, the Search screen that holds only its button under Search first, the menu opening on its cases under Results first, and what a saved Search button condition does while the forms don't read the search.
  - **Search on a menu that shows its forms above** stays editable. The inspector explains why workers won't see a Search or Register button there. “Forms read the search” remains gated. “Search again after clearing” applies to a desktop Web Apps screen at least 992 pixels wide.
@@ -208,10 +208,18 @@ index deea9568e..260fa3b4b 100644
  				>
  					Make the change
 diff --git a/components/chat/ChatContainer.tsx b/components/chat/ChatContainer.tsx
-index a31939529..7a85ed556 100644
+index a31939529..6e1aa731d 100644
 --- a/components/chat/ChatContainer.tsx
 +++ b/components/chat/ChatContainer.tsx
-@@ -91,7 +91,7 @@ import {
+@@ -72,7 +72,6 @@ import type { ReconcilerContextValue } from "@/lib/collab/context";
+ import { useReconcilerContext } from "@/lib/collab/context";
+ import { useProjectToast } from "@/lib/collab/useProjectToast";
+ import type { ThreadMeta } from "@/lib/db/types";
+-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+ import {
+ 	BlueprintDocContext,
+ 	type BlueprintDocStore,
+@@ -91,7 +90,7 @@ import {
  	UNVERIFIED_LANDING_BODY,
  	UNVERIFIED_LANDING_TITLE,
  } from "@/lib/publish/hqReadingCopy";
@@ -220,6 +228,23 @@ index a31939529..7a85ed556 100644
  import {
  	pushBuilderHistory,
  	useBuilderSearchFrom,
+@@ -137,6 +136,7 @@ import {
+ 	designReviewCanContinue,
+ 	designSessionScopeTracksProgress,
+ 	expectedProjectIdForChatRequest,
++	hydrateCreatedApp,
+ 	type LoadedThreadDoc,
+ 	mergeRetainedUserTextSuffix,
+ 	parseAppMaterializationReceipt,
+@@ -244,7 +244,7 @@ function installCreatedApp(
+ 	const store = docApi.getState();
+ 	store.beginRemoteApply();
+ 	try {
+-		store.commitDoc(hydratePersistedBlueprint(activation.blueprint));
++		store.commitDoc(hydrateCreatedApp(activation));
+ 	} finally {
+ 		store.endRemoteApply();
+ 	}
 @@ -2138,11 +2138,11 @@ export function ChatContainer({
  				current.scopeEpoch !== scopeEpoch
  			)
@@ -247,11 +272,92 @@ index a31939529..7a85ed556 100644
  			verifyActivationDigest(activation, projectToast);
  			return "landed";
  		},
+diff --git a/components/chat/__tests__/chatLifecycle.adoption.test.ts b/components/chat/__tests__/chatLifecycle.adoption.test.ts
+index 5dec3b725..b13f24970 100644
+--- a/components/chat/__tests__/chatLifecycle.adoption.test.ts
++++ b/components/chat/__tests__/chatLifecycle.adoption.test.ts
+@@ -7,9 +7,10 @@ import { describe, expect, it } from "vitest";
+ import { COMMCARE_SERVER_IDS } from "@/lib/commcare/servers";
+ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+ import { toPersistableDoc } from "@/lib/doc/fieldParent";
++import { withIdentityMoves } from "@/lib/doc/identityMoves";
+ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+ import { canonicalAppGenesis, emptyBlueprintDoc } from "@/lib/doc/scaffolds";
+-import { parseAppMaterializationReceipt } from "../chatLifecycle";
++import { hydrateCreatedApp, parseAppMaterializationReceipt } from "../chatLifecycle";
+ 
+ const APP_ID = "4f1d5a0c-7c3e-4c2b-9a51-2d8e6b0f3a17";
+ 
+@@ -76,6 +77,33 @@ const adoptedReceipt = {
+ };
+ 
+ describe("the adopted receipt", () => {
++	it("reviews a submitted answer's first move before the deployment stream arrives", () => {
++		const activation = parseAppMaterializationReceipt(adoptedReceipt);
++		if (!activation) throw new Error("Expected an adopted app.");
++		const doc = hydrateCreatedApp(activation);
++		const rename = {
++			kind: "updateField",
++			uuid: genesis.fieldUuid,
++			targetKind: "text",
++			patch: { id: "visit_name" },
++		} as const;
++		expect(withIdentityMoves(doc, [rename]).moves).toMatchObject([{
++			subject: { kind: "submitted-question", fieldUuid: genesis.fieldUuid },
++		}]);
++		expect(toPersistableDoc(doc)).toEqual(blueprint);
++
++		for (const raw of [
++			blankReceipt,
++			designSliceReceipt,
++			{ ...adoptedReceipt, seq: 3 },
++			{ ...adoptedReceipt, canEdit: false, role: "viewer" },
++		]) {
++			const other = parseAppMaterializationReceipt(raw);
++			if (!other) throw new Error("Expected a valid receipt.");
++			expect(withIdentityMoves(hydrateCreatedApp(other), [rename]).moves).toEqual([]);
++		}
++	});
++
+ 	it("parses with its adoption", () => {
+ 		expect(parseAppMaterializationReceipt(adoptedReceipt)).toEqual(
+ 			adoptedReceipt,
+diff --git a/components/chat/chatLifecycle.ts b/components/chat/chatLifecycle.ts
+index c0945b696..6477fc205 100644
+--- a/components/chat/chatLifecycle.ts
++++ b/components/chat/chatLifecycle.ts
+@@ -4,6 +4,7 @@ import type { ChatStatus } from "ai";
+ import type { NovaUIMessage } from "@/lib/chat/attachmentRefs";
+ import type { InputRound } from "@/lib/chat/inputRound";
+ import type { ThreadDoc } from "@/lib/db/types";
++import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+ import {
+ 	blueprintDocSchema,
+ 	type PersistableDoc,
+@@ -528,6 +529,18 @@ export interface AppMaterializationActivation {
+ 	readonly adoption: AppAdoption | null;
+ }
+ 
++/** The first edit can arrive before the deployment stream. At birth the HQ
++ * source and this document agree on every question, the same case as a
++ * head read in lib/deployment/publishedQuestions.ts. */
++export function hydrateCreatedApp(receipt: AppMaterializationActivation) {
++	const { blueprint, adoption, canEdit, seq } = receipt;
++	if (adoption === null || !canEdit || seq !== 1)
++		return hydratePersistedBlueprint(blueprint);
++	return hydratePersistedBlueprint(blueprint, {
++		publishedQuestions: Object.values(blueprint.fields).map((field) => field.uuid),
++	});
++}
++
+ /** What a brought-in app's receipt says of where it came from. Declared
+  * here again for the client: `server` is a CommCare HQ environment's name as
+  * text, and this module imports nothing of `lib/commcare`. */
 diff --git a/content/docs/case-workspace.mdx b/content/docs/case-workspace.mdx
-index 6134cbc0f..6bca46ad0 100644
+index 7e71da1fb..f495bcfde 100644
 --- a/content/docs/case-workspace.mdx
 +++ b/content/docs/case-workspace.mdx
-@@ -1417,6 +1417,16 @@ and return to the same menu, CommCare applies them in app menu order. A later
+@@ -1543,6 +1543,16 @@ and return to the same menu, CommCare applies them in app menu order. A later
  setting can determine where the worker lands, even when its button is hidden.
  In Nova's tools, use `register_from_case_list` on the menu.
  
@@ -269,10 +375,10 @@ index 6134cbc0f..6bca46ad0 100644
  
  A list that starts by choosing a parent can offer a follow-up on that parent. For example, a worker looking at a household’s members can open **Edit household** directly from the list. The form opens with the chosen household and uses its own After submit setting.
 diff --git a/docs/architecture/complex-apps.md b/docs/architecture/complex-apps.md
-index 1c9331baa..9f452bf17 100644
+index d7b8c1f04..43b0e8755 100644
 --- a/docs/architecture/complex-apps.md
 +++ b/docs/architecture/complex-apps.md
-@@ -2623,6 +2623,13 @@ the ordinary files and an override can select a file supplied by another
+@@ -2666,6 +2666,13 @@ the ordinary files and an override can select a file supplied by another
  ordinary carrier. Web Apps shows the action as a text button. Android's
  empty Search remains at the prompt and never opens that list action.
  
@@ -287,10 +393,10 @@ index 1c9331baa..9f452bf17 100644
  `.ccz`, and HQ-regenerated output (`lib/commcare/emissionPlan.ts` is the one
  derived module sequence both emitters walk). The host module carries HQ's
 diff --git a/docs/plans/hq-round-trip/README.md b/docs/plans/hq-round-trip/README.md
-index fab3873d5..fee0ac71e 100644
+index d3938c123..afcc6f20a 100644
 --- a/docs/plans/hq-round-trip/README.md
 +++ b/docs/plans/hq-round-trip/README.md
-@@ -143,11 +143,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
+@@ -135,11 +135,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
    of a moment Core parses field by field (`lib/commcare/xpath/wire/instant.ts`),
    which the store reads from one draw. Left: build the parse once for the
    wire printer and the case store, so the store draws per field.
@@ -557,7 +663,7 @@ index 5df2af393..da080a0b8 100644
   * Registration from the case list, always offered: Results' "Register from
   * this list" setting offers another menu's registration form on the list,
 diff --git a/lib/collab/CLAUDE.md b/lib/collab/CLAUDE.md
-index 05eb19a9b..d0976f962 100644
+index 05eb19a9b..cc24a1647 100644
 --- a/lib/collab/CLAUDE.md
 +++ b/lib/collab/CLAUDE.md
 @@ -76,6 +76,13 @@ cannot establish the result of applying that frame to the display. The
@@ -579,7 +685,7 @@ index 05eb19a9b..d0976f962 100644
  ## Bootstrap (new build) + chat wiring
  
 -A brand-new build mounts the reconciler **dormant** (`appId` undefined): no stream and human PUTs disabled. The design build's `data-app-materialized` frame, the blank-app Server Action and the bring-in's create route return the same authoritative receipt (the last with one more key, `adoption`): identity, Project capability, the exact sequence-1 blueprint and canonical digest, and cursor. `parseAppMaterializationReceipt` admits it and `ChatContainer.installCreatedApp` installs it before activating the runtime. A malformed or cross-scope receipt opens no stream and preserves the local doc for reload recovery. A brought-in app's receipt for another Project is the one cross-scope receipt that is expected: the tab loads that app's page and never activates its own reconciler for it. The client never reconstructs a starter or navigates through the Next router to install its new app. During a chat run the `data-mutations` handler **registers each server-minted `batchId` (+ the run's `runId` + committed `seq`) into `sentPending`/`awaitingEcho` before `applyMany`**, so the batch's own echo is recognized and `useAutoSave` sees an empty `humanUncommitted` delta (no spurious re-PUT of the SA's own edit). `data-done` reseeds `confirmedDoc`/`baseSeq` via `onDataDone` (same suppressed reseed a reload runs); `data-run-id` sets `selfActiveRunId` before any frame can arrive.
-+A brand-new build mounts the reconciler **dormant** (`appId` undefined): no stream and human PUTs disabled. The design build's `data-app-materialized` frame, the blank-app Server Action and the bring-in's create route return the same authoritative receipt (the last with one more key, `adoption`): identity, Project capability, the blueprint at the creation or retry cursor and its canonical digest. `parseAppMaterializationReceipt` admits it and `ChatContainer.installCreatedApp` installs it before activating the runtime. A malformed or cross-scope receipt opens no stream and preserves the local doc for reload recovery. At sequence 1 the holds in the receipt are the genesis baseline's own recordings. Installing them in the store lets the first Undo restore the original HQ placements. A receipt for an app brought into another Project or returned at a later sequence on retry loads the app's page, which reads the saved recordings alongside the document. Placements after an edit can differ from the last recorded ones. The client never reconstructs a starter or navigates through the Next router to install its new app. During a chat run the `data-mutations` handler **registers each server-minted `batchId` (+ the run's `runId` + committed `seq`) into `sentPending`/`awaitingEcho` before `applyMany`**, so the batch's own echo is recognized and `useAutoSave` sees an empty `humanUncommitted` delta (no spurious re-PUT of the SA's own edit). `data-done` reseeds `confirmedDoc`/`baseSeq` via `onDataDone` (same suppressed reseed a reload runs); `data-run-id` sets `selfActiveRunId` before any frame can arrive.
++A brand-new build mounts the reconciler **dormant** (`appId` undefined): no stream and human PUTs disabled. The design build's `data-app-materialized` frame, the blank-app Server Action and the bring-in's create route return the same authoritative receipt (the last with one more key, `adoption`): identity, Project capability, the blueprint at the creation or retry cursor and its canonical digest. `parseAppMaterializationReceipt` admits it and `ChatContainer.installCreatedApp` installs it before activating the runtime. A malformed or cross-scope receipt opens no stream and preserves the local doc for reload recovery. At sequence 1 the holds in the receipt are the genesis baseline's own recordings. Installing them in the store lets the first Undo restore the original HQ placements. For an editor the initial import also carries all question identities as published, so moving an answer gets its confirmation even before the deployment stream arrives. A receipt for an app brought into another Project or returned at a later sequence on retry loads the app's page, which reads the saved recordings alongside the document. Placements after an edit can differ from the last recorded ones. The client never reconstructs a starter or navigates through the Next router to install its new app. During a chat run the `data-mutations` handler **registers each server-minted `batchId` (+ the run's `runId` + committed `seq`) into `sentPending`/`awaitingEcho` before `applyMany`**, so the batch's own echo is recognized and `useAutoSave` sees an empty `humanUncommitted` delta (no spurious re-PUT of the SA's own edit). `data-done` reseeds `confirmedDoc`/`baseSeq` via `onDataDone` (same suppressed reseed a reload runs); `data-run-id` sets `selfActiveRunId` before any frame can arrive.
  
  ## Files
  

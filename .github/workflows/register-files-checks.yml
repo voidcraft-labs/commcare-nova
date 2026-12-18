@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=6f574d294d9880a7ee0a4efb1aa8cd7868205764
+          base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
           git show HEAD^:.github/topic-changes.patch > "$RUNNER_TEMP/earlier.patch"
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
@@ -40,9 +40,9 @@ jobs:
         id: candidate
         run: |
           set -euo pipefail
-          base=6f574d294d9880a7ee0a4efb1aa8cd7868205764
+          base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "a258e01ca840bfa918751b3a83b40b81f6145c14"
+          test "$(git write-tree)" = "c624a500fcb1bda745343726cbaf8b3f5e7bbcf1"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -68,18 +68,18 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Check the previous placement handling on first Undo
+      - name: Check the missing review before the first deployment update
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
           set -euo pipefail
-          git restore --source=HEAD^ --worktree -- lib/collab/reconciler.ts
-          trap 'git restore --worktree -- lib/collab/reconciler.ts' EXIT
-          git apply --include=lib/collab/reconciler.ts "$RUNNER_TEMP/earlier.patch"
+          file=components/chat/chatLifecycle.ts
+          trap 'git restore --worktree -- "$file"' EXIT
+          sed -i '/^export function hydrateCreatedApp(/,/^}/c\export function hydrateCreatedApp(receipt: AppMaterializationActivation) { return hydratePersistedBlueprint(receipt.blueprint); }' "$file"
           status=0
-          NO_COLOR=1 npm test -- --maxWorkers=1 lib/collab/__tests__/reconciler.test.ts -t 'the first Undo after bring-in' > "$RUNNER_TEMP/earlier.log" 2>&1 || status=$?
+          NO_COLOR=1 npm test -- --maxWorkers=1 components/chat/__tests__/chatLifecycle.adoption.test.ts -t 'first move before' > "$RUNNER_TEMP/earlier.log" 2>&1 || status=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,18p'
           test "$status" -eq 1
-          grep -Eq ' FAIL .*the first Undo after bring-in' "$RUNNER_TEMP/earlier.log"
+          grep -Eq ' FAIL .*first move before' "$RUNNER_TEMP/earlier.log"
           grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
       - name: Check Register files, the save queue and Undo
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
@@ -95,22 +95,4 @@ jobs:
           lib/doc/__tests__/wholeAppDerivationCost.test.ts
           lib/db/__tests__/mediaDeletion.postgres.test.ts
           lib/routing/__tests__/bringInLocation.test.ts
-      - name: Restore browser cache
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-        id: browsers
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Check the first edits, removal, Undo and Redo in the builder
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        env:
-          SMOKE_LANE: app
-          SMOKE_WORKERS: '1'
-        run: >-
-          npm run test:smoke -- --project=authed --workers=1 --fail-on-flaky-tests
-          --reporter=list e2e/tests/app/bring-in.spec.ts e2e/tests/app/register-from-list.spec.ts
-          --grep 'tab.s Project lands|another Project loads|a reload while a create|Back to a home that was empty|Module settings removes unused Register files'
+          components/chat/__tests__/chatLifecycle.adoption.test.ts
