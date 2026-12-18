@@ -1010,7 +1010,7 @@ index cdd2d98f4..4500588e5 100644
  No generated key folds into the text its output is based on: a fold would change every other
  place that text feeds. A key one of the document's generated wording units writes
 diff --git a/lib/commcare/reader/__tests__/heldTexts.test.ts b/lib/commcare/reader/__tests__/heldTexts.test.ts
-index 7fa961054..bef695e3d 100644
+index 7fa961054..2440f0a58 100644
 --- a/lib/commcare/reader/__tests__/heldTexts.test.ts
 +++ b/lib/commcare/reader/__tests__/heldTexts.test.ts
 @@ -22,11 +22,13 @@
@@ -1027,13 +1027,14 @@ index 7fa961054..bef695e3d 100644
  import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
  import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
  import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-@@ -52,12 +54,17 @@ import { compileCcz } from "../../compiler";
+@@ -52,12 +54,18 @@ import { compileCcz } from "../../compiler";
  import { expandDoc } from "../../expander";
  import { localeFileIssue, readLocaleFileAsCore } from "../../localeFile";
  import { projectTranslationsForTarget } from "../../targetOverlay";
 +import { validateHqJson } from "../../validator/hqJsonOracle";
  import { runValidation } from "../../validator/runner";
 +import { targetWireIdentity } from "../../wireIdentity";
++import { withBatchCandidate } from "../candidate";
  import { choiceLabelDoc, patients, uuid } from "../caseList/__tests__/fixtures";
  import { holdText, unheldText } from "../heldText";
  import { cleanTrans } from "../hqText";
@@ -1045,7 +1046,7 @@ index 7fa961054..bef695e3d 100644
  import { exportedBody, inputFor } from "./novaExport";
  
  type JsonObject = Record<string, unknown>;
-@@ -1810,11 +1817,17 @@ describe("an app translation over a choice's label", () => {
+@@ -1810,17 +1818,34 @@ describe("an app translation over a choice's label", () => {
  		"m0.case_short.case_if(stage  'a', $nova_text_0000000000, stage)_2.enum.knova_text_0000000000";
  	const UNIT = casePropertyOptionTranslationUnitId("patient", "stage", "a");
  	const fra = "fra" as LanguageTag;
@@ -1057,6 +1058,7 @@ index 7fa961054..bef695e3d 100644
 +	const readOptions = async (
 +		body: JsonObject,
 +		options: Partial<ReaderInput> = {},
++		androidOnly = false,
 +	) => {
 +		const outcome = readHqApp(
 +			await inputFor(body, {
@@ -1068,7 +1070,23 @@ index 7fa961054..bef695e3d 100644
  		expect(outcome.defects).toEqual([]);
  		if (outcome.kind !== "read")
  			throw new Error(
-@@ -1845,6 +1858,262 @@ describe("an app translation over a choice's label", () => {
+ 				JSON.stringify(outcome.findings.map((one) => [one.code, one.detail])),
+ 			);
+ 		const draft = outcome.draft;
++		const { declaration } = draft;
++		if (androidOnly) {
++			if (declaration.kind !== "choices")
++				throw new Error("No platform can run the list");
++			const choice = declaration.choices[declaration.proposed];
++			expect(choice.runsOnlyOn).toBe("android");
++			const doc = withBatchCandidate(draft.doc, choice.mutations);
++			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
++			return { ...draft, doc };
++		}
+ 		expect(runValidation(draft.doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+ 		return draft;
+ 	};
+@@ -1845,6 +1870,262 @@ describe("an app translation over a choice's label", () => {
  		};
  	};
  
@@ -1255,7 +1273,7 @@ index 7fa961054..bef695e3d 100644
 +
 +			let draft = await readOptions(body, {
 +				recordDialect: recordDialectRoundTrip,
-+			});
++			}, distance);
 +			for (let publish = 0; publish < 2; publish++) {
 +				const { doc, identities, facts } = draft;
 +				const identity = targetWireIdentity([], identities.columnFieldWords);
@@ -1323,7 +1341,7 @@ index 7fa961054..bef695e3d 100644
 +							doc.appId,
 +							externalIdentityMap(doc, identity),
 +						),
-+					});
++					}, distance);
 +			}
 +		},
 +	);

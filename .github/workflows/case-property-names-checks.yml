@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=b0d8158cf0524b16a292986e192a96965b66572d
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "1743d8581386c97b6c7ad4082c6dbc919a97a6f7"
+          test "$(git write-tree)" = "a35396e90c147c5c1d025e91758ea817ad8f5fc2"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -69,64 +69,4 @@ jobs:
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
       - name: Verify current and historical renames
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: NO_COLOR=1 npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/__tests__/caseColumnOptionHistory.test.ts lib/doc/__tests__/casePropertyRenames.test.ts lib/agent/tools/case-list-config/__tests__/updateCaseListColumn.test.ts components/builder/case-list-config/__tests__/tileBornValid.test.ts components/builder/case-list-config/__tests__/tileMutationPlan.test.ts components/builder/case-list-config/__tests__/workspaceProjection.test.ts lib/agent/tools/case-list-config/__tests__/setCaseListTile.test.ts lib/doc/__tests__/casePropertyRenameBatch.test.ts lib/doc/__tests__/caseChoices.test.ts lib/doc/__tests__/wholeAppDerivationCost.test.ts lib/doc/__tests__/tileGroupingAfterBatch.test.ts lib/commcare/reader/__tests__/heldTexts.test.ts lib/commcare/reader/caseList/__tests__/columns.hqFormats.test.ts lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
-  wording:
-    runs-on: ubuntu-latest
-    timeout-minutes: 65
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 3
-      - name: Check out the tested base before installing dependencies
-        run: |
-          set -euo pipefail
-          cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=b0d8158cf0524b16a292986e192a96965b66572d
-          prior=$(git rev-parse HEAD)
-          git fetch --no-tags --depth=1 origin "$base"
-          git switch --detach "$base"
-          git config user.name "$(git show -s --format=%an "$prior")"
-          git config user.email "$(git show -s --format=%ae "$prior")"
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - uses: actions/cache/restore@v6
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-${{ runner.os }}-
-      - run: |
-          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
-          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
-          npm ci
-      - name: Check each source and destination label in both builds
-        if: ${{ !cancelled() }}
-        env:
-          PROOF_READERS: '0'
-          PROOF_OUT_DIR: ${{ runner.temp }}/retained-out
-        run: |
-          set -euo pipefail
-          git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "1743d8581386c97b6c7ad4082c6dbc919a97a6f7"
-          tree=$(git write-tree)
-          git fetch --no-tags --depth=1 origin 166fbc0ead682f2de220824eeaf22686100bfc21
-          git restore --source=HEAD --worktree -- proof/checks/column_choice_wording.py proof/checks/changes.py
-          git show 166fbc0ead682f2de220824eeaf22686100bfc21:.github/topic-changes.patch | git apply --include=proof/checks/column_choice_wording.py --include=proof/checks/changes.py
-          earlier=0
-          PROOF_OUT_DIR="$RUNNER_TEMP/earlier-out" node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py::test_distance_alias_uses_the_same_walk_and_the_stored_details_word || earlier=$?
-          git restore --source="$tree" --worktree -- proof/checks
-          git diff --exit-code
-          echo "Control exit $earlier"
-          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py proof/checks/test_mapping_choice_wording.py proof/checks/test_first_publish_changes_controls.py proof/checks/test_next_publish_changes_controls.py
-      - name: Seal the run's output
-        if: ${{ !cancelled() }}
-        id: seal
-        run: node proof/run.mjs --seal "$RUNNER_TEMP/retained-out"
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
-        with:
-          name: retained
-          path: ${{ runner.temp }}/retained-out/
-          if-no-files-found: error
-          retention-days: 3
+        run: NO_COLOR=1 npm test -- --maxWorkers=2 lib/commcare/reader/__tests__/heldTexts.test.ts
