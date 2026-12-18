@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=b0d8158cf0524b16a292986e192a96965b66572d
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "b286397fcb246f3f5be42a062ec07282889c2cca"
+          test "$(git write-tree)" = "7fea1bdd80157faef3967298b40676dd733c2f7a"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -59,6 +59,35 @@ jobs:
           path: ${{ runner.temp }}/candidate.bundle
           if-no-files-found: error
           retention-days: 3
+      - name: Reproduce case ownership and search changes on the previous candidate
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD)
+          git switch --detach "$candidate^"
+          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
+          git fetch --no-tags --depth=1 origin bfcf173b4d4581712d01a20ed9f30396e33e64cf
+          git show bfcf173b4d4581712d01a20ed9f30396e33e64cf:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = "b286397fcb246f3f5be42a062ec07282889c2cca"
+          paths=(components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/__tests__/caseColumnOptionHistory.test.ts lib/doc/__tests__/casePropertyRenames.test.ts lib/agent/tools/case-list-config/__tests__/updateCaseListColumn.test.ts)
+          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
+          result=0
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'hidden tile field|literal reads of restored cases|keeps a hidden choice on its tab' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
+          test "$result" -eq 1
+          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
+          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
+      - name: Verify the project after staged formatting
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: npm run lint -- --diagnostic-level=warn --max-diagnostics=none --colors=off
+      - name: Check types
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: npm run typecheck
+      - uses: ./.github/actions/pull-test-image
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Verify current and historical renames
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: NO_COLOR=1 npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/__tests__/caseColumnOptionHistory.test.ts lib/doc/__tests__/casePropertyRenames.test.ts lib/agent/tools/case-list-config/__tests__/updateCaseListColumn.test.ts components/builder/case-list-config/__tests__/tileBornValid.test.ts components/builder/case-list-config/__tests__/tileMutationPlan.test.ts components/builder/case-list-config/__tests__/workspaceProjection.test.ts lib/agent/tools/case-list-config/__tests__/setCaseListTile.test.ts lib/db/__tests__/canonicalMutationFold.test.ts lib/commcare/surface/__tests__/entryCoverage.test.ts lib/doc/__tests__/casePropertyRenameBatch.test.ts lib/doc/__tests__/casePropertyRenameReview.test.ts lib/doc/__tests__/casePropertyRenameImpact.test.ts lib/agent/tools/__tests__/renameCaseProperties.test.ts lib/doc/__tests__/store.test.ts lib/doc/__tests__/appliedBatchEquivalence.test.ts lib/doc/__tests__/sharedMenuEdits.test.ts lib/commcare/reader/__tests__/heldTexts.test.ts lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts lib/preview/engine/__tests__/caseReadChoreography.test.ts lib/commcare/validator/rules/case-list/__tests__/columnReferences.test.ts lib/agent/__tests__/generationContext-recordMutations.test.ts lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/routing/__tests__/renameHeldMarkHistory.test.ts proof/corpus/__tests__/footprint.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts lib/commcare/reader/caseList/__tests__/columns.relation.test.ts lib/db/__tests__/applyBlueprintChangeGuard.test.ts lib/doc/__tests__/caseChoices.test.ts lib/doc/__tests__/diffDocsToMutations.provenance.test.ts lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples.test.ts lib/doc/__tests__/caseOperationMutations.test.ts lib/doc/__tests__/openingAssignmentEditing.test.ts lib/doc/__tests__/wholeAppDerivationCost.test.ts lib/doc/__tests__/modulePlacement.property.test.ts lib/doc/__tests__/tileGroupingAfterBatch.test.ts lib/doc/__tests__/translationsThroughBatches.test.ts lib/collab/__tests__/reconciler.test.ts
   wording:
     runs-on: ubuntu-latest
     timeout-minutes: 65
@@ -97,7 +126,16 @@ jobs:
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "b286397fcb246f3f5be42a062ec07282889c2cca"
+          test "$(git write-tree)" = "7fea1bdd80157faef3967298b40676dd733c2f7a"
+          tree=$(git write-tree)
+          git fetch --no-tags --depth=1 origin bfcf173b4d4581712d01a20ed9f30396e33e64cf
+          git restore --source=HEAD --worktree -- proof/checks/column_choice_wording.py proof/checks/changes.py
+          git show bfcf173b4d4581712d01a20ed9f30396e33e64cf:.github/topic-changes.patch | git apply --include=proof/checks/column_choice_wording.py --include=proof/checks/changes.py
+          earlier=0
+          PROOF_OUT_DIR="$RUNNER_TEMP/earlier-out" node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py::test_property_translatable_text_keeps_its_own_case_read_and_labels proof/checks/test_column_choice_wording.py::test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides || earlier=$?
+          git restore --source="$tree" --worktree -- proof/checks
+          git diff --exit-code
+          echo "Control exit $earlier"
           node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py proof/checks/test_mapping_choice_wording.py proof/checks/test_first_publish_changes_controls.py proof/checks/test_next_publish_changes_controls.py
       - name: Seal the run's output
         if: ${{ !cancelled() }}

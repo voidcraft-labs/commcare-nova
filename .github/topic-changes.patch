@@ -11,11 +11,37 @@ index 040932c6e..aa947096e 100644
  					renames: renames.map(({ caseType, from, to }) => ({
  						caseType,
  						from,
+diff --git a/components/builder/case-list-config/CaseListConfigWorkspace.tsx b/components/builder/case-list-config/CaseListConfigWorkspace.tsx
+index 70e4f1288..07ef832b5 100644
+--- a/components/builder/case-list-config/CaseListConfigWorkspace.tsx
++++ b/components/builder/case-list-config/CaseListConfigWorkspace.tsx
+@@ -1802,8 +1802,11 @@ function useController(target: CaseListWorkspaceTarget | null) {
+ 		if (moduleUuid === undefined) return;
+ 		return config.tile === undefined
+ 			? planTileLayoutEnable({ moduleUuid, config })
+-			: planTileLayoutDisable({ moduleUuid, config, choices: detailChoices });
+-	}, [config, moduleUuid, detailChoices]);
++			: planTileLayoutDisable({
++					moduleUuid, config, choices: detailChoices,
++					results: caseType ? { caseType, caseTypes } : undefined,
++				});
++	}, [config, moduleUuid, detailChoices, caseType, caseTypes]);
+ 
+ 	const setArrangement = useCallback(
+ 		(next: CaseListArrangement) => {
 diff --git a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-index 4788fe1fb..960ecc310 100644
+index 4788fe1fb..78a23495a 100644
 --- a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 +++ b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-@@ -652,6 +652,7 @@ describe("property fields and Default order", () => {
+@@ -66,6 +66,7 @@ import {
+ } from "@/lib/domain";
+ import { casePropertyOf } from "@/lib/domain/caseTypes";
+ import { type DetailTab, detailTabForColumn } from "@/lib/domain/detailTabs";
++import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+ import { eq, literal, prop, term } from "@/lib/domain/expression";
+ import { generatedWordingId } from "@/lib/domain/generatedWording";
+ import { proseTemplateText, proseText } from "@/lib/domain/prose";
+@@ -652,6 +653,7 @@ describe("property fields and Default order", () => {
  			const renamed = commitWorkspace(next, [
  				{
  					kind: "renameCaseProperties",
@@ -23,7 +49,7 @@ index 4788fe1fb..960ecc310 100644
  					renames: [{ caseType: parent.name, from: unicode, to: "new_area" }],
  				},
  			]);
-@@ -1045,6 +1046,7 @@ describe("property fields and Default order", () => {
+@@ -1045,6 +1047,7 @@ describe("property fields and Default order", () => {
  			);
  			const command: RenameCasePropertiesMutation = {
  				kind: "renameCaseProperties",
@@ -31,7 +57,7 @@ index 4788fe1fb..960ecc310 100644
  				renames: [details, results].map((caseType) => ({
  					caseType,
  					from: display.field,
-@@ -1180,6 +1182,7 @@ describe("property fields and Default order", () => {
+@@ -1180,6 +1183,7 @@ describe("property fields and Default order", () => {
  		const renamed = commitWorkspace(next, [
  			{
  				kind: "renameCaseProperties",
@@ -39,7 +65,7 @@ index 4788fe1fb..960ecc310 100644
  				renames: [{ caseType: household.name, from: unicode, to: "new_area" }],
  			},
  		]);
-@@ -1393,6 +1396,7 @@ describe("property fields and Default order", () => {
+@@ -1393,6 +1397,7 @@ describe("property fields and Default order", () => {
  		const renamed = commitWorkspace(restored, [
  			{
  				kind: "renameCaseProperties",
@@ -47,7 +73,7 @@ index 4788fe1fb..960ecc310 100644
  				renames: [{ caseType: child.name, from: "area", to: "visit_area" }],
  			},
  		]);
-@@ -1425,6 +1429,7 @@ describe("property fields and Default order", () => {
+@@ -1425,6 +1430,7 @@ describe("property fields and Default order", () => {
  
  	function visitTileField(
  		screen: "Details" | "Results" | "Default order" = "Details",
@@ -55,7 +81,7 @@ index 4788fe1fb..960ecc310 100644
  	) {
  		const site = { name: "site", label: proseText("Site") };
  		const field = plainColumn(
-@@ -1443,7 +1448,7 @@ describe("property fields and Default order", () => {
+@@ -1443,7 +1449,7 @@ describe("property fields and Default order", () => {
  		);
  		const { doc, moduleUuid, config } = admittedWorkspace(
  			[
@@ -64,7 +90,53 @@ index 4788fe1fb..960ecc310 100644
  				{ ...child, properties: [site, { ...site, name: "home_site" }] },
  			],
  			resolveCaseListConfig({
-@@ -1483,6 +1488,7 @@ describe("property fields and Default order", () => {
+@@ -1460,6 +1466,45 @@ describe("property fields and Default order", () => {
+ 		return { doc, moduleUuid, config, field };
+ 	}
+ 
++	it.each([false, true])("returns a hidden tile field to Rows only if the patient supplies it (%s)", (hasSite) => {
++		const { doc, moduleUuid, config } = visitTileField("Details", hasSite);
++		const plan = planTileLayoutDisable({
++			moduleUuid, config,
++			results: { caseType: parent.name, caseTypes: effectiveCaseTypes(doc) },
++		});
++		if (!plan.ok) throw new Error(plan.reason);
++		const rows = commitWorkspace(doc, plan.mutations);
++		const saved = rows.modules[moduleUuid].caseListConfig;
++		expect(saved?.tile).toBeUndefined();
++		expect(detailTabForColumn(saved, id)?.title).toBe("Visits");
++		expect(saved?.columns[2].notOnList).toBe(hasSite ? undefined : true);
++		const list = expandDoc(rows).modules[0].case_details.short.columns;
++		expect(list.some((column) => column.field === "site")).toBe(hasSite);
++		expect(toPersistableDoc(commitWorkspace(rows, diffDocsToMutations(rows, doc)))).toEqual(toPersistableDoc(doc));
++	});
++
++	it("keeps a hidden tile field searchable after hiding and restoring ordinary Details", () => {
++		const field = plainColumn(id, "site", "Site", { visibleInList: false });
++		const { doc, moduleUuid, config } = admittedWorkspace(
++			[{ ...parent, properties: [{ name: "site", label: proseText("Site") }] }],
++			resolveCaseListConfig({ columns: [{ ...summaryName, tile: tileCell(0, 0, 12, 1) }, field], tile: {}, searchInputs: [] }),
++		);
++		const hide = planColumnHide(moduleUuid, config, field, "detail");
++		if (!hide.hidden) throw new Error(hide.disabledReason);
++		const hidden = commitWorkspace(doc, hide.mutations);
++		const [shown] = showColumnOnDisplay([hide.hidden], id, "detail");
++		const restored = commitWorkspace(hidden, columnSnapshotMutations(moduleUuid, hide.hidden, shown));
++		const saved = restored.modules[moduleUuid].caseListConfig;
++		if (!saved) throw new Error("Missing tile");
++		const plan = planTileLayoutDisable({
++			moduleUuid, config: saved,
++			results: {caseType: parent.name, caseTypes: effectiveCaseTypes(restored)},
++		});
++		if (!plan.ok) throw new Error(plan.reason);
++		const rows = commitWorkspace(restored, plan.mutations);
++		expect(expandDoc(rows).modules[0].case_details.short.columns.some((column) => column.field === "site")).toBe(true);
++	});
++
+ 	it("keeps an unsorted tile field on Visits through hide, Patient rename and reveal", () => {
+ 		const { doc, moduleUuid, config, field } = visitTileField();
+ 		const plan = planColumnHide(moduleUuid, config, field, "detail");
+@@ -1483,6 +1528,7 @@ describe("property fields and Default order", () => {
  		const renamed = commitWorkspace(hidden, [
  			{
  				kind: "renameCaseProperties",
@@ -72,7 +144,7 @@ index 4788fe1fb..960ecc310 100644
  				renames: [{ caseType: parent.name, from: "site", to: "home_site" }],
  			},
  		]);
-@@ -1503,6 +1509,34 @@ describe("property fields and Default order", () => {
+@@ -1503,6 +1549,34 @@ describe("property fields and Default order", () => {
  		expect(list?.columns[2]).toMatchObject({ field: "site" });
  	});
  
@@ -107,7 +179,7 @@ index 4788fe1fb..960ecc310 100644
  	it("refuses a stale Details hide and protects either owner of an older hide", () => {
  		const { doc, moduleUuid } = visitTileField();
  		const stale: Mutation[] = [
-@@ -1532,7 +1566,7 @@ describe("property fields and Default order", () => {
+@@ -1532,7 +1606,7 @@ describe("property fields and Default order", () => {
  		for (const rename of renames) {
  			const result = mutationCommitVerdict(
  				old,
@@ -116,7 +188,7 @@ index 4788fe1fb..960ecc310 100644
  				LOOKUP_CONTEXT_UNAVAILABLE,
  			);
  			if (result.ok) throw new Error("Guessed the owner of Site");
-@@ -1541,20 +1575,25 @@ describe("property fields and Default order", () => {
+@@ -1541,20 +1615,25 @@ describe("property fields and Default order", () => {
  				/Visit site.*Clients.*Results or Details/,
  			);
  		}
@@ -148,7 +220,7 @@ index 4788fe1fb..960ecc310 100644
  		});
  		const sorted = commitWorkspace(old, [
  			{
-@@ -1564,7 +1603,10 @@ describe("property fields and Default order", () => {
+@@ -1564,7 +1643,10 @@ describe("property fields and Default order", () => {
  				sortPatch: columnSort("asc", 0),
  			},
  		]);
@@ -160,7 +232,7 @@ index 4788fe1fb..960ecc310 100644
  		const list = expandDoc(sortedRename).modules[0].case_details.short;
  		expect(list.sort_elements[0].field).toBe("location");
  	});
-@@ -1738,6 +1780,7 @@ describe("property fields and Default order", () => {
+@@ -1738,6 +1820,7 @@ describe("property fields and Default order", () => {
  		const renamed = commitWorkspace(next, [
  			{
  				kind: "renameCaseProperties",
@@ -168,7 +240,7 @@ index 4788fe1fb..960ecc310 100644
  				renames: [
  					{ caseType: child.name, from: "site", to: "visit_site" },
  					{ caseType: parent.name, from: "site", to: "patient_site" },
-@@ -2151,6 +2194,7 @@ describe("property fields and Default order", () => {
+@@ -2151,6 +2234,7 @@ describe("property fields and Default order", () => {
  			const renamed = commitWorkspace(next, [
  				{
  					kind: "renameCaseProperties",
@@ -176,6 +248,126 @@ index 4788fe1fb..960ecc310 100644
  					renames: [{ caseType: owner, from: "area", to: unicode }],
  				},
  			]);
+diff --git a/components/builder/case-list-config/tile/tileMutationPlan.ts b/components/builder/case-list-config/tile/tileMutationPlan.ts
+index 5e20eb573..afcbe77e9 100644
+--- a/components/builder/case-list-config/tile/tileMutationPlan.ts
++++ b/components/builder/case-list-config/tile/tileMutationPlan.ts
+@@ -20,12 +20,14 @@ import type { DetailChoiceGuards } from "@/lib/doc/caseDetailTabMutations";
+ import {
+ 	columnTileMutations,
+ 	columnVisibilityMutations,
++	tileFieldsOnlyOnDetails,
+ } from "@/lib/doc/caseListColumnMutations";
+ import type { Mutation, Uuid } from "@/lib/doc/types";
+ import {
+ 	type CaseListConfig,
+ 	type CaseTileGrouping,
+ 	type CaseTileLayout,
++	type CaseType,
+ 	type Column,
+ 	type TileCell,
+ 	tileCell,
+@@ -165,8 +167,11 @@ export function planTileLayoutDisable(args: {
+ 	readonly moduleUuid: Uuid;
+ 	readonly config: CaseListConfig;
+ 	readonly choices?: DetailChoiceGuards;
++	readonly results?: { readonly caseType: string; readonly caseTypes: readonly CaseType[] };
+ }): TilePlanOutcome {
+ 	const { moduleUuid, config } = args;
++	const onlyDetails = args.results &&
++		tileFieldsOnlyOnDetails(config, args.results.caseType, args.results.caseTypes);
+ 	const mutations: Mutation[] = [];
+ 	const leavingList: Column[] = [];
+ 	for (const column of config.columns) {
+@@ -174,7 +179,7 @@ export function planTileLayoutDisable(args: {
+ 			column.visibleInList === false &&
+ 			!column.sort &&
+ 			!column.notOnList &&
+-			needsVisibleProperty(column)
++			(needsVisibleProperty(column) || onlyDetails?.has(column.uuid))
+ 		) {
+ 			leavingList.push(column);
+ 			mutations.push(
+@@ -201,6 +206,9 @@ export function planTileLayoutDisable(args: {
+ 		patch: { tile: null },
+ 	});
+ 	const rowsConsequence = [
++		onlyDetails?.size
++			? "Fields that only the records on a Details tab can supply stay out of List search."
++			: undefined,
+ 		config.tile?.persistOnForms
+ 			? "Your tile arrangement is kept, and comes back whenever you choose Tile again. The tile will no longer stay on screen once a case is chosen."
+ 			: undefined,
+diff --git a/components/builder/case-list-config/workspaceProjection.ts b/components/builder/case-list-config/workspaceProjection.ts
+index 35d89b03a..6e2449340 100644
+--- a/components/builder/case-list-config/workspaceProjection.ts
++++ b/components/builder/case-list-config/workspaceProjection.ts
+@@ -22,7 +22,7 @@ import {
+ 	hasColumnPropertyName,
+ 	orderedColumns,
+ } from "@/lib/domain";
+-import { detailTabMembership } from "@/lib/domain/detailTabs";
++import { detailTabForColumn, detailTabMembership } from "@/lib/domain/detailTabs";
+ import {
+ 	detailWalkTabs,
+ 	tabOnReveal,
+@@ -139,6 +139,7 @@ export function removeColumnFromDisplay(
+ 	uuid: Column["uuid"],
+ 	surface: CaseDisplaySurface,
+ 	tile?: CaseListConfig["tile"],
++	readsTabRecords = false,
+ ): Column[] {
+ 	return columns.map((column) => {
+ 		if (column.uuid !== uuid) return column;
+@@ -148,7 +149,7 @@ export function removeColumnFromDisplay(
+ 			return {
+ 				...column,
+ 				visibleInDetail: false,
+-				...(unsortedTilePropertyHiddenFromResults(tile, column) && {
++				...(readsTabRecords && unsortedTilePropertyHiddenFromResults(tile, column) && {
+ 					notOnList: true as const,
+ 				}),
+ 			};
+@@ -289,6 +290,7 @@ export function planColumnHide(
+ 		column.uuid,
+ 		surface,
+ 		config.tile,
++		!!detailTabForColumn(config, column.uuid)?.rowSource,
+ 	);
+ 	const mutations = columnSnapshotMutations(moduleUuid, column, hidden);
+ 	if (surface === "list") {
+diff --git a/content/docs/case-workspace.mdx b/content/docs/case-workspace.mdx
+index 8445c546f..3783e9935 100644
+--- a/content/docs/case-workspace.mdx
++++ b/content/docs/case-workspace.mdx
+@@ -315,6 +315,8 @@ the selected case in **Edit tabs** and put a field there first.
+ When you rename a case property, hidden fields follow the new name.
+ If a field reads a record on a Details tab, you can show it again on that
+ tab. A field with the same name on the selected case keeps its own value.
++When you switch from a tile to rows, a field that only the records on
++a Details tab can supply stays on that tab and out of List search.
+ 
+ The same choice can have different labels on a patient and a visit. If
+ hiding the first field on a tab would change which case supplies its
+@@ -1927,9 +1929,15 @@ one; Nova does not treat it as a second spelling of Case status.
+ 
+ Changing a search field's internal name keeps rules that use its answer
+ connected to that field. You do not need to find and rename those references
+-yourself. Renaming a case property works the same way: Nova updates every
+-formula that reads it, including queries of your records in form formulas,
+-and the rename review counts those places too.
++yourself. When you rename a case property, Nova updates formulas that
++read it on that case type and counts those uses in the rename review.
++
++Some questions and searches read a property across all the cases on a
++worker’s device. For example, a question might use `district` to label
++both clinics and households. Renaming it for clinics alone could leave
++some labels blank. Renaming another property to `district` could fill
++in labels that used to be blank. Nova points out the setting so you can
++review it before changing either name.
+ 
+ ## Manage the data used for testing
+ 
 diff --git a/lib/agent/__tests__/generationContext-recordMutations.test.ts b/lib/agent/__tests__/generationContext-recordMutations.test.ts
 index fc8a59a78..7d6330ddc 100644
 --- a/lib/agent/__tests__/generationContext-recordMutations.test.ts
@@ -198,6 +390,65 @@ index fc8a59a78..7d6330ddc 100644
  			renames: [{ caseType: "patient", from: "age", to: "years" }],
  		};
  
+diff --git a/lib/agent/blueprintHelpers.ts b/lib/agent/blueprintHelpers.ts
+index 82cf0fbf0..e31df68a5 100644
+--- a/lib/agent/blueprintHelpers.ts
++++ b/lib/agent/blueprintHelpers.ts
+@@ -80,8 +80,10 @@ import {
+ 	fieldKinds,
+ 	isContainer,
+ 	isOwnerOnlyCaseSearchConfig,
++	sameColumnVia,
+ 	slugifyId,
+ } from "@/lib/domain";
++import { detailTabForColumn } from "@/lib/domain/detailTabs";
+ import { unsortedTilePropertyHiddenFromResults } from "@/lib/domain/expression/detailRowScope";
+ import { formContentUuid } from "@/lib/domain/formEntryCases";
+ import {
+@@ -362,7 +364,7 @@ export function addColumnsMutation(
+  * preserves both surface sequences and current visibility while replaying the
+  * content replacement).
+  *
+- * Failure arm: columnUuid not in the module's columns array.
++ * Refuse an unknown column or a hide that would change its record source.
+  */
+ export function updateColumnMutation(
+ 	mod: Module,
+@@ -386,15 +388,28 @@ export function updateColumnMutation(
+ 		};
+ 	}
+ 	const nextColumn = { ...replacement, uuid: columnUuid };
+-	// A field used only by Details must keep its stored tab when hidden.
+-	// A Results-only field can have the same visibility after a hide.
++	const tile = mod.caseListConfig?.tile;
++	// Only a records tab needs to retain a different row on hide. An
++	// ordinary tile must honor the replacement's list membership, which
++	// determines search when the menu switches back to rows.
+ 	if (
+-		current.visibleInList === false &&
+-		(current.visibleInDetail !== false || current.notOnList) &&
++		!nextColumn.notOnList &&
+ 		nextColumn.visibleInDetail === false &&
+-		unsortedTilePropertyHiddenFromResults(mod.caseListConfig?.tile, nextColumn)
+-	)
++		unsortedTilePropertyHiddenFromResults(tile, nextColumn) &&
++		unsortedTilePropertyHiddenFromResults(tile, current) &&
++		current.kind !== "calculated" &&
++		nextColumn.kind !== "calculated" &&
++		current.field === nextColumn.field &&
++		sameColumnVia(current.via, nextColumn.via) &&
++		detailTabForColumn(mod.caseListConfig, columnUuid)?.rowSource
++	) {
++		if (current.notOnList)
++			return {
++				error:
++					"Hiding this field and putting it back on the list would make it read the selected case instead of the record in its tab. You can keep notOnList set to true.",
++			};
+ 		nextColumn.notOnList = true;
++	}
+ 	const mutations: Mutation[] = [];
+ 	if (!columnContentEqualIgnoringGranularSlots(current, nextColumn)) {
+ 		mutations.push({
 diff --git a/lib/agent/tools/__tests__/renameCaseProperties.test.ts b/lib/agent/tools/__tests__/renameCaseProperties.test.ts
 index 39f14da74..0189c08d6 100644
 --- a/lib/agent/tools/__tests__/renameCaseProperties.test.ts
@@ -211,6 +462,258 @@ index 39f14da74..0189c08d6 100644
  		]);
  		expect(harness.recordMutations).toHaveBeenCalledTimes(1);
  		expect(harness.recordMutations.mock.calls[0]?.[1]).toBe(
+diff --git a/lib/agent/tools/case-list-config/__tests__/updateCaseListColumn.test.ts b/lib/agent/tools/case-list-config/__tests__/updateCaseListColumn.test.ts
+index ef083e791..25e159b9f 100644
+--- a/lib/agent/tools/case-list-config/__tests__/updateCaseListColumn.test.ts
++++ b/lib/agent/tools/case-list-config/__tests__/updateCaseListColumn.test.ts
+@@ -4,6 +4,8 @@ import { produce } from "immer";
+ import { describe, expect, it } from "vitest";
+ import { testUuid } from "@/__tests__/helpers/uuid";
+ import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
++import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
++import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+ import { appliedBatch } from "@/lib/doc/mutations";
+ import {
+ 	type BlueprintDocShape,
+@@ -11,12 +13,17 @@ import {
+ 	collectTranslationUnits,
+ 	idMappingColumn,
+ 	plainColumn,
++	tileCell,
+ } from "@/lib/domain";
++import { shortColumnDisplay } from "@/lib/domain/caseListOrder";
+ import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
+-import { literal, prop, term } from "@/lib/domain/expression";
++import { eq, literal, prop, term } from "@/lib/domain/expression";
++import { detailColumnCaseType } from "@/lib/domain/expression/detailRowScope";
+ import { generatedWordingId } from "@/lib/domain/generatedWording";
+ import { translationSourceFingerprint } from "@/lib/domain/localization";
++import { proseText } from "@/lib/domain/prose";
+ import { settledCopyOf } from "@/lib/domain/settled";
++import { setCaseListTileTool } from "../setCaseListTile";
+ import { columnUpdateInputSchema, stampColumnUuid } from "../shared";
+ import { updateCaseListColumnTool } from "../updateCaseListColumn";
+ import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
+@@ -505,6 +512,185 @@ describe("updateCaseListColumn", () => {
+ 			expect(column).not.toHaveProperty("notOnList");
+ 		});
+ 
++		it("returns a hidden tile field to the list when the replacement omits notOnList", async () => {
++			const doc = fixtureWithColumn();
++			const config = doc.modules[MOD_A].caseListConfig;
++			if (!config) throw new Error("Missing case list");
++			config.tile = {};
++			config.columns[1].tile = tileCell(0, 0, 12, 1);
++			config.columns[0] = plainColumn(TARGET_UUID, "case_name", "Patient", {
++				visibleInList: false,
++				visibleInDetail: false,
++				notOnList: true,
++			});
++			const h = makeCaseListFixture(doc);
++			const update = await h.runTool(updateCaseListColumnTool, {
++				moduleUuid: MOD_A,
++				columnUuid: TARGET_UUID,
++				column: {
++					kind: "plain",
++					field: "case_name",
++					header: "Patient name",
++					visibleInList: false,
++					visibleInDetail: false,
++				},
++			});
++			expect(update.result).toMatchObject({ ok: true });
++			const rows = await h.runTool(setCaseListTileTool, {
++				moduleUuid: MOD_A,
++				tile: null,
++			});
++			expect(rows.result).toMatchObject({ layout: "rows" });
++			const list = h.currentDoc().modules[MOD_A].caseListConfig;
++			if (!list) throw new Error("Missing case list");
++			expect(list.columns[0].header).toBe("Patient name");
++			expect(shortColumnDisplay(list, list.columns[0])).toBe("hidden");
++		});
++
++		function withVisitPhone(phone: Extract<Column, { kind: "plain" }>) {
++			const doc = makeCaseListDoc();
++			doc.caseTypes?.push({
++				name: "visit",
++				properties: [{ name: phone.field, label: proseText("Phone") }],
++			});
++			const detailsOnly = { visibleInList: false, notOnList: true } as const;
++			const visit = plainColumn(
++				testUuid("visit"),
++				"case_name",
++				"Visit",
++				detailsOnly,
++			);
++			doc.modules[MOD_A].caseListConfig = resolveCaseListConfig({
++				tile: {},
++				searchInputs: [],
++				columns: [
++					plainColumn(SIBLING_UUID, "case_name", "Patient", {
++						tile: tileCell(0, 0, 12, 1),
++					}),
++					visit,
++					phone,
++				],
++				detailTabs: [
++					{
++						uuid: testUuid("summary"),
++						title: "Summary",
++						startColumnUuid: SIBLING_UUID,
++					},
++					{
++						uuid: testUuid("visits"),
++						title: "Visits",
++						startColumnUuid: visit.uuid,
++						rowSource: {
++							kind: "records",
++							rows: {
++								kind: "cases",
++								source: "casedb",
++								where: [
++									eq(
++										{ kind: "case-row-type" },
++										{ kind: "case-type", caseType: "visit" },
++									),
++								],
++							},
++						},
++					},
++				],
++			});
++			return makeCaseListFixture(doc);
++		}
++
++		it("keeps a hidden tile field found only on Visits out of list search when switching to rows", async () => {
++			const h = withVisitPhone(
++				plainColumn(TARGET_UUID, "visit_phone", "Phone", {
++					visibleInList: false,
++				}),
++			);
++			// Removing the tile alone would add a hidden read on the patient.
++			const unguarded = mutationCommitVerdict(
++				h.currentDoc(),
++				[{ kind: "setCaseListMeta", uuid: MOD_A, patch: { tile: null } }],
++				LOOKUP_CONTEXT_UNAVAILABLE,
++			);
++			expect(unguarded.ok ? [] : unguarded.findings).toMatchObject([
++				{
++					code: "CASE_LIST_COLUMN_UNKNOWN_FIELD",
++					details: {
++						caseType: "patient",
++						field: "visit_phone",
++						columnUuid: TARGET_UUID,
++					},
++				},
++			]);
++			const rows = await h.runTool(setCaseListTileTool, {
++				moduleUuid: MOD_A,
++				tile: null,
++			});
++			expect(rows.result).toMatchObject({ layout: "rows" });
++			const saved = h.currentDoc();
++			const menu = saved.modules[MOD_A];
++			const list = menu.caseListConfig;
++			if (!list) throw new Error("Missing case list");
++			const phone = list.columns[2];
++			expect(phone).toMatchObject({ uuid: TARGET_UUID, notOnList: true });
++			expect(phone.visibleInDetail).not.toBe(false);
++			expect(shortColumnDisplay(list, phone)).toBe("absent");
++			expect(detailColumnCaseType(saved, menu, phone, menu.caseType)).toBe(
++				"visit",
++			);
++		});
++
++		it("keeps a hidden tile field on its records tab and refuses a conflicting list change", async () => {
++			// Both records have a phone, so a silent transfer would still validate.
++			const h = withVisitPhone(
++				plainColumn(TARGET_UUID, "phone", "Phone", {
++					visibleInList: false,
++					notOnList: true,
++				}),
++			);
++			const replace = (visibility: {
++				visibleInDetail: boolean;
++				notOnList?: true;
++			}) =>
++				h.runTool(updateCaseListColumnTool, {
++					moduleUuid: MOD_A,
++					columnUuid: TARGET_UUID,
++					column: {
++						kind: "plain",
++						field: "phone",
++						header: "Contact",
++						visibleInList: false,
++						...visibility,
++					},
++				});
++			function expectVisit(visible: boolean) {
++				const saved = h.currentDoc();
++				const menu = saved.modules[MOD_A];
++				const column = menu.caseListConfig?.columns[2];
++				if (!column) throw new Error("Missing phone");
++				expect(column.visibleInDetail !== false).toBe(visible);
++				expect(column.notOnList).toBe(true);
++				expect(detailColumnCaseType(saved, menu, column, menu.caseType)).toBe(
++					"visit",
++				);
++			}
++			const conflict = await replace({ visibleInDetail: false });
++			expect(conflict.mutations).toEqual([]);
++			expect(conflict.result).toEqual({
++				error: expect.stringContaining("notOnList"),
++			});
++			const hide = await replace({ visibleInDetail: false, notOnList: true });
++			expect(hide.result).toMatchObject({ ok: true });
++			expectVisit(false);
++			const transfer = await replace({ visibleInDetail: false });
++			expect(transfer.mutations).toEqual([]);
++			expect(transfer.result).toEqual({
++				error: expect.stringMatching(/different case|change which case/i),
++			});
++			const reveal = await replace({ visibleInDetail: true, notOnList: true });
++			expect(reveal.result).toMatchObject({ ok: true });
++			expectVisit(true);
++		});
++
+ 		it("refuses notOnList beside visibleInList true, or beside a sort, before staging", async () => {
+ 			const h = makeCaseListFixture(fixtureWithColumn());
+ 			const shown = await h.runTool(updateCaseListColumnTool, {
+diff --git a/lib/agent/tools/case-list-config/setCaseListTile.ts b/lib/agent/tools/case-list-config/setCaseListTile.ts
+index 7f8f9ae64..5aa76af80 100644
+--- a/lib/agent/tools/case-list-config/setCaseListTile.ts
++++ b/lib/agent/tools/case-list-config/setCaseListTile.ts
+@@ -52,7 +52,10 @@
+ import { z } from "zod";
+ import { retireCaseFormContextTile } from "@/lib/doc/caseFormContextMutations";
+ import { columnTileMutations } from "@/lib/doc/caseListColumnMutations";
++import { columnVisibilityMutations, tileFieldsOnlyOnDetails } from "@/lib/doc/caseListColumnMutations";
+ import { deepEqual } from "@/lib/doc/deepEqual";
++import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
++import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+ import type { Mutation } from "@/lib/doc/types";
+ import { asUuid, type Column, type Uuid } from "@/lib/domain";
+ import {
+@@ -217,8 +220,17 @@ export const setCaseListTileTool = {
+ 					patch: { detailTile: detailPlacements === null ? null : { cells } },
+ 				});
+ 			}
+-			if (tile === null)
++			if (tile === null) {
++				const type = menuWithInheritedCaseSettings(doc, moduleUuid, mod)?.caseType;
++				if (type && config.tile && config.detailTabs) {
++					for (const id of tileFieldsOnlyOnDetails(config, type, effectiveCaseTypes(doc))) {
++						const column = columnsByUuid.get(id);
++						if (column)
++							mutations.push(...columnVisibilityMutations(column, { ...column, notOnList: true }, moduleUuid));
++					}
++				}
+ 				mutations.push(...retireCaseFormContextTile(doc, moduleUuid));
++			}
+ 			const named = new Set<Uuid>();
+ 			for (const placement of placements ?? []) {
+ 				const columnUuid = asUuid(placement.columnUuid);
 diff --git a/lib/agent/tools/renameCaseProperties.ts b/lib/agent/tools/renameCaseProperties.ts
 index c1c55622e..21ed778f7 100644
 --- a/lib/agent/tools/renameCaseProperties.ts
@@ -1119,16 +1622,19 @@ index c7b7df1c7..0df80068a 100644
  		});
  		await publish(north, northId, await headDoc(appId), revision, {
 diff --git a/lib/doc/CLAUDE.md b/lib/doc/CLAUDE.md
-index f23e00c50..6b345d058 100644
+index f23e00c50..eca2edad9 100644
 --- a/lib/doc/CLAUDE.md
 +++ b/lib/doc/CLAUDE.md
-@@ -285,6 +285,16 @@ What else a batch asks of the whole app, and from which state:
+@@ -285,6 +285,19 @@ What else a batch asks of the whole app, and from which state:
    are read from one settled copy taken after the rewrite. A language's
    entries keep their keys unless an option moved. Swaps and cycles rebuild
    all keys together so a destination cannot overwrite its next source.
 +  Replay checks the same one-to-one relation and vacancy as admission.
 +  Only a new edit or its inverse checks whether a related read or write
-+  would change meaning. New commands carry `referenceScope: "all"`
++  would change meaning. An untyped restored property or a label, sort
++  or match key across all available cases cannot follow a single type.
++  Refuse a rename from or to that key. An attribute with the same name
++  is independent. New commands carry `referenceScope: "all"`
 +  through history and peer replay. The original command used a menu’s
 +  own case type, skipped fields with no projection on either screen,
 +  treated worker fields as list fields and used only declared links in
@@ -1153,10 +1659,112 @@ index 14cd40c4b..d084a0e93 100644
  		},
  	]);
 diff --git a/lib/doc/__tests__/caseColumnOptionHistory.test.ts b/lib/doc/__tests__/caseColumnOptionHistory.test.ts
-index a2b1c745e..2a00de25a 100644
+index a2b1c745e..4dbe19da5 100644
 --- a/lib/doc/__tests__/caseColumnOptionHistory.test.ts
 +++ b/lib/doc/__tests__/caseColumnOptionHistory.test.ts
-@@ -222,7 +222,7 @@ it.each(["Results", "Details", "first Details field"] as const)(
+@@ -1,6 +1,6 @@
+ import { expect, it } from "vitest";
+ import { testUuid } from "@/__tests__/helpers/uuid";
+-import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
++import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
+ import { expandDoc } from "@/lib/commcare/expander";
+ import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
+ import { detailChoiceGuards } from "@/lib/doc/caseDetailTabMutations";
+@@ -139,6 +139,40 @@ function translatedList() {
+ 	]);
+ }
+ 
++function ordinaryList(first: boolean) {
++	return editDoc(translatedList(), (draft) => {
++		const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
++		const entries = draft.localization?.translations.spa;
++		if (!list?.detailTabs || !entries) throw new Error("Missing Visits");
++		delete entries[visits];
++		delete entries[results];
++		if (first) {
++			const [name, visit] = list.detailColumnOrder;
++			list.detailColumnOrder = [name, area, visit];
++			list.detailTabs[1].startColumnUuid = area;
++		}
++	});
++}
++
++function areaVisibility(doc: BlueprintDoc, visible: boolean, listOnly = false) {
++	const moduleUuid = doc.moduleOrder[0];
++	return withDetailFieldLayout(
++		moduleUuid,
++		doc.modules[moduleUuid].caseListConfig,
++		[
++			{
++				kind: "updateColumn",
++				moduleUuid,
++				uuid: area,
++				visibilityPatch: listOnly
++					? { surface: "list", visible, ...(!visible && { notOnList: true }) }
++					: { surface: "detail", visible },
++			},
++		],
++		detailChoiceGuards(doc, moduleUuid),
++	);
++}
++
+ it.each(["Results", "Details", "first Details field"] as const)(
+ 	"preserves ordinary labels through rename and reveal history on %s",
+ 	(screen) => {
+@@ -146,18 +180,7 @@ it.each(["Results", "Details", "first Details field"] as const)(
+ 		const listOnly = screen === "Results";
+ 		const type = listOnly ? "household" : "patient";
+ 		const label = listOnly ? household : patient;
+-		const initial = editDoc(translatedList(), (draft) => {
+-			const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
+-			const entries = draft.localization?.translations.spa;
+-			if (!list?.detailTabs || !entries) throw new Error("Missing Visits");
+-			delete entries[visits];
+-			delete entries[results];
+-			if (first) {
+-				const [name, visit] = list.detailColumnOrder;
+-				list.detailColumnOrder = [name, area, visit];
+-				list.detailTabs[1].startColumnUuid = area;
+-			}
+-		});
++		const initial = ordinaryList(first);
+ 		assertAdmittedDoc(initial);
+ 		const moduleUuid = initial.moduleOrder[0];
+ 		const store = createBlueprintDocStore();
+@@ -174,31 +197,7 @@ it.each(["Results", "Details", "first Details field"] as const)(
+ 			store.getState().commitDoc(result.nextDoc, result.mutations);
+ 			return current();
+ 		}
+-		function show(visible: boolean) {
+-			const doc = current();
+-			return apply(
+-				withDetailFieldLayout(
+-					moduleUuid,
+-					doc.modules[moduleUuid].caseListConfig,
+-					[
+-						{
+-							kind: "updateColumn",
+-							moduleUuid,
+-							uuid: area,
+-							visibilityPatch: listOnly
+-								? {
+-										surface: "list",
+-										visible,
+-										...(!visible && { notOnList: true }),
+-									}
+-								: { surface: "detail", visible },
+-						},
+-					],
+-					detailChoiceGuards(doc, moduleUuid),
+-				),
+-			);
+-		}
+-		const hidden = show(false);
++		const hidden = apply(areaVisibility(current(), false, listOnly));
+ 		const entry = hidden.localization?.translations.spa[label];
+ 		expect(entry?.value).toEqual(
+ 			proseText(listOnly ? "Distrito norte" : "Clínica norte"),
+@@ -222,7 +221,7 @@ it.each(["Results", "Details", "first Details field"] as const)(
  		for (const rename of renames) {
  			const result = mutationCommitVerdict(
  				hidden,
@@ -1165,7 +1773,7 @@ index a2b1c745e..2a00de25a 100644
  				LOOKUP_CONTEXT_UNAVAILABLE,
  			);
  			expect(result.ok ? [] : result.findings).toContainEqual(
-@@ -232,7 +232,7 @@ it.each(["Results", "Details", "first Details field"] as const)(
+@@ -232,12 +231,12 @@ it.each(["Results", "Details", "first Details field"] as const)(
  			);
  			expect(result.nextDoc).toBe(hidden);
  		}
@@ -1174,7 +1782,87 @@ index a2b1c745e..2a00de25a 100644
  		const moved = casePropertyOptionTranslationUnitId(type, "district", "n");
  		expect(renamed.localization?.translations.spa[label]).toBeUndefined();
  		expect(renamed.localization?.translations.spa[moved]).toEqual(entry);
-@@ -369,7 +369,7 @@ it("refuses a rename that would capture another field's saved labels and block U
+ 		expect(translationUnitsById(renamed).get(moved)?.dormant).toBe(true);
+-		const shown = show(true);
++		const shown = apply(areaVisibility(current(), true, listOnly));
+ 		expect(shown.modules[moduleUuid].caseListConfig?.detailTabs).toEqual(
+ 			initial.modules[moduleUuid].caseListConfig?.detailTabs,
+ 		);
+@@ -258,6 +257,73 @@ it.each(["Results", "Details", "first Details field"] as const)(
+ 	},
+ );
+ 
++it.each(["add menu", "remove menu", "clear list"])(
++	"keeps a hidden choice on its tab when another menu shares its label (%s)",
++	(change) => {
++		const initial = ordinaryList(true);
++		const moduleUuid = initial.moduleOrder[0];
++		const other = testUuid("other-patients");
++		const add: Mutation = {
++			kind: "addModule",
++			module: {
++				uuid: other,
++				id: "other_patients",
++				name: "Other patients",
++				// A menu listing the same forms inherits Patient and can
++				// clear its own layout without changing its case type.
++				...(change === "clear list"
++					? { formsFromMenu: { menuUuid: moduleUuid } }
++					: { caseType: "patient", caseListMenuItem: {} }),
++				caseListConfig: caseListConfig([{ field: "area", header: "Area" }]),
++			},
++		};
++		const drop: Mutation =
++			change === "clear list"
++				? { kind: "updateModule", uuid: other, patch: { caseListConfig: null } }
++				: { kind: "removeModule", uuid: other };
++		// While Area is visible both edits are valid. Its tab is explicit.
++		const shared = commit(initial, [add]);
++		assertAdmittedDoc(commit(shared, [drop]));
++
++		let visible = initial;
++		if (change !== "add menu") {
++			// Put Area at the end of Summary before hiding it. The second
++			// menu explains the Patient label, so a reveal stays on Summary.
++			const tabs = shared.modules[moduleUuid].caseListConfig?.detailTabs;
++			if (!tabs) throw new Error("Missing Visits");
++			visible = commit(shared, [
++				{
++					kind: "setCaseListMeta",
++					uuid: moduleUuid,
++					patch: {
++						detailTabs: [
++							tabs[0],
++							{ ...tabs[1], startColumnUuid: testUuid("visit-name") },
++						],
++					},
++				},
++			]);
++		}
++		const hidden = commit(visible, areaVisibility(visible, false));
++		const revealed = commit(hidden, areaVisibility(hidden, true));
++		expect(revealed.modules[moduleUuid].caseListConfig?.detailTabs).toEqual(
++			visible.modules[moduleUuid].caseListConfig?.detailTabs,
++		);
++		const attempted = mutationCommitVerdict(
++			hidden,
++			[change === "add menu" ? add : drop],
++			LOOKUP_CONTEXT_UNAVAILABLE,
++		);
++		expect(attempted.ok ? [] : attempted.findings).toContainEqual(
++			expect.objectContaining({
++				code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP",
++				location: expect.objectContaining({ moduleUuid }),
++			}),
++		);
++		expect(attempted.nextDoc).toBe(hidden);
++	},
++);
++
+ it("shares the saved option inventory across menus", () => {
+ 	const size = 40;
+ 	const base = translatedList();
+@@ -369,7 +435,7 @@ it("refuses a rename that would capture another field's saved labels and block U
  			doc,
  			[
  				{
@@ -1276,10 +1964,19 @@ index 5326e29e9..1d467fda2 100644
  		);
  		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 diff --git a/lib/doc/__tests__/casePropertyRenames.test.ts b/lib/doc/__tests__/casePropertyRenames.test.ts
-index 599cde9ab..6e06232f0 100644
+index 599cde9ab..55d432640 100644
 --- a/lib/doc/__tests__/casePropertyRenames.test.ts
 +++ b/lib/doc/__tests__/casePropertyRenames.test.ts
-@@ -168,7 +168,7 @@ function catalogOnlyFixture(): BlueprintDoc {
+@@ -46,6 +46,8 @@ import {
+ 	fieldCaseWriteViews,
+ 	plainColumn,
+ 	resolveTranslationUnitValue,
++	type SelectOptionsSource,
++	simpleSearchInputDef,
+ 	snapshotTranslationUnits,
+ 	tileCell,
+ } from "@/lib/domain";
+@@ -168,7 +170,7 @@ function catalogOnlyFixture(): BlueprintDoc {
  function rename(
  	...renames: RenameCasePropertiesMutation["renames"]
  ): RenameCasePropertiesMutation {
@@ -1288,7 +1985,126 @@ index 599cde9ab..6e06232f0 100644
  }
  
  function admittedRename(
-@@ -318,6 +318,31 @@ describe("explicit app-wide case-property rename", () => {
+@@ -227,6 +229,118 @@ function expectRoundTrip(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
+ }
+ 
+ describe("explicit app-wide case-property rename", () => {
++	describe("literal reads of restored cases", () => {
++		// A restored row can be of any type. Both taking the property away
++		// and giving it a value where the worker saw none change that read.
++		function checkMoves(doc: BlueprintDoc, name: string) {
++			const declared = editDoc(doc, (draft) => {
++				draft.caseTypes?.[0].properties.push({
++					name,
++					label: proseText("District"),
++					data_type: "text",
++				});
++			});
++			for (const [start, from, to] of [
++				[declared, name, "new_name"],
++				[doc, "c", name],
++			] as const) {
++				assertAdmittedDoc(start);
++				const command = rename(
++					{ caseType: "patient", from: "b", to: "other_answer" },
++					{ caseType: "patient", from, to },
++				);
++				const result = mutationCommitVerdict(start, [command], LOOKUP_CONTEXT_UNAVAILABLE);
++				expect(result).toMatchObject({
++					ok: false,
++					findings: [{
++						code: "MUTATION_CASE_PROPERTY_RENAME_INVALID",
++						details: { reason: "restored-read-changes-meaning", renameIndex: "1", from, to },
++					}],
++				});
++				expect(result.nextDoc).toBe(start);
++			}
++		}
++
++		it.each(["ID", "position"])("protects a Search check on a case chosen by %s", (by) => {
++			const name = "first.name";
++			const doc = editDoc(fixture(), (draft) => {
++				const menu = draft.modules[MODULE];
++				if (!menu.caseListConfig) throw new Error("Missing patient list");
++				const rule = eq({
++					kind: "project",
++					of: by === "ID"
++						? { kind: "cases", source: "casedb", where: [eq({ kind: "prop", property: "case_id" }, literal("home-1"))] }
++						: { kind: "cases", source: "casedb", restoredPosition: 2, where: [] },
++					value: { kind: "restored-property", name },
++				}, literal("Pat"));
++				menu.caseSearchConfig = {};
++				menu.caseListConfig.searchInputs = [
++					simpleSearchInputDef(testUuid("rename-search"), "a", "Name", "text", "a", {
++						validation: { rule },
++					}),
++				];
++			});
++			checkMoves(doc, name);
++		});
++
++		function choices(optionsSource: SelectOptionsSource) {
++			return editDoc(catalogOnlyFixture(), (draft) => {
++				draft.fields[FIELD_A] = {
++					uuid: FIELD_A,
++					id: "pick_case",
++					kind: "single_select",
++					label: proseText("Choose a case"),
++					optionsSource,
++				};
++			});
++		}
++
++		it.each([
++			["label", { labelProperty: "district" }],
++			["sort", { sortProperty: "district" }],
++			["match", { propertyMatch: { property: "district", text: "North" } }],
++			["second match", { propertyMatch: {
++				property: "region", text: "West", alternateProperty: "district", alternateText: "North",
++			} }],
++		] as const)("protects the %s for all available cases", (_, slots) => {
++			checkMoves(choices({ kind: "available-cases", ...slots }), "district");
++		});
++
++		it.each(["filter", "label", "value", "sort"])("protects a queried choice's %s", (slot) => {
++			const name = "first.name";
++			const child = term({ kind: "restored-property", name });
++			checkMoves(choices({
++				kind: "query",
++				rows: {
++					kind: "cases", source: "casedb",
++					where: slot === "filter" ? [eq(child, literal("Pat"))] : [],
++				},
++				rowLabel: slot === "label" ? child : term({ kind: "prop", property: "case_name" }),
++				rowValue: slot === "value" ? child : term({ kind: "prop", property: "case_id" }),
++				...(slot === "sort" && { rowSort: child }),
++			}), name);
++		});
++
++		it("keeps attributes and literal match values independent of property names", () => {
++			for (const doc of [
++				choices({
++					kind: "query",
++					rows: { kind: "cases", source: "casedb", where: [] },
++					rowLabel: term({ kind: "restored-property", name: "state", attribute: true }),
++					rowValue: term({ kind: "prop", property: "case_id" }),
++				}),
++				choices({
++					kind: "available-cases",
++					propertyMatch: { property: "region", text: "c", alternateText: "state" },
++				}),
++			]) {
++				const next = apply(doc, admittedRename({ caseType: "patient", from: "c", to: "state" }));
++				expect(next.fields[FIELD_A]).toEqual(doc.fields[FIELD_A]);
++				expect(next.caseTypes?.[0].properties[2].name).toBe("state");
++			}
++		});
++	});
++
+ 	it.each(["first.name", "Ωprobe", "_probe"])(
+ 		"renames a read of %s and admits its exact inverse after serialization",
+ 		(property) => {
+@@ -318,6 +432,31 @@ describe("explicit app-wide case-property rename", () => {
  		});
  	});
  
@@ -1320,7 +2136,7 @@ index 599cde9ab..6e06232f0 100644
  	it("keeps a Search for two record types from picking up a new related ID", () => {
  		const start = editDoc(fixture(), (draft) => {
  			const menu = draft.modules[MODULE];
-@@ -1186,7 +1211,7 @@ describe("explicit app-wide case-property rename", () => {
+@@ -1186,7 +1325,7 @@ describe("explicit app-wide case-property rename", () => {
  		).toContain("automation_template_property");
  	});
  
@@ -1329,7 +2145,7 @@ index 599cde9ab..6e06232f0 100644
  		const automationUuid = testUuid("rename-extension-parent-automation");
  		const start = editDoc(fixture(), (start) => {
  			const patient = start.caseTypes?.[0];
-@@ -1251,6 +1276,43 @@ describe("explicit app-wide case-property rename", () => {
+@@ -1251,6 +1390,43 @@ describe("explicit app-wide case-property rename", () => {
  			};
  			start.automationOrder = [automationUuid];
  		});
@@ -1565,6 +2381,81 @@ index f23842b81..09186c58c 100644
  				renames: [{ caseType: "visit", from: "note", to: "remark" }],
  			},
  		],
+diff --git a/lib/doc/caseDetailTabMutations.ts b/lib/doc/caseDetailTabMutations.ts
+index 592b92a1b..3e38f07de 100644
+--- a/lib/doc/caseDetailTabMutations.ts
++++ b/lib/doc/caseDetailTabMutations.ts
+@@ -479,7 +479,9 @@ export function implicitTabMembershipChange(
+ 		if (m.kind === "removeModule") layouts.add(m.uuid);
+ 		if (
+ 			m.kind === "updateModule" &&
+-			("caseType" in m.patch || "formsFromMenu" in m.patch)
++			("caseType" in m.patch ||
++				"formsFromMenu" in m.patch ||
++				m.patch.caseListConfig === null)
+ 		)
+ 			layouts.add(m.uuid);
+ 		if (m.kind === "moveColumn" && m.surface === "detail") {
+diff --git a/lib/doc/caseListColumnMutations.ts b/lib/doc/caseListColumnMutations.ts
+index 999f8d3b1..0aeb8d7d7 100644
+--- a/lib/doc/caseListColumnMutations.ts
++++ b/lib/doc/caseListColumnMutations.ts
+@@ -9,7 +9,18 @@ import { deepEqual } from "@/lib/doc/deepEqual";
+ import { wordingSourceUnit } from "@/lib/doc/localizationWorkspace";
+ import { appliedBatch } from "@/lib/doc/mutations";
+ import type { Mutation, Uuid } from "@/lib/doc/types";
+-import type { BlueprintDoc, CaseListConfig, Column } from "@/lib/domain";
++import {
++	type BlueprintDoc,
++	type CaseListConfig,
++	type CaseType,
++	type Column,
++	casePropertyIn,
++	columnKindAcceptsPropertyType,
++	columnPropertyCaseType,
++} from "@/lib/domain";
++import { reachedPropertyType } from "@/lib/domain/columnRelation";
++import { detailTabMembership } from "@/lib/domain/detailTabs";
++import { menuRecordTypes } from "@/lib/domain/modules";
+ import {
+ 	type CaseMappingRow,
+ 	caseMappingTextUnit,
+@@ -32,6 +43,35 @@ type ColumnContent = NonNullable<
+ 	Extract<Mutation, { kind: "updateColumn" }>["column"]
+ >;
+ 
++/** Rows would add a hidden Results read where a tile has none. A
++ * records tab can supply a property the selected case cannot. Keep
++ * those columns in Details without introducing an invalid list field. */
++export function tileFieldsOnlyOnDetails(
++	config: CaseListConfig,
++	listCaseType: string,
++	types: readonly CaseType[],
++): Set<Uuid> {
++	const onlyDetails = new Set<Uuid>();
++	if (!config.tile || !config.detailTabs) return onlyDetails;
++	const tabs = detailTabMembership(config);
++	const results = menuRecordTypes(listCaseType, config);
++	for (const column of config.columns) {
++		if (column.kind === "calculated" || column.readFrom || column.notOnList || column.sort ||
++			column.visibleInList !== false || column.visibleInDetail === false ||
++			!tabs.get(column.uuid)?.rowSource) continue;
++		for (const origin of results) {
++			const owner = columnPropertyCaseType(column, origin, types);
++			const property = owner === undefined ? undefined : casePropertyIn(types, owner, column.field);
++			const type = owner === undefined ? reachedPropertyType(column, origin, types) : property?.data_type;
++			if ((owner !== undefined && !property) || !columnKindAcceptsPropertyType(column.kind, type)) {
++				onlyDetails.add(column.uuid);
++				break;
++			}
++		}
++	}
++	return onlyDetails;
++}
++
+ /** The content owned by `updateColumn`; independent facets stay separate. */
+ export function columnContentSnapshot(column: Column): ColumnContent {
+ 	const {
 diff --git a/lib/doc/casePropertyRenameImpact.ts b/lib/doc/casePropertyRenameImpact.ts
 index d6fa87d68..e154cf1e7 100644
 --- a/lib/doc/casePropertyRenameImpact.ts
@@ -1590,7 +2481,7 @@ index 166ab0024..7b98e0b56 100644
  			caseType,
  			from,
 diff --git a/lib/doc/casePropertyRenames.ts b/lib/doc/casePropertyRenames.ts
-index 844819068..a2fd0b41e 100644
+index 844819068..c1ac4282d 100644
 --- a/lib/doc/casePropertyRenames.ts
 +++ b/lib/doc/casePropertyRenames.ts
 @@ -25,10 +25,7 @@ import {
@@ -1614,15 +2505,18 @@ index 844819068..a2fd0b41e 100644
  import {
  	renamedCaseOperationProperty,
  	rewriteFieldReferenceSlots,
-@@ -67,6 +64,7 @@ export type CasePropertyRenamePlanIssueReason =
+@@ -65,8 +62,10 @@ export type CasePropertyRenamePlanIssueReason =
+ 	| "source-missing"
+ 	| "occupied-destination"
  	| "related-read-changes-meaning"
++	| "restored-read-changes-meaning"
  	| "incompatible-property-name"
  	| "shared-write-changes-meaning"
 +	| "earlier-reference-scope"
  	| "shared-menu-property";
  
  export interface CasePropertyRenamePlanIssue {
-@@ -97,6 +95,8 @@ export function casePropertyRenameMessage(
+@@ -97,10 +96,14 @@ export function casePropertyRenameMessage(
  			return `A setting that uses “${issue.from}” can’t use the name “${issue.to}”. You can change that setting first or choose another name.`;
  		case "source-missing":
  			return "This property is no longer in the app. Refresh the list.";
@@ -1631,7 +2525,24 @@ index 844819068..a2fd0b41e 100644
  		case "shared-write-changes-meaning":
  			return `A linked write in ${issue.dependent} saves “${issue.linkedProperty}” on whichever case the link reaches. You can review that write first.`;
  		case "related-read-changes-meaning":
-@@ -131,6 +131,7 @@ export interface CasePropertyRenamePlanEntry {
+ 			return `This would change ${issue.dependent}. You can review which related cases it reads first.`;
++		case "restored-read-changes-meaning":
++			return `“${issue.dependent}” reads “${issue.linkedProperty}” across case types. This rename could change which values it finds. You can review that setting first.`;
+ 		case "shared-menu-property":
+ 			if (issue.dependent)
+ 				return `This rename could change which value ${issue.dependent} shows. You can add the field back in Results or Details first.`;
+@@ -113,7 +116,9 @@ export function casePropertyRenameMessage(
+ export class CasePropertyRenamePlanError extends Error {
+ 	constructor(readonly issue: CasePropertyRenamePlanIssue) {
+ 		super(
+-			issue.reason === "shared-write-changes-meaning"
++			issue.reason === "restored-read-changes-meaning"
++				? casePropertyRenameMessage(issue)
++				: issue.reason === "shared-write-changes-meaning"
+ 				? `A linked write in ${issue.dependent} saves ${issue.linkedProperty} on whichever case the link reaches. Review that write before renaming the property.`
+ 				: issue.dependent
+ 					? `Renaming ${issue.from} would change ${issue.dependent}. Choose which linked cases it should read before renaming the property.`
+@@ -131,6 +136,7 @@ export interface CasePropertyRenamePlanEntry {
  
  export interface CasePropertyRenamePlan {
  	readonly entries: readonly CasePropertyRenamePlanEntry[];
@@ -1639,7 +2550,7 @@ index 844819068..a2fd0b41e 100644
  }
  
  export type RenameCasePropertiesMutation = Extract<
-@@ -170,13 +171,10 @@ function issue(
+@@ -170,13 +176,10 @@ function issue(
   * properties, and an occupied destination moves away in the same relation. Authoritative row and parked-value
   * vacancy is re-proved inside the persistence transaction.
   */
@@ -1655,7 +2566,7 @@ index 844819068..a2fd0b41e 100644
  	const sources = new Map<string, number>();
  	const firstChangeByName = new Map<string, number>();
  	const destinations = new Map<string, number>();
-@@ -224,6 +222,33 @@ export function planCasePropertyRenames(
+@@ -224,7 +227,46 @@ export function planCasePropertyRenames(
  		}
  	}
  
@@ -1687,9 +2598,22 @@ index 844819068..a2fd0b41e 100644
 +		return issue(mutation.renames[0], 0, "earlier-reference-scope");
 +	const { plan, sources, destinations, firstChangeByName, existingProperties } = relation;
  	const relations = caseTypesWithRelations(doc);
++	// A literal child of a restored row can belong to any case type,
++	// including one outside the catalog. Moving either endpoint would
++	// drop a value or fill a previously blank read. Attributes are separate.
++	const restoredRead = (name: string, dependent: string): CasePropertyRenamePlanIssue | undefined => {
++		const index = firstChangeByName.get(name);
++		if (index === undefined) return undefined;
++		return {
++			...issue(mutation.renames[index], index, "restored-read-changes-meaning").issue,
++			dependent,
++			linkedProperty: name,
++		};
++	};
  	const newName = (type: string, field: string) => {
  		const index = sources.get(pairKey(type, field));
-@@ -286,28 +311,10 @@ export function planCasePropertyRenames(
+ 		return index === undefined ? undefined : mutation.renames[index]?.to;
+@@ -286,28 +328,10 @@ export function planCasePropertyRenames(
  				}
  			}
  
@@ -1722,7 +2646,35 @@ index 844819068..a2fd0b41e 100644
  				columnPropertyScope(col, origin, relations),
  			);
  			const types = scopes
-@@ -412,19 +419,7 @@ export function planCasePropertyRenames(
+@@ -362,12 +386,27 @@ export function planCasePropertyRenames(
+ 		["module", doc.modules],
+ 	] as const) {
+ 		for (const [id, owner] of Object.entries(owners)) {
++			if ("optionsSource" in owner && owner.optionsSource.kind === "available-cases") {
++				const source = owner.optionsSource;
++				for (const name of [
++					source.labelProperty,
++					source.sortProperty,
++					source.propertyMatch?.property,
++					source.propertyMatch?.alternateProperty,
++				]) {
++					if (name === undefined) continue;
++					const conflict = restoredRead(name, owner.id);
++					if (conflict) return { ok: false, issue: conflict };
++				}
++			}
+ 			for (const slot of expressionSlotValues(doc, {
+ 				entity,
+ 				uuid: id as Uuid,
+ 			})) {
+ 				let conflict: CasePropertyRenamePlanIssue | undefined;
+ 				walkExpressionTerms(slot.expression, (term) => {
++					if (!conflict && term.kind === "restored-property" && !term.attribute)
++						conflict = restoredRead(term.name, "name" in owner ? owner.name : owner.id);
+ 					if (
+ 						!conflict &&
+ 						term.kind === "prop" &&
+@@ -412,19 +451,7 @@ export function planCasePropertyRenames(
  		}
  	}
  
@@ -1743,7 +2695,7 @@ index 844819068..a2fd0b41e 100644
  }
  
  /**
-@@ -468,6 +463,7 @@ export function invertCasePropertyRenameMutation(
+@@ -468,6 +495,7 @@ export function invertCasePropertyRenameMutation(
  	}
  	return {
  		kind: "renameCaseProperties",
@@ -1751,7 +2703,7 @@ index 844819068..a2fd0b41e 100644
  		renames: mutation.renames.map(({ caseType, from, to }) => ({
  			caseType,
  			from: to,
-@@ -533,7 +529,7 @@ export function applyCasePropertyRenamePlan(
+@@ -533,7 +561,7 @@ export function applyCasePropertyRenamePlan(
  	);
  	const resolve = (caseType: string, property: string): string | undefined =>
  		destinationBySource.get(pairKey(caseType, property));
@@ -1760,7 +2712,7 @@ index 844819068..a2fd0b41e 100644
  }
  
  /** A column output keeps its column and role, but its slot identifies
-@@ -581,7 +577,7 @@ export function rewriteCasePropertyCarriers(
+@@ -581,7 +609,7 @@ export function rewriteCasePropertyCarriers(
  	doc: BlueprintDocShape,
  	resolve: (caseType: string, property: string) => string | undefined,
  	before: BlueprintDoc,
@@ -1769,7 +2721,7 @@ index 844819068..a2fd0b41e 100644
  ): void {
  	const relationTypes = caseTypesWithRelations(before);
  	// Snapshot the written names before rewriting any slot. A formula and
-@@ -647,12 +643,16 @@ export function rewriteCasePropertyCarriers(
+@@ -647,12 +675,16 @@ export function rewriteCasePropertyCarriers(
  			});
  		}
  	}
@@ -1788,7 +2740,7 @@ index 844819068..a2fd0b41e 100644
  	}
  	for (const caseType of doc.caseTypes ?? []) {
  		for (const property of caseType.properties) {
-@@ -670,32 +670,36 @@ export function rewriteCasePropertyCarriers(
+@@ -670,32 +702,36 @@ export function rewriteCasePropertyCarriers(
  	const localization = doc.localization;
  	if (!localization) return;
  	const targets = Object.values(localization.translations);
@@ -1830,7 +2782,7 @@ index 844819068..a2fd0b41e 100644
  			const destination = renamedOptionUnit(unit, resolve);
  			if (destination === id) continue;
  			previous.set(destination, unit);
-@@ -707,7 +711,7 @@ export function rewriteCasePropertyCarriers(
+@@ -707,7 +743,7 @@ export function rewriteCasePropertyCarriers(
  	if (!units || !targets.length) return;
  	// A customized original supplies the target fingerprint. A dormant
  	// output exists only while its saved key is present in this inventory.
@@ -1839,7 +2791,7 @@ index 844819068..a2fd0b41e 100644
  	for (const translations of targets) {
  		for (const [id, entry] of Object.entries(translations)) {
  			const oldUnit = previous.get(id) ?? units.get(id);
-@@ -985,6 +989,7 @@ export function isCasePropertyRenameShapedEndpointDelta(
+@@ -985,6 +1021,7 @@ export function isCasePropertyRenameShapedEndpointDelta(
  
  	const mutation: RenameCasePropertiesMutation = {
  		kind: "renameCaseProperties",
@@ -2157,6 +3109,25 @@ index 8fe5f5e7f..93c5e1243 100644
  			renames: z
  				.array(
  					z.strictObject({
+diff --git a/lib/domain/detailChoiceGuards.ts b/lib/domain/detailChoiceGuards.ts
+index 1adee9a2a..14252cfb1 100644
+--- a/lib/domain/detailChoiceGuards.ts
++++ b/lib/domain/detailChoiceGuards.ts
+@@ -278,7 +278,13 @@ export function includeSharedChoiceMenus(
+ 		}
+ 		return;
+ 	}
+-	if (!layouts.size || before.moduleOrder.length < 2) return;
++	// The first extra menu can share a label with the original one.
++	// Only skip the lookup when neither layout can have another use.
++	if (
++		!layouts.size ||
++		(before.moduleOrder.length < 2 && after.moduleOrder.length < 2)
++	)
++		return;
+ 	const names = savedDetailLabels(before.localization).ordinaryNames;
+ 	if (!names.size) return;
+ 	const touched = new Set<string>();
 diff --git a/lib/domain/expression/detailRowScope.ts b/lib/domain/expression/detailRowScope.ts
 index 18e15e6e8..437924b57 100644
 --- a/lib/domain/expression/detailRowScope.ts
@@ -2369,7 +3340,7 @@ index 3d40ade9d..6dd455d36 100644
          row = Row(
              evidence.check, evidence.artifact, evidence.path, None if evidence.check == "source" else evidence.kind
 diff --git a/proof/checks/column_choice_wording.py b/proof/checks/column_choice_wording.py
-index 90ce8049d..6352601b0 100644
+index 90ce8049d..369eee5f2 100644
 --- a/proof/checks/column_choice_wording.py
 +++ b/proof/checks/column_choice_wording.py
 @@ -2,6 +2,7 @@
@@ -2380,7 +3351,20 @@ index 90ce8049d..6352601b0 100644
  
  from proof.checks import changes, xpath_tree
  from proof.checks.differences import pointer_token
-@@ -79,8 +80,8 @@ def _choices(column, *, emitted=False):
+@@ -61,9 +62,10 @@ GENERATED = rf"nova_text_[0-9]{{10}}|{PIECE}"
+ 
+ 
+ def _choices(column, *, emitted=False):
+-    """The ordered label variables in a calculated Translatable Text projection."""
++    """Nova always publishes Translatable Text as a calculation. HQ can also store a property."""
+     if (not isinstance(column, dict) or column.get("model") != "case"
+-            or column.get("format") != "translatable-enum" or column.get("useXpathExpression") is not True
++            or column.get("format") != "translatable-enum" or not isinstance(column.get("useXpathExpression"), bool)
++            or (emitted and not column["useXpathExpression"])
+             or not isinstance(column.get("field"), str) or not isinstance(column.get("enum"), list)):
+         return None
+     labels = {}
+@@ -79,8 +81,8 @@ def _choices(column, *, emitted=False):
  
  
  def _variable(key):
@@ -2391,7 +3375,7 @@ index 90ce8049d..6352601b0 100644
          return "h" + hashlib.md5(key.encode(), usedforsecurity=False).hexdigest()[:8]
      return "k" + key
  
-@@ -111,54 +112,131 @@ def _substituted(field, labels):
+@@ -111,54 +113,144 @@ def _substituted(field, labels):
  
  
  def _bound(field, labels):
@@ -2496,7 +3480,7 @@ index 90ce8049d..6352601b0 100644
 +
 +
 +def _pairs(before, after):
-+    """HQ's detail_column_enum_variable uses the stored expression and one-based physical column."""
++    """HQ uses the raw field for the locale id and the resolved XPath for TranslatableEnum.build."""
 +    from proof.checks import mapping_choice_wording
 +
 +    for menu, a, b, screen, index, position, left, right, tab in _columns(before, after):
@@ -2510,13 +3494,26 @@ index 90ce8049d..6352601b0 100644
 +        old, new = (field.replace("#", "").replace("=", "") for field in (original, published))
 +        if index == position and old == new and all(x == y for x, y in keys):
 +            continue
-+        x, y = _bound(original, labels), _bound(published, emitted)
++        formula = original
++        if not left["useXpathExpression"]:
++            # A related property also asks Search to fetch those cases. A calculation cannot do that.
++            search = a.get("search_config") or {}
++            if (not re.fullmatch(r"(?:[A-Za-z][\w-]*/)*[A-Za-z][\w-]*", original, re.ASCII)
++                    or ("/" in original and (search.get("properties") or search.get("default_properties")))):
++                continue
++            instance = mapping_choice_wording._instance(a, screen, "case")
++            if not isinstance(instance, str) or not instance:
++                continue
++            formula = mapping_choice_wording._property(original, instance)
++        x, y = _bound(formula, labels), _bound(published, emitted)
 +        if not x or not y or not xpath_tree.same(suite_cond_as_if.as_if(x), suite_cond_as_if.as_if(y)):
 +            continue
 +        root = f"/{menu}/case_details/{screen}/columns/{index}"
 +        reminted = {f"/modules{root}/enum/{i}/key": [x, y] for i, (x, y) in enumerate(keys) if x != y}
 +        variables = {_variable(x): _variable(y) for x, y in keys}
 +        metadata = {"kind": "calculated", "position": position, "tab": tab}
++        if formula != original:
++            metadata["property_xpath"] = formula
 +        for target in set(_targets(a)) & set(_targets(b)):
 +            prefix = f"m{menu}.{target}_{screen}.case_"
 +            prior, current = (f"{prefix}{expr}_{i + 1}.enum." for expr, i in ((old, index), (new, position)))
@@ -2553,7 +3550,7 @@ index 90ce8049d..6352601b0 100644
  
  
  def move_sites(before, after):
-@@ -172,35 +250,56 @@ def move_sites(before, after):
+@@ -172,35 +264,56 @@ def move_sites(before, after):
              if separator:
                  stored.setdefault(stem + separator, set()).add((language, variable))
      found, active, incomplete = {}, set(), set()
@@ -2620,7 +3617,7 @@ index 90ce8049d..6352601b0 100644
  
  
  def source_sites(document, records, configuration):
-@@ -221,10 +320,23 @@ def source_sites(document, records, configuration):
+@@ -221,10 +334,23 @@ def source_sites(document, records, configuration):
      return move_sites(*apps)
  
  
@@ -2645,7 +3642,7 @@ index 90ce8049d..6352601b0 100644
      needed = {p: data for p, data in files.items() if p.rsplit("/", 1)[-1] in {"suite.xml", "app_strings.txt"}}
      parsed = parse_build_files(needed, rules=(), profile_id=profile)
      for file in as_read(parsed).values():
-@@ -232,16 +344,59 @@ def _built(files, profile):
+@@ -232,16 +358,59 @@ def _built(files, profile):
              strings[file.artifact] = (parsed[file.path].parsed, file.parsed)
          elif file.artifact.rsplit("/", 1)[-1] == "suite.xml" and file.parsed is not None:
              for detail in file.parsed.findall("detail"):
@@ -2710,7 +3707,7 @@ index 90ce8049d..6352601b0 100644
      calculated = _substituted(formula, dict.fromkeys(keys))
      if field is None or not calculated:
          return None
-@@ -249,29 +404,19 @@ def _projections(field, formula, keys, stem, short):
+@@ -249,29 +418,19 @@ def _projections(field, formula, keys, stem, short):
      projections = {"template": sorted(names)}
      sort = field.find("sort")
      if sort is not None:
@@ -2743,7 +3740,7 @@ index 90ce8049d..6352601b0 100644
      """Pair by physical position in the suite. Each side separately proved which choice that position reads."""
      if not left or not right:
          return None
-@@ -289,11 +434,12 @@ def _suite_rows(left, right, reminted):
+@@ -289,11 +448,12 @@ def _suite_rows(left, right, reminted):
              if a != b:
                  rows[f"{variable}/@name"] = [a, b]
              # Keep each full expression in the locale stem only once.
@@ -2758,7 +3755,7 @@ index 90ce8049d..6352601b0 100644
      """Pair by saved choice, not suite position. A dormant destination needs its own exact source witness."""
      from proof.checks.compare.app_strings import read_back
  
-@@ -315,7 +461,11 @@ def _same_strings(before, after, prior, current, variables, moves):
+@@ -315,7 +475,11 @@ def _same_strings(before, after, prior, current, variables, moves):
          for name, replacement in variables.items():
              old, new = prior + name, current + replacement
              value = left.get(old)
@@ -2771,7 +3768,7 @@ index 90ce8049d..6352601b0 100644
                  return None
              languages = moves[name][1] if name in moves else {}
              active, dormant, _ = languages.get(language, (None, None, None))
-@@ -323,7 +473,15 @@ def _same_strings(before, after, prior, current, variables, moves):
+@@ -323,7 +487,15 @@ def _same_strings(before, after, prior, current, variables, moves):
                  return None
              if dormant and new not in raw:
                  return None
@@ -2788,7 +3785,7 @@ index 90ce8049d..6352601b0 100644
              if new not in left:
                  rows["added"][replacement] = [None, value]
                  continue
-@@ -351,34 +509,46 @@ def build_sites(before, after, saved, *, profile=None):
+@@ -351,34 +523,46 @@ def build_sites(before, after, saved, *, profile=None):
      right, published = _built(after, profile)
      suite = f"{profile}/suite.xml" if profile is not None else "suite.xml"
      found = {}
@@ -2811,7 +3808,7 @@ index 90ce8049d..6352601b0 100644
 -            _projections(left.get(field), a, first, prior, path[2] == "short"),
 -            _projections(right.get(field), b, second, current, path[2] == "short"),
 -            reminted,
-+            _projections(old[1], metadata, a, first, prior, sortable),
++            _projections(old[1], metadata, metadata.get("property_xpath", a), first, prior, sortable),
 +            _projections(new[1], metadata, b, second, current, sortable),
 +            first != second, prior == current,
          )
@@ -2850,7 +3847,7 @@ index 90ce8049d..6352601b0 100644
          for old, (new, languages) in moves.items():
              # assemble.ts tracks moved destinations by full key, across
              # languages but never across sibling options or screens.
-@@ -386,26 +556,88 @@ def _field_disclosed(records, suite, owner, disclosed, unused):
+@@ -386,26 +570,102 @@ def _field_disclosed(records, suite, owner, disclosed, unused):
              for code, (value, shadow, _) in languages.items():
                  prefix = f"/app/translations/{pointer_token(code)}/"
                  if value is not None and prefix + pointer_token(prior + old) not in (disclosed if value else unused):
@@ -2879,6 +3876,7 @@ index 90ce8049d..6352601b0 100644
 +        self.records = sites.column_choice_wording
 +        self.disclosed, self.unused = set(places), set(unused)
 +        self.stems, self.sources, self.fields, self.groups = {}, {}, {}, {}
++        self.options, self.active, self.replaced = {}, {}, set()
 +        previous, empty = {}, {}
 +        for key, pair in self.records.items():
 +            if len(key) == 3:
@@ -2888,18 +3886,31 @@ index 90ce8049d..6352601b0 100644
 +                if not pair:
 +                    continue
 +                _, _, reminted, moves, options, metadata = pair
-+                for pointer in (f"/modules{owner}", *reminted):
-+                    self.sources.setdefault(pointer, []).append(key)
-+                if "group" in metadata:
-+                    group = metadata["group"]
-+                    for x, y in options:
-+                        new = _variable(y)
-+                        if new in metadata["inherited"]:
-+                            previous[group, prior, _variable(x)] = (group, current, new)
-+                    for old, (_, languages) in moves.items():
-+                        for code, (value, _, _) in languages.items():
-+                            if value == "":
-+                                empty.setdefault((group, prior, old), []).append(code)
++                group = metadata.get("group")
++                for x, y in options:
++                    old, new = _variable(x), _variable(y)
++                    self.options[key, prior, old] = self.options[key, current, new] = old
++                    if group and new in metadata["inherited"]:
++                        previous[group, prior, old] = (group, current, new)
++                # An active option with no fully disclosed language is still not dormant.
++                witnessed = False
++                for old, (new, languages) in moves.items():
++                    self.replaced.update((key, old, code) for code in metadata.get("replaced", {}).get(old, ()))
++                    for code, (value, _, _) in languages.items():
++                        if group and value == "":
++                            empty.setdefault((group, prior, old), []).append(code)
++                        if not value:
++                            continue
++                        codes = self.active.setdefault((key, old), set())
++                        prefix = f"/app/translations/{pointer_token(code)}/"
++                        if (prefix + pointer_token(prior + old) in self.disclosed
++                                and prefix + pointer_token(current + new) in self.disclosed):
++                            codes.add(code)
++                            witnessed = True
++                # A dropped filter moves the option but leaves no comparable source field at its old index.
++                if witnessed and metadata["position"] == int(changes.unescaped(owner)[4]):
++                    for pointer in (f"/modules{owner}", *reminted):
++                        self.sources.setdefault(pointer, []).append(key)
 +            elif pair:
 +                self.fields.setdefault((key[0], pair[0]), []).append(key[1:])
 +
@@ -2949,7 +3960,7 @@ index 90ce8049d..6352601b0 100644
          expected = rows.get(path)
          if path == difference.at or not expected:
              return False
-@@ -421,10 +653,11 @@ def _built_move(difference, records, owner, prior, current, disclosed, unused):
+@@ -421,10 +681,11 @@ def _built_move(difference, records, owner, prior, current, disclosed, unused):
          names = texts[difference.artifact].get(difference.kind, {})
          if not path[0].startswith(stem) or names.get(path[0].removeprefix(stem)) != actual:
              return False
@@ -2963,7 +3974,7 @@ index 90ce8049d..6352601b0 100644
      """Only a separately disclosed, observed removal can also own this choice's transition.
  
      None leaves unrelated unused translations with the ordinary location judge.
-@@ -441,23 +674,27 @@ def unused_holds(difference, places, sites, unused):
+@@ -441,84 +702,91 @@ def unused_holds(difference, places, sites, unused):
      if not separator:
          return None
      stem += separator
@@ -2977,49 +3988,62 @@ index 90ce8049d..6352601b0 100644
              return False
          owner, prior, current = site
 -        _, _, _, moves, options = pair
-+        _, _, _, moves, options, metadata = pair
++        _, _, _, moves, _, metadata = pair
          # Only configured options can belong to this column's move. A
          # removed option can still have an independently disclosed key.
 -        position = 0 if stem == prior else 1
 -        if not any(name == _variable(option[position]) for option in options):
-+        if not any((stem == prior and name == _variable(x)) or (stem == current and name == _variable(y))
-+                   for x, y in options):
++        old = index.options.get((site, stem, name))
++        if old is None:
              continue
          if difference.kind != "removed" or difference.after is not None:
              return False
-+        if (difference.check == "proof2" and stem == prior
-+                and (metadata.get("group"), stem, name, code) in index.empty_removals):
-+            # _built_move checks the whole group's fields, effective strings and separate disclosures.
-+            return _built_move(difference, index, owner, prior, current)
-         for old, (new, languages) in moves.items():
+-        for old, (new, languages) in moves.items():
 -            if name != (old if stem == prior else new) or code not in languages:
-+            old_key = stem == prior and name == old
-+            new_key = stem == current and name == new
-+            if not (old_key or new_key) or code not in languages:
-                 continue
-             value, shadow, _ = languages[code]
-             # An empty old key is unused. A destination removed in a
-@@ -466,39 +703,40 @@ def unused_holds(difference, places, sites, unused):
-             empty = value == ""
-             dormant = shadow is not None and not any(saved for saved, _, _ in languages.values())
-             if difference.check == "source":
+-                continue
+-            value, shadow, _ = languages[code]
+-            # An empty old key is unused. A destination removed in a
+-            # language with no override belongs to the move if *this*
+-            # option has an active override in any other language.
+-            empty = value == ""
+-            dormant = shadow is not None and not any(saved for saved, _, _ in languages.values())
+-            if difference.check == "source":
 -                return f"/app{difference.at}" in unused and (
 -                    (stem == prior and empty and difference.before == "")
 -                    or (stem == current and dormant and difference.before == shadow)
-+                return f"/app{difference.at}" in index.unused and (
-+                    (old_key and empty and difference.before == "")
-+                    or (new_key and dormant and difference.before == shadow)
-                 )
+-                )
 -            # The new key may already say exactly what the old one did.
 -            # Its paired old-key removal always remains visible. Require
 -            # both saved apps and the complete matched builds before the
 -            # unused entry can share that removal with the spelling move.
 -            return (stem == prior and (empty or dormant) and f"/menu{owner}" in places
 -                    and _built_move(difference, records, owner, prior, current, set(places), set(unused)))
-+            # An ordinary column can move with a linked override. The group checks every active
-+            # owner's disclosure, while this removal must still be the unused option's own.
-+            return old_key and (empty or dormant) and _built_move(difference, index, owner, prior, current)
-         return False
+-        return False
++        if (difference.check == "proof2" and stem == prior
++                and (metadata.get("group"), stem, name, code) in index.empty_removals):
++            # _built_move checks the whole group's fields, effective strings and separate disclosures.
++            return _built_move(difference, index, owner, prior, current)
++        if old not in moves:
++            return False
++        new, languages = moves[old]
++        if code not in languages:
++            return False
++        value, shadow, _ = languages[code]
++        old_key = stem == prior and name == old
++        new_key = stem == current and name == new
++        # An empty old key is unused. A destination removed in a
++        # language with no override belongs to the move if *this*
++        # option has an active override in any other language.
++        empty = value == ""
++        dormant = shadow is not None and (site, old) not in index.active
++        if difference.check == "source":
++            return f"/app{difference.at}" in index.unused and (
++                (old_key and empty and difference.before == "")
++                or (new_key and dormant and difference.before == shadow)
++            )
++        # An ordinary column can move with a linked override. The group checks every active
++        # owner's disclosure, while this removal must still be the unused option's own.
++        return old_key and (empty or dormant) and _built_move(difference, index, owner, prior, current)
      return None
  
  
@@ -3029,8 +4053,8 @@ index 90ce8049d..6352601b0 100644
      if difference.check != "proof2" and (difference.check != "source" or difference.artifact != "app.json"):
          return False
 -    disclosed = set(places)
-+    disclosed = index.disclosed
-     row = (difference.at, difference.kind, difference.before, difference.after)
+-    row = (difference.at, difference.kind, difference.before, difference.after)
++    actual = [difference.before, difference.after]
      path = changes.unescaped(difference.at)
 -    records = sites.column_choice_wording
 -    for key, pair in records.items():
@@ -3049,31 +4073,59 @@ index 90ce8049d..6352601b0 100644
 +            if _built_move(difference, index, owner, prior, current):
                  return True
              continue
-+        if f"/menu{owner}" not in disclosed:
+-        for variable, (replacement, languages) in moves.items():
+-            old, new = prior + variable, current + replacement
+-            for language, (value, shadow, written) in languages.items():
+-                if not value:
+-                    continue
+-                removed, destination = (
+-                    f"/translations/{pointer_token(language)}/{pointer_token(k)}" for k in (old, new)
+-                )
+-                if f"/app{removed}" not in disclosed or f"/app{destination}" not in disclosed:
+-                    continue
+-                if row == (f"/modules{owner}", "changed", a, b) or row == (removed, "removed", value, None):
+-                    return True
+-                if difference.kind == "changed" and reminted.get(difference.at) == [difference.before, difference.after]:
+-                    return True
+-                if shadow != written and row == (destination, "added" if shadow is None else "changed", shadow, written):
+-                    return True
+-                if (len(path) == 3 and path[0] == "translations" and path[2] == new
+-                        and f"/app{difference.at}" in disclosed and difference.kind == "removed"
+-                        and difference.after is None and languages.get(path[1]) in (
+-                            [None, difference.before, None], ["", difference.before, None],
+-                        )):
+-                    return True
++        if f"/menu{owner}" not in index.disclosed:
 +            continue
 +        if "group" in metadata and metadata["group"] not in index.disclosed_groups(None):
 +            continue
-+        # With a dropped filter the saved index addresses a different column (or none) after publish.
-+        same_index = metadata["position"] == int(changes.unescaped(owner)[4])
-         for variable, (replacement, languages) in moves.items():
-             old, new = prior + variable, current + replacement
-             for language, (value, shadow, written) in languages.items():
-@@ -509,9 +747,13 @@ def holds(difference, places, sites, unused=()):
-                 )
-                 if f"/app{removed}" not in disclosed or f"/app{destination}" not in disclosed:
-                     continue
--                if row == (f"/modules{owner}", "changed", a, b) or row == (removed, "removed", value, None):
-+                if (row == (removed, "removed", value, None)
-+                        and language not in metadata.get("replaced", {}).get(variable, ())):
-                     return True
--                if difference.kind == "changed" and reminted.get(difference.at) == [difference.before, difference.after]:
-+                if same_index and difference.kind == "changed" and (
-+                    (difference.at == f"/modules{owner}" and [difference.before, difference.after] == [a, b])
-+                    or reminted.get(difference.at) == [difference.before, difference.after]
-+                ):
-                     return True
-                 if shadow != written and row == (destination, "added" if shadow is None else "changed", shadow, written):
-                     return True
++        if path[0] != "translations":
++            expected = [a, b] if difference.at == f"/modules{owner}" else reminted.get(difference.at)
++            if difference.kind == "changed" and expected == actual:
++                return True
++            continue
++        code, locale = path[1:]
++        stem, marker, name = locale.rpartition(".enum.")
++        stem += marker
++        old = index.options.get((key, stem, name))
++        certified = index.active.get((key, old))
++        if not certified or f"/app{difference.at}" not in index.disclosed:
++            continue
++        new, languages = moves[old]
++        if code not in languages:
++            continue
++        value, shadow, written = languages[code]
++        if code in certified:
++            if (stem == prior and name == old and (key, old, code) not in index.replaced
++                    and difference.kind == "removed" and actual == [value, None]):
++                return True
++            if (stem == current and name == new and shadow != written and actual == [shadow, written]
++                    and difference.kind == ("added" if shadow is None else "changed")):
++                return True
++        elif (stem == current and name == new and difference.kind == "removed" and value in (None, "")
++              and written is None and actual == [shadow, None]):
++            return True
+     return False
 diff --git a/proof/checks/mapping_choice_wording.py b/proof/checks/mapping_choice_wording.py
 new file mode 100644
 index 000000000..4db960448
@@ -3242,7 +4294,7 @@ index 000000000..4db960448
 +    written = suite_xpath_lexemes.written(suite_cond_as_if.as_if(expression))
 +    return projections, written, dict(sort.attrib) if sort is not None else None
 diff --git a/proof/checks/test_column_choice_wording.py b/proof/checks/test_column_choice_wording.py
-index fbfbe9871..ec5e3b5dd 100644
+index fbfbe9871..2d2130e02 100644
 --- a/proof/checks/test_column_choice_wording.py
 +++ b/proof/checks/test_column_choice_wording.py
 @@ -53,10 +53,10 @@ def test_field_and_two_keys_are_required_even_when_the_destination_already_holds
@@ -3259,7 +4311,7 @@ index fbfbe9871..ec5e3b5dd 100644
  
  
  def test_only_an_exactly_disclosed_inactive_alias_can_disappear_beside_the_active_move():
-@@ -196,6 +196,63 @@ def test_calculated_text_follows_the_bound_piece_through_a_remint():
+@@ -196,20 +196,110 @@ def test_calculated_text_follows_the_bound_piece_through_a_remint():
      a, old = stored(prior, literal=prior[0])
      b, new = stored(current, literal=prior[0])
      assert not declare(a, b, (OWNER, old, new))
@@ -3320,13 +4372,115 @@ index fbfbe9871..ec5e3b5dd 100644
 +    column(b)["enum"][1]["value"]["en"] = "Other"
 +    column(b)["enum"].pop()
 +    assert not declare(a, b, places)
++
+ 
++def test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides(monkeypatch):
++    count = 80
+ 
+-def test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides():
+     def stored(start):
+-        keys = [f"case_text_{i:032x}" for i in range(start, start + 80)]
++        keys = [f"case_text_{i:032x}" for i in range(start, start + count)]
+         field = "concat(" + ", ".join("$" + key for key in keys) + ")"
+         body = app(field, {f"m0.case_short.case_{field}_2.enum.k{key}": "Actif" for key in keys})
+         column(body)["enum"] = [{"key": key, "value": {"en": "Active"}} for key in keys]
+         return body, field
+ 
+-    (a, original), (b, emitted) = stored(0), stored(80)
+-    evidence = json.dumps(column_choice_wording.move_sites(a, b).as_json()["column_choice_wording"])
++    (a, original), (b, emitted) = stored(0), stored(count)
++    a["translations"]["en"] = dict.fromkeys(a["translations"]["fr"], "")
++    sites = column_choice_wording.move_sites(a, b)
++    evidence = json.dumps(sites.as_json()["column_choice_wording"])
+     assert evidence.count(original) == evidence.count(emitted) == 2  # field and locale stem
+-    assert evidence.count("Actif") == 160  # both raw values per override
++    assert evidence.count("Actif") == 2 * count  # both raw values per override
++
++    # Each full locale key contains the whole calculation. Count those escapes and the
++    # variable lookups, including index construction, across every changed and unused key.
++    rows = source.compare_sources("choices", a, b)
++    assert len(rows) == 4 * count + 1  # field, reminted keys, two French paths, one empty English path
++    places = (OWNER, *(f"/app/translations/fr/{key}" for body in (a, b) for key in body["translations"]["fr"]))
++    unused = tuple(f"/app/translations/en/{key}" for key in a["translations"]["en"])
++    document = SimpleNamespace(hq_authored=True, first_publish_places=(
++        (CHANGE, places), (changes.UNUSED_TRANSLATIONS, unused),
++    ))
++    escapes = variables = 0
++    escape, variable = column_choice_wording.pointer_token, column_choice_wording._variable
++
++    def counted_escape(key):
++        nonlocal escapes
++        if ".enum." in key:
++            escapes += 1
++        return escape(key)
++
++    def counted_variable(key):
++        nonlocal variables
++        variables += 1
++        return variable(key)
++
++    monkeypatch.setattr(column_choice_wording, "pointer_token", counted_escape)
++    monkeypatch.setattr(column_choice_wording, "_variable", counted_variable)
++    assert changes.declared(document, "source", rows, sites=sites) == (rows, {CHANGE, changes.UNUSED_TRANSLATIONS})
++    assert escapes <= 4 * count
++    assert variables <= 4 * count
  
  
- def test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides():
-@@ -247,6 +304,370 @@ def _next_publish(a, b, before, after, places):
+ def _one_choice_build(field, key, *, companion=False, english="Active"):
+@@ -247,6 +337,420 @@ def _next_publish(a, b, before, after, places):
      return rows, changes.declared(document, "proof2", rows, sites=replay)[0]
  
  
++@pytest.mark.parametrize("field,formula", [
++    ("village", "village"),
++    ("parent/village", "instance('casedb')/casedb/case[@case_id = current()/index/parent]/village"),
++    ("user/step/name", "instance('casedb')/casedb/case[@case_type = 'commcare-user']"
++                       "[hq_user_id = instance('commcaresession')/session/context/userid]/case_name"),
++])
++def test_property_translatable_text_keeps_its_own_case_read_and_labels(field, formula):
++    def example(raw, key, calculated):
++        locale = f"m0.case_short.case_{raw.replace('=', '')}_2.enum.k{key}"
++        body = app(raw, {}, {locale: "Northern"})
++        column(body).update(useXpathExpression=calculated,
++                            enum=[{"key": key, "value": {"en": "North", "fr": "Actif"}}])
++        return body, locale, "/app/translations/en/" + locale.replace("/", "~1")
++
++    piece = "case_text_" + "a" * 32
++    a, old, origin = example(field, "north", False)
++    b, new, destination = example(formula, piece, True)
++    places = (OWNER, origin, destination)
++    # The locale keeps the raw path, while HQ substitutes into its property XPath.
++    native = formula.replace(" = ", "=")
++    before = _one_choice_build(native, old, english="Northern")
++    after = _one_choice_build(formula, new, english="Northern")
++    moved = declare(a, b, places)
++    assert {d.at for d in moved if d.at.startswith("/translations/")} == {origin[4:], destination[4:]}, moved
++    rows, held = _next_publish(a, b, before, after, places)
++    assert len(rows) == 10 and held == rows, rows
++    assert not declare(a, b, places[:2])
++    assert not _next_publish(a, b, before, after, places[1:])[1]
++
++    # Matching text cannot hide a different property or an unrelated sort.
++    other, _, changed = example(formula + "_other", piece, True)
++    assert not declare(a, other, (OWNER, origin, changed))
++    template, sort = before["suite.xml"].split("<sort")
++    wrong = template + "<sort" + sort.replace(f'function="{native}"', 'function="other"')
++    assert not _next_publish(a, b, {**before, "suite.xml": wrong}, after, places)[1]
++    column(b)["useXpathExpression"] = False
++    assert not declare(a, b, places)
++    if "/" in field:
++        column(b)["useXpathExpression"] = True
++        for body in (a, b):
++            body["modules"][0]["search_config"] = {"properties": [{"name": "stage"}]}
++        assert not declare(a, b, places)
++
++
++def test_a_formula_is_not_a_saved_property():
++    a, b = app(ORIGINAL, {OLD: "Actif"}), app(PUBLISHED, {NEW: "Actif"})
++    column(a)["useXpathExpression"] = False
++    assert not declare(a, b)
++
++
 +def _check_registered_rows(rows, *, tabbed):
 +    register = next(change for change in changes.load() if change.change == CHANGE)
 +    for row in register.rows:
@@ -3694,7 +4848,7 @@ index fbfbe9871..ec5e3b5dd 100644
  @pytest.mark.parametrize("target", ["case_short", "search_short"])
  def test_case_and_search_share_only_the_same_disclosed_physical_field(target):
      old, new = (key.replace("case_short", target) for key in (OLD, NEW))
-@@ -474,10 +895,7 @@ def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profil
+@@ -474,10 +978,7 @@ def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profil
          assert any(row.at == f"/translations/fr/{destination}" and row.before == "Dormant  "
                     for row in declare(a, b, places))
          assert any(row.at == f"/{destination}" and row.before == "Dormant" for row in rows)
