@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "cd0d9077ed091d461a4dd5f61316da86e4bbec74"
+          test "$(git write-tree)" = "9e62bdf8c3cc359c5b2b1b9c3e0ec5b7357e562d"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -74,12 +74,12 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git show f35803593ad67876fce0dcfcb73d508435ce543d:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = "0e7100d646610be3d38d108fa4f6fa728ed3c8bf"
+          git show 3f4d01833b4d7a988d947dd2f3d67f7d479aaad0:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = "cd0d9077ed091d461a4dd5f61316da86e4bbec74"
           paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts lib/commcare/__tests__/instantDraws.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a case with no draw in the selected arm|each stable pair reads' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a case with no draw in the selected arm|each stable pair reads|membership, bounds and switch read a stable clock once across their arms|a bracket switch shares a stored moment|stable datetime conversions use device fields|stable calendar correction|stable timestamp spellings' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"

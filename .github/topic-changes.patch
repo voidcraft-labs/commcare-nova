@@ -184,10 +184,10 @@ index 4e241fbb0..1b1fff388 100644
  including a rule a worker's Sort by choice replaced. In the same snapshot
 diff --git a/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
 new file mode 100644
-index 000000000..1fdd427b5
+index 000000000..9c398fc07
 --- /dev/null
 +++ b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-@@ -0,0 +1,803 @@
+@@ -0,0 +1,903 @@
 +import { type Kysely, sql } from "kysely";
 +import { expect, test } from "vitest";
 +import {
@@ -219,6 +219,7 @@ index 000000000..1fdd427b5
 +	isIn,
 +	literal,
 +	lt,
++	neq,
 +	now,
 +	prop,
 +	switchCase,
@@ -350,9 +351,9 @@ index 000000000..1fdd427b5
 +	const choose = eq(prop("visit","raw_text"),literal("use-draw"));
 +	const random:Expression = {kind:"call",fn:"random",args:[]};
 +	const early = term(datetimeLiteral("2026-01-15T05:00:00Z"));
-+	const run = async(expression:Expression,expected:boolean,count:number)=>{
++	const run = async(expression:Expression,expected:boolean,count:number,raw_text="stable")=>{
 +		const value = compileCaseDatumNodeTest(expression,{...ctx,caseDatumPosition:sql<number>`1`});
-+		const row = {case_id:"case",case_type:"visit",properties:{raw_text:"stable"}};
++		const row = {case_id:"case",case_type:"visit",properties:{raw_text}};
 +		await reset();
 +		const result = await sql`select ${value} as matched from jsonb_populate_record(null::cases,${JSON.stringify(row)}::jsonb) as c`.execute(db);
 +		expect(result.rows).toEqual([{matched:expected}]);
@@ -360,12 +361,15 @@ index 000000000..1fdd427b5
 +		expect(next.rows[0]).toEqual(baseline[count]);
 +	};
 +	await run(nestedClockFilter(ifExpr(choose,lt(random,literal(1)),lt(literal(1),literal(0)))),false,0);
++	const onDay = eq(dateCoerce(term(prop("visit","raw_text"))),dateLiteral("2026-01-15"));
++	await run(nestedClockFilter(ifExpr(onDay,lt(random,literal(1)),lt(literal(1),literal(0)))),false,0,"2026-01-16");
 +	await run(nestedClockFilter(between(ifExpr(choose,random,term(literal(1))),{lower:literal(0),upper:literal(2)})),true,0);
 +	const repeated=(value:Expression)=>coalesce(coalesce(coalesce(value,early),early),early);
 +	const tail = repeated(repeated(mixedClock(0.5)));
 +	// The first value may change, but it cannot become blank. Its
 +	// eager and selected draws surround a single 64-draw fallback.
 +	await run(eq(coalesce(mixedClock(1),tail),early),true,23*66);
++	await run(eq(coalesce(datetimeCoerce(mixedClock(1)),tail),early),true,23*66);
 +	// The outer calendar and the second argument's replay guard have
 +	// different decisions, even at the same expression depth.
 +	const held=ifExpr(eq(prop("visit","raw_text"),literal("stable")),early,term(prop("visit","stamp")));
@@ -388,7 +392,7 @@ index 000000000..1fdd427b5
 +	const query = (raw_text:string)=>sql`select ${value} from jsonb_populate_record(null::cases,
 +		${JSON.stringify({case_id:"case",case_type:"visit",properties:{raw_text}})}::jsonb) as c`;
 +	interface Node {
-+		"Alias"?:string;
++		"Node Type":string;
 +		"Actual Loops":number;
 +		"Actual Rows":number;
 +		Plans?:Node[];
@@ -396,12 +400,13 @@ index 000000000..1fdd427b5
 +	const plan=await sql<{"QUERY PLAN":[{Plan:Node}]}>`explain (analyze,format json,timing off) ${query("stable")}`.execute(db);
 +	const reads:number[]=[];
 +	const count=(node:Node)=>{
-+		if(node.Alias?.startsWith("instant_reads_")) reads.push(node["Actual Loops"]*node["Actual Rows"]);
++		// These are the only VALUES sources. PostgreSQL can replace
++		// their aliases while planning a correlated expression.
++		if(node["Node Type"] === "Values Scan") reads.push(node["Actual Loops"]*node["Actual Rows"]);
 +		node.Plans?.forEach(count);
 +	};
 +	count(plan.rows[0]["QUERY PLAN"][0].Plan);
-+	expect(reads.length).toBeGreaterThanOrEqual(7);
-+	expect(Math.max(...reads)).toBe(1);
++	expect(reads).toEqual(Array.from({length:7},()=>1));
 +	await expect(query("use-draw").execute(db)).rejects.toMatchObject({code:"22P02",message:expect.stringContaining(LIST_REPLAY_LIMIT)});
 +});
 +
@@ -572,12 +577,25 @@ index 000000000..1fdd427b5
 +			count > 2 ? "2026-01-15T05:00:00Z" : "other",
 +			count,
 +		);
++		await check(
++			switchExpr(
++				stamp,
++				[
++					switchCase(literal(null), term(literal("blank"))),
++					branch(first),
++					...rest.map(branch),
++				],
++				term(literal("other")),
++			),
++			count > 2 ? "2026-01-15T05:00:00Z" : "other",
++			count + 1,
++		);
 +	}
 +});
 +
 +test("a bracket switch shares a stored moment across offsets and keeps a blank arm", async () => {
 +	const { db, ctx, reset, baseline } = await fixture();
-+	const rows = ["2026-01-15T05:00:00.000000Z", "2026-01-15T05:00:00.000001Z", undefined]
++	const rows = ["2026-01-15T05:00:00.000000Z", "2026-01-15T05:00:00.000001Z", undefined, "pending", ""]
 +		.map((stamp, i) => ({ case_id:String(i), case_type:"visit", properties:{stamp} }));
 +	const yes = term(literal("yes"));
 +	const no = term(literal("no"));
@@ -601,9 +619,9 @@ index 000000000..1fdd427b5
 +			from jsonb_populate_recordset(null::cases, ${JSON.stringify(rows)}::jsonb) as c order by c.case_id`;
 +		const {sql:statement, parameters} = query.compile(db);
 +		await reset();
-+		expect((await query.execute(db)).rows.map(r => r.matched)).toEqual([true,false,many]);
-+		// Only the offset match reaches its draw. The next microsecond
-+		// and a missing clock both skip that arm.
++		expect((await query.execute(db)).rows.map(r => r.matched)).toEqual([true,false,many,false,many]);
++		// Only the offset match reaches its draw. A malformed clock
++		// matches neither the instant nor the blank.
 +		const next = await sql<{ draw:number }>`select random() as draw`.execute(db);
 +		expect(next.rows[0]).toEqual(baseline[1]);
 +		return statement.split("'stamp'").length - 1 + parameters.filter(p => p === "stamp").length;
@@ -611,6 +629,32 @@ index 000000000..1fdd427b5
 +	const once = await read(false);
 +	expect(once).toBeGreaterThan(0);
 +	expect(await read(true)).toBe(once);
++});
++
++test("stable datetime conversions use device fields in switch and bracket comparisons", async () => {
++	const { check } = await fixture();
++	const same = datetimeLiteral("2026-01-15T05:00:00Z");
++	for (const [prefix, suffix, expected] of [
++		["pen", "ding", "other"],
++		// Core's fixed seconds slice is empty even though SQL accepts the clock.
++		["2026-01-15T", "05:00Z", "other"],
++		["2026-01-15T", "06:00:00+01:00", "same"],
++		["", "", "blank"],
++	] as const) {
++		const value = datetimeCoerce(concat(term(literal(prefix)), term(literal(suffix))));
++		const selected = switchExpr(
++			value,
++			[
++				switchCase(literal(null), term(literal("blank"))),
++				switchCase(same, term(literal("same"))),
++			],
++			term(literal("other")),
++		);
++		await check("switch", selected, 0, expected, "sort");
++		await check("bracket switch", eq(selected, literal(expected)), 0, true, "bracket");
++		await check("bracket equality", eq(value, same), 0, expected === "same", "bracket");
++		await check("bracket inequality", neq(same, value), 0, expected !== "same", "bracket");
++	}
 +});
 +
 +test("a branch reads a numeric test once and coalesce runs both passes", async () => {
@@ -645,6 +689,62 @@ index 000000000..1fdd427b5
 +			epoch,
 +		);
 +	}
++});
++
++test("stable calendar correction starts from the written day", async () => {
++	const { db, ctx } = await fixture();
++	const raw = term(prop("visit", "raw_text"));
++	const random: Expression = { kind: "call", fn: "random", args: [] };
++	// Force the field-by-field reader without changing the selected value.
++	const fresh = ifExpr(lt(random, literal(1)), raw, term(literal("")));
++	const day = (text: Expression) => compileExpression(dateCoerce(datetimeCoerce(text)), ctx);
++	const rows = [
++		"1500-12-25T05:00:00Z",
++		"1500-03-01T00:15:00+01:00",
++		"0000-01-01T05:00:00Z",
++		"1582-10-15T00:15:00+01:00",
++		"2024-12-31T23:45:00-01:00",
++	].map((raw_text, index) => ({
++		case_type: "visit",
++		case_id: String(index),
++		properties: { raw_text },
++	}));
++	const result = await sql`select (${day(raw)})::text as stable, (${day(fresh)})::text as fresh
++		from jsonb_populate_recordset(null::cases, ${JSON.stringify(rows)}::jsonb) as c
++		order by c.case_id`.execute(db);
++	// SQL dates name the absolute day. Core validates the corrected date
++	// in the Gregorian calendar and applies its Julian adjustment once.
++	expect(result.rows).toEqual([
++		"1501-01-04",
++		"1500-03-09",
++		"0002-12-30 BC",
++		"1582-10-24",
++		"2025-01-01",
++	].map((date) => ({ stable: date, fresh: date })));
++});
++
++test("stable calendar correction rejects a day that Core reads as NaN", async () => {
++	const { db, ctx } = await fixture();
++	// Integer.parseInt accepts these digits for the initial clock. The
++	// expression's numeric day slice does not, so the next parse must fail.
++	const value = datetimeCoerce(concat(term(literal("2026-01-")), term(literal("١٥T05:00:00Z"))));
++	const day = compileExpression(dateCoerce(value), ctx);
++	await expect(sql`select ${day}`.execute(db)).rejects.toMatchObject({ code: "22007" });
++});
++
++test("stable timestamp spellings use Core's offset, fraction and repeated hour", async () => {
++	const { check, db, ctx } = await fixture();
++	for (const [stamp, zone, expected] of [
++		["2026-01-15T05:00:00+0530", "UTC", "00:00:00.000 Z"],
++		["2026-01-15T05:00:01.001", "UTC", "05:00:01.000 Z"],
++		["2026-11-01T05:30:00Z", "America/New_York", "01:30:00.000 -05"],
++	] as const) {
++		const literalClock = term(datetimeLiteral(stamp));
++		for (const value of [literalClock, dateCoerce(literalClock)])
++			await check(stamp, formatDate(value, "%H:%M:%S.%3 %Z"), 0, expected, "filter", zone);
++	}
++	const day = compileExpression(dateCoerce(term(datetimeLiteral("2026-01-15T05:00:00+0530"))), ctx);
++	expect((await sql`select (${day})::text as day`.execute(db)).rows).toEqual([{ day: "2026-01-15" }]);
 +});
 +
 +test("a stable conversion reads the source once and uses Core's clock for each case", async () => {
@@ -1095,7 +1195,7 @@ index e04fba36e..d1449765b 100644
  		date: true,
  		selected: true,
 diff --git a/lib/case-store/sql/compileExpression.ts b/lib/case-store/sql/compileExpression.ts
-index 58614ec44..2baa01d00 100644
+index 58614ec44..3622d3455 100644
 --- a/lib/case-store/sql/compileExpression.ts
 +++ b/lib/case-store/sql/compileExpression.ts
 @@ -68,11 +68,20 @@ import {
@@ -1175,7 +1275,7 @@ index 58614ec44..2baa01d00 100644
  			if (usesCaseDateText(value, ctx)) return compileCaseCopyDate(value, ctx);
  			if (isNumericOperand(value, ctx)) {
  				checkSearchEpochDays(value, "date", ctx);
-@@ -1147,6 +1177,414 @@ function compileScalarLeaf(
+@@ -1147,6 +1177,411 @@ function compileScalarLeaf(
  	return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
  }
  
@@ -1187,9 +1287,9 @@ index 58614ec44..2baa01d00 100644
 +	return selectedValues(value).some(returnsClockCall);
 +}
 +
-+/** Reproduce the printed spelling for fresh fields and calls that can
-+ * pass through a different held class. Ordinary stable comparisons keep
-+ * their typed and indexed operands. A preserved operator never enters. */
++/** A stable conversion can still return text that the device reads by
++ * position. Leave ordinary typed property comparisons on their indexes.
++ * A preserved operator never enters. */
 +export function compileDeviceInstantComparison(
 +	left: DomainExpression,
 +	operator: ComparisonOperator,
@@ -1202,7 +1302,9 @@ index 58614ec44..2baa01d00 100644
 +			drawsPerCaseRowCheck(left) ||
 +			drawsPerCaseRowCheck(right) ||
 +			returnsClockCall(left) ||
-+			returnsClockCall(right)
++			returnsClockCall(right) ||
++			(left.kind !== "term" && suppliesDatetimeConversion(left, ctx)) ||
++			(right.kind !== "term" && suppliesDatetimeConversion(right, ctx))
 +		)
 +	)
 +		return undefined;
@@ -1440,7 +1542,8 @@ index 58614ec44..2baa01d00 100644
 +		!drawn &&
 +		!passed &&
 +		!converted &&
-+		!(dateClock && readingTemporalType(value, ctx) === "datetime")
++		!((dateClock || (value.kind === "term" && value.term.kind === "literal")) &&
++			readingTemporalType(value, ctx) === "datetime")
 +	)
 +		return undefined;
 +	const operand = instantOperand(value, recordQueryContextFor(ctx));
@@ -1456,17 +1559,11 @@ index 58614ec44..2baa01d00 100644
 +	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 +	if (!drawn && !deviceReading) {
 +		const source = deviceTemporalText(value, ctx, !dateClock);
-+		if (!converted) {
-+			const pinned = convertAfterWait(ctx, source, (text) => compilePinnedInstant(text, zone));
-+			// localInstantFields carries three fractional digits into date().
-+			// A comparison of the original timestamp still reads all six.
-+			return dateClock ? sql`date_trunc('milliseconds', ${pinned})` : pinned;
-+		}
-+		// The original and corrected spellings both use Core's binary64
-+		// seconds. The stable calendar can move by whole days in SQL.
-+		return bindOnce("stable_instant_text", source, (text) =>
++		// Even a quoted datetime literal goes through the device's
++		// positional offset, binary64 seconds and local wall-clock parse.
++		return bindOnce("stamp", source, (text) =>
 +			bindOnce(
-+				"stable_wall",
++				"wall",
 +				afterWait(ctx, compileCaseCopiedClock(text, zone)),
 +				(wall) => afterWait(ctx, javaWallInstant(zone,
 +					compileCaseCopiedClock(stableLocalFields(text,wall,zone),zone))),
@@ -1590,7 +1687,7 @@ index 58614ec44..2baa01d00 100644
  /** Core compares the value the chosen branch actually held. A Date's ISO
   * calendar day is its equality text and converts to its whole day number
   * under toNumeric. A quoted timestamp remains text, hence unordered. */
-@@ -1228,6 +1666,11 @@ function heldCoercedText(
+@@ -1228,6 +1663,11 @@ function heldCoercedText(
  				invariant: "a date and time branch reached a scalar comparison",
  			}),
  		);
@@ -1602,7 +1699,7 @@ index 58614ec44..2baa01d00 100644
  	if (operand.class === "literal-instant") {
  		const text = literalInstantText(operand.literal.value);
  		if (text === undefined)
-@@ -1297,6 +1740,19 @@ function compileCaseNodeTestValue(
+@@ -1297,6 +1737,19 @@ function compileCaseNodeTestValue(
  	if ("heldCoreComparison" in expr && expr.heldCoreComparison)
  		return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
  	if (expr.kind === "eq" || expr.kind === "neq") {
@@ -1622,7 +1719,7 @@ index 58614ec44..2baa01d00 100644
  		const left = compileCaseNodeTestValue(expr.left, ctx);
  		const right = compileCaseNodeTestValue(expr.right, ctx);
  		const equals = caseScalarEquality(left, right, ctx);
-@@ -1334,6 +1790,13 @@ function compileCaseNodeTestValue(
+@@ -1334,6 +1787,13 @@ function compileCaseNodeTestValue(
  		return compileSwitch(expr.on, expr.cases, expr.fallback, ctx, branch);
  	if (expr.kind === "coalesce")
  		return compileCoalesce(expr.values, ctx, branch, true);
@@ -1636,7 +1733,7 @@ index 58614ec44..2baa01d00 100644
  	if (expr.kind === "call" && expr.fn === "cond")
  		return compileCaseNodeTestValue(
  			conditionalBranches(expr.args),
-@@ -1344,10 +1807,6 @@ function compileCaseNodeTestValue(
+@@ -1344,10 +1804,6 @@ function compileCaseNodeTestValue(
  		return compileSleep(expr.args, ctx, (value, inner) =>
  			compileCaseNodeTestValue(value, inner, reading),
  		);
@@ -1647,7 +1744,7 @@ index 58614ec44..2baa01d00 100644
  	const answer = deviceAnswerOrLiteral(expr, ctx);
  	if (answer) return answer;
  	const generated = generatedScalar(expr, ctx);
-@@ -1553,9 +2012,12 @@ function compileCaseCopiedClock(
+@@ -1553,9 +2009,12 @@ function compileCaseCopiedClock(
  	const offset = sql.ref("date_parts.offset_milliseconds");
  	const provided = sql`((${parsed} + ${clock}) at time zone 'UTC') - (${offset} * interval '1 millisecond')`;
  	const adjusted = javaLocalTimestamp(zone, provided);
@@ -1661,7 +1758,7 @@ index 58614ec44..2baa01d00 100644
  }
  
  /** XPathEqExpr.testEquality checks either operand for a Boolean before
-@@ -1645,8 +2107,12 @@ function compileCaseCompressedId(
+@@ -1645,8 +2104,12 @@ function compileCaseCompressedId(
   * the same rows. A text array keeps nulls and arbitrary IDs distinct. */
  function drawRow(ctx: ExpressionCompileContext) {
  	const row = sql.ref<string>(`${ctx.anchorAlias}.case_id`);
@@ -1676,7 +1773,7 @@ index 58614ec44..2baa01d00 100644
  	return sql<string>`array[${row}, ${sql.join(keys)}]::text`;
  }
  
-@@ -1726,8 +2192,11 @@ function compileSleep(
+@@ -1726,8 +2189,11 @@ function compileSleep(
  	const accepted = ctx.deferredWait
  		? sql<boolean>`(case when ${negative} then ${ctx.deferredWait.mark} is null
  				else not (${ctx.deferredWait.failed}) end)`
@@ -1690,7 +1787,7 @@ index 58614ec44..2baa01d00 100644
  	return sql`(case when ${accepted} then (${compileValue(value, ctx)}) end)`;
  }
  
-@@ -2242,6 +2711,16 @@ export function compileReadingText(
+@@ -2242,6 +2708,16 @@ export function compileReadingText(
  ): AliasableExpression<unknown> {
  	if (expr.kind === "call" && expr.fn === "sleep")
  		return compileSleep(expr.args, ctx, compileReadingText);
@@ -1707,7 +1804,7 @@ index 58614ec44..2baa01d00 100644
  	if (
  		expr.kind === "term" &&
  		expr.term.kind === "form-node" &&
-@@ -3701,6 +4180,8 @@ function compileCondTest(
+@@ -3701,6 +4177,8 @@ function compileCondTest(
  	ctx: ExpressionCompileContext,
  	predicate: NonNullable<ExpressionCompileContext["compilePredicate"]>,
  ): Expression<unknown> {
@@ -1716,7 +1813,7 @@ index 58614ec44..2baa01d00 100644
  	if (condition.kind === "term" || isConditionArm(condition))
  		return predicate(condition, ctx);
  	return compileScalarTest(condition, ctx, "comparison");
-@@ -3761,6 +4242,11 @@ type ReplayCheck = (
+@@ -3761,6 +4239,11 @@ type ReplayCheck = (
  ) => Expression<SqlBool>;
  
  export interface RowEffects {
@@ -1728,29 +1825,17 @@ index 58614ec44..2baa01d00 100644
  	readonly waits: boolean;
  	readonly draws: RowEffect;
  	/** A wait which is not known to be nonnegative. */
-@@ -3833,8 +4319,11 @@ function conditionalEffects(
+@@ -3833,6 +4316,9 @@ function conditionalEffects(
  	if (test.kind === "not")
  		return conditionalEffects(test.clause, no, yes, cache);
  	const condition = rowEffects(test, cache);
-+	// A replay check runs before the eager arguments. Even a stable
-+	// selector can fail on a malformed clock. Leave that test in place
-+	// so a later parse cannot mask a wait that failed earlier.
++	// A stable selector can settle the active arm on this case, including
++	// a calendar comparison. The parent must keep that decision behind
++	// any preceding argument that can fail.
  	if (!condition.draws && !condition.waits && yes === no) return yes;
--	if (!condition.draws && !condition.waits)
-+	if (!condition.draws && !condition.waits && !condition.mayFailClock)
+ 	if (!condition.draws && !condition.waits)
  		return selectedEffects(
- 			(ctx) =>
- 				sql`case when (${ifTest(test, ctx, scalarTest ? compileCondTest : undefined)}) then 0 else 1 end`,
-@@ -3883,7 +4372,7 @@ function branchEffects(
- 		return conditionalEffects(node, NO_EFFECTS, NO_EFFECTS, cache);
- 	if (node.kind === "switch") {
- 		const selector = rowEffects(node.on, cache);
--		if (!selector.waits && !selector.draws)
-+		if (!selector.waits && !selector.draws && !selector.mayFailClock)
- 			return selectedEffects(
- 				(ctx) => switchIndex(node.on, node.cases, ctx),
- 				[
-@@ -3933,9 +4422,27 @@ export function rowEffects(
+@@ -3933,9 +4419,29 @@ export function rowEffects(
  	const known = cache.get(node);
  	if (known) return known;
  	const branches = branchEffects(node, cache);
@@ -1761,6 +1846,8 @@ index 58614ec44..2baa01d00 100644
 +		? node.term.kind === "literal" && node.term.data_type === "datetime" && !!node.term.value
 +		: node.kind === "coalesce"
 +			? node.values.some(v=>rowEffects(v,cache).presentClock)
++			: node.kind === "datetime-coerce" ? rowEffects(node.value, cache).presentClock
++			: node.kind === "call" && node.fn === "sleep" && node.args[1] ? rowEffects(node.args[1],cache).presentClock
 +			: (node.kind === "if" || node.kind === "switch" || (node.kind==="call" && node.fn==="cond")) &&
 +				selectedValues(node).every(v=>rowEffects(v,cache).presentClock);
 +	let clock = isRowClock(node);
@@ -1780,25 +1867,38 @@ index 58614ec44..2baa01d00 100644
  	}
  	const pause = node.kind === "call" && CASE_ROW_PAUSE_FUNCTIONS.has(node.fn);
  	const duration = pause ? node.args[0] : undefined;
-@@ -3962,11 +4469,15 @@ export function rowEffects(
+@@ -3954,6 +4460,7 @@ export function rowEffects(
+ 	let mayFailWait = canFail;
+ 	let redrawWait: RowEffect = false;
+ 	let drawnGuard: RowEffect = false;
++	let earlierFailure = false;
+ 	for (const child of expressionChildren(node)) {
+ 		if (child.kind === "relation") continue;
+ 		const nested = rowEffects(child.value, cache);
+@@ -3962,12 +4469,19 @@ export function rowEffects(
  		// Never read a later selector before an earlier failure or
  		// outside its short-circuit guard.
  		const guard = guardsLaterValue(node, child.role);
 +		// The selector itself always runs on this row. Only later
 +		// comparisons and value arms can be skipped by its result.
-+		const first = ((node.kind === "in" || node.kind === "between") && child.role.slot === "left")
-+			|| (node.kind === "switch" && child.role.slot === "on")
-+			|| ((node.kind === "multi-select-contains" || node.kind === "within-distance") && child.role.slot === "property");
++		const slot = child.role.kind === "form-step-filter" ? undefined : child.role.slot;
++		const first = ((node.kind === "in" || node.kind === "between") && slot === "left")
++			|| (node.kind === "switch" && slot === "on")
++			|| ((node.kind === "multi-select-contains" || node.kind === "within-distance") && slot === "property");
  		const local =
 -			!guard &&
 +			(first || (!guard && node.kind !== "switch")) &&
  			child.role.kind !== "form-step-filter" &&
  			child.role.slot !== "where" &&
 -			node.kind !== "switch" &&
- 			(!mayFailWait || child.value === duration);
+-			(!mayFailWait || child.value === duration);
++			(!mayFailWait || child.value === duration) &&
++			!(earlierFailure && nested.mayFailClock);
++		earlierFailure ||= nested.mayFailWait || !!nested.mayFailClock;
  		const draw = local ? nested.draws : Boolean(nested.draws);
  		redrawWait = eitherEffect(
-@@ -3978,10 +4489,12 @@ export function rowEffects(
+ 			redrawWait,
+@@ -3978,10 +4492,12 @@ export function rowEffects(
  		if (nested.mayFailWait) redrawWait = eitherEffect(redrawWait, drawnGuard);
  		if (guard) drawnGuard = eitherEffect(drawnGuard, draw);
  		waits ||= nested.waits;
@@ -1812,7 +1912,7 @@ index 58614ec44..2baa01d00 100644
  	cache.set(node, effects);
  	return effects;
  }
-@@ -3990,6 +4503,67 @@ export function rowEffects(
+@@ -3990,6 +4506,67 @@ export function rowEffects(
  // Stable waits and arguments visited only by the eager pass cost no level.
  const MAX_LIST_REPLAYS = 6;
  
@@ -1844,7 +1944,7 @@ index 58614ec44..2baa01d00 100644
 +	const inner = plan ? {...ctx,rowEffects:cache,replayChecks:plan.checks} : {...ctx,rowEffects:cache};
 +	const pair = readInstantPair(ctx.instantIteration,
 +		iteration=>clockRead(inner,iteration,source,read),
-+		plan?.needed,result);
++		plan && sql`(${plan.needed})`,result);
 +	return plan ? sql`(${plan.prefix} select ${pair})` : pair;
 +}
 +
@@ -1880,7 +1980,7 @@ index 58614ec44..2baa01d00 100644
  /** A fallback chain can ask the same question at every level. Give each
   * stable choice one name, in dependency order, so even alternating choices
   * and fallbacks print each check once. A scalar reference inside CASE keeps
-@@ -3999,6 +4573,7 @@ function replayPlan(
+@@ -3999,6 +4576,7 @@ function replayPlan(
  	index: number,
  	effect: RowEffect,
  	selected: Expression<unknown>,
@@ -1888,7 +1988,7 @@ index 58614ec44..2baa01d00 100644
  ) {
  	const row = operandRow(ctx);
  	const existing = ctx.replayChecks?.row.every((key, i) => key === row[i])
-@@ -4012,7 +4587,7 @@ function replayPlan(
+@@ -4012,7 +4590,7 @@ function replayPlan(
  		if (ref) return ref;
  		const value = check(ctx, read);
  		const name = sql.id(
@@ -1897,7 +1997,7 @@ index 58614ec44..2baa01d00 100644
  		);
  		declarations.push(
  			sql`${name} as materialized (select (${value}) as active)`,
-@@ -4026,13 +4601,103 @@ function replayPlan(
+@@ -4026,13 +4604,103 @@ function replayPlan(
  		effect === true
  			? selected
  			: sql`case when ${selected} then ${read(effect)} else false end`;
@@ -2001,7 +2101,7 @@ index 58614ec44..2baa01d00 100644
  /** Skip blank values while preserving the result's SQL type. Casting only
   * the blank check avoids comparing numbers, dates or booleans with `''`. */
  function compileCoalesce(
-@@ -4043,14 +4708,51 @@ function compileCoalesce(
+@@ -4043,14 +4711,51 @@ function compileCoalesce(
  ): AliasableExpression<unknown> {
  	const cache = parent.rowEffects ?? new Map<ExpressionNode, RowEffects>();
  	const ctx = parent.rowEffects ? parent : { ...parent, rowEffects: cache };
@@ -2058,7 +2158,7 @@ index 58614ec44..2baa01d00 100644
  		const v = values[index];
  		// A standalone SELECT resolves an untyped NULL to text. Omit literal
  		// nulls instead, retaining the original positions for blank handling.
-@@ -4060,73 +4762,45 @@ function compileCoalesce(
+@@ -4060,73 +4765,56 @@ function compileCoalesce(
  		// looking for the first nonblank one. Even the fallback can fail a
  		// wait. A stable value serves both passes. A draw can take a different
  		// branch on the second pass, which runs only if this value is needed.
@@ -2112,8 +2212,19 @@ index 58614ec44..2baa01d00 100644
 -				promotions[index],
 -				unpack,
 +		if (replayTail) {
-+			const participants = values.slice(index).map(value => rowEffects(value,cache).draws);
-+			const draws = participants.reduce(eitherEffect);
++			// The decision to start a second pass comes before the eager
++			// arguments. A later calendar cannot run here if an earlier
++			// argument could fail first. Keep each individual decision lazy
++			// for the reached argument on the second pass.
++			let earlierFailure = false;
++			let draws:RowEffect = false;
++			const participants = values.slice(index).map(value => {
++				const current = rowEffects(value,cache);
++				draws = eitherEffect(draws, earlierFailure && current.mayFailClock
++					? Boolean(current.draws) : current.draws);
++				earlierFailure ||= current.mayFailWait || !!current.mayFailClock;
++				return current.draws;
++			});
 +			compiled = boundedReplay(
 +				ctx, index, draws, valueContext.numericBranchCondition ?? sql`true`,
 +				(inner, pass) => compileCoalescePass(
@@ -2166,7 +2277,7 @@ index 58614ec44..2baa01d00 100644
  			valueExprs.push(compiled);
  			break;
  		}
-@@ -4144,7 +4818,7 @@ function compileCoalesce(
+@@ -4144,7 +4832,7 @@ function compileCoalesce(
  			? query.crossJoinLateral(projection)
  			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
  		const value = branchValueRef(alias);
@@ -2175,7 +2286,7 @@ index 58614ec44..2baa01d00 100644
  			valueExprs.push(value);
  			break;
  		}
-@@ -4157,9 +4831,20 @@ function compileCoalesce(
+@@ -4157,9 +4845,20 @@ function compileCoalesce(
  					? sql<SqlBool>`(${value} is null or octet_length(${value}) = 0)`
  					: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
  		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
@@ -2197,7 +2308,7 @@ index 58614ec44..2baa01d00 100644
  		);
  	}
  	return query
-@@ -4187,7 +4872,10 @@ function ifTest(
+@@ -4187,7 +4886,10 @@ function ifTest(
  			}),
  		);
  	}
@@ -2209,13 +2320,12 @@ index 58614ec44..2baa01d00 100644
  }
  
  function compileIf(
-@@ -4273,6 +4961,61 @@ function switchDispatch(
+@@ -4273,6 +4975,83 @@ function switchDispatch(
  	ctx: ExpressionCompileContext,
  ) {
  	const drawn = drawsPerCaseRowCheck(on);
 +	if (
 +		ctx.reading !== "search" &&
-+		(ctx.caseDatumPosition !== undefined || drawn || returnsClockCall(on)) &&
 +		cases.some(({ when }) => when.kind === "literal" && when.data_type === "datetime")
 +	) {
 +		const types = recordQueryContextFor(ctx);
@@ -2231,47 +2341,70 @@ index 58614ec44..2baa01d00 100644
 +				instant: operand.kind === "leaf" && operand.class === "literal-instant",
 +			};
 +		});
-+		const clock = tests.find(test => test.instant);
-+		if (clock && comparisonPlan("eq", subject, clock.operand) === "lowered") {
-+			const dispatch = (equal: (test: (typeof tests)[number]) => Expression<unknown>) => {
-+				const clauses = tests.map((test, index) =>
-+					sql`when ${equal(test)} then ${eb.lit(index)}`);
-+				return sql`(case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end)`;
++		const first = tests.findIndex((test) => test.instant);
++		if (first >= 0 && comparisonPlan("eq", subject, tests[first].operand) === "lowered") {
++			type Test = (typeof tests)[number];
++			const dispatch = (
++				equal: (test: Test) => Expression<unknown>,
++				start = 0,
++				end = cases.length,
++				fallback: Expression<unknown> = eb.lit(cases.length),
++			) => {
++				const clauses = tests.slice(start, end).map((test, i) =>
++					sql`when ${equal(test)} then ${eb.lit(start + i)}`);
++				return sql`(case ${sql.join(clauses, sql` `)} else ${fallback} end)`;
 +			};
-+			// A bracket normally compares held strings. Keep a stable
-+			// clock typed so different spellings of one instant match,
-+			// and a blank arm still tests for a missing value.
-+			if (
-+				!drawn && !returnsClockCall(on) &&
-+				readingTemporalType(on, ctx) === "datetime" &&
-+				tests.every(({instant, match}) => instant ||
-+					(match.term.kind === "literal" && (match.term.value === null || match.term.value === "")))
-+			)
-+				return bindOnce("switch_instant", compileExpression(on, ctx), value =>
-+					dispatch(({instant, match}) => instant
-+						? sql`${value} = ${compileExpression(match, ctx)}`
-+						: sql`${value} is null`));
-+			const printed = (shared?: AliasableExpression<unknown>) =>
-+				dispatch(({ match, operand, instant }) => instant
-+					? compareInstantMicros(
-+							shared ?? compileInstantMicros(subject, on, ctx),
-+							"=",
-+							compileInstantMicros(operand, match, ctx),
-+						)
++			const same = (value: AliasableExpression<unknown>, test: Test) =>
++				compareInstantMicros(value, "=", compileInstantMicros(test.operand, test.match, ctx));
++			if (drawn)
++				return dispatch((test) => test.instant
++					? same(compileInstantMicros(subject, on, ctx), test)
 +					: caseScalarEquality(
-+							compileCaseNodeTestValue(on, ctx),
-+							compileCaseNodeTestValue(match, ctx),
++							compileCaseNodeTestValue(on, ctx, "comparison"),
++							compileCaseNodeTestValue(test.match, ctx),
 +							ctx,
 +						));
-+			return !drawn && tests.every(test => test.instant)
-+				? bindOnce("switch_instant", compileInstantMicros(subject, on, ctx), printed)
-+				: printed();
++			if (tests.every((test) => test.instant))
++				return bindOnce("switch_instant", compileInstantMicros(subject, on, ctx),
++					(value) => dispatch((test) => same(value, test)));
++
++			// Keep the original text for bare tests. A value like "pending"
++			// has no instant, but it isn't blank. Only the first reached
++			// instant arm needs the parse, and all later arms share it.
++			const mixed = (
++				text: AliasableExpression<unknown>,
++				micros: AliasableExpression<unknown>,
++			) => {
++				const bare = ({ match }: Test) =>
++					match.term.kind === "literal" && (match.term.value === null || match.term.value === "")
++						? sql`coalesce(${text}, '') = ''`
++						: caseScalarEquality(
++								sql`to_jsonb((${text})::text)`,
++								compileCaseNodeTestValue(match, ctx),
++								ctx,
++							);
++				const parsed = bindOnce("switch_instant", micros, (value) =>
++					dispatch((test) => test.instant ? same(value, test) : bare(test), first));
++				return first === 0 ? parsed : dispatch(bare, 0, first, parsed);
++			};
++			const fields = instantOperations(ctx);
++			// A typed call can return unparsed text. Its format-date belongs
++			// to the instant comparison and must stay behind earlier tests.
++			if (on.kind === "call" && subject.kind === "leaf" && subject.class === "typed")
++				return bindOnce("switch_clock", heldClockValue(on, ctx), (held) =>
++					mixed(
++						sql`case when jsonb_typeof(${held}) = 'array' then ${held}->>0 else ${held} #>> '{}' end`,
++						bindOnce("switch_text", formatInstant(bareClockInstant(held, ctx), INSTANT_TEXT_PATTERN, ctx),
++							(text) => instantFieldMicros(fields, text)),
++					));
++			return bindOnce("switch_text", instantText(subject, ctx, "value"), (text) =>
++				mixed(text, instantFieldMicros(fields, text)));
 +		}
 +	}
  	if (ctx.caseDatumPosition !== undefined) {
  		if (drawn) {
  			const clauses = cases.map(
-@@ -4685,6 +5428,8 @@ function compileDateFormattingInstant(
+@@ -4685,6 +5464,8 @@ function compileDateFormattingInstant(
  	date: DomainExpression,
  	ctx: ExpressionCompileContext,
  ): AliasableExpression<unknown> {
@@ -2280,7 +2413,7 @@ index 58614ec44..2baa01d00 100644
  	if (date.kind === "if")
  		return compileIf(
  			date.cond,
-@@ -4708,8 +5453,20 @@ function compileDateFormattingInstant(
+@@ -4708,8 +5489,20 @@ function compileDateFormattingInstant(
  	if (date.kind === "call" && date.fn === "sleep")
  		return compileSleep(date.args, ctx, compileDateFormattingInstant);
  	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
@@ -2303,7 +2436,7 @@ index 58614ec44..2baa01d00 100644
  	// A text or a number reaches Core's `format-date` as itself, which
  	// `FunctionUtils.java::toDate` reads: text through
  	// `DateUtils.java::parseDateTime` (its own calendar day, an offset's clock
-@@ -4732,6 +5489,14 @@ function compileFormatDate(
+@@ -4732,6 +5525,14 @@ function compileFormatDate(
  	date: DomainExpression,
  	pattern: string | DomainExpression,
  	ctx: ExpressionCompileContext,
@@ -2318,7 +2451,7 @@ index 58614ec44..2baa01d00 100644
  ): AliasableExpression<unknown> {
  	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
  	const wirePattern = fixedDatePattern(pattern);
-@@ -4772,24 +5537,21 @@ function compileFormatDate(
+@@ -4772,24 +5573,21 @@ function compileFormatDate(
  			? sqlTextValue("")
  			: eb.fn<string>("concat", parts);
  	};
@@ -2411,10 +2544,10 @@ index 7e34bcd0f..c4f20450e 100644
  		left.kind === "count" &&
 diff --git a/lib/case-store/sql/instantFields.ts b/lib/case-store/sql/instantFields.ts
 new file mode 100644
-index 000000000..de12eade0
+index 000000000..31a138c9d
 --- /dev/null
 +++ b/lib/case-store/sql/instantFields.ts
-@@ -0,0 +1,350 @@
+@@ -0,0 +1,371 @@
 +import { type AliasableExpression, sql } from "kysely";
 +import {
 +	type InstantFields,
@@ -2431,10 +2564,9 @@ index 000000000..de12eade0
 +
 +type Value = AliasableExpression<unknown>;
 +
-+/** The first parse has checked the written date, kept that date and
-+ * supplied the device clock. PostgreSQL can add the calendar correction
-+ * directly, including across months and leap years. Hold each input once
-+ * instead of expanding the device's day calculation in every expression. */
++/** The first parse supplies the device clock. Its date already includes
++ * Java's Julian calendar adjustment, so only the written fields can
++ * supply the calendar for the second parse. */
 +export function stableLocalFields(text:Value,wall:Value,zone:string):Value {
 +	const parts:Value[]=[];
 +	const hold=(value:Value)=>{
@@ -2442,7 +2574,22 @@ index 000000000..de12eade0
 +		parts.push(sql`lateral(select ${value} v offset 0) ${sql.id(key)}`);
 +		return sql.ref(`${key}.v`);
 +	};
-+	const {zoned,utcMinute,seconds,milliseconds}=writtenClockFields(instantSql,text,hold);
++	// A stable value needs one UTF-16 projection for all slices. Only a
++	// two-character field, possibly prefixed by 0, becomes a number here.
++	// No accepted decimal of that length can overflow or underflow.
++	const units = hold(fieldUnits(text));
++	const fields: Omit<InstantFields<Value>, "clock"> = {
++		...instantSql,
++		length: (s) => sql`length(${s})`,
++		piece: (s, start, end) => end === undefined
++			? sql`substr(${s},${sql.lit(start + 1)})`
++			: sql`coalesce(substring(${s} from ${`^.{${start}}(.{${end - start}})`}), '')`,
++		number: (s) => sql`coalesce(substring(btrim(${s},${JAVA_TRIMMED_CHARACTERS}) from ${PLAIN_DECIMAL_PATTERN})::float8,'NaN')`,
++		// Both operations read a held reference to the marked clock.
++		before: (s, mark) => sql`left(${s},greatest(0,strpos(${s},${mark})-1))`,
++		after: (s, mark) => sql`substr(${s},strpos(${s},${mark})+1)`,
++	};
++	const {zoned,utcMinute,seconds,milliseconds}=writtenClockFields(fields,units,hold);
 +	const instant = hold(javaWallInstant(zone,wall));
 +	const local = hold(javaLocalTimestamp(zone,instant));
 +	const written = hold(utcMinute);
@@ -2452,9 +2599,16 @@ index 000000000..de12eade0
 +	const minutes = hold(sql`trunc(extract(epoch from (${local} - (${instant} at time zone 'UTC')))/60)::int`);
 +	const printed = sql`(case when abs(${minutes})<60 then abs(${minutes})/10 else ${minutes}/60 end)*60`;
 +	const days = hold(sql`floor((${printed} - ${device} + ${written})/1440+0.5)`);
-+	const day = hold(sql`case when ${days} <> 'NaN'::float8 then ${wall}::date + ${days}::int end`);
-+	const label = sql`case when ${day} < date '0001-01-01' then '0000-' || to_char(${day},'MM-DD')
-+		else to_char(${day},'YYYY-MM-DD') end`;
++	// Shift by one Gregorian cycle so year 0000 and both its neighbours
++	// exist in PostgreSQL. Render the year with the device's digit slice.
++	const day = hold(sql`case when ${days} <> 'NaN'::float8 and ${units} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
++		then make_date(left(${units},4)::int+400,substr(${units},6,2)::int,substr(${units},9,2)::int)+${days}::int end`);
++	// DateUtils accepts non-ASCII decimal digits. The day expression
++	// still reads its two characters as a Core number (possibly NaN).
++	const target = fields.number(fields.piece(units,8,10));
++	const label = sql`case when ${day} is null then left(${units},8)||substr((100+${target}+${days})::text,2)
++		else (case when ${day} >= date '10400-01-01' then '10000'
++			else substr((9600+extract(year from ${day}))::text,2) end)||to_char(${day},'-MM-DD') end`;
 +	return sql`(select case when ${zoned} then concat(${label},'T',to_char(${local},'HH24:MI'),':',
 +		${seconds},'.',${milliseconds},'5+00:',${device}-${written}+1440*${days}) else ${text} end
 +		from ${sql.join(parts,sql` cross join `)})`;
@@ -3912,7 +4066,7 @@ index f3c7fbf7d..1a94f0a91 100644
  (`lib/commcare/xpath/wire/fromExpression.ts`), so neither lowers or refuses
 diff --git a/lib/domain/expression/instantFields.ts b/lib/domain/expression/instantFields.ts
 new file mode 100644
-index 000000000..ffbcee609
+index 000000000..461278191
 --- /dev/null
 +++ b/lib/domain/expression/instantFields.ts
 @@ -0,0 +1,273 @@
@@ -4054,7 +4208,7 @@ index 000000000..ffbcee609
 + * for text a form supplied. Keep the original seconds until the reader
 + * parses them. A fresh source must run again at each use of a field. */
 +export function writtenClockFields<T>(
-+	p:InstantFields<T>,
++	p:Omit<InstantFields<T>,"clock">,
 +	text:T,
 +	hold:(field:T)=>T = field=>field,
 +) {
