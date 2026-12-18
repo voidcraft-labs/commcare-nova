@@ -119,7 +119,7 @@ export function PersistentCaseTile(props: PersistentCaseTileProps) {
 		deviceScoped: true,
 		scopeKey: restoreScopeKey,
 		search: searchReading !== undefined,
-		resultDetail,
+		resultDetail: resultDetail && { ...resultDetail, pinned: mode ?? "tile" },
 		...(searchReading !== undefined && {
 			searchAnswers: searchReading.answers,
 		}),
@@ -136,6 +136,9 @@ export function PersistentCaseTile(props: PersistentCaseTileProps) {
 			doc: blueprint,
 			moduleUuid,
 			reading: searchReading === undefined ? "casedb" : "results",
+			completedSearch:
+				resultDetail !== undefined &&
+				(selectionMenuUuid === undefined || selectionMenuUuid === moduleUuid),
 		},
 	);
 	/* A tile reads a link column as the platform's list draws it. */
@@ -207,41 +210,13 @@ export function PersistentCaseTile(props: PersistentCaseTileProps) {
 												expanded ? "collapseCaseDetails" : "expandCaseDetails",
 											)}
 										</Button>
-										{expanded &&
-											(inlineModuleUuid === moduleUuid ? (
-												<CaseDetailFields
-													config={inlineConfig}
-													columns={orderedColumns(
-														inlineConfig,
-														"detail",
-													).filter((col) => col.visibleInDetail !== false)}
-													row={state.row}
-													displayContext={displayContext}
-													recordRead={{
-														appId,
-														moduleUuid,
-														blueprint,
-														caseType,
-														caseTypes,
-														language: language.language,
-														caseListConfig: inlineConfig,
-														ancestorDepth: 0,
-														selectionMenuUuid,
-														deviceScoped: true,
-														scopeKey: restoreScopeKey,
-														search: !!searchReading,
-														resultDetail,
-														searchAnswers: searchReading?.answers,
-														positionScreen: "detail",
-													}}
-												/>
-											) : (
-												<InlineCaseDetails
-													{...props}
-													moduleUuid={inlineModuleUuid}
-													config={inlineConfig}
-												/>
-											))}
+										{expanded && (
+											<InlineCaseDetails
+												{...props}
+												moduleUuid={inlineModuleUuid}
+												config={inlineConfig}
+											/>
+										)}
 									</>
 								)}
 							</>
@@ -268,8 +243,8 @@ export function PersistentCaseTile(props: PersistentCaseTileProps) {
 	);
 }
 
-/** A local long detail can supply the expanded view when the pinned tile's
- * own menu has no Details. Its expressions belong to that local menu. */
+/** Expanding reads the long detail with its own columns and current fix,
+ * even when the same menu supplied the pinned tile. */
 function InlineCaseDetails({
 	blueprint,
 	moduleUuid,
@@ -284,12 +259,14 @@ function InlineCaseDetails({
 	fallbackProperties,
 }: PersistentCaseTileProps) {
 	const message = useWorkerMessage();
+	const { language } = useBuilderLanguage();
 	const previewRun = usePreviewSessionId();
 	const resultDetail = searchReading?.detailOpening && {
 		...searchReading.detailOpening,
 		previewRun,
 	};
 	const { state, reload } = useCaseData({
+		language,
 		blueprint,
 		moduleUuid,
 		selectionMenuUuid,
@@ -314,6 +291,9 @@ function InlineCaseDetails({
 			doc: blueprint,
 			moduleUuid,
 			reading: searchReading ? "results" : "casedb",
+			completedSearch:
+				resultDetail !== undefined &&
+				(selectionMenuUuid === undefined || selectionMenuUuid === moduleUuid),
 		},
 	);
 	if (state.kind === "idle" || state.kind === "loading")
@@ -335,6 +315,7 @@ function InlineCaseDetails({
 			row={state.row}
 			displayContext={display}
 			recordRead={{
+				language,
 				appId,
 				moduleUuid,
 				blueprint,

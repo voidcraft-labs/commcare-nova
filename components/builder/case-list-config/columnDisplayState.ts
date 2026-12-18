@@ -1,4 +1,7 @@
-import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
+import {
+	columnExpressionOptions,
+	expressionEditVerdict,
+} from "@/lib/doc/hooks/predicateVerdicts";
 import type { Column, ColumnKind } from "@/lib/domain";
 import {
 	calculatedColumn,
@@ -276,7 +279,11 @@ export function columnAdmittedForContext(
 		const context = ctx.expressionContextForColumn?.(column);
 		return (
 			context !== undefined &&
-			expressionEditVerdict(column.expression, context).ok
+			expressionEditVerdict(
+				column.expression,
+				context,
+				columnExpressionOptions(column).candidateEditVerdict,
+			).ok
 		);
 	}
 	const property = resolveColumnProperty(

@@ -53,6 +53,7 @@ import type {
 	RelationPath,
 	RelationStep,
 } from "@/lib/domain/expression/types";
+import { UnrepresentableSearchResultTextError } from "./errors";
 import type { LookupTableSchemas } from "./sql/compileLookup";
 import type { TermBindings } from "./sql/compileTerm";
 import type {
@@ -200,6 +201,38 @@ export interface SearchResultInstance extends DeviceCaseDatabase {
 	readonly indexedSupportingIds?: readonly string[];
 }
 
+/** Apply after joining any UTF-16 halves. A decoded JSON property can
+ * include U+0000, which neither a Postgres sort key nor a saved App Test
+ * observation can hold. Refuse it even in a display-only field. */
+export function presentSearchResultText(text: string): string {
+	if (text.includes("\0")) throw new UnrepresentableSearchResultTextError();
+	return text.toWellFormed();
+}
+
+/** A long string shared across the sort, such as joined case names, travels
+ * once. A number in a cell's pieces is an index into that column's text. */
+export type SearchSortCell = string | readonly (number | string)[];
+export interface SearchSortColumn {
+	readonly cells: Readonly<Record<string, SearchSortCell>>;
+	readonly shared: readonly string[];
+	/** AsyncEntity compares these diagnostics without normalizing them. */
+	readonly failedIds?: readonly string[];
+	/** Large columns continue in case order. Each batch owns its cells and
+	 * failures and keeps the same append-only dictionary for this field. */
+	readonly next?: () => SearchSortColumn;
+}
+/** A device may need to evaluate a Results field over its full response
+ * before the store can order the eligible cases. Consume each field once,
+ * including all its batches, before requesting the next. The callback and
+ * its iterator do no I/O in the transaction. */
+export type SearchSortValues = Iterable<
+	readonly [uuid: string, column: SearchSortColumn]
+>;
+export type ProjectSearchSort = (
+	instance: SearchResultInstance,
+	caseIds: readonly string[],
+) => SearchSortValues;
+
 export interface DeviceCaseDatabase {
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
@@ -330,9 +363,19 @@ export type CaseUpdateArgs = {
 export type SortKey = {
 	readonly showOwner?: "name";
 	/** Core's AsyncEntity normalizes a sort value before testing for a
-	 * blank or applying the comparator. Template fallbacks stay raw. */
+	 * blank or applying the comparator. Template fallbacks and error
+	 * diagnostics stay raw. */
 	readonly normalizeSort?: true;
 } & (
+	| {
+			/** A device field over the captured Search response. A distance
+			 * order has its own metres value beside the displayed coordinates. */
+			readonly kind: "projected-search";
+			readonly valueId: string;
+			readonly comparator: "text" | "integer" | "decimal";
+			readonly direction: "asc" | "desc";
+			readonly blanks: "first" | "last";
+	  }
 	| {
 			readonly kind: "expression";
 			readonly expression: DomainExpression;
@@ -344,6 +387,10 @@ export type SortKey = {
 				/** A Web Apps deferred field read only if earlier keys tie. */
 				deferredWait?: true;
 			};
+			/** A completed Search orders this field by its displayed value.
+			 * Only Web Apps has a submitted prompt instance. */
+			readonly resultColumnUuid?: Uuid;
+			readonly resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
 			readonly comparator: "text" | "integer" | "decimal";
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";
@@ -1447,6 +1494,7 @@ export interface CaseStore extends SchemaCaseStore {
 			| "unindexedSearchResults"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
+		projectSort?: ProjectSearchSort,
 	): Promise<SearchResultsPage>;
 	readSearchResultInstance(args: QueryArgs): Promise<SearchResultInstance>;
 	/** The native case-fixture query reads the supplied identities and their

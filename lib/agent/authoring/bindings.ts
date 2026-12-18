@@ -16,6 +16,7 @@ import {
 	type Module,
 	menuWithInheritedCaseSettings,
 	moduleUuidOfForm,
+	type SearchInputDef,
 	searchInputRuntimeValueType,
 	type Uuid,
 } from "@/lib/domain";
@@ -23,6 +24,7 @@ import {
 	namedEntrySupplies,
 	namedEntrySupplyRead,
 } from "@/lib/domain/advancedEntryDatums";
+import { partAnswer } from "@/lib/domain/answers";
 import { detailTabForColumn } from "@/lib/domain/detailTabs";
 import {
 	formExpressionFacts,
@@ -167,8 +169,20 @@ export function authoringValueScope(
 	let enclosing = input;
 	let candidateCaseType: string | undefined;
 	let rowTable: string | undefined;
+	let columnOutput = false;
 	for (const [at, segment] of path.entries()) {
 		if (enclosing !== null && typeof enclosing === "object") {
+			// A calculated column has two possible display formulas. An
+			// independent ordering formula also has an expression, but no
+			// calculated column around it.
+			if (
+				"kind" in enclosing &&
+				enclosing.kind === "calculated" &&
+				(segment === "expression" ||
+					(segment === "searchResultCalculation" &&
+						path[at + 1] === "expression"))
+			)
+				columnOutput = true;
 			// A Details tab over child cases holds its filter beside the child
 			// type, so the filter reads each child as its row.
 			if (
@@ -193,6 +207,7 @@ export function authoringValueScope(
 	}
 	return new AuthoringScope({
 		...options,
+		columnOutput,
 		...(candidateCaseType && {
 			candidateCaseType,
 			selectedCaseType: options.currentCaseType,
@@ -238,6 +253,7 @@ export function readScopeOptions(
 
 export interface AuthoringScopeOptions {
 	doc: BlueprintDoc;
+	columnOutput?: boolean;
 	/** Only the existing record expression at the addressed edit. */
 	currentRecordExpression?: Expression;
 	formUuid?: Uuid;
@@ -273,9 +289,58 @@ function one<T>(
 	return found[0];
 }
 
+/** Authoring names the prompt, including a parent-property prompt, by
+ * its own name. Only the wire uses the submitted request key. */
+const menuInputs = partAnswer(
+	"authoring Search fields",
+	(inputs: readonly SearchInputDef[]) =>
+		inputs.map((input) => ({
+			uuid: input.uuid,
+			name: input.name,
+			data_type: searchInputRuntimeValueType(input),
+		})),
+	{ heldWhileDeriving: true },
+);
+
+function searchAddress(input: SearchInputDecl): string {
+	return input.supplierId === undefined
+		? input.name
+		: `${input.supplierId}/${input.name}`;
+}
+
+/** Keep the first declaration per identity. A name with two different
+ * owners stays ambiguous, including in a scope prepared for an edit. */
+const inputNames = partAnswer(
+	"authoring Search names",
+	(inputs: readonly SearchInputDecl[]) => {
+		const byId = new Map<string, SearchInputDecl>();
+		const byName = new Map<string, Uuid | null>();
+		for (const input of inputs) {
+			if (!byId.has(input.uuid)) byId.set(input.uuid, input);
+			const name = searchAddress(input);
+			const prior = byName.get(name);
+			byName.set(
+				name,
+				prior === undefined || prior === input.uuid ? input.uuid : null,
+			);
+		}
+		return { byId, byName };
+	},
+);
+
+function namedInput(inputs: readonly SearchInputDecl[], name: string) {
+	const { byId, byName } = inputNames(inputs);
+	const uuid = byId.get(name)?.uuid ?? byName.get(name);
+	return uuid ? byId.get(uuid) : undefined;
+}
+
 /** One invocation's names and types. This is a view over the canonical document
  * and prepared declarations, never another document or mutation engine. */
 export class AuthoringScope implements QueryBindings, QueryPrintContext {
+	get columnOutput() {
+		return this.options.columnOutput;
+	}
+
 	get currentRecordExpression() {
 		return this.options.currentRecordExpression;
 	}
@@ -322,12 +387,8 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 		const module = moduleUuid ? doc.modules[moduleUuid] : undefined;
 		this.fields =
 			options.fields ??
-			Object.values(doc.fields)
-				.filter(
-					(field) =>
-						formUuid !== undefined &&
-						findContainingForm(doc, field.uuid) === formUuid,
-				)
+			(formUuid === undefined ? [] : Object.values(doc.fields))
+				.filter((field) => findContainingForm(doc, field.uuid) === formUuid)
 				.map((field) => {
 					const path = computeFieldPath(doc, field.uuid);
 					if (!path)
@@ -341,11 +402,9 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 			(formUuid
 				? formExpressionFacts(doc, formUuid)?.searchInputs
 				: undefined) ??
-			(module?.caseListConfig?.searchInputs ?? []).map((input) => ({
-				uuid: input.uuid,
-				name: input.name,
-				data_type: searchInputRuntimeValueType(input),
-			}));
+			(module?.caseListConfig?.searchInputs
+				? menuInputs(module.caseListConfig.searchInputs)
+				: []);
 		this.tables = options.tables ?? [];
 		const lookupTables = new Map(
 			this.tables.map((table) => [table.id, lookupReadTypes(table)]),
@@ -396,21 +455,8 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 		const candidates = fieldPathCandidates(segments.join("/"), this.fields);
 		return candidates.length === 1 ? candidates[0].uuid : undefined;
 	};
-	resolveSearchInput = (name: string): Uuid | undefined => {
-		const identity = this.inputs.find((input) => input.uuid === name);
-		if (identity) return identity.uuid;
-		const ids = new Set(
-			this.inputs
-				.filter(
-					(input) =>
-						(input.supplierId === undefined
-							? input.name
-							: `${input.supplierId}/${input.name}`) === name,
-				)
-				.map((input) => input.uuid),
-		);
-		return ids.size === 1 ? [...ids][0] : undefined;
-	};
+	resolveSearchInput = (name: string): Uuid | undefined =>
+		namedInput(this.inputs, name)?.uuid;
 	reference(namespace: string, path: readonly string[]): Term;
 	reference(term: Term): string | undefined;
 	reference(
@@ -428,14 +474,12 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 			return { kind: "field", uuid };
 		}
 		if (value === "search") {
-			const uuid = this.resolveSearchInput(name);
-			if (!uuid)
+			const input = namedInput(this.inputs, name);
+			if (!input)
 				throw new AuthoringInputError(
 					`Search answer ${name} is missing or ambiguous.`,
 				);
-			const supplier = this.inputs.find(
-				(input) => input.uuid === uuid,
-			)?.supplier;
+			const { uuid, supplier } = input;
 			return {
 				kind: "input",
 				searchInputUuid: uuid,
@@ -838,14 +882,10 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 			return field ? `#form/${field.path}` : undefined;
 		}
 		if (term.kind === "input") {
-			const input = this.inputs.find(
-				(input) => input.uuid === term.searchInputUuid,
-			);
+			const input = inputNames(this.inputs).byId.get(term.searchInputUuid);
 			if (!input) return undefined;
 			const qualified = input.supplierId !== undefined;
-			const address = qualified
-				? `${input.supplierId}/${input.name}`
-				: input.name;
+			const address = searchAddress(input);
 			return isSearchHashtagAddress(address, qualified)
 				? `#search/${address}`
 				: `search(${quote(input.uuid)})`;

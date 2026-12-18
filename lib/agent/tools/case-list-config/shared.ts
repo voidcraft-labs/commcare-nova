@@ -396,7 +396,7 @@ const calculatedColumnInputArm = calculatedColumnArm
 	.extend({
 		...columnInputSlots,
 		sort: columnSortInput(
-			"This column's order rule. A calculated column orders by its result, as a number where the expression gives a number and as text otherwise.",
+			"This column's order rule. A calculated column can show different kinds of values in different rows. Without an explicit comparator, a numeric expression orders by number and a calculation with mixed results orders by text.",
 		),
 		texts: calculatedColumnArm.shape.texts.describe(
 			"Reusable wording in the calculated field. Give each piece its own UUID and source-language label, then read it using case-text('UUID') in the calculation. Keep each UUID when editing its wording. Translated calculations display and sort in the worker’s language.",
@@ -404,7 +404,7 @@ const calculatedColumnInputArm = calculatedColumnArm
 
 		searchResultCalculation:
 			calculatedColumnArm.shape.searchResultCalculation.describe(
-				"Calculate a displayed value using the returned case and submitted Search fields in Web Apps. The column's expression supplies the value when a case opens outside Search. Use count on a Search field to distinguish an absent answer from a saved value. Use searchOnly only for a Results column reachable exclusively after Search.",
+				"Calculate a displayed value using the returned cases. Web Apps can also read submitted Search fields. Use count on a Search field to distinguish an absent answer from a saved value. On Android, reaching a submitted field can stop the list from opening. Prefer the returned case there. The column's expression supplies the value outside Search. Keep it for a separate Android Search even if Search opens first. Use searchOnly only when every route to the column runs Search.",
 			),
 		searchResultDetail: calculatedColumnArm.shape.searchResultDetail.describe(
 			"Show one submitted answer in standalone Web Apps Search results. For Details, set notOnList to true and use a literal Text expression for ordinary case openings. Choose a Text, Date, Date range, Barcode, or choice field by UUID. A hidden field that Search offers can supply its starting value. For the Results list, set searchResultDetail.onList and set visibleInDetail to false. Use an empty ordinary literal. Prefix and suffix may be empty. A missing value contributes empty text. Use text alone for fixed Details wording",

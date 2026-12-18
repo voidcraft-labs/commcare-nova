@@ -23,10 +23,18 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { activeInlineSearch } from "@/lib/domain/platformUses";
 import { useBlueprintDocEq } from "./useBlueprintDoc";
 
 function sameEntity<T>(left: T | undefined, right: T | undefined): boolean {
 	return left === right || JSON.stringify(left) === JSON.stringify(right);
+}
+
+export function useActiveInlineSearch(uuid: Uuid | undefined): boolean {
+	return useBlueprintDocEq(
+		(doc) => uuid !== undefined && activeInlineSearch(doc, uuid),
+		Object.is,
+	);
 }
 
 export function useModule(uuid: Uuid | undefined): Module | undefined {

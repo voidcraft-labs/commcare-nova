@@ -51,7 +51,7 @@ import {
 	inlineResultPropertyPlacementsSupported,
 } from "../../suite/case-list/inlineResultPropertyPlacements";
 import { hqMappingKeyIsExpression } from "../../suite/case-list/keyVariable";
-import { rethrowWorkStop } from "../../workMeter";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { serializeWire } from "../../xpath/wire/serialize";
 import { withCandidate } from "../candidate";
 import type { DraftApp, DraftModule, ReadContext } from "../context";
@@ -1300,16 +1300,44 @@ function withoutImplicitRule(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	reading: CaseListReading,
+	unchangedAnswers: Set<string>,
 ): BlueprintDoc {
 	if (reading.sort.defaulted || reading.sort.kept.length !== 1) return doc;
 	const index = reading.sort.kept[0] as number;
 	const type = objects(reading.short.peek("sort_elements"))[index]?.type;
 	if (type === "int" || type === "double" || type === "date") return doc;
 	const moduleUuid = reading.module.uuid;
+	const inputs = readProjectionInputs(ctx);
 	const rule = implicitRuleColumn(
 		doc,
 		moduleUuid,
-		readProjectionInputs(ctx).assets !== undefined,
+		inputs.assets !== undefined,
+		{
+			lookupNaming: inputs.lookupNaming,
+			savedAnswerMatches(uuid, field) {
+				const sources =
+					reading.joined.columns[reading.uuids.indexOf(uuid)]?.resultSources;
+				// A separate Details spelling needs the authored rule so the
+				// projection can still account for each screen's own guards.
+				if (
+					!sources ||
+					sources.detail !== undefined ||
+					sources.ordinary !== undefined
+				)
+					return false;
+				const { at, alsoAt } = ctx.pending.site(sources.result);
+				if (!("json" in at)) return false;
+				const sites = alsoAt ? [at, alsoAt] : [at];
+				for (const site of sites) {
+					const source = site.json.peek("field");
+					if (typeof source !== "string" || !sameXPathText(source, field))
+						return false;
+				}
+				for (const site of sites)
+					unchangedAnswers.add(`${site.json.pointer}/field`);
+				return true;
+			},
+		},
 	);
 	if (rule === undefined) return doc;
 	return withCandidate(doc, (draft) => {
@@ -1466,6 +1494,7 @@ export function lookupResultFormulasAsKeys(doc: BlueprintDoc): BlueprintDoc {
 
 export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 	if (ctx.doc === undefined) return;
+	const unchangedAnswers = new Set<string>();
 	const early = EARLY_SORT_DECLARATIONS.get(ctx) ?? [];
 	// Case Management can withdraw either a sort's own hint or a previous
 	// publish's declaration on a cycle of copies. Keep its comparison on the
@@ -1508,7 +1537,7 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 			inputs.assets !== undefined,
 			inputs.lookupNaming,
 		);
-		ctx.doc = withoutImplicitRule(ctx, ctx.doc, reading);
+		ctx.doc = withoutImplicitRule(ctx, ctx.doc, reading, unchangedAnswers);
 		ctx.doc = lookupValueSpellingsAsPrinted(
 			ctx.doc,
 			module.uuid,
@@ -1611,6 +1640,19 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 			!ctx.accounting.hasFindingAt(caseListPlace(module, "case-detail"))
 		)
 			ctx.accounting.circumstance("unrecognized", place, { name: difference });
+	}
+	// The expression stage judged a sorted string(answer) as an ordinary
+	// calculation. Where the implicit rule keeps the saved Results field
+	// exactly, publishing adds no guard to that field.
+	if (unchangedAnswers.size) {
+		chargeWork("visit", ctx.facts.rewrites.length);
+		ctx.facts.rewrites = ctx.facts.rewrites.filter(
+			(row) =>
+				row.id !== "empty-rows-guard" ||
+				row.key !== "schema:DetailColumn.field" ||
+				row.pointer === undefined ||
+				!unchangedAnswers.has(row.pointer),
+		);
 	}
 }
 

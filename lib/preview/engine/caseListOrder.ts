@@ -36,8 +36,11 @@ import {
 	type TranslationUnitId,
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
+import { columnRunsOnResults } from "@/lib/domain/expression/detailRowScope";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { declaredPlatforms, type Platform } from "@/lib/domain/platforms";
+import { androidResultCalculation } from "@/lib/domain/searchResultDetail";
 import type { CaseListSortChoice } from "../caseListSortMenu";
 import { effectivePreviewPlatform, previewPlatformRules } from "../platform";
 import type { CaseStoreOrder } from "./caseDataBindingHelpers";
@@ -110,6 +113,38 @@ export function previewWorkerCaseListOrderPlan(
 		carriers: plan.carriers.filter(({ rule }) => orders.has(rule.order)),
 		calculations: plan.calculations.filter(({ order }) => orders.has(order)),
 	};
+}
+
+/** Only fields the worker's short detail kept can read a missing answer.
+ * A named layout can drop an unplaced column, append it for sorting or
+ * move its sort to a different slot displaying the same formula. */
+export function androidSearchListColumns(
+	doc: BlueprintDoc,
+	menu: Module,
+	plan?: CaseListOrderPlan,
+) {
+	const config = menu.caseListConfig;
+	const candidates = (config?.columns ?? []).filter(
+		(column): column is Extract<Column, { kind: "calculated" }> =>
+			column.kind === "calculated" &&
+			columnRunsOnResults(menu, column) &&
+			androidResultCalculation(menu, column) !== undefined,
+	);
+	if (!config?.tile?.namedSlots || !candidates.length) return candidates;
+	const fields =
+		plan?.workerSortFields ??
+		previewWorkerCaseListOrderPlan(
+			menu,
+			doc,
+			config,
+			moduleFormsReadSearch(menu) ? "case" : "search",
+		).workerSortFields;
+	const kept = new Set<Uuid>();
+	for (const field of fields ?? []) {
+		kept.add(field.column);
+		if (field.ruleColumn) kept.add(field.ruleColumn);
+	}
+	return candidates.filter((column) => kept.has(column.uuid));
 }
 
 /**

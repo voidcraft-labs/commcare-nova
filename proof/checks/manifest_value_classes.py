@@ -9011,6 +9011,46 @@ def standalone_result_detail_without_prompt(use, manifest):
     return not any(isinstance(prompt, dict) and prompt.get("name") == name for prompt in search.get("properties", ()))
 
 
+def case_row_alternatives(use):
+    """Classify a conditional over the row's name from its HQ expression.
+
+    In a detail template Core prints the selected object. In a nodeset
+    predicate Core tests that object directly. An arithmetic operand needs a
+    number on *both* paths. Leave unrecognized operands undecided.
+    """
+    at, detail, kind, module = _detail_of(use)
+    if kind != "short" or not module.get("case_type") or not isinstance(at.value, str):
+        return None
+    is_filter = at.key == "filter" and at.owner is detail
+    if not is_filter and not (
+        at.key == "field" and at.owner.get("doc_type") == "DetailColumn"
+        and at.owner.get("useXpathExpression") is True and at.owner.get("format") == "plain"
+    ):
+        return None
+    tree = expression_tree(at.value)
+    if not tree:
+        return None
+
+    def alternatives(node):
+        if node[0] in ("number", "text"):
+            return {node[0]}
+        if (node[:2] in (["binary", "="], ["binary", "!="])
+                and _bare_read(node[2], "child") == "case_name" and node[3][0] == "text"):
+            return {"boolean"}
+        arms = _call_of(node, "if", 3) or _call_of(node, "cond", 3)
+        if arms and alternatives(arms[0]) == {"boolean"}:
+            return alternatives(arms[1]) | alternatives(arms[2])
+        return {None}
+
+    arithmetic = tree[:2] == ["binary", "+"] and tree[3][0] == "number"
+    kinds = alternatives(tree[2] if arithmetic else tree)
+    if None in kinds or len(kinds) < 2:
+        return None
+    if arithmetic:
+        return None if is_filter else "calculated-outside-value-expression"
+    return "lifts-into-predicate" if is_filter else "calculated-lifting-into-value-expression"
+
+
 def search_result_calculation(use, manifest):
     """Check the worker scope and the actual answer paths of a result calculation."""
     at, detail, kind, module = _detail_of(use)
@@ -9098,7 +9138,9 @@ def search_result_calculation(use, manifest):
         outer = _call_of(tree, "if", 3) or _call_of(tree, "cond", 3)
         if outer and outer[0] == expression_tree("count(current()/../../results) > 0"):
             return admissible(outer[1], submitted=True) and admissible(outer[2])
-        if kind != "short" or (module.get("case_list") or {}).get("show") or detail.get("case_tile_template"):
+        # A Web Apps menu that goes straight to Search can keep an
+        # unguarded value on both Results and the selected case's Details.
+        if (module.get("case_list") or {}).get("show") or detail.get("case_tile_template"):
             return False
     return any(path in paths for path in _paths(tree)) and admissible(tree, submitted=True)
 

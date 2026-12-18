@@ -67,11 +67,14 @@ import {
 	tileCell,
 } from "@/lib/domain";
 import {
+	concat,
 	count,
+	dateCoerce,
 	dateLiteral,
 	eq,
 	formField,
 	gt,
+	ifExpr,
 	input,
 	isIn,
 	literal,
@@ -3528,14 +3531,76 @@ it("offers only the first record in a shuffled Web Apps tile group", async () =>
 	await act({ kind: "finish" });
 });
 
-it.each(["text", "compound"] as const)(
-	"shows the submitted optional Search answer in App Test (%s)",
-	async (mode) => {
+it.each([
+	{ mode: "text", platform: "web-apps" },
+	{ mode: "compound", platform: "web-apps" },
+	{ mode: "returned records", platform: "web-apps" },
+	{ mode: "returned records", platform: "android" },
+	{ mode: "Android Search bindings", platform: "android" },
+] as const)(
+	"shows the completed Search values on $platform ($mode)",
+	async ({ mode, platform }) => {
 		const inputUuid = testUuid("app-test-result-detail-input");
 		const columnUuid = testUuid("app-test-result-detail-column");
+		const bindings = mode === "Android Search bindings";
+		const returned = mode === "returned records" || bindings;
+		const calculation = bindings
+			? ifExpr(
+					eq(prop("person", "case_name"), literal("Maya")),
+					concat({ kind: "detail-language" }, term(literal("|")), {
+						kind: "here",
+					}),
+					count({ kind: "cases", source: "search-results", where: [] }),
+				)
+			: returned
+				? concat(
+						term(literal("Found ")),
+						count({ kind: "cases", source: "search-results", where: [] }),
+					)
+				: concat(
+						term(prop("person", "case_name")),
+						term(literal(" Entered [")),
+						{ kind: "call", fn: "string", args: [term(input(inputUuid))] },
+						term(literal("]")),
+					);
+		const textId = testUuid("app-test-result-text-day");
+		const dayId = testUuid("app-test-result-calendar-day");
+		// The same ISO day is a label in one result and a calendar day in
+		// the other. Both columns have the opposite type on a local record.
+		const day = dateCoerce(term(literal(0)));
+		const mixed = ifExpr(
+			eq(prop("person", "case_name"), literal("Maya")),
+			day,
+			term(literal("pending")),
+		);
+		const temporal =
+			mode !== "text"
+				? [
+						{
+							...calculatedColumn(textId, "Status", today()),
+							searchResultCalculation: { expression: mixed },
+						},
+						{
+							...calculatedColumn(dayId, "Appointment", mixed),
+							searchResultCalculation: { expression: day },
+						},
+					]
+				: [];
+		const temporalIds = temporal.map(({ uuid }) => uuid);
+		const cells = expect.arrayContaining([
+			expect.objectContaining({ uuid: textId, text: "1970-01-01" }),
+			expect.objectContaining({
+				uuid: dayId,
+				dateTime: "1970-01-01T00:00:00.000Z",
+			}),
+		]);
 		const list = caseListConfig([{ field: "case_name", header: "Name" }]);
-		const doc = buildDoc({
-			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		const fixture = buildDoc({
+			appSettings: bindings
+				? { ...NEW_APP_SETTINGS, runsOnlyOn: "android" }
+				: returned
+					? NEW_APP_SETTINGS
+					: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
 			caseTypes: [{ name: "person", properties: [] }],
 			modules: [
 				{
@@ -3547,7 +3612,7 @@ it.each(["text", "compound"] as const)(
 							{
 								...calculatedColumn(
 									columnUuid,
-									"Submitted name",
+									returned ? "Matches" : "Submitted name",
 									term(literal("Local")),
 									{
 										...(mode === "text" && {
@@ -3564,27 +3629,20 @@ it.each(["text", "compound"] as const)(
 												suffix: "]",
 											},
 										}
-									: {
-											searchResultCalculation: {
-												expression: {
-													kind: "concat" as const,
-													parts: [
-														term(prop("person", "case_name")),
-														term(literal(" Entered [")),
-														{
-															kind: "call" as const,
-															fn: "string",
-															args: [term(input(inputUuid))],
-														},
-														term(literal("]")),
-													],
-												},
-											},
-										}),
+									: { searchResultCalculation: { expression: calculation } }),
 							},
+							...temporal,
 						],
-						listColumnOrder: [...list.listColumnOrder, columnUuid],
-						detailColumnOrder: [...list.detailColumnOrder, columnUuid],
+						listColumnOrder: [
+							...list.listColumnOrder,
+							columnUuid,
+							...temporalIds,
+						],
+						detailColumnOrder: [
+							...list.detailColumnOrder,
+							columnUuid,
+							...temporalIds,
+						],
 						...(mode === "compound" && { calculatedSorts: [shuffledOrder()] }),
 						searchInputs: [
 							simpleSearchInputDef(
@@ -3606,18 +3664,61 @@ it.each(["text", "compound"] as const)(
 				},
 			],
 		});
+		// $lang reads the app's own language label, which can differ from
+		// the session language code.
+		const language = bindings
+			? collectTranslationUnits(fixture).find(
+					(unit) => unit.id === generatedWordingId("app", "detailLanguage"),
+				)
+			: undefined;
+		const verdict = mutationCommitVerdict(
+			fixture,
+			language
+				? [
+						{
+							kind: "setTranslation",
+							language: "eng",
+							unitId: language.id,
+							entry: {
+								value: "zone-1",
+								sourceFingerprint: language.sourceFingerprint,
+								origin: "human",
+								review: "reviewed",
+								translatedFrom: "eng",
+							},
+						},
+					]
+				: [],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		const doc = verdict.nextDoc;
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(doc, {
 			id: scope.appId,
 			owner: scope.actorUserId,
 			projectId: scope.projectId,
 		});
-		for (const answer of ["Maya", undefined]) {
+		for (const answer of returned ? [undefined] : ["Maya", undefined]) {
+			const expected = bindings
+				? "zone-1|40.0 -74.0 12.34 7.99"
+				: returned
+					? "Found 1"
+					: `${mode === "compound" ? "Maya " : ""}Entered [${answer ?? ""}]`;
 			let current = await startAppTest(scope, {
 				requestId: answer ?? "without-answer",
 				expectedBlueprintSeq: 0,
 				input: {
-					purpose: "Show the submitted prompt from the settled result",
+					platform,
+					purpose: "Show the calculation from the completed Search",
+					...(bindings && {
+						locationFix: {
+							latitude: 40,
+							longitude: -74,
+							altitude: 12.349,
+							accuracy: 7.999,
+						},
+					}),
 					scenario: {
 						records: [
 							{
@@ -3639,41 +3740,282 @@ it.each(["text", "compound"] as const)(
 				});
 				return current.observation;
 			};
-			expect(
-				await act({ kind: "menu", moduleUuid: doc.moduleOrder[0] }),
-			).toMatchObject({ screen: "search" });
-			expect(
-				await act({
-					kind: "search",
-					answers: answer ? [{ name: "person_name", value: answer }] : [],
+			try {
+				if (current.observation.screen === "device-home")
+					await act({ kind: "continue" });
+				expect(
+					await act({ kind: "menu", moduleUuid: doc.moduleOrder[0] }),
+				).toMatchObject({
+					screen: platform === "android" ? "browse" : "search",
+				});
+				expect(
+					await act({
+						kind: "search",
+						answers: answer ? [{ name: "person_name", value: answer }] : [],
+					}),
+				).toMatchObject({
+					screen: platform === "android" ? "browse" : "results",
+					...(mode !== "text" && {
+						renderedResults: { rows: [{ recordId: "maya-person", cells }] },
+					}),
+					results: {
+						kind: "rows",
+						...(mode !== "text" && {
+							rows: [
+								{
+									case_id: "maya-person",
+									calculated: { [columnUuid]: expected },
+								},
+							],
+						}),
+					},
+				});
+				expect(
+					await act({ kind: "select", caseIds: ["maya-person"] }),
+				).toMatchObject({
+					screen: "details",
+					...(mode !== "text" && { fields: cells }),
+					record: { calculated: { [columnUuid]: expected } },
+				});
+			} finally {
+				await act({ kind: "finish" });
+			}
+		}
+	},
+	15_000,
+);
+
+it.each([
+	{ platform: "web-apps", borrowed: false },
+	{ platform: "android", borrowed: false },
+	{ platform: "web-apps", borrowed: true },
+] as const)(
+	"expands the selected page two result only on the originating visit on $platform (borrowed tile $borrowed)",
+	async ({ platform, borrowed }) => {
+		const moduleUuid = testUuid("patients-menu");
+		const review = testUuid("review-visit");
+		const directory = testUuid("directory-menu");
+		const appointment = testUuid("appointment");
+		const layout = {
+			columns: [
+				plainColumn(testUuid("patient-name"), "case_name", "Name", {
+					tile: tileCell(0, 0, 12, 1),
 				}),
-			).toMatchObject({
-				screen: "results",
-				results: {
-					kind: "rows",
-					...(mode === "compound" && {
-						rows: [
+				{
+					...calculatedColumn(
+						appointment,
+						"Appointment",
+						dateCoerce(term(literal(0))),
+						{ notOnList: true, visibleInList: false },
+					),
+					searchResultCalculation: {
+						expression: ifExpr(
+							eq(
+								count({ kind: "cases", source: "search-results", where: [] }),
+								literal(51),
+							),
+							dateCoerce(term(literal(1))),
+							term(literal("pending")),
+						),
+					},
+				},
+			],
+		};
+		const fixture = buildDoc({
+			appSettings: NEW_APP_SETTINGS,
+			caseTypes: [{ name: "person", properties: [] }],
+			modules: [
+				{
+					uuid: moduleUuid,
+					name: "Patients",
+					caseType: "person",
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...(borrowed
+							? {
+									...caseListConfig([{ field: "case_name", header: "Name" }]),
+									contextAboveForm: {
+										kind: "menu-tile" as const,
+										moduleUuid: directory,
+										expandDetails: true as const,
+									},
+								}
+							: {
+									...layout,
+									tile: { persistOnForms: true as const },
+									contextAboveForm: {
+										kind: "own-tile" as const,
+										expandDetails: true as const,
+									},
+								}),
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("patient-search"),
+								"patient_name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						],
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ id: "note", kind: "text" })],
+							formLinks: [
+								{ target: { type: "form", moduleUuid, formUuid: review } },
+							],
+						},
+						{
+							uuid: review,
+							name: "Review visit",
+							type: "followup",
+							fields: [f({ id: "comment", kind: "text" })],
+						},
+					],
+				},
+				...(borrowed
+					? [
 							{
-								case_id: "maya-person",
-								calculated: { [columnUuid]: `Maya Entered [${answer ?? ""}]` },
+								uuid: directory,
+								name: "Directory",
+								caseType: "person",
+								caseSearchConfig: {},
+								caseListConfig: { ...layout, tile: {}, searchInputs: [] },
+								caseListMenuItem: {},
 							},
+						]
+					: []),
+			],
+		});
+		const verdict = mutationCommitVerdict(
+			fixture,
+			[],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		const doc = verdict.nextDoc;
+		const [visit] = doc.formOrder[moduleUuid];
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "expand-details",
+			expectedBlueprintSeq: 0,
+			input: {
+				purpose: "Check which appointment appears above the visit form",
+				platform,
+				scenario: {
+					records: Array.from({ length: 51 }, (_, index) => ({
+						id: `patient-${index}`,
+						caseType: "person",
+						name: `Patient ${index}`,
+					})),
+				},
+			},
+		});
+		const act = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				expectedStep: current.step,
+				requestId: `step-${current.step}`,
+				action,
+			});
+			return current.observation;
+		};
+		try {
+			if (current.observation.screen === "device-home")
+				await act({ kind: "continue" });
+			expect(await act({ kind: "menu", moduleUuid })).toMatchObject({
+				screen: "search",
+			});
+			expect(await act({ kind: "search", answers: [] })).toMatchObject({
+				results: { totalCount: 51 },
+			});
+			const page = await act({ kind: "page", offset: 50 });
+			const [last] = z
+				.object({
+					pageOffset: z.literal(50),
+					rows: z
+						.array(z.object({ case_id: z.string(), case_name: z.string() }))
+						.length(1),
+				})
+				.parse(page.results).rows;
+			// Another worker closes a different record. A fresh query would
+			// now find only 50 records and report "pending" for this visit.
+			const cases = sql.id(appTestNamespace(current.testId), "cases");
+			const other = last.case_id === "patient-0" ? "patient-1" : "patient-0";
+			await sql`UPDATE ${cases} SET status = 'closed', closed_on = now()
+				WHERE case_id = ${other}`.execute(h.db());
+			// Android keeps the name the worker saw on the list even if
+			// someone corrects it before the visit opens.
+			if (platform === "android")
+				await sql`UPDATE ${cases} SET case_name = 'Corrected patient'
+					WHERE case_id = ${last.case_id}`.execute(h.db());
+			expect(
+				await act({ kind: "select", caseIds: [last.case_id] }),
+			).toMatchObject({ screen: "menu" });
+			expect(await act({ kind: "form", formUuid: visit })).toMatchObject({
+				screen: "form",
+				caseContext: {
+					expandable: true,
+					expanded: false,
+					...(platform === "android" && {
+						cells: [
+							expect.objectContaining({
+								uuid: testUuid("patient-name"),
+								text: last.case_name,
+							}),
 						],
 					}),
 				},
 			});
-			expect(
-				await act({ kind: "select", caseIds: ["maya-person"] }),
-			).toMatchObject({
-				screen: "details",
-				record: {
-					calculated: {
-						[columnUuid]: `${mode === "compound" ? "Maya " : ""}Entered [${answer ?? ""}]`,
+			// A borrowed layout didn't run its own Search. Its local day stays
+			// a date. The selecting menu's mixed result is the next day as text.
+			const local = { dateTime: "1970-01-01T00:00:00.000Z" };
+			const visitView = {
+				route: { formUuid: visit, selectedRecordIds: [last.case_id] },
+				caseContext: {
+					details: {
+						moduleUuid: borrowed ? directory : moduleUuid,
+						fields: expect.arrayContaining([
+							expect.objectContaining({
+								uuid: appointment,
+								...(borrowed ? local : { text: "1970-01-02" }),
+							}),
+						]),
+					},
+				},
+			};
+			expect(await act({ kind: "caseContext", expanded: true })).toMatchObject(
+				visitView,
+			);
+			// The link carries the same case into the same menu. Only Back
+			// restores the Search that supplied the original visit.
+			expect(await act({ kind: "submit" })).toMatchObject({
+				savedInTest: true,
+				screen: "form",
+				route: { formUuid: review, selectedRecordIds: [last.case_id] },
+				caseContext: { expandable: true, expanded: false },
+			});
+			expect(await act({ kind: "caseContext", expanded: true })).toMatchObject({
+				caseContext: {
+					caseId: last.case_id,
+					details: {
+						fields: expect.arrayContaining([
+							expect.objectContaining({ uuid: appointment, ...local }),
+						]),
 					},
 				},
 			});
+			expect(await act({ kind: "back" })).toMatchObject(visitView);
+		} finally {
+			await act({ kind: "finish" });
 		}
 	},
-	15_000,
 );
 
 it.each([

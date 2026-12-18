@@ -1554,13 +1554,14 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
     }], observation
 
 @pytest.mark.parametrize("inline, held, prompt_read", [
-    (False, True, None), (True, True, None), (True, False, None),
+    (False, True, None), (False, True, "unguarded"), (True, True, None), (True, False, None),
     (True, True, "guarded"), (True, True, "reached"), (True, True, "short-column"),
     (True, True, "guarded-short-column"), (True, True, "guarded-long-column"),
-    (True, True, "conditional-short-column"),
-], ids=["standalone", "inline-held", "inline-unheld", "inline-form-guards-prompt", "inline-form-needs-prompt",
+    (True, True, "conditional-short-column"), (True, True, "sorted-inline"),
+], ids=["standalone", "standalone-unguarded", "inline-held", "inline-unheld",
+        "inline-form-guards-prompt", "inline-form-needs-prompt",
         "inline-short-column-needs-prompt", "inline-short-column-guards-prompt", "inline-long-column-guards-prompt",
-        "inline-short-column-sometimes-needs-prompt"])
+        "inline-short-column-sometimes-needs-prompt", "sorted-inline-sometimes-needs-prompt"])
 def test_android_result_columns_read_the_returned_cases_without_search_answers(
     android_documents, hq, editor_driver, android_walk_evidence, inline, held, prompt_read,
 ):
@@ -1568,6 +1569,7 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
 
     from proof.android import observe
     from proof.editors import pages
+    from proof.formplayer.hq import SEARCHES
     from proof.hq import operations, redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
@@ -1592,7 +1594,12 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
     roster = f"instance('{storage}')/results/case"
     count = f"concat('Roster ', count({roster}[true()]), ' for ', count({roster}))"
     own_result = f"concat('Picked ', {roster}[@case_id = current()/@case_id]/case_name)"
-    own = f"if(count(current()/../../results) > 0, {own_result}, concat('Local ', case_name))" if inline else own_result
+
+    def with_local(formula):
+        return f"if(count(current()/../../results) > 0, {formula}, concat('Local ', case_name))"
+
+    unguarded = prompt_read == "unguarded"
+    own = own_result if unguarded else with_local(own_result)
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
         author = Authoring(project.unit, {}, document.id, editor_driver, operation=project.unit.operation)
         app = operations.held_app(project.unit, project.app_id)
@@ -1610,6 +1617,9 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
         if inline:
             menu.case_details.short.instance_name = "casedb"
             menu.case_details.long.instance_name = "casedb"
+        else:
+            assert menu.search_config.auto_launch
+            menu.case_details.short.filter = None
         app.save()
         if prompt_read in ("guarded", "reached"):
             from lxml import etree
@@ -1634,6 +1644,17 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             ops.builder_save(author, project.app_id, 0, 1)
         prompt_column = "instance('search-input:results:inline')/input/field[@name = 'client_name']"
         short = prompt_column if prompt_read == "short-column" else count
+        if prompt_read == "sorted-inline":
+            from proof.matrix.bases.case_lists import _sort
+            # A sorted calculation uses the ordinary expression slot, but its rows
+            # still come from the inline query, without a submitted prompt instance.
+            fields = "instance('search-input:results:inline')/input/field"
+            short = f"if(case_name = 'Alpha clinic', 2, if(count({fields}) > 0, {prompt_column}, ''))"
+            ops.set_json(author, project.app_id, "/modules/0/case_details/short/sort_elements", [
+                _sort("_cc_calculated_0", "plain", "ascending", "first", display={"en": ""}),
+            ])
+        if not inline and not unguarded:
+            short = with_local(short)
         if prompt_read in ("guarded-short-column", "guarded-long-column", "conditional-short-column"):
             def guard_answer(value):
                 predicate = "case_name = 'Alpha clinic'" if prompt_read == "conditional-short-column" else "true()"
@@ -1652,7 +1673,7 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
         sections = [(pages.CASE_DETAIL, project.module_id(0))]
         observations = {}
 
-        def run_worker(release, stage, *, reaches_missing=False):
+        def run_worker(release, stage, *, local=False, reaches_missing=False):
             from io import BytesIO
             from zipfile import ZipFile
             from lxml import etree
@@ -1662,15 +1683,20 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             commands = suite.xpath(
                 "//entry[session/query/@storage-instance=$storage]/command/@id", storage=storage,
             )
-            if inline:
+            if local:
+                # Android can open Follow-up on local cases even with auto-launch enabled.
+                command = "m0-f1"
+                assert not suite.xpath("//entry[command/@id=$command]/session/query", command=command)
+            elif inline:
                 command = next(command for command in commands if command.startswith("m0-f"))
             else:
                 command = "search_command.m0"
             blobs = Blobs()
-            submitted = {"client_name": "Beta clinic" if reaches_missing else "Alpha clinic"} if prompt_read else {}
+            submitted = {"client_name": "Beta clinic" if reaches_missing else "Alpha clinic"} if inline and prompt_read else {}
+            fixtures = [] if local else None
             record = observe.app(
                 release, blobs, label=f"android-search-roster-{storage}-{stage}", archive=archive,
-                commands=[command], search_answers={storage: submitted}, views=True,
+                commands=[command], search_answers={storage: submitted}, search_fixtures=fixtures, views=True,
             )
             answer = blobs.get_json(record["answer"])
             walk = answer.get("walks", {}).get(command)
@@ -1680,6 +1706,23 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             }
             android_walk_evidence(observations)
             assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+            if local:
+                assert walk and not walk.get("raised"), walk
+                assert not any(step["screen"] == "QueryRequestActivity" for step in walk["steps"]), walk
+                assert not [req for req in observations[stage]["requests"] if req["url_name"] in SEARCHES]
+                assert not fixtures and answer["completedSearches"] == [], observations[stage]
+                first = next(step for step in walk["steps"] if step["screen"] == LIST)
+                if unguarded:
+                    assert first["list"] is None and first["alert"]["title"] == "List failed to load", first
+                    message = first["alert"]["msg"]
+                    assert "instance(results)" in message and "has not been loaded" in message, first
+                else:
+                    listing = first["list"]
+                    assert {text for row in listing["rows"] for text in _texts(row) if text.startswith("Local ")} == {
+                        "Local Alpha clinic", "Local Beta clinic",
+                    }, listing
+                    assert "Local Alpha clinic" in str(listing["detail"]), listing
+                return
             if prompt_read == "short-column" or reaches_missing:
                 assert answer.get("completedSearches"), walk
                 assert answer["completedSearches"][0]["sources"].get("search-input:results:inline") is False, walk
@@ -1696,7 +1739,7 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
                 return
             assert walk and not walk.get("raised"), walk
             lists = [step["list"] for step in walk["steps"] if "list" in step]
-            roster_title = f"Roster {1 if prompt_read else 2} for 1"
+            roster_title = "2" if prompt_read == "sorted-inline" else f"Roster {1 if submitted else 2} for 1"
             assert any(roster_title in _texts(row) for listing in lists for row in listing["rows"]), lists
             assert any("Picked Alpha clinic" in str(listing.get("detail")) for listing in lists), lists
             heading = "Result record name" if stage == "source" else "Result record checked"
@@ -1717,8 +1760,10 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
                     assert walk["steps"][-1]["session"]["command"] is None, walk
 
         with project.released(services.formplayer(), database=database, driver=editor_driver, saves=sections) as release:
+            if not inline:
+                run_worker(release, "source-local", local=True)
             run_worker(release, "source")
-            if prompt_read == "conditional-short-column":
+            if prompt_read in ("conditional-short-column", "sorted-inline"):
                 run_worker(release, "source-missing", reaches_missing=True)
         unit = project.unit
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
@@ -1734,13 +1779,18 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
         case_scope = prompt_read or ("held" if held else "unheld")
         write_evidence(f"android-search-roster-{storage.replace(':', '-')}-{case_scope}-hq-source", source)
         [reading] = retain.run_bundle([request])
-        if prompt_read == "short-column":
+        if unguarded or prompt_read == "short-column":
             assert reading["kind"] == "declaration-not-offered", reading
             assert reading["offered"] == [{"runsOnlyOn": "web-apps", "splitDatetime": False}], reading
             return
         assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
         doc = reading["held"][0]["found"]
         module_uuid = doc["moduleOrder"][0]
+        if prompt_read == "sorted-inline":
+            [ordered] = [item for item in doc["modules"][module_uuid]["caseListConfig"]["columns"]
+                         if item["header"] == "Returned matches"]
+            assert ordered["expression"]["kind"] == "if" and ordered["sort"]["priority"] == 0, ordered
+            assert "searchResultCalculation" not in ordered, ordered
         [column] = [item for item in doc["modules"][module_uuid]["caseListConfig"]["columns"]
                     if item["header"] == "Result record name"]
         [edited] = retain.run_bundle([{**request, "emitApplication": {
@@ -1763,8 +1813,10 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             assert not reopened.question_errors(), reopened.question_errors()
             assert "search-input:results:inline" in reopened.stored_source
         with project.released(services.formplayer(), database=database, driver=editor_driver, saves=sections) as release:
+            if not inline:
+                run_worker(release, "nova-reopened-local", local=True)
             run_worker(release, "nova-reopened")
-            if prompt_read == "conditional-short-column":
+            if prompt_read in ("conditional-short-column", "sorted-inline"):
                 run_worker(release, "nova-reopened-missing", reaches_missing=True)
 
 

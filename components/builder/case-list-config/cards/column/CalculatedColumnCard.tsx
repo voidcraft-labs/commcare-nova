@@ -36,8 +36,9 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import { deepEqual } from "@/lib/doc/deepEqual";
+import { columnExpressionOptions } from "@/lib/doc/hooks/predicateVerdicts";
 import { useAppSettings } from "@/lib/doc/hooks/useAppSettings";
-import { useModule } from "@/lib/doc/hooks/useEntity";
+import { useActiveInlineSearch, useModule } from "@/lib/doc/hooks/useEntity";
 import type { Column } from "@/lib/domain";
 import {
 	type Expression,
@@ -48,6 +49,7 @@ import {
 import {
 	resolveSearchResultDetailText,
 	searchResultCalculationCanRun,
+	searchResultCalculationNeedsWebApps,
 } from "@/lib/domain/searchResultDetail";
 import { asUuid } from "@/lib/domain/uuid";
 import type { ColumnEditContext } from "../../columnEditorSchemas";
@@ -76,6 +78,7 @@ export function CalculatedColumnCard({
 }: CalculatedColumnCardProps) {
 	const appSettings = useAppSettings();
 	const module = useModule(ctx.moduleUuid);
+	const inlineSearch = useActiveInlineSearch(ctx.moduleUuid);
 	const searchResult = value.searchResultDetail;
 	const resultCalculation = value.searchResultCalculation;
 	const proposedResult = {
@@ -93,6 +96,8 @@ export function CalculatedColumnCard({
 	const canLimitToSearch =
 		module &&
 		searchOnlyCalculation &&
+		(appSettings.runsOnlyOn === "web-apps" ||
+			!searchResultCalculationNeedsWebApps(module, searchOnlyCalculation)) &&
 		searchResultCalculationCanRun(module, {
 			...value,
 			searchResultCalculation: searchOnlyCalculation,
@@ -368,6 +373,7 @@ export function CalculatedColumnCard({
 						<p role="status">This field is no longer available.</p>
 					) : (
 						<ExpressionSlotEditor
+							{...columnExpressionOptions(value, inlineSearch)}
 							slot={{
 								entity: "module",
 								uuid: ctx.moduleUuid,
@@ -399,6 +405,7 @@ export function CalculatedColumnCard({
 						Calculation on Search results
 					</div>
 					<ExpressionSlotEditor
+						{...columnExpressionOptions(value)}
 						slot={{
 							entity: "module",
 							uuid: ctx.moduleUuid,

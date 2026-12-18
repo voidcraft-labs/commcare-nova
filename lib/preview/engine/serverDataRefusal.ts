@@ -20,7 +20,9 @@ import {
 	isInvalidDistanceCenterError,
 	isListReplayLimitError,
 	isNegativeListWaitError,
+	isSearchAnswersNotLoadedError,
 	isUuidLengthOverLimitError,
+	UnrepresentableSearchResultTextError,
 } from "@/lib/case-store";
 import {
 	PreviewDataRefusal,
@@ -37,12 +39,16 @@ export function serverPreviewDataRefusalOf(
 	if (error instanceof SurfacedDataRefusal) return error.refusal;
 	if (error instanceof AbsentWorkerFieldError)
 		return new PreviewDataRefusal(WORKER_INFORMATION_REFUSAL);
+	if (error instanceof UnrepresentableSearchResultTextError)
+		return new PreviewDataRefusal({ kind: "search-result-nul" });
 	if (isInvalidCaseLocationError(error))
 		return new PreviewDataRefusal({ kind: "invalid-case-location" });
 	if (isInvalidDistanceCenterError(error))
 		return new PreviewDataRefusal({ kind: "invalid-distance-center" });
 	if (isNegativeListWaitError(error))
 		return new PreviewDataRefusal({ kind: "negative-list-wait" });
+	if (isSearchAnswersNotLoadedError(error))
+		return new PreviewDataRefusal({ kind: "search-answers-not-loaded" });
 	if (isListReplayLimitError(error))
 		return new PreviewDataRefusal({ kind: "list-replay-limit" });
 	if (isUuidLengthOverLimitError(error))

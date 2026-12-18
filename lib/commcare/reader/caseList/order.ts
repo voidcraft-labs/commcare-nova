@@ -1442,6 +1442,10 @@ export function implicitRuleColumn(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	mediaOn: boolean,
+	reading?: {
+		readonly lookupNaming?: LookupWireNaming;
+		readonly savedAnswerMatches: (column: Uuid, field: string) => boolean;
+	},
 ): { readonly column: Uuid; readonly dated: boolean } | undefined {
 	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 	const config = doc.modules[moduleUuid]?.caseListConfig;
@@ -1464,22 +1468,26 @@ export function implicitRuleColumn(
 			return caseListOrderPlan(
 				list,
 				properties,
-				caseListOrderOptions(mod, doc, mediaOn),
+				caseListOrderOptions(mod, doc, mediaOn, reading?.lookupNaming),
 			);
 		} catch (error) {
 			rethrowWorkStop(error);
 			return undefined;
 		}
 	};
-	const authored = planOf(config);
-	const unsorted = planOf({
-		...config,
-		columns: config.columns.map((column) => {
-			if (column.uuid !== only.uuid) return column;
-			const { sort: _sort, ...rest } = column;
-			return rest as typeof column;
-		}),
-	});
+	// Compare the actual fields each choice will print. An inline answer
+	// can move between ordinary and Results-only when its sort goes away.
+	const withColumn = (value: typeof only) =>
+		planOf({
+			...config,
+			columns: config.columns.map((column) =>
+				column.uuid === only.uuid ? value : column,
+			),
+		});
+	const sortedAnswer = canonicalSearchAnswerColumn(mod, only);
+	const authored = sortedAnswer ? withColumn(sortedAnswer) : planOf(config);
+	const { sort: _sort, ...rest } = only;
+	const unsorted = withColumn(canonicalSearchAnswerColumn(mod, rest) ?? rest);
 	const ruled = authored?.fields.find((field) => field.rule !== undefined);
 	const implicit = unsorted?.fields.find(
 		(field) => field.rule?.implicit === true && field.rule.written,
@@ -1491,6 +1499,13 @@ export function implicitRuleColumn(
 		ruled?.column.uuid !== only.uuid ||
 		ruled.comparator !== "text" ||
 		implicit?.column.uuid !== only.uuid
+	)
+		return undefined;
+	// A different spelling cannot replace an authored rule. During a read
+	// the saved field itself can prove this was already the implicit rule.
+	if (
+		ruled.joinText !== implicit.joinText &&
+		!(sortedAnswer && reading?.savedAnswerMatches(only.uuid, implicit.joinText))
 	)
 		return undefined;
 	const key = ruled.key;

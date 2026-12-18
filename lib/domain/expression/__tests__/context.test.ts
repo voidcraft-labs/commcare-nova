@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { editDoc } from "@/lib/__tests__/docHelpers";
-import { simpleSearchInputDef } from "@/lib/domain/modules";
+import { calculatedColumn, simpleSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import {
 	ancestorPath,
@@ -71,6 +71,51 @@ function relatedWriteContext() {
 }
 
 describe("an actual expression slot", () => {
+	it("shares submitted fields across Results columns and rechecks column membership after edits", () => {
+		const first = testUuid("first-result");
+		const second = testUuid("second-result");
+		const prompt = testUuid("clinic");
+		const resultSlot = (columnUuid: typeof first) => ({
+			entity: "module" as const,
+			uuid: ids.module,
+			slot: "case_list_column_expression" as const,
+			member: { columnUuid, branch: "search-result" as const },
+		});
+		const doc = editDoc(formFixture(), (draft) => {
+			const config = draft.modules[ids.module].caseListConfig;
+			if (!config) throw new Error("Missing case list");
+			config.searchInputs = [
+				simpleSearchInputDef(prompt, "clinic", "Clinic", "text", "village", {
+					matching: "project-space",
+					via: { kind: "ancestor", via: [{ identifier: "host" }] },
+				}),
+			];
+			for (const uuid of [first, second]) {
+				config.columns.push(calculatedColumn(uuid, "Visit", term(literal(2))));
+				config.listColumnOrder.push(uuid);
+				config.detailColumnOrder.push(uuid);
+			}
+		});
+		const inputs = requireContext(doc, resultSlot(first)).profile.searchInputs;
+		expect(inputs).toMatchObject([
+			{ uuid: prompt, name: "clinic", wireName: "host/village" },
+		]);
+		expect(requireContext(doc, resultSlot(second)).profile.searchInputs).toBe(
+			inputs,
+		);
+		const changed = editDoc(doc, (draft) => {
+			const config = draft.modules[ids.module].caseListConfig;
+			if (!config) throw new Error("Missing case list");
+			config.columns.splice(1, 1);
+			config.listColumnOrder.splice(1, 1);
+			config.detailColumnOrder.splice(1, 1);
+		});
+		expect(slotContext(changed, resultSlot(first))).toBeUndefined();
+		expect(
+			requireContext(changed, resultSlot(second)).profile.searchInputs,
+		).toBe(inputs);
+	});
+
 	it("shares Search declarations across validation slots and follows edits by field identity", () => {
 		const name = testUuid("search-name");
 		const code = testUuid("search-code");
