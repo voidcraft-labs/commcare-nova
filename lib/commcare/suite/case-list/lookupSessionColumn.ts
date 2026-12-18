@@ -233,7 +233,7 @@ export type UnloadedLookupLists =
  * (`generated: true`, what Nova ships) or without them (what the emission
  * decides the columns from). Asked of the suite navigation, with a stand-in
  * for each list a route asks for, as the reader asks it of HQ's built suite
- * (`reader/caseList/details.ts::lookupSessionIsMissing`).
+ * (`reader/caseList/details.ts::lookupSessionStatus`).
  *
  * With no `build`, or the one the expander provides, the verdict is that
  * build's, an answer of the document (`lib/domain/answers.ts`) per

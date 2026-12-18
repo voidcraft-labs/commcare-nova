@@ -66,6 +66,10 @@
 		"menus-and-case-lists/format-extras-the-column-editor-saves-on-every-column",
 		"menus-and-case-lists/header",
 		"menus-and-case-lists/idx-prop-in-a-menu-that-offers-search-or-through-an-index",
+		"menus-and-case-lists/lookup-extra-reads-unloaded-session",
+		"menus-and-case-lists/lookup-name",
+		"menus-and-case-lists/lookup-responses-key",
+		"menus-and-case-lists/lookup-with-text-extras",
 		"menus-and-case-lists/model-case",
 		"menus-and-case-lists/module-forms",
 		"menus-and-case-lists/module-ref-details",
@@ -92,6 +96,7 @@
 	],
 	"firstPublish": [
 		"forms-and-settings-rewritten",
+		"lookup-session-column-added",
 		"legacy-related-case-text-rekeyed",
 		"list-settings-respelled"
 	]

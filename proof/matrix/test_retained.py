@@ -206,6 +206,13 @@ def _hold_variant(outcome):
             f" {_got(answer)}. Look at the one change the variant makes (its row in proof/matrix/variants.json) and at"
             " the reader's claim for that key."
         )
+    for change, expected in variant.first_publish:
+        listed = answer.get("firstPublish")
+        if not isinstance(listed, list) or listed.count(change) != int(expected):
+            return (
+                f"The variant {variant.id} expects {change} {'once' if expected else 'absent'} in the first publish."
+                f" Nova's reading listed {listed!r}."
+            )
     from proof.matrix.retain import claimed
 
     if variant.entry not in claimed(answer):

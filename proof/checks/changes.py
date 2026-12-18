@@ -71,7 +71,7 @@ An entry applies in two places, and on no other document and no control:
   states the republish ``brings-in``), where Nova's review of those saves
   lists it for the next publish (the statement's ``publishChanges``, which the
   capture holds to the review's own list,
-  ``proof/corpus/publish.ts::bringInOverPeer``). Unshown form media stands at
+  ``proof/corpus/publish.ts::bringInOverPeer``). Unshown form media and generated lookup columns stand at
   the current reading's exact places recorded by that capture. Other changes
   stand everywhere and hold by their rows.
 
@@ -125,9 +125,11 @@ Standard library only (``proof/CLAUDE.md``, "What runs with no image").
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import re
 import sys
+import xml.etree.ElementTree as ElementTree
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace, field
 from pathlib import Path
@@ -153,6 +155,19 @@ OWNED_PROFILE_SETTINGS = ("/profile/properties/cc-show-saved", "/profile/propert
 CASE_SCALAR_TRIM = "".join(chr(unit) for unit in range(0x21))
 UNSHOWN_MEDIA = "unshown-form-media-removed"
 LEGACY_RELATED_CASE_TEXT = "legacy-related-case-text-rekeyed"
+LOOKUP_SESSION_COLUMN = "lookup-session-column-added"
+LOOKUP_SESSION_EXPRESSION = "substr(instance('commcaresession')/session/context/userid, 0, 0)"
+# HQ prints the parsed calculation with spaces between tokens in suite.xml.
+BUILT_LOOKUP_SESSION_EXPRESSION = "substr ( instance ( 'commcaresession' ) / session / context / userid , 0 , 0 )"
+# The source comparison reports an appended DetailColumn as one object.
+# Account for HQ's serialized defaults too, including settings an invisible
+# column need not expose in the generated suite.
+LOOKUP_SESSION_COLUMN_DEFAULTS = {
+    "calc_xpath": ".", "date_format": "%d/%m/%y", "doc_type": "DetailColumn", "enum": [],
+    "graph_configuration": None, "grid_x": None, "grid_y": None, "hasAutocomplete": False,
+    "hasNodeset": False, "isTab": False, "late_flag": 30, "nodeset": "", "relevant": "",
+    "time_ago_interval": 365.25,
+}
 LEGACY_SEARCH_GROUP_WORDING = "legacy-search-group-wording-rekeyed"
 CALCULATED_SORT_WORDING = "calculated-sort-wording-rekeyed"
 SEARCH_GROUP_WORDING_PATH = "/translations/*/search_group_heading"
@@ -239,6 +254,23 @@ class Change:
             return match is not None and match[1] == difference.after
         if self.change == SEARCH_ORDER_SUFFIX:
             return search_order_unused_suffix_removed(difference)
+        if self.change == LOOKUP_SESSION_COLUMN and difference.check == "source":
+            column = difference.after
+            return (
+                difference.kind == "added" and difference.before is None
+                and difference.path == "/modules/*/case_details/short/columns/*"
+                and isinstance(column, dict) and column.get("model") == "case"
+                and column.get("format") == "invisible" and column.get("useXpathExpression") is True
+                and column.get("field") == LOOKUP_SESSION_EXPRESSION
+                and isinstance(column.get("header"), dict) and all(value == "" for value in column["header"].values())
+                and all(
+                    key in LOOKUP_SESSION_COLUMN_DEFAULTS
+                    and type(value) is type(LOOKUP_SESSION_COLUMN_DEFAULTS[key])
+                    and value == LOOKUP_SESSION_COLUMN_DEFAULTS[key]
+                    for key, value in column.items()
+                    if key not in {"model", "format", "useXpathExpression", "field", "header"}
+                )
+            )
         if self.change == "search-value-guards" and difference.kind == "changed":
             if suite_validation_test_change(difference) or source_validation_test_change(difference):
                 return search_guard_change_owner(difference, sites) is not None
@@ -564,10 +596,13 @@ class Sites:
     - ``builds``: an element of a build file a difference names only by its position, ``(artifact, step)``
       (``("suite.xml", "entry[7]")``), by the menu or form it is of, and an app string whose key does not say
       what it is of, ``("app_strings", key)`` in every language's file, by where it stands (a sort-only
-      element's header, whose key's number is its order among the sort elements and no column's);
+      element's header, whose key's number is its order among the sort elements and no column's).
+      An entry's ``(artifact, step, "lookup")`` records the lookup detail ids it actually selects;
     - ``served``: a concrete (artifact, observation pointer) in a submitted repeat's case-name writer or a served
       reader, located by its own navigation,
       submitted instance, or question binding on the side that produced it;
+    - ``lookup_sessions``: a verified recovery of a device lookup or the added hidden field in a served
+      list, by its observation pointer and the exact comparison the installed suites and walks established;
     - ``media``: each media resource of a built media suite by the media path it installs (``jr://file/...``);
     - ``search_groups``: one pair of legacy/current locale keys and its witnessed languages by actual source menu/row.
     - ``search_group_duplicates``: previous wording stored under the normalized heading key, as language and value pairs.
@@ -588,6 +623,7 @@ class Sites:
     search_group_duplicates: Mapping = field(default_factory=dict)
     search_order_rows: Mapping = field(default_factory=dict)
     published_search_queries: Mapping = field(default_factory=dict)
+    lookup_sessions: Mapping = field(default_factory=dict)
 
     def as_json(self):
         """The sites as the ``changes`` check's evidence writes them, each map a list of ``[key, value]``
@@ -610,7 +646,7 @@ class Sites:
         return cls(**{name: {read(key): read(held) for key, held in value.get(name) or ()} for name in SITE_MAPS})
 
 
-SITE_MAPS = ("runs", "steps", "choices", "cases", "builds", "media", "served", "calculated_sort_wording", "search_groups", "search_group_duplicates", "search_order_rows", "published_search_queries")
+SITE_MAPS = ("runs", "steps", "choices", "cases", "builds", "media", "served", "calculated_sort_wording", "search_groups", "search_group_duplicates", "search_order_rows", "published_search_queries", "lookup_sessions")
 NO_SITES = Sites()
 
 
@@ -947,6 +983,93 @@ def legacy_related_case_formula(field, formula) -> bool:
         for index in steps[:-1]:
             case = f"instance('casedb')/casedb/case[@case_id = {case}/index/{index}]"
     return formula == f"{case}/{property_name}"
+
+
+def _lookup_observation(d):
+    # A pointer can recur in another configuration. Only the exact result
+    # the native judge verified at this pointer can use its attribution.
+    digest = hashlib.sha256(json.dumps(d.as_json(), sort_keys=True).encode()).hexdigest()
+    return d.artifact, d.at, digest
+
+
+def lookup_observation_sites(differences, verified):
+    return Sites(lookup_sessions={
+        _lookup_observation(d): verified.get((d.artifact, d.at))
+        for d in differences if d.artifact.startswith(("android@", "formplayer@"))
+    })
+
+
+def _lookup_session_owners(d, sites):
+    """Places that can account for the generated blank column and the lookup it enables.
+
+    A disclosure names the exact new column and its lookup arguments. The new session instance
+    and the Android walks it enables stand at the arguments of the selected detail.
+    """
+    if d.check == "proof3" and d.artifact.startswith(("android@", "formplayer@")):
+        owner = _site(sites.lookup_sessions, _lookup_observation(d))
+        return (owner,) if owner else ()
+    if d.kind != "added" or d.before is not None:
+        return ()
+    if d.check == "proof3":
+        if not d.artifact.startswith("trace@"):
+            return ()
+        steps = unescaped(d.at)
+        step = _run_step(steps)
+        detail = _site(sites.steps, step)
+        if not step or detail[2:] != ("case_details", "short") or not steps[-1].isdigit():
+            return ()
+        part = steps[4:-1]
+        if part in (["templateWidths"], ["headerWidths"]):
+            expected = "0"
+        elif part == ["headers"] or (len(part) == 3 and part[0] == "rows" and part[1] and part[2] == "fields"):
+            expected = ""
+        else:
+            return ()
+        return ((*detail, "columns", steps[-1]),) if d.after == expected else ()
+    if d.check != "proof2" or not isinstance(d.after, str):
+        return ()
+    if d.artifact.startswith("app_strings:"):
+        location = _build_location(d, sites)
+        if len(location) != 7 or location[2:5] != ("case_details", "short", "columns"):
+            return ()
+        key = f"/m{location[1]}.case_short.case_calculated_property_{int(location[5]) + 1}.header"
+        return (location[:-1],) if d.at == key and d.after == "" else ()
+    steps = _xml_steps(d.at)
+    if d.artifact != "suite.xml" or len(steps) != 3 or steps[0] != "suite":
+        return ()
+    try:
+        added = ElementTree.fromstring(d.after)
+    except ElementTree.ParseError:
+        return ()
+    _, top, child = steps
+    if _without_position(top) == "entry" and child == "instance[@id=commcaresession]":
+        if (added.tag != "instance" or len(added) or (added.text or "").strip()
+                or added.attrib != {"id": "commcaresession", "src": "jr://instance/session"}):
+            return ()
+        return tuple(
+            (*detail, "lookup_extras") for name in _site(sites.builds, (d.artifact, top, "lookup"))
+            if (detail := detail_place(name))[2:] == ("case_details", "short")
+        )
+    detail = detail_place(_identity(top))
+    field, _, position = child.partition("[")
+    position = position.removesuffix("]")
+    if (_without_position(top) != "detail" or detail[2:] != ("case_details", "short")
+            or field != "field" or not position.isdigit() or int(position) < 1):
+        return ()
+    if not lookup_session_field(added, BUILT_LOOKUP_SESSION_EXPRESSION):
+        return ()
+    return ((*detail, "columns", str(int(position) - 1)),)
+
+
+def lookup_session_field(added, expression):
+    """The generated Invisible column has neither a sort nor a visible header or cell."""
+    shape = [
+        ("field", {}, 2), ("header", {"width": "0"}, 1), ("text", {}, 0),
+        ("template", {"width": "0"}, 1), ("text", {}, 1), ("xpath", {"function": "$calculated_property"}, 1),
+        ("variable", {"name": "calculated_property"}, 1), ("xpath", {"function": expression}, 0),
+    ]
+    return ([(node.tag, node.attrib, len(node)) for node in added.iter()] == shape
+            and not any(text.strip() for text in added.itertext()))
 
 
 def _legacy_source_column(d) -> tuple[str, ...]:
@@ -1528,6 +1651,7 @@ def placed(document, register) -> dict[str, tuple[str, ...]]:
         LEGACY_RELATED_CASE_TEXT: "legacy_related_case_text_places",
         LEGACY_SEARCH_GROUP_WORDING: "legacy_search_group_wording_places",
         SEARCH_ORDER_SUFFIX: "search_order_suffix_places",
+        LOOKUP_SESSION_COLUMN: "lookup_session_column_places",
     }
     return {
         change_id: tuple(getattr(document, exact_places[change_id])) if change_id in exact_places else EVERYWHERE
@@ -1632,6 +1756,10 @@ def holders(
         elif change.change == SEARCH_ORDER_SUFFIX:
             owner = _search_order_location(difference, sites)
             score = len(owner) if owner and any(tuple(unescaped(place)) == owner for place in where) else None
+        elif change.change == LOOKUP_SESSION_COLUMN and difference.check != "source":
+            owned = {tuple(unescaped(place)) for place in where}
+            score = max((len(owner) for owner in _lookup_session_owners(difference, sites) if owner in owned),
+                        default=None)
         elif change.change == LEGACY_RELATED_CASE_TEXT:
             owner = _legacy_related_case_text_location(difference)
             score = (
@@ -1754,6 +1882,8 @@ def naming(difference, changes, applying, sites=NO_SITES) -> str | None:
         if len(holders_of[row]) == 1
         and row.matches(difference)
         and change.matches_value(difference, sites)
+        and (change.change != LOOKUP_SESSION_COLUMN or row.check == "source"
+             or _lookup_session_owners(difference, sites))
         and (change.change != UNSHOWN_MEDIA or _unshown_media_location(difference, sites))
     ]
     if not matching:

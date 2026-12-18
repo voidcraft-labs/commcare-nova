@@ -35,6 +35,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { FirstPublishLines } from "@/components/bring-in/FirstPublishLines";
 import {
@@ -119,6 +120,7 @@ import {
 	baselineUnknownSentence,
 	type CommCareServer,
 	deploymentServerLabel,
+	hqChangedMessage,
 	LOOKUP_ADOPTION_NOTE,
 } from "@/lib/deployment";
 import {
@@ -149,6 +151,7 @@ import {
 	useAppSettings,
 	useNeedsProjectSearchDestination,
 } from "@/lib/doc/hooks/useAppSettings";
+import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import {
 	CONNECTION_CHECK_FAILED,
 	DRIFT_STOP_EDITOR_LINE,
@@ -204,6 +207,10 @@ import { useInstallationChoiceLabels } from "./localization/useInstallationChoic
 
 type Domain = { name: string; displayName: string };
 type PublishTarget = "hq" | "web" | "mobile";
+type RemoteDiscards = readonly RemoteChangeDiscard[];
+
+const noRevisionSubscription = () => () => {};
+const noRevision = () => 0;
 
 const PUBLISH_TARGET_ORDER: readonly PublishTarget[] = ["hq", "web", "mobile"];
 const PUBLISH_TARGET_OPTIONS = {
@@ -324,6 +331,8 @@ type PublishStatus =
 			 * in the shared deployments list, rather than a second copy
 			 * here that would drift from it. */
 			type: "refused";
+			/** The saved app the upload and its review started from. */
+			revision: number;
 			refusal: {
 				code: DeploymentFailureCode;
 				detail: string;
@@ -392,8 +401,7 @@ function compatibilityTargetDisplayName(
 /** The deployments this app already has, loaded when the dialog opens. */
 type ExistingDeployments =
 	| { type: "idle" }
-	| { type: "loading" }
-	| { type: "ready"; views: readonly DeploymentView[] }
+	| { type: "loading" | "ready"; views: readonly DeploymentView[] }
 	| { type: "error"; message: string };
 
 export function PublishDialogBody({
@@ -499,9 +507,8 @@ export function PublishDialogBody({
 	 * a tick says "write over what I saw", so it is never carried to another
 	 * target, another opening of the dialog, or past the publish it was for.
 	 */
-	const [discardRemoteChanges, setDiscardRemoteChanges] = useState<
-		readonly RemoteChangeDiscard[]
-	>([]);
+	const [discardRemoteChanges, setDiscardRemoteChanges] =
+		useState<RemoteDiscards>([]);
 	/**
 	 * What this person has said the selected project space has: plan
 	 * features and settings no API key reads.
@@ -727,34 +734,85 @@ export function PublishDialogBody({
 	const [existing, setExisting] = useState<ExistingDeployments>({
 		type: "idle",
 	});
-	useEffect(() => {
-		if (!open || !canUploadToHq) return;
-		let live = true;
-		setExisting({ type: "loading" });
-		/* A rejected Server Action must land in this dialog's own error slot.
-		 * Without the catch it is an unhandled rejection and the panel sits
-		 * on "loading" forever, which reads as "you have published nowhere". */
-		void readDeploymentsAction(getAppId())
-			.then((result) => {
-				if (!live) return;
+	/* First-publish consequences depend on the committed app. A restored
+	 * lookup, for example, can put a worker-data warning back on the card.
+	 * Hold Upload through the save AND the read, including on a peer edit. */
+	const docApi = useBlueprintDocApi();
+	const revision = useSyncExternalStore(
+		reconciler?.reconciler.subscribeCanonicalRevision ?? noRevisionSubscription,
+		reconciler?.reconciler.canonicalRevision ?? noRevision,
+		noRevision,
+	);
+	const recordsGeneration = useRef(0);
+	const reviewedCommands = useRef(0);
+	/* A peer edit can supersede the read that followed Stop. The first
+	 * successful, current read still owes that Stop its answer. */
+	const pendingStopRead = useRef<
+		((views: readonly DeploymentView[]) => void) | null
+	>(null);
+	const loadRecords = useCallback(
+		async (afterStop?: (views: readonly DeploymentView[]) => void) => {
+			if (afterStop) pendingStopRead.current = afterStop;
+			/* A pending Stop or Upload may be holding an older callback.
+			 * The read starts against the revision at the time it runs. */
+			const readRevision = reconciler?.reconciler.canonicalRevision();
+			const generation = ++recordsGeneration.current;
+			const { scopeEpoch } = session.getState();
+			const current = () =>
+				generation === recordsGeneration.current &&
+				readRevision === reconciler?.reconciler.canonicalRevision() &&
+				session.getState().scopeEpoch === scopeEpoch &&
+				session.getState().accessPhase === "authorized";
+			const commands = docApi.getState().commandQueueRevision;
+			/* A publish that lands during the read still needs the held
+			 * records for other targets and for lists its reply left unread. */
+			setExisting((held) => ({
+				type: "loading",
+				views: "views" in held ? held.views : [],
+			}));
+			try {
+				const saved = await reconciler?.reconciler.waitForHumanSaveBarrier();
+				if (!current()) return;
+				if (saved?.kind !== "saved") {
+					setExisting({
+						type: "error",
+						message:
+							"Nova hasn't finished saving your latest changes. You can try again once they're saved.",
+					});
+					return;
+				}
+				const result = await readDeploymentsAction(getAppId());
+				if (!current()) return;
+				reviewedCommands.current = commands;
 				setExisting(
 					result.success
 						? { type: "ready", views: result.data }
 						: { type: "error", message: result.message },
 				);
-			})
-			.catch(() => {
-				if (!live) return;
+				if (result.success && pendingStopRead.current) {
+					const settle = pendingStopRead.current;
+					pendingStopRead.current = null;
+					settle(result.data);
+				}
+			} catch {
+				if (!current()) return;
 				setExisting({
 					type: "error",
 					message:
 						"Nova couldn't load where this app has been published. Close and reopen to try again.",
 				});
-			});
+			}
+		},
+		[docApi, getAppId, reconciler, session],
+	);
+	useLayoutEffect(() => {
+		if (!open || !canUploadToHq) return;
+		if (revision !== (reconciler?.reconciler.canonicalRevision() ?? 0)) return;
+		void loadRecords();
 		return () => {
-			live = false;
+			recordsGeneration.current += 1;
 		};
-	}, [open, canUploadToHq, getAppId]);
+	}, [open, canUploadToHq, loadRecords, reconciler, revision]);
 	/* Which project spaces a CCZ can be made for: the same ledger read, the
 	 * same lines and the same standing of each space the download itself
 	 * answers from, so the dialog never offers a space the download would
@@ -802,32 +860,26 @@ export function PublishDialogBody({
 	 * tells a mounted Publishing section to reload. */
 	const noteDeploymentRecordsChanged = useNoteDeploymentRecordsChanged();
 	const upsertView = useCallback(
-		(next: DeploymentView) => {
-			setExisting((current) => ({
-				type: "ready",
-				views: upsertDeploymentViews(
-					current.type === "ready" ? current.views : [],
-					next,
-				),
-			}));
-			noteDeploymentRecordsChanged();
-		},
-		[noteDeploymentRecordsChanged],
-	);
-	/* A publish response's record, each list it left out unread kept as the
-	 * held record shows it (`publishedViewToHold`). */
-	const upsertPublishedView = useCallback(
 		(next: PublishedDeploymentView) => {
+			noteDeploymentRecordsChanged();
+			/* A refusal can carry the app as it was before a peer's edit.
+			 * Keep the outcome, but read the latest record before retrying.
+			 * A successful upload can also have changed the record since
+			 * the peer's edit triggered its own read. */
+			if (revision !== (reconciler?.reconciler.canonicalRevision() ?? 0)) {
+				void loadRecords();
+				return;
+			}
+			recordsGeneration.current += 1;
 			setExisting((current) => {
-				const views = current.type === "ready" ? current.views : [];
+				const views = "views" in current ? current.views : [];
 				return {
 					type: "ready",
 					views: upsertDeploymentViews(views, publishedViewToHold(views, next)),
 				};
 			});
-			noteDeploymentRecordsChanged();
 		},
-		[noteDeploymentRecordsChanged],
+		[loadRecords, noteDeploymentRecordsChanged, reconciler, revision],
 	);
 	/* Every refresh answers with the record AND what Preview may now name,
 	 * with what that project space keeps of the settings Preview plays,
@@ -875,29 +927,23 @@ export function PublishDialogBody({
 			settleIfEnded: boolean,
 		) => {
 			const generation = operationGenerationRef.current;
-			void readDeploymentsAction(getAppId())
-				.then((result) => {
-					if (!result.success) return;
-					setExisting({ type: "ready", views: result.data });
-					noteDeploymentRecordsChanged();
-					const view = result.data.find(
-						(candidate) =>
-							candidate.deployment.deployment.server === target.server &&
-							candidate.deployment.deployment.domain === target.domain,
-					);
-					if (
-						settleIfEnded &&
-						operationGenerationRef.current === generation &&
-						view !== undefined &&
-						cardKind(view) === "ended"
-					) {
-						settleStopped(target);
-					}
-				})
-				/* The records on screen stay; the next opening reads them. */
-				.catch(() => {});
+			void loadRecords((views) => {
+				/* The Publishing card still needs the answer even if this
+				 * dialog has moved on to a different destination. */
+				noteDeploymentRecordsChanged();
+				if (!settleIfEnded || operationGenerationRef.current !== generation)
+					return;
+				const view = views.find(
+					(candidate) =>
+						candidate.deployment.deployment.server === target.server &&
+						candidate.deployment.deployment.domain === target.domain,
+				);
+				if (view !== undefined && cardKind(view) === "ended") {
+					settleStopped(target);
+				}
+			});
 		},
-		[getAppId, noteDeploymentRecordsChanged, settleStopped],
+		[loadRecords, noteDeploymentRecordsChanged, settleStopped],
 	);
 	/* The stop's answer was read on the server after the ending landed, the
 	 * Preview answer included, so it is applied as it came, whichever of it
@@ -1170,298 +1216,309 @@ export function PublishDialogBody({
 		loadProjectSpaceCompatibility();
 	}, [loadProjectSpaceCompatibility]);
 
-	const handleUpload = useCallback(async () => {
-		if (
-			!selectedDomain ||
-			!appName.trim() ||
-			!compatibilityAllowsDirectUpload(compatibilityState, selectedDomain)
-		)
-			return;
-		const generation = ++operationGenerationRef.current;
-		const start = session.getState();
-		if (start.accessPhase !== "authorized" || !start.canEdit) return;
-		const uploadScopeEpoch = start.scopeEpoch;
-		const isCurrent = () => {
-			const current = session.getState();
-			return (
-				operationGenerationRef.current === generation &&
-				current.accessPhase === "authorized" &&
-				current.canEdit &&
-				current.scopeEpoch === uploadScopeEpoch
-			);
-		};
-		uploadControllerRef.current?.abort();
-		const controller = new AbortController();
-		uploadControllerRef.current = controller;
-		/* The space this request publishes to, whatever is selected by the
-		 * time it answers. */
-		const publishedDomain = selectedDomain;
-		const publishedServer = connectionServer;
-		setStatus({ type: "uploading" });
-		setStoppedDomain(null);
-		setBroughtIn(null);
+	const handleUpload = useCallback(
+		async (discards: RemoteDiscards) => {
+			if (
+				!selectedDomain ||
+				!appName.trim() ||
+				existing.type !== "ready" ||
+				!compatibilityAllowsDirectUpload(compatibilityState, selectedDomain)
+			)
+				return;
+			/* A local edit after opening can already have a PUT receipt while
+			 * its stream echo is still on the way. Show the new review first. */
+			if (reviewedCommands.current !== docApi.getState().commandQueueRevision) {
+				void loadRecords();
+				return;
+			}
+			const generation = ++operationGenerationRef.current;
+			const start = session.getState();
+			if (start.accessPhase !== "authorized" || !start.canEdit) return;
+			const uploadScopeEpoch = start.scopeEpoch;
+			const isCurrent = () => {
+				const current = session.getState();
+				return (
+					operationGenerationRef.current === generation &&
+					current.accessPhase === "authorized" &&
+					current.canEdit &&
+					current.scopeEpoch === uploadScopeEpoch
+				);
+			};
+			uploadControllerRef.current?.abort();
+			const controller = new AbortController();
+			uploadControllerRef.current = controller;
+			/* The space this request publishes to, whatever is selected by the
+			 * time it answers. */
+			const publishedDomain = selectedDomain;
+			const publishedServer = connectionServer;
+			setStatus({ type: "uploading" });
+			setStoppedDomain(null);
+			setBroughtIn(null);
 
-		try {
-			const saved = await reconciler?.reconciler.waitForHumanSaveBarrier();
-			if (!isCurrent() || controller.signal.aborted) return;
-			if (saved?.kind !== "saved") {
+			try {
+				const saved = await reconciler?.reconciler.waitForHumanSaveBarrier();
+				if (!isCurrent() || controller.signal.aborted) return;
+				if (saved?.kind !== "saved") {
+					setStatus({
+						type: "error",
+						message:
+							"Nova hasn't finished saving your latest changes. You can try again once they're saved.",
+						details: [],
+						status: 409,
+					});
+					return;
+				}
+				const response = await fetch("/api/commcare/upload", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						domain: publishedDomain,
+						appName: appName.trim(),
+						appId: getAppId(),
+						adopt_resources: adoptResourceIds,
+						discard_remote_changes: discards,
+						confirm: confirmations,
+						lookupSessionNotice:
+							selectedView?.firstPublish?.lookupSessionNotice,
+						lookupContinuation:
+							lookupContinuationRef.current?.domain === publishedDomain
+								? lookupContinuationRef.current.token
+								: undefined,
+						...(confirmWebApps !== null && { confirmWebApps }),
+						...(confirmInstallationProfiles && { confirmInstallationProfiles }),
+						...(acceptMoves !== null && { acceptPlacementMoves: acceptMoves }),
+						/* The reader's own day for a sentence that names when the app
+						 * was brought in, the same values this dialog's own sentences
+						 * use. */
+						viewer: viewerDriftDate(),
+					}),
+					signal: controller.signal,
+				});
+				if (!isCurrent()) {
+					void response.body?.cancel();
+					return;
+				}
+				const data = (await response.json()) as Parameters<
+					typeof publishOutcome
+				>[1] & {
+					project_space_compatibility?: ProjectSpaceCompatibilityReport | null;
+				};
+				if (!isCurrent()) return;
+				const lookupContinuation = data.refusal?.lookupContinuation;
+				lookupContinuationRef.current = lookupContinuation
+					? { domain: publishedDomain, token: lookupContinuation }
+					: null;
+				const serverCompatibility =
+					data.project_space_compatibility ?? undefined;
+				/* The publish-time probe is newer authority than the disclosure check
+				 * that enabled the button. Keep its exact answer as the browser gate so
+				 * a target that changed between those requests cannot be submitted again
+				 * until a person explicitly checks it again. A null report means an
+				 * earlier preflight refused the attempt before compatibility was checked,
+				 * so the earlier answer remains the gate for a corrected retry. */
+				if (serverCompatibility !== undefined) {
+					setCompatibilityState((current) => ({
+						type: "ready",
+						report: serverCompatibility,
+						/* A publish lists no confirmations; what the check listed
+						 * still stands for the same project space. */
+						confirmations:
+							current.type === "ready" &&
+							current.report.target_domain === serverCompatibility.target_domain
+								? current.confirmations
+								: undefined,
+					}));
+				}
+
+				/* One pure decision, kept out of here because getting it wrong is
+				 * invisible in a screenshot: a refused publish must show its
+				 * refusal and record, not a generic failure box. */
+				const outcome = publishOutcome(response.ok, data);
+				/* An accepted move answers the offer one publish made: a landed
+				 * publish, or a refusal that moved them, recorded the moves, and
+				 * any other answer is asked afresh. */
+				setAcceptMoves(null);
+				if (outcome.kind === "failure") {
+					const failure = describeApiFailure(
+						data,
+						`Upload failed (HTTP ${response.status})`,
+					);
+					setStatus({
+						type: "error",
+						message: outcome.blockedDetail ?? failure.message,
+						status: response.status,
+						details: failure.details,
+					});
+					return;
+				}
+
+				/* Preview names whatever the SERVER says it may. Only the server
+				 * can see whether this app is now live on more than one project
+				 * space, which is when `commcare_project` has two real answers
+				 * and Nova must name neither; a client asserting the space it
+				 * just used would make a condition pass here and fail for half
+				 * the workers until the next reload withdrew it. A refusal's
+				 * answer applies too: this call is the freshest word either way. */
+				applyPreviewAnswer(outcome.preview);
+				if (outcome.deployment !== null) upsertView(outcome.deployment);
+				if (outcome.kind === "landed") {
+					/* The publish landed there, so the header's offer for it goes,
+					 * whether or not the record could be read back. */
+					if (publishedServer !== null) {
+						clearHqChangedTarget({
+							server: publishedServer,
+							domain: publishedDomain,
+						});
+					}
+					/* The check's rows were read before this publish stored what
+					 * was ticked; read them as the deployment holds them now, so
+					 * publishing again from here asks only what is unanswered. */
+					const landedRecord = outcome.deployment?.deployment;
+					if (landedRecord !== undefined) {
+						setCompatibilityState((current) =>
+							current.type === "ready" &&
+							current.confirmations !== undefined &&
+							current.report.target_domain === landedRecord.deployment.domain
+								? {
+										...current,
+										confirmations: withLandedConfirmations(
+											current.confirmations,
+											landedRecord.confirmations,
+										),
+									}
+								: current,
+						);
+					}
+					/* Taking a table over happened; the ledger remembers it now, so
+					 * the next publish must not re-assert a choice nobody made
+					 * again. */
+					setAdoptResourceIds([]);
+					setDiscardRemoteChanges([]);
+					/* The deployment holds what was confirmed from now on. */
+					setConfirmations([]);
+					setConfirmInstallationProfiles(null);
+					setConfirmWebApps(null);
+					setTargetChanges((count) => count + 1);
+					const record = outcome.deployment?.deployment.deployment;
+					setStatus({
+						type: "landed",
+						hqAppAction: outcome.hqAppAction,
+						appUrl: outcome.appUrl,
+						warnings: outcome.warnings,
+						appPreviewNote: outcome.appPreviewNote,
+						logoStep: outcome.logoStep,
+						projectSpaceCompatibility: serverCompatibility,
+						target:
+							record === undefined
+								? null
+								: { server: record.server, domain: record.domain },
+					});
+					return;
+				}
+				/* A tick confirms one state of one resource. A refusal that lists
+				 * a resource again with another state asks afresh, so only ticks
+				 * still naming a listed change in the state shown now survive. */
+				setDiscardRemoteChanges(
+					discards.filter((entry) =>
+						outcome.remoteChanges.some((change) =>
+							sameRemoteChange(entry, change),
+						),
+					),
+				);
+				/* An answer to the Web Apps question answers that question alone:
+				 * kept only where the refusal asks the same thing again. */
+				setConfirmWebApps((current) =>
+					outcome.webAppsChange !== null && current === outcome.webAppsChange.to
+						? current
+						: null,
+				);
+				/* HQ's create answered the plan question from the plan, so the
+				 * person's `web-apps` answer is withdrawn: untick it, and read the
+				 * pre-publish check again so its row comes back unticked beside
+				 * the refusal. */
+				if (outcome.refusal.code === "hq_plan_lacks_web_apps") {
+					setConfirmations((current) =>
+						current.filter(
+							(entry) =>
+								!sameConfirmationKey(entry, {
+									kind: "plan-feature",
+									subject: "web-apps",
+								}),
+						),
+					);
+					loadProjectSpaceCompatibility();
+				}
+				setStatus({
+					type: "refused",
+					revision,
+					refusal: {
+						code: outcome.refusal.code,
+						detail: outcome.refusal.message,
+						items: outcome.refusal.items,
+					},
+					hqAppUrl: outcome.hqAppUrl,
+					confirmationsNeeded: outcome.confirmationsNeeded,
+					resourceConflicts: outcome.resourceConflicts,
+					remoteChanges: outcome.remoteChanges,
+					webAppsChange: outcome.webAppsChange,
+					placementMoves: outcome.placementMoves,
+					installationProfileChoices: outcome.installationProfileChoices,
+					installationProfileConfirmation:
+						outcome.installationProfileConfirmation,
+					installationProfileReviewUrl: outcome.installationProfileReviewUrl,
+					warnings: outcome.warnings,
+					projectSpaceCompatibility: serverCompatibility,
+				});
+			} catch (error) {
+				if (
+					controller.signal.aborted ||
+					!isCurrent() ||
+					(error instanceof DOMException && error.name === "AbortError")
+				)
+					return;
 				setStatus({
 					type: "error",
 					message:
-						"Nova hasn't finished saving your latest changes. You can try again once they're saved.",
+						"The upload didn't finish. Check your connection and try again",
+					status: 0,
 					details: [],
-					status: 409,
 				});
-				return;
-			}
-			const response = await fetch("/api/commcare/upload", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					domain: publishedDomain,
-					appName: appName.trim(),
-					appId: getAppId(),
-					adopt_resources: adoptResourceIds,
-					discard_remote_changes: discardRemoteChanges,
-					confirm: confirmations,
-					lookupContinuation:
-						lookupContinuationRef.current?.domain === publishedDomain
-							? lookupContinuationRef.current.token
-							: undefined,
-					...(confirmWebApps !== null && { confirmWebApps }),
-					...(confirmInstallationProfiles && { confirmInstallationProfiles }),
-					...(acceptMoves !== null && { acceptPlacementMoves: acceptMoves }),
-					/* The reader's own day for a sentence that names when the app
-					 * was brought in, the same values this dialog's own sentences
-					 * use. */
-					viewer: viewerDriftDate(),
-				}),
-				signal: controller.signal,
-			});
-			if (!isCurrent()) {
-				void response.body?.cancel();
-				return;
-			}
-			const data = (await response.json()) as Parameters<
-				typeof publishOutcome
-			>[1] & {
-				project_space_compatibility?: ProjectSpaceCompatibilityReport | null;
-			};
-			if (!isCurrent()) return;
-			const lookupContinuation = data.refusal?.lookupContinuation;
-			lookupContinuationRef.current = lookupContinuation
-				? { domain: publishedDomain, token: lookupContinuation }
-				: null;
-			const serverCompatibility = data.project_space_compatibility ?? undefined;
-			/* The publish-time probe is newer authority than the disclosure check
-			 * that enabled the button. Keep its exact answer as the browser gate so
-			 * a target that changed between those requests cannot be submitted again
-			 * until a person explicitly checks it again. A null report means an
-			 * earlier preflight refused the attempt before compatibility was checked,
-			 * so the earlier answer remains the gate for a corrected retry. */
-			if (serverCompatibility !== undefined) {
-				setCompatibilityState((current) => ({
-					type: "ready",
-					report: serverCompatibility,
-					/* A publish lists no confirmations; what the check listed
-					 * still stands for the same project space. */
-					confirmations:
-						current.type === "ready" &&
-						current.report.target_domain === serverCompatibility.target_domain
-							? current.confirmations
-							: undefined,
-				}));
-			}
-
-			/* One pure decision, kept out of here because getting it wrong is
-			 * invisible in a screenshot: a refused publish must show its
-			 * refusal and record, not a generic failure box. */
-			const outcome = publishOutcome(response.ok, data);
-			/* An accepted move answers the offer one publish made: a landed
-			 * publish, or a refusal that moved them, recorded the moves, and
-			 * any other answer is asked afresh. */
-			setAcceptMoves(null);
-			if (outcome.kind === "failure") {
-				const failure = describeApiFailure(
-					data,
-					`Upload failed (HTTP ${response.status})`,
-				);
-				setStatus({
-					type: "error",
-					message: outcome.blockedDetail ?? failure.message,
-					status: response.status,
-					details: failure.details,
-				});
-				return;
-			}
-
-			/* Preview names whatever the SERVER says it may. Only the server
-			 * can see whether this app is now live on more than one project
-			 * space, which is when `commcare_project` has two real answers
-			 * and Nova must name neither; a client asserting the space it
-			 * just used would make a condition pass here and fail for half
-			 * the workers until the next reload withdrew it. A refusal's
-			 * answer applies too: this call is the freshest word either way. */
-			applyPreviewAnswer(outcome.preview);
-			if (outcome.kind === "landed") {
-				if (outcome.deployment !== null)
-					upsertPublishedView(outcome.deployment);
-				/* The publish landed there, so the header's offer for it goes,
-				 * whether or not the record could be read back. */
-				if (publishedServer !== null) {
-					clearHqChangedTarget({
-						server: publishedServer,
-						domain: publishedDomain,
-					});
+			} finally {
+				if (uploadControllerRef.current === controller) {
+					uploadControllerRef.current = null;
 				}
-				/* The check's rows were read before this publish stored what
-				 * was ticked; read them as the deployment holds them now, so
-				 * publishing again from here asks only what is unanswered. */
-				const landedRecord = outcome.deployment?.deployment;
-				if (landedRecord !== undefined) {
-					setCompatibilityState((current) =>
-						current.type === "ready" &&
-						current.confirmations !== undefined &&
-						current.report.target_domain === landedRecord.deployment.domain
-							? {
-									...current,
-									confirmations: withLandedConfirmations(
-										current.confirmations,
-										landedRecord.confirmations,
-									),
-								}
-							: current,
-					);
-				}
-				/* Taking a table over happened; the ledger remembers it now, so
-				 * the next publish must not re-assert a choice nobody made
-				 * again. */
-				setAdoptResourceIds([]);
-				setDiscardRemoteChanges([]);
-				/* The deployment holds what was confirmed from now on. */
-				setConfirmations([]);
-				setConfirmInstallationProfiles(null);
-				setConfirmWebApps(null);
-				setTargetChanges((count) => count + 1);
-				const record = outcome.deployment?.deployment.deployment;
-				setStatus({
-					type: "landed",
-					hqAppAction: outcome.hqAppAction,
-					appUrl: outcome.appUrl,
-					warnings: outcome.warnings,
-					appPreviewNote: outcome.appPreviewNote,
-					logoStep: outcome.logoStep,
-					projectSpaceCompatibility: serverCompatibility,
-					target:
-						record === undefined
-							? null
-							: { server: record.server, domain: record.domain },
-				});
-				return;
 			}
-			if (outcome.deployment !== null) upsertPublishedView(outcome.deployment);
-			/* A tick confirms one state of one resource. A refusal that lists
-			 * a resource again with another state asks afresh, so only ticks
-			 * still naming a listed change in the state shown now survive. */
-			setDiscardRemoteChanges((current) =>
-				current.filter((entry) =>
-					outcome.remoteChanges.some((change) =>
-						sameRemoteChange(entry, change),
-					),
-				),
-			);
-			/* An answer to the Web Apps question answers that question alone:
-			 * kept only where the refusal asks the same thing again. */
-			setConfirmWebApps((current) =>
-				outcome.webAppsChange !== null && current === outcome.webAppsChange.to
-					? current
-					: null,
-			);
-			/* HQ's create answered the plan question from the plan, so the
-			 * person's `web-apps` answer is withdrawn: untick it, and read the
-			 * pre-publish check again so its row comes back unticked beside
-			 * the refusal. */
-			if (outcome.refusal.code === "hq_plan_lacks_web_apps") {
-				setConfirmations((current) =>
-					current.filter(
-						(entry) =>
-							!sameConfirmationKey(entry, {
-								kind: "plan-feature",
-								subject: "web-apps",
-							}),
-					),
-				);
-				loadProjectSpaceCompatibility();
-			}
-			setStatus({
-				type: "refused",
-				refusal: {
-					code: outcome.refusal.code,
-					detail: outcome.refusal.message,
-					items: outcome.refusal.items,
-				},
-				hqAppUrl: outcome.hqAppUrl,
-				confirmationsNeeded: outcome.confirmationsNeeded,
-				resourceConflicts: outcome.resourceConflicts,
-				remoteChanges: outcome.remoteChanges,
-				webAppsChange: outcome.webAppsChange,
-				placementMoves: outcome.placementMoves,
-				installationProfileChoices: outcome.installationProfileChoices,
-				installationProfileConfirmation:
-					outcome.installationProfileConfirmation,
-				installationProfileReviewUrl: outcome.installationProfileReviewUrl,
-				warnings: outcome.warnings,
-				projectSpaceCompatibility: serverCompatibility,
-			});
-		} catch (error) {
-			if (
-				controller.signal.aborted ||
-				!isCurrent() ||
-				(error instanceof DOMException && error.name === "AbortError")
-			)
-				return;
-			setStatus({
-				type: "error",
-				message:
-					"The upload didn't finish. Check your connection and try again",
-				status: 0,
-				details: [],
-			});
-		} finally {
-			if (uploadControllerRef.current === controller) {
-				uploadControllerRef.current = null;
-			}
-		}
-	}, [
-		adoptResourceIds,
-		discardRemoteChanges,
-		confirmations,
-		confirmInstallationProfiles,
-		confirmWebApps,
-		acceptMoves,
-		compatibilityState,
-		loadProjectSpaceCompatibility,
-		selectedDomain,
-		appName,
-		getAppId,
-		session,
-		applyPreviewAnswer,
-		upsertPublishedView,
-		clearHqChangedTarget,
-		reconciler,
-		connectionServer,
-	]);
-
-	/* The panel's answers reach the latest publish, whatever render made them. */
-	const handleUploadRef = useRef(handleUpload);
-	handleUploadRef.current = handleUpload;
+		},
+		[
+			adoptResourceIds,
+			confirmations,
+			confirmInstallationProfiles,
+			confirmWebApps,
+			acceptMoves,
+			compatibilityState,
+			docApi,
+			existing.type,
+			revision,
+			loadRecords,
+			loadProjectSpaceCompatibility,
+			selectedDomain,
+			selectedView,
+			appName,
+			getAppId,
+			session,
+			applyPreviewAnswer,
+			upsertView,
+			clearHqChangedTarget,
+			reconciler,
+			connectionServer,
+		],
+	);
 
 	/* What the changes made in CommCare HQ panel settling means here. */
 	const handleHqChangesSettled = useCallback(
 		(settled: HqChangesSettled) => {
-			/* The refusal clears and the destination step says the changes are
-			 * in. The bring-in's commit reloads the app in this tab too, which
-			 * closes the dialog; it opens again on this once the reload lands. */
+			if (status.type !== "refused") return;
+			operationGenerationRef.current += 1;
 			if (connectionServer !== null) {
 				clearHqChangedTarget({
 					server: connectionServer,
@@ -1469,9 +1526,10 @@ export function PublishDialogBody({
 				});
 			}
 			if (settled.kind === "brought-in") {
-				if (settled.deployment !== null) upsertView(settled.deployment);
-				operationGenerationRef.current += 1;
+				/* The bring-in reloads the app and closes the dialog. It
+				 * opens again on the destination step once the reload lands. */
 				setStatus({ type: "idle" });
+				if (settled.deployment !== null) upsertView(settled.deployment);
 				setDiscardRemoteChanges([]);
 				if (connectionServer !== null) {
 					setBroughtIn({
@@ -1485,19 +1543,55 @@ export function PublishDialogBody({
 				setReviewing(false);
 				return;
 			}
-			if (settled.deployment !== null) upsertView(settled.deployment);
-			if (settled.publishChanges.length === 0) {
-				/* Nothing to bring in and nothing the next publish changes: the
-				 * publish goes ahead by itself, with no tick and no discard. */
-				void handleUploadRef.current();
+			/* Recording an unchanged app answers only the app's question.
+			 * Keep each table and place, including any ticks, visible until
+			 * the person explicitly publishes over those changes. */
+			const remoteChanges = status.remoteChanges.filter(
+				(change) => change.kind !== "app",
+			);
+			setDiscardRemoteChanges((current) =>
+				current.filter((entry) => entry.kind !== "app"),
+			);
+			setStatus(
+				remoteChanges.length === 0
+					? { type: "idle" }
+					: {
+							...status,
+							remoteChanges,
+							refusal: {
+								code: "hq_changed",
+								detail: hqChangedMessage(remoteChanges),
+								items: remoteChanges.map((change) => change.name),
+							},
+						},
+			);
+			/* A peer can restore a warning while the panel records an
+			 * unchanged HQ save. Read the latest app after that write and
+			 * leave the decision to the person reviewing it. */
+			if (
+				existing.type !== "ready" ||
+				status.revision !== (reconciler?.reconciler.canonicalRevision() ?? 0)
+			) {
+				if (settled.deployment !== null) noteDeploymentRecordsChanged();
+				void loadRecords();
 				return;
 			}
-			/* The review step shows what this publish changes; the person
-			 * presses Publish. */
-			operationGenerationRef.current += 1;
-			setStatus({ type: "idle" });
+			if (settled.deployment !== null) upsertView(settled.deployment);
+			if (remoteChanges.length === 0 && settled.publishChanges.length === 0)
+				void handleUpload([]);
 		},
-		[connectionServer, selectedDomain, clearHqChangedTarget, upsertView],
+		[
+			status,
+			connectionServer,
+			selectedDomain,
+			clearHqChangedTarget,
+			upsertView,
+			existing.type,
+			reconciler,
+			noteDeploymentRecordsChanged,
+			loadRecords,
+			handleUpload,
+		],
 	);
 	/* The panel's Publish over CommCare HQ's changes: the item's tick, and
 	 * focus on the footer button that publishes over them. */
@@ -1599,6 +1693,14 @@ export function PublishDialogBody({
 		discardRemoteChanges.some((entry) =>
 			sameRemoteChange(entry, requestedDiscard),
 		);
+	/* Only an explicit publish-over button sends consent. A plain Upload,
+	 * including a retry after a network error, never sends a hidden tick. */
+	const uploadDiscards =
+		remoteChangesToConfirm.length > 0
+			? discardRemoteChanges
+			: publishOverChosen
+				? [requestedDiscard]
+				: [];
 	const allRemoteChangesConfirmed = remoteChangesToConfirm.every((change) =>
 		discardRemoteChanges.some((entry) => confirmsRemoteChange(entry, change)),
 	);
@@ -1630,6 +1732,7 @@ export function PublishDialogBody({
 	const canUpload =
 		canEdit &&
 		canUploadToHq &&
+		existing.type === "ready" &&
 		!notConfigured &&
 		!!selectedDomain &&
 		!isWorking &&
@@ -2073,7 +2176,9 @@ export function PublishDialogBody({
 								{target === "hq" ? (
 									<>
 										<p className="mt-2 text-sm text-nova-text-secondary">
-											{publishPlanCopy(publishPlan, publishPlanContext)}
+											{existing.type === "error"
+												? existing.message
+												: publishPlanCopy(publishPlan, publishPlanContext)}
 										</p>
 										{publishOverChosen ? (
 											<p className="mt-1 text-sm text-nova-text-secondary">
@@ -2449,7 +2554,7 @@ export function PublishDialogBody({
 							<Button
 								ref={uploadButtonRef}
 								type="button"
-								onClick={handleUpload}
+								onClick={() => void handleUpload(uploadDiscards)}
 								disabled={!canUpload}
 							>
 								{status.type === "uploading" ? (

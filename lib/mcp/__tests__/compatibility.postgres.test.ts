@@ -6,21 +6,34 @@ import type { Client } from "@modelcontextprotocol/client";
 import type { MockAgent } from "undici";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
+import { installationCredential } from "@/__tests__/helpers/installationCredential";
+import {
+	retainedBodyJson,
+	retainedPublishRead,
+} from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { connectWireFixtures } from "@/lib/commcare/__tests__/connectWireFixtures";
 import { decrypt } from "@/lib/commcare/encryption";
+import { expandDoc } from "@/lib/commcare/expander";
+import { parseHqAppSource } from "@/lib/commcare/hq/appSource";
 import { locationOwnerFixture } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
+import { lookupSessionApp } from "@/lib/commcare/reader/caseList/__tests__/lookupSessionApp";
+import { targetWireIdentity } from "@/lib/commcare/wireIdentity";
+import { commitGuardedBatchProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import {
 	heldPlacementApp,
 	holdOperation,
 } from "@/lib/db/__tests__/heldPlacementApp";
+import { claimHqAppInTransaction } from "@/lib/db/hqAppClaims";
+import { withAppTx } from "@/lib/db/pg";
 import {
 	birthAdoptedApp,
 	OWNERSHIP,
 } from "@/lib/deployment/__tests__/adoptedBirth";
 import { stopHere } from "@/lib/deployment/__tests__/stopHere";
+import { adoptedAppBaselineWrite } from "@/lib/deployment/adoption";
 import { narrowingTo } from "@/lib/deployment/platformNarrowing";
 import {
 	createInputFor,
@@ -29,6 +42,7 @@ import {
 	seedFixtureConnection,
 	serveFixtureApp,
 } from "@/lib/deployment/reading/__tests__/adoptionFixture";
+import { adoptionExportBoundary } from "@/lib/deployment/reading/adoptionBoundary";
 import { createFromReview } from "@/lib/deployment/reading/create";
 import {
 	authorizeBringIn,
@@ -36,8 +50,10 @@ import {
 } from "@/lib/deployment/reading/read";
 import {
 	foldDeploymentAttempt,
+	recordAdoptedDeploymentInTransaction,
 	recordRemoteResource,
 } from "@/lib/deployment/store";
+import { EMPTY_TARGET_IDENTITY } from "@/lib/deployment/targetIdentity";
 import { plainColumn } from "@/lib/domain";
 import {
 	FIRST_PUBLISH_TOUCHES_WORKERS,
@@ -54,8 +70,9 @@ import {
 import { PUBLISH_PLAN_CREATES_BESIDE } from "@/lib/publish/stopPublishing";
 import { loadAppBlueprint } from "../loadApp";
 import { registerCheckProjectSpaceCompatibility } from "../tools/checkProjectSpaceCompatibility";
+import { registerUploadAppToHq } from "../tools/uploadAppToHq";
 import { withMcpClient } from "./client";
-import { resultText } from "./resultText";
+import { resultContentText, resultText } from "./resultText";
 
 // KMS is the remaining external service boundary. The production settings
 // reader must select this ciphertext; the actual HTTP request must use its
@@ -835,6 +852,142 @@ describe("first_publish", () => {
 		await runsOnlyOn(APP, "android");
 		return birth;
 	}
+
+	/** The reviewed HQ list sends a worker name and lacks the hidden column.
+	 * Leave Web Apps unconfirmed so an acknowledged upload still has to ask. */
+	async function broughtInLookup() {
+		await h.seedAppWithBlueprint(
+			{
+				...lookupSessionApp(),
+				caseTypes: [{ name: "patient", properties: [] }],
+			},
+			{ id: APP, owner: BRINGER, projectId: PROJECT },
+		);
+		await h.seedProjectMember(ACTOR, PROJECT, "editor");
+		await settings();
+		const { doc, app } = await loadAppBlueprint(APP, ACTOR);
+		const uuid = doc.moduleOrder[0];
+		const read = parseHqAppSource({
+			...retainedBodyJson(retainedPublishRead("source-live")),
+			...expandDoc(doc, { lookupSessionLists: new Set() }),
+		});
+		if (read.kind !== "source") throw new Error(read.key);
+		const at = new Date();
+		const baseline = adoptedAppBaselineWrite({
+			remoteAppId: HQ_APP,
+			source: read.source,
+			prepared: adoptionExportBoundary(doc, [], [], {
+				origin: HOST,
+				domain: TARGET.domain,
+			}),
+			target: TARGET,
+			identity: targetWireIdentity([]),
+			novaRevision: app.mutation_seq,
+			mediaFiles: {},
+			observedAt: at.toISOString(),
+			firstPublish: {
+				of: "first-publish",
+				ids: ["forms-and-settings-rewritten", "lookup-session-column-added"],
+				lookupSessionMenus: [uuid],
+				touchesWorkers: true,
+			},
+		});
+		await withAppTx(async (tx) => {
+			await claimHqAppInTransaction(tx, { ...TARGET, remoteAppId: HQ_APP });
+			await recordAdoptedDeploymentInTransaction(tx, {
+				appId: APP,
+				projectId: PROJECT,
+				actorUserId: BRINGER,
+				target: TARGET,
+				remoteAppId: HQ_APP,
+				remoteRevision: 1,
+				pushedRevision: app.mutation_seq,
+				baseline,
+				targetIdentity: EMPTY_TARGET_IDENTITY,
+				confirmations: [],
+				at,
+			});
+		});
+		return uuid;
+	}
+
+	it("gives upload a notice only while the reviewed lookup changes what workers share", async () => {
+		const uuid = await broughtInLookup();
+		const ctx = await installationCredential(h.db(), ACTOR, [
+			"nova.read",
+			"nova.write",
+			"nova.hq.read",
+			"nova.hq.write",
+		]);
+		await withHttpPeer(async (peer) => {
+			const domains = "/api/user_domains/v1/?limit=100";
+			reply(peer, domains, visible);
+			reply(peer, `${domains}&feature_flag=case_list_lookup`, visible);
+			reply(peer, `${domains}&feature_flag=biometric_integration`, visible);
+			await withMcpClient(
+				(server) => {
+					registerCheckProjectSpaceCompatibility(server, ctx);
+					registerUploadAppToHq(server, ctx);
+				},
+				async (client) => {
+					const checked = await payload(client);
+					expect(checked.first_publish.workers.lines).toEqual([
+						{
+							id: "lookup-session-column-added",
+							sentence: expect.stringContaining("worker’s username or ID"),
+						},
+					]);
+					expect(checked.lookup_session_notice).toMatch(/^[0-9a-f]{64}$/);
+					const probes = calls(peer);
+					const refusal = async (notice?: string) => {
+						const result = await client.callTool({
+							name: "upload_app_to_hq",
+							arguments: {
+								app_id: APP,
+								domain: TARGET.domain,
+								...(notice && { lookup_session_notice: notice }),
+							},
+						});
+						expect(result.isError).toBe(true);
+						return JSON.parse(resultContentText(result));
+					};
+					expect(await refusal()).toMatchObject({
+						error_type: "app_changed_while_publishing",
+						message: expect.stringContaining(
+							"check_project_space_compatibility",
+						),
+					});
+					const planQuestion = {
+						error_type: "hq_confirmation_needed",
+						confirmations_needed: expect.arrayContaining([
+							expect.objectContaining({ subject: "web-apps" }),
+						]),
+					};
+					expect(await refusal(checked.lookup_session_notice)).toMatchObject(
+						planQuestion,
+					);
+
+					await commitGuardedBatchProposal({
+						appId: APP,
+						expectedProjectId: PROJECT,
+						actorUserId: ACTOR,
+						batchId: crypto.randomUUID(),
+						kind: "autosave",
+						mutations: [
+							{ kind: "setCaseListMeta", uuid, patch: { deviceLookup: null } },
+						],
+					});
+					const edited = await payload(client);
+					expect(edited.first_publish).toEqual(
+						expectedLines(["forms-and-settings-rewritten"]),
+					);
+					expect(edited).not.toHaveProperty("lookup_session_notice");
+					expect(await refusal()).toMatchObject(planQuestion);
+					expect(calls(peer)).toEqual(probes);
+				},
+			);
+		});
+	});
 
 	it("tells the list a brought-in app's next upload makes, for the declaration it was created with, with its Web Apps lines from the document", async () => {
 		await broughtIn();

@@ -473,10 +473,31 @@ it("serves accept_placement_moves as exactly a reason and a 64-hex digest", () =
 
 it("tells a client what an upload records and what a move offer asks of the user", () => {
 	expect(served("upload_app_to_hq").description).toContain(
-		"The first upload of a case change records where CommCare HQ keeps it, which changes the saved app (`placements.recorded`); work begun with `begin_work` before then has to begin again. If a refusal carries `placement_moves`, show the user each move's `sentence`, and send `accept_placement_moves` with its `reason` and `digest` only when the user agrees: the move changes where CommCare HQ keeps those answers in every project space the app is published to. `hq_placement_moves_changed` means the offer changed since; show the new one. `app_changed_while_publishing` means the app, or where it publishes, kept changing while Nova prepared the upload, and nothing more was sent; relay the `message`, which says when to upload again.",
+		"The first upload of a case change records where CommCare HQ keeps it, which changes the saved app (`placements.recorded`); work begun with `begin_work` before then has to begin again. If a refusal carries `placement_moves`, show the user each move's `sentence`, and send `accept_placement_moves` with its `reason` and `digest` only when the user agrees: the move changes where CommCare HQ keeps those answers in every project space the app is published to. `hq_placement_moves_changed` means the offer changed since; show the new one.",
 	);
 	expect(served("check_project_space_compatibility").description).toContain(
 		"`placement_moves`, where present, lists the case changes Nova can move so the app doesn't need Save to Case.",
+	);
+});
+
+it("serves the optional Android lookup notice and tells clients when to relay and refresh it", () => {
+	const upload = "upload_app_to_hq";
+	const args = { app_id: "visits", domain: "clinic" };
+	expect(takes(upload, args)).toBe(true);
+	const valid = validatorOf(upload, "lookup_session_notice");
+	expect(valid("ab".repeat(32))).toBe(true);
+	for (const invalid of [true, "", "ab".repeat(31), "AB".repeat(32)])
+		expect(valid(invalid)).toBe(false);
+
+	expect(served("check_project_space_compatibility").description).toContain(
+		"Only after relaying that disclosure, pass the exact `lookup_session_notice` to `upload_app_to_hq` on each attempt for this app and project space.",
+	);
+	const { description } = served(upload);
+	expect(description).toContain(
+		"When `check_project_space_compatibility` returns `lookup_session_notice`, relay the `first_publish` disclosure about sharing worker details with a companion app on Android before sending the exact `lookup_session_notice` on each upload attempt.",
+	);
+	expect(description).toContain(
+		"`app_changed_while_publishing` can mean the app or destination changed or the notice is missing or stale. Relay the `message`. If it calls for a new compatibility check, repeat that check and relay the current disclosure before retrying with the latest notice, omitting it if absent.",
 	);
 });
 

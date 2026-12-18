@@ -68,6 +68,7 @@ import { buildCaseTypeMap } from "@/lib/case-store/store";
 import { decrypt } from "@/lib/commcare/encryption";
 import { wireBuildProfiles } from "@/lib/commcare/installationProfiles";
 import { locationOwnerFixture } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
+import { lookupSessionApp } from "@/lib/commcare/reader/caseList/__tests__/lookupSessionApp";
 import { domainFeatureFlag } from "@/lib/commcare/surface/gates";
 import { derivedFormXmlns, derivedUniqueId } from "@/lib/commcare/wireIdentity";
 import { caseSaveReferencesOf } from "@/lib/commcare/xform/caseSaveReferences";
@@ -160,6 +161,7 @@ import {
 	scanTranslationFolds,
 } from "@/scripts/lib/translationFoldRepair";
 import { DeploymentEndedError } from "../errors";
+import { firstPublishForUpload } from "../firstPublishApp";
 import { bringInHqChanges } from "../hqChanges/bringIn";
 import { readRetainedKeyNamespaces } from "../hqChanges/keyedCaseHistory";
 import { reviewHqChanges } from "../hqChanges/review";
@@ -995,14 +997,17 @@ describe("recordHqChangesTaken", () => {
 		);
 		it("takes this reading's list for an app not yet published, less the two Web App lines", async () => {
 			const birth = await born();
+			const lookupSessionMenus = [testUuid("reviewed-list")];
 			expect((await baselineRow()).first_publish_changes).toEqual(BORN_LIST);
 			await recordHqChangesTaken(
 				AT_HEAD,
 				taken(birth, {
 					firstPublish: {
 						accepted: {
+							lookupSessionMenus,
 							ids: [
 								"text-spaces-dropped",
+								"lookup-session-column-added",
 								"web-apps-turned-on",
 								"case-names-checked",
 							],
@@ -1017,7 +1022,12 @@ describe("recordHqChangesTaken", () => {
 			);
 			expect((await baselineRow()).first_publish_changes).toEqual({
 				reviewed: 1,
-				ids: ["case-names-checked", "text-spaces-dropped"],
+				ids: [
+					"case-names-checked",
+					"lookup-session-column-added",
+					"text-spaces-dropped",
+				],
+				lookupSessionMenus,
 				webAppsOnInHq: false,
 				of: "first-publish",
 			});
@@ -1025,6 +1035,10 @@ describe("recordHqChangesTaken", () => {
 
 		it("takes the next publish's changes after a publish, with the setting the source holds", async () => {
 			const birth = await pushed(await born());
+			const lookupSessionMenus = [
+				testUuid("first-list"),
+				testUuid("second-list"),
+			];
 			expect((await baselineRow()).first_publish_changes).toBeNull();
 			await recordHqChangesTaken(
 				{ kind: "own", headSeq: 2 },
@@ -1032,11 +1046,16 @@ describe("recordHqChangesTaken", () => {
 					read: { sourceDigest: digestOf(SOURCE), novaRevision: 2 },
 					firstPublish: {
 						accepted: {
-							ids: ["forms-and-settings-rewritten"],
-							touchesWorkers: false,
+							lookupSessionMenus,
+							ids: [
+								"forms-and-settings-rewritten",
+								"lookup-session-column-added",
+							],
+							touchesWorkers: true,
 							of: "first-publish",
 						},
 						publishChanges: [
+							"lookup-session-column-added",
 							"media-files-renamed",
 							"web-apps-turned-on",
 							"case-settings-respelled",
@@ -1049,11 +1068,20 @@ describe("recordHqChangesTaken", () => {
 				origin: "changes",
 				nova_revision: 2,
 				first_publish_changes: {
-					ids: ["case-settings-respelled", "media-files-renamed"],
+					ids: [
+						"case-settings-respelled",
+						"lookup-session-column-added",
+						"media-files-renamed",
+					],
+					lookupSessionMenus,
 					webAppsOnInHq: false,
 					of: "next-publish",
 				},
 			});
+			const states = await deploymentStore.readFirstPublishStates(birth.scope);
+			expect(
+				[...states.values()].map(({ stored }) => stored.lookupSessionMenus),
+			).toEqual([lookupSessionMenus]);
 		});
 
 		/** A first bring-in over a push whose plan names the location list setting. */
@@ -3436,10 +3464,33 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		});
 	}
 
+	/** The working suite accompanies a reading that needs its route declarations. */
+	type Emission = ServedHqApp & { readonly suite?: string };
 	/** CommCare HQ's source and application resource for `doc`'s emission at save counter `version`. */
-	const emission = (doc: BlueprintDoc, version: number) =>
+	const emission = (doc: BlueprintDoc, version: number): Emission =>
 		servedHqApp(doc, version);
-	const serveEmission = serveHqApp;
+	function serveEmission(
+		peer: MockAgent,
+		served: Emission,
+		times = 1,
+		tables = true,
+	) {
+		serveHqApp(peer, served, times, tables);
+		if (served.suite) {
+			serveAnswer(
+				peer,
+				`/a/${FIXTURE_DOMAIN}/apps/download/${FIXTURE_REMOTE_APP_ID}/suite.xml`,
+				{
+					status: 200,
+					headers: { "Content-Type": "application/xml" },
+					body: served.suite,
+				},
+				times,
+			);
+			// Reading a working suite verifies its source again.
+			serveAnswer(peer, FIXTURE_PATHS.source, served.source, times);
+		}
+	}
 
 	const scope = (appId: string) => ({
 		appId,
@@ -4315,7 +4366,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	 * lifecycle, over a CommCare HQ that serves `source` for every read of
 	 * the app and, where `accepts`, takes the update. The project-space list
 	 * every preflight reads names the project space, so the account is still a
-	 * member there, and every list filtered by a flag names none, so the
+	 * member there, and by default a list filtered by a flag names none, so the
 	 * target writes no empty-list text. Where it accepts, the read back is
 	 * `readBack` (else `source`).
 	 * Answers the outcome, the app's own requests in order, and the app JSON
@@ -4341,6 +4392,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			readonly readInstallationSourceAgain?: boolean;
 			readonly stopsBeforeRemoteReads?: boolean;
 			readonly caseSearchReady?: boolean;
+			readonly caseLookupReady?: boolean;
 		} = {},
 	) {
 		const sourcePath = `/a/${destination.domain}/apps/source/${destination.appId}/`;
@@ -4354,11 +4406,14 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		const imported: Record<string, unknown>[] = [];
 		return withHqPeer(saves, FIXTURE_HOST, async (peer) => {
 			if (!options.stopsBeforeRemoteReads) {
-				if (options.caseSearchReady)
+				for (const flag of [
+					...(options.caseSearchReady ? ["search_claim"] : []),
+					...(options.caseLookupReady ? ["case_list_lookup"] : []),
+				])
 					peer
 						.get(FIXTURE_HOST)
 						.intercept({
-							path: `${PROJECT_SPACES}&feature_flag=search_claim`,
+							path: `${PROJECT_SPACES}&feature_flag=${flag}`,
 							method: "GET",
 						})
 						.reply(200, {
@@ -7588,6 +7643,68 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		});
 		expect(refused.imported).toEqual([]);
 	}, 30_000);
+
+	it("warns on the next publish when HQ removes a case lookup's hidden worker session column", async () => {
+		const doc = lookupSessionApp();
+		const suite = (instance: string) =>
+			`<suite><detail id="m0_case_short"/><entry><command id="m0-f1"/>${instance}<session><datum id="case_id" detail-select="m0_case_short"/></session></entry></suite>`;
+		const original = {
+			...emission(doc, 2),
+			suite: suite(
+				'<instance id="commcaresession" src="jr://instance/session"/>',
+			),
+		};
+		const appId = await broughtIn(doc, original);
+		const readBack = emission(doc, 3);
+		const published = await publishOver(
+			appId,
+			original.source,
+			true,
+			readBack.source,
+			2,
+			[],
+			undefined,
+			undefined,
+			undefined,
+			CONFIRM_ALL,
+			{ caseLookupReady: true },
+		);
+		expect(published.outcome.landed).toBe(true);
+		const before = await baselineOfApp();
+		expect(before.first_publish_changes).toBeNull();
+
+		// HQ removes only the column. The lookup still asks for the username.
+		const body = retainedBodyJson(readBack.source);
+		body.version = 4;
+		const [menu] = body.modules as {
+			case_details: { short: { columns: unknown[] } };
+		}[];
+		expect(menu.case_details.short.columns.pop()).toMatchObject({
+			field: "substr(instance('commcaresession')/session/context/userid, 0, 0)",
+		});
+		const saved = { ...summarizeServedHqApp(body), suite: suite("") };
+		const { listed, outcome } = await reviewAndBringIn(appId, doc, saved);
+		const id = "lookup-session-column-added";
+		expect(listed.publishChanges).toContain(FIRST_PUBLISH_SENTENCES[id]);
+		expect(outcome.kind).toBe("recorded");
+		expect(await headOf(appId)).toBe(before.nova_revision);
+		const after = await baselineOfApp();
+		expect(after.source_digest).not.toBe(before.source_digest);
+
+		const head = await headDocOf(appId);
+		const actor = scope(appId);
+		const deployment = await readDeployment(actor, KEY_TARGET);
+		if (!deployment) throw new Error("The published target was lost.");
+		const states = await deploymentStore.readFirstPublishStates(actor);
+		const state = states.get(deployment.deployment.id);
+		expect(state?.stored.lookupSessionMenus).toEqual([head.moduleOrder[0]]);
+		expect(firstPublishForUpload(deployment, state, head)).toMatchObject({
+			of: "next-publish",
+			ids: [id],
+			touchesWorkers: true,
+			lookupSessionNotice: expect.any(String),
+		});
+	});
 
 	it("writes the next publish's list after a publish, keeps it over a second change, and clears it where CommCare HQ's save undid it", async () => {
 		const doc = clinic({});

@@ -7,9 +7,12 @@ import {
 } from "../workMeter";
 import { elementChildren, elementNamespace } from "../xmlNamespaces";
 import { tryParseXml } from "../xmlParse";
+import { sessionInstance } from "../xpath/wire/instances";
 
 /** Detail IDs and tagged navigation scopes. A null scope was absent from
- * the suite. A null source is missing or ambiguous in that evaluator. */
+ * the suite. A null source is missing or ambiguous in that evaluator.
+ * For a companion session only, null means absent. A declared but
+ * ambiguous session has an empty source and cannot be supplied by Nova. */
 export type SuiteDetailSources = ReadonlyMap<
 	string,
 	ReadonlyMap<string, string | null> | null
@@ -29,6 +32,17 @@ export function suiteLookupScope(detail: string): string {
 
 export function isSuiteLookupScope(scope: string): boolean {
 	return scope.startsWith("lookup:");
+}
+
+/** A companion can use a session reachable through another opening route.
+ * A declaration for a different source, or an ambiguous declaration,
+ * must survive every route and profile so it is never read as absent. */
+export function lookupSessionSource(
+	known: string | null | undefined,
+	next: string | null | undefined,
+): string | null {
+	if (known != null && known !== sessionInstance().src) return known;
+	return next ?? known ?? null;
 }
 
 /** The ID of the entry evaluating a physical form command. */
@@ -271,6 +285,11 @@ function sourcesIn(
 		chargeWork("compare", needed.size);
 		for (const id of needed) {
 			const source = available.get(id);
+			if (id === "commcaresession" && source !== undefined) {
+				// declaredBy gives null for a duplicate ID or a missing src.
+				known.set(id, lookupSessionSource(known.get(id), source ?? ""));
+				continue;
+			}
 			if (!source) continue;
 			known.set(id, known.has(id) && known.get(id) !== source ? null : source);
 		}

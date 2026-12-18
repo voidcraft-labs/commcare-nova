@@ -31,10 +31,21 @@ KEY = json.dumps(["form", "http://openrosa.org/formdesigner/planted"])
 ENTRY = "forms-and-case-writes/comment"
 
 
-def _outcome(held, holds):
-    variant = SimpleNamespace(id="hq-plain/planted", entry=ENTRY, hq_never_serves=None, refusing=False)
+def _outcome(held, holds, first_publish=()):
+    variant = SimpleNamespace(id="hq-plain/planted", entry=ENTRY, hq_never_serves=None, refusing=False,
+                              first_publish=first_publish)
     claims = json.dumps({ENTRY: 1})
     return VariantOutcome(variant, answer={"kind": "read", "claims": claims, "held": held}, holds=holds)
+
+
+def test_first_publish_checks_both_a_missing_change_and_one_listed_on_the_wrong_list():
+    change = "lookup-session-column-added"
+    for expected in (True, False):
+        outcome = _outcome([], [], ((change, expected),))
+        assert change in _hold_variant(outcome)
+        for count in (0, 1, 2):
+            outcome.answer["firstPublish"] = ["forms-and-settings-rewritten"] + [change] * count
+            assert (_hold_variant(outcome) is None) == (count == int(expected))
 
 
 def test_a_null_fragment_of_a_key_the_reading_holds_nothing_under_fails():

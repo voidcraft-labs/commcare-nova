@@ -269,6 +269,7 @@ from proof.checks.manifest_value_classes import (
     holds_no_default_value,
     instance_scheme,
     instance_source,
+    lookup_session_conflict,
     preset_source,
     project_search_endpoint_id,
     scanned_instance_names,
@@ -548,6 +549,8 @@ def app_json_uses(
     configurations=None,
     authored=False,
     read=False,
+    *,
+    legacy_lookup=False,
 ):
     """The surface items one app JSON uses, its XForm sources included (by their forms' positions), each parsed form
     keeping the form object that names it (``Form.app_form``), which the value classes read of a form's own case
@@ -555,12 +558,13 @@ def app_json_uses(
     from the target and does not use (``without_carried``); ``configurations`` are those the app was sent under
     (``App.configurations``), which a class turned by a project-space flag reads; ``authored`` says the app is the
     one HQ made (``App.authored``), whose multimedia map names the files HQ holds for it; ``read`` says Nova's
-    reader read it (``App.read``)."""
+    reader read it (``App.read``). ``legacy_lookup`` records Android's plain-text reporting mode, a project
+    setting absent from HQ's served JSON. The ordinary corpus runs in evaluation mode."""
     if not isinstance(app, dict):
         raise ManifestError(f"{artifact} is not a JSON object, so it is no app HQ's import reads.")
     app = without_carried(app, carried)
     root = app.get("doc_type") or "Application"
-    document = App(app, artifact, configurations, authored=authored, read=read)
+    document = App(app, artifact, configurations, authored=authored, read=read, legacy_lookup=legacy_lookup)
     found.documents.append(document)
     sources = app.get("_attachments") or {}
     for m, module in enumerate(app.get("modules") or []):
@@ -645,7 +649,7 @@ def _walk_object(value, cls, pointer, manifest, artifact, found, document, scope
             ):
                 continue
         at = f"{pointer}/{pointer_token(key)}"
-        slot = JsonAt(document, scope, key)
+        slot = JsonAt(document, scope, key, legacy_lookup=cls == "Detail" and document.legacy_lookup)
         if (cls, key) in _BASIC_UPDATE_SLOTS and (form := slot.nearest("Form")) is not None:
             slot = JsonAt(document, scope, key, document.xform(form))
         item = manifest.item(f"schema:{cls}.{key}")
@@ -2486,6 +2490,10 @@ def standing(manifest: Manifest, use: Use):
     result = _evaluate(plan, read)
     if use.holds_non_object and result[0] not in (REFUSED, SOURCE):
         return UNDECIDED, plan.entries
+    # The argument grammar stands on its own. A conflicting opener or an unsafe new binding
+    # can still stop the lookup. A skipped reference belongs to the expression's own check.
+    if result[0] == HELD and use.key == "schema:Detail.lookup_extras" and lookup_session_conflict(use, manifest):
+        return HELD_NEW, tuple(entry for entry in plan.new if entry.id == "menus-and-case-lists/lookup-extras-key-value")
     return result
 
 

@@ -150,9 +150,9 @@ def _sort(field, type, direction, blanks, display=""):
     }
 
 
-def save_list(authoring, app_id, menu, *, columns, sort_elements, filter=None):
+def save_list(authoring, app_id, menu, *, columns, sort_elements, filter=None, lookup=None):
     """The menu's case list saved as the Case List tab saves it (``edit_module_detail_screens``: ``type``
-    ``case``, the columns, the sort rules and the list's own settings, each JSON), with ``filter`` where given."""
+    ``case``, the columns, the sort rules and the list's own settings, each JSON), with filter and lookup where given."""
     from proof.hq import operations
 
     pairs = [
@@ -164,6 +164,8 @@ def save_list(authoring, app_id, menu, *, columns, sort_elements, filter=None):
     ]
     if filter is not None:
         pairs.append(("filter", json.dumps(filter)))
+    if lookup is not None:
+        pairs.append(("case_list_lookup", json.dumps(lookup)))
     with authoring.step(f"build:case-list:{menu}", json.dumps(pairs).encode()):
         module = operations.held_app(authoring.state, app_id).get_module(menu)
         body, content_type = ops.form_body(pairs)

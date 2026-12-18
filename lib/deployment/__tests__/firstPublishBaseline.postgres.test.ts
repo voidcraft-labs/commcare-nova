@@ -153,6 +153,7 @@ describe("the stored first-publish list", () => {
 				states.get(birth.deployment.deployment.id),
 				{
 					connectRoles: [],
+					lookupSessionColumns: () => new Set(),
 					appSettings: { runsOnlyOn: "android", showIncompleteForms: false },
 				},
 			),
@@ -267,6 +268,7 @@ describe("the stored first-publish list", () => {
 		expect(
 			firstPublishOf(deployment, state, {
 				connectRoles: [],
+				lookupSessionColumns: () => new Set(),
 				appSettings: {
 					runsOnlyOn: undefined,
 					showIncompleteForms: false,

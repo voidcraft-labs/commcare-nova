@@ -59,6 +59,7 @@ import { placementsToHold } from "@/lib/commcare/placementHolds";
 import type { CommCareServer } from "@/lib/commcare/servers";
 import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
 import { streamZip } from "@/lib/commcare/streamZip";
+import { lookupMayReadSession } from "@/lib/commcare/suite/case-list/lookupSessionColumn";
 import {
 	buildProfileLanguageGaps,
 	publishedLanguageCodes,
@@ -132,6 +133,7 @@ import {
 	DeploymentError,
 	deploymentNotFound,
 } from "./errors";
+import { firstPublishForUpload } from "./firstPublishApp";
 import {
 	type HqMediaPath,
 	type HqMediaRecord,
@@ -242,7 +244,6 @@ import {
 	activeRemoteApp,
 	activeResource,
 	deploymentEnding,
-	firstPublishOf,
 	nextPublishAction,
 	plannedInPlaceUpdate,
 	publishedRemoteApp,
@@ -499,6 +500,8 @@ export interface PublishInput {
 	 */
 	readonly confirmWebApps?: boolean;
 	readonly confirmInstallationProfiles?: string;
+	/** The lookup notice shown for this target in the dialog or relayed by MCP. */
+	readonly lookupSessionNotice?: string;
 	readonly lookupContinuation?: string;
 	/**
 	 * Called once, after every blocking preflight edge has passed and just
@@ -1110,8 +1113,26 @@ export async function publishAppToHq(
 		 * so it runs again over the head as it stands. Three attempts at most,
 		 * so a busy app cannot keep preflight's reads of CommCare HQ going. A
 		 * stop after this keeps the holds, and the next publish carries them. */
+		const browser = input.dataGrant?.kind === "session";
 		let preflight: PassedPreflight;
 		for (let attempt = 1; ; attempt++) {
+			// A peer can restore a lookup, change its recipient or make it
+			// automatic, including while this attempt reloads a moved head.
+			const review =
+				existing !== null &&
+				inPlaceUpdate !== null &&
+				Object.values(doc.modules).some(lookupMayReadSession)
+					? await currentFirstPublish(input.scope, existing, doc)
+					: null;
+			if (review?.lookupSessionNotice !== input.lookupSessionNotice) {
+				return refuseBeforeSending({
+					code: "app_changed_while_publishing",
+					message: browser
+						? "Nova paused this publish before sending the app to CommCare HQ. A case lookup can share worker details with a companion app on Android. You can review the change and publish again."
+						: "Nova sent nothing to CommCare HQ. A case lookup can share worker details with a companion app on Android. Check this app and project space again with `check_project_space_compatibility`. Relay the current `first_publish` disclosure before uploading again and include `lookup_session_notice` only if that check returns it.",
+					details: [],
+				});
+			}
 			const run = await runDeploymentPreflight({
 				compiledIdentity: targetIdentity,
 				requireHqImport: input.requireHqImport,
@@ -5779,6 +5800,15 @@ export async function landedDeploymentKept(
 	}
 }
 
+async function currentFirstPublish(
+	scope: DeploymentScope,
+	view: DeploymentWithResources,
+	doc: BlueprintDoc,
+) {
+	const states = await readFirstPublishStates(scope);
+	return firstPublishForUpload(view, states.get(view.deployment.id), doc);
+}
+
 /**
  * The first-publish list a view shows, for the answer to an action whose
  * write has landed: a fault reading it is logged as `landedDeploymentKept`
@@ -5793,8 +5823,7 @@ export async function landedFirstPublish(
 	after: KeptReadAfter,
 ): Promise<FirstPublishView | null | "unread"> {
 	try {
-		const states = await readFirstPublishStates(scope);
-		return firstPublishOf(view, states.get(view.deployment.id), doc);
+		return await currentFirstPublish(scope, view, doc);
 	} catch (error) {
 		log.error(
 			"[deployment] first-publish list unavailable after a write landed",

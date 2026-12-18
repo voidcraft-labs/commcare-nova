@@ -74,6 +74,7 @@ import {
 	DeploymentEndedError,
 	deploymentNotFound,
 } from "../errors";
+import { firstPublishForUpload } from "../firstPublishApp";
 import {
 	hqMediaRecordFromObservedFiles,
 	nextHqMediaRecord,
@@ -114,7 +115,7 @@ import {
 	noRoomFinding,
 	withBringInRoom,
 } from "../reading/room";
-import { firstPublishOf, leftBehindResources } from "../resources";
+import { leftBehindResources } from "../resources";
 import {
 	currentResourceIdentities,
 	deploymentKept,
@@ -1119,7 +1120,7 @@ function nextPublishLists(
 			...answeredNow,
 			...(stored.answeredPublishChanges ?? []),
 		]),
-		checked.draft.facts,
+		facts,
 	);
 	return {
 		accepted,
@@ -1229,7 +1230,7 @@ async function deploymentViewOf(
 		kept: await landed(() => deploymentKept(scope, deployment), "kept list"),
 		firstPublish: await landed(async () => {
 			const states = await readFirstPublishStates(scope);
-			return firstPublishOf(
+			return firstPublishForUpload(
 				deployment,
 				states.get(deployment.deployment.id),
 				doc,

@@ -142,8 +142,6 @@ import {
 	columnsJoinedAsRead,
 	columnsOfAMenuThatListsNoCases,
 	columnsOffAScreenLast,
-	DETAIL_CLAIMS,
-	lookupListsOffAndroid,
 	settleLargeSelectionLimits,
 	sortNamedHiddenColumnHeader,
 } from "./caseList/details";
@@ -158,7 +156,10 @@ import {
 	lookupResultFormulasAsKeys,
 	lookupValueSpellingsNovaPrints,
 } from "./caseList/index";
-import { withoutGeneratedLookupSessionColumns } from "./caseList/lookupSessionColumn";
+import {
+	lookupListsOffAndroid,
+	withoutGeneratedLookupSessionColumns,
+} from "./caseList/lookupSessionColumn";
 import {
 	implicitOrderRuleIsAbsent,
 	orderPrioritiesAsRead,
@@ -2588,9 +2589,9 @@ function judgeDeclaration(
 			}
 		}
 	}
-	// A list whose lookup Android cannot open, held for an app Nova holds on
-	// Web Apps alone (`caseList/details.ts::lookupSessionIsMissing`).
-	const offAndroid = lookupListsOffAndroid(ctx);
+	// Custom tiles have no place for the hidden column. Web Apps ignores
+	// the lookup and still opens the list.
+	const offAndroid = lookupListsOffAndroid(ctx, doc);
 	const choices = planDeclarationChoices(doc, {
 		webAppsOnInHq: ctx.facts.webAppsOnInHq,
 		...((androidNames.length > 0 || offAndroid.length > 0) && {
@@ -2599,7 +2600,9 @@ function judgeDeclaration(
 	});
 	if (choices.kind === "choices") return choices;
 	for (const place of offAndroid)
-		ctx.accounting.finding(DETAIL_CLAIMS.lookupUnloadedSession, place);
+		ctx.accounting.circumstance("no-platform-runs-everything", place, {
+			name: "a tiled case list that Android can't open because the lookup needs worker details the list doesn't load",
+		});
 	for (const { name, place } of androidNames) {
 		ctx.accounting.circumstance("no-platform-runs-everything", place, {
 			name: `The data name “${name}”, which Android can't read`,
@@ -2841,15 +2844,15 @@ export function* assembleDocumentSteps(
 	ctx.facts.forms.push(...formFacts(ctx));
 	yield;
 
-	// 4. The close.
+	// 4. Check the columns Nova will emit before closing. A column it adds
+	// changes the first publish. One it writes back leaves no authored row.
+	const lists = whole && withoutGeneratedLookupSessionColumns(ctx, whole);
 	const closed = ctx.close();
-	if (closed.findings.length > 0 || whole === undefined) return;
+	if (closed.findings.length > 0 || lists === undefined) return;
 	yield;
 
-	// 5. The draft, without the hidden column Nova writes where a list's
-	// lookup sends a session read nothing else loads, wherever the emission
-	// of the document writes it again.
-	const { doc, dropped } = withoutGeneratedLookupSessionColumns(whole);
+	// 5. The draft.
+	const { doc, dropped } = lists;
 	recordTitleRewrites(ctx, doc);
 	const facts: ReadFacts = {
 		...ctx.facts,

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+	alwaysReadLookupInstances,
+	evaluableInstances,
 	type FormSyntax,
 	formSyntaxKey,
 	matchFormSyntax,
 	readFormSyntax,
+	staticBoolean,
+	visitSyntax,
 } from "../formSyntax";
 
 function syntax(source: string): FormSyntax {
@@ -24,6 +28,90 @@ function matchingNames(before: string, after: string): number {
 	});
 	return count;
 }
+
+describe("lookup instance walks", () => {
+	it("uses fixed text for nested equality only when the caller supplies it", () => {
+		const fixedText = (node: FormSyntax) =>
+			node.kind === "string" ? node.value : undefined;
+		const test = syntax("not(('a' != 'a') or ('b' = 'b' and 'c' = 'c'))");
+		expect(staticBoolean(test, fixedText)).toBe(false);
+		expect(staticBoolean(test)).toBeUndefined();
+		expect(staticBoolean(syntax("'1' = 1"), fixedText)).toBeUndefined();
+		expect(staticBoolean(syntax("'1' < '2'"), fixedText)).toBeUndefined();
+	});
+
+	for (const [route, walk] of [
+		["required", alwaysReadLookupInstances],
+		["possible", evaluableInstances],
+	] as const) {
+		it.each(["and", "or"])(
+			`bounds prefix reads for %s on the ${route} route`,
+			(op) => {
+				const pass = op === "and" ? "true()" : "false()";
+				for (const size of [10, 100]) {
+					for (const first of [pass, "flag"]) {
+						const chain = syntax(
+							[first, ...Array(size - 1).fill(pass), "instance('last')"].join(
+								` ${op} `,
+							),
+						);
+						// Count visits to the left edges of the parser's own tree.
+						// Rechecking every prefix would read n(n-1)/2 extra edges.
+						let reads = 0;
+						visitSyntax(chain, (part) => {
+							if (part.kind !== "binary") return;
+							const left = part.left;
+							Object.defineProperty(part, "left", {
+								get() {
+									reads++;
+									return left;
+								},
+							});
+						});
+						reads = 0;
+						const reachesLast = first === pass || route === "possible";
+						expect(walk(chain)).toEqual(new Set(reachesLast ? ["last"] : []));
+						expect(reads).toBeGreaterThanOrEqual(size);
+						expect(reads).toBeLessThanOrEqual(4 * size);
+					}
+				}
+			},
+		);
+	}
+
+	it("keeps eager arguments and distinguishes possible branches and predicates", () => {
+		const expression = syntax(
+			`concat(
+				instance('eager') = 1,
+				false() and instance('skipped-and'),
+				true() or instance('skipped-or'),
+				if(not((1 = 2)), instance('rows')/item[instance('check')], instance('skipped-if')),
+				cond(false(), instance('skipped-cond'), flag,
+					concat(instance('shared'), instance('chosen')),
+					concat(instance('shared'), instance('fallback')))
+			)`,
+		);
+		expect(alwaysReadLookupInstances(expression)).toEqual(
+			new Set(["eager", "rows", "shared"]),
+		);
+		expect(evaluableInstances(expression)).toEqual(
+			new Set(["eager", "rows", "check", "shared", "chosen", "fallback"]),
+		);
+	});
+
+	it("reads a condition afresh on each walk", () => {
+		const expression = syntax("if(1, instance('yes'), instance('no'))");
+		if (expression.kind !== "call") throw new Error("Expected an if call.");
+		let value = 1;
+		Object.defineProperty(expression.args[0], "value", { get: () => value });
+		for (const walk of [alwaysReadLookupInstances, evaluableInstances]) {
+			value = 1;
+			expect(walk(expression)).toEqual(new Set(["yes"]));
+			value = 0;
+			expect(walk(expression)).toEqual(new Set(["no"]));
+		}
+	});
+});
 
 describe("production XPath structural reading", () => {
 	it("tokenizes a single worker-readable name, including qualified names, separators and variables", () => {

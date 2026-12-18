@@ -11714,17 +11714,41 @@
 		"id": "hq-case-lists/callout-with-worker-name",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/lookup-extra-reads-unloaded-session",
+		"firstPublish": { "lookup-session-column-added": true },
+		"change": {
+			"op": "named",
+			"name": "fixed_text_callout_with_worker_name"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/extras/1",
+				"value": {
+					"name": "worker",
+					"expression": {
+						"kind": "term",
+						"term": { "kind": "session-context", "field": "username" }
+					}
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/callout-with-worker-name-and-relative-field",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-extra-relative-without-case-context",
 		"standing": "fix-in-hq",
 		"place": { "kind": "case-list", "menu": 0, "name": "Patients" },
 		"change": {
 			"op": "named",
-			"name": "fixed_text_callout_with_worker_name"
+			"name": "callout_with_worker_name_and_relative_field"
 		}
 	},
 	{
 		"id": "hq-case-lists/callout-with-worker-name-and-session",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/lookup-extras-worker-context",
+		"firstPublish": { "lookup-session-column-added": false },
 		"change": {
 			"op": "named",
 			"name": "fixed_text_callout_with_worker_name_and_session"
@@ -37732,6 +37756,35 @@
 			"name": "custom_suite_kept_unused"
 		},
 		"holds": []
+	},
+	{
+		"id": "hq-plain/custom-tile-with-worker-name",
+		"base": "hq-plain",
+		"entry": "menus-and-case-lists/lookup-extra-reads-unloaded-session",
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
+		"firstPublish": { "lookup-session-column-added": false },
+		"change": {
+			"op": "named",
+			"name": "custom_tile_with_worker_name"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/extras/1",
+				"value": {
+					"name": "worker",
+					"expression": {
+						"kind": "term",
+						"term": { "kind": "session-context", "field": "username" }
+					}
+				}
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/1/tile/x",
+				"value": 6
+			}
+		]
 	},
 	{
 		"id": "hq-plain/deep-link-not-a-slug",
