@@ -41,6 +41,17 @@ CHECKSUM = (
     "checksum('verhoeff', case_name)",
     "unsupported construct [Illegal character 'u' in input for Xpath function checksum()]",
 )
+UNASSIGNED = (
+    "instance('commcaresession')/session/user/data/commcare_location_id",
+    "Logic references instance(commcaresession)/session/user/data/commcare_location_id"
+    " which is not a valid question or value.",
+)
+TWO_NAMES = (
+    "string(instance('results')/results/case[true()]/case_name)",
+    "XPath nodeset has more than one node [instance(results)/results/case[1]/case_name[1];"
+    "instance(results)/results/case[2]/case_name[1]]; cannot convert multiple nodes to a raw value."
+    " Refine path expression to match only one node.",
+)
 
 
 def _check_loading(element, mode):
@@ -221,6 +232,8 @@ def test_android_filters_a_cached_status_sort_when_no_row_needs_the_answer(
         pytest.param("cache", None, True, GUARDED_PROMPT, MISSING_ROWS, id="guarded-cached-status-sort"),
         pytest.param("cache", None, True, *OVERFLOW, id="cached-status-sort-selected-at"),
         pytest.param("cache", None, True, *CHECKSUM, id="cached-status-sort-checksum"),
+        pytest.param("cache", None, True, *UNASSIGNED, id="cached-status-sort-unassigned"),
+        pytest.param("cache", None, False, *TWO_NAMES, id="cached-status-two-names"),
         pytest.param("lazy_load", None, False, PROMPT, MISSING_VILLAGE, id="deferred-status"),
         pytest.param("lazy_load", None, False, GUARDED_PROMPT, MISSING_ROWS, id="guarded-deferred-status"),
         pytest.param("lazy_load", None, False, f"string({PROMPT})", MISSING_VILLAGE, id="string-deferred-status"),

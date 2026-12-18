@@ -55144,6 +55144,11 @@
 			},
 			{
 				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/2/searchResultCalculation/searchOnly",
+				"value": true
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
 				"pointer": "/caseListConfig/columns/1/searchResultCalculation/expression/else/term/value",
 				"value": 2
 			}

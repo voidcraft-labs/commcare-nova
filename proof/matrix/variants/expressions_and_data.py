@@ -592,6 +592,10 @@ def _mixed_search_calculation(authoring, app_id, *, guarded, condition):
     field = f"if(count(current()/../../results) > 0, {result}, case_name)" if guarded else result
     ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
     ops.set_json(authoring, app_id, "/modules/0/case_details/short/columns/1/field", field)
+    if not guarded:
+        ops.set_json(
+            authoring, app_id, "/modules/0/case_details/long/columns/-", _calculated_column("Village or number", field),
+        )
 
 
 def standalone_search_result_calculation_of_two_answers(authoring, app_id):

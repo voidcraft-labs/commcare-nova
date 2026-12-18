@@ -9138,7 +9138,9 @@ def search_result_calculation(use, manifest):
         outer = _call_of(tree, "if", 3) or _call_of(tree, "cond", 3)
         if outer and outer[0] == expression_tree("count(current()/../../results) > 0"):
             return admissible(outer[1], submitted=True) and admissible(outer[2])
-        if kind != "short" or (module.get("case_list") or {}).get("show") or detail.get("case_tile_template"):
+        # A Web Apps menu that goes straight to Search can keep an
+        # unguarded value on both Results and the selected case's Details.
+        if (module.get("case_list") or {}).get("show") or detail.get("case_tile_template"):
             return False
     return any(path in paths for path in _paths(tree)) and admissible(tree, submitted=True)
 
