@@ -3708,10 +3708,10 @@ index fbfbe9871..ec5e3b5dd 100644
          document = SimpleNamespace(hq_authored=True, first_publish_places=((CHANGE, disclosed),))
 diff --git a/proof/checks/test_mapping_choice_wording.py b/proof/checks/test_mapping_choice_wording.py
 new file mode 100644
-index 000000000..80693d640
+index 000000000..128c11022
 --- /dev/null
 +++ b/proof/checks/test_mapping_choice_wording.py
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,308 @@
 +"""A moved ID mapping must still bind the right rule to its own wording in each HQ build."""
 +
 +import json
@@ -3936,7 +3936,10 @@ index 000000000..80693d640
 +    from corehq.apps.app_manager.detail_screen import get_column_generator
 +    from corehq.apps.app_manager.models import Application, CaseSearchProperty, DetailColumn, MappingItem, Module
 +
-+    app = Application.new_app(domain, "Visits")
++    # ApplicationBase.wrap fills an empty build spec from HQ's build configuration.
++    # On the raw new_app object, the registry flag alone cannot meet the 2.53 gate.
++    app = Application.wrap(Application.new_app(domain, "Visits").to_json())
++    assert app.supports_data_registry, app.build_spec.to_json()
 +    menu = app.add_module(Module.new_module("Clients", "en"))
 +    menu.search_config.properties = [CaseSearchProperty(name="notes", label={"en": "Notes"})]
 +    for key, value in search.items():
@@ -3983,6 +3986,7 @@ index 000000000..80693d640
 +        ("#owner_name", {}, "case", "current()/@owner_id", "current()/@case_id"),
 +        ("user/#owner_name", {}, "search", local, results),
 +    ]
++    failures = []
 +    with hq_check(Configuration(case_search_enabled=True, flags={"DATA_REGISTRY"})) as (unit, _):
 +        for field, search, target, expected, other in cases:
 +            a, before = _linked_copy(unit.domain, field, search, True)
@@ -3993,16 +3997,29 @@ index 000000000..80693d640
 +            parsed = [parse_build_files(files, rules=RULES) for files in (before, after)]
 +            rows = compare_parsed_builds(*parsed, check="proof2", document="linked")
 +            sites = changes.merged_sites(saved, wording.build_sites(before, after, saved))
-+            assert rows and _held(rows, "proof2", sites, places) == rows, (field, search, rows)
++            held = _held(rows, "proof2", sites, places)
 +
 +            suite = parse_xml(after["suite.xml"])
 +            [display] = suite.xpath(f"./detail[@id='m0_{target}_long']/field[2]/template/text/xpath")
 +            expression = display.get("function")
-+            assert expected in expression, (field, search, expression)
 +            display.set("function", expression.replace(expected, other))
 +            wrong = {**after, "suite.xml": etree.tostring(suite)}
 +            damaged = changes.merged_sites(saved, wording.build_sites(before, wrong, saved))
-+            assert not _held(rows, "proof2", damaged, places), (field, search)
++            accepted_corruption = _held(rows, "proof2", damaged, places)
++            if not rows or held != rows or expected not in expression or accepted_corruption:
++                failures.append({
++                    "field": field, "search": search, "target": target, "expected": expected,
++                    "templates": {
++                        side: {
++                            detail.get("id"): detail.xpath("field/template/text/xpath/@function")
++                            for detail in parse_xml(files["suite.xml"]).findall("detail")
++                        } for side, files in (("before", before), ("after", after))
++                    },
++                    "unheld": [row.as_json() for row in rows if row not in held],
++                    "accepted_corruption": [row.as_json() for row in accepted_corruption],
++                })
++    if failures:
++        pytest.fail(json.dumps(failures, indent=2))
 diff --git a/proof/corpus/__tests__/footprint.test.ts b/proof/corpus/__tests__/footprint.test.ts
 index d8a4bfd16..82871d9da 100644
 --- a/proof/corpus/__tests__/footprint.test.ts

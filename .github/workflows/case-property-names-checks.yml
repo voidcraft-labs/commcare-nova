@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=b0d8158cf0524b16a292986e192a96965b66572d
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "a0ef1dcdb0b6317e05b53450ecc8384c5dbe3a3c"
+          test "$(git write-tree)" = "b286397fcb246f3f5be42a062ec07282889c2cca"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -97,17 +97,8 @@ jobs:
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "a0ef1dcdb0b6317e05b53450ecc8384c5dbe3a3c"
-          tree=$(git write-tree)
-          git fetch --no-tags --depth=1 origin 7a12c79f457ce620fca0900c6ed316b65b716d46
-          git restore --source=HEAD --worktree -- proof/checks/column_choice_wording.py proof/checks/changes.py
-          git show 7a12c79f457ce620fca0900c6ed316b65b716d46:.github/topic-changes.patch | git apply --include=proof/checks/column_choice_wording.py --include=proof/checks/changes.py
-          earlier=0
-          PROOF_OUT_DIR="$RUNNER_TEMP/earlier-out" node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py::test_an_unused_option_on_a_linked_column_keeps_its_own_removal || earlier=$?
-          git restore --source="$tree" --worktree -- proof/checks
-          git diff --exit-code
-          echo "Control exit $earlier"
-          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py
+          test "$(git write-tree)" = "b286397fcb246f3f5be42a062ec07282889c2cca"
+          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py proof/checks/test_mapping_choice_wording.py proof/checks/test_first_publish_changes_controls.py proof/checks/test_next_publish_changes_controls.py
       - name: Seal the run's output
         if: ${{ !cancelled() }}
         id: seal
