@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
+          base=de3fe716dcf09a63b4ab4f98dca299ff31fcd677
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -39,14 +39,14 @@ jobs:
         id: candidate
         run: |
           set -euo pipefail
-          base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
+          base=de3fe716dcf09a63b4ab4f98dca299ff31fcd677
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "626666318f7e49d38418c15075e25496eeac618c"
+          test "$(git write-tree)" = "0275caa2de7f4ea60088d7cb61bcc9aacf59d552"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Review which worker details a case lookup will send before publishing' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Keep Stop tied to the reviewed app through a refresh and closing Publish' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -65,11 +65,35 @@ jobs:
       - name: Check types
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: npm run typecheck
-      - uses: ./.github/actions/pull-test-image
+      - name: Check Preview against the platform contract
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Check worker lookup reads and changes to the upload
+        run: npm test -- --maxWorkers=2 lib/preview/__tests__/platformCells.test.ts lib/preview/engine/__tests__/androidListLookup.test.ts
+      - name: Restore browser cache
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: >-
-          NO_COLOR=1 npm test -- --maxWorkers=2
-          lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
-          lib/commcare/reader/expressions/__tests__/rewrites.test.ts
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        id: browsers
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Reproduce both interrupted Stop flows on the previous dialog
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        env:
+          SMOKE_LANE: browser
+        run: |
+          set -eu
+          git restore --source=HEAD^ --worktree -- components/builder/PublishDialogBody.tsx
+          trap 'git restore --worktree -- components/builder/PublishDialogBody.tsx' EXIT
+          if npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/publishing.spec.ts e2e/tests/browser/hq-changes.spec.ts -g 'an unanswered Stop (in the changes panel|updates the Publishing card after the dialog closes)' > "$RUNNER_TEMP/earlier.log" 2>&1; then
+            cat "$RUNNER_TEMP/earlier.log"
+            exit 1
+          fi
+          tail -85 "$RUNNER_TEMP/earlier.log"
+          grep -q '2 failed' "$RUNNER_TEMP/earlier.log"
+      - name: Check Stop, publish review and stale replies
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        env:
+          SMOKE_LANE: browser
+        run: npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/publishing.spec.ts e2e/tests/browser/hq-changes.spec.ts -g 'Stop|stop|lookup warning|table and place choices visible'
