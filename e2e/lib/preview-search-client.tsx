@@ -61,7 +61,8 @@ const rangeSpelling = new URLSearchParams(window.location.search).get("range");
 const searchesForBlank = new URLSearchParams(window.location.search).has(
 	"blank",
 );
-/* `?hidden` adds a region field Web Apps does not draw, starting at north. */
+/* `?hidden` pairs a hidden text prompt with a calculated hidden value.
+ * Web Apps posts both without drawing either. Android lets the worker edit both. */
 const hiddenField = new URLSearchParams(window.location.search).has("hidden");
 /* `?unmessaged` requires the name with no message and checks the barcode with
  * no message of its own. */
@@ -412,6 +413,8 @@ function Surface({ revision }: { revision: number }) {
 				environment={environment}
 				{...(addressBlank && { session })}
 				value={run.draft}
+				openingAnswers={run.openingAnswers}
+				widgetAnswers={run.widgetAnswers}
 				onChange={run.changeDraft}
 				onSubmit={run.submit}
 			/>

@@ -177,6 +177,69 @@ def test_installed_search_keeps_an_empty_starting_code_until_its_widget_changes(
                 assert sorted(results["order"]) == matches, results
 
 
+def test_installed_case_id_search_distinguishes_an_empty_default_from_a_cleared_field(
+    android_documents, hq, editor_driver, android_evidence, monkeypatch,
+):
+    """Only an absent answer disables Nova's case ID comparison. A blank ID cannot offer a real case."""
+    from proof.android.test_search_worker_pattern import _installed
+    from proof.matrix.bases.search import field, save_list_filter, save_search
+    from proof.matrix.search_phone import phone_response
+    from proof.matrix.search_worker_pattern import exercise_saved_search
+
+    document = android_documents["hq-search"]
+
+    def configure(author, app_id):
+        save_list_filter(author, app_id, 1, "")
+        save_search(author, app_id, 1, fields=[field("case_id", "Client ID")])
+
+    def inspect(project, stage, menu, read, adopted):
+        if stage == "published":
+            # Use Nova's simple field. HQ's own field sends a bare case_id parameter instead.
+            doc = adopted["doc"]
+            module = doc["moduleOrder"][1]
+            [prompt] = doc["modules"][module]["caseListConfig"]["searchInputs"]
+            return {"kind": "updateSearchInput", "moduleUuid": module, "uuid": prompt["uuid"], "searchInput": {
+                "kind": "simple", "name": "case_id", "label": "Client ID", "type": "text", "property": "case_id",
+                "default": {"kind": "term", "term": {"kind": "literal", "value": ""}},
+            }}
+        if stage != "edited":
+            return
+        [prompt] = menu.search_config.properties
+        assert prompt.name == "case_id" and prompt.exclude and prompt.default_value == "''"
+        with project.released(services.formplayer(), database=checked_database(document)) as release:
+            archive = observe.release_archive(release)
+            blank = {"case_id": ""}
+            entered = {"case_id": "with-code"}
+            for label, edits, held, clause, ids in (
+                ("untouched", {}, blank, '@case_id = ""', []),
+                ("cleared", blank, {}, "match-all()", ["no-code", "with-code"]),
+                ("entered", entered, entered, '@case_id = "with-code"', ["with-code"]),
+            ):
+                answer, requests = _installed(release, archive, label, monkeypatch, [COMMAND], edits)
+                walk = answer["walks"][COMMAND]
+                completed = answer["completedSearches"]
+                responses = {index: phone_response(*request) for index, *request in requests}
+                android_evidence(label, {"walk": walk, "requests": responses, "completed": completed})
+                [query] = [step["query"] for step in walk["steps"] if "query" in step]
+                assert query["RemoteQuerySessionManager.getUserQueryValues"] == held, query
+                before, after = query["hqAnsweredBeforePress"], query["hqAnsweredAfterPress"]
+                [response] = [row for index, row in responses.items() if before <= index < after]
+                params = response["params"]
+                assert query["RemoteQuerySessionManager.getRawQueryParams"] == params, response
+                assert "case_id" not in params and params["_xpath_query"] == [clause], response
+                assert response["status"] == 200 and sorted(response["ids"]) == ids, response
+                lists = [step["list"] for step in walk["steps"] if "list" in step]
+                if not ids:
+                    assert not lists and not completed and not query["finishing"], walk
+                    assert query["toast"] == "Query response had no results", query
+                else:
+                    [result] = lists
+                    [search] = completed
+                    assert sorted(result["order"]) == ids and search["submitted"] == held, (result, search)
+
+    exercise_saved_search(document, editor_driver, "case-id-search", configure, inspect)
+
+
 def test_search_submits_despite_an_error_on_the_starting_answer(android_documents, hq, android_evidence):
     document = android_documents["hq-search"]
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:

@@ -154,6 +154,27 @@ const caseType = (name: string): Expression => ({
 });
 const lookup = term(input(LOOKUP));
 
+it.each([
+	"search_input_required_when",
+	"search_input_validation_rule",
+] as const)("checks contains on a Search answer in %s", (slot) => {
+	const ref: ExpressionSlotRef = {
+		entity: "module",
+		uuid: chosen.members,
+		slot,
+		member: { searchInputUuid: LOOKUP },
+	};
+	const contains = (text: Expression): Expression => ({
+		kind: "call",
+		fn: "contains",
+		args: [lookup, text],
+	});
+	expect(findings(ref, contains(term(literal("north"))))).toEqual([]);
+	expect(findings(ref, contains(member("village_name")))).toMatchObject([
+		{ code: "case-data-unavailable", path: ["call", "args", 1] },
+	]);
+});
+
 describe("a pattern the worker tests before Search", () => {
 	const search: ExpressionSlotRef = {
 		entity: "module",

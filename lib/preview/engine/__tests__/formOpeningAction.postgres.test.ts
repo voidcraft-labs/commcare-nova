@@ -8922,6 +8922,15 @@ it.each([
 								},
 							),
 						);
+					if (source === "empty starting Search")
+						visitors.caseListConfig.searchInputs.push(
+							hiddenSearchInputDef(
+								testUuid("visitor-note"),
+								"visitor_note",
+								"Note",
+								term(literal("")),
+							),
+						);
 					visitors.caseSearchConfig = {
 						// Web Apps opens Search first when the workflow is omitted.
 						...(platform === "android" && { workflow: "listFirst" }),
@@ -9031,9 +9040,12 @@ it.each([
 			const selection = opened.next.selectionUuid;
 			const moduleUuid = opened.next.moduleUuid;
 			expect(moduleUuid).toBe(doc.moduleOrder[1]);
-			const value = source === "empty starting Search" ? "" : replacement;
 			const answers: { name: string; value: string }[] =
-				source === "cleared Search" ? [] : [{ name: "case_id", value }];
+				source === "cleared Search"
+					? []
+					: source === "empty starting Search"
+						? [{ name: "visitor_note", value: "" }]
+						: [{ name: "case_id", value: replacement }];
 			if (source === "hidden Search")
 				answers.push({ name: "name", value: "Replacement visitor" });
 			const result = { moduleUuid, answers, caseType: actualType };
@@ -9046,26 +9058,47 @@ it.each([
 					},
 					device,
 				);
-			if (source === "cleared Search" || source === "hidden Search") {
-				// Verify the screen's submitted keys offer this row before
-				// handing it to the form. A cleared prompt has no key.
+			if (
+				source === "cleared Search" ||
+				source === "hidden Search" ||
+				source === "empty starting Search"
+			) {
+				// Verify the screen offers this row before handing it to the form.
 				const blueprint = hydratePersistedBlueprint(doc);
-				const results = await loadCasesAction({
-					appId: app,
-					moduleUuid,
-					caseType: "visitor",
-					blueprint,
-					caseListConfig: blueprint.modules[moduleUuid].caseListConfig,
-					device,
-					search: true,
-					previewRun: launch.run,
-					searchSubmission: testUuid("visitor-search"),
-					inputValues: Object.fromEntries(
-						answers.map(({ name, value }) => [name, value]),
-					),
-					chosenCaseIds: opened.next.chosenCaseIds,
-					page: { offset: 0, limit: 10 },
-				});
+				const chosenCaseIds = opened.next.chosenCaseIds;
+				const search = (submitted: typeof answers, submission: string) =>
+					loadCasesAction({
+						appId: app,
+						moduleUuid,
+						caseType: "visitor",
+						blueprint,
+						caseListConfig: blueprint.modules[moduleUuid].caseListConfig,
+						device,
+						search: true,
+						previewRun: launch.run,
+						searchSubmission: testUuid(submission),
+						inputValues: Object.fromEntries(
+							submitted.map(({ name, value }) => [name, value]),
+						),
+						chosenCaseIds,
+						page: { offset: 0, limit: 10 },
+					});
+				if (source === "empty starting Search") {
+					// Android counts the untouched ID node. No visitor has an
+					// empty ID, so even a case on the device cannot be picked.
+					const untouched = [{ name: "case_id", value: "" }, ...answers];
+					expect(await search(untouched, "visitor-untouched")).toMatchObject({
+						kind: "empty",
+						constraintSource: "worker-search",
+					});
+					expect(await choose({ ...result, answers: untouched })).toEqual({
+						kind: "reopen",
+						message: FORM_RECORDS_CHANGED,
+					});
+					// Clearing just the ID drops that node. The worker can
+					// choose the visitor with the untouched blank note.
+				}
+				const results = await search(answers, "visitor-search");
 				if (results.kind !== "rows") throw new Error(JSON.stringify(results));
 				expect(results.rows).toMatchObject([
 					{ case_id: replacement, heldOnDevice: access === "held" },

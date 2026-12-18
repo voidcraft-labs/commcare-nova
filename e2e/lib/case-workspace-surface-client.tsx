@@ -233,7 +233,12 @@ if (
 		}),
 	];
 }
-if (scenario === "search-required-property") {
+if (
+	scenario === "search-required-property" ||
+	scenario === "search-checked-property"
+) {
+	const required = scenario === "search-required-property";
+	const position = count(term(input(siblingId)));
 	const names = count({
 		kind: "filtered-nodes",
 		of: {
@@ -251,14 +256,18 @@ if (scenario === "search-required-property") {
 			},
 			value: prop("patient", "case_name"),
 		},
-		where: [
-			eq({ kind: "choice-row-node" }, literal("Amina")),
-			eq(
-				{ kind: "restored-property", name: "region", parentRow: true },
-				literal("North"),
-			),
-			count(term(input(siblingId))),
-		],
+		// HQ interpolates relative steps in a requirement. A validation
+		// can also test the property itself and the case that owns it.
+		where: required
+			? [position]
+			: [
+					eq({ kind: "choice-row-node" }, literal("Amina")),
+					eq(
+						{ kind: "restored-property", name: "region", parentRow: true },
+						literal("North"),
+					),
+					position,
+				],
 	});
 	config.searchInputs = [
 		simpleSearchInputDef(siblingId, "name", "Name", "text", "case_name"),
@@ -269,9 +278,23 @@ if (scenario === "search-required-property") {
 			"text",
 			"stage",
 		),
-		simpleSearchInputDef(searchId, "region", "Region", "text", "region", {
-			required: { when: gt(names, literal(0)), message: "Give a region" },
-		}),
+		simpleSearchInputDef(
+			searchId,
+			"region",
+			"Region",
+			"text",
+			"region",
+			required
+				? {
+						required: { when: gt(names, literal(0)), message: "Give a region" },
+					}
+				: {
+						validation: {
+							rule: gt(names, literal(0)),
+							message: "Check the region",
+						},
+					},
+		),
 	];
 }
 if (scenario === "search-date")

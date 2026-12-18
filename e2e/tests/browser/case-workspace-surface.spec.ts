@@ -617,18 +617,43 @@ test("a Search requirement keeps the answer count when editing a restored case c
 test("a Search requirement can change the answer counted inside a restored property filter", async ({
 	page,
 }) => {
-	await page.goto(`${peer.origin}?scenario=search-required-property`);
+	await changePropertyPosition(page, "requirement");
+});
+
+test("a Search check keeps the property and case filters when changing the answer count", async ({
+	page,
+}) => {
+	await changePropertyPosition(page, "check");
+});
+
+async function changePropertyPosition(
+	page: Page,
+	slot: "requirement" | "check",
+) {
+	const required = slot === "requirement";
+	const scenario = required
+		? "search-required-property"
+		: "search-checked-property";
+	await page.goto(`${peer.origin}?scenario=${scenario}`);
 	await selectSearchInput(page);
 	const expected = (await savedModule(page)).caseListConfig.searchInputs;
-	const property = expected[2].required.when.left.via;
-	const answer = property.where[2];
+	const condition = required
+		? expected[2].required.when
+		: expected[2].validation.rule;
+	const property = condition.left.via;
+	const position = required ? 0 : 2;
+	expect(property.where).toHaveLength(position + 1);
+	const answer = property.where[position];
 	expect(answer.via.term.searchInputUuid).toBe(expected[0].uuid);
 	const expectSaved = () =>
 		expect
 			.poll(async () => (await savedModule(page)).caseListConfig.searchInputs)
 			.toEqual(expected);
 	await page
-		.getByRole("button", { name: "Edit condition", exact: true })
+		.getByRole("button", {
+			name: required ? "Edit condition" : "Edit rule",
+			exact: true,
+		})
 		.click();
 	const values = page.getByRole("button", {
 		name: "Edit count of case values",
@@ -655,7 +680,7 @@ test("a Search requirement can change the answer counted inside a restored prope
 	await source.click();
 	await page.getByRole("option", { name: "patient", exact: true }).click();
 	await expect(source).toContainText("patient");
-	property.where[2] = {
+	property.where[position] = {
 		kind: "count",
 		via: { kind: "cases", source: "casedb", where: [property.of.of.where[0]] },
 	};
@@ -670,9 +695,9 @@ test("a Search requirement can change the answer counted inside a restored prope
 		.getByRole("option", { name: "Search answer · Name", exact: true })
 		.click();
 	answer.via.term.searchInputUuid = expected[0].uuid;
-	property.where[2] = answer;
+	property.where[position] = answer;
 	await expectSaved();
-});
+}
 
 test("native Search keyboard reordering and removal preserve field identity and move focus", async ({
 	page,

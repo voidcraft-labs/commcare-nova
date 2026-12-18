@@ -3229,7 +3229,7 @@
 			"row-value",
 			{
 				"minArgs": 2,
-				"maxArgs": 2,
+				"maxArgs": -1,
 				"argumentStep": null
 			}
 		],

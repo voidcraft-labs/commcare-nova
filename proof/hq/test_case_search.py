@@ -702,6 +702,12 @@ def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
         assert matches(("commcare_project", state.domain)) == everyone
         assert not matches(("commcare_project", "another-space"))
         assert matches(("case_id", "never"), ("case_id", "linked")) == {"never", "linked"}
+        # A simple case ID field contributes an explicit comparison. An empty
+        # starting answer tests doc_id for a missing value. Clearing that
+        # answer removes the comparison (comparison.py::_create_system_query).
+        assert matches(("_xpath_query", '@case_id = ""')) == set()
+        assert matches(("_xpath_query", "match-all()")) == everyone
+        assert matches(("_xpath_query", '@case_id = "linked"')) == {"linked"}
         assert matches(("status", "")) == {"never"}
         assert matches(("status", "booked"), ("status", "")) == {"cleared", "never"}
         assert matches(("name", "Linked")) == {"linked"}

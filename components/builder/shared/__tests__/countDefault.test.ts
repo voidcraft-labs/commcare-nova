@@ -506,7 +506,8 @@ it.each(SEARCH_CHECKS)(
 it.each(SEARCH_CHECKS)(
 	"keeps case and property filters separate when changing a Search answer in %s",
 	(slot) => {
-		const { context, total, accepts } = searchCheck(slot);
+		const { context, total, contains, accepts } = searchCheck(slot);
+		const required = slot === "search_input_required_when";
 		const selection: Expression = {
 			kind: "project",
 			of: {
@@ -532,7 +533,8 @@ it.each(SEARCH_CHECKS)(
 				count({
 					kind: "filtered-nodes",
 					of: selection,
-					where: [owner, position],
+					// Only a validation can read the owner with a relative step.
+					where: [required ? contains : owner, position],
 				}),
 				literal(0),
 			);
@@ -584,6 +586,9 @@ it.each(SEARCH_CHECKS)(
 				context.expressionContext,
 			).admitted;
 		const other = count(term(input(testUuid("region"))));
+		expect(admitted(eq({ kind: "choice-row-node" }, literal("555")))).toBe(
+			!required,
+		);
 		expect(admitted(count(term(input(testUuid("missing")))))).toBe(false);
 		expect(admitted(other)).toBe(true);
 		expect(
