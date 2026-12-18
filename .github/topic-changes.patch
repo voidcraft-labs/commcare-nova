@@ -1098,7 +1098,7 @@ index 2739a1187..e8253a632 100644
  					},
  				]);
 diff --git a/proof/checks/column_choice_wording.py b/proof/checks/column_choice_wording.py
-index 90ce8049d..f36d02de4 100644
+index 90ce8049d..4bf0830b4 100644
 --- a/proof/checks/column_choice_wording.py
 +++ b/proof/checks/column_choice_wording.py
 @@ -2,6 +2,7 @@
@@ -1120,7 +1120,7 @@ index 90ce8049d..f36d02de4 100644
          return "h" + hashlib.md5(key.encode(), usedforsecurity=False).hexdigest()[:8]
      return "k" + key
  
-@@ -111,32 +112,69 @@ def _substituted(field, labels):
+@@ -111,54 +112,103 @@ def _substituted(field, labels):
  
  
  def _bound(field, labels):
@@ -1147,8 +1147,10 @@ index 90ce8049d..f36d02de4 100644
          start = at + len(token.text)
 -    return "".join(parts) + field[start:] if seen == names.keys() else None
 +    return "".join(parts) + field[start:]
-+
-+
+ 
+ 
+-def _pairs(before, after):
+-    """HQ's detail_column_enum_variable uses the stored expression and one-based physical column."""
 +def _tab_spans(detail):
 +    """Detail.get_tab_spans indexes saved columns. Each nested detail restarts its fields at one."""
 +    tabs = detail.get("tabs") or []
@@ -1176,50 +1178,83 @@ index 90ce8049d..f36d02de4 100644
 +                "sortable": sortable,
 +            }
 +    return spans
- 
- 
- def _pairs(before, after):
-     """HQ's detail_column_enum_variable uses the stored expression and one-based physical column."""
-+    from proof.checks import mapping_choice_wording
 +
++
++def _columns(before, after):
++    """Pair by built field. HQ's saved locale key counts filter columns that emit no field."""
      for menu, (a, b) in enumerate(zip(before.get("modules") or [], after.get("modules") or [])):
          if (not isinstance(a, dict) or not isinstance(b, dict)
                  or a.get("unique_id") != b.get("unique_id") or a.get("case_type") != b.get("case_type")):
              continue
          for screen in ("short", "long"):
 -            columns = (((m.get("case_details") or {}).get(screen) or {}).get("columns") or [] for m in (a, b))
-+            details = [(m.get("case_details") or {}).get(screen) or {} for m in (a, b)]
-+            tabs, new_tabs = map(_tab_spans, details)
-+            if tabs is None or tabs != new_tabs or (tabs and screen != "long"):
-+                continue
-+            columns = (detail.get("columns") or [] for detail in details)
-             for index, (left, right) in enumerate(zip(*columns)):
-                 labels, emitted = _choices(left), _choices(right, emitted=True)
-                 if not labels or not emitted or len(labels) != len(emitted):
-@@ -146,7 +184,7 @@ def _pairs(before, after):
-                     continue
-                 original, published = left["field"], right["field"]
-                 old, new = (field.replace("#", "").replace("=", "") for field in (original, published))
+-            for index, (left, right) in enumerate(zip(*columns)):
+-                labels, emitted = _choices(left), _choices(right, emitted=True)
+-                if not labels or not emitted or len(labels) != len(emitted):
+-                    continue
+-                keys = list(zip(labels, emitted, strict=True))
+-                if any(not _same_labels(before, after, labels[x], emitted[y]) for x, y in keys):
+-                    continue
+-                original, published = left["field"], right["field"]
+-                old, new = (field.replace("#", "").replace("=", "") for field in (original, published))
 -                if old == new:
-+                if old == new and all(x == y for x, y in keys):
-                     continue
-                 x, y = _bound(original, labels), _bound(published, emitted)
-                 if not x or not y or not xpath_tree.same(suite_cond_as_if.as_if(x), suite_cond_as_if.as_if(y)):
-@@ -155,10 +193,12 @@ def _pairs(before, after):
-                 reminted = {f"/modules{root}/enum/{i}/key": [x, y]
-                             for i, (x, y) in enumerate(keys) if x != y}
-                 variables = {_variable(x): _variable(y) for x, y in keys}
-+                metadata = {"kind": "calculated", "tab": tabs.get(index)}
-                 for target in set(_targets(a)) & set(_targets(b)):
-                     prefix = f"m{menu}.{target}_{screen}.case_"
-                     prior, current = (f"{prefix}{expr}_{index + 1}.enum." for expr in (old, new))
+-                    continue
+-                x, y = _bound(original, labels), _bound(published, emitted)
+-                if not x or not y or not xpath_tree.same(suite_cond_as_if.as_if(x), suite_cond_as_if.as_if(y)):
+-                    continue
+-                root = f"/{menu}/case_details/{screen}/columns/{index}"
+-                reminted = {f"/modules{root}/enum/{i}/key": [x, y]
+-                            for i, (x, y) in enumerate(keys) if x != y}
+-                variables = {_variable(x): _variable(y) for x, y in keys}
+-                for target in set(_targets(a)) & set(_targets(b)):
+-                    prefix = f"m{menu}.{target}_{screen}.case_"
+-                    prior, current = (f"{prefix}{expr}_{index + 1}.enum." for expr in (old, new))
 -                    yield root + "/field", original, published, prior, current, variables, reminted, keys
-+                    yield root + "/field", original, published, prior, current, variables, reminted, keys, metadata
++            first, second = [(m.get("case_details") or {}).get(screen) or {} for m in (a, b)]
++            original, published = first.get("columns") or [], second.get("columns") or []
++            if not all(isinstance(c, dict) for c in (*original, *published)):
++                continue
++            tabs, new_tabs = map(_tab_spans, (first, second))
++            if tabs is None or new_tabs is None or (screen == "short" and (tabs or new_tabs)):
++                continue
++            visible = ((i, c) for i, c in enumerate(original) if c.get("format") != "filter")
++            for position, ((index, left), right) in enumerate(zip(visible, published, strict=False)):
++                tab = tabs.get(index)
++                if tab == new_tabs.get(position):
++                    yield menu, a, b, screen, index, position, left, right, tab
++
++
++def _pairs(before, after):
++    """HQ's detail_column_enum_variable uses the stored expression and one-based physical column."""
++    from proof.checks import mapping_choice_wording
++
++    for menu, a, b, screen, index, position, left, right, tab in _columns(before, after):
++        labels, emitted = _choices(left), _choices(right, emitted=True)
++        if not labels or not emitted or len(labels) != len(emitted):
++            continue
++        keys = list(zip(labels, emitted, strict=True))
++        if any(not _same_labels(before, after, labels[x], emitted[y]) for x, y in keys):
++            continue
++        original, published = left["field"], right["field"]
++        old, new = (field.replace("#", "").replace("=", "") for field in (original, published))
++        if index == position and old == new and all(x == y for x, y in keys):
++            continue
++        x, y = _bound(original, labels), _bound(published, emitted)
++        if not x or not y or not xpath_tree.same(suite_cond_as_if.as_if(x), suite_cond_as_if.as_if(y)):
++            continue
++        root = f"/{menu}/case_details/{screen}/columns/{index}"
++        reminted = {f"/modules{root}/enum/{i}/key": [x, y] for i, (x, y) in enumerate(keys) if x != y}
++        variables = {_variable(x): _variable(y) for x, y in keys}
++        metadata = {"kind": "calculated", "position": position, "tab": tab}
++        for target in set(_targets(a)) & set(_targets(b)):
++            prefix = f"m{menu}.{target}_{screen}.case_"
++            prior, current = (f"{prefix}{expr}_{i + 1}.enum." for expr, i in ((old, index), (new, position)))
++            yield root + "/field", original, published, prior, current, variables, reminted, keys, metadata
 +    yield from mapping_choice_wording.pairs(before, after)
  
  
  def move_sites(before, after):
-@@ -172,9 +212,10 @@ def move_sites(before, after):
+@@ -172,9 +222,10 @@ def move_sites(before, after):
              if separator:
                  stored.setdefault(stem + separator, set()).add((language, variable))
      found, active, incomplete = {}, set(), set()
@@ -1233,7 +1268,7 @@ index 90ce8049d..f36d02de4 100644
          keys.update((code, reverse[k]) for code, k in stored.get(current, ()) if k in reverse)
          moves = {}
          for language, variable in sorted(keys):
-@@ -198,7 +239,7 @@ def move_sites(before, after):
+@@ -198,7 +249,7 @@ def move_sites(before, after):
          # Module.get_details projects this physical column into both Case
          # and Search. Its ordinary strings move even on a screen with no
          # override. A failed pairing is never an ordinary string.
@@ -1242,7 +1277,7 @@ index 90ce8049d..f36d02de4 100644
      eligible = active - incomplete
      return changes.Sites(column_choice_wording={key: value for key, value in found.items() if key[0] in eligible})
  
-@@ -224,7 +265,7 @@ def source_sites(document, records, configuration):
+@@ -224,7 +275,7 @@ def source_sites(document, records, configuration):
  def _built(files, profile):
      from proof.checks.compare.build_files import as_read, parse_build_files
  
@@ -1251,7 +1286,7 @@ index 90ce8049d..f36d02de4 100644
      needed = {p: data for p, data in files.items() if p.rsplit("/", 1)[-1] in {"suite.xml", "app_strings.txt"}}
      parsed = parse_build_files(needed, rules=(), profile_id=profile)
      for file in as_read(parsed).values():
-@@ -232,13 +273,57 @@ def _built(files, profile):
+@@ -232,16 +283,63 @@ def _built(files, profile):
              strings[file.artifact] = (parsed[file.path].parsed, file.parsed)
          elif file.artifact.rsplit("/", 1)[-1] == "suite.xml" and file.parsed is not None:
              for detail in file.parsed.findall("detail"):
@@ -1262,9 +1297,8 @@ index 90ce8049d..f36d02de4 100644
 +                identity = detail.get("id")
 +                details[identity] = None if identity in details else detail
 +    return details, strings
- 
- 
--def _projections(field, formula, keys, stem, short):
++
++
 +def _field(detail_id, detail, index, tab):
 +    """Select the exact child DetailContributor.build_detail made for this column's saved span."""
 +    if detail is None:
@@ -1308,13 +1342,20 @@ index 90ce8049d..f36d02de4 100644
 +                or locale.get("id") != stem + name):
 +            return False
 +    return True
-+
-+
-+def _projections(field, formula, keys, stem, sortable):
+ 
+ 
+-def _projections(field, formula, keys, stem, short):
++def _projections(field, metadata, formula, keys, stem, sortable):
      """HQ sorts template variables by name, but TranslatableEnum.sort_node uses the stored enum order."""
++    from proof.checks import mapping_choice_wording
      from proof.rules import suite_xpath_lexemes
  
-@@ -249,29 +334,19 @@ def _projections(field, formula, keys, stem, short):
++    if metadata["kind"] == "mapping":
++        return mapping_choice_wording._projections(field, metadata, formula, keys, stem, sortable)
+     calculated = _substituted(formula, dict.fromkeys(keys))
+     if field is None or not calculated:
+         return None
+@@ -249,29 +347,19 @@ def _projections(field, formula, keys, stem, short):
      projections = {"template": sorted(names)}
      sort = field.find("sort")
      if sort is not None:
@@ -1326,11 +1367,11 @@ index 90ce8049d..f36d02de4 100644
 -        paths = field.findall(f"{block}/text/xpath")
 -        if (len(field.findall(block)) != 1 or len(field.findall(f"{block}/text")) != 1
 -                or len(paths) != 1 or paths[0].get("function") != expression):
-+        if not _variables(field, block, expression, expected, stem):
-             return None
+-            return None
 -        variables = paths[0].findall("variable")
 -        if len(variables) != len(expected):
--            return None
++        if not _variables(field, block, expression, expected, stem):
+             return None
 -        for variable, name in zip(variables, expected, strict=True):
 -            locale = variable.find("locale")
 -            if (variable.get("name") != name or len(variable) != 1 or locale is None
@@ -1347,7 +1388,7 @@ index 90ce8049d..f36d02de4 100644
      """Pair by physical position in the suite. Each side separately proved which choice that position reads."""
      if not left or not right:
          return None
-@@ -289,7 +364,8 @@ def _suite_rows(left, right, reminted):
+@@ -289,7 +377,8 @@ def _suite_rows(left, right, reminted):
              if a != b:
                  rows[f"{variable}/@name"] = [a, b]
              # Keep each full expression in the locale stem only once.
@@ -1357,7 +1398,7 @@ index 90ce8049d..f36d02de4 100644
      return rows
  
  
-@@ -315,7 +391,11 @@ def _same_strings(before, after, prior, current, variables, moves):
+@@ -315,7 +404,11 @@ def _same_strings(before, after, prior, current, variables, moves):
          for name, replacement in variables.items():
              old, new = prior + name, current + replacement
              value = left.get(old)
@@ -1370,51 +1411,33 @@ index 90ce8049d..f36d02de4 100644
                  return None
              languages = moves[name][1] if name in moves else {}
              active, dormant, _ = languages.get(language, (None, None, None))
-@@ -345,27 +425,45 @@ def _same_strings(before, after, prior, current, variables, moves):
- 
- def build_sites(before, after, saved, *, profile=None):
-     """Both expressions must bind the same choices, including every effective language and any sort key."""
-+    from proof.checks import mapping_choice_wording
-+
-     if not saved.column_choice_wording or not before or not after:
-         return changes.NO_SITES
-     left, original = _built(before, profile)
+@@ -351,21 +444,30 @@ def build_sites(before, after, saved, *, profile=None):
      right, published = _built(after, profile)
      suite = f"{profile}/suite.xml" if profile is not None else "suite.xml"
      found = {}
 -    for (owner, prior, current), (a, b, reminted, moves, keys) in saved.column_choice_wording.items():
-+    for (owner, prior, current), (a, b, reminted, moves, keys, metadata) in saved.column_choice_wording.items():
++    for (owner, prior, current), (a, b, _, moves, keys, metadata) in saved.column_choice_wording.items():
          path = changes.unescaped(owner)
 -        field = ("_".join(prior.split(".", 2)[:2]), int(path[4]) + 1)
--        first, second = zip(*keys, strict=True)
--        rows = _suite_rows(
++        detail_id = "_".join(prior.split(".", 2)[:2])
++        position, tab = metadata["position"], metadata["tab"]
++        if position > int(path[4]):
++            continue
++        old = _field(detail_id, left.get(detail_id), position, tab)
++        new = _field(detail_id, right.get(detail_id), position, tab)
++        if not old or not new or old[0] != new[0]:
++            continue
++        field = old[0]
++        sortable = path[2] == "short" or (tab and tab["sortable"])
+         first, second = zip(*keys, strict=True)
+         rows = _suite_rows(
 -            _projections(left.get(field), a, first, prior, path[2] == "short"),
 -            _projections(right.get(field), b, second, current, path[2] == "short"),
 -            reminted,
--        )
-+        detail_id = "_".join(prior.split(".", 2)[:2])
-+        index, screen = int(path[4]), path[2]
-+        if metadata["kind"] == "mapping":
-+            projection = mapping_choice_wording.suite_rows(
-+                left, right, detail_id, index, screen, a, b, prior, current, keys, metadata,
-+            )
-+            if not projection:
-+                continue
-+            field, rows = projection
-+        else:
-+            tab = metadata["tab"]
-+            old = _field(detail_id, left.get(detail_id), index, tab)
-+            new = _field(detail_id, right.get(detail_id), index, tab)
-+            if not old or not new or old[0] != new[0]:
-+                continue
-+            field = old[0]
-+            sortable = screen == "short" or (tab and tab["sortable"])
-+            first, second = zip(*keys, strict=True)
-+            rows = _suite_rows(
-+                _projections(old[1], a, first, prior, sortable),
-+                _projections(new[1], b, second, current, sortable),
-+                reminted, prior == current,
-+            )
++            _projections(old[1], metadata, a, first, prior, sortable),
++            _projections(new[1], metadata, b, second, current, sortable),
++            first != second, prior == current,
+         )
          if not rows:
              continue
          variables = {_variable(x): _variable(y) for x, y in keys}
@@ -1425,7 +1448,7 @@ index 90ce8049d..f36d02de4 100644
      return changes.Sites(column_choice_wording=found)
  
  
-@@ -378,7 +476,7 @@ def _field_disclosed(records, suite, owner, disclosed, unused):
+@@ -378,7 +480,7 @@ def _field_disclosed(records, suite, owner, disclosed, unused):
          if not pair or not records.get((suite, *key)):
              return False
          _, prior, current = key
@@ -1434,7 +1457,7 @@ index 90ce8049d..f36d02de4 100644
          for old, (new, languages) in moves.items():
              # assemble.ts tracks moved destinations by full key, across
              # languages but never across sibling options or screens.
-@@ -401,11 +499,10 @@ def _built_move(difference, records, owner, prior, current, disclosed, unused):
+@@ -401,11 +503,10 @@ def _built_move(difference, records, owner, prior, current, disclosed, unused):
      established = records.get((suite, owner, prior, current))
      if not established:
          return False
@@ -1448,7 +1471,7 @@ index 90ce8049d..f36d02de4 100644
          expected = rows.get(path)
          if path == difference.at or not expected:
              return False
-@@ -448,16 +545,18 @@ def unused_holds(difference, places, sites, unused):
+@@ -448,16 +549,18 @@ def unused_holds(difference, places, sites, unused):
          if not pair:
              return False
          owner, prior, current = site
@@ -1471,7 +1494,7 @@ index 90ce8049d..f36d02de4 100644
                  continue
              value, shadow, _ = languages[code]
              # An empty old key is unused. A destination removed in a
-@@ -467,14 +566,14 @@ def unused_holds(difference, places, sites, unused):
+@@ -467,14 +570,14 @@ def unused_holds(difference, places, sites, unused):
              dormant = shadow is not None and not any(saved for saved, _, _ in languages.values())
              if difference.check == "source":
                  return f"/app{difference.at}" in unused and (
@@ -1489,18 +1512,39 @@ index 90ce8049d..f36d02de4 100644
                      and _built_move(difference, records, owner, prior, current, set(places), set(unused)))
          return False
      return None
-@@ -494,7 +593,7 @@ def holds(difference, places, sites, unused=()):
+@@ -494,11 +597,13 @@ def holds(difference, places, sites, unused=()):
          owner, prior, current = key
          if f"/menu{owner}" not in disclosed:
              continue
 -        a, b, reminted, moves, _ = pair
-+        a, b, reminted, moves, _, _ = pair
++        a, b, reminted, moves, _, metadata = pair
          if difference.check == "proof2":
              if _built_move(difference, records, owner, prior, current, disclosed, set(unused)):
                  return True
+             continue
++        # With a dropped filter the saved index addresses a different column (or none) after publish.
++        same_index = metadata["position"] == int(changes.unescaped(owner)[4])
+         for variable, (replacement, languages) in moves.items():
+             old, new = prior + variable, current + replacement
+             for language, (value, shadow, written) in languages.items():
+@@ -509,9 +614,12 @@ def holds(difference, places, sites, unused=()):
+                 )
+                 if f"/app{removed}" not in disclosed or f"/app{destination}" not in disclosed:
+                     continue
+-                if row == (f"/modules{owner}", "changed", a, b) or row == (removed, "removed", value, None):
++                if row == (removed, "removed", value, None):
+                     return True
+-                if difference.kind == "changed" and reminted.get(difference.at) == [difference.before, difference.after]:
++                if same_index and difference.kind == "changed" and (
++                    (difference.at == f"/modules{owner}" and [difference.before, difference.after] == [a, b])
++                    or reminted.get(difference.at) == [difference.before, difference.after]
++                ):
+                     return True
+                 if shadow != written and row == (destination, "added" if shadow is None else "changed", shadow, written):
+                     return True
 diff --git a/proof/checks/mapping_choice_wording.py b/proof/checks/mapping_choice_wording.py
 new file mode 100644
-index 000000000..288f5b29c
+index 000000000..4db960448
 --- /dev/null
 +++ b/proof/checks/mapping_choice_wording.py
 @@ -0,0 +1,161 @@
@@ -1510,7 +1554,25 @@ index 000000000..288f5b29c
 +from proof.rules import suite_cond_as_if, suite_xpath_lexemes
 +
 +
-+def _property(field):
++def _instance(module, screen, target):
++    """ModuleDetailsMixin.search_detail copies the saved detail with its own instance."""
++    if target == "search":
++        return "results"
++    detail = module["case_details"][screen]
++    name = detail.get("instance_name", "casedb")
++    search = module.get("search_config") or {}
++    if name != "casedb" or not (search.get("properties") or search.get("default_properties")):
++        return name
++    if search.get("inline_search") and search.get("auto_launch"):
++        return "results:" + (search.get("instance_name") or "inline")
++    # A workflow alone is inert. A named load also needs project support,
++    # so only the exact results path on both builds can establish that load.
++    if search.get("data_registry") and search.get("data_registry_workflow") == "load_case":
++        return "results"
++    return "casedb"
++
++
++def _property(field, instance):
 +    """PropertyXpathGenerator uses just the last step after user, even with more indices between."""
 +    indices = field.split("/")
 +    leaf = indices.pop()
@@ -1518,16 +1580,20 @@ index 000000000..288f5b29c
 +        "external-id": "external_id", "date-opened": "date_opened", "status": "@status",
 +        "name": "case_name", "owner_id": "@owner_id",
 +    }
-+    name = names.get(leaf, leaf)
-+    if not indices:
-+        return name
-+    if indices[0] == "user":
-+        return ("instance('casedb')/casedb/case[@case_type='commcare-user']"
-+                "[hq_user_id=instance('commcaresession')/session/context/userid]/" + name)
-+    path = "current()"
-+    for index in indices:
-+        path = f"instance('casedb')/casedb/case[@case_id={path}/index/{index}]"
-+    return f"{path}/{name}"
++    session = "instance('commcaresession')/session/context"
++    path = "current()" if indices or leaf == "#owner_name" else ""
++    if indices and indices[0] == "user":
++        path = f"instance('casedb')/casedb/case[@case_type='commcare-user'][hq_user_id={session}/userid]"
++    else:
++        # CaseSelectionXPath.get_instance_root only rewrites the default inline id.
++        root = "results" if instance == "results:inline" else instance
++        for index in indices:
++            path = f"instance('{instance}')/{root}/case[@case_id={path}/index/{index}]"
++    if leaf == "#owner_name":
++        owner = f"{path}/@owner_id"
++        group = f"instance('groups')/groups/group[@id={owner}]"
++        return f"if(count({group}) != 0, {group}/name, if({session}/userid = {owner}, {session}/username, ''))"
++    return (path + "/" if path else "") + names.get(leaf, leaf)
 +
 +
 +def _condition(key, field):
@@ -1551,7 +1617,7 @@ index 000000000..288f5b29c
 +    return "".join(pieces)
 +
 +
-+def _options(before, after, left, right):
++def _options(before, after, left, right, instances):
 +    """Enum uses selected() on each literal. ConditionalEnum tests ordered expressions and stops at the first."""
 +    kind = left.get("format")
 +    if kind not in ("enum", "conditional-enum") or kind != right.get("format"):
@@ -1577,7 +1643,8 @@ index 000000000..288f5b29c
 +        if kind == "enum":
 +            if old != new or "'" in old:
 +                return None
-+        elif not xpath_tree.same(_condition(old, _property(a)), _condition(new, _property(b))):
++        elif any(not xpath_tree.same(_condition(old, _property(a, name)), _condition(new, _property(b, name)))
++                 for name in set(instances)):
 +            return None
 +        keys.append((old, new))
 +    # Core stores one binding per variable name. A duplicate or hash collision loses a choice.
@@ -1587,45 +1654,41 @@ index 000000000..288f5b29c
 +
 +
 +def pairs(before, after):
-+    """Filter.fields emits no suite field. The saved locale key still counts every filter."""
-+    for menu, (a, b) in enumerate(zip(before.get("modules") or [], after.get("modules") or [])):
-+        if (not isinstance(a, dict) or not isinstance(b, dict)
-+                or a.get("unique_id") != b.get("unique_id") or a.get("case_type") != b.get("case_type")):
++    """Check the same rule on every copy of this column, including Search's separate results."""
++    for menu, a, b, screen, index, position, left, right, tab in wording._columns(before, after):
++        if left.get("format") not in ("enum", "conditional-enum"):
 +            continue
-+        for screen in ("short", "long"):
-+            first, second = [(m.get("case_details") or {}).get(screen) or {} for m in (a, b)]
-+            original, published = first.get("columns") or [], second.get("columns") or []
-+            if not all(isinstance(c, dict) for c in (*original, *published)):
-+                continue
-+            tabs, new_tabs = map(wording._tab_spans, (first, second))
-+            if tabs is None or new_tabs is None or (screen == "short" and (tabs or new_tabs)):
-+                continue
-+            visible = [(i, c) for i, c in enumerate(original) if c.get("format") != "filter"]
-+            for position, ((index, left), right) in enumerate(zip(visible, published)):
-+                keys = _options(before, after, left, right)
-+                if not keys or tabs.get(index) != new_tabs.get(position):
-+                    continue
-+                old, new = (c["field"] for c in (left, right))
-+                root = f"/{menu}/case_details/{screen}/columns/{index}"
-+                variables = {wording._variable(x): wording._variable(y) for x, y in keys}
-+                reminted = {f"/modules{root}/enum/{i}/key": [x, y]
-+                            for i, (x, y) in enumerate(keys) if x != y and index == position}
-+                metadata = {"kind": "mapping", "format": left["format"], "position": position, "tab": tabs.get(index)}
-+                for target in set(wording._targets(a)) & set(wording._targets(b)):
-+                    prefix = f"m{menu}.{target}_{screen}.case_"
-+                    prior, current = (
-+                        f"{prefix}{field.replace('#', '').replace('=', '')}_{i + 1}.enum."
-+                        for field, i in ((old, index), (new, position))
-+                    )
-+                    if prior != current or any(x != y for x, y in variables.items()):
-+                        yield root + "/field", old, new, prior, current, variables, reminted, keys, metadata
++        prior_instances, current_instances = (
++            {target: _instance(module, screen, target) for target in wording._targets(module)} for module in (a, b)
++        )
++        if prior_instances != current_instances or not all(prior_instances.values()):
++            continue
++        keys = _options(before, after, left, right, prior_instances.values())
++        if not keys:
++            continue
++        old, new = (c["field"] for c in (left, right))
++        root = f"/{menu}/case_details/{screen}/columns/{index}"
++        variables = {wording._variable(x): wording._variable(y) for x, y in keys}
++        reminted = {f"/modules{root}/enum/{i}/key": [x, y]
++                    for i, (x, y) in enumerate(keys) if x != y and index == position}
++        for target, instance in prior_instances.items():
++            prefix = f"m{menu}.{target}_{screen}.case_"
++            prior, current = (
++                f"{prefix}{field.replace('#', '').replace('=', '')}_{i + 1}.enum."
++                for field, i in ((old, index), (new, position))
++            )
++            if prior != current or any(x != y for x, y in variables.items()):
++                metadata = {
++                    "kind": "mapping", "format": left["format"], "position": position, "tab": tab, "instance": instance,
++                }
++                yield root + "/field", old, new, prior, current, variables, reminted, keys, metadata
 +
 +
-+def _projections(field, kind, saved, keys, stem, sortable):
++def _projections(field, metadata, saved, keys, stem, sortable):
 +    """XPathEnum.build emits a joined display and numeric rank, or two copies of the same first-match test."""
-+    prop = _property(saved)
++    prop = _property(saved, metadata["instance"])
 +    names = [wording._variable(key) for key in keys]
-+    if kind == "enum":
++    if metadata["format"] == "enum":
 +        tests = [f"selected({prop}, '{key}')" for key in keys]
 +        labels = ", ".join(f"if({test}, ${name}, '')" for test, name in zip(tests, names, strict=True))
 +        expression = f"replace(join(' ', {labels}), '\\s+', ' ')"
@@ -1646,27 +1709,8 @@ index 000000000..288f5b29c
 +            projections["sort"] = sort_names
 +    written = suite_xpath_lexemes.written(suite_cond_as_if.as_if(expression))
 +    return projections, written, dict(sort.attrib) if sort is not None else None
-+
-+
-+def suite_rows(left, right, detail_id, index, screen, a, b, prior, current, keys, metadata):
-+    """Require both builds to bind the saved option at the identical screen, tab and visible position."""
-+    tab, position = metadata["tab"], metadata["position"]
-+    if position > index:
-+        return None
-+    old = wording._field(detail_id, left.get(detail_id), position, tab)
-+    new = wording._field(detail_id, right.get(detail_id), position, tab)
-+    if not old or not new or old[0] != new[0]:
-+        return None
-+    sortable = screen == "short" or (tab and tab["sortable"])
-+    first, second = zip(*keys, strict=True)
-+    rows = wording._suite_rows(
-+        _projections(old[1], metadata["format"], a, first, prior, sortable),
-+        _projections(new[1], metadata["format"], b, second, current, sortable),
-+        first != second, prior == current,
-+    )
-+    return old[0], rows
 diff --git a/proof/checks/test_column_choice_wording.py b/proof/checks/test_column_choice_wording.py
-index fbfbe9871..8977d050a 100644
+index fbfbe9871..8416329a6 100644
 --- a/proof/checks/test_column_choice_wording.py
 +++ b/proof/checks/test_column_choice_wording.py
 @@ -196,6 +196,63 @@ def test_calculated_text_follows_the_bound_piece_through_a_remint():
@@ -1733,7 +1777,7 @@ index fbfbe9871..8977d050a 100644
  
  
  def test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides():
-@@ -247,6 +304,77 @@ def _next_publish(a, b, before, after, places):
+@@ -247,6 +304,120 @@ def _next_publish(a, b, before, after, places):
      return rows, changes.declared(document, "proof2", rows, sites=replay)[0]
  
  
@@ -1744,37 +1788,80 @@ index fbfbe9871..8977d050a 100644
 +            assert any(row.matches(diff) for diff in rows), row
 +
 +
++def _details_example(field, key, piece, *, tabbed, nodeset=""):
++    body = app(field, {key: "Actif"})
++    column(body)["enum"][0]["key"] = piece
++    details = body["modules"][0]["case_details"]
++    detail = details["long"] = details.pop("short")
++    detail["display"] = "long"
++    files = _one_choice_build(field, key)
++    suite = files["suite.xml"]
++    if tabbed:
++        tab = {"starting_index": 1, "header": {"en": "Village"}}
++        detail["tabs"] = [{"starting_index": 0, "header": {"en": "Name"}}, tab]
++        if nodeset:
++            tab.update(has_nodeset=True, nodeset_case_type="village")
++        suite = suite.replace(
++            "<field/>",
++            '<detail><title><text><locale id="m0.case_long.tab.1.title"/></text></title><field/></detail>'
++            f'<detail{nodeset}><title><text><locale id="m0.case_long.tab.2.title"/></text></title>',
++        ).replace("</suite>", "</detail></suite>")
++    if not nodeset:
++        suite = suite.split("<sort")[0] + suite.split("</sort>")[1]
++    files["suite.xml"] = suite
++    return body, files
++
++
++@pytest.mark.parametrize("tabbed,remint", [(False, False), (True, False), (True, True)])
++def test_filter_columns_count_in_saved_keys_but_never_in_built_details_fields(tabbed, remint):
++    published = "nova_text_0000000000"
++    saved = "active" if remint else published
++    field = PUBLISHED.replace(published, saved)
++    new = NEW.replace("case_short", "case_long")
++    old = new.replace("_2.enum.", "_3.enum.").replace(published, saved)
++    a, before = _details_example(field, old, saved, tabbed=tabbed)
++    b, after = _details_example(PUBLISHED, new, published, tabbed=tabbed)
++    detail = a["modules"][0]["case_details"]["long"]
++    detail["columns"].insert(1, {"model": "case", "field": "dob", "format": "filter"})
++    if tabbed:
++        detail["tabs"][1]["starting_index"] = 2
++    owner = "/menu/0/case_details/long/columns/2/field"
++    places = (owner, f"/app/translations/fr/{old}", f"/app/translations/fr/{new}")
++    # The stored arrays differ at this index. Only the two translations belong to the wording move.
++    accepted = declare(a, b, places)
++    assert {(row.at, row.kind) for row in accepted} == {
++        (f"/translations/fr/{old}", "removed"), (f"/translations/fr/{new}", "added"),
++    }
++    if remint:
++        sites = column_choice_wording.move_sites(a, b)
++        for leaf, x, y in (("field", field, PUBLISHED), ("enum/0/key", saved, published)):
++            stale = replace(accepted[0], at=f"/modules/0/case_details/long/columns/2/{leaf}",
++                            kind="changed", before=x, after=y)
++            assert not column_choice_wording.holds(stale, places, sites)
++    rows, held = _next_publish(a, b, before, after, places)
++    assert len(rows) == 7 + 2 * remint and held == rows
++    wrong_owner = (owner.replace("/2/", "/1/"), *places[1:])
++    assert not _next_publish(a, b, before, after, wrong_owner)[1]
++    shifted = before["suite.xml"].replace("<field><template>", "<field/><field><template>")
++    assert not _next_publish(a, b, {**before, "suite.xml": shifted}, after, places)[1]
++    if tabbed:
++        tabs = detail.pop("tabs")
++        assert not declare(a, b, places)
++        detail["tabs"] = tabs
++    detail["columns"][1]["format"] = "plain"
++    assert not declare(a, b, places)
++
++
 +@pytest.mark.parametrize("records", [False, True])
 +def test_the_second_details_tab_owns_its_first_field_and_only_a_records_tab_can_sort_it(records):
 +    nodeset = (" nodeset=\"instance('casedb')/casedb/case[@case_type='village']"
 +               "[index/parent=current()/@case_id][@status='open']\"") if records else ""
 +
-+    def example(field, key, piece):
-+        body = app(field, {key: "Actif"})
-+        column(body)["enum"][0]["key"] = piece
-+        details = body["modules"][0]["case_details"]
-+        detail = details["long"] = details.pop("short")
-+        detail["display"] = "long"
-+        tab = {"starting_index": 1, "header": {"en": "Village"}}
-+        detail["tabs"] = [{"starting_index": 0, "header": {"en": "Name"}}, tab]
-+        if records:
-+            tab.update(has_nodeset=True, nodeset_case_type="village")
-+        files = _one_choice_build(field, key)
-+        suite = files["suite.xml"].replace(
-+            "<field/>",
-+            '<detail><title><text><locale id="m0.case_long.tab.1.title"/></text></title><field/></detail>'
-+            f'<detail{nodeset}><title><text><locale id="m0.case_long.tab.2.title"/></text></title>',
-+        ).replace("</suite>", "</detail></suite>")
-+        if not records:
-+            suite = suite.split("<sort")[0] + suite.split("</sort>")[1]
-+        files["suite.xml"] = suite
-+        return body, files
-+
 +    first, second = "active", "nova_text_0000000000"
 +    old = OLD.replace("case_short", "case_long").replace(second, first)
 +    new = NEW.replace("case_short", "case_long")
-+    a, before = example(ORIGINAL.replace(second, first), old, first)
-+    b, after = example(PUBLISHED, new, second)
++    a, before = _details_example(ORIGINAL.replace(second, first), old, first, tabbed=True, nodeset=nodeset)
++    b, after = _details_example(PUBLISHED, new, second, tabbed=True, nodeset=nodeset)
 +    places = (OWNER.replace("short", "long"), f"/app/translations/fr/{old}", f"/app/translations/fr/{new}")
 +    rows, held = _next_publish(a, b, before, after, places)
 +    suite = [row for row in rows if row.artifact == "suite.xml"]
@@ -1811,7 +1898,7 @@ index fbfbe9871..8977d050a 100644
  @pytest.mark.parametrize("target", ["case_short", "search_short"])
  def test_case_and_search_share_only_the_same_disclosed_physical_field(target):
      old, new = (key.replace("case_short", target) for key in (OLD, NEW))
-@@ -474,10 +602,7 @@ def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profil
+@@ -474,10 +645,7 @@ def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profil
          assert any(row.at == f"/translations/fr/{destination}" and row.before == "Dormant  "
                     for row in declare(a, b, places))
          assert any(row.at == f"/{destination}" and row.before == "Dormant" for row in rows)
@@ -1825,10 +1912,10 @@ index fbfbe9871..8977d050a 100644
          document = SimpleNamespace(hq_authored=True, first_publish_places=((CHANGE, disclosed),))
 diff --git a/proof/checks/test_mapping_choice_wording.py b/proof/checks/test_mapping_choice_wording.py
 new file mode 100644
-index 000000000..a56d46a42
+index 000000000..80693d640
 --- /dev/null
 +++ b/proof/checks/test_mapping_choice_wording.py
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,291 @@
 +"""A moved ID mapping must still bind the right rule to its own wording in each HQ build."""
 +
 +import json
@@ -2046,6 +2133,80 @@ index 000000000..a56d46a42
 +    rows = source.compare_sources("mapping", a, b)
 +    places = [p.replace(NEW, target) for p in PLACES]
 +    assert not _held(rows, "source", wording.move_sites(a, b), places)
++
++
++def _linked_copy(domain, field, search, filtered):
++    """Let HQ generate the templates and variable ids. Only the ordinary screen has an override."""
++    from corehq.apps.app_manager.detail_screen import get_column_generator
++    from corehq.apps.app_manager.models import Application, CaseSearchProperty, DetailColumn, MappingItem, Module
++
++    app = Application.new_app(domain, "Visits")
++    menu = app.add_module(Module.new_module("Clients", "en"))
++    menu.search_config.properties = [CaseSearchProperty(name="notes", label={"en": "Notes"})]
++    for key, value in search.items():
++        setattr(menu.search_config, key, value)
++    columns = menu.case_details.long.columns
++    if filtered:
++        columns.append(DetailColumn(model="case", field="dob", format="filter"))
++    columns.append(DetailColumn(
++        model="case", field=field, format="enum", enum=[MappingItem(key="a", value={"en": "Alpha"})],
++    ))
++    suite, strings, translations = etree.Element("suite"), {}, {}
++    for name, detail, enabled in menu.get_details():
++        if not enabled or name not in ("case_long", "search_long"):
++            continue
++        *_, option = detail.get_columns()
++        template = get_column_generator(app, menu, detail, option, detail_type=name).template.node
++        body = etree.SubElement(suite, "detail", id=f"m0_{name}")
++        etree.SubElement(body, "field")
++        etree.SubElement(body, "field").append(template)
++        [locale] = template.xpath("text/xpath/variable/locale/@id")
++        if name == "case_long":
++            translations[locale] = ACTIVE
++        strings[locale] = translations.get(locale, "Alpha")
++    saved = _notes([column.to_json() for column in columns[1:]], translations)
++    saved["modules"][0]["search_config"] = menu.search_config.to_json()
++    files = {"suite.xml": etree.tostring(suite), "en/app_strings.txt": "".join(f"{k}={v}\n" for k, v in strings.items())}
++    return saved, files
++
++
++def test_every_copy_of_a_moved_mapping_reads_the_same_case_as_the_saved_column(hq):
++    """Changing only Search's data source must also invalidate the move on ordinary Details."""
++    from proof.hq.check import hq_check
++    from proof.hq.configuration import Configuration
++
++    local, results = "instance('casedb')/casedb", "instance('results')/results"
++    inline = {"inline_search": True, "auto_launch": True}
++    cases = [
++        ("parent/notes", {}, "search", results, local),
++        ("parent/notes", {"data_registry": "", "data_registry_workflow": "load_case"}, "case", local, results),
++        ("parent/notes", {"data_registry": "visits", "data_registry_workflow": "load_case"}, "case", results, local),
++        ("parent/notes", inline, "case", "instance('results:inline')/results", local),
++        ("parent/notes", {**inline, "instance_name": "east"}, "case", "instance('results:east')/results:east", local),
++        ("parent/#owner_name", {}, "search", results, local),
++        ("#owner_name", {}, "case", "current()/@owner_id", "current()/@case_id"),
++        ("user/#owner_name", {}, "search", local, results),
++    ]
++    with hq_check(Configuration(case_search_enabled=True, flags={"DATA_REGISTRY"})) as (unit, _):
++        for field, search, target, expected, other in cases:
++            a, before = _linked_copy(unit.domain, field, search, True)
++            b, after = _linked_copy(unit.domain, field, search, False)
++            places = (OWNER, *(f"/app/translations/en/{pointer_token(k)}" for app in (a, b)
++                               for k in app["translations"]["en"]))
++            saved = wording.move_sites(a, b)
++            parsed = [parse_build_files(files, rules=RULES) for files in (before, after)]
++            rows = compare_parsed_builds(*parsed, check="proof2", document="linked")
++            sites = changes.merged_sites(saved, wording.build_sites(before, after, saved))
++            assert rows and _held(rows, "proof2", sites, places) == rows, (field, search, rows)
++
++            suite = parse_xml(after["suite.xml"])
++            [display] = suite.xpath(f"./detail[@id='m0_{target}_long']/field[2]/template/text/xpath")
++            expression = display.get("function")
++            assert expected in expression, (field, search, expression)
++            display.set("function", expression.replace(expected, other))
++            wrong = {**after, "suite.xml": etree.tostring(suite)}
++            damaged = changes.merged_sites(saved, wording.build_sites(before, wrong, saved))
++            assert not _held(rows, "proof2", damaged, places), (field, search)
 diff --git a/proof/first-publish-changes.json b/proof/first-publish-changes.json
 index 30a09e735..e8725e624 100644
 --- a/proof/first-publish-changes.json
