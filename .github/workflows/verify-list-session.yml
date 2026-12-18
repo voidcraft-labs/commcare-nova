@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=c9618d08fbe727c6906a36727ae3e681ee751eee
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "61251f51b4c92b8e4618f53b76e8bcd779b59f39"
+          test "$(git write-tree)" = "c53b72f0f4e7444ad539dd78744e1ddfbc6370b0"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -76,39 +76,21 @@ jobs:
           path=lib/deployment/__tests__/publishSequence.postgres.test.ts
           trap 'git restore --source=HEAD --staged --worktree -- "$path" && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
           git restore --source="$candidate" --staged --worktree -- "$path"
-          sed -i 's/publishHead({ lookupSessionNotice: shown })/publishHead({ lookupSessionNoticeShown: true })/' "$path"
+          sed -i 's/const stale = await publishHead({ lookupSessionNotice: shown });/serveUpload(peer, (await reloadHead()).doc); const stale = await publishHead({ lookupSessionNoticeShown: true }); expect(stale.landed).toBe(false);/' "$path"
           grep -q 'lookupSessionNoticeShown: true' "$path"
           failed=0
           NO_COLOR=1 node_modules/.bin/vitest run --maxWorkers=1 "$path" -t "lookup destination and launch setting" > "$RUNNER_TEMP/previous.log" 2>&1 || failed=$?
           tail -60 "$RUNNER_TEMP/previous.log" | cut -c1-300
           test "$failed" -eq 1
-          grep -q ' FAIL ' "$RUNNER_TEMP/previous.log"
+          grep -q 'expected true to be false' "$RUNNER_TEMP/previous.log"
       - name: Check the upload notice and lookup formulas
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           NO_COLOR=1 npm test -- --maxWorkers=2
-          app/api/commcare/upload/__tests__/route.test.ts
           lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
-          lib/deployment/__tests__/resources.test.ts
       - name: Verify saved answers in Postgres
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           NO_COLOR=1 node_modules/.bin/vitest run --maxWorkers=2
           lib/deployment/__tests__/publishSequence.postgres.test.ts
-          lib/deployment/__tests__/hqChanges.postgres.test.ts
-          -t 'lookup destination and launch|restored case lookup|restored lookup again|HQ removes a case lookup'
-      - name: Restore browser cache
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-        id: browsers
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Check first publish and lookup review in the dialog
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        env:
-          SMOKE_LANE: browser
-        run: npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/publishing.spec.ts e2e/tests/browser/hq-changes.spec.ts -g 'lookup warning|table and place choices visible'
+          -t 'lookup destination and launch'

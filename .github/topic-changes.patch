@@ -266,10 +266,10 @@ index d7f12c81d..14d5efb64 100644
  			of: "first-publish",
  		},
 diff --git a/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts b/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
-index f1e71eddc..75d96732d 100644
+index f1e71eddc..bed4096a1 100644
 --- a/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
 +++ b/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
-@@ -216,17 +216,107 @@ describe("the hidden column that loads the session a lookup sends", () => {
+@@ -216,17 +216,118 @@ describe("the hidden column that loads the session a lookup sends", () => {
  		expect(emitted.columns.at(-1)).toMatchObject({ field: GENERATED_FIELD });
  	});
  
@@ -374,12 +374,23 @@ index f1e71eddc..75d96732d 100644
 +		const read = await readList(loaded, { suiteDetails: SESSION_LOADED });
 +		expect(read.changes).toEqual([]);
 +		expect(shortOf(exportedBody(read.doc)).lookup_extras[0].value).toBe(value);
++		// A separate argument that always reads the worker supplies the
++		// session for the entire lookup, even when it follows this one.
++		const sibling = exportedBody(app(), {
++			expand: { lookupSessionLists: new Set() },
++		});
++		shortOf(sibling).lookup_extras.unshift({ key: "fallback", value });
++		const repaired = await readList(sibling, { suiteDetails: SESSION_LEFT_OUT });
++		expect(repaired.changes).toHaveLength(1);
++		expect(shortOf(exportedBody(repaired.doc)).lookup_extras).toEqual(
++			shortOf(sibling).lookup_extras,
++		);
 +	});
 +
  	it.each([
  		{ list: "plain", values: [`${CONTEXT}/deviceid`] },
  		{
-@@ -240,6 +330,13 @@ describe("the hidden column that loads the session a lookup sends", () => {
+@@ -240,6 +341,13 @@ describe("the hidden column that loads the session a lookup sends", () => {
  			values: [`${CONTEXT}/username`, `${CONTEXT}/deviceid`],
  			held: true,
  		},
@@ -781,7 +792,7 @@ index 4dcf68302..09996deff 100644
          assert reply["before"] == reply["after"] == ["Juniper"], reply
  
 diff --git a/proof/checks/manifest_value_classes.py b/proof/checks/manifest_value_classes.py
-index f2fd6c0a1..2975b5166 100644
+index f2fd6c0a1..bb2377bdf 100644
 --- a/proof/checks/manifest_value_classes.py
 +++ b/proof/checks/manifest_value_classes.py
 @@ -9153,6 +9153,22 @@ def _effective_lookup_arguments(extras):
@@ -826,7 +837,7 @@ index f2fd6c0a1..2975b5166 100644
                  _checked_global_lookup_argument(arg) for arg in args
              )
  
-@@ -9177,8 +9200,15 @@ def _recognized_lookup_argument(value):
+@@ -9177,8 +9200,13 @@ def _recognized_lookup_argument(value):
      parsed = expression_tree(value)
      # Core's Callout.evaluate omits an extra when XPath parsing rejects its saved text.
      # Require both grammars to reject it before treating it as a retained protocol value.
@@ -836,55 +847,81 @@ index f2fd6c0a1..2975b5166 100644
 +        return core_xpath_tree(value) is None
 +    if _literal_lookup_text(parsed):
 +        return True
-+    # A conditional mention alone doesn't require the session at opening. That
-+    # is insufficient evidence to claim the reader can bind its worker paths.
-+    return (_checked_global_lookup_argument(parsed)
-+            and (not any(_worker_lookup_value(path) for path in _paths(parsed))
-+                 or _requires_worker_session(parsed)))
++    # Even a dormant branch has to bind. Whether the opener supplies that
++    # binding depends on all effective extras, independently of this grammar.
++    return _checked_global_lookup_argument(parsed)
  
  
  def lookup_with_nonliteral_arguments(use, manifest):
-@@ -9230,6 +9260,28 @@ def lookup_extra_relative_without_case_context(use, manifest):
+@@ -9191,7 +9219,7 @@ def lookup_with_nonliteral_arguments(use, manifest):
+ 
+ 
+ def lookup_session_conflict(use, manifest):
+-    """A supported argument can still have a conflicting instance in the observed build.
++    """A supported argument can still lack a usable binding in the observed build.
+ 
+     This is a property of the opener, outside the value-only HELD-NEW argument classifier.
+     """
+@@ -9202,7 +9230,7 @@ def lookup_session_conflict(use, manifest):
+     if detail is None or _missing_lookup_arguments(detail):
+         return False
+     values = _effective_lookup_arguments(detail["lookup_extras"]).values()
+-    return _lookup_worker_session(use, manifest, values) == "conflict"
++    return _lookup_worker_session(use, manifest, values) in {"conflict", "unbound"}
+ 
+ 
+ def _bare_relative_lookup_extra(detail):
+@@ -9230,32 +9258,62 @@ def lookup_extra_relative_without_case_context(use, manifest):
      return detail is not None and not _missing_lookup_arguments(detail) and _bare_relative_lookup_extra(detail)
  
  
-+def _lookup_static_condition(tree):
-+    """JavaRosa's literal tests (XPathEqExpr, XPathCmpExpr, XPathBoolExpr); leave worker choices unknown."""
-+    if tree[0] == "call":
-+        _, name, args = tree
-+        if name in {"true", "false"} and not args:
-+            return name == "true"
-+        if name == "not" and len(args) == 1:
-+            known = _lookup_static_condition(args[0])
-+            return None if known is None else not known
-+    if tree[0] != "binary":
-+        return None
-+    _, operator, left, right = tree
-+    if operator in {"and", "or"}:
-+        known = _lookup_static_condition(left)
-+        return _lookup_static_condition(right) if known is (operator == "and") else known
-+    if left[0] == right[0] == "number" and operator in _LOOKUP_COMPARISONS:
-+        a, b = float(left[1]), float(right[1])
-+        equal = abs(a - b) < 1e-12
-+        return {"=": equal, "!=": not equal, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[operator]
-+    return None
+-def _requires_worker_session(tree):
++@dataclass(frozen=True)
++class _LookupRead:
++    mentions_worker: bool = False
++    requires_worker: bool = False
++    truth: bool | None = None
 +
 +
- def _requires_worker_session(tree):
++def _lookup_read(tree):
++    """Compute session references, mandatory reads and literal truth together.
++
++    XPathBoolExpr, XPathIfFunc and XPathCondFunc short-circuit at runtime.
++    Keep the references from skipped operands for binding, and each operand's
++    truth for its parent so a chain of tests never revisits its prefixes.
++    """
      if not tree:
-         return False
-@@ -9239,22 +9291,25 @@ def _requires_worker_session(tree):
+-        return False
++        return _LookupRead()
+     kind = tree[0]
+     if kind == "path":
+-        return tree[1] == "instance:commcaresession"
++        worker = _worker_lookup_value(tree)
++        return _LookupRead(worker, worker)
      if kind == "binary":
          _, operator, left, right = tree
++        lhs, rhs = _lookup_read(left), _lookup_read(right)
++        mentions = lhs.mentions_worker or rhs.mentions_worker
++        required = lhs.requires_worker or rhs.requires_worker
++        truth = None
          if operator in {"and", "or"}:
 -            gate = "true" if operator == "and" else "false"
 -            return _requires_worker_session(left) or (left == ["call", gate, []] and _requires_worker_session(right))
-+            return (_requires_worker_session(left)
-+                    or (_lookup_static_condition(left) is (operator == "and") and _requires_worker_session(right)))
-         return _requires_worker_session(left) or _requires_worker_session(right)
+-        return _requires_worker_session(left) or _requires_worker_session(right)
++            reaches_right = lhs.truth is (operator == "and")
++            required = lhs.requires_worker or (reaches_right and rhs.requires_worker)
++            truth = rhs.truth if reaches_right else lhs.truth
++        elif left[0] == right[0] == "number" and operator in _LOOKUP_COMPARISONS:
++            a, b = float(left[1]), float(right[1])
++            equal = abs(a - b) < 1e-12  # XPathEqExpr
++            truth = {"=": equal, "!=": not equal, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[operator]
++        return _LookupRead(mentions, required, truth)
      if kind != "call":
-         return False
+-        return False
++        return _LookupRead()
      _, name, args = tree
++    reads = [_lookup_read(arg) for arg in args]
++    truth = None
      if name in {"if", "cond"} and len(args) >= 3 and len(args) % 2 == 1:
 -        condition, chosen, *rest = args
 -        if _requires_worker_session(condition):
@@ -895,31 +932,93 @@ index f2fd6c0a1..2975b5166 100644
 -        if condition == ["call", "false", []]:
 -            return _requires_worker_session(remaining)
 -        return _requires_worker_session(chosen) and _requires_worker_session(remaining)
-+        for index in range(0, len(args) - 1, 2):
-+            condition = args[index]
-+            if _requires_worker_session(condition):
-+                return True
-+            known = _lookup_static_condition(condition)
-+            if known is False:
-+                continue
-+            if not _requires_worker_session(args[index + 1]):
-+                return False
-+            if known is True:
-+                return True
-+        return _requires_worker_session(args[-1])
-     return any(_requires_worker_session(argument) for argument in args)
+-    return any(_requires_worker_session(argument) for argument in args)
++        required = reads[-1].requires_worker
++        for index in range(len(reads) - 3, -1, -2):
++            condition, chosen = reads[index:index + 2]
++            if condition.truth is True:
++                required = chosen.requires_worker
++            elif condition.truth is None:
++                required = chosen.requires_worker and required
++            required = condition.requires_worker or required
++    else:
++        required = any(arg.requires_worker for arg in reads)
++        if name in {"true", "false"} and not args:
++            truth = name == "true"
++        elif name == "not" and len(reads) == 1 and reads[0].truth is not None:
++            truth = not reads[0].truth
++    return _LookupRead(any(arg.mentions_worker for arg in reads), required, truth)
  
  
+ def lookup_extra_reads_unloaded_session(use, manifest):
+@@ -9278,8 +9336,18 @@ def lookup_extra_reads_unloaded_session(use, manifest):
+ 
+ 
+ def _lookup_worker_session(use, manifest, values):
+-    if not any(_requires_worker_session(expression_tree(value)) for value in values):
++    # One mandatory read earns a binding for the entire lookup. Without
++    # one, even a skipped worker reference needs a declaration in the build.
++    reads = [_lookup_read(expression_tree(value)) for value in values]
++    if not any(read.mentions_worker for read in reads):
+         return "unused"
++    observed = _observed_lookup_session(use, manifest)
++    if observed == "missing" and not any(read.requires_worker for read in reads):
++        return "unbound"
++    return observed
++
++
++def _observed_lookup_session(use, manifest):
+     at, _, _, module = _detail_of(use)
+     index = next((index for index, candidate in enumerate(at.app.modules) if candidate is module), None)
+     if index is None:
 diff --git a/proof/checks/test_manifest_value_classes.py b/proof/checks/test_manifest_value_classes.py
-index d027609cb..b1486ef02 100644
+index d027609cb..f43b22938 100644
 --- a/proof/checks/test_manifest_value_classes.py
 +++ b/proof/checks/test_manifest_value_classes.py
-@@ -10814,9 +10814,29 @@ def _case_list_lookup_shapes():
+@@ -10778,6 +10778,35 @@ def _grouped_root_child_shapes():
+     }
+ 
+ 
++@pytest.mark.parametrize(("operator", "test"), [("and", "true()"), ("or", "false()")])
++def test_lookup_worker_read_does_not_rescan_boolean_prefixes(operator, test):
++    """Every literal lets the chain continue. Re-deciding the left side at each
++    operator would revisit the first literal once per remaining test."""
++    class FirstLiteral(list):
++        reads = 0
++
++        def __getitem__(self, key):
++            self.reads += 1
++            return super().__getitem__(key)
++
++        def __iter__(self):
++            self.reads += 1
++            return super().__iter__()
++
++    def prefix_reads(size):
++        worker = "instance('commcaresession')/session/context/username"
++        condition = f" {operator} ".join([test] * size + [f"{worker} != ''"])
++        tree = observed_manifest.expression_tree(f"if({condition}, 'yes', 'no')")
++        node = tree[2][0]
++        while node[2][0] == "binary":
++            node = node[2]
++        first = node[2] = FirstLiteral(node[2])
++        assert classes._lookup_read(tree).requires_worker
++        return first.reads
++
++    assert prefix_reads(64) == prefix_reads(4) > 0
++
++
+ def _case_list_lookup_shapes():
+     valid = {
+         "lookup_enabled": True,
+@@ -10814,9 +10843,31 @@ def _case_list_lookup_shapes():
      context = "instance('commcaresession')/session/context"
      nested = [{"key": "badge", "value": f"concat({context}/username, ':', substr({context}/userid, 0, 4))"}]
      identifier = [{"key": "id", "value": f"concat('id:', substr({context}/userid, 0, 4))"}]
 +    greeting = [{"key": "greeting", "value": "upper-case('hello')"}]
++    dormant = [{"key": "fallback", "value": f"if(1 = 0, {context}/username, 'guest')"}]
 +    calculated = [
++        [*dormant, *worker],
 +        [*worker, *greeting],
 +        [*worker, {"key": "greeting", "value": f"concat('Hi ', {context}/username)"},
 +         {"key": "shout", "value": "upper-case('hello')"}],
@@ -944,18 +1043,28 @@ index d027609cb..b1486ef02 100644
      ]
  
      dynamic = [{"key": "mode", "value": "properties/mode"}]
-@@ -10895,6 +10915,7 @@ def _case_list_lookup_shapes():
+@@ -10895,6 +10946,8 @@ def _case_list_lookup_shapes():
          ),
          "menus-and-case-lists/lookup-extras-key-value": (
              use(accepted, "lookup_extras", lookup_extras=nested),
++            use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=dormant),
 +            *(use(accepted, "lookup_extras", lookup_extras=rows) for rows in calculated),
              *(use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=rows) for rows in unsupported),
              use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
              use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
-@@ -10909,6 +10930,12 @@ def _case_list_lookup_shapes():
+@@ -10909,6 +10962,21 @@ def _case_list_lookup_shapes():
          ),
          "menus-and-case-lists/lookup-extra-reads-unloaded-session": (
              use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=worker),
++            # Only a mandatory read licenses adding the missing session. A
++            # dormant reference still needs to bind before the app can open.
++            use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=dormant,
++                standing=manifest_usage.HELD),
++            *(use(accepted, "lookup_extras", entry_suites=(invalid,), lookup_extras=dormant,
++                  standing=manifest_usage.HELD_NEW) for invalid in (opening(""), conflict, duplicate)),
++            use(accepted, "lookup_extras", entry_suites=(opening(""),),
++                lookup_extras=[*worker, *dormant, {"key": "worker", "value": "'fixed'"}],
++                standing=manifest_usage.HELD_NEW),
 +            *(use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=rows)
 +              for rows in calculated),
 +            *(use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=rows, standing=manifest_usage.HELD)
@@ -965,17 +1074,18 @@ index d027609cb..b1486ef02 100644
              use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=nested),
              use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=[*worker, *nested]),
              use(refused, "lookup_extras", entry_suites=(other_route,), lookup_extras=identifier),
-@@ -10951,6 +10978,8 @@ def _case_list_lookup_shapes():
+@@ -10951,6 +11019,9 @@ def _case_list_lookup_shapes():
              use(refused, "lookup_extras", lookup_extras=[{"key": "", "value": "'unnamed'"}]),
          ),
          "menus-and-case-lists/lookup-extras-global-calculations": (
 +            use(refused, "lookup_extras", lookup_extras=greeting),
++            use(refused, "lookup_extras", entry_suites=(loaded,), lookup_extras=dormant),
 +            *(use(refused, "lookup_extras", entry_suites=(loaded,), lookup_extras=rows) for rows in calculated),
              use(refused, "lookup_extras", lookup_extras=[
                  {"key": "mode", "value": "concat('visit-', substr('north', 0, 2))"},
                  {"key": "quantity", "value": "3  *  4"},
 diff --git a/proof/editors/test_case_list_lookup_page.py b/proof/editors/test_case_list_lookup_page.py
-index fcaef913b..f0cef9a48 100644
+index fcaef913b..7b2ce3aa1 100644
 --- a/proof/editors/test_case_list_lookup_page.py
 +++ b/proof/editors/test_case_list_lookup_page.py
 @@ -19,7 +19,11 @@ from proof.hq.configuration import Configuration
@@ -991,15 +1101,6 @@ index fcaef913b..f0cef9a48 100644
  WORKER_LOOKUP = Configuration(privileges={"CLOUDCARE"}, flags={"CASE_LIST_LOOKUP", TILE, CUSTOM_TILE})
  NOVA_SESSION_COLUMN = "substr(instance('commcaresession')/session/context/userid, 0, 0)"
  SESSION_CHANGE = "lookup-session-column-added"
-@@ -152,7 +156,7 @@ def _read_after_column_removal(source, doc, menu_id, form, label):
-     """Use the held app's menu, form and field identities for the read of HQ's later save."""
-     from proof.matrix import retain
- 
--    held = {key: value for key, value in doc.items() if key not in {"fieldParent", "refIndex"}}
-+    held = {key: value for key, value in doc.items() if key != "fieldParent"}
-     [menu] = held["moduleOrder"]
-     [visit] = held["formOrder"][menu]
-     wire = [
 @@ -229,12 +233,20 @@ def publish_worker_lookup(state, driver, app_id, menu_id, *, tile, supplied, lab
          assert doc["appSettings"].get("runsOnlyOn") == declaration["runsOnlyOn"]
          config = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]
