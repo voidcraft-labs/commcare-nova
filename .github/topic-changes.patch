@@ -1010,10 +1010,10 @@ index cdd2d98f4..4500588e5 100644
  No generated key folds into the text its output is based on: a fold would change every other
  place that text feeds. A key one of the document's generated wording units writes
 diff --git a/lib/commcare/reader/__tests__/heldTexts.test.ts b/lib/commcare/reader/__tests__/heldTexts.test.ts
-index 7fa961054..cb355b500 100644
+index 7fa961054..bef695e3d 100644
 --- a/lib/commcare/reader/__tests__/heldTexts.test.ts
 +++ b/lib/commcare/reader/__tests__/heldTexts.test.ts
-@@ -22,6 +22,7 @@
+@@ -22,11 +22,13 @@
   * as a respelling, or a respelling recorded as a change workers see; a blank translation of a text
   * whose role allows one filled with the source's text.
   */
@@ -1021,7 +1021,54 @@ index 7fa961054..cb355b500 100644
  import AdmZip from "adm-zip";
  import { produce } from "immer";
  import { describe, expect, it } from "vitest";
-@@ -1845,6 +1846,148 @@ describe("an app translation over a choice's label", () => {
+ import { testUuid } from "@/__tests__/helpers/uuid";
+ import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
++import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+ import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
+ import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
+ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+@@ -52,12 +54,17 @@ import { compileCcz } from "../../compiler";
+ import { expandDoc } from "../../expander";
+ import { localeFileIssue, readLocaleFileAsCore } from "../../localeFile";
+ import { projectTranslationsForTarget } from "../../targetOverlay";
++import { validateHqJson } from "../../validator/hqJsonOracle";
+ import { runValidation } from "../../validator/runner";
++import { targetWireIdentity } from "../../wireIdentity";
+ import { choiceLabelDoc, patients, uuid } from "../caseList/__tests__/fixtures";
+ import { holdText, unheldText } from "../heldText";
+ import { cleanTrans } from "../hqText";
++import { matchingResolver } from "../identity";
++import { externalIdentityMap } from "../identityMap";
+ import { readHqApp } from "../index";
+ import { inSpanish } from "../menus/__tests__/menuReading";
++import type { ReaderInput } from "../types";
+ import { exportedBody, inputFor } from "./novaExport";
+ 
+ type JsonObject = Record<string, unknown>;
+@@ -1810,11 +1817,17 @@ describe("an app translation over a choice's label", () => {
+ 		"m0.case_short.case_if(stage  'a', $nova_text_0000000000, stage)_2.enum.knova_text_0000000000";
+ 	const UNIT = casePropertyOptionTranslationUnitId("patient", "stage", "a");
+ 	const fra = "fra" as LanguageTag;
+-	const readOptions = async (body: JsonObject) => {
+-		const outcome = readHqApp({
+-			...(await inputFor(body)),
+-			appStrings: (read) => localAppStringTable(read, []),
+-		});
++	const readOptions = async (
++		body: JsonObject,
++		options: Partial<ReaderInput> = {},
++	) => {
++		const outcome = readHqApp(
++			await inputFor(body, {
++				appStrings: (read, words) =>
++					localAppStringTable(read, [], targetWireIdentity([], words)),
++				...options,
++			}),
++		);
+ 		expect(outcome.defects).toEqual([]);
+ 		if (outcome.kind !== "read")
+ 			throw new Error(
+@@ -1845,6 +1858,262 @@ describe("an app translation over a choice's label", () => {
  		};
  	};
  
@@ -1163,6 +1210,120 @@ index 7fa961054..cb355b500 100644
 +				expect(labels.get(key(3))).toBe(second ?? "Bêta");
 +				expect(labels.has(key(4))).toBe(false);
 +				if (publish === 0) draft = await readOptions(sent);
++			}
++		},
++	);
++
++	it.each([
++		{ distance: true, override: true },
++		{ distance: false, override: true },
++		{ distance: false, override: false },
++	])(
++		"republishes native Translatable Text (distance $distance, override $override)",
++		async ({ distance, override }) => {
++			const body = exportedBody(mappingDoc());
++			const details = ["modules", 0, "case_details"];
++			const column = (screen: string) => [...details, screen, "columns", 1];
++			const fields = {
++				short: distance ? "external_id" : "notes",
++				long: distance ? "external-id" : "notes",
++			};
++			for (const screen of ["short", "long"] as const)
++				Object.assign(get(body, column(screen)) as JsonObject, {
++					format: "translatable-enum",
++					field: fields[screen],
++					useXpathExpression: false,
++					enum: [{ key: "visit", value: { en: "Visit", fr: "Visite" } }],
++				});
++			const sort = [...details, "short", "sort_elements"];
++			if (distance)
++				set(body, sort, [
++					{
++						field: "external_id",
++						type: "distance",
++						direction: "ascending",
++						blanks: "first",
++						display: { en: "" },
++						sort_calculation: "",
++						doc_type: "SortElement",
++					},
++				]);
++			const original = `m0.case_long.case_${fields.long}_2.enum.kvisit`;
++			const translations = body.translations as Record<string, JsonObject>;
++			if (override)
++				translations.fr = { ...translations.fr, [original]: "Suivi" };
++
++			let draft = await readOptions(body, {
++				recordDialect: recordDialectRoundTrip,
++			});
++			for (let publish = 0; publish < 2; publish++) {
++				const { doc, identities, facts } = draft;
++				const identity = targetWireIdentity([], identities.columnFieldWords);
++				const list = doc.modules[doc.moduleOrder[0]].caseListConfig;
++				const saved = list?.columns[1];
++				if (saved?.kind !== "calculated" || !saved.texts?.[0])
++					throw new Error("Missing translated column");
++				expect(saved.texts).toMatchObject([{ label: "Visit" }]);
++				if (distance) expect(saved.sort?.comparator).toBe("distance");
++				const key = `case_text_${saved.texts[0].uuid.replaceAll("-", "")}`;
++				const app = expandDoc(doc, { identity });
++				expect(validateHqJson(app)).toEqual([]);
++				const sent = exportedBody(doc, { expand: { identity } });
++				if (distance)
++					expect(get(sent, sort)).toMatchObject([
++						{ field: "external_id", type: "distance" },
++					]);
++
++				const archive = new AdmZip(
++					compileCcz(app, doc.appName, doc, {
++						runtimeTarget: TEST_RUNTIME_TARGET,
++						identity,
++					}),
++				);
++				const french = readLocaleFileAsCore(
++					archive.readAsText("fr/app_strings.txt"),
++				);
++				for (const screen of ["short", "long"] as const) {
++					const field = fields[screen];
++					expect(get(sent, column(screen))).toMatchObject({
++						format: "translatable-enum",
++						field,
++						useXpathExpression: !distance,
++						enum: [{ key, value: { en: "Visit", fr: "Visite" } }],
++					});
++					// Only a calculation uses the short local stem. Distance
++					// keeps the native spelling that belongs to this screen.
++					const local = distance ? field : "calculated_property";
++					const id = `m0.case_${screen}.case_${local}_2.enum.k${key}`;
++					expect(french.get(id)).toBe(
++						screen === "long" && override ? "Suivi" : "Visite",
++					);
++				}
++				const target = `m0.case_long.case_${fields.long}_2.enum.k${key}`;
++				expect(app.translations?.fr?.[original]).toBeUndefined();
++				expect(app.translations?.fr?.[target]).toBe(
++					override ? "Suivi" : undefined,
++				);
++				const moves = facts.sameStateRewrites
++					.filter((row) => row.register === "column-choice-wording-rekeyed")
++					.map((row) => row.path);
++				expect(moves).toEqual(
++					publish === 0 && override
++						? [
++								pointer([...column("long"), "field"]),
++								`/translations/fr/${original}`,
++								`/translations/fr/${target}`,
++							]
++						: [],
++				);
++				if (publish === 0)
++					draft = await readOptions(sent, {
++						recordDialect: recordDialectRoundTrip,
++						resolver: matchingResolver(
++							doc.appId,
++							externalIdentityMap(doc, identity),
++						),
++					});
 +			}
 +		},
 +	);
@@ -3682,7 +3843,7 @@ index 3d40ade9d..6dd455d36 100644
          row = Row(
              evidence.check, evidence.artifact, evidence.path, None if evidence.check == "source" else evidence.kind
 diff --git a/proof/checks/column_choice_wording.py b/proof/checks/column_choice_wording.py
-index 90ce8049d..a6ac51ebd 100644
+index 90ce8049d..811c35a9d 100644
 --- a/proof/checks/column_choice_wording.py
 +++ b/proof/checks/column_choice_wording.py
 @@ -2,6 +2,7 @@
@@ -3716,7 +3877,7 @@ index 90ce8049d..a6ac51ebd 100644
          return "h" + hashlib.md5(key.encode(), usedforsecurity=False).hexdigest()[:8]
      return "k" + key
  
-@@ -111,54 +112,180 @@ def _substituted(field, labels):
+@@ -111,54 +112,196 @@ def _substituted(field, labels):
  
  
  def _bound(field, labels):
@@ -3794,18 +3955,6 @@ index 90ce8049d..a6ac51ebd 100644
 -                original, published = left["field"], right["field"]
 -                old, new = (field.replace("#", "").replace("=", "") for field in (original, published))
 -                if old == new:
--                    continue
--                x, y = _bound(original, labels), _bound(published, emitted)
--                if not x or not y or not xpath_tree.same(suite_cond_as_if.as_if(x), suite_cond_as_if.as_if(y)):
--                    continue
--                root = f"/{menu}/case_details/{screen}/columns/{index}"
--                reminted = {f"/modules{root}/enum/{i}/key": [x, y]
--                            for i, (x, y) in enumerate(keys) if x != y}
--                variables = {_variable(x): _variable(y) for x, y in keys}
--                for target in set(_targets(a)) & set(_targets(b)):
--                    prefix = f"m{menu}.{target}_{screen}.case_"
--                    prior, current = (f"{prefix}{expr}_{index + 1}.enum." for expr in (old, new))
--                    yield root + "/field", original, published, prior, current, variables, reminted, keys
 +            first, second = [(m.get("case_details") or {}).get(screen) or {} for m in (a, b)]
 +            original, published = first.get("columns") or [], second.get("columns") or []
 +            if not all(isinstance(c, dict) for c in (*original, *published)):
@@ -3844,7 +3993,7 @@ index 90ce8049d..a6ac51ebd 100644
 +    """HQ uses the raw field for the locale id and the resolved XPath for XPathEnum.build."""
 +    from proof.checks import mapping_choice_wording
 +
-+    distances = {}
++    distances, results = {}, {}
 +    for menu, a, b, screen, index, position, left, right, tab in _columns(before, after):
 +        labels, emitted = _choices(left), _choices(right, emitted=True)
 +        if not labels or not emitted or len(labels) != len(emitted):
@@ -3873,22 +4022,46 @@ index 90ce8049d..a6ac51ebd 100644
 +        if not right["useXpathExpression"]:
 +            # A distance order keeps the physical property on both screens.
 +            if (left["useXpathExpression"] or original != published
++                    or original.startswith("user/") or original.rsplit("/", 1)[-1] == "case_id"
 +                    or mapping_choice_wording._instance(b, screen, "case") != instance):
 +                continue
-+            if menu not in distances:
-+                distances[menu] = (_distance_fields(a), _distance_fields(b))
-+            first, second = (fields.get(original) for fields in distances[menu])
-+            if (not first or not second or first[0] != second[0]
-+                    or (screen == "short" and (first[1], second[1]) != (index, position))):
-+                continue
 +            metadata["kind"] = "distance"
-+            if screen == "short":
-+                metadata["distance_order"] = str(first[0])
 +            printed = formula
 +        x, y = _bound(formula, labels), _bound(printed, emitted)
 +        if not x or not y or not xpath_tree.same(suite_cond_as_if.as_if(x), suite_cond_as_if.as_if(y)):
 +            continue
 +        root = f"/{menu}/case_details/{screen}/columns/{index}"
++        if metadata["kind"] == "distance":
++            # Results precedes Details. Only the sort join uses the raw Results word.
++            # The same translated column can retain a different alias on Details.
++            identity = (menu, formula, tuple(keys))
++            if screen == "short":
++                if menu not in distances:
++                    distances[menu] = (_distance_fields(a), _distance_fields(b))
++                first, second = (fields.get(original) for fields in distances[menu])
++                if (not first or not second or first[0] != second[0]
++                        or (first[1], second[1]) != (index, position)):
+                     continue
+-                x, y = _bound(original, labels), _bound(published, emitted)
+-                if not x or not y or not xpath_tree.same(suite_cond_as_if.as_if(x), suite_cond_as_if.as_if(y)):
++                metadata["distance_order"] = str(first[0])
++                results[identity] = None if identity in results else (root + "/field", left, right)
++            else:
++                match = results.get(identity)
++                if not match or any(
++                    detail.get(part) != result.get(part)
++                    for detail, result in ((left, match[1]), (right, match[2])) for part in ("header", "enum")
++                ):
+                     continue
+-                root = f"/{menu}/case_details/{screen}/columns/{index}"
+-                reminted = {f"/modules{root}/enum/{i}/key": [x, y]
+-                            for i, (x, y) in enumerate(keys) if x != y}
+-                variables = {_variable(x): _variable(y) for x, y in keys}
+-                for target in set(_targets(a)) & set(_targets(b)):
+-                    prefix = f"m{menu}.{target}_{screen}.case_"
+-                    prior, current = (f"{prefix}{expr}_{index + 1}.enum." for expr in (old, new))
+-                    yield root + "/field", original, published, prior, current, variables, reminted, keys
++                metadata["distance_owner"] = results.pop(identity)[0]
 +        reminted = {f"/modules{root}/enum/{i}/key": [x, y] for i, (x, y) in enumerate(keys) if x != y}
 +        variables = {_variable(x): _variable(y) for x, y in keys}
 +        for target in set(_targets(a)) & set(_targets(b)):
@@ -3899,14 +4072,16 @@ index 90ce8049d..a6ac51ebd 100644
 +
 +
 +def _shared_keys(pairs):
-+    """Connect columns only where one choice takes another's exact saved locale key."""
-+    sources, destinations = {}, {}
-+    for owner, _, _, prior, current, variables, *_ in pairs:
++    """Connect exact reused keys and the two fields of one translated distance column."""
++    sources, destinations, adjacent = {}, {}, {}
++    for owner, _, _, prior, current, variables, _, _, metadata in pairs:
++        if partner := metadata.get("distance_owner"):
++            adjacent.setdefault(owner, set()).add(partner)
++            adjacent.setdefault(partner, set()).add(owner)
 +        if prior != current:
 +            for old, new in variables.items():
 +                sources[prior, old] = destinations[current, new] = owner
 +    shared = sources.keys() & destinations.keys()
-+    adjacent = {}
 +    for key in shared:
 +        a, b = sources[key], destinations[key]
 +        adjacent.setdefault(a, set()).add(b)
@@ -3927,7 +4102,7 @@ index 90ce8049d..a6ac51ebd 100644
  
  
  def move_sites(before, after):
-@@ -172,35 +299,56 @@ def move_sites(before, after):
+@@ -172,35 +315,56 @@ def move_sites(before, after):
              if separator:
                  stored.setdefault(stem + separator, set()).add((language, variable))
      found, active, incomplete = {}, set(), set()
@@ -3994,7 +4169,7 @@ index 90ce8049d..a6ac51ebd 100644
  
  
  def source_sites(document, records, configuration):
-@@ -221,10 +369,23 @@ def source_sites(document, records, configuration):
+@@ -221,10 +385,23 @@ def source_sites(document, records, configuration):
      return move_sites(*apps)
  
  
@@ -4019,7 +4194,7 @@ index 90ce8049d..a6ac51ebd 100644
      needed = {p: data for p, data in files.items() if p.rsplit("/", 1)[-1] in {"suite.xml", "app_strings.txt"}}
      parsed = parse_build_files(needed, rules=(), profile_id=profile)
      for file in as_read(parsed).values():
-@@ -232,16 +393,61 @@ def _built(files, profile):
+@@ -232,16 +409,61 @@ def _built(files, profile):
              strings[file.artifact] = (parsed[file.path].parsed, file.parsed)
          elif file.artifact.rsplit("/", 1)[-1] == "suite.xml" and file.parsed is not None:
              for detail in file.parsed.findall("detail"):
@@ -4031,9 +4206,8 @@ index 90ce8049d..a6ac51ebd 100644
 +                if identity:
 +                    details[identity] = None if identity in details else _detail_fields(identity, detail)
 +    return details, strings
- 
- 
--def _projections(field, formula, keys, stem, short):
++
++
 +def _field(detail_id, detail, index, tab):
 +    """Select the exact child DetailContributor.build_detail made for this column's saved span."""
 +    if detail is None:
@@ -4055,8 +4229,9 @@ index 90ce8049d..a6ac51ebd 100644
 +    if position > len(fields):
 +        return None
 +    return f"{root}/field[{position}]", fields[position - 1]
-+
-+
+ 
+ 
+-def _projections(field, formula, keys, stem, short):
 +def _variables(field, block, expression, expected, stem):
 +    """Verify the raw function and every variable's binding before comparing the normalized build."""
 +    paths = field.findall(f"{block}/text/xpath")
@@ -4086,7 +4261,7 @@ index 90ce8049d..a6ac51ebd 100644
      calculated = _substituted(formula, dict.fromkeys(keys))
      if field is None or not calculated:
          return None
-@@ -249,29 +455,24 @@ def _projections(field, formula, keys, stem, short):
+@@ -249,29 +471,24 @@ def _projections(field, formula, keys, stem, short):
      projections = {"template": sorted(names)}
      sort = field.find("sort")
      if sort is not None:
@@ -4124,7 +4299,7 @@ index 90ce8049d..a6ac51ebd 100644
      """Pair by physical position in the suite. Each side separately proved which choice that position reads."""
      if not left or not right:
          return None
-@@ -289,11 +490,12 @@ def _suite_rows(left, right, reminted):
+@@ -289,11 +506,12 @@ def _suite_rows(left, right, reminted):
              if a != b:
                  rows[f"{variable}/@name"] = [a, b]
              # Keep each full expression in the locale stem only once.
@@ -4139,7 +4314,7 @@ index 90ce8049d..a6ac51ebd 100644
      """Pair by saved choice, not suite position. A dormant destination needs its own exact source witness."""
      from proof.checks.compare.app_strings import read_back
  
-@@ -315,7 +517,11 @@ def _same_strings(before, after, prior, current, variables, moves):
+@@ -315,7 +533,11 @@ def _same_strings(before, after, prior, current, variables, moves):
          for name, replacement in variables.items():
              old, new = prior + name, current + replacement
              value = left.get(old)
@@ -4152,7 +4327,7 @@ index 90ce8049d..a6ac51ebd 100644
                  return None
              languages = moves[name][1] if name in moves else {}
              active, dormant, _ = languages.get(language, (None, None, None))
-@@ -323,7 +529,15 @@ def _same_strings(before, after, prior, current, variables, moves):
+@@ -323,7 +545,15 @@ def _same_strings(before, after, prior, current, variables, moves):
                  return None
              if dormant and new not in raw:
                  return None
@@ -4169,7 +4344,7 @@ index 90ce8049d..a6ac51ebd 100644
              if new not in left:
                  rows["added"][replacement] = [None, value]
                  continue
-@@ -351,34 +565,46 @@ def build_sites(before, after, saved, *, profile=None):
+@@ -351,34 +581,46 @@ def build_sites(before, after, saved, *, profile=None):
      right, published = _built(after, profile)
      suite = f"{profile}/suite.xml" if profile is not None else "suite.xml"
      found = {}
@@ -4231,7 +4406,7 @@ index 90ce8049d..a6ac51ebd 100644
          for old, (new, languages) in moves.items():
              # assemble.ts tracks moved destinations by full key, across
              # languages but never across sibling options or screens.
-@@ -386,26 +612,102 @@ def _field_disclosed(records, suite, owner, disclosed, unused):
+@@ -386,26 +628,111 @@ def _field_disclosed(records, suite, owner, disclosed, unused):
              for code, (value, shadow, _) in languages.items():
                  prefix = f"/app/translations/{pointer_token(code)}/"
                  if value is not None and prefix + pointer_token(prior + old) not in (disclosed if value else unused):
@@ -4261,6 +4436,7 @@ index 90ce8049d..a6ac51ebd 100644
 +        self.disclosed, self.unused = set(places), set(unused)
 +        self.stems, self.sources, self.fields, self.groups = {}, {}, {}, {}
 +        self.options, self.active, self.replaced = {}, {}, set()
++        self.distance_peers, self.witnesses = {}, set()
 +        previous, empty = {}, {}
 +        for key, pair in self.records.items():
 +            if len(key) == 3:
@@ -4291,9 +4467,17 @@ index 90ce8049d..a6ac51ebd 100644
 +                                and prefix + pointer_token(current + new) in self.disclosed):
 +                            codes.add(code)
 +                            witnessed = True
++                if witnessed and f"/menu{owner}" in self.disclosed:
++                    self.witnesses.add((group, owner))
++                distance = group and metadata["kind"] == "distance"
++                if distance and (partner := metadata.get("distance_owner")):
++                    self.distance_peers[group, owner] = (group, partner)
++                    self.distance_peers[group, partner] = (group, owner)
 +                # A dropped filter moves the option but leaves no comparable source field at its old index.
-+                if witnessed and metadata["position"] == int(changes.unescaped(owner)[4]):
-+                    for pointer in (f"/modules{owner}", *reminted):
++                if (witnessed or distance) and metadata["position"] == int(changes.unescaped(owner)[4]):
++                    if witnessed:
++                        self.sources.setdefault(f"/modules{owner}", []).append(key)
++                    for pointer in reminted:
 +                        self.sources.setdefault(pointer, []).append(key)
 +            elif pair:
 +                self.fields.setdefault((key[0], pair[0]), []).append(key[1:])
@@ -4344,7 +4528,7 @@ index 90ce8049d..a6ac51ebd 100644
          expected = rows.get(path)
          if path == difference.at or not expected:
              return False
-@@ -421,10 +723,11 @@ def _built_move(difference, records, owner, prior, current, disclosed, unused):
+@@ -421,10 +748,11 @@ def _built_move(difference, records, owner, prior, current, disclosed, unused):
          names = texts[difference.artifact].get(difference.kind, {})
          if not path[0].startswith(stem) or names.get(path[0].removeprefix(stem)) != actual:
              return False
@@ -4358,7 +4542,7 @@ index 90ce8049d..a6ac51ebd 100644
      """Only a separately disclosed, observed removal can also own this choice's transition.
  
      None leaves unrelated unused translations with the ordinary location judge.
-@@ -441,84 +744,91 @@ def unused_holds(difference, places, sites, unused):
+@@ -441,84 +769,96 @@ def unused_holds(difference, places, sites, unused):
      if not separator:
          return None
      stem += separator
@@ -4479,14 +4663,19 @@ index 90ce8049d..a6ac51ebd 100644
 -                            [None, difference.before, None], ["", difference.before, None],
 -                        )):
 -                    return True
-+        if f"/menu{owner}" not in index.disclosed:
-+            continue
 +        if "group" in metadata and metadata["group"] not in index.disclosed_groups(None):
 +            continue
 +        if path[0] != "translations":
++            # One recorded override remints the same ordered label on Results and Details.
++            identity = (metadata.get("group"), owner)
++            if identity not in index.witnesses and (
++                    difference.at not in reminted or index.distance_peers.get(identity) not in index.witnesses):
++                continue
 +            expected = [a, b] if difference.at == f"/modules{owner}" else reminted.get(difference.at)
 +            if difference.kind == "changed" and expected == actual:
 +                return True
++            continue
++        if f"/menu{owner}" not in index.disclosed:
 +            continue
 +        code, locale = path[1:]
 +        stem, marker, name = locale.rpartition(".enum.")
@@ -4678,7 +4867,7 @@ index 000000000..4db960448
 +    written = suite_xpath_lexemes.written(suite_cond_as_if.as_if(expression))
 +    return projections, written, dict(sort.attrib) if sort is not None else None
 diff --git a/proof/checks/test_column_choice_wording.py b/proof/checks/test_column_choice_wording.py
-index fbfbe9871..ab94de189 100644
+index fbfbe9871..80eeae411 100644
 --- a/proof/checks/test_column_choice_wording.py
 +++ b/proof/checks/test_column_choice_wording.py
 @@ -53,10 +53,10 @@ def test_field_and_two_keys_are_required_even_when_the_destination_already_holds
@@ -4756,12 +4945,12 @@ index fbfbe9871..ab94de189 100644
 +    column(b)["enum"][1]["value"]["en"] = "Other"
 +    column(b)["enum"].pop()
 +    assert not declare(a, b, places)
++
  
- 
--def test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides():
 +def test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides(monkeypatch):
 +    count = 80
-+
+ 
+-def test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides():
      def stored(start):
 -        keys = [f"case_text_{i:032x}" for i in range(start, start + 80)]
 +        keys = [f"case_text_{i:032x}" for i in range(start, start + count)]
@@ -4811,7 +5000,7 @@ index fbfbe9871..ab94de189 100644
  
  
  def _one_choice_build(field, key, *, companion=False, english="Active"):
-@@ -247,6 +337,464 @@ def _next_publish(a, b, before, after, places):
+@@ -247,6 +337,535 @@ def _next_publish(a, b, before, after, places):
      return rows, changes.declared(document, "proof2", rows, sites=replay)[0]
  
  
@@ -4993,6 +5182,77 @@ index fbfbe9871..ab94de189 100644
 +        suite = suite.split("<sort")[0] + suite.split("</sort>")[1]
 +    files["suite.xml"] = suite
 +    return body, files
++
++
++@pytest.mark.parametrize("short,long,formula", [
++    ("external_id", "external-id", "external_id"),
++    ("date-opened", "date_opened", "date_opened"),
++    ("parent/name", "parent/case_name", "instance('casedb')/casedb/case[@case_id=current()/index/parent]/case_name"),
++])
++def test_distance_alias_uses_the_same_walk_and_the_stored_details_word(short, long, formula):
++    def example(key, *, results=False):
++        old = f"m0.case_long.case_{long}_2.enum.k{key}"
++        result = f"m0.case_short.case_{short}_2.enum.k{key}"
++        body, files = _details_example(formula, old, key, tabbed=False)
++        details = body["modules"][0]["case_details"]
++        entry = details["long"]["columns"][1]
++        entry.update(field=long, useXpathExpression=False)
++        details["short"] = {
++            "columns": [{"field": "name"}, {**entry, "field": short}],
++            "sort_elements": [{"field": short, "type": "distance"}],
++        }
++        companion = _one_choice_build(formula, result)
++        template, sort = companion["suite.xml"].split("<sort")
++        distance = f"if({formula} = '', 2147483647, round(distance({formula}, here())))"
++        suite = template + '<sort order="1"' + sort.replace(f'function="{formula}"', f'function="{distance}"')
++        files["suite.xml"] = suite.removesuffix("</suite>") + files["suite.xml"].removeprefix("<suite>")
++        for language in ("default", "en", "fr"):
++            files[f"{language}/app_strings.txt"] += f"{result}=Active\n"
++        if results:
++            body["translations"]["fr"] = {result: "Actif"}
++            files["fr/app_strings.txt"] = f"{old}=Active\n{result}=Actif\n"
++            old = result
++        return body, files, "/app/translations/fr/" + old.replace("/", "~1")
++
++    a, before, origin = example("visit")
++    b, after, target = example("case_text_" + "a" * 32)
++    places = (OWNER.replace("short", "long"), origin, target)
++    compared = source.compare_sources("choices", a, b)
++    assert len(compared) == 4 and declare(a, b, places) == compared, compared
++    rows, held = _next_publish(a, b, before, after, places)
++    assert len(rows) == 18 and held == rows, rows
++    assert not declare(a, b, (OWNER, origin, target))
++    x, _, old = example("visit", results=True)
++    y, _, new = example("case_text_" + "a" * 32, results=True)
++    reverse = (OWNER, old, new)
++    assert declare(x, y, reverse) == source.compare_sources("choices", x, y)
++    assert not declare(x, y, (places[0], old, new))
++    # The peer can certify a reminted key, never a second override without its own owner.
++    for peer, active in ((x, a), (y, b)):
++        peer["translations"]["fr"].update(active["translations"]["fr"])
++    assert not declare(x, y, (*reverse, origin, target))
++    assert declare(x, y, (*reverse, *places)) == source.compare_sources("choices", x, y)
++    altered = {**before, "suite.xml": before["suite.xml"].replace(f"distance({formula},", "distance(other,")}
++    assert not _next_publish(a, b, altered, after, places)[1]
++    # HQ joins a sort by the exact stored Results word, before it expands aliases.
++    detail = a["modules"][0]["case_details"]["short"]
++    detail["sort_elements"][0]["field"] = long
++    assert not declare(a, b, places)
++    detail["sort_elements"][0]["field"] = short
++    results = [body["modules"][0]["case_details"]["short"] for body in (a, b)]
++    for result in results:
++        result["columns"].append({**result["columns"][1], "field": long})
++        result["sort_elements"].append({"field": long, "type": "distance"})
++    assert not declare(a, b, places)  # Two distance fields could supply the same label.
++    for result in results:
++        result["columns"].pop()
++        result["sort_elements"].pop()
++        result["columns"][1]["header"] = {"en": "Other"}
++    assert not declare(a, b, places)
++    for result in results:
++        result["columns"][1].pop("header")
++        result["sort_elements"][0]["field"] = result["columns"][1]["field"] = "other/" + short
++    assert not declare(a, b, places)
 +
 +
 +@pytest.mark.parametrize("tabbed,remint", [(False, False), (True, False), (True, True)])
@@ -5276,7 +5536,7 @@ index fbfbe9871..ab94de189 100644
  @pytest.mark.parametrize("target", ["case_short", "search_short"])
  def test_case_and_search_share_only_the_same_disclosed_physical_field(target):
      old, new = (key.replace("case_short", target) for key in (OLD, NEW))
-@@ -474,10 +1022,7 @@ def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profil
+@@ -474,10 +1093,7 @@ def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profil
          assert any(row.at == f"/translations/fr/{destination}" and row.before == "Dormant  "
                     for row in declare(a, b, places))
          assert any(row.at == f"/{destination}" and row.before == "Dormant" for row in rows)
