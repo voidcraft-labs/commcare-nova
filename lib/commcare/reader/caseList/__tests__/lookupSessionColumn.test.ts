@@ -216,15 +216,118 @@ describe("the hidden column that loads the session a lookup sends", () => {
 		expect(emitted.columns.at(-1)).toMatchObject({ field: GENERATED_FIELD });
 	});
 
-	it("allows both worker details in the same calculated argument", async () => {
+	it("keeps the two calculated arguments distinct beside a worker detail across publishes", async () => {
+		const doc = app(undefined, {}, [
+			{ name: "worker", expression: workerName },
+			{
+				name: "greeting",
+				uuid: testUuid("greeting"),
+				formula: concat(term(literal("Hi ")), workerName),
+			},
+			{
+				name: "shout",
+				uuid: testUuid("shout"),
+				formula: {
+					kind: "call",
+					fn: "upper-case",
+					args: [term(literal("hello"))],
+				},
+			},
+		]);
+		const body = exportedBody(doc, {
+			expand: { lookupSessionLists: new Set() },
+		});
+		const source = shortOf(body);
+		expect(source.lookup_extras[2]).toEqual({
+			key: "shout",
+			value: "upper-case('hello')",
+		});
+		const first = await readList(body, {
+			suiteDetails: SESSION_LEFT_OUT,
+			...existing(doc),
+		});
+		expect(first.list.deviceLookup).toEqual(listOf(doc).deviceLookup);
+		expect(first.changes).toMatchObject([
+			{
+				entry: UNLOADED,
+				path: "/modules/0/case_details/short/lookup_extras",
+				alsoAt: [
+					"/modules/0/case_details/short/lookup_action",
+					"/modules/0/case_details/short/lookup_autolaunch",
+				],
+			},
+		]);
+		const published = exportedBody(first.doc);
+		expect(shortOf(published).lookup_extras).toEqual(source.lookup_extras);
+		expect(shortOf(published).columns).toEqual([
+			...source.columns,
+			expect.objectContaining({ field: GENERATED_FIELD, format: "invisible" }),
+		]);
+		const next = await readList(published, {
+			suiteDetails: SESSION_LOADED,
+			...existing(first.doc),
+		});
+		expect(next.list.deviceLookup).toEqual(listOf(doc).deviceLookup);
+		expect(next.changes).toEqual([]);
+		expect(shortOf(exportedBody(next.doc)).lookup_extras).toEqual(
+			source.lookup_extras,
+		);
+	});
+
+	it.each([
+		`concat(${CONTEXT}/username, ' ', ${CONTEXT}/userid)`,
+		`lower-case(${CONTEXT}/username)`,
+		`if(1 = 1, ${CONTEXT}/username, 'guest')`,
+		`if(${CONTEXT}/userid != '', ${CONTEXT}/username, 'guest')`,
+		`cond(1 = 0, 'guest', 2 >= 1, ${CONTEXT}/username, ${CONTEXT}/userid)`,
+	])("loads the session for a worker calculation (%s)", async (value) => {
 		const body = exportedBody(app(), {
 			expand: { lookupSessionLists: new Set() },
 		});
-		const value = `concat(${CONTEXT}/username, ' ', ${CONTEXT}/userid)`;
 		shortOf(body).lookup_extras[0].value = value;
 		const read = await readList(body, { suiteDetails: SESSION_LEFT_OUT });
+		expect(read.list.deviceLookup?.extras).toMatchObject([
+			{ name: "worker", uuid: expect.any(String), formula: expect.any(Object) },
+		]);
 		expect(read.changes).toHaveLength(1);
 		expect(shortOf(exportedBody(read.doc)).lookup_extras[0].value).toBe(value);
+	});
+
+	it("does not supply a missing session just for an unreachable worker read", async () => {
+		const value = `if(1 = 0, ${CONTEXT}/username, 'guest')`;
+		const body = exportedBody(app(), {
+			expand: { lookupSessionLists: new Set() },
+		});
+		shortOf(body).lookup_extras[0].value = value;
+		const outcome = readHqApp(
+			await inputFor(body, { suiteDetails: SESSION_LEFT_OUT }),
+		);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "account")
+			throw new Error("The unsupplied session was bound.");
+		expect(outcome.findings.map((one) => one.code)).toEqual([
+			"expressions-and-data/referenced-undeclared-instance-id-with-no-known-scheme-or-one",
+		]);
+		const loaded = exportedBody(
+			app([calculatedColumn(testUuid("worker"), "Worker", workerName)]),
+		);
+		shortOf(loaded).lookup_extras[0].value = value;
+		const read = await readList(loaded, { suiteDetails: SESSION_LOADED });
+		expect(read.changes).toEqual([]);
+		expect(shortOf(exportedBody(read.doc)).lookup_extras[0].value).toBe(value);
+		// A separate argument that always reads the worker supplies the
+		// session for the entire lookup, even when it follows this one.
+		const sibling = exportedBody(app(), {
+			expand: { lookupSessionLists: new Set() },
+		});
+		shortOf(sibling).lookup_extras.unshift({ key: "fallback", value });
+		const repaired = await readList(sibling, {
+			suiteDetails: SESSION_LEFT_OUT,
+		});
+		expect(repaired.changes).toHaveLength(1);
+		expect(shortOf(exportedBody(repaired.doc)).lookup_extras).toEqual(
+			shortOf(sibling).lookup_extras,
+		);
 	});
 
 	it.each([
@@ -239,6 +342,13 @@ describe("the hidden column that loads the session a lookup sends", () => {
 			list: "plain",
 			values: [`${CONTEXT}/username`, `${CONTEXT}/deviceid`],
 			held: true,
+		},
+		{
+			list: "plain",
+			values: [
+				`${CONTEXT}/username`,
+				`if(false(), ${CONTEXT}/deviceid, 'guest')`,
+			],
 		},
 		{
 			list: "plain",

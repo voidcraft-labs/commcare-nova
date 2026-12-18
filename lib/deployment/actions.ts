@@ -14,14 +14,14 @@ import {
 	getEntryPointLinkSchema,
 } from "./entryPointTypes";
 import { DeploymentAppDeletedError, DeploymentError } from "./errors";
-import { firstPublishApp } from "./firstPublishApp";
+import { firstPublishForUpload } from "./firstPublishApp";
 import { previewDeploymentAnswerFor } from "./previewSpace";
 import { configureProjectSearchDestination } from "./projectSearchDestination";
 import {
 	projectSearchDestinationEdit,
 	projectSearchDestinationInput,
 } from "./projectSearchDestinationInput";
-import { firstPublishOf, leftBehindResources } from "./resources";
+import { leftBehindResources } from "./resources";
 import type { CczUnavailable } from "./runtimeTarget";
 import {
 	currentResourceIdentities,
@@ -500,10 +500,10 @@ export async function readDeploymentsAction(
 					),
 					leftBehind: leftBehindResources(deployment, identities),
 					kept: kept.get(deployment.deployment.id) ?? null,
-					firstPublish: firstPublishOf(
+					firstPublish: firstPublishForUpload(
 						deployment,
 						firstPublishStates.get(deployment.deployment.id),
-						firstPublishApp(doc),
+						doc,
 					),
 				})),
 			),
@@ -882,10 +882,10 @@ async function deploymentFirstPublish(
 	doc: CommittedDoc["doc"],
 ): Promise<FirstPublishView | null> {
 	const states = await readFirstPublishStates(scope);
-	return firstPublishOf(
+	return firstPublishForUpload(
 		deployment,
 		states.get(deployment.deployment.id),
-		firstPublishApp(doc),
+		doc,
 	);
 }
 

@@ -1062,7 +1062,9 @@ def _android_worker_lookup(state, app_id, label, *, loaded, generated):
         assert "raised" not in walk and any("list" in step for step in walk["steps"]), walk
     [reply] = [reply for step in walks[0]["steps"] for reply in (step.get("list") or {}).get("lookupReturns", [])]
     assert reply["action"] == ACTION
-    assert reply["sent"] == {"worker": database.username, "greeting": f"Hi {database.username}"}, reply
+    assert reply["sent"] == {
+        "worker": database.username, "greeting": f"Hi {database.username}", "shout": "HELLO",
+    }, reply
     if generated:
         assert reply["before"] == reply["after"] == ["Juniper"], reply
 

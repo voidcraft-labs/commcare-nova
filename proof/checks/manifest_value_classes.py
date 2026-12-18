@@ -9153,6 +9153,22 @@ def _effective_lookup_arguments(extras):
     }
 
 
+_LOOKUP_COMPARISONS = {"=", "!=", "<", "<=", ">", ">="}
+
+
+def _checked_lookup_condition(tree):
+    """Conditions over the same global values. A predicate cannot introduce a case or another session path."""
+    if tree[0] == "binary":
+        if tree[1] in {"and", "or"}:
+            return all(_checked_lookup_condition(side) for side in tree[2:])
+        return tree[1] in _LOOKUP_COMPARISONS and all(_checked_global_lookup_argument(side) for side in tree[2:])
+    if tree[0] != "call":
+        return False
+    _, name, args = tree
+    return ((name in {"true", "false"} and not args)
+            or (name == "not" and len(args) == 1 and _checked_lookup_condition(args[0])))
+
+
 def _checked_global_lookup_argument(tree):
     if not tree:
         return False
@@ -9165,10 +9181,17 @@ def _checked_global_lookup_argument(tree):
     if tree[0] != "call":
         return False
     _, name, args = tree
+    if name in {"if", "cond"}:
+        # XPathIfFunc and XPathCondFunc choose lazily. The reader still binds every
+        # branch, including one skipped by a literal condition.
+        return ((len(args) == 3 if name == "if" else len(args) >= 3 and len(args) % 2 == 1)
+                and all(_checked_lookup_condition(test) for test in args[:-1:2])
+                and all(_checked_global_lookup_argument(value) for value in args[1:-1:2])
+                and _checked_global_lookup_argument(args[-1]))
     return ((name == "concat" and len(args) >= 2)
             or (name in {"substring-before", "substring-after"} and len(args) == 2)
             or (name == "substr" and len(args) in {2, 3})
-            or (name in {"string", "number"} and len(args) == 1)) and all(
+            or (name in {"string", "number", "upper-case", "lower-case"} and len(args) == 1)) and all(
                 _checked_global_lookup_argument(arg) for arg in args
             )
 
@@ -9177,8 +9200,13 @@ def _recognized_lookup_argument(value):
     parsed = expression_tree(value)
     # Core's Callout.evaluate omits an extra when XPath parsing rejects its saved text.
     # Require both grammars to reject it before treating it as a retained protocol value.
-    return (_literal_lookup_text(parsed) or _checked_global_lookup_argument(parsed)
-            or (parsed is None and core_xpath_tree(value) is None))
+    if parsed is None:
+        return core_xpath_tree(value) is None
+    if _literal_lookup_text(parsed):
+        return True
+    # Even a dormant branch has to bind. Whether the opener supplies that
+    # binding depends on all effective extras, independently of this grammar.
+    return _checked_global_lookup_argument(parsed)
 
 
 def lookup_with_nonliteral_arguments(use, manifest):
@@ -9191,7 +9219,7 @@ def lookup_with_nonliteral_arguments(use, manifest):
 
 
 def lookup_session_conflict(use, manifest):
-    """A supported argument can still have a conflicting instance in the observed build.
+    """A supported argument can still lack a usable binding in the observed build.
 
     This is a property of the opener, outside the value-only HELD-NEW argument classifier.
     """
@@ -9202,7 +9230,7 @@ def lookup_session_conflict(use, manifest):
     if detail is None or _missing_lookup_arguments(detail):
         return False
     values = _effective_lookup_arguments(detail["lookup_extras"]).values()
-    return _lookup_worker_session(use, manifest, values) == "conflict"
+    return _lookup_worker_session(use, manifest, values) in {"conflict", "unbound"}
 
 
 def _bare_relative_lookup_extra(detail):
@@ -9230,32 +9258,62 @@ def lookup_extra_relative_without_case_context(use, manifest):
     return detail is not None and not _missing_lookup_arguments(detail) and _bare_relative_lookup_extra(detail)
 
 
-def _requires_worker_session(tree):
+@dataclass(frozen=True)
+class _LookupRead:
+    mentions_worker: bool = False
+    requires_worker: bool = False
+    truth: bool | None = None
+
+
+def _lookup_read(tree):
+    """Compute session references, mandatory reads and literal truth together.
+
+    XPathBoolExpr, XPathIfFunc and XPathCondFunc short-circuit at runtime.
+    Keep the references from skipped operands for binding, and each operand's
+    truth for its parent so a chain of tests never revisits its prefixes.
+    """
     if not tree:
-        return False
+        return _LookupRead()
     kind = tree[0]
     if kind == "path":
-        return tree[1] == "instance:commcaresession"
+        worker = _worker_lookup_value(tree)
+        return _LookupRead(worker, worker)
     if kind == "binary":
         _, operator, left, right = tree
+        lhs, rhs = _lookup_read(left), _lookup_read(right)
+        mentions = lhs.mentions_worker or rhs.mentions_worker
+        required = lhs.requires_worker or rhs.requires_worker
+        truth = None
         if operator in {"and", "or"}:
-            gate = "true" if operator == "and" else "false"
-            return _requires_worker_session(left) or (left == ["call", gate, []] and _requires_worker_session(right))
-        return _requires_worker_session(left) or _requires_worker_session(right)
+            reaches_right = lhs.truth is (operator == "and")
+            required = lhs.requires_worker or (reaches_right and rhs.requires_worker)
+            truth = rhs.truth if reaches_right else lhs.truth
+        elif left[0] == right[0] == "number" and operator in _LOOKUP_COMPARISONS:
+            a, b = float(left[1]), float(right[1])
+            equal = abs(a - b) < 1e-12  # XPathEqExpr
+            truth = {"=": equal, "!=": not equal, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[operator]
+        return _LookupRead(mentions, required, truth)
     if kind != "call":
-        return False
+        return _LookupRead()
     _, name, args = tree
+    reads = [_lookup_read(arg) for arg in args]
+    truth = None
     if name in {"if", "cond"} and len(args) >= 3 and len(args) % 2 == 1:
-        condition, chosen, *rest = args
-        if _requires_worker_session(condition):
-            return True
-        if condition == ["call", "true", []]:
-            return _requires_worker_session(chosen)
-        remaining = rest[0] if len(rest) == 1 else ["call", "cond", rest]
-        if condition == ["call", "false", []]:
-            return _requires_worker_session(remaining)
-        return _requires_worker_session(chosen) and _requires_worker_session(remaining)
-    return any(_requires_worker_session(argument) for argument in args)
+        required = reads[-1].requires_worker
+        for index in range(len(reads) - 3, -1, -2):
+            condition, chosen = reads[index:index + 2]
+            if condition.truth is True:
+                required = chosen.requires_worker
+            elif condition.truth is None:
+                required = chosen.requires_worker and required
+            required = condition.requires_worker or required
+    else:
+        required = any(arg.requires_worker for arg in reads)
+        if name in {"true", "false"} and not args:
+            truth = name == "true"
+        elif name == "not" and len(reads) == 1 and reads[0].truth is not None:
+            truth = not reads[0].truth
+    return _LookupRead(any(arg.mentions_worker for arg in reads), required, truth)
 
 
 def lookup_extra_reads_unloaded_session(use, manifest):
@@ -9278,8 +9336,18 @@ def lookup_extra_reads_unloaded_session(use, manifest):
 
 
 def _lookup_worker_session(use, manifest, values):
-    if not any(_requires_worker_session(expression_tree(value)) for value in values):
+    # One mandatory read earns a binding for the entire lookup. Without
+    # one, even a skipped worker reference needs a declaration in the build.
+    reads = [_lookup_read(expression_tree(value)) for value in values]
+    if not any(read.mentions_worker for read in reads):
         return "unused"
+    observed = _observed_lookup_session(use, manifest)
+    if observed == "missing" and not any(read.requires_worker for read in reads):
+        return "unbound"
+    return observed
+
+
+def _observed_lookup_session(use, manifest):
     at, _, _, module = _detail_of(use)
     index = next((index for index, candidate in enumerate(at.app.modules) if candidate is module), None)
     if index is None:

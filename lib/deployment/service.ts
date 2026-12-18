@@ -500,9 +500,7 @@ export interface PublishInput {
 	 */
 	readonly confirmWebApps?: boolean;
 	readonly confirmInstallationProfiles?: string;
-	/** Whether the browser showed this target's lookup notice for this upload. */
-	readonly lookupSessionNoticeShown?: boolean;
-	/** The notice MCP relayed from check_project_space_compatibility. */
+	/** The lookup notice shown for this target in the dialog or relayed by MCP. */
 	readonly lookupSessionNotice?: string;
 	readonly lookupContinuation?: string;
 	/**
@@ -1116,20 +1114,17 @@ export async function publishAppToHq(
 		 * so a busy app cannot keep preflight's reads of CommCare HQ going. A
 		 * stop after this keeps the holds, and the next publish carries them. */
 		const browser = input.dataGrant?.kind === "session";
-		const shownInDialog = browser && input.lookupSessionNoticeShown === true;
-		const mcpNotice = browser ? undefined : input.lookupSessionNotice;
 		let preflight: PassedPreflight;
 		for (let attempt = 1; ; attempt++) {
-			// A peer can restore a lookup after the dialog or compatibility
-			// check, including while this attempt reloads a moved head.
+			// A peer can restore a lookup, change its recipient or make it
+			// automatic, including while this attempt reloads a moved head.
 			const review =
-				!shownInDialog &&
 				existing !== null &&
 				inPlaceUpdate !== null &&
 				Object.values(doc.modules).some(lookupMayReadSession)
 					? await currentFirstPublish(input.scope, existing, doc)
 					: null;
-			if (review?.lookupSessionNotice !== mcpNotice) {
+			if (review?.lookupSessionNotice !== input.lookupSessionNotice) {
 				return refuseBeforeSending({
 					code: "app_changed_while_publishing",
 					message: browser
@@ -5828,7 +5823,7 @@ export async function landedFirstPublish(
 	after: KeptReadAfter,
 ): Promise<FirstPublishView | null | "unread"> {
 	try {
-		return (await currentFirstPublish(scope, view, doc)).view;
+		return await currentFirstPublish(scope, view, doc);
 	} catch (error) {
 		log.error(
 			"[deployment] first-publish list unavailable after a write landed",

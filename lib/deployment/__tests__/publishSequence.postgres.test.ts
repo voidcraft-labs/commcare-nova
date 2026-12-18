@@ -2608,7 +2608,6 @@ describe("the placements a publish records", () => {
 				| "confirm"
 				| "dataGrant"
 				| "lookupSessionNotice"
-				| "lookupSessionNoticeShown"
 				| "reloadHead"
 				| "onUploadStarted"
 			>
@@ -2877,20 +2876,23 @@ describe("the placements a publish records", () => {
 			accepted(peer, 200);
 			request(peer, SOURCE).reply(200, { ...source, ...expandDoc(current) });
 		}
-		return { doc, uuid, deviceLookup, hidden, source, serveUpload };
+		const deployment = (await state()) ?? fail();
+		const review = (await readFirstPublishStates(SCOPE)).get(
+			deployment.deployment.id,
+		);
+		const noticeFor = (current: BlueprintDoc) =>
+			firstPublishForUpload(deployment, review, current)?.lookupSessionNotice;
+		return { uuid, deviceLookup, hidden, source, serveUpload, noticeFor };
 	}
 
 	it("stops before sending a restored case lookup until the dialog shows its notice, including on a head reload", async () => {
-		const { doc, hidden, source, serveUpload } = await restoredLookup();
+		const { hidden, source, serveUpload, noticeFor } = await restoredLookup();
 		await withPeer(async (peer) => {
 			// Only the earlier head reaches HQ's source read. Recording its
 			// placements finds the edit and retries with the restored lookup.
 			request(peer, SOURCE).reply(200, source);
 			for (const head of [hidden, await reloadHead()]) {
-				const outcome = await publishHead({
-					head,
-					lookupSessionNoticeShown: false,
-				});
+				const outcome = await publishHead({ head });
 				expect(refusal(outcome)).toMatchObject({
 					phase: "preflight",
 					failure: {
@@ -2902,15 +2904,54 @@ describe("the placements a publish records", () => {
 			}
 			expect(await holdsNow()).toEqual([]);
 
+			const { doc } = await reloadHead();
 			serveUpload(peer, doc);
-			const sent = await publishHead({ lookupSessionNoticeShown: true });
+			const sent = await publishHead({
+				lookupSessionNotice: noticeFor(doc) ?? fail(),
+			});
+			expect(sent).toMatchObject({ landed: true, hqAppAction: "updated" });
+			expect((await baselineRow()).first_publish_changes).toBeNull();
+		});
+	});
+
+	it("checks the dialog's lookup destination and launch setting again before uploading", async () => {
+		const { uuid, deviceLookup, serveUpload, noticeFor } =
+			await restoredLookup();
+		await withPeer(async (peer) => {
+			for (const lookup of [
+				{ ...deviceLookup, action: "org.nova.proof.OTHER_LOOKUP" },
+				{
+					...deviceLookup,
+					action: "org.nova.proof.OTHER_LOOKUP",
+					automatic: true as const,
+				},
+			]) {
+				const shown = noticeFor((await reloadHead()).doc) ?? fail();
+				await edit([
+					{ kind: "setCaseListMeta", uuid, patch: { deviceLookup: lookup } },
+				]);
+				const stale = await publishHead({ lookupSessionNotice: shown });
+				expect(refusal(stale)).toMatchObject({
+					phase: "preflight",
+					failure: {
+						code: "app_changed_while_publishing",
+						message: expect.stringContaining("You can review the change"),
+					},
+				});
+				expect(requests(peer)).toEqual([]);
+				expect(await holdsNow()).toEqual([]);
+			}
+			const reviewed = noticeFor((await reloadHead()).doc) ?? fail();
+			await edit([{ kind: "setAppName", name: "Renamed visits" }]);
+			serveUpload(peer, (await reloadHead()).doc);
+			const sent = await publishHead({ lookupSessionNotice: reviewed });
 			expect(sent).toMatchObject({ landed: true, hqAppAction: "updated" });
 			expect((await baselineRow()).first_publish_changes).toBeNull();
 		});
 	});
 
 	it("requires MCP to disclose a restored lookup again if its worker details will now be sent automatically", async () => {
-		const { uuid, deviceLookup, hidden, source, serveUpload } =
+		const { uuid, deviceLookup, hidden, source, serveUpload, noticeFor } =
 			await restoredLookup();
 		const clientId = "lookup-publisher";
 		const issuedAt = Math.floor(Date.now() / 1000);
@@ -2927,12 +2968,6 @@ describe("the placements a publish records", () => {
 			VALUES ('publisher-consent',${clientId},${ACTOR},${JSON.stringify(dataGrant.scopes)}::jsonb,now(),now())`.execute(
 			h.db(),
 		);
-		const deployment = (await state()) ?? fail();
-		const review = (await readFirstPublishStates(SCOPE)).get(
-			deployment.deployment.id,
-		);
-		const noticeFor = (doc: BlueprintDoc) =>
-			firstPublishForUpload(deployment, review, doc).lookupSessionNotice;
 		expect(noticeFor(hidden.doc)).toBeUndefined();
 
 		await withPeer(async (peer) => {
@@ -2940,11 +2975,9 @@ describe("the placements a publish records", () => {
 			const restored = await reloadHead();
 			for (const head of [hidden, restored]) {
 				// The first attempt reloads the head after a peer's edit.
-				// A browser acknowledgment cannot stand in for the MCP notice.
 				const outcome = await publishHead({
 					head,
 					dataGrant,
-					lookupSessionNoticeShown: true,
 				});
 				expect(refusal(outcome)).toMatchObject({
 					phase: "preflight",

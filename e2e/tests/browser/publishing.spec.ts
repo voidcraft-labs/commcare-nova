@@ -2296,13 +2296,13 @@ for (const cancel of [false, true]) {
 		let save: import("@playwright/test").Route | undefined;
 		let records: import("@playwright/test").Route | undefined;
 		let uploads = 0;
-		let noticeShown: unknown;
+		let notice: unknown;
 		await page.route("**/api/apps/native-publishing", (route) => {
 			save = route;
 		});
 		await page.route("**/api/commcare/upload", (route) => {
 			uploads++;
-			noticeShown = route.request().postDataJSON().lookupSessionNoticeShown;
+			notice = route.request().postDataJSON().lookupSessionNotice;
 			return route.fulfill({ json: refusal });
 		});
 		try {
@@ -2355,7 +2355,7 @@ for (const cancel of [false, true]) {
 					}),
 				).toBeVisible();
 				expect(uploads).toBe(1);
-				expect(noticeShown).toBe(true);
+				expect(notice).toBe("3".repeat(64));
 			}
 		} finally {
 			await save?.abort();
@@ -2437,6 +2437,51 @@ test("Publish removes the saved lookup warning after a peer edit while review is
 	});
 });
 
+test("a lookup warning returned on refusal replaces the notice on retry before a peer edit arrives", async ({
+	page,
+}) => {
+	const initial = lookupWarningView();
+	await reviewWithPeerEdit(page, initial, async () => {
+		const received: unknown[] = [];
+		const message = "You can review the change and publish again.";
+		await page.route("**/api/commcare/upload", (route) => {
+			received.push(route.request().postDataJSON().lookupSessionNotice);
+			return route.fulfill({
+				json: {
+					...refusal,
+					refusal: {
+						...refusal.refusal,
+						phase: "preflight",
+						failure: {
+							code: "app_changed_while_publishing",
+							message,
+							details: [],
+						},
+						resourceConflicts: [],
+					},
+					deployment: initial.deployment,
+					setup_artifact: initial.artifact,
+					first_publish: {
+						ids: ["lookup-session-column-added"],
+						touchesWorkers: true,
+						of: "first-publish",
+						lookupSessionNotice: "4".repeat(64),
+					},
+				} satisfies PublishResponseBody,
+			});
+		});
+		const upload = page.getByRole("button", { name: "Upload", exact: true });
+		await upload.click();
+		await expect(page.getByText(message)).toBeVisible();
+		await expect(
+			page.getByText(FIRST_PUBLISH_SENTENCES["lookup-session-column-added"]),
+		).toBeVisible();
+		await upload.click();
+		await expect.poll(() => received).toEqual(["3".repeat(64), "4".repeat(64)]);
+		await expect(page.getByText(message)).toBeVisible();
+	});
+});
+
 test("a late upload refusal cannot clear the saved lookup warning restored by a peer", async ({
 	page,
 }) => {
@@ -2467,7 +2512,7 @@ test("a late upload refusal cannot clear the saved lookup warning restored by a 
 			const request = attempt;
 			attempt = undefined;
 			expect(request?.request().postDataJSON()).not.toHaveProperty(
-				"lookupSessionNoticeShown",
+				"lookupSessionNotice",
 			);
 			await request?.fulfill({
 				json: {
@@ -2857,6 +2902,7 @@ function lookupWarningView(): DeploymentView {
 		...broughtInView(),
 		firstPublish: {
 			ids: ["forms-and-settings-rewritten", "lookup-session-column-added"],
+			lookupSessionNotice: "3".repeat(64),
 			touchesWorkers: true,
 			of: "first-publish",
 		},

@@ -24,19 +24,19 @@ export function firstPublishApp(doc: BlueprintDoc): FirstPublishApp {
 	};
 }
 
-/** MCP echoes the notice it relayed for this live HQ app. Bind it to the
+/** The dialog and MCP echo the notice for this live HQ app. Bind it to the
  * reviewed lists that still get the column and what their lookups send.
  * A change elsewhere in the app leaves the notice alone. */
 export function firstPublishForUpload(
 	deployment: DeploymentWithResources,
 	state: FirstPublishState | undefined,
 	doc: BlueprintDoc,
-): { view: FirstPublishView | null; lookupSessionNotice?: string } {
+): FirstPublishView | null {
 	const app = firstPublishApp(doc);
 	const view = firstPublishOf(deployment, state, app);
 	const change = "lookup-session-column-added";
 	if (!state?.stored.lookupSessionMenus || !view?.ids.includes(change))
-		return { view };
+		return view;
 
 	const { projectId, appId, server, domain } = deployment.deployment;
 	const written = app.lookupSessionColumns();
@@ -55,7 +55,7 @@ export function firstPublishForUpload(
 			};
 		});
 	return {
-		view,
+		...view,
 		lookupSessionNotice: canonicalJsonDigest({
 			projectId,
 			appId,

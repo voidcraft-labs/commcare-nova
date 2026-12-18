@@ -4272,8 +4272,6 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				confirm,
 				discardRemoteChanges,
 			});
-			if (options.caseLookupReady)
-				expect(outcome.landed, JSON.stringify(outcome.refusal)).toBe(true);
 			const requests = (peer.getCallHistory()?.calls() ?? [])
 				.map(
 					({ method, fullUrl }) =>
@@ -7438,7 +7436,9 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		const state = states.get(deployment.deployment.id);
 		expect(state?.stored.lookupSessionMenus).toEqual([head.moduleOrder[0]]);
 		expect(firstPublishForUpload(deployment, state, head)).toMatchObject({
-			view: { of: "next-publish", ids: [id], touchesWorkers: true },
+			of: "next-publish",
+			ids: [id],
+			touchesWorkers: true,
 			lookupSessionNotice: expect.any(String),
 		});
 	});

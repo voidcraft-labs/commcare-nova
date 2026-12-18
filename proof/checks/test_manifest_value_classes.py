@@ -10778,6 +10778,35 @@ def _grouped_root_child_shapes():
     }
 
 
+@pytest.mark.parametrize(("operator", "test"), [("and", "true()"), ("or", "false()")])
+def test_lookup_worker_read_does_not_rescan_boolean_prefixes(operator, test):
+    """Every literal lets the chain continue. Re-deciding the left side at each
+    operator would revisit the first literal once per remaining test."""
+    class FirstLiteral(list):
+        reads = 0
+
+        def __getitem__(self, key):
+            self.reads += 1
+            return super().__getitem__(key)
+
+        def __iter__(self):
+            self.reads += 1
+            return super().__iter__()
+
+    def prefix_reads(size):
+        worker = "instance('commcaresession')/session/context/username"
+        condition = f" {operator} ".join([test] * size + [f"{worker} != ''"])
+        tree = observed_manifest.expression_tree(f"if({condition}, 'yes', 'no')")
+        node = tree[2][0]
+        while node[2][0] == "binary":
+            node = node[2]
+        first = node[2] = FirstLiteral(node[2])
+        assert classes._lookup_read(tree).requires_worker
+        return first.reads
+
+    assert prefix_reads(64) == prefix_reads(4) > 0
+
+
 def _case_list_lookup_shapes():
     valid = {
         "lookup_enabled": True,
@@ -10814,9 +10843,31 @@ def _case_list_lookup_shapes():
     context = "instance('commcaresession')/session/context"
     nested = [{"key": "badge", "value": f"concat({context}/username, ':', substr({context}/userid, 0, 4))"}]
     identifier = [{"key": "id", "value": f"concat('id:', substr({context}/userid, 0, 4))"}]
+    greeting = [{"key": "greeting", "value": "upper-case('hello')"}]
+    dormant = [{"key": "fallback", "value": f"if(1 = 0, {context}/username, 'guest')"}]
+    calculated = [
+        [*dormant, *worker],
+        [*worker, *greeting],
+        [*worker, {"key": "greeting", "value": f"concat('Hi ', {context}/username)"},
+         {"key": "shout", "value": "upper-case('hello')"}],
+        [{"key": "badge", "value": f"lower-case({context}/username)"}],
+        [{"key": "badge", "value": f"if(1 = 1, {context}/username, 'guest')"}],
+        [{"key": "badge", "value": f"if({context}/userid != '', {context}/username, 'guest')"}],
+        [{"key": "badge", "value": f"cond(1 = 0, 'guest', 2 >= 1, {context}/username, {context}/userid)"}],
+    ]
     unsupported = [
         [*worker, {"key": "badge", "value": f"concat('id:', {context}/{field})"}]
         for field in ("deviceid", "appversion")
+    ] + [
+        [*worker, {"key": "greeting", "value": expression}]
+        for expression in (
+            "upper-case('hello', 'world')",
+            "substring('hello', 1, 3)",
+            f"if(false(), {context}/deviceid, 'guest')",
+            f"if({context}/deviceid != '', {context}/username, 'guest')",
+            f"cond(true(), {context}/userid, false(), 'guest')",
+            f"lower-case({context}/username[1])",
+        )
     ]
 
     dynamic = [{"key": "mode", "value": "properties/mode"}]
@@ -10895,6 +10946,8 @@ def _case_list_lookup_shapes():
         ),
         "menus-and-case-lists/lookup-extras-key-value": (
             use(accepted, "lookup_extras", lookup_extras=nested),
+            use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=dormant),
+            *(use(accepted, "lookup_extras", lookup_extras=rows) for rows in calculated),
             *(use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=rows) for rows in unsupported),
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
@@ -10909,6 +10962,21 @@ def _case_list_lookup_shapes():
         ),
         "menus-and-case-lists/lookup-extra-reads-unloaded-session": (
             use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=worker),
+            # Only a mandatory read licenses adding the missing session. A
+            # dormant reference still needs to bind before the app can open.
+            use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=dormant,
+                standing=manifest_usage.HELD),
+            *(use(accepted, "lookup_extras", entry_suites=(invalid,), lookup_extras=dormant,
+                  standing=manifest_usage.HELD_NEW) for invalid in (opening(""), conflict, duplicate)),
+            use(accepted, "lookup_extras", entry_suites=(opening(""),),
+                lookup_extras=[*worker, *dormant, {"key": "worker", "value": "'fixed'"}],
+                standing=manifest_usage.HELD_NEW),
+            *(use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=rows)
+              for rows in calculated),
+            *(use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=rows, standing=manifest_usage.HELD)
+              for rows in calculated),
+            use(accepted, "lookup_extras", entry_suites=(opening(""),), lookup_extras=greeting,
+                standing=manifest_usage.HELD),
             use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=nested),
             use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=[*worker, *nested]),
             use(refused, "lookup_extras", entry_suites=(other_route,), lookup_extras=identifier),
@@ -10951,6 +11019,9 @@ def _case_list_lookup_shapes():
             use(refused, "lookup_extras", lookup_extras=[{"key": "", "value": "'unnamed'"}]),
         ),
         "menus-and-case-lists/lookup-extras-global-calculations": (
+            use(refused, "lookup_extras", lookup_extras=greeting),
+            use(refused, "lookup_extras", entry_suites=(loaded,), lookup_extras=dormant),
+            *(use(refused, "lookup_extras", entry_suites=(loaded,), lookup_extras=rows) for rows in calculated),
             use(refused, "lookup_extras", lookup_extras=[
                 {"key": "mode", "value": "concat('visit-', substr('north', 0, 2))"},
                 {"key": "quantity", "value": "3  *  4"},

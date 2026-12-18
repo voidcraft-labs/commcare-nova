@@ -247,7 +247,7 @@ export async function POST(req: NextRequest) {
 			confirm?: unknown;
 			confirmWebApps?: unknown;
 			confirmInstallationProfiles?: unknown;
-			lookupSessionNoticeShown?: unknown;
+			lookupSessionNotice?: unknown;
 			lookupContinuation?: unknown;
 			acceptPlacementMoves?: unknown;
 			viewer?: unknown;
@@ -334,7 +334,10 @@ export async function POST(req: NextRequest) {
 		if (!lookupContinuation.success)
 			throw new ApiError("Choose a valid lookup publish continuation.", 400);
 		const outcome = await publishAppToHq({
-			lookupSessionNoticeShown: body.lookupSessionNoticeShown === true,
+			lookupSessionNotice:
+				typeof body.lookupSessionNotice === "string"
+					? body.lookupSessionNotice
+					: undefined,
 			lookupContinuation: lookupContinuation.data,
 			dataGrant: { kind: "session", sessionId: session.session.id },
 			requireHqImport: null,

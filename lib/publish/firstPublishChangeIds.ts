@@ -106,6 +106,9 @@ export const CURRENT_FIRST_PUBLISH_CHANGE_IDS = FIRST_PUBLISH_CHANGE_IDS.filter(
 export interface FirstPublishView {
 	readonly ids: readonly FirstPublishChangeId[];
 	readonly touchesWorkers: boolean;
+	/** Only on a live publish view. Recomputed from the target and the
+	 * affected lookups, never kept in a review or saved baseline. */
+	readonly lookupSessionNotice?: string;
 	/** A historical card whose accepted source can only be re-established by a full review. */
 	readonly needsReview?: true;
 	/** Which kind of list this is (`StoredFirstPublish.of`). */
@@ -119,6 +122,10 @@ export const firstPublishViewSchema: z.ZodType<FirstPublishView> =
 	z.strictObject({
 		ids: z.array(firstPublishChangeIdSchema).readonly(),
 		touchesWorkers: z.boolean(),
+		lookupSessionNotice: z
+			.string()
+			.regex(/^[0-9a-f]{64}$/)
+			.optional(),
 		needsReview: z.literal(true).optional(),
 		of: firstPublishKindSchema,
 	});

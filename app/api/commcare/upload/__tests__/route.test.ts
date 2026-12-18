@@ -147,24 +147,24 @@ beforeEach(() => {
 
 describe("POST /api/commcare/upload — request shape", () => {
 	it.each([
-		[undefined, false],
-		["true", false],
-		[true, true],
+		[undefined, undefined],
+		[true, undefined],
+		["a".repeat(64), "a".repeat(64)],
 	] as const)(
-		"counts the case lookup notice as shown only for literal true (received %j)",
-		async (lookupSessionNoticeShown, shown) => {
+		"passes the exact case lookup notice to the publisher (received %j)",
+		async (lookupSessionNotice, notice) => {
 			await read(
 				await POST(
 					req({
 						domain: DOMAIN,
 						appName: "App",
 						appId: "app-1",
-						lookupSessionNoticeShown,
+						lookupSessionNotice,
 					}),
 				),
 			);
 			expect(vi.mocked(publishAppToHq).mock.calls[0][0]).toMatchObject({
-				lookupSessionNoticeShown: shown,
+				lookupSessionNotice: notice,
 			});
 		},
 	);

@@ -787,6 +787,7 @@ test("a save in CommCare HQ that changed nothing leaves Upload available after a
 		await expect.poll(() => streams.openedBy("own")).toBe(1);
 		const restored = recordView({
 			ids: ["lookup-session-column-added"],
+			lookupSessionNotice: "1".repeat(64),
 			touchesWorkers: true,
 			of: "next-publish",
 		});
@@ -821,7 +822,7 @@ test("a save in CommCare HQ that changed nothing leaves Upload available after a
 		expect(uploads).toHaveLength(2);
 		expect(uploads[1]).toMatchObject({
 			discard_remote_changes: [],
-			lookupSessionNoticeShown: true,
+			lookupSessionNotice: "1".repeat(64),
 		});
 	} finally {
 		finishRecording.resolve();
@@ -933,6 +934,7 @@ test("recording an unchanged HQ app keeps table and place choices visible after 
 		await expect.poll(() => streams.openedBy("own")).toBe(1);
 		view = recordView({
 			ids: ["lookup-session-column-added"],
+			lookupSessionNotice: "2".repeat(64),
 			touchesWorkers: true,
 			of: "next-publish",
 		});
@@ -968,7 +970,7 @@ test("recording an unchanged HQ app keeps table and place choices visible after 
 		await expect(publishOver).toBeDisabled();
 		expect(uploads[1]).toMatchObject({
 			discard_remote_changes: [table, place],
-			lookupSessionNoticeShown: true,
+			lookupSessionNotice: "2".repeat(64),
 		});
 		await clinics.check();
 		await publishOver.click();
@@ -978,7 +980,7 @@ test("recording an unchanged HQ app keeps table and place choices visible after 
 		expect(uploads).toHaveLength(3);
 		expect(uploads[2]).toMatchObject({
 			discard_remote_changes: [place, nextTable],
-			lookupSessionNoticeShown: true,
+			lookupSessionNotice: "2".repeat(64),
 		});
 	} finally {
 		finishRecording.resolve();

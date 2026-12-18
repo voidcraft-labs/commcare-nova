@@ -989,14 +989,14 @@ in CommCare HQ cannot keep another list's notice alive. This check runs
 only for a live, reviewed app with the notice. A stored notice missing
 its reviewed menu identities requires another review.
 
-The browser sends `lookupSessionNoticeShown` only when the selected project
-space's dialog shows that notice. A collaborator can restore a lookup before
-the dialog receives the edit. On each preflight, including after a head
-reload, `publishAppToHq` checks the saved app against the live list if the
-browser didn't show the notice. If it now applies, preflight stops with
-`app_changed_while_publishing` before sending anything. The upload route
-returns the list for the last head it read so the person can review it and
-publish again.
+The browser echoes `lookupSessionNotice` from the selected project space's
+publish view. A collaborator can restore a lookup, change its destination
+or make it automatic before the dialog receives the edit. On each preflight,
+including after a head reload, `publishAppToHq` compares the notice with
+the one for the current document and target. A mismatch stops the upload
+with `app_changed_while_publishing` before any write. The upload route
+returns the list for the last head it read so the person can review it
+and publish again.
 
 MCP's `check_project_space_compatibility` returns `lookup_session_notice`
 only alongside a `first_publish` that includes this disclosure. After

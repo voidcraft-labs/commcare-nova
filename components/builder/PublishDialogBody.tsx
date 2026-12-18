@@ -1278,9 +1278,8 @@ export function PublishDialogBody({
 						adopt_resources: adoptResourceIds,
 						discard_remote_changes: discards,
 						confirm: confirmations,
-						...(selectedView?.firstPublish?.ids.includes(
-							"lookup-session-column-added",
-						) && { lookupSessionNoticeShown: true }),
+						lookupSessionNotice:
+							selectedView?.firstPublish?.lookupSessionNotice,
 						lookupContinuation:
 							lookupContinuationRef.current?.domain === publishedDomain
 								? lookupContinuationRef.current.token

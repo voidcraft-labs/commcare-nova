@@ -19,7 +19,11 @@ from proof.hq.configuration import Configuration
 
 ACTION = "org.nova.proof.CASE_LOOKUP"
 WORKER = "instance('commcaresession')/session/context/username"
-WORKER_EXTRAS = [{"key": "worker", "value": WORKER}, {"key": "greeting", "value": f"concat('Hi ', {WORKER})"}]
+WORKER_EXTRAS = [
+    {"key": "worker", "value": WORKER},
+    {"key": "greeting", "value": f"concat('Hi ', {WORKER})"},
+    {"key": "shout", "value": "upper-case('hello')"},
+]
 WORKER_LOOKUP = Configuration(privileges={"CLOUDCARE"}, flags={"CASE_LIST_LOOKUP", TILE, CUSTOM_TILE})
 NOVA_SESSION_COLUMN = "substr(instance('commcaresession')/session/context/userid, 0, 0)"
 SESSION_CHANGE = "lookup-session-column-added"
@@ -229,12 +233,20 @@ def publish_worker_lookup(state, driver, app_id, menu_id, *, tile, supplied, lab
         assert doc["appSettings"].get("runsOnlyOn") == declaration["runsOnlyOn"]
         config = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]
         assert ("tile" in config) == tile
-        worker, greeting = config["deviceLookup"]["extras"]
+        lookup = config["deviceLookup"]
+        assert lookup["action"] == ACTION and not lookup.get("automatic"), lookup
+        assert (lookup["label"], lookup["resultHeading"]) == ("Find a visit", "Match"), lookup
+        assert lookup["responses"] == ["first", "second"], lookup
+        worker, greeting, shout = lookup["extras"]
         username = {"kind": "term", "term": {"kind": "session-context", "field": "username"}}
         assert worker["name"] == "worker" and worker["expression"] == username, worker
         assert greeting["name"] == "greeting" and greeting["formula"] == {
             "kind": "concat", "parts": [{"kind": "term", "term": {"kind": "literal", "value": "Hi "}}, username],
         }, greeting
+        assert shout["name"] == "shout" and shout["formula"] == {
+            "kind": "call", "fn": "upper-case", "args": [{"kind": "term", "term": {"kind": "literal", "value": "hello"}}],
+        }, shout
+        assert greeting["uuid"] and shout["uuid"] and greeting["uuid"] != shout["uuid"], lookup
         if not worker_column:
             assert not [column for column in config["columns"] if column["kind"] == "calculated"], config
             listed = [column for column in config["columns"] if not column.get("notOnList")]
@@ -249,6 +261,9 @@ def publish_worker_lookup(state, driver, app_id, menu_id, *, tile, supplied, lab
         assert (current.unique_id, current.xmlns, current.name["en"]) == (original.unique_id, original.xmlns, title)
         kept = menu.case_details.short
         assert kept.lookup_enabled and kept.lookup_extras == WORKER_EXTRAS
+        assert kept.lookup_action == ACTION and not kept.lookup_autolaunch
+        assert kept.lookup_name == "Find a visit" and kept.lookup_field_header == {"en": "Match"}
+        assert kept.lookup_responses == LOOKUP["lookup_responses"]
         assert [(column.field, column.format) for column in kept.columns] == columns
         if tile:
             [cell] = kept.columns
@@ -259,6 +274,7 @@ def publish_worker_lookup(state, driver, app_id, menu_id, *, tile, supplied, lab
 
     def publish(application, stage, title, *, generated):
         stored = application["modules"][0]["case_details"]
+        assert stored["short"]["lookup_extras"] == WORKER_EXTRAS, stored["short"]
         columns = [(column["field"], column["format"]) for column in stored["short"]["columns"]]
         if generated:
             assert columns == [("name", "plain"), (NOVA_SESSION_COLUMN, "invisible")], columns

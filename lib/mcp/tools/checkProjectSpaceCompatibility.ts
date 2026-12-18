@@ -217,13 +217,9 @@ async function nextUploadThere(
 	);
 	if (current === null) return { firstPublish: null, newAppBeside: null };
 	const { deployment, state } = current;
-	const { view, lookupSessionNotice } = firstPublishForUpload(
-		deployment,
-		state,
-		doc,
-	);
+	const view = firstPublishForUpload(deployment, state, doc);
 	return {
-		lookupSessionNotice,
+		lookupSessionNotice: view?.lookupSessionNotice,
 		firstPublish:
 			view === null
 				? null
